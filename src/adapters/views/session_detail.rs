@@ -201,6 +201,7 @@ impl DetailView for SessionDetailView {
             Keybinding::new("e", "Open in IDE"),
             Keybinding::new("o", "Open in new window"),
             Keybinding::new("s", "View subagents"),
+            Keybinding::new("R", "Reload session (newest binary)"),
             Keybinding::new("m", "View team members"),
             Keybinding::new("t", "View linked team"),
             Keybinding::new("w", "Open in git worktree"),

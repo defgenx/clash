@@ -415,6 +415,16 @@ pub enum SessionStatus {
 }
 
 impl SessionStatus {
+    /// A turn may be in flight: restarting now loses it (it has no persisted
+    /// conversation yet). `Waiting` counts, as in the GUI's reload guard:
+    /// the screen detector calls eight silent seconds "waiting", mid-turn.
+    pub fn is_mid_turn(&self) -> bool {
+        matches!(
+            self,
+            Self::Starting | Self::Running | Self::Thinking | Self::Waiting | Self::Prompting
+        )
+    }
+
     /// Map this status to its high-level session section.
     pub fn section(&self) -> SessionSection {
         match self {

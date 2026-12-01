@@ -98,6 +98,12 @@ pub enum Effect {
     DaemonKill {
         session_id: String,
     },
+    /// Wait (bounded) until the daemon no longer reports the session alive.
+    /// A kill is graceful (`/exit` first), so a start right after it would
+    /// find the dying PTY and re-attach it instead of starting fresh.
+    AwaitSessionExit {
+        session_id: String,
+    },
     DaemonKillAll,
     /// Find and terminate the external Claude process for this session,
     /// and kill any associated tmux session.

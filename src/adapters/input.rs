@@ -163,6 +163,19 @@ fn handle_normal_mode(key: KeyEvent, state: &AppState) -> Action {
             }
         }
         KeyCode::Char('R') => {
+            // On a session, `R` reloads it on the newest agent binary.
+            if matches!(
+                state.current_view(),
+                ViewKind::Sessions | ViewKind::SessionDetail
+            ) {
+                return match resolve_session_id(state) {
+                    Some(session_id) => Action::Agent(AgentAction::ReloadSession {
+                        session_id,
+                        confirmed: false,
+                    }),
+                    None => Action::Ui(UiAction::Toast("No session selected".to_string())),
+                };
+            }
             // Rename the selected/current team (command pre-seeded with the name).
             if matches!(state.current_view(), ViewKind::Teams | ViewKind::TeamDetail) {
                 match selected_team_name(state) {

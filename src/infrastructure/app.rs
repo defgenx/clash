@@ -2156,6 +2156,24 @@ impl App {
                         let _ = self.daemon.kill_session(&session_id).await;
                     }
                 }
+                Effect::AwaitSessionExit { session_id } => {
+                    // Up to 8s: the kill escalates to SIGKILL after 6s.
+                    for _ in 0..40 {
+                        if !self.daemon.is_connected() {
+                            break;
+                        }
+                        let alive = match self.daemon.list_sessions().await {
+                            Ok(infos) => infos
+                                .iter()
+                                .any(|i| i.session_id == session_id && i.is_alive),
+                            Err(_) => false,
+                        };
+                        if !alive {
+                            break;
+                        }
+                        tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+                    }
+                }
                 Effect::TerminateProcess {
                     session_id,
                     worktree,

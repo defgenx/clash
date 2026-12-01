@@ -67,6 +67,7 @@ pub const TOUR_STEPS: &[TourStep] = &[
             ("c / n", "Create session (picks from presets if available)"),
             ("s", "Stash / unstash session"),
             ("S", "Stash / unstash ALL sessions"),
+            ("R", "Reload a session on the newest binary"),
             ("w", "Open in git worktree"),
             ("d", "Delete selected session"),
             ("D", "Delete ALL sessions"),

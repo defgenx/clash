@@ -69,6 +69,7 @@ Status icons and the `⊞` / 🌿 source prefixes are explained in
 | `Tab` | Expand / collapse subagents |
 | `A` | Cycle section filter (All/Active/Done/Fail/External; Fail is skipped under `:active`) |
 | `S` | Stash / unstash ALL sessions (with confirmation) |
+| `R` | Reload session: restart it on the newest agent binary, resuming its latest conversation (asks first when a turn may be in flight; also on the session detail view) |
 | `d` | Drop session |
 | `D` | Drop ALL sessions |
 

@@ -802,6 +802,60 @@ fn reduce_agent(state: &mut AppState, action: AgentAction) -> Vec<Effect> {
                 }
             }
         }
+        AgentAction::ReloadSession {
+            session_id,
+            confirmed,
+        } => {
+            let Some(s) = state.store.find_session(&session_id).cloned() else {
+                state.toast = Some("Session not found".to_string());
+                return vec![];
+            };
+            if s.wild_pid.is_some() {
+                state.toast = Some("Not started by clash — take it over first (a)".to_string());
+                return vec![];
+            }
+            if !s.is_running {
+                state.toast = Some("Not running — s starts it".to_string());
+                return vec![];
+            }
+            if s.status.is_mid_turn() && !confirmed {
+                let name = s.name.clone().unwrap_or_else(|| session_id.clone());
+                return reduce(
+                    state,
+                    Action::Ui(UiAction::ShowConfirm {
+                        message: format!(
+                            "{name} is mid-turn. Reload anyway? The turn in flight is lost."
+                        ),
+                        on_confirm: Box::new(Action::Agent(AgentAction::ReloadSession {
+                            session_id,
+                            confirmed: true,
+                        })),
+                    }),
+                );
+            }
+            state.spinner = Some("Reloading session...".to_string());
+            state.pending_toast = Some("Session reloaded".to_string());
+            // Never the stash's process teardown: that removes the session's
+            // worktree and writes `idle` once the old process is gone, which
+            // would land on the restarted session.
+            vec![
+                Effect::DaemonKill {
+                    session_id: session_id.clone(),
+                },
+                Effect::AwaitSessionExit {
+                    session_id: session_id.clone(),
+                },
+                Effect::MarkSessionStarting {
+                    session_id: session_id.clone(),
+                },
+                Effect::DaemonStart {
+                    session_id,
+                    cwd: None,
+                    name: None,
+                },
+                Effect::RefreshSessions,
+            ]
+        }
         AgentAction::StashAllSessions => {
             let running: Vec<_> = state
                 .store
@@ -2945,6 +2999,64 @@ mod tests {
             .iter()
             .any(|e| matches!(e, Effect::MarkAllSessionsIdle)));
         assert!(effects.iter().any(|e| matches!(e, Effect::RefreshSessions)));
+    }
+
+    #[test]
+    fn reload_kills_waits_and_resumes_without_the_stash_teardown() {
+        use crate::application::actions::AgentAction;
+        use crate::domain::entities::{Session, SessionStatus};
+        let mut state = test_state();
+        state.store.sessions = vec![
+            Session {
+                id: "idle-at-prompt".to_string(),
+                is_running: true,
+                status: SessionStatus::Errored,
+                ..Default::default()
+            },
+            Session {
+                id: "busy".to_string(),
+                is_running: true,
+                status: SessionStatus::Thinking,
+                ..Default::default()
+            },
+            Session {
+                id: "stashed".to_string(),
+                status: SessionStatus::Stashed,
+                ..Default::default()
+            },
+        ];
+        let reload = |id: &str, confirmed| {
+            Action::Agent(AgentAction::ReloadSession {
+                session_id: id.to_string(),
+                confirmed,
+            })
+        };
+        let effects = reduce(&mut state, reload("idle-at-prompt", false));
+        let kinds: Vec<_> = effects
+            .iter()
+            .map(|e| match e {
+                Effect::DaemonKill { .. } => "kill",
+                Effect::AwaitSessionExit { .. } => "wait",
+                Effect::MarkSessionStarting { .. } => "starting",
+                Effect::DaemonStart { .. } => "start",
+                Effect::RefreshSessions => "refresh",
+                _ => "other",
+            })
+            .collect();
+        assert_eq!(kinds, ["kill", "wait", "starting", "start", "refresh"]);
+
+        // A turn in flight asks first; the confirmed action reloads.
+        assert!(reduce(&mut state, reload("busy", false)).is_empty());
+        assert!(state.confirm_dialog.is_some());
+        assert_eq!(reduce(&mut state, reload("busy", true)).len(), 5);
+
+        // Nothing to reload on a stashed session.
+        assert!(reduce(&mut state, reload("stashed", false)).is_empty());
+        assert!(state
+            .toast
+            .as_deref()
+            .unwrap_or_default()
+            .contains("Not running"));
     }
 
     #[test]

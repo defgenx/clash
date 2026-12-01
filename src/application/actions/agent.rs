@@ -36,6 +36,14 @@ pub enum AgentAction {
     },
     /// Stash all running sessions, or unstash all idle sessions.
     StashAllSessions,
+    /// Restart a running session on the newest agent binary: stop it (kept
+    /// resumable), wait until its PTY is gone, resume its latest
+    /// conversation. `confirmed` once the human accepted losing a turn in
+    /// flight.
+    ReloadSession {
+        session_id: String,
+        confirmed: bool,
+    },
     /// Attach to a session in a new terminal window (TUI stays active).
     AttachNewWindow {
         session_id: String,
