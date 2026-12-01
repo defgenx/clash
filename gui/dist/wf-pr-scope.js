@@ -213,7 +213,7 @@
 
   function parentChip(url) {
     const n = Number(String(url).split("/").pop()) || 0;
-    const m = /github\.com\/[^/]+\/([^/]+)\/pull\//.exec(String(url));
+    const m = /^https?:\/\/[^/]+\/[^/]+\/([^/]+)\/pull\//.exec(String(url));
     return prScopeChip({ url, number: n, repo: m ? `_/${m[1]}` : "" });
   }
 

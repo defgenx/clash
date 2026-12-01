@@ -152,6 +152,27 @@ pub fn item_branches(meta: &crate::domain::workflow::WorkflowMeta, slug: String)
 /// Pure: whether an item owning `branches` uses a worktree on `branch` at
 /// `path` — its own branch or a wave branch of it, checked out there or
 /// named after it.
+/// The open item other than `me` (`project/slug`) that owns a worktree path
+/// or a branch name, if any: two items can share a branch name (slugs are
+/// unique per project only), and removing one must not delete the other's.
+/// GUI-only (item removal), hence unused in the TUI binary.
+#[allow(dead_code)]
+pub fn owner_besides<'a>(
+    items: &'a [(String, Option<String>, Vec<String>)],
+    me: &str,
+    branch: Option<&str>,
+    path: &str,
+) -> Option<&'a str> {
+    items
+        .iter()
+        .filter(|(label, _, _)| label != me)
+        .find(|(_, recorded, branches)| {
+            let at = !path.is_empty() && recorded.as_deref().is_some_and(|r| path_within(path, r));
+            at || item_owns(branches, branch, path)
+        })
+        .map(|(label, _, _)| label.as_str())
+}
+
 fn item_owns(branches: &[String], branch: Option<&str>, path: &str) -> bool {
     let dir = Path::new(path)
         .file_name()
@@ -402,6 +423,31 @@ prunable gitdir file points to non-existent location
             ..Guards::default()
         };
         assert_eq!(verdict(&w, clean(), &elsewhere), Verdict::Remove);
+    }
+
+    #[test]
+    fn another_open_item_keeps_what_it_owns() {
+        let items = vec![
+            ("web/fix".to_string(), None, vec!["fix".to_string()]),
+            (
+                "api/fix".to_string(),
+                Some("/ws/api-worktrees/fix".to_string()),
+                vec!["fix".to_string()],
+            ),
+        ];
+        // Same branch name in two projects: each is the other's.
+        assert_eq!(
+            owner_besides(&items, "web/fix", Some("fix"), ""),
+            Some("api/fix")
+        );
+        assert_eq!(
+            owner_besides(&items, "web/fix", None, "/ws/api-worktrees/fix"),
+            Some("api/fix")
+        );
+        // An item never blocks itself, and an unrelated name is free.
+        let alone = &items[..1];
+        assert_eq!(owner_besides(alone, "web/fix", Some("fix"), ""), None);
+        assert_eq!(owner_besides(&items, "web/fix", Some("other"), ""), None);
     }
 
     #[test]

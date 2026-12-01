@@ -1641,6 +1641,8 @@ body.pane-dragging, body.pane-dragging * { cursor: grabbing !important; user-sel
 .wf-actions-btns { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
 .wf-actions-note { flex-basis: 100%; font-size: 12px; line-height: 1.4; }
 .wf-actions-group + .wf-actions-group { border-left: 1px solid var(--border); padding-left: 10px; }
+/* A zone whose only button moved into the Suggested-next strip is a bare caption. */
+.wf-actions-group:not(.wf-actions-item):not(:has(.wf-actions-btns > button)) { display: none; }
 /* .wf-actions button: shared with the in-tab decision rows, see the Waves
    section at the end of this file. */
 .wf-actions button.danger { color: var(--red); border-color: var(--red); background: none; }

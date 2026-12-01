@@ -136,8 +136,15 @@ pub fn parse_diff(text: &str) -> ParsedDiff {
     let mut in_hunk = false;
 
     for line in text.lines() {
+        // Inside a hunk `--- x` and `+++ x` are content (a removed SQL
+        // comment, say), exactly as the structural walk below reads them.
+        let kind = match classify_line(line) {
+            DiffLineKind::FilePath if in_hunk && line.starts_with('-') => DiffLineKind::Remove,
+            DiffLineKind::FilePath if in_hunk => DiffLineKind::Add,
+            kind => kind,
+        };
         out.display.push(DiffLine {
-            kind: classify_line(line),
+            kind,
             content: line.to_string(),
         });
 
@@ -483,6 +490,21 @@ fn count_changes(lines: &[DiffLine], start: usize, end: usize) -> (usize, usize)
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn header_lookalikes_inside_a_hunk_are_content() {
+        let diff = "diff --git a/q.sql b/q.sql\n--- a/q.sql\n+++ b/q.sql\n@@ -1,2 +1,2 @@\n--- drop index\n+++ keep index\n select 1;\n";
+        let parsed = parse_diff(diff);
+        let kinds: Vec<_> = parsed.display.iter().map(|l| &l.kind).collect();
+        assert!(matches!(kinds[1], DiffLineKind::FilePath));
+        assert!(matches!(kinds[2], DiffLineKind::FilePath));
+        assert!(matches!(kinds[4], DiffLineKind::Remove));
+        assert!(matches!(kinds[5], DiffLineKind::Add));
+        assert_eq!(
+            count_changes(&parsed.display, 0, parsed.display.len()),
+            (1, 1)
+        );
+    }
 
     // ── unified_diff generation ─────────────────────────────────────
 

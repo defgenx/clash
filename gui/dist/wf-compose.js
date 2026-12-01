@@ -202,10 +202,30 @@
   /// `index` is the identity used for lookups, not `round`: round numbers
   /// restart per target, so "Review 1" appears once for the plan and once for
   /// the diff, and a by-number lookup would silently take the wrong one.
+  /// Which lines sit inside a fenced code block: a round that quotes plan
+  /// text holds `## ` lines that are not headings. Mirrors `fenced_lines` in
+  /// application::workflow.
+  function fencedLines(lines) {
+    let open = null;
+    return lines.map((l) => {
+      const m = /^\s*(`{3,}|~{3,})(.*)$/.exec(l);
+      if (open) {
+        if (m && m[1][0] === open[0] && m[1].length >= open.length && !m[2].trim()) open = null;
+        return true;
+      }
+      if (m) open = m[1];
+      return !!m;
+    });
+  }
+
+  const ROUND_HEADING = /^## Review\s+(\d+)\b\s*[—–:-]?\s*(.*)$/;
+
   function agentReviewRounds(md) {
     const out = [];
-    for (const line of String(md || "").split("\n")) {
-      const m = /^## Review (\d+)\b\s*[—-]?\s*(.*)$/.exec(line);
+    const lines = String(md || "").split("\n");
+    const fenced = fencedLines(lines);
+    for (let i = 0; i < lines.length; i++) {
+      const m = fenced[i] ? null : ROUND_HEADING.exec(lines[i]);
       if (!m) continue;
       const heading = m[2].trim();
       const target = (heading.split(/[·\s]+/)[0] || "").toLowerCase();
@@ -247,10 +267,11 @@
   /// happen), the last one wins — same rule as the latest-round parser.
   function roundFindingsAt(md, index) {
     const lines = String(md || "").split("\n");
+    const fenced = fencedLines(lines);
     let start = -1;
     let seen = -1;
     for (let i = 0; i < lines.length; i++) {
-      if (!/^## Review (\d+)\b/.test(lines[i])) continue;
+      if (fenced[i] || !ROUND_HEADING.test(lines[i])) continue;
       seen += 1;
       if (seen === index) {
         start = i;
@@ -260,7 +281,7 @@
     if (start < 0) return null;
     let end = lines.length;
     for (let i = start + 1; i < lines.length; i++) {
-      if (/^## /.test(lines[i])) {
+      if (!fenced[i] && /^## /.test(lines[i])) {
         end = i;
         break;
       }

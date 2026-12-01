@@ -528,16 +528,45 @@ pub fn review_streaks(rounds: &[AgentReviewSummary]) -> std::collections::BTreeM
     out
 }
 
+/// Which lines sit inside a fenced code block (the fence lines included). A
+/// round that quotes plan text holds `## ` lines that are not headings.
+fn fenced_lines(lines: &[&str]) -> Vec<bool> {
+    let mut open: Option<(char, usize)> = None;
+    lines
+        .iter()
+        .map(|l| {
+            let t = l.trim_start();
+            let c = t.chars().next().filter(|c| *c == '`' || *c == '~');
+            let n = c.map_or(0, |c| t.chars().take_while(|x| *x == c).count());
+            match (open, c) {
+                (Some((oc, on)), Some(c)) if c == oc && n >= on && t[n..].trim().is_empty() => {
+                    open = None;
+                    true
+                }
+                (Some(_), _) => true,
+                (None, Some(c)) if n >= 3 => {
+                    open = Some((c, n));
+                    true
+                }
+                (None, _) => false,
+            }
+        })
+        .collect()
+}
+
 /// Indices and round numbers of every `## Review <n>` heading.
 fn round_starts(lines: &[&str]) -> Vec<(usize, u32)> {
+    let fenced = fenced_lines(lines);
     lines
         .iter()
         .enumerate()
+        .filter(|(i, _)| !fenced[*i])
         .filter_map(|(i, l)| {
             let round = l
                 .strip_prefix("## Review ")?
                 .split_whitespace()
                 .next()?
+                .trim_end_matches(|c: char| !c.is_ascii_digit())
                 .parse::<u32>()
                 .ok()?;
             Some((i, round))
@@ -547,18 +576,19 @@ fn round_starts(lines: &[&str]) -> Vec<(usize, u32)> {
 
 /// Index of the first `## ` heading after `start`, if any.
 fn next_h2(lines: &[&str], start: usize) -> Option<usize> {
-    lines[start + 1..]
-        .iter()
-        .position(|l| l.starts_with("## "))
-        .map(|i| start + 1 + i)
+    let fenced = fenced_lines(lines);
+    (start + 1..lines.len()).find(|&i| !fenced[i] && lines[i].starts_with("## "))
 }
 
 fn parse_round(lines: &[&str], start: usize, end: usize, round: u32) -> AgentReviewSummary {
     let rest = lines[start].strip_prefix("## Review ").unwrap_or_default();
+    let rest = rest.trim_start();
     let round_tok = rest.split_whitespace().next().unwrap_or_default();
-    let heading = rest[round_tok.len()..]
+    let heading = rest
+        .strip_prefix(round_tok)
+        .unwrap_or_default()
         .trim_start()
-        .trim_start_matches(['—', '-'])
+        .trim_start_matches(['—', '–', '-', ':'])
         .trim()
         .to_string();
     let section = &lines[start + 1..end];
@@ -895,14 +925,19 @@ pub fn parse_review_iterations(md: &str) -> Vec<crate::domain::workflow::ReviewI
                 .join("\n")
                 .trim()
                 .to_string();
-            let annotations = ann_pos
-                .map(|i| {
-                    section[i + 1..]
-                        .iter()
-                        .filter_map(|l| l.trim().strip_prefix("- ").map(str::to_string))
-                        .collect()
-                })
-                .unwrap_or_default();
+            // One entry per digest line (`- \`file:line\` — body`); a body's
+            // own lines, bullets included, stay with their comment.
+            let mut annotations: Vec<String> = Vec::new();
+            for l in ann_pos.map_or(&[][..], |i| &section[i + 1..]) {
+                match (l.strip_prefix("- `"), annotations.last_mut()) {
+                    (Some(rest), _) => annotations.push(format!("`{rest}")),
+                    (None, Some(last)) if !l.trim().is_empty() => {
+                        last.push('\n');
+                        last.push_str(l.trim_end());
+                    }
+                    _ => {}
+                }
+            }
             crate::domain::workflow::ReviewIterationNote {
                 iteration,
                 heading,
@@ -2537,6 +2572,31 @@ mod tests {
         }
     }
 
+    #[test]
+    fn a_round_heading_is_read_whatever_separates_number_and_target() {
+        for h in [
+            "## Review 2 – diff · deep",
+            "## Review  2 — diff",
+            "## Review 2: diff",
+        ] {
+            let md = format!("{h}\n\n**Verdict:** fine\n");
+            let r = latest_agent_review(&md).unwrap();
+            assert_eq!((r.round, r.target.as_str()), (2, "diff"), "{h}");
+        }
+        // No panic on a multi-byte space before the number.
+        let _ = all_agent_reviews("## Review \u{a0}2 — diff\n");
+    }
+
+    #[test]
+    fn a_heading_quoted_in_a_fence_does_not_end_or_start_a_round() {
+        let md = "## Review 1 — plan\n\n**Verdict:** revise\n\n```markdown\n## Rollout\n## Review 9 — plan\n```\n\n### Published\n\nnothing\n";
+        let rounds = all_agent_reviews(md);
+        assert_eq!(rounds.len(), 1);
+        assert_eq!(next_review_round(md, "plan"), 2);
+        let (_, section) = latest_agent_review_section(md).unwrap();
+        assert!(section.contains("### Published"), "{section}");
+    }
+
     // ── line_hash ───────────────────────────────────────────────────
 
     #[test]
@@ -2938,6 +2998,11 @@ Tighten the API.\n\n\
         assert_eq!(its.len(), 1);
         assert_eq!(its[0].note, "");
         assert_eq!(its[0].annotations, vec!["`f:1` — fix".to_string()]);
+        // A comment whose body has bullets of its own is still one comment.
+        let md = "## Iteration 4 — x\n\n### Open annotations\n\n- `f:1` — Fix:\n- a\n- b\n- `g:2` — ok\n";
+        let its = parse_review_iterations(md);
+        assert_eq!(its[0].annotations.len(), 2);
+        assert_eq!(its[0].annotations[0], "`f:1` — Fix:\n- a\n- b");
     }
 
     #[test]

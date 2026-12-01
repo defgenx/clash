@@ -29,7 +29,9 @@
   /// How many finished cards the Done lane shows before "Show all".
   const DONE_SHOWN = 8;
 
-  const DECISION = ["plan-review", "diff-review", "pr-draft", "pr-ready"];
+  // WorkflowStatus::needs_attention — the inbox's list (attention.js). Not
+  // `pr-ready`: that stage waits on reviewers and the merge, not on you.
+  const DECISION = ["plan-review", "diff-review", "pr-draft"];
   const WORKING = ["planning", "implementing", "reviewing"];
 
   const STAGE = {

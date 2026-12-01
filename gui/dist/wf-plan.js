@@ -125,6 +125,10 @@
 
   function applyReviewNote(round, findings, target) {
     const n = (round && round.round) || 1;
+    // The round's own target names its heading and its kind: callers pass
+    // the stage's artifact (`diff`) for drift and verdict rounds too.
+    const own = canonicalTarget((round && round.target) || "");
+    if (own === "drift") target = "drift";
     const what = target === "plan" ? "plan.md" : "the code";
     const head = `Apply agent review round ${n} to ${what}.`;
     // A drift round's findings are not defects found by reading the code —
@@ -154,7 +158,7 @@
     if (body && body.length > APPLY_NOTE_INLINE_MAX) {
       const index = findingsIndex(body);
       if (index) {
-        const heading = `## Review ${n} — ${target === "drift" ? "drift" : target === "plan" ? "plan" : "diff"}`;
+        const heading = `## Review ${n} — ${own || (target === "plan" ? "plan" : target === "drift" ? "drift" : "diff")}`;
         return (
           `${head}\n\n${how}${verify}\n\nThe full findings, with their evidence and confidence, are in ` +
           `\`agent-review.md\` under \`${heading}\` — read them there. The list:\n\n${index}\n`

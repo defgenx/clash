@@ -282,10 +282,13 @@ pub fn build_share_markdown(input: &ShareInput, sections: &ShareSections) -> Str
                     text.push_str(&format!("### `{}`\n\n", path));
                     diff_files.push(path.clone());
                 }
-                // Four backticks so diffs containing ``` fences stay inside.
-                text.push_str("````diff\n");
+                // Longer than any backtick run in the diff, so a fence inside
+                // it (a changed markdown file) can never close this one.
+                let longest = chunk.split(|c| c != '`').map(str::len).max().unwrap_or(0);
+                let fence = "`".repeat(longest.max(3) + 1);
+                text.push_str(&format!("{fence}diff\n"));
                 text.push_str(chunk.trim_end());
-                text.push_str("\n````\n\n");
+                text.push_str(&format!("\n{fence}\n\n"));
             }
             text
         };

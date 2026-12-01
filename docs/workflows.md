@@ -363,7 +363,9 @@ pr-draft / pr-ready likewise
   silent, and an unknown or missing action is ignored. Interactive rounds ask
   the human to confirm it with the apply call. The explainer writes none.
 - **Auto-apply needs two signatures.** The check run's `autoApply` is the
-  human's pre-authorization from the composer, carried into each round's
+  human's pre-authorization from the composer (ticked for that run: the
+  Suggested-next strip's one-click *Run* never inherits an earlier tick, and
+  autopilot is its own setting), carried into each round's
   kickoff as `Auto-apply: yes|no` so the skill knows whether its own `yes`
   fires (an interactive round is about to tell the human what happens next,
   and "I'll apply it" is a lie when clash is only going to recommend it). The
@@ -1050,8 +1052,9 @@ schedule is the pure `application::waves`:
   back (`diff-review`, a review round, the PR stages), *approved* after the
   human's click. Its *level* (dependency depth) is the board's column.
 - **Together.** Two waves are *compatible* when no dependency chain links
-  them and their `areas` are disjoint (path prefixes; anything after a glob
-  character is dropped, which only widens an area). A wave with no areas is
+  them and their `areas` are disjoint (path prefixes; the path component
+  holding a glob character is dropped with everything after it — `src/auth*`
+  is `src` — which only widens an area). A wave with no areas is
   compatible with nothing. Compatible ready waves may be picked for **one**
   round: the executor implements them side by side — one batch of
   implementers per wave, each wave committed to its own branch — and the
@@ -2112,7 +2115,8 @@ for `assist = off`.
 consulted only where clash's own checks are silent, so no agent can recommend
 approving over an unapplied round or an open comment. And "reviewed" means
 **reviewed at this iteration**: every review launch stamps
-`meta.reviewMarks[<target>] = { iteration, round }` (clash-only), and the round
+`meta.reviewMarks[<target>] = { iteration, round }` (clash-only; not an
+*Answer PR comments* round, which reviews no code), and the round
 counts once that target's tally reaches `round`, so a fix round makes its code
 due for review again while a round still in flight does not count. Items
 predating the marks count any past round as current rather than being nagged.

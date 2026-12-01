@@ -22,9 +22,10 @@
   // loadable without app.js (node tests).
   const PR_DECISION_STATUSES = ["plan-review", "diff-review", "pr-draft"];
 
-  /// `owner/repo` out of a GitHub PR URL; "" when it isn't one.
+  /// `owner/repo` out of a GitHub PR URL — any host, so GitHub Enterprise
+  /// counts; "" when it isn't one.
   function prRepo(url) {
-    const m = /github\.com\/([^/]+)\/([^/]+)\/pull\/\d+/.exec(String(url || ""));
+    const m = /^https?:\/\/[^/]+\/([^/]+)\/([^/]+)\/pull\/\d+/.exec(String(url || ""));
     return m ? `${m[1]}/${m[2]}` : "";
   }
 

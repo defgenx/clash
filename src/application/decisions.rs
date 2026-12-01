@@ -30,7 +30,7 @@ pub fn parse_decisions(handoff_md: &str) -> Vec<ParsedDecision> {
     let mut current: Option<ParsedDecision> = None;
     let flush = |current: &mut Option<ParsedDecision>, out: &mut Vec<ParsedDecision>| {
         if let Some(d) = current.take() {
-            if !d.text.is_empty() && !is_nothing(&d.text) {
+            if !d.text.is_empty() && (!is_nothing(&d.text) || !d.options.is_empty()) {
                 out.push(d);
             }
         }
@@ -54,9 +54,10 @@ pub fn parse_decisions(handoff_md: &str) -> Vec<ParsedDecision> {
         if trimmed.is_empty() {
             continue;
         }
-        let indent = line.len() - line.trim_start().len();
+        // A tab nests as well as two spaces do.
+        let nested = line.starts_with('\t') || line.len() - line.trim_start().len() >= 2;
         let bullet = strip_bullet(trimmed);
-        if indent < 2 {
+        if !nested {
             if let Some(rest) = bullet {
                 flush(&mut current, &mut out);
                 current = Some(parse_bullet(rest));
@@ -96,9 +97,10 @@ fn is_nothing(text: &str) -> bool {
         .collect::<String>()
         .trim()
         .to_ascii_lowercase();
+    // "Nothing — everything was settled by the plan" is still nothing.
     matches!(
-        t.as_str(),
-        "nothing" | "none" | "n/a" | "na" | "nothing yet"
+        t.split_whitespace().next().unwrap_or_default(),
+        "nothing" | "none" | "n/a" | "na"
     )
 }
 
@@ -227,7 +229,18 @@ fn parse_options(s: &str) -> Vec<DecisionOption> {
             && bytes[i + 1] == b')'
             && (i == 0 || matches!(bytes[i - 1], b' ' | b'\t'))
         {
-            starts.push((i, (c as char).to_ascii_lowercase()));
+            // Markers run in sequence and in one case: the `B)` closing
+            // "(plan B)" inside option a is prose, not option b.
+            let follows = match starts.last() {
+                None => true,
+                Some(&(at, _)) => {
+                    bytes[at].wrapping_add(1) == c
+                        && bytes[starts[0].0].is_ascii_uppercase() == c.is_ascii_uppercase()
+                }
+            };
+            if follows {
+                starts.push((i, (c as char).to_ascii_lowercase()));
+            }
         }
     }
     let mut out = Vec::new();
@@ -538,6 +551,20 @@ mod tests {
         assert_eq!(d[0].id, None);
         assert_eq!(d[0].text, "Decide later: D3 is fine");
         assert!(parse_decisions("## Unsure\n- (nothing)\n").is_empty());
+        // Prose that looks like a marker stays inside its option, and a
+        // tab-indented option belongs to the bullet above it.
+        let prose = "## Unsure\n- Flag? — options: a) keep the flag (plan B) b) remove it\n";
+        let d = &parse_decisions(prose)[0];
+        assert_eq!(d.options.len(), 2);
+        assert_eq!(d.options[0].text, "keep the flag (plan B)");
+        let tabbed = "## Unsure\n- Retry?\n\t- a) cap at 3\n\t- b) keep\n";
+        let t = parse_decisions(tabbed);
+        assert_eq!((t.len(), t[0].options.len()), (1, 2));
+        let sentence = "## Unsure\n- Nothing — everything was settled by the plan.\n";
+        assert!(parse_decisions(sentence).is_empty());
+        // A real question that happens to start that way keeps its options.
+        let real = "## Unsure\n- None of the retries are bounded — options: a) cap b) keep\n";
+        assert_eq!(parse_decisions(real).len(), 1);
         assert!(parse_decisions("").is_empty());
     }
 

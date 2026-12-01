@@ -515,7 +515,11 @@ pub fn control(run: &mut RunFile, id: u32, op: RunControl, now: i64) -> Result<(
             return Ok(());
         }
     }
-    batch.paused = batch.passes.iter().any(|p| p.state == PassState::Failed);
+    // Only a judging pass pauses: a failed explainer never holds the run.
+    batch.paused = batch
+        .passes
+        .iter()
+        .any(|p| is_judging(p) && p.state == PassState::Failed);
     Ok(())
 }
 
@@ -1176,6 +1180,9 @@ mod tests {
         fail_launch(&mut run, id, 0, "boom").unwrap();
         assert!(!run.batch.as_ref().unwrap().paused);
         assert_eq!(Disk::new().step(&run).1, RunAction::Launch(vec![1]));
+        // Nor after a control op on the run: only a judging failure pauses.
+        control(&mut run, id, RunControl::Stop, T0).unwrap();
+        assert!(!run.batch.as_ref().unwrap().paused);
     }
 
     #[test]

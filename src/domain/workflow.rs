@@ -2129,6 +2129,36 @@ where
     })
 }
 
+/// `side` is agent-written too, and GitHub's own spelling is LEFT/RIGHT:
+/// anything that is not the old side anchors to the new one.
+fn lenient_side<'de, D>(d: D) -> Result<DiffSide, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    Ok(match serde_json::Value::deserialize(d)? {
+        serde_json::Value::String(s)
+            if matches!(s.trim().to_ascii_lowercase().as_str(), "old" | "left") =>
+        {
+            DiffSide::Old
+        }
+        _ => DiffSide::New,
+    })
+}
+
+/// A line number as a number or a numeric string; anything else is 0, which
+/// anchors nowhere and lands the comment in the orphan tray.
+fn lenient_line<'de, D>(d: D) -> Result<u32, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    Ok(match serde_json::Value::deserialize(d)? {
+        serde_json::Value::Number(n) => n.as_u64().and_then(|n| u32::try_from(n).ok()),
+        serde_json::Value::String(s) => s.trim().parse().ok(),
+        _ => None,
+    }
+    .unwrap_or(0))
+}
+
 /// Same leniency for the agent-written basis line.
 fn lenient_string<'de, D>(d: D) -> Result<String, D::Error>
 where
@@ -2169,10 +2199,10 @@ pub struct Annotation {
     /// Path relative to the repo root, as it appears in the diff.
     #[serde(default)]
     pub file: String,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "lenient_side")]
     pub side: DiffSide,
     /// Line number on `side` at anchor time.
-    #[serde(default)]
+    #[serde(default, deserialize_with = "lenient_line")]
     pub line: u32,
     /// `@@ -a,b +c,d @@ ctx` header of the hunk the line lived in at anchor
     /// time (display context for orphaned annotations).
@@ -2836,6 +2866,13 @@ mod tests {
         assert_eq!(ann.status, AnnotationStatus::Wontfix);
         assert_eq!(ann.replies.len(), 1);
         assert!(ann.extra.contains_key("futureField"));
+        // An agent's odd `side` or `line` costs the anchor, never the file.
+        let odd: Annotation = serde_json::from_str(r#"{"side": "RIGHT", "line": "12"}"#).unwrap();
+        assert_eq!((odd.side, odd.line), (DiffSide::New, 12));
+        let left: Annotation = serde_json::from_str(r#"{"side": "LEFT", "line": null}"#).unwrap();
+        assert_eq!((left.side, left.line), (DiffSide::Old, 0));
+        let neg: Annotation = serde_json::from_str(r#"{"side": 3, "line": -4}"#).unwrap();
+        assert_eq!((neg.side, neg.line), (DiffSide::New, 0));
         // Parked round-trips (kept-but-not-sent; agents act on `open` only).
         let parked: Annotation = serde_json::from_str(r#"{"status": "parked"}"#).unwrap();
         assert_eq!(parked.status, AnnotationStatus::Parked);

@@ -7390,6 +7390,12 @@ async function wfRemoveItems(items) {
       warnings.push(...w);
       removed += 1;
       state.wfSelected.delete(key);
+      // Nothing of a removed item outlives it: its badge, its draft, its tab
+      // state (a new item may reuse the slug).
+      state.wfUnread.delete(key);
+      wfDrafts.delete(key);
+      wfTabState.delete(key);
+      for (const ask of wfRunAsked) if (ask.startsWith(`${key}#`)) wfRunAsked.delete(ask);
       const tab = `view:workflow:${key}`;
       if (state.open.has(tab)) await closeTab(tab);
     } catch (e) {
@@ -9319,7 +9325,14 @@ async function buildWorkflowView(el, project, slug) {
   }
   if (rail) wfRenderRail(rail, el, item, ts);
 
-  renderWfSubView(body, el, item, ts);
+  // A rebuild (the watcher's, or one after a mutation) returns to where the
+  // reader was, on every sub-view.
+  Promise.resolve(renderWfSubView(body, el, item, ts)).then(() => {
+    if (ts.scrollTop && body.isConnected) {
+      body.scrollTop = ts.scrollTop;
+      ts.scrollTop = 0;
+    }
+  });
 
   // The first item anyone opens gets the item tour, once — after the window
   // tour, so a first launch is not two tours deep. Rebuilds re-check the flag.
@@ -10310,6 +10323,7 @@ async function wfRequestChanges(item, root, target = "diff", prefill = "", appli
       // them is what closes the run as applied.
       appliedKeys,
     });
+    req.clearDraft();
     await refreshWorkflows();
     if (req.launch) {
       const fresh = wfItem(item.project, item.slug) || item;
@@ -12077,8 +12091,10 @@ async function wfTransition(item, root, status) {
     });
     await refreshWorkflows();
     buildWorkflowView(root, item.project, item.slug);
+    return true;
   } catch (e) {
     uiAlert(`Transition failed: ${e}`);
+    return false;
   }
 }
 
@@ -12929,8 +12945,11 @@ function wfComposeChangeRequest({ item, target, annotations, onJump, prefill = "
         field.focus();
         return;
       }
-      wfDrafts.delete(key);
+      // Kept until the round is recorded: a refused request must not cost
+      // the note. The caller clears it on success.
+      keepDraft();
       done({
+        clearDraft: () => wfDrafts.delete(key),
         note,
         park: live.filter((a) => !included.get(a.id)).map((a) => a.id),
         launch: launching
@@ -13510,7 +13529,7 @@ function renderWfActions(bar, root, item) {
         async () => {
           if (!(await uiConfirm("Approve this plan and move to implementation?", "Approve")))
             return;
-          await wfTransition(item, root, "implementing");
+          if (!(await wfTransition(item, root, "implementing"))) return;
           const go = await uiChoice({
             message: "Launch the implementation agent now?",
             choices: [{ label: "Launch agent", value: "go", primary: true }],
@@ -13995,7 +14014,9 @@ function wfRenderNextStep(bar, item) {
           ),
           {
             interactive: interactiveParam(item.meta.interactionDefault || "ask"),
-            autoApply: !!(item.meta.review && item.meta.review.autoApply),
+            // Never inherited from an earlier composer: a one-click run
+            // applies nothing nobody ticked. "Options…" has the checkbox.
+            autoApply: false,
           }
         )
       );
@@ -15840,8 +15861,12 @@ async function renderWfDecisionsView(body, root, item, ts = {}) {
           .map((d) => [d, d.options.find((o) => o.recommended)])
           .filter(([, o]) => o);
         if (!(await uiConfirm(`Answer ${picks.map(([d, o]) => `${d.id} with ${o.key}`).join(", ")}?`, "Accept"))) return;
-        for (const [d, o] of picks) if (!(await save("answer_workflow_decision", { id: d.id, answer: o.label }, ""))) break;
-        flashToast(`${picks.length} decision${picks.length === 1 ? "" : "s"} answered`);
+        let saved = 0;
+        for (const [d, o] of picks) {
+          if (!(await save("answer_workflow_decision", { id: d.id, answer: o.label }, ""))) break;
+          saved += 1;
+        }
+        if (saved) flashToast(`${saved} decision${saved === 1 ? "" : "s"} answered`);
         await rebuild();
       });
     actions.appendChild(all);
@@ -15861,8 +15886,12 @@ async function renderWfDecisionsView(body, root, item, ts = {}) {
           ))
         )
           return;
-        for (const d of m.open) if (!(await save("answer_workflow_decision", { id: d.id, answer: AGENT_DECIDES }, ""))) break;
-        flashToast(`${m.open.length} decision${m.open.length === 1 ? "" : "s"} left to the agent`);
+        let saved = 0;
+        for (const d of m.open) {
+          if (!(await save("answer_workflow_decision", { id: d.id, answer: AGENT_DECIDES }, ""))) break;
+          saved += 1;
+        }
+        if (saved) flashToast(`${saved} decision${saved === 1 ? "" : "s"} left to the agent`);
         await rebuild();
       });
     bulk.appendChild(leave);
@@ -18696,7 +18725,8 @@ function rebuildViewTab(key, entry) {
   }
   const body = el.querySelector(".wf-body");
   const ts = wfTabState.get(wfKey(project, slug));
-  if (body && ts) ts.scrollTop = body.scrollTop;
+  // Never 0 over a saved position: a body still loading reads 0.
+  if (body && ts && body.scrollTop) ts.scrollTop = body.scrollTop;
   buildWorkflowView(el, project, slug);
 }
 

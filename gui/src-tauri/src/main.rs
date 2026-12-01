@@ -156,8 +156,8 @@ impl GuiState {
     /// The forge for a repo directory: the `workflows.forge` override when
     /// set, else detected from the origin remote (cached per directory). The
     /// cache-miss path runs one local `git remote get-url` synchronously —
-    /// milliseconds, no network — which is why this stays a plain method
-    /// instead of an async hop.
+    /// milliseconds, no network — off the cache lock and with the async
+    /// worker handed back (`block_in_place`), so this stays a plain method.
     pub(crate) fn forge_for_dir(
         &self,
         dir: &str,
@@ -166,12 +166,27 @@ impl GuiState {
         let kind = match self.config.get().workflows.forge.as_str() {
             "github" => ForgeKind::GitHub,
             "none" => ForgeKind::None,
-            _ => *self
-                .forge_cache
-                .lock()
-                .unwrap()
-                .entry(dir.to_string())
-                .or_insert_with(|| clash::infrastructure::forge::detect(std::path::Path::new(dir))),
+            _ => {
+                let cached = self.forge_cache.lock().unwrap().get(dir).copied();
+                cached.unwrap_or_else(|| {
+                    // One local `git` per directory: off the lock, and with
+                    // the async worker handed back while it runs.
+                    let detect = || clash::infrastructure::forge::detect(std::path::Path::new(dir));
+                    let multi = tokio::runtime::Handle::try_current().is_ok_and(|h| {
+                        h.runtime_flavor() == tokio::runtime::RuntimeFlavor::MultiThread
+                    });
+                    let kind = if multi {
+                        tokio::task::block_in_place(detect)
+                    } else {
+                        detect()
+                    };
+                    self.forge_cache
+                        .lock()
+                        .unwrap()
+                        .insert(dir.to_string(), kind);
+                    kind
+                })
+            }
         };
         clash::infrastructure::forge::forge_of(kind)
     }

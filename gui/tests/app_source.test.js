@@ -188,11 +188,14 @@ test("PR-identity errors recover in place instead of dead-ending", () => {
 
 test("a dismissed composer keeps the draft", () => {
   // Losing a paragraph to a stray Esc or backdrop click is the failure this
-  // guards; submitting clears it so the next round starts empty.
+  // guards; a recorded round clears it so the next one starts empty.
   assert.match(APP, /const wfDrafts = new Map\(\)/);
   assert.match(APP, /const dismiss = \(\) => \{\s*keepDraft\(\);/);
-  // Submitting clears the draft and resolves the composer's result object.
-  assert.match(APP, /wfDrafts\.delete\(key\);\s*done\(\{\s*note,/);
+  // Submitting keeps the draft: the backend can still refuse the round
+  // (item moved, diff unreadable), and the note must survive that.
+  assert.match(APP, /keepDraft\(\);\s*done\(\{\s*clearDraft: \(\) => wfDrafts\.delete\(key\),\s*note,/);
+  // Only a recorded round clears it.
+  assert.match(APP, /appliedKeys,\s*\}\);\s*req\.clearDraft\(\);/);
 });
 
 test("no dialog dismisses on a bare backdrop click", () => {

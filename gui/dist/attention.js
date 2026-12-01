@@ -103,14 +103,21 @@
   function workflowReasons(item) {
     const meta = (item && item.meta) || {};
     const out = [];
-    if (item && item.agentAlive === false) {
+    // A finished item asks nothing of you, and a stashed agent that can be
+    // resumed is not gone — the board's rule (wf-board.js).
+    const finished = ["done", "abandoned"].includes(meta.status);
+    if (item && item.agentAlive === false && !item.agentResumable && !finished) {
       out.push({ band: BAND.stalled, text: "agent session is gone — relaunch or end the round" });
     }
-    if (WF_DECISION_STATUSES.includes(meta.status)) {
+    // Not while a check run works the item: its outcome is what you decide on.
+    if (WF_DECISION_STATUSES.includes(meta.status) && !(item && item.run)) {
       out.push({ band: BAND.decision, text: "parked on your decision" });
     }
+    if (meta.status === "changes-requested") {
+      out.push({ band: BAND.decision, text: "change round recorded — launch it" });
+    }
     // Not on a finished item: its PRs no longer decide anything.
-    const red = ["done", "abandoned"].includes(meta.status) ? [] : ciFailingPrs(meta);
+    const red = finished ? [] : ciFailingPrs(meta);
     if (red.length) {
       const names = red.flatMap((pr) => pr.health.failing || []);
       out.push({
@@ -122,7 +129,7 @@
     }
     const decisions = decisionsReason(item);
     if (decisions) out.push({ band: BAND.decision, text: decisions });
-    const unanswered = unansweredCount(meta);
+    const unanswered = finished ? 0 : unansweredCount(meta);
     if (unanswered > 0) {
       out.push({
         band: BAND.prComments,

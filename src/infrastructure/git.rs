@@ -295,7 +295,8 @@ pub async fn commits_between(dir: &Path, from: &str, to: &str) -> Option<u64> {
         .ok()
 }
 
-/// `git worktree remove [--force] <path>` from `repo`, then a prune.
+/// `git worktree remove [--force] <path>` from `repo`. No prune: that would
+/// drop other items' records of worktrees whose folder is merely missing.
 #[allow(dead_code)]
 pub async fn worktree_remove(repo: &Path, path: &str, force: bool) -> Result<(), String> {
     let mut args = vec!["worktree", "remove"];
@@ -304,9 +305,7 @@ pub async fn worktree_remove(repo: &Path, path: &str, force: bool) -> Result<(),
     }
     args.push("--");
     args.push(path);
-    run_git(repo, &args).await?;
-    let _ = run_git(repo, &["worktree", "prune"]).await;
-    Ok(())
+    run_git(repo, &args).await.map(|_| ())
 }
 
 /// Delete local `branch` (`git branch -D`): squash merges leave a merged

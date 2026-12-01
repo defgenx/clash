@@ -150,7 +150,15 @@
           focus: "",
         };
       case "drift":
-        return { target: "drift", depth: "standard", publish: "local", prUrls: [], focus: "" };
+        // What the composer asked: depth, the PRs compared, and whether the
+        // findings are also posted. Never a verdict — that is a code review's.
+        return {
+          target: "drift",
+          depth: opts.depth === "deep" ? "deep" : "standard",
+          publish: opts.publish === "pr-comments" ? "pr-comments" : "local",
+          prUrls: urls,
+          focus: "",
+        };
       case "explain-plan":
       case "explain-diff": {
         const focus = String(opts.focus || "").trim();

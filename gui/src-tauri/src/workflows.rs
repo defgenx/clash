@@ -36,6 +36,22 @@ fn reload_meta(
     state.backend.load_workflow_meta(project, slug).map_err(e2s)
 }
 
+/// A refused launch that already created its worktree: record the checkout
+/// on the item as it is now, or the next launch trips over its own branch
+/// and cleanup never finds the folder. Best effort.
+fn record_created_worktree(
+    state: &GuiState,
+    project: &str,
+    slug: &str,
+    prepared: &clash::domain::workflow::WorkflowMeta,
+) {
+    if let Ok(mut now) = reload_meta(state, project, slug) {
+        now.worktree = prepared.worktree.clone();
+        now.branch = prepared.branch.clone();
+        let _ = state.backend.write_workflow_meta(project, slug, &now);
+    }
+}
+
 /// [`reload_meta`] for a command whose checks ran against status `seen`: an
 /// item that moved meanwhile is refused (`item-moved:`) rather than written
 /// over, since those checks no longer hold.
@@ -1456,6 +1472,18 @@ pub(crate) async fn workflow_request_changes(
         ));
     }
 
+    // The snapshot is this iteration's only record — freezing an empty
+    // `diff.patch` because `git diff` failed would silently erase what the
+    // human reviewed. Only a plan-parked item tolerates it: there may be no
+    // diffable worktree yet, and the plan (snapshotted below) is the artifact.
+    let diff = match workflow_diff_text(&state, &project, &slug, None).await {
+        Ok(d) => d,
+        Err(_) if meta.status == WorkflowStatus::PlanReview => String::new(),
+        Err(e) => return Err(format!("cannot freeze this iteration's diff: {}", e)),
+    };
+    let mut meta = fresh_meta(&state, &project, &slug, meta.status)?;
+    // Parked only once the round is certain: a refused request must not
+    // leave comments the agent contract skips.
     let park = park.unwrap_or_default();
     if !park.is_empty() {
         let mut file = state
@@ -1479,17 +1507,6 @@ pub(crate) async fn workflow_request_changes(
                 .map_err(e2s)?;
         }
     }
-
-    // The snapshot is this iteration's only record — freezing an empty
-    // `diff.patch` because `git diff` failed would silently erase what the
-    // human reviewed. Only a plan-parked item tolerates it: there may be no
-    // diffable worktree yet, and the plan (snapshotted below) is the artifact.
-    let diff = match workflow_diff_text(&state, &project, &slug, None).await {
-        Ok(d) => d,
-        Err(_) if meta.status == WorkflowStatus::PlanReview => String::new(),
-        Err(e) => return Err(format!("cannot freeze this iteration's diff: {}", e)),
-    };
-    let mut meta = fresh_meta(&state, &project, &slug, meta.status)?;
     let snapped = state
         .backend
         .snapshot_workflow_iteration(&project, &slug, &diff)
@@ -1772,6 +1789,47 @@ fn cleanup_list(
     (worktrees, branches)
 }
 
+/// [`cleanup_list`] minus what another open item owns, with a line for each
+/// thing kept: a shared branch name must not cost that item its work.
+fn cleanup_list_owned(
+    state: &GuiState,
+    project: &str,
+    slug: &str,
+    meta: &clash::domain::workflow::WorkflowMeta,
+    item_dir: &Path,
+) -> (Vec<RepoPath>, Vec<RepoPath>, Vec<String>) {
+    use clash::application::worktree_cleanup::owner_besides;
+    let (worktrees, branches) = cleanup_list(meta, slug, item_dir);
+    let items =
+        clash::infrastructure::worktree_cleanup::item_guards(&state.backend.workflows_dir());
+    let me = format!("{project}/{slug}");
+    let mut kept = Vec::new();
+    let worktrees = worktrees
+        .into_iter()
+        .filter(|(_, wt)| {
+            let path = clash::infrastructure::worktree_cleanup::resolved(wt);
+            match owner_besides(&items, &me, None, &path) {
+                Some(owner) => {
+                    kept.push(format!("worktree {wt} kept: {owner} uses it"));
+                    false
+                }
+                None => true,
+            }
+        })
+        .collect();
+    let branches = branches
+        .into_iter()
+        .filter(|(_, b)| match owner_besides(&items, &me, Some(b), "") {
+            Some(owner) => {
+                kept.push(format!("branch {b} kept: {owner} uses it"));
+                false
+            }
+            None => true,
+        })
+        .collect();
+    (worktrees, branches, kept)
+}
+
 /// One worktree removal would delete, with how many uncommitted paths it
 /// holds.
 #[derive(Debug, Clone, Default, serde::Serialize)]
@@ -1810,7 +1868,7 @@ pub(crate) async fn workflow_cleanup_preview(
         .load_workflow_meta(&project, &slug)
         .map_err(e2s)?;
     let item_dir = state.backend.workflows_dir().join(&project).join(&slug);
-    let (worktrees, branches) = cleanup_list(&meta, &slug, &item_dir);
+    let (worktrees, branches, _) = cleanup_list_owned(&state, &project, &slug, &meta, &item_dir);
     let mut out = CleanupPreview::default();
     for (_, wt) in worktrees.into_iter().filter(|(_, w)| Path::new(w).exists()) {
         let dirty = clash::infrastructure::git::dirty_count(Path::new(&wt)).await;
@@ -1955,8 +2013,8 @@ pub(crate) async fn remove_workflow_item(
         .load_workflow_meta(&project, &slug)
         .map_err(e2s)?;
     let item_dir = state.backend.workflows_dir().join(&project).join(&slug);
-    let (worktrees, branches) = cleanup_list(&meta, &slug, &item_dir);
-    let mut warnings = Vec::new();
+    let (worktrees, branches, mut warnings) =
+        cleanup_list_owned(&state, &project, &slug, &meta, &item_dir);
     if worktree {
         for (repo, wt) in worktrees.iter().filter(|(_, w)| Path::new(w).exists()) {
             clash::infrastructure::git::worktree_remove(Path::new(repo), wt, true)
@@ -2350,10 +2408,12 @@ pub(crate) async fn start_workflow_agent(
         }
         _ => meta.repo_path.clone(),
     };
+    let mut scoped = false;
     let waves_clause = match wave_scope {
         Some(WaveLaunch::Plan(plan, ordered)) => {
             if phase == "implement" {
                 record_wave_scope(&mut meta, &cwd, ordered).await;
+                scoped = true;
             }
             clash::application::waves::executor_clause(
                 &plan,
@@ -2392,8 +2452,25 @@ pub(crate) async fn start_workflow_agent(
     // Everything above may have awaited (a worktree checkout takes a minute):
     // carry this launch's own fields onto the file as it is now.
     let prepared = meta;
-    let mut meta = fresh_meta(&state, &project, &slug, prepared.status)?;
-    let rollback_waves = std::mem::replace(&mut meta.waves, prepared.waves);
+    let mut meta = match fresh_meta(&state, &project, &slug, prepared.status) {
+        Ok(m) => m,
+        Err(e) => {
+            // The worktree exists on disk: record it, or the next launch
+            // refuses its own branch and cleanup never finds the checkout.
+            if work_dir == clash::application::workflow::WorkDir::CreateWorktree {
+                record_created_worktree(&state, &project, &slug, &prepared);
+            }
+            return Err(e);
+        }
+    };
+    let rollback_waves = meta.waves.clone();
+    // Only this launch's own scope: a sign-off that landed meanwhile stays.
+    if scoped {
+        meta.waves.scope = prepared.waves.scope;
+        for (id, sha) in prepared.waves.starts {
+            meta.waves.starts.entry(id).or_insert(sha);
+        }
+    }
     meta.agent = prepared.agent;
     meta.worktree = prepared.worktree;
     meta.branch = prepared.branch;
@@ -3300,11 +3377,14 @@ pub(crate) async fn launch_review(
     // The item-wide total keeps climbing — it is what "Agent reviews (n)" and
     // the share summary count. The round's own number is per target.
     meta.review_round = meta.review_round.saturating_add(1);
-    clash::application::workflow::stamp_review_mark(
-        &mut meta,
-        review.target.as_str(),
-        review.round,
-    );
+    // Answering PR threads is not a review of this iteration's code.
+    if review.publish != clash::domain::workflow::ReviewPublish::RespondPrComments {
+        clash::application::workflow::stamp_review_mark(
+            &mut meta,
+            review.target.as_str(),
+            review.round,
+        );
+    }
     meta.review = Some(review.clone());
     if meta.status.can_transition_to(WorkflowStatus::Reviewing) {
         meta.status = WorkflowStatus::Reviewing;
@@ -4292,7 +4372,7 @@ pub(crate) async fn workflow_create_pr(
 
     let mut meta = reload_meta(&state, &project, &slug)?;
     merge_pr_view(&mut meta, &view);
-    if meta.status.can_transition_to(WorkflowStatus::PrDraft) {
+    if !meta.status.is_working() && meta.status.can_transition_to(WorkflowStatus::PrDraft) {
         meta.status = WorkflowStatus::PrDraft;
     }
     state
@@ -4448,11 +4528,17 @@ pub(crate) async fn refresh_workflow_pr(
                 return Err(forge_err(e));
             }
         };
-        changed |= merge_pr_view(&mut meta, &view);
-        if let (Some(n), Some(pr)) = (unanswered, meta.pr.as_mut()) {
-            if pr.unanswered_comments != Some(n) {
-                pr.unanswered_comments = Some(n);
-                changed = true;
+        // Only onto the PR that was asked about: one attached or replaced
+        // while gh answered keeps its record, and the next poll reads it.
+        let asked = primary.as_ref().map_or("", |p| p.url.as_str());
+        let now = meta.pr.as_ref().map_or("", |p| p.url.as_str());
+        if asked == now {
+            changed |= merge_pr_view(&mut meta, &view);
+            if let (Some(n), Some(pr)) = (unanswered, meta.pr.as_mut()) {
+                if pr.unanswered_comments != Some(n) {
+                    pr.unanswered_comments = Some(n);
+                    changed = true;
+                }
             }
         }
     }
@@ -4627,10 +4713,10 @@ fn plan_pr_jobs(
     let mut unresolved = Vec::new();
     for t in targets {
         let parsed = clash::infrastructure::gh::parse_pr_url(&t.url);
-        let number = if t.number > 0 {
-            t.number
-        } else {
-            parsed.as_ref().map(|(_, n)| *n).unwrap_or(0)
+        // The URL wins over the recorded number (see `recorded_pr_number`).
+        let number = match parsed.as_ref() {
+            Some((_, n)) if *n > 0 => *n,
+            _ => t.number,
         };
         if number == 0 {
             if t.primary {
@@ -4728,7 +4814,12 @@ pub(crate) async fn mark_workflow_pr_ready(
     }
     // Only the primary advances the item — the documented invariant that keeps
     // a five-repo item from reaching `pr-ready` on its smallest change.
-    if primary_flipped && meta.status.can_transition_to(WorkflowStatus::PrReady) {
+    // Never under a working agent: `reviewing → pr-ready` is the reviewer's
+    // hand-back edge, and taking it here would leave a live round unrecorded.
+    if primary_flipped
+        && !meta.status.is_working()
+        && meta.status.can_transition_to(WorkflowStatus::PrReady)
+    {
         meta.status = WorkflowStatus::PrReady;
     }
     state
@@ -4777,6 +4868,7 @@ pub(crate) async fn attach_workflow_pr(
     // it must never move an item BACKWARDS: re-attaching at `pr-ready` (whose
     // → pr-draft edge is legal) keeps the status.
     if meta.status != WorkflowStatus::PrReady
+        && !meta.status.is_working()
         && meta.status.can_transition_to(WorkflowStatus::PrDraft)
     {
         meta.status = WorkflowStatus::PrDraft;

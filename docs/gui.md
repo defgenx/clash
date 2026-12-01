@@ -403,7 +403,8 @@ has waited:
 1. sessions holding a tool-approval prompt;
 2. workflow agents that died mid-round;
 3. errored sessions;
-4. workflow items parked on a decision;
+4. workflow items parked on a decision, or with a change round recorded and
+   not launched (never one a check run is working, nor a finished item);
 5. workflow items whose open PR fails CI;
 6. PRs with open review threads;
 7. sessions waiting for your next message.

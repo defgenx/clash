@@ -105,13 +105,14 @@ fn ancestors(plan: &WavePlan, id: &str) -> BTreeSet<String> {
     out
 }
 
-/// An area as a path prefix: `./src/auth/**` → `src/auth`. Anything after a
-/// glob character is dropped, which can only widen the area — the safe side.
-/// Empty means the whole repository.
+/// An area as a path prefix: `./src/auth/**` → `src/auth`. The component
+/// holding a glob character is dropped with everything after it (`src/auth*`
+/// → `src`), which can only widen the area — the safe side. Empty means the
+/// whole repository.
 fn area_prefix(raw: &str) -> String {
     let s = raw.trim().trim_start_matches("./");
     let s = match s.find(['*', '?', '[', '{']) {
-        Some(i) => &s[..i],
+        Some(i) => s[..i].rfind('/').map_or("", |slash| &s[..slash]),
         None => s,
     };
     let s = s.trim_end_matches('/');
@@ -815,6 +816,10 @@ mod tests {
         assert!(!areas_overlap(&v(&["src/api"]), &v(&["src/apiv2"])));
         assert!(areas_overlap(&v(&["."]), &v(&["web"])));
         assert!(areas_overlap(&v(&["**/*.rs"]), &v(&["web"])));
+        // A glob inside a component widens to the folder holding it.
+        assert!(areas_overlap(&v(&["src/auth*"]), &v(&["src/authz/"])));
+        assert_eq!(area_prefix("src/auth/**"), "src/auth");
+        assert_eq!(area_prefix("*.md"), "");
     }
 
     #[test]

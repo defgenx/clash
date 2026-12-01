@@ -114,8 +114,29 @@ pub fn bytes(path: &Path) -> Option<u64> {
 /// sees (both frontends, and sessions started outside clash). Paths are
 /// [`resolved`], so they compare with git's spelling.
 pub fn guards(workflows_root: &Path, sessions: Vec<(String, String)>) -> Guards {
+    let mut g = Guards {
+        items: item_guards(workflows_root),
+        ..Guards::default()
+    };
+    let wild = crate::infrastructure::process_scan::gather_wild_processes(
+        &crate::infrastructure::process_scan::default_fd_probe(),
+    );
+    let found = wild
+        .into_iter()
+        .filter_map(|p| p.cwd.map(|cwd| (format!("pid {}", p.pid), cwd)));
+    g.sessions = sessions
+        .into_iter()
+        .chain(found)
+        .map(|(label, cwd)| (label, resolved(&cwd)))
+        .collect();
+    g
+}
+
+/// The open items' half of [`guards`]: `(project/slug, recorded worktree,
+/// branches)` for every item that is not done or abandoned. No process scan.
+pub fn item_guards(workflows_root: &Path) -> Vec<(String, Option<String>, Vec<String>)> {
     use crate::domain::workflow::{WorkflowMeta, WorkflowStatus};
-    let mut g = Guards::default();
+    let mut items = Vec::new();
     for project in std::fs::read_dir(workflows_root)
         .into_iter()
         .flatten()
@@ -146,21 +167,10 @@ pub fn guards(workflows_root: &Path, sessions: Vec<(String, String)>) -> Guards 
             let slug = item.file_name().to_string_lossy().into_owned();
             let branches = pure::item_branches(&meta, slug);
             let recorded = meta.worktree.as_deref().map(resolved);
-            g.items.push((key, recorded, branches));
+            items.push((key, recorded, branches));
         }
     }
-    let wild = crate::infrastructure::process_scan::gather_wild_processes(
-        &crate::infrastructure::process_scan::default_fd_probe(),
-    );
-    let found = wild
-        .into_iter()
-        .filter_map(|p| p.cwd.map(|cwd| (format!("pid {}", p.pid), cwd)));
-    g.sessions = sessions
-        .into_iter()
-        .chain(found)
-        .map(|(label, cwd)| (label, resolved(&cwd)))
-        .collect();
-    g
+    items
 }
 
 fn candidate(repo: &Path, w: &Worktree, guards: &Guards, measure: bool) -> Candidate {

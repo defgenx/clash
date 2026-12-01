@@ -63,7 +63,8 @@
     return rows;
   }
 
-  const TOKEN = /\w+|\s+|[^\w\s]/g;
+  // `u`: an astral character (an emoji) is one token, never half a pair.
+  const TOKEN = /\w+|\s+|[^\w\s]/gu;
   const MAX_TOKENS = 300;
 
   /// Which characters of an old/new line pair actually changed: `[old, new]`
