@@ -96,6 +96,10 @@ which repositories under `<dir>` the work changes, and name them in the plan
   so the branch name is the link: never use another one.
 - **Already in play** lists the repositories that already hold the item's
   branches, with their worktrees: continue there.
+- **Diff comments name their repository.** clash shows the item as one diff
+  of every repository, each file under its repository's folder name, so an
+  annotation's `file` is `<repo>/<path>`: the change goes in
+  `<dir>/<repo>-worktrees/<branch>/<path>`.
 - Git and PR rules below apply per repository, run inside its worktree. Every
   PR is opened from its worktree's branch and recorded per "Recording PRs".
 - A `plan` or `revise` phase reads the repositories' main checkouts and

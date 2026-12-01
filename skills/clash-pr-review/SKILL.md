@@ -493,6 +493,13 @@ annotation when the diff drifts. Put the grade at the start of `body`;
 `confidence` (`high`|`medium`|`low`) and `confidenceBasis` are required and
 stay out of `body` (clash shows them as a badge).
 
+**On a workspace item** (the kickoff carries `Repos:`), the item's diff is
+every repository's, each file under its repository's folder name: write
+`"file": "<repo>/<path>"`, exactly as the diff shows it. Posted as PR line
+comments, each finding goes to the PR of its own repository (the PR whose
+repository is `<repo>`), with the path inside that repository — without the
+`<repo>/` prefix. A finding whose repository has no PR stays local.
+
 **A linked PR's findings belong on that PR, not in `annotations.json`.** Its
 files are in another repository, so an annotation naming them anchors to
 nothing and lands in the orphan tray — visible, attached to nowhere. Post them

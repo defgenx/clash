@@ -377,7 +377,9 @@ count and its *Request changes* until clash rewrites it.
 ```
 
 Leave `lineContentHash` out — clash computes it and uses it to re-anchor your
-annotation when the diff drifts. Start `body` with
+annotation when the diff drifts. On a workspace item (kickoff `Repos:`), the
+diff holds every repository, each file under its repository's folder name:
+`file` is `<repo>/<path>`, exactly as the diff shows it. Start `body` with
 `DRIFT · <direction> · <grade> —` so the entry is legible in a diff view that
 shows no other context, and name the plan section it comes from: an annotation
 that cannot be traced back to the promise cannot be argued with. Set

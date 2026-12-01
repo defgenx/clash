@@ -17607,14 +17607,17 @@ const WF_DIFF_COLLAPSE_TOTAL = 20000;
 /// annotatable) and — multi-repo work — any linked PR's diff, fetched from
 /// the forge and **view-only**: annotations anchor to the item's diff, never
 /// to a repository clash has no checkout of.
-/// The Diff tab of a workspace item: one row per repository it touches, each
+/// Above a workspace item's diff: one row per repository it touches, each
 /// worktree opening in the diff viewer (its changes since it left the base).
-function renderWfRepoChanges(body, item) {
-  body.innerHTML = "";
+/// The diff below holds every repository, its files under the repository's
+/// name, and takes comments like any item's.
+function wfRepoStrip(item) {
+  const body = document.createElement("div");
+  body.className = "wf-repo-strip";
   const intro = document.createElement("p");
   intro.className = "hint";
   intro.textContent =
-    "This item's code is in several repositories. Open one repository's changes — line comments come in a later version.";
+    "This item's code is in several repositories: below, every file is under its repository's name, and comments work as anywhere. Open one repository in the diff viewer:";
   body.appendChild(intro);
   const base = (item.meta.base || "").trim() || "origin/HEAD";
   for (const r of item.repos) {
@@ -17647,6 +17650,7 @@ function renderWfRepoChanges(body, item) {
     }
     body.appendChild(row);
   }
+  return body;
 }
 
 async function renderWfDiffView(body, root, item, ts) {
@@ -17655,12 +17659,6 @@ async function renderWfDiffView(body, root, item, ts) {
   // A restored tab can point at a PR that has since been unlinked.
   if (ts.diffSource && !linkedPrs.some((p) => p.url === ts.diffSource)) ts.diffSource = null;
   const linkedView = !!ts.diffSource;
-  // A workspace item's code is in several repositories: each worktree opens
-  // in the diff viewer against the branch it came from.
-  if ((item.repos || []).length && !linkedView && ts.iteration == null && linkedPrs.length === 0) {
-    renderWfRepoChanges(body, item);
-    return;
-  }
   body.innerHTML = "<p class='hint'>loading diff…</p>";
   let text = "";
   let anchored = [];
@@ -17685,6 +17683,8 @@ async function renderWfDiffView(body, root, item, ts) {
     return;
   }
   body.innerHTML = "";
+  // A workspace item: the repositories in play, above their combined diff.
+  if ((item.repos || []).length && !linkedView && ts.iteration == null) body.appendChild(wfRepoStrip(item));
 
   // Header controls: source/iteration switcher + unresolved count.
   const head = document.createElement("div");

@@ -487,6 +487,97 @@ fn count_changes(lines: &[DiffLine], start: usize, end: usize) -> (usize, usize)
     (additions, deletions)
 }
 
+/// `diff` with every file path under `prefix/`, so one repository's diff
+/// can sit beside another's in a workspace item's combined diff. Only header
+/// lines are touched — inside a hunk, `--- x` is a removed line of content.
+/// GUI-only (workspace items), hence unused in the TUI binary.
+#[allow(dead_code)]
+pub fn prefix_diff_paths(diff: &str, prefix: &str) -> String {
+    let p = prefix.trim_matches('/');
+    let side = |path: &str, side: &str| match path.strip_prefix(side) {
+        Some(rest) => format!("{side}{p}/{rest}"),
+        None if path == "/dev/null" => path.to_string(),
+        None => format!("{p}/{path}"),
+    };
+    let mut out = String::with_capacity(diff.len() + 64);
+    let mut in_hunk = false;
+    for line in diff.split_inclusive('\n') {
+        let body = line.trim_end_matches(['\n', '\r']);
+        let end = &line[body.len()..];
+        let rewritten = if let Some(rest) = body.strip_prefix("diff --git ") {
+            in_hunk = false;
+            // `a/<x> b/<y>`: split on the ` b/` that starts the second path.
+            rest.find(" b/").map(|i| {
+                format!(
+                    "diff --git {} {}",
+                    side(&rest[..i], "a/"),
+                    side(&rest[i + 1..], "b/")
+                )
+            })
+        } else if body.starts_with("@@") {
+            in_hunk = true;
+            None
+        } else if in_hunk {
+            None
+        } else if let Some(x) = body.strip_prefix("--- ") {
+            Some(format!("--- {}", side(x, "a/")))
+        } else if let Some(x) = body.strip_prefix("+++ ") {
+            Some(format!("+++ {}", side(x, "b/")))
+        } else {
+            ["rename from ", "rename to ", "copy from ", "copy to "]
+                .iter()
+                .find_map(|k| body.strip_prefix(k).map(|x| format!("{k}{p}/{x}")))
+        };
+        match rewritten {
+            Some(r) => {
+                out.push_str(&r);
+                out.push_str(end);
+            }
+            None => out.push_str(line),
+        }
+    }
+    out
+}
+
+#[cfg(test)]
+mod prefix_tests {
+    use super::*;
+
+    #[test]
+    fn a_repositorys_diff_lands_under_its_name_and_hunks_are_untouched() {
+        let diff = "diff --git a/src/q.sql b/src/q.sql\nindex 1..2 100644\n--- a/src/q.sql\n+++ b/src/q.sql\n@@ -1,2 +1,2 @@\n--- drop index\n+++ keep\n";
+        let out = prefix_diff_paths(diff, "api");
+        assert_eq!(
+            out,
+            "diff --git a/api/src/q.sql b/api/src/q.sql\nindex 1..2 100644\n--- a/api/src/q.sql\n+++ b/api/src/q.sql\n@@ -1,2 +1,2 @@\n--- drop index\n+++ keep\n"
+        );
+        let parsed = parse_diff(&out);
+        assert_eq!(parsed.files[0].new_path, "api/src/q.sql");
+        assert_eq!(parsed.files[0].hunks[0].lines.len(), 2);
+    }
+
+    #[test]
+    fn new_deleted_and_renamed_files_keep_their_shape() {
+        let new = "diff --git a/n.rs b/n.rs\nnew file mode 100644\n--- /dev/null\n+++ b/n.rs\n@@ -0,0 +1 @@\n+x\n";
+        let out = prefix_diff_paths(new, "web/");
+        assert!(out.contains("--- /dev/null\n+++ b/web/n.rs\n"), "{out}");
+        let renamed = "diff --git a/old name.rs b/new name.rs\nsimilarity index 90%\nrename from old name.rs\nrename to new name.rs\n";
+        let out = prefix_diff_paths(renamed, "web");
+        assert!(
+            out.starts_with("diff --git a/web/old name.rs b/web/new name.rs\n"),
+            "{out}"
+        );
+        assert!(out.contains("rename from web/old name.rs\nrename to web/new name.rs\n"));
+        let parsed = parse_diff(&out);
+        assert_eq!(
+            parsed.files[0].renamed_from.as_deref(),
+            Some("web/old name.rs")
+        );
+        // CRLF line ends are kept.
+        assert!(prefix_diff_paths("--- a/x\r\n", "r").ends_with("--- a/r/x\r\n"));
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

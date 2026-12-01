@@ -550,6 +550,10 @@ pub(crate) async fn workflow_diff_text(
         .backend
         .load_workflow_meta(project, slug)
         .map_err(e2s)?;
+    if clash::infrastructure::workspace::is_workspace_home(&meta.repo_path) {
+        let item_dir = state.backend.workflows_dir().join(project).join(slug);
+        return workspace_diff_text(&meta, slug, &item_dir).await;
+    }
     // The item's diff lives in its own checkout: its worktree, or the repo
     // itself when the item works in place. Before either exists (a plan not
     // yet implemented) or in a directory git doesn't know, there is nothing
@@ -588,6 +592,53 @@ pub(crate) async fn workflow_diff_text(
         &clash::infrastructure::git::DiffBase::MergeBase(base),
     )
     .await
+}
+
+/// A workspace item's diff: every repository's worktree from its merge base,
+/// its paths under the repository's name (`api/src/x.rs`), so the one diff
+/// view, its comments and the iteration snapshots cover every repository.
+/// The branch that stands for a repository is the most advanced one the item
+/// owns there (`workspace::pick_worktree`). A repository whose diff fails
+/// fails the whole: a partial diff would be frozen as what was reviewed.
+async fn workspace_diff_text(
+    meta: &clash::domain::workflow::WorkflowMeta,
+    slug: &str,
+    item_dir: &Path,
+) -> Result<String, String> {
+    let branch = item_branch(meta, slug);
+    let wave = |id: &String| clash::application::waves::wave_branch(&branch, id);
+    let mut preferred: Vec<String> = meta.waves.scope.iter().rev().map(wave).collect();
+    if let Some(Ok(plan)) = load_wave_plan(item_dir) {
+        preferred.extend(plan.waves.iter().rev().map(|w| wave(&w.id)));
+    }
+    preferred.push(branch.clone());
+    let mut repos = item_repos(meta, slug, item_dir);
+    repos.sort_by(|a, b| a.name.cmp(&b.name));
+    let mut out = String::new();
+    for r in &repos {
+        let Some(wt) = clash::application::workspace::pick_worktree(&r.worktrees, &preferred)
+        else {
+            continue;
+        };
+        if !Path::new(&wt.path).is_dir() {
+            continue;
+        }
+        let base = match meta.base.trim() {
+            "" => crate::origin_default_branch(&wt.path).await,
+            b => b.to_string(),
+        };
+        let diff = clash::infrastructure::git::git_diff(
+            Path::new(&wt.path),
+            &clash::infrastructure::git::DiffBase::MergeBase(base),
+        )
+        .await
+        .map_err(|e| format!("{}: {e}", r.name))?;
+        out.push_str(&clash::application::diff::prefix_diff_paths(&diff, &r.name));
+        if !out.is_empty() && !out.ends_with('\n') {
+            out.push('\n');
+        }
+    }
+    Ok(out)
 }
 
 /// Raw unified diff for the item (live or a history iteration).
@@ -6260,6 +6311,67 @@ pub(crate) fn workflow_run_reset_autopilot(
         .backend
         .write_workflow_run(&project, &slug, &run)
         .map_err(e2s)
+}
+
+#[cfg(test)]
+mod workspace_diff_tests {
+    use super::workspace_diff_text;
+    use std::path::Path;
+    use std::process::Command;
+
+    fn git(dir: &Path, args: &[&str]) {
+        let ok = Command::new("git")
+            .args([
+                "-c",
+                "user.email=t@t",
+                "-c",
+                "user.name=t",
+                "-c",
+                "init.defaultBranch=main",
+            ])
+            .args(args)
+            .current_dir(dir)
+            .output()
+            .map(|o| o.status.success())
+            .unwrap_or(false);
+        assert!(ok, "git {args:?} in {}", dir.display());
+    }
+
+    /// Two repositories of a workspace, each with a worktree on the item's
+    /// branch: one diff, each file under its repository's name.
+    #[tokio::test]
+    async fn a_workspace_items_diff_covers_every_repository_under_its_name() {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let ws = std::env::temp_dir().join(format!("clash-ws-{nanos}"));
+        for (repo, file) in [("api", "src/auth.rs"), ("web", "app.ts")] {
+            let main = ws.join(repo);
+            std::fs::create_dir_all(main.join(Path::new(file).parent().unwrap())).unwrap();
+            git(&main, &["init", "-q"]);
+            std::fs::write(main.join(file), "one\n").unwrap();
+            git(&main, &["add", "."]);
+            git(&main, &["commit", "-q", "-m", "init"]);
+            let wt = format!("../{repo}-worktrees/fix");
+            git(&main, &["worktree", "add", "-q", "-b", "fix", &wt]);
+            std::fs::write(ws.join(format!("{repo}-worktrees/fix")).join(file), "two\n").unwrap();
+        }
+        let meta = clash::domain::workflow::WorkflowMeta {
+            repo_path: ws.to_string_lossy().into_owned(),
+            branch: "fix".into(),
+            base: "main".into(),
+            ..Default::default()
+        };
+        let item_dir = ws.join("item");
+        let diff = workspace_diff_text(&meta, "fix", &item_dir).await.unwrap();
+        let parsed = clash::application::diff::parse_diff(&diff);
+        let files: Vec<_> = parsed.files.iter().map(|f| f.new_path.as_str()).collect();
+        assert_eq!(files, ["api/src/auth.rs", "web/app.ts"]);
+        // Uncommitted work in the worktree counts, as in a one-repo item.
+        assert!(diff.contains("+two"));
+        let _ = std::fs::remove_dir_all(&ws);
+    }
 }
 
 #[cfg(test)]

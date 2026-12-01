@@ -5,7 +5,21 @@
 //! leaves on disk and the kickoff field. Full rules: `docs/workflows.md` →
 //! *Workspace items*.
 
-use crate::domain::workflow::ItemRepo;
+use crate::domain::workflow::{ItemRepo, RepoWorktree};
+
+/// The worktree that stands for the item in one repository: the first
+/// branch of `preferred` (most advanced first — the waves in scope, then the
+/// later waves, then the item's own branch) checked out there, else the
+/// repository's first worktree.
+pub fn pick_worktree<'a>(
+    worktrees: &'a [RepoWorktree],
+    preferred: &[String],
+) -> Option<&'a RepoWorktree> {
+    preferred
+        .iter()
+        .find_map(|b| worktrees.iter().find(|w| &w.branch == b))
+        .or_else(|| worktrees.first())
+}
 
 /// `ref: refs/heads/<branch>` (a `HEAD` file) → the branch.
 pub fn parse_head_ref(content: &str) -> Option<String> {
@@ -83,7 +97,8 @@ pub fn workspace_clause(workspace: &str, branch: &str, repos: &[ItemRepo]) -> St
          In each one, work in the worktree `{}` on branch `{branch}` (a wave works on its wave branch, \
          in `<repo>-worktrees/<wave branch>`), created from the repository's default branch when missing \
          (`git -C {ws}/<repo> worktree add ../<repo>-worktrees/{branch} -b {branch} origin/<default>`); \
-         never commit in a repository's main checkout.",
+         never commit in a repository's main checkout. Diff comments name files `<repo>/<path>` \
+         (the repository's folder name, then the path inside it).",
         worktree_path(ws, "<repo>", branch)
     );
     if !repos.is_empty() {
@@ -142,6 +157,42 @@ pub fn setup_clause(repos: &[(String, Vec<String>)], workspace: bool) -> String 
         );
     }
     out
+}
+
+#[cfg(test)]
+mod pick_tests {
+    use super::*;
+
+    #[test]
+    fn the_most_advanced_branch_stands_for_the_repository() {
+        let wt = |b: &str| RepoWorktree {
+            path: format!("/ws/api-worktrees/{b}"),
+            branch: b.into(),
+        };
+        let all = vec![wt("fix"), wt("fix-w1"), wt("fix-w2")];
+        let pref = |xs: &[&str]| xs.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        assert_eq!(
+            pick_worktree(&all, &pref(&["fix-w2", "fix-w1", "fix"]))
+                .unwrap()
+                .branch,
+            "fix-w2"
+        );
+        // A repository the later wave does not touch keeps the earlier one.
+        let some = vec![wt("fix"), wt("fix-w1")];
+        assert_eq!(
+            pick_worktree(&some, &pref(&["fix-w2", "fix-w1", "fix"]))
+                .unwrap()
+                .branch,
+            "fix-w1"
+        );
+        // A branch nobody named still counts: the item owns it.
+        let other = vec![wt("PROJ-12-api")];
+        assert_eq!(
+            pick_worktree(&other, &pref(&["fix"])).unwrap().branch,
+            "PROJ-12-api"
+        );
+        assert!(pick_worktree(&[], &pref(&["fix"])).is_none());
+    }
 }
 
 #[cfg(test)]

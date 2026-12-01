@@ -1383,9 +1383,22 @@ commit in a main checkout — and the repositories already in play.
   branch or a worktree), or when its origin is the repository of one of the
   item's PRs. The answer is `WorkflowItem.repos` (`ItemRepo`: name, path,
   origin, worktrees, branches).
-- **Diff tab:** one row per repository, each worktree opening in the diff
-  viewer against `meta.base` (else `origin/HEAD`) from the merge base. Line
-  comments across repositories are not there yet.
+- **One diff, every repository.** The item's diff (`workflow_diff_text`) is
+  each repository's worktree diffed from its merge base with `meta.base`
+  (else its `origin/HEAD`), its paths under the repository's folder name
+  (`api/src/auth.rs`, the pure `diff::prefix_diff_paths`), concatenated in
+  name order. A repository with several of the item's worktrees (waves) is
+  represented by the most advanced one (`workspace::pick_worktree`: the waves
+  in scope, then later waves, then the item's branch). Everything built on
+  the item's diff therefore covers every repository: the Diff tab with its
+  comments, re-anchoring, the iteration snapshots, the timeline and *Request
+  changes*. A repository whose `git diff` fails fails the whole diff, so a
+  partial one is never frozen as what was reviewed.
+- **A comment names its repository** by the first segment of its `file`:
+  `<repo>/<path>`. The `Repos:` kickoff field says so, the executor edits
+  `<workspace>/<repo>-worktrees/<branch>/<path>`, and a reviewer posting line
+  comments sends each to the PR of its own repository, with the path inside
+  it. A strip above the diff still opens each repository in the diff viewer.
 - **PRs** are opened by the agent, one per repository (and per wave): clash's
   own *Create draft PR* refuses a workspace item (`workspace-item:`) and the
   button launches the `pr` phase instead.

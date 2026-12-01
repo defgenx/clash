@@ -5248,6 +5248,7 @@ a.wf-wave-ticket.wf-chip:hover { --chip: var(--accent); }
 }
 
 /* Workspace items: one row per repository the item touches. */
+.wf-repo-strip { margin-bottom: 10px; }
 .wf-repo-row {
   display: flex;
   align-items: center;
