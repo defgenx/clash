@@ -149,12 +149,11 @@ pub fn item_branches(meta: &crate::domain::workflow::WorkflowMeta, slug: String)
     out
 }
 
-/// Pure: whether an item owning `branches` uses a worktree on `branch` at
-/// `path` — its own branch or a wave branch of it, checked out there or
-/// named after it.
 /// The open item other than `me` (`project/slug`) that owns a worktree path
 /// or a branch name, if any: two items can share a branch name (slugs are
 /// unique per project only), and removing one must not delete the other's.
+/// Names match **exactly** — `items` lists every wave branch, so `fix` does
+/// not claim `fix-login` the way the cleanup verdict's prefix rule would.
 /// GUI-only (item removal), hence unused in the TUI binary.
 #[allow(dead_code)]
 pub fn owner_besides<'a>(
@@ -163,16 +162,23 @@ pub fn owner_besides<'a>(
     branch: Option<&str>,
     path: &str,
 ) -> Option<&'a str> {
+    let dir = Path::new(path).file_name().and_then(|n| n.to_str());
     items
         .iter()
         .filter(|(label, _, _)| label != me)
         .find(|(_, recorded, branches)| {
             let at = !path.is_empty() && recorded.as_deref().is_some_and(|r| path_within(path, r));
-            at || item_owns(branches, branch, path)
+            let named = |name: Option<&str>| {
+                name.is_some_and(|n| branches.iter().any(|b| !b.is_empty() && b == n))
+            };
+            at || named(branch) || named(dir)
         })
         .map(|(label, _, _)| label.as_str())
 }
 
+/// Pure: whether an item owning `branches` uses a worktree on `branch` at
+/// `path` — its own branch or a wave branch of it, checked out there or
+/// named after it.
 fn item_owns(branches: &[String], branch: Option<&str>, path: &str) -> bool {
     let dir = Path::new(path)
         .file_name()
@@ -435,6 +441,21 @@ prunable gitdir file points to non-existent location
                 vec!["fix".to_string()],
             ),
         ];
+        // A wave branch is owned when it is listed, and only then.
+        let waved = vec![(
+            "api/fix".to_string(),
+            None,
+            vec!["fix".into(), "fix-w2".into()],
+        )];
+        assert_eq!(
+            owner_besides(&waved, "web/x", Some("fix-w2"), ""),
+            Some("api/fix")
+        );
+        // A longer name is somebody else's: `fix` does not own `fix-login`.
+        assert_eq!(
+            owner_besides(&items, "web/fix", Some("fix-login"), ""),
+            None
+        );
         // Same branch name in two projects: each is the other's.
         assert_eq!(
             owner_besides(&items, "web/fix", Some("fix"), ""),

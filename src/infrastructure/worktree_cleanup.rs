@@ -165,7 +165,24 @@ pub fn item_guards(workflows_root: &Path) -> Vec<(String, Option<String>, Vec<St
                 item.file_name().to_string_lossy()
             );
             let slug = item.file_name().to_string_lossy().into_owned();
-            let branches = pure::item_branches(&meta, slug);
+            let mut branches = pure::item_branches(&meta, slug.clone());
+            // Its wave branches by name, so ownership can match exactly.
+            if let Some(plan) = std::fs::read_to_string(
+                item.path()
+                    .join(crate::infrastructure::fs::workflows::WAVES_FILE),
+            )
+            .ok()
+            .and_then(|raw| crate::application::waves::parse_wave_plan(&raw).ok())
+            {
+                let base = if meta.branch.trim().is_empty() {
+                    slug
+                } else {
+                    meta.branch.clone()
+                };
+                for w in &plan.waves {
+                    branches.push(crate::application::waves::wave_branch(&base, &w.id));
+                }
+            }
             let recorded = meta.worktree.as_deref().map(resolved);
             items.push((key, recorded, branches));
         }
