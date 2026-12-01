@@ -1043,28 +1043,58 @@ pub fn changed_plan_items(root: &Path, paths: &[PathBuf]) -> Vec<(String, String
         if path.file_name().and_then(|n| n.to_str()) != Some(PLAN_FILE) {
             continue;
         }
-        let Some(rel) = [Some(root), canonical.as_deref()]
-            .into_iter()
-            .flatten()
-            .find_map(|base| path.strip_prefix(base).ok())
-        else {
+        let Some(parts) = rel_parts(root, canonical.as_deref(), path) else {
             continue;
         };
-        let parts: Vec<&str> = rel
-            .components()
-            .filter_map(|c| c.as_os_str().to_str())
-            .collect();
         // Exactly `<project>/<slug>/plan.md` — a plan.md nested anywhere else
         // (a history snapshot, a stray copy) is not an item's live plan.
         if parts.len() != 3 {
             continue;
         }
-        let pair = (parts[0].to_string(), parts[1].to_string());
+        let pair = (parts[0].clone(), parts[1].clone());
         if !out.contains(&pair) {
             out.push(pair);
         }
     }
     out
+}
+
+/// The items a watcher batch touched, as `project/slug` keys in first-seen
+/// order, and whether anything in it is not inside one item (a project
+/// folder created or removed, a path outside the root) — which the GUI must
+/// treat as "everything may have changed". Same symlink tolerance as
+/// [`changed_plan_items`].
+pub fn changed_items(root: &Path, paths: &[PathBuf]) -> (Vec<String>, bool) {
+    let canonical = std::fs::canonicalize(root).ok();
+    let mut items: Vec<String> = Vec::new();
+    let mut other = false;
+    for path in paths {
+        match rel_parts(root, canonical.as_deref(), path) {
+            Some(parts) if parts.len() >= 2 => {
+                let key = format!("{}/{}", parts[0], parts[1]);
+                if !items.contains(&key) {
+                    items.push(key);
+                }
+            }
+            _ => other = true,
+        }
+    }
+    (items, other)
+}
+
+/// `path`'s components under `root` (or its canonical spelling), or `None`
+/// when it is outside both.
+fn rel_parts(root: &Path, canonical: Option<&Path>, path: &Path) -> Option<Vec<String>> {
+    let rel = [Some(root), canonical]
+        .into_iter()
+        .flatten()
+        .find_map(|base| path.strip_prefix(base).ok())?;
+    Some(
+        rel.components()
+            .filter_map(|c| c.as_os_str().to_str())
+            .map(str::to_string)
+            .collect(),
+    )
 }
 
 /// Recorded revisions of `plan.md`, oldest first. Empty when nothing has been
@@ -1662,6 +1692,21 @@ mod tests {
             ]
         );
         assert!(changed_plan_items(&root, &[]).is_empty());
+        let (items, other) = changed_items(
+            &root,
+            &[
+                root.join("p/a/meta.json"),
+                root.join("p/a/history/001/plan.md"),
+                root.join("p/b/annotations.json"),
+            ],
+        );
+        assert_eq!(
+            (items, other),
+            (vec!["p/a".to_string(), "p/b".to_string()], false)
+        );
+        // A project folder itself, or a stray path, may touch anything.
+        assert!(changed_items(&root, &[root.join("p")]).1);
+        assert!(changed_items(&root, &[PathBuf::from("/elsewhere/x")]).1);
     }
 
     #[test]

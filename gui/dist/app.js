@@ -18988,9 +18988,12 @@ $("wf-skills-btn").onclick = (e) => {
 // workflow tabs. The rebuild refetches only the active sub-view's data
 // (buildWorkflowView is sub-view-scoped), so an agent write burst never
 // spawns git subprocesses for invisible diffs.
-listen("workflows-changed", async () => {
+listen("workflows-changed", async (ev) => {
   await refreshWorkflows();
-  rebuildOpenWorkflowTabs();
+  // Only the items this batch touched; an unscoped event (clash's own emit,
+  // or a path naming no item) rebuilds every open view.
+  const p = ev && ev.payload;
+  rebuildOpenWorkflowTabs(p && !p.all && Array.isArray(p.items) ? new Set(p.items) : null);
 });
 
 /// When clash itself last wrote an item's meta. The watcher can't tell our
@@ -19006,9 +19009,11 @@ let wfSelfWriteAt = 0;
 /// screen rebuild now; the rest are marked and rebuild when `renderPanes`
 /// shows them — re-rendering hidden tabs (markdown, diff highlighting,
 /// mermaid, explanation iframes) on every file change was pure churn.
-function rebuildOpenWorkflowTabs() {
+function rebuildOpenWorkflowTabs(only = null) {
   for (const [key, entry] of state.open) {
     if (key !== "view:wfboard" && key !== "view:wfprs" && !key.startsWith("view:workflow:")) continue;
+    // The board and the PR dashboard span every item; an item tab only its own.
+    if (only && key.startsWith("view:workflow:") && !only.has(key.slice("view:workflow:".length))) continue;
     if (entry.el.isConnected) rebuildViewTab(key, entry);
     else entry.rebuildWhenShown = true;
   }

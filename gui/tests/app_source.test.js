@@ -235,7 +235,7 @@ test("a workflow tab rebuild never lands on a field being edited", () => {
   // replaces the tab's DOM, so it must defer while anything on the tab is
   // being typed into — not just the comment composer, which was the only
   // protected surface while ⚙ Settings shipped its first text fields.
-  const guard = APP.slice(APP.indexOf("function rebuildOpenWorkflowTabs()"));
+  const guard = APP.slice(APP.indexOf("function rebuildOpenWorkflowTabs("));
   assert.match(guard, /active\.tagName === "TEXTAREA"/);
   assert.match(guard, /composer\.contains\(active\)/);
   // Our own save echoing back is not "changed on disk".
@@ -1347,6 +1347,11 @@ test("a repaint that changes nothing leaves the panes mounted, and hidden workfl
   assert.match(rp, /rebuildWhenShown[\s\S]*rebuildViewTab\(p, e\)/);
   const rebuild = extractFunction(APP, "rebuildOpenWorkflowTabs");
   assert.match(rebuild, /if \(entry\.el\.isConnected\) rebuildViewTab\(key, entry\);\s*else entry\.rebuildWhenShown = true;/);
+
+  // A scoped watcher event rebuilds only the items it names (plus the
+  // board and the PR dashboard, which span every item).
+  assert.match(rebuild, /only && key\.startsWith\("view:workflow:"\) && !only\.has\(/);
+  assert.match(APP, /listen\("workflows-changed", async \(ev\) => \{[\s\S]*?new Set\(p\.items\)/);
 });
 
 test("every item can be discussed, and a discussion is a session, not a round", () => {

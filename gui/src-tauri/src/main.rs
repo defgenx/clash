@@ -1755,7 +1755,16 @@ fn rebuild_watcher(app: &tauri::AppHandle) {
                     ) {
                         let _ = state.backend.record_workflow_plan_version(&project, &slug);
                     }
-                    let _ = handle.emit("workflows-changed", ());
+                    // Scoped, so one agent's write rebuilds only its item's
+                    // tab; `all` when a path names no single item.
+                    let (items, all) = clash::infrastructure::fs::workflows::changed_items(
+                        &state.backend.workflows_dir(),
+                        &paths,
+                    );
+                    let _ = handle.emit(
+                        "workflows-changed",
+                        serde_json::json!({ "items": items, "all": all }),
+                    );
                 }
                 WatchRoot::Config => {
                     // Only config.toml itself is a reload: the advisory lock and
