@@ -74,6 +74,9 @@ function stubEl(tag = "div") {
           "scrollIntoView",
           "setSelectionRange",
           "dispatchEvent",
+          "insertBefore",
+          "replaceChildren",
+          "select",
         ].includes(p)
       )
         return () => {};

@@ -4539,6 +4539,9 @@ function buildDiffFile(v, f) {
   action("copy", "Copy path", () => copyText(path, "path"));
   if (status !== "deleted") {
     action("file", "Open the file", () => openFilePreview(abs, { keep: true }));
+    action("check", "Edit here — or double-click any line to edit it", () =>
+      openFilePreview(abs, { edit: true, line: firstChangedLine(f) })
+    );
     action("pencil", "Open in an editor…", (ev) => openScratchInEditor({ title: path, path: abs }, ev.clientX, ev.clientY));
   }
   if (v.top && !v.embedded) action("history", "Show history", () => openFileHistory(v.top, path));
@@ -4549,8 +4552,31 @@ function buildDiffFile(v, f) {
     card.replaceWith(fresh);
   };
   card.appendChild(head);
-  if (!collapsed) card.appendChild(buildDiffFileBody(f, status));
+  if (!collapsed) {
+    const fileBody = buildDiffFileBody(f, status);
+    // Double-click a line: the file opens in the editor at that line.
+    if (status !== "deleted") {
+      fileBody.title = "Double-click a line to edit it here";
+      fileBody.ondblclick = (ev) => {
+        const row = ev.target.closest && ev.target.closest("[data-ln]");
+        if (!row) return;
+        ev.preventDefault();
+        window.getSelection?.()?.removeAllRanges();
+        openFilePreview(abs, { edit: true, line: Number(row.dataset.ln) });
+      };
+    }
+    card.appendChild(fileBody);
+  }
   return card;
+}
+
+/// The first changed line of a file diff, in the current file.
+function firstChangedLine(f) {
+  for (const h of f.hunks || []) {
+    const k = h.lines.findIndex((l) => l.kind !== "ctx");
+    if (k >= 0) return DiffView.editLineFor(h.lines, k);
+  }
+  return 1;
 }
 
 /// A file's hunks in the current layout, word changes marked. Rows that start
@@ -4584,7 +4610,7 @@ function buildDiffFileBody(f, status) {
         const start = l.kind !== "ctx" && (k === 0 || h.lines[k - 1].kind === "ctx");
         const sign = l.kind === "add" ? "+" : l.kind === "del" ? "−" : " ";
         html.push(
-          `<div class="dv-row ${l.kind}${start ? " dv-start" : ""}">${num(l.oldNo)}${num(l.newNo)}<span class="dv-sign">${sign}</span><span class="dv-code">${text(k)}</span></div>`
+          `<div class="dv-row ${l.kind}${start ? " dv-start" : ""}" data-ln="${DiffView.editLineFor(h.lines, k)}">${num(l.oldNo)}${num(l.newNo)}<span class="dv-sign">${sign}</span><span class="dv-code">${text(k)}</span></div>`
         );
       });
     } else {
@@ -4595,7 +4621,7 @@ function buildDiffFileBody(f, status) {
           if (k === null) return `<div class="dv-half empty"><span class="dv-ln"></span><span class="dv-code"></span></div>`;
           const l = h.lines[k];
           const kind = ctx ? "ctx" : l.kind;
-          return `<div class="dv-half ${kind}">${num(side === "old" ? l.oldNo : l.newNo)}<span class="dv-code">${text(k)}</span></div>`;
+          return `<div class="dv-half ${kind}" data-ln="${DiffView.editLineFor(h.lines, k)}">${num(side === "old" ? l.oldNo : l.newNo)}<span class="dv-code">${text(k)}</span></div>`;
         };
         html.push(
           `<div class="dv-row split${!ctx && prevCtx ? " dv-start" : ""}">${half(r.left, "old")}${half(r.right, "new")}</div>`
@@ -5767,24 +5793,30 @@ async function openScratchInEditor(note, x, y) {
   } catch (e) {
     console.error("detect_editors failed:", e);
   }
+  // clash's own editor first: it needs nothing installed, and it is where
+  // every other picker (Files, diff viewer, skills) lands by default.
+  const here = {
+    label: "Edit here, in clash",
+    hint: "Opens in a tab beside the session, with syntax colours — ⌘S saves",
+    icon: "pencil",
+    action: () => openFilePreview(note.path, { edit: true }),
+  };
   if (!editors.length) {
-    uiAlert(
-      "No editors detected. Install a terminal editor (vim, nano) or a GUI editor (VS Code, Cursor, Zed)."
-    );
+    here.action();
     return;
   }
   const px = typeof x === "number" ? x : 220;
   const py = typeof y === "number" ? y : 220;
-  showContextMenu(
-    px,
-    py,
-    editors.map((ed) => ({
+  showContextMenu(px, py, [
+    here,
+    null,
+    ...editors.map((ed) => ({
       label: ed.label,
       hint: ed.description,
       icon: ed.value.startsWith("terminal:") ? "terminal" : "external-link",
       action: () => launchScratchEditor(note, ed.value),
-    }))
-  );
+    })),
+  ]);
 }
 
 /// Launch the chosen editor on a scratch file. Terminal editors get an in-app
@@ -6428,7 +6460,7 @@ function openFilePreview(abs, opts = {}) {
     }
   }
   openViewTab(key, `▤ ${name}`, (el) =>
-    renderFilePreview(el, abs, { blame: !!opts.blame, edit: !!opts.edit })
+    renderFilePreview(el, abs, { blame: !!opts.blame, edit: !!opts.edit, line: opts.line })
   );
   const entry = state.open.get(key);
   entry.transient = opts.keep || opts.edit ? false : entry.transient ?? true;
@@ -6484,6 +6516,7 @@ async function renderFilePreview(el, abs, opts = {}) {
   const entry = state.open.get(key);
   // Unsaved edits live on the tab, so a rebuild of it returns to the editor.
   if (entry && entry.edit) {
+    if (opts.line) entry.edit.start = entry.edit.end = gotoOffset(entry.edit.text, String(opts.line));
     renderFileEditor(el, abs, entry);
     return;
   }
@@ -6500,15 +6533,16 @@ async function renderFilePreview(el, abs, opts = {}) {
   if (opts.edit && entry) {
     if (!blocked) {
       const text = toEditorText(p.text);
+      const at = opts.line ? gotoOffset(text, String(opts.line)) : 0;
       entry.edit = {
         text,
         base: text,
         stamp: p.stamp,
         eol: eolOf(p.text || ""),
         indent: detectIndent(text),
-        history: createHistory({ text, start: 0, end: 0 }),
-        start: 0,
-        end: 0,
+        history: createHistory({ text, start: at, end: at }),
+        start: at,
+        end: at,
         saving: false,
       };
       entry.transient = false;
@@ -6683,9 +6717,35 @@ function renderFileEditor(el, abs, entry) {
   for (const a of ["autocapitalize", "autocomplete", "autocorrect"]) ta.setAttribute(a, "off");
   ta.setAttribute("aria-label", `Edit ${name}`);
   ta.value = ed.text;
-  holder.append(pre, ta);
+  // Find marks sit between the coloured text and the transparent textarea.
+  const marks = document.createElement("div");
+  marks.className = "file-find-layer";
+  holder.append(pre, marks, ta);
   wrap.append(gutter, holder);
   body.appendChild(wrap);
+
+  // The find bar (⌘F): a row between the toolbar and the code.
+  const findBar = document.createElement("div");
+  findBar.className = "file-find";
+  findBar.hidden = true;
+  const findInput = document.createElement("input");
+  findInput.className = "file-find-input";
+  findInput.type = "text";
+  findInput.spellcheck = false;
+  findInput.placeholder = "Find";
+  findInput.setAttribute("aria-label", `Find in ${name}`);
+  const findCount = document.createElement("span");
+  findCount.className = "file-find-count dim";
+  findBar.append(findInput, findCount);
+  const findBtn = (icon, title, fn) => {
+    const b = document.createElement("button");
+    b.className = "mini-btn";
+    b.innerHTML = svgIcon(icon, 12);
+    b.title = title;
+    b.onclick = fn;
+    findBar.appendChild(b);
+  };
+  el.insertBefore(findBar, body);
 
   const mk = (icon, label, title, fn) => {
     const b = document.createElement("button");
@@ -6748,7 +6808,7 @@ function renderFileEditor(el, abs, entry) {
 
   // The pane scrolls, not the textarea, so the caret is kept in view by hand.
   let metrics = null;
-  const reveal = () => {
+  const measure = () => {
     if (!metrics) {
       metrics = { lh: 18, cw: 7.2 };
       try {
@@ -6762,6 +6822,10 @@ function renderFileEditor(el, abs, entry) {
         if (cw > 0 && lh > 0) metrics = { lh, cw };
       } catch (_) {}
     }
+    return metrics;
+  };
+  const reveal = () => {
+    measure();
     const { line, col } = caretPosition(ta.value, ta.selectionEnd);
     const top = 8 + line * metrics.lh;
     const left = 16 + col * metrics.cw;
@@ -6782,6 +6846,8 @@ function renderFileEditor(el, abs, entry) {
     ed.end = ta.selectionEnd;
     paint();
     reveal();
+    // Matches move with the text (defined below; only called from events).
+    if (ed.find.open) drawMarks();
   };
   const show = (edit) => {
     ta.value = edit.text;
@@ -6814,11 +6880,102 @@ function renderFileEditor(el, abs, entry) {
     ta.scrollTop = 0;
     ta.scrollLeft = 0;
   });
+  // ── Find (⌘F, ⌘G / ⇧⌘G) and go to line (⌘L).
+  ed.find = ed.find || { open: false, query: "" };
+  let found = [];
+  let hit = -1;
+  const drawMarks = () => {
+    marks.replaceChildren();
+    if (!ed.find.open) return;
+    found = findMatches(ta.value, ed.find.query);
+    if (hit >= found.length) hit = -1;
+    findCount.textContent = ed.find.query ? matchLabel(found, hit) : "";
+    findBar.classList.toggle("none", !!ed.find.query && !found.length);
+    const { lh, cw } = measure();
+    const len = ed.find.query.length;
+    for (const [i, at] of found.entries()) {
+      const { line, col } = caretPosition(ta.value, at);
+      const box = document.createElement("div");
+      box.className = "file-find-hit" + (i === hit ? " current" : "");
+      box.style.top = `${8 + line * lh}px`;
+      box.style.left = `${16 + col * cw}px`;
+      box.style.width = `${Math.max(1, columnAt(ta.value, at + len) - col) * cw}px`;
+      box.style.height = `${lh}px`;
+      marks.appendChild(box);
+    }
+  };
+  const goMatch = (dir) => {
+    drawMarks();
+    if (!found.length) return;
+    hit = nextMatch(found, dir > 0 ? ta.selectionEnd : ta.selectionStart, dir);
+    ta.setSelectionRange(found[hit], found[hit] + ed.find.query.length);
+    noteSelection();
+    reveal();
+    drawMarks();
+  };
+  const openFind = () => {
+    const sel = ta.value.slice(ta.selectionStart, ta.selectionEnd);
+    if (sel && !sel.includes("\n")) ed.find.query = sel;
+    ed.find.open = true;
+    findBar.hidden = false;
+    findInput.value = ed.find.query;
+    findInput.focus();
+    findInput.select();
+    hit = -1;
+    drawMarks();
+  };
+  const closeFind = () => {
+    ed.find.open = false;
+    findBar.hidden = true;
+    drawMarks();
+    ta.focus({ preventScroll: true });
+  };
+  const gotoLine = async () => {
+    const { line } = caretPosition(ta.value, ta.selectionStart);
+    const ans = await uiPrompt("Go to line (line or line:column)", String(line + 1));
+    const at = ans === null ? null : gotoOffset(ta.value, ans);
+    ta.focus({ preventScroll: true });
+    if (at === null) return;
+    ta.setSelectionRange(at, at);
+    noteSelection();
+    reveal();
+  };
+  findBtn("arrow-up", "Previous match (⇧⌘G, ⇧↵)", () => goMatch(-1));
+  findBtn("arrow-down", "Next match (⌘G, ↵)", () => goMatch(1));
+  findBtn("x", "Close (Esc)", closeFind);
+  findInput.addEventListener("input", () => {
+    ed.find.query = findInput.value;
+    hit = -1;
+    // As you type, the nearest match from where the search started.
+    goMatch(1);
+    if (!found.length) drawMarks();
+  });
+  findInput.addEventListener("keydown", (e) => {
+    const mod = (e.metaKey || e.ctrlKey) && !e.altKey;
+    const k = (e.key || "").toLowerCase();
+    if (e.key === "Enter") goMatch(e.shiftKey ? -1 : 1);
+    else if (e.key === "Escape") closeFind();
+    else if (mod && k === "g") goMatch(e.shiftKey ? -1 : 1);
+    else if (mod && k === "f") findInput.select();
+    else if (mod && k === "s") saveFileEdit(abs, entry);
+    else return;
+    e.preventDefault();
+    e.stopPropagation();
+  });
+  if (ed.find.open) {
+    findBar.hidden = false;
+    findInput.value = ed.find.query;
+  }
+
   ta.addEventListener("keydown", (e) => {
     const mod = (e.metaKey || e.ctrlKey) && !e.altKey;
     const k = (e.key || "").toLowerCase();
     let edit = null;
-    if (mod && k === "s") saveFileEdit(abs, entry);
+    if (mod && k === "f") openFind();
+    else if (mod && k === "g") goMatch(e.shiftKey ? -1 : 1);
+    else if (mod && k === "l") gotoLine();
+    else if (e.key === "Escape" && ed.find.open) closeFind();
+    else if (mod && k === "s") saveFileEdit(abs, entry);
     else if (mod && k === "z") {
       const back = e.shiftKey ? ed.history.redo() : ed.history.undo();
       if (back) show(back);
@@ -6836,6 +6993,7 @@ function renderFileEditor(el, abs, entry) {
   ta.focus({ preventScroll: true });
   ta.setSelectionRange(ed.start, ed.end);
   reveal();
+  if (ed.find.open) drawMarks();
   if (lang) {
     ensureHighlight().then((ok) => {
       colours = ok;

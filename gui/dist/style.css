@@ -3230,6 +3230,39 @@ button.busy:disabled { opacity: 1; }
   white-space: pre;
 }
 .file-edit-input::selection { background: color-mix(in srgb, var(--accent) 35%, transparent); }
+.file-find {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
+  border-bottom: 1px solid var(--border);
+  background: var(--bg-sidebar);
+  font-size: 11px;
+}
+.file-find[hidden] { display: none; }
+.file-find-input {
+  width: 240px;
+  background: var(--bg);
+  color: var(--fg);
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  padding: 3px 7px;
+  font: inherit;
+  outline: none;
+}
+.file-find-input:focus { border-color: var(--accent); }
+.file-find.none .file-find-input { border-color: var(--red); }
+.file-find-count { min-width: 70px; }
+.file-find-layer { position: absolute; inset: 0; pointer-events: none; }
+.file-find-hit {
+  position: absolute;
+  border-radius: 2px;
+  background: color-mix(in srgb, var(--st-waiting) 28%, transparent);
+}
+.file-find-hit.current {
+  background: color-mix(in srgb, var(--accent) 45%, transparent);
+  outline: 1px solid var(--accent);
+}
 .tab.dirty::before { content: "●"; color: var(--accent); font-size: 9px; margin-right: 5px; }
 
 /* highlight.js tokens, from the theme's own palette so every theme works */

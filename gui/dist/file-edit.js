@@ -201,6 +201,58 @@
     };
   }
 
+  // Past this many matches the count says "1000+" and only those are marked.
+  const MAX_MATCHES = 1000;
+
+  /// Start offsets of every match of `query` in `text`, single-line queries
+  /// only (a newline would cross the line boxes the marks are drawn on).
+  /// Case-insensitive unless the query has an upper-case letter (smart case).
+  function findMatches(text, query) {
+    const q = String(query || "");
+    if (!q || q.includes("\n")) return [];
+    const smart = q !== q.toLowerCase();
+    const hay = smart ? text : text.toLowerCase();
+    const needle = smart ? q : q.toLowerCase();
+    const out = [];
+    for (let i = hay.indexOf(needle); i >= 0 && out.length < MAX_MATCHES; i = hay.indexOf(needle, i + needle.length)) {
+      out.push(i);
+    }
+    return out;
+  }
+
+  /// Index of the match to go to from `pos`: the first at or after it going
+  /// forward (`dir` 1), the last before it going back; wraps around. -1 when
+  /// there is none.
+  function nextMatch(matches, pos, dir = 1) {
+    if (!matches.length) return -1;
+    if (dir > 0) {
+      const i = matches.findIndex((m) => m >= pos);
+      return i < 0 ? 0 : i;
+    }
+    for (let i = matches.length - 1; i >= 0; i--) if (matches[i] < pos) return i;
+    return matches.length - 1;
+  }
+
+  /// The count line of the find bar.
+  function matchLabel(matches, current) {
+    if (!matches.length) return "no results";
+    const total = matches.length >= MAX_MATCHES ? `${MAX_MATCHES}+` : String(matches.length);
+    return current >= 0 ? `${current + 1} of ${total}` : `${total} found`;
+  }
+
+  /// `12` or `12:5` (one-based line and column) → the text offset, clamped
+  /// to the text; null when it is not a position.
+  function gotoOffset(text, input) {
+    const m = /^\s*(\d+)(?:\s*[:,]\s*(\d+))?\s*$/.exec(String(input || ""));
+    if (!m) return null;
+    const lines = text.split("\n");
+    const line = Math.min(Math.max(Number(m[1]), 1), lines.length) - 1;
+    let offset = 0;
+    for (let i = 0; i < line; i++) offset += lines[i].length + 1;
+    const col = Math.min(Math.max(Number(m[2] || 1), 1) - 1, lines[line].length);
+    return offset + col;
+  }
+
   /// Why a preview cannot be edited here, or null when it can.
   function editBlocker(preview) {
     if (!preview) return "nothing loaded";
@@ -241,6 +293,11 @@
     enterKey,
     lineCount,
     createHistory,
+    MAX_MATCHES,
+    findMatches,
+    nextMatch,
+    matchLabel,
+    gotoOffset,
     editBlocker,
     saveFailure,
     editStatus,

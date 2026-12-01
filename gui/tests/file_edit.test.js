@@ -117,3 +117,35 @@ test("the changed-on-disk prefix is the one the backend sends", () => {
   assert.ok(m, "CHANGED_ON_DISK must exist in application::explorer");
   assert.equal(E.saveFailure(`${m[1]} x`).kind, "changed");
 });
+
+test("find is smart-case, single-line and capped", () => {
+  assert.deepEqual(E.findMatches("Foo foo FOO", "foo"), [0, 4, 8]);
+  assert.deepEqual(E.findMatches("Foo foo FOO", "Foo"), [0]);
+  assert.deepEqual(E.findMatches("aaaa", "aa"), [0, 2], "matches never overlap");
+  assert.deepEqual(E.findMatches("a\nb", "a\nb"), []);
+  assert.deepEqual(E.findMatches("abc", ""), []);
+  assert.equal(E.findMatches("x".repeat(5000), "x").length, E.MAX_MATCHES);
+  assert.equal(E.matchLabel(E.findMatches("x".repeat(5000), "x"), 0), "1 of 1000+");
+  assert.equal(E.matchLabel([], -1), "no results");
+  assert.equal(E.matchLabel([3, 9], -1), "2 found");
+});
+
+test("next and previous match wrap around", () => {
+  const m = [2, 10, 20];
+  assert.equal(E.nextMatch(m, 0, 1), 0);
+  assert.equal(E.nextMatch(m, 10, 1), 1);
+  assert.equal(E.nextMatch(m, 21, 1), 0);
+  assert.equal(E.nextMatch(m, 10, -1), 0);
+  assert.equal(E.nextMatch(m, 2, -1), 2);
+  assert.equal(E.nextMatch([], 0, 1), -1);
+});
+
+test("go to line accepts line or line:column and clamps", () => {
+  const t = "ab\ncde\nf";
+  assert.equal(E.gotoOffset(t, "2"), 3);
+  assert.equal(E.gotoOffset(t, "2:3"), 5);
+  assert.equal(E.gotoOffset(t, "2:99"), 6);
+  assert.equal(E.gotoOffset(t, "99"), 7);
+  assert.equal(E.gotoOffset(t, "0"), 0);
+  assert.equal(E.gotoOffset(t, "x"), null);
+});

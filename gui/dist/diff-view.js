@@ -341,7 +341,20 @@
     return target === "head" || target === "unstaged" || target === "ref" || target === "merge-base";
   }
 
+  /// The line of the *current* file a diff line stands for, for "edit it
+  /// here": its new number, or for a deleted line the new line that now sits
+  /// where it was (the next surviving line, else the one before). 1 when the
+  /// hunk has no new side at all.
+  function editLineFor(lines, k) {
+    const at = (i) => (lines[i] && lines[i].newNo != null ? lines[i].newNo : null);
+    if (at(k) != null) return at(k);
+    for (let i = k + 1; i < lines.length; i++) if (at(i) != null) return at(i);
+    for (let i = k - 1; i >= 0; i--) if (at(i) != null) return at(i) + 1;
+    return 1;
+  }
+
   const api = {
+    editLineFor,
     DIFF_PREF_DEFAULTS,
     CONTEXT_CHOICES,
     diffPrefsFrom,

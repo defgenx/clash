@@ -309,7 +309,10 @@ explorer docked to the right of the panes.
   - **Edit** turns the preview into an editor: the same syntax colours, line
     numbers, `⌘S` to save, `⌘Z` / `⇧⌘Z` to undo and redo, `Tab` / `⇧Tab` to
     indent (in the file's own step: tabs, or its number of spaces), and `↵`
-    keeps the indentation. The tab shows `●` while there are unsaved changes
+    keeps the indentation. `⌘F` finds (smart case: lower-case matches any
+    case; every match is marked), `↵` / `⌘G` and `⇧↵` / `⇧⌘G` step through
+    the matches, `Esc` closes the find bar, and `⌘L` goes to a line
+    (`42` or `42:7`). The tab shows `●` while there are unsaved changes
     and asks before it closes; *Done* returns to the preview. A save never
     replaces a file that changed on disk since it was opened (an agent wrote
     it, say) without asking: overwrite, or reload and lose your edits. The
@@ -344,8 +347,9 @@ files.
   - *Show a commit*: one of the 30 newest commits, against its first parent.
 - **Files**: each file is a card with its status (**A**dded, **M**odified,
   **D**eleted, **R**enamed), its path, `+`/`−` counts and a change bar, and
-  buttons to copy the path, open the file, open it in an editor or show its
-  history. Click the header to fold it; files over 600 changed lines (or every
+  buttons to copy the path, open the file, edit it here, open it in an editor
+  or show its history. **Double-click any line** to edit the file at that line
+  (a deleted line opens where it was). Click the header to fold it; files over 600 changed lines (or every
   file past 6000) start folded. The file list on the left is a folder tree
   with the same badges; click a file to jump to it, filter by path above it.
 - **Layout**: *Unified* or *Side by side*. Changed words are highlighted inside
@@ -381,9 +385,13 @@ writes `scratch_dir` in `config.toml`, so the TUI honours it too.
 - Right-click any entry to copy its path (absolute path, path relative to the
   scratch root, or file name — handy for pasting into a Claude session), rename,
   or delete it.
-- Notes open through the editor picker: installed IDEs (Cursor, VS Code, Zed,
-  JetBrains, …) launch alongside, terminal editors (vim, nvim, emacs, nano,
-  helix, micro) open in a tab.
+- Notes open through the editor picker. Its first entry, *Edit here, in
+  clash*, opens the note in clash's own editor ([Files → Preview](#files));
+  installed IDEs (Cursor, VS Code, Zed, JetBrains, …) launch alongside, and
+  terminal editors (vim, nvim, emacs, nano, helix, micro) open in a tab. With
+  no editor installed, a note opens in clash's editor directly. The same
+  picker serves *Open in editor…* everywhere else (Files, the diff viewer,
+  skills).
 - The tree **auto-refreshes** when the scratch directory changes on disk (a note
   saved from an editor, the TUI, a `git pull`…) via a filesystem watcher; the
   section's **⟳** button forces a manual re-list.

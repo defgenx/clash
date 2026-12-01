@@ -172,3 +172,18 @@ test("the browser branch publishes DiffView", () => {
   const html = fs.readFileSync(path.join(__dirname, "..", "dist", "index.html"), "utf8");
   assert.ok(html.indexOf('src="diff-view.js"') < html.indexOf('src="app.js"'), "loaded before app.js");
 });
+
+test("a diff line maps to the line of the current file it stands for", () => {
+  const lines = [
+    { kind: "ctx", oldNo: 9, newNo: 9 },
+    { kind: "del", oldNo: 10, newNo: null },
+    { kind: "del", oldNo: 11, newNo: null },
+    { kind: "add", oldNo: null, newNo: 10 },
+  ];
+  assert.equal(D.editLineFor(lines, 0), 9);
+  assert.equal(D.editLineFor(lines, 1), 10, "a deleted line goes to the line now in its place");
+  assert.equal(D.editLineFor(lines, 3), 10);
+  const tail = [{ kind: "ctx", oldNo: 4, newNo: 4 }, { kind: "del", oldNo: 5, newNo: null }];
+  assert.equal(D.editLineFor(tail, 1), 5, "a deletion at the end goes after the last line");
+  assert.equal(D.editLineFor([{ kind: "del", oldNo: 1, newNo: null }], 0), 1);
+});

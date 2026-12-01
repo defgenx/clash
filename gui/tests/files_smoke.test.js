@@ -320,8 +320,11 @@ function liveEl(tag = "div") {
     value: "",
     selectionStart: 0,
     selectionEnd: 0,
-    classList: { add() {} },
+    classList: { add() {}, toggle() {} },
     setAttribute() {},
+    select() {},
+    replaceChildren: () => (o.children.length = 0),
+    insertBefore: (c) => (o.children.unshift(c), c),
     append: (...c) => o.children.push(...c),
     appendChild: (c) => (o.children.push(c), c),
     addEventListener: (t, f) => (o.listeners[t] = f),
@@ -346,6 +349,8 @@ async function editorFor(replies) {
   await ctx.sandbox.renderFilePreview(root, "/r/a.rs", { edit: true });
   const entry = ctx.sandbox.state.open.get(key);
   const ta = made.find((e) => e.tagName === "TEXTAREA");
+  const findInput = made.find((e) => e.className === "file-find-input");
+  const marks = made.find((e) => e.className === "file-find-layer");
   const press = (k, extra = {}) =>
     ta.listeners.keydown({ key: k, preventDefault() {}, stopPropagation() {}, ...extra });
   const type = (value) => {
@@ -354,7 +359,7 @@ async function editorFor(replies) {
     ta.listeners.input({ inputType: "insertText" });
   };
   const tick = () => new Promise((r) => setTimeout(r, 0));
-  return { ...ctx, entry, ta, press, type, tick, key, root, parts };
+  return { ...ctx, entry, ta, findInput, marks, press, type, tick, key, root, parts };
 }
 
 test("edit mode: typing marks the tab dirty and ⌘S saves against the stamp it loaded", async () => {
@@ -440,4 +445,43 @@ test("a file that cannot be edited says why instead of opening an editor", async
   await ctx.sandbox.renderFilePreview(stubEl(), "/r/a.rs", { edit: true });
   assert.equal(ctx.sandbox.state.open.get(key).edit, undefined);
   assert.match(toasts[0], /UTF-8/);
+});
+
+test("edit mode: ⌘F finds, Enter and ⌘G move between matches, ⌘L goes to a line", async () => {
+  const { sandbox, entry, ta, findInput, marks, press, tick } = await editorFor({
+    explorer_read: { kind: "text", size: 20, text: "foo\nbar foo\nFoo\n", stamp: "s1" },
+  });
+  press("f", { metaKey: true });
+  assert.equal(entry.edit.find.open, true);
+  findInput.value = "foo";
+  findInput.listeners.input({});
+  // Smart case: three matches, the first selected.
+  assert.equal(marks.children.length, 3);
+  assert.deepEqual([ta.selectionStart, ta.selectionEnd], [0, 3]);
+  findInput.listeners.keydown({ key: "Enter", preventDefault() {}, stopPropagation() {} });
+  assert.deepEqual([ta.selectionStart, ta.selectionEnd], [8, 11]);
+  press("g", { metaKey: true, shiftKey: true });
+  assert.equal(ta.selectionStart, 0);
+  findInput.listeners.keydown({ key: "Escape", preventDefault() {}, stopPropagation() {} });
+  assert.equal(entry.edit.find.open, false);
+  assert.equal(marks.children.length, 0);
+  // Go to line 3, column 2.
+  sandbox.uiPrompt = async () => "3:2";
+  press("l", { metaKey: true });
+  await tick();
+  assert.equal(ta.selectionStart, 13);
+});
+
+test("a file opened at a line starts the editor's caret there, also when already editing", async () => {
+  const ctx = sandboxFor({ replies: { explorer_read: { kind: "text", size: 9, text: "a\nbb\nccc\n", stamp: "s" } } });
+  const key = "view:file:/r/a.rs";
+  ctx.sandbox.state.open.set(key, { kind: "view", el: stubEl() });
+  await ctx.sandbox.renderFilePreview(stubEl(), "/r/a.rs", { edit: true, line: 3 });
+  const entry = ctx.sandbox.state.open.get(key);
+  assert.equal(entry.edit.start, 5);
+  await ctx.sandbox.renderFilePreview(stubEl(), "/r/a.rs", { line: 2 });
+  assert.equal(entry.edit.start, 2);
+  // The diff viewer's double-click hands its line to the preview.
+  assert.match(extractFunction(APP, "buildDiffFile"), /openFilePreview\(abs, \{ edit: true, line: Number\(row\.dataset\.ln\) \}\)/);
+  assert.match(extractFunction(APP, "openFilePreview"), /line: opts\.line/);
 });
