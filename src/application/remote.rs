@@ -386,8 +386,180 @@ pub fn screen_prompt(lines: &[String]) -> Option<ScreenPrompt> {
     Some(ScreenPrompt { question, choices })
 }
 
+/// A call the desktop's Machines view makes on a paired clash, through the
+/// backend that holds the peer's token. Only these exist: the webview names a
+/// call, never a path, so it cannot reach a route the phone page could not.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Deserialize)]
+#[serde(tag = "call", rename_all = "kebab-case")]
+pub enum PeerCall {
+    State,
+    Screen {
+        session: String,
+    },
+    Keys {
+        session: String,
+        key: String,
+    },
+    Followup {
+        session: String,
+        text: String,
+    },
+    Stash {
+        session: String,
+    },
+    Decision {
+        project: String,
+        slug: String,
+        id: String,
+        answer: String,
+    },
+}
+
+/// One path segment, percent-encoded: ids come from another machine's
+/// lists, so a `/` or `?` in one must stay inside its segment.
+fn segment(raw: &str) -> String {
+    let mut out = String::new();
+    for b in raw.bytes() {
+        if b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b'~') {
+            out.push(b as char);
+        } else {
+            out.push_str(&format!("%{b:02X}"));
+        }
+    }
+    out
+}
+
+/// The HTTP request for a [`PeerCall`]: `(method, path, JSON body)`. Refuses
+/// what the server would refuse anyway — an unknown key, an empty id, an
+/// empty or oversized text — so nothing malformed leaves the machine.
+pub fn peer_route(call: &PeerCall) -> Result<(&'static str, String, Option<String>), String> {
+    let id = |s: &str| {
+        if s.trim().is_empty() {
+            Err("missing id".to_string())
+        } else {
+            Ok(segment(s))
+        }
+    };
+    let text = |t: &str| {
+        let t = t.trim();
+        if t.is_empty() || t.chars().count() > 4000 {
+            Err("the text must be 1 to 4000 characters".to_string())
+        } else {
+            Ok(t.to_string())
+        }
+    };
+    let json = |v: serde_json::Value| Some(v.to_string());
+    Ok(match call {
+        PeerCall::State => ("GET", "/api/state".into(), None),
+        PeerCall::Screen { session } => (
+            "GET",
+            format!("/api/sessions/{}/screen", id(session)?),
+            None,
+        ),
+        PeerCall::Keys { session, key } => {
+            if key_bytes(key).is_none() {
+                return Err(format!("unknown key: {key}"));
+            }
+            (
+                "POST",
+                format!("/api/sessions/{}/keys", id(session)?),
+                json(serde_json::json!({ "key": key })),
+            )
+        }
+        PeerCall::Followup { session, text: t } => (
+            "POST",
+            format!("/api/sessions/{}/followup", id(session)?),
+            json(serde_json::json!({ "text": text(t)? })),
+        ),
+        PeerCall::Stash { session } => (
+            "POST",
+            format!("/api/sessions/{}/stash", id(session)?),
+            json(serde_json::json!({})),
+        ),
+        PeerCall::Decision {
+            project,
+            slug,
+            id: d,
+            answer,
+        } => (
+            "POST",
+            format!(
+                "/api/workflows/{}/{}/decisions/{}",
+                id(project)?,
+                id(slug)?,
+                id(d)?
+            ),
+            json(serde_json::json!({ "answer": text(answer)? })),
+        ),
+    })
+}
+
+/// What a refused peer call means, for the person who clicked.
+pub fn peer_call_error(status: u16) -> String {
+    match status {
+        401 => "That clash no longer accepts this pairing — pair it again.".into(),
+        403 => "Actions are off on that clash: Settings → Remote → Allow actions.".into(),
+        404 => "That session or item is gone on that clash.".into(),
+        400 => "That clash refused the request.".into(),
+        502 => "That session isn't running on its clash (stashed or exited).".into(),
+        s => format!("That clash answered HTTP {s}."),
+    }
+}
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_peer_call_maps_to_the_phone_pages_routes_only() {
+        use super::{peer_route, PeerCall};
+        let r = |c: PeerCall| peer_route(&c);
+        assert_eq!(
+            r(PeerCall::State).unwrap(),
+            ("GET", "/api/state".into(), None)
+        );
+        let (m, p, b) = r(PeerCall::Keys {
+            session: "s1".into(),
+            key: "enter".into(),
+        })
+        .unwrap();
+        assert_eq!((m, p.as_str()), ("POST", "/api/sessions/s1/keys"));
+        assert_eq!(b.unwrap(), r#"{"key":"enter"}"#);
+        // A raw byte sequence is not a key.
+        assert!(r(PeerCall::Keys {
+            session: "s1".into(),
+            key: "rm -rf /\r".into()
+        })
+        .is_err());
+        // Ids stay inside their segment.
+        let (_, p, _) = r(PeerCall::Screen {
+            session: "../x?y".into(),
+        })
+        .unwrap();
+        assert_eq!(p, "/api/sessions/..%2Fx%3Fy/screen");
+        let (_, p, b) = r(PeerCall::Decision {
+            project: "web app".into(),
+            slug: "fix".into(),
+            id: "D1".into(),
+            answer: " a) keep ".into(),
+        })
+        .unwrap();
+        assert_eq!(p, "/api/workflows/web%20app/fix/decisions/D1");
+        assert_eq!(b.unwrap(), r#"{"answer":"a) keep"}"#);
+        assert!(r(PeerCall::Followup {
+            session: "s1".into(),
+            text: "  ".into()
+        })
+        .is_err());
+        assert!(r(PeerCall::Stash { session: "".into() }).is_err());
+        // The webview's JSON names the call.
+        let c: PeerCall = serde_json::from_str(r#"{"call":"stash","session":"s1"}"#).unwrap();
+        assert_eq!(
+            c,
+            PeerCall::Stash {
+                session: "s1".into()
+            }
+        );
+    }
+
     use super::*;
     use crate::domain::workflow::{WorkflowPr, WorkflowStatus};
 

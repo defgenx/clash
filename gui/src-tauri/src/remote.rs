@@ -892,10 +892,47 @@ pub(crate) async fn poll_remote_peer(url: String) -> PeerPoll {
     }
 }
 
-/// A plain-HTTP GET with a bearer token, bounded in time and size. HTTPS is
-/// not spoken here: peers are reached over the tailnet, which encrypts.
+/// An action on a paired clash from the Machines view: the call is named,
+/// never a path (`core::peer_route`), and the token stays here. Answers the
+/// peer's JSON (`null` for an empty 204), or what its refusal means.
+#[tauri::command]
+pub(crate) async fn peer_call(
+    url: String,
+    call: core::PeerCall,
+) -> Result<serde_json::Value, String> {
+    let (method, path, body) = core::peer_route(&call)?;
+    let peer = tauri::async_runtime::spawn_blocking(move || {
+        load_peers().into_iter().find(|p| p.url == url)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+    .ok_or("That clash is not paired any more.")?;
+    let (code, bytes) = http_request(&peer.url, method, &path, &peer.token, body).await?;
+    if !(200..300).contains(&code) {
+        return Err(core::peer_call_error(code));
+    }
+    if bytes.is_empty() {
+        return Ok(serde_json::Value::Null);
+    }
+    serde_json::from_slice(&bytes).map_err(|_| "not a clash answer".to_string())
+}
+
+/// A plain-HTTP GET with a bearer token — [`http_request`] without a body.
 async fn http_get(base: &str, path: &str, token: &str) -> Result<(u16, Vec<u8>), String> {
-    use http_body_util::{BodyExt, Empty, Limited};
+    http_request(base, "GET", path, token, None).await
+}
+
+/// A plain-HTTP request with a bearer token and an optional JSON body,
+/// bounded in time and size. HTTPS is not spoken here: peers are reached over
+/// the tailnet, which encrypts.
+async fn http_request(
+    base: &str,
+    method: &str,
+    path: &str,
+    token: &str,
+    json: Option<String>,
+) -> Result<(u16, Vec<u8>), String> {
+    use http_body_util::{BodyExt, Full, Limited};
     use hyper::body::Bytes;
     const WAIT: std::time::Duration = std::time::Duration::from_secs(4);
 
@@ -924,10 +961,16 @@ async fn http_get(base: &str, path: &str, token: &str) -> Result<(u16, Vec<u8>),
     tokio::spawn(async move {
         let _ = conn.await;
     });
-    let req = hyper::Request::get(path)
+    let mut req = hyper::Request::builder()
+        .method(method)
+        .uri(path)
         .header(hyper::header::HOST, authority)
-        .header(hyper::header::AUTHORIZATION, format!("Bearer {token}"))
-        .body(Empty::<Bytes>::new())
+        .header(hyper::header::AUTHORIZATION, format!("Bearer {token}"));
+    if json.is_some() {
+        req = req.header(hyper::header::CONTENT_TYPE, "application/json");
+    }
+    let req = req
+        .body(Full::new(Bytes::from(json.unwrap_or_default())))
         .map_err(|e| e.to_string())?;
     let res = tokio::time::timeout(WAIT, sender.send_request(req))
         .await
@@ -1098,6 +1141,52 @@ mod tests {
                 Box::pin(async { Ok(()) })
             }),
         }
+    }
+
+    /// The Machines view's calls, as the backend sends them, against the real
+    /// router: each named call reaches its route and the token rides along.
+    #[tokio::test]
+    async fn the_machines_views_calls_reach_the_peers_action_routes() {
+        let token = core::encode_token(&[7; core::TOKEN_BYTES]);
+        *TOKEN.lock().unwrap() = token.clone();
+        let on = serve(test_actions(true)).await;
+        let send = |call: core::PeerCall| {
+            let (on, token) = (on.clone(), token.clone());
+            async move {
+                let (m, p, b) = core::peer_route(&call).unwrap();
+                http_request(&on, m, &p, &token, b).await.unwrap()
+            }
+        };
+        let keys = core::PeerCall::Keys {
+            session: "s1".into(),
+            key: "1".into(),
+        };
+        assert_eq!(send(keys).await.0, 204);
+        let (code, body) = send(core::PeerCall::Followup {
+            session: "s1".into(),
+            text: "next".into(),
+        })
+        .await;
+        assert_eq!(code, 200);
+        assert_eq!(
+            serde_json::from_slice::<serde_json::Value>(&body).unwrap()["queued"],
+            1
+        );
+        let (code, body) = send(core::PeerCall::Screen {
+            session: "s1".into(),
+        })
+        .await;
+        assert_eq!(code, 200);
+        let screen: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(screen["prompt"]["choices"][0]["key"], "1");
+        assert_eq!(
+            send(core::PeerCall::Stash {
+                session: "zz".into()
+            })
+            .await
+            .0,
+            404
+        );
     }
 
     /// One raw HTTP/1.1 request; returns the status code and the body.

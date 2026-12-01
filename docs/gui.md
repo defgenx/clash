@@ -461,11 +461,13 @@ list).
 can see: this one first, then every clash you paired with — each **connected**,
 **reconnecting** or **unreachable · last seen …**, with its version, uptime,
 running sessions and how many things wait on you there. Paste another clash's
-pairing link (its Settings → Remote) to add it; *Forget* removes it. It is
-read-only. Your phone gets the same view from the remote page, where — with
-Settings → Remote → *Allow actions from paired phones* — a tapped session shows
-its screen and can be answered (prompt options, Enter/Esc/⌃C, a follow-up,
-stash). Setup and the security model: [remote.md](remote.md).
+pairing link (its Settings → Remote) to add it; *Forget* removes it. A
+connected clash's card lists what waits on you there. When that clash has
+Settings → Remote → *Allow actions* on, a session row opens a tab where you
+answer it (its screen, the prompt's options, Enter/Esc/⌃C, a follow-up,
+stash; anything that answers takes a second click), and a workflow row opens
+its decisions to answer. Your phone gets the same from the remote page. Setup
+and the security model: [remote.md](remote.md#answering-a-paired-clash-from-the-desktop).
 
 ## Queued follow-ups
 

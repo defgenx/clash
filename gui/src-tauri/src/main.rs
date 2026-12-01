@@ -3940,6 +3940,7 @@ fn main() {
             remote::add_remote_peer,
             remote::remove_remote_peer,
             remote::poll_remote_peer,
+            remote::peer_call,
             list_sessions,
             resolve_session_ids,
             open_session,

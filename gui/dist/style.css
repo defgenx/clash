@@ -5299,3 +5299,56 @@ a.wf-wave-ticket.wf-chip:hover { --chip: var(--accent); }
 .mx-facts { font-size: 12px; margin-top: 2px; }
 .mx-url { font-size: 11px; color: var(--fg-dim); font-family: var(--mono, ui-monospace, monospace); margin-top: 2px; overflow-wrap: anywhere; }
 .wf-chip.mx-lost { --chip: var(--red); }
+.mx-rows { display: flex; flex-direction: column; gap: 4px; margin-top: 8px; }
+.mx-row {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 1px;
+  text-align: left;
+  background: var(--bg-sidebar);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 5px 9px;
+  color: var(--fg);
+  cursor: pointer;
+}
+.mx-row:hover { border-color: var(--accent); }
+.mx-row-title { font-size: 12px; font-weight: 600; }
+.mx-row-why { font-size: 11px; color: var(--fg-dim); }
+.view-wrap.mx-session { padding: 14px 20px; overflow: auto; }
+.mx-session-head { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; }
+.mx-session-head h2 { margin: 0; font-size: 15px; }
+.mx-error { color: var(--red); font-size: 12px; }
+.mx-prompt { display: flex; flex-direction: column; gap: 6px; margin: 10px 0; max-width: 640px; }
+.mx-question { font-weight: 600; font-size: 13px; }
+.mx-choice {
+  text-align: left;
+  padding: 7px 10px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--bg-sidebar);
+  color: var(--fg);
+  cursor: pointer;
+}
+.mx-choice:hover { border-color: var(--accent); }
+.mx-choice.armed, .mx-keys button.armed, .mx-stash.armed { border-color: var(--accent); color: var(--accent); }
+.mx-screen {
+  margin: 8px 0;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 6px;
+  overflow: auto;
+  white-space: pre;
+  font-family: ui-monospace, "SF Mono", Menlo, monospace;
+  font-size: 12px;
+  background: var(--bg);
+}
+.mx-keys { display: flex; gap: 6px; flex-wrap: wrap; }
+.mx-follow { display: flex; gap: 6px; align-items: flex-start; margin-top: 10px; max-width: 760px; }
+.mx-follow textarea { flex: 1; min-height: 54px; }
+.mx-decisions { max-width: 620px; max-height: 80vh; overflow: auto; }
+.mx-decision { display: flex; flex-direction: column; gap: 5px; padding: 8px 0; border-top: 1px solid var(--border); }
+.mx-decision-own { display: flex; gap: 6px; align-items: flex-start; }
+.mx-decision-own textarea { flex: 1; min-height: 34px; }
+

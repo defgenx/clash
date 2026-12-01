@@ -277,6 +277,7 @@
     SCREEN_POLL_MS,
     ARM_MS,
     KEY_BAR,
+    ARM_MS,
     choiceButtons,
     tapButton,
     actionError,

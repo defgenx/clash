@@ -86,6 +86,28 @@ option (twice), typing your own words, or *Let the agent decide*. The answer
 is the one the desktop's Decisions tab records, and it reaches the item's next
 round the same way.
 
+## Answering a paired clash from the desktop
+
+The Machines view does what the phone does, for every clash paired with this
+one (that clash must have **Allow actions** on):
+
+- Each connected card lists **what waits on you there**, as the inbox's own
+  rows (up to eight).
+- **A session row** opens a tab: its screen (re-read every 1.5 s, drawn with
+  your terminal palette), the prompt's options as buttons, the key bar, a
+  queued follow-up and *Stash session*. An option, Enter, Esc, ⌃C and Stash
+  take **a second click** within 3 seconds, like the phone's second tap.
+- **A workflow row** opens its open decisions: answer by option, in your own
+  words, or *Let the agent decide*. The answer reaches that item's next round
+  on that clash.
+
+Every call goes through the backend's `peer_call`, which holds the peer's
+token. The webview names a call (`state`, `screen`, `keys`, `followup`,
+`stash`, `decision`), never a path, and `application::remote::peer_route`
+builds the request: only the phone page's routes, with each id kept inside
+its path segment and a key from the named list. A refusal says why (actions
+off, not paired, session gone).
+
 ## Setting it up
 
 1. On the machine whose clash you want to see: **Settings → Trackers & sharing →
@@ -191,6 +213,8 @@ the GUI's own refresh.
 - `gui/src-tauri/src/remote.rs`: the server (axum), the token file, the
   settings commands, the Machines view's commands, and the plain-HTTP client
   that polls peers.
+- `application::remote::peer_route` / `peer_call_error`: the Machines view's
+  named calls on a peer, and what a refusal means.
 - `gui/dist/remote-model.js`: the client model shared by the Machines view and
   the remote page, including the session view's buttons and the second-tap
   rule (`choiceButtons`, `KEY_BAR`, `tapButton`), and the phone's look
@@ -208,7 +232,6 @@ the GUI's own refresh.
 - **A live terminal** on the phone (streamed output and free typing); the
   session view redraws the screen every 1.5 s and answers prompts, but does
   not stream, and never types free text into a session.
-- **Actions from the desktop Machines view** on a paired clash.
 - **"Not running" vs "asleep"**: an always-on helper (a launchd agent) that
   answers when clash is closed and offers ▶ Start clash.
 - **A native iOS app** with push notifications.
