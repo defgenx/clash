@@ -1,6 +1,7 @@
 //! IO half of the file explorer: directory listings, `git status`, the file
-//! index the fuzzy finder searches, and file previews. Every decision is in
-//! `application::explorer`; these wrappers only read.
+//! index the fuzzy finder searches, file previews and the editor's save.
+//! Every decision is in `application::explorer`; `write_text` is the only
+//! wrapper that writes.
 //!
 //! All of it is blocking (`std::fs`, `std::process`). The GUI runs it on the
 //! blocking pool: the daemon shares the async runtime, and a `git status` on
@@ -188,6 +189,10 @@ pub struct FilePreview {
     pub text: Option<String>,
     pub base64: Option<String>,
     pub mime: Option<String>,
+    /// Text kinds only: what `write_text` must be given to save over it.
+    pub stamp: Option<String>,
+    /// The text is a lossy decoding (not UTF-8), so it cannot be edited.
+    pub lossy: bool,
 }
 
 pub fn read_preview(root: &Path, rel: &str) -> Result<FilePreview, String> {
@@ -210,10 +215,14 @@ pub fn read_preview(root: &Path, rel: &str) -> Result<FilePreview, String> {
         text: None,
         base64: None,
         mime: None,
+        stamp: None,
+        lossy: false,
     };
     match kind {
         PreviewKind::Text | PreviewKind::Markdown => {
             let bytes = std::fs::read(&path).map_err(|e| e.to_string())?;
+            preview.stamp = Some(explorer::content_stamp(&bytes));
+            preview.lossy = std::str::from_utf8(&bytes).is_err();
             preview.text = Some(String::from_utf8_lossy(&bytes).into_owned());
         }
         PreviewKind::Image => {
@@ -224,6 +233,50 @@ pub fn read_preview(root: &Path, rel: &str) -> Result<FilePreview, String> {
         PreviewKind::Binary | PreviewKind::TooLarge => {}
     }
     Ok(preview)
+}
+
+/// What a save reports back: the stamp the next save must name.
+#[derive(Debug, Clone, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WriteOutcome {
+    pub stamp: String,
+    pub size: u64,
+}
+
+/// Save `text` over `rel` under `root` — only when the file is still the one
+/// `expected` names (`application::explorer::write_refusal`). A symlink is
+/// written through, and the file keeps its permissions.
+pub fn write_text(
+    root: &Path,
+    rel: &str,
+    text: &str,
+    expected: Option<&str>,
+) -> Result<WriteOutcome, String> {
+    let path = resolve(root, rel)?;
+    if rel.is_empty() || path.is_dir() {
+        return Err(format!("{} is a folder", path.display()));
+    }
+    // Atomic write renames over the target, which would replace a link.
+    let target = std::fs::canonicalize(&path).unwrap_or(path);
+    let existing = match std::fs::read(&target) {
+        Ok(bytes) => Some(bytes),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+        Err(e) => return Err(format!("{}: {e}", target.display())),
+    };
+    if let Some(why) = explorer::write_refusal(existing.as_deref(), expected, text.len()) {
+        return Err(why);
+    }
+    let perms = std::fs::metadata(&target).ok().map(|m| m.permissions());
+    crate::infrastructure::fs::atomic::write_atomic(&target, text.as_bytes())
+        .map_err(|e| format!("{}: {e}", target.display()))?;
+    if let Some(perms) = perms {
+        // Best effort: the content is saved either way.
+        let _ = std::fs::set_permissions(&target, perms);
+    }
+    Ok(WriteOutcome {
+        stamp: explorer::content_stamp(text.as_bytes()),
+        size: text.len() as u64,
+    })
 }
 
 #[cfg(test)]
@@ -249,6 +302,52 @@ mod tests {
         assert_eq!(p.kind, PreviewKind::Text);
         assert_eq!(p.text.as_deref(), Some("b"));
         assert!(read_preview(&dir, "sub").is_err());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_save_needs_the_stamp_it_read_and_keeps_links_and_modes() {
+        let dir = std::env::temp_dir().join(format!("clash-explorer-w-{}", uuid::Uuid::now_v7()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("run.sh"), "echo a\n").unwrap();
+        let stamp = read_preview(&dir, "run.sh").unwrap().stamp.unwrap();
+
+        let saved = write_text(&dir, "run.sh", "echo b\n", Some(&stamp)).unwrap();
+        assert_eq!(
+            std::fs::read_to_string(dir.join("run.sh")).unwrap(),
+            "echo b\n"
+        );
+        // The stale stamp is refused and the file is left alone.
+        let err = write_text(&dir, "run.sh", "echo c\n", Some(&stamp)).unwrap_err();
+        assert!(err.starts_with(explorer::CHANGED_ON_DISK), "{err}");
+        assert_eq!(
+            std::fs::read_to_string(dir.join("run.sh")).unwrap(),
+            "echo b\n"
+        );
+        // The stamp a save returns is the one the next save names.
+        write_text(&dir, "run.sh", "echo c\n", Some(&saved.stamp)).unwrap();
+
+        assert!(write_text(&dir, "../out.txt", "x", None).is_err());
+        assert!(write_text(&dir, "", "x", None).is_err());
+
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(dir.join("run.sh"), std::fs::Permissions::from_mode(0o755))
+                .unwrap();
+            std::os::unix::fs::symlink(dir.join("run.sh"), dir.join("link.sh")).unwrap();
+            write_text(&dir, "link.sh", "echo d\n", None).unwrap();
+            assert!(dir.join("link.sh").symlink_metadata().unwrap().is_symlink());
+            assert_eq!(
+                std::fs::read_to_string(dir.join("run.sh")).unwrap(),
+                "echo d\n"
+            );
+            let mode = std::fs::metadata(dir.join("run.sh"))
+                .unwrap()
+                .permissions()
+                .mode();
+            assert_eq!(mode & 0o777, 0o755);
+        }
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

@@ -331,6 +331,47 @@ pub fn classify(path: &str, size: u64, sample: &[u8]) -> PreviewKind {
     }
 }
 
+/// Identifies a file's content between a read and the save that follows:
+/// length plus FNV-1a of the bytes. A save names the stamp it was based on.
+pub fn content_stamp(bytes: &[u8]) -> String {
+    let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+    for b in bytes {
+        hash ^= u64::from(*b);
+        hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
+    }
+    format!("{}-{hash:016x}", bytes.len())
+}
+
+/// Prefix of a save refused because the file is not what the editor loaded.
+/// The frontend keys on it to offer overwrite / reload.
+pub const CHANGED_ON_DISK: &str = "changed-on-disk:";
+
+/// Why saving `new_len` bytes over `existing` (the file now, `None` when it
+/// is gone) must be refused, or `None` to go ahead. `expected` is the stamp
+/// the edit started from; `None` overwrites whatever text is there.
+pub fn write_refusal(
+    existing: Option<&[u8]>,
+    expected: Option<&str>,
+    new_len: usize,
+) -> Option<String> {
+    if new_len as u64 > MAX_TEXT_BYTES {
+        return Some("too large to save from here (over 2 MB)".into());
+    }
+    match (existing, expected) {
+        (None, Some(_)) => Some(format!("{CHANGED_ON_DISK} the file was deleted")),
+        (None, None) => None,
+        (Some(bytes), _) if looks_binary(bytes) => Some("binary file — not saved".into()),
+        // The editor saw a lossy decoding; writing it back would corrupt it.
+        (Some(bytes), _) if std::str::from_utf8(bytes).is_err() => {
+            Some("not UTF-8 text — not saved".into())
+        }
+        (Some(bytes), Some(stamp)) if content_stamp(bytes) != stamp => Some(format!(
+            "{CHANGED_ON_DISK} the file changed since it was opened"
+        )),
+        _ => None,
+    }
+}
+
 /// Directories a non-git walk never descends into: dependency and build
 /// trees that dwarf the source and that nobody fuzzy-finds into.
 pub fn skip_in_walk(name: &str) -> bool {
@@ -488,6 +529,33 @@ mod tests {
             classify("huge.png", MAX_IMAGE_BYTES + 1, b""),
             PreviewKind::TooLarge
         );
+    }
+
+    #[test]
+    fn a_save_is_refused_when_the_file_is_not_what_was_loaded() {
+        let stamp = content_stamp(b"fn a() {}");
+        assert_eq!(write_refusal(Some(b"fn a() {}"), Some(&stamp), 10), None);
+        // Someone else wrote it meanwhile, or deleted it.
+        let changed = write_refusal(Some(b"fn b() {}"), Some(&stamp), 10).unwrap();
+        assert!(changed.starts_with(CHANGED_ON_DISK));
+        let gone = write_refusal(None, Some(&stamp), 10).unwrap();
+        assert!(gone.starts_with(CHANGED_ON_DISK));
+        // No stamp is the explicit overwrite, and a new file.
+        assert_eq!(write_refusal(Some(b"fn b() {}"), None, 10), None);
+        assert_eq!(write_refusal(None, None, 10), None);
+    }
+
+    #[test]
+    fn a_save_never_replaces_binary_or_non_utf8_content() {
+        assert!(write_refusal(Some(b"ab\0cd"), None, 1).is_some());
+        assert!(write_refusal(Some(&[0xff, 0xfe, b'a']), None, 1).is_some());
+        assert!(write_refusal(None, None, MAX_TEXT_BYTES as usize + 1).is_some());
+    }
+
+    #[test]
+    fn stamps_tell_same_length_contents_apart() {
+        assert_ne!(content_stamp(b"abc"), content_stamp(b"abd"));
+        assert_eq!(content_stamp(b""), "0-cbf29ce484222325");
     }
 
     #[test]

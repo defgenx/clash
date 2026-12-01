@@ -302,18 +302,27 @@ explorer docked to the right of the panes.
   `⌥↵` mentions the file in the session, `Esc` clears the search.
 - **Preview**: clicking a file opens it in a preview pane beside the session.
   Code is syntax-highlighted with line numbers, Markdown is rendered (mermaid
-  included) with a *Source* toggle, and images are shown. Binary files and text
+  included, fenced code coloured by language) with a *Source* toggle, and images are shown. Binary files and text
   over 2 MB are not previewed.
   - Clicking another file replaces the preview (its tab is in *italics*).
     Double-click, `↵` or *Keep* keeps a tab open.
+  - **Edit** turns the preview into an editor: the same syntax colours, line
+    numbers, `⌘S` to save, `⌘Z` / `⇧⌘Z` to undo and redo, `Tab` / `⇧Tab` to
+    indent (in the file's own step: tabs, or its number of spaces), and `↵`
+    keeps the indentation. The tab shows `●` while there are unsaved changes
+    and asks before it closes; *Done* returns to the preview. A save never
+    replaces a file that changed on disk since it was opened (an agent wrote
+    it, say) without asking: overwrite, or reload and lose your edits. The
+    file keeps its line endings and permissions. Text only: no binary files,
+    nothing over 2 MB, nothing that is not UTF-8.
   - **Annotate** (git blame) adds a gutter naming who last changed each line
     and when, the commit named where its run of lines starts and tinted by
     age (uncommitted lines in green). Click a line's commit to open it.
 - **Actions** (right-click a row, or the preview's toolbar): *Mention in
   session* types `@path` into the session (relative to its folder), *Show
   changes* (the file's or folder's diff), *Show history* (the commits that
-  touched the file, each with its diff), *Annotate*, *Open in editor…* (the
-  scratch editor picker), copy the absolute or relative path or the name,
+  touched the file, each with its diff), *Annotate*, *Edit* (preview toolbar),
+  *Open in editor…* (the scratch editor picker), copy the absolute or relative path or the name,
   reveal in Finder, and for folders *New terminal here* and *Show as root*.
   Dragging a row into a terminal types its path.
 

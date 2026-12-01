@@ -184,7 +184,7 @@ also runs by itself the first time you open an item).
 
 | Tab | Holds |
 |---|---|
-| **Plan** | the current `plan.md`, rendered; *Edit plan.md* opens it in your editor |
+| **Plan** | the current `plan.md`, rendered; *Edit plan.md* opens it in clash's own editor (a tab beside the item, `⌘S` saves), *Open in editor…* in one of yours |
 | **◫ Revisions** | every plan version (one per applied review round), any version's full text, and **⇄ Changes** between any two |
 | **Diff** | the change, with line comments; its source picker can also show a linked PR's diff (view-only) |
 | **Change requests** | *your* notes, one section per round — what the next agent round reads first |

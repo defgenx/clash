@@ -3198,6 +3198,40 @@ button.busy:disabled { opacity: 1; }
 }
 .file-text { padding: 8px 16px !important; color: var(--fg); tab-size: 4; }
 
+/* Edit mode: a transparent textarea laid exactly over the highlighted code.
+   Both must share every text metric, or the caret drifts from the glyphs. */
+.file-code.editing { align-items: stretch; min-width: 100%; min-height: 100%; width: max-content; }
+.file-edit { position: relative; flex: 1; min-width: max-content; }
+.file-edit .file-text { min-height: 100%; box-sizing: border-box; white-space: pre; }
+/* <pre>, <code> and <textarea> each carry a UA font of their own. */
+.file-edit .file-text, .file-edit .file-text code, .file-edit-input {
+  font-family: inherit;
+  font-size: inherit;
+  line-height: inherit;
+  letter-spacing: inherit;
+}
+.file-edit-input {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  box-sizing: border-box;
+  margin: 0;
+  padding: 8px 16px;
+  border: 0;
+  outline: 0;
+  resize: none;
+  overflow: hidden;
+  background: transparent;
+  color: transparent;
+  -webkit-text-fill-color: transparent;
+  caret-color: var(--fg);
+  tab-size: 4;
+  white-space: pre;
+}
+.file-edit-input::selection { background: color-mix(in srgb, var(--accent) 35%, transparent); }
+.tab.dirty::before { content: "●"; color: var(--accent); font-size: 9px; margin-right: 5px; }
+
 /* highlight.js tokens, from the theme's own palette so every theme works */
 .hljs-comment, .hljs-quote { color: var(--fg-dim); font-style: italic; }
 .hljs-keyword, .hljs-selector-tag, .hljs-literal, .hljs-doctag { color: var(--purple); }

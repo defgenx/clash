@@ -119,6 +119,7 @@ async function spinButton(btn, work, minMs = 500) {
 
 const ICONS = {
   pencil: '<path d="M17 3a2.828 2.828 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5L17 3z"/>',
+  check: '<polyline points="20 6 9 17 4 12"/>',
   x: '<line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/>',
   pause: '<rect x="6" y="4" width="4" height="16"/><rect x="14" y="4" width="4" height="16"/>',
   info: '<circle cx="12" cy="12" r="10"/><line x1="12" y1="16" x2="12" y2="12"/><line x1="12" y1="8" x2="12.01" y2="8"/>',
@@ -2486,7 +2487,7 @@ function tabContextMenu(ev, sid) {
     showContextMenu(ev.clientX, ev.clientY, [
       { label: "Rename tab…", icon: "pencil", action: () => renameTabDialog(sid) },
       ...moveToWorkspaceItems(sid),
-      { label: "Close tab", icon: "x", action: () => dropTerminal(sid) },
+      { label: "Close tab", icon: "x", action: () => closeTab(sid) },
     ]);
     return;
   }
@@ -2581,7 +2582,10 @@ function renderTabs() {
     if (tabWorkspace(id) !== state.activeWs) continue;
     const tab = document.createElement("div");
     tab.className =
-      "tab" + (id === state.activeTab ? " active" : "") + (entry.transient ? " transient" : "");
+      "tab" +
+      (id === state.activeTab ? " active" : "") +
+      (entry.transient ? " transient" : "") +
+      (entry.dirty ? " dirty" : "");
     tab.onclick = () => assignToFocusedPane(id);
     tab.title = "Drag along the strip to reorder, onto a pane to split it";
     tab.dataset.tab = id;
@@ -4030,6 +4034,8 @@ async function resumeDeferred(sid) {
 /// content tabs just close. For the "leave it running in the background"
 /// case, use Detach from the tab context menu.
 async function closeTab(sid) {
+  // A file tab with unsaved edits asks before it goes.
+  if (sid.startsWith("view:file:") && !(await settleFileEdits(sid))) return;
   const entry = state.open.get(sid);
   if (entry && entry.kind === "claude") {
     // A deferred (not-yet-resumed) tab has no live process — it's already
@@ -4932,6 +4938,26 @@ function renderMarkdown(el, md) {
       // An in-document anchor (a share's contents) scrolls to its heading.
       // No ids are added to the app's DOM: they could collide with its own.
       else if (href.startsWith("#")) markdownHeadingFor(el, href.slice(1))?.scrollIntoView({ block: "start" });
+    });
+  }
+  // Fenced code in a language highlight.js knows gets the preview's colours.
+  // Mermaid fences are drawn (renderMermaidIn), not coloured.
+  const fences = [...el.querySelectorAll("pre > code[class*='language-']")].filter(
+    (c) => !c.classList.contains("language-mermaid")
+  );
+  if (fences.length) {
+    ensureHighlight().then((ok) => {
+      for (const code of ok ? fences : []) {
+        const lang = (/language-([\w+#-]+)/.exec(code.className) || [])[1];
+        if (!lang || !hljs.getLanguage(lang) || !code.isConnected) continue;
+        if (code.textContent.length > HIGHLIGHT_MAX_CHARS) continue;
+        try {
+          code.innerHTML = hljs.highlight(code.textContent, { language: lang, ignoreIllegals: true }).value;
+          code.classList.add("hljs");
+        } catch (e) {
+          dlog(`highlight failed for a ${lang} fence: ${e}`);
+        }
+      }
     });
   }
 }
@@ -6401,9 +6427,11 @@ function openFilePreview(abs, opts = {}) {
       ensureFreePane();
     }
   }
-  openViewTab(key, `▤ ${name}`, (el) => renderFilePreview(el, abs, { blame: !!opts.blame }));
+  openViewTab(key, `▤ ${name}`, (el) =>
+    renderFilePreview(el, abs, { blame: !!opts.blame, edit: !!opts.edit })
+  );
   const entry = state.open.get(key);
-  entry.transient = opts.keep ? false : entry.transient ?? true;
+  entry.transient = opts.keep || opts.edit ? false : entry.transient ?? true;
   renderTabs();
 }
 
@@ -6425,6 +6453,9 @@ function ensureHighlight() {
 }
 // Highlighting cost grows with size; past this a preview stays plain.
 const HIGHLIGHT_MAX_CHARS = 400_000;
+// The editor re-highlights on every keystroke up to this size; past it the
+// colours follow a pause in typing.
+const EDIT_SYNC_HIGHLIGHT_MAX = 60_000;
 
 async function renderFilePreview(el, abs, opts = {}) {
   el.classList.add("file-view");
@@ -6450,6 +6481,12 @@ async function renderFilePreview(el, abs, opts = {}) {
     actions.appendChild(b);
     return b;
   };
+  const entry = state.open.get(key);
+  // Unsaved edits live on the tab, so a rebuild of it returns to the editor.
+  if (entry && entry.edit) {
+    renderFileEditor(el, abs, entry);
+    return;
+  }
   let p;
   try {
     p = await invoke("explorer_read", { root: dir, rel: name });
@@ -6459,6 +6496,27 @@ async function renderFilePreview(el, abs, opts = {}) {
     return;
   }
   el.querySelector(".file-view-size").textContent = formatSize(p.size);
+  const blocked = editBlocker(p);
+  if (opts.edit && entry) {
+    if (!blocked) {
+      const text = toEditorText(p.text);
+      entry.edit = {
+        text,
+        base: text,
+        stamp: p.stamp,
+        eol: eolOf(p.text || ""),
+        indent: detectIndent(text),
+        history: createHistory({ text, start: 0, end: 0 }),
+        start: 0,
+        end: 0,
+        saving: false,
+      };
+      entry.transient = false;
+      renderFileEditor(el, abs, entry);
+      return;
+    }
+    flashToast(`Can't edit ${name} here: ${blocked}`);
+  }
   const showSource = opts.source ?? false;
   const isText = p.kind === "text" || (p.kind === "markdown" && showSource);
   if (p.kind === "markdown") {
@@ -6466,7 +6524,6 @@ async function renderFilePreview(el, abs, opts = {}) {
       renderFilePreview(el, abs, { source: !showSource })
     );
   }
-  const entry = state.open.get(key);
   if (entry && entry.transient) {
     const keep = btn("pin", "Keep", "Keep this tab open — the next file you click opens beside it", () => {
       entry.transient = false;
@@ -6481,7 +6538,12 @@ async function renderFilePreview(el, abs, opts = {}) {
   btn("history", "", "Show history — the commits that touched this file", () => openFileHistory(dir, name));
   btn("diff", "", "Show changes in this file", () => openDiffViewer({ title: name, dir, paths: [name] }));
   btn("at", "", "Mention in the session — types @path (⌥↵ in Files)", () => mentionInSession(abs));
-  btn("pencil", "", "Open in an editor", (ev) => openScratchInEditor({ title: name, path: abs }, ev.clientX, ev.clientY));
+  if (!blocked && entry) {
+    btn("pencil", "Edit", "Edit this file here, with syntax colours (⌘S saves)", () =>
+      renderFilePreview(el, abs, { edit: true })
+    );
+  }
+  btn("external-link", "", "Open in an external editor", (ev) => openScratchInEditor({ title: name, path: abs }, ev.clientX, ev.clientY));
   btn("copy", "", "Copy the absolute path", () => copyText(abs, "absolute path"));
   btn("reload", "", "Reload from disk", () => renderFilePreview(el, abs, opts));
 
@@ -6522,6 +6584,263 @@ async function renderFilePreview(el, abs, opts = {}) {
     } catch (e) {
       dlog(`highlight failed for ${abs}: ${e}`);
     }
+  }
+}
+
+/// Save a file tab's edits. A file that changed on disk since it was loaded
+/// is never replaced silently: the choice is overwrite, or reload and lose
+/// the edits. Resolves true once the text is on disk.
+async function saveFileEdit(abs, entry, force = false) {
+  const ed = entry.edit;
+  if (!ed || ed.saving) return false;
+  const dir = abs.slice(0, abs.lastIndexOf("/")) || "/";
+  const name = abs.split("/").pop();
+  const text = ed.text;
+  ed.saving = true;
+  if (ed.repaint) ed.repaint();
+  let failure = null;
+  try {
+    const out = await invoke("explorer_write", {
+      root: dir,
+      rel: name,
+      text: toFileText(text, ed.eol),
+      expected: force ? null : ed.stamp,
+    });
+    ed.stamp = out.stamp;
+    ed.base = text;
+  } catch (e) {
+    failure = saveFailure(e);
+  }
+  ed.saving = false;
+  if (ed.repaint) ed.repaint();
+  if (!failure) return true;
+  if (failure.kind !== "changed") {
+    uiAlert(`Could not save ${name}: ${failure.message}`);
+    return false;
+  }
+  const pick = await uiChoice({
+    message: `${name} is not the file you opened`,
+    detail: `${failure.message}. Overwrite it with your version, or reload it and lose your edits.`,
+    choices: [
+      { label: "Overwrite", value: "overwrite" },
+      { label: "Reload from disk", value: "reload" },
+    ],
+  });
+  if (pick === "overwrite") return saveFileEdit(abs, entry, true);
+  if (pick === "reload" && entry.edit === ed) {
+    entry.edit = null;
+    renderFilePreview(entry.el, abs, { edit: true });
+  }
+  return false;
+}
+
+/// Before a file tab closes or leaves edit mode: unsaved edits are saved or
+/// dropped, by choice. Resolves false when the tab should stay as it is.
+async function settleFileEdits(key) {
+  const entry = state.open.get(key);
+  const ed = entry && entry.edit;
+  if (!ed || ed.text === ed.base) return true;
+  const abs = key.slice("view:file:".length);
+  const pick = await uiChoice({
+    message: `Save your changes to ${abs.split("/").pop()}?`,
+    detail: "Unsaved edits are lost when the tab closes.",
+    choices: [
+      { label: "Save", value: "save", primary: true },
+      { label: "Discard", value: "discard" },
+    ],
+  });
+  if (pick === "discard") return true;
+  return pick === "save" ? saveFileEdit(abs, entry) : false;
+}
+
+/// The preview tab in edit mode: a transparent textarea over the highlighted
+/// code, so the colours are the preview's. Keys and undo are decided in
+/// file-edit.js; the session (`entry.edit`) outlives a rebuild of the tab.
+function renderFileEditor(el, abs, entry) {
+  const ed = entry.edit;
+  const name = abs.split("/").pop();
+  const key = `view:file:${abs}`;
+  const body = el.querySelector(".file-view-body");
+  const actions = el.querySelector(".file-view-actions");
+  const status = el.querySelector(".file-view-size");
+  actions.innerHTML = "";
+  body.innerHTML = "";
+
+  const wrap = document.createElement("div");
+  wrap.className = "file-code editing";
+  const gutter = document.createElement("pre");
+  gutter.className = "file-gutter";
+  const holder = document.createElement("div");
+  holder.className = "file-edit";
+  const pre = document.createElement("pre");
+  pre.className = "file-text";
+  const code = document.createElement("code");
+  pre.appendChild(code);
+  const ta = document.createElement("textarea");
+  ta.className = "file-edit-input";
+  ta.spellcheck = false;
+  ta.wrap = "off";
+  for (const a of ["autocapitalize", "autocomplete", "autocorrect"]) ta.setAttribute(a, "off");
+  ta.setAttribute("aria-label", `Edit ${name}`);
+  ta.value = ed.text;
+  holder.append(pre, ta);
+  wrap.append(gutter, holder);
+  body.appendChild(wrap);
+
+  const mk = (icon, label, title, fn) => {
+    const b = document.createElement("button");
+    b.className = "mini-btn";
+    b.innerHTML = `${svgIcon(icon, 12)}<span>${escapeHtml(label)}</span>`;
+    b.title = title;
+    b.onclick = fn;
+    actions.appendChild(b);
+    return b;
+  };
+  const saveBtn = mk("check", "Save", "Save to disk (⌘S)", () => saveFileEdit(abs, entry));
+  mk("eye", "Done", "Leave the editor — unsaved changes ask first", async () => {
+    if (!(await settleFileEdits(key)) || entry.edit !== ed) return;
+    entry.edit = null;
+    entry.dirty = false;
+    renderTabs();
+    renderFilePreview(el, abs);
+  });
+
+  const lang = hljsLanguage(abs);
+  let colours = false;
+  let lines = 0;
+  let timer = null;
+  const colour = () => {
+    if (!colours || entry.edit !== ed) return;
+    const text = ta.value;
+    try {
+      code.innerHTML =
+        hljs.highlight(text, { language: lang, ignoreIllegals: true }).value +
+        (text.endsWith("\n") || !text ? " " : "");
+      code.classList.add("hljs");
+    } catch (e) {
+      dlog(`highlight failed for ${abs}: ${e}`);
+    }
+  };
+  const paint = () => {
+    if (entry.edit !== ed) return;
+    const text = ta.value;
+    const n = lineCount(text);
+    if (n !== lines) {
+      lines = n;
+      gutter.textContent = Array.from({ length: n }, (_, i) => i + 1).join("\n");
+    }
+    clearTimeout(timer);
+    if (colours && text.length <= EDIT_SYNC_HIGHLIGHT_MAX) colour();
+    else {
+      // A trailing newline needs something after it to get a line box.
+      code.textContent = text + (text.endsWith("\n") || !text ? " " : "");
+      if (colours && text.length <= HIGHLIGHT_MAX_CHARS) timer = setTimeout(colour, 200);
+    }
+    const dirty = text !== ed.base;
+    status.textContent = editStatus({ dirty, saving: ed.saving });
+    saveBtn.disabled = !dirty || ed.saving;
+    if (!!entry.dirty !== dirty) {
+      entry.dirty = dirty;
+      renderTabs();
+    }
+  };
+  ed.repaint = paint;
+
+  // The pane scrolls, not the textarea, so the caret is kept in view by hand.
+  let metrics = null;
+  const reveal = () => {
+    if (!metrics) {
+      metrics = { lh: 18, cw: 7.2 };
+      try {
+        const probe = document.createElement("span");
+        probe.textContent = "0".repeat(40);
+        pre.appendChild(probe);
+        const cw = probe.getBoundingClientRect().width / 40;
+        probe.remove();
+        // The line box, not the glyph box: a span is shorter than its line.
+        const lh = parseFloat(getComputedStyle(pre).lineHeight);
+        if (cw > 0 && lh > 0) metrics = { lh, cw };
+      } catch (_) {}
+    }
+    const { line, col } = caretPosition(ta.value, ta.selectionEnd);
+    const top = 8 + line * metrics.lh;
+    const left = 16 + col * metrics.cw;
+    const gutterW = gutter.offsetWidth || 0;
+    if (top < body.scrollTop) body.scrollTop = Math.max(0, top - metrics.lh);
+    else if (top + 2 * metrics.lh > body.scrollTop + body.clientHeight)
+      body.scrollTop = top + 2 * metrics.lh - body.clientHeight;
+    const room = body.clientWidth - gutterW;
+    if (left < body.scrollLeft + 16) body.scrollLeft = Math.max(0, left - 4 * metrics.cw);
+    else if (left + 2 * metrics.cw > body.scrollLeft + room)
+      body.scrollLeft = left + 4 * metrics.cw - room;
+  };
+
+  const current = () => ({ text: ta.value, start: ta.selectionStart, end: ta.selectionEnd });
+  const sync = () => {
+    ed.text = ta.value;
+    ed.start = ta.selectionStart;
+    ed.end = ta.selectionEnd;
+    paint();
+    reveal();
+  };
+  const show = (edit) => {
+    ta.value = edit.text;
+    ta.setSelectionRange(edit.start, edit.end);
+    sync();
+  };
+  const apply = (edit, kind) => {
+    ed.history.record(edit, kind);
+    show(edit);
+  };
+  // Remember where the caret was, so an undo puts it back there.
+  const noteSelection = () => {
+    ed.history.record(current());
+    ed.start = ta.selectionStart;
+    ed.end = ta.selectionEnd;
+  };
+
+  ta.addEventListener("input", (e) => {
+    const typing = e.inputType === "insertText" || e.inputType === "deleteContentBackward";
+    ed.history.record(current(), typing ? "type" : "edit");
+    sync();
+  });
+  ta.addEventListener("keyup", () => {
+    noteSelection();
+    reveal();
+  });
+  ta.addEventListener("mouseup", noteSelection);
+  // Its box is the content's size; any scroll of its own would misalign it.
+  ta.addEventListener("scroll", () => {
+    ta.scrollTop = 0;
+    ta.scrollLeft = 0;
+  });
+  ta.addEventListener("keydown", (e) => {
+    const mod = (e.metaKey || e.ctrlKey) && !e.altKey;
+    const k = (e.key || "").toLowerCase();
+    let edit = null;
+    if (mod && k === "s") saveFileEdit(abs, entry);
+    else if (mod && k === "z") {
+      const back = e.shiftKey ? ed.history.redo() : ed.history.undo();
+      if (back) show(back);
+    } else if (e.key === "Tab" && !mod && !e.altKey) edit = tabKey(current(), ed.indent, e.shiftKey);
+    else if (e.key === "Enter" && !mod && !e.altKey && !e.shiftKey && !e.isComposing)
+      edit = enterKey(current(), ed.indent);
+    else return;
+    e.preventDefault();
+    e.stopPropagation();
+    if (edit) apply(edit, e.key === "Enter" ? "type" : "edit");
+  });
+
+  paint();
+  // Focusing a textarea as tall as the file would scroll the pane to it.
+  ta.focus({ preventScroll: true });
+  ta.setSelectionRange(ed.start, ed.end);
+  reveal();
+  if (lang) {
+    ensureHighlight().then((ok) => {
+      colours = ok;
+      paint();
+    });
   }
 }
 
@@ -14172,13 +14491,20 @@ async function renderWfPlanView(body, root, item, ts) {
   const edit = document.createElement("button");
   edit.className = "icon-btn wide";
   edit.innerHTML = `${svgIcon("pencil", 12)}<span>Edit plan.md</span>`;
-  edit.onclick = (ev) =>
+  edit.title = "Edit the plan here, in a tab beside this one";
+  edit.onclick = () => openFilePreview(`${item.path}/plan.md`, { edit: true });
+  tools.appendChild(edit);
+  const ext = document.createElement("button");
+  ext.className = "icon-btn wide";
+  ext.innerHTML = `${svgIcon("external-link", 12)}<span>Open in editor…</span>`;
+  ext.title = "Open plan.md in one of your own editors";
+  ext.onclick = (ev) =>
     openScratchInEditor(
       { path: `${item.path}/plan.md`, title: `${slug} plan.md` },
       ev.clientX,
       ev.clientY
     );
-  tools.appendChild(edit);
+  tools.appendChild(ext);
   if (versions.length > 1) {
     const link = document.createElement("button");
     link.className = "icon-btn wide";

@@ -12,6 +12,7 @@ const { extractFunction, stubEl, descendants } = require("./extract-fn.js");
 
 const APP = fs.readFileSync(path.join(__dirname, "..", "dist", "app.js"), "utf8");
 const FILES = fs.readFileSync(path.join(__dirname, "..", "dist", "files.js"), "utf8");
+const FILE_EDIT = fs.readFileSync(path.join(__dirname, "..", "dist", "file-edit.js"), "utf8");
 
 const FUNCTIONS = [
   "sessionDir",
@@ -31,11 +32,15 @@ const FUNCTIONS = [
   "onFilesKey",
   "openFilePreview",
   "renderFilePreview",
+  "saveFileEdit",
+  "settleFileEdits",
+  "renderFileEditor",
 ];
 
 function sandboxFor({ replies = {}, sessions = [] } = {}) {
   const win = {};
   vm.runInNewContext(FILES, { window: win });
+  vm.runInNewContext(FILE_EDIT, { window: win });
   const els = new Map();
   // The stub keeps children across `innerHTML = ""`; a real list does not.
   const list = stubEl();
@@ -97,8 +102,15 @@ function sandboxFor({ replies = {}, sessions = [] } = {}) {
       const r = replies[cmd];
       return typeof r === "function" ? r(args) : r;
     },
+    uiChoice: async (spec) => {
+      calls.push(["uiChoice", spec.message]);
+      return typeof replies.uiChoice === "function" ? replies.uiChoice(spec) : replies.uiChoice ?? null;
+    },
+    setTimeout,
+    clearTimeout,
     FILES_FIND_LIMIT: 200,
     HIGHLIGHT_MAX_CHARS: 400000,
+    EDIT_SYNC_HIGHLIGHT_MAX: 60000,
   };
   vm.createContext(sandbox);
   vm.runInContext(
@@ -296,4 +308,136 @@ test("Annotate asks for the blame gutter on a text preview", async () => {
   const { sandbox, calls } = sandboxFor({ replies: { explorer_read: { kind: "text", size: 3, text: "a\nb\n" } } });
   await sandbox.renderFilePreview(stubEl(), "/r/main.rs", { blame: true });
   assert.equal(JSON.stringify(calls.find((c) => c[0] === "renderBlameGutter")), JSON.stringify(["renderBlameGutter", "/r/main.rs"]));
+});
+
+// A DOM stand-in that keeps listeners, so the editor's keys can be driven.
+function liveEl(tag = "div") {
+  const o = {
+    tagName: tag.toUpperCase(),
+    children: [],
+    listeners: {},
+    style: {},
+    value: "",
+    selectionStart: 0,
+    selectionEnd: 0,
+    classList: { add() {} },
+    setAttribute() {},
+    append: (...c) => o.children.push(...c),
+    appendChild: (c) => (o.children.push(c), c),
+    addEventListener: (t, f) => (o.listeners[t] = f),
+    focus() {},
+    remove() {},
+    setSelectionRange: (a, b) => ((o.selectionStart = a), (o.selectionEnd = b)),
+    getBoundingClientRect: () => ({ width: 0, height: 0 }),
+  };
+  return o;
+}
+
+// Open `/r/a.rs` in edit mode; returns the pieces a test drives.
+async function editorFor(replies) {
+  const ctx = sandboxFor({ replies });
+  const made = [];
+  ctx.sandbox.document.createElement = (tag) => (made.push(liveEl(tag)), made[made.length - 1]);
+  const parts = new Map();
+  const root = liveEl();
+  root.querySelector = (sel) => parts.get(sel) || (parts.set(sel, liveEl()), parts.get(sel));
+  const key = "view:file:/r/a.rs";
+  ctx.sandbox.state.open.set(key, { kind: "view", el: root, transient: true });
+  await ctx.sandbox.renderFilePreview(root, "/r/a.rs", { edit: true });
+  const entry = ctx.sandbox.state.open.get(key);
+  const ta = made.find((e) => e.tagName === "TEXTAREA");
+  const press = (k, extra = {}) =>
+    ta.listeners.keydown({ key: k, preventDefault() {}, stopPropagation() {}, ...extra });
+  const type = (value) => {
+    ta.value = value;
+    ta.selectionStart = ta.selectionEnd = value.length;
+    ta.listeners.input({ inputType: "insertText" });
+  };
+  const tick = () => new Promise((r) => setTimeout(r, 0));
+  return { ...ctx, entry, ta, press, type, tick, key, root, parts };
+}
+
+test("edit mode: typing marks the tab dirty and ⌘S saves against the stamp it loaded", async () => {
+  const { entry, ta, press, type, tick, calls } = await editorFor({
+    explorer_read: { kind: "text", size: 6, text: "a\r\nb\r\n", stamp: "s1" },
+    explorer_write: { stamp: "s2", size: 9 },
+  });
+  assert.ok(entry.edit, "the tab is in edit mode");
+  assert.equal(entry.transient, false, "an edited tab is never replaced by the next click");
+  assert.equal(ta.value, "a\nb\n");
+  type("a\nb\nc");
+  assert.equal(entry.dirty, true);
+  press("s", { metaKey: true });
+  await tick();
+  const write = calls.find((c) => c[0] === "explorer_write");
+  // The file's own line endings go back to disk.
+  assert.equal(
+    JSON.stringify(write[1]),
+    JSON.stringify({ root: "/r", rel: "a.rs", text: "a\r\nb\r\nc", expected: "s1" })
+  );
+  assert.equal(entry.edit.stamp, "s2");
+  assert.equal(entry.dirty, false);
+});
+
+test("edit mode: Tab indents, ⌘Z undoes, and a rebuild of the tab keeps the text", async () => {
+  const { sandbox, entry, ta, press, root } = await editorFor({
+    explorer_read: { kind: "text", size: 1, text: "x", stamp: "s1" },
+  });
+  ta.setSelectionRange(1, 1);
+  press("Tab");
+  assert.equal(ta.value, "x ");
+  press("Enter");
+  assert.equal(ta.value, "x \n");
+  press("z", { metaKey: true });
+  press("z", { metaKey: true });
+  assert.equal(ta.value, "x");
+  press("z", { metaKey: true, shiftKey: true });
+  assert.equal(entry.edit.text, "x ");
+  // Reopening the same file re-renders the tab: the unsaved text survives.
+  await sandbox.renderFilePreview(root, "/r/a.rs");
+  assert.equal(entry.edit.text, "x ");
+});
+
+test("a save over a file that changed asks, and overwrite drops the stamp", async () => {
+  let n = 0;
+  const { entry, type, press, tick, calls } = await editorFor({
+    explorer_read: { kind: "text", size: 1, text: "x", stamp: "s1" },
+    explorer_write: () => {
+      if (n++ === 0) throw "changed-on-disk: the file changed since it was opened";
+      return { stamp: "s3", size: 2 };
+    },
+    uiChoice: "overwrite",
+  });
+  type("xy");
+  press("s", { metaKey: true });
+  await tick();
+  await tick();
+  const writes = calls.filter((c) => c[0] === "explorer_write");
+  assert.equal(JSON.stringify(writes.map((w) => w[1].expected)), JSON.stringify(["s1", null]));
+  assert.equal(entry.edit.stamp, "s3");
+});
+
+test("closing an edited tab asks first, and a clean one does not", async () => {
+  const { sandbox, type, key, calls } = await editorFor({
+    explorer_read: { kind: "text", size: 1, text: "x", stamp: "s1" },
+    uiChoice: null,
+  });
+  assert.equal(await sandbox.settleFileEdits(key), true);
+  assert.ok(!calls.some((c) => c[0] === "uiChoice"));
+  type("xy");
+  assert.equal(await sandbox.settleFileEdits(key), false, "Cancel keeps the tab");
+  // Every user-facing close of a file tab goes through the question.
+  const closeTab = extractFunction(APP, "closeTab");
+  assert.match(closeTab, /settleFileEdits\(sid\)/);
+});
+
+test("a file that cannot be edited says why instead of opening an editor", async () => {
+  const ctx = sandboxFor({ replies: { explorer_read: { kind: "text", size: 1, text: "x", stamp: "s", lossy: true } } });
+  const toasts = [];
+  ctx.sandbox.flashToast = (m) => toasts.push(m);
+  const key = "view:file:/r/a.rs";
+  ctx.sandbox.state.open.set(key, { kind: "view", el: stubEl() });
+  await ctx.sandbox.renderFilePreview(stubEl(), "/r/a.rs", { edit: true });
+  assert.equal(ctx.sandbox.state.open.get(key).edit, undefined);
+  assert.match(toasts[0], /UTF-8/);
 });

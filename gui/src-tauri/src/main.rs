@@ -1616,6 +1616,26 @@ async fn explorer_read(
     .await?
 }
 
+/// Save the in-app editor's text over a file. Refused (`changed-on-disk:`)
+/// when the file is no longer the one `expected` names; `None` overwrites.
+#[tauri::command]
+async fn explorer_write(
+    root: String,
+    rel: String,
+    text: String,
+    expected: Option<String>,
+) -> Result<clash::infrastructure::explorer::WriteOutcome, String> {
+    blocking(move || {
+        clash::infrastructure::explorer::write_text(
+            std::path::Path::new(&root),
+            &rel,
+            &text,
+            expected.as_deref(),
+        )
+    })
+    .await?
+}
+
 /// Show a path in the OS file manager (Finder selects it; elsewhere the
 /// containing folder opens).
 #[tauri::command]
@@ -3958,6 +3978,7 @@ fn main() {
             explorer_git_status,
             explorer_find,
             explorer_read,
+            explorer_write,
             explorer_reveal,
             get_scratch_dir,
             set_scratch_dir,
