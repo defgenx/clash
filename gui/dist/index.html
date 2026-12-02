@@ -475,7 +475,7 @@
               <input id="set-jev-base-url" type="text" placeholder="https://openrouter.ai/api/alpha/decisions" autocomplete="off" spellcheck="false" title="Full URL of the Decisions endpoint. Empty uses OpenRouter's; required for a custom endpoint." />
             </label>
             <label class="setting-row">API key
-              <input id="set-jev-key" type="password" placeholder="not set" autocomplete="off" spellcheck="false" title="The provider's API key. Stored in config.toml and never shown back here. Empty uses OPENROUTER_API_KEY (or JEV_API_KEY) from the environment." />
+              <input id="set-jev-key" type="password" placeholder="not set" autocomplete="off" spellcheck="false" title="The provider's API key. Stored in config.toml and never shown back here. Empty uses OPENROUTER_API_KEY (or JEV_API_KEY) from the environment or your login shell; with none anywhere, requests go out without a key." />
             </label>
             <label class="setting-row">Model
               <input id="set-jev-model" type="text" placeholder="typesafe/jev-1.14" autocomplete="off" spellcheck="false" title="Jev model id. Pinned: confidence thresholds are per model. Empty resets to the shipped default." />

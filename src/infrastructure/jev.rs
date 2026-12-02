@@ -8,29 +8,30 @@ use crate::domain::workflow::{JevAnswer, JevCache};
 use std::collections::BTreeMap;
 
 /// The key requests carry: `jev.api_key`, else the provider's usual
-/// environment variable. A key that could break out of the curl config line
-/// is refused rather than written there.
-pub fn api_key(configured: &str, provider: &str) -> Result<String, String> {
-    let from_env = |name: &str| std::env::var(name).ok().filter(|v| !v.trim().is_empty());
+/// environment variable (this process's, or the login shell's). `None` sends
+/// the request without one, for an endpoint that authorizes it itself (a
+/// local proxy). A key that could break out of the curl config line is
+/// refused rather than written there.
+pub fn api_key(configured: &str, provider: &str) -> Result<Option<String>, String> {
+    use crate::infrastructure::env_path::var;
     let key = match configured.trim() {
-        "" if provider == "openrouter" => {
-            from_env("OPENROUTER_API_KEY").or_else(|| from_env("JEV_API_KEY"))
-        }
-        "" => from_env("JEV_API_KEY"),
+        "" if provider == "openrouter" => var("OPENROUTER_API_KEY").or_else(|| var("JEV_API_KEY")),
+        "" => var("JEV_API_KEY"),
         k => Some(k.to_string()),
-    }
-    .ok_or("No Jev API key: set it in Settings → Workflows → Jev, or OPENROUTER_API_KEY")?;
-    let key = key.trim().to_string();
+    };
+    let Some(key) = key.map(|k| k.trim().to_string()) else {
+        return Ok(None);
+    };
     if key.chars().any(|c| c == '"' || c == '\\' || c.is_control()) {
         return Err("The Jev API key contains characters a key never has".into());
     }
-    Ok(key)
+    Ok(Some(key))
 }
 
 /// Ask `asks` about `state` and return the answers by question name.
 pub fn ask(
     s: &JevSettings,
-    key: &str,
+    key: Option<&str>,
     state: &serde_json::Value,
     asks: &[Ask],
 ) -> Result<BTreeMap<String, JevAnswer>, String> {
@@ -40,12 +41,19 @@ pub fn ask(
     let auth_file = crate::infrastructure::secure_post::private_temp("jev", "curl");
     let result = (|| {
         crate::infrastructure::secure_post::write_private(&body_file, &body.to_string())?;
-        crate::infrastructure::secure_post::write_private(
-            &auth_file,
-            &format!("header = \"Authorization: Bearer {key}\"\n"),
-        )?;
+        let auth = key
+            .map(|k| format!("header = \"Authorization: Bearer {k}\"\n"))
+            .unwrap_or_default();
+        crate::infrastructure::secure_post::write_private(&auth_file, &auth)?;
         let out =
-            crate::infrastructure::secure_post::post_json(&url, &body_file, &auth_file, "Jev")?;
+            crate::infrastructure::secure_post::post_json(&url, &body_file, &auth_file, "Jev")
+                .map_err(|e| match key {
+                    Some(_) => e,
+                    None => format!(
+                        "{e} — sent without an API key: set one in Settings → Models → Jev, \
+                     or OPENROUTER_API_KEY"
+                    ),
+                })?;
         jev::parse_answers(&out)
     })();
     let _ = std::fs::remove_file(&body_file);
@@ -57,7 +65,7 @@ pub fn ask(
 /// there was nothing to ask.
 pub fn refresh(
     s: &JevSettings,
-    key: &str,
+    key: Option<&str>,
     state: &serde_json::Value,
     asks: &[Ask],
     cache: &mut JevCache,
@@ -75,11 +83,9 @@ pub fn refresh(
 mod tests {
     use super::*;
 
-    /// The real curl request against a stand-in endpoint: the key rides the
-    /// Authorization header, the body names the model and every question,
-    /// and the answers come back by question name.
-    #[test]
-    fn a_request_reaches_the_endpoint_with_its_key_and_reads_the_answers() {
+    /// A stand-in Decisions endpoint on localhost: answers one request and
+    /// hands back what it received.
+    fn stub_endpoint() -> (JevSettings, std::thread::JoinHandle<String>) {
         use std::io::{Read, Write};
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let port = listener.local_addr().unwrap().port();
@@ -125,10 +131,19 @@ mod tests {
             decisions: false,
             review_depth: false,
         };
+        (s, server)
+    }
+
+    /// The real curl request against a stand-in endpoint: the key rides the
+    /// Authorization header, the body names the model and every question,
+    /// and the answers come back by question name.
+    #[test]
+    fn a_request_reaches_the_endpoint_with_its_key_and_reads_the_answers() {
+        let (s, server) = stub_endpoint();
         let asks = jev::apply_asks(&s, &JevCache::default(), &["diff:1".into()]);
         let answers = ask(
             &s,
-            "sk-test-123",
+            Some("sk-test-123"),
             &serde_json::json!({ "item": "x" }),
             &asks,
         )
@@ -141,9 +156,24 @@ mod tests {
         assert!(req.contains(r#""apply_diff_1""#), "{req}");
     }
 
+    /// With no key anywhere the request still goes out, carrying none, so an
+    /// endpoint that authorizes it on its own can answer.
+    #[test]
+    fn without_a_key_the_request_goes_out_unauthorized() {
+        let (s, server) = stub_endpoint();
+        let asks = jev::apply_asks(&s, &JevCache::default(), &["diff:1".into()]);
+        let answers = ask(&s, None, &serde_json::json!({ "item": "x" }), &asks).unwrap();
+        assert_eq!(answers["apply_diff_1"].noul, Some(0.03));
+        let req = server.join().unwrap();
+        assert!(!req.to_ascii_lowercase().contains("authorization"), "{req}");
+    }
+
     #[test]
     fn a_configured_key_wins_and_a_hostile_one_is_refused() {
-        assert_eq!(api_key(" sk-or-1 ", "openrouter").unwrap(), "sk-or-1");
+        assert_eq!(
+            api_key(" sk-or-1 ", "openrouter").unwrap().as_deref(),
+            Some("sk-or-1")
+        );
         assert!(api_key("sk\"\nheader = x", "openrouter").is_err());
         assert!(api_key("a\\b", "custom").is_err());
     }

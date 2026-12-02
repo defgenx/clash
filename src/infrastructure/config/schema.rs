@@ -419,7 +419,8 @@ pub const PROPS: &[Prop] = &[
         Kind::Str,
         Val::Str(""),
         "API key for the provider. Empty reads `OPENROUTER_API_KEY` (openrouter) or \
-         `JEV_API_KEY` from the environment. Stored in config.toml like the tracker tokens, \
+         `JEV_API_KEY` from the environment or the login shell, and with neither the request \
+         goes out without a key. Stored in config.toml like the tracker tokens, \
          and never shown back in the GUI.",
     ),
     Prop::new(

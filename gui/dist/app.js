@@ -21511,7 +21511,7 @@ function syncJevSettingsUi(cfg) {
   $("set-jev-depth").checked = !!cfg.reviewDepth;
   const key = $("set-jev-key");
   key.value = "";
-  key.placeholder = cfg.keySet ? "set — type to replace" : cfg.keyFromEnv ? "from the environment" : "not set";
+  key.placeholder = cfg.keySet ? "set — type to replace" : cfg.keyFromEnv ? "from the environment" : "not set — sent without one";
   $("set-jev-url-row").classList.toggle("setting-inactive", cfg.provider !== "custom" && !cfg.baseUrl);
   for (const id of ["set-jev-provider", "set-jev-base-url", "set-jev-key", "set-jev-model", "set-jev-threshold", "set-jev-next", "set-jev-veto", "set-jev-decisions", "set-jev-depth"])
     $(id).closest(".setting-row, .setting-check").classList.toggle("setting-inactive", !cfg.enabled);

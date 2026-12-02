@@ -72,7 +72,7 @@ async fn ask_and_store(
     let result = tauri::async_runtime::spawn_blocking(move || {
         let r = clash::infrastructure::jev::refresh(
             &settings,
-            &key,
+            key.as_deref(),
             &body_state,
             &asks,
             &mut cache,
@@ -257,7 +257,10 @@ fn view(state: &GuiState) -> JevSettingsView {
     let cfg = state.config.get();
     let s = cfg.jev();
     let configured = !cfg.jev.api_key.trim().is_empty();
-    let usable = clash::infrastructure::jev::api_key(&cfg.jev.api_key, &s.provider).is_ok();
+    let usable = matches!(
+        clash::infrastructure::jev::api_key(&cfg.jev.api_key, &s.provider),
+        Ok(Some(_))
+    );
     JevSettingsView {
         enabled: s.enabled,
         provider: s.provider,
@@ -380,7 +383,7 @@ pub(crate) async fn test_jev(state: State<'_, GuiState>) -> Result<String, Strin
     let body_state = serde_json::json!({ "message": "Rename the README's title." });
     let model = s.model.clone();
     let answers = tauri::async_runtime::spawn_blocking(move || {
-        clash::infrastructure::jev::ask(&s, &key, &body_state, &[ask])
+        clash::infrastructure::jev::ask(&s, key.as_deref(), &body_state, &[ask])
     })
     .await
     .map_err(|e| e.to_string())??;

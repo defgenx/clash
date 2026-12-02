@@ -7,8 +7,28 @@
 //! The fix is to ask the user's login shell for its PATH once at startup
 //! and adopt it for this process — every child (daemon PTY sessions
 //! included) inherits the corrected value.
+//!
+//! The same query reads the few API keys clash itself uses (`SHELL_KEYS`),
+//! kept private to this process: children are not handed them.
 
 use std::process::Command;
+use std::sync::OnceLock;
+
+/// Variables read from the login shell for clash's own requests.
+const SHELL_KEYS: [&str; 2] = ["OPENROUTER_API_KEY", "JEV_API_KEY"];
+
+/// Marks the start of clash's output, after whatever the rc files print.
+const SENTINEL: &str = "__clash_env__";
+
+/// `SHELL_KEYS` as the login shell set them, when this process lacks them.
+static SHELL_SECRETS: OnceLock<Vec<(String, String)>> = OnceLock::new();
+
+/// What the login shell reported.
+#[derive(Debug, PartialEq)]
+struct ShellEnv {
+    path: Option<String>,
+    keys: Vec<(String, String)>,
+}
 
 /// Directories probed as a fallback when the login shell can't be queried.
 fn fallback_dirs() -> Vec<String> {
@@ -23,27 +43,32 @@ fn fallback_dirs() -> Vec<String> {
     ]
 }
 
-/// Query the user's login shell for its PATH. Returns `None` if the shell
-/// can't be run, hangs, or produces nothing usable.
+/// Query the user's login shell for its PATH and `SHELL_KEYS`. Returns
+/// `None` if the shell can't be run, hangs, or produces nothing usable.
 ///
-/// Runs interactive + login (`-i -l`) because PATH exports commonly live in
+/// Runs interactive + login (`-i -l`) because exports commonly live in
 /// `.zshrc`, which non-interactive login shells never source. An interactive
 /// shell can block on a misbehaving rc file, so the query is bounded by a
 /// timeout and runs on a throwaway thread.
-fn login_shell_path() -> Option<String> {
+fn login_shell_env() -> Option<ShellEnv> {
     let shell = std::env::var("SHELL").unwrap_or_else(|_| "/bin/zsh".to_string());
+    let vars: String = SHELL_KEYS.iter().map(|k| format!(" \"${k}\"")).collect();
+    let fmt = format!("'{SENTINEL}\\n%s{}\\n'", "\\n%s".repeat(SHELL_KEYS.len()));
     // fish stores PATH as a list; everything else expands "$PATH" directly.
     // fish sources config.fish for non-interactive shells too, so plain
     // login mode suffices there.
-    let (flags, cmd): (&[&str], &str) = if shell.ends_with("fish") {
-        (&["-l", "-c"], "string join : $PATH")
+    let (flags, cmd): (&[&str], String) = if shell.ends_with("fish") {
+        (
+            &["-l", "-c"],
+            format!("printf {fmt} (string join : $PATH){vars}"),
+        )
     } else {
-        (&["-i", "-l", "-c"], "printf %s \"$PATH\"")
+        (&["-i", "-l", "-c"], format!("printf {fmt} \"$PATH\"{vars}"))
     };
     let args: Vec<String> = flags
         .iter()
         .map(|s| s.to_string())
-        .chain(std::iter::once(cmd.to_string()))
+        .chain(std::iter::once(cmd))
         .collect();
 
     let (tx, rx) = std::sync::mpsc::channel();
@@ -61,17 +86,38 @@ fn login_shell_path() -> Option<String> {
     if !out.status.success() {
         return None;
     }
-    parse_shell_path_output(&String::from_utf8_lossy(&out.stdout))
+    parse_shell_env_output(&String::from_utf8_lossy(&out.stdout))
 }
 
-/// Extract the PATH value from login-shell output. Shell startup files may
-/// print banners, so take the last non-empty line that looks like a PATH.
-fn parse_shell_path_output(output: &str) -> Option<String> {
-    output
-        .lines()
-        .map(str::trim)
-        .rfind(|l| !l.is_empty() && l.contains('/'))
-        .map(str::to_string)
+/// Read clash's block from login-shell output: the lines after the last
+/// sentinel are PATH, then each of `SHELL_KEYS` (empty = unset). Startup
+/// files may print banners before it.
+fn parse_shell_env_output(output: &str) -> Option<ShellEnv> {
+    let block = output.rsplit_once(&format!("{SENTINEL}\n"))?.1;
+    let mut lines = block.lines().map(str::trim);
+    let path = lines.next().filter(|l| l.contains('/')).map(str::to_string);
+    let keys = SHELL_KEYS
+        .iter()
+        .zip(lines)
+        .filter(|(_, v)| !v.is_empty())
+        .map(|(k, v)| (k.to_string(), v.to_string()))
+        .collect();
+    Some(ShellEnv { path, keys })
+}
+
+/// An environment variable as this process has it, else as the login shell
+/// set it (one of `SHELL_KEYS`, read at startup for a Finder/Dock launch).
+pub fn var(name: &str) -> Option<String> {
+    std::env::var(name)
+        .ok()
+        .filter(|v| !v.trim().is_empty())
+        .or_else(|| {
+            SHELL_SECRETS
+                .get()?
+                .iter()
+                .find(|(k, _)| k == name)
+                .map(|(_, v)| v.clone())
+        })
 }
 
 /// Merge `extra` PATH entries into `current`, preserving order and skipping
@@ -101,10 +147,22 @@ pub fn adopt_login_shell_path() {
             return;
         }
     }
-    let merged = match login_shell_path() {
-        Some(login) => merge_paths(&current, &login),
+    let env = login_shell_env();
+    let merged = match env.as_ref().and_then(|e| e.path.as_deref()) {
+        Some(login) => merge_paths(&current, login),
         None => merge_paths(&current, &fallback_dirs().join(":")),
     };
+    let keys: Vec<(String, String)> = env
+        .map(|e| e.keys)
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|(k, _)| std::env::var_os(k).is_none())
+        .collect();
+    if !keys.is_empty() {
+        let names: Vec<&str> = keys.iter().map(|(k, _)| k.as_str()).collect();
+        tracing::info!("API keys read from the login shell: {}", names.join(", "));
+    }
+    let _ = SHELL_SECRETS.set(keys);
     if merged != current {
         tracing::info!("PATH adopted from login shell: {}", merged);
         std::env::set_var("PATH", merged);
@@ -116,26 +174,29 @@ mod tests {
     use super::*;
 
     #[test]
-    fn parse_plain_path() {
+    fn parse_reads_path_and_keys_after_banners() {
+        let out = "Welcome!\n__clash_env__\n/Users/x/.local/bin:/usr/bin\nsk-or-1\n\n";
         assert_eq!(
-            parse_shell_path_output("/usr/bin:/bin"),
-            Some("/usr/bin:/bin".to_string())
+            parse_shell_env_output(out),
+            Some(ShellEnv {
+                path: Some("/Users/x/.local/bin:/usr/bin".into()),
+                keys: vec![("OPENROUTER_API_KEY".into(), "sk-or-1".into())],
+            })
         );
     }
 
     #[test]
-    fn parse_skips_banner_lines() {
-        let out = "Welcome!\n\n/Users/x/.local/bin:/usr/bin:/bin\n";
+    fn parse_without_the_block_is_nothing() {
+        assert_eq!(parse_shell_env_output(""), None);
+        assert_eq!(parse_shell_env_output("/usr/bin:/bin"), None);
+        let bare = parse_shell_env_output("__clash_env__\n\n\n\n").unwrap();
         assert_eq!(
-            parse_shell_path_output(out),
-            Some("/Users/x/.local/bin:/usr/bin:/bin".to_string())
+            bare,
+            ShellEnv {
+                path: None,
+                keys: vec![]
+            }
         );
-    }
-
-    #[test]
-    fn parse_empty_output() {
-        assert_eq!(parse_shell_path_output(""), None);
-        assert_eq!(parse_shell_path_output("no path here"), None);
     }
 
     #[test]

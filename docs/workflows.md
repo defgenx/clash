@@ -2223,7 +2223,12 @@ to `jev.base_url`, which must be `https://` — plain `http://` only to this
 machine, so the key never crosses a network in clear), through `secure_post`:
 curl, a 15 s cap, the key in a 0600 curl config file with an unguessable name
 created with `create_new`, never argv. The key is `jev.api_key`, else
-`OPENROUTER_API_KEY` / `JEV_API_KEY`; it never crosses into the webview.
+`OPENROUTER_API_KEY` / `JEV_API_KEY` from the environment — or from the login
+shell, read once at startup for a Finder/Dock launch and kept private to clash
+(children are not handed it); it never crosses into the webview. With no key
+anywhere the request goes out without an `Authorization` header (an endpoint
+may authorize it itself, e.g. a local proxy); a refusal then says no key was
+sent.
 *Test the connection* asks one harmless question.
 
 ## Lead and subagents
