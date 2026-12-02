@@ -177,7 +177,16 @@ html, body, #app {
   gap: 8px;
 }
 
-.logo { height: 26px; display: block; }
+.logo { height: 26px; width: auto; display: block; }
+/* The mark follows the theme: rings and name in a step under the text colour,
+   the core at full strength. On light themes the dark-only glint and the white
+   emboss line under the rings would vanish or smudge, so they flip or go. */
+.logo .logo-ink { fill: color-mix(in srgb, var(--fg) 88%, var(--bg)); }
+.logo .logo-core { fill: var(--fg); }
+.logo .logo-ghost { fill: rgba(255, 255, 255, 0.09); }
+.logo .logo-glint { fill: #ffffff; opacity: 0.5; }
+:root.theme-light .logo .logo-ghost { fill: rgba(0, 0, 0, 0.06); }
+:root.theme-light .logo .logo-glint { opacity: 0; }
 
 /* TUI launcher — a labeled badge-style button next to the GUI badge.
    Status indicator, not a toggle: gold = a clash TUI is running
