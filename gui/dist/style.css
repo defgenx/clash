@@ -812,6 +812,11 @@ body.ws-dragging, body.ws-dragging * { cursor: grabbing !important; user-select:
 .remote-pairing-url { font-size: 11px; color: var(--fg-dim); overflow-wrap: anywhere; }
 .remote-pairing[hidden] { display: none; }
 .remote-pairing-actions { display: flex; gap: 6px; flex-wrap: wrap; }
+/* The ngrok fields stay editable while the tunnel is off, so it can be set up first. */
+#remote-tunnel-fields { display: flex; flex-direction: column; gap: 12px; }
+#remote-tunnel-fields.setting-inactive { opacity: 0.45; }
+.remote-tunnel-state { display: flex; align-items: center; gap: 8px; }
+.remote-tunnel-state .settings-note { flex: 1; }
 .remote-qr svg { display: block; height: 200px; width: 200px; }
 .footer-row { display: flex; align-items: center; gap: 6px; }
 /* A release the background check found: the version label is the button. */

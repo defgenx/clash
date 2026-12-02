@@ -85,6 +85,10 @@ actions = false            # let a paired device watch, answer, start, resume, s
 control = false            # also let it type freely into a session (any text and key); needs actions
 max_devices = 5            # most devices paired at once (1–50); a full list refuses a new pairing, lowering it unlinks nothing
 public_url = ""            # address devices open when a tunnel/proxy fronts clash (https://host[/path]); empty = the bind address
+tunnel = "off"             # "ngrok": clash runs ngrok while the server is on and pairs over its https address (wins over public_url)
+ngrok_domain = ""          # your ngrok static domain (name.ngrok-free.app); empty = a new address every start
+ngrok_authtoken = ""       # handed to ngrok as NGROK_AUTHTOKEN; empty = ngrok's own config (ngrok config add-authtoken)
+ngrok_path = ""            # the ngrok binary; empty = PATH, then /opt/homebrew/bin, /usr/local/bin
 
 [workflows]
 agent = "ask"              # agent CLI workflow sessions run on: ask | claude | omp | hermes (per-item override)

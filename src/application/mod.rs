@@ -34,6 +34,9 @@ pub mod store;
 /// workflow and share commands in v1.
 #[allow(dead_code)]
 pub mod trackers;
+/// Same allowance as `remote`: the tunnel is run by the GUI.
+#[allow(dead_code)]
+pub mod tunnel;
 /// Same allowance as `workflow`: multi-wave items are driven by the GUI in v1.
 #[allow(dead_code)]
 pub mod waves;

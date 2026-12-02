@@ -48,7 +48,9 @@
     const ctl = new AbortController();
     const timer = setTimeout(() => ctl.abort(), timeoutMs);
     try {
-      const headers = { Authorization: `Bearer ${machine.token}` };
+      // ngrok's free tier answers a browser's request with a warning page
+      // unless it carries this header.
+      const headers = { Authorization: `Bearer ${machine.token}`, "ngrok-skip-browser-warning": "1" };
       if (body !== undefined) headers["Content-Type"] = "application/json";
       const res = await fetch(machine.url + path, {
         method: body === undefined ? "GET" : "POST",
@@ -1293,7 +1295,7 @@
         try {
           res = await fetch(`${url}/api/pair`, {
             method: "POST",
-            headers: { "Content-Type": "application/json" },
+            headers: { "Content-Type": "application/json", "ngrok-skip-browser-warning": "1" },
             body: JSON.stringify({ code: digits, name: name.value.trim() }),
             cache: "no-store",
           });

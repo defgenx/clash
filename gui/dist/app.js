@@ -21664,6 +21664,7 @@ function renderRemoteInfo(info) {
   $("remote-pair").title = full
     ? `${paired} of ${info.maxDevices} devices are paired: unlink one, or raise “Devices at most”, to pair another.`
     : "Pair a phone, tablet or another clash: this Mac shows a 6-digit code for two minutes, and the device types it.";
+  renderRemoteTunnel(info);
   const choices = $("remote-choices");
   choices.textContent = "";
   for (const c of info.choices || []) {
@@ -21678,6 +21679,49 @@ function renderRemoteInfo(info) {
     choices.appendChild(b);
   }
 }
+/// The ngrok tunnel clash runs (`remote.tunnel`): what was found, what it
+/// is doing, and the fields that only matter while it is on.
+function remoteTunnelLine(info) {
+  const t = info.tunnel || {};
+  const st = t.status || {};
+  if (t.mode !== "ngrok") return "";
+  if (!info.enabled) return "Starts with the remote page — turn on “Serve the remote page” above.";
+  switch (st.state) {
+    case "missing":
+      return t.pathSetting ? `No ngrok at ${t.pathSetting}.` : "ngrok is not installed: brew install ngrok, then Retry.";
+    case "starting":
+      return "Starting ngrok…";
+    case "online":
+      return `Online at ${st.url} — the QR code and address use it.${t.domain ? "" : " Without a static domain it changes every start, and paired devices must pair again."}`;
+    case "reconnecting":
+      return `ngrok lost its connection and is retrying: ${st.error || "no answer"}.`;
+    case "error":
+      return `ngrok stopped: ${st.error || "it exited"}.`;
+    default:
+      return info.listening ? "Off." : "Waiting for the remote page to serve.";
+  }
+}
+function renderRemoteTunnel(info) {
+  const t = info.tunnel || {};
+  const on = t.mode === "ngrok";
+  $("set-remote-tunnel").checked = on;
+  $("remote-ngrok-found").textContent = t.found
+    ? `ngrok ${t.version || ""} found at ${t.found}.`.replace("  ", " ")
+    : "ngrok is not installed (brew install ngrok, or name the binary below). Get a free authtoken and a static domain at dashboard.ngrok.com.";
+  $("remote-tunnel-fields").classList.toggle("setting-inactive", !on);
+  if (document.activeElement !== $("set-remote-ngrok-domain")) $("set-remote-ngrok-domain").value = t.domain || "";
+  if (document.activeElement !== $("set-remote-ngrok-path")) $("set-remote-ngrok-path").value = t.pathSetting || "";
+  $("set-remote-ngrok-authtoken").placeholder = t.authtokenSet ? "•••••• (stored)" : "from ngrok's own config";
+  $("remote-tunnel-status").textContent = remoteTunnelLine(info);
+  const state = (t.status || {}).state;
+  $("remote-tunnel-retry").hidden = !(on && info.listening && (state === "error" || state === "missing"));
+  // The tunnel's address wins over the typed one while it is on.
+  $("set-remote-public-url").disabled = on;
+  $("set-remote-public-url").closest(".setting-row").classList.toggle("setting-inactive", on);
+  $("remote-public-note").textContent = on
+    ? "Not used while ngrok runs: its address goes in the QR code."
+    : "For a tunnel or proxy you run yourself (tailscale serve, a reverse proxy) in front of the address above. Leave empty otherwise.";
+}
 async function setRemote(patch) {
   try {
     renderRemoteInfo(await invoke("set_remote_settings", { change: patch }));
@@ -21689,6 +21733,38 @@ async function setRemote(patch) {
 $("set-remote-enabled").addEventListener("change", () => setRemote({ enabled: $("set-remote-enabled").checked }));
 $("set-remote-bind").addEventListener("change", () => setRemote({ bind: $("set-remote-bind").value }));
 $("set-remote-public-url").addEventListener("change", () => setRemote({ publicUrl: $("set-remote-public-url").value }));
+$("set-remote-tunnel").addEventListener("change", async () => {
+  const on = $("set-remote-tunnel").checked;
+  if (
+    on &&
+    !(await uiConfirm(
+      "Reach this clash from anywhere through ngrok? The page goes on the public internet: whoever finds its address can try a pairing code while you show one here, and a paired device's token works from anywhere — unlink a device as soon as you lose it.",
+      "Use ngrok"
+    ))
+  ) {
+    $("set-remote-tunnel").checked = false;
+    return;
+  }
+  setRemote({ tunnel: on ? "ngrok" : "off" });
+});
+$("set-remote-ngrok-domain").addEventListener("change", () => setRemote({ ngrokDomain: $("set-remote-ngrok-domain").value }));
+$("set-remote-ngrok-path").addEventListener("change", () => setRemote({ ngrokPath: $("set-remote-ngrok-path").value }));
+// Write-only: the backend says whether one is stored, never what it is.
+$("set-remote-ngrok-authtoken").addEventListener("change", async () => {
+  const el = $("set-remote-ngrok-authtoken");
+  const value = el.value;
+  el.value = "";
+  await setRemote({ ngrokAuthtoken: value });
+});
+$("remote-tunnel-retry").onclick = async () => {
+  try {
+    await invoke("retry_remote_tunnel");
+  } catch (e) {
+    uiAlert(`Remote: ${e}`);
+  }
+};
+// ngrok's state changes on its own (online, dropped, refused).
+listen("remote-tunnel", () => invoke("get_remote_info").then(renderRemoteInfo, () => {})).catch(() => {});
 $("set-remote-max-devices").addEventListener("change", () => {
   const n = Math.round(Number($("set-remote-max-devices").value));
   if (Number.isFinite(n) && n >= 1 && n <= 50) setRemote({ maxDevices: n });
@@ -21988,6 +22064,7 @@ const PATH_SETTINGS = [
   // A binary has no extension to filter on, so this is an unfiltered file pick.
   { id: "set-claude-bin", kind: "file", title: "Choose the claude executable" },
   { id: "set-omp-bin", kind: "file", title: "Choose the omp executable" },
+  { id: "set-remote-ngrok-path", kind: "file", title: "Choose the ngrok executable" },
   { id: "set-hermes-bin", kind: "file", title: "Choose the hermes executable" },
 ];
 for (const { id, kind, title } of PATH_SETTINGS) {

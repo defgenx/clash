@@ -61,7 +61,7 @@ pub(crate) fn mark_started() {
 /// once as a device, then removed.
 /// Where the device and peer lists live. Tests get a folder of their own:
 /// they pair made-up devices with tokens written in this file.
-fn data_dir() -> PathBuf {
+pub(crate) fn data_dir() -> PathBuf {
     #[cfg(test)]
     {
         let dir = std::env::temp_dir().join(format!("clash-remote-tests-{}", std::process::id()));
@@ -217,9 +217,20 @@ fn stop_running() {
     }
 }
 
-/// Make the server match the settings: start it, stop it, or move it to a new
-/// address. Safe to call from any thread, any number of times.
+/// The address the server listens on, while it runs.
+pub(crate) fn listening() -> Option<SocketAddr> {
+    RUNNING.lock().unwrap().as_ref().map(|r| r.addr)
+}
+
+/// Make the server, and the tunnel in front of it, match the settings.
+/// Safe to call from any thread, any number of times.
 pub(crate) fn apply(app: &AppHandle) {
+    apply_server(app);
+    crate::tunnel::apply(app, listening(), false);
+}
+
+/// Start the server, stop it, or move it to a new address.
+fn apply_server(app: &AppHandle) {
     let cfg = app.state::<GuiState>().config.get().remote;
     *LAST_ERROR.lock().unwrap() = None;
     if !cfg.enabled {
@@ -674,7 +685,7 @@ fn cors(mut r: Response) -> Response {
     );
     h.insert(
         header::ACCESS_CONTROL_ALLOW_HEADERS,
-        HeaderValue::from_static("authorization, content-type"),
+        HeaderValue::from_static("authorization, content-type, ngrok-skip-browser-warning"),
     );
     h.insert(
         header::ACCESS_CONTROL_ALLOW_METHODS,
@@ -1159,12 +1170,30 @@ pub(crate) struct RemoteInfo {
     page_url: Option<String>,
     /// The address actually listening, when the server runs.
     listening: Option<String>,
+    tunnel: TunnelInfo,
     error: Option<String>,
     /// Addresses `bind` could take on this machine, for one-click picking.
     choices: Vec<core::BindChoice>,
     devices: Vec<DeviceRow>,
     /// The open pairing window, if any (its code is only in `open_remote_pairing`'s answer).
     pairing: Option<PairingState>,
+}
+
+/// `remote.tunnel` and what it is doing. The authtoken never crosses: only
+/// whether one is set.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct TunnelInfo {
+    /// `off` | `ngrok`, as set.
+    mode: String,
+    status: crate::tunnel::TunnelStatus,
+    domain: String,
+    authtoken_set: bool,
+    /// `remote.ngrok_path` as typed.
+    path_setting: String,
+    /// The ngrok clash would run, and its version, when one is found.
+    found: Option<String>,
+    version: Option<String>,
 }
 
 #[derive(Serialize)]
@@ -1193,7 +1222,18 @@ fn info(app: &AppHandle) -> RemoteInfo {
         })
         .collect();
     let page_url = listening.map(|a| device_url(&cfg, &a));
+    let found = crate::tunnel::detect(&cfg.ngrok_path);
+    let tunnel = TunnelInfo {
+        mode: cfg.tunnel.clone(),
+        status: crate::tunnel::status(),
+        domain: cfg.ngrok_domain.clone(),
+        authtoken_set: !cfg.ngrok_authtoken.trim().is_empty(),
+        path_setting: cfg.ngrok_path.clone(),
+        version: found.as_ref().and_then(|(_, v)| v.clone()),
+        found: found.map(|(p, _)| p.to_string_lossy().into_owned()),
+    };
     RemoteInfo {
+        tunnel,
         page_url,
         enabled: cfg.enabled,
         max_devices: cfg.max_devices,
@@ -1225,12 +1265,18 @@ pub(crate) fn get_remote_info(app: AppHandle) -> RemoteInfo {
     info(&app)
 }
 
-/// The page's address a device opens: `remote.public_url` when it is set
-/// (a tunnel or proxy in front of this clash), else the listening address.
+/// The page's address a device opens: the ngrok tunnel's while it is up,
+/// else `remote.public_url` when it is set (a tunnel or proxy in front of
+/// this clash), else the listening address.
 fn device_url(
     cfg: &clash::infrastructure::config::Remote,
     listening: &std::net::SocketAddr,
 ) -> String {
+    if cfg.tunnel == "ngrok" {
+        if let Some(origin) = crate::tunnel::online_url() {
+            return format!("{origin}/remote/");
+        }
+    }
     core::public_page_url(&cfg.public_url)
         .ok()
         .flatten()
@@ -1247,6 +1293,11 @@ pub(crate) struct RemotePatch {
     control: Option<bool>,
     max_devices: Option<u32>,
     public_url: Option<String>,
+    tunnel: Option<String>,
+    ngrok_domain: Option<String>,
+    /// Write-only: an empty string clears it.
+    ngrok_authtoken: Option<String>,
+    ngrok_path: Option<String>,
 }
 
 /// Patch the `[remote]` settings in config.toml and apply at once.
@@ -1263,8 +1314,38 @@ pub(crate) fn set_remote_settings(
         control,
         max_devices,
         public_url,
+        tunnel,
+        ngrok_domain,
+        ngrok_authtoken,
+        ngrok_path,
     } = change;
     let mut patch = Vec::new();
+    if let Some(t) = tunnel {
+        patch.push(("remote.tunnel", serde_json::Value::String(t)));
+    }
+    if let Some(d) = ngrok_domain {
+        // Stored as typed (trimmed); refused when ngrok could not take it.
+        clash::application::tunnel::ngrok_domain(&d)?;
+        patch.push((
+            "remote.ngrok_domain",
+            serde_json::Value::String(d.trim().to_string()),
+        ));
+    }
+    if let Some(t) = ngrok_authtoken {
+        if t.chars().any(char::is_control) {
+            return Err("an authtoken is one line".into());
+        }
+        patch.push((
+            "remote.ngrok_authtoken",
+            serde_json::Value::String(t.trim().to_string()),
+        ));
+    }
+    if let Some(p) = ngrok_path {
+        patch.push((
+            "remote.ngrok_path",
+            serde_json::Value::String(p.trim().to_string()),
+        ));
+    }
     if let Some(m) = max_devices {
         patch.push(("remote.max_devices", serde_json::Value::from(m)));
     }

@@ -44,6 +44,9 @@ pub mod jira;
 #[allow(dead_code)]
 pub mod linear;
 pub mod logging;
+/// Same allowance as `jira`: the remote page's tunnel is run by the GUI.
+#[allow(dead_code)]
+pub mod ngrok;
 pub mod omp;
 pub mod process_scan;
 /// The tracker clients' shared POST (`jira`, `linear`); GUI-only like them.

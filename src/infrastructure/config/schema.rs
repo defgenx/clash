@@ -402,6 +402,36 @@ pub const PROPS: &[Prop] = &[
          reverse proxy in front of it (`tailscale serve`, ngrok): `https://host[/path]`. The \
          pairing QR code and address show it. Empty uses the bind address. See docs/remote.md.",
     ),
+    Prop::new(
+        "remote.tunnel",
+        Kind::Enum(&["off", "ngrok"]),
+        Val::Str("off"),
+        "Reach this clash from anywhere: `ngrok` makes clash run ngrok itself while the remote \
+         server is on, and use its address for pairing (it wins over `remote.public_url`). \
+         The page is then public on the internet, behind the pairing code and device tokens. \
+         See docs/remote.md.",
+    ),
+    Prop::new(
+        "remote.ngrok_domain",
+        Kind::Str,
+        Val::Str(""),
+        "Your ngrok static domain (`name.ngrok-free.app`, dashboard.ngrok.com → Domains). \
+         Empty lets ngrok pick an address on every start, so paired phones lose this clash \
+         each time it restarts.",
+    ),
+    Prop::new(
+        "remote.ngrok_authtoken",
+        Kind::Str,
+        Val::Str(""),
+        "ngrok authtoken, handed to ngrok in its environment. Empty uses ngrok's own config \
+         (`ngrok config add-authtoken`). Stored in config.toml like the tracker tokens.",
+    ),
+    Prop::new(
+        "remote.ngrok_path",
+        Kind::Str,
+        Val::Str(""),
+        "The ngrok binary. Empty finds it on PATH, then in /opt/homebrew/bin and /usr/local/bin.",
+    ),
     // ── [jev] ───────────────────────────────────────────────────────
     // TypeSafe's decision model in the workflows (application::jev). Off by
     // default: an enabled Jev sends item excerpts to the endpoint below.

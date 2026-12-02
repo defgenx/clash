@@ -601,10 +601,29 @@
             </label>
             <div id="remote-choices" class="remote-choices"></div>
             <p id="remote-status" class="settings-note"></p>
+            <div class="settings-group">From anywhere</div>
+            <p class="settings-note">Away from your Wi-Fi and tailnet, clash can run ngrok for you: it starts with the server, stops with it, and its address goes in the QR code. The page is then on the public internet — reachable only through a pairing code you open here and the paired devices' tokens. Prefer <code>tailscale serve</code> when your devices are on a tailnet: it stays private. See docs/remote.md → <i>From anywhere</i>.</p>
+            <p id="remote-ngrok-found" class="settings-note"></p>
+            <label class="setting-check" title="clash runs ngrok while the remote server is on and uses its https address for pairing. The inspector is off: requests are not recorded."><input id="set-remote-tunnel" type="checkbox" /> Reach this clash from anywhere through ngrok</label>
+            <div id="remote-tunnel-fields">
+              <label class="setting-row">Static domain
+                <input id="set-remote-ngrok-domain" type="text" placeholder="your-name.ngrok-free.app" autocomplete="off" spellcheck="false" title="Your ngrok static domain (dashboard.ngrok.com → Domains; a free account has one). Empty: ngrok picks a new address on every start, and paired devices lose this clash each time." />
+              </label>
+              <label class="setting-row">Authtoken
+                <input id="set-remote-ngrok-authtoken" type="password" autocomplete="off" spellcheck="false" title="Your ngrok authtoken (dashboard.ngrok.com → Your Authtoken), handed to ngrok in its environment. Stored in config.toml; clash never shows it again. Empty: ngrok's own config (ngrok config add-authtoken)." />
+              </label>
+              <label class="setting-row">ngrok binary
+                <input id="set-remote-ngrok-path" type="text" placeholder="found on PATH" autocomplete="off" spellcheck="false" title="The ngrok to run. Empty: the first on PATH, then /opt/homebrew/bin and /usr/local/bin." />
+              </label>
+              <div class="remote-tunnel-state">
+                <p id="remote-tunnel-status" class="settings-note"></p>
+                <button id="remote-tunnel-retry" class="update-big" hidden title="Start ngrok again with the settings above.">Retry</button>
+              </div>
+            </div>
             <label class="setting-row">Public address
-              <input id="set-remote-public-url" type="text" placeholder="https://mac.tail1234.ts.net" autocomplete="off" spellcheck="false" title="Where devices reach this clash through a tunnel or proxy in front of it — tailscale serve, ngrok: https://host[/path]. The pairing QR code and address show it. Empty: the address above." />
+              <input id="set-remote-public-url" type="text" placeholder="https://mac.tail1234.ts.net" autocomplete="off" spellcheck="false" title="Where devices reach this clash through a tunnel or proxy you run yourself — tailscale serve, a reverse proxy: https://host[/path]. The pairing QR code and address show it. Empty: the address above." />
             </label>
-            <p class="settings-note">Leave empty unless a tunnel or proxy forwards to the address above — then pair and use the page from anywhere. Prefer <code>tailscale serve</code>: it stays private to your devices; anything public (ngrok) lets whoever finds the address try pairing codes. See docs/remote.md → <i>From anywhere</i>.</p>
+            <p id="remote-public-note" class="settings-note">For a tunnel or proxy you run yourself (<code>tailscale serve</code>, a reverse proxy) in front of the address above. Leave empty otherwise.</p>
             <div class="settings-group">Paired devices</div>
             <p class="settings-note">Each phone or clash you pair holds its own token: unlink one and it is locked out at once, the others keep working.</p>
             <label class="setting-row inline">Devices at most

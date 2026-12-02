@@ -249,6 +249,11 @@ pub struct Remote {
     pub max_devices: u32,
     /// Where devices reach this clash through a tunnel or proxy; empty: the bind.
     pub public_url: String,
+    /// `off` | `ngrok`: a tunnel clash runs itself while the server is on.
+    pub tunnel: String,
+    pub ngrok_domain: String,
+    pub ngrok_authtoken: String,
+    pub ngrok_path: String,
 }
 
 impl Default for Remote {
@@ -260,6 +265,10 @@ impl Default for Remote {
             control: default_bool("remote.control"),
             max_devices: default_int("remote.max_devices") as u32,
             public_url: default_str("remote.public_url"),
+            tunnel: default_str("remote.tunnel"),
+            ngrok_domain: default_str("remote.ngrok_domain"),
+            ngrok_authtoken: default_str("remote.ngrok_authtoken"),
+            ngrok_path: default_str("remote.ngrok_path"),
         }
     }
 }

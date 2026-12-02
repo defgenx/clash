@@ -234,17 +234,59 @@ so it answers whatever name the tunnel forwards under; the bind can stay on
   only — your devices, nobody else. Use that as the public address. The
   phone needs the Tailscale app connected; *Tailscale Funnel* would make it
   public, with the trade-offs below.
-- **ngrok or any public tunnel.** `ngrok http 7878` gives an `https://…`
-  address anyone can open. Pairing stays safe: a token comes only from the
-  6-digit code on this screen (two minutes, five tries, once), and every
-  other call needs a token. What a public address adds is *who can try*:
-  whoever finds it can spend a window's five tries (closing it — open it
-  again), and the tunnel's operator relays the traffic, screens and keys
-  included, decrypted at its edge. Prefer Tailscale; keep `remote.control`
-  off over a public tunnel unless you need it.
+- **ngrok, run by clash** — see below. Any other public tunnel works the
+  same way through **Public address**.
+
+A public address stays safe to pair over: a token comes only from the 6-digit
+code on this screen (two minutes, five tries, once), and every other call
+needs a token. What it adds is *who can try*: whoever finds it can spend a
+window's five tries (closing it — open it again), and the tunnel's operator
+relays the traffic, screens and keys included, decrypted at its edge. Prefer
+Tailscale; keep `remote.control` off over a public tunnel unless you need it.
 
 A device keeps the address it paired with: pair over the public address to
 use it from anywhere (the same Mac can be paired twice, once per address).
+
+#### ngrok
+
+With **Reach this clash from anywhere through ngrok** (`remote.tunnel =
+"ngrok"`, off by default and confirmed when turned on), clash runs ngrok
+itself: it starts with the remote server, follows it to a new bind, and stops
+with it, with clash's quit, or when the setting goes off. Its `https://`
+address goes in the pairing QR code and address, ahead of
+`remote.public_url` (the Public address field is disabled meanwhile).
+Settings → Remote → *From anywhere* says whether ngrok was found (and its
+version) and what the tunnel is doing: starting, online at its address,
+reconnecting (ngrok retries a dropped session on its own), or stopped with
+the reason.
+
+- **Setup.** `brew install ngrok`, then an account at ngrok.com for the
+  authtoken (free). Paste the authtoken in Settings (`remote.ngrok_authtoken`,
+  write-only: the page only learns whether one is stored; clash hands it to
+  ngrok as `NGROK_AUTHTOKEN`, never on the command line), or leave it empty to
+  use ngrok's own config (`ngrok config add-authtoken`). `remote.ngrok_path`
+  names the binary when it is not on `PATH`, `/opt/homebrew/bin` or
+  `/usr/local/bin`.
+- **A static domain.** A free account has one (dashboard.ngrok.com →
+  Domains). Set it as `remote.ngrok_domain` (`name.ngrok-free.app`); without
+  one ngrok picks a new address on every start, and every paired device loses
+  this clash each time.
+- **What clash turns off.** ngrok runs with `--inspect=false` (its inspector
+  would record every request, device tokens included) and with a config
+  overlay clash writes to `~/.claude/clash/ngrok-clash.yml`, merged after your
+  own `ngrok.yml`, that sets `web_addr: false`: no local agent API on
+  `127.0.0.1:4040`, where any process could list or open tunnels. clash never
+  edits your `ngrok.yml`.
+- **Errors say the fix.** A missing or refused authtoken, a second agent on a
+  free account, a domain that is not yours or already online: each reads as
+  what to do, with ngrok's `ERR_NGROK_…` code. A failed start is not retried
+  on its own — change a setting or press **Retry**.
+- **The browser warning.** ngrok's free tier shows a warning page before the
+  first visit to the page; continue once. The page's API calls send
+  `ngrok-skip-browser-warning`, so they never get it.
+- **A crash.** clash records ngrok's pid in `~/.claude/clash/ngrok.pid`; the
+  next start stops an ngrok left behind, only if it is still an ngrok
+  orphaned by its clash.
 
 ## Security model
 

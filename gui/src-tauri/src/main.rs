@@ -25,6 +25,7 @@ use tauri::{Emitter, Manager, State};
 mod jev;
 mod pty_outbox;
 mod remote;
+mod tunnel;
 mod workflows;
 
 /// Shared backend state for all Tauri commands.
@@ -3958,6 +3959,7 @@ fn main() {
         })
         .invoke_handler(tauri::generate_handler![
             remote::get_remote_info,
+            tunnel::retry_remote_tunnel,
             remote::set_remote_appearance,
             remote::set_remote_settings,
             remote::open_remote_pairing,
@@ -4258,6 +4260,8 @@ fn shutdown_app(app: &tauri::AppHandle) {
     // back errored instead of stashed.
     tracing::info!("shutdown: quit-stashing sessions");
     quit_stash(app.clone());
+    // ngrok outlives clash otherwise, holding the account's one free session.
+    tunnel::stop();
     if let Some(shutdown) = app.try_state::<std::sync::Arc<tokio::sync::Notify>>() {
         shutdown.notify_one();
     }
