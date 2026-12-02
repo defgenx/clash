@@ -331,9 +331,13 @@ pub(crate) fn set_jev_settings(
         .map(|u| u.trim())
         .filter(|u| !u.is_empty())
     {
-        if !(url.starts_with("https://") || url.starts_with("http://")) {
-            return Err(format!("Not an http(s) URL: {url}"));
-        }
+        // The rule requests follow: https, or plain http to this machine only.
+        let probe = JevSettings {
+            provider: "custom".into(),
+            base_url: url.to_string(),
+            ..state.config.get().jev()
+        };
+        core::endpoint(&probe)?;
     }
     text("jev.base_url", base_url);
     if let Some(k) = api_key.as_ref().filter(|k| !k.trim().is_empty()) {

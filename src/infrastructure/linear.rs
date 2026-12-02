@@ -101,9 +101,8 @@ pub fn post_comment(api_key: &str, key: &str, markdown: &str) -> Result<bool, St
     if api_key.contains('"') || api_key.chars().any(|c| c.is_control()) {
         return Err("the Linear API key contains unsupported characters".to_string());
     }
-    let pid = std::process::id();
-    let tmp_body = std::env::temp_dir().join(format!("clash-linear-{}.json", pid));
-    let tmp_auth = std::env::temp_dir().join(format!("clash-linear-{}.curl", pid));
+    let tmp_body = crate::infrastructure::secure_post::private_temp("linear", "json");
+    let tmp_auth = crate::infrastructure::secure_post::private_temp("linear", "curl");
     let result = (|| {
         crate::infrastructure::secure_post::write_private(
             &tmp_auth,

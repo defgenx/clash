@@ -2219,8 +2219,10 @@ as with Jev off.
 
 **Transport.** `POST https://openrouter.ai/api/alpha/decisions` with
 `Authorization: Bearer <key>` (`jev.provider = custom` sends the same request
-to `jev.base_url`), through `secure_post`: curl, a 15 s cap, the key in a 0600
-curl config file, never argv. The key is `jev.api_key`, else
+to `jev.base_url`, which must be `https://` — plain `http://` only to this
+machine, so the key never crosses a network in clear), through `secure_post`:
+curl, a 15 s cap, the key in a 0600 curl config file with an unguessable name
+created with `create_new`, never argv. The key is `jev.api_key`, else
 `OPENROUTER_API_KEY` / `JEV_API_KEY`; it never crosses into the webview.
 *Test the connection* asks one harmless question.
 

@@ -36,10 +36,8 @@ pub fn ask(
 ) -> Result<BTreeMap<String, JevAnswer>, String> {
     let url = jev::endpoint(s)?;
     let body = jev::request_body(&s.model, state, asks);
-    let tag = uuid::Uuid::now_v7();
-    let tmp = std::env::temp_dir();
-    let body_file = tmp.join(format!("clash-jev-{tag}.json"));
-    let auth_file = tmp.join(format!("clash-jev-{tag}.curl"));
+    let body_file = crate::infrastructure::secure_post::private_temp("jev", "json");
+    let auth_file = crate::infrastructure::secure_post::private_temp("jev", "curl");
     let result = (|| {
         crate::infrastructure::secure_post::write_private(&body_file, &body.to_string())?;
         crate::infrastructure::secure_post::write_private(

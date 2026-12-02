@@ -12,11 +12,19 @@ use std::time::Duration;
 /// One POST, small payload — anything past this is a dead connection.
 const SEND_TIMEOUT: Duration = Duration::from_secs(15);
 
+/// A fresh path in the temp folder, `clash-<what>-<random>.<ext>`: never
+/// guessable, so another local user cannot place a file or a link there first.
+pub fn private_temp(what: &str, ext: &str) -> std::path::PathBuf {
+    std::env::temp_dir().join(format!("clash-{what}-{}.{ext}", uuid::Uuid::now_v7()))
+}
+
 /// Write `content` readable by the owner only (the file holds credentials).
+/// The file must not exist yet: a file or link already at the path is
+/// refused rather than written through.
 pub fn write_private(path: &std::path::Path, content: &str) -> Result<(), String> {
     use std::io::Write;
     let mut opts = std::fs::OpenOptions::new();
-    opts.write(true).create(true).truncate(true);
+    opts.write(true).create_new(true);
     #[cfg(unix)]
     {
         use std::os::unix::fs::OpenOptionsExt;

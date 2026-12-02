@@ -227,10 +227,9 @@ pub fn post_comment(
 
     // Body and credentials travel through temp files, not argv: the body can
     // exceed argv limits, and argv is visible to every local process.
-    let pid = std::process::id();
-    let tmp_body = std::env::temp_dir().join(format!("clash-jira-{}.json", pid));
-    let tmp_auth = std::env::temp_dir().join(format!("clash-jira-{}.curl", pid));
-    std::fs::write(&tmp_body, &body).map_err(|e| e.to_string())?;
+    let tmp_body = crate::infrastructure::secure_post::private_temp("jira", "json");
+    let tmp_auth = crate::infrastructure::secure_post::private_temp("jira", "curl");
+    crate::infrastructure::secure_post::write_private(&tmp_body, &body)?;
     let auth = format!("user = \"{}:{}\"\n", email, token);
     let write_auth = crate::infrastructure::secure_post::write_private(&tmp_auth, &auth);
     let result = write_auth.and_then(|_| {

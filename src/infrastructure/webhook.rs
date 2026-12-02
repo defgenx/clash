@@ -84,12 +84,11 @@ pub fn send(kind: WebhookKind, url: &str, text: &str) -> Result<bool, String> {
 
     // The body travels through a temp file, not argv: a full share document
     // can exceed platform argv limits (the `gh pr comment` precedent).
-    let tmp = std::env::temp_dir().join(format!(
-        "clash-webhook-{}-{}.json",
-        std::process::id(),
-        kind.as_str()
-    ));
-    std::fs::write(&tmp, &body).map_err(|e| e.to_string())?;
+    let tmp = crate::infrastructure::secure_post::private_temp(
+        &format!("webhook-{}", kind.as_str()),
+        "json",
+    );
+    crate::infrastructure::secure_post::write_private(&tmp, &body)?;
 
     let result = run_curl(url, &tmp);
     let _ = std::fs::remove_file(&tmp);

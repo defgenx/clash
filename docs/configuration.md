@@ -158,6 +158,11 @@ Four properties hold, and each exists because its absence was a real bug:
    `write_atomic` alone makes a write whole, not serialized: without the lock,
    two instances both read version N and the later write silently drops the
    earlier one's key.
+5. **The file is the owner's alone (0600).** It holds API tokens (Jira,
+   Linear, Jev, webhooks), so every write goes through `write_atomic_private`
+   (the temp file is created 0600 with `create_new`, so the secret is never
+   readable, not even between create and rename), and loading tightens a
+   file found wider (`restrict_to_owner`).
 
 The lock is advisory and best-effort. If it can't be taken within ~2s the holder
 is treated as dead and the lock is broken, with a warning. A lost setting is

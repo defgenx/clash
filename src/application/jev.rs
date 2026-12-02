@@ -51,11 +51,19 @@ impl JevSettings {
 /// The URL requests go to.
 pub fn endpoint(s: &JevSettings) -> Result<String, String> {
     let base = s.base_url.trim();
+    // The key rides every request, so plain HTTP only reaches this machine.
+    let local_http = ["http://127.0.0.1", "http://localhost", "http://[::1]"]
+        .iter()
+        .any(|p| {
+            base.strip_prefix(p)
+                .is_some_and(|rest| rest.is_empty() || rest.starts_with([':', '/']))
+        });
     match s.provider.as_str() {
         "openrouter" if base.is_empty() => Ok(OPENROUTER_DECISIONS_URL.to_string()),
-        "openrouter" | "custom" if base.starts_with("https://") || base.starts_with("http://") => {
-            Ok(base.to_string())
-        }
+        "openrouter" | "custom" if base.starts_with("https://") || local_http => Ok(base.to_string()),
+        "openrouter" | "custom" if base.starts_with("http://") => Err(format!(
+            "jev.base_url must be https:// (the API key goes with every request); plain http is only for this machine: {base}"
+        )),
         "custom" if base.is_empty() => {
             Err("jev.provider = custom needs jev.base_url (the endpoint's full URL)".into())
         }
@@ -680,6 +688,16 @@ mod tests {
         assert_eq!(endpoint(&s).unwrap(), "https://jev.internal/decisions");
         s.base_url = "ftp://x".into();
         assert!(endpoint(&s).is_err());
+        // The key goes with every request: plain HTTP reaches this machine only.
+        s.base_url = "http://jev.example.com/decisions".into();
+        assert!(endpoint(&s).is_err());
+        s.base_url = "http://127.0.0.1:8080/decisions".into();
+        assert!(endpoint(&s).is_ok());
+        s.base_url = "http://127.0.0.1.evil.example/decisions".into();
+        assert!(
+            endpoint(&s).is_err(),
+            "a look-alike host is not this machine"
+        );
         s.provider = "other".into();
         assert!(endpoint(&s).is_err());
     }

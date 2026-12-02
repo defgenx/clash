@@ -810,6 +810,9 @@ impl ConfigHandle {
 
     /// Load from explicit paths. The seam every test uses.
     pub fn load_from(config_path: PathBuf, project_path: Option<PathBuf>) -> Self {
+        // A file written before writes were owner-only may still be readable
+        // by other users of the machine, and it can hold tokens.
+        crate::infrastructure::fs::atomic::restrict_to_owner(&config_path);
         let state = read_state(config_path, project_path, None);
         Self {
             inner: Arc::new(RwLock::new(state)),
@@ -1087,12 +1090,12 @@ impl ConfigHandle {
         }
 
         let text = document.to_string();
-        crate::infrastructure::fs::atomic::write_atomic(&config_path, text.as_bytes()).map_err(
-            |e| ConfigWriteError::Io {
+        // Owner-only: the file holds tokens and API keys (trackers, Jev).
+        crate::infrastructure::fs::atomic::write_atomic_private(&config_path, text.as_bytes())
+            .map_err(|e| ConfigWriteError::Io {
                 path: config_path.clone(),
                 message: e.to_string(),
-            },
-        )?;
+            })?;
 
         // Rebuild from the document we just wrote rather than re-reading the
         // file: the value is already in hand, and a watcher-driven reload will
