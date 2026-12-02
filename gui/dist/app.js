@@ -21648,12 +21648,22 @@ function renderRemoteInfo(info) {
   $("set-remote-control").closest(".setting-check").classList.toggle("setting-inactive", !info.actions);
   renderRemoteDevices(info.devices || []);
   if (document.activeElement !== $("set-remote-bind")) $("set-remote-bind").value = info.bind || "";
+  if (document.activeElement !== $("set-remote-public-url")) $("set-remote-public-url").value = info.publicUrl || "";
+  if (document.activeElement !== $("set-remote-max-devices")) $("set-remote-max-devices").value = info.maxDevices || "";
+  const paired = (info.devices || []).length;
+  const full = paired >= (info.maxDevices || Infinity);
+  $("remote-devices-count").textContent = info.maxDevices
+    ? `${paired} of ${info.maxDevices} paired${full ? " — unlink one, or raise the limit, to pair another" : ""}.`
+    : "";
   $("remote-status").textContent = info.error
     ? `Not serving: ${info.error}`
     : info.listening
       ? `Serving on ${info.listening}. Pair a device below: it opens this page and types the code shown here.`
       : "Off.";
-  $("remote-pair").disabled = !info.listening;
+  $("remote-pair").disabled = !info.listening || full;
+  $("remote-pair").title = full
+    ? `${paired} of ${info.maxDevices} devices are paired: unlink one, or raise “Devices at most”, to pair another.`
+    : "Pair a phone, tablet or another clash: this Mac shows a 6-digit code for two minutes, and the device types it.";
   const choices = $("remote-choices");
   choices.textContent = "";
   for (const c of info.choices || []) {
@@ -21670,7 +21680,7 @@ function renderRemoteInfo(info) {
 }
 async function setRemote(patch) {
   try {
-    renderRemoteInfo(await invoke("set_remote_settings", patch));
+    renderRemoteInfo(await invoke("set_remote_settings", { change: patch }));
   } catch (e) {
     uiAlert(`Remote: ${e}`);
     invoke("get_remote_info").then(renderRemoteInfo, () => {});
@@ -21678,6 +21688,12 @@ async function setRemote(patch) {
 }
 $("set-remote-enabled").addEventListener("change", () => setRemote({ enabled: $("set-remote-enabled").checked }));
 $("set-remote-bind").addEventListener("change", () => setRemote({ bind: $("set-remote-bind").value }));
+$("set-remote-public-url").addEventListener("change", () => setRemote({ publicUrl: $("set-remote-public-url").value }));
+$("set-remote-max-devices").addEventListener("change", () => {
+  const n = Math.round(Number($("set-remote-max-devices").value));
+  if (Number.isFinite(n) && n >= 1 && n <= 50) setRemote({ maxDevices: n });
+  else renderRemoteInfo(remoteInfo);
+});
 $("set-remote-actions").addEventListener("change", async () => {
   const on = $("set-remote-actions").checked;
   if (
@@ -21814,7 +21830,9 @@ $("remote-pair").onclick = async () => {
     $("remote-code").textContent = showCode(p.code);
     $("remote-qr").innerHTML = p.qr || ""; // an SVG the backend drew from the page's address
     $("remote-pairing-url").textContent = p.url;
-    $("remote-pairing-warn").hidden = reachOf(p.url) !== "network";
+    const open = reachOf(p.url) === "network";
+    $("remote-pairing-warn").hidden = !open || /^https:/i.test(p.url);
+    $("remote-pairing-public").hidden = !open || !/^https:/i.test(p.url);
     $("remote-pairing").hidden = false;
     remotePairing.timer = setInterval(watchPairing, 1000);
     watchPairing();

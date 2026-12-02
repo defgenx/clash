@@ -83,6 +83,8 @@ enabled = false            # serve it from the GUI
 bind = "127.0.0.1:7878"    # host:port; loopback = this machine only, a Tailscale address = your tailnet
 actions = false            # let a paired device watch, answer, start, resume, stash, reload and kill sessions (it drives agents as you)
 control = false            # also let it type freely into a session (any text and key); needs actions
+max_devices = 5            # most devices paired at once (1–50); a full list refuses a new pairing, lowering it unlinks nothing
+public_url = ""            # address devices open when a tunnel/proxy fronts clash (https://host[/path]); empty = the bind address
 
 [workflows]
 agent = "ask"              # agent CLI workflow sessions run on: ask | claude | omp | hermes (per-item override)

@@ -172,8 +172,8 @@ off, not paired, session gone).
 
 ## Setting it up
 
-1. On the machine whose clash you want to see: **Settings → Trackers & sharing →
-   Remote**, tick **Serve the remote page**.
+1. On the machine whose clash you want to see: **Settings → Remote**, tick
+   **Serve the remote page**.
 2. Choose the address it listens on (`remote.bind`). Settings lists the ones
    this Mac has, one click each:
    - **This Mac only** (`127.0.0.1:7878`, the default). Another clash on the
@@ -201,7 +201,11 @@ off, not paired, session gone).
    secret: whoever has them still needs the code on this screen. When the
    address is on your local network, the panel says so (see *Plain HTTP*).
 
-**Paired devices** lists every device: its name, what it is (*iPhone ·
+**Paired devices** lists every device — at most **Devices at most** of them
+(`remote.max_devices`, 5 by default, up to 50). A full list refuses a new
+pairing, on the Mac and at `/api/pair` (409, before the code is tried, so it
+costs the window no attempt), until one is unlinked or the limit raised;
+lowering the limit unlinks nobody. Each row shows its name, what it is (*iPhone ·
 Safari*, *clash*), when it was paired and last seen. **Rename** it, or
 **Unlink** it: its token stops working at once, and the other devices keep
 theirs. **Unlink every device** locks everything out. A clash that had a
@@ -213,6 +217,34 @@ leaked.
 
 The server starts, moves or stops as soon as you change the setting, whether in
 Settings or by hand in `config.toml`. No restart is needed.
+
+### From anywhere
+
+Your phone can reach this clash away from its network through a tunnel or a
+reverse proxy that forwards to `remote.bind`. Set **Public address**
+(`remote.public_url`, `https://host[/path]`) to the address the tunnel gives
+you, and the pairing QR code and address show it instead of the bind's. Only
+an origin and a path prefix are taken: credentials, a query or a fragment are
+refused, since the QR code is on screen. The server checks no `Host` header,
+so it answers whatever name the tunnel forwards under; the bind can stay on
+`127.0.0.1`, with the tunnel the only way in.
+
+- **Tailscale (recommended).** `tailscale serve --bg 7878` puts the page at
+  `https://<mac>.<tailnet>.ts.net/` with a real certificate, for your tailnet
+  only — your devices, nobody else. Use that as the public address. The
+  phone needs the Tailscale app connected; *Tailscale Funnel* would make it
+  public, with the trade-offs below.
+- **ngrok or any public tunnel.** `ngrok http 7878` gives an `https://…`
+  address anyone can open. Pairing stays safe: a token comes only from the
+  6-digit code on this screen (two minutes, five tries, once), and every
+  other call needs a token. What a public address adds is *who can try*:
+  whoever finds it can spend a window's five tries (closing it — open it
+  again), and the tunnel's operator relays the traffic, screens and keys
+  included, decrypted at its edge. Prefer Tailscale; keep `remote.control`
+  off over a public tunnel unless you need it.
+
+A device keeps the address it paired with: pair over the public address to
+use it from anywhere (the same Mac can be paired twice, once per address).
 
 ## Security model
 
@@ -232,6 +264,9 @@ Settings or by hand in `config.toml`. No restart is needed.
   the fifth closes the window. So a guesser on the network has 5 tries in a
   million per window, and the worst it can do is close the window (open it
   again). Nothing secret is ever put in a URL, a QR code or the clipboard.
+- **A bounded device list.** At most `remote.max_devices` devices (5 by
+  default) hold a token; the pair route refuses past it before the code is
+  tried.
 - **No device, no answers.** With nothing paired the page still loads, and
   every API call is refused.
 - **Unlink** one device when it is lost: that device reads *not paired* at
@@ -269,6 +304,8 @@ Settings or by hand in `config.toml`. No restart is needed.
   fine: the tailnet encrypts and authenticates every packet. On a LAN or
   anything else, the token, the screens and what you type travel in clear,
   so prefer Tailscale; the pairing panel warns when its address is not one.
+  An HTTPS tunnel in front of it (*From anywhere*) encrypts the way there;
+  the panel then warns that the address may be public instead.
 - **CORS is open (`*`).** A phone page served by one instance polls the
   others, so the API answers any origin. The bearer token, never a cookie, is
   what authorizes a call, so a foreign page gains nothing without it — at
@@ -279,7 +316,7 @@ Settings or by hand in `config.toml`. No restart is needed.
 | Route | Auth | Answer |
 |---|---|---|
 | `GET /remote/` (+ `remote.js`, `remote-model.js`, `attention.js`, `status-info.js`, `wf-decisions.js`, `style.css`, `xterm.js`, `xterm.css`, `logo.svg`, `icon.png`, `manifest.webmanifest`) | none | the remote page, the desktop's own assets it uses, and what installs it as an app |
-| `POST /api/pair` | none — the code | `{ "code": "424242", "name": "iPhone" }` → `{ token, name, host }`; a wrong code is 403 (`wrong code — N tries left`), no open window 410 |
+| `POST /api/pair` | none — the code | `{ "code": "424242", "name": "iPhone" }` → `{ token, name, host }`; a wrong code is 403 (`wrong code — N tries left`), no open window 410, a full device list 409 (`remote.max_devices`) |
 | `GET /api/appearance` | token | the look the desktop last pushed: `{ theme, light, vars, terminal }` (`{}` before the first) |
 | `GET /api/status` | token | `{ app: "clash", hostname, version, pid, startedAt, now, sessionsRunning, needsYou }` |
 | `GET /api/state` | token | `{ status, sessions, workflows, workspaces, allow }`: the lists the GUI last built, and its workspaces' names and owned session ids (`{ list, active }`, nothing else of gui-state.json) |
@@ -337,4 +374,5 @@ the GUI's own refresh.
 - **"Not running" vs "asleep"**: an always-on helper (a launchd agent) that
   answers when clash is closed and offers ▶ Start clash.
 - **A native iOS app** with push notifications.
-- **A relay** for reaching an instance without Tailscale.
+- **A relay of clash's own** for reaching an instance without Tailscale or a
+  third-party tunnel.

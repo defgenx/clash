@@ -387,6 +387,21 @@ pub const PROPS: &[Prop] = &[
          key, not only the named keys. Needs `remote.actions`. A device's token then types \
          commands, so unlink any device you lose (Settings → Remote → Paired devices).",
     ),
+    Prop::new(
+        "remote.max_devices",
+        Kind::Int { min: 1, max: 50 },
+        Val::Int(5),
+        "How many devices may be paired at once. A full list refuses a new pairing until one \
+         is unlinked; lowering it unlinks nothing.",
+    ),
+    Prop::new(
+        "remote.public_url",
+        Kind::Str,
+        Val::Str(""),
+        "The address devices reach this clash at when it is not `remote.bind` — a tunnel or \
+         reverse proxy in front of it (`tailscale serve`, ngrok): `https://host[/path]`. The \
+         pairing QR code and address show it. Empty uses the bind address. See docs/remote.md.",
+    ),
     // ── [jev] ───────────────────────────────────────────────────────
     // TypeSafe's decision model in the workflows (application::jev). Off by
     // default: an enabled Jev sends item excerpts to the endpoint below.

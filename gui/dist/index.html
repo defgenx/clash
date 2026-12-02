@@ -568,7 +568,23 @@
             <label class="setting-row" data-transport="chat:clash">Discord webhook
               <input id="set-wf-discord-webhook" type="text" placeholder="https://discord.com/api/webhooks/…" autocomplete="off" spellcheck="false" title="Discord webhook URL. Used when Discord is posted by clash itself — and always, independently, by decision notifications below." />
             </label>
-            <div class="settings-group">Remote</div>
+            <div class="settings-group">Notifications</div>
+            <p class="settings-note">
+              Announce items that park waiting for you. Only <i>agent-driven</i>
+              transitions post — never your own clicks — and this always uses a
+              webhook: it fires with nobody watching, so a skill session would be a
+              notification you'd have to go read.
+            </p>
+            <label class="setting-row inline">Notify decisions
+              <select id="set-wf-notify-webhook" title="Post to the configured webhook when an item parks at a decision state (plan review, diff review, PR draft).">
+                <option value="off">Off</option>
+                <option value="slack">Slack</option>
+                <option value="discord">Discord</option>
+              </select>
+            </label>
+          </section>
+          <section class="settings-tab" data-tab="remote" data-label="Remote">
+            <div class="settings-group">Serving</div>
             <p class="settings-note">
               Let your phone — or another clash — see this one: whether it is
               running, its sessions, what waits on you; with <i>Allow actions</i>,
@@ -585,14 +601,23 @@
             </label>
             <div id="remote-choices" class="remote-choices"></div>
             <p id="remote-status" class="settings-note"></p>
+            <label class="setting-row">Public address
+              <input id="set-remote-public-url" type="text" placeholder="https://mac.tail1234.ts.net" autocomplete="off" spellcheck="false" title="Where devices reach this clash through a tunnel or proxy in front of it — tailscale serve, ngrok: https://host[/path]. The pairing QR code and address show it. Empty: the address above." />
+            </label>
+            <p class="settings-note">Leave empty unless a tunnel or proxy forwards to the address above — then pair and use the page from anywhere. Prefer <code>tailscale serve</code>: it stays private to your devices; anything public (ngrok) lets whoever finds the address try pairing codes. See docs/remote.md → <i>From anywhere</i>.</p>
             <div class="settings-group">Paired devices</div>
             <p class="settings-note">Each phone or clash you pair holds its own token: unlink one and it is locked out at once, the others keep working.</p>
+            <label class="setting-row inline">Devices at most
+              <input id="set-remote-max-devices" type="number" min="1" max="50" step="1" title="How many devices may be paired at once. A full list refuses a new pairing until one is unlinked; lowering it unlinks nothing." />
+            </label>
+            <p id="remote-devices-count" class="settings-note"></p>
             <div id="remote-devices" class="remote-devices"></div>
             <div id="remote-pairing" class="remote-pairing" hidden>
               <p class="settings-note">On the device, open this page (scan the QR code or type the address), then type the code.</p>
               <div id="remote-code" class="remote-code" aria-label="Pairing code"></div>
               <p id="remote-pairing-state" class="settings-note"></p>
               <p id="remote-pairing-warn" class="settings-note remote-warn" hidden>This address is on your local network over plain HTTP: anyone on it can open this page, and what a paired device sees and sends travels unencrypted. Prefer your Tailscale address.</p>
+              <p id="remote-pairing-public" class="settings-note remote-warn" hidden>This address may be public: traffic is encrypted, but whoever finds it can try pairing codes while this window is open (five tries, two minutes).</p>
               <div id="remote-qr" class="remote-qr" title="The page's address. It carries no secret: pairing needs the code above."></div>
               <code id="remote-pairing-url" class="remote-pairing-url"></code>
               <div class="remote-pairing-actions">
@@ -604,20 +629,6 @@
               <button id="remote-pair" class="update-big" title="Pair a phone, tablet or another clash: this Mac shows a 6-digit code for two minutes, and the device types it.">Pair a new device…</button>
               <button id="remote-unlink-all" class="update-big" title="Unlink every paired device: each has to pair again.">Unlink every device</button>
             </div>
-            <div class="settings-group">Notifications</div>
-            <p class="settings-note">
-              Announce items that park waiting for you. Only <i>agent-driven</i>
-              transitions post — never your own clicks — and this always uses a
-              webhook: it fires with nobody watching, so a skill session would be a
-              notification you'd have to go read.
-            </p>
-            <label class="setting-row inline">Notify decisions
-              <select id="set-wf-notify-webhook" title="Post to the configured webhook when an item parks at a decision state (plan review, diff review, PR draft).">
-                <option value="off">Off</option>
-                <option value="slack">Slack</option>
-                <option value="discord">Discord</option>
-              </select>
-            </label>
           </section>
           <p id="settings-empty" class="settings-note hidden">No setting matches.</p>
         </div>

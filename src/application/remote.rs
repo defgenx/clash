@@ -133,6 +133,63 @@ pub fn page_url(addr: &SocketAddr, ifaces: &[(String, Ipv4Addr)], hostname: &str
     format!("http://{host}:{}/remote/", addr.port())
 }
 
+/// The page's address behind `remote.public_url`: a tunnel or proxy in front
+/// of this clash (`tailscale serve`, ngrok). `None` when it is empty. Only an
+/// origin and an optional path prefix are taken — no credentials, query or
+/// fragment, since the QR code shows it to whoever looks at the screen.
+pub fn public_page_url(raw: &str) -> Result<Option<String>, String> {
+    let raw = raw.trim();
+    if raw.is_empty() {
+        return Ok(None);
+    }
+    let bad = || format!("not an address a phone can open: `{raw}` (want https://host[/path])");
+    let rest = raw
+        .strip_prefix("https://")
+        .or_else(|| raw.strip_prefix("http://"))
+        .ok_or_else(bad)?;
+    let scheme = &raw[..raw.len() - rest.len()];
+    if rest.contains(['@', '?', '#', ' ', '\\']) || rest.chars().any(|c| c.is_control()) {
+        return Err(bad());
+    }
+    let (host, path) = rest.split_once('/').unwrap_or((rest, ""));
+    let name = host.rsplit_once(':').map_or(host, |(h, port)| {
+        if !port.is_empty() && port.chars().all(|c| c.is_ascii_digit()) {
+            h
+        } else {
+            host
+        }
+    });
+    if name.is_empty() || name.starts_with('.') || name.ends_with('.') {
+        return Err(bad());
+    }
+    let path = path.trim_end_matches('/');
+    let path = path
+        .strip_suffix("remote")
+        .unwrap_or(path)
+        .trim_end_matches('/');
+    let prefix = if path.is_empty() {
+        String::new()
+    } else {
+        format!("/{path}")
+    };
+    Ok(Some(format!("{scheme}{host}{prefix}/remote/")))
+}
+
+/// Whether one more device may pair: `Err` says why not, in the words the
+/// device and Settings show.
+pub fn room_to_pair(paired: usize, max: u32) -> Result<(), String> {
+    if paired < max.max(1) as usize {
+        Ok(())
+    } else {
+        Err(format!(
+            "device-limit: this clash already has {paired} paired device{} (the most it allows \
+             is {max}): unlink one on the Mac — Settings → Remote → Paired devices — or raise \
+             the limit",
+            if paired == 1 { "" } else { "s" }
+        ))
+    }
+}
+
 // ── Pairing by code ─────────────────────────────────────────────────────
 // Like a TV: this machine shows a short code, the device types it. The code
 // never leaves this machine except through a person reading it, so the QR
@@ -1045,6 +1102,60 @@ mod tests {
         assert_eq!(bearer(Some("Bearer ")), None);
         assert_eq!(bearer(Some("abc")), None);
         assert_eq!(bearer(None), None);
+    }
+
+    #[test]
+    fn a_public_url_becomes_the_pages_address_and_nothing_else() {
+        let ok = |raw: &str| public_page_url(raw).unwrap();
+        assert_eq!(ok(""), None);
+        assert_eq!(ok("  "), None);
+        assert_eq!(
+            ok("https://mac.tail1234.ts.net").as_deref(),
+            Some("https://mac.tail1234.ts.net/remote/")
+        );
+        assert_eq!(
+            ok("https://abc.ngrok.app/").as_deref(),
+            Some("https://abc.ngrok.app/remote/")
+        );
+        assert_eq!(
+            ok("https://abc.ngrok.app/remote/").as_deref(),
+            Some("https://abc.ngrok.app/remote/")
+        );
+        assert_eq!(
+            ok("https://proxy.example/clash").as_deref(),
+            Some("https://proxy.example/clash/remote/")
+        );
+        assert_eq!(
+            ok("http://mac.local:7878/").as_deref(),
+            Some("http://mac.local:7878/remote/")
+        );
+        for bad in [
+            "abc.ngrok.app",
+            "ftp://x",
+            "https://",
+            "https:///remote",
+            "https://user:pw@host",
+            "https://host/?token=1",
+            "https://host/#token=1",
+            "https://ho st",
+            "javascript:alert(1)",
+        ] {
+            assert!(public_page_url(bad).is_err(), "{bad} should be refused");
+        }
+    }
+
+    #[test]
+    fn a_full_device_list_refuses_one_more() {
+        assert!(room_to_pair(0, 5).is_ok());
+        assert!(room_to_pair(4, 5).is_ok());
+        let full = room_to_pair(5, 5).unwrap_err();
+        assert!(full.starts_with("device-limit:"), "{full}");
+        assert!(full.contains("5 paired devices"), "{full}");
+        // Lowered under the list's size: still refused, nothing unlinked here.
+        assert!(room_to_pair(7, 3).is_err());
+        assert!(room_to_pair(1, 1).unwrap_err().contains("1 paired device "));
+        // A zero limit (not reachable through the schema) still lets one pair.
+        assert!(room_to_pair(0, 0).is_ok());
     }
 
     #[test]

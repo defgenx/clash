@@ -59,12 +59,25 @@ pub(crate) fn mark_started() {
 
 /// The single token pairings shared before devices had their own; adopted
 /// once as a device, then removed.
+/// Where the device and peer lists live. Tests get a folder of their own:
+/// they pair made-up devices with tokens written in this file.
+fn data_dir() -> PathBuf {
+    #[cfg(test)]
+    {
+        let dir = std::env::temp_dir().join(format!("clash-remote-tests-{}", std::process::id()));
+        let _ = std::fs::create_dir_all(&dir);
+        dir
+    }
+    #[cfg(not(test))]
+    Config::clash_data_dir()
+}
+
 fn legacy_token_path() -> PathBuf {
-    Config::clash_data_dir().join("remote-token")
+    data_dir().join("remote-token")
 }
 
 fn devices_path() -> PathBuf {
-    Config::clash_data_dir().join("remote-devices.json")
+    data_dir().join("remote-devices.json")
 }
 
 fn hostname() -> String {
@@ -371,6 +384,8 @@ struct Source {
     stash: Act<(), ()>,
     /// `remote.control`, read on every call: may a device type freely.
     control: std::sync::Arc<dyn Fn() -> bool + Send + Sync>,
+    /// `remote.max_devices`, read on every pairing.
+    max_devices: std::sync::Arc<dyn Fn() -> u32 + Send + Sync>,
     /// The screen once its `screen_hash` differs from `.0` (or at once for
     /// `None`), held up to `.1` seconds: `(lines, view, hash)`.
     watch: Act<(Option<String>, u64), Watched>,
@@ -400,6 +415,7 @@ fn gui_source(app: AppHandle) -> Source {
     let for_items = app.clone();
     let for_decide = app.clone();
     let for_control = app.clone();
+    let for_max = app.clone();
     let for_input = app.clone();
     let for_start = app.clone();
     let for_reload = app.clone();
@@ -436,6 +452,9 @@ fn gui_source(app: AppHandle) -> Source {
         control: std::sync::Arc::new(move || {
             let r = for_control.state::<GuiState>().config.get().remote;
             r.actions && r.control
+        }),
+        max_devices: std::sync::Arc::new(move || {
+            for_max.state::<GuiState>().config.get().remote.max_devices
         }),
         // A connection of its own, so a device watching a screen never
         // queues behind the desktop's use of the control connection.
@@ -789,6 +808,12 @@ fn failed(e: String) -> Response {
     cors((StatusCode::BAD_GATEWAY, e).into_response())
 }
 
+/// The device list is full: 409, in words the device shows as they are.
+fn device_limit(e: String) -> Response {
+    let msg = e.trim_start_matches("device-limit:").trim().to_string();
+    cors((StatusCode::CONFLICT, msg).into_response())
+}
+
 /// A session's visible screen, the numbered prompt on it if any, and its
 /// fingerprint. With `?after=<hash>` the answer is held until the screen
 /// changes (or `wait` seconds pass), so a device sees output as it comes.
@@ -837,7 +862,16 @@ struct PairBody {
 /// Pair a device with the code this machine shows. The one route without a
 /// token: a device has none yet. It answers only while a pairing window is
 /// open, and a wrong code is slowed down and counted (five close it).
-async fn api_pair(headers: HeaderMap, axum::Json(body): axum::Json<PairBody>) -> Response {
+async fn api_pair(
+    AxState(src): AxState<Source>,
+    headers: HeaderMap,
+    axum::Json(body): axum::Json<PairBody>,
+) -> Response {
+    // A full list is said before the code is tried, so it costs no attempt.
+    let max = (src.max_devices)();
+    if let Err(e) = core::room_to_pair(DEVICES.lock().unwrap().len(), max) {
+        return device_limit(e);
+    }
     let outcome = core::try_code(&mut PAIRING.lock().unwrap(), &body.code, now_ms());
     match outcome {
         core::PairAttempt::Paired => {
@@ -859,6 +893,7 @@ async fn api_pair(headers: HeaderMap, axum::Json(body): axum::Json<PairBody>) ->
             let id = uuid::Uuid::now_v7().to_string();
             let mut named = String::new();
             let saved = update_devices(|list| {
+                core::room_to_pair(list.len(), max)?;
                 let mut next = core::add_device(list, &id, &name, &token, now_ms());
                 if let Some(d) = next.last_mut() {
                     d.kind = kind.clone();
@@ -867,7 +902,11 @@ async fn api_pair(headers: HeaderMap, axum::Json(body): axum::Json<PairBody>) ->
                 Ok(next)
             });
             if let Err(e) = saved {
-                return failed(e);
+                return if e.starts_with("device-limit:") {
+                    device_limit(e)
+                } else {
+                    failed(e)
+                };
             }
             tracing::info!("remote: paired a new device ({named})");
             cors(
@@ -1113,6 +1152,11 @@ pub(crate) struct RemoteInfo {
     bind: String,
     actions: bool,
     control: bool,
+    max_devices: u32,
+    /// `remote.public_url` as typed; `page_url` is what the QR code shows.
+    public_url: String,
+    /// The page's address a device opens: the public one when set, else the bind's.
+    page_url: Option<String>,
     /// The address actually listening, when the server runs.
     listening: Option<String>,
     error: Option<String>,
@@ -1148,8 +1192,12 @@ fn info(app: &AppHandle) -> RemoteInfo {
             last_seen_at: d.last_seen_at,
         })
         .collect();
+    let page_url = listening.map(|a| device_url(&cfg, &a));
     RemoteInfo {
+        page_url,
         enabled: cfg.enabled,
+        max_devices: cfg.max_devices,
+        public_url: cfg.public_url.clone(),
         bind: cfg.bind,
         actions: cfg.actions,
         control: cfg.control,
@@ -1177,18 +1225,57 @@ pub(crate) fn get_remote_info(app: AppHandle) -> RemoteInfo {
     info(&app)
 }
 
-/// Patch `remote.enabled` / `remote.bind` / `remote.actions` /
-/// `remote.control` in config.toml and apply at once.
-#[tauri::command]
-pub(crate) fn set_remote_settings(
-    app: AppHandle,
-    state: State<'_, GuiState>,
+/// The page's address a device opens: `remote.public_url` when it is set
+/// (a tunnel or proxy in front of this clash), else the listening address.
+fn device_url(
+    cfg: &clash::infrastructure::config::Remote,
+    listening: &std::net::SocketAddr,
+) -> String {
+    core::public_page_url(&cfg.public_url)
+        .ok()
+        .flatten()
+        .unwrap_or_else(|| core::page_url(listening, &ipv4_interfaces(), &hostname()))
+}
+
+/// The `[remote]` settings a Settings change names; the rest stay as they are.
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct RemotePatch {
     enabled: Option<bool>,
     bind: Option<String>,
     actions: Option<bool>,
     control: Option<bool>,
+    max_devices: Option<u32>,
+    public_url: Option<String>,
+}
+
+/// Patch the `[remote]` settings in config.toml and apply at once.
+#[tauri::command]
+pub(crate) fn set_remote_settings(
+    app: AppHandle,
+    state: State<'_, GuiState>,
+    change: RemotePatch,
 ) -> Result<RemoteInfo, String> {
+    let RemotePatch {
+        enabled,
+        bind,
+        actions,
+        control,
+        max_devices,
+        public_url,
+    } = change;
     let mut patch = Vec::new();
+    if let Some(m) = max_devices {
+        patch.push(("remote.max_devices", serde_json::Value::from(m)));
+    }
+    if let Some(u) = public_url {
+        // Stored as typed (trimmed); refused when no phone could open it.
+        core::public_page_url(&u)?;
+        patch.push((
+            "remote.public_url",
+            serde_json::Value::String(u.trim().to_string()),
+        ));
+    }
     if let Some(a) = actions {
         patch.push(("remote.actions", serde_json::Value::Bool(a)));
     }
@@ -1271,11 +1358,16 @@ pub(crate) fn open_remote_pairing(app: AppHandle) -> Result<PairingView, String>
         RUNNING.lock().unwrap().as_ref().map(|r| r.addr).ok_or(
             "Turn on “Serve the remote page” first: the device reaches this Mac through it.",
         )?;
+    if DEVICES.lock().unwrap().is_empty() {
+        *DEVICES.lock().unwrap() = load_devices();
+    }
+    let cfg = app.state::<GuiState>().config.get().remote;
+    core::room_to_pair(DEVICES.lock().unwrap().len(), cfg.max_devices)?;
     let random = random_u64().map_err(|e| format!("could not draw a code: {e}"))?;
     let window = core::open_pairing(random, now_ms());
     let (code, expires_at) = (window.code.clone(), window.expires_at);
     *PAIRING.lock().unwrap() = Some(window);
-    let url = core::page_url(&addr, &ipv4_interfaces(), &hostname());
+    let url = device_url(&cfg, &addr);
     Ok(PairingView {
         info: info(&app),
         code,
@@ -1323,7 +1415,7 @@ pub(crate) fn rename_remote_device(
 // ── Instances (the Machines view) ───────────────────────────────────────
 
 fn peers_path() -> PathBuf {
-    Config::clash_data_dir().join("remote-peers.json")
+    data_dir().join("remote-peers.json")
 }
 
 fn load_peers() -> Vec<core::RemotePeer> {
@@ -1745,6 +1837,7 @@ mod tests {
             }),
             state: Arc::new(|| serde_json::json!({})),
             actions: Arc::new(move || on),
+            max_devices: Arc::new(|| 50),
             known: Arc::new(|id| id == "s1"),
             watch: Arc::new(|_, (after, _)| {
                 Box::pin(async move {
@@ -2007,6 +2100,7 @@ mod tests {
     /// code shown on this machine gets a working token, once.
     #[tokio::test]
     async fn a_device_pairs_only_with_the_code_this_machine_shows() {
+        let _one_window = PAIRING_TESTS.lock().await;
         let base = serve(test_actions(false)).await;
         *PAIRING.lock().unwrap() = None;
         assert_eq!(
@@ -2044,6 +2138,44 @@ mod tests {
         assert_eq!(held[i].name, "Test phone");
         let id = held[i].id.clone();
         *held = core::remove_device(&held, &id);
+    }
+
+    /// The pairing window is process-wide: its tests take turns.
+    static PAIRING_TESTS: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
+    /// A full device list refuses the pair route before the code is tried,
+    /// so the open window keeps its code and every attempt.
+    #[tokio::test]
+    async fn a_full_device_list_pairs_nothing_and_spends_no_attempt() {
+        let _one_window = PAIRING_TESTS.lock().await;
+        let full = Source {
+            max_devices: std::sync::Arc::new(|| 1),
+            ..test_actions(false)
+        };
+        pair_for_tests(&core::encode_token(&[9; core::TOKEN_BYTES]));
+        let base = serve(full).await;
+        *PAIRING.lock().unwrap() = Some(core::open_pairing(135_790, now_ms()));
+        let (code, body) = raw(&base, "POST", "/api/pair", "", r#"{"code":"135790"}"#).await;
+        assert_eq!(code, 409, "{body}");
+        assert!(body.contains("unlink one"), "{body}");
+        assert!(!body.contains("device-limit:"), "{body}");
+        let left = PAIRING.lock().unwrap().as_ref().map(|w| w.attempts_left);
+        assert_eq!(left, Some(core::PAIR_ATTEMPTS));
+        *PAIRING.lock().unwrap() = None;
+    }
+
+    /// Tests pair made-up devices whose tokens are in this file: they must
+    /// never be written where the real clash reads its device list.
+    #[test]
+    fn tests_keep_their_device_list_out_of_the_real_data_dir() {
+        let real = Config::clash_data_dir();
+        for p in [devices_path(), peers_path(), legacy_token_path()] {
+            assert!(
+                !p.starts_with(&real),
+                "{} is in the real data dir",
+                p.display()
+            );
+        }
     }
 
     /// A body past `MAX_BODY_BYTES` is refused before any handler reads it.
