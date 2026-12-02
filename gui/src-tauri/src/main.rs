@@ -3260,14 +3260,19 @@ fn save_gui_state(state_json: String) -> Result<(), String> {
         let _ = std::fs::create_dir_all(parent);
     }
     clash::infrastructure::fs::atomic::write_atomic(&path, state_json.as_bytes())
-        .map_err(|e| e.to_string())
+        .map_err(|e| e.to_string())?;
+    remote::note_gui_state(&state_json);
+    Ok(())
 }
 
 #[tauri::command]
 fn load_gui_state() -> Result<String, String> {
     let path = gui_state_path().ok_or("no data dir")?;
     match std::fs::read_to_string(&path) {
-        Ok(s) => Ok(s),
+        Ok(s) => {
+            remote::note_gui_state(&s);
+            Ok(s)
+        }
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(String::new()),
         Err(e) => Err(e.to_string()),
     }

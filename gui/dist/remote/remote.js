@@ -23,6 +23,7 @@
   let view = { kind: "inbox" }; // | { kind: "session", id } | { kind: "item", key } | { kind: "new" }
   const inboxFilter = { filter: "all", query: "" };
   let sessionQuery = "";
+  let wsPick = null; // the workspace shown: null = the desktop's own, -1 = all
 
   // Pairing goes by code. A token in the address (an old pairing link) is
   // not adopted, only dropped from the bar so history doesn't keep it.
@@ -79,6 +80,7 @@
       url: m.url,
       sessions: r.body.sessions || [],
       workflows: r.body.workflows || [],
+      workspaces: r.body.workspaces || null,
       allow: r.body.allow || { actions: false, control: false },
       at: Date.now(),
     };
@@ -214,11 +216,21 @@
         selected = v.url;
         data = null;
         lookKey = "";
+        wsPick = null;
         go({ kind: "inbox" });
         tick();
       };
       box.append(card);
     }
+
+    // Paired: say so, no form. The form comes back when nothing is paired or
+    // a machine refuses this device's token (it was unlinked there).
+    const views = machines.map((m) => instanceView(m, polls.get(m.url), now));
+    const paired = views.length > 0 && !views.some((v) => v.state === "unpaired");
+    $("pair-form").style.display = paired ? "none" : "";
+    const pairNote = $("pair-note");
+    if (paired) pairNote.textContent = "✓ This device is paired.";
+    else if (pairNote.textContent.startsWith("✓")) pairNote.textContent = "";
 
     const all = rows();
     $("r-inbox-count").textContent = String(all.length);
@@ -229,18 +241,44 @@
     const wf = $("wf-list");
     wf.replaceChildren();
     if (!data || data.url !== selected) return;
+    // The desktop's workspaces: each shows the sessions it owns, plus the
+    // ones no workspace owns (UNASSIGNED), as the sidebar there does.
+    const ws = (data.workspaces && Array.isArray(data.workspaces.list) && data.workspaces.list) || [];
+    const pick = wsPick == null ? Number(data.workspaces && data.workspaces.active) || 0 : wsPick;
+    const chips = $("r-workspaces");
+    chips.replaceChildren();
+    if (ws.length > 1) {
+      const chip = (label, n, i) => {
+        const c = el("div", `ws-chip${pick === i ? " active" : ""}`);
+        if (n) c.append(el("span", "n", n));
+        c.append(el("span", "label", label));
+        c.onclick = () => {
+          wsPick = i;
+          renderSidebar();
+        };
+        return c;
+      };
+      ws.forEach((w, i) => chips.append(chip(String(w.name || `Workspace ${i + 1}`).slice(0, 60), String(i + 1), i)));
+      chips.append(chip("All", "", -1));
+    }
+    const owned = ws.length > 1 && pick >= 0 && ws[pick] ? new Set(ws[pick].sessions || []) : null;
+    const ownedAnywhere = new Set(ws.flatMap((w) => w.sessions || []));
     const q = sessionQuery.trim().toLowerCase();
     const sessions = data.sessions.filter(
       (s) => !q || `${displayName(s)} ${s.git_branch || ""} ${s.project_path || ""}`.toLowerCase().includes(q)
     );
-    for (const g of sessionSections(sessions, sectionOf)) {
+    const mine = owned ? sessions.filter((s) => owned.has(s.id)) : sessions;
+    const unassigned = owned ? sessions.filter((s) => !ownedAnywhere.has(s.id)) : [];
+    const section = (label, rowsOf) => {
       const head = el("div", "section-label");
-      head.textContent = g.label;
-      head.append(el("span", "count", String(g.rows.length)));
+      head.textContent = label;
+      head.append(el("span", "count", String(rowsOf.length)));
       list.append(head);
-      for (const s of g.rows) list.append(sessionRow(s));
-    }
-    if (!sessions.length) list.append(el("div", "list-empty", q ? "No session matches." : "No sessions."));
+      for (const s of rowsOf) list.append(sessionRow(s));
+    };
+    for (const g of sessionSections(mine, sectionOf)) section(g.label, g.rows);
+    if (unassigned.length) section("UNASSIGNED", unassigned);
+    if (!mine.length && !unassigned.length) list.append(el("div", "list-empty", q ? "No session matches." : "No sessions."));
 
     const items = data.workflows.filter((i) => !["done", "abandoned"].includes(i.meta && i.meta.status));
     const head = el("div", "section-label", "WORKFLOWS");
@@ -480,26 +518,7 @@
     follow.append(free, send);
     const noteEl = el("p", "hint r-note");
 
-    // Typing allowed: a line to compose longer text or paste, sent as is.
-    const compose = el("form", "r-compose hidden");
-    const line = el("input");
-    line.type = "text";
-    line.placeholder = "Type, then send — or tap the terminal";
-    line.autocapitalize = "off";
-    line.autocomplete = "off";
-    line.spellcheck = false;
-    const sendEnter = button("Send ⏎", "primary", null);
-    sendEnter.type = "submit";
-    const sendBare = button("Send", null, () => {
-      typeIntoSession(line.value);
-      line.value = "";
-    });
-    compose.append(line, sendBare, sendEnter);
-    compose.onsubmit = (e) => {
-      e.preventDefault();
-      typeIntoSession(`${line.value}\r`);
-      line.value = "";
-    };
+    // Typing goes into the terminal itself: tap it for the keyboard.
     box.onclick = () => {
       if (term && typing()) term.t.focus();
     };
@@ -516,8 +535,8 @@
     const kill = button("✕ Kill", "danger", () => lifecycle("kill"));
     life.append(start, reload, kill);
 
-    host.append(err, life, prompt, box, tools, compose, keys, follow, noteEl, stashWrap);
-    parts = { err, prompt, question, choices, box, scale, age, zoom, keys, noteEl, stash, compose, typeHint, life, start, reload, kill };
+    host.append(err, life, prompt, box, tools, keys, follow, noteEl, stashWrap);
+    parts = { err, prompt, question, choices, box, scale, age, zoom, keys, noteEl, stash, typeHint, life, start, reload, kill };
   }
 
   /// The terminal, drawn by the desktop's xterm with the desktop's palette and
@@ -606,7 +625,6 @@
     const killArmed = armed && armed.id === "kill" && Date.now() - armed.at < ARM_MS;
     parts.kill.textContent = killArmed ? "Tap again to kill" : "✕ Kill";
     parts.kill.classList.toggle("armed", !!killArmed);
-    parts.compose.classList.toggle("hidden", !typing());
     parts.typeHint.textContent = typing()
       ? "Tap the terminal to type into the session — every key goes straight to it."
       : "Anything that answers, interrupts or stashes takes a second tap.";
@@ -994,7 +1012,7 @@
     saveInstances(store, machines);
     selected = url;
     $("pair-code").value = "";
-    note.textContent = `Paired as “${answer.name || "this device"}”.`;
+    note.textContent = "";
     data = null;
     lookKey = "";
     go({ kind: "inbox" });

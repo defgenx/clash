@@ -35,6 +35,10 @@ static PAIRING: Mutex<Option<core::PairingWindow>> = Mutex::new(None);
 /// The desktop's current look (theme colours, terminal palette and font), as
 /// its frontend last pushed it: the phone page paints itself with it.
 static APPEARANCE: Mutex<Option<serde_json::Value>> = Mutex::new(None);
+/// The desktop's workspaces (names and the sessions each owns), from the
+/// last gui-state.json the frontend saved or loaded: the phone switches
+/// between them as the sidebar does.
+static WORKSPACES: Mutex<Option<serde_json::Value>> = Mutex::new(None);
 
 struct Running {
     addr: SocketAddr,
@@ -517,6 +521,7 @@ fn gui_source(app: AppHandle) -> Source {
                 "status": status_now(&for_state),
                 "sessions": *state.previous.lock().unwrap(),
                 "workflows": *state.last_workflows.lock().unwrap(),
+                "workspaces": WORKSPACES.lock().unwrap().clone(),
                 // What this device may do, so the page offers only that.
                 "allow": { "actions": remote.actions, "control": remote.actions && remote.control },
             })
@@ -1182,6 +1187,41 @@ pub(crate) fn set_remote_settings(
     Ok(info(&app))
 }
 
+/// Note the workspaces of a gui-state.json blob as it is saved or loaded.
+pub(crate) fn note_gui_state(blob: &str) {
+    if let Ok(v) = serde_json::from_str::<serde_json::Value>(blob) {
+        *WORKSPACES.lock().unwrap() = Some(workspaces_of(&v));
+    }
+}
+
+/// `{ list: [{ name, sessions }], active }` from a gui-state.json blob: the
+/// names and owned session ids only — never panes, tabs or settings.
+fn workspaces_of(blob: &serde_json::Value) -> serde_json::Value {
+    let list: Vec<serde_json::Value> = blob
+        .get("workspaces")
+        .and_then(|w| w.as_array())
+        .map(|ws| {
+            ws.iter()
+                .map(|w| {
+                    let name = w.get("name").and_then(|n| n.as_str()).unwrap_or("");
+                    let sessions: Vec<&str> = w
+                        .get("sessions")
+                        .and_then(|s| s.as_array())
+                        .map(|ids| ids.iter().filter_map(|i| i.as_str()).collect())
+                        .unwrap_or_default();
+                    serde_json::json!({ "name": name, "sessions": sessions })
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    let active = blob
+        .get("active")
+        .and_then(|a| a.as_u64())
+        .filter(|a| (*a as usize) < list.len())
+        .unwrap_or(0);
+    serde_json::json!({ "list": list, "active": active })
+}
+
 /// The frontend's current look, pushed on every theme or terminal-font change
 /// so the phone page always matches this window.
 #[tauri::command]
@@ -1525,6 +1565,34 @@ async fn http_request(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn workspaces_carry_names_and_owned_sessions_only() {
+        let blob = serde_json::json!({
+            "workspaces": [
+                { "name": "main", "panes": ["a"], "sessions": ["a", "b", 3], "layout": {} },
+                { "name": "review", "sessions": [] },
+            ],
+            "active": 1,
+            "settings": { "fontSize": 13 },
+        });
+        assert_eq!(
+            super::workspaces_of(&blob),
+            serde_json::json!({
+                "list": [
+                    { "name": "main", "sessions": ["a", "b"] },
+                    { "name": "review", "sessions": [] },
+                ],
+                "active": 1,
+            })
+        );
+        let stray = serde_json::json!({ "workspaces": [{ "name": "x" }], "active": 9 });
+        assert_eq!(super::workspaces_of(&stray)["active"], 0);
+        assert_eq!(
+            super::workspaces_of(&serde_json::json!({}))["list"],
+            serde_json::json!([])
+        );
+    }
+
     use super::*;
 
     #[test]

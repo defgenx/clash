@@ -52,6 +52,15 @@ Each instance shows as:
 - **not paired**: it answers, but refuses the token (this device was unlinked
   there).
 
+Once the phone is paired the pairing form is gone and the sidebar just says
+so; it comes back when nothing is paired, or when a machine refuses this
+device (unlinked there).
+
+The sidebar has the desktop's **workspaces** as chips (from the GUI state
+the desktop last saved): each shows the sessions it owns, then UNASSIGNED —
+the ones no workspace owns — as the desktop sidebar does; *All* lists every
+session. Switching on the phone never changes the desktop's own workspace.
+
 Polls run every 5 s. The remote page also shows a connection indicator on every
 screen (connected / reconnecting / lost) and, for the selected instance, its
 inbox. The inbox rows are the desktop inbox's own (`attention.js`).
@@ -98,11 +107,12 @@ Turn on **Let paired devices type into sessions** too (`remote.control`, off
 by default, asks to confirm) and the phone is a keyboard on that session:
 
 - **Tap the terminal** and type: every key goes straight to the session,
-  batched a few at a time and in order, as at the desktop's keyboard.
-- **A compose line** for longer text or a paste: *Send* types it as is, *Send
-  ⏎* adds Enter.
-- **A fuller key bar**: Esc, ⇥, ⇧⇥, ↑ ↓ ← →, ⌫, ⏎, ⌃C, ⌃D, ⌃L — none of them
-  waits for a second tap, since you are typing anyway.
+  batched a few at a time and in order, as at the desktop's keyboard. That is
+  the only way to type into it — there is no separate text box that types
+  for you (the follow-up box queues; it never types into a turn).
+- **The key bar carries only what a phone keyboard lacks**: Esc, ⇥, ⇧⇥,
+  ↑ ↓ ← →, ⌃C, ⌃D, ⌃L — none of them waits for a second tap, since you are
+  typing anyway. ⏎ and ⌫ are the keyboard's own.
 
 The desktop's Machines view does the same for a paired clash that allows it.
 
@@ -249,7 +259,7 @@ Settings or by hand in `config.toml`. No restart is needed.
 | `POST /api/pair` | none — the code | `{ "code": "424242", "name": "iPhone" }` → `{ token, name, host }`; a wrong code is 403 (`wrong code — N tries left`), no open window 410 |
 | `GET /api/appearance` | token | the look the desktop last pushed: `{ theme, light, vars, terminal }` (`{}` before the first) |
 | `GET /api/status` | token | `{ app: "clash", hostname, version, pid, startedAt, now, sessionsRunning, needsYou }` |
-| `GET /api/state` | token | `{ status, sessions, workflows }`, the lists the GUI last built |
+| `GET /api/state` | token | `{ status, sessions, workflows, workspaces, allow }`: the lists the GUI last built, and its workspaces' names and owned session ids (`{ list, active }`, nothing else of gui-state.json) |
 | `GET /api/sessions/{id}/screen` | token + actions | `{ lines, prompt, view, hash }`: the visible rows; `{ question, choices: [{ key, label }] }` when a numbered prompt is on screen (else `null`); `view`, the screen with its colours (`{ ansi, cols, rows, cursor, cursor_hidden }`, `ansi` = base64 of bytes that redraw it); and `hash`, its fingerprint. With `?after=<hash>&wait=<s>` the answer is held until the screen differs from that one, up to `wait` seconds (10 by default, 15 at most); past 16 held watches, 429 |
 | `POST /api/sessions` | token + actions | `{ "cwd": "/path", "name": "…", "agent": "claude" }` → `{ id }`: a new session there; not a folder is 400 |
 | `POST /api/sessions/{id}/start` · `/reload` · `/kill` | token + actions | 204: start a stashed session (resume), restart it on the newest binary, kill and remove it |

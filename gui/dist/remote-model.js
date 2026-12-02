@@ -252,9 +252,10 @@
   ];
 
   /// The key bar of a session. With typing allowed (`remote.control`) the
-  /// device is a keyboard: every key goes at once, and the bar carries the
-  /// keys a phone keyboard lacks. Without it, the named keys only, and the
-  /// ones that answer or interrupt take a second tap.
+  /// device is a keyboard: every key goes at once, and the bar carries only
+  /// the keys a phone keyboard lacks (its own ⏎ and ⌫ type into the
+  /// terminal). Without it, the named keys only, and the ones that answer or
+  /// interrupt take a second tap.
   function keyBar(control) {
     if (!control) return KEY_BAR;
     return [
@@ -265,8 +266,6 @@
       { key: "down", label: "↓" },
       { key: "left", label: "←" },
       { key: "right", label: "→" },
-      { key: "backspace", label: "⌫" },
-      { key: "enter", label: "⏎" },
       { key: "ctrl-c", label: "⌃C" },
       { key: "ctrl-d", label: "⌃D" },
       { key: "ctrl-l", label: "⌃L" },

@@ -79,6 +79,9 @@
   .r-term-tools { display: flex; align-items: center; gap: 8px; margin: 6px 10px 0; font-size: 11px; color: var(--fg-dim); }
   .r-term-tools .spacer { flex: 1; }
   .r-keys { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; margin: 10px 10px 0; }
+  .r-ws { display: flex; gap: 4px; flex-wrap: wrap; padding: 6px 10px 2px; }
+  .r-ws:empty { display: none; }
+  body.remote .r-ws .ws-chip { padding: 5px 9px; font-size: 13px; }
   .r-life { display: flex; gap: 6px; margin: 10px 10px 0; flex-wrap: wrap; }
   .r-life.hidden, .r-life .hidden { display: none; }
   body.remote .r-life button { padding: 9px 12px; font-size: 14px; flex: 1; }
@@ -86,10 +89,6 @@
   .r-new input, .r-new select { font-size: 16px; padding: 9px 10px; }
   .r-new input.hidden { display: none; }
   .r-field { font-size: 12px; margin-top: 6px; }
-  .r-compose { display: flex; gap: 6px; margin: 10px 10px 0; }
-  .r-compose.hidden { display: none; }
-  .r-compose input { flex: 1; min-width: 0; font-size: 16px; padding: 9px 10px; }
-  body.remote .r-compose button { padding: 9px 12px; font-size: 14px; }
   body.remote .r-keys button { padding: 11px 4px; font-size: 13px; }
   /* The desktop's button look (style.css's baseline), finger-sized. */
   .r-wide {
@@ -165,6 +164,7 @@
         <p id="pair-note" class="hint"></p>
         <div id="r-inbox-nav" class="section-label r-nav">INBOX <span id="r-inbox-count" class="count">0</span></div>
         <div id="r-new-nav" class="section-label r-nav">+ NEW SESSION</div>
+        <div id="r-workspaces" class="r-ws"></div>
         <div id="search-wrap"><input id="search" type="search" placeholder="Search sessions…" autocomplete="off" spellcheck="false" /></div>
         <div id="session-list"></div>
         <div id="wf-section"><div id="wf-list"></div></div>
