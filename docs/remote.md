@@ -127,12 +127,21 @@ off, not paired, session gone).
 
    VM bridges and other VPN interfaces aren't offered, since a phone can't
    reach them. Any other `host:port` can still be typed in.
-3. Pair:
-   - **a phone**: scan the QR code under the address with the Camera app and
-     open the link, or **Copy pairing link** and send it to yourself through
-     something private. The page remembers the instance and drops the token
-     from the address bar. *Add to Home Screen* makes it an app-like icon.
+3. Pair: **Pair a new device…**, name it (*iPhone*, *Work laptop*), and the
+   device's own pairing link appears once, as a QR code and **Copy pairing
+   link**:
+   - **a phone**: scan the QR code with the Camera app and open the link, or
+     send the link to yourself through something private. The page remembers
+     the instance and drops the token from the address bar. *Add to Home
+     Screen* makes it an app-like icon.
    - **another clash**: paste the link in **Machines → Paste a pairing link**.
+
+**Paired devices** lists every device: its name, what it is (*iPhone ·
+Safari*, *clash*), when it was paired and last seen. **Rename** it, or
+**Unlink** it: its token stops working at once, and the other devices keep
+theirs. **Unlink every device** locks everything out. A clash that had a
+phone paired with the single token earlier versions shared keeps that
+pairing working, as one device named *Paired before the device list*.
 
 The server starts, moves or stops as soon as you change the setting, whether in
 Settings or by hand in `config.toml`. No restart is needed.
@@ -142,18 +151,19 @@ Settings or by hand in `config.toml`. No restart is needed.
 - **Off by default.** Nothing listens until you enable it, and the default
   address is loopback. A repository's `.clash/config.toml` can't turn it on:
   `remote.*` is not project-overridable.
-- **One token per instance.** It is 32 random bytes from the OS, stored in
-  `~/.claude/clash/remote-token` with mode 0600, created when the server is first
-  enabled, and never logged. Every `/api/*` call must send
-  `Authorization: Bearer <token>`, compared in constant time. The page itself
-  (HTML/JS) is public; it shows nothing without a token.
+- **One token per device.** Each is 32 random bytes from the OS, made when
+  you pair that device, stored in `~/.claude/clash/remote-devices.json` with
+  mode 0600, and never logged or shown again. Every `/api/*` call must send
+  `Authorization: Bearer <token>`, compared against every device's in
+  constant time. The page itself (HTML/JS) is public; it shows nothing
+  without a token.
 - **The token never rides a URL.** The pairing link carries it in the fragment
   (`#token=…`), which browsers don't send to the server, so it can't land in a
   server or proxy log. The page sends it only as a header.
-- **No token, no server.** If the token can't be created, the server refuses
-  to start, on any address.
-- **New pairing token** replaces it. Every paired phone and clash then reads
-  *not paired* until it pairs again. Use it if a link leaked.
+- **No device, no answers.** With nothing paired the page still loads, and
+  every API call is refused.
+- **Unlink** one device when it is lost or its link leaked: that device reads
+  *not paired* at once; the others are untouched.
 - **Peers' tokens stay in the backend.** The Machines view's paired instances
   live in `~/.claude/clash/remote-peers.json` (0600). The webview only ever
   sees their names and URLs.

@@ -165,7 +165,7 @@
       unreachable: p.okAt
         ? `unreachable — last seen ${remoteAgo(now - p.okAt)}`
         : "unreachable — never answered",
-      unpaired: "not paired — open a new pairing link from that clash's Settings",
+      unpaired: "not paired — this device was unlinked there: pair it again from that clash's Settings → Remote",
     }[state];
     return {
       key: instanceKey(inst),
@@ -227,7 +227,7 @@
 
   /// What the session view says when an action call fails.
   function actionError(status) {
-    if (status === 401) return "This phone is no longer paired with that clash.";
+    if (status === 401) return "This device was unlinked from that clash — pair it again from its Settings → Remote.";
     if (status === 403) return "Actions are off on that clash: turn on Settings → Remote → Allow actions.";
     if (status === 404) return "That session is gone.";
     if (status === 502) return "That session isn't running on its clash (stashed or exited).";

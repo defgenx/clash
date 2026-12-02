@@ -765,6 +765,33 @@ body.ws-dragging, body.ws-dragging * { cursor: grabbing !important; user-select:
 .remote-choice.active { border-color: var(--accent); color: var(--accent); }
 /* White behind the code whatever the theme: a phone camera needs the contrast. */
 .remote-qr { align-self: flex-start; background: #fff; border-radius: 6px; line-height: 0; padding: 6px; }
+.remote-devices { display: flex; flex-direction: column; gap: 4px; }
+.remote-device {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 8px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--bg);
+}
+.remote-device-meta { display: flex; flex-direction: column; min-width: 0; flex: 1; }
+.remote-device-name { font-weight: 600; font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.remote-device-sub { font-size: 11px; color: var(--fg-dim); }
+.remote-device button {
+  background: var(--bg);
+  border: 1px solid var(--border);
+  color: var(--fg);
+  border-radius: 4px;
+  font-size: 11px;
+  padding: 2px 8px;
+  cursor: pointer;
+}
+.remote-device button:hover { border-color: var(--accent); }
+.remote-device button.remote-unlink:hover { border-color: var(--red); color: var(--red); }
+.remote-pairing { display: flex; flex-direction: column; gap: 6px; padding: 8px; border: 1px dashed var(--accent); border-radius: 8px; }
+.remote-pairing[hidden] { display: none; }
+.remote-pairing-actions { display: flex; gap: 6px; flex-wrap: wrap; }
 .remote-qr svg { display: block; height: 200px; width: 200px; }
 .footer-row { display: flex; align-items: center; gap: 6px; }
 /* A release the background check found: the version label is the button. */

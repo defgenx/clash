@@ -21587,16 +21587,16 @@ function renderRemoteInfo(info) {
   if (!info) return;
   $("set-remote-enabled").checked = !!info.enabled;
   $("set-remote-actions").checked = !!info.actions;
+  $("set-remote-control").checked = !!info.control;
+  $("set-remote-control").closest(".setting-check").classList.toggle("setting-inactive", !info.actions);
+  renderRemoteDevices(info.devices || []);
   if (document.activeElement !== $("set-remote-bind")) $("set-remote-bind").value = info.bind || "";
   $("remote-status").textContent = info.error
     ? `Not serving: ${info.error}`
     : info.listening
-      ? `Serving on ${info.listening}. Open the pairing link on your phone, or paste it in another clash's Machines view.`
+      ? `Serving on ${info.listening}. Pair a device below: scan its QR code with the phone, or paste its link in another clash's Machines view.`
       : "Off.";
-  $("remote-copy-link").disabled = !info.pairingUrl;
-  const qr = $("remote-qr");
-  qr.hidden = !info.pairingQr;
-  qr.innerHTML = info.pairingQr || ""; // an SVG the backend drew from the link
+  $("remote-pair").disabled = !info.listening;
   const choices = $("remote-choices");
   choices.textContent = "";
   for (const c of info.choices || []) {
@@ -21622,16 +21622,107 @@ async function setRemote(patch) {
 $("set-remote-enabled").addEventListener("change", () => setRemote({ enabled: $("set-remote-enabled").checked }));
 $("set-remote-bind").addEventListener("change", () => setRemote({ bind: $("set-remote-bind").value }));
 $("set-remote-actions").addEventListener("change", () => setRemote({ actions: $("set-remote-actions").checked }));
-$("remote-copy-link").onclick = () => {
-  if (remoteInfo && remoteInfo.pairingUrl) {
-    copyText(remoteInfo.pairingUrl);
-    flashToast("Pairing link copied — it carries the token");
+$("set-remote-control").addEventListener("change", async () => {
+  const on = $("set-remote-control").checked;
+  if (
+    on &&
+    !(await uiConfirm(
+      "Let paired devices type into sessions? Any device's token can then type commands into your sessions, including shells. Unlink a device as soon as you lose it.",
+      "Allow typing"
+    ))
+  ) {
+    $("set-remote-control").checked = false;
+    return;
+  }
+  setRemote({ control: on });
+});
+
+/// The paired devices: one row each, with rename and unlink. A token never
+/// reaches this page — the rows carry names and dates only.
+function renderRemoteDevices(devices) {
+  const box = $("remote-devices");
+  box.textContent = "";
+  if (!devices.length) {
+    const p = document.createElement("p");
+    p.className = "settings-note";
+    p.textContent = "No device is paired.";
+    box.appendChild(p);
+  }
+  for (const d of devices) {
+    const row = document.createElement("div");
+    row.className = "remote-device";
+    const meta = document.createElement("div");
+    meta.className = "remote-device-meta";
+    const name = document.createElement("span");
+    name.className = "remote-device-name";
+    name.textContent = d.name;
+    const sub = document.createElement("span");
+    sub.className = "remote-device-sub";
+    sub.textContent = [
+      d.kind,
+      d.createdAt ? `paired ${wfAgo(d.createdAt)}` : "",
+      d.lastSeenAt ? `last seen ${wfAgo(d.lastSeenAt)}` : "never seen",
+    ]
+      .filter(Boolean)
+      .join(" · ");
+    meta.append(name, sub);
+    const rename = document.createElement("button");
+    rename.textContent = "Rename";
+    rename.onclick = async () => {
+      const next = await uiPrompt(`Rename “${d.name}”`, d.name);
+      if (!next || !next.trim()) return;
+      try {
+        renderRemoteInfo(await invoke("rename_remote_device", { id: d.id, name: next }));
+      } catch (e) {
+        uiAlert(`Remote: ${e}`);
+      }
+    };
+    const unlink = document.createElement("button");
+    unlink.className = "remote-unlink";
+    unlink.textContent = "Unlink";
+    unlink.title = "Lock this device out at once; the others keep working";
+    unlink.onclick = async () => {
+      if (!(await uiConfirm(`Unlink “${d.name}”? It is locked out at once and has to pair again.`, "Unlink"))) return;
+      try {
+        renderRemoteInfo(await invoke("unlink_remote_device", { id: d.id }));
+      } catch (e) {
+        uiAlert(`Remote: ${e}`);
+      }
+    };
+    row.append(meta, rename, unlink);
+    box.appendChild(row);
+  }
+}
+
+let remotePairingUrl = "";
+$("remote-pair").onclick = async () => {
+  const name = await uiPrompt("Name the device you are pairing (it shows in the device list)", "iPhone");
+  if (name === null) return;
+  try {
+    const p = await invoke("pair_remote_device", { name });
+    renderRemoteInfo(p.info);
+    remotePairingUrl = p.url;
+    $("remote-pairing-for").textContent = `Scan this with ${p.device}'s camera, or send it the link through something private. It is shown once.`;
+    $("remote-qr").innerHTML = p.qr || ""; // an SVG the backend drew from the link
+    $("remote-pairing").hidden = false;
+  } catch (e) {
+    uiAlert(`Remote: ${e}`);
   }
 };
-$("remote-rotate").onclick = async () => {
-  if (!(await uiConfirm("Make a new pairing token? Every paired phone and clash has to pair again.", "New token"))) return;
+$("remote-copy-link").onclick = () => {
+  if (!remotePairingUrl) return;
+  copyText(remotePairingUrl);
+  flashToast("Pairing link copied — it carries the device's token");
+};
+$("remote-pairing-done").onclick = () => {
+  remotePairingUrl = "";
+  $("remote-qr").innerHTML = "";
+  $("remote-pairing").hidden = true;
+};
+$("remote-unlink-all").onclick = async () => {
+  if (!(await uiConfirm("Unlink every paired device? Each one has to pair again.", "Unlink all"))) return;
   try {
-    renderRemoteInfo(await invoke("rotate_remote_token"));
+    renderRemoteInfo(await invoke("unlink_all_remote_devices"));
   } catch (e) {
     uiAlert(`Remote: ${e}`);
   }

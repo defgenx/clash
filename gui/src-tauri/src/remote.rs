@@ -6,7 +6,7 @@
 
 use std::io::{Read, Write};
 use std::net::SocketAddr;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock};
 
 use axum::extract::{Path as AxPath, State as AxState};
@@ -27,8 +27,9 @@ static STARTED_AT: OnceLock<i64> = OnceLock::new();
 static RUNNING: Mutex<Option<Running>> = Mutex::new(None);
 /// Why the last start failed, shown in Settings.
 static LAST_ERROR: Mutex<Option<String>> = Mutex::new(None);
-/// The pairing token every `/api/*` call must present. Empty = nobody.
-static TOKEN: Mutex<String> = Mutex::new(String::new());
+/// The paired devices; every `/api/*` call must present one's token. Empty =
+/// nobody. Mirrors `remote-devices.json`.
+static DEVICES: Mutex<Vec<core::PairedDevice>> = Mutex::new(Vec::new());
 /// The desktop's current look (theme colours, terminal palette and font), as
 /// its frontend last pushed it: the phone page paints itself with it.
 static APPEARANCE: Mutex<Option<serde_json::Value>> = Mutex::new(None);
@@ -50,8 +51,14 @@ pub(crate) fn mark_started() {
     let _ = STARTED_AT.set(now_ms());
 }
 
-fn token_path() -> PathBuf {
+/// The single token pairings shared before devices had their own; adopted
+/// once as a device, then removed.
+fn legacy_token_path() -> PathBuf {
     Config::clash_data_dir().join("remote-token")
+}
+
+fn devices_path() -> PathBuf {
+    Config::clash_data_dir().join("remote-devices.json")
 }
 
 fn hostname() -> String {
@@ -105,24 +112,19 @@ fn qr_svg(url: &str) -> Option<String> {
     )
 }
 
-/// The pairing token, created on first use: 32 bytes from the OS RNG, written
-/// 0600 through a temp file and a rename so a reader never sees half of it.
-fn load_or_create_token(rotate: bool) -> std::io::Result<String> {
-    use std::os::unix::fs::OpenOptionsExt;
-    let path = token_path();
-    if !rotate {
-        if let Ok(s) = std::fs::read_to_string(&path) {
-            let s = s.trim().to_string();
-            if core::valid_token(&s) {
-                return Ok(s);
-            }
-        }
-    }
+/// A new device token: 32 bytes from the OS RNG.
+fn new_token() -> std::io::Result<String> {
     let mut bytes = [0u8; core::TOKEN_BYTES];
     std::fs::File::open("/dev/urandom")?.read_exact(&mut bytes)?;
-    let token = core::encode_token(&bytes);
+    Ok(core::encode_token(&bytes))
+}
+
+/// Write `body` 0600 through a temp file and a rename, so a reader never sees
+/// half of it — these files hold tokens.
+fn write_private(path: &Path, body: &[u8]) -> Result<(), String> {
+    use std::os::unix::fs::OpenOptionsExt;
     if let Some(dir) = path.parent() {
-        std::fs::create_dir_all(dir)?;
+        std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
     }
     let tmp = path.with_extension("tmp");
     let _ = std::fs::remove_file(&tmp);
@@ -130,11 +132,57 @@ fn load_or_create_token(rotate: bool) -> std::io::Result<String> {
         .write(true)
         .create_new(true)
         .mode(0o600)
-        .open(&tmp)?;
-    f.write_all(token.as_bytes())?;
-    f.sync_all()?;
-    std::fs::rename(&tmp, &path)?;
-    Ok(token)
+        .open(&tmp)
+        .map_err(|e| e.to_string())?;
+    f.write_all(body).map_err(|e| e.to_string())?;
+    f.sync_all().map_err(|e| e.to_string())?;
+    std::fs::rename(&tmp, path).map_err(|e| e.to_string())
+}
+
+/// The paired devices on disk. A first run with the old single token adopts
+/// it as one device, so whatever was paired with it keeps working until it
+/// is unlinked.
+fn load_devices() -> Vec<core::PairedDevice> {
+    if let Some(list) = std::fs::read_to_string(devices_path())
+        .ok()
+        .and_then(|raw| serde_json::from_str::<Vec<core::PairedDevice>>(&raw).ok())
+    {
+        return list;
+    }
+    let legacy = std::fs::read_to_string(legacy_token_path())
+        .map(|t| t.trim().to_string())
+        .ok()
+        .filter(|t| core::valid_token(t));
+    let Some(token) = legacy else {
+        return Vec::new();
+    };
+    let devices = core::add_device(
+        &[],
+        &uuid::Uuid::now_v7().to_string(),
+        core::LEGACY_DEVICE_NAME,
+        &token,
+        now_ms(),
+    );
+    if save_devices(&devices).is_ok() {
+        let _ = std::fs::remove_file(legacy_token_path());
+    }
+    devices
+}
+
+fn save_devices(devices: &[core::PairedDevice]) -> Result<(), String> {
+    let body = serde_json::to_vec_pretty(devices).map_err(|e| e.to_string())?;
+    write_private(&devices_path(), &body)
+}
+
+/// Change the device list, on disk and in memory, under the one lock.
+fn update_devices(
+    change: impl FnOnce(&[core::PairedDevice]) -> Result<Vec<core::PairedDevice>, String>,
+) -> Result<(), String> {
+    let mut held = DEVICES.lock().unwrap();
+    let next = change(&held)?;
+    save_devices(&next)?;
+    *held = next;
+    Ok(())
 }
 
 fn stop_running() {
@@ -146,10 +194,6 @@ fn stop_running() {
 /// Make the server match the settings: start it, stop it, or move it to a new
 /// address. Safe to call from any thread, any number of times.
 pub(crate) fn apply(app: &AppHandle) {
-    apply_with(app, false);
-}
-
-fn apply_with(app: &AppHandle, rotate: bool) {
     let cfg = app.state::<GuiState>().config.get().remote;
     *LAST_ERROR.lock().unwrap() = None;
     if !cfg.enabled {
@@ -160,15 +204,9 @@ fn apply_with(app: &AppHandle, rotate: bool) {
         Ok(a) => a,
         Err(e) => return fail(e),
     };
-    // No token, no server: an API nobody can authenticate to is useless on
-    // loopback and must not exist anywhere else.
-    match load_or_create_token(rotate) {
-        Ok(t) => *TOKEN.lock().unwrap() = t,
-        Err(e) => {
-            stop_running();
-            return fail(format!("could not create the pairing token: {e}"));
-        }
-    }
+    // With no device paired, every API call is refused: the page serves, and
+    // nothing behind it answers until something pairs.
+    *DEVICES.lock().unwrap() = load_devices();
     if RUNNING
         .lock()
         .unwrap()
@@ -455,6 +493,8 @@ async fn preflight() -> Response {
     cors(StatusCode::NO_CONTENT.into_response())
 }
 
+/// Whether the call carries a paired device's token. A recognised device's
+/// last-seen time is noted (written at most once a minute).
 fn authorized(headers: &HeaderMap) -> bool {
     let presented = core::bearer(
         headers
@@ -462,7 +502,26 @@ fn authorized(headers: &HeaderMap) -> bool {
             .and_then(|v| v.to_str().ok()),
     )
     .unwrap_or("");
-    core::token_matches(&TOKEN.lock().unwrap(), presented)
+    let mut held = DEVICES.lock().unwrap();
+    let Some(i) = core::find_device(&held, presented) else {
+        return false;
+    };
+    let kind = core::device_kind(
+        headers
+            .get(header::USER_AGENT)
+            .and_then(|v| v.to_str().ok())
+            .unwrap_or(""),
+    );
+    if core::touch_device(&mut held, i, &kind, now_ms()) {
+        // Off the request: a slow disk must not slow every call. It saves the
+        // list as it is when it runs, under the lock, never a copy taken
+        // here — that could bring back a device unlinked meanwhile.
+        std::thread::spawn(|| {
+            let held = DEVICES.lock().unwrap();
+            let _ = save_devices(&held);
+        });
+    }
+    true
 }
 
 fn unauthorized() -> Response {
@@ -658,52 +717,72 @@ async fn api_decide(
 
 // ── Settings commands ───────────────────────────────────────────────────
 
+/// A paired device as the Settings panel sees it: no token.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct DeviceRow {
+    id: String,
+    name: String,
+    kind: String,
+    created_at: i64,
+    last_seen_at: i64,
+}
+
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct RemoteInfo {
     enabled: bool,
     bind: String,
     actions: bool,
+    control: bool,
     /// The address actually listening, when the server runs.
     listening: Option<String>,
     error: Option<String>,
-    /// The link that pairs a phone — carries the token in its fragment.
-    pairing_url: Option<String>,
-    /// The same link as an SVG QR code.
-    pairing_qr: Option<String>,
     /// Addresses `bind` could take on this machine, for one-click picking.
     choices: Vec<core::BindChoice>,
+    devices: Vec<DeviceRow>,
 }
 
 fn info(app: &AppHandle) -> RemoteInfo {
     let cfg = app.state::<GuiState>().config.get().remote;
     let listening = RUNNING.lock().unwrap().as_ref().map(|r| r.addr);
-    let token = TOKEN.lock().unwrap().clone();
-    let pairing_url = listening
-        .filter(|_| !token.is_empty())
-        .map(|a| core::pairing_url(&a, &hostname(), &token));
     let port = core::parse_bind(&cfg.bind)
         .map(|a| a.port())
         .unwrap_or(7878);
+    let devices = DEVICES
+        .lock()
+        .unwrap()
+        .iter()
+        .map(|d| DeviceRow {
+            id: d.id.clone(),
+            name: d.name.clone(),
+            kind: d.kind.clone(),
+            created_at: d.created_at,
+            last_seen_at: d.last_seen_at,
+        })
+        .collect();
     RemoteInfo {
         enabled: cfg.enabled,
         bind: cfg.bind,
         actions: cfg.actions,
+        control: cfg.control,
         listening: listening.map(|a| a.to_string()),
         error: LAST_ERROR.lock().unwrap().clone(),
-        pairing_qr: pairing_url.as_deref().and_then(qr_svg),
-        pairing_url,
         choices: core::bind_choices(&ipv4_interfaces(), port),
+        devices,
     }
 }
 
 #[tauri::command]
 pub(crate) fn get_remote_info(app: AppHandle) -> RemoteInfo {
+    if DEVICES.lock().unwrap().is_empty() {
+        *DEVICES.lock().unwrap() = load_devices();
+    }
     info(&app)
 }
 
-/// Patch `remote.enabled` / `remote.bind` / `remote.actions` in config.toml
-/// and apply at once.
+/// Patch `remote.enabled` / `remote.bind` / `remote.actions` /
+/// `remote.control` in config.toml and apply at once.
 #[tauri::command]
 pub(crate) fn set_remote_settings(
     app: AppHandle,
@@ -711,10 +790,14 @@ pub(crate) fn set_remote_settings(
     enabled: Option<bool>,
     bind: Option<String>,
     actions: Option<bool>,
+    control: Option<bool>,
 ) -> Result<RemoteInfo, String> {
     let mut patch = Vec::new();
     if let Some(a) = actions {
         patch.push(("remote.actions", serde_json::Value::Bool(a)));
+    }
+    if let Some(c) = control {
+        patch.push(("remote.control", serde_json::Value::Bool(c)));
     }
     if let Some(b) = bind {
         let b = b.trim().to_string();
@@ -736,17 +819,68 @@ pub(crate) fn set_remote_appearance(appearance: serde_json::Value) {
     *APPEARANCE.lock().unwrap() = Some(appearance);
 }
 
-/// Replace the pairing token: every paired phone has to pair again.
+/// A new device's pairing link, shown once: it carries the device's token.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct Pairing {
+    info: RemoteInfo,
+    device: String,
+    url: String,
+    qr: Option<String>,
+}
+
+/// Pair a new device: a token of its own, and the link that hands it over.
 #[tauri::command]
-pub(crate) fn rotate_remote_token(app: AppHandle) -> RemoteInfo {
-    if app.state::<GuiState>().config.get().remote.enabled {
-        stop_running();
-        apply_with(&app, true);
-    } else {
-        let _ = std::fs::remove_file(token_path());
-        TOKEN.lock().unwrap().clear();
-    }
-    info(&app)
+pub(crate) fn pair_remote_device(app: AppHandle, name: String) -> Result<Pairing, String> {
+    let addr = RUNNING
+        .lock()
+        .unwrap()
+        .as_ref()
+        .map(|r| r.addr)
+        .ok_or("Turn on “Serve the remote page” first: the link points at its address.")?;
+    let token = new_token().map_err(|e| format!("could not make a token: {e}"))?;
+    let id = uuid::Uuid::now_v7().to_string();
+    let mut named = String::new();
+    update_devices(|list| {
+        let next = core::add_device(list, &id, &name, &token, now_ms());
+        named = next.last().map(|d| d.name.clone()).unwrap_or_default();
+        Ok(next)
+    })?;
+    let url = core::pairing_url(&addr, &hostname(), &token);
+    Ok(Pairing {
+        info: info(&app),
+        device: named,
+        qr: qr_svg(&url),
+        url,
+    })
+}
+
+/// Unlink one device: its token stops working at once, the others keep theirs.
+#[tauri::command]
+pub(crate) fn unlink_remote_device(app: AppHandle, id: String) -> Result<RemoteInfo, String> {
+    update_devices(|list| Ok(core::remove_device(list, &id)))?;
+    Ok(info(&app))
+}
+
+/// Unlink every device.
+#[tauri::command]
+pub(crate) fn unlink_all_remote_devices(app: AppHandle) -> Result<RemoteInfo, String> {
+    update_devices(|_| Ok(Vec::new()))?;
+    let _ = std::fs::remove_file(legacy_token_path());
+    Ok(info(&app))
+}
+
+#[tauri::command]
+pub(crate) fn rename_remote_device(
+    app: AppHandle,
+    id: String,
+    name: String,
+) -> Result<RemoteInfo, String> {
+    update_devices(|list| {
+        core::rename_device(list, &id, &name)
+            .ok_or_else(|| "No such device, or an empty name".to_string())
+    })?;
+    Ok(info(&app))
 }
 
 // ── Instances (the Machines view) ───────────────────────────────────────
@@ -965,7 +1099,12 @@ async fn http_request(
         .method(method)
         .uri(path)
         .header(hyper::header::HOST, authority)
-        .header(hyper::header::AUTHORIZATION, format!("Bearer {token}"));
+        .header(hyper::header::AUTHORIZATION, format!("Bearer {token}"))
+        // So the device list of the clash it reaches says "clash".
+        .header(
+            hyper::header::USER_AGENT,
+            concat!("clash/", env!("CARGO_PKG_VERSION")),
+        );
     if json.is_some() {
         req = req.header(hyper::header::CONTENT_TYPE, "application/json");
     }
@@ -1007,7 +1146,7 @@ mod tests {
     #[tokio::test]
     async fn the_api_answers_only_the_paired_token() {
         let token = core::encode_token(&[7; core::TOKEN_BYTES]);
-        *TOKEN.lock().unwrap() = token.clone();
+        pair_for_tests(&token);
         let source = Source {
             status: std::sync::Arc::new(|| {
                 core::instance_status(
@@ -1148,7 +1287,7 @@ mod tests {
     #[tokio::test]
     async fn the_machines_views_calls_reach_the_peers_action_routes() {
         let token = core::encode_token(&[7; core::TOKEN_BYTES]);
-        *TOKEN.lock().unwrap() = token.clone();
+        pair_for_tests(&token);
         let on = serve(test_actions(true)).await;
         let send = |call: core::PeerCall| {
             let (on, token) = (on.clone(), token.clone());
@@ -1189,6 +1328,36 @@ mod tests {
         );
     }
 
+    /// Unlinking a device locks out its token at once, over the real server,
+    /// while another device's token keeps working.
+    #[tokio::test]
+    async fn an_unlinked_device_is_refused_and_the_others_are_not() {
+        let kept = core::encode_token(&[9; core::TOKEN_BYTES]);
+        let lost = core::encode_token(&[10; core::TOKEN_BYTES]);
+        {
+            let mut held = DEVICES.lock().unwrap();
+            *held = core::add_device(&held, "kept", "kept", &kept, 0);
+            *held = core::add_device(&held, "lost", "lost", &lost, 0);
+        }
+        let base = serve(test_actions(false)).await;
+        assert_eq!(http_get(&base, "/api/status", &lost).await.unwrap().0, 200);
+        {
+            let mut held = DEVICES.lock().unwrap();
+            *held = core::remove_device(&held, "lost");
+        }
+        assert_eq!(http_get(&base, "/api/status", &lost).await.unwrap().0, 401);
+        assert_eq!(http_get(&base, "/api/status", &kept).await.unwrap().0, 200);
+    }
+
+    /// Pair one device holding `token` (the device list is process-wide, so
+    /// every server test pairs the same one).
+    fn pair_for_tests(token: &str) {
+        let mut held = DEVICES.lock().unwrap();
+        if core::find_device(&held, token).is_none() {
+            *held = core::add_device(&held, "test", "test", token, 0);
+        }
+    }
+
     /// One raw HTTP/1.1 request; returns the status code and the body.
     async fn raw(base: &str, method: &str, path: &str, token: &str, body: &str) -> (u16, String) {
         use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -1223,10 +1392,10 @@ mod tests {
     /// lists; and only named keys reach the session.
     #[tokio::test]
     async fn actions_need_the_token_the_setting_and_a_listed_session() {
-        // The same token as the other server test: TOKEN is process-wide and
-        // the tests run in parallel.
+        // The same token as the other server tests: the device list is
+        // process-wide and the tests run in parallel.
         let token = core::encode_token(&[7; core::TOKEN_BYTES]);
-        *TOKEN.lock().unwrap() = token.clone();
+        pair_for_tests(&token);
         let off = serve(test_actions(false)).await;
         assert_eq!(
             raw(&off, "GET", "/api/sessions/s1/screen", &token, "")

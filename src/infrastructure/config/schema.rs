@@ -375,9 +375,17 @@ pub const PROPS: &[Prop] = &[
         "remote.actions",
         Kind::Bool,
         Val::Bool(false),
-        "Let a paired phone act, not only look: read a session's screen, answer its prompt \
-         (option keys, Enter, Esc, Ctrl-C, arrows), queue a follow-up and stash it. Off keeps \
-         the remote API read-only. See docs/remote.md.",
+        "Let a paired device act, not only look: watch a session's screen, answer its prompt \
+         (named keys), queue a follow-up, start, resume, stash, reload and kill sessions, and \
+         answer workflow decisions. Off keeps the remote API read-only. See docs/remote.md.",
+    ),
+    Prop::new(
+        "remote.control",
+        Kind::Bool,
+        Val::Bool(false),
+        "Let a paired device type into a session, as at the desktop's keyboard: any text and \
+         key, not only the named keys. Needs `remote.actions`. A device's token then types \
+         commands, so unlink any device you lose (Settings → Remote → Paired devices).",
     ),
     // ── [jev] ───────────────────────────────────────────────────────
     // TypeSafe's decision model in the workflows (application::jev). Off by

@@ -549,15 +549,28 @@
               QR code. See docs/remote.md.
             </p>
             <label class="setting-check" title="Serve the remote page and its token-guarded API from this clash."><input id="set-remote-enabled" type="checkbox" /> Serve the remote page</label>
-            <label class="setting-check" title="Let a paired phone read a session's screen, answer its prompt (option keys, Enter, Esc, Ctrl-C, arrows), queue a follow-up and stash it. Off keeps the remote read-only."><input id="set-remote-actions" type="checkbox" /> Allow actions from paired phones</label>
+            <label class="setting-check" title="Let a paired device watch a session's screen live, answer its prompt, queue a follow-up, start, resume, stash, reload and kill sessions, and answer workflow decisions. Off keeps the remote read-only."><input id="set-remote-actions" type="checkbox" /> Allow actions from paired devices</label>
+            <label class="setting-check" title="Let a paired device type into a session as at this keyboard — any text and key, not only the named keys. A device's token then types commands: unlink any device you lose."><input id="set-remote-control" type="checkbox" /> Let paired devices type into sessions</label>
             <label class="setting-row">Listen on
               <input id="set-remote-bind" type="text" placeholder="127.0.0.1:7878" autocomplete="off" spellcheck="false" title="host:port. 127.0.0.1 is this machine only; your Tailscale address (100.x.y.z:7878) makes it reachable from your phone over the tailnet." />
             </label>
             <div id="remote-choices" class="remote-choices"></div>
             <p id="remote-status" class="settings-note"></p>
-            <div id="remote-qr" class="remote-qr" hidden title="Scan with your phone's camera to pair it. It carries the token — don't show it to anyone."></div>
-            <button id="remote-copy-link" class="update-big" title="Copy the link that pairs a phone or another clash with this one. It carries the token — share it like a password.">Copy pairing link</button>
-            <button id="remote-rotate" class="update-big" title="Make a new token. Every paired phone and clash has to pair again.">New pairing token</button>
+            <div class="settings-group">Paired devices</div>
+            <p class="settings-note">Each phone or clash you pair holds its own token: unlink one and it is locked out at once, the others keep working.</p>
+            <div id="remote-devices" class="remote-devices"></div>
+            <div id="remote-pairing" class="remote-pairing" hidden>
+              <p id="remote-pairing-for" class="settings-note"></p>
+              <div id="remote-qr" class="remote-qr" title="Scan with the device's camera to pair it. It carries its token — don't show it to anyone."></div>
+              <div class="remote-pairing-actions">
+                <button id="remote-copy-link" class="update-big" title="Copy this device's pairing link. It carries the token — share it like a password.">Copy pairing link</button>
+                <button id="remote-pairing-done" class="update-big">Done</button>
+              </div>
+            </div>
+            <div class="remote-pairing-actions">
+              <button id="remote-pair" class="update-big" title="Pair a phone, tablet or another clash: it gets a token of its own, shown once as a QR code and a link.">Pair a new device…</button>
+              <button id="remote-unlink-all" class="update-big" title="Unlink every paired device: each has to pair again.">Unlink every device</button>
+            </div>
             <div class="settings-group">Notifications</div>
             <p class="settings-note">
               Announce items that park waiting for you. Only <i>agent-driven</i>

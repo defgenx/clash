@@ -243,6 +243,8 @@ pub struct Remote {
     pub bind: String,
     /// Whether a paired device may act (keys, follow-ups, stash), not only read.
     pub actions: bool,
+    /// Whether a paired device may type freely into a session (any text).
+    pub control: bool,
 }
 
 impl Default for Remote {
@@ -251,6 +253,7 @@ impl Default for Remote {
             enabled: default_bool("remote.enabled"),
             bind: default_str("remote.bind"),
             actions: default_bool("remote.actions"),
+            control: default_bool("remote.control"),
         }
     }
 }

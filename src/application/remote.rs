@@ -128,6 +128,161 @@ pub fn pairing_url(addr: &SocketAddr, hostname: &str, token: &str) -> String {
     format!("http://{host}:{}/remote/#token={token}", addr.port())
 }
 
+// ── Paired devices ──────────────────────────────────────────────────────
+// Each phone or clash paired with this instance holds its own token, so one
+// can be unlinked without touching the others. Persisted 0600 by the GUI
+// (`remote-devices.json`); a token never goes back to the webview.
+
+/// One device paired with this instance.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct PairedDevice {
+    pub id: String,
+    pub name: String,
+    pub token: String,
+    pub created_at: i64,
+    /// Last authorized call, 0 for never (updated at most once a minute).
+    pub last_seen_at: i64,
+    /// What it said it is (`device_kind` of its User-Agent), when seen.
+    pub kind: String,
+}
+
+/// How often a device's last-seen time is rewritten at most.
+pub const TOUCH_EVERY_MS: i64 = 60_000;
+
+/// Name of the device made from the single token pairings shared before
+/// devices had their own: whatever was paired then keeps working under it.
+pub const LEGACY_DEVICE_NAME: &str = "Paired before the device list";
+
+/// The device a presented token belongs to. Every device is compared, in
+/// constant time each, so the answer's timing says nothing about which.
+pub fn find_device(devices: &[PairedDevice], presented: &str) -> Option<usize> {
+    let mut found = None;
+    for (i, d) in devices.iter().enumerate() {
+        if token_matches(&d.token, presented) && found.is_none() {
+            found = Some(i);
+        }
+    }
+    found
+}
+
+/// `devices` plus a new one named `name` (trimmed; numbered when taken).
+pub fn add_device(
+    devices: &[PairedDevice],
+    id: &str,
+    name: &str,
+    token: &str,
+    now: i64,
+) -> Vec<PairedDevice> {
+    let base = match name.trim() {
+        "" => "Device".to_string(),
+        n => n.chars().take(60).collect(),
+    };
+    let mut name = base.clone();
+    let mut n = 2;
+    while devices.iter().any(|d| d.name == name) {
+        name = format!("{base} ({n})");
+        n += 1;
+    }
+    let mut out = devices.to_vec();
+    out.push(PairedDevice {
+        id: id.to_string(),
+        name,
+        token: token.to_string(),
+        created_at: now,
+        ..Default::default()
+    });
+    out
+}
+
+/// `devices` without the one whose id is `id`.
+pub fn remove_device(devices: &[PairedDevice], id: &str) -> Vec<PairedDevice> {
+    devices.iter().filter(|d| d.id != id).cloned().collect()
+}
+
+/// Rename device `id`; `None` when there is no such device or no name.
+pub fn rename_device(devices: &[PairedDevice], id: &str, name: &str) -> Option<Vec<PairedDevice>> {
+    let name: String = name.trim().chars().take(60).collect();
+    if name.is_empty() || !devices.iter().any(|d| d.id == id) {
+        return None;
+    }
+    Some(
+        devices
+            .iter()
+            .map(|d| PairedDevice {
+                name: if d.id == id {
+                    name.clone()
+                } else {
+                    d.name.clone()
+                },
+                ..d.clone()
+            })
+            .collect(),
+    )
+}
+
+/// Record a call from device `i`; true when that is worth writing down
+/// (first sight, a minute since the last, or it now says what it is).
+pub fn touch_device(devices: &mut [PairedDevice], i: usize, kind: &str, now: i64) -> bool {
+    let Some(d) = devices.get_mut(i) else {
+        return false;
+    };
+    let kind_changed = !kind.is_empty() && d.kind != kind;
+    if now - d.last_seen_at < TOUCH_EVERY_MS && !kind_changed {
+        return false;
+    }
+    d.last_seen_at = now;
+    if !kind.is_empty() {
+        d.kind = kind.to_string();
+    }
+    true
+}
+
+/// What a User-Agent says the device is, in two words: `iPhone · Safari`,
+/// `Android · Chrome`, `Mac · clash`. Empty when it says nothing useful.
+pub fn device_kind(user_agent: &str) -> String {
+    let ua = user_agent;
+    if ua.is_empty() {
+        return String::new();
+    }
+    // Another clash's Machines view (`clash/<version>`).
+    if ua.starts_with("clash/") {
+        return "clash".into();
+    }
+    let os = if ua.contains("iPhone") {
+        "iPhone"
+    } else if ua.contains("iPad") {
+        "iPad"
+    } else if ua.contains("Android") {
+        "Android"
+    } else if ua.contains("Mac OS X") || ua.contains("Macintosh") {
+        "Mac"
+    } else if ua.contains("Windows") {
+        "Windows"
+    } else if ua.contains("Linux") {
+        "Linux"
+    } else {
+        ""
+    };
+    let browser = if ua.contains("Edg/") {
+        "Edge"
+    } else if ua.contains("Firefox/") || ua.contains("FxiOS") {
+        "Firefox"
+    } else if ua.contains("Chrome/") || ua.contains("CriOS") {
+        "Chrome"
+    } else if ua.contains("Safari/") {
+        "Safari"
+    } else {
+        ""
+    };
+    match (os, browser) {
+        ("", "") => String::new(),
+        (o, "") => o.to_string(),
+        ("", b) => b.to_string(),
+        (o, b) => format!("{o} · {b}"),
+    }
+}
+
 /// Another clash instance this GUI has been paired with: its origin and the
 /// token its pairing link carried. Persisted 0600 by the GUI; the token never
 /// goes back to the webview.
@@ -503,6 +658,63 @@ pub fn peer_call_error(status: u16) -> String {
         400 => "That clash refused the request.".into(),
         502 => "That session isn't running on its clash (stashed or exited).".into(),
         s => format!("That clash answered HTTP {s}."),
+    }
+}
+
+#[cfg(test)]
+mod device_tests {
+    use super::*;
+
+    #[test]
+    fn each_device_has_its_own_token_and_can_be_unlinked_alone() {
+        let a = "a".repeat(64);
+        let b = "b".repeat(64);
+        let devices = add_device(
+            &add_device(&[], "1", "iPhone", &a, 10),
+            "2",
+            "iPhone",
+            &b,
+            20,
+        );
+        assert_eq!(devices[1].name, "iPhone (2)", "names stay apart");
+        assert_eq!(find_device(&devices, &b), Some(1));
+        assert_eq!(find_device(&devices, &"c".repeat(64)), None);
+        assert_eq!(find_device(&devices, ""), None);
+        let left = remove_device(&devices, "1");
+        assert_eq!(
+            find_device(&left, &a),
+            None,
+            "an unlinked token no longer works"
+        );
+        assert_eq!(
+            find_device(&left, &b),
+            Some(0),
+            "the other device still does"
+        );
+        let renamed = rename_device(&left, "2", "  Work phone ").unwrap();
+        assert_eq!(renamed[0].name, "Work phone");
+        assert!(rename_device(&left, "2", "  ").is_none());
+        assert!(rename_device(&left, "nope", "x").is_none());
+    }
+
+    #[test]
+    fn last_seen_is_written_at_most_once_a_minute() {
+        let mut d = add_device(&[], "1", "p", &"a".repeat(64), 0);
+        assert!(touch_device(&mut d, 0, "iPhone · Safari", 1_000));
+        assert!(!touch_device(&mut d, 0, "iPhone · Safari", 30_000));
+        assert!(touch_device(&mut d, 0, "iPhone · Safari", 61_001));
+        assert_eq!(d[0].kind, "iPhone · Safari");
+        assert!(!touch_device(&mut d, 7, "", 1));
+    }
+
+    #[test]
+    fn a_device_says_what_it_is_from_its_browser() {
+        let iphone = "Mozilla/5.0 (iPhone; CPU iPhone OS 18_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.1 Mobile/15E148 Safari/604.1";
+        assert_eq!(device_kind(iphone), "iPhone · Safari");
+        let android = "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Mobile Safari/537.36";
+        assert_eq!(device_kind(android), "Android · Chrome");
+        assert_eq!(device_kind("clash/1.186.0"), "clash");
+        assert_eq!(device_kind(""), "");
     }
 }
 
