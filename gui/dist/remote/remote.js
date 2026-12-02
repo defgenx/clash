@@ -1,6 +1,6 @@
-// The phone remote page (docs/remote.md): the desktop's sidebar, inbox,
-// sessions and workflow decisions, laid out for a phone and painted with the
-// Mac's own look. Decisions live in remote-model.js, attention.js (the inbox),
+// The phone remote page (docs/remote.md): the desktop's inbox, sessions and
+// workflow decisions as a phone app, painted with the Mac's own look.
+// Decisions live in remote-model.js, attention.js (the inbox),
 // status-info.js and wf-decisions.js — the same modules the desktop runs.
 (function () {
   "use strict";
@@ -17,13 +17,16 @@
   let machines = loadInstances(store);
   const polls = new Map(); // url → poll record
   let selected = null; // url
-  let data = null; // { url, sessions, workflows, at } of the selected machine
+  let data = null; // { url, sessions, workflows, workspaces, allow, at } of the selected machine
   let lookKey = ""; // the last look applied, as JSON
   let termLook = null; // the desktop terminal's palette and font
-  let view = { kind: "inbox" }; // | { kind: "session", id } | { kind: "item", key } | { kind: "new" }
+  // inbox | sessions | workflows | new | pairing | { kind: "session", id } | { kind: "item", key }
+  let view = { kind: "inbox" };
+  let tab = "inbox"; // the tab a session or item was opened from: Back returns there
   const inboxFilter = { filter: "all", query: "" };
   let sessionQuery = "";
   let wsPick = null; // the workspace shown: null = the desktop's own, -1 = all
+  let pairingAnother = false; // the pairing screen, asked for from the drawer
 
   // Pairing goes by code. A token in the address (an old pairing link) is
   // not adopted, only dropped from the bar so history doesn't keep it.
@@ -35,6 +38,11 @@
   if (!selected && machines.length) selected = machines[0].url;
 
   const current = () => machines.find((x) => x.url === selected);
+  const buzz = (ms = 8) => {
+    try {
+      if (navigator.vibrate) navigator.vibrate(ms);
+    } catch (_) {}
+  };
 
   async function call(machine, path, body, timeoutMs = 4000) {
     const ctl = new AbortController();
@@ -78,8 +86,8 @@
     polls.set(m.url, recordPoll(polls.get(m.url), { ok: true, status: r.body.status }, Date.now()));
     data = {
       url: m.url,
-      sessions: r.body.sessions || [],
-      workflows: r.body.workflows || [],
+      sessions: Array.isArray(r.body.sessions) ? r.body.sessions : [],
+      workflows: Array.isArray(r.body.workflows) ? r.body.workflows : [],
       workspaces: r.body.workspaces || null,
       allow: r.body.allow || { actions: false, control: false },
       at: Date.now(),
@@ -122,15 +130,24 @@
   }
 
   function button(label, cls, onclick) {
-    const b = el("button", cls || null, label);
+    const b = el("button", cls || "r-btn", label);
     b.type = "button";
     if (onclick) b.onclick = onclick;
     return b;
   }
 
-  /// A sidebar session row, as the desktop's sidebar builds it.
+  let toastTimer = null;
+  function flash(text) {
+    const t = $("gui-toast");
+    t.textContent = text;
+    t.classList.add("show");
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => t.classList.remove("show"), 2200);
+  }
+
+  /// A session row, as the desktop's sidebar builds it.
   function sessionRow(s) {
-    const item = el("div", `session-item${view.kind === "session" && view.id === s.id ? " selected" : ""}`);
+    const item = el("div", "session-item");
     item.append(el("div", `status-ring ${statusClass(s)}`));
     const meta = el("div", "session-meta");
     meta.append(el("div", "session-name", displayName(s)));
@@ -141,43 +158,61 @@
     if (s.git_branch) sub.append(el("span", "branch", s.git_branch));
     meta.append(sub);
     item.append(meta);
-    item.onclick = () => go({ kind: "session", id: s.id });
+    item.onclick = () => open({ kind: "session", id: s.id });
     return item;
   }
 
-  /// A sidebar workflow row, as the desktop's WORKFLOWS list builds it.
+  /// A workflow row, as the desktop's WORKFLOWS list builds it.
   function itemRow(item) {
     const key = `${item.project}/${item.slug}`;
     const info = wfStatusInfo(item.meta && item.meta.status);
-    const row = el("div", `session-item wf-item${view.kind === "item" && view.key === key ? " selected" : ""}`);
+    const row = el("div", "session-item wf-item");
     row.append(el("div", `status-ring wf-ring ${info.cls}`));
     const meta = el("div", "session-meta");
     meta.append(el("span", "session-name", (item.meta && item.meta.title) || item.slug));
     const sub = el("span", "session-sub");
     sub.append(el("span", `status-label ${info.cls}`, info.label));
     sub.append(el("span", "proj", item.project));
-    const open = openDecisions(item).length;
-    if (open) sub.append(el("span", "wf-chip wf-changes", `❓ ${open}`));
+    const open_ = openDecisions(item).length;
+    if (open_) sub.append(el("span", "wf-chip wf-changes", `❓ ${open_}`));
     meta.append(sub);
     row.append(meta);
-    row.onclick = () => go({ kind: "item", key });
+    row.onclick = () => open({ kind: "item", key });
     return row;
   }
 
-  function go(next) {
+  // ── Navigation ──────────────────────────────────────────────────────
+
+  const isTab = (k) => ["inbox", "sessions", "workflows", "new"].includes(k);
+
+  /// Go to a tab or open a session/item on top of the current tab.
+  function open(next) {
+    if (isTab(next.kind)) tab = next.kind;
     view = next;
+    pairingAnother = false;
     document.body.classList.remove("drawer-open");
+    buzz(5);
     renderView(true);
-    renderSidebar();
     if (next.kind === "session") startScreen();
     else stopScreen();
   }
 
-  // ── Sidebar ─────────────────────────────────────────────────────────
+  const back = () => open({ kind: tab });
+
+  // ── The whole page ──────────────────────────────────────────────────
+
+  /// Is there a machine this device may talk to? Otherwise the page is the
+  /// pairing screen — and once paired, no pairing form shows anywhere.
+  function pairedHere() {
+    const m = current();
+    if (!m) return false;
+    const v = instanceView(m, polls.get(m.url), Date.now());
+    return v.state !== "unpaired";
+  }
 
   function render() {
-    renderSidebar();
-    renderTopbar();
+    renderDrawer();
+    renderChrome();
     renderView(false);
   }
 
@@ -185,12 +220,10 @@
     return data && data.url === selected ? attentionRows({ sessions: data.sessions, workflows: data.workflows }) : [];
   }
 
-  function renderSidebar() {
+  function renderDrawer() {
     const now = Date.now();
     const box = $("r-machines");
     box.replaceChildren();
-    if (!machines.length)
-      box.append(el("p", "hint", "No machine yet. On your Mac: Settings → Remote → Pair a new device, then type the code it shows below."));
     for (const m of machines) {
       const v = instanceView(m, polls.get(m.url), now);
       const card = el("div", `mx-card mx-${v.state}${v.url === selected ? " r-selected" : ""}`);
@@ -205,154 +238,142 @@
         polls.delete(v.url);
         if (selected === v.url) selected = machines.length ? machines[0].url : null;
         data = null;
-        go({ kind: "inbox" });
+        open({ kind: "inbox" });
         tick();
       });
       top.append(forget);
       card.append(top, el("div", "mx-detail", v.detail));
       if (v.facts.length) card.append(el("div", "mx-facts", v.facts.join(" · ")));
       card.onclick = () => {
-        if (selected === v.url) return;
+        if (selected === v.url) {
+          document.body.classList.remove("drawer-open");
+          return;
+        }
         selected = v.url;
         data = null;
         lookKey = "";
         wsPick = null;
-        go({ kind: "inbox" });
+        open({ kind: "inbox" });
         tick();
       };
       box.append(card);
     }
-
-    // Paired: say so, no form. The form comes back when nothing is paired or
-    // a machine refuses this device's token (it was unlinked there).
-    const views = machines.map((m) => instanceView(m, polls.get(m.url), now));
-    const paired = views.length > 0 && !views.some((v) => v.state === "unpaired");
-    $("pair-form").style.display = paired ? "none" : "";
-    const pairNote = $("pair-note");
-    if (paired) pairNote.textContent = "✓ This device is paired.";
-    else if (pairNote.textContent.startsWith("✓")) pairNote.textContent = "";
-
-    const all = rows();
-    $("r-inbox-count").textContent = String(all.length);
-    $("r-inbox-nav").classList.toggle("selected", view.kind === "inbox");
-
-    const list = $("session-list");
-    list.replaceChildren();
-    const wf = $("wf-list");
-    wf.replaceChildren();
-    if (!data || data.url !== selected) return;
-    // The desktop's workspaces: each shows the sessions it owns, plus the
-    // ones no workspace owns (UNASSIGNED), as the sidebar there does.
-    const ws = (data.workspaces && Array.isArray(data.workspaces.list) && data.workspaces.list) || [];
-    const pick = wsPick == null ? Number(data.workspaces && data.workspaces.active) || 0 : wsPick;
-    const chips = $("r-workspaces");
-    chips.replaceChildren();
-    if (ws.length > 1) {
-      const chip = (label, n, i) => {
-        const c = el("div", `ws-chip${pick === i ? " active" : ""}`);
-        if (n) c.append(el("span", "n", n));
-        c.append(el("span", "label", label));
-        c.onclick = () => {
-          wsPick = i;
-          renderSidebar();
-        };
-        return c;
-      };
-      ws.forEach((w, i) => chips.append(chip(String(w.name || `Workspace ${i + 1}`).slice(0, 60), String(i + 1), i)));
-      chips.append(chip("All", "", -1));
+    const note = $("r-side-note");
+    note.replaceChildren();
+    if (machines.length) {
+      note.append(document.createTextNode(pairedHere() ? "✓ This device is paired." : ""));
+      const another = button("＋ Pair another machine", "r-btn ghost sm r-side-link", () => {
+        pairingAnother = true;
+        view = { kind: "pairing" };
+        document.body.classList.remove("drawer-open");
+        renderView(true);
+      });
+      note.append(another);
     }
-    const owned = ws.length > 1 && pick >= 0 && ws[pick] ? new Set(ws[pick].sessions || []) : null;
-    const ownedAnywhere = new Set(ws.flatMap((w) => w.sessions || []));
-    const q = sessionQuery.trim().toLowerCase();
-    const sessions = data.sessions.filter(
-      (s) => !q || `${displayName(s)} ${s.git_branch || ""} ${s.project_path || ""}`.toLowerCase().includes(q)
-    );
-    const mine = owned ? sessions.filter((s) => owned.has(s.id)) : sessions;
-    const unassigned = owned ? sessions.filter((s) => !ownedAnywhere.has(s.id)) : [];
-    const section = (label, rowsOf) => {
-      const head = el("div", "section-label");
-      head.textContent = label;
-      head.append(el("span", "count", String(rowsOf.length)));
-      list.append(head);
-      for (const s of rowsOf) list.append(sessionRow(s));
-    };
-    for (const g of sessionSections(mine, sectionOf)) section(g.label, g.rows);
-    if (unassigned.length) section("UNASSIGNED", unassigned);
-    if (!mine.length && !unassigned.length) list.append(el("div", "list-empty", q ? "No session matches." : "No sessions."));
-
-    const items = data.workflows.filter((i) => !["done", "abandoned"].includes(i.meta && i.meta.status));
-    const head = el("div", "section-label", "WORKFLOWS");
-    head.append(el("span", "count", String(items.length)));
-    wf.append(head);
-    for (const i of items) wf.append(itemRow(i));
   }
 
-  function renderTopbar() {
-    const v = current() ? instanceView(current(), polls.get(selected), Date.now()) : null;
+  /// Top bar, tab bar and badges: where you are, and what waits on you.
+  function renderChrome() {
+    const m = current();
+    const v = m ? instanceView(m, polls.get(selected), Date.now()) : null;
     const ind = connectionIndicator(v);
-    const conn = $("conn");
-    conn.replaceChildren();
     const ring = { connected: "running", reconnecting: "waiting", lost: "errored", none: "done" }[ind.state] || "done";
-    conn.append(el("span", `status-ring ${ring}`), el("span", null, ind.text));
+    $("r-machine-ring").className = `status-ring ${ring}`;
+    $("r-machine-name").textContent = v ? v.name : "No machine";
+    $("r-machine").title = ind.text;
 
-    let title = "Inbox";
-    let dot = "";
+    let title = { inbox: "Inbox", sessions: "Sessions", workflows: "Workflows", new: "New session", pairing: "Pair" }[view.kind] || "";
     if (view.kind === "session") {
       const s = data && data.sessions.find((x) => x.id === view.id);
       title = s ? displayName(s) : "Session";
-      dot = s ? statusClass(s) : "";
     } else if (view.kind === "item") {
       const it = findItem(view.key);
       title = it ? (it.meta && it.meta.title) || it.slug : "Workflow item";
-    } else if (view.kind === "new") {
-      title = "New session";
     }
-    $("r-tab-title").textContent = title;
-    $("r-tab-dot").className = `tab-dot ${dot}`;
-    $("r-tab-dot").classList.toggle("hidden", view.kind !== "session");
+    $("r-title").textContent = title;
+    const deep = view.kind === "session" || view.kind === "item";
+    $("r-back").classList.toggle("hidden", !deep && !(view.kind === "pairing" && pairingAnother));
+    document.body.classList.toggle("r-session", view.kind === "session");
+    document.body.classList.toggle("r-onboard", view.kind === "pairing");
+    document.body.classList.toggle("r-nomachine", !machines.length);
+
+    for (const b of document.querySelectorAll(".r-tab")) b.classList.toggle("on", b.dataset.tab === (deep ? tab : view.kind));
+    const all = rows();
+    // Hot while anything sits in the inbox's "Needs you now" section.
+    const blocking = all.filter((r) => groupOf(r).id === "now").length;
+    const ib = $("r-badge-inbox");
+    ib.textContent = all.length ? String(all.length) : "";
+    ib.classList.toggle("hot", blocking > 0);
+    const decisions = data ? data.workflows.reduce((n, i) => n + openDecisions(i).length, 0) : 0;
+    $("r-badge-workflows").textContent = decisions ? String(decisions) : "";
+    const prompting = data ? data.sessions.filter((s) => s.is_running && s.status === "Prompting").length : 0;
+    const sb = $("r-badge-sessions");
+    sb.textContent = prompting ? String(prompting) : "";
+    sb.classList.toggle("hot", prompting > 0);
+
+    // The home-screen icon carries the count, as an installed app's would.
+    document.title = all.length ? `(${all.length}) clash` : "clash remote";
+    try {
+      if (navigator.setAppBadge) all.length ? navigator.setAppBadge(all.length) : navigator.clearAppBadge();
+    } catch (_) {}
   }
 
   // ── The main area ───────────────────────────────────────────────────
 
   let shellFor = ""; // which view the main area's DOM was built for
 
+  function viewId() {
+    if (view.kind === "session") return `s:${view.id}`;
+    if (view.kind === "item") return `i:${view.key}`;
+    return view.kind;
+  }
+
   function renderView(rebuild) {
-    renderTopbar();
-    const id =
-      view.kind === "session" ? `s:${view.id}` : view.kind === "item" ? `i:${view.key}` : view.kind === "new" ? "new" : "inbox";
+    if (!pairedHere() && view.kind !== "pairing") view = { kind: "pairing" };
+    if (pairedHere() && view.kind === "pairing" && !pairingAnother) view = { kind: tab };
+    renderChrome();
+    const id = viewId();
     const host = $("r-view");
     if (rebuild || shellFor !== id) {
       shellFor = id;
       host.replaceChildren();
-      // A view built once keeps its parts on the host: they went with the
-      // children, so the next visit builds them again.
-      host._inbox = null;
-      host._new = null;
+      host._built = null;
       host.scrollTop = 0;
+      $("r-dock").classList.add("hidden");
       if (view.kind === "session") buildSession(host);
     }
-    if (!current()) {
-      host.replaceChildren(
-        el("div", "r-empty", "Pair this device: on your Mac open Settings → Remote → Pair a new device, then type the 6-digit code it shows in the sidebar (☰).")
-      );
-      shellFor = "";
-      return;
-    }
-    if (view.kind === "inbox") renderInbox(host);
+    if (view.kind === "pairing") renderPairing(host);
+    else if (view.kind === "inbox") renderInbox(host);
+    else if (view.kind === "sessions") renderSessions(host);
+    else if (view.kind === "workflows") renderWorkflows(host);
     else if (view.kind === "item") renderItem(host);
     else if (view.kind === "new") renderNew(host);
     else renderSession();
   }
 
-  // The inbox: the desktop's inbox tab (attention.js decides every row).
-  function renderInbox(host) {
-    if (!host._inbox) {
+  /// A view's root, built once per visit (kept across repaints so a search
+  /// field keeps its focus), with the entrance animation.
+  function shell(host, build) {
+    if (!host._built) {
       host.replaceChildren();
-      const root = el("div", "wf-board-view");
-      const head = el("div", "wf-board-head inbox-head");
-      const top = el("div", "wf-board-top");
-      const summary = el("div", "wf-board-summary");
-      const search = el("input", "wf-board-search");
+      const root = el("div", "r-enter");
+      host._built = build(root) || {};
+      host._built.root = root;
+      host.append(root);
+    }
+    return host._built;
+  }
+
+  const loading = () => el("div", "r-empty", "Loading…");
+
+  // ── Inbox: the desktop's inbox tab (attention.js decides every row) ──
+
+  function renderInbox(host) {
+    const sh = shell(host, (root) => {
+      const hero = el("div", "r-hero");
+      const stats = el("div", "r-stats");
+      const filters = el("div", "r-filters");
+      const search = el("input", "r-search");
       search.type = "search";
       search.placeholder = "Filter by title, project or reason…";
       search.value = inboxFilter.query;
@@ -360,40 +381,65 @@
         inboxFilter.query = search.value;
         renderInbox(host);
       };
-      top.append(el("h2", null, "Inbox"), summary, search);
-      const filters = el("div", "wf-waves-modes inbox-filters");
-      head.append(top, filters);
       const body = el("div", "inbox");
-      root.append(head, body);
-      host.append(root);
-      host._inbox = { summary, filters, body };
-    }
-    const shell = host._inbox;
+      root.append(hero, stats, filters, search, body);
+      return { hero, stats, filters, body };
+    });
     if (!data || data.url !== selected) {
-      shell.body.replaceChildren(el("p", "hint", "Loading…"));
+      sh.body.replaceChildren(loading());
       return;
     }
-    const v = inboxView(rows(), { ...inboxFilter, snoozes: {}, now: Date.now() });
-    shell.summary.textContent = v.total ? `${v.total} waiting on you${v.blocking ? ` · ${v.blocking} blocked` : ""}` : "all clear";
-    shell.filters.replaceChildren();
+    const all = rows();
+    const v = inboxView(all, { ...inboxFilter, snoozes: {}, now: Date.now() });
+    // The headline counts what its "Needs you now" section lists.
+    const blocking = all.filter((r) => groupOf(r).id === "now").length;
+    sh.hero.className = `r-hero${v.total ? "" : " calm"}`;
+    sh.hero.replaceChildren(
+      el("div", "r-hero-n", v.total ? String(blocking || v.total) : "✓"),
+      el("div", "r-hero-t", v.total ? (blocking ? `${blocking === 1 ? "needs" : "need"} you now` : "waiting on you") : "All clear"),
+      el(
+        "div",
+        "r-hero-s",
+        v.total
+          ? `${v.total} in the inbox${blocking ? ` · ${v.total - blocking} can wait` : ""}`
+          : "Every session has been answered and no item is parked on a decision."
+      )
+    );
+    const running = data.sessions.filter((s) => s.is_running);
+    const by = (st) => running.filter((s) => s.status === st).length;
+    const stat = (ring, n, label) => {
+      const s = el("span", "r-stat");
+      s.append(el("span", `status-ring ${ring}`), el("b", null, String(n)), document.createTextNode(label));
+      return s;
+    };
+    sh.stats.replaceChildren(
+      stat("running", running.length, "running"),
+      stat("thinking", by("Thinking"), "thinking"),
+      stat("waiting", by("Waiting"), "idle at prompt"),
+      stat("prompting", by("Prompting"), "asking")
+    );
+    sh.filters.replaceChildren();
     for (const fid of INBOX_FILTERS.filter((f) => f !== "snoozed")) {
       const label = fid === "all" ? "All" : (INBOX_GROUPS.find((g) => g.id === fid) || {}).label || fid;
-      const b = button("", `wf-seg${v.filter === fid ? " on" : ""}`, () => {
+      const b = button("", `r-chip${v.filter === fid ? " on" : ""}`, () => {
         inboxFilter.filter = fid;
+        buzz(4);
         renderInbox(host);
       });
-      b.append(document.createTextNode(`${label} `), el("span", "wf-seg-n", String(v.counts[fid] || 0)));
-      shell.filters.append(b);
+      b.append(document.createTextNode(label), el("span", "n", String(v.counts[fid] || 0)));
+      sh.filters.append(b);
     }
-    shell.body.replaceChildren();
+    sh.body.replaceChildren();
     if (!v.groups.length) {
-      shell.body.append(el("p", "hint", v.total ? "Nothing in this section." : "Nothing is waiting on you — every session has been answered and no workflow item is parked on a decision."));
+      const empty = el("div", "r-empty");
+      empty.append(el("span", "r-empty-ico", v.total ? "∅" : "☕"), document.createTextNode(v.total ? "Nothing in this section." : "Nothing is waiting on you."));
+      sh.body.append(empty);
       return;
     }
     for (const g of v.groups) {
       const label = el("div", "inbox-group", `${g.label} `);
       label.append(el("span", "wf-seg-n", String(g.rows.length)));
-      shell.body.append(label);
+      sh.body.append(label);
       for (const r of g.rows) {
         const row = el("div", `inbox-row band-${r.band}`);
         const s = r.kind === "session" && data.sessions.find((x) => x.id === r.sessionId);
@@ -406,33 +452,132 @@
         main.append(sub, el("span", "inbox-why", r.reasons.join(" · ")));
         row.append(main, el("span", "inbox-age dim", wfAgo(r.since)));
         row.onclick = () =>
-          r.kind === "session" ? go({ kind: "session", id: r.sessionId }) : go({ kind: "item", key: `${r.project}/${r.slug}` });
-        shell.body.append(row);
+          r.kind === "session" ? open({ kind: "session", id: r.sessionId }) : open({ kind: "item", key: `${r.project}/${r.slug}` });
+        sh.body.append(row);
       }
     }
   }
 
-  // ── A session: its terminal, its prompt, keys, a follow-up, stash ──────
+  // ── Sessions: the desktop's sidebar, by workspace ───────────────────
+
+  function renderSessions(host) {
+    const sh = shell(host, (root) => {
+      const chips = el("div", "r-filters");
+      const search = el("input", "r-search");
+      search.type = "search";
+      search.placeholder = "Search sessions…";
+      search.value = sessionQuery;
+      search.oninput = () => {
+        sessionQuery = search.value;
+        renderSessions(host);
+      };
+      const list = el("div", "r-list");
+      root.append(chips, search, list);
+      return { chips, list };
+    });
+    if (!data || data.url !== selected) {
+      sh.list.replaceChildren(loading());
+      return;
+    }
+    // The desktop's workspaces: each shows the sessions it owns, plus the
+    // ones no workspace owns (UNASSIGNED), as the sidebar there does.
+    const ws = (data.workspaces && Array.isArray(data.workspaces.list) && data.workspaces.list) || [];
+    const pick = wsPick == null ? Number(data.workspaces && data.workspaces.active) || 0 : wsPick;
+    sh.chips.replaceChildren();
+    sh.chips.classList.toggle("hidden", ws.length < 2);
+    if (ws.length > 1) {
+      const chip = (label, i) => {
+        const owned = i < 0 ? data.sessions.length : data.sessions.filter((s) => (ws[i].sessions || []).includes(s.id)).length;
+        const c = button("", `r-chip${pick === i ? " on" : ""}`, () => {
+          wsPick = i;
+          buzz(4);
+          renderSessions(host);
+        });
+        c.append(document.createTextNode(label), el("span", "n", String(owned)));
+        return c;
+      };
+      ws.forEach((w, i) => sh.chips.append(chip(String(w.name || `Workspace ${i + 1}`).slice(0, 60), i)));
+      sh.chips.append(chip("All", -1));
+    }
+    const owned = ws.length > 1 && pick >= 0 && ws[pick] ? new Set(ws[pick].sessions || []) : null;
+    const ownedAnywhere = new Set(ws.flatMap((w) => w.sessions || []));
+    const q = sessionQuery.trim().toLowerCase();
+    const sessions = data.sessions.filter(
+      (s) => !q || `${displayName(s)} ${s.git_branch || ""} ${s.project_path || ""}`.toLowerCase().includes(q)
+    );
+    const mine = owned ? sessions.filter((s) => owned.has(s.id)) : sessions;
+    const unassigned = owned ? sessions.filter((s) => !ownedAnywhere.has(s.id)) : [];
+    sh.list.replaceChildren();
+    const section = (label, rowsOf) => {
+      const head = el("div", "section-label", label);
+      head.append(el("span", "count", String(rowsOf.length)));
+      sh.list.append(head);
+      for (const s of rowsOf) sh.list.append(sessionRow(s));
+    };
+    for (const g of sessionSections(mine, sectionOf)) section(g.label, g.rows);
+    if (unassigned.length) section("UNASSIGNED", unassigned);
+    if (!mine.length && !unassigned.length) {
+      const empty = el("div", "r-empty");
+      empty.append(el("span", "r-empty-ico", "❯_"), document.createTextNode(q ? "No session matches." : "No sessions in this workspace."));
+      sh.list.append(empty);
+    }
+  }
+
+  // ── Workflows: what is parked on you first ──────────────────────────
+
+  function renderWorkflows(host) {
+    const sh = shell(host, (root) => {
+      const list = el("div", "r-list");
+      root.append(list);
+      return { list };
+    });
+    if (!data || data.url !== selected) {
+      sh.list.replaceChildren(loading());
+      return;
+    }
+    const live = data.workflows.filter((i) => !["done", "abandoned"].includes(i.meta && i.meta.status));
+    const needs = live.filter((i) => workflowReasons(i).length);
+    const rest = live.filter((i) => !workflowReasons(i).length);
+    sh.list.replaceChildren();
+    const section = (label, items) => {
+      if (!items.length) return;
+      const head = el("div", "section-label", label);
+      head.append(el("span", "count", String(items.length)));
+      sh.list.append(head);
+      for (const i of items) sh.list.append(itemRow(i));
+    };
+    section("NEEDS YOU", needs);
+    section("IN PROGRESS", rest);
+    if (!live.length) {
+      const empty = el("div", "r-empty");
+      empty.append(el("span", "r-empty-ico", "⇶"), document.createTextNode("No open workflow items on this machine."));
+      sh.list.append(empty);
+    }
+  }
+
+  // ── A session: its terminal, the prompt, keys, a follow-up, stash ──────
 
   let screen = null; // { lines, prompt, view, hash, at }
   let sessionError = "";
   let armed = null; // { id, at } — the button waiting for its second tap
   let watchSeq = 0; // bumps to end the running screen watch
-  let term = null; // { t, cols, rows, ansi, box, scale }
+  let term = null; // { t, cols, rows, ansi }
   let actualSize = false;
-  let note = "";
+  let followOpen = false;
+  let termFocused = false;
 
   const sessionPath = (what) => `/api/sessions/${encodeURIComponent(view.id)}/${what}`;
 
   // May this device type freely into sessions (the machine's
   // `remote.control`)? Then the terminal is a keyboard.
   const typing = () => !!(data && data.allow && data.allow.control);
+  const isArmed = (id) => armed && armed.id === id && Date.now() - armed.at < ARM_MS;
 
   function startScreen() {
     screen = null;
     sessionError = "";
     armed = null;
-    note = "";
+    followOpen = false;
     watchSeq += 1;
     watchScreen(watchSeq);
   }
@@ -460,6 +605,7 @@
       const r = await call(m, sessionPath("screen") + after, undefined, 16000);
       if (seq !== watchSeq || view.kind !== "session" || view.id !== id) return;
       if (r.ok) {
+        const before = screen && screen.prompt;
         screen = {
           lines: r.body.lines || [],
           prompt: r.body.prompt || null,
@@ -467,6 +613,8 @@
           hash: r.body.hash || "",
           at: Date.now(),
         };
+        // A prompt just appeared: say so in the hand.
+        if (screen.prompt && !before) buzz([12, 60, 12]);
         sessionError = "";
       } else {
         sessionError = actionError(r.status);
@@ -479,64 +627,79 @@
   function dropTerminal() {
     if (term) term.t.dispose();
     term = null;
+    termFocused = false;
   }
 
   let parts = null; // the session view's DOM
 
   function buildSession(host) {
     dropTerminal();
+    const root = el("div", "r-enter");
+    const head = el("div", "r-shead");
+    const ring = el("span", "status-ring");
+    const meta = el("div", "r-shead-meta");
+    const sub = el("div", "r-shead-sub");
+    meta.append(sub);
+    head.append(ring, meta);
+
+    // Running it, as on the desktop: start a stashed one, reload, stash, kill.
+    const acts = el("div", "r-acts");
+    const start = button("▶ Start", "r-btn sm primary", () => lifecycle("start"));
+    const reload = button("⟳ Reload", "r-btn sm", () => lifecycle("reload"));
+    const stash = button("⏸ Stash", "r-btn sm", () => stashNow());
+    const kill = button("✕ Kill", "r-btn sm danger", () => lifecycle("kill"));
+    acts.append(start, reload, stash, kill);
+
     const err = el("p", "r-error hidden");
     err.setAttribute("role", "alert");
-    const prompt = el("section", "wf-decision open hidden");
-    prompt.style.margin = "10px";
-    const question = el("div", "wf-decision-head");
-    const choices = el("div", "wf-decision-options");
-    prompt.append(question, choices);
 
     const box = el("div", "r-term-box");
+    const fit = el("div", "r-term-fit");
     const scale = el("div", "r-term-scale");
-    box.append(scale);
-    const tools = el("div", "r-term-tools");
-    const age = el("span", "dim");
-    const zoom = button("", "icon-btn wide", () => {
+    fit.append(scale);
+    const zoom = button("⤢", "icon-btn r-term-zoom", (e) => {
+      e.stopPropagation();
       actualSize = !actualSize;
       fitTerminal();
       renderSession();
     });
-    tools.append(age, el("span", "spacer"), zoom);
-
-    const keys = el("div", "r-keys");
-
-    const follow = el("section", "r-section");
-    follow.append(el("div", "section-label", "FOLLOW-UP"));
-    const free = el("div", "wf-decision-free");
-    const ta = el("textarea");
-    ta.rows = 3;
-    ta.placeholder = "Sent when the session is next idle at its prompt";
-    free.append(ta);
-    const send = button("Queue follow-up", "primary r-wide", () => sendFollowup(ta));
-    follow.append(free, send);
-    const noteEl = el("p", "hint r-note");
-
+    const tapType = el("div", "r-tap-type hidden", "⌨  Tap to type");
+    box.append(fit, zoom, tapType);
     // Typing goes into the terminal itself: tap it for the keyboard.
     box.onclick = () => {
       if (term && typing()) term.t.focus();
     };
+    const foot = el("div", "r-term-foot");
+    const dot = el("span", "r-live-dot");
+    const age = el("span");
+    foot.append(dot, age);
+    const noteEl = el("p", "hint r-note");
 
-    const stash = button("Stash session", "danger r-wide", () => stashNow());
-    const stashWrap = el("section", "r-section");
-    const typeHint = el("p", "hint r-note", "");
-    stashWrap.append(stash, typeHint);
+    root.append(head, acts, err, box, foot, noteEl);
+    host.append(root);
 
-    // Running it, as on the desktop: start a stashed one, reload, kill.
-    const life = el("div", "r-life");
-    const start = button("▶ Start session", "primary", () => lifecycle("start"));
-    const reload = button("⟳ Reload", null, () => lifecycle("reload"));
-    const kill = button("✕ Kill", "danger", () => lifecycle("kill"));
-    life.append(start, reload, kill);
-
-    host.append(err, life, prompt, box, tools, keys, follow, noteEl, stashWrap);
-    parts = { err, prompt, question, choices, box, scale, age, zoom, keys, noteEl, stash, typeHint, life, start, reload, kill };
+    // The dock: the prompt's answers, the keys and a follow-up, in reach.
+    const dock = $("r-dock");
+    dock.replaceChildren();
+    const sheet = el("section", "r-sheet r-pulse hidden");
+    const question = el("div", "r-sheet-q");
+    const choices = el("div", "wf-decision-options");
+    sheet.append(question, choices);
+    const follow = el("div", "r-follow hidden");
+    const ta = el("textarea");
+    ta.placeholder = "Queued, then sent when the session is next idle at its prompt";
+    const frow = el("div", "r-follow-row");
+    const cancel = button("Cancel", "r-btn ghost", () => {
+      followOpen = false;
+      renderSession();
+    });
+    const send = button("Queue follow-up", "r-btn primary", () => sendFollowup(ta));
+    frow.append(cancel, send);
+    follow.append(ta, frow);
+    const keys = el("div", "r-keys");
+    dock.append(sheet, keys, follow);
+    dock.classList.remove("hidden");
+    parts = { head, ring, meta, sub, acts, start, reload, stash, kill, err, box, fit, scale, zoom, tapType, age, noteEl, dock, sheet, question, choices, follow, ta, keys };
   }
 
   /// The terminal, drawn by the desktop's xterm with the desktop's palette and
@@ -545,6 +708,10 @@
     if (!v || !v.ansi || !window.Terminal) return;
     const { cols, rows: rowsN } = termSize(v);
     if (!term) {
+      // Before the Mac's palette arrives, the page's own colours — never
+      // xterm's black, which would frame the screen in another colour.
+      const css = (k) => getComputedStyle(document.documentElement).getPropertyValue(k).trim();
+      const theme = (termLook && termLook.theme) || { background: css("--bg"), foreground: css("--fg"), cursor: css("--accent") };
       const t = new Terminal({
         cols,
         rows: rowsN,
@@ -557,13 +724,23 @@
         fontWeight: (termLook && termLook.fontWeight) || "normal",
         lineHeight: (termLook && termLook.lineHeight) || 1,
         letterSpacing: (termLook && termLook.letterSpacing) || 0,
-        theme: (termLook && termLook.theme) || undefined,
+        theme,
       });
       parts.scale.replaceChildren();
       t.open(parts.scale);
       // The phone's keyboard, straight into the session.
       t.onData(typeIntoSession);
-      parts.box.style.background = (termLook && termLook.theme && termLook.theme.background) || "";
+      if (t.textarea) {
+        t.textarea.addEventListener("focus", () => {
+          termFocused = true;
+          renderSession();
+        });
+        t.textarea.addEventListener("blur", () => {
+          termFocused = false;
+          renderSession();
+        });
+      }
+      parts.box.style.background = theme.background || "";
       term = { t, cols, rows: rowsN, ansi: "" };
     }
     if (term.cols !== cols || term.rows !== rowsN) {
@@ -590,56 +767,95 @@
     const k = actualSize ? 1 : fitScale(w, parts.box.clientWidth);
     parts.scale.style.transform = k < 1 ? `scale(${k})` : "";
     parts.box.classList.toggle("actual", actualSize);
-    parts.box.style.height = `${Math.ceil(parts.scale.offsetHeight * k)}px`;
+    parts.fit.style.height = `${Math.ceil(parts.scale.offsetHeight * k)}px`;
+  }
+
+  /// Keep a tap on the dock from taking focus off the terminal: the phone
+  /// keyboard stays up while you press Esc or an arrow.
+  function keepFocus(b) {
+    b.addEventListener("mousedown", (e) => e.preventDefault());
+    b.addEventListener("pointerdown", (e) => {
+      if (termFocused) e.preventDefault();
+    });
+    return b;
   }
 
   function renderSession() {
     if (view.kind !== "session" || !parts) return;
-    renderTopbar();
+    renderChrome();
+    const row = data && data.sessions.find((x) => x.id === view.id);
+    parts.ring.className = `status-ring ${row ? statusClass(row) : ""}`;
+    parts.sub.replaceChildren();
+    if (row) {
+      const st = statusInfo(row);
+      parts.sub.append(
+        el("span", "agent-badge", (AGENT_BADGES[row.agent] || AGENT_BADGES.claude).short),
+        el("span", `status-label ${st.cls}`, `${st.icon} ${st.label}`)
+      );
+      if (row.git_branch) parts.sub.append(el("span", "branch", row.git_branch));
+      if (row.project_path) parts.sub.append(el("span", "dim", String(row.project_path).split("/").pop()));
+    }
+
     parts.err.textContent = sessionError;
     parts.err.classList.toggle("hidden", !sessionError);
 
+    const may = !!(data && data.allow && data.allow.actions) && !!row && !row.wild_pid;
+    parts.acts.classList.toggle("hidden", !may);
+    parts.start.classList.toggle("hidden", !!(row && row.is_running));
+    parts.reload.classList.toggle("hidden", !(row && row.is_running));
+    parts.stash.classList.toggle("hidden", !(row && row.is_running));
+    parts.kill.textContent = isArmed("kill") ? "Tap again to kill" : "✕ Kill";
+    parts.kill.classList.toggle("armed", !!isArmed("kill"));
+    parts.stash.textContent = isArmed("stash") ? "Tap again to stash" : "⏸ Stash";
+    parts.stash.classList.toggle("armed", !!isArmed("stash"));
+
+    if (screen && screen.view && screen.view.ansi) paintTerminal(screen.view);
+    else if (!term) parts.scale.replaceChildren(el("p", "hint", screen ? screenTail(screen.lines).join("\n") || "Empty screen." : "Loading the screen…"));
+    parts.age.textContent = screen ? `Live · updated ${wfAgo(screen.at)}` : "Connecting…";
+    parts.zoom.textContent = actualSize ? "⤡" : "⤢";
+    parts.zoom.title = actualSize ? "Fit width" : "Actual size";
+    parts.box.classList.toggle("typing", termFocused);
+    parts.tapType.classList.toggle("hidden", !(typing() && term && !termFocused));
+
+    // The prompt on screen: its options as big buttons, in the dock.
     const choices = choiceButtons(screen && screen.prompt);
-    parts.prompt.classList.toggle("hidden", !choices.length);
-    parts.question.replaceChildren(el("span", "wf-decision-text", (screen && screen.prompt && screen.prompt.question) || "Choose an option"));
+    parts.sheet.classList.toggle("hidden", !choices.length || !may);
+    parts.question.replaceChildren(
+      el("span", "r-sheet-tag", "ASKING"),
+      el("span", null, (screen && screen.prompt && screen.prompt.question) || "Choose an option")
+    );
     parts.choices.replaceChildren(
       ...choices.map((c) => {
         const id = `choice-${c.key}`;
-        const live = armed && armed.id === id && Date.now() - armed.at < ARM_MS;
-        const b = button("", `wf-decision-option${live ? " armed" : ""}`, () => press(typing() ? { ...c, confirm: false } : c, id));
-        b.append(el("span", "wf-decision-key", c.key), el("span", "wf-decision-option-text", live ? `Tap again: ${c.label.replace(/^\d · /, "")}` : c.label.replace(/^\d · /, "")));
-        return b;
+        const text = c.label.replace(/^\d · /, "");
+        const b = button("", `wf-decision-option${isArmed(id) ? " armed" : ""}`, () => press(typing() ? { ...c, confirm: false } : c, id));
+        b.append(el("span", "wf-decision-key", c.key), el("span", "wf-decision-option-text", isArmed(id) ? `Tap again: ${text}` : text));
+        return keepFocus(b);
       })
     );
 
-    if (screen && screen.view && screen.view.ansi) paintTerminal(screen.view);
-    else if (!term) parts.scale.replaceChildren(el("p", "hint", screen ? screenTail(screen.lines).join("\n") || "Empty screen." : "Loading…"));
-    parts.age.textContent = screen ? `Screen ${wfAgo(screen.at)}` : "";
-    parts.zoom.textContent = actualSize ? "Fit width" : "Actual size";
-
-    const row = data && data.sessions.find((x) => x.id === view.id);
-    const may = !!(data && data.allow && data.allow.actions) && !!row && !row.wild_pid;
-    parts.life.classList.toggle("hidden", !may);
-    parts.start.classList.toggle("hidden", !!(row && row.is_running));
-    parts.reload.classList.toggle("hidden", !(row && row.is_running));
-    const killArmed = armed && armed.id === "kill" && Date.now() - armed.at < ARM_MS;
-    parts.kill.textContent = killArmed ? "Tap again to kill" : "✕ Kill";
-    parts.kill.classList.toggle("armed", !!killArmed);
-    parts.typeHint.textContent = typing()
-      ? "Tap the terminal to type into the session — every key goes straight to it."
-      : "Anything that answers, interrupts or stashes takes a second tap.";
+    parts.keys.classList.toggle("hidden", !may);
+    const followKey = button("✎ Follow-up", `r-key r-key-follow${followOpen ? " armed" : ""}`, () => {
+      followOpen = !followOpen;
+      renderSession();
+      if (followOpen) parts.ta.focus();
+    });
     parts.keys.replaceChildren(
+      followKey,
       ...keyBar(typing()).map((k) => {
         const id = `key-${k.key}`;
-        const live = armed && armed.id === id && Date.now() - armed.at < ARM_MS;
-        return button(live ? `Tap again: ${k.label}` : k.label, live ? "armed" : null, () => press(k, id));
+        return keepFocus(button(isArmed(id) ? `Tap again: ${k.label}` : k.label, `r-key${isArmed(id) ? " armed" : ""}`, () => press(k, id)));
       })
     );
+    parts.follow.classList.toggle("hidden", !followOpen || !may);
+    parts.dock.classList.toggle("hidden", !may);
+    measureDock();
+  }
 
-    const live = armed && armed.id === "stash" && Date.now() - armed.at < ARM_MS;
-    parts.stash.classList.toggle("armed", !!live);
-    parts.stash.textContent = live ? "Tap again to stash" : "Stash session";
-    parts.noteEl.textContent = note;
+  function measureDock() {
+    const dock = $("r-dock");
+    const h = dock.classList.contains("hidden") ? 0 : dock.offsetHeight;
+    document.documentElement.style.setProperty("--r-dock-h", `${h}px`);
   }
 
   /// A tap on a key or choice: armed buttons send on the second tap.
@@ -647,10 +863,12 @@
     const step = tapButton(b, armed, id, Date.now());
     armed = step.armed;
     if (step.do === "arm") {
+      buzz(10);
       renderSession();
       setTimeout(renderSession, ARM_MS + 50);
       return;
     }
+    buzz(18);
     const m = current();
     if (!m) return;
     const r = await call(m, sessionPath("keys"), { key: b.key });
@@ -689,12 +907,13 @@
   }
 
   /// Start, reload or kill the open session. Killing removes it from the
-  /// list, so it takes a second tap and goes back to the inbox.
+  /// list, so it takes a second tap and goes back.
   async function lifecycle(what) {
     if (what === "kill") {
       const step = tapButton({ confirm: true }, armed, "kill", Date.now());
       armed = step.armed;
       if (step.do === "arm") {
+        buzz(10);
         renderSession();
         setTimeout(renderSession, ARM_MS + 50);
         return;
@@ -702,24 +921,61 @@
     }
     const m = current();
     if (!m) return;
-    note = what === "start" ? "Starting…" : what === "reload" ? "Reloading on the newest binary…" : "Killing…";
-    renderSession();
+    flash(what === "start" ? "Starting…" : what === "reload" ? "Reloading on the newest binary…" : "Killing…");
     const r = await call(m, sessionPath(what), {}, 20000);
     if (!r.ok) {
       sessionError = actionError(r.status);
-      note = "";
       renderSession();
       return;
     }
     if (what === "kill") {
-      go({ kind: "inbox" });
+      flash("Killed");
+      back();
     } else {
-      // A fresh watch clears the view's notes; the outcome is said after it.
       startScreen();
-      note = what === "start" ? "Started — it resumes its conversation." : "Reloaded on the newest binary.";
+      flash(what === "start" ? "Started — it resumes its conversation" : "Reloaded on the newest binary");
       renderSession();
     }
     tick();
+  }
+
+  async function sendFollowup(ta) {
+    const text = ta.value.trim();
+    const m = current();
+    if (!text || !m) return;
+    const r = await call(m, sessionPath("followup"), { text });
+    if (r.ok) {
+      ta.value = "";
+      followOpen = false;
+      sessionError = "";
+      buzz(15);
+      flash(`Queued (${r.body.queued} waiting) — sent when the session is next idle`);
+    } else {
+      sessionError = actionError(r.status);
+    }
+    renderSession();
+  }
+
+  async function stashNow() {
+    const step = tapButton({ confirm: true }, armed, "stash", Date.now());
+    armed = step.armed;
+    if (step.do === "arm") {
+      buzz(10);
+      renderSession();
+      setTimeout(renderSession, ARM_MS + 50);
+      return;
+    }
+    const m = current();
+    if (!m) return;
+    const r = await call(m, sessionPath("stash"), {});
+    if (r.ok) {
+      flash("Stashed — it stays resumable");
+      back();
+      tick();
+    } else {
+      sessionError = actionError(r.status);
+      renderSession();
+    }
   }
 
   // ── A new session: a folder of that machine, a name, an agent ──────────
@@ -736,112 +992,83 @@
   }
 
   function renderNew(host) {
-    if (host._new) return;
-    host._new = true;
-    const m = current();
-    const form = el("form", "r-new r-section");
-    form.append(el("div", "section-label", "NEW SESSION"));
-    if (!(data && data.allow && data.allow.actions)) {
-      form.append(el("p", "hint", "Actions are off on that clash: turn on Settings → Remote → Allow actions."));
-      host.append(form);
+    if (host._built) return;
+    if (!data || data.url !== selected) {
+      host.replaceChildren(loading());
       return;
     }
-    const folders = knownFolders();
-    const pick = el("select");
-    for (const d of folders) {
-      const o = el("option", null, d);
-      o.value = d;
-      pick.append(o);
-    }
-    const other = el("option", null, "Another folder…");
-    other.value = "";
-    pick.append(other);
-    const path = el("input");
-    path.type = "text";
-    path.placeholder = "/Users/you/code/project";
-    path.autocapitalize = "off";
-    path.spellcheck = false;
-    path.value = folders[0] || "";
-    path.classList.toggle("hidden", folders.length > 0);
-    pick.onchange = () => {
-      path.value = pick.value;
-      path.classList.toggle("hidden", !!pick.value);
-      if (!pick.value) path.focus();
-    };
-    const name = el("input");
-    name.type = "text";
-    name.placeholder = "Name (optional)";
-    const agent = el("select");
-    for (const [v, label] of [["claude", "Claude Code"], ["omp", "OMP"], ["hermes", "Hermes"]]) {
-      const o = el("option", null, label);
-      o.value = v;
-      agent.append(o);
-    }
-    const err = el("p", "r-error hidden");
-    const go_ = button("Start session", "primary r-wide", null);
-    go_.type = "submit";
-    form.append(
-      el("label", "r-field", "Folder"),
-      pick,
-      path,
-      el("label", "r-field", "Name"),
-      name,
-      el("label", "r-field", "Agent"),
-      agent,
-      err,
-      go_
-    );
-    form.onsubmit = async (e) => {
-      e.preventDefault();
-      const cwd = (path.value || pick.value || "").trim();
-      if (!cwd || !m) return;
-      go_.disabled = true;
-      const r = await call(m, "/api/sessions", { cwd, name: name.value.trim(), agent: agent.value }, 20000);
-      go_.disabled = false;
-      if (!r.ok) {
-        err.textContent = r.status === 400 ? "That folder can't be used — is it a folder on that machine?" : actionError(r.status);
-        err.classList.remove("hidden");
+    shell(host, (root) => {
+      const m = current();
+      if (!(data.allow && data.allow.actions)) {
+        const empty = el("div", "r-empty");
+        empty.append(el("span", "r-empty-ico", "🔒"), document.createTextNode("Actions are off on that clash: turn on Settings → Remote → Allow actions."));
+        root.append(empty);
         return;
       }
-      await tick();
-      go({ kind: "session", id: r.body.id });
-    };
-    host.append(form);
-  }
-
-  async function sendFollowup(ta) {
-    const text = ta.value.trim();
-    const m = current();
-    if (!text || !m) return;
-    const r = await call(m, sessionPath("followup"), { text });
-    if (r.ok) {
-      ta.value = "";
-      note = `Queued (${r.body.queued} waiting): sent when the session is next idle at its prompt.`;
-      sessionError = "";
-    } else {
-      sessionError = actionError(r.status);
-    }
-    renderSession();
-  }
-
-  async function stashNow() {
-    const step = tapButton({ confirm: true }, armed, "stash", Date.now());
-    armed = step.armed;
-    if (step.do === "arm") {
-      renderSession();
-      setTimeout(renderSession, ARM_MS + 50);
-      return;
-    }
-    const m = current();
-    if (!m) return;
-    const r = await call(m, sessionPath("stash"), {});
-    if (r.ok) {
-      go({ kind: "inbox" });
-      tick();
-    } else {
-      sessionError = actionError(r.status);
-      renderSession();
-    }
+      const form = el("form", "r-form");
+      const folders = knownFolders();
+      const pick = el("select");
+      for (const d of folders) {
+        const o = el("option", null, d.replace(/^\/Users\/[^/]+/, "~"));
+        o.value = d;
+        pick.append(o);
+      }
+      const other = el("option", null, "Another folder…");
+      other.value = "";
+      pick.append(other);
+      const path = el("input");
+      path.type = "text";
+      path.placeholder = "/Users/you/code/project";
+      path.autocapitalize = "off";
+      path.spellcheck = false;
+      path.value = folders[0] || "";
+      path.classList.toggle("hidden", folders.length > 0);
+      pick.onchange = () => {
+        path.value = pick.value;
+        path.classList.toggle("hidden", !!pick.value);
+        if (!pick.value) path.focus();
+      };
+      const name = el("input");
+      name.type = "text";
+      name.placeholder = "Name (optional)";
+      let agent = "claude";
+      const agents = el("div", "r-agents");
+      const agentChips = [["claude", "Claude Code"], ["omp", "OMP"], ["hermes", "Hermes"]].map(([v, label]) => {
+        const c = button(label, `r-chip${v === agent ? " on" : ""}`, () => {
+          agent = v;
+          buzz(4);
+          for (const x of agentChips) x.classList.toggle("on", x.dataset.v === v);
+        });
+        c.dataset.v = v;
+        return c;
+      });
+      agents.append(...agentChips);
+      const err = el("p", "r-error hidden");
+      const go_ = button("▶ Start session", "r-btn primary wide", null);
+      go_.type = "submit";
+      go_.style.marginTop = "14px";
+      form.append(el("label", null, "FOLDER"), pick, path, el("label", null, "NAME"), name, el("label", null, "AGENT"), agents, err, go_);
+      form.onsubmit = async (e) => {
+        e.preventDefault();
+        const cwd = (path.value || pick.value || "").trim();
+        if (!cwd || !m) return;
+        go_.disabled = true;
+        go_.textContent = "Starting…";
+        const r = await call(m, "/api/sessions", { cwd, name: name.value.trim(), agent }, 20000);
+        go_.disabled = false;
+        go_.textContent = "▶ Start session";
+        if (!r.ok) {
+          err.textContent = r.status === 400 ? "That folder can't be used — is it a folder on that machine?" : actionError(r.status);
+          err.classList.remove("hidden");
+          return;
+        }
+        buzz(15);
+        await tick();
+        tab = "sessions";
+        open({ kind: "session", id: r.body.id });
+      };
+      root.append(form);
+    });
   }
 
   // ── A workflow item: where it stands, and its decisions ────────────────
@@ -859,11 +1086,13 @@
       host.replaceChildren(el("div", "r-empty", data ? "That workflow item is gone." : "Loading…"));
       return;
     }
-    const typing = document.activeElement && document.activeElement.tagName === "TEXTAREA" && host.contains(document.activeElement);
+    const typingHere = document.activeElement && document.activeElement.tagName === "TEXTAREA" && host.contains(document.activeElement);
     const key = JSON.stringify([item.meta, item.decisions, itemError]);
-    if (typing || key === itemKey) return;
+    if (typingHere || (key === itemKey && host.firstChild)) return;
     itemKey = key;
     host.replaceChildren();
+    const root = el("div", "r-enter");
+    host.append(root);
     const info = wfStatusInfo(item.meta.status);
     const head = el("div", "r-item-head");
     head.append(el("h2", null, item.meta.title || item.slug));
@@ -873,8 +1102,8 @@
     head.append(sub);
     const why = workflowReasons(item).map((r) => r.text);
     if (why.length) head.append(el("p", "hint", why.join(" · ")));
-    host.append(head);
-    if (itemError) host.append(el("p", "r-error", itemError));
+    root.append(head);
+    if (itemError) root.append(el("p", "r-error", itemError));
 
     const m = decisionsModel(item);
     const sum = decisionsSummary(m);
@@ -882,11 +1111,13 @@
     const line = el("div", "wf-dec-headline");
     line.append(el("span", "wf-dec-title", sum.headline));
     dh.append(line);
-    host.append(dh);
+    root.append(dh);
     const list = el("div", "wf-decisions");
-    host.append(list);
+    root.append(list);
     if (!m.open.length && !m.settled.length) {
-      list.append(el("p", "hint", "No decisions — the agents haven't asked anything here."));
+      const empty = el("div", "r-empty");
+      empty.append(el("span", "r-empty-ico", "❓"), document.createTextNode("No decisions — the agents haven't asked anything here."));
+      list.append(empty);
       return;
     }
     const iteration = (item.meta && item.meta.iteration) || 0;
@@ -930,8 +1161,8 @@
     ta.placeholder = d.options.length ? "Or answer in your own words…" : "Your answer…";
     free.append(ta);
     const actions = el("div", "wf-inline-actions");
-    const own = button("Answer", "primary", (e) => ta.value.trim() && answer(ta.value.trim(), e.currentTarget));
-    const leave = button("Let the agent decide", "wf-dec-delegate", (e) => answer(AGENT_DECIDES, e.currentTarget));
+    const own = button("Answer", "r-btn sm primary", (e) => ta.value.trim() && answer(ta.value.trim(), e.currentTarget));
+    const leave = button("Let the agent decide", "r-btn sm", (e) => answer(AGENT_DECIDES, e.currentTarget));
     actions.append(own, leave);
     card.append(free, actions);
     return card;
@@ -943,6 +1174,7 @@
     const step = tapButton({ confirm: true }, armed, armId, Date.now());
     armed = step.armed;
     if (step.do === "arm") {
+      buzz(10);
       b.classList.add("armed");
       setTimeout(() => b.classList.remove("armed"), ARM_MS);
       return;
@@ -954,6 +1186,8 @@
     if (r.ok) {
       item.decisions = r.body;
       itemError = "";
+      buzz(15);
+      flash(`${id} answered`);
     } else {
       itemError = r.status === 404 ? "That workflow item is gone." : actionError(r.status);
     }
@@ -961,62 +1195,233 @@
     renderView(false);
   }
 
+  // ── Pairing like a TV: the Mac shows a code, this device types it ──────
+
+  function renderPairing(host) {
+    shell(host, (root) => {
+      const page = el("div", "r-pairing");
+      const logo = document.querySelector("#sidebar-header .logo").cloneNode(true);
+      const unlinked = current() && !pairedHere();
+      page.append(
+        logo,
+        el("h2", null, unlinked ? "Pair this device again" : pairingAnother ? "Pair another machine" : "Pair with your Mac"),
+        el(
+          "p",
+          null,
+          unlinked
+            ? `${current().name} no longer knows this device — it was unlinked there.`
+            : "Your phone becomes a remote for clash: sessions, prompts and decisions, live."
+        )
+      );
+      const steps = el("ol", "r-pair-steps");
+      for (const [n, t] of [
+        ["1", "On the Mac, open Settings → Remote → Pair a new device."],
+        ["2", "Type the 6-digit code it shows. It works once, for 2 minutes."],
+      ]) {
+        const li = el("li");
+        li.append(el("b", null, n), el("span", null, t));
+        steps.append(li);
+      }
+      page.append(steps);
+
+      const code = el("div", "r-code");
+      const cells = Array.from({ length: 6 }, () => el("div", "r-code-cell"));
+      const input = el("input");
+      input.type = "text";
+      input.inputMode = "numeric";
+      input.autocomplete = "one-time-code";
+      input.maxLength = 7;
+      input.setAttribute("aria-label", "Pairing code");
+      code.append(...cells, input);
+      const paint = () => {
+        const digits = pairCode(input.value);
+        cells.forEach((c, i) => {
+          c.textContent = digits[i] || "";
+          c.classList.toggle("full", i < digits.length);
+          c.classList.toggle("cur", document.activeElement === input && i === Math.min(digits.length, 5));
+        });
+        return digits;
+      };
+      input.oninput = () => {
+        const digits = paint();
+        if (digits.length === 6) pair(digits);
+      };
+      input.onfocus = paint;
+      input.onblur = paint;
+      code.onclick = () => input.focus();
+      page.append(code);
+
+      const more = el("div", "r-pair-more");
+      const addr = el("input");
+      addr.type = "text";
+      addr.inputMode = "url";
+      addr.autocapitalize = "off";
+      addr.spellcheck = false;
+      addr.placeholder = "Address (100.64.1.2:7878)";
+      addr.value = pairingAnother ? "" : location.origin;
+      const name = el("input");
+      name.type = "text";
+      name.placeholder = "This device's name (optional)";
+      more.append(addr, name);
+      if (!pairingAnother) addr.classList.add("hidden");
+      const change = button(`Pairing with ${location.host} · change`, "r-btn ghost sm", () => {
+        addr.classList.remove("hidden");
+        change.classList.add("hidden");
+        addr.focus();
+      });
+      if (pairingAnother) change.classList.add("hidden");
+      page.append(more, change);
+      const note = el("p", "hint");
+      note.id = "pair-note";
+      page.append(note);
+      root.append(page);
+
+      async function pair(digits) {
+        input.blur();
+        const url = parseOrigin(addr.value) || location.origin;
+        note.textContent = "Pairing…";
+        const fail = (text) => {
+          note.textContent = text;
+          buzz([20, 40, 20]);
+          code.classList.remove("shake");
+          void code.offsetWidth;
+          code.classList.add("shake");
+          input.value = "";
+          paint();
+        };
+        let res;
+        try {
+          res = await fetch(`${url}/api/pair`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ code: digits, name: name.value.trim() }),
+            cache: "no-store",
+          });
+        } catch (_) {
+          fail(`No answer from ${url}.`);
+          return;
+        }
+        if (!res.ok) {
+          fail((await res.text().catch(() => "")) || `Pairing failed (HTTP ${res.status}).`);
+          return;
+        }
+        const answer = await res.json().catch(() => ({}));
+        if (!answer.token) {
+          fail("That machine answered without a token.");
+          return;
+        }
+        machines = addInstance(machines, { url, token: answer.token, name: answer.host || "" });
+        saveInstances(store, machines);
+        selected = url;
+        polls.delete(url);
+        data = null;
+        lookKey = "";
+        buzz([15, 50, 30]);
+        flash(`Paired with ${answer.host || url}`);
+        pairingAnother = false;
+        open({ kind: "inbox" });
+        tick();
+      }
+      setTimeout(() => input.focus(), 300);
+      paint();
+    });
+  }
+
   // ── Wiring ──────────────────────────────────────────────────────────
 
-  $("r-menu").onclick = () => document.body.classList.add("drawer-open");
-  $("r-close").onclick = () => document.body.classList.remove("drawer-open");
-  $("r-scrim").onclick = () => document.body.classList.remove("drawer-open");
-  $("r-inbox-nav").onclick = () => go({ kind: "inbox" });
-  $("r-new-nav").onclick = () => go({ kind: "new" });
-  $("search").addEventListener("input", (e) => {
-    sessionQuery = e.target.value;
-    renderSidebar();
-  });
-  window.addEventListener("resize", fitTerminal);
+  const openDrawer = () => {
+    renderDrawer();
+    document.body.classList.add("drawer-open");
+  };
+  const closeDrawer = () => document.body.classList.remove("drawer-open");
+  $("r-machine").onclick = openDrawer;
+  $("r-close").onclick = closeDrawer;
+  $("r-scrim").onclick = closeDrawer;
+  $("r-back").onclick = () => {
+    if (view.kind === "pairing") {
+      pairingAnother = false;
+      open({ kind: tab });
+    } else back();
+  };
+  for (const b of document.querySelectorAll(".r-tab")) b.onclick = () => open({ kind: b.dataset.tab });
 
-  // Pairing like a TV: the Mac shows a code, this device types it and gets
-  // its own token back. The address defaults to the Mac this page came from.
-  $("pair-addr").value = location.origin;
-  $("pair-form").addEventListener("submit", async (e) => {
-    e.preventDefault();
-    const note = $("pair-note");
-    const url = parseOrigin($("pair-addr").value) || location.origin;
-    const code = pairCode($("pair-code").value);
-    if (code.length !== 6) {
-      note.textContent = "Type the 6-digit code your Mac shows (Settings → Remote → Pair a new device).";
-      return;
-    }
-    note.textContent = "Pairing…";
-    let res;
-    try {
-      res = await fetch(`${url}/api/pair`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ code, name: $("pair-name").value.trim() }),
-        cache: "no-store",
-      });
-    } catch (_) {
-      note.textContent = `No answer from ${url}.`;
-      return;
-    }
-    if (!res.ok) {
-      note.textContent = (await res.text().catch(() => "")) || `Pairing failed (HTTP ${res.status}).`;
-      return;
-    }
-    const answer = await res.json().catch(() => ({}));
-    if (!answer.token) {
-      note.textContent = "That machine answered without a token.";
-      return;
-    }
-    machines = addInstance(machines, { url, token: answer.token, name: answer.host || "" });
-    saveInstances(store, machines);
-    selected = url;
-    $("pair-code").value = "";
-    note.textContent = "";
-    data = null;
-    lookKey = "";
-    go({ kind: "inbox" });
-    tick();
+  // A swipe in from the left edge opens the machines; a swipe left closes them.
+  let swipe = null;
+  document.addEventListener(
+    "touchstart",
+    (e) => {
+      const t = e.touches[0];
+      swipe = { x: t.clientX, y: t.clientY, edge: t.clientX < 22, open: document.body.classList.contains("drawer-open") };
+    },
+    { passive: true }
+  );
+  document.addEventListener(
+    "touchend",
+    (e) => {
+      if (!swipe) return;
+      const t = e.changedTouches[0];
+      const dx = t.clientX - swipe.x;
+      const dy = Math.abs(t.clientY - swipe.y);
+      if (swipe.edge && !swipe.open && dx > 60 && dy < 50) {
+        if (view.kind === "session" || view.kind === "item") back();
+        else openDrawer();
+      } else if (swipe.open && dx < -60 && dy < 50) closeDrawer();
+      swipe = null;
+    },
+    { passive: true }
+  );
+
+  // Pull to refresh on the lists: past the threshold, poll at once.
+  const ptr = $("r-ptr");
+  let pull = null;
+  const viewEl = $("r-view");
+  viewEl.addEventListener(
+    "touchstart",
+    (e) => {
+      pull = viewEl.scrollTop <= 0 && view.kind !== "session" && view.kind !== "pairing" ? { y: e.touches[0].clientY, d: 0 } : null;
+    },
+    { passive: true }
+  );
+  viewEl.addEventListener(
+    "touchmove",
+    (e) => {
+      if (!pull) return;
+      pull.d = Math.max(0, e.touches[0].clientY - pull.y);
+      const k = Math.min(1, pull.d / 80);
+      ptr.style.opacity = String(k);
+      ptr.style.transform = `translateY(${-40 + k * 48}px) rotate(${k * 270}deg)`;
+    },
+    { passive: true }
+  );
+  viewEl.addEventListener("touchend", async () => {
+    if (!pull) return;
+    const go_ = pull.d > 80;
+    pull = null;
+    ptr.style.opacity = "";
+    ptr.style.transform = "";
+    if (!go_) return;
+    buzz(10);
+    ptr.classList.add("spin");
+    await tick();
+    ptr.classList.remove("spin");
+  });
+
+  // The phone keyboard: the dock rides on top of it, the tab bar steps aside.
+  function trackKeyboard() {
+    const vv = window.visualViewport;
+    if (!vv) return;
+    const kb = Math.max(0, Math.round(window.innerHeight - vv.height - vv.offsetTop));
+    document.documentElement.style.setProperty("--r-kb", `${kb > 80 ? kb : 0}px`);
+    document.body.classList.toggle("r-keyboard", kb > 80);
+    measureDock();
+  }
+  if (window.visualViewport) {
+    window.visualViewport.addEventListener("resize", trackKeyboard);
+    window.visualViewport.addEventListener("scroll", trackKeyboard);
+  }
+  window.addEventListener("resize", () => {
+    fitTerminal();
+    measureDock();
   });
 
   render();
@@ -1027,5 +1432,4 @@
     tick();
     if (view.kind === "session") startScreen();
   });
-  if (!machines.length) document.body.classList.add("drawer-open");
 })();

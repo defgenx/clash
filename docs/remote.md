@@ -21,10 +21,19 @@ The phone page is the desktop GUI laid out for a phone, not a page of its own:
   dark, the xterm palette and font). The page reads it from `/api/appearance`
   on every poll and repaints. It never follows the phone's own light/dark
   setting. A test fails if the page's CSS carries a colour of its own.
-- **Laid out for a phone.** The sidebar is a drawer (☰). The top bar shows
-  the open view as the desktop's active tab. The main area is the inbox, a
-  session or a workflow item. Rows and buttons are finger-sized, and inputs
-  use 16px so iOS doesn't zoom.
+- **Laid out as a phone app.** A tab bar at the bottom — **Inbox**,
+  **Sessions**, **Workflows**, **New** — each with its badge (the inbox
+  count, red while something is blocked on you; prompting sessions; open
+  decisions). The top bar names where you are and carries the machine as a
+  pill (its connection dot and name); tapping it, or swiping in from the left
+  edge, opens the **machines drawer**. A session or a workflow item opens on
+  top of its tab with a back chevron (or a swipe from the left edge). Rows and
+  buttons are finger-sized, inputs use 16px so iOS doesn't zoom, lists pull
+  to refresh, and taps give a short vibration where the phone supports it.
+- **An app on the home screen.** The page has a web manifest and clash's
+  icon (`/remote/manifest.webmanifest`, `/remote/icon.png`): *Add to Home
+  Screen* opens it standalone, without browser bars, and the icon carries the
+  inbox count where the phone supports app badges.
 
 ## The model: instances
 
@@ -52,38 +61,52 @@ Each instance shows as:
 - **not paired**: it answers, but refuses the token (this device was unlinked
   there).
 
-Once the phone is paired the pairing form is gone and the sidebar just says
-so; it comes back when nothing is paired, or when a machine refuses this
-device (unlinked there).
+**Pairing is a screen of its own**, shown only while there is nothing to talk
+to: no machine yet, or the selected machine refuses this device (it was
+unlinked there). Six code boxes take the code the Mac shows and pair as soon
+as the sixth digit is typed; a wrong code shakes the boxes. Once paired the
+page never shows a pairing form: the drawer says *This device is paired*, and
+*＋ Pair another machine* opens the same screen with an address field.
 
-The sidebar has the desktop's **workspaces** as chips (from the GUI state
+The **Inbox** opens on a headline — how many things need you now (the
+inbox's *Needs you now* section: a held prompt, a wedged agent, an error) or
+*All clear* — over the running sessions by
+state, then the desktop inbox's own rows (`attention.js`) with its filters.
+
+**Sessions** has the desktop's **workspaces** as chips (from the GUI state
 the desktop last saved): each shows the sessions it owns, then UNASSIGNED —
 the ones no workspace owns — as the desktop sidebar does; *All* lists every
 session. Switching on the phone never changes the desktop's own workspace.
 
-Polls run every 5 s. The remote page also shows a connection indicator on every
-screen (connected / reconnecting / lost) and, for the selected instance, its
-inbox. The inbox rows are the desktop inbox's own (`attention.js`).
+**Workflows** lists the open items, the ones parked on you first.
+
+Polls run every 5 s; the machine pill's dot is the connection (connected /
+reconnecting / lost).
 
 ## Answering a session from your phone
 
 Turn on **Settings → Remote → Allow actions from paired devices**
 (`remote.actions`, off by default). Then, on the phone page, tap a session in
-the inbox or the sidebar:
+the inbox or the Sessions tab:
 
 - **Its screen, live**, drawn by the desktop's terminal (xterm) with your
-  terminal palette and font. Each request names the screen the phone already
-  shows and the Mac answers as soon as it changes (checked every 150 ms, held
-  up to 12 s), so output appears as it comes. It is shrunk to the phone's
-  width; *Actual size* shows it at the desktop's size and scrolls sideways.
-- **The prompt on it**, when there is one — a permission dialog, a numbered
-  question — as one big button per option (`1 · Yes`, `2 · Yes, and don't ask
-  again…`, `3 · No…`), with the question above them.
-- **A key bar**: ↑ ↓ ⇧⇥ to move a selection, ⏎ Enter, Esc, ⌃C.
-- **Follow-up**: a message queued exactly like the desktop's *Queue
-  follow-up…* — delivered when the session is next idle at its prompt, never
-  typed into a turn in flight.
-- **Stash session**: stop it and keep it resumable.
+  terminal palette and font, filling the screen with its latest line at the
+  bottom. Each request names the screen the phone already shows and the Mac
+  answers as soon as it changes (checked every 150 ms, held up to 12 s), so
+  output appears as it comes. It is shrunk to the phone's width; ⤢ shows it
+  at the desktop's size and scrolls sideways.
+- **A dock at the bottom**, within thumb reach — and riding on top of the
+  phone keyboard while it is open:
+  - **The prompt on screen**, when there is one — a permission dialog, a
+    numbered question — as a sheet of big buttons, one per option (`1 Yes`,
+    `2 Yes, and don't ask again…`, `3 No…`), under the question. The phone
+    vibrates when a prompt appears.
+  - **A key strip**: ↑ ↓ ⇧⇥ to move a selection, ⏎ Enter, Esc, ⌃C. A key
+    keeps the keyboard up while you type, so Esc or an arrow never closes it.
+  - **✎ Follow-up**: a message queued exactly like the desktop's *Queue
+    follow-up…* — delivered when the session is next idle at its prompt, never
+    typed into a turn in flight.
+- **Stash** stops it and keeps it resumable.
 
 Anything that answers, interrupts or stops (an option, Enter, Esc, ⌃C, Stash)
 takes **a second tap** within 3 seconds: the first one arms the button and says
@@ -93,20 +116,20 @@ takes **a second tap** within 3 seconds: the first one arms the button and says
 
 With actions on, the phone runs sessions as the desktop does:
 
-- **▶ Start session** on a stashed session resumes its latest conversation
+- **▶ Start** on a stashed session resumes its latest conversation
   in its folder, through the same code as opening it on the desktop.
 - **⟳ Reload** restarts it on the newest agent binary (the desktop's ⟳).
 - **✕ Kill** kills it and removes it from the list (a second tap).
-- **+ New session** in the sidebar starts one: a folder (the folders your
-  sessions use are offered first, or type any folder on that machine), a
-  name, and the agent (Claude Code, OMP or Hermes).
+- **＋ New** (the last tab) starts one: a folder (the folders your sessions
+  use are offered first, or type any folder on that machine), a name, and
+  the agent (Claude Code, OMP or Hermes).
 
 ### Typing into a session
 
 Turn on **Let paired devices type into sessions** too (`remote.control`, off
 by default, asks to confirm) and the phone is a keyboard on that session:
 
-- **Tap the terminal** and type: every key goes straight to the session,
+- **Tap the terminal** (*⌨ Tap to type*) and type: every key goes straight to the session,
   batched a few at a time and in order, as at the desktop's keyboard. That is
   the only way to type into it — there is no separate text box that types
   for you (the follow-up box queues; it never types into a turn).
@@ -169,8 +192,8 @@ off, not paired, session gone).
 3. Pair, like a TV: **Pair a new device…** shows a **6-digit code** for two
    minutes, with this machine's address (and a QR code of it). On the device:
    - **a phone**: open the address (scan the QR code with the Camera app, or
-     type it), then type the code and a name for the phone. *Add to Home
-     Screen* makes it an app-like icon.
+     type it), then type the code (and a name for the phone, if you like).
+     *Add to Home Screen* installs it as an app.
    - **another clash**: **Machines → Pair**, type the address and the code.
 
    The code works once. Five wrong codes close the window (start it again);
@@ -255,7 +278,7 @@ Settings or by hand in `config.toml`. No restart is needed.
 
 | Route | Auth | Answer |
 |---|---|---|
-| `GET /remote/` (+ `remote.js`, `remote-model.js`, `attention.js`, `status-info.js`, `wf-decisions.js`, `style.css`, `xterm.js`, `xterm.css`, `logo.svg`) | none | the remote page, and the desktop's own assets it uses |
+| `GET /remote/` (+ `remote.js`, `remote-model.js`, `attention.js`, `status-info.js`, `wf-decisions.js`, `style.css`, `xterm.js`, `xterm.css`, `logo.svg`, `icon.png`, `manifest.webmanifest`) | none | the remote page, the desktop's own assets it uses, and what installs it as an app |
 | `POST /api/pair` | none — the code | `{ "code": "424242", "name": "iPhone" }` → `{ token, name, host }`; a wrong code is 403 (`wrong code — N tries left`), no open window 410 |
 | `GET /api/appearance` | token | the look the desktop last pushed: `{ theme, light, vars, terminal }` (`{}` before the first) |
 | `GET /api/status` | token | `{ app: "clash", hostname, version, pid, startedAt, now, sessionsRunning, needsYou }` |

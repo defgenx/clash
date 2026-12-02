@@ -328,6 +328,19 @@ const DECISIONS_JS: &str = include_str!("../../dist/wf-decisions.js");
 const XTERM_JS: &str = include_str!("../../dist/vendor/xterm.js");
 const XTERM_CSS: &str = include_str!("../../dist/vendor/xterm.css");
 const LOGO_SVG: &str = include_str!("../../dist/logo.svg");
+/// The app's own icon and a web manifest, so the page installs to a phone's
+/// home screen as an app of its own (standalone, no browser bars).
+const ICON_PNG: &[u8] = include_bytes!("../icons/icon.png");
+const MANIFEST: &str = r##"{
+  "name": "clash remote",
+  "short_name": "clash",
+  "start_url": "/remote/",
+  "scope": "/remote/",
+  "display": "standalone",
+  "background_color": "#141414",
+  "theme_color": "#1b1b1d",
+  "icons": [{ "src": "icon.png", "sizes": "1024x1024", "type": "image/png", "purpose": "any" }]
+}"##;
 
 type Fut<T> = std::pin::Pin<Box<dyn std::future::Future<Output = T> + Send>>;
 type Act<A, T> = std::sync::Arc<dyn Fn(String, A) -> Fut<Result<T, String>> + Send + Sync>;
@@ -561,6 +574,14 @@ fn router(source: Source) -> Router {
             "/remote/logo.svg",
             get(|| async { page(LOGO_SVG, "image/svg+xml") }),
         )
+        .route(
+            "/remote/icon.png",
+            get(|| async { page(ICON_PNG, "image/png") }),
+        )
+        .route(
+            "/remote/manifest.webmanifest",
+            get(|| async { page(MANIFEST, "application/manifest+json") }),
+        )
         .route("/api/appearance", get(api_appearance).options(preflight))
         .route(
             "/api/workflows/{project}/{slug}/decisions/{id}",
@@ -607,7 +628,7 @@ fn redirect_to_page() -> Response {
     (StatusCode::FOUND, [(header::LOCATION, "/remote/")]).into_response()
 }
 
-fn page(body: &'static str, kind: &'static str) -> Response {
+fn page(body: impl IntoResponse, kind: &'static str) -> Response {
     (
         [
             (header::CONTENT_TYPE, kind),
@@ -1565,6 +1586,21 @@ async fn http_request(
 
 #[cfg(test)]
 mod tests {
+    /// The page installs as an app: its manifest parses, stays inside the
+    /// page's own scope, and names the icon the server serves.
+    #[test]
+    fn the_page_installs_as_an_app() {
+        let m: serde_json::Value = serde_json::from_str(super::MANIFEST).unwrap();
+        assert_eq!(m["start_url"], "/remote/");
+        assert_eq!(m["scope"], "/remote/");
+        assert_eq!(m["display"], "standalone");
+        assert_eq!(m["icons"][0]["src"], "icon.png");
+        assert!(super::ICON_PNG.starts_with(b"\x89PNG"));
+        let html = super::PAGE;
+        assert!(html.contains(r#"rel="manifest" href="manifest.webmanifest""#));
+        assert!(html.contains(r#"rel="apple-touch-icon" href="icon.png""#));
+    }
+
     #[test]
     fn workspaces_carry_names_and_owned_sessions_only() {
         let blob = serde_json::json!({

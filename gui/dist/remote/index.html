@@ -12,111 +12,278 @@
 <!-- The desktop's own stylesheet: the phone page is the desktop laid out for a
      phone, and the colours are the Mac's (pushed through /api/appearance). -->
 <link rel="stylesheet" href="style.css" />
+<link rel="manifest" href="manifest.webmanifest" />
+<link rel="apple-touch-icon" href="icon.png" />
+<link rel="icon" href="icon.png" />
 <link rel="stylesheet" href="xterm.css" />
 <style>
   /* Phone layout only. Every colour is a desktop token (a test pins it). */
-  html, body { height: 100%; overflow: hidden; }
-  body.remote { font-size: 14px; user-select: text; -webkit-text-size-adjust: 100%; }
-  #r-app { display: flex; height: 100%; padding-top: env(safe-area-inset-top); background: var(--bg-sidebar); }
+  html, body { height: 100%; overflow: hidden; overscroll-behavior: none; }
+  body.remote { font-size: 14px; user-select: text; -webkit-text-size-adjust: 100%; -webkit-tap-highlight-color: transparent; }
+  #r-app { display: flex; height: 100%; background: var(--bg); }
+  :root { --r-tabs-h: calc(56px + env(safe-area-inset-bottom)); --r-kb: 0px; --r-ease: cubic-bezier(0.2, 0.8, 0.2, 1); }
 
-  /* The sidebar is a drawer: the desktop's sidebar, slid in from the left. */
+  /* ── The machines drawer: the desktop's sidebar, slid in from the left ── */
   body.remote #sidebar {
-    position: fixed; z-index: 20; top: 0; bottom: 0; left: 0;
-    width: min(88vw, 340px); min-width: 0;
+    position: fixed; z-index: 30; top: 0; bottom: 0; left: 0;
+    width: min(86vw, 340px); min-width: 0;
     padding-top: env(safe-area-inset-top); padding-bottom: env(safe-area-inset-bottom);
-    transform: translateX(-102%); transition: transform 0.2s ease;
+    transform: translateX(-102%); transition: transform 0.28s var(--r-ease);
     box-shadow: var(--shadow-strong);
   }
   body.drawer-open #sidebar { transform: none; }
-  #r-scrim { position: fixed; inset: 0; z-index: 19; background: var(--scrim); opacity: 0; pointer-events: none; transition: opacity 0.2s; }
+  #r-scrim { position: fixed; inset: 0; z-index: 29; background: var(--scrim); opacity: 0; pointer-events: none; transition: opacity 0.28s; backdrop-filter: blur(2px); -webkit-backdrop-filter: blur(2px); }
   body.drawer-open #r-scrim { opacity: 1; pointer-events: auto; }
   #r-side-scroll { flex: 1; overflow-y: auto; -webkit-overflow-scrolling: touch; padding-bottom: 12px; }
-  body.remote #session-list { flex: none; overflow: visible; min-height: 0; }
-  body.remote #sidebar .mx-list { padding: 4px 10px; }
-  body.remote #sidebar .mx-card { cursor: pointer; }
-  body.remote #sidebar .mx-card.r-selected { border-color: var(--accent); }
-  body.remote .mx-pair { padding: 0 10px; margin-top: 6px; }
-  body.remote .r-pair { flex-direction: column; align-items: stretch; }
-  body.remote .r-pair input { font-size: 16px; }
-  body.remote .r-pair #pair-code { font-size: 22px; letter-spacing: 0.15em; text-align: center; }
-  body.remote #pair-note { padding: 4px 12px 0; }
-  .r-nav { cursor: pointer; }
-  .r-nav.selected { color: var(--fg); }
+  body.remote #sidebar .mx-list { padding: 4px 12px; display: flex; flex-direction: column; gap: 8px; }
+  body.remote #sidebar .mx-card { cursor: pointer; padding: 12px 14px; }
+  body.remote #sidebar .mx-top { flex-wrap: wrap; row-gap: 6px; }
+  body.remote #sidebar .mx-name { flex: 1 1 100%; font-size: 15px; }
+  body.remote #sidebar .mx-needs { margin-left: 0; }
+  body.remote #sidebar .mx-forget { margin-left: auto; }
+  body.remote #sidebar .mx-card.r-selected { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent) inset; }
+  .r-side-note { padding: 10px 16px 0; line-height: 1.5; }
+  .r-side-link { display: block; margin: 12px 12px 0; }
 
-  /* Touch: rows and buttons at least a finger tall; inputs at 16px so iOS
-     does not zoom the page when one gets focus. */
-  body.remote .session-item { padding: 9px 10px; }
-  body.remote .session-name { font-size: 14px; }
-  body.remote .session-sub { font-size: 12px; }
-  body.remote input, body.remote textarea { font-size: 16px !important; }
-  body.remote #search { padding: 8px 10px; }
-
-  body.remote #main { flex: 1; min-width: 0; background: var(--bg); }
-  body.remote #topbar { min-height: 44px; padding-right: 4px; }
-  body.remote #topbar .icon-btn { width: 44px; height: 44px; }
-  body.remote #tabs { overflow: hidden; }
-  body.remote .tab { height: 44px; font-size: 13px; min-width: 0; max-width: 100%; border-right: 0; }
-  #r-tab-title { overflow: hidden; text-overflow: ellipsis; }
-  .r-conn { display: inline-flex; align-items: center; gap: 6px; font-size: 11px; color: var(--fg-dim); white-space: nowrap; max-width: 38vw; overflow: hidden; text-overflow: ellipsis; }
-  .r-conn .status-ring { margin: 0; }
-  #r-view { flex: 1; overflow-y: auto; -webkit-overflow-scrolling: touch; padding-bottom: calc(16px + env(safe-area-inset-bottom)); }
-
-  /* Views reuse the desktop's tab bodies; only the gutters shrink. */
-  body.remote .wf-board-head { padding: 12px 12px 8px; }
-  body.remote .wf-board-search { width: 100%; }
-  body.remote .inbox { padding: 8px 10px; }
-  body.remote .inbox-row { flex-wrap: wrap; }
-  body.remote .wf-decisions { margin: 6px 10px 16px; }
-  .r-empty { margin: 32px 16px; text-align: center; color: var(--fg-dim); line-height: 1.5; }
-  .r-section { margin: 14px 10px 0; }
-  .r-section > .section-label { padding: 0 2px 6px; }
-  .r-error { margin: 10px; color: var(--red); font-size: 13px; }
-
-  /* A session: the terminal as the desktop draws it, shrunk to the width. */
-  .r-term-box { margin: 10px 10px 0; border: 1px solid var(--border); border-radius: 6px; overflow: hidden; background: var(--bg); }
-  .r-term-box.actual { overflow-x: auto; }
-  .r-term-scale { transform-origin: 0 0; padding: 6px; }
-  .r-term-tools { display: flex; align-items: center; gap: 8px; margin: 6px 10px 0; font-size: 11px; color: var(--fg-dim); }
-  .r-term-tools .spacer { flex: 1; }
-  .r-keys { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; margin: 10px 10px 0; }
-  .r-ws { display: flex; gap: 4px; flex-wrap: wrap; padding: 6px 10px 2px; }
-  .r-ws:empty { display: none; }
-  body.remote .r-ws .ws-chip { padding: 5px 9px; font-size: 13px; }
-  .r-life { display: flex; gap: 6px; margin: 10px 10px 0; flex-wrap: wrap; }
-  .r-life.hidden, .r-life .hidden { display: none; }
-  body.remote .r-life button { padding: 9px 12px; font-size: 14px; flex: 1; }
-  .r-new { display: flex; flex-direction: column; gap: 6px; }
-  .r-new input, .r-new select { font-size: 16px; padding: 9px 10px; }
-  .r-new input.hidden { display: none; }
-  .r-field { font-size: 12px; margin-top: 6px; }
-  body.remote .r-keys button { padding: 11px 4px; font-size: 13px; }
-  /* The desktop's button look (style.css's baseline), finger-sized. */
-  .r-wide {
-    width: 100%; margin-top: 8px; padding: 11px 10px; font: inherit; font-size: 14px; font-weight: 600;
-    background: var(--bg-hover); color: var(--fg); border: 1px solid var(--border); border-radius: 5px; cursor: pointer;
+  /* ── Top bar: which machine (tap for the drawer), where you are ── */
+  body.remote #main { flex: 1; min-width: 0; display: flex; flex-direction: column; background: var(--bg); position: relative; }
+  #r-top {
+    display: flex; align-items: center; gap: 8px; flex: none;
+    padding: calc(6px + env(safe-area-inset-top)) 10px 6px;
+    background: var(--bg-sidebar); border-bottom: 1px solid var(--border);
   }
-  .r-wide.primary { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
-  .r-wide.danger { color: var(--red); }
-  body.remote .inbox-filters { display: flex; max-width: 100%; overflow-x: auto; scrollbar-width: none; }
-  body.remote .inbox-filters::-webkit-scrollbar { display: none; }
-  body.remote .inbox-filters .wf-seg { flex: none; }
-  body.remote .wf-board-search { max-width: none; }
-  body.remote .mx-pair button { padding: 0 14px; }
-  body.remote .wf-inline-actions { display: flex; gap: 8px; flex-wrap: wrap; }
-  button.armed { background: var(--accent) !important; color: var(--on-accent) !important; border-color: var(--accent) !important; }
-  button.danger.armed { background: var(--red) !important; border-color: var(--red) !important; }
-  .r-note { margin: 6px 12px 0; }
-  .wf-decision-option { width: 100%; text-align: left; }
+  #r-top h1 { flex: 1; min-width: 0; margin: 0; font-size: 17px; font-weight: 650; letter-spacing: -0.01em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  #r-back { flex: none; width: 34px; height: 34px; font-size: 30px; line-height: 1; margin-left: -6px; color: var(--accent); }
+  #r-back.hidden { display: none; }
+  .r-machine {
+    display: inline-flex; align-items: center; gap: 7px; max-width: 46vw; flex: none;
+    padding: 6px 10px 6px 8px; border-radius: 999px; border: 1px solid var(--border);
+    background: var(--bg); color: var(--fg); font: inherit; font-size: 13px; cursor: pointer;
+  }
+  .r-machine .status-ring { margin: 0; flex: none; }
+  .r-machine .r-machine-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .r-machine .r-caret { color: var(--fg-dim); font-size: 10px; }
 
-  /* A workflow item's header, like the desktop item tab's. */
-  .r-item-head { padding: 12px 12px 4px; }
-  .r-item-head h2 { margin: 0 0 4px; font-size: 16px; line-height: 1.3; }
+  /* ── The view, and the tab bar under it ── */
+  #r-view {
+    flex: 1; min-height: 0; overflow-y: auto; overflow-x: hidden; -webkit-overflow-scrolling: touch;
+    padding-bottom: calc(var(--r-tabs-h) + 16px);
+  }
+  body.r-session #r-view { padding-bottom: calc(var(--r-dock-h, 0px) + 12px); }
+  #r-view > .r-enter { animation: r-enter 0.26s var(--r-ease); }
+  @keyframes r-enter { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
+  @media (prefers-reduced-motion: reduce) { #r-view > .r-enter, .r-pulse, .r-live-dot { animation: none !important; } }
+
+  #r-tabs {
+    position: fixed; left: 0; right: 0; bottom: 0; z-index: 20; height: var(--r-tabs-h);
+    display: grid; grid-template-columns: repeat(4, 1fr);
+    padding-bottom: env(safe-area-inset-bottom);
+    background: var(--bg-sidebar);
+    border-top: 1px solid var(--border);
+  }
+  body.r-session #r-tabs, body.r-keyboard #r-tabs, body.r-onboard #r-tabs { display: none; }
+  body.r-nomachine #r-top { display: none; }
+  .r-tab {
+    position: relative; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px;
+    border: 0; background: none; color: var(--fg-dim); font: inherit; font-size: 10.5px; font-weight: 600; letter-spacing: 0.02em; cursor: pointer;
+  }
+  .r-tab .r-tab-ico { font-size: 19px; line-height: 1; height: 22px; display: flex; align-items: center; }
+  .r-tab.on { color: var(--accent); }
+  .r-tab.on::before { content: ""; position: absolute; top: 0; left: 30%; right: 30%; height: 2px; border-radius: 0 0 2px 2px; background: var(--accent); }
+  .r-badge {
+    position: absolute; top: 5px; left: calc(50% + 7px); min-width: 17px; height: 17px; padding: 0 5px; border-radius: 9px;
+    background: var(--accent); color: var(--on-accent); font-size: 10.5px; font-weight: 800; line-height: 17px; text-align: center;
+  }
+  .r-badge.hot { background: var(--red); }
+  .r-badge:empty, .r-badge.zero { display: none; }
+
+  /* Pull to refresh: the arrow follows the finger, then spins while polling. */
+  .r-ptr {
+    position: absolute; left: 50%; top: calc(56px + env(safe-area-inset-top)); z-index: 5; width: 34px; height: 34px; margin-left: -17px;
+    border-radius: 50%; border: 1px solid var(--border); background: var(--bg-raised); color: var(--accent); box-shadow: var(--shadow-soft);
+    display: flex; align-items: center; justify-content: center; font-size: 17px; font-weight: 800;
+    opacity: 0; transform: translateY(-40px); pointer-events: none;
+  }
+  .r-ptr.spin { opacity: 1; transform: translateY(8px); animation: r-spin 0.7s linear infinite; transition: transform 0.2s; }
+  @keyframes r-spin { to { rotate: 360deg; } }
+
+  /* ── Buttons: the desktop's button look, finger-sized ── */
+  .r-btn {
+    display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+    min-height: 40px; padding: 8px 14px; border-radius: 10px; border: 1px solid var(--border);
+    background: var(--bg-hover); color: var(--fg); font: inherit; font-size: 14px; font-weight: 600; cursor: pointer;
+    transition: transform 0.08s, background 0.15s, border-color 0.15s;
+  }
+  .r-btn:active { transform: scale(0.97); background: var(--bg-active); }
+  .r-btn.primary { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
+  .r-btn.danger { color: var(--red); }
+  .r-btn.ghost { background: none; }
+  .r-btn.sm { min-height: 34px; padding: 6px 11px; font-size: 13px; border-radius: 9px; }
+  .r-btn.wide { width: 100%; }
+  .r-btn:disabled { opacity: 0.45; }
+  .r-btn.armed, .wf-decision-option.armed { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
+  .r-btn.danger.armed { background: var(--red); border-color: var(--red); color: var(--on-accent); }
+  .r-btn.hidden { display: none; }
+
+  /* ── Cards and headings ── */
+  .r-pad { padding: 14px 12px 0; }
+  .r-h { display: flex; align-items: baseline; gap: 8px; margin: 18px 4px 8px; }
+  .r-h .section-label { padding: 0; }
+  .r-empty { margin: 40px 20px; text-align: center; color: var(--fg-dim); line-height: 1.55; }
+  .r-empty .r-empty-ico { font-size: 34px; display: block; margin-bottom: 10px; }
+  .r-error { margin: 10px 12px; padding: 10px 12px; border-radius: 10px; border: 1px solid var(--red); color: var(--red); font-size: 13px; background: color-mix(in srgb, var(--red) 10%, transparent); }
+  .r-error.hidden, .hidden { display: none !important; }
+
+  /* The inbox's headline: how much waits on you, at a glance. */
+  .r-hero {
+    margin: 12px 12px 4px; padding: 16px; border-radius: 16px; border: 1px solid var(--border);
+    background: linear-gradient(135deg, color-mix(in srgb, var(--accent) 16%, var(--bg-sidebar)), var(--bg-sidebar) 60%);
+    display: grid; grid-template-columns: auto 1fr; gap: 2px 14px; align-items: center;
+  }
+  .r-hero.calm { background: var(--bg-sidebar); }
+  .r-hero-n { grid-row: span 2; font-size: 44px; font-weight: 800; line-height: 1; letter-spacing: -0.03em; color: var(--accent); font-variant-numeric: tabular-nums; }
+  .r-hero.calm .r-hero-n { color: var(--green); }
+  .r-hero-t { font-size: 16px; font-weight: 700; }
+  .r-hero-s { font-size: 12.5px; color: var(--fg-dim); }
+  .r-stats { display: flex; gap: 8px; margin: 10px 12px 0; overflow-x: auto; scrollbar-width: none; }
+  .r-stats::-webkit-scrollbar { display: none; }
+  .r-stat { flex: none; display: inline-flex; align-items: center; gap: 6px; padding: 6px 10px; border-radius: 999px; border: 1px solid var(--border); background: var(--bg-sidebar); font-size: 12px; color: var(--fg-dim); }
+  .r-stat b { color: var(--fg); font-variant-numeric: tabular-nums; }
+  .r-stat .status-ring { margin: 0; }
+
+  /* Lists reuse the desktop's rows; only the gutters change. */
+  body.remote .inbox { padding: 4px 12px 0; }
+  body.remote .inbox-group { margin-top: 16px; }
+  body.remote .inbox-row { min-width: 0; padding: 12px; border-radius: 12px; margin-bottom: 8px; }
+  body.remote .inbox-main { min-width: 0; flex: 1; }
+  body.remote .inbox-title { white-space: normal; }
+  body.remote .inbox-row:active, body.remote .session-item:active { background: var(--bg-active); }
+  .r-filters { display: flex; gap: 6px; padding: 12px 12px 0; overflow-x: auto; scrollbar-width: none; }
+  .r-filters::-webkit-scrollbar { display: none; }
+  .r-chip {
+    flex: none; display: inline-flex; align-items: center; gap: 6px; padding: 7px 12px; border-radius: 999px;
+    border: 1px solid var(--border); background: var(--bg-sidebar); color: var(--fg-dim); font: inherit; font-size: 13px; font-weight: 600; cursor: pointer;
+  }
+  .r-chip.on { color: var(--fg); border-color: var(--accent); background: color-mix(in srgb, var(--accent) 14%, var(--bg-sidebar)); }
+  .r-chip .n { font-size: 11px; color: var(--accent); font-variant-numeric: tabular-nums; }
+  .r-search { display: block; width: calc(100% - 24px); margin: 12px 12px 0; padding: 10px 12px; border-radius: 10px; border: 1px solid var(--border); background: var(--bg-sidebar); color: var(--fg); font: inherit; }
+  .r-list { padding: 0 6px; }
+  .r-list .section-label { padding: 16px 10px 6px; }
+  body.remote .session-item { padding: 11px 10px; border-radius: 10px; }
+  body.remote .session-name { font-size: 15px; }
+  body.remote .session-sub { font-size: 12px; }
+  body.remote input, body.remote textarea, body.remote select { font-size: 16px !important; }
+
+  /* ── A session ── */
+  .r-shead { display: flex; align-items: center; gap: 10px; padding: 12px 12px 0; }
+  .r-shead .status-ring { margin: 0; flex: none; }
+  .r-shead-meta { flex: 1; min-width: 0; }
+  .r-shead-sub { display: flex; flex-wrap: wrap; gap: 4px 8px; align-items: center; font-size: 12px; color: var(--fg-dim); margin-top: 2px; }
+  .r-acts { display: flex; gap: 6px; padding: 10px 12px 0; overflow-x: auto; scrollbar-width: none; }
+  .r-acts::-webkit-scrollbar { display: none; }
+  .r-acts .r-btn { flex: none; }
+  body.r-session #r-view { display: flex; flex-direction: column; }
+  body.r-session #r-view > .r-enter { flex: 1 0 auto; display: flex; flex-direction: column; }
+  /* The screen fills what is left, its latest line at the bottom like a terminal's. */
+  .r-term-box {
+    position: relative; flex: 1 0 auto; min-height: 120px; margin: 10px 8px 0; border: 1px solid var(--border); border-radius: 12px;
+    overflow: hidden; background: var(--bg); display: flex; flex-direction: column; justify-content: flex-end;
+  }
+  .r-term-fit { flex: none; overflow: hidden; }
+  .r-term-box.actual .r-term-fit { overflow: visible; width: max-content; }
+  .r-term-box.actual { overflow-x: auto; }
+  .r-term-box.typing { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
+  .r-term-scale { transform-origin: 0 0; padding: 6px; }
+  .r-term-zoom { position: absolute; top: 6px; right: 6px; z-index: 2; opacity: 0.8; }
+  .r-tap-type {
+    position: absolute; left: 50%; top: 10px; z-index: 2; transform: translateX(-50%);
+    padding: 7px 14px; border-radius: 999px; font-size: 12.5px; font-weight: 700;
+    background: color-mix(in srgb, var(--bg-raised) 92%, transparent); border: 1px solid var(--border); color: var(--fg);
+    box-shadow: var(--shadow-soft); pointer-events: none; white-space: nowrap;
+  }
+  .r-term-foot { display: flex; align-items: center; gap: 8px; margin: 6px 14px 0; font-size: 11.5px; color: var(--fg-dim); }
+  .r-live-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--green); animation: r-blink 2s infinite; }
+  @keyframes r-blink { 50% { opacity: 0.35; } }
+  .r-note { margin: 8px 14px 0; }
+
+  /* The dock: everything you press, within thumb reach, above the keyboard. */
+  #r-dock {
+    position: fixed; left: 0; right: 0; bottom: var(--r-kb); z-index: 22;
+    padding: 8px 0 calc(8px + env(safe-area-inset-bottom));
+    background: color-mix(in srgb, var(--bg-sidebar) 92%, transparent);
+    backdrop-filter: saturate(1.4) blur(14px); -webkit-backdrop-filter: saturate(1.4) blur(14px);
+    border-top: 1px solid var(--border); box-shadow: var(--shadow-soft);
+  }
+  body.r-keyboard #r-dock { padding-bottom: 8px; }
+  #r-dock.hidden { display: none; }
+  .r-sheet { margin: 0 10px 8px; padding: 12px; border-radius: 14px; border: 1px solid var(--accent); background: var(--bg-raised); }
+  .r-sheet.r-pulse { animation: r-pulse 2.4s infinite; }
+  @keyframes r-pulse { 0%, 100% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--accent) 45%, transparent); } 50% { box-shadow: 0 0 0 6px color-mix(in srgb, var(--accent) 0%, transparent); } }
+  .r-sheet-q { font-weight: 700; margin-bottom: 10px; display: flex; gap: 8px; align-items: center; }
+  .r-sheet-q .r-sheet-tag { font-size: 10.5px; font-weight: 800; letter-spacing: 0.06em; color: var(--accent); }
+  .r-sheet .wf-decision-options { display: flex; flex-direction: column; gap: 6px; }
+  .r-sheet .wf-decision-option { width: 100%; text-align: left; min-height: 46px; border-radius: 10px; }
+  .r-keys { display: flex; gap: 6px; padding: 0 10px; overflow-x: auto; scrollbar-width: none; }
+  .r-keys::-webkit-scrollbar { display: none; }
+  .r-key {
+    flex: none; min-width: 48px; height: 40px; padding: 0 12px; border-radius: 9px; border: 1px solid var(--border);
+    background: var(--bg-hover); color: var(--fg); font: inherit; font-size: 15px; font-weight: 600; cursor: pointer;
+    transition: transform 0.08s, background 0.15s;
+  }
+  .r-key:active { transform: scale(0.94); background: var(--bg-active); }
+  .r-key.armed { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
+  .r-key.r-key-follow { color: var(--accent); }
+  .r-key.r-key-follow.armed { color: var(--on-accent); }
+  .r-follow { margin: 8px 10px 0; display: flex; flex-direction: column; gap: 8px; }
+  .r-follow textarea { width: 100%; min-height: 70px; padding: 10px 12px; border-radius: 10px; border: 1px solid var(--border); background: var(--bg); color: var(--fg); font: inherit; resize: none; }
+  .r-follow-row { display: flex; gap: 8px; }
+  .r-follow-row .r-btn { flex: 1; }
+
+  /* ── Pairing: the TV way, full screen ── */
+  .r-pairing { min-height: 100%; display: flex; flex-direction: column; align-items: center; padding: calc(28px + env(safe-area-inset-top)) 22px 28px; text-align: center; }
+  .r-pairing .logo { width: 170px; height: auto; margin: 10px 0 18px; }
+  .r-pairing h2 { margin: 0 0 6px; font-size: 22px; letter-spacing: -0.01em; }
+  .r-pairing p { margin: 0 0 18px; color: var(--fg-dim); line-height: 1.5; max-width: 320px; }
+  .r-code { position: relative; display: grid; grid-template-columns: repeat(6, 1fr); gap: 8px; width: min(100%, 340px); margin-bottom: 16px; }
+  .r-code-cell {
+    height: 58px; border-radius: 12px; border: 1px solid var(--border); background: var(--bg-sidebar);
+    display: flex; align-items: center; justify-content: center; font-size: 26px; font-weight: 800; font-variant-numeric: tabular-nums;
+    transition: border-color 0.15s, transform 0.15s;
+  }
+  .r-code-cell.cur { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
+  .r-code-cell.full { border-color: color-mix(in srgb, var(--accent) 50%, var(--border)); }
+  .r-code input { position: absolute; inset: 0; opacity: 0; font-size: 16px; caret-color: transparent; }
+  .r-code.shake { animation: r-shake 0.36s; }
+  @keyframes r-shake { 25% { transform: translateX(-6px); } 50% { transform: translateX(6px); } 75% { transform: translateX(-3px); } }
+  .r-pair-more { width: min(100%, 340px); display: flex; flex-direction: column; gap: 8px; margin: 6px 0 10px; }
+  .r-pair-more input { padding: 11px 12px; border-radius: 10px; border: 1px solid var(--border); background: var(--bg-sidebar); color: var(--fg); font: inherit; }
+  .r-pair-steps { text-align: left; margin: 4px 0 18px; padding: 0; list-style: none; color: var(--fg-dim); font-size: 13px; line-height: 1.5; max-width: 320px; }
+  .r-pair-steps li { display: flex; gap: 10px; margin-bottom: 6px; }
+  .r-pair-steps b { color: var(--accent); }
+  #pair-note { min-height: 20px; margin-top: 12px; font-size: 13px; }
+
+  /* ── New session, an item ── */
+  .r-form { display: flex; flex-direction: column; gap: 8px; padding: 6px 12px 0; }
+  .r-form label { font-size: 12px; font-weight: 700; letter-spacing: 0.04em; color: var(--fg-dim); margin-top: 8px; }
+  .r-form input, .r-form select { padding: 11px 12px; border-radius: 10px; border: 1px solid var(--border); background: var(--bg-sidebar); color: var(--fg); font: inherit; }
+  .r-agents { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+  .r-agents .r-chip { justify-content: center; padding: 11px 8px; border-radius: 10px; }
+  .r-item-head { padding: 14px 14px 4px; }
+  .r-item-head h2 { margin: 0 0 6px; font-size: 18px; line-height: 1.3; }
   .r-item-sub { display: flex; flex-wrap: wrap; gap: 6px 10px; align-items: center; font-size: 12px; color: var(--fg-dim); }
+  body.remote .wf-decisions { margin: 6px 10px 16px; }
+  body.remote .wf-decision-option { width: 100%; text-align: left; }
+  body.remote .wf-inline-actions { display: flex; gap: 8px; flex-wrap: wrap; }
+  body.remote .wf-inline-actions button { min-height: 40px; }
+
+  /* The desktop's toast, above the tab bar. */
+  body.remote #gui-toast { bottom: calc(var(--r-tabs-h) + 12px); }
+  body.r-session #gui-toast { bottom: calc(var(--r-dock-h, 0px) + var(--r-kb) + 12px); }
 </style>
 </head>
 <body class="remote">
   <div id="r-app">
-    <aside id="sidebar" aria-label="Sidebar">
+    <aside id="sidebar" aria-label="Machines">
       <div id="sidebar-header">
         <!-- logo.svg inlined to take the theme's ink; the same copy is in index.html and remote/index.html. -->
         <svg class="logo" viewBox="0 0 640 200" fill="none" role="img" aria-label="clash">
@@ -150,36 +317,33 @@
         </svg>
         <span class="badge">REMOTE</span>
         <span class="spacer"></span>
-        <button id="r-close" class="icon-btn" type="button" aria-label="Close the sidebar">✕</button>
+        <button id="r-close" class="icon-btn" type="button" aria-label="Close">✕</button>
       </div>
       <div id="r-side-scroll">
         <div class="section-label">MACHINES</div>
         <div id="r-machines" class="mx-list"></div>
-        <form id="pair-form" class="mx-pair r-pair" autocomplete="off">
-          <input id="pair-addr" class="wf-board-search" type="text" placeholder="Address (100.64.1.2:7878)" inputmode="url" autocapitalize="off" spellcheck="false" />
-          <input id="pair-code" class="wf-board-search" type="text" placeholder="Code shown on the Mac" inputmode="numeric" autocomplete="one-time-code" maxlength="7" />
-          <input id="pair-name" class="wf-board-search" type="text" placeholder="This device's name (optional)" />
-          <button class="primary" type="submit">Pair</button>
-        </form>
-        <p id="pair-note" class="hint"></p>
-        <div id="r-inbox-nav" class="section-label r-nav">INBOX <span id="r-inbox-count" class="count">0</span></div>
-        <div id="r-new-nav" class="section-label r-nav">+ NEW SESSION</div>
-        <div id="r-workspaces" class="r-ws"></div>
-        <div id="search-wrap"><input id="search" type="search" placeholder="Search sessions…" autocomplete="off" spellcheck="false" /></div>
-        <div id="session-list"></div>
-        <div id="wf-section"><div id="wf-list"></div></div>
+        <p id="r-side-note" class="hint r-side-note"></p>
       </div>
     </aside>
     <div id="r-scrim"></div>
     <main id="main">
-      <div id="topbar">
-        <button id="r-menu" class="icon-btn" type="button" aria-label="Open the sidebar">☰</button>
-        <div id="tabs"><div id="r-tab" class="tab active"><span id="r-tab-dot" class="tab-dot"></span><span id="r-tab-title">Inbox</span></div></div>
-        <div id="topbar-actions"><span id="conn" class="r-conn" role="status" aria-live="polite"></span></div>
-      </div>
+      <header id="r-top">
+        <button id="r-back" class="icon-btn hidden" type="button" aria-label="Back">‹</button>
+        <h1 id="r-title">Inbox</h1>
+        <button id="r-machine" class="r-machine" type="button" aria-label="Machines"><span id="r-machine-ring" class="status-ring done"></span><span id="r-machine-name" class="r-machine-name">clash</span><span class="r-caret">▾</span></button>
+      </header>
+      <div id="r-ptr" class="r-ptr" aria-hidden="true">↻</div>
       <div id="r-view"></div>
+      <div id="r-dock" class="hidden"></div>
     </main>
+    <nav id="r-tabs" aria-label="Views">
+      <button class="r-tab" type="button" data-tab="inbox"><span class="r-tab-ico">◉</span>Inbox<span id="r-badge-inbox" class="r-badge"></span></button>
+      <button class="r-tab" type="button" data-tab="sessions"><span class="r-tab-ico">❯_</span>Sessions<span id="r-badge-sessions" class="r-badge"></span></button>
+      <button class="r-tab" type="button" data-tab="workflows"><span class="r-tab-ico">⇶</span>Workflows<span id="r-badge-workflows" class="r-badge"></span></button>
+      <button class="r-tab" type="button" data-tab="new"><span class="r-tab-ico">＋</span>New</button>
+    </nav>
   </div>
+  <div id="gui-toast" role="status" aria-live="polite"></div>
 
   <script src="xterm.js"></script>
   <script src="status-info.js"></script>
