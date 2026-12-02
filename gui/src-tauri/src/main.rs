@@ -504,19 +504,18 @@ fn resolve_session_ids(_state: State<'_, GuiState>, ids: Vec<String>) -> Vec<Str
 
 /// Attach to a session, spawning it first if it isn't alive in the daemon.
 /// Output is streamed to the webview as `pty-output` events.
-#[tauri::command]
-async fn open_session(
-    app: tauri::AppHandle,
-    state: State<'_, GuiState>,
-    session_id: String,
+/// Start session `session_id` in the daemon when it is not running there:
+/// resume its latest conversation in its folder, or start it fresh when it
+/// has none to resume. `Ok(true)` when it was started, `Ok(false)` when it
+/// was already running. The desktop's open and the remote page's *Start*
+/// both go through here, so a session is started one way.
+pub(crate) async fn start_in_daemon(
+    state: &GuiState,
+    session_id: &str,
     cols: u16,
     rows: u16,
-) -> Result<(), String> {
-    let mut attached = state.attached.lock().await;
-    if attached.contains_key(&session_id) {
-        return Ok(());
-    }
-
+) -> Result<bool, String> {
+    let session_id = session_id.to_string();
     // Is the session already alive in the daemon?
     let alive = {
         let mut control = state.control.lock().await;
@@ -529,12 +528,14 @@ async fn open_session(
         }
     };
 
+    if alive {
+        return Ok(false);
+    }
     let mut client = DaemonClient::new(DaemonClient::instance_socket_path());
     client.connect().await.map_err(|e| e.to_string())?;
-
-    if !alive {
+    {
         // Resume the recorded Claude session in its working directory.
-        let (cwd, name) = resume_context(&state, &session_id);
+        let (cwd, name) = resume_context(state, &session_id);
         // A persisted id may be stale in two ways: `/clear` re-keyed the
         // registry (lineage recorded by the hook), and `claude --resume`
         // itself forks the conversation into a NEW transcript while hooks
@@ -556,7 +557,7 @@ async fn open_session(
             state
                 .agents()
                 .relaunch_with(&registry, &session_id, Some(&cwd), |conv| {
-                    has_resumable_conversation(&state, conv, &cwd)
+                    has_resumable_conversation(state, conv, &cwd)
                 })
         };
         // Clear the stale "idle" hook status so the daemon's Starting/Running
@@ -581,6 +582,25 @@ async fn open_session(
             .await
             .map_err(|e| format!("Failed to spawn session: {}", e))?;
     }
+    Ok(true)
+}
+
+#[tauri::command]
+async fn open_session(
+    app: tauri::AppHandle,
+    state: State<'_, GuiState>,
+    session_id: String,
+    cols: u16,
+    rows: u16,
+) -> Result<(), String> {
+    let mut attached = state.attached.lock().await;
+    if attached.contains_key(&session_id) {
+        return Ok(());
+    }
+
+    start_in_daemon(&state, &session_id, cols, rows).await?;
+    let mut client = DaemonClient::new(DaemonClient::instance_socket_path());
+    client.connect().await.map_err(|e| e.to_string())?;
 
     client
         .attach(&session_id)

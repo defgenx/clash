@@ -35,6 +35,21 @@ struct ClientStream {
     _reader_task: tokio::task::JoinHandle<()>,
 }
 
+/// Whether a daemon event answers a request (paired with it by order)
+/// rather than being stream output. Every reply event belongs here: one
+/// missing is a request that always times out — `Screen` was, which left
+/// the phone's session screen unable to load.
+fn is_reply(event: &Event) -> bool {
+    match event {
+        Event::Ok { .. }
+        | Event::Error { .. }
+        | Event::Sessions { .. }
+        | Event::Pong
+        | Event::Screen { .. } => true,
+        Event::Output { .. } | Event::Exited { .. } => false,
+    }
+}
+
 impl DaemonClient {
     pub fn new(socket_path: PathBuf) -> Self {
         Self {
@@ -144,12 +159,10 @@ impl DaemonClient {
             while let Ok(Some(line)) = lines.next_line().await {
                 match serde_json::from_str::<Event>(&line) {
                     Ok(event) => {
-                        let tx = match &event {
-                            Event::Ok { .. }
-                            | Event::Error { .. }
-                            | Event::Sessions { .. }
-                            | Event::Pong => &response_tx,
-                            _ => &stream_tx,
+                        let tx = if is_reply(&event) {
+                            &response_tx
+                        } else {
+                            &stream_tx
                         };
                         if tx.send(event).is_err() {
                             break;
@@ -342,6 +355,30 @@ impl DaemonClient {
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn every_answer_to_a_request_is_routed_as_a_reply() {
+        use super::super::protocol::{Event, ScreenView};
+        let screen = Event::Screen {
+            session_id: "s".into(),
+            lines: vec![],
+            view: ScreenView::default(),
+        };
+        assert!(
+            super::is_reply(&screen),
+            "a Screen answer went to the output stream"
+        );
+        assert!(super::is_reply(&Event::Pong));
+        assert!(super::is_reply(&Event::Error {
+            message: String::new()
+        }));
+        let out = Event::Output {
+            session_id: "s".into(),
+            data: String::new(),
+        };
+        assert!(!super::is_reply(&out));
+    }
+
     use super::*;
 
     /// A reply that arrives after its request timed out belongs to that

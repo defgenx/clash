@@ -1093,7 +1093,9 @@ mod tests {
         assert_eq!(key_bytes("enter"), Some(&b"\r"[..]));
         assert_eq!(key_bytes("esc"), Some(&b"\x1b"[..]));
         assert_eq!(key_bytes("ctrl-c"), Some(&b"\x03"[..]));
-        for nope in ["0", "10", "a", "rm -rf /", "\x1b", "", "ctrl-d"] {
+        // ⌃D and ⌃L are named keys of the typing key bar; ⌃Z is not.
+        assert_eq!(key_bytes("ctrl-d"), Some(&b"\x04"[..]));
+        for nope in ["0", "10", "a", "rm -rf /", "\x1b", "", "ctrl-z"] {
             assert_eq!(key_bytes(nope), None, "{nope:?}");
         }
     }

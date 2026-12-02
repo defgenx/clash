@@ -299,6 +299,14 @@ struct Source {
     watch: Act<(Option<String>, u64), Watched>,
     /// Type these bytes into the session.
     input: Act<Vec<u8>, ()>,
+    /// Start a stashed session in the daemon (resume its conversation).
+    start: Act<(), ()>,
+    /// Restart a session on the newest agent binary.
+    reload: Act<(), ()>,
+    /// Kill a session and remove it, as the desktop's ✕.
+    kill: Act<(), ()>,
+    /// Start a new session: `.0` = folder, `(name, agent)` → its id.
+    create: Act<(String, Option<String>), String>,
 }
 
 /// The GUI's own caches: what the frontend was last given, never rebuilt here,
@@ -316,7 +324,38 @@ fn gui_source(app: AppHandle) -> Source {
     let for_decide = app.clone();
     let for_control = app.clone();
     let for_input = app.clone();
+    let for_start = app.clone();
+    let for_reload = app.clone();
+    let for_kill = app.clone();
+    let for_create = app.clone();
     Source {
+        start: std::sync::Arc::new(move |id, ()| {
+            let app = for_start.clone();
+            Box::pin(async move {
+                crate::start_in_daemon(&app.state::<GuiState>(), &id, 120, 40)
+                    .await
+                    .map(|_| ())
+            })
+        }),
+        reload: std::sync::Arc::new(move |id, ()| {
+            let app = for_reload.clone();
+            Box::pin(async move {
+                crate::reload_session(app.state::<GuiState>(), id.clone()).await?;
+                crate::start_in_daemon(&app.state::<GuiState>(), &id, 120, 40)
+                    .await
+                    .map(|_| ())
+            })
+        }),
+        kill: std::sync::Arc::new(move |id, ()| {
+            let app = for_kill.clone();
+            Box::pin(async move { crate::kill_session(app.state::<GuiState>(), id).await })
+        }),
+        create: std::sync::Arc::new(move |cwd, (name, agent)| {
+            let app = for_create.clone();
+            Box::pin(async move {
+                crate::create_new_session(app.state::<GuiState>(), name, cwd, 120, 40, agent).await
+            })
+        }),
         control: std::sync::Arc::new(move || {
             let r = for_control.state::<GuiState>().config.get().remote;
             r.actions && r.control
@@ -473,6 +512,16 @@ fn router(source: Source) -> Router {
             "/api/sessions/{id}/input",
             post(api_input).options(preflight),
         )
+        .route("/api/sessions", post(api_create).options(preflight))
+        .route(
+            "/api/sessions/{id}/start",
+            post(api_start).options(preflight),
+        )
+        .route(
+            "/api/sessions/{id}/reload",
+            post(api_reload).options(preflight),
+        )
+        .route("/api/sessions/{id}/kill", post(api_kill).options(preflight))
         .route(
             "/api/sessions/{id}/followup",
             post(api_followup).options(preflight),
@@ -614,10 +663,12 @@ async fn api_appearance(headers: HeaderMap) -> Response {
     cors(axum::Json(look.unwrap_or_else(|| serde_json::json!({}))).into_response())
 }
 
-/// What an action acts on: a session, or a workflow item `<project>/<slug>`.
+/// What an action acts on: a session, a workflow item `<project>/<slug>`, or
+/// nothing yet (a session it is about to create).
 enum Target<'a> {
     Session(&'a str),
     Item(&'a str),
+    New,
 }
 
 /// Why an action route refused, or `None` to go ahead: the token first, then
@@ -638,6 +689,7 @@ fn refuse(src: &Source, headers: &HeaderMap, target: Target) -> Option<Response>
     let (listed, what) = match target {
         Target::Session(id) => ((src.known)(id), "no such session"),
         Target::Item(key) => ((src.item_known)(key), "no such workflow item"),
+        Target::New => (true, ""),
     };
     if !listed {
         return Some(cors((StatusCode::NOT_FOUND, what).into_response()));
@@ -671,6 +723,80 @@ async fn api_screen(
             )
         }
         Err(e) => failed(e),
+    }
+}
+
+/// One session lifecycle action (start, reload, kill) on a listed session.
+async fn session_action(src: Source, id: String, headers: HeaderMap, act: Act<(), ()>) -> Response {
+    if let Some(r) = refuse(&src, &headers, Target::Session(&id)) {
+        return r;
+    }
+    match act(id, ()).await {
+        Ok(()) => cors(StatusCode::NO_CONTENT.into_response()),
+        Err(e) => failed(e),
+    }
+}
+
+/// Start a stashed session: it resumes its latest conversation.
+async fn api_start(
+    AxState(src): AxState<Source>,
+    AxPath(id): AxPath<String>,
+    headers: HeaderMap,
+) -> Response {
+    let act = src.start.clone();
+    session_action(src, id, headers, act).await
+}
+
+/// Restart a session on the newest agent binary, as the desktop's ⟳.
+async fn api_reload(
+    AxState(src): AxState<Source>,
+    AxPath(id): AxPath<String>,
+    headers: HeaderMap,
+) -> Response {
+    let act = src.reload.clone();
+    session_action(src, id, headers, act).await
+}
+
+/// Kill a session and remove it from the list, as the desktop's ✕.
+async fn api_kill(
+    AxState(src): AxState<Source>,
+    AxPath(id): AxPath<String>,
+    headers: HeaderMap,
+) -> Response {
+    let act = src.kill.clone();
+    session_action(src, id, headers, act).await
+}
+
+#[derive(serde::Deserialize)]
+struct CreateBody {
+    cwd: String,
+    #[serde(default)]
+    name: String,
+    #[serde(default)]
+    agent: Option<String>,
+}
+
+/// Start a new session in a folder of this machine, as the desktop's +.
+async fn api_create(
+    AxState(src): AxState<Source>,
+    headers: HeaderMap,
+    axum::Json(body): axum::Json<CreateBody>,
+) -> Response {
+    if let Some(r) = refuse(&src, &headers, Target::New) {
+        return r;
+    }
+    if body.cwd.trim().is_empty() || body.name.len() > 200 {
+        return cors(
+            (
+                StatusCode::BAD_REQUEST,
+                "a folder, and a name under 200 characters",
+            )
+                .into_response(),
+        );
+    }
+    match (src.create)(body.cwd, (body.name, body.agent)).await {
+        Ok(id) => cors(axum::Json(serde_json::json!({ "id": id })).into_response()),
+        Err(e) => cors((StatusCode::BAD_REQUEST, e).into_response()),
     }
 }
 
@@ -1355,6 +1481,27 @@ mod tests {
                 })
             }),
             control: Arc::new(move || on),
+            start: Arc::new(|id, ()| {
+                LOG.lock().unwrap().push(format!("start {id}"));
+                Box::pin(async { Ok(()) })
+            }),
+            reload: Arc::new(|id, ()| {
+                LOG.lock().unwrap().push(format!("reload {id}"));
+                Box::pin(async { Ok(()) })
+            }),
+            kill: Arc::new(|id, ()| {
+                LOG.lock().unwrap().push(format!("kill {id}"));
+                Box::pin(async { Ok(()) })
+            }),
+            create: Arc::new(|cwd, (name, _)| {
+                Box::pin(async move {
+                    if cwd == "/nope" {
+                        Err(format!("Not a directory: {cwd}"))
+                    } else {
+                        Ok(format!("new-{name}"))
+                    }
+                })
+            }),
             input: Arc::new(|id, bytes| {
                 LOG.lock()
                     .unwrap()
@@ -1501,6 +1648,62 @@ mod tests {
         let next: serde_json::Value =
             serde_json::from_str(next.split("\r\n\r\n").last().unwrap()).unwrap();
         assert_ne!(next["hash"], first["hash"]);
+    }
+
+    /// Start, reload, kill and create go through the same gate as every
+    /// action, and only on sessions the GUI lists.
+    #[tokio::test]
+    async fn a_device_runs_sessions_through_the_same_gate() {
+        let token = core::encode_token(&[7; core::TOKEN_BYTES]);
+        pair_for_tests(&token);
+        let off = serve(test_actions(false)).await;
+        assert_eq!(
+            raw(&off, "POST", "/api/sessions/s1/start", &token, "{}")
+                .await
+                .0,
+            403
+        );
+        assert_eq!(
+            raw(&off, "POST", "/api/sessions", &token, r#"{"cwd":"/tmp"}"#)
+                .await
+                .0,
+            403
+        );
+        let on = serve(test_actions(true)).await;
+        for what in ["start", "reload", "kill"] {
+            let path = format!("/api/sessions/s1/{what}");
+            assert_eq!(raw(&on, "POST", &path, &token, "{}").await.0, 204, "{what}");
+            let gone = format!("/api/sessions/zz/{what}");
+            assert_eq!(raw(&on, "POST", &gone, &token, "{}").await.0, 404, "{what}");
+        }
+        let (code, body) = raw(
+            &on,
+            "POST",
+            "/api/sessions",
+            &token,
+            r#"{"cwd":"/tmp","name":"x"}"#,
+        )
+        .await;
+        assert_eq!(code, 200);
+        assert!(body.contains(r#""id":"new-x""#), "{body}");
+        assert_eq!(
+            raw(&on, "POST", "/api/sessions", &token, r#"{"cwd":"/nope"}"#)
+                .await
+                .0,
+            400
+        );
+        assert_eq!(
+            raw(&on, "POST", "/api/sessions", &token, r#"{"cwd":" "}"#)
+                .await
+                .0,
+            400
+        );
+        assert_eq!(
+            raw(&on, "POST", "/api/sessions", "nope", r#"{"cwd":"/tmp"}"#)
+                .await
+                .0,
+            401
+        );
     }
 
     /// Pair one device holding `token` (the device list is process-wide, so

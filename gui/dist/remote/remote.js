@@ -20,7 +20,7 @@
   let data = null; // { url, sessions, workflows, at } of the selected machine
   let lookKey = ""; // the last look applied, as JSON
   let termLook = null; // the desktop terminal's palette and font
-  let view = { kind: "inbox" }; // | { kind: "session", id } | { kind: "item", key }
+  let view = { kind: "inbox" }; // | { kind: "session", id } | { kind: "item", key } | { kind: "new" }
   const inboxFilter = { filter: "all", query: "" };
   let sessionQuery = "";
 
@@ -270,6 +270,8 @@
     } else if (view.kind === "item") {
       const it = findItem(view.key);
       title = it ? (it.meta && it.meta.title) || it.slug : "Workflow item";
+    } else if (view.kind === "new") {
+      title = "New session";
     }
     $("r-tab-title").textContent = title;
     $("r-tab-dot").className = `tab-dot ${dot}`;
@@ -282,11 +284,16 @@
 
   function renderView(rebuild) {
     renderTopbar();
-    const id = view.kind === "session" ? `s:${view.id}` : view.kind === "item" ? `i:${view.key}` : "inbox";
+    const id =
+      view.kind === "session" ? `s:${view.id}` : view.kind === "item" ? `i:${view.key}` : view.kind === "new" ? "new" : "inbox";
     const host = $("r-view");
     if (rebuild || shellFor !== id) {
       shellFor = id;
       host.replaceChildren();
+      // A view built once keeps its parts on the host: they went with the
+      // children, so the next visit builds them again.
+      host._inbox = null;
+      host._new = null;
       host.scrollTop = 0;
       if (view.kind === "session") buildSession(host);
     }
@@ -297,6 +304,7 @@
     }
     if (view.kind === "inbox") renderInbox(host);
     else if (view.kind === "item") renderItem(host);
+    else if (view.kind === "new") renderNew(host);
     else renderSession();
   }
 
@@ -503,8 +511,15 @@
     const typeHint = el("p", "hint r-note", "");
     stashWrap.append(stash, typeHint);
 
-    host.append(err, prompt, box, tools, compose, keys, follow, noteEl, stashWrap);
-    parts = { err, prompt, question, choices, box, scale, age, zoom, keys, noteEl, stash, compose, typeHint };
+    // Running it, as on the desktop: start a stashed one, reload, kill.
+    const life = el("div", "r-life");
+    const start = button("▶ Start session", "primary", () => lifecycle("start"));
+    const reload = button("⟳ Reload", null, () => lifecycle("reload"));
+    const kill = button("✕ Kill", "danger", () => lifecycle("kill"));
+    life.append(start, reload, kill);
+
+    host.append(err, life, prompt, box, tools, compose, keys, follow, noteEl, stashWrap);
+    parts = { err, prompt, question, choices, box, scale, age, zoom, keys, noteEl, stash, compose, typeHint, life, start, reload, kill };
   }
 
   /// The terminal, drawn by the desktop's xterm with the desktop's palette and
@@ -586,6 +601,14 @@
     parts.age.textContent = screen ? `Screen ${wfAgo(screen.at)}` : "";
     parts.zoom.textContent = actualSize ? "Fit width" : "Actual size";
 
+    const row = data && data.sessions.find((x) => x.id === view.id);
+    const may = !!(data && data.allow && data.allow.actions) && !!row && !row.wild_pid;
+    parts.life.classList.toggle("hidden", !may);
+    parts.start.classList.toggle("hidden", !!(row && row.is_running));
+    parts.reload.classList.toggle("hidden", !(row && row.is_running));
+    const killArmed = armed && armed.id === "kill" && Date.now() - armed.at < ARM_MS;
+    parts.kill.textContent = killArmed ? "Tap again to kill" : "✕ Kill";
+    parts.kill.classList.toggle("armed", !!killArmed);
     parts.compose.classList.toggle("hidden", !typing());
     parts.typeHint.textContent = typing()
       ? "Tap the terminal to type into the session — every key goes straight to it."
@@ -648,6 +671,127 @@
         }
       });
     }, 40);
+  }
+
+  /// Start, reload or kill the open session. Killing removes it from the
+  /// list, so it takes a second tap and goes back to the inbox.
+  async function lifecycle(what) {
+    if (what === "kill") {
+      const step = tapButton({ confirm: true }, armed, "kill", Date.now());
+      armed = step.armed;
+      if (step.do === "arm") {
+        renderSession();
+        setTimeout(renderSession, ARM_MS + 50);
+        return;
+      }
+    }
+    const m = current();
+    if (!m) return;
+    note = what === "start" ? "Starting…" : what === "reload" ? "Reloading on the newest binary…" : "Killing…";
+    renderSession();
+    const r = await call(m, sessionPath(what), {}, 20000);
+    if (!r.ok) {
+      sessionError = actionError(r.status);
+      note = "";
+      renderSession();
+      return;
+    }
+    if (what === "kill") {
+      go({ kind: "inbox" });
+    } else {
+      // A fresh watch clears the view's notes; the outcome is said after it.
+      startScreen();
+      note = what === "start" ? "Started — it resumes its conversation." : "Reloaded on the newest binary.";
+      renderSession();
+    }
+    tick();
+  }
+
+  // ── A new session: a folder of that machine, a name, an agent ──────────
+
+  /// The folders the machine's sessions use, most used first — what a new
+  /// session is usually started in.
+  function knownFolders() {
+    const count = new Map();
+    for (const s of (data && data.sessions) || []) {
+      const dir = s.cwd || s.project_path;
+      if (dir) count.set(dir, (count.get(dir) || 0) + 1);
+    }
+    return [...count.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).map(([d]) => d);
+  }
+
+  function renderNew(host) {
+    if (host._new) return;
+    host._new = true;
+    const m = current();
+    const form = el("form", "r-new r-section");
+    form.append(el("div", "section-label", "NEW SESSION"));
+    if (!(data && data.allow && data.allow.actions)) {
+      form.append(el("p", "hint", "Actions are off on that clash: turn on Settings → Remote → Allow actions."));
+      host.append(form);
+      return;
+    }
+    const folders = knownFolders();
+    const pick = el("select");
+    for (const d of folders) {
+      const o = el("option", null, d);
+      o.value = d;
+      pick.append(o);
+    }
+    const other = el("option", null, "Another folder…");
+    other.value = "";
+    pick.append(other);
+    const path = el("input");
+    path.type = "text";
+    path.placeholder = "/Users/you/code/project";
+    path.autocapitalize = "off";
+    path.spellcheck = false;
+    path.value = folders[0] || "";
+    path.classList.toggle("hidden", folders.length > 0);
+    pick.onchange = () => {
+      path.value = pick.value;
+      path.classList.toggle("hidden", !!pick.value);
+      if (!pick.value) path.focus();
+    };
+    const name = el("input");
+    name.type = "text";
+    name.placeholder = "Name (optional)";
+    const agent = el("select");
+    for (const [v, label] of [["claude", "Claude Code"], ["omp", "OMP"], ["hermes", "Hermes"]]) {
+      const o = el("option", null, label);
+      o.value = v;
+      agent.append(o);
+    }
+    const err = el("p", "r-error hidden");
+    const go_ = button("Start session", "primary r-wide", null);
+    go_.type = "submit";
+    form.append(
+      el("label", "r-field", "Folder"),
+      pick,
+      path,
+      el("label", "r-field", "Name"),
+      name,
+      el("label", "r-field", "Agent"),
+      agent,
+      err,
+      go_
+    );
+    form.onsubmit = async (e) => {
+      e.preventDefault();
+      const cwd = (path.value || pick.value || "").trim();
+      if (!cwd || !m) return;
+      go_.disabled = true;
+      const r = await call(m, "/api/sessions", { cwd, name: name.value.trim(), agent: agent.value }, 20000);
+      go_.disabled = false;
+      if (!r.ok) {
+        err.textContent = r.status === 400 ? "That folder can't be used — is it a folder on that machine?" : actionError(r.status);
+        err.classList.remove("hidden");
+        return;
+      }
+      await tick();
+      go({ kind: "session", id: r.body.id });
+    };
+    host.append(form);
   }
 
   async function sendFollowup(ta) {
@@ -808,6 +952,7 @@
   $("r-close").onclick = () => document.body.classList.remove("drawer-open");
   $("r-scrim").onclick = () => document.body.classList.remove("drawer-open");
   $("r-inbox-nav").onclick = () => go({ kind: "inbox" });
+  $("r-new-nav").onclick = () => go({ kind: "new" });
   $("search").addEventListener("input", (e) => {
     sessionQuery = e.target.value;
     renderSidebar();
