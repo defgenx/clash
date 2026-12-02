@@ -76,6 +76,10 @@
   .r-term-tools { display: flex; align-items: center; gap: 8px; margin: 6px 10px 0; font-size: 11px; color: var(--fg-dim); }
   .r-term-tools .spacer { flex: 1; }
   .r-keys { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; margin: 10px 10px 0; }
+  .r-compose { display: flex; gap: 6px; margin: 10px 10px 0; }
+  .r-compose.hidden { display: none; }
+  .r-compose input { flex: 1; min-width: 0; font-size: 16px; padding: 9px 10px; }
+  body.remote .r-compose button { padding: 9px 12px; font-size: 14px; }
   body.remote .r-keys button { padding: 11px 4px; font-size: 13px; }
   /* The desktop's button look (style.css's baseline), finger-sized. */
   .r-wide {

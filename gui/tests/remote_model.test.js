@@ -214,3 +214,17 @@ test("the phone page is the desktop's look: its stylesheet, tokens and component
   assert.match(app, /function applyTheme[\s\S]*?pushRemoteAppearance\(\);\n\}/);
   assert.match(app, /function applyTermOption[\s\S]*?pushRemoteAppearance\(\);/);
 });
+
+test("with typing allowed the key bar is a keyboard: more keys, none waits for a second tap", () => {
+  const { keyBar, typedBatches, KEY_BAR } = require("../dist/remote-model.js");
+  assert.equal(keyBar(false), KEY_BAR);
+  const keys = keyBar(true);
+  assert.ok(keys.every((k) => k.confirm === false));
+  for (const k of ["esc", "tab", "left", "right", "backspace", "ctrl-d"]) assert.ok(keys.some((x) => x.key === k), k);
+  // Every key the bar offers is one the server knows.
+  const rs = require("node:fs").readFileSync(require("node:path").join(__dirname, "..", "..", "src", "application", "remote.rs"), "utf8");
+  for (const k of keys) assert.ok(rs.includes(`"${k.key}" => b`), `${k.key} is not a server key`);
+  assert.deepEqual(typedBatches(["l", "s", "\r"]), ["ls\r"]);
+  assert.deepEqual(typedBatches(["abcdef"], 4), ["abcd", "ef"]);
+  assert.deepEqual(typedBatches([]), []);
+});

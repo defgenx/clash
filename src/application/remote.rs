@@ -439,8 +439,56 @@ pub fn key_bytes(name: &str) -> Option<&'static [u8]> {
         "shift-tab" => b"\x1b[Z",
         "up" => b"\x1b[A",
         "down" => b"\x1b[B",
+        "left" => b"\x1b[D",
+        "right" => b"\x1b[C",
+        "backspace" => b"\x7f",
+        "space" => b" ",
+        "ctrl-d" => b"\x04",
+        "ctrl-l" => b"\x0c",
         _ => return None,
     })
+}
+
+/// The most a device may type in one call (`/input`): a paste, not a file.
+pub const MAX_INPUT_BYTES: usize = 16 * 1024;
+
+/// The longest a screen watch holds its answer, in seconds.
+pub const MAX_WATCH_SECS: u64 = 15;
+
+/// A fingerprint of what a screen shows — its coloured cells (`ansi`) and its
+/// cursor — so a watching device is answered only when the screen changed.
+pub fn screen_hash(ansi: &str, cursor: (u16, u16), cursor_hidden: bool) -> String {
+    let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+    let tail = format!("{}:{}:{}", cursor.0, cursor.1, cursor_hidden);
+    for b in ansi.bytes().chain(tail.bytes()) {
+        hash ^= u64::from(b);
+        hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
+    }
+    format!("{hash:016x}")
+}
+
+/// `?after=<hash>&wait=<secs>` of a screen watch: the hash the device shows
+/// (a hex fingerprint, anything else ignored) and how long to hold the
+/// answer — 10 s by default once there is a hash, at once without one.
+pub fn watch_query(query: &str) -> (Option<String>, u64) {
+    let mut after = None;
+    let mut wait = None;
+    for pair in query.split('&') {
+        match pair.split_once('=') {
+            Some(("after", v))
+                if !v.is_empty() && v.len() <= 32 && v.bytes().all(|b| b.is_ascii_hexdigit()) =>
+            {
+                after = Some(v.to_string());
+            }
+            Some(("wait", v)) => wait = v.parse::<u64>().ok(),
+            _ => {}
+        }
+    }
+    let wait = match after {
+        Some(_) => wait.unwrap_or(10).min(MAX_WATCH_SECS),
+        None => 0,
+    };
+    (after, wait)
 }
 
 /// One option of a numbered prompt on screen.
@@ -551,6 +599,18 @@ pub enum PeerCall {
     Screen {
         session: String,
     },
+    /// The screen once it differs from `after` (its `screen_hash`), held up
+    /// to `wait` seconds.
+    Watch {
+        session: String,
+        after: String,
+        wait: u64,
+    },
+    /// Type `text` into the session (needs the peer's `remote.control`).
+    Input {
+        session: String,
+        text: String,
+    },
     Keys {
         session: String,
         key: String,
@@ -606,6 +666,30 @@ pub fn peer_route(call: &PeerCall) -> Result<(&'static str, String, Option<Strin
     let json = |v: serde_json::Value| Some(v.to_string());
     Ok(match call {
         PeerCall::State => ("GET", "/api/state".into(), None),
+        PeerCall::Watch {
+            session,
+            after,
+            wait,
+        } => (
+            "GET",
+            format!(
+                "/api/sessions/{}/screen?after={}&wait={}",
+                id(session)?,
+                segment(after),
+                (*wait).min(MAX_WATCH_SECS)
+            ),
+            None,
+        ),
+        PeerCall::Input { session, text } => {
+            if text.is_empty() || text.len() > MAX_INPUT_BYTES {
+                return Err("typing is 1 byte to 16 KB at a time".to_string());
+            }
+            (
+                "POST",
+                format!("/api/sessions/{}/input", id(session)?),
+                json(serde_json::json!({ "text": text })),
+            )
+        }
         PeerCall::Screen { session } => (
             "GET",
             format!("/api/sessions/{}/screen", id(session)?),
@@ -695,6 +779,62 @@ mod device_tests {
         assert_eq!(renamed[0].name, "Work phone");
         assert!(rename_device(&left, "2", "  ").is_none());
         assert!(rename_device(&left, "nope", "x").is_none());
+    }
+
+    #[test]
+    fn a_screen_fingerprint_moves_with_its_cells_and_its_cursor() {
+        let a = screen_hash("abc", (1, 2), false);
+        assert_eq!(a, screen_hash("abc", (1, 2), false));
+        assert_ne!(a, screen_hash("abd", (1, 2), false));
+        assert_ne!(a, screen_hash("abc", (1, 3), false));
+        assert_ne!(a, screen_hash("abc", (1, 2), true));
+    }
+
+    #[test]
+    fn a_watch_query_is_read_strictly() {
+        assert_eq!(watch_query("after=0f1e&wait=3"), (Some("0f1e".into()), 3));
+        assert_eq!(watch_query("after=0f1e"), (Some("0f1e".into()), 10));
+        assert_eq!(
+            watch_query("after=0f1e&wait=999"),
+            (Some("0f1e".into()), MAX_WATCH_SECS)
+        );
+        // No hash: answer at once, whatever wait says.
+        assert_eq!(watch_query("wait=9"), (None, 0));
+        assert_eq!(watch_query("after=not-hex&wait=9"), (None, 0));
+        assert_eq!(watch_query(""), (None, 0));
+    }
+
+    #[test]
+    fn a_watch_and_typing_map_to_their_routes() {
+        let (m, p, _) = peer_route(&PeerCall::Watch {
+            session: "s 1".into(),
+            after: "ab".into(),
+            wait: 99,
+        })
+        .unwrap();
+        assert_eq!(
+            (m, p.as_str()),
+            ("GET", "/api/sessions/s%201/screen?after=ab&wait=15")
+        );
+        let (m, p, b) = peer_route(&PeerCall::Input {
+            session: "s1".into(),
+            text: "ls\r".into(),
+        })
+        .unwrap();
+        assert_eq!((m, p.as_str()), ("POST", "/api/sessions/s1/input"));
+        assert_eq!(b.unwrap(), r#"{"text":"ls\r"}"#);
+        assert!(peer_route(&PeerCall::Input {
+            session: "s1".into(),
+            text: String::new()
+        })
+        .is_err());
+        assert!(peer_route(&PeerCall::Input {
+            session: "s1".into(),
+            text: "x".repeat(MAX_INPUT_BYTES + 1)
+        })
+        .is_err());
+        assert_eq!(key_bytes("left"), Some(&b"\x1b[D"[..]));
+        assert!(key_bytes("rm -rf").is_none());
     }
 
     #[test]

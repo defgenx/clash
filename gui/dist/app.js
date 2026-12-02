@@ -9428,6 +9428,11 @@ function openPeerSession(peer, sessionId, title) {
     el.classList.add("mx-session");
     el.innerHTML = "";
     const call = (c) => invoke("peer_call", { url: peer.url, call: { ...c, session: sessionId } });
+    // That clash lets devices type into sessions: the terminal is a keyboard.
+    const typing = () => {
+      const st = machinesStates.get(peer.url);
+      return !!(st && st.state && st.state.allow && st.state.allow.control);
+    };
     const head = document.createElement("div");
     head.className = "mx-session-head";
     head.innerHTML = `<h2>${escapeHtml(title)}</h2><span class="dim">${escapeHtml(peer.name)} · ${escapeHtml(peer.url)}</span>`;
@@ -9468,7 +9473,7 @@ function openPeerSession(peer, sessionId, title) {
         const t = new Terminal({
           cols,
           rows,
-          disableStdin: true,
+          disableStdin: !typing(),
           cursorBlink: false,
           scrollback: 0,
           fontFamily: state.settings.fontFamily,
@@ -9478,6 +9483,8 @@ function openPeerSession(peer, sessionId, title) {
         });
         screenBox.replaceChildren();
         t.open(screenBox);
+        // Keys typed into the terminal go to that clash's session, batched.
+        t.onData((d) => typeIn(d));
         term = { t, cols, rows, ansi: "" };
       }
       if (term.cols !== cols || term.rows !== rows) {
@@ -9509,7 +9516,6 @@ function openPeerSession(peer, sessionId, title) {
       } catch (e) {
         fail(e);
       }
-      setTimeout(poll, 250);
     };
     const render = () => {
       const choices = choiceButtons(screen && screen.prompt);
@@ -9530,7 +9536,7 @@ function openPeerSession(peer, sessionId, title) {
         }
       }
       keys.replaceChildren(
-        ...KEY_BAR.map((k) => {
+        ...keyBar(typing()).map((k) => {
           const id = `key-${k.key}`;
           const b = document.createElement("button");
           b.className = live(id) ? "armed" : "";
@@ -9545,14 +9551,57 @@ function openPeerSession(peer, sessionId, title) {
       else if (!term)
         screenBox.textContent = screen ? screenTail(screen.lines).join("\n") || "Empty screen." : "Loading…";
     };
-    const poll = async () => {
-      try {
-        screen = await call({ call: "screen" });
-        err.hidden = true;
-      } catch (e) {
-        fail(e);
+    let typed = [];
+    let typedTimer = null;
+    let sending = Promise.resolve();
+    const typeIn = (text) => {
+      if (!text || !typing()) return;
+      typed.push(text);
+      if (typedTimer) return;
+      typedTimer = setTimeout(() => {
+        typedTimer = null;
+        const batches = typedBatches(typed);
+        typed = [];
+        sending = sending.then(async () => {
+          for (const t of batches) {
+            try {
+              await call({ call: "input", text: t });
+            } catch (e) {
+              fail(e);
+              return;
+            }
+          }
+        });
+      }, 40);
+    };
+    // The screen, live: each call names the screen already shown and that
+    // clash answers once it changes (or after a few seconds). Reopening the
+    // tab rebuilds it, so the previous build's loop is ended first.
+    if (el._mxStop) el._mxStop();
+    let watching = true;
+    el._mxStop = () => {
+      watching = false;
+    };
+    const nap = (ms) => new Promise((r) => setTimeout(r, ms));
+    const watch = async () => {
+      while (watching && state.open.has(key)) {
+        if (!el.isConnected || document.hidden) {
+          await nap(800);
+          continue;
+        }
+        try {
+          screen = await call(
+            screen && screen.hash ? { call: "watch", after: screen.hash, wait: 3 } : { call: "screen" }
+          );
+          err.hidden = true;
+        } catch (e) {
+          fail(e);
+          await nap(1500);
+        }
+        render();
+        // A clash too old to watch answers at once: pace it like before.
+        if (!(screen && screen.hash)) await nap(1500);
       }
-      render();
     };
     send.onclick = () =>
       busyButton(send, async () => {
@@ -9580,18 +9629,9 @@ function openPeerSession(peer, sessionId, title) {
       } catch (e) {
         fail(e);
       }
-      poll();
     };
     render();
-    poll();
-    // Re-read while the tab exists; a hidden tab skips the call. Reopening
-    // the tab rebuilds it, so the previous build's timer goes first.
-    clearInterval(el._mxTimer);
-    const timer = setInterval(() => {
-      if (!state.open.has(key)) return clearInterval(timer);
-      if (el.isConnected && !document.hidden) poll();
-    }, 1500);
-    el._mxTimer = timer;
+    watch();
   });
 }
 

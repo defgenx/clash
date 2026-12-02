@@ -57,13 +57,15 @@ inbox. The inbox rows are the desktop inbox's own (`attention.js`).
 
 ## Answering a session from your phone
 
-Turn on **Settings → Remote → Allow actions from paired phones**
+Turn on **Settings → Remote → Allow actions from paired devices**
 (`remote.actions`, off by default). Then, on the phone page, tap a session in
 the inbox or the sidebar:
 
-- **Its screen**, re-read every 1.5 s, drawn by the desktop's terminal (xterm)
-  with your terminal palette and font. It is shrunk to the phone's width;
-  *Actual size* shows it at the desktop's size and scrolls sideways.
+- **Its screen, live**, drawn by the desktop's terminal (xterm) with your
+  terminal palette and font. Each request names the screen the phone already
+  shows and the Mac answers as soon as it changes (checked every 150 ms, held
+  up to 12 s), so output appears as it comes. It is shrunk to the phone's
+  width; *Actual size* shows it at the desktop's size and scrolls sideways.
 - **The prompt on it**, when there is one — a permission dialog, a numbered
   question — as one big button per option (`1 · Yes`, `2 · Yes, and don't ask
   again…`, `3 · No…`), with the question above them.
@@ -76,6 +78,20 @@ the inbox or the sidebar:
 Anything that answers, interrupts or stops (an option, Enter, Esc, ⌃C, Stash)
 takes **a second tap** within 3 seconds: the first one arms the button and says
 *Tap again*. Moving the selection goes at once.
+
+### Typing into a session
+
+Turn on **Let paired devices type into sessions** too (`remote.control`, off
+by default, asks to confirm) and the phone is a keyboard on that session:
+
+- **Tap the terminal** and type: every key goes straight to the session,
+  batched a few at a time and in order, as at the desktop's keyboard.
+- **A compose line** for longer text or a paste: *Send* types it as is, *Send
+  ⏎* adds Enter.
+- **A fuller key bar**: Esc, ⇥, ⇧⇥, ↑ ↓ ← →, ⌫, ⏎, ⌃C, ⌃D, ⌃L — none of them
+  waits for a second tap, since you are typing anyway.
+
+The desktop's Machines view does the same for a paired clash that allows it.
 
 With actions off, the page still shows the inbox; tapping a session says the
 actions are off on that clash.
@@ -173,12 +189,14 @@ Settings or by hand in `config.toml`. No restart is needed.
   screen route shows its terminal. Every action route checks the token, then
   the setting, then the session, before it reads or does anything (a source
   test pins the order).
-- **Named keys, never bytes.** The keys route accepts a fixed list — `1`–`9`,
-  `enter`, `esc`, `ctrl-c`, `tab`, `shift-tab`, `up`, `down` — and nothing
-  else, so a stolen token cannot type a command into a shell session. A
+- **Named keys, never bytes — unless you allow typing.** The keys route
+  accepts a fixed list (`1`–`9`, `enter`, `esc`, `ctrl-c`, `ctrl-d`, `ctrl-l`,
+  `tab`, `shift-tab`, the arrows, `backspace`, `space`) and nothing else. A
   follow-up is free text, but it goes through the prompt queue: delivered only
   at the session's idle prompt, as a bracketed paste with control bytes
-  stripped.
+  stripped. Only `remote.control` opens the `input` route, which types any
+  text (16 KB at a time): with it on, a device's token types commands, so
+  unlink a lost device at once.
 - **Plain HTTP.** The server speaks HTTP, not HTTPS. Over Tailscale that is
   fine: the tailnet encrypts and authenticates every packet. On a LAN or
   anything else, the token and the status travel in clear, so prefer Tailscale.
@@ -194,7 +212,8 @@ Settings or by hand in `config.toml`. No restart is needed.
 | `GET /api/appearance` | token | the look the desktop last pushed: `{ theme, light, vars, terminal }` (`{}` before the first) |
 | `GET /api/status` | token | `{ app: "clash", hostname, version, pid, startedAt, now, sessionsRunning, needsYou }` |
 | `GET /api/state` | token | `{ status, sessions, workflows }`, the lists the GUI last built |
-| `GET /api/sessions/{id}/screen` | token + actions | `{ lines, prompt, view }`: the visible rows; `{ question, choices: [{ key, label }] }` when a numbered prompt is on screen (else `null`); and `view`, the screen with its colours (`{ ansi, cols, rows, cursor, cursor_hidden }`, `ansi` = base64 of bytes that redraw it) |
+| `GET /api/sessions/{id}/screen` | token + actions | `{ lines, prompt, view, hash }`: the visible rows; `{ question, choices: [{ key, label }] }` when a numbered prompt is on screen (else `null`); `view`, the screen with its colours (`{ ansi, cols, rows, cursor, cursor_hidden }`, `ansi` = base64 of bytes that redraw it); and `hash`, its fingerprint. With `?after=<hash>&wait=<s>` the answer is held until the screen differs from that one, up to `wait` seconds (10 by default, 15 at most) |
+| `POST /api/sessions/{id}/input` | token + actions + control | `{ "text": "ls\r" }` → 204: typed as is; empty or over 16 KB is 400, typing off is 403 |
 | `POST /api/sessions/{id}/keys` | token + actions | `{ "key": "1" }` → 204; an unknown key is 400 |
 | `POST /api/sessions/{id}/followup` | token + actions | `{ "text": "…" }` → `{ queued }` |
 | `POST /api/sessions/{id}/stash` | token + actions | 204 |
@@ -239,9 +258,6 @@ the GUI's own refresh.
 
 - **Moving a workflow item** from the phone: approving, signing off,
   requesting changes. Decisions can be answered; the stage stays the Mac's.
-- **A live terminal** on the phone (streamed output and free typing); the
-  session view redraws the screen every 1.5 s and answers prompts, but does
-  not stream, and never types free text into a session.
 - **"Not running" vs "asleep"**: an always-on helper (a launchd agent) that
   answers when clash is closed and offers ▶ Start clash.
 - **A native iOS app** with push notifications.

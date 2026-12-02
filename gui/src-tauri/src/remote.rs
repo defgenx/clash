@@ -267,6 +267,12 @@ const LOGO_SVG: &str = include_str!("../../dist/logo.svg");
 
 type Fut<T> = std::pin::Pin<Box<dyn std::future::Future<Output = T> + Send>>;
 type Act<A, T> = std::sync::Arc<dyn Fn(String, A) -> Fut<Result<T, String>> + Send + Sync>;
+/// A watched screen: its text rows, its coloured view and its fingerprint.
+type Watched = (
+    Vec<String>,
+    clash::infrastructure::daemon::protocol::ScreenView,
+    String,
+);
 
 /// What the API serves and does — the GUI's caches and commands in the app,
 /// fixed values in tests.
@@ -279,13 +285,6 @@ struct Source {
     /// Whether the GUI's session list holds this id (a phone acts only on a
     /// session it was shown).
     known: std::sync::Arc<dyn Fn(&str) -> bool + Send + Sync>,
-    screen: Act<
-        (),
-        (
-            Vec<String>,
-            clash::infrastructure::daemon::protocol::ScreenView,
-        ),
-    >,
     /// Whether the GUI's workflow list holds `<project>/<slug>`.
     item_known: std::sync::Arc<dyn Fn(&str) -> bool + Send + Sync>,
     /// Answer decision `.0` of item `<project>/<slug>` with `.1`.
@@ -293,6 +292,13 @@ struct Source {
     keys: Act<&'static [u8], ()>,
     followup: Act<String, usize>,
     stash: Act<(), ()>,
+    /// `remote.control`, read on every call: may a device type freely.
+    control: std::sync::Arc<dyn Fn() -> bool + Send + Sync>,
+    /// The screen once its `screen_hash` differs from `.0` (or at once for
+    /// `None`), held up to `.1` seconds: `(lines, view, hash)`.
+    watch: Act<(Option<String>, u64), Watched>,
+    /// Type these bytes into the session.
+    input: Act<Vec<u8>, ()>,
 }
 
 /// The GUI's own caches: what the frontend was last given, never rebuilt here,
@@ -303,13 +309,52 @@ fn gui_source(app: AppHandle) -> Source {
     let for_state = app.clone();
     let for_actions = app.clone();
     let for_known = app.clone();
-    let for_screen = app.clone();
     let for_keys = app.clone();
     let for_followup = app.clone();
     let for_stash = app.clone();
     let for_items = app.clone();
     let for_decide = app.clone();
+    let for_control = app.clone();
+    let for_input = app.clone();
     Source {
+        control: std::sync::Arc::new(move || {
+            let r = for_control.state::<GuiState>().config.get().remote;
+            r.actions && r.control
+        }),
+        // A connection of its own, so a device watching a screen never
+        // queues behind the desktop's use of the control connection.
+        watch: std::sync::Arc::new(move |id, (after, wait)| {
+            Box::pin(async move {
+                let mut client = clash::infrastructure::daemon::client::DaemonClient::new(
+                    clash::infrastructure::daemon::client::DaemonClient::instance_socket_path(),
+                );
+                client.connect().await.map_err(|e| e.to_string())?;
+                let deadline = std::time::Instant::now()
+                    + std::time::Duration::from_secs(wait.min(core::MAX_WATCH_SECS));
+                loop {
+                    let (lines, view) = client.screen(&id).await.map_err(|e| e.to_string())?;
+                    let hash = core::screen_hash(&view.ansi, view.cursor, view.cursor_hidden);
+                    if after.as_deref() != Some(hash.as_str())
+                        || std::time::Instant::now() >= deadline
+                    {
+                        return Ok((lines, view, hash));
+                    }
+                    tokio::time::sleep(std::time::Duration::from_millis(150)).await;
+                }
+            })
+        }),
+        input: std::sync::Arc::new(move |id, bytes| {
+            let app = for_input.clone();
+            Box::pin(async move {
+                let state = app.state::<GuiState>();
+                let mut control = state.control.lock().await;
+                crate::ensure_connected(&mut control).await;
+                control
+                    .send_input(&id, &bytes)
+                    .await
+                    .map_err(|e| e.to_string())
+            })
+        }),
         item_known: std::sync::Arc::new(move |key| {
             for_items
                 .state::<GuiState>()
@@ -345,15 +390,6 @@ fn gui_source(app: AppHandle) -> Source {
                 .iter()
                 .any(|s| s.id == id)
         }),
-        screen: std::sync::Arc::new(move |id, ()| {
-            let app = for_screen.clone();
-            Box::pin(async move {
-                let state = app.state::<GuiState>();
-                let mut control = state.control.lock().await;
-                crate::ensure_connected(&mut control).await;
-                control.screen(&id).await.map_err(|e| e.to_string())
-            })
-        }),
         keys: std::sync::Arc::new(move |id, bytes| {
             let app = for_keys.clone();
             Box::pin(async move {
@@ -377,10 +413,13 @@ fn gui_source(app: AppHandle) -> Source {
         status: std::sync::Arc::new(move || status_now(&app)),
         state: std::sync::Arc::new(move || {
             let state = for_state.state::<GuiState>();
+            let remote = state.config.get().remote;
             serde_json::json!({
                 "status": status_now(&for_state),
                 "sessions": *state.previous.lock().unwrap(),
                 "workflows": *state.last_workflows.lock().unwrap(),
+                // What this device may do, so the page offers only that.
+                "allow": { "actions": remote.actions, "control": remote.actions && remote.control },
             })
         }),
     }
@@ -430,6 +469,10 @@ fn router(source: Source) -> Router {
             get(api_screen).options(preflight),
         )
         .route("/api/sessions/{id}/keys", post(api_keys).options(preflight))
+        .route(
+            "/api/sessions/{id}/input",
+            post(api_input).options(preflight),
+        )
         .route(
             "/api/sessions/{id}/followup",
             post(api_followup).options(preflight),
@@ -606,23 +649,61 @@ fn failed(e: String) -> Response {
     cors((StatusCode::BAD_GATEWAY, e).into_response())
 }
 
-/// A session's visible screen, and the numbered prompt on it if any.
+/// A session's visible screen, the numbered prompt on it if any, and its
+/// fingerprint. With `?after=<hash>` the answer is held until the screen
+/// changes (or `wait` seconds pass), so a device sees output as it comes.
 async fn api_screen(
     AxState(src): AxState<Source>,
     AxPath(id): AxPath<String>,
+    axum::extract::RawQuery(query): axum::extract::RawQuery,
     headers: HeaderMap,
 ) -> Response {
     if let Some(r) = refuse(&src, &headers, Target::Session(&id)) {
         return r;
     }
-    match (src.screen)(id, ()).await {
-        Ok((lines, view)) => {
+    let (after, wait) = core::watch_query(query.as_deref().unwrap_or(""));
+    match (src.watch)(id, (after, wait)).await {
+        Ok((lines, view, hash)) => {
             let prompt = core::screen_prompt(&lines);
             cors(
-                axum::Json(serde_json::json!({ "lines": lines, "prompt": prompt, "view": view }))
+                axum::Json(serde_json::json!({ "lines": lines, "prompt": prompt, "view": view, "hash": hash }))
                     .into_response(),
             )
         }
+        Err(e) => failed(e),
+    }
+}
+
+#[derive(serde::Deserialize)]
+struct InputBody {
+    text: String,
+}
+
+/// Type text into the session, as at the desktop's keyboard. Needs
+/// `remote.control` on top of the actions every route needs.
+async fn api_input(
+    AxState(src): AxState<Source>,
+    AxPath(id): AxPath<String>,
+    headers: HeaderMap,
+    axum::Json(body): axum::Json<InputBody>,
+) -> Response {
+    if let Some(r) = refuse(&src, &headers, Target::Session(&id)) {
+        return r;
+    }
+    if !(src.control)() {
+        return cors(
+            (
+                StatusCode::FORBIDDEN,
+                "typing is off on this clash (Settings → Remote → Let paired devices type into sessions)",
+            )
+                .into_response(),
+        );
+    }
+    if body.text.is_empty() || body.text.len() > core::MAX_INPUT_BYTES {
+        return cors((StatusCode::BAD_REQUEST, "1 byte to 16 KB at a time").into_response());
+    }
+    match (src.input)(id, body.text.into_bytes()).await {
+        Ok(()) => cors(StatusCode::NO_CONTENT.into_response()),
         Err(e) => failed(e),
     }
 }
@@ -1242,14 +1323,26 @@ mod tests {
             state: Arc::new(|| serde_json::json!({})),
             actions: Arc::new(move || on),
             known: Arc::new(|id| id == "s1"),
-            screen: Arc::new(|_, ()| {
-                Box::pin(async {
+            watch: Arc::new(|_, (after, _)| {
+                Box::pin(async move {
                     let view = clash::infrastructure::daemon::protocol::ScreenView {
                         ansi: "G1tI".into(),
                         cols: 80,
                         rows: 24,
                         ..Default::default()
                     };
+                    let hash = core::screen_hash(&view.ansi, view.cursor, view.cursor_hidden);
+                    // A device that already shows this screen sees the change
+                    // the test makes up: the cursor moved.
+                    let view = if after.as_deref() == Some(hash.as_str()) {
+                        clash::infrastructure::daemon::protocol::ScreenView {
+                            cursor: (1, 0),
+                            ..view
+                        }
+                    } else {
+                        view
+                    };
+                    let hash = core::screen_hash(&view.ansi, view.cursor, view.cursor_hidden);
                     Ok((
                         vec![
                             "Do you want to proceed?".to_string(),
@@ -1257,8 +1350,16 @@ mod tests {
                             "  2. No".to_string(),
                         ],
                         view,
+                        hash,
                     ))
                 })
+            }),
+            control: Arc::new(move || on),
+            input: Arc::new(|id, bytes| {
+                LOG.lock()
+                    .unwrap()
+                    .push(format!("input {id} {}", String::from_utf8_lossy(&bytes)));
+                Box::pin(async { Ok(()) })
             }),
             item_known: Arc::new(|key| key == "proj/item"),
             decide: Arc::new(|key, (id, answer)| {
@@ -1347,6 +1448,59 @@ mod tests {
         }
         assert_eq!(http_get(&base, "/api/status", &lost).await.unwrap().0, 401);
         assert_eq!(http_get(&base, "/api/status", &kept).await.unwrap().0, 200);
+    }
+
+    /// Typing needs `remote.control` on top of actions; a watch that already
+    /// shows the screen gets the changed one, with a new fingerprint.
+    #[tokio::test]
+    async fn typing_needs_its_own_switch_and_a_watch_returns_what_changed() {
+        let token = core::encode_token(&[7; core::TOKEN_BYTES]);
+        pair_for_tests(&token);
+        let off = serve(test_actions(false)).await;
+        let body = r#"{"text":"ls\r"}"#;
+        assert_eq!(
+            raw(&off, "POST", "/api/sessions/s1/input", &token, body)
+                .await
+                .0,
+            403
+        );
+        let on = serve(test_actions(true)).await;
+        assert_eq!(
+            raw(&on, "POST", "/api/sessions/s1/input", &token, body)
+                .await
+                .0,
+            204
+        );
+        assert_eq!(
+            raw(
+                &on,
+                "POST",
+                "/api/sessions/s1/input",
+                &token,
+                r#"{"text":""}"#
+            )
+            .await
+            .0,
+            400
+        );
+        assert_eq!(
+            raw(&on, "POST", "/api/sessions/zz/input", &token, body)
+                .await
+                .0,
+            404
+        );
+
+        let (code, first) = raw(&on, "GET", "/api/sessions/s1/screen", &token, "").await;
+        assert_eq!(code, 200);
+        let first: serde_json::Value =
+            serde_json::from_str(first.split("\r\n\r\n").last().unwrap()).unwrap();
+        let hash = first["hash"].as_str().unwrap().to_string();
+        let path = format!("/api/sessions/s1/screen?after={hash}&wait=1");
+        let (code, next) = raw(&on, "GET", &path, &token, "").await;
+        assert_eq!(code, 200);
+        let next: serde_json::Value =
+            serde_json::from_str(next.split("\r\n\r\n").last().unwrap()).unwrap();
+        assert_ne!(next["hash"], first["hash"]);
     }
 
     /// Pair one device holding `token` (the device list is process-wide, so

@@ -208,6 +208,46 @@
     { key: "ctrl-c", label: "⌃C", confirm: true },
   ];
 
+  /// The key bar of a session. With typing allowed (`remote.control`) the
+  /// device is a keyboard: every key goes at once, and the bar carries the
+  /// keys a phone keyboard lacks. Without it, the named keys only, and the
+  /// ones that answer or interrupt take a second tap.
+  function keyBar(control) {
+    if (!control) return KEY_BAR;
+    return [
+      { key: "esc", label: "Esc" },
+      { key: "tab", label: "⇥" },
+      { key: "shift-tab", label: "⇧⇥" },
+      { key: "up", label: "↑" },
+      { key: "down", label: "↓" },
+      { key: "left", label: "←" },
+      { key: "right", label: "→" },
+      { key: "backspace", label: "⌫" },
+      { key: "enter", label: "⏎" },
+      { key: "ctrl-c", label: "⌃C" },
+      { key: "ctrl-d", label: "⌃D" },
+      { key: "ctrl-l", label: "⌃L" },
+    ].map((k) => ({ ...k, confirm: false }));
+  }
+
+  /// What typing in the terminal sends, batched: keystrokes typed within a
+  /// moment of each other go in one call, never more than the server takes.
+  function typedBatches(chunks, max = 16 * 1024) {
+    const out = [];
+    let cur = "";
+    for (const c of chunks) {
+      for (const ch of c) {
+        if (cur.length + ch.length > max) {
+          out.push(cur);
+          cur = "";
+        }
+        cur += ch;
+      }
+    }
+    if (cur) out.push(cur);
+    return out;
+  }
+
   /// One big button per option of the prompt on screen; every one answers,
   /// so every one takes a second tap.
   function choiceButtons(prompt) {
@@ -279,6 +319,8 @@
     KEY_BAR,
     ARM_MS,
     choiceButtons,
+    keyBar,
+    typedBatches,
     tapButton,
     actionError,
     screenTail,

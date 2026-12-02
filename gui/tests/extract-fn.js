@@ -60,6 +60,11 @@ function stubEl(tag = "div") {
         return (_pos, html) => {
           t.__html = `${t.__html || ""}${html}`;
         };
+      if (p === "replaceChildren")
+        return (...cs) => {
+          t.children.length = 0;
+          t.children.push(...cs);
+        };
       if (p === "appendChild" || p === "append")
         return (...cs) => {
           t.children.push(...cs);
@@ -75,7 +80,6 @@ function stubEl(tag = "div") {
           "setSelectionRange",
           "dispatchEvent",
           "insertBefore",
-          "replaceChildren",
           "select",
         ].includes(p)
       )

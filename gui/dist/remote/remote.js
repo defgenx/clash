@@ -39,9 +39,9 @@
 
   const current = () => machines.find((x) => x.url === selected);
 
-  async function call(machine, path, body) {
+  async function call(machine, path, body, timeoutMs = 4000) {
     const ctl = new AbortController();
-    const timer = setTimeout(() => ctl.abort(), 4000);
+    const timer = setTimeout(() => ctl.abort(), timeoutMs);
     try {
       const headers = { Authorization: `Bearer ${machine.token}` };
       if (body !== undefined) headers["Content-Type"] = "application/json";
@@ -79,7 +79,13 @@
       return;
     }
     polls.set(m.url, recordPoll(polls.get(m.url), { ok: true, status: r.body.status }, Date.now()));
-    data = { url: m.url, sessions: r.body.sessions || [], workflows: r.body.workflows || [], at: Date.now() };
+    data = {
+      url: m.url,
+      sessions: r.body.sessions || [],
+      workflows: r.body.workflows || [],
+      allow: r.body.allow || { actions: false, control: false },
+      at: Date.now(),
+    };
   }
 
   async function tick() {
@@ -364,50 +370,71 @@
 
   // ── A session: its terminal, its prompt, keys, a follow-up, stash ──────
 
-  let screen = null; // { lines, prompt, view, at }
+  let screen = null; // { lines, prompt, view, hash, at }
   let sessionError = "";
   let armed = null; // { id, at } — the button waiting for its second tap
-  let screenTimer = null;
+  let watchSeq = 0; // bumps to end the running screen watch
   let term = null; // { t, cols, rows, ansi, box, scale }
   let actualSize = false;
   let note = "";
 
   const sessionPath = (what) => `/api/sessions/${encodeURIComponent(view.id)}/${what}`;
 
+  // May this device type freely into sessions (the machine's
+  // `remote.control`)? Then the terminal is a keyboard.
+  const typing = () => !!(data && data.allow && data.allow.control);
+
   function startScreen() {
     screen = null;
     sessionError = "";
     armed = null;
     note = "";
-    pollScreen();
-    clearInterval(screenTimer);
-    screenTimer = setInterval(pollScreen, SCREEN_POLL_MS);
+    watchSeq += 1;
+    watchScreen(watchSeq);
   }
 
   function stopScreen() {
-    clearInterval(screenTimer);
-    screenTimer = null;
+    watchSeq += 1;
     dropTerminal();
+  }
+
+  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+  /// The screen, live: each request names the screen already shown and the
+  /// machine answers as soon as it changes (or after a few seconds), so
+  /// output appears as it comes. One loop per open session view.
+  async function watchScreen(seq) {
+    while (seq === watchSeq && view.kind === "session") {
+      if (document.visibilityState !== "visible") {
+        await sleep(800);
+        continue;
+      }
+      const m = current();
+      if (!m) return;
+      const id = view.id;
+      const after = screen && screen.hash ? `?after=${screen.hash}&wait=12` : "";
+      const r = await call(m, sessionPath("screen") + after, undefined, 16000);
+      if (seq !== watchSeq || view.kind !== "session" || view.id !== id) return;
+      if (r.ok) {
+        screen = {
+          lines: r.body.lines || [],
+          prompt: r.body.prompt || null,
+          view: r.body.view || null,
+          hash: r.body.hash || "",
+          at: Date.now(),
+        };
+        sessionError = "";
+      } else {
+        sessionError = actionError(r.status);
+      }
+      renderSession();
+      if (!r.ok) await sleep(1500);
+    }
   }
 
   function dropTerminal() {
     if (term) term.t.dispose();
     term = null;
-  }
-
-  async function pollScreen() {
-    const m = current();
-    if (!m || view.kind !== "session" || document.visibilityState !== "visible") return;
-    const id = view.id;
-    const r = await call(m, sessionPath("screen"));
-    if (view.kind !== "session" || view.id !== id) return;
-    if (r.ok) {
-      screen = { lines: r.body.lines || [], prompt: r.body.prompt || null, view: r.body.view || null, at: Date.now() };
-      sessionError = "";
-    } else {
-      sessionError = actionError(r.status);
-    }
-    renderSession();
   }
 
   let parts = null; // the session view's DOM
@@ -447,12 +474,37 @@
     follow.append(free, send);
     const noteEl = el("p", "hint r-note");
 
+    // Typing allowed: a line to compose longer text or paste, sent as is.
+    const compose = el("form", "r-compose hidden");
+    const line = el("input");
+    line.type = "text";
+    line.placeholder = "Type, then send — or tap the terminal";
+    line.autocapitalize = "off";
+    line.autocomplete = "off";
+    line.spellcheck = false;
+    const sendEnter = button("Send ⏎", "primary", null);
+    sendEnter.type = "submit";
+    const sendBare = button("Send", null, () => {
+      typeIntoSession(line.value);
+      line.value = "";
+    });
+    compose.append(line, sendBare, sendEnter);
+    compose.onsubmit = (e) => {
+      e.preventDefault();
+      typeIntoSession(`${line.value}\r`);
+      line.value = "";
+    };
+    box.onclick = () => {
+      if (term && typing()) term.t.focus();
+    };
+
     const stash = button("Stash session", "danger r-wide", () => stashNow());
     const stashWrap = el("section", "r-section");
-    stashWrap.append(stash, el("p", "hint r-note", "Anything that answers, interrupts or stashes takes a second tap."));
+    const typeHint = el("p", "hint r-note", "");
+    stashWrap.append(stash, typeHint);
 
-    host.append(err, prompt, box, tools, keys, follow, noteEl, stashWrap);
-    parts = { err, prompt, question, choices, box, scale, age, zoom, keys, noteEl, stash };
+    host.append(err, prompt, box, tools, compose, keys, follow, noteEl, stashWrap);
+    parts = { err, prompt, question, choices, box, scale, age, zoom, keys, noteEl, stash, compose, typeHint };
   }
 
   /// The terminal, drawn by the desktop's xterm with the desktop's palette and
@@ -465,7 +517,7 @@
       const t = new Terminal({
         cols,
         rows: rowsN,
-        disableStdin: true,
+        disableStdin: !typing(),
         cursorBlink: false,
         scrollback: 0,
         // The Mac's font first; a phone may not have it under that name.
@@ -478,6 +530,8 @@
       });
       parts.scale.replaceChildren();
       t.open(parts.scale);
+      // The phone's keyboard, straight into the session.
+      t.onData(typeIntoSession);
       parts.box.style.background = (termLook && termLook.theme && termLook.theme.background) || "";
       term = { t, cols, rows: rowsN, ansi: "" };
     }
@@ -521,7 +575,7 @@
       ...choices.map((c) => {
         const id = `choice-${c.key}`;
         const live = armed && armed.id === id && Date.now() - armed.at < ARM_MS;
-        const b = button("", `wf-decision-option${live ? " armed" : ""}`, () => press(c, id));
+        const b = button("", `wf-decision-option${live ? " armed" : ""}`, () => press(typing() ? { ...c, confirm: false } : c, id));
         b.append(el("span", "wf-decision-key", c.key), el("span", "wf-decision-option-text", live ? `Tap again: ${c.label.replace(/^\d · /, "")}` : c.label.replace(/^\d · /, "")));
         return b;
       })
@@ -532,8 +586,12 @@
     parts.age.textContent = screen ? `Screen ${wfAgo(screen.at)}` : "";
     parts.zoom.textContent = actualSize ? "Fit width" : "Actual size";
 
+    parts.compose.classList.toggle("hidden", !typing());
+    parts.typeHint.textContent = typing()
+      ? "Tap the terminal to type into the session — every key goes straight to it."
+      : "Anything that answers, interrupts or stashes takes a second tap.";
     parts.keys.replaceChildren(
-      ...KEY_BAR.map((k) => {
+      ...keyBar(typing()).map((k) => {
         const id = `key-${k.key}`;
         const live = armed && armed.id === id && Date.now() - armed.at < ARM_MS;
         return button(live ? `Tap again: ${k.label}` : k.label, live ? "armed" : null, () => press(k, id));
@@ -560,7 +618,36 @@
     const r = await call(m, sessionPath("keys"), { key: b.key });
     sessionError = r.ok ? "" : actionError(r.status);
     renderSession();
-    setTimeout(pollScreen, 250);
+  }
+
+  // What the terminal was typed, sent in small batches: keystrokes a moment
+  // apart go in one call, in order.
+  let typed = [];
+  let typedTimer = null;
+  let sending = Promise.resolve();
+  function typeIntoSession(text) {
+    if (!text || !typing()) return;
+    typed.push(text);
+    if (typedTimer) return;
+    typedTimer = setTimeout(() => {
+      typedTimer = null;
+      const batches = typedBatches(typed);
+      typed = [];
+      const m = current();
+      if (!m || view.kind !== "session") return;
+      const path = sessionPath("input");
+      // Chained, so batches never overtake one another.
+      sending = sending.then(async () => {
+        for (const text of batches) {
+          const r = await call(m, path, { text });
+          if (!r.ok) {
+            sessionError = actionError(r.status);
+            renderSession();
+            return;
+          }
+        }
+      });
+    }, 40);
   }
 
   async function sendFollowup(ta) {
@@ -751,7 +838,7 @@
   document.addEventListener("visibilitychange", () => {
     if (document.visibilityState !== "visible") return;
     tick();
-    if (view.kind === "session") pollScreen();
+    if (view.kind === "session") startScreen();
   });
   if (!machines.length) document.body.classList.add("drawer-open");
 })();

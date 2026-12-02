@@ -31,9 +31,12 @@ function sandbox(replies) {
     TERM_THEME: {},
     setInterval: () => 0,
     clearInterval: () => {},
-    setTimeout,
+    // A pause (the watch loop's) never ends in the test: the loop parks
+    // after its first round instead of keeping the process alive.
+    setTimeout: (f, ms) => (ms > 300 ? 0 : setTimeout(f, ms)),
     openViewTab: (key, name, build) => {
       const el = stubEl();
+      el.isConnected = true; // on screen: the screen watch runs
       opened.set(key, { name, el });
       sb.state.open.set(key, { el });
       build(el);
@@ -122,4 +125,27 @@ test("the Machines view names calls, never paths or tokens", () => {
   assert.doesNotMatch(section, /\/api\//, "no route is spelled in the webview");
   // The model's own `token: ""` placeholder is the only token in the section.
   assert.doesNotMatch(section, /token:\s*(?!"")\S/, "no token is passed");
+});
+
+test("the screen is watched live, and typing goes in when that clash allows it", async () => {
+  let n = 0;
+  const { sb, calls, opened } = sandbox({
+    screen: { lines: ["$"], hash: "aa", view: null },
+    watch: () => (n++ === 0 ? { lines: ["$ ls"], hash: "bb", view: null } : new Promise(() => {})),
+    input: null,
+  });
+  sb.machinesStates.set(peer.url, { state: { allow: { actions: true, control: true } } });
+  sb.openPeerSession(peer, "s1", "shell");
+  for (let i = 0; i < 5; i++) await tick();
+  const kinds = calls.map((c) => c[1].call.call);
+  assert.equal(JSON.stringify(kinds.slice(0, 2)), JSON.stringify(["screen", "watch"]));
+  const watch = calls.find((c) => c[1].call.call === "watch")[1].call;
+  assert.equal(watch.after, "aa", "the watch names the screen already shown");
+  // With typing allowed the key bar is the keyboard one, and keys go at once.
+  const el = opened.get(`view:peer:${peer.url}#s1`).el;
+  const left = find(el, (e) => e.textContent === "←");
+  assert.ok(left, "the keyboard key bar is shown");
+  left.onclick();
+  await tick();
+  assert.ok(calls.some((c) => c[1].call.call === "keys" && c[1].call.key === "left"));
 });
