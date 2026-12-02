@@ -20,16 +20,33 @@ const status = (extra = {}) => ({
   ...extra,
 });
 
-test("a pairing link yields the origin and token, nothing else", () => {
-  assert.equal(m.pairingToken(`#token=${TOKEN}`), TOKEN);
-  assert.equal(m.pairingToken(`#x=1&token=${TOKEN.toUpperCase()}`), TOKEN);
-  assert.equal(m.pairingToken("#token=abc"), null);
-  assert.deepEqual(m.parsePairingLink(` http://100.64.1.2:7878/remote/#token=${TOKEN} `), {
-    url: "http://100.64.1.2:7878",
-    token: TOKEN,
-  });
-  assert.equal(m.parsePairingLink(`ftp://h/#token=${TOKEN}`), null);
-  assert.equal(m.parsePairingLink("not a url"), null);
+test("an address says who can reach it", () => {
+  assert.equal(m.reachOf("http://127.0.0.1:7878/remote/"), "this-mac");
+  assert.equal(m.reachOf("http://[::1]:9/remote/"), "this-mac");
+  assert.equal(m.reachOf("http://100.70.1.2:7878/remote/"), "tailnet");
+  assert.equal(m.reachOf("http://mac.tail1234.ts.net:7878/"), "tailnet");
+  assert.equal(m.reachOf("http://100.200.1.2:7878/"), "network", "outside 100.64/10");
+  assert.equal(m.reachOf("http://192.168.1.5:7878/remote/"), "network");
+  assert.equal(m.reachOf("http://mac.local:7878/remote/"), "network");
+});
+
+test("a peer's terminal size is bounded before xterm allocates it", () => {
+  assert.deepEqual(m.termSize({ cols: 120, rows: 40 }), { cols: 120, rows: 40 });
+  assert.deepEqual(m.termSize({ cols: 1e9, rows: 1e9 }), { cols: 500, rows: 300 });
+  assert.deepEqual(m.termSize({ cols: "80", rows: -3 }), { cols: 80, rows: 24 });
+  assert.deepEqual(m.termSize(null), { cols: 80, rows: 24 });
+});
+
+test("pairing goes by address and code, the way the Rust side reads them", () => {
+  assert.equal(m.parseOrigin("100.64.1.2:7878"), "http://100.64.1.2:7878");
+  assert.equal(m.parseOrigin(" http://mac.tail.ts.net:7878/remote/#x "), "http://mac.tail.ts.net:7878");
+  assert.equal(m.parseOrigin("https://h"), "https://h");
+  assert.equal(m.parseOrigin("ftp://h"), null);
+  assert.equal(m.parseOrigin("http://u:p@h:1"), null);
+  assert.equal(m.parseOrigin(""), null);
+  assert.equal(m.pairCode("424 242"), "424242");
+  assert.equal(m.pairCode("42-42-42"), "424242");
+  assert.equal(m.showCode("424242"), "424 242");
 });
 
 test("instances: local first and never stored, remote one per origin", () => {
@@ -57,6 +74,22 @@ test("instances: local first and never stored, remote one per origin", () => {
   const broken = { getItem: () => { throw new Error("denied"); }, setItem: () => { throw new Error("denied"); } };
   assert.deepEqual(m.loadInstances(broken), []);
   assert.equal(m.saveInstances(broken, list), false);
+});
+
+test("a peer's status is untrusted: its numbers stay numbers", () => {
+  const inst = { kind: "remote", name: "b", url: "http://b:1", token: TOKEN };
+  const evil = '<img src=x onerror="alert(1)">';
+  const p = m.recordPoll(
+    null,
+    { ok: true, status: status({ needsYou: evil, sessionsRunning: evil, startedAt: evil, now: {}, version: "9".repeat(80) }) },
+    1,
+  );
+  const v = m.instanceView(inst, p, 1);
+  assert.equal(v.needsYou, 0);
+  assert.equal(typeof v.needsYou, "number");
+  assert.equal(v.facts[2], "0 sessions running");
+  assert.ok(v.facts[0].length <= 33, "a version string is bounded");
+  assert.ok(!v.facts.join(" ").includes("<"));
 });
 
 test("connected, reconnecting, unreachable — from the polls alone", () => {
@@ -109,7 +142,7 @@ test("the browser branch publishes every name the GUI and the phone page use", (
   const page = fs.readFileSync(path.join(dist, "remote", "remote.js"), "utf8");
   for (const name of [
     "REMOTE_POLL_MS",
-    "parsePairingLink",
+    "parseOrigin",
     "localInstance",
     "instanceKey",
     "orderInstances",
@@ -119,7 +152,7 @@ test("the browser branch publishes every name the GUI and the phone page use", (
     assert.ok(name in win, `${name} must be on window`);
     assert.ok(app.includes(name), `app.js is expected to use ${name}`);
   }
-  for (const name of ["pairingToken", "addInstance", "removeInstance", "loadInstances", "saveInstances", "recordPoll", "instanceView", "connectionIndicator", "lookVars", "fitScale", "sessionSections"]) {
+  for (const name of ["termSize", "addInstance", "removeInstance", "loadInstances", "saveInstances", "recordPoll", "instanceView", "connectionIndicator", "lookVars", "fitScale", "sessionSections"]) {
     assert.ok(name in win, `${name} must be on window`);
     assert.ok(page.includes(name), `remote.js is expected to use ${name}`);
   }

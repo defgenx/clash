@@ -4932,11 +4932,14 @@ function kv(k, v, id = "") {
   }>${escapeHtml(v || "—")}</span></div>`;
 }
 
+// Quotes too: the result also lands inside attribute values.
 function escapeHtml(s) {
   return String(s)
     .replaceAll("&", "&amp;")
     .replaceAll("<", "&lt;")
-    .replaceAll(">", "&gt;");
+    .replaceAll(">", "&gt;")
+    .replaceAll('"', "&quot;")
+    .replaceAll("'", "&#39;");
 }
 
 // Render markdown into an element. DOMPurify is load-bearing, not cosmetic:
@@ -9265,30 +9268,45 @@ function buildMachinesView(el) {
   head.innerHTML =
     "<h2>Machines</h2>" +
     "<p class='hint'>This clash and the clash instances paired with it — whether each one is running, its sessions and what waits on you there. Open a paired clash's session to answer it, or its item to answer a decision (that clash must allow actions: Settings → Remote).</p>";
+  // Pairing like a TV: the other clash shows a code (its Settings → Remote →
+  // Pair a new device); type its address and that code here.
   const form = document.createElement("form");
   form.className = "mx-pair";
   const input = document.createElement("input");
   input.type = "text";
-  input.placeholder = "Paste a pairing link from another clash (Settings → Remote)";
+  input.placeholder = "Address of the other clash (100.64.1.2:7878)";
   input.autocomplete = "off";
   input.spellcheck = false;
+  const code = document.createElement("input");
+  code.type = "text";
+  code.inputMode = "numeric";
+  code.placeholder = "Code";
+  code.autocomplete = "one-time-code";
+  code.className = "mx-pair-code";
   const add = document.createElement("button");
   add.type = "submit";
   add.textContent = "Pair";
-  form.append(input, add);
+  form.append(input, code, add);
   form.onsubmit = async (e) => {
     e.preventDefault();
-    if (!parsePairingLink(input.value)) {
-      flashToast("That is not a clash pairing link (it ends in #token=…)");
+    if (!parseOrigin(input.value)) {
+      flashToast("Type the other clash's address, as its Settings → Remote shows it");
       return;
     }
-    try {
-      machinesPeers = await invoke("add_remote_peer", { link: input.value.trim() });
-      input.value = "";
-      pollMachines();
-    } catch (err) {
-      uiAlert(`Pairing failed: ${err}`);
+    if (pairCode(code.value).length !== 6) {
+      flashToast("Type the 6-digit code the other clash shows");
+      return;
     }
+    await busyButton(add, async () => {
+      try {
+        machinesPeers = await invoke("pair_remote_peer", { address: input.value.trim(), code: code.value });
+        input.value = "";
+        code.value = "";
+        pollMachines();
+      } catch (err) {
+        uiAlert(`Pairing failed: ${err}`);
+      }
+    });
   };
   head.appendChild(form);
   const list = document.createElement("div");
@@ -9351,7 +9369,7 @@ function renderMachines(el) {
       `<div class="mx-top"><span class="mx-name">${escapeHtml(v.name)}</span>` +
       `<span class="wf-chip ${chip}">${escapeHtml(v.kind === "local" ? "this clash" : v.state)}</span>` +
       (v.needsYou != null
-        ? `<span class="mx-needs${v.needsYou ? " hot" : ""}">${v.needsYou} need you</span>`
+        ? `<span class="mx-needs${v.needsYou ? " hot" : ""}">${Number(v.needsYou) || 0} need you</span>`
         : "") +
       `</div><div class="mx-detail">${escapeHtml(v.detail)}</div>` +
       (v.facts.length ? `<div class="mx-facts">${escapeHtml(v.facts.join(" · "))}</div>` : "") +
@@ -9467,8 +9485,7 @@ function openPeerSession(peer, sessionId, title) {
     };
     const paint = (v) => {
       if (!v || !v.ansi || typeof Terminal === "undefined") return;
-      const cols = v.cols || 80;
-      const rows = v.rows || 24;
+      const { cols, rows } = termSize(v);
       if (!term) {
         const t = new Terminal({
           cols,
@@ -21634,7 +21651,7 @@ function renderRemoteInfo(info) {
   $("remote-status").textContent = info.error
     ? `Not serving: ${info.error}`
     : info.listening
-      ? `Serving on ${info.listening}. Pair a device below: scan its QR code with the phone, or paste its link in another clash's Machines view.`
+      ? `Serving on ${info.listening}. Pair a device below: it opens this page and types the code shown here.`
       : "Off.";
   $("remote-pair").disabled = !info.listening;
   const choices = $("remote-choices");
@@ -21661,7 +21678,20 @@ async function setRemote(patch) {
 }
 $("set-remote-enabled").addEventListener("change", () => setRemote({ enabled: $("set-remote-enabled").checked }));
 $("set-remote-bind").addEventListener("change", () => setRemote({ bind: $("set-remote-bind").value }));
-$("set-remote-actions").addEventListener("change", () => setRemote({ actions: $("set-remote-actions").checked }));
+$("set-remote-actions").addEventListener("change", async () => {
+  const on = $("set-remote-actions").checked;
+  if (
+    on &&
+    !(await uiConfirm(
+      "Allow actions from paired devices? A paired device can then start sessions in your folders, send them prompts and answer their permission prompts — agents that run commands as you. Unlink a device as soon as you lose it.",
+      "Allow actions"
+    ))
+  ) {
+    $("set-remote-actions").checked = false;
+    return;
+  }
+  setRemote({ actions: on });
+});
 $("set-remote-control").addEventListener("change", async () => {
   const on = $("set-remote-control").checked;
   if (
@@ -21734,30 +21764,74 @@ function renderRemoteDevices(devices) {
   }
 }
 
-let remotePairingUrl = "";
-$("remote-pair").onclick = async () => {
-  const name = await uiPrompt("Name the device you are pairing (it shows in the device list)", "iPhone");
-  if (name === null) return;
+/// Pairing like a TV: this Mac shows a 6-digit code for two minutes and the
+/// device types it. The QR code and address carry no secret. While the
+/// window is open the panel watches the device list to say who paired.
+let remotePairing = null; // { url, expiresAt, known: Set<id>, timer }
+function closePairingPanel() {
+  if (remotePairing) clearInterval(remotePairing.timer);
+  remotePairing = null;
+  $("remote-code").textContent = "";
+  $("remote-qr").innerHTML = "";
+  $("remote-pairing").hidden = true;
+}
+async function watchPairing() {
+  const p = remotePairing;
+  if (!p) return;
+  let info;
   try {
-    const p = await invoke("pair_remote_device", { name });
+    info = await invoke("get_remote_info");
+  } catch (_) {
+    return;
+  }
+  if (remotePairing !== p) return;
+  renderRemoteInfo(info);
+  const fresh = (info.devices || []).find((d) => !p.known.has(d.id));
+  const state = $("remote-pairing-state");
+  if (fresh) {
+    clearInterval(p.timer);
+    $("remote-code").textContent = "✓";
+    state.textContent = `Paired with ${fresh.name}.`;
+    flashToast(`Paired with ${fresh.name}`);
+    setTimeout(() => remotePairing === p && closePairingPanel(), 2500);
+    return;
+  }
+  if (!info.pairing) {
+    clearInterval(p.timer);
+    $("remote-code").textContent = "—";
+    state.textContent = "Pairing closed: the code expired or was typed wrong too often. Pair a new device to get a new code.";
+    return;
+  }
+  const secs = Math.max(0, Math.round((info.pairing.expiresAt - Date.now()) / 1000));
+  state.textContent = `Valid for ${Math.floor(secs / 60)}:${String(secs % 60).padStart(2, "0")} · ${info.pairing.attemptsLeft} tries left`;
+}
+$("remote-pair").onclick = async () => {
+  try {
+    const p = await invoke("open_remote_pairing");
+    closePairingPanel();
     renderRemoteInfo(p.info);
-    remotePairingUrl = p.url;
-    $("remote-pairing-for").textContent = `Scan this with ${p.device}'s camera, or send it the link through something private. It is shown once.`;
-    $("remote-qr").innerHTML = p.qr || ""; // an SVG the backend drew from the link
+    remotePairing = { url: p.url, known: new Set((p.info.devices || []).map((d) => d.id)), timer: null };
+    $("remote-code").textContent = showCode(p.code);
+    $("remote-qr").innerHTML = p.qr || ""; // an SVG the backend drew from the page's address
+    $("remote-pairing-url").textContent = p.url;
+    $("remote-pairing-warn").hidden = reachOf(p.url) !== "network";
     $("remote-pairing").hidden = false;
+    remotePairing.timer = setInterval(watchPairing, 1000);
+    watchPairing();
   } catch (e) {
     uiAlert(`Remote: ${e}`);
   }
 };
 $("remote-copy-link").onclick = () => {
-  if (!remotePairingUrl) return;
-  copyText(remotePairingUrl);
-  flashToast("Pairing link copied — it carries the device's token");
+  if (!remotePairing) return;
+  copyText(remotePairing.url);
+  flashToast("Address copied — it carries no secret; pairing needs the code");
 };
-$("remote-pairing-done").onclick = () => {
-  remotePairingUrl = "";
-  $("remote-qr").innerHTML = "";
-  $("remote-pairing").hidden = true;
+$("remote-pairing-done").onclick = async () => {
+  closePairingPanel();
+  try {
+    renderRemoteInfo(await invoke("close_remote_pairing"));
+  } catch (_) {}
 };
 $("remote-unlink-all").onclick = async () => {
   if (!(await uiConfirm("Unlink every paired device? Each one has to pair again.", "Unlink all"))) return;

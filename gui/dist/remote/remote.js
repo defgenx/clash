@@ -24,13 +24,9 @@
   const inboxFilter = { filter: "all", query: "" };
   let sessionQuery = "";
 
-  // A pairing link opened on the phone: remember this machine, then drop the
-  // token from the address bar so it is not left in history or a screenshot.
-  const token = pairingToken(location.hash);
-  if (token) {
-    machines = addInstance(machines, { url: location.origin, token });
-    saveInstances(store, machines);
-    selected = location.origin;
+  // Pairing goes by code. A token in the address (an old pairing link) is
+  // not adopted, only dropped from the bar so history doesn't keep it.
+  if (/token=/.test(location.hash)) {
     try {
       history.replaceState(null, "", location.pathname);
     } catch (_) {}
@@ -192,7 +188,7 @@
     const box = $("r-machines");
     box.replaceChildren();
     if (!machines.length)
-      box.append(el("p", "hint", "No machine yet. In clash on your Mac: Settings → Remote, then scan its QR code or paste its pairing link."));
+      box.append(el("p", "hint", "No machine yet. On your Mac: Settings → Remote → Pair a new device, then type the code it shows below."));
     for (const m of machines) {
       const v = instanceView(m, polls.get(m.url), now);
       const card = el("div", `mx-card mx-${v.state}${v.url === selected ? " r-selected" : ""}`);
@@ -298,7 +294,9 @@
       if (view.kind === "session") buildSession(host);
     }
     if (!current()) {
-      host.replaceChildren(el("div", "r-empty", "Pair a machine to start: in clash on your Mac open Settings → Remote, then scan its QR code."));
+      host.replaceChildren(
+        el("div", "r-empty", "Pair this device: on your Mac open Settings → Remote → Pair a new device, then type the 6-digit code it shows in the sidebar (☰).")
+      );
       shellFor = "";
       return;
     }
@@ -526,8 +524,7 @@
   /// font, then shrunk to the phone's width (or shown at the desktop's size).
   function paintTerminal(v) {
     if (!v || !v.ansi || !window.Terminal) return;
-    const cols = v.cols || 80;
-    const rowsN = v.rows || 24;
+    const { cols, rows: rowsN } = termSize(v);
     if (!term) {
       const t = new Terminal({
         cols,
@@ -959,18 +956,45 @@
   });
   window.addEventListener("resize", fitTerminal);
 
-  $("pair-form").addEventListener("submit", (e) => {
+  // Pairing like a TV: the Mac shows a code, this device types it and gets
+  // its own token back. The address defaults to the Mac this page came from.
+  $("pair-addr").value = location.origin;
+  $("pair-form").addEventListener("submit", async (e) => {
     e.preventDefault();
-    const parsed = parsePairingLink($("pair-link").value);
-    if (!parsed) {
-      $("pair-note").textContent = "That is not a clash pairing link (it ends in #token=…).";
+    const note = $("pair-note");
+    const url = parseOrigin($("pair-addr").value) || location.origin;
+    const code = pairCode($("pair-code").value);
+    if (code.length !== 6) {
+      note.textContent = "Type the 6-digit code your Mac shows (Settings → Remote → Pair a new device).";
       return;
     }
-    machines = addInstance(machines, parsed);
+    note.textContent = "Pairing…";
+    let res;
+    try {
+      res = await fetch(`${url}/api/pair`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ code, name: $("pair-name").value.trim() }),
+        cache: "no-store",
+      });
+    } catch (_) {
+      note.textContent = `No answer from ${url}.`;
+      return;
+    }
+    if (!res.ok) {
+      note.textContent = (await res.text().catch(() => "")) || `Pairing failed (HTTP ${res.status}).`;
+      return;
+    }
+    const answer = await res.json().catch(() => ({}));
+    if (!answer.token) {
+      note.textContent = "That machine answered without a token.";
+      return;
+    }
+    machines = addInstance(machines, { url, token: answer.token, name: answer.host || "" });
     saveInstances(store, machines);
-    selected = parsed.url;
-    $("pair-link").value = "";
-    $("pair-note").textContent = "";
+    selected = url;
+    $("pair-code").value = "";
+    note.textContent = `Paired as “${answer.name || "this device"}”.`;
     data = null;
     lookKey = "";
     go({ kind: "inbox" });

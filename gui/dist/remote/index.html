@@ -36,6 +36,9 @@
   body.remote #sidebar .mx-card { cursor: pointer; }
   body.remote #sidebar .mx-card.r-selected { border-color: var(--accent); }
   body.remote .mx-pair { padding: 0 10px; margin-top: 6px; }
+  body.remote .r-pair { flex-direction: column; align-items: stretch; }
+  body.remote .r-pair input { font-size: 16px; }
+  body.remote .r-pair #pair-code { font-size: 22px; letter-spacing: 0.15em; text-align: center; }
   body.remote #pair-note { padding: 4px 12px 0; }
   .r-nav { cursor: pointer; }
   .r-nav.selected { color: var(--fg); }
@@ -124,8 +127,10 @@
       <div id="r-side-scroll">
         <div class="section-label">MACHINES</div>
         <div id="r-machines" class="mx-list"></div>
-        <form id="pair-form" class="mx-pair" autocomplete="off">
-          <input id="pair-link" class="wf-board-search" type="url" placeholder="Paste a pairing link" inputmode="url" />
+        <form id="pair-form" class="mx-pair r-pair" autocomplete="off">
+          <input id="pair-addr" class="wf-board-search" type="text" placeholder="Address (100.64.1.2:7878)" inputmode="url" autocapitalize="off" spellcheck="false" />
+          <input id="pair-code" class="wf-board-search" type="text" placeholder="Code shown on the Mac" inputmode="numeric" autocomplete="one-time-code" maxlength="7" />
+          <input id="pair-name" class="wf-board-search" type="text" placeholder="This device's name (optional)" />
           <button class="primary" type="submit">Pair</button>
         </form>
         <p id="pair-note" class="hint"></p>

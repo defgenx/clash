@@ -30,6 +30,8 @@ static LAST_ERROR: Mutex<Option<String>> = Mutex::new(None);
 /// The paired devices; every `/api/*` call must present one's token. Empty =
 /// nobody. Mirrors `remote-devices.json`.
 static DEVICES: Mutex<Vec<core::PairedDevice>> = Mutex::new(Vec::new());
+/// The open pairing window, while this machine shows a code.
+static PAIRING: Mutex<Option<core::PairingWindow>> = Mutex::new(None);
 /// The desktop's current look (theme colours, terminal palette and font), as
 /// its frontend last pushed it: the phone page paints itself with it.
 static APPEARANCE: Mutex<Option<serde_json::Value>> = Mutex::new(None);
@@ -110,6 +112,13 @@ fn qr_svg(url: &str) -> Option<String> {
             .quiet_zone(true)
             .build(),
     )
+}
+
+/// 8 bytes from the OS RNG, as a number (a pairing code's draw).
+fn random_u64() -> std::io::Result<u64> {
+    let mut b = [0u8; 8];
+    std::fs::File::open("/dev/urandom")?.read_exact(&mut b)?;
+    Ok(u64::from_le_bytes(b))
 }
 
 /// A new device token: 32 bytes from the OS RNG.
@@ -233,16 +242,67 @@ pub(crate) fn apply(app: &AppHandle) {
             Err(e) => return fail(format!("could not listen on {addr}: {e}")),
         };
         tracing::info!("remote: serving the phone page on {addr}");
-        let served = axum::serve(listener, router)
-            .with_graceful_shutdown(async {
-                let _ = stopped.await;
-            })
-            .await;
-        if let Err(e) = served {
-            fail(format!("remote server stopped: {e}"));
-        }
+        serve(listener, router, stopped).await;
         tracing::info!("remote: stopped listening on {addr}");
     });
+}
+
+/// Connections served at once; one past it is closed on accept.
+const MAX_CONNECTIONS: usize = 64;
+/// A client that has not sent a whole request head by then is dropped.
+const HEADER_READ_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
+/// The largest request body any route accepts (`/input` is 16 KB of it).
+const MAX_BODY_BYTES: usize = 64 * 1024;
+
+/// Held screen watches at once, across every device.
+const MAX_WATCHES: usize = 16;
+
+fn watch_slots() -> &'static std::sync::Arc<tokio::sync::Semaphore> {
+    static SLOTS: OnceLock<std::sync::Arc<tokio::sync::Semaphore>> = OnceLock::new();
+    SLOTS.get_or_init(|| std::sync::Arc::new(tokio::sync::Semaphore::new(MAX_WATCHES)))
+}
+
+/// The accept loop. Not `axum::serve`: that one sets no hyper timer, so a
+/// client trickling its headers held a connection forever, and it caps nothing.
+/// Stopping drops the `JoinSet`, which aborts every open connection.
+async fn serve(
+    listener: tokio::net::TcpListener,
+    router: Router,
+    mut stopped: tokio::sync::oneshot::Receiver<()>,
+) {
+    use hyper_util::rt::{TokioIo, TokioTimer};
+    let slots = std::sync::Arc::new(tokio::sync::Semaphore::new(MAX_CONNECTIONS));
+    let mut conns = tokio::task::JoinSet::new();
+    loop {
+        let stream = tokio::select! {
+            _ = &mut stopped => return,
+            accepted = listener.accept() => match accepted {
+                Ok((stream, _)) => stream,
+                Err(e) => {
+                    tracing::debug!("remote: accept failed: {e}");
+                    tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+                    continue;
+                }
+            },
+            Some(_) = conns.join_next(), if !conns.is_empty() => continue,
+        };
+        let Ok(slot) = slots.clone().try_acquire_owned() else {
+            tracing::warn!("remote: {MAX_CONNECTIONS} connections open — refusing another");
+            continue;
+        };
+        let service = hyper_util::service::TowerToHyperService::new(router.clone());
+        conns.spawn(async move {
+            let _slot = slot;
+            let conn = hyper::server::conn::http1::Builder::new()
+                .timer(TokioTimer::new())
+                .header_read_timeout(HEADER_READ_TIMEOUT)
+                .max_buf_size(64 * 1024)
+                .serve_connection(TokioIo::new(stream), service);
+            if let Err(e) = conn.await {
+                tracing::debug!("remote: connection ended: {e}");
+            }
+        });
+    }
 }
 
 fn fail(msg: String) {
@@ -513,6 +573,7 @@ fn router(source: Source) -> Router {
             post(api_input).options(preflight),
         )
         .route("/api/sessions", post(api_create).options(preflight))
+        .route("/api/pair", post(api_pair).options(preflight))
         .route(
             "/api/sessions/{id}/start",
             post(api_start).options(preflight),
@@ -530,6 +591,7 @@ fn router(source: Source) -> Router {
             "/api/sessions/{id}/stash",
             post(api_stash).options(preflight),
         )
+        .layer(axum::extract::DefaultBodyLimit::max(MAX_BODY_BYTES))
         .with_state(source)
 }
 
@@ -714,6 +776,19 @@ async fn api_screen(
         return r;
     }
     let (after, wait) = core::watch_query(query.as_deref().unwrap_or(""));
+    // A held watch polls the daemon on a connection of its own: bounded.
+    let _slot = if wait > 0 {
+        match watch_slots().clone().try_acquire_owned() {
+            Ok(slot) => Some(slot),
+            Err(_) => {
+                return cors(
+                    (StatusCode::TOO_MANY_REQUESTS, "too many live screens").into_response(),
+                )
+            }
+        }
+    } else {
+        None
+    };
     match (src.watch)(id, (after, wait)).await {
         Ok((lines, view, hash)) => {
             let prompt = core::screen_prompt(&lines);
@@ -723,6 +798,76 @@ async fn api_screen(
             )
         }
         Err(e) => failed(e),
+    }
+}
+
+#[derive(serde::Deserialize)]
+struct PairBody {
+    code: String,
+    #[serde(default)]
+    name: String,
+}
+
+/// Pair a device with the code this machine shows. The one route without a
+/// token: a device has none yet. It answers only while a pairing window is
+/// open, and a wrong code is slowed down and counted (five close it).
+async fn api_pair(headers: HeaderMap, axum::Json(body): axum::Json<PairBody>) -> Response {
+    let outcome = core::try_code(&mut PAIRING.lock().unwrap(), &body.code, now_ms());
+    match outcome {
+        core::PairAttempt::Paired => {
+            let kind = core::device_kind(
+                headers
+                    .get(header::USER_AGENT)
+                    .and_then(|v| v.to_str().ok())
+                    .unwrap_or(""),
+            );
+            let name = match body.name.trim() {
+                "" if !kind.is_empty() => kind.clone(),
+                "" => "Device".to_string(),
+                n => n.to_string(),
+            };
+            let token = match new_token() {
+                Ok(t) => t,
+                Err(e) => return failed(format!("could not make a token: {e}")),
+            };
+            let id = uuid::Uuid::now_v7().to_string();
+            let mut named = String::new();
+            let saved = update_devices(|list| {
+                let mut next = core::add_device(list, &id, &name, &token, now_ms());
+                if let Some(d) = next.last_mut() {
+                    d.kind = kind.clone();
+                    named = d.name.clone();
+                }
+                Ok(next)
+            });
+            if let Err(e) = saved {
+                return failed(e);
+            }
+            tracing::info!("remote: paired a new device ({named})");
+            cors(
+                axum::Json(
+                    serde_json::json!({ "token": token, "name": named, "host": hostname() }),
+                )
+                .into_response(),
+            )
+        }
+        core::PairAttempt::Wrong { left } => {
+            // Slow guessing down on top of the attempt count.
+            tokio::time::sleep(std::time::Duration::from_millis(600)).await;
+            let msg = if left == 0 {
+                "wrong code — pairing is closed now; start it again on the Mac".to_string()
+            } else {
+                format!("wrong code — {left} tries left")
+            };
+            cors((StatusCode::FORBIDDEN, msg).into_response())
+        }
+        core::PairAttempt::Closed => cors(
+            (
+                StatusCode::GONE,
+                "no pairing is open: on the Mac, Settings → Remote → Pair a new device",
+            )
+                .into_response(),
+        ),
     }
 }
 
@@ -948,6 +1093,15 @@ pub(crate) struct RemoteInfo {
     /// Addresses `bind` could take on this machine, for one-click picking.
     choices: Vec<core::BindChoice>,
     devices: Vec<DeviceRow>,
+    /// The open pairing window, if any (its code is only in `open_remote_pairing`'s answer).
+    pairing: Option<PairingState>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct PairingState {
+    expires_at: i64,
+    attempts_left: u32,
 }
 
 fn info(app: &AppHandle) -> RemoteInfo {
@@ -977,6 +1131,15 @@ fn info(app: &AppHandle) -> RemoteInfo {
         error: LAST_ERROR.lock().unwrap().clone(),
         choices: core::bind_choices(&ipv4_interfaces(), port),
         devices,
+        pairing: PAIRING
+            .lock()
+            .unwrap()
+            .as_ref()
+            .filter(|w| w.expires_at >= now_ms())
+            .map(|w| PairingState {
+                expires_at: w.expires_at,
+                attempts_left: w.attempts_left,
+            }),
     }
 }
 
@@ -1026,40 +1189,46 @@ pub(crate) fn set_remote_appearance(appearance: serde_json::Value) {
     *APPEARANCE.lock().unwrap() = Some(appearance);
 }
 
-/// A new device's pairing link, shown once: it carries the device's token.
+/// An open pairing window, as the Settings panel shows it: the code to type
+/// on the device, and the page's address (no secret) as a link and a QR code.
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
-pub(crate) struct Pairing {
+pub(crate) struct PairingView {
     info: RemoteInfo,
-    device: String,
+    code: String,
+    expires_at: i64,
     url: String,
     qr: Option<String>,
 }
 
-/// Pair a new device: a token of its own, and the link that hands it over.
+/// Open a pairing window: this machine shows a 6-digit code for two
+/// minutes, and a device that types it gets its own token. Replaces any
+/// window already open.
 #[tauri::command]
-pub(crate) fn pair_remote_device(app: AppHandle, name: String) -> Result<Pairing, String> {
-    let addr = RUNNING
-        .lock()
-        .unwrap()
-        .as_ref()
-        .map(|r| r.addr)
-        .ok_or("Turn on “Serve the remote page” first: the link points at its address.")?;
-    let token = new_token().map_err(|e| format!("could not make a token: {e}"))?;
-    let id = uuid::Uuid::now_v7().to_string();
-    let mut named = String::new();
-    update_devices(|list| {
-        let next = core::add_device(list, &id, &name, &token, now_ms());
-        named = next.last().map(|d| d.name.clone()).unwrap_or_default();
-        Ok(next)
-    })?;
-    let url = core::pairing_url(&addr, &hostname(), &token);
-    Ok(Pairing {
+pub(crate) fn open_remote_pairing(app: AppHandle) -> Result<PairingView, String> {
+    let addr =
+        RUNNING.lock().unwrap().as_ref().map(|r| r.addr).ok_or(
+            "Turn on “Serve the remote page” first: the device reaches this Mac through it.",
+        )?;
+    let random = random_u64().map_err(|e| format!("could not draw a code: {e}"))?;
+    let window = core::open_pairing(random, now_ms());
+    let (code, expires_at) = (window.code.clone(), window.expires_at);
+    *PAIRING.lock().unwrap() = Some(window);
+    let url = core::page_url(&addr, &ipv4_interfaces(), &hostname());
+    Ok(PairingView {
         info: info(&app),
-        device: named,
+        code,
+        expires_at,
         qr: qr_svg(&url),
         url,
     })
+}
+
+/// Close the pairing window: the code stops working.
+#[tauri::command]
+pub(crate) fn close_remote_pairing(app: AppHandle) -> RemoteInfo {
+    *PAIRING.lock().unwrap() = None;
+    info(&app)
 }
 
 /// Unlink one device: its token stops working at once, the others keep theirs.
@@ -1154,14 +1323,36 @@ pub(crate) async fn list_remote_peers() -> Vec<PeerRow> {
         .unwrap_or_default()
 }
 
-/// Pair with another instance from its pairing link.
+/// Pair with another clash by its address and the code it shows: ask it
+/// for a token with the code, keep the token here (never in the webview).
 #[tauri::command]
-pub(crate) async fn add_remote_peer(
-    link: String,
-    name: Option<String>,
+pub(crate) async fn pair_remote_peer(
+    address: String,
+    code: String,
 ) -> Result<Vec<PeerRow>, String> {
-    let (url, token) = core::parse_pairing_link(&link)
-        .ok_or("That is not a clash pairing link (it ends in #token=…).")?;
+    let url = core::parse_origin(&address)
+        .ok_or("That is not an address — type it as shown on the other Mac (100.64.1.2:7878).")?;
+    let body = serde_json::json!({ "code": core::normalize_code(&code), "name": format!("clash on {}", hostname()) });
+    let (status, bytes) =
+        http_request(&url, "POST", "/api/pair", "", Some(body.to_string())).await?;
+    if status != 200 {
+        let why = String::from_utf8_lossy(&bytes)
+            .chars()
+            .take(200)
+            .collect::<String>();
+        return Err(if why.trim().is_empty() {
+            format!("That clash answered HTTP {status}.")
+        } else {
+            why
+        });
+    }
+    let answer: serde_json::Value =
+        serde_json::from_slice(&bytes).map_err(|_| "not a clash answer".to_string())?;
+    let token = answer["token"].as_str().unwrap_or("").to_ascii_lowercase();
+    if !core::valid_token(&token) {
+        return Err("That clash answered without a token.".into());
+    }
+    let name = answer["host"].as_str().map(str::to_string);
     tauri::async_runtime::spawn_blocking(move || {
         let peers = core::add_peer(&load_peers(), &url, &token, name.as_deref());
         save_peers(&peers)?;
@@ -1374,7 +1565,9 @@ mod tests {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let base = format!("http://{}", listener.local_addr().unwrap());
         tokio::spawn(async move {
-            let _ = axum::serve(listener, router(source)).await;
+            let (keep, stopped) = tokio::sync::oneshot::channel::<()>();
+            super::serve(listener, router(source), stopped).await;
+            drop(keep);
         });
 
         let (code, body) = http_get(&base, "/api/status", &token).await.unwrap();
@@ -1706,6 +1899,70 @@ mod tests {
         );
     }
 
+    /// Pairing like a TV: no window, no pairing; a wrong code is refused; the
+    /// code shown on this machine gets a working token, once.
+    #[tokio::test]
+    async fn a_device_pairs_only_with_the_code_this_machine_shows() {
+        let base = serve(test_actions(false)).await;
+        *PAIRING.lock().unwrap() = None;
+        assert_eq!(
+            raw(&base, "POST", "/api/pair", "", r#"{"code":"123456"}"#)
+                .await
+                .0,
+            410
+        );
+        *PAIRING.lock().unwrap() = Some(core::open_pairing(424_242, now_ms()));
+        let (code, body) = raw(&base, "POST", "/api/pair", "", r#"{"code":"000000"}"#).await;
+        assert_eq!(code, 403);
+        assert!(body.contains("tries left"), "{body}");
+        let (code, body) = raw(
+            &base,
+            "POST",
+            "/api/pair",
+            "",
+            r#"{"code":"424 242","name":"Test phone"}"#,
+        )
+        .await;
+        assert_eq!(code, 200, "{body}");
+        let answer: serde_json::Value = serde_json::from_str(&body).unwrap();
+        let token = answer["token"].as_str().unwrap().to_string();
+        assert!(core::valid_token(&token));
+        assert_eq!(http_get(&base, "/api/status", &token).await.unwrap().0, 200);
+        // Used once: the same code pairs nothing more.
+        assert_eq!(
+            raw(&base, "POST", "/api/pair", "", r#"{"code":"424242"}"#)
+                .await
+                .0,
+            410
+        );
+        let mut held = DEVICES.lock().unwrap();
+        let i = core::find_device(&held, &token).unwrap();
+        assert_eq!(held[i].name, "Test phone");
+        let id = held[i].id.clone();
+        *held = core::remove_device(&held, &id);
+    }
+
+    /// A body past `MAX_BODY_BYTES` is refused before any handler reads it.
+    #[tokio::test]
+    async fn an_oversized_body_is_refused() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let base = serve(test_actions(false)).await;
+        let addr = base.strip_prefix("http://").unwrap().to_string();
+        let mut s = tokio::net::TcpStream::connect(&addr).await.unwrap();
+        let body = format!(r#"{{"code":"{}"}}"#, "1".repeat(MAX_BODY_BYTES));
+        let head = format!(
+            "POST /api/pair HTTP/1.1\r\nHost: {addr}\r\nContent-Type: application/json\r\n\
+             Content-Length: {}\r\nConnection: close\r\n\r\n",
+            body.len()
+        );
+        // The server may answer and close before reading it all.
+        let _ = s.write_all(head.as_bytes()).await;
+        let _ = s.write_all(body.as_bytes()).await;
+        let mut out = vec![0u8; 12];
+        let _ = s.read_exact(&mut out).await;
+        assert_eq!(&out[9..12], b"413", "{}", String::from_utf8_lossy(&out));
+    }
+
     /// Pair one device holding `token` (the device list is process-wide, so
     /// every server test pairs the same one).
     fn pair_for_tests(token: &str) {
@@ -1740,7 +1997,9 @@ mod tests {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let base = format!("http://{}", listener.local_addr().unwrap());
         tokio::spawn(async move {
-            let _ = axum::serve(listener, router(source)).await;
+            let (keep, stopped) = tokio::sync::oneshot::channel::<()>();
+            super::serve(listener, router(source), stopped).await;
+            drop(keep);
         });
         base
     }

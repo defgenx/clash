@@ -790,6 +790,17 @@ body.ws-dragging, body.ws-dragging * { cursor: grabbing !important; user-select:
 .remote-device button:hover { border-color: var(--accent); }
 .remote-device button.remote-unlink:hover { border-color: var(--red); color: var(--red); }
 .remote-pairing { display: flex; flex-direction: column; gap: 6px; padding: 8px; border: 1px dashed var(--accent); border-radius: 8px; }
+.remote-code {
+  font-family: ui-monospace, "SF Mono", Menlo, monospace;
+  font-size: 34px;
+  font-weight: 700;
+  letter-spacing: 0.12em;
+  color: var(--fg);
+}
+.remote-warn {
+  color: var(--red);
+}
+.remote-pairing-url { font-size: 11px; color: var(--fg-dim); overflow-wrap: anywhere; }
 .remote-pairing[hidden] { display: none; }
 .remote-pairing-actions { display: flex; gap: 6px; flex-wrap: wrap; }
 .remote-qr svg { display: block; height: 200px; width: 200px; }
@@ -5311,6 +5322,7 @@ a.wf-wave-ticket.wf-chip:hover { --chip: var(--accent); }
 .mx-head h2 { margin: 0 0 4px; font-size: 16px; }
 .mx-pair { display: flex; gap: 8px; margin-top: 10px; }
 .mx-pair input { flex: 1; min-width: 0; }
+.mx-pair input.mx-pair-code { flex: 0 0 90px; }
 .mx-list { display: flex; flex-direction: column; gap: 8px; padding: 8px 20px 20px; max-width: 760px; }
 .mx-card { border: 1px solid var(--border); border-radius: 10px; padding: 10px 12px; background: var(--bg); }
 .mx-card.mx-local, .mx-card:first-child { border-color: color-mix(in srgb, var(--accent) 40%, var(--border)); }

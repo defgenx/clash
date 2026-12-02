@@ -49,7 +49,8 @@ Each instance shows as:
   sessions and how many things wait on you.
 - **reconnecting**: it answered before, but the last one or two polls did not.
 - **unreachable · last seen …**: no answer for three polls (15 s), or never.
-- **not paired**: it answers, but refuses the token (it was rotated).
+- **not paired**: it answers, but refuses the token (this device was unlinked
+  there).
 
 Polls run every 5 s. The remote page also shows a connection indicator on every
 screen (connected / reconnecting / lost) and, for the selected instance, its
@@ -121,8 +122,8 @@ one (that clash must have **Allow actions** on):
 
 - Each connected card lists **what waits on you there**, as the inbox's own
   rows (up to eight).
-- **A session row** opens a tab: its screen (re-read every 1.5 s, drawn with
-  your terminal palette), the prompt's options as buttons, the key bar, a
+- **A session row** opens a tab: its screen (live, like the phone's, drawn
+  with your terminal palette), the prompt's options as buttons, the key bar, a
   queued follow-up and *Stash session*. An option, Enter, Esc, ⌃C and Stash
   take **a second click** within 3 seconds, like the phone's second tap.
 - **A workflow row** opens its open decisions: answer by option, in your own
@@ -155,21 +156,27 @@ off, not paired, session gone).
 
    VM bridges and other VPN interfaces aren't offered, since a phone can't
    reach them. Any other `host:port` can still be typed in.
-3. Pair: **Pair a new device…**, name it (*iPhone*, *Work laptop*), and the
-   device's own pairing link appears once, as a QR code and **Copy pairing
-   link**:
-   - **a phone**: scan the QR code with the Camera app and open the link, or
-     send the link to yourself through something private. The page remembers
-     the instance and drops the token from the address bar. *Add to Home
+3. Pair, like a TV: **Pair a new device…** shows a **6-digit code** for two
+   minutes, with this machine's address (and a QR code of it). On the device:
+   - **a phone**: open the address (scan the QR code with the Camera app, or
+     type it), then type the code and a name for the phone. *Add to Home
      Screen* makes it an app-like icon.
-   - **another clash**: paste the link in **Machines → Paste a pairing link**.
+   - **another clash**: **Machines → Pair**, type the address and the code.
+
+   The code works once. Five wrong codes close the window (start it again);
+   *Cancel* closes it at once. Neither the address nor the QR code carries a
+   secret: whoever has them still needs the code on this screen. When the
+   address is on your local network, the panel says so (see *Plain HTTP*).
 
 **Paired devices** lists every device: its name, what it is (*iPhone ·
 Safari*, *clash*), when it was paired and last seen. **Rename** it, or
 **Unlink** it: its token stops working at once, and the other devices keep
 theirs. **Unlink every device** locks everything out. A clash that had a
 phone paired with the single token earlier versions shared keeps that
-pairing working, as one device named *Paired before the device list*.
+pairing working, as one device named *Paired before the device list*. A
+pairing link from those versions (`#token=…`) no longer pairs anything: the
+page only drops it from the address bar; unlink that device if the link
+leaked.
 
 The server starts, moves or stops as soon as you change the setting, whether in
 Settings or by hand in `config.toml`. No restart is needed.
@@ -180,51 +187,70 @@ Settings or by hand in `config.toml`. No restart is needed.
   address is loopback. A repository's `.clash/config.toml` can't turn it on:
   `remote.*` is not project-overridable.
 - **One token per device.** Each is 32 random bytes from the OS, made when
-  you pair that device, stored in `~/.claude/clash/remote-devices.json` with
-  mode 0600, and never logged or shown again. Every `/api/*` call must send
-  `Authorization: Bearer <token>`, compared against every device's in
-  constant time. The page itself (HTML/JS) is public; it shows nothing
-  without a token.
-- **The token never rides a URL.** The pairing link carries it in the fragment
-  (`#token=…`), which browsers don't send to the server, so it can't land in a
-  server or proxy log. The page sends it only as a header.
+  that device pairs, stored in `~/.claude/clash/remote-devices.json` with
+  mode 0600, and never logged or shown on this machine. Every `/api/*` call
+  but `/api/pair` must send `Authorization: Bearer <token>`, compared against
+  every device's in constant time. The page itself (HTML/JS) is public; it
+  shows nothing without a token.
+- **Pairing by code, never by link.** A token is handed out only as the
+  answer to `POST /api/pair` with the code shown on this machine's screen:
+  six digits from the OS's random source, valid for 120 s, compared in
+  constant time, used once. A wrong code costs 600 ms and one of five tries;
+  the fifth closes the window. So a guesser on the network has 5 tries in a
+  million per window, and the worst it can do is close the window (open it
+  again). Nothing secret is ever put in a URL, a QR code or the clipboard.
 - **No device, no answers.** With nothing paired the page still loads, and
   every API call is refused.
-- **Unlink** one device when it is lost or its link leaked: that device reads
-  *not paired* at once; the others are untouched.
+- **Unlink** one device when it is lost: that device reads *not paired* at
+  once; the others are untouched.
 - **Peers' tokens stay in the backend.** The Machines view's paired instances
   live in `~/.claude/clash/remote-peers.json` (0600). The webview only ever
   sees their names and URLs.
+- **A peer is untrusted input.** What a paired clash answers is rendered as
+  text, its counts are coerced to numbers (`instanceView`) and its terminal
+  size is bounded (`termSize`, 500 × 300) before anything is drawn: a
+  compromised peer must not reach this GUI's webview, where the Tauri bridge
+  lives.
 - **Read-only unless you allow actions.** With `remote.actions` off the API
-  has two GET routes and no way to change anything. With it on, three POST
-  routes act on a session — and only on a session the GUI lists — and the
-  screen route shows its terminal. Every action route checks the token, then
-  the setting, then the session, before it reads or does anything (a source
-  test pins the order).
-- **Named keys, never bytes — unless you allow typing.** The keys route
-  accepts a fixed list (`1`–`9`, `enter`, `esc`, `ctrl-c`, `ctrl-d`, `ctrl-l`,
-  `tab`, `shift-tab`, the arrows, `backspace`, `space`) and nothing else. A
-  follow-up is free text, but it goes through the prompt queue: delivered only
-  at the session's idle prompt, as a bracketed paste with control bytes
-  stripped. Only `remote.control` opens the `input` route, which types any
-  text (16 KB at a time): with it on, a device's token types commands, so
-  unlink a lost device at once.
+  has its GET routes and no way to change anything. With it on, the action
+  routes act on a session — only on one the GUI lists — and the screen route
+  shows its terminal. Every action route checks the token, then the setting,
+  then the session, before it reads or does anything (a source test pins the
+  order).
+- **Allowing actions is allowing agents to run.** A device that may answer a
+  permission prompt, queue a follow-up or start a session in a folder is
+  driving an agent that runs commands as you; turning it on asks to confirm.
+  What stays out of reach without `remote.control` is *typing*: the keys
+  route accepts a fixed list (`1`–`9`, `enter`, `esc`, `ctrl-c`, `ctrl-d`,
+  `ctrl-l`, `tab`, `shift-tab`, the arrows, `backspace`, `space`), and a
+  follow-up goes through the prompt queue — delivered only at the session's
+  idle prompt, as a bracketed paste with control bytes stripped. Only
+  `remote.control` (confirmed too) opens the `input` route, which types any
+  text, 16 KB at a time, into shells as well.
+- **Bounded.** At most 64 connections at once (one more is closed on
+  accept), 10 s to send a request's headers (a client trickling them is
+  dropped — `axum::serve` would have waited forever), 64 KB per request body
+  (413 past it), and 16 held screen watches across every device (429 past
+  them; the page retries).
 - **Plain HTTP.** The server speaks HTTP, not HTTPS. Over Tailscale that is
   fine: the tailnet encrypts and authenticates every packet. On a LAN or
-  anything else, the token and the status travel in clear, so prefer Tailscale.
+  anything else, the token, the screens and what you type travel in clear,
+  so prefer Tailscale; the pairing panel warns when its address is not one.
 - **CORS is open (`*`).** A phone page served by one instance polls the
   others, so the API answers any origin. The bearer token, never a cookie, is
-  what authorizes a call, so a foreign page gains nothing without it.
+  what authorizes a call, so a foreign page gains nothing without it — at
+  most it can spend the pairing window's tries.
 
 ## API
 
 | Route | Auth | Answer |
 |---|---|---|
 | `GET /remote/` (+ `remote.js`, `remote-model.js`, `attention.js`, `status-info.js`, `wf-decisions.js`, `style.css`, `xterm.js`, `xterm.css`, `logo.svg`) | none | the remote page, and the desktop's own assets it uses |
+| `POST /api/pair` | none — the code | `{ "code": "424242", "name": "iPhone" }` → `{ token, name, host }`; a wrong code is 403 (`wrong code — N tries left`), no open window 410 |
 | `GET /api/appearance` | token | the look the desktop last pushed: `{ theme, light, vars, terminal }` (`{}` before the first) |
 | `GET /api/status` | token | `{ app: "clash", hostname, version, pid, startedAt, now, sessionsRunning, needsYou }` |
 | `GET /api/state` | token | `{ status, sessions, workflows }`, the lists the GUI last built |
-| `GET /api/sessions/{id}/screen` | token + actions | `{ lines, prompt, view, hash }`: the visible rows; `{ question, choices: [{ key, label }] }` when a numbered prompt is on screen (else `null`); `view`, the screen with its colours (`{ ansi, cols, rows, cursor, cursor_hidden }`, `ansi` = base64 of bytes that redraw it); and `hash`, its fingerprint. With `?after=<hash>&wait=<s>` the answer is held until the screen differs from that one, up to `wait` seconds (10 by default, 15 at most) |
+| `GET /api/sessions/{id}/screen` | token + actions | `{ lines, prompt, view, hash }`: the visible rows; `{ question, choices: [{ key, label }] }` when a numbered prompt is on screen (else `null`); `view`, the screen with its colours (`{ ansi, cols, rows, cursor, cursor_hidden }`, `ansi` = base64 of bytes that redraw it); and `hash`, its fingerprint. With `?after=<hash>&wait=<s>` the answer is held until the screen differs from that one, up to `wait` seconds (10 by default, 15 at most); past 16 held watches, 429 |
 | `POST /api/sessions` | token + actions | `{ "cwd": "/path", "name": "…", "agent": "claude" }` → `{ id }`: a new session there; not a folder is 400 |
 | `POST /api/sessions/{id}/start` · `/reload` · `/kill` | token + actions | 204: start a stashed session (resume), restart it on the newest binary, kill and remove it |
 | `POST /api/sessions/{id}/input` | token + actions + control | `{ "text": "ls\r" }` → 204: typed as is; empty or over 16 KB is 400, typing off is 403 |
@@ -235,7 +261,7 @@ Settings or by hand in `config.toml`. No restart is needed.
 
 Action routes answer 403 while `remote.actions` is off, 404 for a session or
 workflow item the GUI does not list, and 502 when the daemon refused (a
-stashed session has no screen).
+stashed session has no screen). Any body over 64 KB is 413.
 
 `needsYou` counts the inbox rows (`application::remote::needs_you` mirrors
 `attentionRows`). `/api/state` reads the GUI's caches: the session list
@@ -247,13 +273,16 @@ the GUI's own refresh.
 ## Where the code is
 
 - `src/application/remote.rs`: the pure half (token shape and constant-time
-  check, bearer parsing, bind parsing, pairing links, the peer list,
+  check, bearer parsing, bind parsing, the pairing window and its codes
+  (`open_pairing`, `try_code`), the address a device opens (`page_url`,
+  `parse_origin`), the device and peer lists,
   `InstanceStatus`, `needs_you`, the named keys `key_bytes`, and
   `screen_prompt`, which finds a numbered prompt's options on a screen).
 - The daemon's `Screen` request (`daemon/protocol.rs`, answered from the
   session's vt100 mirror): the screen as text, and as `ScreenView` (the same
   screen with its colours).
-- `gui/src-tauri/src/remote.rs`: the server (axum), the token file, the
+- `gui/src-tauri/src/remote.rs`: the server (axum routes behind its own
+  accept loop, `serve`, which holds the limits above), the device file, the
   settings commands, the Machines view's commands, and the plain-HTTP client
   that polls peers.
 - `application::remote::peer_route` / `peer_call_error`: the Machines view's

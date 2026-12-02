@@ -113,19 +113,92 @@ pub fn bind_choices(ifaces: &[(String, Ipv4Addr)], port: u16) -> Vec<BindChoice>
     out
 }
 
-/// The link that pairs a phone: the page, with the token in the fragment so it
-/// never rides a request line (and so never lands in a server or proxy log).
-/// An unspecified bind (`0.0.0.0`) is not an address a phone can open, so the
-/// machine's host name stands in for it.
-pub fn pairing_url(addr: &SocketAddr, hostname: &str, token: &str) -> String {
+/// The remote page's address: what the pairing QR code carries — and only
+/// that, since pairing needs the code shown on this machine's screen. An
+/// unspecified bind (`0.0.0.0`) is not an address a device can open, so one
+/// of this machine's own addresses stands in, Tailscale first (as
+/// `bind_choices` orders them), and the host name only when it has none.
+pub fn page_url(addr: &SocketAddr, ifaces: &[(String, Ipv4Addr)], hostname: &str) -> String {
     let host = if addr.ip().is_unspecified() {
-        hostname.to_string()
+        bind_choices(ifaces, addr.port())
+            .into_iter()
+            .find(|c| c.reach != "this-mac")
+            .and_then(|c| c.bind.rsplit_once(':').map(|(h, _)| h.to_string()))
+            .unwrap_or_else(|| hostname.to_string())
     } else if addr.is_ipv6() {
         format!("[{}]", addr.ip())
     } else {
         addr.ip().to_string()
     };
-    format!("http://{host}:{}/remote/#token={token}", addr.port())
+    format!("http://{host}:{}/remote/", addr.port())
+}
+
+// ── Pairing by code ─────────────────────────────────────────────────────
+// Like a TV: this machine shows a short code, the device types it. The code
+// never leaves this machine except through a person reading it, so the QR
+// code and the address carry no secret, and seeing them pairs nothing.
+
+/// Digits in a pairing code.
+pub const PAIR_CODE_DIGITS: usize = 6;
+/// How long a pairing window stays open.
+pub const PAIR_WINDOW_MS: i64 = 120_000;
+/// Wrong codes a window takes before it closes.
+pub const PAIR_ATTEMPTS: u32 = 5;
+
+/// An open pairing window: the code this machine shows, until when, and how
+/// many wrong codes it still takes.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PairingWindow {
+    pub code: String,
+    pub expires_at: i64,
+    pub attempts_left: u32,
+}
+
+/// A window for the code drawn from `random` (8 bytes from the OS RNG).
+pub fn open_pairing(random: u64, now: i64) -> PairingWindow {
+    PairingWindow {
+        code: format!("{:06}", random % 1_000_000),
+        expires_at: now + PAIR_WINDOW_MS,
+        attempts_left: PAIR_ATTEMPTS,
+    }
+}
+
+/// A typed code, as compared: digits only (`482 913`, `482-913` read the same).
+pub fn normalize_code(input: &str) -> String {
+    input.chars().filter(|c| c.is_ascii_digit()).collect()
+}
+
+/// What a code attempt did.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PairAttempt {
+    /// The code matched: pair the device; the window is closed.
+    Paired,
+    /// Wrong; this many attempts are left (0: the window is now closed).
+    Wrong { left: u32 },
+    /// No window is open (never opened, used, expired or locked).
+    Closed,
+}
+
+/// Try `presented` against the open window, closing it on success, on
+/// expiry and when its attempts run out. Compared in constant time.
+pub fn try_code(window: &mut Option<PairingWindow>, presented: &str, now: i64) -> PairAttempt {
+    let Some(w) = window.as_mut() else {
+        return PairAttempt::Closed;
+    };
+    if now > w.expires_at {
+        *window = None;
+        return PairAttempt::Closed;
+    }
+    if token_matches(&w.code, &normalize_code(presented)) {
+        *window = None;
+        return PairAttempt::Paired;
+    }
+    w.attempts_left = w.attempts_left.saturating_sub(1);
+    let left = w.attempts_left;
+    if left == 0 {
+        *window = None;
+    }
+    PairAttempt::Wrong { left }
 }
 
 // ── Paired devices ──────────────────────────────────────────────────────
@@ -293,25 +366,26 @@ pub struct RemotePeer {
     pub token: String,
 }
 
-/// A pairing link (`http://host:port/remote/#token=<64 hex>`) → the peer's
-/// origin and token. Mirrors `parsePairingLink` in `gui/dist/remote-model.js`.
-pub fn parse_pairing_link(text: &str) -> Option<(String, String)> {
+/// Another clash's address as typed (`100.64.1.2:7878`, or any URL of its
+/// page) → its origin, `http://host:port`. Mirrors `parseOrigin` in
+/// `gui/dist/remote-model.js`. No credentials, no other scheme.
+pub fn parse_origin(text: &str) -> Option<String> {
     let text = text.trim();
-    let (scheme, rest) = text.split_once("://")?;
-    if !matches!(scheme, "http" | "https") {
+    let (scheme, rest) = match text.split_once("://") {
+        Some((s, r)) => (s.to_ascii_lowercase(), r),
+        None => ("http".to_string(), text),
+    };
+    if !matches!(scheme.as_str(), "http" | "https") {
         return None;
     }
     let end = rest.find(['/', '?', '#']).unwrap_or(rest.len());
     let authority = &rest[..end];
-    if authority.is_empty() || authority.contains('@') {
-        return None;
-    }
-    let fragment = rest.split_once('#')?.1;
-    let token = fragment
-        .split('&')
-        .find_map(|kv| kv.strip_prefix("token="))?
-        .to_ascii_lowercase();
-    valid_token(&token).then(|| (format!("{scheme}://{authority}"), token))
+    let valid = !authority.is_empty()
+        && !authority.contains('@')
+        && authority
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | ':' | '[' | ']'));
+    valid.then(|| format!("{scheme}://{authority}"))
 }
 
 /// Add or re-pair a peer: one entry per origin, the newest token wins, and a
@@ -982,38 +1056,83 @@ mod tests {
         assert!(!is_loopback(&ts));
         assert!(parse_bind("7878").is_err());
         assert!(parse_bind("localhost:http").is_err());
+        assert_eq!(page_url(&ts, &[], "mac"), "http://100.64.1.2:7878/remote/");
+        let any = parse_bind("0.0.0.0:9").unwrap();
         assert_eq!(
-            pairing_url(&ts, "mac", "t"),
-            "http://100.64.1.2:7878/remote/#token=t"
+            page_url(&any, &[], "mac.local"),
+            "http://mac.local:9/remote/"
+        );
+        let ifaces = [
+            ("en0".to_string(), Ipv4Addr::new(192, 168, 1, 5)),
+            ("utun4".to_string(), Ipv4Addr::new(100, 70, 1, 2)),
+        ];
+        assert_eq!(page_url(&any, &ifaces, "m"), "http://100.70.1.2:9/remote/");
+        assert_eq!(
+            page_url(&any, &ifaces[..1], "m"),
+            "http://192.168.1.5:9/remote/"
         );
         assert_eq!(
-            pairing_url(&parse_bind("0.0.0.0:9").unwrap(), "mac.local", "t"),
-            "http://mac.local:9/remote/#token=t"
-        );
-        assert_eq!(
-            pairing_url(&parse_bind("[::1]:9").unwrap(), "m", "t"),
-            "http://[::1]:9/remote/#token=t"
+            page_url(&parse_bind("[::1]:9").unwrap(), &[], "m"),
+            "http://[::1]:9/remote/"
         );
     }
 
     #[test]
-    fn pairing_links_yield_the_origin_and_token_only() {
-        let t = "a".repeat(64);
+    fn an_address_yields_its_origin_and_nothing_else() {
         assert_eq!(
-            parse_pairing_link(&format!("http://100.64.1.2:7878/remote/#token={t}")),
-            Some(("http://100.64.1.2:7878".into(), t.clone()))
+            parse_origin("100.64.1.2:7878"),
+            Some("http://100.64.1.2:7878".into())
         );
         assert_eq!(
-            parse_pairing_link(&format!(
-                " https://mac.tail.ts.net/remote/#x=1&token={} ",
-                t.to_uppercase()
-            )),
-            Some(("https://mac.tail.ts.net".into(), t.clone()))
+            parse_origin(" http://mac.tail.ts.net:7878/remote/#x "),
+            Some("http://mac.tail.ts.net:7878".into())
         );
-        assert_eq!(parse_pairing_link(&format!("ftp://h/#token={t}")), None);
-        assert_eq!(parse_pairing_link("http://h/remote/#token=abc"), None);
-        assert_eq!(parse_pairing_link(&format!("http://u@h/#token={t}")), None);
-        assert_eq!(parse_pairing_link("http://h/remote/"), None);
+        assert_eq!(parse_origin("https://h"), Some("https://h".into()));
+        assert_eq!(parse_origin("ftp://h"), None);
+        assert_eq!(parse_origin("http://u:p@h:1"), None);
+        assert_eq!(parse_origin("http://h h"), None);
+        assert_eq!(parse_origin(""), None);
+    }
+
+    #[test]
+    fn a_pairing_code_works_once_within_its_window_and_locks_after_wrong_tries() {
+        let w = open_pairing(1_234_567_890, 1_000);
+        assert_eq!(w.code, "567890");
+        assert_eq!(open_pairing(7, 0).code, "000007", "always six digits");
+        // Typed with spaces or a dash it is the same code; it works once.
+        let mut win = Some(w.clone());
+        assert_eq!(try_code(&mut win, "567 890", 2_000), PairAttempt::Paired);
+        assert_eq!(try_code(&mut win, "567890", 2_000), PairAttempt::Closed);
+        // Five wrong codes close the window.
+        let mut win = Some(w.clone());
+        for left in (0..PAIR_ATTEMPTS).rev() {
+            assert_eq!(
+                try_code(&mut win, "000000", 2_000),
+                PairAttempt::Wrong { left }
+            );
+        }
+        assert_eq!(try_code(&mut win, "567890", 2_000), PairAttempt::Closed);
+        // An expired window pairs nothing, even with the right code.
+        let mut win = Some(w.clone());
+        assert_eq!(
+            try_code(&mut win, "567890", 1_000 + PAIR_WINDOW_MS + 1),
+            PairAttempt::Closed
+        );
+        assert!(win.is_none());
+        // An empty or partial code is just wrong.
+        let mut win = Some(w);
+        assert_eq!(
+            try_code(&mut win, "", 2_000),
+            PairAttempt::Wrong {
+                left: PAIR_ATTEMPTS - 1
+            }
+        );
+        assert_eq!(
+            try_code(&mut win, "56789", 2_000),
+            PairAttempt::Wrong {
+                left: PAIR_ATTEMPTS - 2
+            }
+        );
     }
 
     #[test]

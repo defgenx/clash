@@ -18,22 +18,58 @@
   const REMOTE_LOST_AFTER = 3;
   const REMOTE_STORAGE_KEY = "clash.remote.instances";
 
-  /// The token a pairing link carries in its fragment (`#token=…`).
-  function pairingToken(hash) {
-    const m = /(?:^#|&)token=([0-9a-fA-F]{64})(?:&|$)/.exec(String(hash || ""));
-    return m ? m[1].toLowerCase() : null;
+  /// The token an older pairing link carried in its fragment (`#token=…`).
+  /// Who can reach an address: this machine only, the tailnet (100.64/10,
+  /// encrypted by WireGuard) or the network it sits on (plain HTTP to
+  /// everyone there). Mirrors the `reach` of `bind_choices`.
+  function reachOf(url) {
+    let host;
+    try {
+      host = new URL(url).hostname.replace(/^\[|\]$/g, "");
+    } catch (_) {
+      return "network";
+    }
+    if (host === "localhost" || host === "::1" || /^127\./.test(host)) return "this-mac";
+    const m = /^100\.(\d+)\./.exec(host);
+    if (m && (Number(m[1]) & 0xc0) === 64) return "tailnet";
+    if (/\.ts\.net$/i.test(host)) return "tailnet";
+    return "network";
   }
 
-  /// A pasted pairing link → `{ url, token }` (url = the origin), or null.
-  function parsePairingLink(text) {
+  /// A terminal size from a peer's screen view, bounded: the peer is
+  /// untrusted, and xterm allocates the whole grid it is given.
+  function termSize(view) {
+    const clamp = (v, max, dflt) => (Number.isInteger(v) && v > 0 ? Math.min(v, max) : dflt);
+    return { cols: clamp(view && view.cols, 500, 80), rows: clamp(view && view.rows, 300, 24) };
+  }
+
+  /// Another machine's address as typed (`100.64.1.2:7878`, or any URL of
+  /// its page) → its origin, or null. Mirrors `parse_origin` in
+  /// `application::remote`: no credentials, no other scheme.
+  function parseOrigin(text) {
+    let t = String(text || "").trim();
+    if (!t) return null;
+    if (!/^[a-z]+:\/\//i.test(t)) t = `http://${t}`;
     try {
-      const u = new URL(String(text || "").trim());
+      const u = new URL(t);
       if (u.protocol !== "http:" && u.protocol !== "https:") return null;
-      const token = pairingToken(u.hash);
-      return token ? { url: u.origin, token } : null;
+      if (u.username || u.password) return null;
+      if (!/^[A-Za-z0-9.\-:[\]]+$/.test(u.host)) return null;
+      return u.origin;
     } catch (_) {
       return null;
     }
+  }
+
+  /// A typed pairing code, as sent: its digits only.
+  function pairCode(text) {
+    return String(text || "").replace(/\D/g, "");
+  }
+
+  /// The six digits as the Mac shows them: `424 242`.
+  function showCode(code) {
+    const c = pairCode(code);
+    return c.length === 6 ? `${c.slice(0, 3)} ${c.slice(3)}` : c;
   }
 
   /// The local instance. It has no url and no token: nothing about it goes
@@ -141,6 +177,12 @@
   /// - `unreachable` — no answer for `REMOTE_LOST_AFTER` polls, or never;
   /// - `unpaired` — it answers but refuses the token (rotated, or wrong);
   /// - `checking` — nothing heard yet.
+  /// A count or a timestamp from a peer, as a finite number (else `fallback`):
+  /// a peer's JSON is untrusted, and a string here would reach the markup.
+  function num(v, fallback = 0) {
+    return typeof v === "number" && Number.isFinite(v) ? v : fallback;
+  }
+
   function instanceView(inst, poll, now) {
     const p = poll || emptyPoll();
     const st = p.status;
@@ -151,12 +193,13 @@
     else if (p.okAt && p.failures < REMOTE_LOST_AFTER) state = "reconnecting";
     else state = "unreachable";
     const local = inst.kind === "local";
-    const name = (st && st.hostname) || inst.name || inst.url;
+    const name = String((st && st.hostname) || inst.name || inst.url || "").slice(0, 120);
     const facts = [];
     if (st && state !== "unreachable") {
-      facts.push(`v${st.version}`);
-      facts.push(`up ${remoteDuration(st.now - st.startedAt)}`);
-      facts.push(`${st.sessionsRunning} session${st.sessionsRunning === 1 ? "" : "s"} running`);
+      const running = num(st.sessionsRunning);
+      facts.push(`v${String(st.version ?? "?").slice(0, 32)}`);
+      facts.push(`up ${remoteDuration(num(st.now) - num(st.startedAt))}`);
+      facts.push(`${running} session${running === 1 ? "" : "s"} running`);
     }
     const detail = {
       connected: local ? "this clash" : "clash is running",
@@ -175,7 +218,7 @@
       state,
       detail,
       facts,
-      needsYou: st && state !== "unreachable" ? st.needsYou : null,
+      needsYou: st && state !== "unreachable" ? num(st.needsYou) : null,
     };
   }
 
@@ -271,6 +314,7 @@
     if (status === 403) return "Actions are off on that clash: turn on Settings → Remote → Allow actions.";
     if (status === 404) return "That session is gone.";
     if (status === 502) return "That session isn't running on its clash (stashed or exited).";
+    if (status === 429) return "Too many live screens open on that clash — retrying.";
     return status ? `Failed (HTTP ${status}).` : "No answer.";
   }
 
@@ -317,7 +361,6 @@
     SCREEN_POLL_MS,
     ARM_MS,
     KEY_BAR,
-    ARM_MS,
     choiceButtons,
     keyBar,
     typedBatches,
@@ -327,8 +370,11 @@
     REMOTE_POLL_MS,
     REMOTE_LOST_AFTER,
     REMOTE_STORAGE_KEY,
-    pairingToken,
-    parsePairingLink,
+    termSize,
+    reachOf,
+    parseOrigin,
+    pairCode,
+    showCode,
     localInstance,
     instanceKey,
     addInstance,

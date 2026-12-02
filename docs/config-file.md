@@ -81,7 +81,7 @@ title_attention = true     # "clash (2!)" in the window title
 [remote]                   # the remote page and its API (docs/remote.md); applied live
 enabled = false            # serve it from the GUI
 bind = "127.0.0.1:7878"    # host:port; loopback = this machine only, a Tailscale address = your tailnet
-actions = false            # let a paired device watch, answer, start, resume, stash, reload and kill sessions
+actions = false            # let a paired device watch, answer, start, resume, stash, reload and kill sessions (it drives agents as you)
 control = false            # also let it type freely into a session (any text and key); needs actions
 
 [workflows]

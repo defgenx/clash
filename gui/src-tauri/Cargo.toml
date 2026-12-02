@@ -31,8 +31,8 @@ libc = "0.2"
 axum = { version = "0.8", default-features = false, features = ["http1", "tokio", "json"] }
 # The Machines view polls paired clash instances from the backend (the token
 # never goes back to the webview). Already in the tree through tauri.
-hyper = { version = "1", features = ["client", "http1"] }
-hyper-util = { version = "0.1", features = ["tokio"] }
+hyper = { version = "1", features = ["client", "server", "http1"] }
+hyper-util = { version = "0.1", features = ["tokio", "service"] }
 http-body-util = "0.1"
 # The pairing link as a QR code in Settings → Remote (SVG only, no image deps).
 qrcode = { version = "0.14", default-features = false, features = ["svg"] }
