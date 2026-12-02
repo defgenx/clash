@@ -204,6 +204,8 @@ pub(crate) async fn list_workflow_items(
                 .cloned()
                 .unwrap_or_default();
         }
+        // From the cache only: the network is asked by `workflow_jev_advise`.
+        item.jev = crate::jev::advice_for(&state, item);
         // `Reviewing` is included so a dead reviewer surfaces the same "the
         // agent is gone" affordance — without it a crashed round would leave
         // the item gated with no visible way out.
@@ -5981,6 +5983,17 @@ async fn run_step(
                 ..Default::default()
             });
         }
+        // Jev may hold an automatic apply back. Asked before meta is read for
+        // reconcile, so no copy is held across the call.
+        let vetoed = if run.batch.as_ref().is_some_and(|b| b.auto_apply) {
+            let seen = state
+                .backend
+                .load_workflow_meta(project, slug)
+                .map_err(e2s)?;
+            crate::jev::run_vetoes(state, project, slug, &seen).await
+        } else {
+            Vec::new()
+        };
         let meta = state
             .backend
             .load_workflow_meta(project, slug)
@@ -6027,6 +6040,7 @@ async fn run_step(
                 item_claimed,
                 explainers_claimed: &explainers_claimed,
                 busy_sessions: &busy,
+                vetoed: &vetoed,
                 now: now_ms(),
             },
         );

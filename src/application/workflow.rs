@@ -858,6 +858,23 @@ pub fn latest_agent_review_section(md: &str) -> Option<(u32, String)> {
     Some((round, lines[start..end].join("\n").trim_end().to_string()))
 }
 
+/// Pure: the full markdown of round `round` of `target` (heading included),
+/// whatever the spelling its heading uses for the target.
+pub fn agent_review_section(md: &str, target: &str, round: u32) -> Option<String> {
+    let lines: Vec<&str> = md.lines().collect();
+    let want = crate::domain::workflow::ReviewTarget::canonical(target);
+    round_starts(&lines)
+        .into_iter()
+        .rev()
+        .find_map(|(start, n)| {
+            let end = next_h2(&lines, start).unwrap_or(lines.len());
+            let summary = parse_round(&lines, start, end, n);
+            (n == round
+                && crate::domain::workflow::ReviewTarget::canonical(&summary.target) == want)
+                .then(|| lines[start..end].join("\n").trim_end().to_string())
+        })
+}
+
 /// Pure: one line of the `### Open annotations` digest that request-changes
 /// appends to `review.md` — the list the next change round works from. A
 /// finding's confidence rides along so the executor knows which to verify

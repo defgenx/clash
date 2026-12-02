@@ -9704,6 +9704,9 @@ async function buildWorkflowView(el, project, slug) {
     return;
   }
 
+  // Jev's advice, when it has something new to read (cached otherwise).
+  wfJevAdvise(project, slug);
+
   // Opening a PR-bearing parked item refreshes its recorded PR state right
   // away (number, draft/merged state, unanswered-comment count) instead of
   // waiting for the next 60s poll tick — an agent-created PR is URL-only
@@ -16666,6 +16669,35 @@ async function renderWfDecisionsView(body, root, item, ts = {}) {
       });
     actions.appendChild(all);
   }
+  // Jev's picks: shown on each card, and answered only by this click.
+  const jevPicks = (item.jev && item.jev.decisions) || {};
+  const jevAnswers = m.open
+    .map((d) => [d, jevPicks[d.id] && d.options.find((o) => o.key === jevPicks[d.id].label)])
+    .filter(([, o]) => o);
+  if (jevAnswers.length) {
+    const take = document.createElement("button");
+    take.className = "wf-dec-jev";
+    take.textContent = `🧭 Take Jev's ${jevAnswers.length === 1 ? "pick" : `${jevAnswers.length} picks`}`;
+    take.title = "Answer each open decision Jev is confident about with the option it picked";
+    take.onclick = () =>
+      busyButton(take, async () => {
+        if (
+          !(await uiConfirm(
+            `Answer ${jevAnswers.map(([d, o]) => `${d.id} with ${o.key}`).join(", ")}, as Jev picked?`,
+            "Answer"
+          ))
+        )
+          return;
+        let saved = 0;
+        for (const [d, o] of jevAnswers) {
+          if (!(await save("answer_workflow_decision", { id: d.id, answer: o.label }, ""))) break;
+          saved += 1;
+        }
+        if (saved) flashToast(`${saved} decision${saved === 1 ? "" : "s"} answered with Jev's picks`);
+        await rebuild();
+      });
+    bulk.appendChild(take);
+  }
   if (sum.open) {
     const leave = document.createElement("button");
     leave.className = "wf-dec-delegate";
@@ -16791,7 +16823,10 @@ async function renderWfDecisionsView(body, root, item, ts = {}) {
         b.innerHTML =
           `<span class="wf-decision-key">${escapeHtml(o.key)}</span>` +
           `<span class="wf-decision-option-text">${wfInlineMd(o.text)}</span>` +
-          (o.recommended ? `<span class="wf-chip wf-done">recommended</span>` : "");
+          (o.recommended ? `<span class="wf-chip wf-done">recommended</span>` : "") +
+          (jevPicks[d.id] && jevPicks[d.id].label === o.key
+            ? `<span class="wf-chip wf-jev" title="Jev picks this option">Jev · ${Math.round(jevPicks[d.id].p * 100)}%</span>`
+            : "");
         b.title = `Answer ${d.id} with ${o.key}`;
         b.onclick = () => busyButton(b, () => answer(d.id, o.label));
         opts.appendChild(b);
@@ -21402,6 +21437,91 @@ for (const [id, key] of [
       invoke("get_agent_settings").then(syncAgentSettingsUi).catch(() => {});
     }
   });
+}
+
+/// `[jev]` (config.toml): the Decisions · Jev group of Settings → Models.
+/// The key is write-only: the backend says whether one is set, never which.
+function syncJevSettingsUi(cfg) {
+  state.jev = cfg;
+  $("set-jev-enabled").checked = !!cfg.enabled;
+  $("set-jev-provider").value = cfg.provider || "openrouter";
+  $("set-jev-base-url").value = cfg.baseUrl || "";
+  $("set-jev-model").value = cfg.model || "";
+  $("set-jev-threshold").value = String(cfg.threshold ?? 0.9);
+  $("set-jev-next").checked = !!cfg.nextStep;
+  $("set-jev-veto").checked = !!cfg.applyVeto;
+  $("set-jev-decisions").checked = !!cfg.decisions;
+  $("set-jev-depth").checked = !!cfg.reviewDepth;
+  const key = $("set-jev-key");
+  key.value = "";
+  key.placeholder = cfg.keySet ? "set — type to replace" : cfg.keyFromEnv ? "from the environment" : "not set";
+  $("set-jev-url-row").classList.toggle("setting-inactive", cfg.provider !== "custom" && !cfg.baseUrl);
+  for (const id of ["set-jev-provider", "set-jev-base-url", "set-jev-key", "set-jev-model", "set-jev-threshold", "set-jev-next", "set-jev-veto", "set-jev-decisions", "set-jev-depth"])
+    $(id).closest(".setting-row, .setting-check").classList.toggle("setting-inactive", !cfg.enabled);
+}
+async function setJev(patch) {
+  try {
+    syncJevSettingsUi(await invoke("set_jev_settings", patch));
+    rebuildOpenWorkflowTabs();
+  } catch (e) {
+    uiAlert(`Jev: ${e}`);
+    invoke("get_jev_settings").then(syncJevSettingsUi).catch(() => {});
+  }
+}
+for (const [id, arg] of [
+  ["set-jev-enabled", "enabled"],
+  ["set-jev-next", "nextStep"],
+  ["set-jev-veto", "applyVeto"],
+  ["set-jev-decisions", "decisions"],
+  ["set-jev-depth", "reviewDepth"],
+]) {
+  $(id).addEventListener("change", () => setJev({ [arg]: $(id).checked }));
+}
+for (const [id, arg] of [
+  ["set-jev-provider", "provider"],
+  ["set-jev-base-url", "baseUrl"],
+  ["set-jev-model", "model"],
+]) {
+  $(id).addEventListener("change", () => setJev({ [arg]: $(id).value }));
+}
+// A key is only ever written: an emptied field leaves the stored one alone.
+$("set-jev-key").addEventListener("change", () => {
+  const v = $("set-jev-key").value.trim();
+  if (v) setJev({ apiKey: v });
+});
+$("set-jev-threshold").addEventListener("change", () => {
+  const t = Number($("set-jev-threshold").value);
+  if (Number.isFinite(t)) setJev({ threshold: t });
+});
+$("set-jev-test").onclick = () =>
+  busyButton($("set-jev-test"), async () => {
+    const out = $("set-jev-status");
+    out.textContent = "asking…";
+    try {
+      out.textContent = `✓ ${await invoke("test_jev")}`;
+    } catch (e) {
+      out.textContent = `✕ ${e}`;
+    }
+  });
+invoke("get_jev_settings").then(syncJevSettingsUi).catch(() => {});
+
+/// Ask Jev about an open item when something it would read changed. The
+/// answers land in `jev.json`, whose write brings the item's tab back through
+/// the watcher, so nothing here repaints. One request per item at a time.
+const wfJevAsking = new Set();
+let wfJevWarned = false;
+function wfJevAdvise(project, slug) {
+  if (!(state.jev && state.jev.enabled)) return;
+  const key = wfKey(project, slug);
+  if (wfJevAsking.has(key)) return;
+  wfJevAsking.add(key);
+  invoke("workflow_jev_advise", { project, slug })
+    .catch((e) => {
+      // Said once a session: a missing key or credits is a setting, not news.
+      if (!wfJevWarned) flashToast(`Jev: ${e}`);
+      wfJevWarned = true;
+    })
+    .finally(() => wfJevAsking.delete(key));
 }
 
 /// The workspace folder new workflow items live in (config.toml). clash

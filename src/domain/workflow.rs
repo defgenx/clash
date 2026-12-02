@@ -2045,6 +2045,87 @@ pub struct WorkflowItem {
     /// by the GUI layer.
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub pr_errors: std::collections::BTreeMap<String, String>,
+    /// What Jev advises on this item, from its cache (`jev.json`), when Jev
+    /// is on and has answered for the item as it stands now. Computed by the
+    /// GUI layer (`application::jev::advice`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub jev: Option<JevAdvice>,
+}
+
+// ── Jev ─────────────────────────────────────────────────────────────────
+// TypeSafe's decision model (`application::jev`, `docs/workflows.md` → Jev).
+
+/// One answer, as Jev returned it: a yes/no probability (`noul`), a pick
+/// among labels (`choice` + `probabilities`) or a graded level (`score`).
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct JevAnswer {
+    /// `noul` | `choice` | `score` | `refusal`.
+    pub kind: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub noul: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub choice: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub score: Option<f64>,
+    #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub probabilities: std::collections::BTreeMap<String, f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub confidence: Option<f64>,
+}
+
+/// One cached answer: what it was asked about (`fingerprint`), when, by
+/// which model.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct JevEntry {
+    pub fingerprint: String,
+    pub at: i64,
+    pub model: String,
+    pub answer: JevAnswer,
+}
+
+/// Shape of `jev.json` (clash-only, in the item dir): answers by question key.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct JevCache {
+    pub entries: std::collections::BTreeMap<String, JevEntry>,
+}
+
+/// A pick Jev made with at least the configured confidence.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct JevPick {
+    pub label: String,
+    pub p: f64,
+}
+
+/// What Jev advises on an item, already thresholded: every field is empty
+/// when Jev was not confident enough, so a reader never weighs raw scores.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct JevAdvice {
+    /// The next step, in the `**Next:**` vocabulary.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub next: Option<JevPick>,
+    /// P(worth a change round) for each scored review round, by round key.
+    #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub apply: std::collections::BTreeMap<String, f64>,
+    /// Round keys Jev is confident are not worth a change round: their
+    /// automatic apply is held for a human.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub vetoed: Vec<String>,
+    /// The option Jev picks for each open decision, by decision id.
+    #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub decisions: std::collections::BTreeMap<String, JevPick>,
+    /// The change's risk, 0 (trivial) to 2 (risky), when scored.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub risk: Option<f64>,
+    /// The risk is high enough that a code review should run deep.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub deep: bool,
+    /// The confidence a pick needs, as configured.
+    pub threshold: f64,
 }
 
 fn is_zero_i64(v: &i64) -> bool {

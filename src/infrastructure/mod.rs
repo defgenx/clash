@@ -33,6 +33,9 @@ pub mod git_log;
 pub mod hermes;
 pub mod hooks;
 pub mod ide;
+/// Same allowance as `jira`: Jev advises the GUI's workflows only.
+#[allow(dead_code)]
+pub mod jev;
 /// Jira transport is consumed only through the lib crate (the GUI share
 /// command) — same dead-code allowance as `gh`/`forge`.
 #[allow(dead_code)]

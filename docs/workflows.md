@@ -2176,6 +2176,54 @@ passes, and autopilot includes them without asking. They run **alongside**: the 
 because its ground truth is `plan.md` and the diff, and it adopts
 `explain-plan.md`'s numbering only when that explanation is current.
 
+## Jev
+
+[Jev](https://openrouter.ai/docs/guides/community/jev) is TypeSafe's decision
+model: given a state and named questions it returns probabilities — a yes/no
+(`noul`), a pick among labels (`choice`), a graded level (`score`) — and no
+reasoning, fast and for a fraction of a cent. clash asks it where a workflow
+already decides something, under `[jev]` (off by default; Settings → Models →
+Decisions · Jev; `docs/config-file.md`). The pure half is
+`application::jev`, the transport `infrastructure::jev`, the GUI glue
+`gui/src-tauri/src/jev.rs`.
+
+**The rule all four uses follow: Jev can hold a step back or point at one, but
+it never starts one.**
+
+| Where | What Jev is asked | What its answer does |
+|---|---|---|
+| Next step (`jev.next_step`) | `choice` among the stage's `**Next:**` words | A hint ranked after the agents' own `**Next:**` lines, below every clash check. A check that fires only because of it is never started on autopilot. |
+| Auto-apply (`jev.apply_veto`) | `noul`: are the round's findings worth a change round | A third signature that can only refuse: when Jev is confident they are not (P ≤ 1 − threshold), a check run holds its automatic apply (`RunInput::vetoed` in `workflow_run::reconcile`) and the recommender stops suggesting the apply, saying why. The round stays in Change requests. |
+| Decisions (`jev.decisions`) | `choice` among each open decision's options | Shown as *Jev · 97%* on the option; *🧭 Take Jev's picks* answers them, after a confirmation. |
+| Review depth (`jev.review_depth`) | `score`: trivial / moderate / risky | A score ≥ 1.5 makes the suggested code review deep; a deep review only Jev asked for is not autopilot's to start. |
+
+A pick or a veto counts only at `jev.threshold` (0.9 by default, the level
+OpenRouter's own recipe starts from; thresholds are per model, which is why
+`jev.model` is pinned). An unreadable or out-of-range answer counts as no
+answer — never as a yes.
+
+**One request per item, cached by what it read.** Every question about an item
+goes in one request (Jev answers them in parallel) over one `state`: the item,
+its stage and iteration, the open comment and decision counts, the latest
+judging round, the plan, the change and the hand-off, each clipped so the whole
+stays under 24 KB — past ~32 KB TypeSafe switches to a slower, less accurate
+long-context mode. Answers land in clash-only `jev.json`, one entry per
+question key (`next@<stage>:<iteration>`, `apply@<round key>`,
+`decision@<id>`, `risk@<iteration>`) with a fingerprint of what it read; an
+answer counts only while both match, so the item list reads advice from the
+cache and never calls the network (`WorkflowItem.jev`). Opening an item asks
+for whatever is missing (`workflow_jev_advise`), and a check run asks for the
+rounds it might apply before it reconciles. A failure backs the item off for
+five minutes and never blocks a step: with Jev unreachable, everything behaves
+as with Jev off.
+
+**Transport.** `POST https://openrouter.ai/api/alpha/decisions` with
+`Authorization: Bearer <key>` (`jev.provider = custom` sends the same request
+to `jev.base_url`), through `secure_post`: curl, a 15 s cap, the key in a 0600
+curl config file, never argv. The key is `jev.api_key`, else
+`OPENROUTER_API_KEY` / `JEV_API_KEY`; it never crosses into the webview.
+*Test the connection* asks one harmless question.
+
 ## Lead and subagents
 
 Every workflow session runs on one pinned **lead model** per harness —

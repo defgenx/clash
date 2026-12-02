@@ -433,6 +433,32 @@
             <label class="setting-row">Lead model
               <input id="set-wf-hermes-model" type="text" placeholder="Hermes's default" autocomplete="off" spellcheck="false" title="Model Hermes workflow sessions run on (hermes -m). Empty uses Hermes's own default model." />
             </label>
+            <div class="settings-group">Decisions · Jev</div>
+            <p class="settings-note">Jev, TypeSafe's decision model, helps workflows decide: what comes next, whether a review round is worth a change round, which option of an open decision to take, how deep a review should go. It can hold an automatic step back but never starts one. When on, each item's stage, plan, latest review round, hand-off and change (excerpts, under 24 KB) are sent to the endpoint.</p>
+            <label class="setting-check"><input id="set-jev-enabled" type="checkbox" /> Use Jev in workflows</label>
+            <label class="setting-row inline">Provider
+              <select id="set-jev-provider" title="OpenRouter's Decisions endpoint (an OpenRouter key; no TypeSafe account), or any endpoint speaking the same API.">
+                <option value="openrouter">OpenRouter</option>
+                <option value="custom">Custom endpoint</option>
+              </select>
+            </label>
+            <label class="setting-row" id="set-jev-url-row">Endpoint URL
+              <input id="set-jev-base-url" type="text" placeholder="https://openrouter.ai/api/alpha/decisions" autocomplete="off" spellcheck="false" title="Full URL of the Decisions endpoint. Empty uses OpenRouter's; required for a custom endpoint." />
+            </label>
+            <label class="setting-row">API key
+              <input id="set-jev-key" type="password" placeholder="not set" autocomplete="off" spellcheck="false" title="The provider's API key. Stored in config.toml and never shown back here. Empty uses OPENROUTER_API_KEY (or JEV_API_KEY) from the environment." />
+            </label>
+            <label class="setting-row">Model
+              <input id="set-jev-model" type="text" placeholder="typesafe/jev-1.14" autocomplete="off" spellcheck="false" title="Jev model id. Pinned: confidence thresholds are per model. Empty resets to the shipped default." />
+            </label>
+            <label class="setting-row inline">Confidence
+              <input id="set-jev-threshold" type="number" min="0.5" max="0.99" step="0.01" title="How sure Jev must be for its answer to count — a pick needs this probability, a veto the opposite answer at this level. Lower it (0.8) if Jev rarely speaks." />
+            </label>
+            <label class="setting-check"><input id="set-jev-next" type="checkbox" /> Suggest the next step</label>
+            <label class="setting-check"><input id="set-jev-veto" type="checkbox" /> Hold back an automatic apply Jev judges not worth a change round</label>
+            <label class="setting-check"><input id="set-jev-decisions" type="checkbox" /> Suggest an option for each open decision</label>
+            <label class="setting-check"><input id="set-jev-depth" type="checkbox" /> Make the suggested review deep when the change is risky</label>
+            <div class="setting-row inline"><button id="set-jev-test" type="button">Test the connection</button><span id="set-jev-status" class="dim"></span></div>
               </section>
           <section class="settings-tab" data-tab="trackers" data-label="Trackers &amp; sharing">
             <div class="settings-group">Ticket trackers</div>

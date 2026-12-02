@@ -379,6 +379,84 @@ pub const PROPS: &[Prop] = &[
          (option keys, Enter, Esc, Ctrl-C, arrows), queue a follow-up and stash it. Off keeps \
          the remote API read-only. See docs/remote.md.",
     ),
+    // ── [jev] ───────────────────────────────────────────────────────
+    // TypeSafe's decision model in the workflows (application::jev). Off by
+    // default: an enabled Jev sends item excerpts to the endpoint below.
+    Prop::new(
+        "jev.enabled",
+        Kind::Bool,
+        Val::Bool(false),
+        "Ask Jev, TypeSafe's decision model, to help decide workflow steps: what comes next, \
+         whether a review round is worth a change round, which option of an open decision to \
+         take, and how risky a change is. Jev can hold an automatic step back but never starts \
+         one. When on, each item's stage, plan, latest review round, hand-off and change \
+         (excerpts, under 24 KB) are sent to the endpoint. See docs/workflows.md → Jev.",
+    ),
+    Prop::new(
+        "jev.provider",
+        Kind::Enum(&["openrouter", "custom"]),
+        Val::Str("openrouter"),
+        "Where Jev is reached. `openrouter`: OpenRouter's Decisions endpoint (an OpenRouter key; \
+         no TypeSafe account). `custom`: any endpoint speaking the same API, at `jev.base_url`.",
+    ),
+    Prop::new(
+        "jev.model",
+        Kind::Str,
+        Val::Str("typesafe/jev-1.14"),
+        "Jev model id. Pinned rather than `~typesafe/jev-latest`: confidence thresholds are \
+         per model, so a silent upgrade would move what `jev.threshold` means.",
+    ),
+    Prop::new(
+        "jev.api_key",
+        Kind::Str,
+        Val::Str(""),
+        "API key for the provider. Empty reads `OPENROUTER_API_KEY` (openrouter) or \
+         `JEV_API_KEY` from the environment. Stored in config.toml like the tracker tokens, \
+         and never shown back in the GUI.",
+    ),
+    Prop::new(
+        "jev.base_url",
+        Kind::Str,
+        Val::Str(""),
+        "Full URL of the Decisions endpoint. Empty uses OpenRouter's \
+         (`https://openrouter.ai/api/alpha/decisions`); required for `custom`.",
+    ),
+    Prop::new(
+        "jev.threshold",
+        Kind::Float { min: 0.5, max: 0.99 },
+        Val::Float(0.9),
+        "How sure Jev must be for its answer to count: a pick needs this probability, and a \
+         veto needs the opposite answer at this level. Lower it (0.8) if Jev rarely speaks.",
+    ),
+    Prop::new(
+        "jev.next_step",
+        Kind::Bool,
+        Val::Bool(true),
+        "Jev suggests the next step of a parked item, below clash's own checks and the agents' \
+         Next lines. Its suggestion never starts anything on autopilot.",
+    ),
+    Prop::new(
+        "jev.apply_veto",
+        Kind::Bool,
+        Val::Bool(true),
+        "Jev scores each review round: when it is confident the findings are not worth a change \
+         round, a check run holds their automatic apply for you instead of starting an \
+         executor. It never applies anything itself.",
+    ),
+    Prop::new(
+        "jev.decisions",
+        Kind::Bool,
+        Val::Bool(true),
+        "Jev suggests an option for each open decision; *Take Jev's picks* answers with them. \
+         Nothing is answered without that click.",
+    ),
+    Prop::new(
+        "jev.review_depth",
+        Kind::Bool,
+        Val::Bool(true),
+        "Jev scores how risky a change is; a risky one makes the suggested code review a deep \
+         one (a deep review it alone asked for never starts on autopilot).",
+    ),
     // ── [workflows] ─────────────────────────────────────────────────
     Prop::new(
         "workflows.agent",

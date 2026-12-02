@@ -83,6 +83,8 @@ pub const WAVE_DOCS_DIR: &str = "waves";
 pub const WAVE_DOC_STEMS: [&str; 2] = ["explain-diff", "drift"];
 /// clash-only record of the check run in flight — see `RunBatch`.
 pub const RUN_FILE: &str = "run.json";
+/// Jev's cached answers for the item (clash-only, `application::jev`).
+pub const JEV_FILE: &str = "jev.json";
 /// The waves of a multi-wave item, written by the planner (plan phases) —
 /// see `application::waves`. Absent on a single-task item.
 pub const WAVES_FILE: &str = "waves.json";
@@ -107,6 +109,50 @@ fn item_dir(root: &Path, project: &str, slug: &str) -> Result<PathBuf> {
     let project = sanitize_component(project)?;
     let slug = sanitize_component(slug)?;
     Ok(root.join(project).join(slug))
+}
+
+/// One item, as the list builds it (ids sanitized).
+pub fn load_item(root: &Path, project: &str, slug: &str) -> Result<WorkflowItem> {
+    let dir = existing_item_dir(root, project, slug)?;
+    let project = dir
+        .parent()
+        .and_then(|p| p.file_name())
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    let slug = dir
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    build_item(root, &project, &slug)
+}
+
+/// Jev's cache for an item; an absent or unreadable one is empty (answers
+/// are only an optimisation over asking again).
+pub fn read_jev_cache(root: &Path, project: &str, slug: &str) -> crate::domain::workflow::JevCache {
+    item_dir(root, project, slug)
+        .ok()
+        .and_then(|d| std::fs::read_to_string(d.join(JEV_FILE)).ok())
+        .and_then(|raw| serde_json::from_str(&raw).ok())
+        .unwrap_or_default()
+}
+
+/// Write Jev's cache when it changed (an unchanged write would wake the
+/// watcher, which asks Jev for advice again).
+pub fn write_jev_cache(
+    root: &Path,
+    project: &str,
+    slug: &str,
+    cache: &crate::domain::workflow::JevCache,
+) -> Result<bool> {
+    let dir = existing_item_dir(root, project, slug)?;
+    if read_jev_cache(root, project, slug) == *cache {
+        return Ok(false);
+    }
+    write_atomic(
+        &dir.join(JEV_FILE),
+        serde_json::to_string_pretty(cache)?.as_bytes(),
+    )?;
+    Ok(true)
 }
 
 /// Existing, sanitized item directory.
@@ -277,6 +323,7 @@ fn build_item(root: &Path, project: &str, slug: &str) -> Result<WorkflowItem> {
         // The forge's answers live in the GUI process.
         pr_checked_at: 0,
         pr_errors: Default::default(),
+        jev: Default::default(),
         meta,
     })
 }

@@ -162,6 +162,10 @@ pub struct RunInput<'a> {
     /// every id they answer to. A round that handed back is not over until
     /// its agent's turn is: it may still be writing its report.
     pub busy_sessions: &'a [String],
+    /// Round keys Jev is confident are not worth a change round
+    /// (`application::jev::vetoed`): never applied automatically, still
+    /// offered to the human. Empty when Jev is off.
+    pub vetoed: &'a [String],
     pub now: i64,
 }
 
@@ -390,7 +394,8 @@ pub fn reconcile(run: &RunFile, input: &RunInput) -> (RunFile, RunAction) {
                     continue;
                 }
                 let says = round_of(input.rounds, p).and_then(|r| r.apply);
-                if says == Some(true) {
+                // Jev can hold an automatic apply back, never start one.
+                if says == Some(true) && !input.vetoed.contains(&key) {
                     yes.push(key.clone());
                 }
                 if says != Some(false) {
@@ -673,6 +678,7 @@ mod tests {
         applied: Vec<String>,
         claimed: bool,
         busy: Vec<String>,
+        vetoed: Vec<String>,
         now: i64,
     }
 
@@ -687,6 +693,7 @@ mod tests {
                 applied: Vec::new(),
                 claimed: false,
                 busy: Vec::new(),
+                vetoed: Vec::new(),
                 now: T0 + 10,
             }
         }
@@ -704,6 +711,7 @@ mod tests {
                     item_claimed: self.claimed,
                     explainers_claimed: &[],
                     busy_sessions: &self.busy,
+                    vetoed: &self.vetoed,
                     now: self.now,
                 },
             )
@@ -922,6 +930,22 @@ mod tests {
         disk.status = WorkflowStatus::DiffReview;
         disk.rounds = rounds;
         (run, disk)
+    }
+
+    #[test]
+    fn a_jev_veto_holds_the_automatic_apply_for_the_human() {
+        let (run, mut disk) = finished_review(true, vec![], vec![round("diff", 1, Some(true))]);
+        disk.vetoed = vec!["diff:1".into()];
+        let (after, action) = disk.step(&run);
+        // Nothing starts, but the round is still there to apply by hand.
+        assert_eq!(action, RunAction::None);
+        let apply = &after.batch.as_ref().unwrap().apply;
+        assert_eq!(apply.state, ApplyState::Pending);
+        assert!(!apply.auto);
+        assert_eq!(apply.keys, ["diff:1"]);
+        // Without the veto the same run applies by itself.
+        disk.vetoed.clear();
+        assert_eq!(disk.step(&run).1, RunAction::Apply(vec!["diff:1".into()]));
     }
 
     #[test]

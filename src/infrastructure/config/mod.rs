@@ -73,6 +73,13 @@ fn default_int(path: &str) -> i64 {
     }
 }
 
+fn default_float(path: &str) -> f64 {
+    match schema::prop(path).map(|p| p.default) {
+        Some(schema::Val::Float(f)) => f,
+        other => panic!("{}: expected a float default, got {:?}", path, other),
+    }
+}
+
 fn default_bool(path: &str) -> bool {
     match schema::prop(path).map(|p| p.default) {
         Some(schema::Val::Bool(b)) => b,
@@ -248,6 +255,39 @@ impl Default for Remote {
     }
 }
 
+/// `[jev]` — TypeSafe's decision model in the workflows (`application::jev`).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Jev {
+    pub enabled: bool,
+    pub provider: String,
+    pub model: String,
+    pub api_key: String,
+    pub base_url: String,
+    pub threshold: f64,
+    pub next_step: bool,
+    pub apply_veto: bool,
+    pub decisions: bool,
+    pub review_depth: bool,
+}
+
+impl Default for Jev {
+    fn default() -> Self {
+        Self {
+            enabled: default_bool("jev.enabled"),
+            provider: default_str("jev.provider"),
+            model: default_str("jev.model"),
+            api_key: default_str("jev.api_key"),
+            base_url: default_str("jev.base_url"),
+            threshold: default_float("jev.threshold"),
+            next_step: default_bool("jev.next_step"),
+            apply_veto: default_bool("jev.apply_veto"),
+            decisions: default_bool("jev.decisions"),
+            review_depth: default_bool("jev.review_depth"),
+        }
+    }
+}
+
 /// `[trackers]` — the ticket systems (see `application::trackers`).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -414,6 +454,7 @@ pub struct Config {
     pub remote: Remote,
     pub workflows: Workflows,
     pub trackers: Trackers,
+    pub jev: Jev,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub ides: Vec<IdeEntry>,
 }
@@ -430,6 +471,7 @@ impl Default for Config {
             remote: Remote::default(),
             workflows: Workflows::default(),
             trackers: Trackers::default(),
+            jev: Jev::default(),
             ides: Vec::new(),
         }
     }
@@ -538,6 +580,24 @@ impl Config {
             sizing: &self.workflows.review_sizing,
             small_lead: &self.workflows.small_review_model,
             large_subagent: &self.workflows.large_review_subagent_model,
+        }
+    }
+
+    /// Jev's settings, resolved (no secret: the key is read by the client).
+    /// GUI-only, like `trackers`.
+    #[allow(dead_code)]
+    pub fn jev(&self) -> crate::application::jev::JevSettings {
+        let j = &self.jev;
+        crate::application::jev::JevSettings {
+            enabled: j.enabled,
+            provider: j.provider.trim().to_ascii_lowercase(),
+            model: j.model.trim().to_string(),
+            base_url: j.base_url.trim().to_string(),
+            threshold: j.threshold.clamp(0.5, 0.99),
+            next_step: j.next_step,
+            apply_veto: j.apply_veto,
+            decisions: j.decisions,
+            review_depth: j.review_depth,
         }
     }
 

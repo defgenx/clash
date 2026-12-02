@@ -106,6 +106,18 @@ notify_webhook = "off"     # announce decision states: off | slack | discord
 chat_transport = "agent"   # who posts a share to Slack/Discord: agent | clash (the webhooks)
 chat_skill = ""            # skill the agent chat route goes through; empty = the session's own tooling
 
+[jev]                      # Jev, TypeSafe's decision model, in workflows (docs/workflows.md → Jev); off by default
+enabled = false            # when on, item excerpts (stage, plan, latest round, hand-off, change; < 24 KB) go to the endpoint
+provider = "openrouter"    # openrouter (its Decisions endpoint) | custom (any endpoint speaking the same API)
+model = "typesafe/jev-1.14"  # pinned: thresholds are per model
+api_key = ""               # empty = OPENROUTER_API_KEY (or JEV_API_KEY) from the environment; never shown in the GUI
+base_url = ""              # full endpoint URL; empty = https://openrouter.ai/api/alpha/decisions; required for custom
+threshold = 0.9            # how sure Jev must be for an answer to count (0.5–0.99)
+next_step = true           # suggest the next step (a hint below clash's checks and the agents'; never autopilot)
+apply_veto = true          # hold back an automatic apply Jev is sure is not worth a change round
+decisions = true           # suggest an option for each open decision (answered only by a click)
+review_depth = true        # a risky change makes the suggested code review a deep one
+
 [trackers]                 # ticket systems: where keys link, where a share posts
 primary = "jira"           # owner of keys no tracker lists: jira | linear | none (no linking)
 

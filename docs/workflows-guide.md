@@ -121,6 +121,17 @@ flight, the strip shows its progress instead. The agents advise too, through a
 hand-off, but clash's own checks rank first. "Reviewed" means reviewed **at this
 iteration**: after a fix round, the code is due for review again.
 
+**Jev** can join in (*Settings → Models → Decisions · Jev*, off by default,
+with an OpenRouter key): TypeSafe's decision model suggests the next step where
+neither clash nor the agents said anything, and rates how risky a change is,
+which makes a suggested review deep. It can also hold back a check run's
+automatic apply when it is sure the findings are not worth a change round, and
+it shows the option it would pick on each open decision (*🧭 Take Jev's picks*).
+It never starts anything itself: nothing it alone suggests runs on autopilot,
+and a decision is answered only when you click. When on, excerpts of the item
+(stage, plan, latest review round, hand-off and change, under 24 KB) are sent
+to the endpoint. Details: [Jev](workflows.md#jev).
+
 `workflows.assist` sets how far it goes (*Settings → Workflows → Next-step
 assist*):
 

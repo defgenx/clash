@@ -2983,7 +2983,7 @@ button.busy:disabled { opacity: 1; }
 /* A settings row the current choice doesn't use. Dimmed rather than hidden:
    switching back has to stay discoverable, and a field that vanishes reads as
    a feature that vanished. */
-.setting-row.setting-inactive { opacity: 0.45; }
+.setting-row.setting-inactive, .setting-check.setting-inactive { opacity: 0.45; }
 .setting-row.setting-inactive input,
 .setting-row.setting-inactive select { color: var(--fg-dim); }
 
@@ -3831,6 +3831,8 @@ body.layout-topbar #rail-settings { left: auto; right: 12px; top: 52px; bottom: 
 .wf-decision.settled:has(.wf-decision-answer.delegated) { border-left-color: var(--purple); }
 .wf-inline-actions button.wf-dec-delegate { border-color: color-mix(in srgb, var(--purple) 45%, var(--border)); }
 .wf-inline-actions button.wf-dec-delegate:hover { background: color-mix(in srgb, var(--purple) 16%, var(--bg-hover)); }
+.wf-inline-actions button.wf-dec-jev { border-color: color-mix(in srgb, var(--blue) 45%, var(--border)); }
+.wf-inline-actions button.wf-dec-jev:hover { background: color-mix(in srgb, var(--blue) 16%, var(--bg-hover)); }
 .wf-dec-bulk { display: flex; flex-wrap: wrap; gap: 6px; }
 .wf-decision-answer-mark { color: var(--green); font-weight: 700; margin-right: 4px; }
 .wf-rail-agent-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -5300,6 +5302,7 @@ a.wf-wave-ticket.wf-chip:hover { --chip: var(--accent); }
 .mx-facts { font-size: 12px; margin-top: 2px; }
 .mx-url { font-size: 11px; color: var(--fg-dim); font-family: var(--mono, ui-monospace, monospace); margin-top: 2px; overflow-wrap: anywhere; }
 .wf-chip.mx-lost { --chip: var(--red); }
+.wf-chip.wf-jev { --chip: var(--blue); }
 .mx-rows { display: flex; flex-direction: column; gap: 4px; margin-top: 8px; }
 .mx-row {
   display: flex;

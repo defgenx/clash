@@ -22,6 +22,7 @@ use clash::infrastructure::fs::backend::{encode_project_dir, FsBackend};
 use clash::infrastructure::session_refresh;
 use tauri::{Emitter, Manager, State};
 
+mod jev;
 mod pty_outbox;
 mod remote;
 mod workflows;
@@ -3941,6 +3942,10 @@ fn main() {
             remote::remove_remote_peer,
             remote::poll_remote_peer,
             remote::peer_call,
+            jev::workflow_jev_advise,
+            jev::get_jev_settings,
+            jev::set_jev_settings,
+            jev::test_jev,
             list_sessions,
             resolve_session_ids,
             open_session,

@@ -136,6 +136,15 @@
     return null;
   }
 
+  /// Jev's pick of the next step (already thresholded by the backend), as a
+  /// hint ranked after the agents'. `jev` marks it: nothing Jev alone asked
+  /// for ever starts on autopilot. docs/workflows.md → Jev.
+  function jevHint(item) {
+    const pick = item && item.jev && item.jev.next;
+    if (!pick || !NEXT_ACTIONS.includes(pick.label)) return null;
+    return { next: pick.label, reason: `${Math.round((pick.p || 0) * 100)}% sure`, from: "Jev", jev: true };
+  }
+
   const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
   const ordinal = (n) => {
     const t = n % 100;
@@ -160,8 +169,11 @@
     const st = meta.status;
     const pending = facts.pending || null;
     const prs = facts.prs || [];
-    const hint = agentHint(item);
+    const hint = agentHint(item) || jevHint(item);
     const said = (what) => (hint && hint.next === what ? hint : null);
+    // A check whose firing rests on Jev alone never runs on autopilot.
+    const byJev = (what) => !!(said(what) && said(what).jev);
+    const jev = item.jev || null;
     const because = (h, fallback) =>
       h ? `${h.from} recommends it${h.reason ? `: ${h.reason}` : ""}` : fallback;
     const streak = (t) => ((item.reviewStreaks || {})[t]) || 0;
@@ -186,9 +198,13 @@
     // The round that hits the cap is still worth applying — its findings are
     // real — but never without a click: it is the turn a loop would take.
     const pendingLoop = !!pending && looping(pending.target || "");
+    // Jev confident the round is not worth a change round holds it back: the
+    // round stays in Change requests for whoever disagrees.
+    const vetoed =
+      !!pending && !!jev && (jev.vetoed || []).includes(`${pending.target}:${pending.round}`);
     const applyCheck = {
       id: "apply-review",
-      fires: !!pending && pending.apply !== false,
+      fires: !!pending && pending.apply !== false && !vetoed,
       reason: pending
         ? `Review round ${pending.round} came back with findings that are not applied yet` +
           (pendingLoop
@@ -197,7 +213,9 @@
               ? ` — ${pending.applyReason}`
               : "")
         : "",
-      settled: "no review waiting to be applied",
+      settled: vetoed
+        ? `Jev judges review round ${pending.round}'s findings not worth a change round — apply it from Change requests if you disagree`
+        : "no review waiting to be applied",
       auto: !!pending && pending.apply === true && !pendingLoop,
     };
     // The executor's open questions come first: answering costs nothing, and
@@ -306,7 +324,10 @@
     // A verdict round is a code review too: both count toward the loop.
     const codeLoop = looping("diff") || looping("self-review");
     const codeLoopTarget = looping("diff") ? "diff" : "self-review";
-    const deep = !!said("deep-review");
+    // Jev rating the change risky asks for a deep review too.
+    const jevDeep = !!(jev && jev.deep) && !said("deep-review");
+    const deep = !!said("deep-review") || jevDeep;
+    const jevRisk = jev && jev.risk != null ? ` (risk ${jev.risk.toFixed(1)} of 2)` : "";
     const lastDiff = meta.review && meta.review.target === "diff" ? meta.review : null;
     const neverDrift = !((item.reviewRounds || {}).drift > 0);
     // A waved item compares each wave with its part of the plan before the
@@ -389,10 +410,13 @@
         // the change warrants a deep one.
         id: "code-review",
         fires: !codeLoop && deep && !!lastDiff && lastDiff.depth !== "deep",
-        reason: because(said("deep-review"), ""),
+        reason: jevDeep
+          ? `Jev rates the change risky${jevRisk} — its review should be a deep one`
+          : because(said("deep-review"), ""),
         settled: "no deep review asked for",
         params: { depth: "deep" },
         auto: true,
+        jev: jevDeep || byJev("deep-review"),
       },
       {
         id: "drift",
@@ -416,6 +440,9 @@
               ),
         settled: facts.hasPlan ? "the change was compared with the plan" : "no plan to compare against",
         auto: true,
+        // Only the Jev-hinted branch rests on Jev: a never-compared change
+        // or a wave due for comparison fires without it.
+        jev: byJev("drift") && !finalDriftDue && !(wavesNow && waveDriftDue) && !(!wavesNow && neverDrift),
       },
     ];
 
@@ -563,7 +590,7 @@
             id: pass,
             reason: d.reason,
             params: d.params || {},
-            auto: !!d.auto && AUTO_ACTIONS.has(d.id),
+            auto: !!d.auto && !d.jev && AUTO_ACTIONS.has(d.id),
           });
         }
         return {
@@ -581,7 +608,7 @@
           kind: "action",
           id: c.id,
           reason: c.reason,
-          auto: !!c.auto && AUTO_ACTIONS.has(c.id),
+          auto: !!c.auto && !c.jev && AUTO_ACTIONS.has(c.id),
           params: c.params || {},
           settled,
         };
@@ -621,6 +648,7 @@
     AUTO_ACTIONS,
     CHECK_PASS,
     wfNextStep,
+    jevHint,
     reviewedThisIteration,
     staleExplanations,
   };

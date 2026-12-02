@@ -11,6 +11,9 @@ pub mod explain_tree;
 /// private-`mod` compilation would otherwise flag it as dead code.
 #[allow(dead_code)]
 pub mod explorer;
+/// Same allowance as `workflow`: Jev advises the GUI's workflows in v1.
+#[allow(dead_code)]
+pub mod jev;
 pub mod nav;
 /// Same allowance as `workflow`: PR stacks are consumed by the GUI in v1.
 #[allow(dead_code)]
