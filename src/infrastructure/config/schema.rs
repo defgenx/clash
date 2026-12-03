@@ -415,16 +415,17 @@ pub const PROPS: &[Prop] = &[
         "remote.ngrok_domain",
         Kind::Str,
         Val::Str(""),
-        "Your ngrok static domain (`name.ngrok-free.app`, dashboard.ngrok.com → Domains). \
-         Empty lets ngrok pick an address on every start, so paired phones lose this clash \
-         each time it restarts.",
+        "Override: a domain reserved on your ngrok account (`name.ngrok-free.app`). Empty \
+         uses the address ngrok gives your account — on current accounts its static domain, \
+         the same at every start.",
     ),
     Prop::new(
         "remote.ngrok_authtoken",
         Kind::Str,
         Val::Str(""),
-        "ngrok authtoken, handed to ngrok in its environment. Empty uses ngrok's own config \
-         (`ngrok config add-authtoken`). Stored in config.toml like the tracker tokens.",
+        "Override: an ngrok authtoken for this clash, handed to ngrok in its environment. \
+         Empty uses ngrok's own (ngrok.yml from `ngrok config add-authtoken`, or \
+         `NGROK_AUTHTOKEN`). Stored in config.toml like the tracker tokens.",
     ),
     Prop::new(
         "remote.ngrok_path",

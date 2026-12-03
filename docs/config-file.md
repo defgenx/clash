@@ -86,8 +86,8 @@ control = false            # also let it type freely into a session (any text an
 max_devices = 5            # most devices paired at once (1–50); a full list refuses a new pairing, lowering it unlinks nothing
 public_url = ""            # address devices open when a tunnel/proxy fronts clash (https://host[/path]); empty = the bind address
 tunnel = "off"             # "ngrok": clash runs ngrok while the server is on and pairs over its https address (wins over public_url)
-ngrok_domain = ""          # your ngrok static domain (name.ngrok-free.app); empty = a new address every start
-ngrok_authtoken = ""       # handed to ngrok as NGROK_AUTHTOKEN; empty = ngrok's own config (ngrok config add-authtoken)
+ngrok_domain = ""          # override: a domain reserved on your account; empty = the address ngrok gives your account (its static domain)
+ngrok_authtoken = ""       # override, handed to ngrok as NGROK_AUTHTOKEN; empty = ngrok's own (ngrok.yml or NGROK_AUTHTOKEN)
 ngrok_path = ""            # the ngrok binary; empty = PATH, then /opt/homebrew/bin, /usr/local/bin
 
 [workflows]
@@ -117,7 +117,7 @@ chat_skill = ""            # skill the agent chat route goes through; empty = th
 enabled = false            # when on, item excerpts (stage, plan, latest round, hand-off, change; < 24 KB) go to the endpoint
 provider = "openrouter"    # openrouter (its Decisions endpoint) | custom (any endpoint speaking the same API)
 model = "typesafe/jev-1.14"  # pinned: thresholds are per model
-api_key = ""               # empty = OPENROUTER_API_KEY (or JEV_API_KEY) from the environment or login shell, else sent without a key; never shown in the GUI
+api_key = ""               # empty = OPENROUTER_API_KEY (or JEV_API_KEY) from the environment or login shell, else none (OpenRouter is then not asked; a custom endpoint gets no key); never shown in the GUI
 base_url = ""              # full endpoint URL; empty = https://openrouter.ai/api/alpha/decisions; required for custom
 threshold = 0.9            # how sure Jev must be for an answer to count (0.5–0.99)
 next_step = true           # suggest the next step (a hint below clash's checks and the agents'; never autopilot)

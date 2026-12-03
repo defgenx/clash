@@ -42,8 +42,11 @@
 /* Every <button> is styled. A button with no class of its own (or only
    `primary`) gets the app's button look from here — zero specificity, so a
    container's rule (`.wf-inline-actions button`, `.modal-actions button`)
-   still wins. Buttons with a class are left to their class. */
-:where(button:not([class]), button[class="primary"]) {
+   still wins. Buttons with a class are left to their class. `busy` and
+   `spinning` are states busyButton/spinButton put on any button, so they
+   must not cost a classless one its look mid-click. */
+:where(button:not([class]), button[class=""], button[class="busy"], button[class="spinning"],
+  button[class="primary"], button[class="primary busy"]) {
   background: var(--bg-hover);
   border: 1px solid var(--border);
   border-radius: 5px;
@@ -53,9 +56,9 @@
   padding: 4px 10px;
   cursor: pointer;
 }
-:where(button:not([class])):hover { background: var(--bg-active); }
-:where(button:not([class]), button[class="primary"]):disabled { opacity: 0.45; cursor: default; }
-:where(button[class="primary"]) { background: var(--grad-accent); border-color: var(--accent); color: var(--on-accent); font-weight: 600; }
+:where(button:not([class]), button[class=""]):hover { background: var(--bg-active); }
+:where(button:not([class]), button[class=""], button[class="primary"]):disabled { opacity: 0.45; cursor: default; }
+:where(button[class="primary"], button[class="primary busy"]) { background: var(--grad-accent); border-color: var(--accent); color: var(--on-accent); font-weight: 600; }
 
 /* Light themes: the handful of rules that assume a dark background. Shadows go
    softer (a 55%-black drop shadow reads as dirt on white), the search-clear

@@ -204,8 +204,43 @@ test("the Decisions view renders its cards and wires every button", async () => 
 
 test("every button is styled, even one nobody gave a class", () => {
   const css = fs.readFileSync(path.join(__dirname, "..", "dist", "style.css"), "utf8");
-  assert.match(css, /:where\(button:not\(\[class\]\), button\[class="primary"\]\) \{[^}]*background: var\(--bg-hover\)/);
-  assert.match(css, /:where\(button\[class="primary"\]\) \{[^}]*var\(--accent\)/);
+  const at = css.indexOf(":where(button:not([class]),");
+  assert.ok(at >= 0, "the classless-button baseline exists");
+  const base = css.slice(at, css.indexOf("}", at));
+  assert.ok(base.includes("background: var(--bg-hover)"));
+  // The states busyButton/spinButton add, and what classList leaves behind.
+  for (const sel of ['button[class=""]', 'button[class="busy"]', 'button[class="spinning"]', 'button[class="primary"]', 'button[class="primary busy"]'])
+    assert.ok(base.includes(sel), `${sel} keeps the button look`);
+  assert.match(css, /:where\(button\[class="primary"\], button\[class="primary busy"\]\) \{[^}]*var\(--accent\)/);
+});
+
+test("a busy click gives a classless button back exactly as it was, even when it fails", async () => {
+  const src = fs.readFileSync(path.join(__dirname, "..", "dist", "app.js"), "utf8");
+  const fn = (name) => src.slice(src.indexOf(`function ${name}(`) - (name === "busyButton" ? 6 : 0)).split("\n}\n")[0] + "\n}";
+  const vm = require("vm");
+  const ctx = {};
+  vm.runInNewContext(`${fn("busyButton")}\n${fn("restoreClassAttr")}\nthis.busyButton = busyButton;`, ctx);
+  const btn = () => {
+    const attrs = new Map();
+    const list = new Set();
+    const sync = () => attrs.set("class", [...list].join(" "));
+    return {
+      dataset: {},
+      disabled: false,
+      attrs,
+      getAttribute: (k) => (attrs.has(k) ? attrs.get(k) : null),
+      removeAttribute: (k) => attrs.delete(k),
+      classList: {
+        add: (c) => (list.add(c), sync()),
+        remove: (c) => (list.delete(c), sync()),
+        get length() { return list.size; },
+      },
+    };
+  };
+  const b = btn();
+  await ctx.busyButton(b, async () => { throw new Error("401"); }).catch(() => {});
+  assert.equal(b.getAttribute("class"), null, "no empty class attribute is left behind");
+  assert.equal(b.disabled, false);
 });
 
 test("a decision can be handed back to the agent, one at a time or all at once", async () => {

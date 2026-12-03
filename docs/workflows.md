@@ -2226,9 +2226,10 @@ created with `create_new`, never argv. The key is `jev.api_key`, else
 `OPENROUTER_API_KEY` / `JEV_API_KEY` from the environment — or from the login
 shell, read once at startup for a Finder/Dock launch and kept private to clash
 (children are not handed it); it never crosses into the webview. With no key
-anywhere the request goes out without an `Authorization` header (an endpoint
-may authorize it itself, e.g. a local proxy); a refusal then says no key was
-sent.
+anywhere, OpenRouter is not asked at all (it refuses every keyless request) and
+the error says where clash looked; a `custom` endpoint still gets the request
+without an `Authorization` header (it may authorize it itself, e.g. a local
+proxy), and a refusal then says no key was sent.
 *Test the connection* asks one harmless question.
 
 ## Lead and subagents

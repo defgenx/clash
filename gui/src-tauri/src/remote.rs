@@ -1189,6 +1189,11 @@ pub(crate) struct TunnelInfo {
     status: crate::tunnel::TunnelStatus,
     domain: String,
     authtoken_set: bool,
+    /// Where ngrok finds its authtoken when none is set here
+    /// (`NGROK_AUTHTOKEN`, `ngrok.yml`).
+    authtoken_source: Option<&'static str>,
+    /// The address ngrok last gave this clash, i.e. what an empty domain means.
+    last_url: Option<String>,
     /// `remote.ngrok_path` as typed.
     path_setting: String,
     /// The ngrok clash would run, and its version, when one is found.
@@ -1228,6 +1233,8 @@ fn info(app: &AppHandle) -> RemoteInfo {
         status: crate::tunnel::status(),
         domain: cfg.ngrok_domain.clone(),
         authtoken_set: !cfg.ngrok_authtoken.trim().is_empty(),
+        authtoken_source: clash::infrastructure::ngrok::authtoken_source(),
+        last_url: crate::tunnel::last_url(),
         path_setting: cfg.ngrok_path.clone(),
         version: found.as_ref().and_then(|(_, v)| v.clone()),
         found: found.map(|(p, _)| p.to_string_lossy().into_owned()),

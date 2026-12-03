@@ -23,6 +23,9 @@ pub(crate) struct TunnelStatus {
     /// The public origin, once ngrok reported it.
     pub url: Option<String>,
     pub error: Option<String>,
+    /// The address the tunnel had before, when this start gave another one:
+    /// devices paired there must pair again.
+    pub previous: Option<String>,
 }
 
 struct Running {
@@ -46,6 +49,7 @@ static TUNNEL: Mutex<Tunnel> = Mutex::new(Tunnel {
         state: "off",
         url: None,
         error: None,
+        previous: None,
     },
     generation: 0,
     swept: false,
@@ -59,6 +63,18 @@ const STOP_GRACE: std::time::Duration = std::time::Duration::from_secs(2);
 
 fn pid_file() -> PathBuf {
     crate::remote::data_dir().join("ngrok.pid")
+}
+
+/// The address ngrok last gave this clash: what an empty domain resolves to
+/// (on current accounts, the account's static dev domain).
+fn url_file() -> PathBuf {
+    crate::remote::data_dir().join("ngrok-url")
+}
+
+pub(crate) fn last_url() -> Option<String> {
+    let url = std::fs::read_to_string(url_file()).ok()?;
+    let url = url.trim();
+    url.starts_with("https://").then(|| url.to_string())
 }
 
 pub(crate) fn status() -> TunnelStatus {
@@ -114,6 +130,7 @@ fn off(state: &'static str, error: Option<String>) -> TunnelStatus {
         state,
         url: None,
         error,
+        previous: None,
     }
 }
 
@@ -233,10 +250,13 @@ fn on_event(app: &AppHandle, generation: u64, ev: NgrokEvent) {
         match ev {
             NgrokEvent::Online(url) => {
                 tracing::info!("remote: ngrok tunnel online at {url}");
+                let previous = last_url().filter(|prev| *prev != url);
+                let _ = std::fs::write(url_file(), &url);
                 TunnelStatus {
                     state: "online",
                     url: Some(url),
                     error: None,
+                    previous,
                 }
             }
             NgrokEvent::Reconnecting(why) => {
@@ -245,6 +265,7 @@ fn on_event(app: &AppHandle, generation: u64, ev: NgrokEvent) {
                     state: "reconnecting",
                     url,
                     error: Some(why),
+                    previous: t.status.previous.clone(),
                 }
             }
             // Back after a drop: the tunnel keeps its address.
@@ -253,12 +274,14 @@ fn on_event(app: &AppHandle, generation: u64, ev: NgrokEvent) {
                     state: "online",
                     url,
                     error: None,
+                    previous: t.status.previous.clone(),
                 }
             }
             NgrokEvent::Failed(why) => TunnelStatus {
                 state: "error",
                 url: None,
                 error: Some(why),
+                previous: None,
             },
             _ => return,
         }

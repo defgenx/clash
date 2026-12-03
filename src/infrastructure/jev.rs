@@ -28,6 +28,12 @@ pub fn api_key(configured: &str, provider: &str) -> Result<Option<String>, Strin
     Ok(Some(key))
 }
 
+/// OpenRouter refuses every keyless request, so one is never sent.
+pub const NO_OPENROUTER_KEY: &str = "No OpenRouter API key found: clash looks for \
+     OPENROUTER_API_KEY (or JEV_API_KEY) in its environment and in your login shell, and \
+     neither has it. Paste a key in Settings → Models → Jev (openrouter.ai → Keys), or \
+     export OPENROUTER_API_KEY in your shell's rc file and restart clash.";
+
 /// Ask `asks` about `state` and return the answers by question name.
 pub fn ask(
     s: &JevSettings,
@@ -35,6 +41,9 @@ pub fn ask(
     state: &serde_json::Value,
     asks: &[Ask],
 ) -> Result<BTreeMap<String, JevAnswer>, String> {
+    if key.is_none() && s.provider == "openrouter" {
+        return Err(NO_OPENROUTER_KEY.into());
+    }
     let url = jev::endpoint(s)?;
     let body = jev::request_body(&s.model, state, asks);
     let body_file = crate::infrastructure::secure_post::private_temp("jev", "json");

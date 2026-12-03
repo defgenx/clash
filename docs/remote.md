@@ -260,17 +260,20 @@ version) and what the tunnel is doing: starting, online at its address,
 reconnecting (ngrok retries a dropped session on its own), or stopped with
 the reason.
 
-- **Setup.** `brew install ngrok`, then an account at ngrok.com for the
-  authtoken (free). Paste the authtoken in Settings (`remote.ngrok_authtoken`,
-  write-only: the page only learns whether one is stored; clash hands it to
-  ngrok as `NGROK_AUTHTOKEN`, never on the command line), or leave it empty to
-  use ngrok's own config (`ngrok config add-authtoken`). `remote.ngrok_path`
-  names the binary when it is not on `PATH`, `/opt/homebrew/bin` or
-  `/usr/local/bin`.
-- **A static domain.** A free account has one (dashboard.ngrok.com →
-  Domains). Set it as `remote.ngrok_domain` (`name.ngrok-free.app`); without
-  one ngrok picks a new address on every start, and every paired device loses
-  this clash each time.
+- **ngrok's own setup is used as it is.** `brew install ngrok` and
+  `ngrok config add-authtoken <token>` once (a free account at ngrok.com) are
+  all it takes: clash passes your `ngrok.yml` along and Settings says where
+  the authtoken was found (`ngrok.yml` or `NGROK_AUTHTOKEN`). Without a
+  domain, ngrok uses the one it gives your account — on current accounts a
+  static domain, the same at every start — and clash remembers it
+  (`~/.claude/clash/ngrok-url`) to show it before the tunnel runs. If a start
+  ever lands on another address, the status says so: devices paired at the
+  old one must pair again.
+- **Overrides.** `remote.ngrok_domain` (another domain reserved on your
+  account), `remote.ngrok_authtoken` (write-only: the page only learns
+  whether one is stored; handed to ngrok as `NGROK_AUTHTOKEN`, never on the
+  command line) and `remote.ngrok_path` (a binary not on `PATH`,
+  `/opt/homebrew/bin` or `/usr/local/bin`).
 - **What clash turns off.** ngrok runs with `--inspect=false` (its inspector
   would record every request, device tokens included) and with a config
   overlay clash writes to `~/.claude/clash/ngrok-clash.yml`, merged after your

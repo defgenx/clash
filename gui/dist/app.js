@@ -84,6 +84,7 @@ async function busyButton(btn, work) {
   if (!btn) return work();
   if (btn.dataset.busy) return;
   btn.dataset.busy = "1";
+  const before = btn.getAttribute("class");
   btn.classList.add("busy");
   btn.disabled = true;
   try {
@@ -92,8 +93,16 @@ async function busyButton(btn, work) {
     // `work` often re-renders the bar, detaching this node; harmless to touch.
     delete btn.dataset.busy;
     btn.classList.remove("busy");
+    restoreClassAttr(btn, before);
     btn.disabled = false;
   }
+}
+
+/// Put back a class attribute a state class was added to and removed from:
+/// classList leaves `class=""` behind, which the classless-button look in
+/// style.css does not match.
+function restoreClassAttr(el, before) {
+  if (before === null && !el.classList.length) el.removeAttribute("class");
 }
 
 /// Spin an icon button's glyph while an async task runs, so a click gives
@@ -102,6 +111,7 @@ async function busyButton(btn, work) {
 /// if the task throws. Reusable for any `.icon-btn` that fires async work.
 async function spinButton(btn, work, minMs = 500) {
   if (!btn) return work();
+  const before = btn.getAttribute("class");
   btn.classList.add("spinning");
   const start = performance.now();
   try {
@@ -110,6 +120,7 @@ async function spinButton(btn, work, minMs = 500) {
     const wait = Math.max(0, minMs - (performance.now() - start));
     if (wait) await new Promise((r) => setTimeout(r, wait));
     btn.classList.remove("spinning");
+    restoreClassAttr(btn, before);
   }
 }
 
@@ -21511,7 +21522,13 @@ function syncJevSettingsUi(cfg) {
   $("set-jev-depth").checked = !!cfg.reviewDepth;
   const key = $("set-jev-key");
   key.value = "";
-  key.placeholder = cfg.keySet ? "set — type to replace" : cfg.keyFromEnv ? "from the environment" : "not set — sent without one";
+  key.placeholder = cfg.keySet
+    ? "set — type to replace"
+    : cfg.keyFromEnv
+      ? "from OPENROUTER_API_KEY — type to override"
+      : (cfg.provider || "openrouter") === "openrouter"
+        ? "none found — OPENROUTER_API_KEY is not set"
+        : "not set — sent without one";
   $("set-jev-url-row").classList.toggle("setting-inactive", cfg.provider !== "custom" && !cfg.baseUrl);
   for (const id of ["set-jev-provider", "set-jev-base-url", "set-jev-key", "set-jev-model", "set-jev-threshold", "set-jev-next", "set-jev-veto", "set-jev-decisions", "set-jev-depth"])
     $(id).closest(".setting-row, .setting-check").classList.toggle("setting-inactive", !cfg.enabled);
@@ -21692,7 +21709,7 @@ function remoteTunnelLine(info) {
     case "starting":
       return "Starting ngrok…";
     case "online":
-      return `Online at ${st.url} — the QR code and address use it.${t.domain ? "" : " Without a static domain it changes every start, and paired devices must pair again."}`;
+      return `Online at ${st.url} — the QR code and address use it.${st.previous ? ` A new address: it was ${st.previous}, so devices paired there must pair again — set a static domain to keep one.` : ""}`;
     case "reconnecting":
       return `ngrok lost its connection and is retrying: ${st.error || "no answer"}.`;
     case "error":
@@ -21705,13 +21722,24 @@ function renderRemoteTunnel(info) {
   const t = info.tunnel || {};
   const on = t.mode === "ngrok";
   $("set-remote-tunnel").checked = on;
+  // What ngrok brings by itself; the fields below only override it.
+  const found = [];
+  if (t.found) found.push(`ngrok ${t.version ? t.version + " " : ""}found at ${t.found}`);
+  if (t.found && t.authtokenSource) found.push(`authtoken from ${t.authtokenSource}`);
+  if (t.found && t.lastUrl) found.push(`its address ${t.lastUrl}`);
   $("remote-ngrok-found").textContent = t.found
-    ? `ngrok ${t.version || ""} found at ${t.found}.`.replace("  ", " ")
-    : "ngrok is not installed (brew install ngrok, or name the binary below). Get a free authtoken and a static domain at dashboard.ngrok.com.";
+    ? `${found.join(" · ")}.${t.authtokenSource || t.authtokenSet ? "" : " No authtoken yet: run ngrok config add-authtoken once, or paste one below."}`
+    : "ngrok is not installed (brew install ngrok, or name the binary below). Then sign up at ngrok.com and run ngrok config add-authtoken once.";
   $("remote-tunnel-fields").classList.toggle("setting-inactive", !on);
   if (document.activeElement !== $("set-remote-ngrok-domain")) $("set-remote-ngrok-domain").value = t.domain || "";
+  $("set-remote-ngrok-domain").placeholder = t.lastUrl ? t.lastUrl.replace(/^https:\/\//, "") + " (ngrok's default)" : "ngrok's default for your account";
   if (document.activeElement !== $("set-remote-ngrok-path")) $("set-remote-ngrok-path").value = t.pathSetting || "";
-  $("set-remote-ngrok-authtoken").placeholder = t.authtokenSet ? "•••••• (stored)" : "from ngrok's own config";
+  $("set-remote-ngrok-path").placeholder = t.found && !t.pathSetting ? t.found : "found on PATH";
+  $("set-remote-ngrok-authtoken").placeholder = t.authtokenSet
+    ? "•••••• (stored — overrides ngrok's)"
+    : t.authtokenSource
+      ? `from ${t.authtokenSource}`
+      : "none found";
   $("remote-tunnel-status").textContent = remoteTunnelLine(info);
   const state = (t.status || {}).state;
   $("remote-tunnel-retry").hidden = !(on && info.listening && (state === "error" || state === "missing"));

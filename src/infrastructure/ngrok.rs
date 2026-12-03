@@ -51,6 +51,27 @@ pub fn default_config() -> Option<PathBuf> {
     [v3, v2].into_iter().flatten().find(|p| p.is_file())
 }
 
+/// Where ngrok gets its authtoken when clash names none: `NGROK_AUTHTOKEN`
+/// in this process's environment, else the user's ngrok.yml.
+pub fn authtoken_source() -> Option<&'static str> {
+    if std::env::var("NGROK_AUTHTOKEN").is_ok_and(|v| !v.trim().is_empty()) {
+        return Some("NGROK_AUTHTOKEN");
+    }
+    let text = std::fs::read_to_string(default_config()?).ok()?;
+    yml_has_authtoken(&text).then_some("ngrok.yml")
+}
+
+/// An ngrok.yml sets a non-empty `authtoken` (top level in v2, under
+/// `agent:` in v3). Read by line: no YAML parser for one key.
+fn yml_has_authtoken(text: &str) -> bool {
+    text.lines().any(|l| {
+        let l = l.split('#').next().unwrap_or("").trim();
+        l.strip_prefix("authtoken:")
+            .map(|v| v.trim().trim_matches(['"', '\'']))
+            .is_some_and(|v| !v.is_empty())
+    })
+}
+
 /// `ngrok version` → `3.39.13`, when it answers.
 pub fn version(bin: &Path) -> Option<String> {
     let out = Command::new(bin)
@@ -293,6 +314,19 @@ exit 1"#,
         start(&bin, &[], None, |_| {}, move |why| etx.send(why).unwrap()).unwrap();
         let why = erx.recv_timeout(Duration::from_secs(5)).unwrap().unwrap();
         assert!(why.starts_with("Error reading configuration file"), "{why}");
+    }
+
+    #[test]
+    fn an_authtoken_is_found_in_either_config_version() {
+        assert!(yml_has_authtoken(
+            "version: \"3\"\nagent:\n    authtoken: 2abc_def\n"
+        ));
+        assert!(yml_has_authtoken("authtoken: '2abc'\nversion: \"2\"\n"));
+        assert!(!yml_has_authtoken(
+            "version: \"3\"\nagent:\n  authtoken: \"\"\n"
+        ));
+        assert!(!yml_has_authtoken("# authtoken: 2abc\nversion: \"3\"\n"));
+        assert!(!yml_has_authtoken("api_key: x\n"));
     }
 
     #[test]

@@ -606,11 +606,12 @@
             <p id="remote-ngrok-found" class="settings-note"></p>
             <label class="setting-check" title="clash runs ngrok while the remote server is on and uses its https address for pairing. The inspector is off: requests are not recorded."><input id="set-remote-tunnel" type="checkbox" /> Reach this clash from anywhere through ngrok</label>
             <div id="remote-tunnel-fields">
-              <label class="setting-row">Static domain
-                <input id="set-remote-ngrok-domain" type="text" placeholder="your-name.ngrok-free.app" autocomplete="off" spellcheck="false" title="Your ngrok static domain (dashboard.ngrok.com → Domains; a free account has one). Empty: ngrok picks a new address on every start, and paired devices lose this clash each time." />
+              <p class="settings-note">ngrok's own setup is used as it is: its authtoken (ngrok.yml or NGROK_AUTHTOKEN) and the address it gives your account. The fields below only override it.</p>
+              <label class="setting-row">Domain
+                <input id="set-remote-ngrok-domain" type="text" placeholder="ngrok's default for your account" autocomplete="off" spellcheck="false" title="Override: another domain reserved on your account (dashboard.ngrok.com → Domains). Empty: the address ngrok gives your account — on current accounts its static domain, the same at every start." />
               </label>
               <label class="setting-row">Authtoken
-                <input id="set-remote-ngrok-authtoken" type="password" autocomplete="off" spellcheck="false" title="Your ngrok authtoken (dashboard.ngrok.com → Your Authtoken), handed to ngrok in its environment. Stored in config.toml; clash never shows it again. Empty: ngrok's own config (ngrok config add-authtoken)." />
+                <input id="set-remote-ngrok-authtoken" type="password" autocomplete="off" spellcheck="false" title="Override: an authtoken for this clash only (dashboard.ngrok.com → Your Authtoken), handed to ngrok in its environment. Stored in config.toml; clash never shows it again. Empty: ngrok's own (ngrok.yml or NGROK_AUTHTOKEN)." />
               </label>
               <label class="setting-row">ngrok binary
                 <input id="set-remote-ngrok-path" type="text" placeholder="found on PATH" autocomplete="off" spellcheck="false" title="The ngrok to run. Empty: the first on PATH, then /opt/homebrew/bin and /usr/local/bin." />
