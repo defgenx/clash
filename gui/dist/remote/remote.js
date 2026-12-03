@@ -356,12 +356,41 @@
     return view.kind;
   }
 
-  function renderView(rebuild) {
+  // A finger on the view, or a glide still running: a poll's repaint waits,
+  // since replacing what scrolls stops the glide and moves rows under it.
+  let touching = false;
+  let scrolledAt = 0;
+  let settle = 0;
+  const interacting = () => touching || performance.now() - scrolledAt < 450;
+  function repaintWhenStill() {
+    clearTimeout(settle);
+    settle = setTimeout(() => (interacting() ? repaintWhenStill() : renderView(false)), 250);
+  }
+
+  /// Has what a part of a view shows changed since it was painted? The PR
+  /// poll's freshness stamp moves on every poll and shows nowhere here.
+  const stable = (k, v) => (k === "prCheckedAt" ? undefined : v);
+  function changed(sh, part, ...deps) {
+    const key = JSON.stringify(deps, stable);
+    sh._keys = sh._keys || {};
+    if (sh._keys[part] === key) return false;
+    sh._keys[part] = key;
+    return true;
+  }
+  // Relative times ("5m ago") are repainted once a minute, not every poll.
+  const minute = () => Math.floor(Date.now() / 60000);
+
+  /// `now`: the user's own tap, painted at once even right after a scroll.
+  function renderView(rebuild, now) {
     if (!pairedHere() && view.kind !== "pairing") view = { kind: "pairing" };
     if (pairedHere() && view.kind === "pairing" && !pairingAnother) view = { kind: tab };
     renderChrome();
     const id = viewId();
     const host = $("r-view");
+    if (!rebuild && !now && shellFor === id && view.kind !== "session" && view.kind !== "pairing" && interacting()) {
+      repaintWhenStill();
+      return;
+    }
     if (rebuild || shellFor !== id) {
       shellFor = id;
       host.replaceChildren();
@@ -415,10 +444,13 @@
     });
     if (!data || data.url !== selected) {
       sh.body.replaceChildren(loading());
+      sh._keys = {};
       return;
     }
     const all = rows();
     const v = inboxView(all, { ...inboxFilter, snoozes: {}, now: Date.now() });
+    const running = data.sessions.filter((s) => s.is_running);
+    if (!changed(sh, "all", v, running.map((s) => s.status), minute())) return;
     // The headline counts what its "Needs you now" section lists.
     const blocking = all.filter((r) => groupOf(r).id === "now").length;
     sh.hero.className = `r-hero${v.total ? "" : " calm"}`;
@@ -433,7 +465,6 @@
           : "Every session has been answered and no item is parked on a decision."
       )
     );
-    const running = data.sessions.filter((s) => s.is_running);
     const by = (st) => running.filter((s) => s.status === st).length;
     const stat = (ring, n, label) => {
       const s = el("span", "r-stat");
@@ -505,12 +536,14 @@
     });
     if (!data || data.url !== selected) {
       sh.list.replaceChildren(loading());
+      sh._keys = {};
       return;
     }
     // The desktop's workspaces: each shows the sessions it owns, plus the
     // ones no workspace owns (UNASSIGNED), as the sidebar there does.
     const ws = (data.workspaces && Array.isArray(data.workspaces.list) && data.workspaces.list) || [];
     const pick = wsPick == null ? Number(data.workspaces && data.workspaces.active) || 0 : wsPick;
+    if (!changed(sh, "all", ws, pick, sessionQuery, data.sessions, minute())) return;
     sh.chips.replaceChildren();
     sh.chips.classList.toggle("hidden", ws.length < 2);
     if (ws.length > 1) {
@@ -601,17 +634,19 @@
         wfFilter.query = search.value;
         renderWorkflows(host);
       };
-      const list = el("div", "r-list");
+      const list = el("div", "r-list r-wf-list");
       root.append(hero, filters, search, list);
       return { hero, filters, list };
     });
     if (!data || data.url !== selected) {
       sh.list.replaceChildren(loading());
+      sh._keys = {};
       return;
     }
     const counts = listOf("all").counts;
     const filter = wfFilter.filter || (counts.needs ? "needs" : "active");
     const model = listOf(filter);
+    if (!changed(sh, "all", filter, counts, model, minute())) return;
 
     sh.hero.className = `r-hero${counts.needs ? "" : " calm"}`;
     sh.hero.replaceChildren(
@@ -1192,14 +1227,18 @@
     const agent = RW.agentRow(item);
     const agentListed = !!(agent && data.sessions.some((s) => s.id === agent));
     const doc = docState(item);
-    const key = JSON.stringify([view.key, item, itemError, itemTab, doc && [doc.name, doc.at, doc.error, doc.loading], agentListed, data.allow]);
+    const key = JSON.stringify([view.key, item, itemError, itemTab, doc && [doc.name, doc.at, doc.error, doc.loading], agentListed, data.allow], stable);
     if (typingHere || (key === itemKey && host.firstChild)) return;
     const fresh = !host.firstChild;
     itemKey = key;
     const scroll = host.scrollTop;
     host.replaceChildren();
-    const root = el("div", fresh ? "r-enter" : null);
-    host.append(root);
+    // One column on a phone; side by side on a tablet (index.html).
+    const page = el("div", fresh ? "r-item r-enter" : "r-item");
+    const lead = el("div", "r-item-lead");
+    const root = el("div", "r-item-body");
+    page.append(lead, root);
+    host.append(page);
 
     const m = item.meta || {};
     const info = wfStatusInfo(m.status);
@@ -1215,12 +1254,12 @@
     }
     hero.append(sub);
     hero.append(pipelineStrip(item));
-    root.append(hero);
-    if (itemError) root.append(el("p", "r-error", itemError));
+    lead.append(hero);
+    if (itemError) lead.append(el("p", "r-error", itemError));
 
     const { actions, notes } = RW.itemActions(item);
     const asks = openDecisions(item).length;
-    root.append(nextCard(item, actions, asks, agentListed ? agent : ""));
+    lead.append(nextCard(item, actions, asks, agentListed ? agent : ""));
 
     const seg = el("div", "r-seg");
     const docList = RW.itemDocs(item);
@@ -1229,7 +1268,7 @@
         itemTab = id;
         buzz(5);
         itemKey = "";
-        renderView(false);
+        renderView(false, true);
       });
       seg.append(b);
     }
@@ -1239,8 +1278,15 @@
     else if (itemTab === "docs") renderDocs(root, item, docList);
     else renderOverview(root, item, actions, notes, agentListed ? agent : "");
     host.scrollTop = fresh ? 0 : scroll;
+    // The current stage centred in its strip, without scrollIntoView, which
+    // would scroll the page too.
     const cur = hero.querySelector(".wf-pipe-node.current");
-    if (cur && fresh) cur.scrollIntoView({ block: "nearest", inline: "center" });
+    const strip = cur && cur.closest(".r-wf-pipe");
+    if (strip) {
+      const a = strip.getBoundingClientRect();
+      const c = cur.getBoundingClientRect();
+      strip.scrollLeft += c.left - a.left - (a.width - c.width) / 2;
+    }
   }
 
   /// The desktop's stepper, scrolling sideways on a phone.
@@ -1270,7 +1316,7 @@
       b = button(`Answer ${asks === 1 ? "it" : "them"}  ›`, "r-btn primary wide", () => {
         itemTab = "decisions";
         itemKey = "";
-        renderView(false);
+        renderView(false, true);
       });
     } else if (step.action) {
       const a = actions.find((x) => x.id === step.action);
@@ -1539,7 +1585,7 @@
           docPick = d.name;
           buzz(5);
           itemKey = "";
-          renderView(false);
+          renderView(false, true);
         }),
       );
     }
@@ -1774,7 +1820,7 @@
       itemError = r.status === 404 ? "That workflow item is gone." : actionError(r.status);
     }
     itemKey = "";
-    renderView(false);
+    renderView(false, true);
   }
 
   // ── Pairing like a TV: the Mac shows a code, this device types it ──────
@@ -1977,16 +2023,29 @@
   viewEl.addEventListener(
     "touchstart",
     (e) => {
+      touching = true;
       const list = view.kind !== "session" && view.kind !== "pairing";
-      pull = !refreshing && list && e.touches.length === 1 && viewEl.scrollTop <= 0 ? { y: e.touches[0].clientY, d: 0, armed: false } : null;
+      const t = e.touches[0];
+      pull = !refreshing && list && e.touches.length === 1 && viewEl.scrollTop <= 0 ? { x: t.clientX, y: t.clientY, d: 0, armed: false, lock: false } : null;
     },
     { passive: true }
   );
+  viewEl.addEventListener("scroll", () => (scrolledAt = performance.now()), { passive: true });
   viewEl.addEventListener(
     "touchmove",
     (e) => {
       if (!pull) return;
+      const dx = e.touches[0].clientX - pull.x;
       const dy = e.touches[0].clientY - pull.y;
+      // The first move decides: mostly down is a pull, anything else (a
+      // sideways swipe on a strip of chips, a scroll up) is left alone.
+      if (!pull.lock) {
+        if (dy <= 0 || Math.abs(dx) >= dy) {
+          pull = null;
+          return;
+        }
+        pull.lock = true;
+      }
       if (viewEl.scrollTop > 0 || (dy <= 0 && pull.d === 0)) {
         if (pull.d > 0) ptrRelease();
         pull = null;
@@ -2002,6 +2061,7 @@
     { passive: false }
   );
   const ptrEnd = async (e) => {
+    touching = e.touches.length > 0;
     if (!pull) return;
     const fire = e.type === "touchend" && pull.d >= PTR_AT;
     pull = null;

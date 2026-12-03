@@ -167,6 +167,12 @@ Tap an item for its page:
 - **Docs**: the plan, the hand-off, the change requests, the agent reviews,
   the explanations and the plan-vs-changes report, as rendered markdown.
 
+The page is laid out for a phone first. On a tablet the list becomes a grid
+of cards, and held sideways an item's page splits in two: where it stands
+(title, stepper, *Next*) on the left, its sections on the right. A poll never
+repaints under your finger: a list or page is rebuilt only when what it shows
+changed, and not while you touch or scroll it.
+
 With actions on, the phone can, depending on the stage:
 
 | Action | When |
