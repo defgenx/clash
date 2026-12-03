@@ -142,11 +142,52 @@ The desktop's Machines view does the same for a paired clash that allows it.
 With actions off, the page still shows the inbox; tapping a session says the
 actions are off on that clash.
 
-Tap a workflow item to see where it stands and its **decisions** — the
-questions its agents asked in their hand-offs. Answer one by tapping an
-option (twice), typing your own words, or *Let the agent decide*. The answer
-is the one the desktop's Decisions tab records, and it reaches the item's next
-round the same way.
+### Workflows from your phone
+
+The **Workflows** tab lists the open items, the ones parked on you first
+(*Needs you* / *Open* / *All*, plus a search over title, project, branch and
+reason). Each card shows the item's status, its PRs, waves and questions, why
+it waits on you, and a bar for how far along the pipeline it is.
+
+Tap an item for its page:
+
+- **The desktop's pipeline stepper**, scrolling sideways, under the title.
+- **Next**: the one thing to do now, with its button. That is the agent's
+  terminal while one works, your open questions when there are any, and
+  otherwise the stage's own decision (start planning, approve the plan,
+  approve → done…).
+- **Overview**: the actions the stage allows, the agent (and its terminal),
+  the last hand-off, the check run, the last agent review, the PRs with
+  their CI, conflicts, review and unanswered threads, and the waves.
+- **Questions**: the decisions its agents asked in their hand-offs. Answer
+  one by tapping an option, typing your own words, or *Let the agent
+  decide*; *Drop* removes one nobody needs. The answer is the one the
+  desktop's Decisions tab records, and it reaches the next round the same
+  way.
+- **Docs**: the plan, the hand-off, the change requests, the agent reviews,
+  the explanations and the plan-vs-changes report, as rendered markdown.
+
+With actions on, the phone can, depending on the stage:
+
+| Action | When |
+|---|---|
+| **Start planning** / **Relaunch** / **Resume the agent** | a draft (full mode), a planning or implementing item whose agent is gone, a recorded change round |
+| **Approve & implement** / **Approve, start later** | plan review, unless the plan is in waves |
+| **Request changes** | plan review, diff review, a draft or ready PR: a note (up to 8000 characters) and, optionally, the round launched at once |
+| **Approve → done** | diff review, a draft or ready PR, once every wave is signed off |
+| **Run checks** | plan review (plan review, plan explanation); a diff stage (code review, plan vs changes, change explanation); never while a check run is in flight |
+| **End the round** | while a review round runs |
+
+Each takes a second tap. Some things are left to the Mac: anything that
+posts to a forge (opening, readying or commenting on a PR, verdicts),
+picking or signing off waves, a round that opens a PR, moving an item back,
+abandoning or deleting one. When a stage leaves something to the Mac, the
+page says why.
+
+The Mac decides, not the page. Every action is one `op` checked against the
+item as the GUI last listed it (`application::remote_workflow::plan`), and a
+refusal comes back with its reason, which the phone shows as is. The work
+then runs through the same commands as the desktop's buttons.
 
 ## Answering a paired clash from the desktop
 
@@ -309,6 +350,21 @@ the reason.
   the fifth closes the window. So a guesser on the network has 5 tries in a
   million per window, and the worst it can do is close the window (open it
   again). Nothing secret is ever put in a URL, a QR code or the clipboard.
+- **Three wrong codes block a device for an hour.** It is recognized by
+  three marks, any one of which matches: its address, the random id the
+  page keeps for itself, and on this Mac's own network its MAC address
+  (read from `arp`). Behind ngrok, the address is the last
+  `X-Forwarded-For` entry, which ngrok appends. The header is trusted only
+  from a loopback connection. A blocked device is refused before its code
+  is tried, so it costs the window nothing, and the Mac shows a
+  notification. **Settings → Remote → Wrong pairing codes** lists these
+  devices: **Unlock** lifts a block, **Block for good** keeps one out
+  until it is unlocked. The list is kept in `~/.claude/clash/remote-blocks.json`
+  (0600; at most 200 entries, and a block is never dropped to make room).
+  None of these marks is proof of identity. A MAC is visible only on the
+  local network (iPhones and Android phones use a private one per network),
+  and a page id is whatever the page sends. The block slows a guesser down;
+  the 6-digit code and its 120 s window are what keep it out.
 - **A bounded device list.** At most `remote.max_devices` devices (5 by
   default) hold a token; the pair route refuses past it before the code is
   tried.
@@ -345,6 +401,17 @@ the reason.
   dropped — `axum::serve` would have waited forever), 64 KB per request body
   (413 past it), and 16 held screen watches across every device (429 past
   them; the page retries).
+- **Workflow actions are a fixed list.** The action route takes one of seven
+  ops, each with its fields allowlisted (an unknown op or field is 400), and
+  checks it against the item's status before anything runs (409 with the
+  reason otherwise). No op names a phase, a status to move to, a branch, a
+  PR or a command. The phone can launch the agents the stage already calls
+  for, never a PR phase, and nothing it does posts to a forge or deletes
+  anything. The document route serves seven named files of an item the GUI
+  lists (`plan.md`, `handoff.md`, `review.md`, `agent-review.md`,
+  `explain-plan.md`, `explain-diff.md`, `drift.md`). The page renders them
+  through DOMPurify with no scripts, styles, forms, images or frames, and a
+  link opens only as an `https:` tab of its own.
 - **Plain HTTP.** The server speaks HTTP, not HTTPS. Over Tailscale that is
   fine: the tailnet encrypts and authenticates every packet. On a LAN or
   anything else, the token, the screens and what you type travel in clear,
@@ -360,8 +427,8 @@ the reason.
 
 | Route | Auth | Answer |
 |---|---|---|
-| `GET /remote/` (+ `remote.js`, `remote-model.js`, `attention.js`, `status-info.js`, `wf-decisions.js`, `style.css`, `xterm.js`, `xterm.css`, `logo.svg`, `icon.png`, `manifest.webmanifest`) | none | the remote page, the desktop's own assets it uses, and what installs it as an app |
-| `POST /api/pair` | none — the code | `{ "code": "424242", "name": "iPhone" }` → `{ token, name, host }`; a wrong code is 403 (`wrong code — N tries left`), no open window 410, a full device list 409 (`remote.max_devices`) |
+| `GET /remote/` (+ `remote.js`, `remote-model.js`, `remote-wf.js`, `attention.js`, `status-info.js`, `wf-decisions.js`, `wf-pipeline.js`, `marked.js`, `purify.js`, `style.css`, `xterm.js`, `xterm.css`, `logo.svg`, `icon.png`, `manifest.webmanifest`) | none | the remote page, the desktop's own assets it uses, and what installs it as an app |
+| `POST /api/pair` | none — the code | `{ "code": "424242", "name": "iPhone", "device": "<page id>" }` → `{ token, name, host }`; a wrong code is 403 (`wrong code — N tries left`), no open window 410, a full device list 409 (`remote.max_devices`), a blocked device 429 (the third wrong code in a row included) |
 | `GET /api/appearance` | token | the look the desktop last pushed: `{ theme, light, vars, terminal }` (`{}` before the first) |
 | `GET /api/status` | token | `{ app: "clash", hostname, version, pid, startedAt, now, sessionsRunning, needsYou }` |
 | `GET /api/state` | token | `{ status, sessions, workflows, workspaces, allow }`: the lists the GUI last built, and its workspaces' names and owned session ids (`{ list, active }`, nothing else of gui-state.json) |
@@ -373,6 +440,8 @@ the reason.
 | `POST /api/sessions/{id}/followup` | token + actions | `{ "text": "…" }` → `{ queued }` |
 | `POST /api/sessions/{id}/stash` | token + actions | 204 |
 | `POST /api/workflows/{project}/{slug}/decisions/{id}` | token + actions | `{ "answer": "a) …" }` → the item's decisions; empty or over 4000 characters is 400 |
+| `POST /api/workflows/{project}/{slug}/action` | token + actions | one op: `{"op":"launch"}`, `{"op":"approve-plan","launch":true}`, `{"op":"approve-done"}`, `{"op":"request-changes","note":"…","launch":true}`, `{"op":"end-round"}`, `{"op":"check","passes":["diff","drift"],"interactive":false}`, `{"op":"drop-decision","id":"D2"}` → `{}` (`{ session }` when it launched an agent); an unknown op or field is 400, one the stage does not allow is 409 with the reason |
+| `GET /api/workflows/{project}/{slug}/docs/{name}` | token | the markdown of one of the seven named documents; any other name, or one not written yet, is 404 |
 
 Action routes answer 403 while `remote.actions` is off, 404 for a session or
 workflow item the GUI does not list, and 502 when the daemon refused (a
@@ -402,6 +471,14 @@ the GUI's own refresh.
   that polls peers.
 - `application::remote::peer_route` / `peer_call_error`: the Machines view's
   named calls on a peer, and what a refusal means.
+- `src/application/remote_workflow.rs`: the workflow ops a device may send
+  (`parse_op`), what each does at each stage (`plan`, `device_passes`), and
+  the documents it may read (`DEVICE_DOCS`).
+- `src/application/pair_guard.rs`: the wrong-code lockout (`record_failure`,
+  `refusal`, `unlock`, `ban`, `caller_ip`, `parse_arp_mac`).
+- `gui/dist/remote-wf.js`: the phone's workflow screens, pure (the list, the
+  cards, the actions a stage offers, mirroring `plan`, and the next step),
+  tested in `gui/tests/remote_wf.test.js` against the Rust rules.
 - `gui/dist/remote-model.js`: the client model shared by the Machines view and
   the remote page, including the session view's buttons and the second-tap
   rule (`choiceButtons`, `KEY_BAR`, `tapButton`), and the phone's look
@@ -414,8 +491,8 @@ the GUI's own refresh.
 
 ## Not yet
 
-- **Moving a workflow item** from the phone: approving, signing off,
-  requesting changes. Decisions can be answered; the stage stays the Mac's.
+- **Waves and PRs from the phone**: picking and signing off waves, opening
+  and readying PRs, posting verdicts. They stay on the Mac.
 - **"Not running" vs "asleep"**: an always-on helper (a launchd agent) that
   answers when clash is closed and offers ▶ Start clash.
 - **A native iOS app** with push notifications.

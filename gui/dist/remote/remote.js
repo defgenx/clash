@@ -14,6 +14,22 @@
     }
   })();
 
+  /// This page's own random id, sent with a pairing code so the Mac can hold
+  /// off a device that guesses (`pair_guard`). Not a secret, not a token.
+  function deviceId() {
+    const key = "clash-remote-device";
+    let id = store && store.getItem(key);
+    if (!id || !/^[A-Za-z0-9-]{8,64}$/.test(id)) {
+      const bytes = new Uint8Array(16);
+      crypto.getRandomValues(bytes);
+      id = Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
+      try {
+        if (store) store.setItem(key, id);
+      } catch (_) {}
+    }
+    return id;
+  }
+
   let machines = loadInstances(store);
   const polls = new Map(); // url → poll record
   let selected = null; // url
@@ -60,9 +76,37 @@
         signal: ctl.signal,
       });
       if (res.status === 401) return { unauthorized: true, status: 401 };
-      if (!res.ok) return { error: `HTTP ${res.status}`, status: res.status };
+      // The refusal text (a 409 says why); shown as text, never markup.
+      if (!res.ok) return { error: `HTTP ${res.status}`, status: res.status, message: await refusal(res) };
       if (res.status === 204) return { ok: true, body: null };
       return { ok: true, body: await res.json() };
+    } catch (e) {
+      return { error: e && e.name === "AbortError" ? "timed out" : "no answer" };
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  async function refusal(res) {
+    try {
+      return (await res.text()).slice(0, 300);
+    } catch (_) {
+      return "";
+    }
+  }
+
+  /// A text GET (an item's markdown), capped.
+  async function callText(machine, path, timeoutMs = 8000) {
+    const ctl = new AbortController();
+    const timer = setTimeout(() => ctl.abort(), timeoutMs);
+    try {
+      const res = await fetch(machine.url + path, {
+        headers: { Authorization: `Bearer ${machine.token}`, "ngrok-skip-browser-warning": "1" },
+        cache: "no-store",
+        signal: ctl.signal,
+      });
+      if (!res.ok) return { error: `HTTP ${res.status}`, status: res.status };
+      return { ok: true, text: (await res.text()).slice(0, 400000) };
     } catch (e) {
       return { error: e && e.name === "AbortError" ? "timed out" : "no answer" };
     } finally {
@@ -164,25 +208,6 @@
     return item;
   }
 
-  /// A workflow row, as the desktop's WORKFLOWS list builds it.
-  function itemRow(item) {
-    const key = `${item.project}/${item.slug}`;
-    const info = wfStatusInfo(item.meta && item.meta.status);
-    const row = el("div", "session-item wf-item");
-    row.append(el("div", `status-ring wf-ring ${info.cls}`));
-    const meta = el("div", "session-meta");
-    meta.append(el("span", "session-name", (item.meta && item.meta.title) || item.slug));
-    const sub = el("span", "session-sub");
-    sub.append(el("span", `status-label ${info.cls}`, info.label));
-    sub.append(el("span", "proj", item.project));
-    const open_ = openDecisions(item).length;
-    if (open_) sub.append(el("span", "wf-chip wf-changes", `❓ ${open_}`));
-    meta.append(sub);
-    row.append(meta);
-    row.onclick = () => open({ kind: "item", key });
-    return row;
-  }
-
   // ── Navigation ──────────────────────────────────────────────────────
 
   const isTab = (k) => ["inbox", "sessions", "workflows", "new"].includes(k);
@@ -193,13 +218,14 @@
     view = next;
     pairingAnother = false;
     document.body.classList.remove("drawer-open");
+    closeSheet();
     buzz(5);
     renderView(true);
     if (next.kind === "session") startScreen();
     else stopScreen();
   }
 
-  const back = () => open({ kind: tab });
+  const back = () => open(view.from || { kind: tab });
 
   // ── The whole page ──────────────────────────────────────────────────
 
@@ -306,8 +332,8 @@
     const ib = $("r-badge-inbox");
     ib.textContent = all.length ? String(all.length) : "";
     ib.classList.toggle("hot", blocking > 0);
-    const decisions = data ? data.workflows.reduce((n, i) => n + openDecisions(i).length, 0) : 0;
-    $("r-badge-workflows").textContent = decisions ? String(decisions) : "";
+    const needs = data ? listOf("all").counts.needs : 0;
+    $("r-badge-workflows").textContent = needs ? String(needs) : "";
     const prompting = data ? data.sessions.filter((s) => s.is_running && s.status === "Prompting").length : 0;
     const sb = $("r-badge-sessions");
     sb.textContent = prompting ? String(prompting) : "";
@@ -527,32 +553,97 @@
 
   // ── Workflows: what is parked on you first ──────────────────────────
 
+  const RW = window.RemoteWf;
+  const wfFilter = { filter: null, query: "" }; // null: "needs" while anything does, else "active"
+
+  const wfRows = () => (data && data.url === selected ? data.workflows : []);
+  const listOf = (filter) => RW.workflowList(wfRows(), { filter, query: wfFilter.query }, workflowReasons);
+  const progressFor = (item) => RW.progressOf(wfPipelineModel(RW.pipelineInput(item)));
+
+  /// A card of the Workflows tab: the desktop's row, with where it stands.
+  function wfCard(c) {
+    const info = wfStatusInfo(c.status);
+    const card = el("div", `session-item wf-item r-wf-card${c.reasons.length ? " needs" : ""}${c.status === "done" ? " done" : ""}`);
+    const top = el("div", "r-wf-top");
+    top.append(el("span", `status-ring wf-ring ${info.cls}`), el("span", "session-name", c.title));
+    if (c.live) top.append(el("span", "r-live-dot"));
+    card.append(top);
+    const sub = el("div", "session-sub");
+    sub.append(el("span", `status-label ${info.cls}`, info.label), el("span", "proj", c.project));
+    if (c.pr) {
+      const pr = el("span", `wf-chip wf-pr-state-${c.pr.state}`, `⇄ #${c.pr.number}${c.prCount > 1 ? ` +${c.prCount - 1}` : ""}`);
+      if (c.pr.checks === "fail") pr.classList.add("wf-pr-state-stale");
+      sub.append(pr);
+    }
+    if (c.waves) sub.append(el("span", "wf-chip wf-wave-chip-active", `waves ${c.waves.done}/${c.waves.total}`));
+    const asks = openDecisions(c.item).length;
+    if (asks) sub.append(el("span", "wf-chip wf-changes", `❓ ${asks}`));
+    card.append(sub);
+    if (c.reasons.length) card.append(el("div", "r-wf-reason", c.reasons.join(" · ")));
+    const bar = el("div", "r-prog");
+    const fill = el("span");
+    fill.style.setProperty("--p", `${progressFor(c.item).pct}%`);
+    bar.append(fill);
+    card.append(bar);
+    card.onclick = () => open({ kind: "item", key: c.key });
+    return card;
+  }
+
   function renderWorkflows(host) {
     const sh = shell(host, (root) => {
+      const hero = el("div", "r-hero");
+      const filters = el("div", "r-filters");
+      const search = el("input", "r-search");
+      search.type = "search";
+      search.placeholder = "Filter by title, project, branch or reason…";
+      search.value = wfFilter.query;
+      search.oninput = () => {
+        wfFilter.query = search.value;
+        renderWorkflows(host);
+      };
       const list = el("div", "r-list");
-      root.append(list);
-      return { list };
+      root.append(hero, filters, search, list);
+      return { hero, filters, list };
     });
     if (!data || data.url !== selected) {
       sh.list.replaceChildren(loading());
       return;
     }
-    const live = data.workflows.filter((i) => !["done", "abandoned"].includes(i.meta && i.meta.status));
-    const needs = live.filter((i) => workflowReasons(i).length);
-    const rest = live.filter((i) => !workflowReasons(i).length);
+    const counts = listOf("all").counts;
+    const filter = wfFilter.filter || (counts.needs ? "needs" : "active");
+    const model = listOf(filter);
+
+    sh.hero.className = `r-hero${counts.needs ? "" : " calm"}`;
+    sh.hero.replaceChildren(
+      el("div", "r-hero-n", String(counts.needs || counts.active)),
+      el("div", "r-hero-t", counts.needs ? `item${counts.needs === 1 ? "" : "s"} waiting on you` : counts.active ? `in progress, nothing waits on you` : "No open workflow items"),
+      el("div", "r-hero-s", `${counts.active} open · ${counts.all} on this machine`),
+    );
+    sh.filters.replaceChildren();
+    for (const [id, label, n] of [["needs", "Needs you", counts.needs], ["active", "Open", counts.active], ["all", "All", counts.all]]) {
+      const chip = button("", `r-chip${filter === id ? " on" : ""}`, () => {
+        wfFilter.filter = id;
+        buzz(5);
+        renderWorkflows(host);
+      });
+      chip.append(document.createTextNode(label), el("span", "n", String(n)));
+      sh.filters.append(chip);
+    }
     sh.list.replaceChildren();
-    const section = (label, items) => {
-      if (!items.length) return;
-      const head = el("div", "section-label", label);
-      head.append(el("span", "count", String(items.length)));
+    for (const s of model.sections) {
+      const head = el("div", "section-label", s.label);
+      head.append(el("span", "count", String(s.cards.length)));
       sh.list.append(head);
-      for (const i of items) sh.list.append(itemRow(i));
-    };
-    section("NEEDS YOU", needs);
-    section("IN PROGRESS", rest);
-    if (!live.length) {
+      for (const c of s.cards) sh.list.append(wfCard(c));
+    }
+    if (!model.sections.length) {
       const empty = el("div", "r-empty");
-      empty.append(el("span", "r-empty-ico", "⇶"), document.createTextNode("No open workflow items on this machine."));
+      const text = wfFilter.query
+        ? "Nothing matches that filter."
+        : filter === "needs"
+          ? "Nothing waits on you. The agents are on it."
+          : "No open workflow items on this machine.";
+      empty.append(el("span", "r-empty-ico", filter === "needs" && !wfFilter.query ? "✓" : "⇶"), document.createTextNode(text));
       sh.list.append(empty);
     }
   }
@@ -1081,35 +1172,303 @@
 
   let itemError = "";
   let itemKey = ""; // what the item view last drew, to skip repaints while typing
+  let itemTab = "overview"; // overview | decisions | docs
+  let itemTabFor = ""; // the item itemTab was picked on
+  let docPick = ""; // the document the Docs tab shows
 
   function renderItem(host) {
+    if (itemTabFor !== view.key) {
+      itemTabFor = view.key;
+      itemTab = "overview";
+      itemError = "";
+    }
     const item = findItem(view.key);
     if (!item) {
       host.replaceChildren(el("div", "r-empty", data ? "That workflow item is gone." : "Loading…"));
+      itemKey = "";
       return;
     }
-    const typingHere = document.activeElement && document.activeElement.tagName === "TEXTAREA" && host.contains(document.activeElement);
-    const key = JSON.stringify([item.meta, item.decisions, itemError]);
+    const typingHere = document.activeElement && ["TEXTAREA", "INPUT"].includes(document.activeElement.tagName) && host.contains(document.activeElement);
+    const agent = RW.agentRow(item);
+    const agentListed = !!(agent && data.sessions.some((s) => s.id === agent));
+    const doc = docState(item);
+    const key = JSON.stringify([view.key, item, itemError, itemTab, doc && [doc.name, doc.at, doc.error, doc.loading], agentListed, data.allow]);
     if (typingHere || (key === itemKey && host.firstChild)) return;
+    const fresh = !host.firstChild;
     itemKey = key;
+    const scroll = host.scrollTop;
     host.replaceChildren();
-    const root = el("div", "r-enter");
+    const root = el("div", fresh ? "r-enter" : null);
     host.append(root);
-    const info = wfStatusInfo(item.meta.status);
-    const head = el("div", "r-item-head");
-    head.append(el("h2", null, item.meta.title || item.slug));
+
+    const m = item.meta || {};
+    const info = wfStatusInfo(m.status);
+    const hero = el("div", "r-wf-hero");
+    hero.append(el("h2", null, m.title || item.slug));
     const sub = el("div", "r-item-sub");
     sub.append(el("span", `wf-chip ${info.cls}`, info.label), el("span", "proj", item.project));
-    if (item.meta.pr && item.meta.pr.url) sub.append(el("span", "pr-chip", `⇄ PR #${String(item.meta.pr.url).split("/").pop()}`));
-    head.append(sub);
-    const why = workflowReasons(item).map((r) => r.text);
-    if (why.length) head.append(el("p", "hint", why.join(" · ")));
-    root.append(head);
+    if (m.branch) sub.append(el("span", "branch", m.branch));
+    if (item.agentAlive && m.sessionId) {
+      const live = el("span", "r-live");
+      live.append(el("span", "r-live-dot"), document.createTextNode("agent at work"));
+      sub.append(live);
+    }
+    hero.append(sub);
+    hero.append(pipelineStrip(item));
+    root.append(hero);
     if (itemError) root.append(el("p", "r-error", itemError));
 
+    const { actions, notes } = RW.itemActions(item);
+    const asks = openDecisions(item).length;
+    root.append(nextCard(item, actions, asks, agentListed ? agent : ""));
+
+    const seg = el("div", "r-seg");
+    const docList = RW.itemDocs(item);
+    for (const [id, label] of [["overview", "Overview"], ["decisions", asks ? `Questions · ${asks}` : "Questions"], ["docs", docList.length ? `Docs · ${docList.length}` : "Docs"]]) {
+      const b = button(label, itemTab === id ? "on" : "", () => {
+        itemTab = id;
+        buzz(5);
+        itemKey = "";
+        renderView(false);
+      });
+      seg.append(b);
+    }
+    root.append(seg);
+
+    if (itemTab === "decisions") renderQuestions(root, item);
+    else if (itemTab === "docs") renderDocs(root, item, docList);
+    else renderOverview(root, item, actions, notes, agentListed ? agent : "");
+    host.scrollTop = fresh ? 0 : scroll;
+    const cur = hero.querySelector(".wf-pipe-node.current");
+    if (cur && fresh) cur.scrollIntoView({ block: "nearest", inline: "center" });
+  }
+
+  /// The desktop's stepper, scrolling sideways on a phone.
+  function pipelineStrip(item) {
+    const model = wfPipelineModel(RW.pipelineInput(item));
+    const strip = el("div", `wf-pipeline r-wf-pipe${model.dead ? " dead" : ""}`);
+    model.nodes.forEach((n, i) => {
+      if (i) strip.append(el("span", `wf-pipe-sep${n.state === "future" ? " future" : ""}`));
+      const node = el("span", `wf-pipe-node ${n.state}`);
+      node.append(el("span", "wf-pipe-dot", n.state === "done" ? "✓" : ""), el("span", "wf-pipe-label", n.label));
+      if (n.sub) node.append(el("span", "wf-pipe-sub", n.sub));
+      strip.append(node);
+    });
+    for (const c of model.chips) strip.append(el("span", "wf-pipe-chip", c));
+    return strip;
+  }
+
+  /// What to do next, with the button that does it.
+  function nextCard(item, actions, asks, agent) {
+    const step = RW.nextStep(item, actions, asks);
+    const card = el("section", "r-next");
+    card.append(el("div", "r-next-tag", "NEXT"), el("div", "r-next-t", step.title));
+    if (step.text) card.append(el("div", "r-next-s", step.text));
+    let b = null;
+    if (step.go === "session" && agent) b = button("Open the agent's terminal  ›", "r-btn primary wide", () => open({ kind: "session", id: agent, from: view }));
+    else if (step.go === "decisions") {
+      b = button(`Answer ${asks === 1 ? "it" : "them"}  ›`, "r-btn primary wide", () => {
+        itemTab = "decisions";
+        itemKey = "";
+        renderView(false);
+      });
+    } else if (step.action) {
+      const a = actions.find((x) => x.id === step.action);
+      if (a) b = actionButton(item, a, "r-btn primary wide");
+    }
+    if (b) card.append(b);
+    return card;
+  }
+
+  const actionsOn = () => !!(data && data.allow && data.allow.actions);
+
+  /// A button for one of `itemActions`: a sheet opens, an op takes a second tap.
+  function actionButton(item, a, cls) {
+    const b = button(`${a.icon}  ${a.label}`, cls || `r-btn${a.tone ? ` ${a.tone}` : ""}`);
+    b.disabled = !actionsOn();
+    b.onclick = () => {
+      if (a.sheet === "compose") composeSheet(item);
+      else if (a.sheet === "checks") checksSheet(item);
+      else runOp(item, a.op, a.done, b, a.id);
+    };
+    return b;
+  }
+
+  /// Post one op; the first tap arms, the second sends. The server decides.
+  async function runOp(item, op, done, b, armId, onError) {
+    const step = tapButton({ confirm: true }, armed, `wf-${view.key}-${armId}`, Date.now());
+    armed = step.armed;
+    if (step.do === "arm") {
+      buzz(10);
+      b.classList.add("armed");
+      const label = b.textContent;
+      b.textContent = "Tap again to confirm";
+      setTimeout(() => {
+        b.classList.remove("armed");
+        b.textContent = label;
+      }, ARM_MS);
+      return false;
+    }
+    const m = current();
+    if (!m) return false;
+    b.disabled = true;
+    const path = `/api/workflows/${encodeURIComponent(item.project)}/${encodeURIComponent(item.slug)}/action`;
+    const r = await call(m, path, op, 20000);
+    b.disabled = false;
+    if (r.ok) {
+      itemError = "";
+      buzz(15);
+      flash(done || "Done");
+      await pollSelected();
+    } else {
+      const why = r.status === 409 || r.status === 400 ? r.message || actionError(r.status) : r.status === 404 ? "That workflow item is gone." : actionError(r.status);
+      if (onError) onError(why);
+      else itemError = why;
+      buzz(30);
+    }
+    itemKey = "";
+    render();
+    return !!r.ok;
+  }
+
+  function renderOverview(root, item, actions, notes, agent) {
+    const m = item.meta || {};
+    if (actions.length || notes.length || !actionsOn()) {
+      const card = el("section", "r-card");
+      card.append(el("div", "r-card-h", "ACTIONS"));
+      const grid = el("div", "r-wf-acts");
+      for (const a of actions) grid.append(actionButton(item, a));
+      if (actions.length) card.append(grid);
+      for (const n of notes) card.append(el("p", "hint r-card-note", n));
+      if (!actionsOn()) card.append(el("p", "hint r-card-note", "Actions are off on this Mac — turn on Settings → Remote → Allow actions."));
+      else if (!actions.length && !notes.length) card.append(el("p", "hint r-card-note", "Nothing to do here right now."));
+      root.append(card);
+    }
+
+    if (m.sessionId) {
+      const card = el("section", "r-card");
+      card.append(el("div", "r-card-h", "AGENT"));
+      const row = el("div", "r-row");
+      const live = !!item.agentAlive;
+      row.append(el("span", `status-ring ${live ? "running" : "done"}`), el("span", "r-row-main", live ? "Working on it" : item.agentResumable ? "Stopped — can be resumed" : "Not running"));
+      if (agent) row.append(button("Terminal ›", "r-btn sm", () => open({ kind: "session", id: agent, from: view })));
+      card.append(row);
+      root.append(card);
+    }
+
+    if (item.handoff && (item.handoff.heading || item.handoff.next)) {
+      const card = el("section", "r-card");
+      card.append(el("div", "r-card-h", "LAST HAND-OFF"));
+      if (item.handoff.heading) card.append(el("div", "r-row-main", item.handoff.heading));
+      if (item.handoff.next) card.append(el("p", "hint r-card-note", `Suggests: ${item.handoff.next}${item.handoff.nextReason ? ` — ${item.handoff.nextReason}` : ""}`));
+      root.append(card);
+    }
+
+    const run = RW.runRows(item);
+    if (run) {
+      const card = el("section", "r-card");
+      card.append(el("div", "r-card-h", run.paused ? "CHECK RUN · PAUSED" : "CHECK RUN"));
+      for (const p of run.passes) {
+        const row = el("div", "r-row");
+        const cls = { done: "wf-done", running: "wf-active", launching: "wf-active", failed: "wf-changes" }[p.state] || "";
+        row.append(el("span", "r-row-main", p.label), el("span", `wf-chip ${cls}`, p.state));
+        card.append(row);
+        if (p.error) card.append(el("p", "hint r-card-note", p.error));
+      }
+      if (run.apply) card.append(el("p", "hint r-card-note", `Apply: ${run.apply}`));
+      root.append(card);
+    }
+
+    const review = RW.lastReview(item);
+    if (review) {
+      const card = el("section", "r-card");
+      card.append(el("div", "r-card-h", "LAST AGENT REVIEW"));
+      const row = el("div", "r-row");
+      row.append(el("span", "r-row-main", review.label));
+      if (review.apply) row.append(el("span", `wf-chip ${review.apply === "worth applying" ? "wf-changes" : "wf-done"}`, review.apply));
+      card.append(row);
+      if (review.verdict) card.append(el("p", "r-card-note", review.verdict));
+      if (review.reason) card.append(el("p", "hint r-card-note", review.reason));
+      root.append(card);
+    }
+
+    const prs = RW.itemPrs(item);
+    if (prs.length) {
+      const card = el("section", "r-card");
+      card.append(el("div", "r-card-h", prs.length > 1 ? `PULL REQUESTS · ${prs.length}` : "PULL REQUEST"));
+      for (const pr of prs) {
+        const row = el("div", "r-row r-tap");
+        row.append(el("span", `wf-chip wf-pr-state-${pr.state}`, `#${pr.number} ${pr.state}`));
+        row.append(el("span", "r-row-main proj", prRepo(pr.url)));
+        if (pr.checks) row.append(el("span", `wf-chip ${pr.checks === "fail" ? "wf-changes" : pr.checks === "pass" ? "wf-done" : ""}`, `CI ${pr.checks}`));
+        if (pr.conflicts) row.append(el("span", "wf-chip wf-changes", "conflicts"));
+        if (pr.behind) row.append(el("span", "wf-chip", "behind"));
+        if (pr.review) row.append(el("span", `wf-chip ${pr.review === "approved" ? "wf-done" : ""}`, pr.review));
+        if (pr.unanswered) row.append(el("span", "wf-chip wf-changes", `💬 ${pr.unanswered}`));
+        row.onclick = () => openOutside(pr.url);
+        card.append(row);
+        if (pr.failing.length) card.append(el("p", "hint r-card-note", `Failing: ${pr.failing.join(", ")}`));
+        if (pr.error) card.append(el("p", "hint r-card-note", pr.error));
+      }
+      root.append(card);
+    }
+
+    const waves = item.waves && item.waves.waves;
+    if (waves && waves.length) {
+      const card = el("section", "r-card");
+      const done = waves.filter((w) => w.state === "done").length;
+      card.append(el("div", "r-card-h", `WAVES · ${done}/${waves.length} SIGNED OFF`));
+      for (const w of waves) {
+        const row = el("div", "r-row");
+        row.append(el("span", "wf-decision-id", w.id), el("span", "r-row-main", w.title || w.summary || ""), el("span", `wf-chip wf-wave-chip-${w.state}`, w.state));
+        card.append(row);
+      }
+      if (item.waves.issue) card.append(el("p", "hint r-card-note", item.waves.issue));
+      root.append(card);
+    }
+
+    const facts = el("section", "r-card");
+    facts.append(el("div", "r-card-h", "ITEM"));
+    const fact = (k, v) => {
+      if (!v && v !== 0) return;
+      const row = el("div", "r-row");
+      row.append(el("span", "r-row-k", k), el("span", "r-row-main", String(v)));
+      facts.append(row);
+    };
+    fact("Round", m.iteration || 1);
+    fact("Mode", m.mode || "full");
+    fact("Agent reviews", m.reviewRound || 0);
+    fact("Open comments", item.openAnnotations || 0);
+    fact("Base", m.base);
+    root.append(facts);
+  }
+
+  /// `owner/repo` of a PR URL, for its row.
+  function prRepo(url) {
+    try {
+      const p = new URL(url).pathname.split("/").filter(Boolean);
+      return p.length >= 2 ? `${p[0]}/${p[1]}` : url;
+    } catch (_) {
+      return "";
+    }
+  }
+
+  /// Open a link a peer handed over in the phone's browser — https only.
+  function openOutside(url) {
+    let u;
+    try {
+      u = new URL(url);
+    } catch (_) {
+      return;
+    }
+    if (u.protocol !== "https:") return;
+    window.open(u.href, "_blank", "noopener,noreferrer");
+  }
+
+  function renderQuestions(root, item) {
     const m = decisionsModel(item);
     const sum = decisionsSummary(m);
-    const dh = el("div", "wf-dec-head");
+    const dh = el("div", "wf-dec-head r-pad");
     const line = el("div", "wf-dec-headline");
     line.append(el("span", "wf-dec-title", sum.headline));
     dh.append(line);
@@ -1118,7 +1477,7 @@
     root.append(list);
     if (!m.open.length && !m.settled.length) {
       const empty = el("div", "r-empty");
-      empty.append(el("span", "r-empty-ico", "❓"), document.createTextNode("No decisions — the agents haven't asked anything here."));
+      empty.append(el("span", "r-empty-ico", "❓"), document.createTextNode("No questions — the agents haven't asked anything here."));
       list.append(empty);
       return;
     }
@@ -1131,6 +1490,225 @@
       card.append(h, el("div", "wf-decision-meta", d.status === "dropped" ? "dropped" : `${d.answer} — ${d.state}`));
       list.append(card);
     }
+  }
+
+  // ── An item's documents: fetched on demand, drawn through DOMPurify ──
+
+  const docs = new Map(); // `${key}|${name}` → { name, text, at, error, loading }
+  const DOC_FRESH_MS = 30000;
+
+  function docState(item) {
+    if (itemTab !== "docs") return null;
+    const list = RW.itemDocs(item);
+    if (!list.some((d) => d.name === docPick)) docPick = list.length ? list[0].name : "";
+    if (!docPick) return null;
+    const k = `${view.key}|${docPick}`;
+    const s = docs.get(k);
+    if (!s || (!s.loading && Date.now() - s.at > DOC_FRESH_MS)) loadDoc(item, docPick);
+    return docs.get(k);
+  }
+
+  async function loadDoc(item, name) {
+    const k = `${view.key}|${name}`;
+    const prev = docs.get(k);
+    docs.set(k, { ...(prev || { name, text: "", error: "" }), loading: true, at: Date.now() });
+    const m = current();
+    const r = m ? await callText(m, `/api/workflows/${encodeURIComponent(item.project)}/${encodeURIComponent(item.slug)}/docs/${encodeURIComponent(name)}`) : { error: "no machine" };
+    docs.set(k, {
+      name,
+      text: r.ok ? r.text : (prev && prev.text) || "",
+      error: r.ok ? "" : r.status === 404 ? "Not written yet." : actionError(r.status),
+      loading: false,
+      at: Date.now(),
+    });
+    itemKey = "";
+    if (view.kind === "item") renderView(false);
+  }
+
+  function renderDocs(root, item, list) {
+    if (!list.length) {
+      const empty = el("div", "r-empty");
+      empty.append(el("span", "r-empty-ico", "▤"), document.createTextNode("No documents yet — the plan and the reviews show here once written."));
+      root.append(empty);
+      return;
+    }
+    const chips = el("div", "r-filters");
+    for (const d of list) {
+      chips.append(
+        button(d.label, `r-chip${d.name === docPick ? " on" : ""}`, () => {
+          docPick = d.name;
+          buzz(5);
+          itemKey = "";
+          renderView(false);
+        }),
+      );
+    }
+    root.append(chips);
+    const s = docs.get(`${view.key}|${docPick}`);
+    const box = el("article", "r-doc");
+    if (!s || (s.loading && !s.text)) box.append(loading());
+    else if (s.error && !s.text) box.append(el("p", "hint", s.error));
+    else {
+      const md = el("div", "wf-md");
+      renderMd(md, s.text);
+      box.append(md);
+    }
+    root.append(box);
+    if (s && s.at && !s.loading) {
+      const foot = el("div", "r-term-foot");
+      foot.append(document.createTextNode(`Read ${new Date(s.at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}`));
+      const again = button("↻ Reload", "r-btn sm ghost", () => loadDoc(item, docPick));
+      foot.append(again);
+      root.append(foot);
+    }
+  }
+
+  /// Markdown from the Mac, sanitized: no scripts, styles, forms or media,
+  /// and a link leaves only as an https tab of its own.
+  function renderMd(target, text) {
+    let html;
+    try {
+      html = marked.parse(String(text || ""), { async: false });
+    } catch (_) {
+      target.textContent = text;
+      return;
+    }
+    target.innerHTML = DOMPurify.sanitize(html, {
+      FORBID_TAGS: ["style", "form", "input", "button", "img", "video", "audio", "iframe", "object", "embed", "svg", "math"],
+      FORBID_ATTR: ["style"],
+    });
+    for (const a of target.querySelectorAll("a[href]")) {
+      a.addEventListener("click", (ev) => {
+        ev.preventDefault();
+        openOutside(a.getAttribute("href") || "");
+      });
+    }
+  }
+
+  // ── Bottom sheets: a change request, a check run ─────────────────────
+
+  function openSheet(build) {
+    closeSheet();
+    const host = $("r-bsheet");
+    host.replaceChildren(el("div", "r-grab"));
+    build(host);
+    document.body.classList.add("r-bsheet-open");
+    buzz(6);
+  }
+  function closeSheet() {
+    document.body.classList.remove("r-bsheet-open");
+    const a = document.activeElement;
+    if (a && $("r-bsheet").contains(a)) a.blur();
+  }
+
+  function sheetHead(host, title, sub) {
+    const h = el("div", "r-bsheet-h");
+    h.append(el("span", null, title));
+    h.append(button("✕", "icon-btn", closeSheet));
+    host.append(h);
+    if (sub) host.append(el("p", "hint r-bsheet-sub", sub));
+  }
+
+  const drafts = new Map(); // item key → the change request being typed
+
+  function composeSheet(item) {
+    const key = view.key;
+    openSheet((host) => {
+      sheetHead(host, "Request changes", (item.meta && item.meta.status) === "plan-review" ? "The note goes to the planner; it revises plan.md." : "The note goes to the executor; it changes the code.");
+      const ta = el("textarea", "r-ta");
+      ta.maxLength = RW.MAX_NOTE;
+      ta.placeholder = "What to change, and why…";
+      ta.value = drafts.get(key) || "";
+      const count = el("div", "r-count");
+      const paint = () => (count.textContent = `${[...ta.value].length} / ${RW.MAX_NOTE}`);
+      ta.oninput = () => {
+        drafts.set(key, ta.value);
+        paint();
+      };
+      paint();
+      const toggle = el("label", "r-toggle");
+      const cb = el("input");
+      cb.type = "checkbox";
+      cb.checked = true;
+      toggle.append(cb, el("span", null, "Launch the round now"));
+      const err = el("p", "r-error hidden");
+      const send = button("Send the change request", "r-btn primary wide", async () => {
+        const v = RW.changeOp(ta.value, cb.checked);
+        if (v.error) {
+          err.textContent = v.error;
+          err.classList.remove("hidden");
+          return;
+        }
+        const ok = await runOp(item, v.op, cb.checked ? "Change request sent — round launched" : "Change request recorded", send, "compose", (why) => {
+          err.textContent = why;
+          err.classList.remove("hidden");
+        });
+        if (ok) {
+          drafts.delete(key);
+          closeSheet();
+        }
+      });
+      host.append(ta, count, toggle, err, send);
+      setTimeout(() => ta.focus(), 320);
+    });
+  }
+
+  function checksSheet(item) {
+    openSheet((host) => {
+      sheetHead(host, "Run checks", "Picked checks run one after another on this round; nothing is posted anywhere.");
+      const picks = RW.checkChoices(item);
+      const ticked = new Set(picks.filter((p) => p.checked).map((p) => p.id));
+      const err = el("p", "r-error hidden");
+      const go = button("", "r-btn primary wide");
+      const paintGo = () => (go.textContent = ticked.size ? `▶ Run ${ticked.size} check${ticked.size === 1 ? "" : "s"}` : "Pick a check");
+      for (const p of picks) {
+        const row = el("label", `r-check${ticked.has(p.id) ? " on" : ""}`);
+        const cb = el("input");
+        cb.type = "checkbox";
+        cb.checked = ticked.has(p.id);
+        cb.onchange = () => {
+          cb.checked ? ticked.add(p.id) : ticked.delete(p.id);
+          row.classList.toggle("on", cb.checked);
+          paintGo();
+        };
+        const text = el("span", "r-check-t");
+        text.append(el("b", null, p.label), el("span", "hint", p.what));
+        row.append(cb, text);
+        host.append(row);
+      }
+      // Nobody watches a session started from a phone, so it decides alone
+      // unless asked otherwise.
+      let mode = false;
+      const modes = el("div", "r-seg r-seg-in");
+      const paintModes = () => {
+        for (const b of modes.children) b.classList.toggle("on", String(mode) === b.dataset.mode);
+      };
+      for (const [m, label] of [[false, "Autonomous"], [true, "Interactive"], [null, "Ask first"]]) {
+        const b = button(label, "", () => {
+          mode = m;
+          paintModes();
+        });
+        b.dataset.mode = String(m);
+        modes.append(b);
+      }
+      paintModes();
+      host.append(el("div", "r-card-h r-sheet-gap", "HOW THE AGENTS WORK"), modes, err);
+      go.onclick = async () => {
+        const v = RW.checkOp([...ticked], mode);
+        if (v.error) {
+          err.textContent = v.error;
+          err.classList.remove("hidden");
+          return;
+        }
+        const ok = await runOp(item, v.op, "Checks started", go, "checks", (why) => {
+          err.textContent = why;
+          err.classList.remove("hidden");
+        });
+        if (ok) closeSheet();
+      };
+      paintGo();
+      host.append(go);
+    });
   }
 
   function openCard(item, d, iteration) {
@@ -1165,7 +1743,9 @@
     const actions = el("div", "wf-inline-actions");
     const own = button("Answer", "r-btn sm primary", (e) => ta.value.trim() && answer(ta.value.trim(), e.currentTarget));
     const leave = button("Let the agent decide", "r-btn sm", (e) => answer(AGENT_DECIDES, e.currentTarget));
-    actions.append(own, leave);
+    const drop = button("Drop", "r-btn sm ghost danger", (e) => runOp(item, { op: "drop-decision", id: d.id }, `${d.id} dropped`, e.currentTarget, `drop-${d.id}`));
+    drop.disabled = !actionsOn();
+    actions.append(own, leave, drop);
     card.append(free, actions);
     return card;
   }
@@ -1296,7 +1876,7 @@
           res = await fetch(`${url}/api/pair`, {
             method: "POST",
             headers: { "Content-Type": "application/json", "ngrok-skip-browser-warning": "1" },
-            body: JSON.stringify({ code: digits, name: name.value.trim() }),
+            body: JSON.stringify({ code: digits, name: name.value.trim(), device: deviceId() }),
             cache: "no-store",
           });
         } catch (_) {
@@ -1339,6 +1919,7 @@
   $("r-machine").onclick = openDrawer;
   $("r-close").onclick = closeDrawer;
   $("r-scrim").onclick = closeDrawer;
+  $("r-bscrim").onclick = closeSheet;
   $("r-back").onclick = () => {
     if (view.kind === "pairing") {
       pairingAnother = false;
@@ -1373,14 +1954,31 @@
     { passive: true }
   );
 
-  // Pull to refresh on the lists: past the threshold, poll at once.
+  // Pull to refresh on the lists: past the threshold, poll at once. The move
+  // listener is not passive: at the top it cancels iOS's own bounce, which
+  // otherwise drags the list under the arrow.
   const ptr = $("r-ptr");
+  const PTR_AT = 64;
   let pull = null;
+  let refreshing = false;
   const viewEl = $("r-view");
+  const ptrShow = (d) => {
+    const k = Math.min(1, d / PTR_AT);
+    ptr.classList.add("pulling");
+    ptr.classList.toggle("ready", d >= PTR_AT);
+    ptr.style.setProperty("--ptr-o", String(k));
+    ptr.style.setProperty("--ptr-y", `${-44 + Math.min(d, PTR_AT * 1.4) * 0.9}px`);
+    ptr.style.setProperty("--ptr-r", `${k * 270}deg`);
+  };
+  const ptrRelease = () => {
+    ptr.classList.remove("pulling", "ready");
+    for (const v of ["--ptr-o", "--ptr-y", "--ptr-r"]) ptr.style.removeProperty(v);
+  };
   viewEl.addEventListener(
     "touchstart",
     (e) => {
-      pull = viewEl.scrollTop <= 0 && view.kind !== "session" && view.kind !== "pairing" ? { y: e.touches[0].clientY, d: 0 } : null;
+      const list = view.kind !== "session" && view.kind !== "pairing";
+      pull = !refreshing && list && e.touches.length === 1 && viewEl.scrollTop <= 0 ? { y: e.touches[0].clientY, d: 0, armed: false } : null;
     },
     { passive: true }
   );
@@ -1388,25 +1986,43 @@
     "touchmove",
     (e) => {
       if (!pull) return;
-      pull.d = Math.max(0, e.touches[0].clientY - pull.y);
-      const k = Math.min(1, pull.d / 80);
-      ptr.style.opacity = String(k);
-      ptr.style.transform = `translateY(${-40 + k * 48}px) rotate(${k * 270}deg)`;
+      const dy = e.touches[0].clientY - pull.y;
+      if (viewEl.scrollTop > 0 || (dy <= 0 && pull.d === 0)) {
+        if (pull.d > 0) ptrRelease();
+        pull = null;
+        return;
+      }
+      if (e.cancelable) e.preventDefault();
+      // Resistance, so the arrow lags the finger like a native list's.
+      pull.d = Math.max(0, dy) * 0.55;
+      if (pull.d >= PTR_AT && !pull.armed) buzz(6);
+      pull.armed = pull.d >= PTR_AT;
+      ptrShow(pull.d);
     },
-    { passive: true }
+    { passive: false }
   );
-  viewEl.addEventListener("touchend", async () => {
+  const ptrEnd = async (e) => {
     if (!pull) return;
-    const go_ = pull.d > 80;
+    const fire = e.type === "touchend" && pull.d >= PTR_AT;
     pull = null;
-    ptr.style.opacity = "";
-    ptr.style.transform = "";
-    if (!go_) return;
-    buzz(10);
+    ptrRelease();
+    if (!fire) return;
+    refreshing = true;
     ptr.classList.add("spin");
-    await tick();
+    const t0 = performance.now();
+    docs.clear();
+    try {
+      await tick();
+    } catch (err) {
+      console.warn("refresh failed", err);
+    }
+    // Long enough to be seen: a local poll answers in a frame.
+    await sleep(Math.max(0, 550 - (performance.now() - t0)));
     ptr.classList.remove("spin");
-  });
+    refreshing = false;
+  };
+  viewEl.addEventListener("touchend", ptrEnd);
+  viewEl.addEventListener("touchcancel", ptrEnd);
 
   // The phone keyboard: the dock rides on top of it, the tab bar steps aside.
   function trackKeyboard() {

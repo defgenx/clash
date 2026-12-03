@@ -15,6 +15,9 @@ pub mod explorer;
 #[allow(dead_code)]
 pub mod jev;
 pub mod nav;
+/// Same allowance as `remote`.
+#[allow(dead_code)]
+pub mod pair_guard;
 /// Same allowance as `workflow`: PR stacks are consumed by the GUI in v1.
 #[allow(dead_code)]
 pub mod pr_stack;
@@ -23,6 +26,9 @@ pub mod reducer;
 /// Same allowance as `workflow`: the phone remote is served by the GUI.
 #[allow(dead_code)]
 pub mod remote;
+/// Same allowance as `remote`.
+#[allow(dead_code)]
+pub mod remote_workflow;
 /// Same allowance as `workflow`: review rounds are launched by the GUI in v1
 /// (the TUI only relaunches them, through `RoundModels`).
 #[allow(dead_code)]

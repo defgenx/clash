@@ -21664,6 +21664,7 @@ function renderRemoteInfo(info) {
   $("set-remote-control").checked = !!info.control;
   $("set-remote-control").closest(".setting-check").classList.toggle("setting-inactive", !info.actions);
   renderRemoteDevices(info.devices || []);
+  renderRemoteBlocked(info.blocked || []);
   if (document.activeElement !== $("set-remote-bind")) $("set-remote-bind").value = info.bind || "";
   if (document.activeElement !== $("set-remote-public-url")) $("set-remote-public-url").value = info.publicUrl || "";
   if (document.activeElement !== $("set-remote-max-devices")) $("set-remote-max-devices").value = info.maxDevices || "";
@@ -21793,6 +21794,10 @@ $("remote-tunnel-retry").onclick = async () => {
 };
 // ngrok's state changes on its own (online, dropped, refused).
 listen("remote-tunnel", () => invoke("get_remote_info").then(renderRemoteInfo, () => {})).catch(() => {});
+listen("remote-pair-blocked", (e) => {
+  flashToast(`${e.payload || "A device"} was blocked for an hour after three wrong pairing codes — Settings → Remote`);
+  invoke("get_remote_info").then(renderRemoteInfo, () => {});
+}).catch(() => {});
 $("set-remote-max-devices").addEventListener("change", () => {
   const n = Math.round(Number($("set-remote-max-devices").value));
   if (Number.isFinite(n) && n >= 1 && n <= 50) setRemote({ maxDevices: n });
@@ -21880,6 +21885,62 @@ function renderRemoteDevices(devices) {
       }
     };
     row.append(meta, rename, unlink);
+    box.appendChild(row);
+  }
+}
+
+/// Callers that typed wrong pairing codes: blocked for an hour after three,
+/// or for good once banned here. Unlock lifts either.
+function renderRemoteBlocked(rows) {
+  const box = $("remote-blocked");
+  box.textContent = "";
+  if (!rows.length) {
+    const p = document.createElement("p");
+    p.className = "settings-note";
+    p.textContent = "No wrong codes recently.";
+    box.appendChild(p);
+    return;
+  }
+  const now = Date.now();
+  for (const r of rows) {
+    const row = document.createElement("div");
+    row.className = "remote-device";
+    const meta = document.createElement("div");
+    meta.className = "remote-device-meta";
+    const name = document.createElement("span");
+    name.className = "remote-device-name";
+    const blocked = r.banned || r.blockedUntil > now;
+    name.textContent = `${r.kind || "Unknown device"} — ${
+      r.banned
+        ? "blocked for good"
+        : blocked
+          ? `blocked for ${Math.max(1, Math.ceil((r.blockedUntil - now) / 60000))} min`
+          : `${r.failures} wrong code${r.failures === 1 ? "" : "s"}`
+    }`;
+    const sub = document.createElement("span");
+    sub.className = "remote-device-sub";
+    sub.textContent = [r.ip, r.mac ? `MAC ${r.mac}` : "", r.lastFailureAt ? `last try ${wfAgo(r.lastFailureAt)}` : ""]
+      .filter(Boolean)
+      .join(" · ");
+    meta.append(name, sub);
+    row.append(meta);
+    const act = (label, cmd, title, cls = "") => {
+      const b = document.createElement("button");
+      b.textContent = label;
+      b.title = title;
+      if (cls) b.className = cls;
+      b.onclick = async () => {
+        try {
+          renderRemoteInfo(await invoke(cmd, { id: r.id }));
+        } catch (e) {
+          uiAlert(`Remote: ${e}`);
+        }
+      };
+      row.append(b);
+    };
+    act(blocked ? "Unlock" : "Forget", "unlock_remote_caller", "Let it try a code again — its count starts over");
+    if (!r.banned)
+      act("Block for good", "ban_remote_caller", "Refuse every pairing from it until you unlock it here", "remote-unlink");
     box.appendChild(row);
   }
 }

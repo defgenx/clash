@@ -3965,6 +3965,8 @@ fn main() {
             remote::open_remote_pairing,
             remote::close_remote_pairing,
             remote::unlink_remote_device,
+            remote::unlock_remote_caller,
+            remote::ban_remote_caller,
             remote::unlink_all_remote_devices,
             remote::rename_remote_device,
             remote::local_instance_status,

@@ -14,10 +14,12 @@ use axum::http::{header, HeaderMap, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::Router;
+use clash::application::pair_guard as guard;
 use clash::application::remote as core;
+use clash::application::remote_workflow as wf;
 use clash::infrastructure::config::Config;
 use serde::Serialize;
-use tauri::{AppHandle, Manager, State};
+use tauri::{AppHandle, Emitter, Manager, State};
 
 use crate::GuiState;
 
@@ -78,6 +80,70 @@ fn legacy_token_path() -> PathBuf {
 
 fn devices_path() -> PathBuf {
     data_dir().join("remote-devices.json")
+}
+
+fn blocks_path() -> PathBuf {
+    data_dir().join("remote-blocks.json")
+}
+
+/// Callers that typed wrong pairing codes (`pair_guard`); `None` until read.
+static BLOCKS: Mutex<Option<Vec<guard::Offender>>> = Mutex::new(None);
+
+/// Change the wrong-code records, on disk and in memory, under one lock.
+fn update_blocks<T>(change: impl FnOnce(&[guard::Offender]) -> (Vec<guard::Offender>, T)) -> T {
+    let mut held = BLOCKS.lock().unwrap();
+    let list = held.get_or_insert_with(|| {
+        std::fs::read_to_string(blocks_path())
+            .ok()
+            .and_then(|raw| serde_json::from_str(&raw).ok())
+            .unwrap_or_default()
+    });
+    let (next, out) = change(list);
+    if next != *list {
+        match serde_json::to_vec_pretty(&next) {
+            Ok(body) => {
+                if let Err(e) = write_private(&blocks_path(), &body) {
+                    tracing::warn!("remote: could not save the pairing blocks: {e}");
+                }
+            }
+            Err(e) => tracing::warn!("remote: could not encode the pairing blocks: {e}"),
+        }
+        *list = next;
+    }
+    out
+}
+
+/// The connection's peer, put on every request by `serve`.
+#[derive(Clone, Copy)]
+struct Peer(SocketAddr);
+
+/// A pairing caller's marks: its address (a local proxy's `X-Forwarded-For`
+/// counts), the id its page keeps, and the MAC when this machine's ARP table
+/// knows the address — only for a device on this network.
+async fn pair_caller(peer: Option<SocketAddr>, headers: &HeaderMap, device: &str) -> guard::Caller {
+    let forwarded = headers.get("x-forwarded-for").and_then(|v| v.to_str().ok());
+    let ip = guard::caller_ip(peer.map(|p| p.ip()), forwarded);
+    let mac = match ip.parse::<std::net::IpAddr>() {
+        Ok(std::net::IpAddr::V4(v4)) if v4.is_private() || v4.is_link_local() => {
+            tokio::task::spawn_blocking(move || {
+                let out = std::process::Command::new("/usr/sbin/arp")
+                    .args(["-n", &v4.to_string()])
+                    .output()
+                    .ok()?;
+                guard::parse_arp_mac(&String::from_utf8_lossy(&out.stdout))
+            })
+            .await
+            .ok()
+            .flatten()
+            .unwrap_or_default()
+        }
+        _ => String::new(),
+    };
+    guard::Caller {
+        ip,
+        device_id: guard::clean_device_id(device),
+        mac,
+    }
 }
 
 fn hostname() -> String {
@@ -302,10 +368,10 @@ async fn serve(
     let slots = std::sync::Arc::new(tokio::sync::Semaphore::new(MAX_CONNECTIONS));
     let mut conns = tokio::task::JoinSet::new();
     loop {
-        let stream = tokio::select! {
+        let (stream, peer) = tokio::select! {
             _ = &mut stopped => return,
             accepted = listener.accept() => match accepted {
-                Ok((stream, _)) => stream,
+                Ok(pair) => pair,
                 Err(e) => {
                     tracing::debug!("remote: accept failed: {e}");
                     tokio::time::sleep(std::time::Duration::from_millis(100)).await;
@@ -318,7 +384,9 @@ async fn serve(
             tracing::warn!("remote: {MAX_CONNECTIONS} connections open — refusing another");
             continue;
         };
-        let service = hyper_util::service::TowerToHyperService::new(router.clone());
+        let service = hyper_util::service::TowerToHyperService::new(
+            router.clone().layer(axum::Extension(Peer(peer))),
+        );
         conns.spawn(async move {
             let _slot = slot;
             let conn = hyper::server::conn::http1::Builder::new()
@@ -349,6 +417,10 @@ const ATTENTION_JS: &str = include_str!("../../dist/attention.js");
 const STYLE_CSS: &str = include_str!("../../dist/style.css");
 const STATUS_JS: &str = include_str!("../../dist/status-info.js");
 const DECISIONS_JS: &str = include_str!("../../dist/wf-decisions.js");
+const PIPELINE_JS: &str = include_str!("../../dist/wf-pipeline.js");
+const MARKED_JS: &str = include_str!("../../dist/vendor/marked.js");
+const PURIFY_JS: &str = include_str!("../../dist/vendor/purify.js");
+const REMOTE_WF_JS: &str = include_str!("../../dist/remote-wf.js");
 const XTERM_JS: &str = include_str!("../../dist/vendor/xterm.js");
 const XTERM_CSS: &str = include_str!("../../dist/vendor/xterm.css");
 const LOGO_SVG: &str = include_str!("../../dist/logo.svg");
@@ -368,6 +440,8 @@ const MANIFEST: &str = r##"{
 
 type Fut<T> = std::pin::Pin<Box<dyn std::future::Future<Output = T> + Send>>;
 type Act<A, T> = std::sync::Arc<dyn Fn(String, A) -> Fut<Result<T, String>> + Send + Sync>;
+type ItemLookup =
+    std::sync::Arc<dyn Fn(&str) -> Option<clash::domain::workflow::WorkflowItem> + Send + Sync>;
 /// A watched screen: its text rows, its coloured view and its fingerprint.
 type Watched = (
     Vec<String>,
@@ -390,6 +464,13 @@ struct Source {
     item_known: std::sync::Arc<dyn Fn(&str) -> bool + Send + Sync>,
     /// Answer decision `.0` of item `<project>/<slug>` with `.1`.
     decide: Act<(String, String), serde_json::Value>,
+    /// The item the GUI last listed as `<project>/<slug>`: what a device op
+    /// is checked against (`wf::plan`).
+    item: ItemLookup,
+    /// Carry out a step `wf::plan` accepted, on item `<project>/<slug>`.
+    workflow: Act<wf::Step, serde_json::Value>,
+    /// Read one of `wf::DEVICE_DOCS` of item `<project>/<slug>`.
+    doc: Act<String, String>,
     keys: Act<&'static [u8], ()>,
     followup: Act<String, usize>,
     stash: Act<(), ()>,
@@ -397,6 +478,8 @@ struct Source {
     control: std::sync::Arc<dyn Fn() -> bool + Send + Sync>,
     /// `remote.max_devices`, read on every pairing.
     max_devices: std::sync::Arc<dyn Fn() -> u32 + Send + Sync>,
+    /// A caller was just blocked for wrong codes: tell the desktop (its kind).
+    pair_blocked: std::sync::Arc<dyn Fn(String) + Send + Sync>,
     /// The screen once its `screen_hash` differs from `.0` (or at once for
     /// `None`), held up to `.1` seconds: `(lines, view, hash)`.
     watch: Act<(Option<String>, u64), Watched>,
@@ -425,8 +508,12 @@ fn gui_source(app: AppHandle) -> Source {
     let for_stash = app.clone();
     let for_items = app.clone();
     let for_decide = app.clone();
+    let for_item = app.clone();
+    let for_workflow = app.clone();
+    let for_doc = app.clone();
     let for_control = app.clone();
     let for_max = app.clone();
+    let for_blocked = app.clone();
     let for_input = app.clone();
     let for_start = app.clone();
     let for_reload = app.clone();
@@ -466,6 +553,9 @@ fn gui_source(app: AppHandle) -> Source {
         }),
         max_devices: std::sync::Arc::new(move || {
             for_max.state::<GuiState>().config.get().remote.max_devices
+        }),
+        pair_blocked: std::sync::Arc::new(move |kind| {
+            let _ = for_blocked.emit("remote-pair-blocked", kind);
         }),
         // A connection of its own, so a device watching a screen never
         // queues behind the desktop's use of the control connection.
@@ -524,6 +614,32 @@ fn gui_source(app: AppHandle) -> Source {
                 serde_json::to_value(records).map_err(|e| e.to_string())
             })
         }),
+        item: std::sync::Arc::new(move |key| {
+            for_item
+                .state::<GuiState>()
+                .last_workflows
+                .lock()
+                .unwrap()
+                .iter()
+                .find(|i| format!("{}/{}", i.project, i.slug) == key)
+                .cloned()
+        }),
+        workflow: std::sync::Arc::new(move |key, step| {
+            let app = for_workflow.clone();
+            Box::pin(async move { run_workflow_step(&app, &key, step).await })
+        }),
+        doc: std::sync::Arc::new(move |key, doc| {
+            let app = for_doc.clone();
+            Box::pin(async move {
+                let (project, slug) = key.split_once('/').ok_or("bad item")?;
+                crate::workflows::get_workflow_doc(
+                    app.state::<GuiState>(),
+                    project.to_string(),
+                    slug.to_string(),
+                    doc,
+                )
+            })
+        }),
         actions: std::sync::Arc::new(move || {
             for_actions.state::<GuiState>().config.get().remote.actions
         }),
@@ -572,6 +688,110 @@ fn gui_source(app: AppHandle) -> Source {
     }
 }
 
+/// A step `wf::plan` accepted, through the desktop's own commands — the
+/// same launches, moves and change requests its buttons make.
+async fn run_workflow_step(
+    app: &AppHandle,
+    key: &str,
+    step: wf::Step,
+) -> Result<serde_json::Value, String> {
+    use crate::workflows as w;
+    let (project, slug) = key.split_once('/').ok_or("bad item")?;
+    let (project, slug) = (project.to_string(), slug.to_string());
+    let launch = |phase: String| {
+        w::start_workflow_agent(
+            app.clone(),
+            app.state::<GuiState>(),
+            project.clone(),
+            slug.clone(),
+            phase,
+            None,
+            None,
+            None,
+            None,
+            None,
+            120,
+            40,
+        )
+    };
+    let json = |v: Result<serde_json::Value, serde_json::Error>| v.map_err(|e| e.to_string());
+    match step {
+        wf::Step::Launch { phase } => {
+            let sid = launch(phase.to_string()).await?;
+            Ok(serde_json::json!({ "session": sid }))
+        }
+        wf::Step::Move { to, then_launch } => {
+            w::update_workflow_status(app.state::<GuiState>(), project.clone(), slug.clone(), to)?;
+            let sid = match then_launch {
+                Some(phase) => Some(launch(phase.to_string()).await?),
+                None => None,
+            };
+            Ok(serde_json::json!({ "session": sid }))
+        }
+        wf::Step::RequestChanges { note, launch: go } => {
+            let meta = w::workflow_request_changes(
+                app.state::<GuiState>(),
+                project.clone(),
+                slug.clone(),
+                Some(note),
+                None,
+                None,
+            )
+            .await?;
+            // The phase request-changes recorded for the round it queued.
+            let sid = if go {
+                let phase = if meta.phase.is_empty() {
+                    "revise".to_string()
+                } else {
+                    meta.phase
+                };
+                Some(launch(phase).await?)
+            } else {
+                None
+            };
+            Ok(serde_json::json!({ "session": sid }))
+        }
+        wf::Step::EndRound => json(serde_json::to_value(w::cancel_workflow_review(
+            app.state::<GuiState>(),
+            project,
+            slug,
+        )?)),
+        wf::Step::Check {
+            passes,
+            interactive,
+        } => {
+            let passes = passes
+                .into_iter()
+                .map(|target| clash::application::workflow_run::PassSpec {
+                    target,
+                    ..Default::default()
+                })
+                .collect();
+            let r = w::workflow_run_start(
+                app.clone(),
+                app.state::<GuiState>(),
+                project,
+                slug,
+                passes,
+                interactive,
+                false,
+                None,
+                Some("human".to_string()),
+                120,
+                40,
+            )
+            .await?;
+            json(serde_json::to_value(r))
+        }
+        wf::Step::DropDecision { id } => json(serde_json::to_value(w::drop_workflow_decision(
+            app.state::<GuiState>(),
+            project,
+            slug,
+            id,
+        )?)),
+    }
+}
+
 fn router(source: Source) -> Router {
     Router::new()
         .route("/", get(|| async { redirect_to_page() }))
@@ -598,6 +818,16 @@ fn router(source: Source) -> Router {
             "/remote/wf-decisions.js",
             get(|| async { page(DECISIONS_JS, JS) }),
         )
+        .route(
+            "/remote/wf-pipeline.js",
+            get(|| async { page(PIPELINE_JS, JS) }),
+        )
+        .route("/remote/marked.js", get(|| async { page(MARKED_JS, JS) }))
+        .route("/remote/purify.js", get(|| async { page(PURIFY_JS, JS) }))
+        .route(
+            "/remote/remote-wf.js",
+            get(|| async { page(REMOTE_WF_JS, JS) }),
+        )
         .route("/remote/xterm.js", get(|| async { page(XTERM_JS, JS) }))
         .route("/remote/xterm.css", get(|| async { page(XTERM_CSS, CSS) }))
         .route(
@@ -616,6 +846,14 @@ fn router(source: Source) -> Router {
         .route(
             "/api/workflows/{project}/{slug}/decisions/{id}",
             post(api_decide).options(preflight),
+        )
+        .route(
+            "/api/workflows/{project}/{slug}/action",
+            post(api_workflow_action).options(preflight),
+        )
+        .route(
+            "/api/workflows/{project}/{slug}/docs/{doc}",
+            get(api_workflow_doc).options(preflight),
         )
         .route("/api/status", get(api_status).options(preflight))
         .route("/api/state", get(api_state).options(preflight))
@@ -868,6 +1106,9 @@ struct PairBody {
     code: String,
     #[serde(default)]
     name: String,
+    /// The random id the page keeps for itself (`pair_guard`).
+    #[serde(default)]
+    device: String,
 }
 
 /// Pair a device with the code this machine shows. The one route without a
@@ -875,9 +1116,21 @@ struct PairBody {
 /// open, and a wrong code is slowed down and counted (five close it).
 async fn api_pair(
     AxState(src): AxState<Source>,
+    peer: Option<axum::Extension<Peer>>,
     headers: HeaderMap,
     axum::Json(body): axum::Json<PairBody>,
 ) -> Response {
+    // A blocked caller is refused before anything, and costs the window nothing.
+    let caller = pair_caller(peer.map(|p| p.0 .0), &headers, &body.device).await;
+    let refused = update_blocks(|l| {
+        let now = now_ms();
+        let pruned = guard::prune(l, now);
+        let why = guard::refusal(&pruned, &caller, now);
+        (pruned, why)
+    });
+    if let Some(why) = refused {
+        return cors((StatusCode::TOO_MANY_REQUESTS, why).into_response());
+    }
     // A full list is said before the code is tried, so it costs no attempt.
     let max = (src.max_devices)();
     if let Err(e) = core::room_to_pair(DEVICES.lock().unwrap().len(), max) {
@@ -919,6 +1172,7 @@ async fn api_pair(
                     failed(e)
                 };
             }
+            update_blocks(|l| (guard::record_success(l, &caller), ()));
             tracing::info!("remote: paired a new device ({named})");
             cors(
                 axum::Json(
@@ -928,8 +1182,40 @@ async fn api_pair(
             )
         }
         core::PairAttempt::Wrong { left } => {
+            let kind = core::device_kind(
+                headers
+                    .get(header::USER_AGENT)
+                    .and_then(|v| v.to_str().ok())
+                    .unwrap_or(""),
+            );
+            let id = uuid::Uuid::now_v7().to_string();
+            let blocked =
+                update_blocks(|l| guard::record_failure(l, &caller, &kind, &id, now_ms()));
             // Slow guessing down on top of the attempt count.
             tokio::time::sleep(std::time::Duration::from_millis(600)).await;
+            if blocked {
+                tracing::warn!(
+                    "remote: blocked a device for an hour after {} wrong pairing codes ({})",
+                    guard::FAILS_TO_BLOCK,
+                    if caller.ip.is_empty() {
+                        "unknown address"
+                    } else {
+                        caller.ip.as_str()
+                    }
+                );
+                (src.pair_blocked)(if kind.is_empty() {
+                    "A device".into()
+                } else {
+                    kind
+                });
+                return cors(
+                    (
+                        StatusCode::TOO_MANY_REQUESTS,
+                        "too many wrong codes — this device is blocked for an hour; the Mac can unlock it (Settings → Remote)",
+                    )
+                        .into_response(),
+                );
+            }
             let msg = if left == 0 {
                 "wrong code — pairing is closed now; start it again on the Mac".to_string()
             } else {
@@ -1143,6 +1429,62 @@ async fn api_decide(
     }
 }
 
+/// A workflow action: the token, `remote.actions` and a listed item first,
+/// then the op as `wf::plan` reads it against that item — a refusal is a 409
+/// in words the phone shows.
+async fn api_workflow_action(
+    AxState(src): AxState<Source>,
+    AxPath((project, slug)): AxPath<(String, String)>,
+    headers: HeaderMap,
+    axum::Json(body): axum::Json<serde_json::Value>,
+) -> Response {
+    let key = format!("{project}/{slug}");
+    if let Some(r) = refuse(&src, &headers, Target::Item(&key)) {
+        return r;
+    }
+    let op = match wf::parse_op(&body) {
+        Ok(op) => op,
+        Err(e) => return cors((StatusCode::BAD_REQUEST, e).into_response()),
+    };
+    let Some(item) = (src.item)(&key) else {
+        return cors((StatusCode::NOT_FOUND, "no such workflow item").into_response());
+    };
+    let step = match wf::plan(op, &item) {
+        Ok(step) => step,
+        Err(e) => return cors((StatusCode::CONFLICT, e).into_response()),
+    };
+    match (src.workflow)(key, step).await {
+        Ok(v) => cors(axum::Json(v).into_response()),
+        Err(e) => cors((StatusCode::BAD_REQUEST, e).into_response()),
+    }
+}
+
+/// An item document, read-only: like `/api/state`, it needs the token but
+/// not `remote.actions`; the name must be one of `wf::DEVICE_DOCS`.
+async fn api_workflow_doc(
+    AxState(src): AxState<Source>,
+    AxPath((project, slug, doc)): AxPath<(String, String, String)>,
+    headers: HeaderMap,
+) -> Response {
+    if !authorized(&headers) {
+        return unauthorized();
+    }
+    let key = format!("{project}/{slug}");
+    if !wf::doc_allowed(&doc) || !(src.item_known)(&key) {
+        return cors((StatusCode::NOT_FOUND, "no such document").into_response());
+    }
+    match (src.doc)(key, doc).await {
+        Ok(text) => cors(
+            (
+                [(header::CONTENT_TYPE, "text/markdown; charset=utf-8")],
+                text,
+            )
+                .into_response(),
+        ),
+        Err(e) => failed(e),
+    }
+}
+
 // ── Settings commands ───────────────────────────────────────────────────
 
 /// A paired device as the Settings panel sees it: no token.
@@ -1177,6 +1519,22 @@ pub(crate) struct RemoteInfo {
     devices: Vec<DeviceRow>,
     /// The open pairing window, if any (its code is only in `open_remote_pairing`'s answer).
     pairing: Option<PairingState>,
+    /// Callers that typed wrong codes: blocked, banned, or counting.
+    blocked: Vec<BlockRow>,
+}
+
+/// A caller that typed wrong pairing codes, as Settings lists it.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct BlockRow {
+    id: String,
+    kind: String,
+    ip: String,
+    mac: String,
+    failures: u32,
+    last_failure_at: i64,
+    blocked_until: i64,
+    banned: bool,
 }
 
 /// `remote.tunnel` and what it is doing. The authtoken never crosses: only
@@ -1261,6 +1619,23 @@ fn info(app: &AppHandle) -> RemoteInfo {
                 expires_at: w.expires_at,
                 attempts_left: w.attempts_left,
             }),
+        blocked: update_blocks(|l| {
+            let pruned = guard::prune(l, now_ms());
+            let rows = pruned
+                .iter()
+                .map(|o| BlockRow {
+                    id: o.id.clone(),
+                    kind: o.kind.clone(),
+                    ip: o.ip.clone(),
+                    mac: o.mac.clone(),
+                    failures: o.failures,
+                    last_failure_at: o.last_failure_at,
+                    blocked_until: o.blocked_until,
+                    banned: o.banned,
+                })
+                .collect();
+            (pruned, rows)
+        }),
     }
 }
 
@@ -1477,6 +1852,20 @@ pub(crate) fn close_remote_pairing(app: AppHandle) -> RemoteInfo {
 pub(crate) fn unlink_remote_device(app: AppHandle, id: String) -> Result<RemoteInfo, String> {
     update_devices(|list| Ok(core::remove_device(list, &id)))?;
     Ok(info(&app))
+}
+
+/// Lift a wrong-code block or a ban: the caller may try a code again.
+#[tauri::command]
+pub(crate) fn unlock_remote_caller(app: AppHandle, id: String) -> RemoteInfo {
+    update_blocks(|l| (guard::unlock(l, &id), ()));
+    info(&app)
+}
+
+/// Block a caller that typed wrong codes until it is unlocked here.
+#[tauri::command]
+pub(crate) fn ban_remote_caller(app: AppHandle, id: String) -> RemoteInfo {
+    update_blocks(|l| (guard::ban(l, &id), ()));
+    info(&app)
 }
 
 /// Unlink every device.
@@ -1879,13 +2268,16 @@ mod tests {
             http_get(&base, "/remote/attention.js", "").await.unwrap().0,
             200
         );
-        for asset in [
-            "style.css",
-            "status-info.js",
-            "wf-decisions.js",
-            "xterm.js",
-            "xterm.css",
-        ] {
+        // Every script the page loads is served: a missing one fails at load,
+        // where nothing on the phone says why.
+        let html = String::from_utf8_lossy(&page).to_string();
+        let scripts: Vec<&str> = html
+            .split("<script src=\"")
+            .skip(1)
+            .filter_map(|s| s.split('"').next())
+            .collect();
+        assert!(scripts.contains(&"remote-wf.js"), "{scripts:?}");
+        for asset in ["style.css", "xterm.css"].into_iter().chain(scripts) {
             let (code, _) = http_get(&base, &format!("/remote/{asset}"), "")
                 .await
                 .unwrap();
@@ -1926,6 +2318,7 @@ mod tests {
             state: Arc::new(|| serde_json::json!({})),
             actions: Arc::new(move || on),
             max_devices: Arc::new(|| 50),
+            pair_blocked: Arc::new(|_| {}),
             known: Arc::new(|id| id == "s1"),
             watch: Arc::new(|_, (after, _)| {
                 Box::pin(async move {
@@ -1987,6 +2380,18 @@ mod tests {
                 Box::pin(async { Ok(()) })
             }),
             item_known: Arc::new(|key| key == "proj/item"),
+            item: Arc::new(|key| {
+                (key == "proj/item").then(|| {
+                    let mut i = clash::domain::workflow::WorkflowItem::default();
+                    i.meta.status = clash::domain::workflow::WorkflowStatus::DiffReview;
+                    i
+                })
+            }),
+            workflow: Arc::new(|key, step| {
+                LOG.lock().unwrap().push(format!("workflow {key} {step:?}"));
+                Box::pin(async { Ok(serde_json::json!({ "session": null })) })
+            }),
+            doc: Arc::new(|_, doc| Box::pin(async move { Ok(format!("# {doc}")) })),
             decide: Arc::new(|key, (id, answer)| {
                 LOG.lock()
                     .unwrap()
@@ -2184,6 +2589,46 @@ mod tests {
         );
     }
 
+    /// Three wrong codes block the caller, even for the right code, until the
+    /// Mac unlocks it; a ban outlasts a right code.
+    #[tokio::test]
+    async fn three_wrong_codes_block_a_device_until_the_mac_unlocks_it() {
+        let _one_window = PAIRING_TESTS.lock().await;
+        *BLOCKS.lock().unwrap() = Some(Vec::new());
+        let base = serve(test_actions(false)).await;
+        *PAIRING.lock().unwrap() = Some(core::open_pairing(246_810, now_ms()));
+        let wrong = r#"{"code":"111111","device":"dev-test-0001"}"#;
+        assert_eq!(raw(&base, "POST", "/api/pair", "", wrong).await.0, 403);
+        assert_eq!(raw(&base, "POST", "/api/pair", "", wrong).await.0, 403);
+        let (code, body) = raw(&base, "POST", "/api/pair", "", wrong).await;
+        assert_eq!(code, 429, "{body}");
+        let right = r#"{"code":"246810","device":"dev-test-0001"}"#;
+        let (code, body) = raw(&base, "POST", "/api/pair", "", right).await;
+        assert_eq!(code, 429, "{body}");
+        assert!(body.contains("min"), "{body}");
+        let left = PAIRING.lock().unwrap().as_ref().map(|w| w.attempts_left);
+        assert_eq!(
+            left,
+            Some(core::PAIR_ATTEMPTS - 3),
+            "a refused caller spends no attempt"
+        );
+        let id = BLOCKS.lock().unwrap().as_ref().unwrap()[0].id.clone();
+        update_blocks(|l| (guard::ban(l, &id), ()));
+        assert!(raw(&base, "POST", "/api/pair", "", right)
+            .await
+            .1
+            .contains("blocked on the Mac"));
+        update_blocks(|l| (guard::unlock(l, &id), ()));
+        let (code, body) = raw(&base, "POST", "/api/pair", "", right).await;
+        assert_eq!(code, 200, "{body}");
+        let token: serde_json::Value = serde_json::from_str(&body).unwrap();
+        let mut held = DEVICES.lock().unwrap();
+        let i = core::find_device(&held, token["token"].as_str().unwrap()).unwrap();
+        let id = held[i].id.clone();
+        *held = core::remove_device(&held, &id);
+        *BLOCKS.lock().unwrap() = Some(Vec::new());
+    }
+
     /// Pairing like a TV: no window, no pairing; a wrong code is refused; the
     /// code shown on this machine gets a working token, once.
     #[tokio::test]
@@ -2257,7 +2702,12 @@ mod tests {
     #[test]
     fn tests_keep_their_device_list_out_of_the_real_data_dir() {
         let real = Config::clash_data_dir();
-        for p in [devices_path(), peers_path(), legacy_token_path()] {
+        for p in [
+            devices_path(),
+            peers_path(),
+            legacy_token_path(),
+            blocks_path(),
+        ] {
             assert!(
                 !p.starts_with(&real),
                 "{} is in the real data dir",
@@ -2459,6 +2909,78 @@ mod tests {
             .0,
             403
         );
+        // A workflow action: the stage decides, the device cannot widen it.
+        let act = |body: &'static str| {
+            let (on, token) = (on.clone(), token.clone());
+            async move { raw(&on, "POST", "/api/workflows/proj/item/action", &token, body).await }
+        };
+        assert_eq!(act(r#"{"op":"approve-done"}"#).await.0, 200);
+        assert_eq!(
+            act(r#"{"op":"approve-plan"}"#).await.0,
+            409,
+            "not at plan review"
+        );
+        assert_eq!(act(r#"{"op":"launch","phase":"pr"}"#).await.0, 400);
+        assert_eq!(
+            act(r#"{"op":"check","passes":["self-review"]}"#).await.0,
+            409
+        );
+        assert_eq!(
+            raw(
+                &on,
+                "POST",
+                "/api/workflows/proj/other/action",
+                &token,
+                r#"{"op":"approve-done"}"#
+            )
+            .await
+            .0,
+            404
+        );
+        assert_eq!(
+            raw(
+                &off,
+                "POST",
+                "/api/workflows/proj/item/action",
+                &token,
+                r#"{"op":"approve-done"}"#
+            )
+            .await
+            .0,
+            403
+        );
+        assert_eq!(
+            raw(
+                &on,
+                "POST",
+                "/api/workflows/proj/item/action",
+                "",
+                r#"{"op":"approve-done"}"#
+            )
+            .await
+            .0,
+            401
+        );
+        // Documents: a fixed list, token only.
+        let (code, body) = raw(
+            &off,
+            "GET",
+            "/api/workflows/proj/item/docs/plan.md",
+            &token,
+            "",
+        )
+        .await;
+        assert_eq!((code, body.as_str()), (200, "# plan.md"));
+        for bad in ["meta.json", "..%2Fplan.md", "explain-diff.html"] {
+            let path = format!("/api/workflows/proj/item/docs/{bad}");
+            assert_eq!(raw(&on, "GET", &path, &token, "").await.0, 404, "{bad}");
+        }
+        assert_eq!(
+            raw(&on, "GET", "/api/workflows/proj/item/docs/plan.md", "", "")
+                .await
+                .0,
+            401
+        );
         // The preflight lets a page on another instance POST with a JSON body.
         let (code, _) = raw(&on, "OPTIONS", "/api/sessions/s1/keys", "", "").await;
         assert_eq!(code, 204);
@@ -2500,6 +3022,7 @@ mod tests {
             "async fn api_followup(",
             "async fn api_stash(",
             "async fn api_decide(",
+            "async fn api_workflow_action(",
         ] {
             let body = http.split_once(handler).unwrap().1;
             let first = body.split_once("if let Some(r) = refuse(").map(|(a, _)| a);
