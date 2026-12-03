@@ -690,7 +690,19 @@
   let armed = null; // { id, at } — the button waiting for its second tap
   let watchSeq = 0; // bumps to end the running screen watch
   let term = null; // { t, cols, rows, ansi }
-  let actualSize = false;
+  // The terminal's zoom, kept per device: null fits the columns in use
+  // (remote-model.js termScale), a number is the last pinch.
+  const ZOOM_KEY = "clash-remote-term-zoom";
+  let termZoom = (() => {
+    const v = Number(store && store.getItem(ZOOM_KEY));
+    return v > 0 ? v : null;
+  })();
+  let termK = 1; // the scale on screen
+  function saveZoom() {
+    try {
+      if (store) termZoom == null ? store.removeItem(ZOOM_KEY) : store.setItem(ZOOM_KEY, String(Math.round(termZoom * 1000) / 1000));
+    } catch (_) {}
+  }
   let followOpen = false;
   let termFocused = false;
 
@@ -782,21 +794,36 @@
     err.setAttribute("role", "alert");
 
     const box = el("div", "r-term-box");
+    const pan = el("div", "r-term-pan");
     const fit = el("div", "r-term-fit");
     const scale = el("div", "r-term-scale");
     fit.append(scale);
+    pan.append(fit);
     const zoom = button("⤢", "icon-btn r-term-zoom", (e) => {
       e.stopPropagation();
-      actualSize = !actualSize;
-      fitTerminal();
-      renderSession();
+      toggleZoom();
     });
     const tapType = el("div", "r-tap-type hidden", "⌨  Tap to type");
-    box.append(fit, zoom, tapType);
-    // Typing goes into the terminal itself: tap it for the keyboard.
+    const zoomTag = el("div", "r-zoom-tag");
+    box.append(pan, zoom, tapType, zoomTag);
+    // Typing goes into the terminal itself: tap it for the keyboard. A
+    // double tap switches between the fit and the desktop's size (and gives
+    // back the focus its first tap took).
+    let lastTap = 0;
+    let tapFocused = false;
     box.onclick = () => {
-      if (term && typing()) term.t.focus();
+      const now = performance.now();
+      if (now - lastTap < 320) {
+        lastTap = 0;
+        if (tapFocused && term && term.t.textarea) term.t.textarea.blur();
+        toggleZoom();
+        return;
+      }
+      lastTap = now;
+      tapFocused = !!(term && typing() && !termFocused);
+      if (tapFocused) term.t.focus();
     };
+    wirePinch(box);
     const foot = el("div", "r-term-foot");
     const dot = el("span", "r-live-dot");
     const age = el("span");
@@ -827,7 +854,7 @@
     const keys = el("div", "r-keys");
     dock.append(sheet, keys, follow);
     dock.classList.remove("hidden");
-    parts = { head, ring, meta, sub, acts, start, reload, stash, kill, err, box, fit, scale, zoom, tapType, age, noteEl, dock, sheet, question, choices, follow, ta, keys };
+    parts = { head, ring, meta, sub, acts, start, reload, stash, kill, err, box, pan, fit, scale, zoom, tapType, zoomTag, age, noteEl, dock, sheet, question, choices, follow, ta, keys };
   }
 
   /// The terminal, drawn by the desktop's xterm with the desktop's palette and
@@ -876,6 +903,7 @@
       term.cols = cols;
       term.rows = rowsN;
       term.ansi = "";
+      term.used = 0;
     }
     if (term.ansi === v.ansi) return;
     term.ansi = v.ansi;
@@ -888,14 +916,87 @@
     term.t.write(`\x1b[${cr + 1};${cc + 1}H\x1b[?25${v.cursor_hidden ? "l" : "h"}`, fitTerminal);
   }
 
-  function fitTerminal() {
-    if (!term || !parts) return;
-    const screenEl = parts.scale.querySelector(".xterm-screen");
-    const w = screenEl ? screenEl.offsetWidth + 12 : 0;
-    const k = actualSize ? 1 : fitScale(w, parts.box.clientWidth);
-    parts.scale.style.transform = k < 1 ? `scale(${k})` : "";
-    parts.box.classList.toggle("actual", actualSize);
+  /// Scale the terminal: fitted to the columns in use, or to `zoom` (a pinch
+  /// in progress; else the saved one). Wider than the box scrolls sideways.
+  function fitTerminal(zoom) {
+    if (!term || !parts || !parts.scale.querySelector(".xterm-screen")) return;
+    const fullWidth = parts.scale.offsetWidth;
+    const cell = (fullWidth - 12) / term.cols;
+    // The widest in use so far: the text must not change size as output streams.
+    term.used = Math.max(term.used || 0, usedColumns(screen && screen.lines, term.cols));
+    const used = term.used;
+    const k = termScale({
+      boxWidth: parts.box.clientWidth,
+      fullWidth,
+      usedWidth: used * cell + 12,
+      fontSize: term.t.options.fontSize,
+      zoom: zoom !== undefined ? zoom : pinching ? termK : termZoom,
+    });
+    termK = k;
+    parts.scale.style.transform = k !== 1 ? `scale(${k})` : "";
+    parts.fit.style.width = `${Math.ceil(fullWidth * k)}px`;
     parts.fit.style.height = `${Math.ceil(parts.scale.offsetHeight * k)}px`;
+  }
+
+  function toggleZoom() {
+    termZoom = termZoom == null ? 1 : null;
+    saveZoom();
+    buzz(6);
+    fitTerminal();
+    if (parts) parts.pan.scrollLeft = 0;
+    showZoomTag();
+    renderSession();
+  }
+
+  let zoomTagTimer = 0;
+  function showZoomTag() {
+    if (!parts) return;
+    parts.zoomTag.textContent = termZoom == null && !pinching ? `Fit · ${Math.round(termK * 100)}%` : `${Math.round(termK * 100)}%`;
+    parts.zoomTag.classList.add("on");
+    clearTimeout(zoomTagTimer);
+    zoomTagTimer = setTimeout(() => parts && parts.zoomTag.classList.remove("on"), 900);
+  }
+
+  /// Two fingers zoom the terminal, keeping what is under them in place; the
+  /// page itself never zooms over it (touch-action, iOS gesture events).
+  let pinching = null;
+  function wirePinch(box) {
+    const span = (t) => Math.hypot(t[0].clientX - t[1].clientX, t[0].clientY - t[1].clientY);
+    const mid = (t) => [(t[0].clientX + t[1].clientX) / 2, (t[0].clientY + t[1].clientY) / 2];
+    box.addEventListener(
+      "touchstart",
+      (e) => {
+        if (e.touches.length !== 2 || !term) return;
+        const r = parts.fit.getBoundingClientRect();
+        const [mx, my] = mid(e.touches);
+        pinching = { d0: span(e.touches) || 1, k0: termK, px: (mx - r.left) / (r.width || 1), py: (my - r.top) / (r.height || 1) };
+      },
+      { passive: true }
+    );
+    box.addEventListener(
+      "touchmove",
+      (e) => {
+        if (!pinching || e.touches.length !== 2) return;
+        if (e.cancelable) e.preventDefault();
+        fitTerminal((pinching.k0 * span(e.touches)) / pinching.d0);
+        const r = parts.fit.getBoundingClientRect();
+        const [mx, my] = mid(e.touches);
+        parts.pan.scrollLeft += r.left + pinching.px * r.width - mx;
+        $("r-view").scrollTop += r.top + pinching.py * r.height - my;
+        showZoomTag();
+      },
+      { passive: false }
+    );
+    const end = (e) => {
+      if (!pinching || e.touches.length >= 2) return;
+      pinching = null;
+      termZoom = termK;
+      saveZoom();
+      renderSession();
+    };
+    box.addEventListener("touchend", end);
+    box.addEventListener("touchcancel", end);
+    for (const g of ["gesturestart", "gesturechange"]) box.addEventListener(g, (e) => e.preventDefault());
   }
 
   /// Keep a tap on the dock from taking focus off the terminal: the phone
@@ -940,8 +1041,8 @@
     if (screen && screen.view && screen.view.ansi) paintTerminal(screen.view);
     else if (!term) parts.scale.replaceChildren(el("p", "hint", screen ? screenTail(screen.lines).join("\n") || "Empty screen." : "Loading the screen…"));
     parts.age.textContent = screen ? `Live · updated ${wfAgo(screen.at)}` : "Connecting…";
-    parts.zoom.textContent = actualSize ? "⤡" : "⤢";
-    parts.zoom.title = actualSize ? "Fit width" : "Actual size";
+    parts.zoom.textContent = termZoom == null ? "⤢" : "⤡";
+    parts.zoom.title = termZoom == null ? "The desktop's size (or pinch)" : "Fit the text in use";
     parts.box.classList.toggle("typing", termFocused);
     parts.tapType.classList.toggle("hidden", !(typing() && term && !termFocused));
 
@@ -2035,7 +2136,8 @@
     "touchstart",
     (e) => {
       const t = e.touches[0];
-      swipe = { x: t.clientX, y: t.clientY, edge: t.clientX < 22, open: document.body.classList.contains("drawer-open") };
+      // Two fingers are a pinch, never a swipe.
+      swipe = e.touches.length > 1 ? null : { x: t.clientX, y: t.clientY, edge: t.clientX < 22, open: document.body.classList.contains("drawer-open") };
     },
     { passive: true }
   );

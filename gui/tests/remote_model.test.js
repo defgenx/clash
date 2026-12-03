@@ -152,7 +152,7 @@ test("the browser branch publishes every name the GUI and the phone page use", (
     assert.ok(name in win, `${name} must be on window`);
     assert.ok(app.includes(name), `app.js is expected to use ${name}`);
   }
-  for (const name of ["termSize", "addInstance", "removeInstance", "loadInstances", "saveInstances", "recordPoll", "instanceView", "connectionIndicator", "lookVars", "fitScale", "sessionSections"]) {
+  for (const name of ["termSize", "addInstance", "removeInstance", "loadInstances", "saveInstances", "recordPoll", "instanceView", "connectionIndicator", "lookVars", "usedColumns", "termScale", "sessionSections"]) {
     assert.ok(name in win, `${name} must be on window`);
     assert.ok(page.includes(name), `remote.js is expected to use ${name}`);
   }
@@ -206,9 +206,26 @@ test("the phone paints itself with the desktop's look, and nothing else", () => 
   const look = { vars: { "--bg": "#141414", "--accent": "#e8a33d", color: "red", "--x": "red; } body { display:none" } };
   assert.deepEqual(m.lookVars(look), [["--bg", "#141414"], ["--accent", "#e8a33d"]]);
   assert.deepEqual(m.lookVars(null), []);
-  assert.equal(m.fitScale(800, 400), 0.5);
-  assert.equal(m.fitScale(300, 400), 1, "never enlarged past the desktop's size");
-  assert.equal(m.fitScale(0, 400), 1);
+});
+
+test("a session's terminal fits the columns in use, readable, and pinches in bounds", () => {
+  const box = "╭" + "─".repeat(118) + "╮";
+  const lines = ["  ⏺ Done: 3 files changed", "│ > fix the tests" + " ".repeat(102) + "│", box, "", "   "];
+  assert.equal(m.usedColumns(lines, 120), 40, "rules and borders don't widen it; at least 40");
+  assert.equal(m.usedColumns(["x".repeat(70)], 120), 71);
+  assert.equal(m.usedColumns(["x".repeat(200)], 120), 120);
+  assert.equal(m.usedColumns([], 30), 30, "a narrow terminal is used whole");
+  // Fit: the used width fills the box…
+  assert.equal(m.termScale({ boxWidth: 400, fullWidth: 1000, usedWidth: 500, fontSize: 13 }), 0.8);
+  // …but never below a readable glyph (7.5px of 13), nor past 1.6×.
+  assert.equal(m.termScale({ boxWidth: 400, fullWidth: 2000, usedWidth: 2000, fontSize: 13 }), 7.5 / 13);
+  assert.equal(m.termScale({ boxWidth: 400, fullWidth: 200, usedWidth: 100, fontSize: 13 }), 1.6);
+  // A pinch: from the whole grid (no smaller than 4px glyphs) to 3×.
+  assert.equal(m.termScale({ boxWidth: 400, fullWidth: 800, usedWidth: 300, fontSize: 13, zoom: 0.1 }), 0.5);
+  assert.equal(m.termScale({ boxWidth: 400, fullWidth: 4000, usedWidth: 300, fontSize: 13, zoom: 0.01 }), 4 / 13);
+  assert.equal(m.termScale({ boxWidth: 400, fullWidth: 800, usedWidth: 300, fontSize: 13, zoom: 9 }), 3);
+  assert.equal(m.termScale({ boxWidth: 400, fullWidth: 800, usedWidth: 300, fontSize: 13, zoom: 1.25 }), 1.25);
+  assert.equal(m.termScale({ boxWidth: 0, fullWidth: 800 }), 1);
 });
 
 test("the phone's sidebar lists sessions in the desktop's sections and order", () => {

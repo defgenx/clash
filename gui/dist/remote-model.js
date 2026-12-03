@@ -337,11 +337,45 @@
     );
   }
 
-  /// How much a terminal drawn at the desktop's font size shrinks to fit the
-  /// phone's width (never enlarged: 1 is the desktop's own size).
-  function fitScale(screenWidth, boxWidth) {
-    if (!(screenWidth > 0) || !(boxWidth > 0)) return 1;
-    return Math.min(1, boxWidth / screenWidth);
+  // The session terminal's size on a phone: fitted to the columns in use,
+  // pinched from there (docs/remote.md → Answering a session from your phone).
+  const TERM_FIT_MIN_PX = 7.5; // a fit never draws smaller glyphs than this…
+  const TERM_FIT_MAX = 1.6; // …nor blows a narrow screen up past this
+  const TERM_MIN_PX = 4; // a pinch out stops here, whole grid or not
+  const TERM_MAX = 3;
+
+  /// The columns a screen uses: up to its rightmost character that is not a
+  /// space or a line/box drawing (Claude Code rules its prompt box across the
+  /// whole width), plus one. At least `min` (or every column, if fewer).
+  function usedColumns(lines, cols, min = 40) {
+    let used = 0;
+    for (const line of lines || []) {
+      const s = String(line).replace(/[\s\u2500-\u259f]+$/u, "");
+      used = Math.max(used, Array.from(s).length);
+    }
+    return Math.min(cols, Math.max(Math.min(min, cols), used + 1));
+  }
+
+  /// A pinch's range: from the whole grid in the box (never below
+  /// TERM_MIN_PX glyphs) to TERM_MAX times the desktop's size.
+  function zoomBounds({ boxWidth, fullWidth, fontSize }) {
+    const fs = fontSize > 0 ? fontSize : 13;
+    const all = boxWidth > 0 && fullWidth > 0 ? boxWidth / fullWidth : 1;
+    return { min: Math.max(TERM_MIN_PX / fs, Math.min(1, all)), max: TERM_MAX };
+  }
+
+  /// The terminal's scale (1 = the desktop's size). `zoom` null fits the used
+  /// width to the box, kept readable; a number is a pinch, kept in bounds.
+  /// Wider than the box scrolls sideways.
+  function termScale({ boxWidth, fullWidth, usedWidth, fontSize, zoom }) {
+    if (!(boxWidth > 0) || !(fullWidth > 0)) return 1;
+    const fs = fontSize > 0 ? fontSize : 13;
+    if (typeof zoom === "number" && zoom > 0) {
+      const b = zoomBounds({ boxWidth, fullWidth, fontSize: fs });
+      return Math.min(b.max, Math.max(b.min, zoom));
+    }
+    const fit = boxWidth / Math.max(1, Math.min(fullWidth, usedWidth > 0 ? usedWidth : fullWidth));
+    return Math.min(TERM_FIT_MAX, Math.max(TERM_FIT_MIN_PX / fs, fit));
   }
 
   /// The sidebar's status sections, in the desktop's order, empty ones left
@@ -355,7 +389,8 @@
 
   const api = {
     lookVars,
-    fitScale,
+    usedColumns,
+    termScale,
     sessionSections,
     SCREEN_POLL_MS,
     ARM_MS,

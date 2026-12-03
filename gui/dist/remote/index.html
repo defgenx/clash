@@ -193,13 +193,23 @@
   .r-term-box {
     position: relative; flex: 1 0 auto; min-height: 120px; margin: 10px 8px 0; border: 1px solid var(--border); border-radius: 12px;
     overflow: hidden; background: var(--bg); display: flex; flex-direction: column; justify-content: flex-end;
+    /* Pinch and double tap are the terminal's (remote.js wirePinch), not the page's. */
+    touch-action: pan-x pan-y;
   }
-  .r-term-fit { flex: none; overflow: hidden; }
-  .r-term-box.actual .r-term-fit { overflow: visible; width: max-content; }
-  .r-term-box.actual { overflow-x: auto; }
+  /* Zoomed past the box's width, the screen pans sideways under the buttons. */
+  .r-term-pan { overflow-x: auto; overflow-y: hidden; overscroll-behavior-x: contain; scrollbar-width: none; }
+  .r-term-pan::-webkit-scrollbar { display: none; }
+  .r-term-fit { overflow: hidden; }
   .r-term-box.typing { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
-  .r-term-scale { transform-origin: 0 0; padding: 6px; }
+  .r-term-scale { transform-origin: 0 0; padding: 6px; width: max-content; }
   .r-term-zoom { position: absolute; top: 6px; right: 6px; z-index: 2; opacity: 0.8; }
+  .r-zoom-tag {
+    position: absolute; left: 50%; top: 50%; z-index: 3; translate: -50% -50%; padding: 8px 14px; border-radius: 999px;
+    background: color-mix(in srgb, var(--bg-raised) 92%, transparent); border: 1px solid var(--border); color: var(--fg);
+    font-size: 14px; font-weight: 700; font-variant-numeric: tabular-nums; box-shadow: var(--shadow-soft);
+    opacity: 0; transition: opacity 0.2s; pointer-events: none;
+  }
+  .r-zoom-tag.on { opacity: 1; }
   .r-tap-type {
     position: absolute; left: 50%; top: 10px; z-index: 2; transform: translateX(-50%);
     padding: 7px 14px; border-radius: 999px; font-size: 12.5px; font-weight: 700;

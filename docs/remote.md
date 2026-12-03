@@ -93,8 +93,16 @@ the inbox or the Sessions tab:
   terminal palette and font, filling the screen with its latest line at the
   bottom. Each request names the screen the phone already shows and the Mac
   answers as soon as it changes (checked every 150 ms, held up to 12 s), so
-  output appears as it comes. It is shrunk to the phone's width; ⤢ shows it
-  at the desktop's size and scrolls sideways.
+  output appears as it comes. **Sized to be read**: the screen is fitted to
+  the columns actually in use, not the desktop's whole width. Claude Code's
+  prompt box and rules span every column and don't count, and the fit only
+  widens as more columns fill, so the text never changes size as output
+  streams. It never draws glyphs smaller than 7.5 px, nor more than 1.6×
+  the desktop's size. Anything past the phone's width pans sideways.
+  **Pinch** to zoom (from the whole grid, never below 4 px glyphs, up to 3×),
+  keeping what is under your fingers in place. **Double-tap** or press ⤢/⤡ to
+  switch between the fit and the desktop's size. The zoom is remembered on
+  this device; the page itself never zooms over the terminal.
 - **A dock at the bottom**, within thumb reach — and riding on top of the
   phone keyboard while it is open:
   - **The prompt on screen**, when there is one — a permission dialog, a
