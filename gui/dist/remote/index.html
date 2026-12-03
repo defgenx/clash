@@ -21,7 +21,7 @@
   html, body { height: 100%; overflow: hidden; overscroll-behavior: none; }
   body.remote { font-size: 14px; user-select: text; -webkit-text-size-adjust: 100%; -webkit-tap-highlight-color: transparent; }
   #r-app { display: flex; height: 100%; background: var(--bg); }
-  :root { --r-tabs-h: calc(56px + env(safe-area-inset-bottom)); --r-kb: 0px; --r-ease: cubic-bezier(0.2, 0.8, 0.2, 1); }
+  :root { --r-tabs-h: calc(56px + env(safe-area-inset-bottom)); --r-ease: cubic-bezier(0.2, 0.8, 0.2, 1); }
 
   /* ── The machines drawer: the desktop's sidebar, slid in from the left ── */
   body.remote #sidebar {
@@ -213,12 +213,15 @@
 
   /* The dock: everything you press, within thumb reach, above the keyboard. */
   #r-dock {
-    position: fixed; left: 0; right: 0; bottom: var(--r-kb); z-index: 22;
+    position: fixed; left: 0; right: 0; bottom: 0; z-index: 22;
     padding: 8px 0 calc(8px + env(safe-area-inset-bottom));
     background: color-mix(in srgb, var(--bg-sidebar) 92%, transparent);
     backdrop-filter: saturate(1.4) blur(14px); -webkit-backdrop-filter: saturate(1.4) blur(14px);
     border-top: 1px solid var(--border); box-shadow: var(--shadow-soft);
   }
+  /* Keyboard up: hung from the visible viewport's bottom edge (remote.js
+     trackKeyboard), not offset from the layout's bottom by a guessed height. */
+  body.r-keyboard #r-dock, body.r-keyboard #r-bsheet { top: var(--r-vv-bottom); bottom: auto; translate: 0 -100%; }
   body.r-keyboard #r-dock { padding-bottom: 8px; }
   #r-dock.hidden { display: none; }
   .r-sheet { margin: 0 10px 8px; padding: 12px; border-radius: 14px; border: 1px solid var(--accent); background: var(--bg-raised); }
@@ -334,13 +337,13 @@
   #r-bscrim { position: fixed; inset: 0; z-index: 40; background: var(--scrim); opacity: 0; pointer-events: none; transition: opacity 0.25s; }
   body.r-bsheet-open #r-bscrim { opacity: 1; pointer-events: auto; }
   #r-bsheet {
-    position: fixed; left: 0; right: 0; bottom: var(--r-kb); z-index: 41; max-height: 86vh; overflow-y: auto;
+    position: fixed; left: 0; right: 0; bottom: 0; z-index: 41; max-height: 86vh; overflow-y: auto;
     padding: 8px 14px calc(14px + env(safe-area-inset-bottom)); border-radius: 18px 18px 0 0;
     border-top: 1px solid var(--border); background: var(--bg-raised); box-shadow: var(--shadow-strong);
     transform: translateY(105%); transition: transform 0.3s var(--r-ease); visibility: hidden;
   }
   body.r-bsheet-open #r-bsheet { transform: none; visibility: visible; }
-  body.r-keyboard #r-bsheet { padding-bottom: 10px; }
+  body.r-keyboard #r-bsheet { padding-bottom: 10px; max-height: calc(var(--r-vv-h) - 24px); }
   .r-grab { width: 40px; height: 4px; margin: 0 auto 10px; border-radius: 2px; background: var(--border); }
   .r-bsheet-h { display: flex; align-items: center; gap: 8px; font-size: 17px; font-weight: 700; }
   .r-bsheet-h span { flex: 1; }
@@ -358,7 +361,8 @@
 
   /* The desktop's toast, above the tab bar. */
   body.remote #gui-toast { bottom: calc(var(--r-tabs-h) + 12px); }
-  body.r-session #gui-toast { bottom: calc(var(--r-dock-h, 0px) + var(--r-kb) + 12px); }
+  body.r-session #gui-toast { bottom: calc(var(--r-dock-h, 0px) + 12px); }
+  body.r-keyboard #gui-toast { top: calc(var(--r-vv-bottom) - var(--r-dock-h, 0px) - 12px); bottom: auto; translate: 0 -100%; }
 </style>
 </head>
 <body class="remote">

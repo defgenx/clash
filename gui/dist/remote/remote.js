@@ -2025,17 +2025,31 @@
   viewEl.addEventListener("touchcancel", ptrEnd);
 
   // The phone keyboard: the dock rides on top of it, the tab bar steps aside.
+  // Pinned to the visible viewport's bottom in the layout viewport's
+  // coordinates (where fixed elements live); `innerHeight` is not used — iOS
+  // and Android disagree on whether it shrinks with the keyboard.
+  let vvTallest = 0;
+  let vvWidth = 0;
   function trackKeyboard() {
     const vv = window.visualViewport;
     if (!vv) return;
-    const kb = Math.max(0, Math.round(window.innerHeight - vv.height - vv.offsetTop));
-    document.documentElement.style.setProperty("--r-kb", `${kb > 80 ? kb : 0}px`);
-    document.body.classList.toggle("r-keyboard", kb > 80);
+    if (Math.round(vv.width) !== vvWidth) {
+      vvWidth = Math.round(vv.width); // rotated: a new tallest
+      vvTallest = 0;
+    }
+    vvTallest = Math.max(vvTallest, vv.height);
+    // A pinch-zoom shrinks the visual viewport too; it is not a keyboard.
+    const open = vv.scale < 1.05 && vvTallest - vv.height > 120;
+    const root = document.documentElement.style;
+    root.setProperty("--r-vv-bottom", `${Math.round(vv.offsetTop + vv.height)}px`);
+    root.setProperty("--r-vv-h", `${Math.round(vv.height)}px`);
+    document.body.classList.toggle("r-keyboard", open);
     measureDock();
   }
   if (window.visualViewport) {
     window.visualViewport.addEventListener("resize", trackKeyboard);
     window.visualViewport.addEventListener("scroll", trackKeyboard);
+    trackKeyboard(); // the keyboard-down height, before any keyboard
   }
   window.addEventListener("resize", () => {
     fitTerminal();
