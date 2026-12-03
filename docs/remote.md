@@ -163,7 +163,9 @@ Tap an item for its page:
   one by tapping an option, typing your own words, or *Let the agent
   decide*; *Drop* removes one nobody needs. The answer is the one the
   desktop's Decisions tab records, and it reaches the next round the same
-  way.
+  way. When Jev is on and confident, its pick carries *Jev · NN%* on the
+  option, the tab lists its picks with *Take Jev's picks* (two taps; nothing
+  is answered until then), and *Next* says how many it has a pick for.
 - **Docs**: the plan, the hand-off, the change requests, the agent reviews,
   the explanations and the plan-vs-changes report, as rendered markdown.
 

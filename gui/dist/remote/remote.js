@@ -1310,6 +1310,10 @@
     const card = el("section", "r-next");
     card.append(el("div", "r-next-tag", "NEXT"), el("div", "r-next-t", step.title));
     if (step.text) card.append(el("div", "r-next-s", step.text));
+    if (step.go === "decisions") {
+      const picks = RW.jevPicks(item, decisionsModel(item).open);
+      if (picks.length) card.append(el("div", "r-next-s", `🧭 Jev has a pick for ${picks.length === asks ? (asks === 1 ? "it" : `all ${asks}`) : `${picks.length} of ${asks}`}.`));
+    }
     let b = null;
     if (step.go === "session" && agent) b = button("Open the agent's terminal  ›", "r-btn primary wide", () => open({ kind: "session", id: agent, from: view }));
     else if (step.go === "decisions") {
@@ -1528,7 +1532,9 @@
       return;
     }
     const iteration = (item.meta && item.meta.iteration) || 0;
-    for (const d of m.open) list.append(openCard(item, d, iteration));
+    const picks = RW.jevPicks(item, m.open);
+    if (picks.length) list.append(jevCard(item, picks));
+    for (const d of m.open) list.append(openCard(item, d, iteration, picks.find((p) => p.id === d.id)));
     for (const d of m.settled.slice(0, 8)) {
       const card = el("section", `wf-decision settled${d.status === "dropped" ? " dropped" : ""}`);
       const h = el("div", "wf-decision-head");
@@ -1757,7 +1763,56 @@
     });
   }
 
-  function openCard(item, d, iteration) {
+  /// Jev's picks, as the desktop's Decisions tab offers them: shown, and
+  /// answered only by this button (two taps).
+  function jevCard(item, picks) {
+    const card = el("section", "r-card r-jev");
+    card.append(el("div", "r-card-h", "🧭 JEV"));
+    for (const p of picks) {
+      const row = el("div", "r-row");
+      row.append(el("span", "wf-decision-id", p.id), el("span", "r-row-main", p.answer), el("span", "wf-chip wf-jev", `${p.pct}%`));
+      card.append(row);
+    }
+    card.append(el("p", "r-card-note dim", "Jev's confident picks. Nothing is answered until you take them."));
+    const take = button(`Take Jev's ${picks.length === 1 ? "pick" : `${picks.length} picks`}`, "r-btn wide", (e) => takeJev(item, picks, e.currentTarget));
+    take.style.marginTop = "10px";
+    card.append(take);
+    return card;
+  }
+
+  async function takeJev(item, picks, b) {
+    const step = tapButton({ confirm: true }, armed, `jev-${item.project}/${item.slug}`, Date.now());
+    armed = step.armed;
+    if (step.do === "arm") {
+      buzz(10);
+      b.classList.add("armed");
+      setTimeout(() => b.classList.remove("armed"), ARM_MS);
+      return;
+    }
+    const m = current();
+    if (!m) return;
+    let saved = 0;
+    itemError = "";
+    for (const p of picks) {
+      const r = await call(m, decisionPath(item, p.id), { answer: p.answer });
+      if (!r.ok) {
+        itemError = r.status === 404 ? "That workflow item is gone." : actionError(r.status);
+        break;
+      }
+      item.decisions = r.body;
+      saved += 1;
+    }
+    if (saved) {
+      buzz(15);
+      flash(`${saved} answered with Jev's pick${saved === 1 ? "" : "s"}`);
+    }
+    itemKey = "";
+    renderView(false, true);
+  }
+
+  const decisionPath = (item, id) => `/api/workflows/${encodeURIComponent(item.project)}/${encodeURIComponent(item.slug)}/decisions/${encodeURIComponent(id)}`;
+
+  function openCard(item, d, iteration, jev) {
     const card = el("section", "wf-decision open");
     const h = el("div", "wf-decision-head");
     h.append(el("span", "wf-decision-id", d.id), el("span", "wf-decision-text", d.text));
@@ -1771,6 +1826,7 @@
         const b = button("", `wf-decision-option${o.recommended ? " recommended" : ""}`);
         b.append(el("span", "wf-decision-key", o.key), el("span", "wf-decision-option-text", o.text));
         if (o.recommended) b.append(el("span", "wf-chip wf-done", "recommended"));
+        if (jev && jev.key === o.key) b.append(el("span", "wf-chip wf-jev", `Jev · ${jev.pct}%`));
         b.onclick = () => answer(o.label, b);
         opts.append(b);
       }
@@ -1809,8 +1865,7 @@
     }
     const m = current();
     if (!m) return;
-    const path = `/api/workflows/${encodeURIComponent(item.project)}/${encodeURIComponent(item.slug)}/decisions/${encodeURIComponent(id)}`;
-    const r = await call(m, path, { answer });
+    const r = await call(m, decisionPath(item, id), { answer });
     if (r.ok) {
       item.decisions = r.body;
       itemError = "";

@@ -2194,7 +2194,7 @@ it never starts one.**
 |---|---|---|
 | Next step (`jev.next_step`) | `choice` among the stage's `**Next:**` words | A hint ranked after the agents' own `**Next:**` lines, below every clash check. A check that fires only because of it is never started on autopilot. |
 | Auto-apply (`jev.apply_veto`) | `noul`: are the round's findings worth a change round | A third signature that can only refuse: when Jev is confident they are not (P ≤ 1 − threshold), a check run holds its automatic apply (`RunInput::vetoed` in `workflow_run::reconcile`) and the recommender stops suggesting the apply, saying why. The round stays in Change requests. |
-| Decisions (`jev.decisions`) | `choice` among each open decision's options | Shown as *Jev · 97%* on the option; *🧭 Take Jev's picks* answers them, after a confirmation. |
+| Decisions (`jev.decisions`) | `choice` among each open decision's options | Shown as *Jev · 97%* on the option; *🧭 Take Jev's picks* answers them, after a confirmation. The phone's Questions tab shows the same (`docs/remote.md`). |
 | Review depth (`jev.review_depth`) | `score`: trivial / moderate / risky | A score ≥ 1.5 makes the suggested code review deep; a deep review only Jev asked for is not autopilot's to start. |
 
 A pick or a veto counts only at `jev.threshold` (0.9 by default, the level

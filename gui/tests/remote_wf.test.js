@@ -183,6 +183,17 @@ test("docs: only the allowlisted ones, only when they exist", () => {
   for (const d of w.itemDocs(all)) assert.ok(src.includes(`"${d.name}"`), `${d.name} is in DEVICE_DOCS`);
 });
 
+test("Jev's picks: only those naming an option of an open decision", () => {
+  const open = [
+    { id: "D1", options: [{ key: "a", label: "a) keep it" }, { key: "b", label: "b) drop it" }] },
+    { id: "D2", options: [{ key: "a", label: "a) yes" }] },
+    { id: "D3", options: [] },
+  ];
+  const i = item("diff-review", { jev: { threshold: 0.7, decisions: { D1: { label: "b", p: 0.823 }, D2: { label: "z", p: 0.9 }, D3: { label: "a", p: 0.9 }, D9: { label: "a", p: 1 } } } });
+  assert.deepEqual(w.jevPicks(i, open), [{ id: "D1", key: "b", answer: "b) drop it", pct: 82 }]);
+  assert.deepEqual(w.jevPicks(item("diff-review"), open), []);
+});
+
 test("the browser build publishes one namespace", () => {
   const code = fs.readFileSync(path.join(__dirname, "../dist/remote-wf.js"), "utf8");
   const window = {};

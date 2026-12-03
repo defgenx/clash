@@ -361,6 +361,20 @@
     };
   }
 
+  /// Jev's picks on the open decisions (`item.jev.decisions`, already
+  /// thresholded by the Mac), each matched to the option it names; a pick
+  /// naming no option shows nowhere. Answered only by an explicit tap.
+  function jevPicks(item, open) {
+    const picks = (item && item.jev && item.jev.decisions) || {};
+    const out = [];
+    for (const d of open || []) {
+      const p = picks[d.id];
+      const o = p && (d.options || []).find((x) => x.key === p.label);
+      if (o) out.push({ id: d.id, key: o.key, answer: o.label, pct: Math.round((Number(p.p) || 0) * 100) });
+    }
+    return out;
+  }
+
   const api = {
     MAX_NOTE,
     PASSES,
@@ -381,6 +395,7 @@
     itemDocs,
     runRows,
     lastReview,
+    jevPicks,
   };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   // One namespace: these names (itemPrs, STAGE…) are taken on the desktop.
