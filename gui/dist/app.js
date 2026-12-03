@@ -21524,10 +21524,10 @@ function syncJevSettingsUi(cfg) {
   key.value = "";
   key.placeholder = cfg.keySet
     ? "set — type to replace"
-    : cfg.keyFromEnv
-      ? "from OPENROUTER_API_KEY — type to override"
+    : cfg.keySource
+      ? `from ${/^[A-Z_]+$/.test(cfg.keySource) ? cfg.keySource : `${cfg.keySource}'s key`} — type to override`
       : (cfg.provider || "openrouter") === "openrouter"
-        ? "none found — OPENROUTER_API_KEY is not set"
+        ? "none found — not in OPENROUTER_API_KEY, Hermes or OMP"
         : "not set — sent without one";
   $("set-jev-url-row").classList.toggle("setting-inactive", cfg.provider !== "custom" && !cfg.baseUrl);
   for (const id of ["set-jev-provider", "set-jev-base-url", "set-jev-key", "set-jev-model", "set-jev-threshold", "set-jev-next", "set-jev-veto", "set-jev-decisions", "set-jev-depth"])

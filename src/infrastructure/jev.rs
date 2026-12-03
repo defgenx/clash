@@ -8,31 +8,44 @@ use crate::domain::workflow::{JevAnswer, JevCache};
 use std::collections::BTreeMap;
 
 /// The key requests carry: `jev.api_key`, else the provider's usual
-/// environment variable (this process's, or the login shell's). `None` sends
-/// the request without one, for an endpoint that authorizes it itself (a
-/// local proxy). A key that could break out of the curl config line is
-/// refused rather than written there.
+/// environment variable (this process's, or the login shell's), else — for
+/// OpenRouter — the key Hermes or OMP already holds. `None` sends the request
+/// without one, for a custom endpoint that authorizes it itself (a local
+/// proxy). A key that could break out of the curl config line is refused
+/// rather than written there.
 pub fn api_key(configured: &str, provider: &str) -> Result<Option<String>, String> {
+    Ok(api_key_source(configured, provider)?.map(|(k, _)| k))
+}
+
+/// [`api_key`] and where it came from: `settings`, the variable's name,
+/// `Hermes` or `OMP`.
+pub fn api_key_source(
+    configured: &str,
+    provider: &str,
+) -> Result<Option<(String, &'static str)>, String> {
     use crate::infrastructure::env_path::var;
+    let from = |name: &'static str| var(name).map(|k| (k, name));
     let key = match configured.trim() {
-        "" if provider == "openrouter" => var("OPENROUTER_API_KEY").or_else(|| var("JEV_API_KEY")),
-        "" => var("JEV_API_KEY"),
-        k => Some(k.to_string()),
+        "" if provider == "openrouter" => from("OPENROUTER_API_KEY")
+            .or_else(|| from("JEV_API_KEY"))
+            .or_else(crate::infrastructure::provider_keys::openrouter_from_agents),
+        "" => from("JEV_API_KEY"),
+        k => Some((k.to_string(), "settings")),
     };
-    let Some(key) = key.map(|k| k.trim().to_string()) else {
+    let Some((key, source)) = key.map(|(k, s)| (k.trim().to_string(), s)) else {
         return Ok(None);
     };
     if key.chars().any(|c| c == '"' || c == '\\' || c.is_control()) {
         return Err("The Jev API key contains characters a key never has".into());
     }
-    Ok(Some(key))
+    Ok(Some((key, source)))
 }
 
 /// OpenRouter refuses every keyless request, so one is never sent.
 pub const NO_OPENROUTER_KEY: &str = "No OpenRouter API key found: clash looks for \
-     OPENROUTER_API_KEY (or JEV_API_KEY) in its environment and in your login shell, and \
-     neither has it. Paste a key in Settings → Models → Jev (openrouter.ai → Keys), or \
-     export OPENROUTER_API_KEY in your shell's rc file and restart clash.";
+     OPENROUTER_API_KEY (or JEV_API_KEY) in its environment and your login shell, then for \
+     the key Hermes (~/.hermes/.env) or OMP (its /login) holds, and none has one. Paste a \
+     key in Settings → Models → Jev (openrouter.ai → Keys).";
 
 /// Ask `asks` about `state` and return the answers by question name.
 pub fn ask(

@@ -49,6 +49,9 @@ pub mod logging;
 pub mod ngrok;
 pub mod omp;
 pub mod process_scan;
+/// Same allowance as `jira`: read for Jev, which the GUI runs.
+#[allow(dead_code)]
+pub mod provider_keys;
 /// The tracker clients' shared POST (`jira`, `linear`); GUI-only like them.
 #[allow(dead_code)]
 pub mod secure_post;

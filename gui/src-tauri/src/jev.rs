@@ -250,17 +250,19 @@ pub(crate) struct JevSettingsView {
     decisions: bool,
     review_depth: bool,
     key_set: bool,
-    key_from_env: bool,
+    /// Where an unconfigured key was found: a variable's name, `Hermes`, `OMP`.
+    key_source: Option<&'static str>,
 }
 
 fn view(state: &GuiState) -> JevSettingsView {
     let cfg = state.config.get();
     let s = cfg.jev();
     let configured = !cfg.jev.api_key.trim().is_empty();
-    let usable = matches!(
-        clash::infrastructure::jev::api_key(&cfg.jev.api_key, &s.provider),
-        Ok(Some(_))
-    );
+    let found = clash::infrastructure::jev::api_key_source(&cfg.jev.api_key, &s.provider);
+    let key_source = match found {
+        Ok(Some((_, source))) if !configured => Some(source),
+        _ => None,
+    };
     JevSettingsView {
         enabled: s.enabled,
         provider: s.provider,
@@ -272,7 +274,7 @@ fn view(state: &GuiState) -> JevSettingsView {
         decisions: s.decisions,
         review_depth: s.review_depth,
         key_set: configured,
-        key_from_env: !configured && usable,
+        key_source,
     }
 }
 
