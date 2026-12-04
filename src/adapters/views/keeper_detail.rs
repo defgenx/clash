@@ -3,7 +3,9 @@
 
 use crate::adapters::views::keepers::{ago, keeper_keys};
 use crate::adapters::views::{DetailView, Keybinding, Section};
+use crate::application::autonomy::{self, Autonomy};
 use crate::application::state::AppState;
+use crate::domain::entities::AgentKind;
 use crate::domain::keeper::CallState;
 
 pub struct KeeperDetailView;
@@ -35,8 +37,24 @@ impl DetailView for KeeperDetailView {
             .row("Id", &k.id)
             .row("State", row.map(|r| r.state).unwrap_or(""))
             .row("Works in", &k.cwd)
-            .row("Agent", row.map(|r| r.agent.as_str()).unwrap_or(&k.agent))
-            .row("Home", &v.home);
+            .row("Agent", row.map(|r| r.agent.as_str()).unwrap_or(&k.agent));
+        if let Some(level) = Autonomy::parse(&k.autonomy) {
+            let kind = AgentKind::parse(&k.agent);
+            let m = autonomy::mapping(kind, level);
+            let nearest = if m.exact { "" } else { ", the nearest it has" };
+            info = info
+                .row(
+                    "Autonomy",
+                    &format!(
+                        "{} — {} on {}{nearest}",
+                        level.label(),
+                        m.native,
+                        kind.as_str()
+                    ),
+                )
+                .row("", level.detail());
+        }
+        info = info.row("Home", &v.home);
         if let Some(r) = row {
             info = info.row(
                 "Today",
@@ -50,11 +68,24 @@ impl DetailView for KeeperDetailView {
             .iter()
             .any(|w| matches!(w.on, crate::domain::keeper::WakeOn::Slack { .. }))
         {
-            info = info.row("Slack", &state.store.keepers_slack);
+            info = info.row("Slack replies", &state.store.keepers_slack);
         }
         if k.propose {
             info = info.row("Proposes", "may file draft workflow items");
         }
+        info = info
+            .row(
+                "Accepts calls from",
+                &crate::application::keeper_bus::accepts_label(&k.accepts),
+            )
+            .row(
+                "May tell",
+                crate::application::keeper_bus::tell_label(&k.tell),
+            )
+            .row(
+                "May start",
+                &crate::application::keeper_bus::start_label(k, v.starts_today),
+            );
         let mut wakes = Section::new("Wakes");
         if k.wakes.is_empty() {
             wakes = wakes.row("", "none — it works when you call it");

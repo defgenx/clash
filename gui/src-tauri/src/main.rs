@@ -707,15 +707,10 @@ fn queue_prompt(
     session_id: String,
     text: String,
 ) -> Result<usize, String> {
-    use clash::application::prompt_queue::EnqueueError;
     let mut q = state.prompt_queue.lock().unwrap();
     match q.enqueue(&session_id, &text) {
         Ok(()) => Ok(q.count(&session_id)),
-        Err(EnqueueError::Empty) => Err("nothing to queue".to_string()),
-        Err(EnqueueError::Full) => Err(format!(
-            "queue full ({} follow-ups) — deliver or cancel some first",
-            clash::application::prompt_queue::MAX_QUEUED
-        )),
+        Err(e) => Err(e.reason()),
     }
 }
 
@@ -3909,21 +3904,6 @@ fn main() {
             // The phone remote (docs/remote.md): off unless `remote.enabled`.
             remote::mark_started();
             remote::apply(app.handle());
-            // Keepers' Slack listener (docs/keepers.md → Slack): idle unless
-            // keepers are on, a token is set and some keeper listens there.
-            // `setup` runs outside the runtime, so the listener is started
-            // from inside it (`tokio::spawn` needs a reactor).
-            {
-                let handle = app.handle().clone();
-                let config = handle.state::<GuiState>().config.clone();
-                tauri::async_runtime::spawn(async move {
-                    let notify_app = handle.clone();
-                    clash::infrastructure::keeper_slack::start(
-                        config,
-                        std::sync::Arc::new(move || keepers::changed(&notify_app)),
-                    );
-                });
-            }
             // In-process PTY session manager — the GUI's backbone, identical
             // to the TUI's in-process daemon. Dies with the app. Per-instance
             // socket (daemon-<pid>.sock): TUI and GUI can run side by side,
@@ -4111,6 +4091,8 @@ fn main() {
             load_gui_state,
             keepers::list_keepers,
             keepers::save_keeper,
+            keepers::keeper_harness_options,
+            keepers::keeper_cli_hint,
             keepers::remove_keeper,
             keepers::set_keeper_paused,
             keepers::call_keeper,

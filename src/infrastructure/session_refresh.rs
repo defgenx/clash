@@ -1210,6 +1210,8 @@ fn stamp_registered_agents(sessions: &mut [Session], registry: &HashMap<String, 
         s.workflow_item =
             crate::infrastructure::hooks::registry::registered_workflow_item(registry, &s.id);
         s.keeper = crate::infrastructure::hooks::registry::registered_keeper(registry, &s.id);
+        s.started_by =
+            crate::infrastructure::hooks::registry::registered_started_by(registry, &s.id);
     }
 }
 
@@ -1484,6 +1486,7 @@ mod tests {
             workflow: false,
             workflow_item: None,
             keeper: None,
+            started_by: None,
             lead_model: None,
             subagent_model: None,
         }

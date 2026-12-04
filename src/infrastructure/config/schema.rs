@@ -537,21 +537,6 @@ pub const PROPS: &[Prop] = &[
         "Minutes an idle keeper stays running before it is stashed; its next call resumes the \
          same conversation. 0 keeps keepers running.",
     ),
-    Prop::new(
-        "keepers.slack_app_token",
-        Kind::Str,
-        Val::Str(""),
-        "App-level token (`xapp-…`, scope `connections:write`) of the Slack app keepers listen \
-         through, over Socket Mode — no public address needed. Stored in config.toml like the \
-         tracker tokens; never shown back.",
-    ),
-    Prop::new(
-        "keepers.slack_bot_token",
-        Kind::Str,
-        Val::Str(""),
-        "Bot token (`xoxb-…`, scopes `app_mentions:read`, `im:history`, `chat:write`) keepers \
-         reply with.",
-    ),
     // ── [workflows] ─────────────────────────────────────────────────
     Prop::new(
         "workflows.agent",

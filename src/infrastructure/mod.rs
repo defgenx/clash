@@ -41,7 +41,6 @@ pub mod jev;
 #[allow(dead_code)]
 pub mod jira;
 pub mod keeper_driver;
-pub mod keeper_slack;
 pub mod keepers;
 /// Same allowance as `jira`: the Linear share transport is GUI-only.
 #[allow(dead_code)]
@@ -60,9 +59,6 @@ pub mod provider_keys;
 pub mod secure_post;
 pub mod session_refresh;
 pub mod skills;
-/// Slack Web API for keepers (Socket Mode address, replies); GUI-driven.
-#[allow(dead_code)]
-pub mod slack;
 pub mod tui;
 pub mod update;
 /// Webhook transport is consumed only through the lib crate (GUI share and

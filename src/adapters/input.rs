@@ -1819,7 +1819,12 @@ mod tests {
             calls: vec![],
             calls_today: 0,
             next: Default::default(),
+            next_at: Default::default(),
+            last_fired: Default::default(),
             wakes: vec![],
+            started: vec![],
+            starts_today: 0,
+            tells_today: 0,
         }];
         state.nav.push(ViewKind::Keepers, None);
         let press = |c| KeyEvent::new(c, crossterm::event::KeyModifiers::NONE);

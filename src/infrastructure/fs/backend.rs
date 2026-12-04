@@ -670,6 +670,7 @@ impl FsBackend {
             preset_name: None,
             workflow_item: None,
             keeper: None,
+            started_by: None,
             repo_config: None,
             source: crate::domain::entities::SessionSource::default(),
             wild_pid: None,

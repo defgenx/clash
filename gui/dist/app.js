@@ -16,6 +16,9 @@ const state = {
   detailsFor: null, // session id shown in the details panel, or null
   teams: [],
   teamsOpen: false,
+  keepersOpen: false,
+  keeperViews: null, // list_keepers, cached; null until the first load
+  keeperSettings: null,
   openTeamPanel: null, // team name shown in the details panel (for live refresh)
   notes: [],
   notesOpen: false,
@@ -129,6 +132,8 @@ async function spinButton(btn, work, minMs = 500) {
 // across fonts; these inherit color via currentColor and scale crisply.
 
 const ICONS = {
+  radar:
+    '<circle cx="12" cy="12" r="2"/><path d="M16.24 7.76a6 6 0 0 1 0 8.49"/><path d="M7.76 16.24a6 6 0 0 1 0-8.49"/><path d="M19.07 4.93a10 10 0 0 1 0 14.14"/><path d="M4.93 19.07a10 10 0 0 1 0-14.14"/>',
   pencil: '<path d="M17 3a2.828 2.828 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5L17 3z"/>',
   check: '<polyline points="20 6 9 17 4 12"/>',
   x: '<line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/>',
@@ -709,6 +714,7 @@ function workspacesJson() {
       id === "view:wfprs" ||
       id === "view:skills" ||
       id === "view:keepers" ||
+      id.startsWith("view:keeper:") ||
       id.startsWith("view:workflow:")
     ) {
       // Workflow tabs are recreatable from their key alone (files on disk);
@@ -785,6 +791,7 @@ function sidebarPersistState() {
     // Classic's own sections, even while another layout drives the flags.
     open: {
       teams: !!(classicOpen ? classicOpen.teamsOpen : state.teamsOpen),
+      keepers: !!(classicOpen ? classicOpen.keepersOpen : state.keepersOpen),
       notes: !!(classicOpen ? classicOpen.notesOpen : state.notesOpen),
       wf: !!(classicOpen ? classicOpen.wfOpen : state.wfOpen),
       settings: !$("settings-body").classList.contains("hidden"),
@@ -1078,6 +1085,7 @@ async function restoreWorkspaceSessions() {
           sid === "view:wfprs" ||
           sid === "view:skills" ||
           sid === "view:keepers" ||
+          sid.startsWith("view:keeper:") ||
           sid.startsWith("view:workflow:")
         ) {
           state.activeWs = wi;
@@ -1622,19 +1630,9 @@ function renderSidebar() {
     // their own workspace (switch via chips / ⌘1-9 / search).
     const mine = managed.filter((s) => ws().sessions.includes(s.id));
     // Keepers belong to clash rather than a workspace: unowned, they are
-    // listed under KEEPERS in every workspace, never as UNASSIGNED.
-    const keepers = sidebarKeeperRows(managed, (id) => sessionWorkspace(id) !== -1);
-    const unassigned = managed.filter((s) => !s.keeper && sessionWorkspace(s.id) === -1);
+    // listed in the KEEPERS section, never as UNASSIGNED.
+    const unassigned = managed.filter((s) => !s.keeper && !startedByKeeper(s, state.keeperViews) && sessionWorkspace(s.id) === -1);
     renderStatusSections(list, mine);
-    if (keepers.length) {
-      const header = document.createElement("div");
-      header.className = "section-label keepers collapsible";
-      header.innerHTML = `KEEPERS<span class="count">${keepers.length}</span>`;
-      header.title = "Sessions clash wakes for you — click to open the Keepers view";
-      header.onclick = () => openKeepersTab();
-      list.appendChild(header);
-      for (const s of keepers) list.appendChild(sessionItem(s));
-    }
     if (unassigned.length) {
       const header = document.createElement("div");
       header.className = "section-label unassigned";
@@ -1656,7 +1654,7 @@ function renderSidebar() {
       for (const s of unassigned) list.appendChild(sessionItem(s));
     }
     renderExternalSection(list, wild);
-    if (mine.length === 0 && unassigned.length === 0 && keepers.length === 0 && wild.length === 0) {
+    if (mine.length === 0 && unassigned.length === 0 && wild.length === 0) {
       const empty = document.createElement("div");
       empty.className = "list-empty";
       empty.textContent = "no sessions in this workspace — / to search all";
@@ -1752,6 +1750,14 @@ function sessionItem(s) {
     kb.className = "keeper-badge";
     kb.textContent = "◉";
     kb.title = "A keeper — clash wakes it and stashes it when idle (◉ Keepers view)";
+    sub.appendChild(kb);
+  }
+  const startedBy = startedByKeeper(s, state.keeperViews);
+  if (startedBy) {
+    const kb = document.createElement("span");
+    kb.className = "keeper-badge";
+    kb.textContent = "◉→";
+    kb.title = `Started by the keeper ${(keeperViewById(startedBy) || { keeper: { name: startedBy } }).keeper.name}`;
     sub.appendChild(kb);
   }
   sub.appendChild(stLabel);
@@ -2152,7 +2158,7 @@ async function refreshSessionsOnce() {
     }
     renderTabs();
     syncInbox();
-    syncKeepersView();
+    keepersTick();
     if (state.detailsFor) renderDetails();
     wfSyncAgentLiveness();
     wfDriveTurnEnds();
@@ -8314,6 +8320,11 @@ function restoreWorkflowTab(key, saved) {
     openKeepersTab();
     return;
   }
+  if (key.startsWith("view:keeper:")) {
+    const id = key.slice("view:keeper:".length);
+    loadKeepers().then(() => openKeeperTab(id));
+    return;
+  }
   if (key === "view:inbox") {
     openInboxTab();
     return;
@@ -8370,107 +8381,355 @@ function openSkillsTab(selectName = null) {
 // view: one card per keeper (model: keepers.js), the [keepers] settings, the
 // editor, and calls you make yourself.
 
-function openKeepersTab() {
-  openViewTab("view:keepers", "◉ Keepers", (el) => {
-    el._keeperSig = null;
-    renderKeepersView(el);
-  });
-}
-
-/// Repaint the open Keepers tab; a no-op when nothing it shows changed, and
-/// deferred while one of its fields has focus.
-function syncKeepersView() {
-  const entry = state.open.get("view:keepers");
-  if (entry) renderKeepersView(entry.el);
-}
-
-let keepersPainting = false;
-async function renderKeepersView(el) {
-  if (keepersPainting) return;
-  keepersPainting = true;
-  try {
-    let views, settings;
+// The data both the sidebar section and the keeper tabs read: one load,
+// cached on state, refreshed on `keepers-changed` and at most every 15 s
+// from the session refresh.
+let keepersLoading = null;
+let keepersLoadedAt = 0;
+function loadKeepers() {
+  if (keepersLoading) return keepersLoading;
+  keepersLoading = (async () => {
     try {
-      [views, settings] = await Promise.all([invoke("list_keepers"), invoke("get_keeper_settings")]);
+      const [views, settings] = await Promise.all([invoke("list_keepers"), invoke("get_keeper_settings")]);
+      state.keeperViews = views;
+      state.keeperSettings = settings;
     } catch (e) {
-      el.innerHTML = `<h4>KEEPERS</h4><p class='hint'>failed: ${escapeHtml(e)}</p>`;
-      return;
+      console.error("list_keepers failed:", e);
+      if (!state.keeperViews) state.keeperViews = [];
     }
-    const rows = state.sessions.filter((s) => s.keeper).map((s) => [s.id, s.keeper, s.status, s.is_running]);
-    const sig = JSON.stringify([views, settings, rows, Math.floor(Date.now() / 60000)]);
-    if (el._keeperSig === sig) return;
-    const focused = document.activeElement;
-    if (focused && el.contains(focused) && /^(INPUT|TEXTAREA|SELECT)$/.test(focused.tagName)) return;
-    el._keeperSig = sig;
-    const scroll = el.scrollTop;
-    el.classList.add("keepers-view");
-    el.innerHTML = "";
-    el.appendChild(keepersHead(settings, views.length));
-    if (!views.length) {
-      const empty = document.createElement("div");
-      empty.className = "keepers-empty";
-      empty.innerHTML =
-        "<p>A keeper is a session with a charter. clash wakes it on a schedule, when it sees something " +
-        "(an agent handing an item back, failing CI, new PR threads or decisions, an errored session) or " +
-        "when you call it — and stashes it again once it is idle, so a sleeping keeper costs nothing.</p>" +
-        "<p class='hint'>It runs as you, in the folder you give it, with the permission mode you pick. " +
-        "It never approves a workflow step: that stays yours.</p>";
-      el.appendChild(empty);
-    }
-    const now = Date.now();
-    for (const v of views) el.appendChild(keeperCardEl(keeperCard(v, state.sessions, settings, now), v, settings));
-    el.scrollTop = scroll;
-  } finally {
-    keepersPainting = false;
+    keepersLoadedAt = Date.now();
+  })().finally(() => {
+    keepersLoading = null;
+  });
+  return keepersLoading;
+}
+
+/// Repaint everything that shows keepers from the cache.
+function paintKeepers() {
+  renderKeepersList();
+  syncSidebarRail();
+  for (const [id, e] of state.open) {
+    if (id === "view:keepers") renderKeepersView(e.el);
+    else if (id.startsWith("view:keeper:")) renderKeeperTab(e.el, id.slice("view:keeper:".length));
   }
 }
 
-function keepersHead(settings, count) {
-  const head = document.createElement("div");
-  head.className = "keepers-head";
-  const title = document.createElement("h4");
-  title.textContent = `KEEPERS${count ? ` · ${count}` : ""}`;
-  head.appendChild(title);
-  const on = document.createElement("label");
-  on.className = "setting-check";
-  on.innerHTML = `<input type="checkbox" ${settings.enabled ? "checked" : ""}/> Keepers on`;
-  on.title = "Off: nothing is woken, nothing is delivered; keepers and their calls stay.";
-  on.querySelector("input").onchange = (e) => setKeeperSettings({ enabled: e.target.checked });
-  head.appendChild(on);
-  const num = (label, value, key, min, max, tip) => {
-    const l = document.createElement("label");
-    l.className = "setting-row inline";
-    l.title = tip;
-    l.textContent = label;
-    const i = document.createElement("input");
-    i.type = "number";
-    i.min = String(min);
-    i.max = String(max);
-    i.value = String(value);
-    i.onchange = () => {
-      const n = Number(i.value);
-      if (Number.isInteger(n) && n >= min && n <= max) setKeeperSettings({ [key]: n });
+/// Reload, then repaint — the reaction to anything that changed a keeper.
+async function syncKeepersView() {
+  await loadKeepers();
+  paintKeepers();
+}
+
+/// From the session refresh: repaint from the cache (states follow the
+/// session rows), reloading when the cache is stale.
+function keepersTick() {
+  if (Date.now() - keepersLoadedAt > 15000) syncKeepersView();
+  else paintKeepers();
+}
+
+function keepersNeedingYou() {
+  return keepersNeedingYouCount(state.keeperViews, state.sessions);
+}
+
+async function toggleKeepers() {
+  state.keepersOpen = !state.keepersOpen;
+  saveWorkspaces();
+  $("keepers-caret").textContent = state.keepersOpen ? "▾" : "▸";
+  $("keepers-list").classList.toggle("hidden", !state.keepersOpen);
+  applySectionHeight("keepers-section", "keepers-resizer", state.keepersOpen, "keepersHeight");
+  if (state.keepersOpen) {
+    if (!state.keeperViews) await loadKeepers();
+    renderKeepersList();
+  }
+}
+
+/// The sidebar's KEEPERS section: one row per keeper, its state as an orb.
+function renderKeepersList() {
+  const out = $("keepers-list");
+  const views = state.keeperViews || [];
+  const settings = state.keeperSettings || {};
+  const now = Date.now();
+  const lines = views.map((v) => keeperSidebarLine(v, state.sessions, settings, now));
+  const need = lines.filter((l) => l.state.id === "blocked").length;
+  const badge = $("keepers-badge");
+  badge.textContent = need ? String(need) : views.length ? String(views.length) : "";
+  badge.classList.toggle("hidden", !views.length);
+  badge.classList.toggle("hot", need > 0);
+  badge.title = need ? `${need} keeper${need === 1 ? "" : "s"} waiting for you` : `${views.length} keeper${views.length === 1 ? "" : "s"}`;
+  if (!state.keepersOpen) return;
+  const sig = JSON.stringify([lines, settings.enabled, state.activeTab, Math.floor(now / 60000)]);
+  if (out._sig === sig) return;
+  out._sig = sig;
+  out.innerHTML = "";
+  if (state.keeperViews && !views.length) {
+    const empty = document.createElement("div");
+    empty.className = "keepers-side-empty";
+    empty.innerHTML =
+      "<p>A keeper is a session with a job. clash wakes it on a schedule, when something happens, or when you or another session calls it.</p>";
+    const b = document.createElement("button");
+    b.className = "primary";
+    b.textContent = "＋ New keeper…";
+    b.onclick = () => newKeeperFlow();
+    empty.appendChild(b);
+    out.appendChild(empty);
+    return;
+  }
+  if (!settings.enabled && views.length) {
+    const off = document.createElement("div");
+    off.className = "keepers-side-off hint";
+    off.textContent = "Keepers are off — nothing is woken.";
+    off.title = "Turn them on in the overview (⊞)";
+    off.onclick = () => openKeepersTab();
+    out.appendChild(off);
+  }
+  for (const l of lines) {
+    const row = document.createElement("div");
+    row.className = "keeper-side-row" + (state.activeTab === `view:keeper:${l.id}` ? " active" : "");
+    row.title = `${l.name} — ${l.state.label}`;
+    const orb = document.createElement("span");
+    orb.className = `keeper-orb ${l.orb}`;
+    row.appendChild(orb);
+    const text = document.createElement("span");
+    text.className = "keeper-side-text";
+    const name = document.createElement("span");
+    name.className = "keeper-side-name";
+    name.textContent = l.name;
+    const sub = document.createElement("span");
+    sub.className = "keeper-side-sub";
+    sub.textContent = l.sub;
+    text.append(name, sub);
+    row.appendChild(text);
+    const badge = AGENT_BADGES[l.agent] || AGENT_BADGES.claude;
+    const agent = document.createElement("span");
+    agent.className = "agent-badge";
+    agent.textContent = badge.short;
+    agent.title = badge.title;
+    row.appendChild(agent);
+    row.onclick = () => openKeeperTab(l.id);
+    row.oncontextmenu = (e) => {
+      e.preventDefault();
+      keeperMenu(e, l.id);
     };
-    l.appendChild(i);
-    return l;
-  };
-  head.appendChild(num("Calls a day", settings.dailyCalls, "dailyCalls", 1, 500, "Per keeper, unless its own limit says otherwise; calls past it are skipped."));
-  head.appendChild(num("Sleep after (min)", settings.sleepAfter, "sleepAfter", 0, 1440, "An idle keeper is stashed after this long; its next call resumes it. 0 keeps it running."));
-  const spacer = document.createElement("span");
-  spacer.className = "spacer";
-  head.appendChild(spacer);
-  const slack = document.createElement("button");
-  slack.textContent = `Slack · ${settings.slackStatus || "off"}`;
-  slack.title =
-    "The Slack app keepers listen through (Socket Mode — no public address). Set its tokens here; they are never shown back.";
-  slack.onclick = () => keeperSlackFlow(settings);
-  head.appendChild(slack);
-  const add = document.createElement("button");
-  add.className = "primary";
-  add.textContent = "＋ New keeper…";
+    out.appendChild(row);
+    const started = keeperStartedRows(state.sessions, l.id);
+    for (const st of started.slice(0, 4)) {
+      const child = document.createElement("div");
+      child.className = "keeper-side-child" + (state.activeTab === st.id ? " active" : "");
+      child.title = `Started by ${l.name} — click to open`;
+      const ring = document.createElement("span");
+      ring.className = "status-ring " + statusClass(st);
+      const name = document.createElement("span");
+      name.className = "keeper-side-sub";
+      name.textContent = st.name || st.id.slice(0, 8);
+      child.append(ring, name);
+      child.onclick = () => openSession(st.id);
+      out.appendChild(child);
+    }
+    if (started.length > 4) {
+      const more = document.createElement("div");
+      more.className = "keeper-side-child more hint";
+      more.textContent = `+${started.length - 4} more on its page`;
+      more.onclick = () => openKeeperTab(l.id);
+      out.appendChild(more);
+    }
+  }
+}
+
+function keeperViewById(id) {
+  return (state.keeperViews || []).find((v) => v.keeper.id === id) || null;
+}
+
+function keeperMenu(e, id) {
+  const view = keeperViewById(id);
+  if (!view) return;
+  const card = keeperCard(view, state.sessions, state.keeperSettings || {}, Date.now());
+  const sid = card.rowId || view.keeper.sessionId;
+  showContextMenu(e.clientX, e.clientY, [
+    { label: "Open", action: () => openKeeperTab(id) },
+    { label: "Call…", action: () => callKeeperFlow(card) },
+    ...(sid ? [{ label: "Open its session", action: () => openSession(sid) }] : []),
+    {
+      label: card.paused ? "Resume" : "Pause",
+      action: () => invoke("set_keeper_paused", { id, paused: !card.paused }).then(syncKeepersView, (e) => uiAlert(`${e}`)),
+    },
+    { label: "Edit…", action: () => editKeeperFlow(view) },
+    null,
+    { label: "Remove…", danger: true, action: () => removeKeeperFlow(card, view) },
+  ]);
+}
+
+/// A keeper's own tab.
+function openKeeperTab(id) {
+  const view = keeperViewById(id);
+  const name = view ? view.keeper.name : id;
+  openViewTab(`view:keeper:${id}`, `◉ ${name}`, (el) => {
+    el._keeperSig = null;
+    renderKeeperTab(el, id);
+  });
+  renderKeepersList();
+}
+
+function openKeepersTab() {
+  openViewTab("view:keepers", "◉ Keepers", (el) => {
+    el._keeperSig = null;
+    if (!state.keeperViews) loadKeepers().then(() => renderKeepersView(el));
+    else renderKeepersView(el);
+  });
+}
+
+/// True while a field inside `el` has focus: a repaint would eat the edit.
+function keeperEditing(el) {
+  const f = document.activeElement;
+  return !!(f && el.contains(f) && /^(INPUT|TEXTAREA|SELECT)$/.test(f.tagName));
+}
+
+function keeperEl(tag, cls, text) {
+  const e = document.createElement(tag);
+  if (cls) e.className = cls;
+  if (text !== undefined) e.textContent = text;
+  return e;
+}
+
+/// A labelled preset select; `fmt` turns a value into its label.
+function keeperPresetSelect(values, current, fmt, onChange) {
+  const sel = document.createElement("select");
+  const all = values.includes(current) ? values : [...values, current].sort((a, b) => a - b);
+  for (const v of all) sel.add(new Option(fmt(v), String(v), false, v === current));
+  sel.onchange = () => onChange(Number(sel.value));
+  return sel;
+}
+
+/// ⊞ All keepers: the switch, the shared limits, how keepers work, and a
+/// tile per keeper.
+function renderKeepersView(el) {
+  const views = state.keeperViews;
+  const settings = state.keeperSettings;
+  if (!views || !settings) {
+    el.innerHTML = "<p class='hint'>loading…</p>";
+    return;
+  }
+  const now = Date.now();
+  const tiles = views.map((v) => ({ v, card: keeperCard(v, state.sessions, settings, now) }));
+  const sig = JSON.stringify([views, settings, tiles.map((t) => t.card.state.id), Math.floor(now / 60000)]);
+  if (el._keeperSig === sig || keeperEditing(el)) return;
+  el._keeperSig = sig;
+  const scroll = el.scrollTop;
+  el.classList.add("keepers-view");
+  el.innerHTML = "";
+
+  const head = keeperEl("div", "keepers-head");
+  head.appendChild(keeperEl("h4", "", `KEEPERS${views.length ? ` · ${views.length}` : ""}`));
+  const sw = keeperEl("label", "keeper-switch");
+  sw.title = "Off: nothing is woken and nothing is delivered; keepers and their calls stay.";
+  sw.innerHTML = `<input type="checkbox" ${settings.enabled ? "checked" : ""}/><span class="keeper-switch-track"></span><span>${settings.enabled ? "On" : "Off"}</span>`;
+  sw.querySelector("input").onchange = (e) => setKeeperSettings({ enabled: e.target.checked });
+  head.appendChild(sw);
+  const lim = keeperEl("label", "setting-row inline", "Calls a day");
+  lim.title = "Per keeper, unless its own limit says otherwise; calls past it are skipped.";
+  lim.appendChild(
+    keeperPresetSelect(DAILY_LIMITS.filter(Boolean), settings.dailyCalls, String, (n) => setKeeperSettings({ dailyCalls: n }))
+  );
+  head.appendChild(lim);
+  const sleep = keeperEl("label", "setting-row inline", "Sleep when idle for");
+  sleep.title = "An idle keeper is stashed after this long, unless its terminal is open; its next call resumes it.";
+  sleep.appendChild(
+    keeperPresetSelect(SLEEP_PRESETS, settings.sleepAfter, (m) => (m ? `${m} min` : "never"), (n) => setKeeperSettings({ sleepAfter: n }))
+  );
+  head.appendChild(sleep);
+  head.appendChild(keeperEl("span", "spacer"));
+  const add = keeperEl("button", "primary", "＋ New keeper…");
   add.onclick = () => newKeeperFlow();
   head.appendChild(add);
-  return head;
+  el.appendChild(head);
+
+  el.appendChild(keepersHowItWorks(settings));
+
+  if (!views.length) {
+    const empty = keeperEl("div", "keepers-empty");
+    empty.innerHTML =
+      "<p>A keeper is a session with a job: a charter that says what it is for, and a notebook it keeps between calls. " +
+      "clash wakes it, hands it the reason, and stashes it again once it is idle, so a sleeping keeper costs nothing.</p>";
+    el.appendChild(empty);
+  }
+  const grid = keeperEl("div", "keeper-grid");
+  for (const { v, card } of tiles) grid.appendChild(keeperTile(v, card, settings, now));
+  el.appendChild(grid);
+  el.scrollTop = scroll;
+}
+
+/// The three steps every keeper goes through, with where each is set.
+function keepersHowItWorks(settings) {
+  const box = keeperEl("div", "keeper-how");
+  const step = (glyph, title, text) => {
+    const s = keeperEl("div", "keeper-how-step");
+    s.appendChild(keeperEl("span", "keeper-how-glyph", glyph));
+    const t = keeperEl("div", "keeper-how-text");
+    t.appendChild(keeperEl("b", "", title));
+    t.appendChild(keeperEl("span", "", text));
+    s.appendChild(t);
+    return s;
+  };
+  box.appendChild(step("◎", "Something wakes it", "A time, an interval, something clash sees, a session event, another session asking, or a GitHub, tracker, Slack or webhook request."));
+  box.appendChild(keeperEl("span", "keeper-how-arrow", "→"));
+  box.appendChild(step("◉", "It works as a session", "With its charter, its notebook and the autonomy you chose. It never approves anything."));
+  box.appendChild(keeperEl("span", "keeper-how-arrow", "→"));
+  const slack =
+    settings.slackBy === "webhook"
+      ? "Slack replies go through clash's webhook."
+      : "On Slack it uses its own tools (a Slack MCP, the browser).";
+  box.appendChild(step("↩", "Its work goes somewhere", `A reply where it was asked, notes in its notebook, suggested work as draft items. ${slack}`));
+  return box;
+}
+
+function keeperTile(view, card, settings, now) {
+  const tile = keeperEl("div", "keeper-tile");
+  tile.tabIndex = 0;
+  tile.onclick = () => openKeeperTab(card.id);
+  tile.onkeydown = (e) => {
+    if (e.key === "Enter") openKeeperTab(card.id);
+  };
+  const top = keeperEl("div", "keeper-tile-top");
+  top.appendChild(keeperEl("span", `keeper-orb big ${keeperOrb(card.state)}`));
+  const name = keeperEl("div", "keeper-tile-name");
+  name.appendChild(keeperEl("span", "keeper-name", card.name));
+  name.appendChild(keeperEl("span", "keeper-tile-state", card.state.label));
+  top.appendChild(name);
+  const badge = AGENT_BADGES[card.agent] || AGENT_BADGES.claude;
+  const agent = keeperEl("span", "agent-badge", badge.short);
+  agent.title = badge.title;
+  top.appendChild(agent);
+  tile.appendChild(top);
+  const level = KEEPER_AUTONOMY.find((a) => a.id === autonomyOf(view.keeper));
+  const facts = keeperEl("div", "keeper-tile-facts");
+  const nw = nextWake(view, now);
+  facts.appendChild(keeperEl("span", "", nw ? `next ${nw}` : `${card.wakes.filter((w) => w.enabled).length ? "waits for a signal" : "only when called"}`));
+  facts.appendChild(keeperEl("span", "keeper-pill", level.label));
+  tile.appendChild(facts);
+  tile.appendChild(keeperMeter(usage(view, settings)));
+  const acts = keeperEl("div", "keeper-tile-acts");
+  const call = keeperEl("button", "", "Call…");
+  call.title = "Ask it something now — delivered at its next prompt, waking it if it sleeps";
+  call.onclick = (e) => {
+    e.stopPropagation();
+    callKeeperFlow(card);
+  };
+  acts.appendChild(call);
+  if (card.pending) acts.appendChild(keeperEl("span", "keeper-pending", `${card.pending} waiting`));
+  tile.appendChild(acts);
+  return tile;
+}
+
+/// Calls today against the daily limit.
+function keeperMeter(u) {
+  const m = keeperEl("div", "keeper-meter" + (u.full ? " full" : ""));
+  m.title = u.limit ? `${u.used} of ${u.limit} calls today${u.full ? " — further calls are skipped until tomorrow" : ""}` : `${u.used} calls today`;
+  const bar = keeperEl("div", "keeper-meter-bar");
+  const fill = keeperEl("div", "keeper-meter-fill");
+  fill.style.width = `${Math.round(u.frac * 100)}%`;
+  bar.appendChild(fill);
+  m.appendChild(bar);
+  m.appendChild(keeperEl("span", "keeper-meter-text", u.limit ? `${u.used}/${u.limit} today` : `${u.used} today`));
+  return m;
 }
 
 async function setKeeperSettings(patch) {
@@ -8482,127 +8741,450 @@ async function setKeeperSettings(patch) {
   syncKeepersView();
 }
 
-function keeperCardEl(card, view, settings) {
-  const box = document.createElement("div");
-  box.className = "keeper-card";
-  const top = document.createElement("div");
-  top.className = "keeper-top";
-  const name = document.createElement("span");
-  name.className = "keeper-name";
-  name.textContent = card.name;
-  top.appendChild(name);
-  const chip = document.createElement("span");
-  chip.className = `wf-chip ${card.state.cls}`;
-  chip.textContent = card.state.label;
-  top.appendChild(chip);
+/// Save a keeper changed in place (a toggled wake, a new output), keeping
+/// everything else as it is.
+async function saveKeeperPatch(view, patch, done) {
+  try {
+    const saved = await invoke("save_keeper", { keeper: { ...view.keeper, ...patch } });
+    if (done) flashToast(done.replace("{name}", saved.name));
+  } catch (e) {
+    uiAlert(`${e}`);
+  }
+  syncKeepersView();
+}
+
+/// One keeper's tab: who it is, what wakes it, where its work goes, what
+/// it did, and what it keeps.
+function renderKeeperTab(el, id) {
+  const view = keeperViewById(id);
+  const settings = state.keeperSettings;
+  if (!state.keeperViews || !settings) {
+    el.innerHTML = "<p class='hint'>loading…</p>";
+    return;
+  }
+  if (!view) {
+    el.innerHTML = "";
+    el.classList.add("keeper-page");
+    el.appendChild(keeperEl("p", "hint", "This keeper no longer exists."));
+    return;
+  }
+  const now = Date.now();
+  const card = keeperCard(view, state.sessions, settings, now);
+  const proposals = keeperProposals(state.workflows, id);
+  const sig = JSON.stringify([view, settings, card.state, card.rowId, proposals.map((p) => [p.slug, p.meta.status]), Math.floor(now / 60000)]);
+  if (el._keeperSig === sig || keeperEditing(el)) return;
+  el._keeperSig = sig;
+  const scroll = el.scrollTop;
+  el.classList.add("keeper-page");
+  el.innerHTML = "";
+  el.appendChild(keeperHero(view, card, settings));
+  el.appendChild(keeperWiringEl(view, card, settings, proposals));
+  if (card.hasWebhook) el.appendChild(keeperHookRow(card, settings));
+  if ((view.keeper.accepts || []).length) el.appendChild(keeperCliRow(card));
+  el.appendChild(keeperTimelineEl(view, now));
+  const cols = keeperEl("div", "keeper-cols");
+  const feed = keeperEl("div", "keeper-col");
+  feed.appendChild(keeperCallsEl(card));
+  const started = keeperStartedEl(view);
+  if (started) feed.appendChild(started);
+  cols.appendChild(feed);
+  cols.appendChild(keeperFilesEl(card));
+  el.appendChild(cols);
+  el.appendChild(keeperProposalsEl(view, proposals));
+  el.scrollTop = scroll;
+}
+
+function keeperHero(view, card, settings) {
+  const k = view.keeper;
+  const hero = keeperEl("div", `keeper-hero ${keeperOrb(card.state)}`);
+  hero.appendChild(keeperEl("span", `keeper-orb huge ${keeperOrb(card.state)}`));
+  const main = keeperEl("div", "keeper-hero-main");
+  const line = keeperEl("div", "keeper-hero-line");
+  line.appendChild(keeperEl("h3", "keeper-hero-name", card.name));
+  line.appendChild(keeperEl("span", `wf-chip ${card.state.cls}`, card.state.label));
   const badge = AGENT_BADGES[card.agent] || AGENT_BADGES.claude;
-  const agent = document.createElement("span");
-  agent.className = "agent-badge";
-  agent.textContent = badge.short;
+  const agent = keeperEl("span", "agent-badge", badge.short);
   agent.title = badge.title;
-  top.appendChild(agent);
-  const today = document.createElement("span");
-  today.className = "hint";
-  today.textContent = card.today;
-  top.appendChild(today);
-  box.appendChild(top);
-
-  const where = document.createElement("div");
-  where.className = "keeper-where hint";
-  where.textContent = card.cwd;
-  where.title = `Works in ${card.cwd}\nCharter and notebook in ${card.home}`;
-  box.appendChild(where);
-
-  const wakes = document.createElement("div");
-  wakes.className = "keeper-wakes";
-  if (!card.wakes.length) wakes.innerHTML = "<span class='hint'>No wakes — it works when you call it.</span>";
-  for (const w of card.wakes) {
-    const line = document.createElement("div");
-    line.className = "keeper-wake" + (w.enabled ? "" : " off");
-    const glyph = { signal: "◎", github: "⌥", tracker: "▣", slack: "#", webhook: "⇲" }[w.kind] || "⏰";
-    line.textContent = `${glyph} ${w.text}${w.next ? ` · next ${w.next}` : ""}${w.enabled ? "" : " · off"}`;
-    wakes.appendChild(line);
-  }
-  box.appendChild(wakes);
-  if (card.hasWebhook) box.appendChild(keeperHookRow(card, settings));
-  if (card.report || card.propose) {
-    const out = document.createElement("div");
-    out.className = "keeper-where hint";
-    out.textContent = [
-      card.report ? `Replies to ${card.report === "chat" ? "the chat webhook" : `Slack ${card.report.slice(6)}`}` : "",
-      card.propose ? "may propose workflow items" : "",
-    ]
-      .filter(Boolean)
-      .join(" · ");
-    box.appendChild(out);
-  }
-
-  const acts = document.createElement("div");
-  acts.className = "keeper-acts";
+  line.appendChild(agent);
+  const level = KEEPER_AUTONOMY.find((a) => a.id === autonomyOf(k));
+  const pill = keeperEl("button", "keeper-pill btn", `${level.label}${k.model ? ` · ${k.model}` : ""}`);
+  pill.title = `${level.detail}\nClick to change how freely it works.`;
+  pill.onclick = () => editKeeperFlow(view, { focus: "harness" });
+  line.appendChild(pill);
+  main.appendChild(line);
+  const where = keeperEl("div", "keeper-hero-where hint", `works in ${card.cwd}`);
+  where.title = `Charter and notebook in ${card.home}`;
+  main.appendChild(where);
+  main.appendChild(keeperMeter(usage(view, settings)));
+  hero.appendChild(main);
+  const acts = keeperEl("div", "keeper-acts");
   const btn = (label, title, fn, cls = "") => {
-    const b = document.createElement("button");
-    b.textContent = label;
+    const b = keeperEl("button", cls, label);
     b.title = title;
-    if (cls) b.className = cls;
     b.onclick = () => busyButton(b, fn);
     acts.appendChild(b);
     return b;
   };
-  btn("Call…", "Ask it something now — delivered at its next prompt, waking it if it sleeps", () => callKeeperFlow(card), "primary");
-  const sid = card.rowId || view.keeper.sessionId;
-  const open = btn("Open session", "Attach to its terminal (resumes it if it sleeps)", async () => openSession(sid));
-  open.disabled = !sid;
+  btn("▶ Call…", "Ask it something now — delivered at its next prompt, waking it if it sleeps", () => callKeeperFlow(card), "primary");
+  const sid = card.rowId || k.sessionId;
+  btn("Open session", "Attach to its terminal (resumes it if it sleeps)", async () => openSession(sid)).disabled = !sid;
   btn(card.paused ? "Resume" : "Pause", card.paused ? "Let its wakes call it again" : "Hold its wakes; your own calls still go through", () =>
-    invoke("set_keeper_paused", { id: card.id, paused: !card.paused }).catch((e) => uiAlert(`${e}`))
+    invoke("set_keeper_paused", { id: card.id, paused: !card.paused }).then(syncKeepersView, (e) => uiAlert(`${e}`))
   );
-  btn("Edit…", "Name, folder, agent, permissions and wakes", () => editKeeperFlow(view));
-  btn("Charter", "Who it is and what it may do — named in every call", () => editKeeperFile(card, "charter.md"));
-  btn("Notebook", "What it keeps between calls", () => editKeeperFile(card, "notebook.md"));
+  btn("Edit…", "Name, folder, agent, model, autonomy, limits and wakes", () => editKeeperFlow(view));
   btn("Remove…", "Delete this keeper and kill its session", () => removeKeeperFlow(card, view), "danger");
-  box.appendChild(acts);
+  hero.appendChild(acts);
+  return hero;
+}
 
-  if (card.calls.length) {
-    const calls = document.createElement("details");
-    calls.className = "keeper-calls";
-    calls.open = card.pending > 0;
-    const sum = document.createElement("summary");
-    sum.textContent = `Calls${card.pending ? ` · ${card.pending} waiting` : ""}`;
-    calls.appendChild(sum);
-    for (const c of card.calls.slice(0, 15)) {
-      const line = document.createElement("div");
-      line.className = `keeper-call ${c.state}`;
-      line.title = c.title;
-      const text = document.createElement("span");
-      text.textContent = `${c.glyph} ${c.text}${c.note ? ` — ${c.note}` : ""}`;
-      line.appendChild(text);
-      if (c.reply) {
-        const r = document.createElement("span");
-        r.className = "keeper-reply" + (c.replyFailed ? " failed" : "");
-        r.textContent = c.reply;
-        line.appendChild(r);
-      }
-      const when = document.createElement("span");
-      when.className = "hint";
-      when.textContent = c.when;
-      line.appendChild(when);
-      if (c.cancellable) {
-        const x = document.createElement("button");
-        x.className = "icon-btn mini";
-        x.innerHTML = svgIcon("x", 12);
-        x.title = "Cancel this call";
-        x.onclick = () =>
-          invoke("cancel_keeper_call", { id: card.id, call: c.id }).catch((e) => flashToast(`${e}`));
-        line.appendChild(x);
-      }
-      calls.appendChild(line);
+/// Triggers → keeper → outputs, each chip live: toggle, edit, add.
+function keeperWiringEl(view, card, settings, proposals) {
+  const k = view.keeper;
+  const w = keeperWiring(view, settings, proposals);
+  const box = keeperEl("div", "keeper-wiring");
+  const col = (title, cls) => {
+    const c = keeperEl("div", `keeper-wire-col ${cls}`);
+    c.appendChild(keeperEl("div", "keeper-wire-title", title));
+    box.appendChild(c);
+    return c;
+  };
+  const left = col("WAKES IT", "in");
+  for (const t of w.triggers) {
+    const chip = keeperEl("div", "keeper-wire-chip" + (t.on ? "" : " off") + (t.fixed ? " fixed" : ""));
+    chip.appendChild(keeperEl("span", "keeper-wire-glyph", t.glyph));
+    const text = keeperEl("span", "keeper-wire-text", t.text);
+    if (t.fired) text.title = `last fired ${new Date(t.fired).toLocaleString()}`;
+    chip.appendChild(text);
+    if (t.bus) chip.appendChild(keeperBusEdit(view, "Who may call it, and what it may do to their sessions"));
+    if (!t.fixed) {
+      const sw = keeperEl("label", "keeper-switch mini");
+      sw.title = t.on ? "On — click to turn this wake off" : "Off — click to turn it on";
+      sw.innerHTML = `<input type="checkbox" ${t.on ? "checked" : ""}/><span class="keeper-switch-track"></span>`;
+      sw.querySelector("input").onchange = (e) => {
+        const wakes = k.wakes.map((x, i) => (i === t.index ? { ...x, enabled: e.target.checked } : x));
+        saveKeeperPatch(view, { wakes });
+      };
+      chip.appendChild(sw);
+      const edit = keeperEl("button", "icon-btn mini");
+      edit.innerHTML = svgIcon("pencil", 12);
+      edit.title = "Edit this wake";
+      edit.onclick = () => editOneWake(view, t.index);
+      chip.appendChild(edit);
     }
-    box.appendChild(calls);
+    left.appendChild(chip);
+  }
+  const addWake = keeperEl("button", "keeper-wire-add", "＋ Add a wake");
+  addWake.onclick = () => editOneWake(view, -1);
+  left.appendChild(addWake);
+
+  box.appendChild(keeperEl("div", "keeper-wire-link" + (card.state.id === "working" ? " live" : "")));
+  const mid = col("KEEPER", "core");
+  const core = keeperEl("div", `keeper-core ${keeperOrb(card.state)}`);
+  core.appendChild(keeperEl("span", `keeper-orb big ${keeperOrb(card.state)}`));
+  core.appendChild(keeperEl("b", "", card.name));
+  const level = KEEPER_AUTONOMY.find((a) => a.id === autonomyOf(k));
+  core.appendChild(keeperEl("span", "hint", level.label));
+  mid.appendChild(core);
+  box.appendChild(keeperEl("div", "keeper-wire-link" + (card.state.id === "working" ? " live" : "")));
+
+  const right = col("ITS WORK GOES", "out");
+  for (const o of w.outputs) {
+    const chip = keeperEl("div", "keeper-wire-chip" + (o.on ? "" : " off"));
+    chip.appendChild(keeperEl("span", "keeper-wire-glyph", o.glyph));
+    chip.appendChild(keeperEl("span", "keeper-wire-text", o.text));
+    if (o.id === "report") {
+      const edit = keeperEl("button", "icon-btn mini");
+      edit.innerHTML = svgIcon("pencil", 12);
+      edit.title = "Where replies go for calls nobody outside asked";
+      edit.onclick = () => pickKeeperReport(view);
+      chip.appendChild(edit);
+    } else if (o.id === "propose") {
+      const sw = keeperEl("label", "keeper-switch mini");
+      sw.title = "Let it suggest work as draft workflow items";
+      sw.innerHTML = `<input type="checkbox" ${o.on ? "checked" : ""}/><span class="keeper-switch-track"></span>`;
+      sw.querySelector("input").onchange = async (e) => {
+        if (e.target.checked && !(await uiConfirm(PROPOSE_EXPLAINED, "Let it suggest work"))) {
+          e.target.checked = false;
+          return;
+        }
+        saveKeeperPatch(view, { propose: e.target.checked });
+      };
+      chip.appendChild(sw);
+    } else if (o.id === "tell" || o.id === "start") {
+      chip.appendChild(keeperBusEdit(view, o.id === "tell" ? "Which sessions it may type a follow-up into" : "Whether it may start sessions, and how many a day"));
+    } else if (o.id === "notebook") {
+      const open = keeperEl("button", "icon-btn mini");
+      open.innerHTML = svgIcon("file-text", 12);
+      open.title = "Show its notebook";
+      open.onclick = () => {
+        const page = open.closest(".keeper-page");
+        const tab = page && page.querySelector('[data-file="notebook.md"]');
+        if (tab) tab.click();
+      };
+      chip.appendChild(open);
+    }
+    right.appendChild(chip);
+  }
+  return box;
+}
+
+/// The pencil that opens the editor at its Sessions section.
+function keeperBusEdit(view, title) {
+  const edit = keeperEl("button", "icon-btn mini");
+  edit.innerHTML = svgIcon("pencil", 12);
+  edit.title = title;
+  edit.onclick = () => editKeeperFlow(view, { focus: "bus" });
+  return edit;
+}
+
+const PROPOSE_EXPLAINED =
+  "Let this keeper suggest work? When it finds something worth doing, it can file a workflow item. " +
+  "clash creates it as a draft, marked “proposed by” this keeper, and starts nothing: no agent runs until you open it and start it. " +
+  "At most 5 a day; they appear under Workflows and on this keeper's page.";
+
+async function pickKeeperReport(view) {
+  const choices = keeperReportChoices(state.keeperSettings || {}, view.keeper.report || "");
+  const pick = await uiChoice({
+    message: `Where should ${view.keeper.name} reply to calls nobody outside asked (scheduled, signals, yours)?`,
+    detail: "A GitHub, tracker or Slack request is always answered where it was asked.",
+    choices: choices.map((c) => ({ value: c.id || "-", label: c.label, disabled: c.disabled, title: c.title, primary: c.id === (view.keeper.report || "") })),
+  });
+  if (pick === null) return;
+  let report = pick === "-" ? "" : pick;
+  if (report === "slack:") {
+    const ch = await uiTextPrompt("Slack channel for its replies (a name like team-ci, or an id)", (view.keeper.report || "").replace(/^slack:/, ""), "Use");
+    if (!ch || !/^[#]?[A-Za-z0-9._-]{1,80}$/.test(ch.trim())) return;
+    report = `slack:${ch.trim().replace(/^#/, "")}`;
+  }
+  saveKeeperPatch(view, { report }, "Replies of {name} updated");
+}
+
+/// The next 24 h of its own wakes: a lane per wake, a mark per firing.
+function keeperTimelineEl(view, now) {
+  const box = keeperEl("div", "keeper-timeline");
+  const head = keeperEl("div", "keeper-section-head");
+  head.appendChild(keeperEl("span", "", "NEXT 24 HOURS"));
+  const lanes = timelineLanes(view, now, 24);
+  const n = lanes.reduce((t, l) => t + l.marks.length, 0);
+  head.appendChild(
+    keeperEl("span", "hint", n ? `${n} wake${n === 1 ? "" : "s"} on their own` : view.keeper.paused ? "paused" : "nothing scheduled — it waits for signals and calls")
+  );
+  box.appendChild(head);
+  if (!lanes.length) return box;
+  const grid = keeperEl("div", "keeper-lanes");
+  const scale = keeperEl("div", "keeper-lane scale");
+  scale.appendChild(keeperEl("span", "keeper-lane-label"));
+  const ticks = keeperEl("div", "keeper-track");
+  for (let h = 0; h <= 24; h += 3) {
+    const at = new Date(now + h * 3600000);
+    const tick = keeperEl("span", "keeper-tick", h === 0 ? "now" : `${String(at.getHours()).padStart(2, "0")}:00`);
+    tick.style.left = `${(h / 24) * 100}%`;
+    ticks.appendChild(tick);
+  }
+  scale.appendChild(ticks);
+  for (const lane of lanes) {
+    const row = keeperEl("div", "keeper-lane" + (lane.marks.length > 16 ? " dense" : ""));
+    const label = keeperEl("span", "keeper-lane-label", lane.text);
+    label.title = lane.text;
+    row.appendChild(label);
+    const track = keeperEl("div", "keeper-track");
+    for (const m of lane.marks) {
+      const dot = keeperEl("span", `keeper-mark k-${m.kind}`);
+      dot.style.left = `${m.pos * 100}%`;
+      dot.title = `${m.label} — ${m.text}`;
+      track.appendChild(dot);
+    }
+    if (lane.marks[0]) {
+      const first = keeperEl("span", "keeper-mark-label", lane.marks[0].label);
+      first.style.left = `${lane.marks[0].pos * 100}%`;
+      track.appendChild(first);
+    }
+    row.appendChild(track);
+    grid.appendChild(row);
+  }
+  grid.appendChild(scale);
+  box.appendChild(grid);
+  return box;
+}
+
+function keeperCallsEl(card) {
+  const box = keeperEl("div", "keeper-feed");
+  const head = keeperEl("div", "keeper-section-head");
+  head.appendChild(keeperEl("span", "", "CALLS"));
+  head.appendChild(keeperEl("span", "hint", card.pending ? `${card.pending} waiting to be delivered` : card.today));
+  box.appendChild(head);
+  if (!card.calls.length) box.appendChild(keeperEl("p", "hint", "No calls yet."));
+  for (const c of card.calls.slice(0, 30)) {
+    const line = keeperEl("div", `keeper-call ${c.state}`);
+    line.title = c.title;
+    line.appendChild(keeperEl("span", "keeper-call-glyph", c.glyph));
+    const body = keeperEl("div", "keeper-call-body");
+    body.appendChild(keeperEl("span", "keeper-call-text", `${c.text}${c.note ? ` — ${c.note}` : ""}`));
+    if (c.reply) body.appendChild(keeperEl("span", "keeper-reply" + (c.replyFailed ? " failed" : ""), c.reply));
+    line.appendChild(body);
+    line.appendChild(keeperEl("span", "hint", c.when));
+    if (c.cancellable) {
+      const x = keeperEl("button", "icon-btn mini");
+      x.innerHTML = svgIcon("x", 12);
+      x.title = "Cancel this call";
+      x.onclick = () => invoke("cancel_keeper_call", { id: card.id, call: c.id }).then(syncKeepersView, (e) => flashToast(`${e}`));
+      line.appendChild(x);
+    }
+    box.appendChild(line);
+  }
+  return box;
+}
+
+/// The sessions this keeper started, newest first, each openable.
+function keeperStartedEl(view) {
+  const list = view.started || [];
+  if (!list.length && !view.keeper.mayStart) return null;
+  const box = keeperEl("div", "keeper-feed");
+  const head = keeperEl("div", "keeper-section-head");
+  head.appendChild(keeperEl("span", "", "SESSIONS IT STARTED"));
+  head.appendChild(keeperEl("span", "hint", `${view.startsToday || 0} today`));
+  box.appendChild(head);
+  if (!list.length) box.appendChild(keeperEl("p", "hint", "None yet."));
+  for (const st of list.slice(0, 10)) {
+    const live = (state.sessions || []).find((s) => s.id === st.sid);
+    const line = keeperEl("div", "keeper-call");
+    const ring = keeperEl("span", "status-ring " + (live ? statusClass(live) : ""));
+    line.appendChild(ring);
+    const body = keeperEl("div", "keeper-call-body");
+    body.appendChild(keeperEl("span", "keeper-call-text", st.name || st.sid));
+    line.appendChild(body);
+    line.appendChild(keeperEl("span", "hint", st.at ? new Date(st.at).toLocaleString([], { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" }) : ""));
+    const open = keeperEl("button", "", "Open");
+    open.title = live ? "Attach to it" : "It is gone — its conversation may still resume";
+    open.onclick = () => openSession(st.sid);
+    line.appendChild(open);
+    box.appendChild(line);
+  }
+  return box;
+}
+
+/// Charter and notebook, read rendered, edited in place.
+function keeperFilesEl(card) {
+  const box = keeperEl("div", "keeper-files");
+  const head = keeperEl("div", "keeper-section-head");
+  const tabs = keeperEl("div", "keeper-file-tabs");
+  const body = keeperEl("div", "keeper-file-body");
+  const files = [
+    ["charter.md", "Charter", "Who it is and what it may do — named in every call"],
+    ["notebook.md", "Notebook", "What it keeps between calls — it writes this itself"],
+  ];
+  let current = box._file || "charter.md";
+  const show = async (file) => {
+    current = file;
+    for (const b of tabs.children) b.classList.toggle("active", b.dataset.file === file);
+    body.innerHTML = "<p class='hint'>loading…</p>";
+    let text = "";
+    try {
+      text = await invoke("read_keeper_file", { id: card.id, file });
+    } catch (e) {
+      body.textContent = `${e}`;
+      return;
+    }
+    body.innerHTML = "";
+    const doc = keeperEl("div", "keeper-doc wf-md");
+    if (text.trim()) renderMarkdown(doc, text);
+    else doc.appendChild(keeperEl("p", "hint", file === "notebook.md" ? "Empty — it fills this in as it works." : "Empty."));
+    body.appendChild(doc);
+    const edit = keeperEl("button", "", "Edit");
+    edit.title = `${card.home}/${file}`;
+    edit.onclick = () => {
+      body.innerHTML = "";
+      const ta = document.createElement("textarea");
+      ta.className = "keeper-doc-edit";
+      ta.value = text;
+      ta.spellcheck = false;
+      body.appendChild(ta);
+      const row = keeperEl("div", "modal-actions");
+      const cancel = keeperEl("button", "", "Cancel");
+      cancel.onclick = () => show(file);
+      const save = keeperEl("button", "primary", "Save");
+      save.onclick = () =>
+        busyButton(save, async () => {
+          try {
+            await invoke("write_keeper_file", { id: card.id, file, text: ta.value });
+            flashToast(`${file === "charter.md" ? "Charter" : "Notebook"} saved`);
+            show(file);
+          } catch (e) {
+            uiAlert(`${e}`);
+          }
+        });
+      ta.addEventListener("keydown", (e) => {
+        if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) save.click();
+        if (e.key === "Escape") cancel.click();
+      });
+      row.append(cancel, save);
+      body.appendChild(row);
+      ta.focus();
+    };
+    body.appendChild(edit);
+  };
+  for (const [file, label, title] of files) {
+    const b = keeperEl("button", "keeper-file-tab", label);
+    b.dataset.file = file;
+    b.title = title;
+    b.onclick = () => show(file);
+    tabs.appendChild(b);
+  }
+  head.appendChild(tabs);
+  box.append(head, body);
+  show(current);
+  return box;
+}
+
+function keeperProposalsEl(view, proposals) {
+  const box = keeperEl("div", "keeper-proposals");
+  const head = keeperEl("div", "keeper-section-head");
+  head.appendChild(keeperEl("span", "", "SUGGESTED WORK"));
+  head.appendChild(keeperEl("span", "hint", view.keeper.propose ? `${proposals.length} draft item${proposals.length === 1 ? "" : "s"} · at most 5 a day` : "off"));
+  box.appendChild(head);
+  const explain = keeperEl("p", "keeper-explain");
+  explain.textContent = view.keeper.propose
+    ? "When it finds something worth doing, it files a workflow item. clash creates it as a draft marked “proposed by” this keeper and starts nothing — you read it, then start it or remove it."
+    : "Off. Turned on, it may file what it finds as draft workflow items — nothing starts until you do.";
+  box.appendChild(explain);
+  for (const it of proposals) {
+    const row = keeperEl("div", "keeper-proposal");
+    row.appendChild(keeperEl("span", "keeper-proposal-title", it.meta.title || it.slug));
+    row.appendChild(keeperEl("span", `wf-chip wf-${it.meta.status}`, it.meta.status));
+    row.appendChild(keeperEl("span", "hint", `${it.project}`));
+    const open = keeperEl("button", "", "Open");
+    open.onclick = () => openWorkflowTab(it);
+    row.appendChild(open);
+    box.appendChild(row);
   }
   return box;
 }
 
 /// A keeper's webhook: its address and its secret, which is copied to the
 /// clipboard by the backend and never shown here.
+/// How a session calls this keeper: the command, with clash's own path.
+function keeperCliRow(card) {
+  const row = keeperEl("div", "keeper-hook");
+  const text = keeperEl("span", "hint", "Sessions call it with: …");
+  row.appendChild(text);
+  let example = "";
+  invoke("keeper_cli_hint", { id: card.id })
+    .then((h) => {
+      example = h.example;
+      text.textContent = `Sessions call it with: ${h.example}`;
+    })
+    .catch(() => {});
+  const b = keeperEl("button", "", "Copy command");
+  b.title = "Agents know it through the clash-keepers skill; paste it into any other terminal";
+  b.onclick = () => {
+    if (!example) return;
+    copyText(example);
+    flashToast("Command copied");
+  };
+  row.appendChild(b);
+  return row;
+}
+
 function keeperHookRow(card, settings) {
   const row = document.createElement("div");
   row.className = "keeper-hook";
@@ -8652,27 +9234,6 @@ function keeperHookRow(card, settings) {
   return row;
 }
 
-/// Slack tokens: write-only — a field left empty keeps the stored token.
-async function keeperSlackFlow(settings) {
-  const app = await uiTextPrompt(
-    `Slack app-level token (xapp-…, scope connections:write) — ${settings.slackAppSet ? "set; leave empty to keep it" : "not set"}. ` +
-      "Socket Mode: the app connects out, nothing needs a public address.",
-    "",
-    "Next"
-  );
-  if (app === null) return;
-  const bot = await uiTextPrompt(
-    `Slack bot token (xoxb-…, scopes app_mentions:read, im:history, chat:write) — ${settings.slackBotSet ? "set; leave empty to keep it" : "not set"}`,
-    "",
-    "Save"
-  );
-  if (bot === null) return;
-  const patch = {};
-  if (app.trim()) patch.slackAppToken = app.trim();
-  if (bot.trim()) patch.slackBotToken = bot.trim();
-  if (Object.keys(patch).length) await setKeeperSettings(patch);
-}
-
 async function callKeeperFlow(card) {
   const text = await uiTextPrompt(`Call ${card.name} — what should it do?`, "", "Call");
   if (!text || !text.trim()) return;
@@ -8680,24 +9241,6 @@ async function callKeeperFlow(card) {
     await invoke("call_keeper", { id: card.id, text });
     flashToast(`${card.name} will get it at its next prompt`);
     refreshSessions();
-  } catch (e) {
-    uiAlert(`${e}`);
-  }
-}
-
-async function editKeeperFile(card, file) {
-  let text;
-  try {
-    text = await invoke("read_keeper_file", { id: card.id, file });
-  } catch (e) {
-    return uiAlert(`${e}`);
-  }
-  const label = file === "charter.md" ? "charter" : "notebook";
-  const next = await uiTextPrompt(`${card.name} — ${label} (${card.home}/${file})`, text, "Save");
-  if (next === null || next === text) return;
-  try {
-    await invoke("write_keeper_file", { id: card.id, file, text: next });
-    flashToast(`${label} saved`);
   } catch (e) {
     uiAlert(`${e}`);
   }
@@ -8719,6 +9262,13 @@ async function removeKeeperFlow(card, view) {
   refreshSessions();
 }
 
+let keeperHarness = null;
+/// Per agent CLI: installed, models, what each autonomy level becomes.
+async function keeperHarnessOptions() {
+  if (!keeperHarness) keeperHarness = await invoke("keeper_harness_options");
+  return keeperHarness;
+}
+
 async function newKeeperFlow() {
   const pick = await uiChoice({
     message: "New keeper — start from",
@@ -8730,136 +9280,49 @@ async function newKeeperFlow() {
     keeper: {
       id: "",
       name: t.name,
-      agent: "claude",
+      agent: "",
       cwd: "",
-      permission: t.permission,
+      autonomy: t.autonomy || "",
       propose: !!t.propose,
+      about: t.about || "",
+      accepts: t.accepts || [],
+      tell: t.tell || "",
       wakes: t.wakes.map((w) => ({ ...w, enabled: true })),
     },
   });
 }
 
-/// The keeper editor: one dialog, its wakes as rows (drafts in keepers.js).
-function editKeeperFlow(view) {
-  const k = view.keeper;
-  const drafts = (k.wakes || []).map(wakeDraft);
+/// A row of buttons, one lit: `items` = [{ id, label, title, disabled }].
+function keeperSegmented(items, value, onPick) {
+  const seg = keeperEl("div", "keeper-seg");
+  for (const it of items) {
+    const b = keeperEl("button", "keeper-seg-btn" + (it.id === value ? " on" : ""), it.label);
+    b.type = "button";
+    b.title = it.title || "";
+    b.disabled = !!it.disabled;
+    b.onclick = () => {
+      for (const x of seg.children) x.classList.toggle("on", x === b);
+      onPick(it.id);
+    };
+    seg.appendChild(b);
+  }
+  return seg;
+}
+
+/// A dialog shell shared by the editors: returns its parts and `close`.
+function keeperDialog(titleText, wide = true) {
   const backdrop = document.createElement("div");
   backdrop.className = "dialog-backdrop";
-  const box = document.createElement("div");
-  box.className = "dialog-box keeper-dialog";
-  const title = document.createElement("p");
-  title.textContent = k.id ? `Edit ${k.name}` : "New keeper";
-  box.appendChild(title);
-
-  const field = (label, el) => {
-    const l = document.createElement("label");
-    l.className = "keeper-field";
-    const t = document.createElement("span");
-    t.textContent = label;
-    l.appendChild(t);
-    l.appendChild(el);
-    box.appendChild(l);
-    return el;
-  };
-  const input = (value, placeholder = "") => {
-    const i = document.createElement("input");
-    i.type = "text";
-    i.value = value || "";
-    i.placeholder = placeholder;
-    i.spellcheck = false;
-    return i;
-  };
-  const select = (options, value) => {
-    const s = document.createElement("select");
-    for (const o of options) s.add(new Option(o.label, o.id, false, o.id === value));
-    return s;
-  };
-  const name = field("Name", input(k.name, "CI watcher"));
-  const cwdRow = document.createElement("div");
-  cwdRow.className = "input-with-btn";
-  const cwd = input(k.cwd, "/path/to/folder");
-  cwdRow.appendChild(cwd);
-  const browse = document.createElement("button");
-  browse.type = "button";
-  browse.className = "icon-btn";
-  browse.title = "Browse for a folder";
-  browse.innerHTML = svgIcon("folder", 14);
-  browse.onclick = async () => {
-    const picked = await pickDirectory(cwd.value, "Where the keeper works");
-    if (picked) cwd.value = picked;
-  };
-  cwdRow.appendChild(browse);
-  field("Works in", cwdRow);
-  const agent = field(
-    "Agent",
-    select(
-      [
-        { id: "claude", label: "Claude Code" },
-        { id: "omp", label: "OMP" },
-        { id: "hermes", label: "Hermes" },
-      ],
-      k.agent || "claude"
-    )
-  );
-  const model = field("Model", input(k.model, "the agent's default"));
-  const permission = field("Tools", select(KEEPER_PERMISSIONS, k.permission || "ask"));
-  permission.title = "Claude Code's permission mode for this keeper. A tool it must ask for shows as “waiting for you”.";
-  const daily = field("Calls a day", input(k.dailyCalls ? String(k.dailyCalls) : "", "the setting's"));
-  const reportRow = document.createElement("div");
-  reportRow.className = "input-with-btn";
-  const report = select(reportChoices(k.report), k.report || "");
-  report.add(new Option("A Slack channel…", "slack:"));
-  const slackCh = input(k.report && k.report.startsWith("slack:") ? k.report.slice(6) : "", "C012AB3CD");
-  slackCh.title = "The Slack channel id replies go to (the app must be in it)";
-  const reportValue = () => String(report.value || "");
-  const syncReport = () => slackCh.classList.toggle("hidden", !reportValue().startsWith("slack:"));
-  report.onchange = syncReport;
-  reportRow.append(report, slackCh);
-  syncReport();
-  field("Replies go to", reportRow).title =
-    "For calls nothing outside asked: scheduled, signals, yours. A GitHub, tracker or Slack request is always answered where it was asked.";
-  const proposeRow = document.createElement("label");
-  proposeRow.className = "setting-check";
-  proposeRow.innerHTML = `<input type="checkbox" ${k.propose ? "checked" : ""}/> May propose workflow items — clash files them as drafts; nothing starts until you do`;
-  box.appendChild(proposeRow);
-
-  const wakesHead = document.createElement("p");
-  wakesHead.className = "keeper-wakes-head";
-  wakesHead.textContent = "Wakes";
-  box.appendChild(wakesHead);
-  const wakesBox = document.createElement("div");
-  wakesBox.className = "keeper-wake-list";
-  box.appendChild(wakesBox);
-  const paintWakes = () => {
-    wakesBox.innerHTML = "";
-    if (!drafts.length) wakesBox.innerHTML = "<p class='hint'>None — it works only when you call it.</p>";
-    drafts.forEach((d, i) => wakesBox.appendChild(wakeEditor(d, () => {
-      drafts.splice(i, 1);
-      paintWakes();
-    }, paintWakes)));
-  };
-  paintWakes();
-  const addWake = document.createElement("button");
-  addWake.type = "button";
-  addWake.textContent = "＋ Add a wake";
-  addWake.onclick = () => {
-    drafts.push(wakeDraft(null));
-    paintWakes();
-  };
-  box.appendChild(addWake);
-
-  const err = document.createElement("p");
-  err.className = "keeper-error hidden";
+  const box = keeperEl("div", "dialog-box keeper-dialog" + (wide ? " wide" : ""));
+  box.appendChild(keeperEl("p", "keeper-dialog-title", titleText));
+  const body = keeperEl("div", "keeper-dialog-body");
+  box.appendChild(body);
+  const err = keeperEl("p", "keeper-error hidden");
   box.appendChild(err);
-  const actions = document.createElement("div");
-  actions.className = "modal-actions";
-  const cancel = document.createElement("button");
-  cancel.textContent = "Cancel";
-  const save = document.createElement("button");
-  save.className = "primary";
-  save.textContent = k.id ? "Save" : "Create";
-  actions.appendChild(cancel);
-  actions.appendChild(save);
+  const actions = keeperEl("div", "modal-actions");
+  const cancel = keeperEl("button", "", "Cancel");
+  const save = keeperEl("button", "primary", "Save");
+  actions.append(cancel, save);
   box.appendChild(actions);
   backdrop.appendChild(box);
   hideBrowserWebviews();
@@ -8874,52 +9337,350 @@ function editKeeperFlow(view) {
     e.stopPropagation();
     if (e.key === "Escape") close();
   });
-  save.onclick = () =>
-    busyButton(save, async () => {
-      const wakes = [];
-      for (const d of drafts) {
-        const out = wakeFromDraft(d);
-        if (out.error) {
-          err.textContent = out.error;
-          err.classList.remove("hidden");
-          return;
-        }
-        wakes.push(out.wake);
-      }
-      const limit = daily.value.trim() ? Number(daily.value) : 0;
-      try {
-        const saved = await invoke("save_keeper", {
-          keeper: {
-            ...k,
-            name: name.value,
-            cwd: cwd.value,
-            agent: agent.value,
-            model: model.value,
-            permission: permission.value,
-            dailyCalls: Number.isInteger(limit) && limit > 0 ? limit : 0,
-            report: reportValue().startsWith("slack:") ? `slack:${slackCh.value.trim()}` : reportValue(),
-            propose: proposeRow.querySelector("input").checked,
-            wakes,
-          },
-        });
-        close();
-        flashToast(k.id ? `${saved.name} saved` : `${saved.name} created — edit its charter to say what it may do`);
-        syncKeepersView();
-      } catch (e) {
-        err.textContent = `${e}`;
-        err.classList.remove("hidden");
-      }
-    });
-  setTimeout(() => name.focus(), 0);
+  const fail = (msg) => {
+    err.textContent = msg;
+    err.classList.remove("hidden");
+  };
+  return { box, body, actions, save, close, fail };
 }
 
-/// One wake row of the editor. `repaint` redraws the list (a kind change
-/// swaps the fields shown).
-function wakeEditor(d, remove, repaint) {
-  const row = document.createElement("div");
-  row.className = "keeper-wake-edit";
-  const line = document.createElement("div");
-  line.className = "keeper-wake-line";
+function keeperSection(parent, title, hint) {
+  const sec = keeperEl("div", "keeper-form-section");
+  const head = keeperEl("div", "keeper-form-head");
+  head.appendChild(keeperEl("b", "", title));
+  if (hint) head.appendChild(keeperEl("span", "hint", hint));
+  sec.appendChild(head);
+  parent.appendChild(sec);
+  return sec;
+}
+
+function keeperField(parent, label, control, hint) {
+  const l = keeperEl("label", "keeper-field");
+  l.appendChild(keeperEl("span", "keeper-field-label", label));
+  l.appendChild(control);
+  if (hint) l.appendChild(keeperEl("span", "keeper-field-hint hint", hint));
+  parent.appendChild(l);
+  return control;
+}
+
+/// The keeper editor: who, which agent and how freely, limits and outputs,
+/// and its wakes. Every value that must be exact is a choice, and the
+/// choices are the selected agent CLI's.
+async function editKeeperFlow(view, opts = {}) {
+  let harness;
+  try {
+    harness = await keeperHarnessOptions();
+  } catch (e) {
+    return uiAlert(`${e}`);
+  }
+  const settings = state.keeperSettings || (await invoke("get_keeper_settings"));
+  const k = view.keeper;
+  const firstInstalled = (harness.find((h) => h.installed) || harness[0]).agent;
+  const form = {
+    name: k.name || "",
+    cwd: k.cwd || "",
+    agent: k.agent || firstInstalled,
+    model: k.model || "",
+    autonomy: k.autonomy || k.permission || "",
+    dailyCalls: k.dailyCalls || 0,
+    report: k.report || "",
+    propose: !!k.propose,
+    about: k.about || "",
+    accepts: [...(k.accepts || [])],
+    tell: k.tell || "",
+    mayStart: !!k.mayStart,
+    startsPerDay: k.startsPerDay || 0,
+  };
+  const optsFor = () => harness.find((h) => h.agent === form.agent) || harness[0];
+  if (!form.autonomy) form.autonomy = optsFor().defaultAutonomy;
+  form.autonomy = autonomyOf({ autonomy: form.autonomy });
+  const drafts = (k.wakes || []).map(wakeDraft);
+  const d = keeperDialog(k.id ? `Edit ${k.name}` : "New keeper");
+  d.save.textContent = k.id ? "Save" : "Create";
+
+  const who = keeperSection(d.body, "Who", "the charter is written from the name — edit it after");
+  const name = keeperField(who, "Name", Object.assign(document.createElement("input"), { type: "text", value: form.name, placeholder: "CI watcher", spellcheck: false }));
+  name.oninput = () => (form.name = name.value);
+  const cwdRow = keeperEl("div", "input-with-btn");
+  const cwd = Object.assign(document.createElement("input"), { type: "text", value: form.cwd, placeholder: "the folder it works in", spellcheck: false });
+  cwd.oninput = () => (form.cwd = cwd.value);
+  const browse = keeperEl("button", "icon-btn");
+  browse.type = "button";
+  browse.title = "Choose a folder";
+  browse.innerHTML = svgIcon("folder", 14);
+  browse.onclick = async () => {
+    const picked = await pickDirectory(cwd.value, "Where the keeper works");
+    if (picked) {
+      cwd.value = picked;
+      form.cwd = picked;
+    }
+  };
+  cwdRow.append(cwd, browse);
+  keeperField(who, "Works in", cwdRow);
+
+  const harnessSec = keeperSection(d.body, "Agent", "what runs it, and how freely");
+  const agentSlot = keeperEl("div");
+  const modelSlot = keeperEl("div");
+  const autoSlot = keeperEl("div");
+  harnessSec.append(agentSlot, modelSlot, autoSlot);
+  const paintHarness = () => {
+    const o = optsFor();
+    agentSlot.innerHTML = "";
+    keeperField(
+      agentSlot,
+      "Agent CLI",
+      keeperSegmented(
+        harness.map((h) => ({ id: h.agent, label: h.label, disabled: !h.installed && h.agent !== form.agent, title: h.installed ? "" : `${h.label} is not installed on this machine` })),
+        form.agent,
+        (id) => {
+          form.agent = id;
+          if (!optsFor().models.some((m) => m.value === form.model)) form.model = "";
+          paintHarness();
+        }
+      )
+    );
+    modelSlot.innerHTML = "";
+    const model = document.createElement("select");
+    const models = o.models.some((m) => m.value === form.model) ? o.models : [...o.models, { value: form.model, label: `${form.model} (now)`, detail: "" }];
+    for (const m of models) {
+      const opt = new Option(m.label, m.value, false, m.value === form.model);
+      opt.title = m.detail || "";
+      model.add(opt);
+    }
+    model.onchange = () => (form.model = model.value);
+    keeperField(modelSlot, "Model", model, "the models clash offers for this agent");
+    autoSlot.innerHTML = "";
+    const native = keeperEl("div", "keeper-native");
+    const showNative = () => {
+      const a = o.autonomy.find((x) => x.level === form.autonomy) || o.autonomy[0];
+      native.innerHTML = "";
+      native.appendChild(keeperEl("span", "", a.detail));
+      const code = keeperEl("code", a.exact ? "" : "approx", a.exact ? `${o.label}: ${a.native}` : `≈ ${o.label} has no exact match — runs ${a.native}`);
+      native.appendChild(code);
+    };
+    keeperField(
+      autoSlot,
+      "Autonomy",
+      keeperSegmented(
+        o.autonomy.map((a) => ({
+          id: a.level,
+          label: `${a.label}${a.exact ? "" : " ≈"}${a.level === o.defaultAutonomy ? " ★" : ""}`,
+          title: `${a.detail}\n${a.exact ? "" : "≈ nearest safer mode: "}${a.native}${a.level === o.defaultAutonomy ? "\n★ the default for this agent" : ""}`,
+        })),
+        form.autonomy,
+        (id) => {
+          form.autonomy = id;
+          showNative();
+        }
+      )
+    );
+    autoSlot.appendChild(native);
+    showNative();
+  };
+  paintHarness();
+
+  const out = keeperSection(d.body, "Limits and work", "");
+  const limit = keeperPresetSelect(DAILY_LIMITS, form.dailyCalls, (n) => (n ? `${n} a day` : `the shared limit (${settings.dailyCalls} a day)`), (n) => (form.dailyCalls = n));
+  keeperField(out, "Calls", limit);
+  const reportSel = document.createElement("select");
+  const reportChoices = keeperReportChoices(settings, form.report);
+  const isSlackChannel = (r) => String(r || "").startsWith("slack:") && r !== "slack:webhook";
+  const reportNow = reportChoices.some((c) => c.id === form.report) ? form.report : isSlackChannel(form.report) ? form.report : "";
+  for (const c of reportChoices) {
+    const opt = new Option(c.label + (c.disabled ? " — not set up" : ""), c.id, false, c.id === reportNow);
+    opt.disabled = !!c.disabled;
+    opt.title = c.title || "";
+    reportSel.add(opt);
+  }
+  const slackCh = Object.assign(document.createElement("input"), {
+    type: "text",
+    placeholder: "channel, e.g. team-ci",
+    value: isSlackChannel(form.report) ? form.report.slice(6) : "",
+    spellcheck: false,
+  });
+  const reportRow = keeperEl("div", "input-with-btn");
+  reportRow.append(reportSel, slackCh);
+  const syncReport = () => slackCh.classList.toggle("hidden", !isSlackChannel(reportSel.value));
+  reportSel.onchange = syncReport;
+  syncReport();
+  keeperField(out, "Replies go to", reportRow, "for calls nobody outside asked; a GitHub, tracker or Slack request is answered where it was asked");
+  const propose = keeperEl("label", "keeper-propose");
+  propose.innerHTML =
+    `<input type="checkbox" ${form.propose ? "checked" : ""}/>` +
+    "<span><b>Can suggest work</b> — when it finds something worth doing, it files a workflow item. " +
+    "clash creates it as a <i>draft</i> marked “proposed by” this keeper and starts nothing; you read it, then start or remove it. " +
+    "At most 5 a day, listed under Workflows and on its page.</span>";
+  propose.querySelector("input").onchange = (e) => (form.propose = e.target.checked);
+  out.appendChild(propose);
+
+  const bus = keeperSection(d.body, "Sessions", "other sessions calling it, and what it may do to them");
+  const about = keeperField(
+    bus,
+    "About",
+    Object.assign(document.createElement("input"), { type: "text", value: form.about, maxLength: 200, placeholder: "what it is for — sessions read this before calling it", spellcheck: true })
+  );
+  about.oninput = () => (form.about = about.value);
+  const accepts = keeperEl("span", "keeper-days");
+  for (const a of KEEPER_ACCEPTS) {
+    const b = keeperEl("button", "keeper-day" + (form.accepts.includes(a.id) ? " on" : ""), a.label);
+    b.type = "button";
+    b.title = a.detail;
+    b.onclick = () => {
+      form.accepts = form.accepts.includes(a.id) ? form.accepts.filter((x) => x !== a.id) : [...form.accepts, a.id];
+      b.classList.toggle("on", form.accepts.includes(a.id));
+    };
+    accepts.appendChild(b);
+  }
+  keeperField(bus, "Can be called by", accepts, "you always can; these run `clash keeper call` from their session, and the answer goes back to them");
+  const tellHint = keeperEl("span", "");
+  const tellSeg = keeperSegmented(
+    KEEPER_TELL.map((t) => ({ id: t.id, label: t.label, title: t.detail })),
+    form.tell,
+    (id) => {
+      form.tell = id;
+      tellHint.textContent = KEEPER_TELL.find((t) => t.id === id).detail;
+    }
+  );
+  tellHint.textContent = KEEPER_TELL.find((t) => t.id === form.tell).detail;
+  keeperField(bus, "May tell", tellSeg);
+  const tellBox = keeperEl("div", "keeper-native");
+  tellBox.appendChild(tellHint);
+  bus.appendChild(tellBox);
+  const startRow = keeperEl("div", "keeper-start-row");
+  const startOn = keeperEl("label", "keeper-propose");
+  startOn.innerHTML =
+    `<input type="checkbox" ${form.mayStart ? "checked" : ""}/>` +
+    "<span><b>May start sessions</b> — with its agent and model, never freer than <i>Auto</i>; they appear under it in the sidebar and approve nothing.</span>";
+  const starts = keeperPresetSelect(STARTS_PRESETS, form.startsPerDay || 3, (n) => `at most ${n} a day`, (n) => (form.startsPerDay = n));
+  starts.disabled = !form.mayStart;
+  startOn.querySelector("input").onchange = (e) => {
+    form.mayStart = e.target.checked;
+    starts.disabled = !form.mayStart;
+  };
+  startRow.append(startOn, starts);
+  bus.appendChild(startRow);
+
+  const wakesSec = keeperSection(d.body, "Wakes", "you can always call it yourself");
+  const wakesBox = keeperEl("div", "keeper-wake-list");
+  wakesSec.appendChild(wakesBox);
+  const paintWakes = () => {
+    wakesBox.innerHTML = "";
+    if (!drafts.length) wakesBox.appendChild(keeperEl("p", "hint", "None — it works only when called."));
+    drafts.forEach((dr, i) =>
+      wakesBox.appendChild(
+        wakeEditor(
+          dr,
+          () => {
+            drafts.splice(i, 1);
+            paintWakes();
+          },
+          paintWakes,
+          settings
+        )
+      )
+    );
+  };
+  paintWakes();
+  const addWake = keeperEl("button", "", "＋ Add a wake");
+  addWake.type = "button";
+  addWake.onclick = () => {
+    drafts.push(wakeDraft(null));
+    paintWakes();
+  };
+  wakesSec.appendChild(addWake);
+
+  d.save.onclick = () =>
+    busyButton(d.save, async () => {
+      const wakes = [];
+      for (const dr of drafts) {
+        const r = wakeFromDraft(dr);
+        if (r.error) return d.fail(r.error);
+        wakes.push(r.wake);
+      }
+      let report = reportSel.value;
+      if (isSlackChannel(report)) {
+        const ch = slackCh.value.trim().replace(/^#/, "");
+        if (!/^[A-Za-z0-9._-]{1,80}$/.test(ch)) return d.fail("Name the Slack channel its replies go to");
+        report = `slack:${ch}`;
+      }
+      try {
+        const saved = await invoke("save_keeper", {
+          keeper: { ...k, name: form.name, cwd: form.cwd, agent: form.agent, model: form.model, autonomy: form.autonomy, dailyCalls: form.dailyCalls, report, propose: form.propose,
+            about: form.about, accepts: form.accepts, tell: form.tell, mayStart: form.mayStart, startsPerDay: form.mayStart ? form.startsPerDay || 3 : form.startsPerDay, wakes },
+        });
+        d.close();
+        flashToast(k.id ? `${saved.name} saved` : `${saved.name} created — its charter says what it may do`);
+        await syncKeepersView();
+        if (!k.id) openKeeperTab(saved.id);
+      } catch (e) {
+        d.fail(`${e}`);
+      }
+    });
+  const focus = opts.focus === "harness" ? autoSlot.querySelector(".keeper-seg-btn.on") : opts.focus === "bus" ? about : name;
+  if (opts.focus === "bus") setTimeout(() => bus.scrollIntoView({ block: "start" }), 0);
+  setTimeout(() => focus && focus.focus(), 0);
+}
+
+/// Edit (or add, `index` -1) one wake from the keeper's page.
+async function editOneWake(view, index) {
+  const settings = state.keeperSettings || {};
+  const k = view.keeper;
+  const draft = wakeDraft(index >= 0 ? k.wakes[index] : null);
+  const d = keeperDialog(index >= 0 ? `${k.name} — wake` : `${k.name} — new wake`);
+  const slot = keeperEl("div");
+  d.body.appendChild(slot);
+  const paint = () => {
+    slot.innerHTML = "";
+    slot.appendChild(wakeEditor(draft, null, paint, settings));
+  };
+  paint();
+  if (index >= 0) {
+    const del = keeperEl("button", "danger", "Remove this wake");
+    del.onclick = async () => {
+      d.close();
+      await saveKeeperPatch(view, { wakes: k.wakes.filter((_, i) => i !== index) }, "Wake removed");
+    };
+    d.actions.insertBefore(del, d.actions.firstChild);
+  }
+  d.save.onclick = () =>
+    busyButton(d.save, async () => {
+      const r = wakeFromDraft(draft);
+      if (r.error) return d.fail(r.error);
+      const wakes = index >= 0 ? k.wakes.map((w, i) => (i === index ? r.wake : w)) : [...k.wakes, r.wake];
+      d.close();
+      await saveKeeperPatch(view, { wakes });
+    });
+}
+
+/// Workflow projects and items, for the signal wake's pickers.
+function keeperWorkflowScopes() {
+  const projects = [...new Set((state.workflows || []).map((i) => i.project))].sort();
+  return { projects, items: (p) => (state.workflows || []).filter((i) => i.project === p) };
+}
+
+/// owner/repo of every repository a workflow PR lives in, for suggestions.
+function keeperKnownRepos() {
+  const out = new Set();
+  for (const it of state.workflows || []) {
+    for (const pr of [it.meta.pr, ...(it.meta.linkedPrs || [])]) {
+      const m = /github\.com\/([^/]+\/[^/]+)\/pull\//.exec((pr && pr.url) || "");
+      if (m) out.add(m[1]);
+    }
+  }
+  return [...out].sort();
+}
+
+/// Folders sessions work in, for a hook wake's "under…" choice.
+function keeperKnownFolders() {
+  const out = new Set();
+  for (const s of state.sessions || []) if (s.cwd && !s.keeper) out.add(s.cwd.replace(/\/+$/, ""));
+  return [...out].sort().slice(0, 15);
+}
+
+/// One wake row. `repaint` redraws (a kind change swaps the fields).
+function wakeEditor(d, remove, repaint, settings = {}) {
+  const row = keeperEl("div", "keeper-wake-edit");
+  const line = keeperEl("div", "keeper-wake-line");
   const kind = document.createElement("select");
   for (const k of KEEPER_KINDS) kind.add(new Option(k.label, k.id, false, k.id === d.kind));
   kind.onchange = () => {
@@ -8927,124 +9688,153 @@ function wakeEditor(d, remove, repaint) {
     repaint();
   };
   line.appendChild(kind);
+  const sel = (options, value, onChange, title = "") => {
+    const s = document.createElement("select");
+    for (const [v, label] of options) s.add(new Option(label, v, false, v === value));
+    s.title = title;
+    s.onchange = () => onChange(s.value);
+    line.appendChild(s);
+    return s;
+  };
+  const text = (value, placeholder, onInput, title = "", list = null) => {
+    const i = Object.assign(document.createElement("input"), { type: "text", value: value || "", placeholder, spellcheck: false, title });
+    if (list) {
+      const id = `keeper-dl-${Math.random().toString(36).slice(2)}`;
+      const dl = document.createElement("datalist");
+      dl.id = id;
+      for (const v of list) dl.appendChild(new Option(v, v));
+      line.appendChild(dl);
+      i.setAttribute("list", id);
+    }
+    i.oninput = () => onInput(i.value);
+    line.appendChild(i);
+    return i;
+  };
   if (d.kind === "daily") {
-    const at = document.createElement("input");
-    at.type = "time";
-    at.value = d.at;
+    const at = Object.assign(document.createElement("input"), { type: "time", value: d.at });
     at.onchange = () => (d.at = at.value);
     line.appendChild(at);
-    for (const day of KEEPER_DAYS) {
-      const b = document.createElement("button");
-      b.type = "button";
-      b.className = "keeper-day" + (d.days.includes(day) ? " on" : "");
-      b.textContent = day;
-      b.onclick = () => {
-        d.days = d.days.includes(day) ? d.days.filter((x) => x !== day) : [...d.days, day];
-        b.classList.toggle("on");
-      };
-      line.appendChild(b);
-    }
-  } else if (d.kind === "every") {
-    const m = document.createElement("input");
-    m.type = "number";
-    m.min = "5";
-    m.max = "1440";
-    m.value = String(d.minutes);
-    m.onchange = () => (d.minutes = Number(m.value));
-    line.appendChild(m);
-    const unit = document.createElement("span");
-    unit.textContent = "minutes";
-    line.appendChild(unit);
-  } else if (d.kind === "signal") {
-    const sig = document.createElement("select");
-    for (const s of KEEPER_SIGNALS) sig.add(new Option(s.label, s.id, false, s.id === d.signal));
-    sig.onchange = () => (d.signal = sig.value);
-    line.appendChild(sig);
-    const proj = document.createElement("input");
-    proj.type = "text";
-    proj.placeholder = "any project";
-    proj.value = d.item ? "" : d.project;
-    proj.disabled = !!d.item;
-    proj.title = "Only items of this workflow project (empty = all)";
-    proj.oninput = () => (d.project = proj.value);
-    line.appendChild(proj);
-    const item = document.createElement("input");
-    item.type = "text";
-    item.placeholder = "any item";
-    item.value = d.item;
-    item.title = "Only this workflow item, as <project>/<slug> (an item's ◉ Keepers… sets it for you)";
-    item.oninput = () => {
-      d.item = item.value;
-      proj.disabled = !!item.value.trim();
+    const days = keeperEl("span", "keeper-days");
+    const paintDays = () => {
+      days.innerHTML = "";
+      for (const day of KEEPER_DAYS) {
+        const b = keeperEl("button", "keeper-day" + (d.days.includes(day) ? " on" : ""), day);
+        b.type = "button";
+        b.onclick = () => {
+          d.days = d.days.includes(day) ? d.days.filter((x) => x !== day) : [...d.days, day];
+          paintDays();
+        };
+        days.appendChild(b);
+      }
+      for (const [label, set] of [["weekdays", KEEPER_DAYS.slice(0, 5)], ["every day", KEEPER_DAYS]]) {
+        const b = keeperEl("button", "keeper-day preset", label);
+        b.type = "button";
+        b.onclick = () => {
+          d.days = [...set];
+          paintDays();
+        };
+        days.appendChild(b);
+      }
     };
-    line.appendChild(item);
+    paintDays();
+    line.appendChild(days);
+  } else if (d.kind === "every") {
+    const values = EVERY_PRESETS.includes(Number(d.minutes)) ? EVERY_PRESETS : [...EVERY_PRESETS, Number(d.minutes)].sort((a, b) => a - b);
+    sel(values.map((m) => [String(m), `every ${minutesLabel(m)}`]), String(d.minutes), (v) => (d.minutes = Number(v)));
+  } else if (d.kind === "signal") {
+    sel(KEEPER_SIGNALS.map((s) => [s.id, s.label]), d.signal, (v) => {
+      d.signal = v;
+      if (v === "session-errored") d.item = "";
+      repaint();
+    });
+    if (d.signal !== "session-errored") {
+      const scopes = keeperWorkflowScopes();
+      const projects = scopes.projects.includes(d.project) || !d.project ? scopes.projects : [...scopes.projects, d.project];
+      sel([["", "any project"], ...projects.map((p) => [p, p])], d.project, (v) => {
+        d.project = v;
+        d.item = "";
+        repaint();
+      }, "Only items of this workflow project");
+      if (d.project) {
+        const items = scopes.items(d.project).map((i) => [`${i.project}/${i.slug}`, i.meta.title || i.slug]);
+        if (d.item && !items.some(([v]) => v === d.item)) items.push([d.item, d.item]);
+        sel([["", "any item"], ...items], d.item, (v) => (d.item = v), "Only this item");
+      }
+    }
   } else if (d.kind === "github") {
-    const repos = document.createElement("input");
-    repos.type = "text";
-    repos.placeholder = "owner/repo, owner/other";
-    repos.value = d.repos;
-    repos.title = "Comments saying /keeper <this keeper's id> on issues and PRs here wake it";
-    repos.oninput = () => (d.repos = repos.value);
-    line.appendChild(repos);
-    const from = document.createElement("input");
-    from.type = "text";
-    from.placeholder = "only you";
-    from.value = d.from;
-    from.title = "GitHub logins who may call it (empty = only the account gh is signed in as)";
-    from.oninput = () => (d.from = from.value);
-    line.appendChild(from);
+    text(d.repos, "owner/repo, owner/other", (v) => (d.repos = v), "Comments saying /keeper <its id> on issues and PRs here wake it", keeperKnownRepos());
+    text(d.from, "only you", (v) => (d.from = v), "GitHub logins who may call it (empty = only the account gh is signed in as)");
   } else if (d.kind === "tracker") {
-    const tracker = document.createElement("select");
-    for (const [id, label] of [["linear", "Linear"], ["jira", "Jira"]]) tracker.add(new Option(label, id, false, id === d.tracker));
-    tracker.onchange = () => (d.tracker = tracker.value);
-    line.appendChild(tracker);
-    const label = document.createElement("input");
-    label.type = "text";
-    label.placeholder = "label";
-    label.value = d.label;
-    label.title = "An issue that newly carries this label wakes it; the reply goes on the issue";
-    label.oninput = () => (d.label = label.value);
-    line.appendChild(label);
+    const trackers = settings.trackers || [];
+    const names = { linear: "Linear", jira: "Jira" };
+    if (!trackers.length) {
+      line.appendChild(keeperEl("span", "keeper-error-inline", "No tracker is set up — Settings → Trackers & sharing"));
+    } else {
+      if (!trackers.includes(d.tracker)) d.tracker = trackers[0];
+      sel(trackers.map((t) => [t, names[t] || t]), d.tracker, (v) => (d.tracker = v));
+      text(d.label, "label", (v) => (d.label = v), "An issue that newly carries this label wakes it; the reply goes on the issue");
+    }
   } else if (d.kind === "slack") {
-    const from = document.createElement("input");
-    from.type = "text";
-    from.placeholder = "U012AB3CD, …";
-    from.value = d.from;
-    from.title = "Slack user ids who may call it (required) — Slack profile → ⋯ → Copy member ID";
-    from.oninput = () => (d.from = from.value);
-    line.appendChild(from);
-    const ch = document.createElement("input");
-    ch.type = "text";
-    ch.placeholder = "any channel, and DMs";
-    ch.value = d.channels;
-    ch.title = "Channel ids it answers in (empty = any channel the app is in, and direct messages)";
-    ch.oninput = () => (d.channels = ch.value);
-    line.appendChild(ch);
+    text(d.channels, "channels: team-ci, releases", (v) => (d.channels = v), "The channels it reads with its own Slack tools");
+    text(d.from, "anyone", (v) => (d.from = v), "Only messages from these people (names as Slack shows them); empty = anyone mentioning it");
+    const values = SLACK_PRESETS.includes(Number(d.every)) ? SLACK_PRESETS : [...SLACK_PRESETS, Number(d.every)].sort((a, b) => a - b);
+    sel(values.map((m) => [String(m), `every ${minutesLabel(m)}`]), String(d.every), (v) => (d.every = Number(v)));
+  } else if (d.kind === "hook") {
+    sel(KEEPER_HOOK_EVENTS.map((e) => [e.id, `a session ${e.label}`]), d.event, (v) => {
+      d.event = v;
+      if (v !== "tool-failed") d.tool = "";
+      repaint();
+    });
+    if (d.event === "tool-failed") sel(HOOK_TOOLS.map((t) => [t, t ? `${t} fails` : "any tool"]), d.tool, (v) => (d.tool = v), "Only when this tool fails");
+    const folders = keeperKnownFolders();
+    if (d.cwd && !folders.includes(d.cwd)) folders.push(d.cwd);
+    sel(
+      [["", "anywhere"], ...folders.map((f) => [f, `under ${f.replace(/^\/Users\/[^/]+/, "~")}`]), ["__pick", "Choose a folder…"]],
+      d.cwd,
+      async (v) => {
+        if (v === "__pick") {
+          const picked = await pickDirectory(d.cwd, "Sessions working under this folder");
+          if (picked) d.cwd = picked.replace(/\/+$/, "");
+          repaint();
+        } else d.cwd = v;
+      },
+      "Only sessions working under this folder"
+    );
   } else {
-    const hint = document.createElement("span");
-    hint.className = "hint";
-    hint.textContent = "a signed POST to its address — see its card once saved";
-    line.appendChild(hint);
+    line.appendChild(keeperEl("span", "hint", settings.remoteOn ? "a signed POST to its address — on its page once saved" : "needs Settings → Remote on to be reachable"));
   }
-  const on = document.createElement("label");
-  on.className = "setting-check";
-  on.innerHTML = `<input type="checkbox" ${d.enabled ? "checked" : ""}/> on`;
+  const on = keeperEl("label", "keeper-switch mini");
+  on.title = "On / off";
+  on.innerHTML = `<input type="checkbox" ${d.enabled ? "checked" : ""}/><span class="keeper-switch-track"></span>`;
   on.querySelector("input").onchange = (e) => (d.enabled = e.target.checked);
   line.appendChild(on);
-  const x = document.createElement("button");
-  x.type = "button";
-  x.className = "icon-btn mini danger";
-  x.innerHTML = svgIcon("x", 12);
-  x.title = "Remove this wake";
-  x.onclick = remove;
-  line.appendChild(x);
+  if (remove) {
+    const x = keeperEl("button", "icon-btn mini danger");
+    x.type = "button";
+    x.innerHTML = svgIcon("x", 12);
+    x.title = "Remove this wake";
+    x.onclick = remove;
+    line.appendChild(x);
+  }
   row.appendChild(line);
+  if (d.kind === "slack")
+    row.appendChild(
+      keeperEl(
+        "p",
+        "hint",
+        settings.slackBy === "webhook"
+          ? "It checks Slack with its own tools; its answers go through clash's Slack webhook."
+          : `It checks Slack and answers there with its own tools${settings.slackSkill ? ` (${settings.slackSkill})` : " (a Slack MCP or the browser)"}.`
+      )
+    );
+  if (d.kind === "hook")
+    row.appendChild(
+      keeperEl("p", "hint", "Claude Code sessions only, never a keeper's own. At most once per session every 5 minutes; what happened, and in which session, is added to the call.")
+    );
   const prompt = document.createElement("textarea");
   prompt.rows = 3;
   prompt.placeholder =
-    d.kind === "daily" || d.kind === "every"
-      ? "What it does when this wakes it"
-      : "What it does with the request (what was asked, and by whom, is added)";
+    d.kind === "daily" || d.kind === "every" ? "What it does when this wakes it" : "What it does with it (what happened, and who asked, is added)";
   prompt.value = d.prompt;
   prompt.oninput = () => (d.prompt = prompt.value);
   row.appendChild(prompt);
@@ -19731,6 +20521,15 @@ $("details-btn").onclick = () => {
   }
 };
 $("teams-toggle").onclick = () => sidebarToggle("teams");
+$("keepers-toggle").onclick = () => sidebarToggle("keepers");
+$("keepers-overview-btn").onclick = (e) => {
+  e.stopPropagation();
+  openKeepersTab();
+};
+$("new-keeper-btn").onclick = (e) => {
+  e.stopPropagation();
+  newKeeperFlow();
+};
 
 // SETTINGS section collapses like TEAMS; the choice persists. Collapsed
 // by default — the footer rows (session count, version) stay visible.
@@ -20300,11 +21099,6 @@ $("refresh-wf-btn").onclick = (e) => {
 $("inbox-btn").onclick = (e) => {
   e.stopPropagation();
   openInboxTab();
-};
-$("keepers-btn").innerHTML = svgIcon("eye", 13);
-$("keepers-btn").onclick = (e) => {
-  e.stopPropagation();
-  openKeepersTab();
 };
 $("machines-btn").innerHTML = svgIcon("monitor", 13);
 $("machines-btn").onclick = (e) => {
@@ -21003,6 +21797,7 @@ const SECTION_TOGGLES = {
   workflows: () => toggleWorkflows(),
   scratches: () => toggleNotes(),
   teams: () => toggleTeams(),
+  keepers: () => toggleKeepers(),
 };
 /// (The adapter's state — sidebarView, panelOut, classicOpen — is declared
 /// with sidebarPersistState, which reads it during load.)
@@ -21012,7 +21807,12 @@ function currentLayout() {
 }
 
 function sidebarOpenFlags() {
-  return { wfOpen: !!state.wfOpen, notesOpen: !!state.notesOpen, teamsOpen: !!state.teamsOpen };
+  return {
+    wfOpen: !!state.wfOpen,
+    notesOpen: !!state.notesOpen,
+    teamsOpen: !!state.teamsOpen,
+    keepersOpen: !!state.keepersOpen,
+  };
 }
 
 function sidebarPlanNow() {
@@ -21134,6 +21934,7 @@ async function switchSidebarLayout(next) {
       workflows: classicOpen.wfOpen,
       scratches: classicOpen.notesOpen,
       teams: classicOpen.teamsOpen,
+      keepers: classicOpen.keepersOpen,
     });
     classicOpen = null;
   }
@@ -21292,7 +22093,7 @@ function syncSidebarRail() {
   rail.appendChild(Object.assign(document.createElement("div"), { className: "rail-sep" }));
   const plan = sidebarPlanNow();
   const lit = SidebarLayout.railLit(plan, { left: !sidebarFolded("left"), right: !sidebarFolded("right") });
-  for (const item of SidebarLayout.railItems(plan.active, { workflows: state.wfUnread.size })) {
+  for (const item of SidebarLayout.railItems(plan.active, { workflows: state.wfUnread.size, keepers: keepersNeedingYou() })) {
     const on = lit.includes(item.id);
     const stacks = !!plan.stacked;
     const title = stacks
@@ -21482,7 +22283,7 @@ function syncSidebarTabs() {
   if (!strip) return;
   strip.replaceChildren();
   const plan = sidebarPlanNow();
-  for (const item of SidebarLayout.railItems(plan.active, { workflows: state.wfUnread.size })) {
+  for (const item of SidebarLayout.railItems(plan.active, { workflows: state.wfUnread.size, keepers: keepersNeedingYou() })) {
     const b = document.createElement("button");
     b.type = "button";
     b.className = "layout-tab" + (item.active ? " active" : "");
@@ -21554,6 +22355,7 @@ async function restoreSidebarState() {
   if (open.wf && !state.wfOpen) jobs.push(toggleWorkflows());
   if (open.notes && !state.notesOpen) jobs.push(toggleNotes());
   if (open.teams && !state.teamsOpen) jobs.push(toggleTeams());
+  if (open.keepers && !state.keepersOpen) jobs.push(toggleKeepers());
   if (open.settings) toggleSettings(true);
   filesPanel.showIgnored = !!savedSidebar.files?.showIgnored;
   filesPanel.changedOnly = !!savedSidebar.files?.changedOnly;
@@ -21622,6 +22424,7 @@ function applySectionHeight(sectionId, resizerId, open, key) {
 
 function reapplySectionHeights() {
   applySectionHeight("teams-section", "teams-resizer", state.teamsOpen, "teamsHeight");
+  applySectionHeight("keepers-section", "keepers-resizer", state.keepersOpen, "keepersHeight");
   applySectionHeight("notes-section", "notes-resizer", state.notesOpen, "notesHeight");
   applySectionHeight("wf-section", "wf-resizer", state.wfOpen, "wfHeight");
 }
@@ -21657,6 +22460,7 @@ function initSectionResizer(handleId, sectionId, key) {
 }
 
 initSectionResizer("teams-resizer", "teams-section", "teamsHeight");
+initSectionResizer("keepers-resizer", "keepers-section", "keepersHeight");
 initSectionResizer("notes-resizer", "notes-section", "notesHeight");
 initSectionResizer("wf-resizer", "wf-section", "wfHeight");
 reapplySectionHeights();
@@ -23493,6 +24297,7 @@ function restartSessionPoll() {
   // Check runs resume at boot whether or not the Workflows section is open:
   // the list refresh is what drives them (wfScheduleRunDrives).
   await refreshWorkflows();
+  syncKeepersView();
   // First launch only: walk the window once the layout has settled. Skipping
   // or finishing persists the flag; Settings → clash → "Show the tour" reruns.
   if (!tourSeen) setTimeout(startGuiTour, 800);

@@ -47,11 +47,11 @@ only their arrangement changes, live, without a restart:
 
 | Layout | Arrangement |
 |---|---|
-| **Classic** (default) | One sidebar: workspace chips, sessions, then collapsible Workflows, Scratches and Teams, each with its own height. |
+| **Classic** (default) | One sidebar: workspace chips, sessions, then collapsible Workflows, Keepers, Scratches and Teams, each with its own height. |
 | **Rail** | An icon rail on the left holds the workspaces (their initials; right-click for the workspace menu), the views (Sessions, Workflows, Scratches, Teams, with badges), the inbox, an update button when a release is found, and a ⚙ at its foot that opens the quick settings in a popover (*All settings…* and `⌘,` open the full Settings). Sessions stay open beside the rail, and a second sidebar on the **right** shows one of Workflows, Scratches or Teams at a time, full height. The rail's view icons switch the right sidebar; clicking an open view's icon folds its side alone (Sessions folds the left panel). **Stack views in both sidebars** (a checkbox under the Layout setting, also in the quick settings) makes both sidebars **stack** views instead: every view sits on a side (Sessions left, the others right to begin with), a rail icon adds or removes its view there, ⌥-click shows it alone on its side. To move a view to the other side, right-click its rail icon (*Move to left / right sidebar*) or drag the icon — or the view's header — over the half of the window it should go to. Stacked views always sit in the same order (Sessions, Workflows, Scratches, Teams) on their side and share its height; drag the divider between two of them to move height from one to the other (the rest keep theirs), double-click it to share the height equally again. Removing a side's last view folds that side, and the next click brings it back; a side holding no view at all (everything moved across) disappears. The stack, the sides and the sizes are remembered across restarts. |
-| **Tabbed** | One sidebar with the workspace chips, like Classic, but a tab strip at its top switches between Sessions, Workflows, Scratches and Teams (with badges), and the open view takes the sidebar's full height. The quick settings stay in the footer. |
+| **Tabbed** | One sidebar with the workspace chips, like Classic, but a tab strip at its top switches between Sessions, Workflows, Keepers, Scratches and Teams (with badges), and the open view takes the sidebar's full height. The quick settings stay in the footer. |
 | **Dock** | The terminals take the window's full width; the sidebar becomes a panel **under** them, with its views side by side as columns — Sessions (with the workspace chips), Workflows, Scratches, Teams, then the settings. Every view is open at once. Drag the panel's top edge to set its height (kept apart from the sidebar's width). |
-| **Split** | Two sidebars: Sessions (with the workspace chips and the settings) on the left, and Workflows, Scratches and Teams stacked in a second sidebar on the **right** of the terminals, all open, Workflows taking the larger share. Each sidebar has its own width handle. |
+| **Split** | Two sidebars: Sessions (with the workspace chips and the settings) on the left, and Workflows, Keepers, Scratches and Teams stacked in a second sidebar on the **right** of the terminals, all open, Workflows taking the larger share. Each sidebar has its own width handle. |
 | **Topbar** | No sidebar column: the rail runs **across the top** of the window — workspaces on the left, then the views, the inbox, an update button and the ⚙. Opening a view drops its panel down under the bar, over the terminals; Esc, a click outside, or picking a session puts it away. |
 
 A layout chosen before **Flyout** was retired (it was Rail with the panel over
@@ -488,16 +488,27 @@ It is safe to leave running:
 
 ## Keepers
 
-**◉ Keepers** (the eye button in the title bar) is where keepers live: sessions
+Keepers live in the sidebar's **KEEPERS** section, beside WORKFLOWS: sessions
 with a charter that clash wakes on a schedule, on one of its own signals or
-when you call them, and stashes again once idle. Keeper sessions no workspace
-has claimed are listed under **KEEPERS** in the sidebar, marked ◉. The header's
-**Slack · …** button takes the Slack tokens keepers listen through, and a card
-with a webhook wake has **Copy address** / **Copy secret** / **Rotate**. From a
-workflow item, **◉ Keepers…** asks a keeper about the item or makes one watch
-it; an item a keeper filed shows **◉ proposed by** in its header. Everything
-else — wakes, calls from outside, replies, sleep, what clash enforces — is in
-[keepers.md](keepers.md).
+when you call them, and stashes again once idle. Each row's orb says how the
+keeper stands and its second line what comes next; the badge counts keepers, or
+those waiting for you when any are, and a right-click offers call, open session, pause, edit and
+remove. **＋** makes a keeper (from blank or a starting point); **⊞** opens the
+overview — the on/off switch, the daily limit and sleep presets, and a tile
+per keeper.
+
+A keeper's page (its row or tile) shows the keeper and its actions, its
+**wiring** (what wakes it → the keeper → where its work goes, each wake with a
+switch and an edit button), the next 24 hours as one lane per wake, its calls,
+its charter and notebook (edited in place) and the workflow items it
+proposed. A keeper with a webhook wake has **Copy address** / **Copy secret**
+/ **Rotate**. The editor offers only values that work for the chosen agent:
+installed agents, the models clash knows for it, and clash's
+[autonomy](keepers.md#autonomy) levels with what each becomes on that agent.
+Keeper sessions are reached through their keeper, never listed under
+UNASSIGNED. From a workflow item, **◉ Keepers…** asks a keeper about the item
+or makes one watch it; an item a keeper filed shows **◉ proposed by** in its
+header. Everything else is in [keepers.md](keepers.md).
 
 ## Settings
 

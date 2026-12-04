@@ -6,11 +6,12 @@
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 
+use clash::application::harness;
 use clash::application::keeper as rules;
 use clash::domain::entities::{Session, SessionStatus};
 use clash::domain::keeper::{Keeper, KeeperView};
 use clash::domain::ports::WorkflowRepository;
-use clash::infrastructure::agent::{Agents, Launch};
+use clash::infrastructure::agent::{self, Agents, Launch};
 use clash::infrastructure::hooks::registry::ClashSession;
 use clash::infrastructure::keeper_driver::{self as driver, KeeperDriver, KeeperHost};
 use clash::infrastructure::keepers::{self as store, now_ms};
@@ -75,6 +76,15 @@ impl KeeperHost for GuiHost<'_> {
 
     fn queued(&self, sid: &str) -> usize {
         self.state.prompt_queue.lock().unwrap().count(sid)
+    }
+
+    fn queue_prompt(&mut self, sid: &str, text: &str) -> Result<(), String> {
+        self.state
+            .prompt_queue
+            .lock()
+            .unwrap()
+            .enqueue(sid, text)
+            .map_err(|e| e.reason())
     }
 
     fn agents(&self) -> Agents {
@@ -178,11 +188,16 @@ pub(crate) struct KeeperSettingsView {
     enabled: bool,
     daily_calls: u32,
     sleep_after: u32,
-    /// Whether each Slack token is set — the tokens never leave the backend.
-    slack_app_set: bool,
-    slack_bot_set: bool,
-    /// The Socket Mode connection, in words.
-    slack_status: String,
+    /// Who posts Slack replies: `keeper` (its own Slack tools) or `webhook`
+    /// (clash, through `workflows.slack_webhook`) — `workflows.chat_transport`.
+    slack_by: &'static str,
+    /// `workflows.chat_skill`: the skill a keeper posts through.
+    slack_skill: String,
+    /// Whether each webhook is set — the URLs never leave the backend.
+    slack_webhook_set: bool,
+    chat_webhook_set: bool,
+    /// The trackers clash can comment on (`linear`, `jira`).
+    trackers: Vec<String>,
     /// Whether the remote server is on (a webhook needs it).
     remote_on: bool,
 }
@@ -190,13 +205,34 @@ pub(crate) struct KeeperSettingsView {
 fn settings_view(state: &GuiState) -> KeeperSettingsView {
     let cfg = state.config.get();
     let k = cfg.keepers.clone();
+    let w = &cfg.workflows;
+    let set = |s: &str| !s.trim().is_empty();
+    let (slack_by, slack_skill) =
+        match rules::SlackBy::from_config(&w.chat_transport, &w.chat_skill) {
+            rules::SlackBy::Keeper { skill } => ("keeper", skill),
+            rules::SlackBy::Webhook => ("webhook", String::new()),
+        };
+    let (linear, jira) = (&cfg.trackers.linear, &cfg.trackers.jira);
+    let trackers = [
+        ("linear", set(&linear.api_key)),
+        (
+            "jira",
+            set(&jira.site) && set(&jira.email) && set(&jira.api_token),
+        ),
+    ]
+    .into_iter()
+    .filter(|(_, on)| *on)
+    .map(|(t, _)| t.to_string())
+    .collect();
     KeeperSettingsView {
         enabled: k.enabled,
         daily_calls: k.daily_calls,
         sleep_after: k.sleep_after,
-        slack_app_set: !k.slack_app_token.trim().is_empty(),
-        slack_bot_set: !k.slack_bot_token.trim().is_empty(),
-        slack_status: clash::infrastructure::keeper_slack::status(),
+        slack_by,
+        slack_skill,
+        slack_webhook_set: set(&w.slack_webhook),
+        chat_webhook_set: set(&w.slack_webhook) || set(&w.discord_webhook),
+        trackers,
         remote_on: cfg.remote.enabled,
     }
 }
@@ -231,21 +267,86 @@ pub(crate) fn phone_keepers(app: &tauri::AppHandle) -> serde_json::Value {
     serde_json::json!({ "settings": settings, "keepers": views })
 }
 
-/// Create (empty id) or update a keeper. Its session id and creation time
-/// are clash's, never the caller's.
+fn harness_options(state: &GuiState) -> Vec<harness::HarnessOptions> {
+    let cfg = state.config.get();
+    let agents = state.agents();
+    let models = harness::ConfiguredModels {
+        omp: cfg.workflows.omp_model.clone(),
+        hermes: cfg.workflows.hermes_model.clone(),
+        lead: cfg.workflows.lead_model.clone(),
+    };
+    harness::keeper_options(|kind| agent::bin_available(&agents.bin(kind)), &models)
+}
+
+/// Per agent CLI: whether it is installed, the models clash offers and what
+/// each autonomy level becomes there — all the keeper form may choose from.
 #[tauri::command]
-pub(crate) fn save_keeper(app: tauri::AppHandle, keeper: Keeper) -> Result<Keeper, String> {
+pub(crate) fn keeper_harness_options(state: State<'_, GuiState>) -> Vec<harness::HarnessOptions> {
+    harness_options(&state)
+}
+
+/// How a session or a terminal reaches keepers: the `clash` CLI this app
+/// ships (`bin`; `clash` when none is found) and a call to paste.
+#[tauri::command]
+pub(crate) fn keeper_cli_hint(id: Option<String>) -> serde_json::Value {
+    let bin = store::cli_bin()
+        .map(|p| p.to_string_lossy().into_owned())
+        .unwrap_or_else(|| "clash".to_string());
+    let id = id
+        .filter(|i| store::valid_id(i))
+        .unwrap_or_else(|| "<id>".to_string());
+    let quoted = if bin.contains([' ', '\'', '"']) {
+        format!("'{}'", bin.replace('\'', "'\\''"))
+    } else {
+        bin.clone()
+    };
+    serde_json::json!({
+        "bin": bin,
+        "example": format!("{quoted} keeper call {id} \"what you want it to do\""),
+    })
+}
+
+/// Create (empty id) or update a keeper. Its session id and creation time
+/// are clash's, never the caller's; its model is one clash offers for its
+/// agent (or the one it already had there).
+#[tauri::command]
+pub(crate) fn save_keeper(
+    app: tauri::AppHandle,
+    state: State<'_, GuiState>,
+    keeper: Keeper,
+) -> Result<Keeper, String> {
     let root = store::root();
     let mut k = rules::normalize(keeper)?;
-    if k.id.is_empty() {
-        k.id = store::new_id(&root, &k.name);
-        k.session_id = String::new();
-        k.created_at = now_ms();
+    let old = if k.id.is_empty() {
+        None
     } else {
         checked_id(&k.id)?;
-        let old = store::load(&root, &k.id).ok_or("That keeper no longer exists")?;
-        k.session_id = old.session_id;
-        k.created_at = old.created_at;
+        Some(store::load(&root, &k.id).ok_or("That keeper no longer exists")?)
+    };
+    let previous = old
+        .as_ref()
+        .filter(|o| o.agent == k.agent)
+        .map_or("", |o| o.model.as_str());
+    let options = harness_options(&state);
+    let Some(h) = options.iter().find(|o| o.agent == k.agent) else {
+        return Err(format!("Unknown agent '{}'", k.agent));
+    };
+    if !harness::model_allowed(&options, &k.agent, &k.model, previous) {
+        return Err(format!(
+            "{} is not a model clash offers for {}",
+            k.model, h.label
+        ));
+    }
+    match old {
+        None => {
+            k.id = store::new_id(&root, &k.name);
+            k.session_id = String::new();
+            k.created_at = now_ms();
+        }
+        Some(old) => {
+            k.session_id = old.session_id;
+            k.created_at = old.created_at;
+        }
     }
     store::save(&root, &k).map_err(|e| e.to_string())?;
     changed(&app);
@@ -340,22 +441,8 @@ pub(crate) fn set_keeper_settings(
     enabled: Option<bool>,
     daily_calls: Option<u32>,
     sleep_after: Option<u32>,
-    slack_app_token: Option<String>,
-    slack_bot_token: Option<String>,
 ) -> Result<KeeperSettingsView, String> {
     let mut sets: Vec<(&str, serde_json::Value)> = Vec::new();
-    if let Some(v) = slack_app_token {
-        sets.push((
-            "keepers.slack_app_token",
-            serde_json::Value::String(v.trim().into()),
-        ));
-    }
-    if let Some(v) = slack_bot_token {
-        sets.push((
-            "keepers.slack_bot_token",
-            serde_json::Value::String(v.trim().into()),
-        ));
-    }
     if let Some(v) = enabled {
         sets.push(("keepers.enabled", serde_json::Value::Bool(v)));
     }

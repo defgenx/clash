@@ -155,6 +155,7 @@ pub fn remove(root: &Path, id: &str) -> std::io::Result<()> {
         return Err(std::io::Error::other(format!("invalid keeper id '{id}'")));
     }
     let _ = std::fs::remove_file(private_path(root, id));
+    let _ = std::fs::remove_dir_all(inbox(root, id));
     std::fs::remove_dir_all(home(root, id))
 }
 
@@ -312,6 +313,197 @@ pub fn outbox_replies(root: &Path, id: &str, now: i64) -> Vec<OutboxEntry> {
 /// Workflow items it proposes: `outbox/items/<name>.json`.
 pub fn outbox_items(root: &Path, id: &str, now: i64) -> Vec<OutboxEntry> {
     settled(&outbox(root, id).join("items"), "json", now)
+}
+
+/// Messages it types into other sessions: `outbox/tell/<name>.json`.
+pub fn outbox_tells(root: &Path, id: &str, now: i64) -> Vec<OutboxEntry> {
+    settled(&outbox(root, id).join("tell"), "json", now)
+}
+
+/// Sessions it starts: `outbox/start/<name>.json`.
+pub fn outbox_starts(root: &Path, id: &str, now: i64) -> Vec<OutboxEntry> {
+    settled(&outbox(root, id).join("start"), "json", now)
+}
+
+/// Leave `<name>.refused.txt` beside a refused request saying why, then
+/// archive the request to `failed/`.
+pub fn refuse_entry(root: &Path, id: &str, entry: &OutboxEntry, why: &str) {
+    if let Some(dir) = entry.path.parent() {
+        let _ = write_atomic(
+            &dir.join(format!("{}.refused.txt", entry.name)),
+            why.as_bytes(),
+        );
+    }
+    archive(root, id, entry, "failed");
+}
+
+/// Delete `*.refused.txt` notes in `dir` older than `ttl_ms`.
+pub fn expire_refusals(dir: &Path, now: i64, ttl_ms: i64) {
+    let Ok(rd) = std::fs::read_dir(dir) else {
+        return;
+    };
+    for e in rd.flatten() {
+        let path = e.path();
+        let is_note = path
+            .file_name()
+            .and_then(|n| n.to_str())
+            .is_some_and(|n| n.ends_with(".refused.txt"));
+        let old = e
+            .metadata()
+            .ok()
+            .and_then(|m| m.modified().ok())
+            .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+            .is_some_and(|t| now - t.as_millis() as i64 >= ttl_ms);
+        if is_note && old {
+            let _ = std::fs::remove_file(path);
+        }
+    }
+}
+
+// ── Inbox ── calls from sessions (`clash keeper call`), outside the
+// keeper's folder so its own agent cannot forge a caller.
+
+/// `<clash data>/keepers-inbox/<id>`.
+pub fn inbox(root: &Path, id: &str) -> PathBuf {
+    root.with_file_name("keepers-inbox").join(id)
+}
+
+/// Write one call request for keeper `id`; returns its file.
+pub fn post_inbox(
+    root: &Path,
+    id: &str,
+    req: &crate::application::keeper_bus::InboxRequest,
+) -> std::io::Result<PathBuf> {
+    if !valid_id(id) {
+        return Err(std::io::Error::other(format!("invalid keeper id '{id}'")));
+    }
+    let dir = inbox(root, id);
+    std::fs::create_dir_all(&dir)?;
+    let path = dir.join(format!("{}.json", uuid::Uuid::now_v7()));
+    let body = serde_json::to_vec_pretty(req).map_err(std::io::Error::other)?;
+    write_atomic(&path, &body)?;
+    Ok(path)
+}
+
+/// Requests waiting in keeper `id`'s inbox, oldest first (written whole by
+/// `post_inbox`, so nothing needs to settle).
+pub fn inbox_requests(root: &Path, id: &str) -> Vec<OutboxEntry> {
+    settled(&inbox(root, id), "json", i64::MAX)
+}
+
+// ── Hook events ── `<clash data>/events/`, appended by the hook script
+// while `.on` exists.
+
+pub fn events_dir() -> PathBuf {
+    Config::clash_data_dir().join("events")
+}
+
+/// Create or remove `events/.on`, which the hook script checks before
+/// recording anything. Whether it changed.
+pub fn set_events_on(dir: &Path, on: bool) -> bool {
+    let flag = dir.join(".on");
+    match (on, flag.exists()) {
+        (true, false) => std::fs::create_dir_all(dir)
+            .and_then(|()| std::fs::write(&flag, b""))
+            .is_ok(),
+        (false, true) => std::fs::remove_file(&flag).is_ok(),
+        _ => false,
+    }
+}
+
+fn cursor_path(root: &Path) -> PathBuf {
+    root.with_file_name("keepers-private").join("_events.json")
+}
+
+pub fn load_cursor(root: &Path) -> crate::application::keeper_bus::EventCursor {
+    read_json(&cursor_path(root))
+}
+
+pub fn save_cursor(
+    root: &Path,
+    c: &crate::application::keeper_bus::EventCursor,
+) -> std::io::Result<()> {
+    let path = cursor_path(root);
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir)?;
+    }
+    write_json(&path, c)
+}
+
+/// Event files (`YYYYMMDD.jsonl`) in `dir`, by name.
+pub fn event_files(dir: &Path) -> Vec<(String, PathBuf)> {
+    let Ok(rd) = std::fs::read_dir(dir) else {
+        return Vec::new();
+    };
+    let mut out: Vec<(String, PathBuf)> = rd
+        .flatten()
+        .filter_map(|e| {
+            let name = e.file_name().to_string_lossy().into_owned();
+            (name.ends_with(".jsonl") && e.path().is_file()).then(|| (name, e.path()))
+        })
+        .collect();
+    out.sort();
+    out
+}
+
+/// Complete lines of `path` from byte `offset`, and the offset after the
+/// last complete one (a line still being written waits for the next read).
+/// A file shorter than `offset` was replaced: it is read from the start.
+pub fn read_lines_from(path: &Path, offset: u64) -> (Vec<String>, u64) {
+    use std::io::{Read, Seek, SeekFrom};
+    let Ok(mut f) = std::fs::File::open(path) else {
+        return (Vec::new(), offset);
+    };
+    let len = f.metadata().map(|m| m.len()).unwrap_or(0);
+    let start = if len < offset { 0 } else { offset };
+    // Bounded: a runaway file is read a megabyte at a time.
+    let mut buf = Vec::new();
+    if f.seek(SeekFrom::Start(start)).is_err() || f.take(1024 * 1024).read_to_end(&mut buf).is_err()
+    {
+        return (Vec::new(), offset);
+    }
+    let Some(end) = buf.iter().rposition(|b| *b == b'\n') else {
+        return (Vec::new(), start);
+    };
+    let text = String::from_utf8_lossy(&buf[..end]);
+    let lines = text.lines().map(str::to_string).collect();
+    (lines, start + end as u64 + 1)
+}
+
+/// Length of `path` in bytes (0 when unreadable).
+pub fn file_len(path: &Path) -> u64 {
+    std::fs::metadata(path).map(|m| m.len()).unwrap_or(0)
+}
+
+// ── CLI ── how a session reaches `clash keeper …`.
+
+/// The `clash` CLI next to this binary: the binary itself when it is the
+/// CLI, else a `clash` beside it (the GUI's bundle ships one), else one on
+/// `PATH`. `None` when there is none.
+pub fn cli_bin() -> Option<PathBuf> {
+    use std::sync::OnceLock;
+    static BIN: OnceLock<Option<PathBuf>> = OnceLock::new();
+    BIN.get_or_init(|| {
+        let exe = std::env::current_exe().ok()?;
+        let exe = std::fs::canonicalize(&exe).unwrap_or(exe);
+        if exe.file_name().is_some_and(|n| n == "clash") {
+            return Some(exe);
+        }
+        let sibling = exe.with_file_name("clash");
+        if sibling.is_file() {
+            return Some(sibling);
+        }
+        which_clash()
+    })
+    .clone()
+}
+
+fn which_clash() -> Option<PathBuf> {
+    std::env::var_os("PATH")?
+        .to_string_lossy()
+        .split(':')
+        .map(|d| Path::new(d).join("clash"))
+        .find(|p| p.is_file())
 }
 
 /// Move a handled file to `outbox/<folder>/`, keeping the newest

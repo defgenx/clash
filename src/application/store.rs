@@ -35,7 +35,7 @@ pub struct DataStore {
     pub keepers_enabled: bool,
     /// The calls a keeper gets a day unless it sets its own.
     pub keepers_daily_calls: u32,
-    /// The Slack listener, in words (`off`, `connected`, …).
+    /// Who posts keepers' Slack replies, in words (`SlackBy::describe`).
     pub keepers_slack: String,
     /// The Keepers table, from `keepers` and `sessions`
     /// (`rebuild_keeper_rows`).

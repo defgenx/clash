@@ -11,19 +11,57 @@ const { extractFunction, stubEl, descendants } = require("./extract-fn.js");
 const APP = fs.readFileSync(path.join(__dirname, "..", "dist", "app.js"), "utf8");
 const MODEL = fs.readFileSync(path.join(__dirname, "..", "dist", "keepers.js"), "utf8");
 
+const SETTINGS = {
+  enabled: true,
+  dailyCalls: 24,
+  sleepAfter: 20,
+  slackBy: "keeper",
+  slackSkill: "",
+  slackWebhookSet: false,
+  chatWebhookSet: true,
+  trackers: ["linear"],
+  remoteOn: true,
+};
+const HARNESS = [
+  {
+    agent: "claude",
+    label: "Claude Code",
+    installed: true,
+    defaultAutonomy: "auto",
+    models: [{ value: "", label: "Default", detail: "" }, { value: "claude-opus-5-5", label: "Opus 5.5", detail: "" }],
+    autonomy: [
+      { level: "look", label: "Look only", detail: "", native: "--permission-mode plan", exact: true },
+      { level: "auto", label: "Auto", detail: "", native: "--permission-mode auto", exact: true },
+    ],
+  },
+  { agent: "hermes", label: "Hermes", installed: false, defaultAutonomy: "ask", models: [], autonomy: [{ level: "ask", label: "Ask first", detail: "", native: "its default", exact: true }] },
+];
+
 function sandboxFor(views, calls) {
   const win = {};
   vm.runInNewContext(MODEL, { window: win });
-  const el = () => {
-    const e = stubEl();
+  const el = (tag) => {
+    const e = stubEl(tag);
     e.add = () => {};
     return e;
   };
   const sandbox = {
     ...win,
-    state: { sessions: [{ id: "s1", keeper: "ci", status: "Waiting", is_running: true }], open: new Map() },
-    keepersPainting: false,
+    state: {
+      sessions: [{ id: "s1", keeper: "ci", status: "Waiting", is_running: true }],
+      open: new Map(),
+      keeperViews: views,
+      keeperSettings: SETTINGS,
+      workflows: [{ project: "keepers", slug: "fix", meta: { title: "Fix it", status: "draft", proposedBy: "keeper:ci" } }],
+      keepersOpen: true,
+      activeTab: null,
+    },
+    keeperHarness: null,
     document: { createElement: el, body: stubEl(), activeElement: null },
+    $: (() => {
+      const els = {};
+      return (id) => els[id] || (els[id] = stubEl());
+    })(),
     Option: function (label, value) {
       this.label = label;
       this.value = value;
@@ -35,6 +73,7 @@ function sandboxFor(views, calls) {
     hideBrowserWebviews: () => {},
     fitAll: () => {},
     wireBackdropDismiss: () => {},
+    renderMarkdown: (e, md) => (e.textContent = md),
     uiConfirm: async () => false,
     uiChoice: async () => null,
     uiTextPrompt: async () => null,
@@ -43,26 +82,53 @@ function sandboxFor(views, calls) {
     flashToast: () => {},
     copyText: () => {},
     openKeepersTab: () => {},
+    openKeeperTab: () => {},
     syncKeepersView: () => {},
     setTimeout: () => {},
     invoke: async (cmd, args) => {
       calls.push([cmd, args]);
       if (cmd === "list_keepers") return views;
-      if (cmd === "get_keeper_settings")
-        return { enabled: true, dailyCalls: 24, sleepAfter: 20, slackStatus: "connected", remoteOn: true };
+      if (cmd === "get_keeper_settings") return SETTINGS;
+      if (cmd === "keeper_harness_options") return HARNESS;
       if (cmd === "keeper_hook_info") return { url: "https://x/api/keepers/ci/hook", hasSecret: true };
+      if (cmd === "read_keeper_file") return "# CI\n\nwatch CI";
       if (cmd === "keepers_for_item") return [];
       return {};
     },
   };
   vm.createContext(sandbox);
   for (const fn of [
+    "keeperEditing",
+    "keeperEl",
+    "keeperPresetSelect",
     "renderKeepersView",
-    "keepersHead",
-    "keeperCardEl",
-    "editKeeperFlow",
-    "wakeEditor",
+    "keepersHowItWorks",
+    "keeperTile",
+    "keeperMeter",
+    "keeperViewById",
+    "renderKeeperTab",
+    "keeperHero",
+    "keeperWiringEl",
+    "keeperBusEdit",
+    "keeperStartedEl",
+    "keeperCliRow",
+    "keeperTimelineEl",
+    "keeperCallsEl",
+    "keeperFilesEl",
+    "keeperProposalsEl",
     "keeperHookRow",
+    "renderKeepersList",
+    "keeperHarnessOptions",
+    "keeperSegmented",
+    "keeperDialog",
+    "keeperSection",
+    "keeperField",
+    "editKeeperFlow",
+    "editOneWake",
+    "wakeEditor",
+    "keeperWorkflowScopes",
+    "keeperKnownRepos",
+    "keeperKnownFolders",
     "wfKeepersFlow",
   ])
     vm.runInContext(extractFunction(APP, fn), sandbox);
@@ -82,59 +148,106 @@ const view = {
       { id: "w3", on: { kind: "every", minutes: 60 }, prompt: "look", enabled: false },
       { id: "w4", on: { kind: "github", repos: ["o/r"], from: [] }, prompt: "", enabled: true },
       { id: "w5", on: { kind: "tracker", tracker: "linear", label: "keeper" }, prompt: "", enabled: true },
-      { id: "w6", on: { kind: "slack", channels: [], from: ["U1"] }, prompt: "", enabled: true },
+      { id: "w6", on: { kind: "slack", channels: ["ops"], from: [], every: 30 }, prompt: "", enabled: true },
       { id: "w7", on: { kind: "webhook" }, prompt: "", enabled: true },
     ],
-    report: "slack:C01",
+    report: "slack:ops",
+    autonomy: "auto",
     propose: true,
   },
   home: "/k/ci",
   calls: [{ id: "c1", state: "pending", source: "you", text: "hi", at: 1 }],
   callsToday: 1,
   next: { w1: "09:00" },
+  nextAt: { w1: 1e15, w3: 1e15 },
+  lastFired: {},
   wakes: ["mon at 09:00", "when a PR's checks fail", "every hour", "on /keeper in o/r", "when a Linear issue gets the label keeper", "when asked on Slack", "on a signed webhook"],
 };
 
-test("the Keepers view renders its head and a card", async () => {
+const texts = (root) => descendants(root).map((e) => e.textContent).filter(Boolean);
+
+test("the overview renders the switch, how keepers work and a tile per keeper", () => {
+  const sb = sandboxFor([view], []);
+  const root = stubEl();
+  sb.renderKeepersView(root);
+  const t = texts(root);
+  assert.ok(t.includes("KEEPERS · 1"));
+  assert.ok(t.includes("Something wakes it") && t.includes("Its work goes somewhere"));
+  assert.ok(t.includes("CI watcher") && t.includes("call due"));
+  assert.ok(t.includes("Auto"), "the tile names its autonomy");
+  assert.ok(t.includes("＋ New keeper…"));
+  const before = root.children.length;
+  sb.renderKeepersView(root);
+  assert.equal(root.children.length, before, "nothing changed: the second paint writes nothing");
+});
+
+test("a keeper's page renders its hero, wiring, timeline, calls, files and proposals", async () => {
   const calls = [];
   const sb = sandboxFor([view], calls);
   const root = stubEl();
-  await sb.renderKeepersView(root);
-  const texts = descendants(root).map((e) => e.textContent).filter(Boolean);
-  assert.ok(texts.includes("KEEPERS · 1"));
-  assert.ok(texts.includes("CI watcher"));
-  assert.ok(texts.includes("call due"), "idle with a call waiting");
-  assert.ok(texts.some((t) => t.startsWith("⏰ mon at 09:00 · next 09:00")));
-  assert.ok(texts.includes("Call…") && texts.includes("Remove…"));
-  assert.ok(texts.includes("Slack · connected"));
-  assert.ok(texts.includes("Copy address") && texts.includes("Rotate"), "the webhook row");
-  assert.ok(texts.some((t) => t === "Replies to Slack C01 · may propose workflow items"));
-  // Nothing changed: the second paint writes nothing.
-  const before = root.children.length;
-  await sb.renderKeepersView(root);
-  assert.equal(root.children.length, before);
+  sb.renderKeeperTab(root, "ci");
+  const t = texts(root);
+  for (const want of ["▶ Call…", "Open session", "Pause", "Edit…", "Remove…", "WAKES IT", "ITS WORK GOES", "NEXT 24 HOURS", "CALLS", "Charter", "Notebook", "SUGGESTED WORK", "Fix it", "＋ Add a wake", "you, when you call it", "replies in Slack ops", "Copy address"])
+    assert.ok(t.includes(want), want);
+  assert.ok(t.some((x) => x.startsWith("suggests work · 1 draft")));
+  assert.ok(calls.some(([c, a]) => c === "read_keeper_file" && a.file === "charter.md"), "the charter is read inline");
+  const gone = stubEl();
+  sb.renderKeeperTab(gone, "nope");
+  assert.ok(texts(gone).includes("This keeper no longer exists."));
 });
 
-test("an empty list explains what a keeper is", async () => {
+test("the sidebar lists each keeper with its state", () => {
+  const sb = sandboxFor([view], []);
+  sb.renderKeepersList();
+  const list = sb.$("keepers-list");
+  assert.ok(texts(list).includes("CI watcher"));
+  assert.ok(texts(list).includes("1 waiting"));
+});
+
+test("an empty list explains what a keeper is", () => {
   const sb = sandboxFor([], []);
   const root = stubEl();
-  await sb.renderKeepersView(root);
-  assert.ok(descendants(root).some((e) => /a session with a charter/.test(e.innerHTML || "")));
+  sb.renderKeepersView(root);
+  assert.ok(descendants(root).some((e) => /a session with a job/.test(e.innerHTML || "")));
 });
 
-test("the editor builds every kind of wake row", () => {
+test("the editor offers only the agent's choices and every kind of wake row", async () => {
   const sb = sandboxFor([view], []);
-  sb.editKeeperFlow(view);
+  await sb.editKeeperFlow(view);
   const dialog = sb.document.body.children[0];
-  const texts = descendants(dialog).map((e) => e.textContent).filter(Boolean);
-  assert.ok(texts.includes("Edit CI watcher"));
-  assert.ok(texts.includes("minutes"), "the interval row");
-  assert.ok(texts.includes("mon"), "the day toggles");
-  assert.ok(texts.includes("＋ Add a wake"));
-  assert.ok(
-    descendants(dialog).some((e) => /May propose workflow items/.test(e.innerHTML || "")),
-    "the propose box"
-  );
+  const t = texts(dialog);
+  assert.ok(t.includes("Edit CI watcher"));
+  assert.ok(t.includes("Claude Code") && t.includes("Hermes"));
+  const hermes = descendants(dialog).find((e) => e.textContent === "Hermes");
+  assert.equal(hermes.disabled, true, "an agent that is not installed is offered disabled");
+  assert.ok(t.some((x) => x.startsWith("Auto")) && t.some((x) => x.startsWith("Look only")));
+  assert.ok(t.includes("Claude Code: --permission-mode auto"), "the native mode is shown");
+  assert.ok(t.includes("weekdays") && t.includes("mon"), "the day toggles");
+  assert.ok(t.includes("＋ Add a wake"));
+  assert.ok(descendants(dialog).some((e) => /Can suggest work/.test(e.innerHTML || "")), "the proposals explanation");
+  const selects = descendants(dialog).filter((e) => e.tagName === "SELECT");
+  assert.ok(selects.length >= 6, "intervals, signals, trackers and limits are choices");
+});
+
+test("the editor says who may call a keeper and what it may do to sessions", async () => {
+  const bus = { ...view, keeper: { ...view.keeper, accepts: ["sessions"], tell: "callers", mayStart: true, wakes: [{ id: "h", on: { kind: "hook", event: "tool-failed", cwd: "", tool: "Bash" }, prompt: "", enabled: true }] } };
+  const sb = sandboxFor([bus], []);
+  await sb.editKeeperFlow(bus);
+  const dialog = sb.document.body.children[0];
+  const t = texts(dialog);
+  for (const label of ["Sessions", "Any session", "Workflow agents", "Other keepers", "No session", "Its callers", "Can be called by", "May tell"]) assert.ok(t.includes(label), label);
+  assert.ok(descendants(dialog).some((e) => /May start sessions/.test(e.innerHTML || "")), "the start switch");
+  const on = descendants(dialog).filter((e) => (e.className || "").includes("keeper-day on")).map((e) => e.textContent);
+  assert.ok(on.includes("Any session") && !on.includes("Other keepers"), "the chips show who may call it");
+  assert.ok(t.some((x) => x.startsWith("Claude Code sessions only")), "a hook wake says which sessions count");
+});
+
+test("one wake edits in its own dialog", async () => {
+  const sb = sandboxFor([view], []);
+  await sb.editOneWake(view, 0);
+  const t = texts(sb.document.body.children[0]);
+  assert.ok(t.includes("CI watcher — wake"));
+  assert.ok(t.includes("weekdays"), "the wake's own row");
 });
 
 test("an item with no keepers offers to make one", async () => {

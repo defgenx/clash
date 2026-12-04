@@ -200,8 +200,9 @@ picking or signing off waves, a round that opens a PR, moving an item back,
 abandoning or deleting one. When a stage leaves something to the Mac, the
 page says why.
 
-**◉ Keepers** (in the drawer) lists the desktop's keepers with their wakes
-and recent calls. With actions on, a keeper can be called or paused from
+**◉ Keepers** (in the drawer) lists the desktop's keepers as its tiles — state,
+next wake, autonomy, today's calls — and a tap opens a keeper's page as a
+sheet: its wakes with their next times, where its work goes, its recent calls. With actions on, a keeper can be called or paused from
 there (`docs/keepers.md` → *On the phone*).
 
 The Mac decides, not the page. Every action is one `op` checked against the

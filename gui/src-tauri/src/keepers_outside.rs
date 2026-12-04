@@ -1,7 +1,7 @@
 //! The GUI-only half of keepers and the outside world: the signed webhook
 //! (served by the remote server) and the commands that tie a keeper to a
-//! workflow item. Polls, Slack and the outbox are the shared engine's
-//! (`clash::infrastructure::keeper_driver`, `keeper_slack`). Contract:
+//! workflow item. Polls, Slack checks and the outbox are the shared engine's
+//! (`clash::infrastructure::keeper_driver`). Contract:
 //! `docs/keepers.md` → *From outside* and *Keepers and workflows*.
 
 use clash::application::keeper as rules;

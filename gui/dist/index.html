@@ -50,7 +50,6 @@
         <span class="badge">GUI</span>
         <span class="spacer"></span>
         <button id="machines-btn" class="icon-btn" title="Machines — this clash and the clash instances paired with it"></button>
-        <button id="keepers-btn" class="icon-btn" title="Keepers — sessions clash wakes on a schedule, on its own signals or when you call them"></button>
         <button id="inbox-btn" class="icon-btn" title="Inbox (⌘I) — every session and workflow item waiting on you"></button>
         <button id="tui-btn" class="icon-btn" title="Launch the clash TUI in a terminal"></button>
       </div>
@@ -78,6 +77,14 @@
           <button id="new-wf-btn" class="icon-btn mini" title="New workflow item">+</button>
         </div>
         <div id="wf-list" class="hidden"></div>
+      </div>
+      <div class="section-resizer hidden" id="keepers-resizer" title="Drag to resize"></div>
+      <div id="keepers-section">
+        <div class="section-label collapsible" id="keepers-toggle">KEEPERS <span id="keepers-caret">▸</span><span id="keepers-badge" class="wf-badge hidden"></span>
+          <button id="keepers-overview-btn" class="icon-btn mini" title="All keepers — the overview and the keepers settings">⊞</button>
+          <button id="new-keeper-btn" class="icon-btn mini" title="New keeper">+</button>
+        </div>
+        <div id="keepers-list" class="hidden"></div>
       </div>
       <div class="section-resizer hidden" id="notes-resizer" title="Drag to resize"></div>
       <div id="notes-section">

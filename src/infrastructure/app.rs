@@ -279,7 +279,11 @@ impl App {
         );
         store.keepers_enabled = cfg.keepers.enabled;
         store.keepers_daily_calls = cfg.keepers.daily_calls;
-        store.keepers_slack = crate::infrastructure::keeper_slack::status();
+        store.keepers_slack = crate::application::keeper::SlackBy::from_config(
+            &cfg.workflows.chat_transport,
+            &cfg.workflows.chat_skill,
+        )
+        .describe();
         store.rebuild_keeper_rows();
         self.needs_redraw = true;
     }
@@ -385,10 +389,6 @@ impl App {
 
         // Restore registered sessions in the daemon (resume Claude conversations)
         self.restore_sessions().await;
-
-        // Keepers' Slack listener (docs/keepers.md → Slack): idle unless
-        // keepers are on, a token is set and this process owns the keepers.
-        crate::infrastructure::keeper_slack::start(self.config.clone(), std::sync::Arc::new(|| {}));
 
         // Load initial sessions
         self.refresh_daemon_sessions().await;
@@ -1329,7 +1329,7 @@ impl App {
             let cfg = self.config.get();
             let mut host = TuiKeeperHost {
                 daemon: &mut self.daemon,
-                queue: &self.state.prompt_queue,
+                queue: &mut self.state.prompt_queue,
                 attached: self.state.attached_session.clone(),
                 external: &self.state.externally_opened,
                 agents: &self.agents,
@@ -2725,7 +2725,7 @@ fn cleanup_externally_opened(
 /// and terminals (inline attach or a `clash attach` pane).
 struct TuiKeeperHost<'a> {
     daemon: &'a mut DaemonClient,
-    queue: &'a crate::application::prompt_queue::PromptQueue,
+    queue: &'a mut crate::application::prompt_queue::PromptQueue,
     attached: Option<String>,
     external: &'a HashSet<String>,
     agents: &'a crate::infrastructure::agent::Agents,
@@ -2777,6 +2777,10 @@ impl crate::infrastructure::keeper_driver::KeeperHost for TuiKeeperHost<'_> {
 
     fn queued(&self, sid: &str) -> usize {
         self.queue.count(sid)
+    }
+
+    fn queue_prompt(&mut self, sid: &str, text: &str) -> Result<(), String> {
+        self.queue.enqueue(sid, text).map_err(|e| e.reason())
     }
 
     fn agents(&self) -> crate::infrastructure::agent::Agents {

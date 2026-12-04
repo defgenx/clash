@@ -54,6 +54,33 @@ enum Cmd {
         #[command(subcommand)]
         action: WorktreesCmd,
     },
+    /// Keepers: list them, or hand one a job from this session
+    Keeper {
+        #[command(subcommand)]
+        action: KeeperCmd,
+    },
+}
+
+#[derive(Subcommand, Debug)]
+enum KeeperCmd {
+    /// Every keeper: id, name and what it is for
+    List {
+        /// Print JSON
+        #[arg(long)]
+        json: bool,
+    },
+    /// Ask a keeper to do something; its reply comes back to this session
+    /// as a follow-up
+    Call {
+        /// The keeper's id (see `clash keeper list`)
+        id: String,
+        /// What you ask it
+        #[arg(required = true, trailing_var_arg = true)]
+        text: Vec<String>,
+        /// Who is asking, in a few words (default: this session's name)
+        #[arg(long, default_value = "")]
+        from: String,
+    },
 }
 
 #[derive(Subcommand, Debug)]
@@ -137,6 +164,9 @@ async fn main() -> Result<()> {
             action: WorktreesCmd::Clean { yes, root },
         }) => {
             return run_worktrees_clean(yes, root);
+        }
+        Some(Cmd::Keeper { action }) => {
+            return run_keeper(action);
         }
         None => {}
     }
@@ -246,6 +276,56 @@ fn restore_terminal() {
 
 /// `clash worktrees clean`: the same check and removal as the GUI's
 /// "Clean up worktrees…" (`infrastructure::worktree_cleanup`).
+fn run_keeper(action: KeeperCmd) -> Result<()> {
+    use infrastructure::keeper_driver as driver;
+    let root = infrastructure::keepers::root();
+    match action {
+        KeeperCmd::List { json } => {
+            let all = driver::cli_list(&root);
+            if json {
+                println!("{}", serde_json::to_string_pretty(&all)?);
+            } else if all.is_empty() {
+                println!("No keepers.");
+            } else {
+                for k in &all {
+                    let paused = if k.paused { " (paused)" } else { "" };
+                    let about = if k.about.is_empty() {
+                        String::new()
+                    } else {
+                        format!(" — {}", k.about)
+                    };
+                    println!("{}\t{}{paused}{about}", k.id, k.name);
+                }
+            }
+        }
+        KeeperCmd::Call { id, text, from } => {
+            let env = |k: &str| std::env::var(k).unwrap_or_default();
+            let session = env("CLASH_SESSION_ID");
+            let name = driver::cli_call(
+                &root,
+                &id,
+                &text.join(" "),
+                &from,
+                &session,
+                &env("CLASH_KEEPER_ID"),
+            )
+            .unwrap_or_else(|e| {
+                eprintln!("{e}");
+                std::process::exit(1);
+            });
+            let cfg = infrastructure::config::ConfigHandle::load().get();
+            if !cfg.keepers.enabled {
+                println!("Called {name}, but keepers are off: it waits until they are on.");
+            } else if session.is_empty() {
+                println!("Called {name}.");
+            } else {
+                println!("Called {name}. Its reply comes back to this session as a follow-up.");
+            }
+        }
+    }
+    Ok(())
+}
+
 fn run_worktrees_clean(yes: bool, root: Option<std::path::PathBuf>) -> Result<()> {
     use infrastructure::worktree_cleanup as wc;
     let cfg = infrastructure::config::ConfigHandle::load().get();

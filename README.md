@@ -48,12 +48,17 @@ the terminal-native fallback, backed by the same core.
   [Diff viewer](docs/gui.md#diff-viewer)
 - **Queued follow-ups** — type the next instruction while an agent works; clash
   delivers it once the session is idle, never to a tool-approval question.
-- **Keepers** — sessions with a standing charter that clash wakes on a
-  schedule, on its own signals (a hand-back, failing CI, new PR threads), when
-  you call them, or — opt-in — from a signed webhook, a `/keeper` comment on
-  GitHub, a labelled Linear/Jira ticket or a Slack mention, replying where the
-  question came from; they can watch a workflow item or propose draft ones.
-  Stashed again once idle. They run in the desktop app or the TUI (`:keepers`).
+- **Keepers** — bot sessions with a standing charter, in their own sidebar
+  section. clash wakes them on a schedule, on its own signals (a hand-back,
+  failing CI, new PR threads), on another session's hook events (a turn ends,
+  a tool fails), when you or another session calls them
+  (`clash keeper call`), or — opt-in — from a signed webhook, a `/keeper`
+  comment on GitHub, a labelled Linear/Jira ticket or a Slack check they run
+  with their own tools, replying where the question came from. Within limits
+  you set they tell other sessions things, start sessions and propose draft
+  workflow items — and approve nothing. Autonomy is clash's own scale, mapped
+  onto each agent CLI. Stashed again once idle. They run in the desktop app or
+  the TUI (`:keepers`).
   [docs/keepers.md](docs/keepers.md)
 - **Takeover of outside sessions** — `claude` processes started elsewhere show
   up as 🌿 Wild rows; one confirm moves their conversation under clash.
@@ -260,7 +265,9 @@ The agent side is five skills embedded in the binary and installed at startup:
 `clash-workflow` (the executor), `clash-plan-review`, `clash-pr-review` (the
 code reviewer, verdicts included, also usable on any PR with
 `/clash-pr-review`), `clash-explain` and `clash-drift-review` (plan vs
-changes).
+changes). A sixth, `clash-keepers`, is for every session rather than
+workflows: sessions reach keepers through it (`clash keeper call <id> …`),
+and the keeper's reply comes back into the session.
 
 The user guide is [docs/workflows-guide.md](docs/workflows-guide.md); the file
 contract the agents follow is [docs/workflows.md](docs/workflows.md).

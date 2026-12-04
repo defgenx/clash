@@ -1,7 +1,8 @@
-//! Calls from outside the machine: webhook signatures, GitHub comments,
-//! tracker issues and Slack messages turned into calls, and the replies clash
-//! posts back. Pure; the transports are `infrastructure::{gh, linear, jira,
-//! slack}`. The contract is `docs/keepers.md` → *From outside*.
+//! Calls from outside the machine: webhook signatures, GitHub comments and
+//! tracker issues turned into calls, and the replies clash posts back. Pure;
+//! the transports are `infrastructure::{gh, linear, jira}`. Slack is not
+//! here: a keeper checks it with its own tools. The contract is
+//! `docs/keepers.md` → *From outside*.
 
 use hmac::{Hmac, Mac};
 use serde::Deserialize;
@@ -17,8 +18,6 @@ pub const MAX_SEEN: usize = 500;
 pub const MAX_DELIVERIES: usize = 200;
 /// GitHub refuses a comment past 65 536 characters.
 pub const GITHUB_MAX_CHARS: usize = 60_000;
-/// Slack's `text` limit is 40 000.
-pub const SLACK_MAX_CHARS: usize = 38_000;
 
 // ── Event text ───────────────────────────────────────────────────────
 
@@ -403,127 +402,6 @@ pub fn tracker_text(prompt: &str, tracker: &str, label: &str, issue: &TrackerIss
     )
 }
 
-// ── Slack ────────────────────────────────────────────────────────────
-
-/// A message addressed to clash's Slack app.
-#[derive(Debug, Clone, Default, PartialEq)]
-pub struct SlackEvent {
-    pub user: String,
-    pub text: String,
-    pub channel: String,
-    pub ts: String,
-    /// The thread it was written in; empty = not in one.
-    pub thread: String,
-    /// A direct message to the app.
-    pub direct: bool,
-}
-
-#[derive(Debug, Clone, PartialEq)]
-pub enum Envelope {
-    Hello,
-    /// Slack is about to close the socket; connect again.
-    Disconnect,
-    /// Acknowledge `ack` (when present); `event` is a message to route.
-    Event {
-        ack: Option<String>,
-        event: Option<SlackEvent>,
-    },
-}
-
-/// One Socket Mode frame.
-pub fn parse_envelope(text: &str) -> Option<Envelope> {
-    let v: serde_json::Value = serde_json::from_str(text).ok()?;
-    let ack = v["envelope_id"].as_str().map(str::to_string);
-    match v["type"].as_str()? {
-        "hello" => Some(Envelope::Hello),
-        "disconnect" => Some(Envelope::Disconnect),
-        "events_api" => {
-            let e = &v["payload"]["event"];
-            let kind = e["type"].as_str().unwrap_or("");
-            let direct = kind == "message" && e["channel_type"].as_str() == Some("im");
-            // Bots (clash's own replies included) and edits are never requests.
-            let from_bot = e.get("bot_id").is_some_and(|b| !b.is_null())
-                || e.get("subtype").is_some_and(|s| !s.is_null());
-            let event = ((kind == "app_mention" || direct) && !from_bot).then(|| SlackEvent {
-                user: e["user"].as_str().unwrap_or("").to_string(),
-                text: e["text"].as_str().unwrap_or("").to_string(),
-                channel: e["channel"].as_str().unwrap_or("").to_string(),
-                ts: e["ts"].as_str().unwrap_or("").to_string(),
-                thread: e["thread_ts"].as_str().unwrap_or("").to_string(),
-                direct,
-            });
-            Some(Envelope::Event { ack, event })
-        }
-        _ => Some(Envelope::Event { ack, event: None }),
-    }
-}
-
-pub fn ack_frame(envelope_id: &str) -> String {
-    serde_json::json!({ "envelope_id": envelope_id }).to_string()
-}
-
-/// What a Slack message asks keeper `id`: the text after any leading
-/// `<@U…>` mentions, once its first word names the keeper.
-pub fn slack_command(text: &str, id: &str) -> Option<String> {
-    let mut rest = text.trim();
-    while let Some(after) = rest.strip_prefix("<@") {
-        let (_, tail) = after.split_once('>')?;
-        rest = tail.trim_start();
-    }
-    let (first, tail) = rest.split_once(char::is_whitespace).unwrap_or((rest, ""));
-    let first = first.trim_end_matches([':', ',']);
-    first
-        .eq_ignore_ascii_case(id)
-        .then(|| tail.trim().to_string())
-}
-
-/// Whether a Slack wake takes `ev`: its sender is listed, and its channel
-/// is listed (a direct message counts when no channel is).
-pub fn slack_allowed(channels: &[String], from: &[String], ev: &SlackEvent) -> Result<(), String> {
-    if !from.contains(&ev.user) {
-        return Err(format!("{} may not call it", ev.user));
-    }
-    let channel_ok = if channels.is_empty() {
-        true
-    } else {
-        !ev.direct && channels.contains(&ev.channel)
-    };
-    if !channel_ok {
-        return Err(format!("not taken in {}", ev.channel));
-    }
-    Ok(())
-}
-
-pub fn post_message_payload(channel: &str, thread: &str, text: &str) -> String {
-    let mut v = serde_json::json!({ "channel": channel, "text": text, "unfurl_links": false });
-    if !thread.is_empty() {
-        v["thread_ts"] = serde_json::Value::String(thread.to_string());
-    }
-    v.to_string()
-}
-
-/// `{"ok": true, …}` or the error Slack names.
-pub fn slack_ok(resp: &str) -> Result<serde_json::Value, String> {
-    let v: serde_json::Value = serde_json::from_str(resp).map_err(|e| e.to_string())?;
-    if v["ok"].as_bool() == Some(true) {
-        Ok(v)
-    } else {
-        Err(format!(
-            "Slack: {}",
-            v["error"].as_str().unwrap_or("request refused")
-        ))
-    }
-}
-
-/// The socket address `apps.connections.open` handed out.
-pub fn socket_url(resp: &str) -> Result<String, String> {
-    let v = slack_ok(resp)?;
-    match v["url"].as_str() {
-        Some(u) if u.starts_with("wss://") => Ok(u.to_string()),
-        _ => Err("Slack gave no socket address".into()),
-    }
-}
-
 // ── Replies ──────────────────────────────────────────────────────────
 
 fn cut(text: &str, max: usize) -> String {
@@ -541,14 +419,6 @@ pub fn reply_markdown(text: &str, name: &str, id: &str) -> String {
     format!(
         "{}\n\n<sub>🤖 {name}, a clash keeper</sub>\n{MARKER}{id} -->",
         cut(text.trim(), GITHUB_MAX_CHARS)
-    )
-}
-
-/// A reply on Slack (no comment syntax there; bot messages are skipped).
-pub fn reply_slack(text: &str, name: &str) -> String {
-    format!(
-        "{}\n\n_🤖 {name}, a clash keeper_",
-        cut(text.trim(), SLACK_MAX_CHARS)
     )
 }
 
@@ -698,61 +568,6 @@ mod tests {
     }
 
     #[test]
-    fn slack_frames_route_mentions_and_skip_bots() {
-        assert_eq!(parse_envelope(r#"{"type":"hello"}"#), Some(Envelope::Hello));
-        let mention = r#"{"type":"events_api","envelope_id":"e1","payload":{"event":{"type":"app_mention",
-            "user":"U1","text":"<@UAPP> ci: why red?","channel":"C1","ts":"1.2","thread_ts":"1.0"}}}"#;
-        let Some(Envelope::Event {
-            ack,
-            event: Some(ev),
-        }) = parse_envelope(mention)
-        else {
-            panic!("an event");
-        };
-        assert_eq!(ack.as_deref(), Some("e1"));
-        assert_eq!(ev.thread, "1.0");
-        assert_eq!(slack_command(&ev.text, "ci").as_deref(), Some("why red?"));
-        assert_eq!(slack_command(&ev.text, "cd"), None);
-        let bot = mention.replace("\"user\":\"U1\"", "\"user\":\"U1\",\"bot_id\":\"B1\"");
-        assert!(matches!(
-            parse_envelope(&bot),
-            Some(Envelope::Event { event: None, .. })
-        ));
-        assert_eq!(ack_frame("e1"), r#"{"envelope_id":"e1"}"#);
-    }
-
-    #[test]
-    fn slack_wakes_check_who_and_where() {
-        let ev = SlackEvent {
-            user: "U1".into(),
-            channel: "C1".into(),
-            ..Default::default()
-        };
-        assert!(slack_allowed(&[], &["U1".into()], &ev).is_ok());
-        assert!(slack_allowed(&["C1".into()], &["U1".into()], &ev).is_ok());
-        assert!(slack_allowed(&["C2".into()], &["U1".into()], &ev).is_err());
-        assert!(slack_allowed(&[], &["U2".into()], &ev).is_err());
-        let dm = SlackEvent { direct: true, ..ev };
-        assert!(slack_allowed(&["C1".into()], &["U1".into()], &dm).is_err());
-    }
-
-    #[test]
-    fn slack_answers_are_read() {
-        assert_eq!(
-            socket_url(r#"{"ok":true,"url":"wss://wss.slack.com/link"}"#).unwrap(),
-            "wss://wss.slack.com/link"
-        );
-        assert!(socket_url(r#"{"ok":true,"url":"http://x"}"#).is_err());
-        assert_eq!(
-            slack_ok(r#"{"ok":false,"error":"invalid_auth"}"#).unwrap_err(),
-            "Slack: invalid_auth"
-        );
-        let p: serde_json::Value =
-            serde_json::from_str(&post_message_payload("C1", "1.0", "hi")).unwrap();
-        assert_eq!(p["thread_ts"], "1.0");
-    }
-
-    #[test]
     fn replies_carry_the_disclosure_and_the_marker() {
         let r = reply_markdown("Found it.", "CI watcher", "ci");
         assert!(r.ends_with("<!-- clash-keeper:ci -->") && r.contains("🤖 CI watcher"));
@@ -768,6 +583,5 @@ mod tests {
         .is_empty());
         let long = reply_markdown(&"x".repeat(GITHUB_MAX_CHARS + 5), "k", "k");
         assert!(long.contains("(truncated)"));
-        assert!(reply_slack("ok", "k").ends_with("_🤖 k, a clash keeper_"));
     }
 }

@@ -354,6 +354,9 @@ pub fn with_keeper(
         &home.to_string_lossy(),
     ));
     launch
+        .env
+        .insert("CLASH_KEEPER_ID".to_string(), k.id.clone());
+    launch
 }
 
 /// Does a resumable Claude transcript exist? `claude --resume <id>` needs a
@@ -517,6 +520,7 @@ mod tests {
                 workflow: false,
                 workflow_item: None,
                 keeper: None,
+                started_by: None,
                 lead_model: None,
                 subagent_model: None,
             },
@@ -686,6 +690,7 @@ mod tests {
             workflow,
             workflow_item: None,
             keeper: None,
+            started_by: None,
             lead_model: None,
             subagent_model: None,
         };
@@ -727,6 +732,7 @@ mod tests {
             lead_model: lead.map(str::to_string),
             subagent_model: subagent.map(str::to_string),
             keeper: None,
+            started_by: None,
         };
         let small: HashMap<String, ClashSession> =
             [("wf".to_string(), entry(Some("claude-sonnet-5-5"), None))].into();

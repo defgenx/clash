@@ -13,11 +13,64 @@
     { id: "session-errored", label: "a session errors" },
   ];
 
-  const KEEPER_PERMISSIONS = [
-    { id: "ask", label: "Ask before using tools" },
-    { id: "edits", label: "Accept file edits" },
-    { id: "plan", label: "Read-only (plan mode)" },
+  /// clash's own autonomy levels, safest first — mirrors `Autonomy` in
+  /// src/application/autonomy.rs (a test reads it). What each one means on a
+  /// given agent CLI comes from the backend (`keeper_harness_options`).
+  const KEEPER_AUTONOMY = [
+    { id: "look", label: "Look only", short: "Look", detail: "Reads and plans, changes nothing." },
+    { id: "ask", label: "Ask first", short: "Ask", detail: "Stops before every change and waits for you — it shows in the Inbox." },
+    { id: "edits", label: "Edit files", short: "Edits", detail: "Edits files on its own, asks before running commands." },
+    { id: "auto", label: "Auto", short: "Auto", detail: "Works on its own; the agent's safety checks block risky actions." },
+    { id: "full", label: "No checks", short: "Full", detail: "No checks at all. Only in a sandbox." },
   ];
+
+  /// The stored level, reading the keeper's former `permission` values.
+  function autonomyOf(k) {
+    const v = String((k && (k.autonomy || k.permission)) || "").trim();
+    if (v === "plan") return "look";
+    return KEEPER_AUTONOMY.some((a) => a.id === v) ? v : "ask";
+  }
+
+  /// Interval presets, in minutes — every free-typed number used to be a way
+  /// to save a keeper that polls every minute.
+  const EVERY_PRESETS = [10, 15, 30, 60, 120, 240, 480, 720, 1440];
+  const SLACK_PRESETS = [10, 15, 30, 60, 120, 240];
+  const DAILY_LIMITS = [0, 5, 10, 24, 50, 100];
+  const SLEEP_PRESETS = [0, 5, 10, 20, 30, 60, 120];
+
+  function minutesLabel(m) {
+    if (!m) return "never";
+    if (m % 1440 === 0) return m === 1440 ? "day" : `${m / 1440} days`;
+    if (m % 60 === 0) return m === 60 ? "hour" : `${m / 60} hours`;
+    return `${m} minutes`;
+  }
+
+  /// Hook events a keeper can wake on — mirrors `HOOK_EVENTS` in
+  /// src/application/keeper_bus.rs (a test reads it).
+  const KEEPER_HOOK_EVENTS = [
+    { id: "stop", label: "finishes a turn" },
+    { id: "tool-failed", label: "has a tool fail" },
+    { id: "permission", label: "asks for permission" },
+    { id: "session-end", label: "ends" },
+    { id: "session-start", label: "starts" },
+  ];
+  /// The tools a tool-failed wake may name; "" = any tool.
+  const HOOK_TOOLS = ["", "Bash", "Edit", "Write", "MultiEdit", "Read", "Grep", "Glob", "WebFetch", "WebSearch", "Task", "NotebookEdit"];
+
+  /// Who may call a keeper besides you and its own wakes — mirrors `ACCEPTS`
+  /// in keeper_bus.rs.
+  const KEEPER_ACCEPTS = [
+    { id: "sessions", label: "Any session", detail: "any agent session clash runs" },
+    { id: "workflow", label: "Workflow agents", detail: "the agents working a workflow item" },
+    { id: "keepers", label: "Other keepers", detail: "at most 3 hops, so keepers cannot loop" },
+  ];
+  /// Which sessions a keeper may type a follow-up into.
+  const KEEPER_TELL = [
+    { id: "", label: "No session", detail: "It answers callers through its replies only." },
+    { id: "callers", label: "Its callers", detail: "Sessions that called it in the last day." },
+    { id: "any", label: "Any session", detail: "Any session that is not a keeper — never onto a pending approval." },
+  ];
+  const STARTS_PRESETS = [1, 3, 5, 10, 20];
 
   /// The editor's wake kinds, in its menu's order. `outside` = something
   /// beyond this machine fires it (docs/keepers.md → From outside).
@@ -25,9 +78,10 @@
     { id: "daily", label: "At a time" },
     { id: "every", label: "Every…" },
     { id: "signal", label: "When clash sees…" },
+    { id: "hook", label: "When a session…" },
     { id: "github", label: "On a GitHub comment", outside: true },
     { id: "tracker", label: "On a tracker label", outside: true },
-    { id: "slack", label: "When asked on Slack", outside: true },
+    { id: "slack", label: "Check Slack every…", outside: true },
     { id: "webhook", label: "On a webhook", outside: true },
   ];
 
@@ -82,6 +136,9 @@
     linear: "Linear",
     jira: "Jira",
     slack: "Slack",
+    session: "session",
+    keeper: "keeper",
+    hook: "hook",
   };
 
   /// A call's reply, in a few words: where it went, or why it did not.
@@ -163,8 +220,12 @@
       repos: on.kind === "github" ? list(on.repos) : "",
       from: on.kind === "github" || on.kind === "slack" ? list(on.from) : "",
       channels: on.kind === "slack" ? list(on.channels) : "",
+      every: on.kind === "slack" && on.every ? on.every : 30,
       tracker: on.kind === "tracker" ? on.tracker || "linear" : "linear",
       label: on.kind === "tracker" ? on.label || "" : "keeper",
+      event: on.kind === "hook" ? on.event || "stop" : "stop",
+      cwd: on.kind === "hook" ? on.cwd || "" : "",
+      tool: on.kind === "hook" ? on.tool || "" : "",
       prompt: (w && w.prompt) || "",
       enabled: !w || w.enabled !== false,
     };
@@ -175,8 +236,7 @@
     let on;
     if (d.kind === "every") {
       const minutes = Number(d.minutes);
-      if (!Number.isInteger(minutes) || minutes < 5 || minutes > 1440)
-        return { error: "An interval is 5 to 1440 minutes" };
+      if (!Number.isInteger(minutes) || minutes < 5 || minutes > 1440) return { error: "Pick an interval" };
       on = { kind: "every", minutes };
     } else if (d.kind === "signal") {
       if (!KEEPER_SIGNALS.some((s) => s.id === d.signal)) return { error: "Pick a signal" };
@@ -198,12 +258,20 @@
       if (!label || label.includes('"')) return { error: "A tracker wake needs a label (no quotes)" };
       on = { kind: "tracker", tracker: d.tracker === "jira" ? "jira" : "linear", label };
     } else if (d.kind === "slack") {
-      const from = split(d.from);
-      if (!from.length) return { error: "Say who may call it on Slack (their Slack user ids)" };
-      const ids = [...from, ...split(d.channels)];
-      const bad = ids.find((x) => !/^[A-Z0-9]{2,24}$/.test(x));
-      if (bad) return { error: `'${bad}' is not a Slack id (like U012AB3CD or C012AB3CD)` };
-      on = { kind: "slack", channels: split(d.channels), from };
+      const channels = split(d.channels);
+      if (!channels.length) return { error: "Name at least one Slack channel to check" };
+      const bad = [...channels, ...split(d.from)].find((x) => !/^[A-Za-z0-9._-]{1,80}$/.test(x));
+      if (bad) return { error: `'${bad}' is not a channel or person name` };
+      const every = Number(d.every);
+      if (!Number.isInteger(every) || every < 5 || every > 1440) return { error: "Pick how often it checks Slack" };
+      on = { kind: "slack", channels, from: split(d.from), every };
+    } else if (d.kind === "hook") {
+      if (!KEEPER_HOOK_EVENTS.some((e) => e.id === d.event)) return { error: "Pick what the session does" };
+      const cwd = String(d.cwd || "").trim().replace(/\/+$/, "");
+      if (cwd && !cwd.startsWith("/")) return { error: "The folder is an absolute path" };
+      const tool = d.event === "tool-failed" ? String(d.tool || "") : "";
+      if (!HOOK_TOOLS.includes(tool)) return { error: "Pick a tool" };
+      on = { kind: "hook", event: d.event, cwd, tool };
     } else if (d.kind === "webhook") {
       on = { kind: "webhook" };
     } else {
@@ -217,13 +285,30 @@
     return { wake: { id: d.id || "", on, prompt: (d.prompt || "").trim(), enabled: d.enabled !== false } };
   }
 
-  /// Where replies to calls nothing outside asked go, for the editor.
-  function reportChoices(current) {
-    const out = [
-      { id: "", label: "Nowhere — it answers in its session" },
-      { id: "chat", label: "The chat webhook (Settings → Trackers & sharing)" },
-    ];
-    if (current && current.startsWith("slack:")) out.push({ id: current, label: `Slack ${current.slice(6)}` });
+  /// Where replies to calls nothing outside asked go: only destinations
+  /// that would work, the others shown disabled with the fix. Slack follows
+  /// `workflows.chat_transport` (`slackBy`): the keeper's own Slack tools,
+  /// or clash's Slack webhook.
+  function keeperReportChoices(settings, current) {
+    const out = [{ id: "", label: "Nowhere — it answers in its session" }];
+    out.push({
+      id: "chat",
+      label: "The chat webhook",
+      disabled: !settings.chatWebhookSet,
+      title: settings.chatWebhookSet ? "workflows.notify_webhook" : "Set a chat webhook in Settings → Trackers & sharing first",
+    });
+    if (settings.slackBy === "webhook") {
+      out.push({
+        id: "slack:webhook",
+        label: "Slack, through clash's webhook",
+        disabled: !settings.slackWebhookSet,
+        title: settings.slackWebhookSet ? "workflows.slack_webhook" : "Set the Slack webhook in Settings → Trackers & sharing first",
+      });
+    } else {
+      out.push({ id: "slack:", label: "A Slack channel — it posts with its own Slack tools", title: settings.slackSkill ? `through the ${settings.slackSkill} skill` : "a Slack MCP or the browser" });
+      if (current && current.startsWith("slack:") && current !== "slack:" && current !== "slack:webhook")
+        out.push({ id: current, label: `Slack ${current.slice(6)} (now)` });
+    }
     return out;
   }
 
@@ -241,22 +326,180 @@
   /// The signals an item watch offers (the session signal is not about items).
   const ITEM_SIGNALS = KEEPER_SIGNALS.filter((s) => s.id !== "session-errored");
 
-  /// Keeper sessions the sidebar lists under KEEPERS: those no workspace
-  /// owns (an owned one stays with its workspace like any session).
-  function sidebarKeeperRows(sessions, owned) {
-    return (sessions || []).filter((s) => s.keeper && !owned(s.id));
+  /// The state's orb: a colour class and whether it pulses.
+  function keeperOrb(st) {
+    const map = {
+      working: "orb-working",
+      due: "orb-due",
+      waking: "orb-due",
+      blocked: "orb-blocked",
+      idle: "orb-idle",
+      paused: "orb-paused",
+      asleep: "orb-asleep",
+      off: "orb-asleep",
+    };
+    return map[st.id] || "orb-asleep";
+  }
+
+  function clock(ms) {
+    const d = new Date(ms);
+    return `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
+  }
+
+  function inWords(ms, now) {
+    const m = Math.round((ms - now) / 60000);
+    if (m <= 0) return "now";
+    if (m < 60) return `in ${m} min`;
+    if (m < 24 * 60) return `in ${Math.floor(m / 60)} h${m % 60 ? ` ${m % 60} min` : ""}`;
+    return `${["sun", "mon", "tue", "wed", "thu", "fri", "sat"][new Date(ms).getDay()]} ${clock(ms)}`;
+  }
+
+  /// The wakes that fire on their own over the next `hours`: one mark per
+  /// firing (an interval repeats from its next time), soonest first.
+  function timelineMarks(view, now, hours = 24) {
+    const end = now + hours * 3600000;
+    const next = view.nextAt || {};
+    const out = [];
+    (view.keeper.wakes || []).forEach((w, i) => {
+      if (w.enabled === false || view.keeper.paused) return;
+      const at = next[w.id];
+      if (!at) return;
+      const on = w.on || {};
+      const step = on.kind === "every" ? on.minutes : on.kind === "slack" ? on.every : 0;
+      for (let t = Math.max(at, now), n = 0; t <= end && n < 48; n++) {
+        out.push({ at: t, pos: (t - now) / (end - now), wake: w.id, kind: on.kind, text: (view.wakes || [])[i] || "", label: clock(t) });
+        if (!step) break;
+        t += step * 60000;
+      }
+    });
+    return out.sort((a, b) => a.at - b.at);
+  }
+
+  /// The same marks, one lane per wake, in the keeper's wake order.
+  function timelineLanes(view, now, hours = 24) {
+    const marks = timelineMarks(view, now, hours);
+    const lanes = [];
+    for (const m of marks) {
+      let lane = lanes.find((l) => l.wake === m.wake);
+      if (!lane) lanes.push((lane = { wake: m.wake, kind: m.kind, text: m.text, marks: [] }));
+      lane.marks.push(m);
+    }
+    const order = (view.keeper.wakes || []).map((w) => w.id);
+    return lanes.sort((a, b) => order.indexOf(a.wake) - order.indexOf(b.wake));
+  }
+
+  /// The soonest wake that fires on its own, in words, or "".
+  function nextWake(view, now) {
+    const m = timelineMarks(view, now, 24 * 8)[0];
+    return m ? inWords(m.at, now) : "";
+  }
+
+  const KIND_GLYPH = { daily: "⏰", every: "↻", signal: "◎", hook: "⚡", github: "⌥", tracker: "▣", slack: "#", webhook: "⇲" };
+
+  /// The keeper's wiring: what wakes it, and where its work goes.
+  function keeperWiring(view, settings, proposals) {
+    const k = view.keeper;
+    const triggers = (k.wakes || []).map((w, i) => ({
+      id: w.id,
+      index: i,
+      kind: (w.on && w.on.kind) || "",
+      glyph: KIND_GLYPH[(w.on && w.on.kind) || ""] || "•",
+      text: (view.wakes || [])[i] || "",
+      on: w.enabled !== false,
+      fired: (view.lastFired || {})[w.id] || 0,
+    }));
+    triggers.push({ id: "", kind: "you", glyph: "✎", text: "you, when you call it", on: true, fixed: true });
+    const callers = (k.accepts || []).map((a) => (KEEPER_ACCEPTS.find((x) => x.id === a) || { label: a }).label.toLowerCase());
+    if (callers.length) triggers.push({ id: "", kind: "callers", glyph: "⇄", text: `calls from ${callers.join(", ")}`, on: true, fixed: true, bus: true });
+    const outputs = [];
+    const report = k.report || "";
+    outputs.push({
+      id: "report",
+      glyph: report ? "↩" : "▭",
+      text: report === "chat" ? "replies to the chat webhook" : report.startsWith("slack:") ? `replies in Slack ${report.slice(6)}` : "answers in its own session",
+      on: true,
+    });
+    outputs.push({
+      id: "propose",
+      glyph: "＋",
+      text: k.propose ? `suggests work · ${proposals.length} draft${proposals.length === 1 ? "" : "s"}` : "suggests no work",
+      on: !!k.propose,
+    });
+    const tells = view.tellsToday || 0;
+    outputs.push({
+      id: "tell",
+      glyph: "⇢",
+      text: k.tell === "any" ? `tells any session · ${tells} today` : k.tell === "callers" ? `tells its callers · ${tells} today` : "tells no session",
+      on: !!k.tell,
+    });
+    const limit = k.startsPerDay || 3;
+    outputs.push({
+      id: "start",
+      glyph: "▶",
+      text: k.mayStart ? `starts sessions · ${view.startsToday || 0}/${limit} today` : "starts no session",
+      on: !!k.mayStart,
+    });
+    outputs.push({ id: "notebook", glyph: "▤", text: "keeps notes in its notebook", on: true });
+    return { triggers, outputs };
+  }
+
+  /// Workflow items this keeper filed, newest first.
+  function keeperProposals(items, id) {
+    return (items || [])
+      .filter((it) => it.meta && it.meta.proposedBy === `keeper:${id}`)
+      .sort((a, b) => (b.meta.createdAt || 0) - (a.meta.createdAt || 0));
+  }
+
+  /// Calls today against the limit, for the meter.
+  function usage(view, settings) {
+    const limit = view.keeper.dailyCalls || settings.dailyCalls || 0;
+    const used = view.callsToday || 0;
+    return { used, limit, frac: limit ? Math.min(1, used / limit) : 0, full: !!limit && used >= limit };
+  }
+
+  /// One row of the sidebar's KEEPERS section.
+  function keeperSidebarLine(view, sessions, settings, now) {
+    const card = keeperCard(view, sessions, settings, now);
+    const bits = [];
+    if (card.pending) bits.push(`${card.pending} waiting`);
+    if (card.state.id === "blocked") bits.push("needs you");
+    const nw = nextWake(view, now);
+    if (nw && !bits.length) bits.push(`next ${nw}`);
+    return { id: card.id, name: card.name, state: card.state, orb: keeperOrb(card.state), sub: bits.join(" · ") || card.state.label, agent: card.agent, rowId: card.rowId };
+  }
+
+  /// Sessions keeper `id` started (`started_by: keeper:<id>`), running first.
+  function keeperStartedRows(sessions, id) {
+    const by = `keeper:${id}`;
+    return (sessions || [])
+      .filter((s) => s.started_by === by)
+      .sort((a, b) => (b.is_running ? 1 : 0) - (a.is_running ? 1 : 0) || String(a.name || "").localeCompare(String(b.name || "")));
+  }
+
+  /// The keeper a session was started by, when that keeper still exists.
+  function startedByKeeper(session, views) {
+    const m = /^keeper:(.+)$/.exec((session && session.started_by) || "");
+    return m && (views || []).some((v) => v.keeper.id === m[1]) ? m[1] : "";
+  }
+
+  /// How many keepers need you: blocked on a prompt.
+  function keepersNeedingYouCount(views, sessions) {
+    return (views || []).filter((v) => {
+      const row = keeperRow(sessions, v.keeper.id);
+      return row && row.is_running && row.status === "Prompting";
+    }).length;
   }
 
   /// Starting points for "New keeper…": a charter is written from the name,
   /// the wakes from here; everything stays editable.
   const KEEPER_TEMPLATES = [
-    { id: "blank", name: "", label: "Blank", detail: "No wakes — call it yourself.", permission: "ask", wakes: [] },
+    { id: "blank", name: "", label: "Blank", detail: "No wakes — call it yourself.", autonomy: null, wakes: [] },
     {
       id: "morning",
       name: "Morning brief",
       label: "Morning brief",
       detail: "Weekdays at 09:00: what needs you today.",
-      permission: "plan",
+      autonomy: "look",
       wakes: [
         {
           on: { kind: "daily", at: "09:00", days: WEEKDAYS },
@@ -270,7 +513,7 @@
       name: "CI watcher",
       label: "CI watcher",
       detail: "When a workflow PR's checks fail: find the cause, propose a fix.",
-      permission: "plan",
+      autonomy: "look",
       wakes: [
         {
           on: { kind: "signal", signal: "ci-failing", project: "" },
@@ -284,7 +527,7 @@
       name: "Hand-back reader",
       label: "Hand-back reader",
       detail: "When an agent hands an item back: what to check before deciding.",
-      permission: "plan",
+      autonomy: "look",
       wakes: [
         {
           on: { kind: "signal", signal: "handback", project: "" },
@@ -298,7 +541,7 @@
       name: "PR helper",
       label: "PR helper",
       detail: "Answers `/keeper pr-helper …` comments on your repositories.",
-      permission: "plan",
+      autonomy: "look",
       wakes: [
         {
           on: { kind: "github", repos: [], from: [] },
@@ -311,7 +554,7 @@
       name: "Triage",
       label: "Ticket triage",
       detail: "A Linear issue labelled `keeper`: investigate, answer on the ticket, propose a workflow item.",
-      permission: "plan",
+      autonomy: "look",
       propose: true,
       wakes: [
         {
@@ -321,16 +564,63 @@
         },
       ],
     },
+    {
+      id: "reviewer",
+      name: "Reviewer on call",
+      label: "Reviewer on call",
+      detail: "Any session asks it for a second look (`clash keeper call`); the answer goes back to the caller.",
+      autonomy: "look",
+      accepts: ["sessions", "workflow"],
+      about: "Reviews a change or a plan on request and answers the session that asked.",
+      wakes: [],
+    },
+    {
+      id: "unsticker",
+      name: "Unsticker",
+      label: "Unsticker",
+      detail: "When a tool fails in a session: find why and tell that session the fix.",
+      autonomy: "look",
+      tell: "any",
+      wakes: [
+        {
+          on: { kind: "hook", event: "tool-failed", cwd: "", tool: "" },
+          prompt:
+            "A tool failed in another session. Find out why from its folder and what it was doing. If you know the fix, tell that session in a few lines; otherwise stay quiet.",
+        },
+      ],
+    },
   ];
 
   const api = {
+    KEEPER_HOOK_EVENTS,
+    HOOK_TOOLS,
+    KEEPER_ACCEPTS,
+    KEEPER_TELL,
+    STARTS_PRESETS,
     KEEPER_TEMPLATES,
     KEEPER_SIGNALS,
-    KEEPER_PERMISSIONS,
+    KEEPER_AUTONOMY,
+    EVERY_PRESETS,
+    SLACK_PRESETS,
+    DAILY_LIMITS,
+    SLEEP_PRESETS,
+    minutesLabel,
+    autonomyOf,
+    keeperOrb,
+    timelineMarks,
+    timelineLanes,
+    nextWake,
+    keeperWiring,
+    keeperProposals,
+    usage,
+    keeperSidebarLine,
+    keepersNeedingYouCount,
+    keeperStartedRows,
+    startedByKeeper,
     KEEPER_DAYS,
     KEEPER_KINDS,
     ITEM_SIGNALS,
-    reportChoices,
+    keeperReportChoices,
     itemKeeperLines,
     replyLine,
     keeperState,
@@ -339,7 +629,6 @@
     callLine,
     wakeDraft,
     wakeFromDraft,
-    sidebarKeeperRows,
   };
 
   if (typeof module !== "undefined" && module.exports) module.exports = api;

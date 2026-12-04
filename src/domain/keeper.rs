@@ -18,8 +18,11 @@ pub struct Keeper {
     pub cwd: String,
     /// Empty = the agent's own default.
     pub model: String,
-    /// `ask` | `edits` | `plan`; empty = `ask`.
-    pub permission: String,
+    /// How freely it uses its tools (`application::autonomy`): `look` |
+    /// `ask` | `edits` | `auto` | `full`; empty = `ask`. Read under its old
+    /// name `permission` too.
+    #[serde(alias = "permission")]
+    pub autonomy: String,
     /// Its clash session id, minted on the first wake.
     pub session_id: String,
     pub paused: bool,
@@ -32,6 +35,21 @@ pub struct Keeper {
     /// May propose workflow items (`outbox/items/*.json`): clash files them
     /// as drafts, which start nothing until you do.
     pub propose: bool,
+    /// One line saying what it is for, shown to sessions that may call it;
+    /// empty = the charter's first line of prose.
+    pub about: String,
+    /// Who may call it with `clash keeper call`, besides you and its own
+    /// wakes: `sessions` (any clash session), `workflow` (workflow sessions),
+    /// `keepers` (other keepers). Empty = nobody.
+    pub accepts: Vec<String>,
+    /// Which sessions it may type into (`outbox/tell/*.json`): empty =
+    /// none, `callers` = sessions that called it in the last day, `any` =
+    /// any session that is not a keeper.
+    pub tell: String,
+    /// May start sessions (`outbox/start/*.json`), at most `starts_per_day`.
+    pub may_start: bool,
+    /// 0 = 3.
+    pub starts_per_day: u32,
     /// Epoch millis.
     pub created_at: i64,
 }
@@ -94,14 +112,30 @@ pub enum WakeOn {
         #[serde(default)]
         label: String,
     },
-    /// A Slack message to clash's app naming the keeper, in `channels`
-    /// (empty = any the app is in, and direct messages), by one of `from`
-    /// (Slack user ids).
+    /// Every `every` minutes the keeper checks Slack itself, with its own
+    /// Slack tools, for messages addressed to it in `channels` (empty =
+    /// mentions anywhere), answering only `from` (empty = anyone). clash
+    /// reads no Slack: `from` lives in the prompt and is not enforced.
     Slack {
         #[serde(default)]
         channels: Vec<String>,
         #[serde(default)]
         from: Vec<String>,
+        /// Minutes; 0 reads as 30.
+        #[serde(default)]
+        every: u32,
+    },
+    /// A Claude Code hook event in any session but a keeper's: `event` is
+    /// `stop` | `tool-failed` | `permission` | `session-end` |
+    /// `session-start`, `cwd` a path prefix (empty = anywhere), `tool` the
+    /// failed tool's name (`tool-failed` only; empty = any).
+    Hook {
+        #[serde(default)]
+        event: String,
+        #[serde(default)]
+        cwd: String,
+        #[serde(default)]
+        tool: String,
     },
     /// A kind a newer clash wrote; never fires.
     #[serde(other)]
@@ -176,6 +210,9 @@ pub struct Call {
     pub note: String,
     /// When it reached the keeper's terminal, epoch millis.
     pub sent_at: i64,
+    /// How many keepers this request already passed through (a call from a
+    /// keeper answering a call is one more); refused at `MAX_HOPS`.
+    pub hops: u32,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -213,6 +250,13 @@ pub enum Route {
         #[serde(default)]
         thread: String,
     },
+    /// The clash session that called it (`clash keeper call`): the reply is
+    /// queued into that session as a follow-up.
+    Session {
+        sid: String,
+        #[serde(default)]
+        name: String,
+    },
 }
 
 /// `<clash data>/keepers-private/<id>.json` (0600): what the keeper's agent
@@ -234,6 +278,21 @@ pub struct KeeperPrivate {
     pub proposed: Vec<i64>,
     /// Webhook deliveries already accepted (replays are refused).
     pub deliveries: Vec<String>,
+    /// Sessions it started, newest last, at most 20.
+    pub started: Vec<StartedSession>,
+    /// When it started each session, epoch millis (the daily budget).
+    pub starts: Vec<i64>,
+    /// When it typed into another session, epoch millis.
+    pub tells: Vec<i64>,
+}
+
+/// A session a keeper started (`outbox/start/*.json`).
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct StartedSession {
+    pub sid: String,
+    pub name: String,
+    pub at: i64,
 }
 
 /// `state.json` — clash-only bookkeeping per keeper.
@@ -256,5 +315,13 @@ pub struct KeeperView {
     pub calls_today: usize,
     /// `HH:MM` per scheduled wake id, local time.
     pub next: BTreeMap<String, String>,
+    /// Epoch ms per scheduled wake id: when it fires next.
+    pub next_at: BTreeMap<String, i64>,
+    /// Epoch ms per wake id: when it last fired (or was first seen).
+    pub last_fired: BTreeMap<String, i64>,
     pub wakes: Vec<String>,
+    /// Sessions it started, newest first.
+    pub started: Vec<StartedSession>,
+    pub starts_today: usize,
+    pub tells_today: usize,
 }

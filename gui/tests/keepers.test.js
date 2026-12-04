@@ -92,7 +92,7 @@ test("outside wakes round-trip and refuse what the backend refuses", () => {
   for (const w of [
     { id: "w1", on: { kind: "github", repos: ["o/r", "o/s"], from: ["ana"] }, prompt: "", enabled: true },
     { id: "w2", on: { kind: "tracker", tracker: "jira", label: "keeper" }, prompt: "triage", enabled: true },
-    { id: "w3", on: { kind: "slack", channels: ["C01"], from: ["U1"] }, prompt: "", enabled: true },
+    { id: "w3", on: { kind: "slack", channels: ["team-ci"], from: ["ana"], every: 30 }, prompt: "", enabled: true },
     { id: "w4", on: { kind: "webhook" }, prompt: "", enabled: false },
     { id: "w5", on: { kind: "signal", signal: "ci-failing", project: "", item: "api/auth" }, prompt: "", enabled: true },
   ])
@@ -101,8 +101,10 @@ test("outside wakes round-trip and refuse what the backend refuses", () => {
   assert.ok(bad({ kind: "github", repos: "" }));
   assert.ok(bad({ kind: "github", repos: "not-a-repo" }));
   assert.ok(bad({ kind: "tracker", label: 'a"b' }));
-  assert.ok(bad({ kind: "slack", from: "" }));
-  assert.ok(bad({ kind: "slack", from: "bob" }));
+  assert.ok(bad({ kind: "slack", channels: "" }), "a Slack check names its channels");
+  assert.ok(bad({ kind: "slack", channels: "a b/c" }));
+  assert.ok(bad({ kind: "slack", channels: "ops", every: 1 }));
+  assert.equal(bad({ kind: "slack", channels: "#ops", from: "", every: 15 }), undefined);
   assert.ok(bad({ kind: "signal", signal: "handback", item: "noslash" }));
   assert.ok(bad({ kind: "signal", signal: "session-errored", item: "a/b" }));
   // Every kind the editor offers is one the backend knows.
@@ -134,18 +136,128 @@ test("an item's keepers say what they watch it for", () => {
   assert.ok(!k.ITEM_SIGNALS.some((s) => s.id === "session-errored"));
 });
 
-test("signals and permissions match the Rust side", () => {
+test("signals and autonomy levels match the Rust side", () => {
   const src = fs.readFileSync(path.join(__dirname, "../../src/domain/keeper.rs"), "utf8");
   const rust = [...src.matchAll(/SignalKind::\w+ => "([a-z-]+)",/g)].map((m) => m[1]).filter((s) => s !== "unknown");
   assert.deepEqual(k.KEEPER_SIGNALS.map((s) => s.id), rust);
   const rules = fs.readFileSync(path.join(__dirname, "../../src/application/keeper.rs"), "utf8");
   for (const s of k.KEEPER_SIGNALS) assert.ok(rules.includes(`=> "${s.label}",`), s.id);
-  for (const p of k.KEEPER_PERMISSIONS) assert.ok(rules.includes(`"${p.id}"`), p.id);
+  const autonomy = fs.readFileSync(path.join(__dirname, "../../src/application/autonomy.rs"), "utf8");
+  const levels = [...autonomy.matchAll(/Self::\w+ => "([a-z]+)",/g)].map((m) => m[1]);
+  assert.deepEqual(k.KEEPER_AUTONOMY.map((a) => a.id), [...new Set(levels)].slice(0, 5));
+  for (const a of k.KEEPER_AUTONOMY) assert.ok(autonomy.includes(`=> "${a.label}",`), a.label);
 });
 
-test("only unowned keeper rows are listed under KEEPERS", () => {
-  const rows = [{ id: "a", keeper: "ci" }, { id: "b", keeper: "x" }, { id: "c" }];
-  assert.deepEqual(k.sidebarKeeperRows(rows, (id) => id === "b").map((s) => s.id), ["a"]);
+test("the old permission values read as autonomy levels", () => {
+  assert.equal(k.autonomyOf({ permission: "plan" }), "look");
+  assert.equal(k.autonomyOf({ autonomy: "auto" }), "auto");
+  assert.equal(k.autonomyOf({}), "ask");
+  assert.equal(k.autonomyOf({ autonomy: "yolo" }), "ask");
+});
+
+test("the timeline repeats an interval and keeps one lane per wake", () => {
+  const now = 1_000_000_000;
+  const v = view({
+    wakes: [
+      { id: "a", on: { kind: "every", minutes: 360 } },
+      { id: "b", on: { kind: "daily", at: "09:00" } },
+      { id: "c", on: { kind: "every", minutes: 60 }, enabled: false },
+      { id: "d", on: { kind: "slack", channels: ["x"], every: 600 } },
+    ],
+  });
+  v.nextAt = { a: now + 60_000, b: now + 3 * 3600_000, c: now + 1, d: now - 5 };
+  const marks = k.timelineMarks(v, now, 24);
+  assert.equal(marks.filter((m) => m.wake === "a").length, 4, "every 6 h over 24 h");
+  assert.equal(marks.filter((m) => m.wake === "b").length, 1);
+  assert.ok(!marks.some((m) => m.wake === "c"), "an off wake never fires");
+  assert.equal(marks.filter((m) => m.wake === "d")[0].at, now, "a late one is due now");
+  assert.ok(marks.every((m, i) => i === 0 || marks[i - 1].at <= m.at), "soonest first");
+  assert.ok(marks.every((m) => m.pos >= 0 && m.pos <= 1));
+  assert.deepEqual(k.timelineLanes(v, now, 24).map((l) => l.wake), ["a", "b", "d"], "the keeper's wake order");
+  assert.deepEqual(k.timelineMarks({ ...v, keeper: { ...v.keeper, paused: true } }, now), [], "paused: nothing on its own");
+  assert.equal(k.nextWake(v, now), "now");
+});
+
+test("the wiring lists every wake, you, and where the work goes", () => {
+  const v = view({ wakes: [{ id: "w", on: { kind: "signal" }, enabled: false }], report: "slack:ops", propose: true });
+  v.wakes = ["when a PR's checks fail"];
+  const w = k.keeperWiring(v, {}, [{ slug: "a" }]);
+  assert.deepEqual(w.triggers.map((t) => [t.text, t.on]), [["when a PR's checks fail", false], ["you, when you call it", true]]);
+  assert.equal(w.outputs.find((o) => o.id === "report").text, "replies in Slack ops");
+  assert.equal(w.outputs.find((o) => o.id === "propose").text, "suggests work · 1 draft");
+  const items = [
+    { slug: "a", meta: { proposedBy: "keeper:ci", createdAt: 1 } },
+    { slug: "b", meta: { proposedBy: "keeper:other" } },
+    { slug: "c", meta: { proposedBy: "keeper:ci", createdAt: 5 } },
+  ];
+  assert.deepEqual(k.keeperProposals(items, "ci").map((i) => i.slug), ["c", "a"]);
+});
+
+test("hook events and callers match the bus rules on the Rust side", () => {
+  const bus = fs.readFileSync(path.join(__dirname, "../../src/application/keeper_bus.rs"), "utf8");
+  const events = [...bus.slice(bus.indexOf("pub const HOOK_EVENTS")).matchAll(/\("([a-z-]+)", "[A-Za-z]+", "[^"]+"\)/g)].map((m) => m[1]);
+  assert.deepEqual(k.KEEPER_HOOK_EVENTS.map((e) => e.id), events);
+  const accepts = /pub const ACCEPTS: \[&str; \d\] = \[([^\]]+)\]/.exec(bus)[1].match(/"([a-z]+)"/g).map((x) => x.slice(1, -1));
+  assert.deepEqual(k.KEEPER_ACCEPTS.map((a) => a.id), accepts);
+  assert.deepEqual(k.KEEPER_TELL.map((t) => t.id), ["", "callers", "any"]);
+  assert.ok(Math.max(...k.STARTS_PRESETS) <= Number(/MAX_STARTS_PER_DAY: u32 = (\d+)/.exec(bus)[1]));
+});
+
+test("a hook wake round-trips and refuses what the backend refuses", () => {
+  const hook = (on) => k.wakeFromDraft(k.wakeDraft({ on: { kind: "hook", ...on }, prompt: "" }));
+  assert.deepEqual(hook({ event: "tool-failed", cwd: "/w/app/", tool: "Bash" }).wake.on, { kind: "hook", event: "tool-failed", cwd: "/w/app", tool: "Bash" });
+  assert.deepEqual(hook({ event: "stop", tool: "Bash" }).wake.on, { kind: "hook", event: "stop", cwd: "", tool: "" });
+  assert.ok(hook({ event: "nope" }).error);
+  assert.ok(hook({ event: "stop", cwd: "relative" }).error);
+  assert.ok(hook({ event: "tool-failed", tool: "rm -rf" }).error);
+});
+
+test("the wiring shows who may call it and what it may do to sessions", () => {
+  const v = view({ accepts: ["sessions", "keepers"], tell: "callers", mayStart: true, startsPerDay: 5 });
+  v.tellsToday = 2;
+  v.startsToday = 1;
+  const w = k.keeperWiring(v, {}, []);
+  const callers = w.triggers.find((t) => t.kind === "callers");
+  assert.equal(callers.text, "calls from any session, other keepers");
+  assert.ok(callers.bus && callers.fixed);
+  assert.equal(w.outputs.find((o) => o.id === "tell").text, "tells its callers · 2 today");
+  assert.equal(w.outputs.find((o) => o.id === "start").text, "starts sessions · 1/5 today");
+  const quiet = k.keeperWiring(view({}), {}, []);
+  assert.equal(quiet.triggers.find((t) => t.kind === "callers"), undefined);
+  assert.deepEqual(quiet.outputs.filter((o) => o.id === "tell" || o.id === "start").map((o) => o.on), [false, false]);
+});
+
+test("sessions a keeper started sit under it, and only while it exists", () => {
+  const sessions = [
+    { id: "a", name: "zeta", started_by: "keeper:ci", is_running: false },
+    { id: "b", name: "alpha", started_by: "keeper:ci", is_running: true },
+    { id: "c", name: "mine" },
+    { id: "d", name: "orphan", started_by: "keeper:gone" },
+  ];
+  assert.deepEqual(k.keeperStartedRows(sessions, "ci").map((s) => s.id), ["b", "a"]);
+  const views = [view()];
+  assert.equal(k.startedByKeeper(sessions[0], views), "ci");
+  assert.equal(k.startedByKeeper(sessions[2], views), "");
+  assert.equal(k.startedByKeeper(sessions[3], views), "", "a removed keeper's sessions go back to the list");
+  assert.equal(k.callLine({ source: "session", from: "api", state: "sent", text: "watch CI" }, 0).text, "session from api · watch CI");
+});
+
+test("reply destinations are only the ones that would work", () => {
+  const ids = (s) => k.keeperReportChoices(s, "").filter((c) => !c.disabled).map((c) => c.id);
+  assert.deepEqual(ids({ slackBy: "keeper" }), ["", "slack:"], "no chat webhook set");
+  assert.deepEqual(ids({ slackBy: "webhook", chatWebhookSet: true }), ["", "chat"], "no Slack webhook set");
+  assert.deepEqual(ids({ slackBy: "webhook", chatWebhookSet: true, slackWebhookSet: true }), ["", "chat", "slack:webhook"]);
+  assert.ok(k.keeperReportChoices({ slackBy: "keeper" }, "slack:ops").some((c) => c.id === "slack:ops"), "the current channel stays");
+});
+
+test("the sidebar line says what needs you before what is next", () => {
+  const now = 0;
+  const v = { ...view({ wakes: [{ id: "a", on: { kind: "every", minutes: 60 } }] }), nextAt: { a: 30 * 60_000 } };
+  assert.equal(k.keeperSidebarLine(v, [], { enabled: true }, now).sub, "next in 30 min");
+  assert.equal(k.keeperSidebarLine(v, [row("Prompting")], { enabled: true }, now).sub, "needs you");
+  assert.equal(k.keepersNeedingYouCount([v], [row("Prompting")]), 1);
+  assert.equal(k.keepersNeedingYouCount([v], [row("Waiting")]), 0);
+  assert.equal(k.keeperOrb({ id: "blocked" }), "orb-blocked");
 });
 
 test("the browser build publishes what app.js reads", () => {
@@ -154,7 +266,7 @@ test("the browser build publishes what app.js reads", () => {
   vm.runInNewContext(code, { window });
   const app = fs.readFileSync(path.join(__dirname, "../dist/app.js"), "utf8");
   // A rename here fails at click time, not at boot: pin every name app.js reads.
-  for (const name of ["keeperCard", "wakeDraft", "wakeFromDraft", "sidebarKeeperRows", "KEEPER_TEMPLATES", "KEEPER_SIGNALS", "KEEPER_PERMISSIONS", "KEEPER_DAYS", "KEEPER_KINDS", "ITEM_SIGNALS", "reportChoices", "itemKeeperLines"]) {
+  for (const name of ["keeperCard", "wakeDraft", "wakeFromDraft", "KEEPER_TEMPLATES", "KEEPER_SIGNALS", "KEEPER_AUTONOMY", "KEEPER_DAYS", "KEEPER_KINDS", "ITEM_SIGNALS", "EVERY_PRESETS", "SLACK_PRESETS", "DAILY_LIMITS", "SLEEP_PRESETS", "minutesLabel", "autonomyOf", "keeperOrb", "timelineLanes", "nextWake", "keeperWiring", "keeperProposals", "usage", "keeperSidebarLine", "keepersNeedingYouCount", "keeperReportChoices", "itemKeeperLines", "KEEPER_HOOK_EVENTS", "HOOK_TOOLS", "KEEPER_ACCEPTS", "KEEPER_TELL", "STARTS_PRESETS", "keeperStartedRows", "startedByKeeper"]) {
     assert.ok(app.includes(name), `${name} is read by app.js`);
     assert.notEqual(window[name], undefined, `${name} is published`);
   }

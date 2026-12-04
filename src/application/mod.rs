@@ -1,4 +1,5 @@
 pub mod actions;
+pub mod autonomy;
 /// Same allowance as `workflow`: the decision queue is driven by the GUI in v1.
 #[allow(dead_code)]
 pub mod decisions;
@@ -11,14 +12,21 @@ pub mod explain_tree;
 /// private-`mod` compilation would otherwise flag it as dead code.
 #[allow(dead_code)]
 pub mod explorer;
+/// Same allowance as `workflow`: the GUI's keeper form offers these.
+#[allow(dead_code)]
+pub mod harness;
 /// Same allowance as `workflow`: Jev advises the GUI's workflows in v1.
 #[allow(dead_code)]
 pub mod jev;
 /// Same allowance as `workflow`: keepers are run by the GUI in v1.
 #[allow(dead_code)]
 pub mod keeper;
-/// Calls from outside the machine for keepers: signatures, GitHub, tracker
-/// and Slack payloads, and replies (docs/keepers.md → From outside).
+/// Keepers as bots: calls from sessions, hook-event wakes, and acting on
+/// other sessions (docs/keepers.md → Sessions and keepers).
+#[allow(dead_code)]
+pub mod keeper_bus;
+/// Calls from outside the machine for keepers: signatures, GitHub and
+/// tracker payloads, and replies (docs/keepers.md → From outside).
 #[allow(dead_code)]
 pub mod keeper_ingress;
 pub mod nav;

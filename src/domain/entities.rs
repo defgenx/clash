@@ -526,6 +526,9 @@ pub struct Session {
     /// Id of the keeper this session is (from clash registry).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub keeper: Option<String>,
+    /// Who started it, when not you: `keeper:<id>` (from clash registry).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub started_by: Option<String>,
     /// Repo-level configuration discovered from the session's cwd (lazy-loaded, not serialized).
     #[serde(skip)]
     pub repo_config: Option<RepoConfig>,

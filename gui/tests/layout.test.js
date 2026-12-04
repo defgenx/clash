@@ -34,7 +34,7 @@ test("Topbar shows the active view alone, full height, only while dropped down",
 
 test("Rail's Stack option: both sidebars stack, each view on its own side, in catalogue order", () => {
   const shown = (p) => p.views.filter((v) => v.shown).map((v) => v.id);
-  const sides = { sessions: "left", workflows: "left", scratches: "right", teams: "right" };
+  const sides = { sessions: "left", workflows: "left", keepers: "left", scratches: "right", teams: "right" };
   const p = L.sidebarPlan("rail", { stack: true, stacked: ["teams", "sessions", "teams", "workflows", "nope"], sides });
   assert.deepEqual(shown(p), ["sessions", "workflows", "teams"], "known views, once each, catalogue order");
   assert.deepEqual(p.stacked, ["sessions", "workflows", "teams"]);
@@ -54,7 +54,7 @@ test("Rail's Stack option: both sidebars stack, each view on its own side, in ca
   assert.deepEqual(L.normalizeStack([]), L.DEFAULT_STACK);
   assert.deepEqual(L.normalizeStack("teams"), L.DEFAULT_STACK);
   assert.deepEqual(L.DEFAULT_STACK, ["sessions", "workflows"]);
-  assert.deepEqual(L.normalizeSides({ sessions: "up", teams: "left" }), { sessions: "left", workflows: "right", scratches: "right", teams: "left" });
+  assert.deepEqual(L.normalizeSides({ sessions: "up", teams: "left" }), { sessions: "left", workflows: "right", keepers: "right", scratches: "right", teams: "left" });
   // The option only means something to a stackable layout, and off is plain Rail.
   assert.equal(L.sidebarPlan("rail", {}).stacked, null);
   assert.equal(L.sidebarPlan("rail", {}).stacking, false);
@@ -115,9 +115,9 @@ test("each side's stacked views fill its height, whatever weights a drag left be
 });
 
 test("Stack's weights: anything unreadable is an equal share, nothing collapses to zero", () => {
-  assert.deepEqual(L.normalizeStackWeights(null), { sessions: 1, workflows: 1, scratches: 1, teams: 1 });
+  assert.deepEqual(L.normalizeStackWeights(null), { sessions: 1, workflows: 1, keepers: 1, scratches: 1, teams: 1 });
   const w = L.normalizeStackWeights({ sessions: 0, workflows: -2, scratches: "x", teams: 1e9 });
-  assert.deepEqual(w, { sessions: 1, workflows: 1, scratches: 1, teams: 20 });
+  assert.deepEqual(w, { sessions: 1, workflows: 1, keepers: 1, scratches: 1, teams: 20 });
   assert.equal(L.normalizeStackWeights({ teams: 0.001 }).teams, 0.05);
 });
 
@@ -144,7 +144,7 @@ test("Dock and Split show every view at once, open and filling, whatever was act
   assert.equal(L.sidebarPlan("split", {}).place, "split");
   assert.equal(L.managesSections(L.layoutOf("classic")), false, "Classic leaves them to their flags");
   // Split moves the work lists, never Sessions.
-  assert.deepEqual(L.SPLIT_RIGHT, ["workflows", "scratches", "teams"]);
+  assert.deepEqual(L.SPLIT_RIGHT, ["workflows", "keepers", "scratches", "teams"]);
   for (const id of L.SPLIT_RIGHT) assert.ok(L.viewOf(id), id);
 });
 

@@ -40,6 +40,17 @@ pub enum EnqueueError {
     Full,
 }
 
+impl EnqueueError {
+    pub fn reason(self) -> String {
+        match self {
+            Self::Empty => "nothing to queue".into(),
+            Self::Full => {
+                format!("queue full ({MAX_QUEUED} follow-ups) — deliver or cancel some first")
+            }
+        }
+    }
+}
+
 /// Pending follow-ups per session, oldest first. In-memory and per instance:
 /// each clash owns the sessions its own daemon holds the PTYs for, so a queue
 /// belongs to the same process as the PTY it will be written to.
@@ -162,7 +173,7 @@ pub fn is_ready(prev: Option<SessionStatus>, session: &Session) -> bool {
 /// Strip what must never reach a PTY as-is and normalize line endings.
 /// Newlines and tabs survive (a follow-up is prose, sometimes with a list);
 /// every other control byte — `ESC` above all — does not.
-fn sanitize(text: &str) -> String {
+pub fn sanitize(text: &str) -> String {
     let unified = text.replace("\r\n", "\n").replace('\r', "\n");
     let stripped: String = unified
         .chars()

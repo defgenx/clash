@@ -2374,8 +2374,12 @@ round does not change models halfway through because the pins moved.
 The five skills (`clash-workflow`, `clash-plan-review`, `clash-pr-review`,
 `clash-explain`, `clash-drift-review`) are compiled into both binaries as
 templates and installed **rendered for each agent CLI** into its own skills
-folder (see [Skills per agent CLI](#skills-per-agent-cli)). Installing them
-becomes a **decision only where it could lose work**:
+folder (see [Skills per agent CLI](#skills-per-agent-cli)). `clash-keepers`
+is installed beside them: it teaches any session to hand a standing job to a
+keeper (`clash keeper list` / `clash keeper call`) and to read the reply that
+comes back as a follow-up; no workflow kickoff starts it
+([keepers.md → Sessions and keepers](keepers.md#sessions-and-keepers)).
+Installing them becomes a **decision only where it could lose work**:
 
 - `sync_unattended` runs at every startup and needs no permission: it
   installs **missing** skills, refreshes every skill whose file is still

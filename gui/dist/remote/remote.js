@@ -1741,7 +1741,7 @@
     }
   }
 
-  // ── Keepers: the desktop's cards (keepers.js decides every line) ─────
+  // ── Keepers: the desktop's tiles and page (keepers.js decides every line)
 
   let keepers = null; // { url, settings, keepers } of the selected machine
 
@@ -1776,51 +1776,114 @@
     }
     if (!may) sh.list.append(el("p", "hint r-side-note", "Calling or pausing a keeper from here needs Settings → Remote → actions on the desktop."));
     const now = Date.now();
-    for (const v of keepers.keepers) sh.list.append(keeperCardRemote(keeperCard(v, data.sessions, st, now), may));
+    const grid = el("div", "keeper-grid");
+    for (const v of keepers.keepers) grid.append(keeperTileRemote(v, keeperCard(v, data.sessions, st, now), st, now, may));
+    sh.list.append(grid);
   }
 
-  function keeperCardRemote(card, may) {
-    const box = el("div", "keeper-card");
-    const top = el("div", "keeper-top");
-    top.append(el("span", "keeper-name", card.name), el("span", `wf-chip ${card.state.cls}`, card.state.label), el("span", "hint", card.today));
-    box.append(top);
-    const wakes = el("div", "keeper-wakes");
-    if (!card.wakes.length) wakes.append(el("span", "hint", "No wakes — it works when you call it."));
-    for (const w of card.wakes) {
-      const glyph = { signal: "◎", github: "⌥", tracker: "▣", slack: "#", webhook: "⇲" }[w.kind] || "⏰";
-      wakes.append(el("div", `keeper-wake${w.enabled ? "" : " off"}`, `${glyph} ${w.text}${w.next ? ` · next ${w.next}` : ""}${w.enabled ? "" : " · off"}`));
-    }
-    box.append(wakes);
-    if (may) {
-      const acts = el("div", "keeper-acts");
-      acts.append(
-        button("Call…", "r-btn primary sm", () => keeperCallSheet(card)),
-        button(card.paused ? "Resume" : "Pause", "r-btn sm", async (e) => {
-          const b = e.currentTarget;
-          b.disabled = true;
-          const r = await call(current(), `/api/keepers/${encodeURIComponent(card.id)}/pause`, { paused: !card.paused });
-          b.disabled = false;
-          flash(r.ok ? (card.paused ? "Resumed" : "Paused — your own calls still go through") : r.message || r.error);
-          await pollKeepers();
-          renderView(false, true);
-        })
+  const autonomyLevel = (k) => KEEPER_AUTONOMY.find((a) => a.id === autonomyOf(k)) || KEEPER_AUTONOMY[1];
+
+  function keeperMeterRemote(u) {
+    const m = el("div", "keeper-meter" + (u.full ? " full" : ""));
+    const bar = el("div", "keeper-meter-bar");
+    const fill = el("div", "keeper-meter-fill");
+    fill.style.width = `${Math.round(u.frac * 100)}%`;
+    bar.append(fill);
+    m.append(bar, el("span", "keeper-meter-text", u.limit ? `${u.used}/${u.limit} today` : `${u.used} today`));
+    return m;
+  }
+
+  function keeperTileRemote(v, card, st, now, may) {
+    const tile = el("div", "keeper-tile");
+    tile.onclick = () => keeperSheet(v, card, st, now, may);
+    const top = el("div", "keeper-tile-top");
+    top.append(el("span", `keeper-orb big ${keeperOrb(card.state)}`));
+    const name = el("div", "keeper-tile-name");
+    name.append(el("span", "keeper-name", card.name), el("span", "keeper-tile-state", card.state.label));
+    top.append(name, el("span", "agent-badge", (AGENT_BADGES[card.agent] || AGENT_BADGES.claude).short));
+    const facts = el("div", "keeper-tile-facts");
+    const nw = nextWake(v, now);
+    facts.append(el("span", null, nw ? `next ${nw}` : card.wakes.some((w) => w.enabled) ? "waits for a signal" : "only when called"), el("span", "keeper-pill", autonomyLevel(v.keeper).label));
+    tile.append(top, facts, keeperMeterRemote(usage(v, st)));
+    if (card.pending) tile.append(el("span", "keeper-pending", `${card.pending} waiting to be delivered`));
+    return tile;
+  }
+
+  /// A keeper's page, as a sheet: what wakes it, where its work goes, its calls.
+  function keeperSheet(v, card, st, now, may) {
+    openSheet((host) => {
+      sheetHead(host, card.name);
+      const page = el("div", "keeper-page r-keeper-page");
+      const hero = el("div", `keeper-hero ${keeperOrb(card.state)}`);
+      hero.append(el("span", `keeper-orb huge ${keeperOrb(card.state)}`));
+      const main = el("div", "keeper-hero-main");
+      const line = el("div", "keeper-hero-line");
+      line.append(el("span", `wf-chip ${card.state.cls}`, card.state.label), el("span", "agent-badge", (AGENT_BADGES[card.agent] || AGENT_BADGES.claude).short));
+      const level = autonomyLevel(v.keeper);
+      line.append(el("span", "keeper-pill", `${level.label}${v.keeper.model ? ` · ${v.keeper.model}` : ""}`));
+      main.append(line, el("div", "hint", level.detail), keeperMeterRemote(usage(v, st)));
+      hero.append(main);
+      page.append(hero);
+
+      const wiring = keeperWiring(v, st, keeperProposals(data ? data.workflows : [], card.id));
+      const soonest = {};
+      for (const lane of timelineLanes(v, now, 24 * 8)) soonest[lane.wake] = lane.marks[0].label;
+      const col = (title, chips) => {
+        const box = el("div", "keeper-feed");
+        const head = el("div", "keeper-section-head");
+        head.append(el("span", null, title));
+        box.append(head);
+        for (const c of chips) {
+          const chip = el("div", "keeper-wire-chip" + (c.on ? "" : " off") + (c.fixed ? " fixed" : ""));
+          chip.append(el("span", "keeper-wire-glyph", c.glyph), el("span", "keeper-wire-text", c.text));
+          if (c.extra) chip.append(el("span", "hint", c.extra));
+          box.append(chip);
+        }
+        return box;
+      };
+      page.append(
+        col(
+          "WAKES IT",
+          wiring.triggers.map((t) => ({ ...t, extra: t.on ? soonest[t.id] || "" : "off" }))
+        ),
+        col("ITS WORK GOES", wiring.outputs)
       );
-      box.append(acts);
-    }
-    if (card.calls.length) {
-      const calls = el("details", "keeper-calls");
-      calls.open = card.pending > 0;
-      calls.append(el("summary", null, `Calls${card.pending ? ` · ${card.pending} waiting` : ""}`));
+
+      const feed = el("div", "keeper-feed");
+      const head = el("div", "keeper-section-head");
+      head.append(el("span", null, "CALLS"), el("span", "hint", card.pending ? `${card.pending} waiting to be delivered` : card.today));
+      feed.append(head);
+      if (!card.calls.length) feed.append(el("p", "hint", "No calls yet."));
       for (const c of card.calls) {
-        const line = el("div", `keeper-call ${c.state}`);
-        line.append(el("span", null, `${c.glyph} ${c.text}${c.note ? ` — ${c.note}` : ""}`));
-        if (c.reply) line.append(el("span", `keeper-reply${c.replyFailed ? " failed" : ""}`, c.reply));
-        line.append(el("span", "hint", c.when));
-        calls.append(line);
+        const row = el("div", `keeper-call ${c.state}`);
+        const body = el("div", "keeper-call-body");
+        body.append(el("span", "keeper-call-text", `${c.text}${c.note ? ` — ${c.note}` : ""}`));
+        if (c.reply) body.append(el("span", `keeper-reply${c.replyFailed ? " failed" : ""}`, c.reply));
+        row.append(el("span", "keeper-call-glyph", c.glyph), body, el("span", "hint", c.when));
+        feed.append(row);
       }
-      box.append(calls);
-    }
-    return box;
+      page.append(feed);
+      host.append(page);
+
+      if (may) {
+        const acts = el("div", "r-acts r-keeper-acts");
+        acts.append(
+          button("▶ Call…", "r-btn primary", () => keeperCallSheet(card)),
+          button(card.paused ? "Resume" : "Pause", "r-btn", async (e) => {
+            const b = e.currentTarget;
+            b.disabled = true;
+            const r = await call(current(), `/api/keepers/${encodeURIComponent(card.id)}/pause`, { paused: !card.paused });
+            b.disabled = false;
+            flash(r.ok ? (card.paused ? "Resumed" : "Paused — your own calls still go through") : r.message || r.error);
+            if (!r.ok) return;
+            closeSheet();
+            await pollKeepers();
+            renderView(false, true);
+          })
+        );
+        host.append(acts);
+      }
+    });
   }
 
   function keeperCallSheet(card) {

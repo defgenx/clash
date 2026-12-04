@@ -51,7 +51,7 @@
           "elsewhere show up as “wild” — one click adopts them.",
         rail:
           "Sessions always sit beside the rail: every session, grouped by state. The rail's other " +
-          "icons switch the sidebar on the right between Workflows, Scratches and Teams; clicking " +
+          "icons switch the sidebar on the right between Workflows, Keepers, Scratches and Teams; clicking " +
           "an open one folds its side, and ⌘B folds both.",
         railstack:
           "Both sidebars stack views: click a rail icon to add or remove its view, ⌥-click to " +
@@ -60,14 +60,14 @@
         tabbed:
           "The Sessions view: every session, grouped by state. Click to open its terminal, " +
           "right-click for actions, ⟳ hot-restarts it. The tabs above switch between Sessions, " +
-          "Workflows, Scratches and Teams, each taking the sidebar's full height.",
+          "Workflows, Keepers, Scratches and Teams, each taking the sidebar's full height.",
         dock:
           "The first column of the panel under the terminals: every session, grouped by state. " +
-          "Click to open its terminal, right-click for actions. Workflows, Scratches and Teams " +
+          "Click to open its terminal, right-click for actions. Workflows, Keepers, Scratches and Teams " +
           "sit beside it; drag the panel's top edge to give it more height.",
         split:
           "The left sidebar holds sessions only, grouped by state. Click to open its terminal, " +
-          "right-click for actions, ⟳ hot-restarts it. Workflows, Scratches and Teams live in " +
+          "right-click for actions, ⟳ hot-restarts it. Workflows, Keepers, Scratches and Teams live in " +
           "the sidebar on the right; ⌘B folds both.",
         topbar:
           "The Sessions view drops down from the top bar: every session, grouped by state. Pick " +
@@ -83,16 +83,6 @@
         "One list of everything waiting on you (⌘I) — sessions asking for approval or a " +
         "next message, workflow items parked on a decision, PRs with unanswered comments. " +
         "Blocked work first, oldest first. The count turns red when something is blocked.",
-    },
-    {
-      id: "keepers",
-      target: "keepers-btn",
-      title: "Keepers",
-      body:
-        "Sessions with a charter that clash wakes for you — on a schedule, when an agent hands " +
-        "an item back or CI fails, or when you call one (here, from your phone, a webhook, a " +
-        "GitHub comment or Slack). It sleeps between calls, keeps a notebook, and never " +
-        "approves anything.",
     },
     {
       id: "workflows",
@@ -122,6 +112,16 @@
           "Workbench: documents on the left, the next step on top. ⊞ board, ⇄ PR dashboard, ⌫ " +
           "worktree cleanup.",
       },
+    },
+    {
+      id: "keepers",
+      target: "keepers-section",
+      title: "Keepers",
+      body:
+        "Bots that are sessions. Each has a charter and a notebook; clash wakes it on a schedule, " +
+        "when something happens (an agent hands an item back, CI fails, a session stops), or when " +
+        "you, another session or a GitHub, tracker, Slack or webhook request calls it. Click one " +
+        "for its page — what wakes it, where its work goes, its next 24 hours. ⊞ shows them all.",
     },
     {
       id: "scratches",

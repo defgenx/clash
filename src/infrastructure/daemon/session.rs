@@ -141,6 +141,20 @@ impl PtySession {
             cmd.env("LC_CTYPE", ctype);
         }
 
+        // How a session reaches `clash keeper …` (docs/keepers.md → Sessions
+        // and keepers). A keeper id is only ever the launch's own (`with_keeper`
+        // puts it in env_vars): one inherited from clash's own environment
+        // would mark every session as that keeper.
+        cmd.env_remove("CLASH_KEEPER_ID");
+        if crate::application::keeper_bus::session_env_applies(&session_id) {
+            cmd.env("CLASH_SESSION_ID", &session_id);
+        } else {
+            cmd.env_remove("CLASH_SESSION_ID");
+        }
+        if let Some(bin) = crate::infrastructure::keepers::cli_bin() {
+            cmd.env("CLASH_BIN", bin);
+        }
+
         // Inherit parent environment (includes Vertex, Bedrock, and other cloud provider vars).
         // Additional env vars from repo config override on top.
         for (key, val) in env_vars {

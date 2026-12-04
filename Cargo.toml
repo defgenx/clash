@@ -68,9 +68,6 @@ uuid = { version = "1", features = ["v7"] }
 # Keeper webhooks: HMAC-SHA256 signatures (docs/keepers.md → Webhook).
 hmac = "0.12"
 sha2 = "0.10"
-# Keepers' Slack listener: Socket Mode over a websocket (docs/keepers.md → Slack).
-tokio-tungstenite = { version = "0.30.0", features = ["rustls-tls-webpki-roots", "connect"] }
-futures-util = "0.3.34"
 
 [dev-dependencies]
 tempfile = "3"

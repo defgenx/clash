@@ -75,6 +75,18 @@ mkdir -p "$dir"
 tmp=$(mktemp "$dir/.tmp.XXXXXX")
 printf '{"status":"%s","session_id":"%s"}' "$status" "$sid" > "$tmp"
 mv "$tmp" "$dir/$sid"
+# Keeper hook wakes: one JSON line per event, only while a keeper listens
+# (the keeper engine creates and removes events/.on).
+if [ -f "{DATA_DIR}/events/.on" ]; then
+  case "$event" in
+    Stop|PostToolUseFailure|PermissionRequest|SessionEnd|SessionStart)
+      ecwd=$(printf '%s' "$input" | grep -o '"cwd":"[^"]*"' | head -1 | cut -d'"' -f4)
+      etool=$(printf '%s' "$input" | grep -o '"tool_name":"[^"]*"' | head -1 | cut -d'"' -f4)
+      printf '{"at":%s,"event":"%s","sid":"%s","cwd":"%s","tool":"%s"}\n' \
+        "$(date +%s)" "$event" "$sid" "$ecwd" "$etool" >> "{DATA_DIR}/events/$(date +%Y%m%d).jsonl"
+      ;;
+  esac
+fi
 # On SessionStart from /clear, inherit the previous session name with suffix
 # and update the clash session registry to link the new session ID.
 if [ "$event" = "SessionStart" ]; then
@@ -732,5 +744,73 @@ mod tests {
     #[test]
     fn test_hook_script_template_has_placeholder() {
         assert!(HOOK_SCRIPT_TEMPLATE.contains("{DATA_DIR}"));
+    }
+
+    /// Runs the hook script on one payload with `dir` as its data dir.
+    fn run_hook(dir: &Path, payload: &str) {
+        let script = dir.join("hook.sh");
+        std::fs::write(
+            &script,
+            HOOK_SCRIPT_TEMPLATE.replace("{DATA_DIR}", &dir.to_string_lossy()),
+        )
+        .unwrap();
+        let out = std::process::Command::new("sh")
+            .arg("-c")
+            .arg(r#"printf '%s' "$1" | sh "$2""#)
+            .arg("sh")
+            .arg(payload)
+            .arg(&script)
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+    }
+
+    #[test]
+    fn the_hook_script_records_keeper_events_only_while_asked() {
+        let dir = TempDir::new().unwrap();
+        let stop = r#"{"hook_event_name":"Stop","session_id":"s1","cwd":"/w/api"}"#;
+        run_hook(dir.path(), stop);
+        assert!(dir.path().join("status/s1").is_file());
+        assert!(
+            !dir.path().join("events").exists(),
+            "nothing while .on is absent"
+        );
+
+        std::fs::create_dir_all(dir.path().join("events")).unwrap();
+        std::fs::write(dir.path().join("events/.on"), "").unwrap();
+        run_hook(dir.path(), stop);
+        run_hook(
+            dir.path(),
+            r#"{"hook_event_name":"PostToolUseFailure","session_id":"s1","cwd":"/w/api","tool_name":"Bash"}"#,
+        );
+        run_hook(
+            dir.path(),
+            r#"{"hook_event_name":"UserPromptSubmit","session_id":"s1","cwd":"/w/api"}"#,
+        );
+        let files = crate::infrastructure::keepers::event_files(&dir.path().join("events"));
+        assert_eq!(files.len(), 1);
+        let text = std::fs::read_to_string(&files[0].1).unwrap();
+        let events: Vec<_> = text
+            .lines()
+            .filter_map(crate::application::keeper_bus::parse_event_line)
+            .collect();
+        assert_eq!(events.len(), 2, "{text}");
+        assert_eq!(
+            (
+                events[0].event.as_str(),
+                events[0].sid.as_str(),
+                events[0].cwd.as_str()
+            ),
+            ("stop", "s1", "/w/api")
+        );
+        assert_eq!(
+            (events[1].event.as_str(), events[1].tool.as_str()),
+            ("tool-failed", "Bash")
+        );
+        assert!(events[0].at > 1_700_000_000);
     }
 }

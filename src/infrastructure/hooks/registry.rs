@@ -93,6 +93,9 @@ pub struct ClashSession {
     /// keeper's launch flags (`docs/keepers.md`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub keeper: Option<String>,
+    /// `keeper:<id>` when a keeper started it (`outbox/start/*.json`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub started_by: Option<String>,
 }
 
 /// Path to the session registry file.
@@ -304,16 +307,32 @@ pub fn register(
             lead_model: round.lead.clone(),
             subagent_model: round.subagent.clone(),
             keeper: None,
+            started_by: None,
         },
     );
     save_checked(&registry, "register", false);
 }
 
 /// Register a keeper's session (`docs/keepers.md`): an ordinary entry that
-/// also names its keeper. Only the GUI wakes keepers in v1, hence the allow
-/// for the binary's private-`mod` build.
-#[allow(dead_code)]
+/// also names its keeper.
 pub fn register_keeper(session_id: &str, name: &str, cwd: &str, agent: AgentKind, keeper: &str) {
+    register_tagged(session_id, name, cwd, agent, Some(keeper), None);
+}
+
+/// Register a session a keeper started: an ordinary entry that records who
+/// started it (`started_by`, e.g. `keeper:<id>`).
+pub fn register_started(session_id: &str, name: &str, cwd: &str, agent: AgentKind, by: &str) {
+    register_tagged(session_id, name, cwd, agent, None, Some(by));
+}
+
+fn register_tagged(
+    session_id: &str,
+    name: &str,
+    cwd: &str,
+    agent: AgentKind,
+    keeper: Option<&str>,
+    started_by: Option<&str>,
+) {
     let Some(mut registry) = load_for_mutation("register") else {
         return;
     };
@@ -332,7 +351,8 @@ pub fn register_keeper(session_id: &str, name: &str, cwd: &str, agent: AgentKind
             workflow_item: None,
             lead_model: None,
             subagent_model: None,
-            keeper: Some(keeper.to_string()),
+            keeper: keeper.map(str::to_string),
+            started_by: started_by.map(str::to_string),
         },
     );
     save_checked(&registry, "register", false);
@@ -394,6 +414,28 @@ pub fn registered_keeper(
         .iter()
         .find(|(k, v)| entry_answers_to(k, v, session_id))
         .and_then(|(_, v)| v.keeper.clone())
+}
+
+/// Who started `session_id` (`keeper:<id>`), under any of its ids.
+pub fn registered_started_by(
+    registry: &HashMap<String, ClashSession>,
+    session_id: &str,
+) -> Option<String> {
+    registry
+        .iter()
+        .find(|(k, v)| entry_answers_to(k, v, session_id))
+        .and_then(|(_, v)| v.started_by.clone())
+}
+
+/// The registry entry answering to `session_id` under any of its ids (key,
+/// current conversation or lineage).
+pub fn entry_for<'a>(
+    registry: &'a HashMap<String, ClashSession>,
+    session_id: &str,
+) -> Option<(&'a String, &'a ClashSession)> {
+    registry
+        .iter()
+        .find(|(k, v)| entry_answers_to(k, v, session_id))
 }
 
 /// The sized-round model overrides recorded for `session_id`, under any of
@@ -756,6 +798,7 @@ mod tests {
                 workflow: false,
                 workflow_item: None,
                 keeper: None,
+                started_by: None,
                 lead_model: None,
                 subagent_model: None,
             },
@@ -783,6 +826,7 @@ mod tests {
             workflow: false,
             workflow_item: None,
             keeper: None,
+            started_by: None,
             lead_model: None,
             subagent_model: None,
         };
@@ -833,6 +877,7 @@ mod tests {
             workflow: false,
             workflow_item: None,
             keeper: None,
+            started_by: None,
             lead_model: None,
             subagent_model: None,
         }
@@ -975,6 +1020,7 @@ mod tests {
                 workflow: false,
                 workflow_item: None,
                 keeper: None,
+                started_by: None,
                 lead_model: None,
                 subagent_model: None,
             },
@@ -998,6 +1044,7 @@ mod tests {
             workflow: false,
             workflow_item: None,
             keeper: None,
+            started_by: None,
             lead_model: None,
             subagent_model: None,
         }

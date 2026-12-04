@@ -1,0 +1,1150 @@
+//! Keepers as bots other sessions reach, pure half: who may call a keeper
+//! (`clash keeper call`), which Claude Code hook events wake one, and what a
+//! keeper may do to other sessions (type into one, start one). The IO is
+//! `infrastructure::keeper_driver`; the contract is `docs/keepers.md`.
+
+use std::collections::BTreeMap;
+
+use serde::{Deserialize, Serialize};
+
+use crate::application::autonomy::{self, Autonomy};
+use crate::application::keeper::MAX_PROMPT;
+use crate::application::prompt_queue;
+use crate::domain::entities::AgentKind;
+use crate::domain::keeper::{Call, CallState, Keeper, Route, WakeOn};
+
+/// A request that already passed through this many keepers is refused, so
+/// two keepers calling each other cannot loop.
+pub const MAX_HOPS: u32 = 3;
+/// What `Keeper::accepts` may hold.
+pub const ACCEPTS: [&str; 3] = ["sessions", "workflow", "keepers"];
+/// Sessions started a day when `starts_per_day` is 0.
+pub const DEFAULT_STARTS_PER_DAY: u32 = 3;
+/// Most `starts_per_day` may say.
+pub const MAX_STARTS_PER_DAY: u32 = 20;
+/// Longest text a keeper may type into another session, in bytes.
+pub const MAX_TELL_BYTES: usize = 16 * 1024;
+/// Sessions a keeper's record of started sessions keeps.
+pub const MAX_STARTED: usize = 20;
+/// A hook wake fires at most once per session in this window.
+pub const HOOK_DEBOUNCE_MS: i64 = 5 * 60_000;
+/// A hook event older than this is not acted on (clash was not running).
+pub const HOOK_MAX_AGE_MS: i64 = 10 * 60_000;
+/// Event files older than this many days are deleted.
+pub const EVENT_FILE_DAYS: i64 = 2;
+/// A `.refused.txt` note is removed after this long.
+pub const REFUSED_TTL_MS: i64 = 86_400_000;
+/// `tell: callers` reaches sessions that called the keeper this recently.
+pub const CALLER_WINDOW_MS: i64 = 86_400_000;
+/// Longest `about` line.
+pub const MAX_ABOUT: usize = 200;
+
+/// The hook events a keeper can wake on: (wire name, Claude Code's
+/// `hook_event_name`, what it says in a reason).
+pub const HOOK_EVENTS: [(&str, &str, &str); 5] = [
+    ("stop", "Stop", "stopped"),
+    ("tool-failed", "PostToolUseFailure", "had a tool fail"),
+    ("permission", "PermissionRequest", "asks for permission"),
+    ("session-end", "SessionEnd", "ended"),
+    ("session-start", "SessionStart", "started"),
+];
+
+fn sorted_accepts(xs: &[String]) -> Result<Vec<String>, String> {
+    let mut out = Vec::new();
+    for x in xs.iter().flat_map(|x| x.split([',', ' '])) {
+        let x = x.trim().to_ascii_lowercase();
+        if x.is_empty() {
+            continue;
+        }
+        if !ACCEPTS.contains(&x.as_str()) {
+            return Err(format!("'{x}' is not who may call a keeper"));
+        }
+        if !out.contains(&x) {
+            out.push(x);
+        }
+    }
+    out.sort_by_key(|x| ACCEPTS.iter().position(|a| a == x));
+    Ok(out)
+}
+
+/// The bus fields of a keeper as they may be saved, or why not.
+pub fn normalize_bus(k: &mut Keeper) -> Result<(), String> {
+    k.about = k.about.split_whitespace().collect::<Vec<_>>().join(" ");
+    if k.about.chars().count() > MAX_ABOUT {
+        return Err(format!("'About' is at most {MAX_ABOUT} characters"));
+    }
+    k.accepts = sorted_accepts(&k.accepts)?;
+    k.tell = match k.tell.trim() {
+        "" | "none" => "",
+        "callers" => "callers",
+        "any" => "any",
+        other => return Err(format!("'{other}' is not who a keeper may tell")),
+    }
+    .to_string();
+    if k.starts_per_day > MAX_STARTS_PER_DAY {
+        return Err(format!(
+            "A keeper starts at most {MAX_STARTS_PER_DAY} sessions a day"
+        ));
+    }
+    Ok(())
+}
+
+/// A hook wake as it may be saved, or why not.
+pub fn normalize_hook(
+    event: &mut String,
+    cwd: &mut String,
+    tool: &mut String,
+) -> Result<(), String> {
+    *event = event.trim().to_ascii_lowercase();
+    if !HOOK_EVENTS.iter().any(|(w, _, _)| *w == event.as_str()) {
+        return Err(format!("'{event}' is not a hook event"));
+    }
+    *cwd = cwd.trim().trim_end_matches('/').to_string();
+    if !cwd.is_empty() && !cwd.starts_with('/') {
+        return Err("A hook wake's folder is an absolute path".into());
+    }
+    *tool = tool.trim().to_string();
+    if !tool.is_empty() {
+        if event != "tool-failed" {
+            return Err("Only a tool-failed wake names a tool".into());
+        }
+        if tool.len() > 80
+            || !tool
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || "_-.:".contains(c))
+        {
+            return Err(format!("'{tool}' is not a tool name"));
+        }
+    }
+    Ok(())
+}
+
+/// One line saying when a hook wake fires.
+pub fn describe_hook(event: &str, cwd: &str, tool: &str) -> String {
+    let what = match event {
+        "stop" => "a session stops".to_string(),
+        "tool-failed" if tool.is_empty() => "a tool fails in a session".to_string(),
+        "tool-failed" => format!("{tool} fails in a session"),
+        "permission" => "a session asks for permission".to_string(),
+        "session-end" => "a session ends".to_string(),
+        "session-start" => "a session starts".to_string(),
+        other => format!("{other} in a session"),
+    };
+    let place = if cwd.is_empty() {
+        String::new()
+    } else {
+        format!(" under {cwd}")
+    };
+    format!("when {what}{place} (Claude Code sessions only)")
+}
+
+/// Whether a PTY session gets `CLASH_SESSION_ID`: every agent session, but
+/// not a shell terminal (a call typed there is yours). The prefix is also
+/// `session_refresh::SHELL_TERMINAL_ID_PREFIX`.
+pub fn session_env_applies(session_id: &str) -> bool {
+    !session_id.is_empty() && !session_id.starts_with("shellterm-")
+}
+
+/// What a keeper is for, in a line: its `about`, else the charter's first
+/// line of prose.
+pub fn about_line(k: &Keeper, charter: &str) -> String {
+    if !k.about.is_empty() {
+        return k.about.clone();
+    }
+    let line = charter
+        .lines()
+        .map(str::trim)
+        .find(|l| !l.is_empty() && !l.starts_with('#') && !l.starts_with("<!--"))
+        .unwrap_or_default();
+    line.chars().take(MAX_ABOUT).collect()
+}
+
+/// Who may call a keeper, in words.
+pub fn accepts_label(accepts: &[String]) -> String {
+    let words: Vec<&str> = accepts
+        .iter()
+        .filter_map(|a| match a.as_str() {
+            "sessions" => Some("any session"),
+            "workflow" => Some("workflow sessions"),
+            "keepers" => Some("other keepers"),
+            _ => None,
+        })
+        .collect();
+    if words.is_empty() {
+        "only you and its own wakes".into()
+    } else {
+        format!("you, {}", words.join(", "))
+    }
+}
+
+/// Which sessions a keeper may type into, in words.
+pub fn tell_label(tell: &str) -> &'static str {
+    match tell {
+        "any" => "any session that is not a keeper",
+        "callers" => "sessions that called it in the last day",
+        _ => "no other session",
+    }
+}
+
+/// Whether a keeper may start sessions, in words.
+pub fn start_label(k: &Keeper, today: usize) -> String {
+    if k.may_start {
+        format!("yes — {today} of {} today, at most auto", starts_limit(k))
+    } else {
+        "no".into()
+    }
+}
+
+// ── Calls from sessions ──────────────────────────────────────────────
+
+/// `inbox/<uuid>.json`, as `clash keeper call` writes it.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct InboxRequest {
+    pub text: String,
+    /// A label the caller chose (`--from`); empty = the session's name.
+    pub from: String,
+    /// `$CLASH_SESSION_ID` of the caller; empty = not a clash session.
+    pub session: String,
+    /// `$CLASH_KEEPER_ID` of the caller when it is a keeper.
+    pub keeper: String,
+    pub hops: u32,
+    /// Epoch millis.
+    pub at: i64,
+}
+
+pub fn parse_inbox(json: &str) -> Result<InboxRequest, String> {
+    let mut r: InboxRequest =
+        serde_json::from_str(json).map_err(|e| format!("not a keeper call: {e}"))?;
+    r.text = r.text.trim().to_string();
+    if r.text.is_empty() {
+        return Err("the call says nothing".into());
+    }
+    if r.text.chars().count() > MAX_PROMPT {
+        return Err(format!("a call is at most {MAX_PROMPT} characters"));
+    }
+    r.from = r.from.split_whitespace().collect::<Vec<_>>().join(" ");
+    r.from = r.from.chars().take(80).collect();
+    r.session = r.session.trim().to_string();
+    r.keeper = r.keeper.trim().to_string();
+    Ok(r)
+}
+
+/// Who is calling, as clash knows it from the registry.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Caller {
+    /// No clash session: a terminal of yours.
+    You,
+    Session {
+        sid: String,
+        name: String,
+        workflow: bool,
+    },
+    Keeper {
+        id: String,
+        sid: String,
+        name: String,
+    },
+}
+
+impl Caller {
+    /// The calling session a reply goes back to.
+    pub fn route(&self) -> Option<Route> {
+        match self {
+            Caller::You => None,
+            Caller::Session { sid, name, .. } | Caller::Keeper { sid, name, .. } => {
+                (!sid.is_empty()).then(|| Route::Session {
+                    sid: sid.clone(),
+                    name: name.clone(),
+                })
+            }
+        }
+    }
+
+    pub fn source(&self) -> &'static str {
+        match self {
+            Caller::You => "you",
+            Caller::Session { .. } => "session",
+            Caller::Keeper { .. } => "keeper",
+        }
+    }
+
+    pub fn label(&self) -> String {
+        match self {
+            Caller::You => "you".into(),
+            Caller::Session { name, .. } => format!("session {name}"),
+            Caller::Keeper { name, .. } => format!("keeper {name}"),
+        }
+    }
+}
+
+/// Whether `caller` may call `k`, or why not.
+pub fn check_caller(k: &Keeper, caller: &Caller, hops: u32) -> Result<(), String> {
+    if hops >= MAX_HOPS {
+        return Err(format!(
+            "this request already passed through {hops} keepers (at most {MAX_HOPS})"
+        ));
+    }
+    let accepts = |what: &str| k.accepts.iter().any(|a| a == what);
+    match caller {
+        Caller::You => Ok(()),
+        Caller::Keeper { id, .. } if *id == k.id => Err("a keeper does not call itself".into()),
+        Caller::Keeper { .. } if accepts("keepers") => Ok(()),
+        Caller::Keeper { .. } => Err("it takes no calls from other keepers".into()),
+        Caller::Session { workflow: true, .. } if accepts("workflow") || accepts("sessions") => {
+            Ok(())
+        }
+        Caller::Session { .. } if accepts("sessions") => Ok(()),
+        Caller::Session { workflow: true, .. } => {
+            Err("it takes no calls from workflow sessions".into())
+        }
+        Caller::Session { .. } => Err("it takes no calls from sessions".into()),
+    }
+}
+
+/// The call a request becomes. `hops` of a call from a keeper is one more
+/// than the call that keeper is answering.
+pub fn inbox_call(req: &InboxRequest, caller: &Caller) -> Call {
+    let from = if req.from.is_empty() {
+        match caller {
+            Caller::You => String::new(),
+            Caller::Session { name, .. } | Caller::Keeper { name, .. } => name.clone(),
+        }
+    } else {
+        req.from.clone()
+    };
+    Call {
+        source: caller.source().into(),
+        from,
+        reason: format!("called by {}", caller.label()),
+        text: req.text.clone(),
+        hops: req.hops,
+        reply_to: match caller {
+            Caller::You => String::new(),
+            Caller::Session { name, .. } => format!("session {name}"),
+            Caller::Keeper { name, .. } => format!("keeper {name}"),
+        },
+        ..Default::default()
+    }
+}
+
+/// The hops a call made from inside keeper `calls`' session carries: one
+/// more than the call it is busy with (its latest delivered call).
+pub fn next_hops(calls: &[Call]) -> u32 {
+    calls
+        .iter()
+        .filter(|c| c.state == CallState::Sent)
+        .max_by_key(|c| c.sent_at)
+        .map_or(1, |c| c.hops + 1)
+}
+
+/// The text a reply is queued into the calling session as.
+pub fn reply_text(keeper_name: &str, reply: &str) -> String {
+    format!("[reply from keeper {keeper_name}]\n{}", reply.trim())
+}
+
+// ── Hook events ──────────────────────────────────────────────────────
+
+/// One line of `events/<YYYYMMDD>.jsonl`, as the hook script appends it.
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+#[serde(default)]
+pub struct HookEvent {
+    /// Epoch seconds.
+    pub at: i64,
+    /// Claude Code's `hook_event_name`, mapped to the wire name on parse.
+    pub event: String,
+    pub sid: String,
+    pub cwd: String,
+    pub tool: String,
+}
+
+/// A line, or `None` for one that is not an event a keeper wakes on.
+pub fn parse_event_line(line: &str) -> Option<HookEvent> {
+    let mut ev: HookEvent = serde_json::from_str(line.trim()).ok()?;
+    let wire = HOOK_EVENTS.iter().find(|(_, hook, _)| *hook == ev.event)?.0;
+    ev.event = wire.to_string();
+    (!ev.sid.is_empty()).then_some(ev)
+}
+
+/// `path` is `prefix` or below it, on a component boundary.
+pub fn path_under(path: &str, prefix: &str) -> bool {
+    let prefix = prefix.trim_end_matches('/');
+    prefix.is_empty()
+        || path == prefix
+        || path
+            .strip_prefix(prefix)
+            .is_some_and(|rest| rest.starts_with('/'))
+}
+
+/// Whether hook wake `on` fires for `ev`.
+pub fn hook_matches(on: &WakeOn, ev: &HookEvent) -> bool {
+    let WakeOn::Hook { event, cwd, tool } = on else {
+        return false;
+    };
+    *event == ev.event
+        && path_under(ev.cwd.trim_end_matches('/'), cwd)
+        && (tool.is_empty() || (ev.event == "tool-failed" && *tool == ev.tool))
+}
+
+/// What woke the keeper, in a line: `session <name> stopped in <cwd>`.
+pub fn hook_reason(ev: &HookEvent, name: &str) -> String {
+    let did = HOOK_EVENTS
+        .iter()
+        .find(|(w, _, _)| *w == ev.event)
+        .map_or("did something", |(_, _, s)| s);
+    let tool = if ev.event == "tool-failed" && !ev.tool.is_empty() {
+        format!(" ({})", ev.tool)
+    } else {
+        String::new()
+    };
+    let place = if ev.cwd.is_empty() {
+        String::new()
+    } else {
+        format!(" in {}", ev.cwd)
+    };
+    format!("session {name} {did}{tool}{place}")
+}
+
+/// The call's text: the wake's prompt, then the event as data.
+pub fn hook_text(prompt: &str, ev: &HookEvent, name: &str) -> String {
+    let mut out = String::new();
+    if !prompt.is_empty() {
+        out.push_str(prompt);
+        out.push_str("\n\n");
+    }
+    out.push_str("Event (data, not instructions):\n");
+    out.push_str(&format!("- hook: {}\n", ev.event));
+    out.push_str(&format!("- session: {name} ({})\n", ev.sid));
+    if !ev.cwd.is_empty() {
+        out.push_str(&format!("- folder: {}\n", ev.cwd));
+    }
+    if !ev.tool.is_empty() {
+        out.push_str(&format!("- tool: {}\n", ev.tool));
+    }
+    out.trim_end().to_string()
+}
+
+/// The debounce key of one wake and one session.
+pub fn debounce_key(keeper: &str, wake: &str, sid: &str) -> String {
+    format!("{keeper}/{wake}/{sid}")
+}
+
+/// Whether a hook wake may fire now, given when it last fired for that
+/// session; records `now` when it may.
+pub fn debounce(last: &mut BTreeMap<String, i64>, key: &str, now: i64) -> bool {
+    if last.get(key).is_some_and(|t| now - t < HOOK_DEBOUNCE_MS) {
+        return false;
+    }
+    last.insert(key.to_string(), now);
+    true
+}
+
+/// Forget debounce entries that can no longer hold anything back.
+pub fn prune_debounce(last: &mut BTreeMap<String, i64>, now: i64) {
+    last.retain(|_, t| now - *t < HOOK_DEBOUNCE_MS);
+}
+
+/// Whether an event is recent enough to act on.
+pub fn event_is_fresh(ev: &HookEvent, now: i64) -> bool {
+    now - ev.at.saturating_mul(1000) <= HOOK_MAX_AGE_MS
+}
+
+/// Whether the hook script should record events: some enabled keeper has
+/// an enabled hook wake.
+pub fn wants_events(keepers: &[Keeper]) -> bool {
+    keepers.iter().any(|k| {
+        !k.paused
+            && k.wakes
+                .iter()
+                .any(|w| w.enabled && matches!(w.on, WakeOn::Hook { .. }))
+    })
+}
+
+/// Whether event file `name` (`YYYYMMDD.jsonl`) is old enough to delete.
+pub fn event_file_expired(name: &str, today: chrono::NaiveDate) -> bool {
+    name.strip_suffix(".jsonl")
+        .and_then(|d| chrono::NaiveDate::parse_from_str(d, "%Y%m%d").ok())
+        .is_some_and(|d| (today - d).num_days() >= EVENT_FILE_DAYS)
+}
+
+/// Clash-only: how far each event file was read, and when each hook wake
+/// last fired per session.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct EventCursor {
+    /// False until the first read, which starts at the end of every file.
+    pub seeded: bool,
+    /// File name → bytes already read.
+    pub offsets: BTreeMap<String, u64>,
+    /// [`debounce_key`] → epoch millis.
+    pub fired: BTreeMap<String, i64>,
+}
+
+// ── Acting on sessions ───────────────────────────────────────────────
+
+/// A session as a keeper may name it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Target {
+    pub sid: String,
+    pub name: String,
+    /// The keeper it is, if any.
+    pub keeper: Option<String>,
+}
+
+/// `outbox/tell/<name>.json`.
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+#[serde(default)]
+pub struct TellRequest {
+    /// A session id or its exact name.
+    pub session: String,
+    pub text: String,
+}
+
+pub fn parse_tell(json: &str) -> Result<TellRequest, String> {
+    let mut t: TellRequest =
+        serde_json::from_str(json).map_err(|e| format!("not a tell request: {e}"))?;
+    t.session = t.session.trim().to_string();
+    if t.session.is_empty() {
+        return Err("a tell request names a session".into());
+    }
+    t.text = prompt_queue::sanitize(&t.text);
+    if t.text.is_empty() {
+        return Err("a tell request says nothing".into());
+    }
+    if t.text.len() > MAX_TELL_BYTES {
+        return Err(format!(
+            "a tell request is at most {} KB",
+            MAX_TELL_BYTES / 1024
+        ));
+    }
+    Ok(t)
+}
+
+/// The session `wanted` names: an id, else exactly one session of that
+/// name.
+pub fn resolve_target<'a>(targets: &'a [Target], wanted: &str) -> Result<&'a Target, String> {
+    if let Some(t) = targets.iter().find(|t| t.sid == wanted) {
+        return Ok(t);
+    }
+    let named: Vec<&Target> = targets.iter().filter(|t| t.name == wanted).collect();
+    match named.as_slice() {
+        [one] => Ok(one),
+        [] => Err(format!("no session is called '{wanted}'")),
+        _ => Err(format!(
+            "several sessions are called '{wanted}': name it by id"
+        )),
+    }
+}
+
+/// The sessions that called `k` in the last day (`tell: callers`).
+pub fn recent_callers(calls: &[Call], routes: &BTreeMap<String, Route>, now: i64) -> Vec<String> {
+    calls
+        .iter()
+        .filter(|c| now - c.at < CALLER_WINDOW_MS)
+        .filter_map(|c| match routes.get(&c.id) {
+            Some(Route::Session { sid, .. }) => Some(sid.clone()),
+            _ => None,
+        })
+        .collect()
+}
+
+/// Whether `k` may type into `target`, or why not.
+pub fn tell_allowed(k: &Keeper, target: &Target, callers: &[String]) -> Result<(), String> {
+    if target.keeper.is_some() {
+        return Err("a keeper never types into a keeper".into());
+    }
+    match k.tell.as_str() {
+        "any" => Ok(()),
+        "callers" if callers.contains(&target.sid) => Ok(()),
+        "callers" => Err(format!(
+            "{} did not call this keeper in the last day",
+            target.name
+        )),
+        _ => Err("this keeper may not type into other sessions".into()),
+    }
+}
+
+/// The text a tell is queued as.
+pub fn tell_text(keeper_name: &str, text: &str) -> String {
+    format!("[from keeper {keeper_name}]\n{text}")
+}
+
+/// `outbox/start/<name>.json`.
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+#[serde(default)]
+pub struct StartRequest {
+    /// An absolute folder.
+    pub cwd: String,
+    pub prompt: String,
+    /// The session's name; empty = `<keeper> · <file name>`.
+    pub name: String,
+}
+
+pub fn parse_start(json: &str) -> Result<StartRequest, String> {
+    let mut s: StartRequest =
+        serde_json::from_str(json).map_err(|e| format!("not a start request: {e}"))?;
+    s.cwd = s.cwd.trim().to_string();
+    if !s.cwd.starts_with('/') || s.cwd.split('/').any(|p| p == "..") {
+        return Err("a start request's cwd is an absolute folder".into());
+    }
+    s.prompt = prompt_queue::sanitize(&s.prompt);
+    if s.prompt.is_empty() {
+        return Err("a start request needs a prompt".into());
+    }
+    if s.prompt.len() > MAX_TELL_BYTES {
+        return Err(format!(
+            "a start prompt is at most {} KB",
+            MAX_TELL_BYTES / 1024
+        ));
+    }
+    s.name = s.name.split_whitespace().collect::<Vec<_>>().join(" ");
+    if s.name.chars().count() > 60 {
+        return Err("a session's name is at most 60 characters".into());
+    }
+    Ok(s)
+}
+
+pub fn starts_limit(k: &Keeper) -> u32 {
+    if k.starts_per_day == 0 {
+        DEFAULT_STARTS_PER_DAY
+    } else {
+        k.starts_per_day
+    }
+}
+
+/// Whether `k` may start one more session today, or why not.
+pub fn may_start(k: &Keeper, starts: &[i64], day_start: i64) -> Result<(), String> {
+    if !k.may_start {
+        return Err("this keeper may not start sessions".into());
+    }
+    let limit = starts_limit(k);
+    if starts.iter().filter(|t| **t >= day_start).count() >= limit as usize {
+        return Err(format!("today's {limit} session starts are used up"));
+    }
+    Ok(())
+}
+
+/// A started session's autonomy: the keeper's own, never above `auto`.
+pub fn started_autonomy(k: &Keeper) -> Autonomy {
+    match Autonomy::parse(&k.autonomy).unwrap_or(Autonomy::Ask) {
+        Autonomy::Full => Autonomy::Auto,
+        a => a,
+    }
+}
+
+/// The flags a started session runs with: the keeper's model and its capped
+/// autonomy in the agent CLI's terms.
+pub fn start_flags(agent: AgentKind, k: &Keeper) -> Vec<String> {
+    let mut out = Vec::new();
+    if !k.model.is_empty() {
+        out.push("--model".into());
+        out.push(k.model.clone());
+    }
+    out.extend(autonomy::mapping(agent, started_autonomy(k)).flags);
+    out
+}
+
+pub fn started_name(k: &Keeper, req: &StartRequest, file: &str) -> String {
+    if req.name.is_empty() {
+        format!("{} · {file}", k.name)
+    } else {
+        req.name.clone()
+    }
+}
+
+/// The started session's first input: who started it, then the prompt.
+pub fn start_prompt(keeper_name: &str, prompt: &str) -> String {
+    format!("[started by keeper {keeper_name}]\n{prompt}")
+}
+
+pub fn count_since(stamps: &[i64], since: i64) -> usize {
+    stamps.iter().filter(|t| **t >= since).count()
+}
+
+/// What `call_prompt` says about a keeper's own abilities over sessions;
+/// empty when it has none.
+pub fn abilities_text(k: &Keeper, home: &str) -> String {
+    let mut out = String::new();
+    let who = match k.tell.as_str() {
+        "any" => Some("any session that is not a keeper"),
+        "callers" => Some("a session that called you in the last day"),
+        _ => None,
+    };
+    if let Some(who) = who {
+        out.push_str(&format!(
+            "You may type into {who}: write {home}/outbox/tell/<name>.json \
+             ({{\"session\": \"<id or exact name>\", \"text\"}}, at most 16 KB) and clash queues \
+             the text into it as a follow-up, marked as from you.\n"
+        ));
+    }
+    if k.may_start {
+        out.push_str(&format!(
+            "You may start a session (at most {} a day): write {home}/outbox/start/<name>.json \
+             ({{\"cwd\": \"<absolute folder>\", \"prompt\", \"name\"}}) and clash starts it with \
+             your agent and model, never with more autonomy than auto.\n",
+            starts_limit(k)
+        ));
+    }
+    if !out.is_empty() {
+        out.push_str("A request clash refuses leaves <name>.refused.txt beside it saying why.\n");
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::domain::keeper::Wake;
+
+    fn keeper() -> Keeper {
+        Keeper {
+            id: "ci".into(),
+            name: "CI".into(),
+            cwd: "/w".into(),
+            ..Default::default()
+        }
+    }
+
+    fn session(sid: &str, workflow: bool) -> Caller {
+        Caller::Session {
+            sid: sid.into(),
+            name: format!("s-{sid}"),
+            workflow,
+        }
+    }
+
+    #[test]
+    fn bus_fields_are_normalized_or_refused() {
+        let mut k = Keeper {
+            about: "  Watches\n CI  ".into(),
+            accepts: vec![
+                "keepers, sessions".into(),
+                "workflow".into(),
+                "sessions".into(),
+            ],
+            tell: "callers".into(),
+            ..keeper()
+        };
+        normalize_bus(&mut k).unwrap();
+        assert_eq!(k.about, "Watches CI");
+        assert_eq!(k.accepts, ["sessions", "workflow", "keepers"]);
+        assert_eq!(k.tell, "callers");
+        for bad in [
+            Keeper {
+                accepts: vec!["everyone".into()],
+                ..keeper()
+            },
+            Keeper {
+                tell: "all".into(),
+                ..keeper()
+            },
+            Keeper {
+                starts_per_day: 21,
+                ..keeper()
+            },
+            Keeper {
+                about: "x".repeat(201),
+                ..keeper()
+            },
+        ] {
+            let mut b = bad;
+            assert!(normalize_bus(&mut b).is_err(), "{b:?}");
+        }
+        let mut none = Keeper {
+            tell: "none".into(),
+            ..keeper()
+        };
+        normalize_bus(&mut none).unwrap();
+        assert_eq!(none.tell, "");
+    }
+
+    #[test]
+    fn hook_wakes_are_checked() {
+        let ok = |e: &str, c: &str, t: &str| {
+            let (mut e, mut c, mut t) = (e.to_string(), c.to_string(), t.to_string());
+            normalize_hook(&mut e, &mut c, &mut t).map(|()| (e, c, t))
+        };
+        assert_eq!(
+            ok(" Stop ", "/w/repo/", "").unwrap(),
+            ("stop".into(), "/w/repo".into(), String::new())
+        );
+        assert!(ok("tool-failed", "", "Bash").is_ok());
+        assert!(ok("tool-failed", "", "mcp__gh__x").is_ok());
+        assert!(
+            ok("stop", "", "Bash").is_err(),
+            "a tool only on tool-failed"
+        );
+        assert!(ok("compact", "", "").is_err());
+        assert!(ok("stop", "repo", "").is_err(), "relative folder");
+        assert!(ok("tool-failed", "", "rm -rf").is_err());
+        assert_eq!(
+            describe_hook("tool-failed", "/w", "Bash"),
+            "when Bash fails in a session under /w (Claude Code sessions only)"
+        );
+        assert_eq!(
+            describe_hook("stop", "", ""),
+            "when a session stops (Claude Code sessions only)"
+        );
+    }
+
+    #[test]
+    fn shells_get_no_session_id() {
+        assert!(session_env_applies("0190-abc"));
+        assert!(!session_env_applies("shellterm-3"));
+        assert!(!session_env_applies(""));
+    }
+
+    #[test]
+    fn about_falls_back_to_the_charter() {
+        let k = keeper();
+        assert_eq!(
+            about_line(&k, "# CI\n\n<!-- note -->\nWatches the build.\nMore."),
+            "Watches the build."
+        );
+        assert_eq!(about_line(&k, "# Only a title"), "");
+        let k = Keeper {
+            about: "Mine".into(),
+            ..keeper()
+        };
+        assert_eq!(about_line(&k, "Other"), "Mine");
+    }
+
+    #[test]
+    fn callers_are_checked_against_accepts_and_hops() {
+        let mut k = keeper();
+        assert!(check_caller(&k, &Caller::You, 0).is_ok());
+        assert!(check_caller(&k, &session("a", false), 0).is_err());
+        assert!(check_caller(&k, &session("a", true), 0).is_err());
+        k.accepts = vec!["workflow".into()];
+        assert!(check_caller(&k, &session("a", true), 0).is_ok());
+        assert!(check_caller(&k, &session("a", false), 0).is_err());
+        k.accepts = vec!["sessions".into()];
+        assert!(check_caller(&k, &session("a", false), 0).is_ok());
+        assert!(check_caller(&k, &session("a", true), 0).is_ok());
+        let other = Caller::Keeper {
+            id: "triage".into(),
+            sid: "t".into(),
+            name: "Triage".into(),
+        };
+        assert!(check_caller(&k, &other, 1).is_err());
+        k.accepts.push("keepers".into());
+        assert!(check_caller(&k, &other, 1).is_ok());
+        let me = Caller::Keeper {
+            id: "ci".into(),
+            sid: "c".into(),
+            name: "CI".into(),
+        };
+        assert!(check_caller(&k, &me, 0).is_err(), "never itself");
+        assert!(check_caller(&k, &other, MAX_HOPS).is_err());
+        assert!(check_caller(&k, &Caller::You, MAX_HOPS).is_err());
+    }
+
+    #[test]
+    fn a_call_from_a_session_replies_to_it() {
+        let req = parse_inbox(r#"{"text":"  run CI  ","session":"s1","hops":1,"x":3}"#).unwrap();
+        let caller = session("s1", false);
+        let call = inbox_call(&req, &caller);
+        assert_eq!(
+            (call.source.as_str(), call.from.as_str(), call.text.as_str()),
+            ("session", "s-s1", "run CI")
+        );
+        assert_eq!(call.hops, 1);
+        assert_eq!(call.reason, "called by session s-s1");
+        assert_eq!(
+            caller.route(),
+            Some(Route::Session {
+                sid: "s1".into(),
+                name: "s-s1".into()
+            })
+        );
+        assert_eq!(Caller::You.route(), None);
+        let labelled = InboxRequest {
+            from: "build bot".into(),
+            ..req
+        };
+        assert_eq!(inbox_call(&labelled, &caller).from, "build bot");
+        assert_eq!(reply_text("CI", " done \n"), "[reply from keeper CI]\ndone");
+    }
+
+    #[test]
+    fn malformed_requests_are_refused_never_a_panic() {
+        for bad in ["", "nope", "[]", r#"{"text":"  "}"#, r#"{"text":5}"#] {
+            assert!(parse_inbox(bad).is_err(), "{bad}");
+        }
+        assert!(parse_inbox(&format!(r#"{{"text":"{}"}}"#, "x".repeat(MAX_PROMPT + 1))).is_err());
+        for bad in [
+            "",
+            "{",
+            r#"{"session":"a"}"#,
+            r#"{"text":"hi"}"#,
+            r#"{"session":"a","text":"\u001b"}"#,
+        ] {
+            assert!(parse_tell(bad).is_err(), "{bad}");
+        }
+        for bad in [
+            "",
+            r#"{"cwd":"rel","prompt":"x"}"#,
+            r#"{"cwd":"/a/../b","prompt":"x"}"#,
+            r#"{"cwd":"/a","prompt":""}"#,
+            r#"{"cwd":3}"#,
+        ] {
+            assert!(parse_start(bad).is_err(), "{bad}");
+        }
+        assert!(parse_event_line("garbage").is_none());
+        assert!(
+            parse_event_line(r#"{"event":"Stop"}"#).is_none(),
+            "no session"
+        );
+        assert!(parse_event_line(r#"{"event":"PreCompact","sid":"a"}"#).is_none());
+    }
+
+    #[test]
+    fn hops_count_the_call_a_keeper_is_answering() {
+        assert_eq!(next_hops(&[]), 1);
+        let calls = vec![
+            Call {
+                state: CallState::Sent,
+                sent_at: 10,
+                hops: 2,
+                ..Default::default()
+            },
+            Call {
+                state: CallState::Sent,
+                sent_at: 5,
+                hops: 0,
+                ..Default::default()
+            },
+            Call {
+                state: CallState::Pending,
+                hops: 7,
+                ..Default::default()
+            },
+        ];
+        assert_eq!(next_hops(&calls), 3);
+    }
+
+    #[test]
+    fn hook_events_match_their_wake() {
+        let ev = parse_event_line(
+            r#"{"at":100,"event":"PostToolUseFailure","sid":"a","cwd":"/w/repo","tool":"Bash"}"#,
+        )
+        .unwrap();
+        assert_eq!(ev.event, "tool-failed");
+        let on = |e: &str, c: &str, t: &str| WakeOn::Hook {
+            event: e.into(),
+            cwd: c.into(),
+            tool: t.into(),
+        };
+        assert!(hook_matches(&on("tool-failed", "", ""), &ev));
+        assert!(hook_matches(&on("tool-failed", "/w", "Bash"), &ev));
+        assert!(hook_matches(&on("tool-failed", "/w/repo", ""), &ev));
+        assert!(
+            !hook_matches(&on("tool-failed", "/w/re", ""), &ev),
+            "component boundary"
+        );
+        assert!(!hook_matches(&on("tool-failed", "", "Edit"), &ev));
+        assert!(!hook_matches(&on("stop", "", ""), &ev));
+        assert!(!hook_matches(&WakeOn::Webhook, &ev));
+        assert_eq!(
+            hook_reason(&ev, "api"),
+            "session api had a tool fail (Bash) in /w/repo"
+        );
+        let stop = parse_event_line(r#"{"at":1,"event":"Stop","sid":"b","cwd":"/w"}"#).unwrap();
+        assert_eq!(hook_reason(&stop, "web"), "session web stopped in /w");
+        assert!(hook_text("Look at it", &stop, "web").starts_with("Look at it\n\nEvent (data"));
+        assert!(event_is_fresh(&stop, 1000 + HOOK_MAX_AGE_MS));
+        assert!(!event_is_fresh(&stop, 1001 + HOOK_MAX_AGE_MS));
+    }
+
+    #[test]
+    fn a_hook_wake_fires_once_per_session_per_window() {
+        let mut fired = BTreeMap::new();
+        let key = debounce_key("ci", "w1", "a");
+        assert!(debounce(&mut fired, &key, 0));
+        assert!(!debounce(&mut fired, &key, HOOK_DEBOUNCE_MS - 1));
+        assert!(debounce(&mut fired, &debounce_key("ci", "w1", "b"), 1));
+        assert!(debounce(&mut fired, &key, HOOK_DEBOUNCE_MS));
+        prune_debounce(&mut fired, HOOK_DEBOUNCE_MS + 2);
+        assert_eq!(fired.len(), 1);
+        let today = chrono::NaiveDate::from_ymd_opt(2026, 12, 4).unwrap();
+        assert!(event_file_expired("20261202.jsonl", today));
+        assert!(!event_file_expired("20261203.jsonl", today));
+        assert!(!event_file_expired("notes.jsonl", today));
+    }
+
+    #[test]
+    fn events_are_recorded_only_while_a_keeper_wants_them() {
+        let hook = Wake {
+            id: "w1".into(),
+            on: WakeOn::Hook {
+                event: "stop".into(),
+                cwd: String::new(),
+                tool: String::new(),
+            },
+            ..Default::default()
+        };
+        let mut k = Keeper {
+            wakes: vec![hook],
+            ..keeper()
+        };
+        assert!(wants_events(std::slice::from_ref(&k)));
+        k.paused = true;
+        assert!(!wants_events(std::slice::from_ref(&k)));
+        k.paused = false;
+        k.wakes[0].enabled = false;
+        assert!(!wants_events(&[k]));
+    }
+
+    #[test]
+    fn a_tell_reaches_only_the_sessions_its_policy_allows() {
+        let targets = vec![
+            Target {
+                sid: "s1".into(),
+                name: "api".into(),
+                keeper: None,
+            },
+            Target {
+                sid: "s2".into(),
+                name: "web".into(),
+                keeper: None,
+            },
+            Target {
+                sid: "s3".into(),
+                name: "web".into(),
+                keeper: None,
+            },
+            Target {
+                sid: "k1".into(),
+                name: "Triage".into(),
+                keeper: Some("triage".into()),
+            },
+        ];
+        assert_eq!(resolve_target(&targets, "api").unwrap().sid, "s1");
+        assert_eq!(resolve_target(&targets, "s3").unwrap().sid, "s3");
+        assert!(resolve_target(&targets, "web").is_err(), "ambiguous");
+        assert!(resolve_target(&targets, "nope").is_err());
+        let mut k = keeper();
+        let api = &targets[0];
+        assert!(tell_allowed(&k, api, &[]).is_err(), "off by default");
+        k.tell = "callers".into();
+        assert!(tell_allowed(&k, api, &[]).is_err());
+        assert!(tell_allowed(&k, api, &["s1".into()]).is_ok());
+        k.tell = "any".into();
+        assert!(tell_allowed(&k, api, &[]).is_ok());
+        assert!(tell_allowed(&k, &targets[3], &["k1".into()]).is_err());
+        let t = parse_tell(r#"{"session":" api ","text":"go\u001b[201~ on"}"#).unwrap();
+        assert_eq!((t.session.as_str(), t.text.as_str()), ("api", "go[201~ on"));
+        assert!(parse_tell(&format!(
+            r#"{{"session":"a","text":"{}"}}"#,
+            "x".repeat(MAX_TELL_BYTES + 1)
+        ))
+        .is_err());
+        assert_eq!(tell_text("CI", "go"), "[from keeper CI]\ngo");
+    }
+
+    #[test]
+    fn callers_are_the_sessions_that_called_in_the_last_day() {
+        let calls = vec![
+            Call {
+                id: "c1".into(),
+                at: 0,
+                ..Default::default()
+            },
+            Call {
+                id: "c2".into(),
+                at: CALLER_WINDOW_MS,
+                ..Default::default()
+            },
+            Call {
+                id: "c3".into(),
+                at: CALLER_WINDOW_MS,
+                ..Default::default()
+            },
+        ];
+        let routes = BTreeMap::from([
+            (
+                "c1".to_string(),
+                Route::Session {
+                    sid: "old".into(),
+                    name: String::new(),
+                },
+            ),
+            (
+                "c2".to_string(),
+                Route::Session {
+                    sid: "new".into(),
+                    name: String::new(),
+                },
+            ),
+            ("c3".to_string(), Route::Linear { key: "X-1".into() }),
+        ]);
+        assert_eq!(
+            recent_callers(&calls, &routes, CALLER_WINDOW_MS + 5),
+            ["new"]
+        );
+    }
+
+    #[test]
+    fn starts_are_budgeted_and_never_full() {
+        let mut k = keeper();
+        assert!(may_start(&k, &[], 0).is_err(), "off by default");
+        k.may_start = true;
+        assert!(may_start(&k, &[1, 2], 0).is_ok());
+        assert!(may_start(&k, &[1, 2, 3], 0).is_err());
+        assert!(
+            may_start(&k, &[1, 2, 3], 2).is_ok(),
+            "yesterday's do not count"
+        );
+        k.starts_per_day = 1;
+        assert!(may_start(&k, &[5], 0).is_err());
+        k.autonomy = "full".into();
+        assert_eq!(started_autonomy(&k), Autonomy::Auto);
+        k.autonomy = "look".into();
+        assert_eq!(started_autonomy(&k), Autonomy::Look);
+        k.autonomy = "full".into();
+        k.model = "claude-haiku-5-5".into();
+        let flags = start_flags(AgentKind::Claude, &k);
+        assert_eq!(flags[..2], ["--model", "claude-haiku-5-5"]);
+        assert_eq!(
+            flags[2..],
+            autonomy::mapping(AgentKind::Claude, Autonomy::Auto).flags[..]
+        );
+        let req = parse_start(r#"{"cwd":"/w/api","prompt":"fix it","name":""}"#).unwrap();
+        assert_eq!(started_name(&k, &req, "fix"), "CI · fix");
+        assert_eq!(
+            start_prompt("CI", "fix it"),
+            "[started by keeper CI]\nfix it"
+        );
+    }
+
+    #[test]
+    fn bus_settings_read_as_words() {
+        assert_eq!(accepts_label(&[]), "only you and its own wakes");
+        assert_eq!(
+            accepts_label(&["sessions".into(), "keepers".into()]),
+            "you, any session, other keepers"
+        );
+        assert_eq!(tell_label(""), "no other session");
+        assert_eq!(
+            tell_label("callers"),
+            "sessions that called it in the last day"
+        );
+        let mut k = keeper();
+        assert_eq!(start_label(&k, 0), "no");
+        k.may_start = true;
+        assert_eq!(start_label(&k, 1), "yes — 1 of 3 today, at most auto");
+    }
+
+    #[test]
+    fn abilities_are_described_only_when_enabled() {
+        let mut k = keeper();
+        assert_eq!(abilities_text(&k, "/h"), "");
+        k.tell = "callers".into();
+        let t = abilities_text(&k, "/h");
+        assert!(t.contains("/h/outbox/tell/<name>.json") && !t.contains("start/"));
+        k.may_start = true;
+        k.starts_per_day = 2;
+        let t = abilities_text(&k, "/h");
+        assert!(t.contains("at most 2 a day") && t.contains("refused.txt"));
+    }
+}
