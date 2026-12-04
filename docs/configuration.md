@@ -109,7 +109,9 @@ Values are parsed to the property's declared type, so `refresh_secs` arrives as
 an integer rather than the string `"5"`.
 
 `CLASH_LOG_RETENTION_HOURS` is read directly by the logger and is deliberately
-exempt.
+exempt, as are the variables clash sets in the terminals it starts
+(`CLASH_SESSION_ID`, `CLASH_BIN`, `CLASH_KEEPER_ID`, `CLASH_ROOT_PATH`): a clash
+started from one of them inherits them (`NOT_SETTINGS` in `layers.rs`).
 
 ## Reading config at runtime
 

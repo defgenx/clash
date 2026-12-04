@@ -188,6 +188,15 @@ pub fn restrict_project_layer(table: &toml::Table) -> (toml::Table, Vec<schema::
 
 // ── Environment overrides ───────────────────────────────────────────
 
+/// `CLASH_*` variables that are not settings, without the prefix.
+const NOT_SETTINGS: &[&str] = &[
+    "LOG_RETENTION_HOURS",
+    "SESSION_ID",
+    "BIN",
+    "KEEPER_ID",
+    "ROOT_PATH",
+];
+
 /// Build the ephemeral env layer from `CLASH_*` variables.
 ///
 /// `CLASH_<SECTION>_<KEY>` maps to `<section>.<key>`, e.g.
@@ -210,10 +219,11 @@ where
         let Some(suffix) = key.strip_prefix("CLASH_") else {
             continue;
         };
-        // `CLASH_LOG_RETENTION_HOURS` is an existing, unrelated knob read
-        // straight from the environment by the logger; it is not a config
-        // property and must not be reported as a typo.
-        if suffix == "LOG_RETENTION_HOURS" {
+        // Variables clash reads or sets itself that are not settings: the
+        // logger's retention knob, and what every agent PTY carries
+        // (`CLASH_SESSION_ID`/`CLASH_BIN`/`CLASH_KEEPER_ID`, `CLASH_ROOT_PATH` on a launched command), which a clash
+        // started from one of those terminals inherits.
+        if NOT_SETTINGS.contains(&suffix) {
             continue;
         }
         let wanted = suffix.to_ascii_lowercase();
@@ -463,5 +473,17 @@ mod tests {
         let (t, issues) = env_layer([("CLASH_LOG_RETENTION_HOURS", "48")]);
         assert!(t.is_empty());
         assert!(issues.is_empty());
+    }
+
+    /// A clash started from a session's terminal inherits what clash put there.
+    #[test]
+    fn env_layer_ignores_the_variables_of_a_clash_session() {
+        let (t, issues) = env_layer([
+            ("CLASH_SESSION_ID", "01a2"),
+            ("CLASH_BIN", "/usr/local/bin/clash"),
+            ("CLASH_KEEPER_ID", "ci"),
+        ]);
+        assert!(t.is_empty());
+        assert!(issues.is_empty(), "{issues:?}");
     }
 }

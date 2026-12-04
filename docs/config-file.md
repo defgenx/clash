@@ -41,8 +41,10 @@ A project config may set only `paths.claude_dir`, `paths.scratch_dir`,
 **cannot** change `claude_bin`, `omp_bin`, `hermes_bin` or any other key — clash spawns
 processes, so a cloned repo must not be able to decide which binary runs.
 Rejected keys and unknown `CLASH_*` variables are reported by
-`clash config --validate`, not silently ignored (`CLASH_LOG_RETENTION_HOURS` is
-the one `CLASH_*` variable that is not a config key).
+`clash config --validate`, not silently ignored. Five `CLASH_*` variables are
+not config keys and are never reported: `CLASH_LOG_RETENTION_HOURS`, and the
+`CLASH_SESSION_ID`, `CLASH_BIN`, `CLASH_KEEPER_ID` and `CLASH_ROOT_PATH` that
+clash puts in the terminals it starts.
 
 ## Settings
 
