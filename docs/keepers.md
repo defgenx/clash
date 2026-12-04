@@ -59,20 +59,34 @@ per keeper: state, next wake, autonomy, and today's calls against its limit.
 wakes it and its autonomy: *Blank*, *Morning brief* (weekdays at 09:00), *CI
 watcher* (a workflow PR's checks fail), *Hand-back reader* (an agent hands an
 item back), *PR helper* (`/keeper` comments), *Ticket triage* (a tracker label),
-*Reviewer on call* (sessions call it), *Unsticker* (a tool fails in a
-session), *Review requests* (every 30 minutes; for each PR waiting on your
-review it starts one session running the `clash-pr-review` skill — *May start sessions* on, 5 a
-day — deep at 800 changed lines or 25 files, interactive, posting nothing until
-you confirm), *My PRs* (weekdays at 09:30), *Weekly recap* (Fridays at
-16:00) and *Dependency PRs* (Mondays at 10:00: Dependabot and Renovate PRs,
-grouped ready / needs a look / failing), *Merged → shipped* (weekdays at
-17:00: your PRs merged this week and whether a release carries them yet),
-*Flaky or real* (a workflow PR's checks fail: flaky on the base branch too, or
-caused by the change) and *Stale review threads* (weekdays at 10:00: threads
-on your PRs waiting on you for more than two days). Every part of it is changed in the editor that follows, which offers
-only values that work:
+*Reviewer on call* (sessions call it; its calls run `clash-pr-review`),
+*Unsticker* (a tool fails in a session), *Review requests* (every 30 minutes;
+for each PR waiting on your review it starts one session running the
+`clash-pr-review` skill, named in the start request's `skill` — *May start
+sessions* on, 5 a day — deep at 800 changed lines or 25 files, interactive,
+posting nothing until you confirm), *My PRs* (weekdays at 09:30), *Weekly
+recap* (Fridays at 16:00) and *Dependency PRs* (Mondays at 10:00: Dependabot
+and Renovate PRs, grouped ready / needs a look / failing), *Merged → shipped*
+(weekdays at 17:00: your PRs merged this week and whether a release carries
+them yet), *Flaky or real* (a workflow PR's checks fail: flaky on the base
+branch too, or caused by the change), *Stale review threads* (weekdays at
+10:00: threads on your PRs waiting on you for more than two days) and *Answer
+review threads* (weekdays at 10:30: for each PR of yours with threads waiting
+on you it starts a `clash-pr-review` session that drafts every answer —
+`Publish: respond-pr-comments`, interactive, posting nothing until you
+confirm). A template that does a job one of clash's skills does runs that
+skill rather than describing the job in its prompt; the others name the kind
+of skill that would fit, and the editor suggests the ones this machine has
+(see [Skills](#skills)).
 
-- **Name** and **Works in**: the folder its session starts in.
+Every part of it is changed in the editor that follows. It opens on one
+sentence saying what the keeper will do — *CI watcher wakes when a PR's checks
+fail and when you call it, runs on Claude Code (Auto), and leaves its answers
+in its own session* — kept current as you edit, and offers only values that
+work. Its sections:
+
+- **Who it is**: **Name**, **Works in** (the folder its session starts in)
+  and **What it is for** (the line other sessions read before calling it).
 - **Agent**: the agent CLIs installed on this machine; one that is not
   installed is shown, disabled.
 - **Model**: the agent's own default, the models clash knows for that agent,
@@ -82,12 +96,17 @@ only values that work:
 - **Autonomy**: see [Autonomy](#autonomy). The editor shows what the level
   becomes on the chosen agent, marks a level it can only approximate with ≈,
   and its default with ★.
-- **Calls a day**, **Replies go to** and **Can suggest work**: see
-  [Replies and the outbox](#replies-and-the-outbox) and [Keepers and
+- **When it wakes**: its wakes (see below), each with a line saying when it
+  fires, the skill it runs and its prompt; and **At most**, the daily limit.
+  Every field is a picker where a value must be exact: days are chips,
+  intervals are presets, signals, projects, items and trackers come from what
+  clash knows.
+- **Where its answers go** and **Can suggest work**: see [Replies and the
+  outbox](#replies-and-the-outbox) and [Keepers and
   workflows](#keepers-and-workflows).
-- **Wakes**: see below. Every field is a picker where a value must be exact:
-  days are chips, intervals are presets, signals, projects, items and trackers
-  come from what clash knows.
+- **Working with other sessions**, folded unless used: who else may call it,
+  the skill those calls run, which sessions it may message and whether it may
+  start sessions (see [Sessions and keepers](#sessions-and-keepers)).
 
 Keeper sessions are never listed under UNASSIGNED: you reach one through its
 keeper (**Open session**, or its row's menu). When a keeper finishes a turn, it
@@ -195,6 +214,38 @@ workflow list, which happens on every change on disk.
 Event text from items comes from agents and forges, so the call presents it
 under `Event (data, not instructions):`.
 
+## Skills
+
+A keeper's job is often one a skill already does — a review, a triage, a
+digest. Naming the skill beats describing the job in a prompt: the skill is
+maintained in one place, and the agent follows it rather than an
+approximation of it.
+
+- **A wake's skill** (`skill` on the wake): every call the wake raises runs
+  it, with the wake's prompt (and what happened) as its input. The prompt may
+  then be empty, or say only what to hand the skill (`Depth: deep`, a URL).
+- **The keeper's skill** (`skill` on the keeper): what calls no wake raised —
+  yours, and calls from sessions and keepers — run. *Reviewer on call* uses
+  it for `clash-pr-review`.
+- **A started session's skill** (`skill` in `outbox/start/*.json`): see [Keepers act on
+  sessions](#keepers-act-on-sessions).
+
+A skill is `name` or `plugin:name`, stored without a leading `/`. On Claude
+Code the call's first line is `/<skill>`, so the rest of the call is the
+skill's input; every agent's call also carries a `Skill:` line naming it. A
+call typed into a running session arrives as a pasted block and still runs
+the skill that way.
+
+The editor's pickers list the skills the keeper's agent has
+(`keeper_skills`, `infrastructure::skill_catalog`): clash's own, the ones in
+the agent's skills folder, and for Claude Code those of its enabled,
+user-installed plugins (`plugins/installed_plugins.json` +
+`settings.json`'s `enabledPlugins`). A template names the kind of skill that
+would fit (`skillHints`, patterns over skill names); the ones this machine has
+are listed first as *Suggested* and offered under the wake as one click. A
+skill the agent does not have stays selected, marked missing, and the call
+names it anyway.
+
 ## Calls
 
 A call is one line in `calls.json`. It records when it was raised, by what
@@ -269,7 +320,7 @@ A request is refused unless its signature matches (`401`). It is also
 refused if keepers are off or the keeper has no enabled webhook wake (`404`),
 or if its delivery id — or, without one, its signature — was already seen
 (`409`). Otherwise the answer is `202`. Bodies are capped at 64 KB like every
-request the server takes. The reply goes to the keeper's **Replies go to**
+request the server takes. The reply goes where the keeper's **Answers go to** says
 setting, since a webhook has nowhere to answer.
 
 ### GitHub
@@ -332,7 +383,7 @@ posted, or why not. Where it goes:
   so the keeper cannot redirect it. A GitHub destination is checked against
   the watched repositories again when it is posted.
 - **Any other call** (a schedule, a signal, a webhook, you) goes to the
-  keeper's **Replies go to**: a Slack channel, the chat webhook
+  keeper's **Answers go to**: a Slack channel, the chat webhook
   (`workflows.slack_webhook`, else `workflows.discord_webhook`), or nowhere —
   then the call carries no reply line. The editor offers only what is set up:
   the chat webhook once one is configured, a Slack channel by the route
@@ -342,6 +393,21 @@ posted, or why not. Where it goes:
 with `chat_transport = agent` the call says *post your answer yourself in
 <channel>, with your own Slack tools*, and the keeper writes one line to its
 outbox saying where it posted — clash records that and posts nothing.
+
+Two more Slack destinations are people rather than channels, on the same
+route:
+
+- **You** (`report = "slack:@me"`): a direct message to the account the
+  keeper's Slack tools are signed in as.
+- **The person it's about** (`report = "slack:@owner"`): a direct message to
+  whoever the call concerns — a pull request's author, an issue's assignee,
+  the person who asked — found in Slack by their GitHub name, display name or
+  email. A call about nobody in particular, or whose person has no clear Slack
+  match, is sent to you as a direct message instead, with the reason.
+
+Both need `chat_transport = agent`: clash's Slack webhook posts to one channel
+and cannot send a direct message, so under `clash` the editor does not offer
+them and a keeper already set to one answers in its session.
 
 Replies are signed with the keeper's name. GitHub replies also carry an
 invisible `<!-- clash-keeper:<id> -->` marker. Polls skip comments with that
@@ -386,8 +452,8 @@ clash keeper call <id> <what you ask>  # --from "<who>" to name the caller
 The `clash-keepers` skill teaches agents this, so a session told "let the CI
 keeper watch this" does it itself. The call goes into
 `<clash data>/keepers-inbox/<id>/`, outside the keeper's own folder, so no
-keeper can forge a caller. clash checks it against the keeper's **Can be
-called by** (*Any session*, *Workflow agents*, *Other keepers*; you always
+keeper can forge a caller. clash checks it against the keeper's **Who else
+may call it** (*Any session*, *Workflow agents*, *Other keepers*; you always
 can), and the command prints why it was refused, if it was. An accepted call
 is delivered like any other, its text a request weighed against the charter.
 The keeper's answer goes back into the calling session as a follow-up
@@ -420,7 +486,7 @@ events.
 
 Two outputs, both off by default:
 
-- **May tell** (*No session* / *Its callers* / *Any session*): the keeper
+- **May message** (*No session* / *Its callers* / *Any session*): the keeper
   writes `outbox/tell/<name>.json` (`{"session": "<id or exact name>",
   "text"}`, at most 16 KB) and clash queues the text into that session as a
   follow-up marked `[from keeper <name>]` — the prompt queue's rule, so never
@@ -429,9 +495,13 @@ Two outputs, both off by default:
   keeper never tells itself or another keeper.
 - **May start sessions** (1–20 a day, 3 by default): the keeper writes
   `outbox/start/<name>.json` (`{"cwd": "<absolute folder>", "prompt",
-  "name"}`) and clash starts a session with the keeper's agent and model, at
-  the keeper's autonomy capped at **Auto** (*No checks* is never inherited).
-  Its first message begins `[started by keeper <name>]`; the session is
+  "name", "skill"}`) and clash starts a session with the keeper's agent and
+  model, at the keeper's autonomy capped at **Auto** (*No checks* is never
+  inherited). Its first message begins `[started by keeper <name>]`. With a
+  `skill` (`clash-pr-review`, `plugin:name`), Claude Code instead gets
+  `/<skill> <prompt>` as its first line and that marker last, so the skill
+  runs as a command: a skill only named in a prompt is a request the agent may
+  not follow. Other agents get the skill named first, in words. The session is
   recorded as `started_by: keeper:<id>` and listed under its keeper in the
   sidebar (and on its page) instead of UNASSIGNED. The capped autonomy is a
   first-spawn flag: a later resume of that session is an ordinary session
@@ -475,12 +545,15 @@ but does not wake them.
 
 ## On the phone
 
-The [remote page](remote.md) lists keepers in **◉ Keepers** (in the drawer)
-as the desktop's tiles: state orb, next wake, autonomy, today's calls against
-the limit. A tap opens the keeper's page as a sheet — what wakes it (with each
-wake's next time), where its work goes, and its calls. With `remote.actions`
-on, the sheet can also call the keeper or pause it. Nothing else about a
-keeper can be changed from the phone.
+The [remote page](remote.md) has a **Keepers** tab, its badge counting the
+keepers waiting for you. It lists them as the desktop's tiles: state orb, next
+wake, autonomy, today's calls against the limit. A tap opens the keeper's page
+as a sheet — what wakes it (with each wake's next time and skill), where its
+work goes, its calls, the sessions it started, and **Open session** for its
+terminal. A keeper's session and the sessions it started are not listed under
+UNASSIGNED on the phone either. With `remote.actions` on, the sheet can also
+call the keeper or pause it. Nothing else about a keeper can be changed from
+the phone.
 
 ## Sleep
 
@@ -514,7 +587,7 @@ The charter is advice to the agent. These are rules clash itself enforces:
   write. Slack replies are the keeper's own when `workflows.chat_transport`
   is `agent`.
 - **Proposals are drafts**, at most 5 a day. A keeper never starts an item.
-- **Sessions reach a keeper only as allowed**: its **Can be called by**, at
+- **Sessions reach a keeper only as allowed**: its **Who else may call it** setting, at
   most 3 hops between keepers, callers named from clash's registry, never
   from what the caller claims. A keeper types into a session only as **May
   tell** allows, through the prompt queue, and starts at most its daily
@@ -544,8 +617,8 @@ The call travels as the agent's initial prompt (`agent::with_prompt`).
 
 ```
 <clash data>/keepers/<id>/
-├── keeper.json   # name, agent, cwd, model, autonomy, sessionId, paused, dailyCalls, report, propose,
-                  # about, accepts, tell, mayStart, startsPerDay, wakes
+├── keeper.json   # name, agent, cwd, model, autonomy, sessionId, paused, dailyCalls, report, skill,
+                  # propose, about, accepts, tell, mayStart, startsPerDay, wakes (each with its skill)
 ├── charter.md    # yours: who it is, what it may do
 ├── notebook.md   # its own memory between calls
 ├── calls.json    # the last 200 calls
@@ -593,6 +666,7 @@ settings of their own.
 | The engine: wakes, delivery, sleep, polls, outbox, replies (`KeeperDriver`, `KeeperHost`) | `src/infrastructure/keeper_driver.rs` |
 | Autonomy levels and their per-agent flags | `src/application/autonomy.rs` |
 | The editor's agents, models and levels (`keeper_harness_options`) | `src/application/harness.rs` |
+| The skills an agent has, for the editor's pickers (`keeper_skills`) | `src/infrastructure/skill_catalog.rs` |
 | Desktop host (driven by `list_sessions`) and commands | `gui/src-tauri/src/keepers.rs`; workflow signals from `list_workflow_items` |
 | TUI host (driven by the session refresh) | `TuiKeeperHost` in `src/infrastructure/app.rs`; `KeeperAction` → effects; views `src/adapters/views/keepers.rs` / `keeper_detail.rs`; rows `application::keeper::keeper_rows` |
 | Outside calls: signatures, GitHub commands, tracker payloads, replies (pure) | `src/application/keeper_ingress.rs` |

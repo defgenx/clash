@@ -532,9 +532,12 @@ A keeper's page (its row or tile) shows the keeper and its actions, its
 switch and an edit button), the next 24 hours as one lane per wake, its calls,
 its charter and notebook (edited in place) and the workflow items it
 proposed. A keeper with a webhook wake has **Copy address** / **Copy secret**
-/ **Rotate**. The editor offers only values that work for the chosen agent:
-installed agents, the models clash knows for it, and clash's
-[autonomy](keepers.md#autonomy) levels with what each becomes on that agent.
+/ **Rotate**. The editor opens on one sentence saying what the keeper will do,
+kept current as you change it, and offers only values that work for the
+chosen agent: installed agents, the models clash knows for it, clash's
+[autonomy](keepers.md#autonomy) levels with what each becomes on that agent,
+and the [skills](keepers.md#skills) that agent has, a template's likely ones
+suggested first. Each wake says in one line when it fires.
 Keeper sessions are reached through their keeper, never listed under
 UNASSIGNED. From a workflow item, **◉ Keepers…** asks a keeper about the item
 or makes one watch it; an item a keeper filed shows **◉ proposed by** in its

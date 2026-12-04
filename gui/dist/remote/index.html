@@ -76,7 +76,7 @@
 
   #r-tabs {
     position: fixed; left: 0; right: 0; bottom: 0; z-index: 20; height: var(--r-tabs-h);
-    display: grid; grid-template-columns: repeat(4, 1fr);
+    display: grid; grid-template-columns: repeat(5, 1fr);
     padding-bottom: env(safe-area-inset-bottom);
     background: var(--bg-sidebar);
     border-top: 1px solid var(--border);
@@ -369,6 +369,7 @@
   .r-keeper-page .keeper-wire-chip { margin-top: 6px; }
   .r-keeper-page .keeper-wire-chip .hint { margin-left: auto; flex: none; }
   .r-keeper-acts { padding: 12px 0 0; }
+  .r-keeper-page .session-item { margin: 0; }
   .r-ta { display: block; width: 100%; min-height: 150px; padding: 10px 12px; border-radius: 10px; border: 1px solid var(--border); background: var(--bg); color: var(--fg); font: inherit; line-height: 1.45; resize: none; }
   .r-ta:focus { outline: none; border-color: var(--accent); }
   .r-count { margin-top: 4px; text-align: right; font-size: 11px; color: var(--fg-dim); font-variant-numeric: tabular-nums; }
@@ -452,8 +453,6 @@
         <div class="section-label">MACHINES</div>
         <div id="r-machines" class="mx-list"></div>
         <p id="r-side-note" class="hint r-side-note"></p>
-        <div class="section-label">ON THIS MACHINE</div>
-        <button id="r-open-keepers" class="r-btn ghost sm r-side-link" type="button">◉ Keepers</button>
       </div>
     </aside>
     <div id="r-scrim"></div>
@@ -471,6 +470,7 @@
       <button class="r-tab" type="button" data-tab="inbox"><span class="r-tab-ico">◉</span>Inbox<span id="r-badge-inbox" class="r-badge"></span></button>
       <button class="r-tab" type="button" data-tab="sessions"><span class="r-tab-ico">❯_</span>Sessions<span id="r-badge-sessions" class="r-badge"></span></button>
       <button class="r-tab" type="button" data-tab="workflows"><span class="r-tab-ico">⇶</span>Workflows<span id="r-badge-workflows" class="r-badge"></span></button>
+      <button class="r-tab" type="button" data-tab="keepers"><span class="r-tab-ico">◎</span>Keepers<span id="r-badge-keepers" class="r-badge"></span></button>
       <button class="r-tab" type="button" data-tab="new"><span class="r-tab-ico">＋</span>New</button>
     </nav>
   </div>

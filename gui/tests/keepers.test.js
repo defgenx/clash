@@ -60,11 +60,11 @@ test("a card carries the limit, the wakes and the calls", () => {
 
 test("wake drafts round-trip and refuse what the backend refuses", () => {
   for (const w of [
-    { id: "w1", on: { kind: "daily", at: "09:00", days: ["mon", "fri"] }, prompt: "brief", enabled: true },
+    { id: "w1", on: { kind: "daily", at: "09:00", days: ["mon", "fri"] }, prompt: "brief", skill: "clash-pr-review", enabled: true },
     { id: "w2", on: { kind: "every", minutes: 90 }, prompt: "look", enabled: false },
     { id: "w3", on: { kind: "signal", signal: "ci-failing", project: "api" }, prompt: "", enabled: true },
   ])
-    assert.deepEqual(k.wakeFromDraft(k.wakeDraft(w)).wake, w);
+    assert.deepEqual(k.wakeFromDraft(k.wakeDraft(w)).wake, { skill: "", ...w });
   // Every day is stored as none.
   const daily = k.wakeDraft({ on: { kind: "daily", at: "08:30", days: [] }, prompt: "x" });
   assert.equal(daily.days.length, 7);
@@ -96,7 +96,7 @@ test("outside wakes round-trip and refuse what the backend refuses", () => {
     { id: "w4", on: { kind: "webhook" }, prompt: "", enabled: false },
     { id: "w5", on: { kind: "signal", signal: "ci-failing", project: "", item: "api/auth" }, prompt: "", enabled: true },
   ])
-    assert.deepEqual(k.wakeFromDraft(k.wakeDraft(w)).wake, w);
+    assert.deepEqual(k.wakeFromDraft(k.wakeDraft(w)).wake, { skill: "", ...w });
   const bad = (d) => k.wakeFromDraft({ ...k.wakeDraft(null), ...d }).error;
   assert.ok(bad({ kind: "github", repos: "" }));
   assert.ok(bad({ kind: "github", repos: "not-a-repo" }));
@@ -244,10 +244,21 @@ test("sessions a keeper started sit under it, and only while it exists", () => {
 
 test("reply destinations are only the ones that would work", () => {
   const ids = (s) => k.keeperReportChoices(s, "").filter((c) => !c.disabled).map((c) => c.id);
-  assert.deepEqual(ids({ slackBy: "keeper" }), ["", "slack:"], "no chat webhook set");
+  assert.deepEqual(ids({ slackBy: "keeper" }), ["", "slack:", "slack:@me", "slack:@owner"], "no chat webhook set");
   assert.deepEqual(ids({ slackBy: "webhook", chatWebhookSet: true }), ["", "chat"], "no Slack webhook set");
   assert.deepEqual(ids({ slackBy: "webhook", chatWebhookSet: true, slackWebhookSet: true }), ["", "chat", "slack:webhook"]);
   assert.ok(k.keeperReportChoices({ slackBy: "keeper" }, "slack:ops").some((c) => c.id === "slack:ops"), "the current channel stays");
+  // The PR's author is a person, not a channel: offered once, never as "(now)".
+  assert.equal(k.keeperReportChoices({ slackBy: "keeper" }, "slack:@owner").filter((c) => c.id === "slack:@owner").length, 1);
+  assert.equal(k.isSlackChannelReport("slack:@owner"), false);
+  assert.equal(k.isSlackChannelReport("slack:webhook"), false);
+  assert.equal(k.isSlackChannelReport("slack:ops"), true);
+  // A webhook posts to its own channel and cannot send a direct message.
+  assert.ok(!ids({ slackBy: "webhook", slackWebhookSet: true }).includes("slack:@owner"));
+  const owner = k.keeperWiring(view({ report: "slack:@owner" })).outputs.find((o) => o.id === "report");
+  assert.equal(owner.text, "DMs the person it is about on Slack");
+  assert.equal(k.keeperWiring(view({ report: "slack:@me" })).outputs.find((o) => o.id === "report").text, "DMs you on Slack");
+  assert.equal(k.isSlackChannelReport("slack:@me"), false);
 });
 
 test("the template picker has a card per template, glyph from its first wake", () => {
@@ -348,7 +359,55 @@ test("the review-requests template may start its review sessions, and its prompt
   assert.ok(k.STARTS_PRESETS.includes(t.startsPerDay));
   assert.ok(k.EVERY_PRESETS.includes(t.wakes[0].on.minutes));
   const p = t.wakes[0].prompt;
-  for (const part of ["--review-requested=@me", "Use the clash-pr-review skill", "Depth: <depth>", "Interactive: yes", "outbox/start/", '"cwd"', '"name"', '"prompt"']) assert.ok(p.includes(part), part);
-  // A started session's first line is clash's "[started by keeper …]", so a slash command there would never run.
-  assert.ok(!/"prompt": "\//.test(p), "the started prompt names the skill, not a slash command");
+  for (const part of ["--review-requested=@me", '"skill": "clash-pr-review"', "Depth: <depth>", "Interactive: yes", "outbox/start/", '"cwd"', '"name"', '"prompt"']) assert.ok(p.includes(part), part);
+  // The skill rides its own field — clash makes it the session's first command; named in the prompt it may not run.
+  assert.ok(!/Use the clash-pr-review skill/.test(p), "the skill is not left to prose");
+});
+
+test("the editor's summary says when it wakes, what it runs and where answers go", () => {
+  const t = (id) => k.KEEPER_TEMPLATES.find((x) => x.id === id);
+  const rr = t("review-requests");
+  assert.equal(
+    k.keeperSentence({ name: rr.name, autonomy: "auto", report: "slack:@me", mayStart: true }, rr.wakes.map(k.wakeDraft), "Claude Code"),
+    "Review requests wakes every 30 minutes and when you call it, runs on Claude Code (Auto), and sends you its answers as a Slack DM; it may start sessions."
+  );
+  const rv = t("reviewer");
+  assert.equal(
+    k.keeperSentence({ name: rv.name, autonomy: "look", accepts: rv.accepts, skill: rv.skill }, [], "Claude Code"),
+    "Reviewer on call wakes when you or a session call it (runs clash-pr-review), runs on Claude Code (Look only), and leaves its answers in its own session."
+  );
+  const off = { ...k.wakeDraft({ on: { kind: "every", minutes: 60 }, prompt: "x" }), enabled: false };
+  assert.ok(!k.keeperSentence({ name: "X" }, [off], "OMP").includes("every hour"), "a wake that is off does not count");
+});
+
+test("templates run clash's skills where one does the job, and suggest the rest", () => {
+  const t = (id) => k.KEEPER_TEMPLATES.find((x) => x.id === id);
+  assert.equal(t("reviewer").skill, "clash-pr-review");
+  for (const id of ["review-requests", "answer-threads"]) {
+    const p = t(id).wakes[0].prompt;
+    assert.ok(p.includes('\\"skill\\": \\"clash-pr-review\\"') || p.includes('"skill": "clash-pr-review"'), id);
+    assert.ok(t(id).mayStart, `${id} starts the sessions that run it`);
+  }
+  assert.ok(t("answer-threads").wakes[0].prompt.includes("Publish: respond-pr-comments"));
+  const catalog = [
+    { name: "clash-pr-review", source: "clash" },
+    { name: "acme:jira-triage-bug", source: "plugin" },
+    { name: "decision-log", source: "yours" },
+  ];
+  assert.deepEqual(k.skillChoices(catalog, "", t("triage").skillHints).suggested, ["acme:jira-triage-bug"]);
+  // `\bci\b` is a word, not two letters: "decision" is no CI skill.
+  assert.deepEqual(k.skillChoices(catalog, "", t("ci").skillHints).suggested, []);
+  const view = k.skillChoices(catalog, "gone:skill", []);
+  assert.ok(view.missing && view.groups.at(-1).skills[0].name === "gone:skill", "a skill the agent lacks stays, marked");
+  assert.deepEqual(view.groups.map((g) => g.id), ["clash", "yours", "plugin", "missing"]);
+  for (const tpl of k.KEEPER_TEMPLATES) for (const h of tpl.skillHints || []) assert.doesNotThrow(() => new RegExp(h), `${tpl.id}: ${h}`);
+});
+
+test("a wake's skill is stored bare and validated like the backend's", () => {
+  assert.deepEqual(k.cleanSkill(" /acme:triage "), { skill: "acme:triage" });
+  assert.deepEqual(k.cleanSkill(""), { skill: "" });
+  assert.ok(k.cleanSkill("rm -rf /").error);
+  const d = { ...k.wakeDraft({ on: { kind: "every", minutes: 30 }, prompt: "" }), skill: "clash-pr-review" };
+  assert.equal(k.wakeFromDraft(d).wake.skill, "clash-pr-review", "a skill alone is enough for a scheduled wake");
+  assert.ok(k.wakeFromDraft({ ...d, skill: "" }).error, "neither a prompt nor a skill is not");
 });

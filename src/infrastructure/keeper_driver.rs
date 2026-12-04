@@ -1439,7 +1439,7 @@ async fn start_session<H: KeeperHost>(
     hooks::write_session_status(&base, sid, "starting");
     let mut launch = agents.fresh(kind, sid, &req.cwd);
     launch.args.extend(bus::start_flags(kind, k));
-    launch.args = agent::with_prompt(kind, launch.args, &bus::start_prompt(&k.name, &req.prompt));
+    launch.args = agent::with_prompt(kind, launch.args, &bus::start_prompt(kind, &k.name, req));
     host.start(sid, launch, &req.cwd, name)
         .await
         .map_err(|e| format!("Failed to spawn session: {e}"))

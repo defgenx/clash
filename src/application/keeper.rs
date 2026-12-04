@@ -101,6 +101,7 @@ pub fn normalize(mut k: Keeper) -> Result<Keeper, String> {
             used.insert(w.id.clone());
             seen.insert(w.id.clone());
         }
+        w.skill = normalize_skill(&w.skill)?;
         w.prompt = w.prompt.trim().to_string();
         if w.prompt.chars().count() > MAX_PROMPT {
             return Err(format!(
@@ -201,10 +202,11 @@ pub fn normalize(mut k: Keeper) -> Result<Keeper, String> {
         }
     }
     crate::application::keeper_bus::normalize_bus(&mut k)?;
+    k.skill = normalize_skill(&k.skill)?;
     k.report = k.report.trim().to_string();
     match k.report.split_once(':') {
         _ if k.report.is_empty() || k.report == "chat" => {}
-        Some(("slack", ch)) if valid_slack_name(ch) => {}
+        Some(("slack", ch)) if ch == SLACK_OWNER || ch == SLACK_ME || valid_slack_name(ch) => {}
         _ => return Err(format!("'{}' is not a place to report to", k.report)),
     }
     Ok(k)
@@ -235,6 +237,50 @@ pub fn valid_repo(r: &str) -> bool {
 
 pub fn valid_login(u: &str) -> bool {
     !u.is_empty() && u.len() <= 39 && u.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')
+}
+
+/// `report = "slack:@owner"`: a direct message to the person the call is
+/// about, which only the keeper's own Slack tools can send.
+pub const SLACK_OWNER: &str = "@owner";
+/// `report = "slack:@me"`: a direct message to you.
+pub const SLACK_ME: &str = "@me";
+
+/// Where an `@owner` reply goes, in the words the keeper's call reads.
+const OWNER_DM: &str = "a Slack direct message to the person this call is about — a pull \
+     request's author, an issue's assignee, whoever asked (find them in Slack by their GitHub \
+     name, display name or email); when it is about nobody in particular, or no Slack account \
+     clearly matches, send it to me as a direct message instead and say why";
+/// Where an `@me` reply goes.
+const ME_DM: &str = "a Slack direct message to me (the account your Slack tools are signed in as)";
+
+/// A skill as a slash command takes it: `name` or `plugin:name`.
+pub fn valid_skill(x: &str) -> bool {
+    (1..=80).contains(&x.len())
+        && x.chars()
+            .all(|c| c.is_ascii_alphanumeric() || "._:-".contains(c))
+}
+
+/// A skill field as stored: trimmed, without a leading `/`; empty is none.
+pub fn normalize_skill(x: &str) -> Result<String, String> {
+    let s = x.trim().trim_start_matches('/').to_string();
+    if s.is_empty() || valid_skill(&s) {
+        Ok(s)
+    } else {
+        Err(format!("'{s}' is not a skill name"))
+    }
+}
+
+/// The skill `call` runs: its wake's, or for a call no wake raised (you, a
+/// session, a keeper) the keeper's own.
+pub fn call_skill<'a>(k: &'a Keeper, call: &Call) -> &'a str {
+    if call.wake.is_empty() {
+        return &k.skill;
+    }
+    k.wakes
+        .iter()
+        .find(|w| w.id == call.wake)
+        .map(|w| w.skill.as_str())
+        .unwrap_or("")
 }
 
 /// A Slack channel or user, by name or id: `[A-Za-z0-9._-]{1,80}`.
@@ -741,12 +787,25 @@ pub fn call_prompt(
     way: &ReplyWay,
     when: &str,
 ) -> String {
-    let mut out = format!(
+    let skill = call_skill(k, call);
+    // Claude Code runs a first line `/<skill> …` as that skill, the rest of
+    // the message its input; the `Skill:` line covers the other agents.
+    let mut out = match crate::domain::entities::AgentKind::parse(&k.agent) {
+        crate::domain::entities::AgentKind::Claude if !skill.is_empty() => format!("/{skill}\n"),
+        _ => String::new(),
+    };
+    out.push_str(&format!(
         "[clash keeper call · {} · {}]\nYou are {}, a clash keeper. Your charter is {home}/charter.md \
          (stamp {charter_stamp} — re-read it when the stamp changes) and your notebook is \
          {home}/notebook.md. Follow the charter; keep the notebook short and current.\n",
         call.source, when, k.name
-    );
+    ));
+    if !skill.is_empty() {
+        out.push_str(&format!(
+            "Skill: this call is a run of the {skill} skill — run it (Skill tool) with the \
+             request below as its input, and follow it; your charter still sets the limits.\n"
+        ));
+    }
     if !call.reason.is_empty() {
         out.push_str(&format!("Woken: {}\n", call.reason));
     }
@@ -904,6 +963,21 @@ pub fn reply_way(call: &Call, route: Option<&Route>, report: &str, by: &SlackBy)
         };
     }
     match report.split_once(':') {
+        // A webhook posts to its one channel; the author's DM is not there.
+        Some(("slack", SLACK_OWNER)) => match by {
+            SlackBy::Keeper { skill } => ReplyWay::Yourself {
+                to: OWNER_DM.to_string(),
+                skill: skill.clone(),
+            },
+            SlackBy::Webhook => ReplyWay::Nowhere,
+        },
+        Some(("slack", SLACK_ME)) => match by {
+            SlackBy::Keeper { skill } => ReplyWay::Yourself {
+                to: ME_DM.to_string(),
+                skill: skill.clone(),
+            },
+            SlackBy::Webhook => ReplyWay::Nowhere,
+        },
         Some(("slack", ch)) => slack(format!("Slack channel {ch}")),
         _ if report == "chat" => outbox("the chat webhook"),
         _ => ReplyWay::Nowhere,
@@ -913,6 +987,8 @@ pub fn reply_way(call: &Call, route: Option<&Route>, report: &str, by: &SlackBy)
 /// What `report` (`Keeper::report`) sends replies to, in words.
 pub fn report_label(report: &str) -> String {
     match report.split_once(':') {
+        Some(("slack", SLACK_OWNER)) => "the person it is about, on Slack".into(),
+        Some(("slack", SLACK_ME)) => "you, in a Slack DM".into(),
         Some(("slack", ch)) => format!("Slack {ch}"),
         _ if report == "chat" => "the chat webhook".into(),
         _ => String::new(),
@@ -1803,6 +1879,102 @@ mod tests {
         );
         assert!(!quiet.contains("outbox"));
         assert_eq!(report_label("slack:C1"), "Slack C1");
+    }
+
+    #[test]
+    fn a_dm_report_is_one_the_keeper_sends_or_nothing() {
+        for ok in ["slack:@owner", "slack:@me"] {
+            assert!(normalize(Keeper {
+                report: ok.into(),
+                ..keeper(vec![])
+            })
+            .is_ok());
+        }
+        assert!(normalize(Keeper {
+            report: "slack:@someone".into(),
+            ..keeper(vec![])
+        })
+        .is_err());
+        let call = Call::default();
+        let own = SlackBy::Keeper {
+            skill: "slack-post".into(),
+        };
+        let way = reply_way(&call, None, "slack:@owner", &own);
+        let ReplyWay::Yourself { to, skill } = &way else {
+            panic!("{way:?}")
+        };
+        assert!(to.starts_with("a Slack direct message to the person this call is about"));
+        assert!(to.contains("send it to me as a direct message instead"));
+        assert_eq!(skill, "slack-post");
+        let text = call_prompt(&Keeper::default(), "/k", "1", &call, &way, "now");
+        assert!(text.contains("post your answer yourself in a Slack direct message to the person"));
+        let me = reply_way(&call, None, "slack:@me", &own);
+        assert!(
+            matches!(&me, ReplyWay::Yourself { to, .. } if to.starts_with("a Slack direct message to me"))
+        );
+        // clash's webhook can only post to its channel: no DM, no channel.
+        for r in ["slack:@owner", "slack:@me"] {
+            assert_eq!(
+                reply_way(&call, None, r, &SlackBy::Webhook),
+                ReplyWay::Nowhere
+            );
+        }
+        assert_eq!(
+            report_label("slack:@owner"),
+            "the person it is about, on Slack"
+        );
+        assert_eq!(report_label("slack:@me"), "you, in a Slack DM");
+    }
+
+    #[test]
+    fn a_call_runs_its_wakes_skill_or_for_your_calls_the_keepers() {
+        let mut k = keeper(vec![Wake {
+            id: "w1".into(),
+            on: WakeOn::Every { minutes: 30 },
+            prompt: "Depth: deep".into(),
+            skill: " /clash-pr-review ".into(),
+            ..Default::default()
+        }]);
+        k.skill = "acme:triage".into();
+        let k = normalize(k).unwrap();
+        assert_eq!(k.wakes[0].skill, "clash-pr-review");
+        let woken = Call {
+            wake: "w1".into(),
+            text: "Depth: deep".into(),
+            ..Default::default()
+        };
+        let p = call_prompt(&k, "/k", "1", &woken, &ReplyWay::Nowhere, "now");
+        // Claude Code reads the first line as the skill's command.
+        assert!(p.starts_with("/clash-pr-review\n[clash keeper call"), "{p}");
+        assert!(p.contains("Skill: this call is a run of the clash-pr-review skill"));
+        let yours = Call::default();
+        let p = call_prompt(&k, "/k", "1", &yours, &ReplyWay::Nowhere, "now");
+        assert!(p.starts_with("/acme:triage\n"));
+        // Other agents have no such command: the line says it in words.
+        let omp = Keeper {
+            agent: "omp".into(),
+            ..k.clone()
+        };
+        let p = call_prompt(&omp, "/k", "1", &woken, &ReplyWay::Nowhere, "now");
+        assert!(
+            p.starts_with("[clash keeper call") && p.contains("run of the clash-pr-review skill")
+        );
+        // A wake without a skill runs none, whatever the keeper's.
+        let plain = Call {
+            wake: "w9".into(),
+            ..Default::default()
+        };
+        assert_eq!(call_skill(&k, &plain), "");
+        for bad in ["rm -rf /", "a\nb", "x y"] {
+            assert!(
+                normalize(Keeper {
+                    skill: bad.into(),
+                    ..keeper(vec![])
+                })
+                .is_err(),
+                "{bad:?}"
+            );
+        }
     }
 
     #[test]

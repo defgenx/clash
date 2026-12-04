@@ -124,6 +124,8 @@ function sandboxFor(views, calls) {
     "pickKeeperTemplate",
     "keeperSection",
     "keeperField",
+    "keeperSkillCatalog",
+    "keeperSkillPicker",
     "editKeeperFlow",
     "editOneWake",
     "wakeEditor",
@@ -229,6 +231,12 @@ test("the editor offers only the agent's choices and every kind of wake row", as
   assert.ok(descendants(dialog).some((e) => /Can suggest work/.test(e.innerHTML || "")), "the proposals explanation");
   const selects = descendants(dialog).filter((e) => e.tagName === "SELECT");
   assert.ok(selects.length >= 6, "intervals, signals, trackers and limits are choices");
+  // What it will do, said once at the top, in plain words.
+  assert.ok(t.some((x) => x.startsWith("CI watcher wakes ") && x.includes("runs on Claude Code (Auto)") && x.includes("posts its answers in Slack ops")), "the summary sentence");
+  // Each wake says when it fires, and offers a skill to run instead of a prompt.
+  assert.ok(t.some((x) => x.startsWith("Fires when someone comments")), "a wake kind explains itself");
+  assert.ok(t.filter((x) => x === "Runs").length >= 7, "every wake has a skill picker");
+  assert.ok(t.includes("Calls run the skill"), "the keeper's own calls can run a skill");
 });
 
 test("the editor says who may call a keeper and what it may do to sessions", async () => {
@@ -237,7 +245,9 @@ test("the editor says who may call a keeper and what it may do to sessions", asy
   await sb.editKeeperFlow(bus);
   const dialog = sb.document.body.children[0];
   const t = texts(dialog);
-  for (const label of ["Sessions", "Any session", "Workflow agents", "Other keepers", "No session", "Its callers", "Can be called by", "May tell"]) assert.ok(t.includes(label), label);
+  for (const label of ["Any session", "Workflow agents", "Other keepers", "No session", "Its callers", "Who else may call it", "May message"]) assert.ok(t.includes(label), label);
+  assert.ok(descendants(dialog).some((e) => /Working with other sessions/.test(e.innerHTML || "")), "the folded section");
+  assert.ok(descendants(dialog).some((e) => e.tagName === "DETAILS" && e.open), "unfolded when it is in use");
   assert.ok(descendants(dialog).some((e) => /May start sessions/.test(e.innerHTML || "")), "the start switch");
   const multi = descendants(dialog).find((e) => (e.className || "") === "keeper-seg multi");
   const on = multi.children.filter((e) => (e.className || "").includes(" on")).map((e) => e.textContent);

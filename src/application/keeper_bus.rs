@@ -8,7 +8,7 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 
 use crate::application::autonomy::{self, Autonomy};
-use crate::application::keeper::MAX_PROMPT;
+use crate::application::keeper::{normalize_skill, MAX_PROMPT};
 use crate::application::prompt_queue;
 use crate::domain::entities::AgentKind;
 use crate::domain::keeper::{Call, CallState, Keeper, Route, WakeOn};
@@ -578,6 +578,8 @@ pub struct StartRequest {
     pub prompt: String,
     /// The session's name; empty = `<keeper> · <file name>`.
     pub name: String,
+    /// A skill the session runs first, with `prompt` as its arguments.
+    pub skill: String,
 }
 
 pub fn parse_start(json: &str) -> Result<StartRequest, String> {
@@ -597,6 +599,7 @@ pub fn parse_start(json: &str) -> Result<StartRequest, String> {
             MAX_TELL_BYTES / 1024
         ));
     }
+    s.skill = normalize_skill(&s.skill)?;
     s.name = s.name.split_whitespace().collect::<Vec<_>>().join(" ");
     if s.name.chars().count() > 60 {
         return Err("a session's name is at most 60 characters".into());
@@ -648,9 +651,16 @@ pub fn started_name(k: &Keeper, req: &StartRequest, file: &str) -> String {
     }
 }
 
-/// The started session's first input: who started it, then the prompt.
-pub fn start_prompt(keeper_name: &str, prompt: &str) -> String {
-    format!("[started by keeper {keeper_name}]\n{prompt}")
+/// The started session's first input. With a skill, Claude Code gets it as a
+/// slash command on the first line — a skill named only in prose may not run —
+/// and who started it last; other agents get the skill named in words.
+pub fn start_prompt(agent: AgentKind, keeper_name: &str, req: &StartRequest) -> String {
+    let by = format!("[started by keeper {keeper_name}]");
+    match (req.skill.as_str(), agent) {
+        ("", _) => format!("{by}\n{}", req.prompt),
+        (skill, AgentKind::Claude) => format!("/{skill} {}\n\n{by}", req.prompt),
+        (skill, _) => format!("{by}\nRun the {skill} skill first, with: {}", req.prompt),
+    }
 }
 
 pub fn count_since(stamps: &[i64], since: i64) -> usize {
@@ -676,8 +686,10 @@ pub fn abilities_text(k: &Keeper, home: &str) -> String {
     if k.may_start {
         out.push_str(&format!(
             "You may start a session (at most {} a day): write {home}/outbox/start/<name>.json \
-             ({{\"cwd\": \"<absolute folder>\", \"prompt\", \"name\"}}) and clash starts it with \
-             your agent and model, never with more autonomy than auto.\n",
+             ({{\"cwd\": \"<absolute folder>\", \"prompt\", \"name\", \"skill\"}}) and clash \
+             starts it with your agent and model, never with more autonomy than auto. To have it \
+             run a skill, name the skill in \"skill\" and put only its arguments in \"prompt\": \
+             a skill named inside the prompt may not run.\n",
             starts_limit(k)
         ));
     }
@@ -1108,9 +1120,31 @@ mod tests {
         let req = parse_start(r#"{"cwd":"/w/api","prompt":"fix it","name":""}"#).unwrap();
         assert_eq!(started_name(&k, &req, "fix"), "CI · fix");
         assert_eq!(
-            start_prompt("CI", "fix it"),
+            start_prompt(AgentKind::Claude, "CI", &req),
             "[started by keeper CI]\nfix it"
         );
+    }
+
+    #[test]
+    fn a_named_skill_is_the_first_thing_a_started_session_runs() {
+        let req = parse_start(
+            r#"{"cwd":"/w/api","skill":" /clash-pr-review ","prompt":"https://github.com/o/r/pull/7 Depth: deep."}"#,
+        )
+        .unwrap();
+        assert_eq!(req.skill, "clash-pr-review");
+        assert_eq!(
+            start_prompt(AgentKind::Claude, "Reviews", &req),
+            "/clash-pr-review https://github.com/o/r/pull/7 Depth: deep.\n\n[started by keeper Reviews]"
+        );
+        assert!(start_prompt(AgentKind::Omp, "Reviews", &req).starts_with(
+            "[started by keeper Reviews]\nRun the clash-pr-review skill first, with: https://"
+        ));
+        let plugin = parse_start(r#"{"cwd":"/w","skill":"acme:review","prompt":"x"}"#).unwrap();
+        assert_eq!(plugin.skill, "acme:review");
+        for bad in ["rm -rf /", "a\nb", "x y"] {
+            let json = serde_json::json!({ "cwd": "/w", "skill": bad, "prompt": "x" }).to_string();
+            assert!(parse_start(&json).is_err(), "{bad:?}");
+        }
     }
 
     #[test]

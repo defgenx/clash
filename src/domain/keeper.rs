@@ -30,8 +30,13 @@ pub struct Keeper {
     pub daily_calls: u32,
     pub wakes: Vec<Wake>,
     /// Where replies to calls nothing outside asked go: empty = nowhere,
-    /// `slack:<channel id>` = that Slack channel, `chat` = the chat webhook.
+    /// `slack:<channel id>` = that Slack channel, `slack:@me` = a direct
+    /// message to you, `slack:@owner` = one to the person the call is about,
+    /// `chat` = the chat webhook.
     pub report: String,
+    /// The skill a call from you or a session runs (`name` or
+    /// `plugin:name`); a wake names its own. Empty = none.
+    pub skill: String,
     /// May propose workflow items (`outbox/items/*.json`): clash files them
     /// as drafts, which start nothing until you do.
     pub propose: bool,
@@ -61,6 +66,8 @@ pub struct Wake {
     pub id: String,
     pub on: WakeOn,
     pub prompt: String,
+    /// The skill its calls run, with `prompt` as the request; empty = none.
+    pub skill: String,
     pub enabled: bool,
 }
 
@@ -70,6 +77,7 @@ impl Default for Wake {
             id: String::new(),
             on: WakeOn::Unknown,
             prompt: String::new(),
+            skill: String::new(),
             enabled: true,
         }
     }

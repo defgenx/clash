@@ -4097,6 +4097,7 @@ fn main() {
             keepers::list_keepers,
             keepers::save_keeper,
             keepers::keeper_harness_options,
+            keepers::keeper_skills,
             keepers::keeper_cli_hint,
             keepers::remove_keeper,
             keepers::set_keeper_paused,

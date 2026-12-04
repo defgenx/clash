@@ -74,15 +74,16 @@
 
   /// The editor's wake kinds, in its menu's order. `outside` = something
   /// beyond this machine fires it (docs/keepers.md → From outside).
+  /// `detail` is the one line the editor shows under a wake: when it fires.
   const KEEPER_KINDS = [
-    { id: "daily", label: "At a time" },
-    { id: "every", label: "Every…" },
-    { id: "signal", label: "When clash sees…" },
-    { id: "hook", label: "When a session…" },
-    { id: "github", label: "On a GitHub comment", outside: true },
-    { id: "tracker", label: "On a tracker label", outside: true },
-    { id: "slack", label: "Check Slack every…", outside: true },
-    { id: "webhook", label: "On a webhook", outside: true },
+    { id: "daily", label: "At a time", detail: "Fires at that time on the days you pick. A time missed while clash was closed is skipped, not caught up." },
+    { id: "every", label: "Every…", detail: "Fires again that long after its last call." },
+    { id: "signal", label: "When clash sees…", detail: "Fires when something changes on your workflow items, or a session errors. What happened is added to the call." },
+    { id: "hook", label: "When a session…", detail: "Fires when another Claude Code session does this — at most once per session every 5 minutes." },
+    { id: "github", label: "On a GitHub comment", outside: true, detail: "Fires when someone comments `/keeper <its id> …` on an issue or PR of these repositories. The answer is posted under that comment." },
+    { id: "tracker", label: "On a tracker label", outside: true, detail: "Fires when a ticket gets this label. The answer is posted on the ticket." },
+    { id: "slack", label: "Check Slack every…", outside: true, detail: "Every so often it reads these channels with its own Slack tools and answers the messages meant for it, in their threads." },
+    { id: "webhook", label: "On a webhook", outside: true, detail: "Fires when another service sends it a signed request. Its address and secret are on its page once saved." },
   ];
 
   const KEEPER_DAYS = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"];
@@ -270,8 +271,65 @@
       cwd: on.kind === "hook" ? on.cwd || "" : "",
       tool: on.kind === "hook" ? on.tool || "" : "",
       prompt: (w && w.prompt) || "",
+      skill: (w && w.skill) || "",
       enabled: !w || w.enabled !== false,
     };
+  }
+
+  /// A skill field as stored: no leading `/`, `name` or `plugin:name`; "" is none.
+  function cleanSkill(x) {
+    const s = String(x || "").trim().replace(/^\/+/, "");
+    return !s || /^[A-Za-z0-9._:-]{1,80}$/.test(s) ? { skill: s } : { error: `'${s}' is not a skill name` };
+  }
+
+  /// A wake draft in a few words, for the editor's summary.
+  function draftWords(d) {
+    const sig = KEEPER_SIGNALS.find((x) => x.id === d.signal);
+    const ev = KEEPER_HOOK_EVENTS.find((x) => x.id === d.event);
+    const preset = DAY_PRESETS.find((p) => p.id === dayPresetOf(d.days));
+    switch (d.kind) {
+      case "daily":
+        return `${preset ? preset.label.toLowerCase() : (d.days || []).join(", ")} at ${d.at}`;
+      case "every":
+        return `every ${minutesLabel(Number(d.minutes))}`;
+      case "signal":
+        return sig ? `when ${sig.label}` : "on a signal";
+      case "hook":
+        return ev ? `when a session ${ev.label}` : "on a session event";
+      case "github":
+        return "when asked on GitHub";
+      case "tracker":
+        return `when a ticket is labelled ${d.label || "…"}`;
+      case "slack":
+        return "when asked on Slack";
+      default:
+        return "on a webhook";
+    }
+  }
+
+  /// The editor's one-sentence summary of what the keeper will do.
+  function keeperSentence(form, drafts, agentLabel) {
+    const on = (drafts || []).filter((d) => d.enabled !== false);
+    const callers = (form.accepts || []).length ? "when you or a session call it" : "when you call it";
+    const wakes = [...on.map((d) => draftWords(d) + (d.skill ? ` (runs ${d.skill})` : "")), callers + (form.skill ? ` (runs ${form.skill})` : "")];
+    const when = wakes.length > 2 ? `${wakes.slice(0, -1).join(", ")} and ${wakes[wakes.length - 1]}` : wakes.join(" and ");
+    const level = KEEPER_AUTONOMY.find((a) => a.id === form.autonomy);
+    const r = form.report || "";
+    const answers =
+      r === "chat"
+        ? "posts its answers to the chat webhook"
+        : r === SLACK_ME
+          ? "sends you its answers as a Slack DM"
+          : r === SLACK_OWNER
+            ? "DMs its answers on Slack to the person each call is about"
+            : r.startsWith("slack:")
+              ? `posts its answers in Slack${r === "slack:" || r === "slack:webhook" ? "" : ` ${r.slice(6)}`}`
+              : "leaves its answers in its own session";
+    const extras = [];
+    if (form.propose) extras.push("may suggest draft workflow items");
+    if (form.mayStart) extras.push("may start sessions");
+    const name = String(form.name || "").trim() || "It";
+    return `${name} wakes ${when}, runs on ${agentLabel || "its agent"}${level ? ` (${level.label})` : ""}, and ${answers}${extras.length ? `; it ${extras.join(" and ")}` : ""}.`;
   }
 
   /// A draft back into the wake the backend stores, or `{ error }`.
@@ -323,9 +381,21 @@
       if (!days.length) return { error: "Pick at least one day" };
       on = { kind: "daily", at: d.at.trim(), days: days.length === 7 ? [] : days };
     }
-    if ((on.kind === "daily" || on.kind === "every") && !(d.prompt || "").trim())
-      return { error: "Say what the keeper does when this wakes it" };
-    return { wake: { id: d.id || "", on, prompt: (d.prompt || "").trim(), enabled: d.enabled !== false } };
+    const sk = cleanSkill(d.skill);
+    if (sk.error) return sk;
+    if ((on.kind === "daily" || on.kind === "every") && !(d.prompt || "").trim() && !sk.skill)
+      return { error: "Say what the keeper does when this wakes it, or pick a skill for it" };
+    return { wake: { id: d.id || "", on, prompt: (d.prompt || "").trim(), skill: sk.skill, enabled: d.enabled !== false } };
+  }
+
+  /// `report`s for a Slack DM (`SLACK_OWNER` / `SLACK_ME` in keeper.rs): to
+  /// the person a call is about, and to you.
+  const SLACK_OWNER = "slack:@owner";
+  const SLACK_ME = "slack:@me";
+
+  /// A report naming a Slack channel (not the webhook, not a DM).
+  function isSlackChannelReport(r) {
+    return String(r || "").startsWith("slack:") && r !== "slack:webhook" && r !== SLACK_OWNER && r !== SLACK_ME;
   }
 
   /// Where replies to calls nothing outside asked go: only destinations
@@ -348,8 +418,14 @@
         title: settings.slackWebhookSet ? "workflows.slack_webhook" : "Set the Slack webhook in Settings → Trackers & sharing first",
       });
     } else {
-      out.push({ id: "slack:", label: "A Slack channel — it posts with its own Slack tools", title: settings.slackSkill ? `through the ${settings.slackSkill} skill` : "a Slack MCP or the browser" });
-      if (current && current.startsWith("slack:") && current !== "slack:" && current !== "slack:webhook")
+      out.push({ id: "slack:", label: "A Slack channel", title: `It posts there with its own Slack tools${settings.slackSkill ? `, through the ${settings.slackSkill} skill` : " (a Slack MCP or the browser)"}` });
+      out.push({ id: SLACK_ME, label: "You — a Slack direct message", title: "A DM to the account its Slack tools are signed in as" });
+      out.push({
+        id: SLACK_OWNER,
+        label: "The person it's about — a Slack direct message",
+        title: "The author of the PR the call is about, a ticket's assignee, whoever asked — found in Slack by their GitHub name or email. When it is about nobody in particular, the DM comes to you.",
+      });
+      if (isSlackChannelReport(current) && current !== "slack:")
         out.push({ id: current, label: `Slack ${current.slice(6)} (now)` });
     }
     return out;
@@ -448,18 +524,28 @@
       kind: (w.on && w.on.kind) || "",
       glyph: KIND_GLYPH[(w.on && w.on.kind) || ""] || "•",
       text: (view.wakes || [])[i] || "",
+      skill: w.skill || "",
       on: w.enabled !== false,
       fired: (view.lastFired || {})[w.id] || 0,
     }));
-    triggers.push({ id: "", kind: "you", glyph: "✎", text: "you, when you call it", on: true, fixed: true });
+    triggers.push({ id: "", kind: "you", glyph: "✎", text: "you, when you call it", skill: k.skill || "", on: true, fixed: true });
     const callers = (k.accepts || []).map((a) => (KEEPER_ACCEPTS.find((x) => x.id === a) || { label: a }).label.toLowerCase());
-    if (callers.length) triggers.push({ id: "", kind: "callers", glyph: "⇄", text: `calls from ${callers.join(", ")}`, on: true, fixed: true, bus: true });
+    if (callers.length) triggers.push({ id: "", kind: "callers", glyph: "⇄", text: `calls from ${callers.join(", ")}`, skill: k.skill || "", on: true, fixed: true, bus: true });
     const outputs = [];
     const report = k.report || "";
     outputs.push({
       id: "report",
       glyph: report ? "↩" : "▭",
-      text: report === "chat" ? "replies to the chat webhook" : report.startsWith("slack:") ? `replies in Slack ${report.slice(6)}` : "answers in its own session",
+      text:
+        report === "chat"
+          ? "replies to the chat webhook"
+          : report === SLACK_OWNER
+            ? "DMs the person it is about on Slack"
+            : report === SLACK_ME
+              ? "DMs you on Slack"
+              : report.startsWith("slack:")
+              ? `replies in Slack ${report.slice(6)}`
+              : "answers in its own session",
       on: true,
     });
     outputs.push({
@@ -533,12 +619,38 @@
     }).length;
   }
 
+  const SKILL_GROUPS = [
+    ["clash", "clash's skills"],
+    ["yours", "Your skills"],
+    ["plugin", "From plugins"],
+  ];
+
+  /// The skill picker's groups for one wake (or a keeper's own calls): the
+  /// catalog's skills matching `hints` (regex sources, a template's idea of
+  /// what fits) first as "Suggested", then clash's, yours, the plugins'.
+  /// A `current` skill the agent does not have stays, marked missing.
+  function skillChoices(catalog, current, hints) {
+    const list = catalog || [];
+    const res = (hints || []).map((h) => new RegExp(h, "i"));
+    const suggested = res.length ? list.filter((x) => res.some((r) => r.test(x.name))) : [];
+    const groups = [];
+    if (suggested.length) groups.push({ id: "suggested", label: "Suggested for this keeper", skills: suggested });
+    for (const [src, label] of SKILL_GROUPS) {
+      const skills = list.filter((x) => x.source === src && !suggested.includes(x));
+      if (skills.length) groups.push({ id: src, label, skills });
+    }
+    const missing = !!current && !list.some((x) => x.name === current);
+    if (missing) groups.push({ id: "missing", label: "Not installed for this agent", skills: [{ name: current, description: "this agent has no such skill — the call names it anyway", source: "missing" }] });
+    return { groups, suggested: suggested.map((x) => x.name), missing };
+  }
+
   /// Starting points for "New keeper…": a charter is written from the name,
   /// the wakes from here; everything stays editable.
   const KEEPER_TEMPLATES = [
     { id: "blank", name: "", label: "Blank", detail: "No wakes — call it yourself.", autonomy: null, wakes: [] },
     {
       id: "morning",
+      skillHints: ["brief", "digest", "standup", "morning"],
       name: "Morning brief",
       label: "Morning brief",
       detail: "Weekdays at 09:00: what needs you today.",
@@ -553,6 +665,7 @@
     },
     {
       id: "ci",
+      skillHints: ["\\bci\\b", "build", "pipeline"],
       name: "CI watcher",
       label: "CI watcher",
       detail: "When a workflow PR's checks fail: find the cause, propose a fix.",
@@ -594,6 +707,7 @@
     },
     {
       id: "triage",
+      skillHints: ["triage", "analy[sz]e-ticket", "investigat"],
       name: "Triage",
       label: "Ticket triage",
       detail: "A Linear issue labelled `keeper`: investigate, answer on the ticket, propose a workflow item.",
@@ -611,14 +725,16 @@
       id: "reviewer",
       name: "Reviewer on call",
       label: "Reviewer on call",
-      detail: "Any session asks it for a second look (`clash keeper call`); the answer goes back to the caller.",
+      detail: "Any session asks it for a second look (`clash keeper call`): it runs clash-pr-review and answers the caller.",
       autonomy: "look",
       accepts: ["sessions", "workflow"],
-      about: "Reviews a change or a plan on request and answers the session that asked.",
+      skill: "clash-pr-review",
+      about: "Reviews a change on request with clash-pr-review (findings only, posts nothing) and answers the session that asked.",
       wakes: [],
     },
     {
       id: "unsticker",
+      skillHints: ["debug"],
       name: "Unsticker",
       label: "Unsticker",
       detail: "When a tool fails in a session: find why and tell that session the fix.",
@@ -645,12 +761,13 @@
         {
           on: { kind: "every", minutes: 30 },
           prompt:
-            "Find the pull requests waiting on my review: `gh search prs --review-requested=@me --state=open --json url,title,repository,isDraft` (skip drafts), plus any Slack message or thread asking me to review a PR if you have Slack tools. Skip every PR your notebook already lists. For each new one, measure it with `gh pr view <url> --json additions,deletions,changedFiles`: Depth deep when it is large (800 or more changed lines, or 25 or more files), standard otherwise. Start one session per PR: write outbox/start/<repo>-<number>.json as `{\"cwd\": \"<absolute path of that repository's checkout inside your working folder>\", \"name\": \"Review <repo>#<number>\", \"prompt\": \"Use the clash-pr-review skill to review <url>. Depth: <depth>. Interactive: yes. Post nothing to the PR until I confirm.\"}`. Record each PR in your notebook so it is never started twice; when you cannot find its checkout, say so in one line instead. If nothing new is waiting, stay quiet.",
+            "Find the pull requests waiting on my review: `gh search prs --review-requested=@me --state=open --json url,title,repository,isDraft` (skip drafts), plus any Slack message or thread asking me to review a PR if you have Slack tools. Skip every PR your notebook already lists. For each new one, measure it with `gh pr view <url> --json additions,deletions,changedFiles`: Depth deep when it is large (800 or more changed lines, or 25 or more files), standard otherwise. Start one session per PR: write outbox/start/<repo>-<number>.json as `{\"cwd\": \"<absolute path of that repository's checkout inside your working folder>\", \"name\": \"Review <repo>#<number>\", \"skill\": \"clash-pr-review\", \"prompt\": \"<url> Depth: <depth>. Interactive: yes. Post nothing to the PR until I confirm.\"}` — the skill field is what makes the session run the skill; never fold it into the prompt. Record each PR in your notebook so it is never started twice; when you cannot find its checkout, say so in one line instead. If nothing new is waiting, stay quiet.",
         },
       ],
     },
     {
       id: "my-prs",
+      skillHints: ["my-prs", "pr-status"],
       name: "My PRs",
       label: "My PRs",
       detail: "Weekdays at 09:30: your open PRs that need you — failing checks, unanswered threads, conflicts, ready to merge.",
@@ -665,6 +782,7 @@
     },
     {
       id: "weekly",
+      skillHints: ["recap", "weekly", "standup"],
       name: "Weekly recap",
       label: "Weekly recap",
       detail: "Fridays at 16:00: what you merged, reviewed and left open this week, ready to paste.",
@@ -679,6 +797,7 @@
     },
     {
       id: "deps",
+      skillHints: ["dependenc", "renovate", "dependabot", "upgrade", "bump"],
       name: "Dependency PRs",
       label: "Dependency PRs",
       detail: "Mondays at 10:00: open Dependabot / Renovate PRs, which are green and safe to merge, which need a look.",
@@ -693,6 +812,7 @@
     },
     {
       id: "shipped",
+      skillHints: ["release", "ship"],
       name: "Shipped?",
       label: "Merged → shipped",
       detail: "Weekdays at 17:00: your PRs merged this week, and whether each has reached a release yet.",
@@ -707,6 +827,7 @@
     },
     {
       id: "flaky",
+      skillHints: ["flak", "\\bci\\b"],
       name: "Flaky or real",
       label: "Flaky or real",
       detail: "When a workflow PR's checks fail: is it flaky (fails on the base branch too) or caused by the change?",
@@ -730,6 +851,23 @@
           on: { kind: "daily", at: "10:00", days: WEEKDAYS },
           prompt:
             "On my open pull requests (`gh search prs --author=@me --state=open`), find the review threads whose last comment is not mine and is more than two days old, and are not resolved (`gh pr view <url> --comments`, or the reviewThreads of `gh api graphql` when you may run it). One line each: PR, file, who, what they asked. Answer none of them.",
+        },
+      ],
+    },
+    {
+      id: "answer-threads",
+      name: "Answer threads",
+      label: "Answer review threads",
+      detail: "Weekdays at 10:30: a PR of yours has review threads waiting on you → it starts a clash-pr-review session that drafts every answer, posting nothing until you confirm.",
+      autonomy: "auto",
+      mayStart: true,
+      startsPerDay: 5,
+      about: "Starts one clash-pr-review session per PR of mine with review threads waiting on me.",
+      wakes: [
+        {
+          on: { kind: "daily", at: "10:30", days: WEEKDAYS },
+          prompt:
+            "Find my open pull requests with review threads waiting on me — the last comment is not mine and the thread is not resolved (`gh search prs --author=@me --state=open`, then `gh pr view <url> --comments`). Skip a PR your notebook lists with the same threads. For each, start one session: write outbox/start/<repo>-<number>.json as `{\"cwd\": \"<absolute path of that repository's checkout inside your working folder>\", \"name\": \"Answer <repo>#<number>\", \"skill\": \"clash-pr-review\", \"prompt\": \"<url> Publish: respond-pr-comments. Interactive: yes. Post nothing until I confirm.\"}` — the skill field is what makes the session run the skill. Record each PR and its threads in your notebook; when you cannot find its checkout, say so in one line instead. If nothing waits on me, stay quiet.",
         },
       ],
     },
@@ -813,6 +951,13 @@
     KEEPER_KINDS,
     ITEM_SIGNALS,
     keeperReportChoices,
+    skillChoices,
+    cleanSkill,
+    draftWords,
+    keeperSentence,
+    SLACK_ME,
+    SLACK_OWNER,
+    isSlackChannelReport,
     itemKeeperLines,
     replyLine,
     keeperState,

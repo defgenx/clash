@@ -211,7 +211,7 @@
 
   // ── Navigation ──────────────────────────────────────────────────────
 
-  const isTab = (k) => ["inbox", "sessions", "workflows", "new"].includes(k);
+  const isTab = (k) => ["inbox", "sessions", "workflows", "keepers", "new"].includes(k);
 
   /// Go to a tab or open a session/item on top of the current tab.
   function open(next) {
@@ -321,7 +321,7 @@
       title = it ? (it.meta && it.meta.title) || it.slug : "Workflow item";
     }
     $("r-title").textContent = title;
-    const deep = view.kind === "session" || view.kind === "item" || view.kind === "keepers";
+    const deep = view.kind === "session" || view.kind === "item";
     $("r-back").classList.toggle("hidden", !deep && !(view.kind === "pairing" && pairingAnother));
     document.body.classList.toggle("r-session", view.kind === "session");
     document.body.classList.toggle("r-onboard", view.kind === "pairing");
@@ -340,6 +340,11 @@
     const sb = $("r-badge-sessions");
     sb.textContent = prompting ? String(prompting) : "";
     sb.classList.toggle("hot", prompting > 0);
+    // Keepers waiting for you (blocked on a prompt), as the desktop's sidebar counts them.
+    const kNeeds = data ? data.sessions.filter((s) => s.keeper && s.is_running && s.status === "Prompting").length : 0;
+    const kb = $("r-badge-keepers");
+    kb.textContent = kNeeds ? String(kNeeds) : "";
+    kb.classList.toggle("hot", kNeeds > 0);
 
     // The home-screen icon carries the count, as an installed app's would.
     document.title = all.length ? `(${all.length}) clash` : "clash remote";
@@ -570,7 +575,8 @@
       (s) => !q || `${displayName(s)} ${s.git_branch || ""} ${s.project_path || ""}`.toLowerCase().includes(q)
     );
     const mine = owned ? sessions.filter((s) => owned.has(s.id)) : sessions;
-    const unassigned = owned ? sessions.filter((s) => !ownedAnywhere.has(s.id)) : [];
+    const byKeeper = (s) => !!s.keeper || /^keeper:/.test(s.started_by || "");
+    const unassigned = owned ? sessions.filter((s) => !ownedAnywhere.has(s.id) && !byKeeper(s)) : [];
     sh.list.replaceChildren();
     const section = (label, rowsOf) => {
       const head = el("div", "section-label", label);
@@ -1836,6 +1842,7 @@
         for (const c of chips) {
           const chip = el("div", "keeper-wire-chip" + (c.on ? "" : " off") + (c.fixed ? " fixed" : ""));
           chip.append(el("span", "keeper-wire-glyph", c.glyph), el("span", "keeper-wire-text", c.text));
+          if (c.skill) chip.append(el("span", "keeper-wire-skill", c.skill));
           if (c.extra) chip.append(el("span", "hint", c.extra));
           box.append(chip);
         }
@@ -1863,10 +1870,21 @@
         feed.append(row);
       }
       page.append(feed);
+      const started = data ? keeperStartedRows(data.sessions, card.id) : [];
+      if (started.length) {
+        const box = el("div", "keeper-feed");
+        const sh = el("div", "keeper-section-head");
+        sh.append(el("span", null, "SESSIONS IT STARTED"), el("span", "hint", String(started.length)));
+        box.append(sh);
+        for (const s of started) box.append(sessionRow(s));
+        page.append(box);
+      }
       host.append(page);
 
+      const acts = el("div", "r-acts r-keeper-acts");
+      // Its terminal: what it did, live — read-only unless control is on.
+      if (card.rowId) acts.append(button("Open session", "r-btn", () => open({ kind: "session", id: card.rowId, from: { kind: "keepers" } })));
       if (may) {
-        const acts = el("div", "r-acts r-keeper-acts");
         acts.append(
           button("▶ Call…", "r-btn primary", () => keeperCallSheet(card)),
           button(card.paused ? "Resume" : "Pause", "r-btn", async (e) => {
@@ -1881,8 +1899,8 @@
             renderView(false, true);
           })
         );
-        host.append(acts);
       }
+      if (acts.children.length) host.append(acts);
     });
   }
 
@@ -2296,7 +2314,6 @@
   const closeDrawer = () => document.body.classList.remove("drawer-open");
   $("r-machine").onclick = openDrawer;
   $("r-close").onclick = closeDrawer;
-  $("r-open-keepers").onclick = () => open({ kind: "keepers", from: { kind: tab } });
   $("r-scrim").onclick = closeDrawer;
   $("r-bscrim").onclick = closeSheet;
   $("r-back").onclick = () => {

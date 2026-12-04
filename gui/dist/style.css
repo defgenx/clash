@@ -5961,6 +5961,44 @@ button.keeper-tpl:focus-visible { border-color: var(--accent); outline: none; tr
 .dialog-box .keeper-wake-line input[type="text"] { flex: 1; min-width: 110px; }
 .dialog-box .keeper-wake-edit textarea { min-height: 54px; margin-bottom: 0; width: 100%; }
 .keeper-wake-edit > p.hint { font-size: 11px; }
+/* The editor's one-sentence summary: what this keeper will do, kept current. */
+.keeper-sentence {
+  margin: 0; padding: 9px 12px; border-radius: var(--r-sm);
+  border: 1px solid color-mix(in srgb, var(--accent) 35%, var(--border));
+  background: color-mix(in srgb, var(--accent) 7%, var(--bg));
+  font-size: 12.5px; line-height: 1.45; color: var(--fg);
+}
+/* "Working with other sessions": optional, folded until used. */
+details.keeper-more { border-top: 1px solid var(--border); padding-top: 14px; }
+details.keeper-more > summary { cursor: pointer; display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; list-style: none; }
+details.keeper-more > summary::-webkit-details-marker { display: none; }
+details.keeper-more > summary::before { content: "▸"; color: var(--fg-dim); font-size: 10px; }
+details.keeper-more[open] > summary::before { content: "▾"; }
+details.keeper-more > summary b { font-size: 10.5px; font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase; color: var(--fg-dim); }
+details.keeper-more > summary .hint { font-size: 11px; }
+details.keeper-more > .keeper-form-section { margin-top: 12px; }
+/* A wake's skill: the picker, what the skill does, one-click suggestions. */
+.keeper-wake-skill { display: flex; align-items: flex-start; gap: 8px; font-size: 11px; color: var(--fg-dim); }
+.keeper-wake-skill > .keeper-field-label { flex: none; line-height: 28px; }
+.keeper-skill-pick { display: flex; flex-direction: column; gap: 4px; flex: 1; min-width: 0; }
+.dialog-box .keeper-skill-pick select { margin-bottom: 0; }
+.keeper-skill-about { font-size: 11px; line-height: 1.4; }
+.keeper-skill-suggest { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.keeper-skill-suggest .hint { font-size: 11px; }
+button.keeper-chip-btn {
+  font-family: inherit; font-size: 11px; padding: 2px 9px; border-radius: 999px; cursor: pointer;
+  border: 1px solid color-mix(in srgb, var(--accent) 45%, var(--border));
+  background: color-mix(in srgb, var(--accent) 10%, var(--bg)); color: var(--fg);
+}
+button.keeper-chip-btn:hover { border-color: var(--accent); color: var(--accent); }
+button.keeper-chip-btn:focus-visible { outline: 1px solid var(--accent); outline-offset: 1px; }
+.keeper-wake-edit > p.keeper-wake-detail { margin: -2px 0 0; line-height: 1.4; }
+/* The skill a wake's calls run, on its wiring chip. */
+.keeper-wire-skill {
+  flex: none; font-size: 10.5px; padding: 1px 7px; border-radius: 999px;
+  border: 1px solid var(--border); background: var(--bg-raised); color: var(--fg-dim);
+  font-family: var(--mono, ui-monospace, monospace); white-space: nowrap;
+}
 /* A daily wake: the time button on the line, its picker and the days below. */
 button.keeper-time-btn {
   display: inline-flex; align-items: center; gap: 6px;

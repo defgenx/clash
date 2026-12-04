@@ -62,7 +62,13 @@ impl DetailView for KeeperDetailView {
             );
         }
         if !k.report.is_empty() {
-            info = info.row("Replies to", &k.report);
+            info = info.row(
+                "Replies to",
+                &crate::application::keeper::report_label(&k.report),
+            );
+        }
+        if !k.skill.is_empty() {
+            info = info.row("Your calls run", &k.skill);
         }
         if k.wakes
             .iter()
@@ -92,6 +98,9 @@ impl DetailView for KeeperDetailView {
         }
         for (w, text) in k.wakes.iter().zip(&v.wakes) {
             let mut line = text.clone();
+            if !w.skill.is_empty() {
+                line.push_str(&format!(" · runs {}", w.skill));
+            }
             if let Some(next) = v.next.get(&w.id) {
                 line.push_str(&format!(" · next {next}"));
             }

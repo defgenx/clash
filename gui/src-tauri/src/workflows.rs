@@ -5733,68 +5733,13 @@ pub(crate) struct SkillText {
 }
 
 /// Each installed agent CLI with the folder clash installs its skills into.
-fn skill_folders(state: &GuiState) -> Vec<(AgentKind, std::path::PathBuf)> {
+pub(crate) fn skill_folders(state: &GuiState) -> Vec<(AgentKind, std::path::PathBuf)> {
     let cfg = state.config.get();
     clash::infrastructure::skills::installed_folders(
         state.backend.base_dir(),
         &cfg.omp_dir(),
         &cfg.hermes_home(),
     )
-}
-
-/// Every `name → SKILL.md` a harness offers. Hermes nests its skills one
-/// category deep (`skills/<category>/<name>/`), so it is walked from its
-/// skills root rather than from clash's category folder.
-fn harness_skill_files(kind: AgentKind, folder: &Path) -> Vec<(String, std::path::PathBuf)> {
-    let roots: Vec<std::path::PathBuf> = match kind {
-        AgentKind::Hermes => {
-            let root = folder
-                .parent()
-                .map(std::path::Path::to_path_buf)
-                .unwrap_or_default();
-            std::iter::once(root.clone())
-                .chain(
-                    std::fs::read_dir(&root)
-                        .into_iter()
-                        .flatten()
-                        .flatten()
-                        .map(|e| e.path())
-                        .filter(|p| p.is_dir()),
-                )
-                .collect()
-        }
-        _ => vec![folder.to_path_buf()],
-    };
-    let mut out = Vec::new();
-    for root in roots {
-        for entry in std::fs::read_dir(&root).into_iter().flatten().flatten() {
-            let path = entry.path().join("SKILL.md");
-            if path.is_file() {
-                out.push((entry.file_name().to_string_lossy().into_owned(), path));
-            }
-        }
-    }
-    out
-}
-
-/// Pull the `description:` value out of SKILL.md frontmatter (single line).
-fn skill_description(content: &str) -> String {
-    let mut in_frontmatter = false;
-    for line in content.lines() {
-        if line.trim() == "---" {
-            if in_frontmatter {
-                break;
-            }
-            in_frontmatter = true;
-            continue;
-        }
-        if in_frontmatter {
-            if let Some(d) = line.strip_prefix("description:") {
-                return d.trim().to_string();
-            }
-        }
-    }
-    String::new()
 }
 
 /// Every skill of every installed agent CLI, grouped by name, managed first.
@@ -5829,7 +5774,9 @@ pub(crate) fn list_skills(state: State<'_, GuiState>) -> Vec<SkillInfo> {
                 .entry(name.clone())
                 .or_insert_with(|| SkillInfo {
                     name,
-                    description: skill_description(skill.content),
+                    description: clash::infrastructure::skill_catalog::skill_description(
+                        skill.content,
+                    ),
                     managed: true,
                     copies: Vec::new(),
                 })
@@ -5840,12 +5787,14 @@ pub(crate) fn list_skills(state: State<'_, GuiState>) -> Vec<SkillInfo> {
                     path,
                 });
         }
-        for (name, path) in harness_skill_files(kind, &folder) {
+        for (name, path) in clash::infrastructure::skill_catalog::skill_files(kind, &folder) {
             if SKILLS.iter().any(|s| s.name == name) {
                 continue;
             }
             let info = by_name.entry(name.clone()).or_insert_with(|| SkillInfo {
-                description: skill_description(&std::fs::read_to_string(&path).unwrap_or_default()),
+                description: clash::infrastructure::skill_catalog::skill_description(
+                    &std::fs::read_to_string(&path).unwrap_or_default(),
+                ),
                 name,
                 managed: false,
                 copies: Vec::new(),
@@ -5883,7 +5832,7 @@ pub(crate) fn get_skill(
         .find(|(k, _)| *k == kind)
         .map(|(_, f)| f)
         .ok_or_else(|| format!("{} is not installed", kind.as_str()))?;
-    let path = harness_skill_files(kind, &folder)
+    let path = clash::infrastructure::skill_catalog::skill_files(kind, &folder)
         .into_iter()
         .find(|(n, _)| *n == name)
         .map(|(_, p)| p)

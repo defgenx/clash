@@ -200,10 +200,12 @@ picking or signing off waves, a round that opens a PR, moving an item back,
 abandoning or deleting one. When a stage leaves something to the Mac, the
 page says why.
 
-**◉ Keepers** (in the drawer) lists the desktop's keepers as its tiles — state,
-next wake, autonomy, today's calls — and a tap opens a keeper's page as a
-sheet: its wakes with their next times, where its work goes, its recent calls. With actions on, a keeper can be called or paused from
-there (`docs/keepers.md` → *On the phone*).
+The **Keepers** tab lists the desktop's keepers as its tiles — state, next
+wake, autonomy, today's calls — and its badge counts the keepers waiting for
+you. A tap opens a keeper's page as a sheet: its wakes with their next times
+and skills, where its work goes, its recent calls, the sessions it started
+and **Open session** for its terminal. With actions on, a keeper can be called
+or paused from there (`docs/keepers.md` → *On the phone*).
 
 The Mac decides, not the page. Every action is one `op` checked against the
 item as the GUI last listed it (`application::remote_workflow::plan`), and a

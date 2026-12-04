@@ -62,6 +62,10 @@ pub mod provider_keys;
 #[allow(dead_code)]
 pub mod secure_post;
 pub mod session_refresh;
+/// The skills an agent can run, for the GUI's keeper editor — same
+/// dead-code allowance as `model_catalog`.
+#[allow(dead_code)]
+pub mod skill_catalog;
 pub mod skills;
 pub mod tui;
 pub mod update;

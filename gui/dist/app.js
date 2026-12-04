@@ -8857,6 +8857,11 @@ function keeperWiringEl(view, card, settings, proposals) {
     const text = keeperEl("span", "keeper-wire-text", t.text);
     if (t.fired) text.title = `last fired ${new Date(t.fired).toLocaleString()}`;
     chip.appendChild(text);
+    if (t.skill) {
+      const sk = keeperEl("span", "keeper-wire-skill", t.skill);
+      sk.title = `Its calls run the ${t.skill} skill`;
+      chip.appendChild(sk);
+    }
     if (t.bus) chip.appendChild(keeperBusEdit(view, "Who may call it, and what it may do to their sessions"));
     if (!t.fixed) {
       const sw = keeperEl("label", "keeper-switch mini");
@@ -8947,8 +8952,8 @@ const PROPOSE_EXPLAINED =
 async function pickKeeperReport(view) {
   const choices = keeperReportChoices(state.keeperSettings || {}, view.keeper.report || "");
   const pick = await uiChoice({
-    message: `Where should ${view.keeper.name} reply to calls nobody outside asked (scheduled, signals, yours)?`,
-    detail: "A GitHub, tracker or Slack request is always answered where it was asked.",
+    message: `Where should ${view.keeper.name} send its answers?`,
+    detail: "For its scheduled calls, signals and your calls. A question asked on GitHub, a ticket or in Slack is always answered right there.",
     choices: choices.map((c) => ({ value: c.id || "-", label: c.label, disabled: c.disabled, title: c.title, primary: c.id === (view.keeper.report || "") })),
   });
   if (pick === null) return;
@@ -9321,9 +9326,69 @@ async function newKeeperFlow() {
       tell: t.tell || "",
       mayStart: !!t.mayStart,
       startsPerDay: t.startsPerDay || 0,
+      skill: t.skill || "",
       wakes: t.wakes.map((w) => ({ ...w, enabled: true })),
     },
-  });
+  }, { skillHints: t.skillHints || [] });
+}
+
+/// The skills an agent can run (`keeper_skills`), asked once per editor:
+/// `fresh` starts a new cache, so a skill installed since shows up.
+function keeperSkillCatalog(agent, fresh = false) {
+  if (fresh || !keeperSkillCatalog.cache) keeperSkillCatalog.cache = new Map();
+  const key = agent || "claude";
+  if (!keeperSkillCatalog.cache.has(key))
+    keeperSkillCatalog.cache.set(key, invoke("keeper_skills", { agent: key }).then((r) => (Array.isArray(r) ? r : []), () => []));
+  return keeperSkillCatalog.cache.get(key);
+}
+
+/// A skill picker: none, the suggested ones, then clash's, yours, the
+/// plugins' (model: `skillChoices`). With nothing picked, the suggestions
+/// are one click away beneath it.
+function keeperSkillPicker(current, catalog, hints, onPick, noneLabel) {
+  const box = keeperEl("div", "keeper-skill-pick");
+  const view = skillChoices(catalog, current, hints);
+  const sel = document.createElement("select");
+  sel.add(new Option(noneLabel || "No skill — it follows the prompt", "", false, !current));
+  for (const g of view.groups) {
+    const og = document.createElement("optgroup");
+    og.label = g.label;
+    for (const x of g.skills) {
+      const opt = new Option(x.name, x.name, false, x.name === current);
+      opt.title = x.description || "";
+      og.appendChild(opt);
+    }
+    sel.appendChild(og);
+  }
+  const about = keeperEl("span", "hint keeper-skill-about");
+  const describe = () => {
+    const hit = (catalog || []).find((x) => x.name === sel.value);
+    about.textContent = !sel.value ? "" : hit ? (hit.description || "").slice(0, 220) : "This agent has no such skill here — the call names it anyway.";
+    about.classList.toggle("keeper-error-inline", !!sel.value && !hit);
+  };
+  sel.onchange = () => {
+    onPick(sel.value);
+    describe();
+  };
+  box.appendChild(sel);
+  if (!current && view.suggested.length) {
+    const sug = keeperEl("div", "keeper-skill-suggest");
+    sug.appendChild(keeperEl("span", "hint", "A skill on this machine may fit:"));
+    for (const name of view.suggested.slice(0, 4)) {
+      const b = keeperEl("button", "keeper-chip-btn", `Use ${name}`);
+      b.type = "button";
+      b.onclick = () => {
+        sel.value = name;
+        sel.onchange();
+        sug.remove();
+      };
+      sug.appendChild(b);
+    }
+    box.appendChild(sug);
+  }
+  box.appendChild(about);
+  describe();
+  return box;
 }
 
 /// A row of buttons, one lit: `items` = [{ id, label, title, disabled }].
@@ -9428,15 +9493,25 @@ async function editKeeperFlow(view, opts = {}) {
     tell: k.tell || "",
     mayStart: !!k.mayStart,
     startsPerDay: k.startsPerDay || 0,
+    skill: k.skill || "",
   };
+  const hints = opts.skillHints || [];
+  let catalog = await keeperSkillCatalog(form.agent, true);
   const optsFor = () => harness.find((h) => h.agent === form.agent) || harness[0];
   if (!form.autonomy) form.autonomy = optsFor().defaultAutonomy;
   form.autonomy = autonomyOf({ autonomy: form.autonomy });
   const drafts = (k.wakes || []).map(wakeDraft);
   const d = keeperDialog(k.id ? `Edit ${k.name}` : "New keeper");
   d.save.textContent = k.id ? "Save" : "Create";
+  // What the keeper will do, in one sentence, kept current as the form changes.
+  const sentence = keeperEl("p", "keeper-sentence");
+  d.body.appendChild(sentence);
+  const resay = () => (sentence.textContent = keeperSentence(form, drafts, optsFor().label));
+  d.body.addEventListener("input", () => setTimeout(resay, 0));
+  d.body.addEventListener("change", () => setTimeout(resay, 0));
+  d.body.addEventListener("click", () => setTimeout(resay, 0));
 
-  const who = keeperSection(d.body, "Who", "the charter is written from the name — edit it after");
+  const who = keeperSection(d.body, "Who it is", "its charter is written from the name — you can edit it afterwards");
   const name = keeperField(who, "Name", Object.assign(document.createElement("input"), { type: "text", value: form.name, placeholder: "CI watcher", spellcheck: false }));
   name.oninput = () => (form.name = name.value);
   const cwdRow = keeperEl("div", "input-with-btn");
@@ -9454,9 +9529,16 @@ async function editKeeperFlow(view, opts = {}) {
     }
   };
   cwdRow.append(cwd, browse);
-  keeperField(who, "Works in", cwdRow);
+  keeperField(who, "Works in", cwdRow, "its session starts here — pick the folder holding the repositories it looks at");
+  const about = keeperField(
+    who,
+    "What it is for",
+    Object.assign(document.createElement("input"), { type: "text", value: form.about, maxLength: 200, placeholder: "one line, e.g. “Watches CI on my PRs and says why a build broke”", spellcheck: true }),
+    "other sessions read this line before calling it"
+  );
+  about.oninput = () => (form.about = about.value);
 
-  const harnessSec = keeperSection(d.body, "Agent", "what runs it, and how freely");
+  const harnessSec = keeperSection(d.body, "How it runs", "which agent, which model, and how freely it may act");
   const agentSlot = keeperEl("div");
   const modelSlot = keeperEl("div");
   const autoSlot = keeperEl("div");
@@ -9470,10 +9552,14 @@ async function editKeeperFlow(view, opts = {}) {
       keeperSegmented(
         harness.map((h) => ({ id: h.agent, label: h.label, disabled: !h.installed && h.agent !== form.agent, title: h.installed ? "" : `${h.label} is not installed on this machine` })),
         form.agent,
-        (id) => {
+        async (id) => {
           form.agent = id;
           if (!optsFor().models.some((m) => m.value === form.model)) form.model = "";
           paintHarness();
+          // Skills are per agent: the pickers below offer the new agent's.
+          catalog = await keeperSkillCatalog(id);
+          paintWakes();
+          paintCallSkill();
         }
       )
     );
@@ -9537,12 +9623,41 @@ async function editKeeperFlow(view, opts = {}) {
   };
   paintHarness();
 
-  const out = keeperSection(d.body, "Limits and work", "");
+  const wakesSec = keeperSection(d.body, "When it wakes", "besides these, you can always call it yourself (▶ Call… on its page)");
+  const wakesBox = keeperEl("div", "keeper-wake-list");
+  wakesSec.appendChild(wakesBox);
+  const paintWakes = () => {
+    wakesBox.innerHTML = "";
+    if (!drafts.length) wakesBox.appendChild(keeperEl("p", "hint", "No wakes — it works only when you (or a session) call it."));
+    drafts.forEach((dr, i) =>
+      wakesBox.appendChild(
+        wakeEditor(
+          dr,
+          () => {
+            drafts.splice(i, 1);
+            paintWakes();
+          },
+          paintWakes,
+          settings,
+          { catalog, hints }
+        )
+      )
+    );
+  };
+  const addWake = keeperEl("button", "keeper-add-wake", "＋ Add a wake");
+  addWake.type = "button";
+  addWake.onclick = () => {
+    drafts.push(wakeDraft(null));
+    paintWakes();
+  };
+  wakesSec.appendChild(addWake);
   const limit = keeperPresetSelect(DAILY_LIMITS, form.dailyCalls, (n) => (n ? `${n} a day` : `the shared limit (${settings.dailyCalls} a day)`), (n) => (form.dailyCalls = n));
-  keeperField(out, "Calls", limit);
+  keeperField(wakesSec, "At most", limit, "a safety limit on its wakes: past it, a call is skipped and recorded. Calls you make yourself never count");
+
+  const out = keeperSection(d.body, "Where its answers go", "");
   const reportSel = document.createElement("select");
   const reportChoices = keeperReportChoices(settings, form.report);
-  const isSlackChannel = (r) => String(r || "").startsWith("slack:") && r !== "slack:webhook";
+  const isSlackChannel = isSlackChannelReport;
   const reportNow = reportChoices.some((c) => c.id === form.report) ? form.report : isSlackChannel(form.report) ? form.report : "";
   for (const c of reportChoices) {
     const opt = new Option(c.label + (c.disabled ? " — not set up" : ""), c.id, false, c.id === reportNow);
@@ -9558,10 +9673,21 @@ async function editKeeperFlow(view, opts = {}) {
   });
   const reportRow = keeperEl("div", "input-with-btn");
   reportRow.append(reportSel, slackCh);
-  const syncReport = () => slackCh.classList.toggle("hidden", !isSlackChannel(reportSel.value));
-  reportSel.onchange = syncReport;
+  const reportHint = keeperEl("span", "");
+  const syncReport = () => {
+    slackCh.classList.toggle("hidden", !isSlackChannel(reportSel.value));
+    const c = reportChoices.find((x) => x.id === reportSel.value);
+    reportHint.textContent = (c && c.title) || "";
+  };
+  reportSel.onchange = () => {
+    form.report = reportSel.value;
+    syncReport();
+  };
+  keeperField(out, "Answers go to", reportRow, "for its scheduled calls, signals and your calls. A question asked on GitHub, a ticket or in Slack is always answered right there");
+  const reportBox = keeperEl("div", "keeper-native");
+  reportBox.appendChild(reportHint);
+  out.appendChild(reportBox);
   syncReport();
-  keeperField(out, "Replies go to", reportRow, "for calls nobody outside asked; a GitHub, tracker or Slack request is answered where it was asked");
   const propose = keeperEl("label", "keeper-propose");
   propose.innerHTML =
     `<input type="checkbox" ${form.propose ? "checked" : ""}/>` +
@@ -9571,13 +9697,17 @@ async function editKeeperFlow(view, opts = {}) {
   propose.querySelector("input").onchange = (e) => (form.propose = e.target.checked);
   out.appendChild(propose);
 
-  const bus = keeperSection(d.body, "Sessions", "other sessions calling it, and what it may do to them");
-  const about = keeperField(
-    bus,
-    "About",
-    Object.assign(document.createElement("input"), { type: "text", value: form.about, maxLength: 200, placeholder: "what it is for — sessions read this before calling it", spellcheck: true })
-  );
-  about.oninput = () => (form.about = about.value);
+  // Optional, and rarely needed by a keeper that only reports: folded until used.
+  const busOpen = !!(form.accepts.length || form.tell || form.mayStart || form.skill || opts.focus === "bus");
+  const busWrap = document.createElement("details");
+  busWrap.className = "keeper-more";
+  busWrap.open = busOpen;
+  const busSum = document.createElement("summary");
+  busSum.innerHTML = "<b>Working with other sessions</b> <span class='hint'>optional — let sessions call it, and let it message or start sessions</span>";
+  busWrap.appendChild(busSum);
+  d.body.appendChild(busWrap);
+  const bus = keeperEl("div", "keeper-form-section");
+  busWrap.appendChild(bus);
   const accepts = keeperEl("div", "keeper-seg multi");
   for (const a of KEEPER_ACCEPTS) {
     const b = keeperEl("button", "keeper-seg-btn" + (form.accepts.includes(a.id) ? " on" : ""), a.label);
@@ -9589,7 +9719,19 @@ async function editKeeperFlow(view, opts = {}) {
     };
     accepts.appendChild(b);
   }
-  keeperField(bus, "Can be called by", accepts, "you always can; these run `clash keeper call` from their session, and the answer goes back to them");
+  keeperField(bus, "Who else may call it", accepts, "you always can. A session calls it with `clash keeper call` (the clash-keepers skill teaches agents how), and the answer goes back to that session");
+  const callSkillSlot = keeperEl("div");
+  bus.appendChild(callSkillSlot);
+  const paintCallSkill = () => {
+    callSkillSlot.innerHTML = "";
+    keeperField(
+      callSkillSlot,
+      "Calls run the skill",
+      keeperSkillPicker(form.skill, catalog, hints, (v) => (form.skill = v), "No skill — it follows the request"),
+      "for calls from you and from sessions; each wake picks its own above"
+    );
+  };
+  paintCallSkill();
   const tellHint = keeperEl("span", "");
   const tellSeg = keeperSegmented(
     KEEPER_TELL.map((t) => ({ id: t.id, label: t.label, title: t.detail })),
@@ -9600,7 +9742,7 @@ async function editKeeperFlow(view, opts = {}) {
     }
   );
   tellHint.textContent = KEEPER_TELL.find((t) => t.id === form.tell).detail;
-  keeperField(bus, "May tell", tellSeg);
+  keeperField(bus, "May message", tellSeg, "it can type a follow-up into these sessions, marked as coming from it");
   const tellBox = keeperEl("div", "keeper-native");
   tellBox.appendChild(tellHint);
   bus.appendChild(tellBox);
@@ -9608,7 +9750,7 @@ async function editKeeperFlow(view, opts = {}) {
   const startOn = keeperEl("label", "keeper-propose");
   startOn.innerHTML =
     `<input type="checkbox" ${form.mayStart ? "checked" : ""}/>` +
-    "<span><b>May start sessions</b> — with its agent and model, never freer than <i>Auto</i>; they appear under it in the sidebar and approve nothing.</span>";
+    "<span><b>May start sessions</b> — for one job each (a review, a fix), with its agent and model, never freer than <i>Auto</i>. They appear under it in the sidebar and approve nothing.</span>";
   const starts = keeperPresetSelect(STARTS_PRESETS, form.startsPerDay || 3, (n) => `at most ${n} a day`, (n) => (form.startsPerDay = n));
   starts.disabled = !form.mayStart;
   startOn.querySelector("input").onchange = (e) => {
@@ -9617,35 +9759,8 @@ async function editKeeperFlow(view, opts = {}) {
   };
   startRow.append(startOn, starts);
   bus.appendChild(startRow);
-
-  const wakesSec = keeperSection(d.body, "Wakes", "you can always call it yourself");
-  const wakesBox = keeperEl("div", "keeper-wake-list");
-  wakesSec.appendChild(wakesBox);
-  const paintWakes = () => {
-    wakesBox.innerHTML = "";
-    if (!drafts.length) wakesBox.appendChild(keeperEl("p", "hint", "None — it works only when called."));
-    drafts.forEach((dr, i) =>
-      wakesBox.appendChild(
-        wakeEditor(
-          dr,
-          () => {
-            drafts.splice(i, 1);
-            paintWakes();
-          },
-          paintWakes,
-          settings
-        )
-      )
-    );
-  };
   paintWakes();
-  const addWake = keeperEl("button", "keeper-add-wake", "＋ Add a wake");
-  addWake.type = "button";
-  addWake.onclick = () => {
-    drafts.push(wakeDraft(null));
-    paintWakes();
-  };
-  wakesSec.appendChild(addWake);
+  resay();
 
   d.save.onclick = () =>
     busyButton(d.save, async () => {
@@ -9655,6 +9770,8 @@ async function editKeeperFlow(view, opts = {}) {
         if (r.error) return d.fail(r.error);
         wakes.push(r.wake);
       }
+      const callSkill = cleanSkill(form.skill);
+      if (callSkill.error) return d.fail(callSkill.error);
       let report = reportSel.value;
       if (isSlackChannel(report)) {
         const ch = slackCh.value.trim().replace(/^#/, "");
@@ -9664,7 +9781,7 @@ async function editKeeperFlow(view, opts = {}) {
       try {
         const saved = await invoke("save_keeper", {
           keeper: { ...k, name: form.name, cwd: form.cwd, agent: form.agent, model: form.model, autonomy: form.autonomy, dailyCalls: form.dailyCalls, report, propose: form.propose,
-            about: form.about, accepts: form.accepts, tell: form.tell, mayStart: form.mayStart, startsPerDay: form.mayStart ? form.startsPerDay || 3 : form.startsPerDay, wakes },
+            about: form.about, accepts: form.accepts, tell: form.tell, mayStart: form.mayStart, startsPerDay: form.mayStart ? form.startsPerDay || 3 : form.startsPerDay, skill: callSkill.skill, wakes },
         });
         d.close();
         flashToast(k.id ? `${saved.name} saved` : `${saved.name} created — its charter says what it may do`);
@@ -9674,8 +9791,8 @@ async function editKeeperFlow(view, opts = {}) {
         d.fail(`${e}`);
       }
     });
-  const focus = opts.focus === "harness" ? autoSlot.querySelector(".keeper-seg-btn.on") : opts.focus === "bus" ? about : name;
-  if (opts.focus === "bus") setTimeout(() => bus.scrollIntoView({ block: "start" }), 0);
+  const focus = opts.focus === "harness" ? autoSlot.querySelector(".keeper-seg-btn.on") : opts.focus === "bus" ? accepts.querySelector("button") : name;
+  if (opts.focus === "bus") setTimeout(() => busWrap.scrollIntoView({ block: "start" }), 0);
   setTimeout(() => focus && focus.focus(), 0);
 }
 
@@ -9684,12 +9801,13 @@ async function editOneWake(view, index) {
   const settings = state.keeperSettings || {};
   const k = view.keeper;
   const draft = wakeDraft(index >= 0 ? k.wakes[index] : null);
+  const catalog = await keeperSkillCatalog(k.agent, true);
   const d = keeperDialog(index >= 0 ? `${k.name} — wake` : `${k.name} — new wake`);
   const slot = keeperEl("div");
   d.body.appendChild(slot);
   const paint = () => {
     slot.innerHTML = "";
-    slot.appendChild(wakeEditor(draft, null, paint, settings));
+    slot.appendChild(wakeEditor(draft, null, paint, settings, { catalog }));
   };
   paint();
   if (index >= 0) {
@@ -9736,7 +9854,8 @@ function keeperKnownFolders() {
 }
 
 /// One wake row. `repaint` redraws (a kind change swaps the fields).
-function wakeEditor(d, remove, repaint, settings = {}) {
+/// One wake in the editor. `skills` = { catalog, hints } for its skill picker.
+function wakeEditor(d, remove, repaint, settings = {}, skills = {}) {
   const row = keeperEl("div", "keeper-wake-edit");
   const line = keeperEl("div", "keeper-wake-line");
   const kind = document.createElement("select");
@@ -9909,6 +10028,8 @@ function wakeEditor(d, remove, repaint, settings = {}) {
   const head = keeperEl("div", "keeper-wake-head");
   head.append(line, tools);
   row.appendChild(head);
+  const kindInfo = KEEPER_KINDS.find((x) => x.id === d.kind);
+  if (kindInfo && kindInfo.detail) row.appendChild(keeperEl("p", "hint keeper-wake-detail", kindInfo.detail));
   if (schedule) row.append(schedule.panel, schedule.el);
   if (d.kind === "slack")
     row.appendChild(
@@ -9926,8 +10047,22 @@ function wakeEditor(d, remove, repaint, settings = {}) {
     );
   const prompt = document.createElement("textarea");
   prompt.rows = 3;
-  prompt.placeholder =
-    d.kind === "daily" || d.kind === "every" ? "What it does when this wakes it" : "What it does with it (what happened, and who asked, is added)";
+  const placeholder = () =>
+    d.skill
+      ? `What to hand ${d.skill} (optional) — e.g. a URL, “Depth: deep”, what to focus on`
+      : d.kind === "daily" || d.kind === "every"
+        ? "What it does when this wakes it"
+        : "What it does with it (what happened, and who asked, is added)";
+  const skillRow = keeperEl("div", "keeper-wake-skill");
+  skillRow.appendChild(keeperEl("span", "keeper-field-label", "Runs"));
+  skillRow.appendChild(
+    keeperSkillPicker(d.skill, skills.catalog || [], skills.hints || [], (v) => {
+      d.skill = v;
+      prompt.placeholder = placeholder();
+    })
+  );
+  row.appendChild(skillRow);
+  prompt.placeholder = placeholder();
   prompt.value = d.prompt;
   prompt.oninput = () => (d.prompt = prompt.value);
   row.appendChild(prompt);

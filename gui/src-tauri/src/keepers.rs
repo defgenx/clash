@@ -294,6 +294,30 @@ pub(crate) async fn keeper_harness_options(
         .map_err(|e| e.to_string())
 }
 
+/// The skills `agent` can run, for the editor's skill pickers: its own
+/// folder's and, for Claude Code, its enabled plugins'. Reads files, so it
+/// runs on the blocking pool.
+#[tauri::command]
+pub(crate) async fn keeper_skills(
+    app: tauri::AppHandle,
+    agent: String,
+) -> Result<Vec<clash::infrastructure::skill_catalog::SkillEntry>, String> {
+    tokio::task::spawn_blocking(move || {
+        let state = app.state::<GuiState>();
+        let kind = clash::domain::entities::AgentKind::parse(&agent);
+        let claude = state.backend.base_dir().to_path_buf();
+        crate::workflows::skill_folders(&state)
+            .into_iter()
+            .find(|(k, _)| *k == kind)
+            .map(|(_, folder)| {
+                clash::infrastructure::skill_catalog::agent_skills(kind, &folder, &claude)
+            })
+            .unwrap_or_default()
+    })
+    .await
+    .map_err(|e| e.to_string())
+}
+
 /// How a session or a terminal reaches keepers: the `clash` CLI this app
 /// ships (`bin`; `clash` when none is found) and a call to paste.
 #[tauri::command]
