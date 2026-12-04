@@ -6,12 +6,11 @@
 
 use serde::{Deserialize, Serialize};
 
-/// The computed styles a pick carries, in this order.
+/// The computed styles a pick carries, in this order (its size is in the
+/// header, so width and height are not repeated).
 pub const STYLE_PROPS: &[&str] = &[
     "display",
     "position",
-    "width",
-    "height",
     "margin",
     "padding",
     "gap",
@@ -73,6 +72,23 @@ fn clean(text: &str, max: usize, multiline: bool) -> (String, bool) {
     (out, cut)
 }
 
+/// Whether a computed style tells the agent anything: defaults are dropped,
+/// and the flex and grid properties only count on a flex or grid box.
+fn meaningful(prop: &str, value: &str, display: &str) -> bool {
+    let layout = display.contains("flex") || display.contains("grid");
+    match prop {
+        "display" => true,
+        "gap" | "align-items" | "justify-content" => layout && value != "normal",
+        "flex-direction" => display.contains("flex"),
+        "grid-template-columns" => display.contains("grid") && value != "none",
+        "position" => value != "static",
+        "opacity" => value != "1",
+        "background-color" => value != "rgba(0, 0, 0, 0)",
+        "border" => !value.starts_with("0px none"),
+        _ => !matches!(value, "normal" | "none" | "auto" | "0px"),
+    }
+}
+
 fn line(v: &serde_json::Value, max: usize) -> String {
     clean(v.as_str().unwrap_or(""), max, false)
         .0
@@ -101,11 +117,12 @@ pub fn parse_pick(json: &str) -> Result<Option<Pick>, String> {
         String::new()
     };
     let (html, truncated) = clean(v["html"].as_str().unwrap_or(""), MAX_HTML, true);
+    let display = line(&v["styles"]["display"], MAX_VALUE);
     let styles = STYLE_PROPS
         .iter()
         .filter_map(|p| {
             let value = line(&v["styles"][*p], MAX_VALUE);
-            (!value.is_empty()).then(|| (p.to_string(), value))
+            (!value.is_empty() && meaningful(p, &value, &display)).then(|| (p.to_string(), value))
         })
         .collect();
     let dim = |k: &str| {
@@ -267,5 +284,36 @@ mod tests {
         assert!(msg.contains("Inside: form.settings < main < body\n"));
         assert!(msg.contains("Styles: display: inline-flex; color: rgb(255, 255, 255)\n"));
         assert!(msg.contains("```html\n<button id=\"save\""));
+    }
+
+    #[test]
+    fn defaults_and_layout_properties_of_other_boxes_are_left_out() {
+        let block = serde_json::json!({ "selector": "x", "styles": {
+            "display": "inline-block", "position": "static", "margin": "0px", "padding": "6px 14px",
+            "gap": "normal", "flex-direction": "row", "align-items": "normal", "grid-template-columns": "none",
+            "background-color": "rgba(0, 0, 0, 0)", "line-height": "normal", "border": "0px none rgb(0, 0, 0)",
+            "box-shadow": "none", "opacity": "1", "font-weight": "400", "border-radius": "6px",
+        }})
+        .to_string();
+        let kept: Vec<String> = parse_pick(&block)
+            .unwrap()
+            .unwrap()
+            .styles
+            .into_iter()
+            .map(|(k, _)| k)
+            .collect();
+        assert_eq!(kept, ["display", "padding", "font-weight", "border-radius"]);
+        let flex = serde_json::json!({ "selector": "x", "styles": {
+            "display": "flex", "gap": "8px", "flex-direction": "row", "align-items": "center", "justify-content": "normal",
+        }})
+        .to_string();
+        let kept: Vec<String> = parse_pick(&flex)
+            .unwrap()
+            .unwrap()
+            .styles
+            .into_iter()
+            .map(|(k, _)| k)
+            .collect();
+        assert_eq!(kept, ["display", "gap", "flex-direction", "align-items"]);
     }
 }

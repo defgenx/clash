@@ -284,7 +284,7 @@ instead of describing it. Hover outlines an element, a click picks it, Esc
 takes a note ("make it match the secondary buttons"), the session it goes to
 — any running session with an open terminal, the visible ones first — and
 shows the exact message: your note, then the element's selector, size, the
-elements it sits in, its text, a fixed set of computed styles and its HTML.
+elements it sits in, its text, its computed styles (defaults left out) and its HTML.
 *Paste into session* pastes it into that session's input **without pressing
 Enter**, so you read it there and send it; *Copy* puts it on the clipboard.
 macOS only.
