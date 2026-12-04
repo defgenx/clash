@@ -514,7 +514,9 @@ It is safe to leave running:
 Keepers live in the sidebar's **KEEPERS** section, beside WORKFLOWS: sessions
 with a charter that clash wakes on a schedule, on one of its own signals or
 when you call them, and stashes again once idle. Each row's orb says how the
-keeper stands and its second line what comes next; the badge counts keepers, or
+keeper stands (*finished* or *failed* once a run ends, never just idle) and
+its second line what it is doing right now, how its last run went, or what
+comes next; the badge counts keepers, or
 those waiting for you when any are, and a right-click offers call, open session, pause, edit and
 remove. **＋** makes a keeper (from blank or a starting point); **⊞** opens the
 overview, a tile per keeper. The on/off switch, the daily call limit and the
@@ -522,8 +524,13 @@ idle sleep are in *Settings → Keepers*, which the overview's **Settings…**
 (**Turn on…** while keepers are off) opens.
 
 A keeper's page (its row or tile) shows the keeper and its actions, its
+**run panel** — what woke it and what it was asked, the step it is on and
+every step so far (the current one pulsing, a failed one in red), its plan
+ticking off, then its answer or its error and what to do about it, and the
+sessions it started — refreshed every 2 s while it works; its
 **wiring** (what wakes it → the keeper → where its work goes, each wake with a
-switch and an edit button), the next 24 hours as one lane per wake, its calls,
+switch and an edit button), the next 24 hours as one lane per wake, its calls (each with how its run
+went; a click shows that run),
 its charter and notebook (edited in place) and the workflow items it
 proposed. A keeper with a webhook wake has **Copy address** / **Copy secret**
 / **Rotate**. The editor opens on one sentence saying what the keeper will do,

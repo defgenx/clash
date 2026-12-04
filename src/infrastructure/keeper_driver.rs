@@ -1526,7 +1526,10 @@ fn next_fires(
     (labels, at)
 }
 
-pub fn list_views(root: &Path) -> Vec<KeeperView> {
+pub fn list_views(
+    root: &Path,
+    dirs: &crate::infrastructure::activity::TranscriptDirs,
+) -> Vec<KeeperView> {
     let now = now_ms();
     store::list(root)
         .into_iter()
@@ -1541,11 +1544,14 @@ pub fn list_views(root: &Path) -> Vec<KeeperView> {
             let today = day_start(now);
             let mut started = pv.started;
             started.reverse();
+            let home = store::home(root, &k.id).to_string_lossy().into_owned();
+            let runs = crate::infrastructure::activity::keeper_runs(dirs, &k, &home, &calls);
             KeeperView {
+                runs,
                 started,
                 starts_today: bus::count_since(&pv.starts, today),
                 tells_today: bus::count_since(&pv.tells, today),
-                home: store::home(root, &k.id).to_string_lossy().into_owned(),
+                home,
                 next,
                 next_at,
                 last_fired,

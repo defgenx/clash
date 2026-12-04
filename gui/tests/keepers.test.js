@@ -411,3 +411,87 @@ test("a wake's skill is stored bare and validated like the backend's", () => {
   assert.equal(k.wakeFromDraft(d).wake.skill, "clash-pr-review", "a skill alone is enough for a scheduled wake");
   assert.ok(k.wakeFromDraft({ ...d, skill: "" }).error, "neither a prompt nor a skill is not");
 });
+
+// ── Runs: what a keeper is doing, and how its last run went ──
+const NOW = Date.parse("2026-12-04T20:00:00Z");
+const step = (at, doing, done, what, extra = {}) => ({ at, kind: "tool", doing, done, what, detail: "", failed: false, ...extra });
+const finished = {
+  callId: "c2",
+  startedAt: NOW - 300000,
+  endedAt: NOW - 279000,
+  prompt: "[clash keeper call · schedule · Fri 20:55] You are Review requests…",
+  steps: [step(NOW - 297000, "Reading", "Read", "charter.md"), step(NOW - 290000, "Running", "Ran", "`gh search prs`", { failed: true })],
+  skipped: 0,
+  end: "finished",
+  error: "",
+  answer: "First sweep: 83 open PRs.\nNothing started.",
+  todos: [],
+  files: ["notebook.md"],
+  started: [],
+  tools: 2,
+};
+const failed = { ...finished, callId: "c1", startedAt: NOW - 2100000, endedAt: NOW - 2100000, steps: [], end: "failed", error: "You've hit your 5-hour limit · resets 9pm", answer: "" };
+const working = {
+  ...finished,
+  callId: "c3",
+  startedAt: NOW - 125000,
+  endedAt: NOW - 1000,
+  end: "working",
+  answer: "",
+  steps: [step(NOW - 120000, "Reading", "Read", "charter.md"), step(NOW - 2000, "Running", "Ran", "`cargo test`")],
+  todos: [{ text: "Sweep", state: "done" }, { text: "Start reviews", state: "in-progress" }],
+};
+const calls = [
+  { id: "c3", state: "sent", source: "you", reason: "", text: "Review api#12" },
+  { id: "c2", state: "sent", source: "schedule", reason: "every 30 min", text: "Run the sweep in your charter." },
+  { id: "c1", state: "sent", source: "schedule", reason: "every 30 min", text: "Run the sweep in your charter." },
+];
+const withRuns = (runs) => ({ ...view({}, calls), runs });
+
+test("an awake keeper whose run ended says finished, failed or stopped — never just idle", () => {
+  assert.equal(k.keeperState(withRuns([failed, finished]), row("Waiting"), true).id, "finished");
+  assert.equal(k.keeperState(withRuns([finished, failed]), row("Waiting"), true).id, "failed");
+  assert.equal(k.keeperState(withRuns([{ ...finished, end: "stopped" }]), row("Waiting"), true).id, "stopped");
+  assert.equal(k.keeperState(withRuns([working]), row("Waiting"), true).id, "working", "a silent turn is still working");
+  assert.equal(k.keeperState(withRuns([]), row("Waiting"), true).id, "idle", "no run yet: idle");
+  assert.equal(k.keeperState(withRuns([working]), row("Prompting"), true).id, "blocked", "a prompt waiting on you wins");
+  assert.equal(k.keeperOrb({ id: "failed" }), "orb-failed");
+  assert.equal(k.keeperOrb({ id: "finished" }), "orb-idle");
+});
+
+test("a run reads as what woke it, what it does now or how it ended", () => {
+  const w = k.keeperRunView(working, row("Thinking"), calls, NOW);
+  assert.equal(w.status, "working");
+  assert.equal(w.line, "Running `cargo test`");
+  assert.equal(w.when, "for 2 min");
+  assert.equal(w.woke, "you");
+  assert.equal(w.asked, "Review api#12");
+  assert.equal(w.plan, "1 of 2 done");
+  assert.deepEqual(w.steps.map((s) => [s.text, s.current, s.offset]), [["Read charter.md", false, "+5 s"], ["Running `cargo test`", true, "+2 min"]]);
+  assert.equal(k.keeperRunView(working, row("Thinking", false), calls, NOW).status, "stopped", "its session is gone");
+  const f = k.keeperRunView(finished, row("Waiting"), calls, NOW);
+  assert.equal(f.line, "First sweep: 83 open PRs.");
+  assert.equal(f.when, "4 min ago · took 21 s");
+  assert.equal(f.woke, "every 30 min");
+  assert.equal(f.answer, finished.answer);
+  assert.ok(f.steps[1].failed);
+  const x = k.keeperRunView(failed, row("Waiting"), calls, NOW);
+  assert.equal(x.line, failed.error);
+  assert.match(x.hint, /limit resets/);
+  assert.equal(x.answer, "");
+  assert.equal(k.keeperRunView({ ...finished, answer: "## Triaged **3** issues\n- a" }, row("Waiting"), calls, NOW).line, "Triaged 3 issues");
+  const typed = k.keeperRunView({ ...finished, callId: "", prompt: "status?\nmore" }, row("Waiting"), calls, NOW);
+  assert.deepEqual([typed.woke, typed.asked], ["you, in its terminal", "status?"]);
+  assert.equal(k.keeperCallRun(withRuns([failed, finished]), row("Waiting"), "c1", NOW).status, "failed");
+  assert.equal(k.keeperCallRun(withRuns([]), row("Waiting"), "c1", NOW), null);
+  assert.deepEqual([k.runDuration(59000), k.runDuration(125000), k.runDuration(7500000)], ["59 s", "2 min", "2 h 5 min"]);
+});
+
+test("the sidebar says what a keeper is doing, or how its last run went", () => {
+  const settings = { enabled: true, dailyCalls: 24 };
+  const line = (runs, r) => k.keeperSidebarLine(withRuns(runs), [r], settings, NOW).sub;
+  assert.equal(line([working], row("Thinking")), "Running `cargo test`");
+  assert.equal(line([finished], row("Waiting")), "finished 4 min ago");
+  assert.equal(line([failed], row("Waiting")), `failed: ${failed.error}`);
+  assert.equal(line([finished], row("Waiting", false)), "last run finished 4 min ago");
+});

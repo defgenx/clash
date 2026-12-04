@@ -1,3 +1,4 @@
+pub mod activity;
 pub mod entities;
 pub mod error;
 /// The forge port shares `workflow`'s dead-code situation: consumed only

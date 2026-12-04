@@ -133,8 +133,13 @@
   }
 
   /// Where a keeper stands. `row` is its session row, if the list has one.
+  /// Where a keeper stands. Its latest run says more than its session's
+  /// status: a turn can be silent for a while and still going, and a keeper
+  /// at its prompt has *finished*, *failed* or been *stopped* — never just
+  /// "idle". The same rule as `state_label` in application/keeper.rs.
   function keeperState(view, row, enabled) {
     const pending = (view.calls || []).some((c) => c.state === "pending");
+    const rs = keeperRunStatus(keeperLatestRun(view), row);
     if (!enabled) return { id: "off", label: "keepers are off", cls: "" };
     if (view.keeper.paused) return { id: "paused", label: "paused", cls: "wf-changes" };
     if (!row || !row.is_running)
@@ -142,11 +147,116 @@
         ? { id: "waking", label: "waking up", cls: "wf-active" }
         : { id: "asleep", label: "asleep", cls: "" };
     if (row.status === "Prompting") return { id: "blocked", label: "waiting for you", cls: "wf-changes" };
-    if (row.status === "Waiting")
-      return pending
-        ? { id: "due", label: "call due", cls: "wf-active" }
-        : { id: "idle", label: "awake, idle", cls: "wf-done" };
-    return { id: "working", label: "working", cls: "wf-review" };
+    if (rs === "working" || row.status !== "Waiting") return { id: "working", label: "working", cls: "wf-review" };
+    if (pending) return { id: "due", label: "call due", cls: "wf-active" };
+    if (rs === "finished") return { id: "finished", label: "finished", cls: "wf-done" };
+    if (rs === "failed") return { id: "failed", label: "failed", cls: "wf-failed" };
+    if (rs === "stopped") return { id: "stopped", label: "stopped", cls: "" };
+    return { id: "idle", label: "awake, idle", cls: "wf-done" };
+  }
+
+  // ── Runs (docs/keepers.md → Following a keeper) ─────────────────
+
+  function keeperLatestRun(view) {
+    const runs = (view && view.runs) || [];
+    return runs.length ? runs[runs.length - 1] : null;
+  }
+
+  /// A run's standing with its session's liveness: a working run whose
+  /// session is gone stopped. `run_status` in application/activity.rs.
+  function keeperRunStatus(run, row) {
+    if (!run) return "";
+    if (run.end === "working") return row && row.is_running ? "working" : "stopped";
+    return run.end;
+  }
+
+  const RUN_LOOK = {
+    working: { glyph: "◐", label: "Working" },
+    finished: { glyph: "✓", label: "Finished" },
+    failed: { glyph: "✗", label: "Failed" },
+    stopped: { glyph: "■", label: "Stopped" },
+  };
+
+  /// `21 s`, `4 min`, `2 h 5 min`.
+  function runDuration(ms) {
+    const s = Math.max(0, Math.round(ms / 1000));
+    if (s < 60) return `${s} s`;
+    const m = Math.round(s / 60);
+    if (m < 60) return `${m} min`;
+    return `${Math.floor(m / 60)} h${m % 60 ? ` ${m % 60} min` : ""}`;
+  }
+
+  const firstLine = (t) => String(t || "").trim().split("\n")[0].trim();
+  /// An answer's first line as plain words: no emphasis, heading or list
+  /// marks — `plain_line` in application/activity.rs.
+  const plainLine = (t) =>
+    firstLine(t)
+      .replace(/^(#+|[-*+]|\d+\.)\s+/, "")
+      .replace(/(\*\*|__)(.+?)\1/g, "$2")
+      .trim();
+
+  /// What to try after a failure, in a line.
+  function runFailHint(error) {
+    if (/limit|quota|rate/i.test(error || "")) return "It runs again at its next wake; call it again once the limit resets.";
+    return "Open its session to see what went wrong.";
+  }
+
+  /// One run as the page shows it: how it stands, what asked for it, what it
+  /// is doing or how it ended, its steps (the current one marked), its plan,
+  /// its answer or its error. `calls` are the view's, to name what woke it.
+  function keeperRunView(run, row, calls, now) {
+    const status = keeperRunStatus(run, row);
+    const look = RUN_LOOK[status] || RUN_LOOK.stopped;
+    const call = (calls || []).find((c) => c.id === run.callId) || null;
+    const steps = run.steps || [];
+    const working = status === "working";
+    const current = working ? steps[steps.length - 1] || null : null;
+    const todos = run.todos || [];
+    const done = todos.filter((t) => t.state === "done").length;
+    const took = run.endedAt > run.startedAt ? runDuration(run.endedAt - run.startedAt) : "";
+    const line = working
+      ? current
+        ? `${current.doing} ${current.what}`.trim()
+        : "Starting…"
+      : status === "finished"
+        ? plainLine(run.answer) || "Finished without a word"
+        : status === "failed"
+          ? run.error || "It could not go on"
+          : "Stopped before it finished";
+    return {
+      status,
+      glyph: look.glyph,
+      label: look.label,
+      callId: run.callId || "",
+      woke: call ? (call.reason ? call.reason : SOURCES[call.source] || call.source || "a call") : "you, in its terminal",
+      asked: call ? call.text : firstLine(run.prompt),
+      line,
+      when: working ? `for ${runDuration(now - run.startedAt)}` : `${ago(run.endedAt, now)}${took ? ` · took ${took}` : ""}`,
+      startedAt: run.startedAt,
+      endedAt: run.endedAt,
+      current,
+      steps: steps.map((st, i) => ({
+        ...st,
+        text: `${working && i === steps.length - 1 ? st.doing : st.done} ${st.what}`.trim(),
+        current: working && i === steps.length - 1,
+        offset: run.startedAt && st.at ? `+${runDuration(st.at - run.startedAt)}` : "",
+      })),
+      skipped: run.skipped || 0,
+      todos,
+      plan: todos.length ? `${done} of ${todos.length} done` : "",
+      answer: status === "finished" ? run.answer || "" : "",
+      error: status === "failed" ? run.error || "" : "",
+      hint: status === "failed" ? runFailHint(run.error) : "",
+      files: run.files || [],
+      started: run.started || [],
+      tools: run.tools || 0,
+    };
+  }
+
+  /// The run a call started, with its standing, for the calls feed.
+  function keeperCallRun(view, row, callId, now) {
+    const run = ((view && view.runs) || []).find((r) => r.callId === callId);
+    return run ? keeperRunView(run, row, view.calls, now) : null;
   }
 
   /// The keeper's session row: the running one first, else any.
@@ -238,6 +348,7 @@
       propose: !!k.propose,
       calls: (view.calls || []).map((c) => ({ id: c.id, ...callLine(c, now) })),
       pending: (view.calls || []).filter((c) => c.state === "pending").length,
+      run: keeperLatestRun(view) ? keeperRunView(keeperLatestRun(view), row, view.calls, now) : null,
     };
   }
 
@@ -453,6 +564,9 @@
       waking: "orb-due",
       blocked: "orb-blocked",
       idle: "orb-idle",
+      finished: "orb-idle",
+      failed: "orb-failed",
+      stopped: "orb-asleep",
       paused: "orb-paused",
       asleep: "orb-asleep",
       off: "orb-asleep",
@@ -587,13 +701,20 @@
   }
 
   /// One row of the sidebar's KEEPERS section.
+  /// A keeper's row: its state, then what it is doing right now, or how its
+  /// last run went — what you would otherwise attach to its terminal to see.
   function keeperSidebarLine(view, sessions, settings, now) {
     const card = keeperCard(view, sessions, settings, now);
     const bits = [];
+    const run = card.run;
     if (card.pending) bits.push(`${card.pending} waiting`);
     if (card.state.id === "blocked") bits.push("needs you");
+    else if (card.state.id === "working" && run && run.status === "working") bits.push(run.line);
+    else if (run && ["finished", "failed", "stopped"].includes(card.state.id))
+      bits.push(run.status === "failed" ? `failed: ${run.error}` : `${run.label.toLowerCase()} ${ago(run.endedAt, now)}`);
     const nw = nextWake(view, now);
     if (nw && !bits.length) bits.push(`next ${nw}`);
+    if (!bits.length && run && card.state.id === "asleep") bits.push(`last run ${run.label.toLowerCase()} ${ago(run.endedAt, now)}`);
     return { id: card.id, name: card.name, state: card.state, orb: keeperOrb(card.state), sub: bits.join(" · ") || card.state.label, agent: card.agent, rowId: card.rowId };
   }
 
@@ -961,6 +1082,11 @@
     itemKeeperLines,
     replyLine,
     keeperState,
+    keeperLatestRun,
+    keeperRunStatus,
+    keeperRunView,
+    keeperCallRun,
+    runDuration,
     keeperRow,
     keeperCard,
     callLine,

@@ -83,6 +83,9 @@ function sandboxFor(views, calls) {
     copyText: () => {},
     openKeepersTab: () => {},
     openKeeperTab: () => {},
+    openSession: (sid) => (sandbox.opened = sid),
+    statusClass: () => "",
+    KEEPER_RUN_STEPS: 8,
     syncKeepersView: () => {},
     setTimeout: () => {},
     invoke: async (cmd, args) => {
@@ -114,6 +117,7 @@ function sandboxFor(views, calls) {
     "keeperCliRow",
     "keeperTimelineEl",
     "keeperCallsEl",
+    "paintKeeperRun",
     "keeperFilesEl",
     "keeperProposalsEl",
     "keeperHookRow",
@@ -269,4 +273,49 @@ test("an item with no keepers offers to make one", async () => {
   await sb.wfKeepersFlow({ project: "p", slug: "a", meta: { title: "A" } });
   assert.deepEqual(calls.map((c) => c[0]), ["keepers_for_item"]);
   assert.equal(JSON.stringify(calls[0][1]), JSON.stringify({ item: "p/a" }));
+});
+
+test("the run panel follows a working keeper, then says how each run ended", () => {
+  const now = Date.now();
+  const step = (dt, doing, done, what, extra = {}) => ({ at: now - dt, kind: "tool", doing, done, what, detail: "", failed: false, ...extra });
+  const run = (over) => ({ callId: "", startedAt: now - 60000, endedAt: now - 1000, prompt: "[clash keeper call · you] go", steps: [], skipped: 0, end: "working", error: "", answer: "", todos: [], files: [], started: [], tools: 0, ...over });
+  const working = run({
+    callId: "c2",
+    steps: [step(50000, "Reading", "Read", "charter.md"), step(2000, "Running", "Ran", "`gh pr list`", { detail: "List PRs" })],
+    todos: [{ text: "Sweep", state: "done" }, { text: "Start", state: "in-progress" }],
+    tools: 2,
+  });
+  const failed = run({ callId: "c3", startedAt: now - 3600000, endedAt: now - 3600000, end: "failed", error: "You've hit your 5-hour limit" });
+  const v = {
+    ...view,
+    keeper: { ...view.keeper, mayStart: true },
+    calls: [
+      { id: "c2", state: "sent", source: "you", text: "Sweep now", at: now - 61000, sentAt: now - 60000 },
+      { id: "c3", state: "sent", source: "schedule", reason: "every 30 min", text: "Sweep", at: now - 3600000, sentAt: now - 3600000 },
+    ],
+    runs: [failed, working],
+  };
+  const sb = sandboxFor([v], []);
+  sb.state.sessions = [{ id: "s1", keeper: "ci", status: "Thinking", is_running: true }];
+  const root = stubEl();
+  sb.renderKeeperTab(root, "ci");
+  const panel = root._runBox;
+  let t = texts(panel);
+  for (const want of ["◐ Working", "Now", "Woken by you", "Sweep now", "Running `gh pr list`", "List PRs", "Read charter.md", "ITS PLAN · 1 of 2 done", "Sessions it started", "none so far", "Watch its terminal"])
+    assert.ok(t.includes(want), want);
+  assert.ok(texts(root).some((x) => x.startsWith("✗ Failed · You've hit")), "the feed says how the failed call's run ended");
+  // Picking the failed call shows its run, and Latest run comes back.
+  const failedCall = descendants(root).find((e) => (e.className || "").includes("has-run") && texts(e).some((x) => x.startsWith("✗ Failed")));
+  root._runBox.scrollIntoView = () => {};
+  failedCall.onclick({ target: { closest: () => null } });
+  t = texts(root._runBox);
+  assert.ok(t.includes("This run") && t.includes("You've hit your 5-hour limit"));
+  assert.ok(t.some((x) => /limit resets/.test(x)), "it says what to do");
+  descendants(root._runBox).find((e) => e.textContent === "Latest run").onclick();
+  assert.ok(texts(root._runBox).includes("Now"));
+  // A keeper that never ran says what the panel will show.
+  const fresh = sandboxFor([{ ...view, runs: [] }], []);
+  const r2 = stubEl();
+  fresh.renderKeeperTab(r2, "ci");
+  assert.ok(texts(r2._runBox).some((x) => x.startsWith("No run yet.")));
 });

@@ -1,4 +1,6 @@
 pub mod actions;
+/// A session's runs from its transcript (docs/keepers.md → Following a keeper).
+pub mod activity;
 pub mod autonomy;
 /// Same allowance as `workflow`: the decision queue is driven by the GUI in v1.
 #[allow(dead_code)]

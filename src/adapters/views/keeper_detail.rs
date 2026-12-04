@@ -3,10 +3,11 @@
 
 use crate::adapters::views::keepers::{ago, keeper_keys};
 use crate::adapters::views::{DetailView, Keybinding, Section};
+use crate::application::activity;
 use crate::application::autonomy::{self, Autonomy};
 use crate::application::state::AppState;
 use crate::domain::entities::AgentKind;
-use crate::domain::keeper::CallState;
+use crate::domain::keeper::{CallState, KeeperView};
 
 pub struct KeeperDetailView;
 
@@ -17,6 +18,80 @@ fn glyph(state: CallState) -> &'static str {
         CallState::Skipped => "⊘",
         CallState::Missed => "⏰",
     }
+}
+
+/// Steps the Run section lists (the newest).
+const RUN_STEPS: usize = 12;
+
+/// Its latest run: how it stands, what woke it, its steps, plan and answer
+/// (`application::activity`; the desktop's run panel shows the same).
+fn run_section(v: &KeeperView, running: bool) -> Section {
+    let mut s = Section::new("Run");
+    let Some(r) = v.runs.last() else {
+        return s.row("", "none yet — when a call wakes it, its steps show here");
+    };
+    let status = activity::run_status(r, running);
+    let when = if status == "working" {
+        format!("since {}", ago(r.started_at))
+    } else {
+        ago(r.ended_at)
+    };
+    s = s.row("Status", &format!("{status} · {when}"));
+    let call = v.calls.iter().find(|c| c.id == r.call_id);
+    s = s.row(
+        "Asked",
+        &call.map_or_else(
+            || r.prompt.lines().next().unwrap_or("").to_string(),
+            |c| c.text.clone(),
+        ),
+    );
+    s = s.row("Now", &activity::run_line(r, running));
+    if r.skipped + r.steps.len() > RUN_STEPS {
+        s = s.row(
+            "",
+            &format!("… {} earlier steps", r.skipped + r.steps.len() - RUN_STEPS),
+        );
+    }
+    let from = r.steps.len().saturating_sub(RUN_STEPS);
+    for (i, st) in r.steps.iter().enumerate().skip(from) {
+        let current = status == "working" && i + 1 == r.steps.len();
+        let verb = if current { &st.doing } else { &st.done };
+        let mark = if st.failed {
+            "✗"
+        } else if current {
+            "◐"
+        } else {
+            "·"
+        };
+        s = s.row(mark, &format!("{verb} {}", st.what));
+    }
+    if !r.todos.is_empty() {
+        let done = r.todos.iter().filter(|t| t.state == "done").count();
+        s = s.row("Plan", &format!("{done} of {} done", r.todos.len()));
+        for t in &r.todos {
+            let mark = match t.state.as_str() {
+                "done" => "✓",
+                "in-progress" => "◐",
+                _ => "○",
+            };
+            s = s.row(mark, &t.text);
+        }
+    }
+    if !r.started.is_empty() {
+        s = s.row("Started", &r.started.join(", "));
+    }
+    if !r.answer.is_empty() && status == "finished" {
+        for (i, line) in r
+            .answer
+            .lines()
+            .filter(|l| !l.trim().is_empty())
+            .take(8)
+            .enumerate()
+        {
+            s = s.row(if i == 0 { "Answer" } else { "" }, line);
+        }
+    }
+    s
 }
 
 impl DetailView for KeeperDetailView {
@@ -109,6 +184,12 @@ impl DetailView for KeeperDetailView {
             }
             wakes = wakes.row("", &line);
         }
+        let running = state
+            .store
+            .sessions
+            .iter()
+            .any(|s| s.keeper.as_deref() == Some(k.id.as_str()) && s.is_running);
+        let run = run_section(v, running);
         let mut calls = Section::new("Calls");
         if v.calls.is_empty() {
             calls = calls.row("", "none yet");
@@ -124,9 +205,12 @@ impl DetailView for KeeperDetailView {
             if !c.replied.is_empty() {
                 line.push_str(&format!(" · reply {}", c.replied));
             }
+            if let Some(r) = v.runs.iter().find(|r| r.call_id == c.id) {
+                line.push_str(&format!(" → {}", activity::run_status(r, running)));
+            }
             calls = calls.row(&ago(c.at), &line);
         }
-        vec![info, wakes, calls]
+        vec![info, run, wakes, calls]
     }
 
     fn context_keybindings() -> Vec<Keybinding> {

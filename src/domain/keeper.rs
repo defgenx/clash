@@ -332,4 +332,7 @@ pub struct KeeperView {
     pub started: Vec<StartedSession>,
     pub starts_today: usize,
     pub tells_today: usize,
+    /// What its latest prompts led to, oldest first, each with the call that
+    /// started it (`application::activity`).
+    pub runs: Vec<crate::domain::activity::Run>,
 }

@@ -8003,8 +8003,9 @@ function openSkillsTab(selectName = null) {
 // editor, and calls you make yourself.
 
 // The data both the sidebar section and the keeper tabs read: one load,
-// cached on state, refreshed on `keepers-changed` and at most every 15 s
-// from the session refresh.
+// cached on state, refreshed on `keepers-changed` and from the session
+// refresh — every 2 s while a keeper works (its runs are read from its
+// transcript, so that is how fast its steps appear), else every 15 s.
 let keepersLoading = null;
 let keepersLoadedAt = 0;
 function loadKeepers() {
@@ -8045,8 +8046,16 @@ async function syncKeepersView() {
 /// From the session refresh: repaint from the cache (states follow the
 /// session rows), reloading when the cache is stale.
 function keepersTick() {
-  if (Date.now() - keepersLoadedAt > 15000) syncKeepersView();
+  if (Date.now() - keepersLoadedAt > (keepersWorking() ? KEEPER_LIVE_MS : 15000)) syncKeepersView();
   else paintKeepers();
+}
+
+const KEEPER_LIVE_MS = 2000;
+
+/// Whether a keeper is working now (its session, or its latest run).
+function keepersWorking() {
+  const settings = state.keeperSettings || {};
+  return (state.keeperViews || []).some((v) => keeperCard(v, state.sessions, settings, Date.now()).state.id === "working");
 }
 
 function keepersNeedingYou() {
@@ -8117,8 +8126,9 @@ function renderKeepersList() {
     name.className = "keeper-side-name";
     name.textContent = l.name;
     const sub = document.createElement("span");
-    sub.className = "keeper-side-sub";
+    sub.className = "keeper-side-sub" + (l.state.id === "working" ? " live" : l.state.id === "failed" ? " failed" : "");
     sub.textContent = l.sub;
+    sub.title = l.sub;
     text.append(name, sub);
     row.appendChild(text);
     const badge = AGENT_BADGES[l.agent] || AGENT_BADGES.claude;
@@ -8319,6 +8329,15 @@ function keeperTile(view, card, settings, now) {
   agent.title = badge.title;
   top.appendChild(agent);
   tile.appendChild(top);
+  if (card.run) {
+    const r = card.run;
+    const doing = keeperEl("div", `keeper-tile-run ${r.status}`);
+    doing.appendChild(keeperEl("span", "keeper-tile-run-glyph", r.glyph));
+    const txt = keeperEl("span", "keeper-tile-run-text", r.status === "working" ? r.line : `${r.label} ${r.when.split(" · ")[0]} — ${r.line}`);
+    txt.title = r.status === "working" ? `${r.line} (${r.when})` : `${r.label} ${r.when}\n${r.line}`;
+    doing.appendChild(txt);
+    tile.appendChild(doing);
+  }
   const level = KEEPER_AUTONOMY.find((a) => a.id === autonomyOf(view.keeper));
   const facts = keeperEl("div", "keeper-tile-facts");
   const nw = nextWake(view, now);
@@ -8420,20 +8439,30 @@ function renderKeeperTab(el, id) {
   const now = Date.now();
   const card = keeperCard(view, state.sessions, settings, now);
   const proposals = keeperProposals(state.workflows, id);
-  const sig = JSON.stringify([view, settings, card.state, card.rowId, proposals.map((p) => [p.slug, p.meta.status]), Math.floor(now / 60000)]);
-  if (el._keeperSig === sig || keeperEditing(el)) return;
+  // Runs are left out: the run panel repaints itself (paintKeeperRun), so a
+  // working keeper's steps never rebuild the charter and notebook.
+  const outcomes = (view.runs || []).map((r) => [r.callId, keeperRunStatus(r, keeperRow(state.sessions, id))]);
+  const sig = JSON.stringify([{ ...view, runs: outcomes }, settings, card.state, card.rowId, proposals.map((p) => [p.slug, p.meta.status]), Math.floor(now / 60000)]);
+  if (el._keeperSig === sig || keeperEditing(el)) {
+    paintKeeperRun(el, view);
+    return;
+  }
   el._keeperSig = sig;
   const scroll = el.scrollTop;
   el.classList.add("keeper-page");
   el.innerHTML = "";
   el.appendChild(keeperHero(view, card, settings));
+  el._runBox = keeperEl("section", "keeper-run");
+  el._runBox._sig = null;
+  el.appendChild(el._runBox);
+  paintKeeperRun(el, view);
   el.appendChild(keeperWiringEl(view, card, settings, proposals));
   if (card.hasWebhook) el.appendChild(keeperHookRow(card, settings));
   if ((view.keeper.accepts || []).length) el.appendChild(keeperCliRow(card));
   el.appendChild(keeperTimelineEl(view, now));
   const cols = keeperEl("div", "keeper-cols");
   const feed = keeperEl("div", "keeper-col");
-  feed.appendChild(keeperCallsEl(card));
+  feed.appendChild(keeperCallsEl(card, view, el));
   const started = keeperStartedEl(view);
   if (started) feed.appendChild(started);
   cols.appendChild(feed);
@@ -8661,13 +8690,17 @@ function keeperTimelineEl(view, now) {
   return box;
 }
 
-function keeperCallsEl(card) {
+/// The calls, newest first; a delivered one says how the run it started
+/// went, and a click shows that run in the run panel.
+function keeperCallsEl(card, view, page) {
   const box = keeperEl("div", "keeper-feed");
   const head = keeperEl("div", "keeper-section-head");
   head.appendChild(keeperEl("span", "", "CALLS"));
   head.appendChild(keeperEl("span", "hint", card.pending ? `${card.pending} waiting to be delivered` : card.today));
   box.appendChild(head);
   if (!card.calls.length) box.appendChild(keeperEl("p", "hint", "No calls yet."));
+  const row = keeperRow(state.sessions, card.id);
+  const now = Date.now();
   for (const c of card.calls.slice(0, 30)) {
     const line = keeperEl("div", `keeper-call ${c.state}`);
     line.title = c.title;
@@ -8675,6 +8708,21 @@ function keeperCallsEl(card) {
     const body = keeperEl("div", "keeper-call-body");
     body.appendChild(keeperEl("span", "keeper-call-text", `${c.text}${c.note ? ` — ${c.note}` : ""}`));
     if (c.reply) body.appendChild(keeperEl("span", "keeper-reply" + (c.replyFailed ? " failed" : ""), c.reply));
+    const run = keeperCallRun(view, row, c.id, now);
+    if (run) {
+      const out = keeperEl("span", `keeper-call-run ${run.status}`, `${run.glyph} ${run.label}${run.status === "working" ? "" : ` · ${run.line}`}`);
+      body.appendChild(out);
+      line.classList.add("has-run");
+      line.title = `${c.title}\nClick to see what this run did`;
+      line.onclick = (ev) => {
+        if (ev.target.closest("button")) return;
+        page._runPick = c.id;
+        paintKeeperRun(page, view);
+        page._runBox.scrollIntoView({ block: "nearest", behavior: "smooth" });
+      };
+    } else if (c.state === "sent" && card.agent !== "hermes") {
+      body.appendChild(keeperEl("span", "keeper-call-run none", "no run seen for it"));
+    }
     line.appendChild(body);
     line.appendChild(keeperEl("span", "hint", c.when));
     if (c.cancellable) {
@@ -8689,6 +8737,156 @@ function keeperCallsEl(card) {
   return box;
 }
 
+/// How many steps the run panel shows before *Show all*.
+const KEEPER_RUN_STEPS = 8;
+
+/// The run panel: what the keeper is doing right now, or how its latest run
+/// went — or the run of the call picked in the feed. Model: keeperRunView.
+function paintKeeperRun(page, view) {
+  const box = page._runBox;
+  if (!box) return;
+  const k = view.keeper;
+  const row = keeperRow(state.sessions, k.id);
+  const now = Date.now();
+  const runs = view.runs || [];
+  const picked = page._runPick ? runs.find((r) => r.callId === page._runPick) : null;
+  if (page._runPick && !picked) page._runPick = null;
+  const run = picked || keeperLatestRun(view);
+  const rv = run ? keeperRunView(run, row, view.calls, now) : null;
+  const sig = JSON.stringify([rv && { ...rv, when: "" }, rv && rv.when, !!picked, box._all, k.agent, (view.started || []).length]);
+  if (box._sig === sig) return;
+  box._sig = sig;
+  box.className = `keeper-run ${rv ? rv.status : "none"}`;
+  box.replaceChildren();
+  if (!rv) {
+    const text =
+      (k.agent || "claude") === "hermes"
+        ? "clash cannot follow a Hermes keeper's steps: Hermes keeps no transcript file. Its terminal shows them."
+        : "No run yet. When a call wakes it, this shows what it was asked, each step it takes as it takes it, and how it ended.";
+    box.appendChild(keeperEl("div", "keeper-section-head", "")).appendChild(keeperEl("span", "", "RUN"));
+    box.appendChild(keeperEl("p", "hint keeper-run-empty", text));
+    return;
+  }
+  const head = keeperEl("div", "keeper-run-head");
+  head.appendChild(keeperEl("span", `keeper-run-badge ${rv.status}`, `${rv.glyph} ${rv.label}`));
+  const title = keeperEl("span", "keeper-run-title", picked ? "This run" : rv.status === "working" ? "Now" : "Latest run");
+  head.appendChild(title);
+  head.appendChild(keeperEl("span", "keeper-run-when", rv.when));
+  head.appendChild(keeperEl("span", "spacer"));
+  if (picked) {
+    const back = keeperEl("button", "act-btn small", "Latest run");
+    back.type = "button";
+    back.title = "Back to what it is doing now, or its latest run";
+    back.onclick = () => {
+      page._runPick = null;
+      paintKeeperRun(page, view);
+    };
+    head.appendChild(back);
+  }
+  const sid = (row && row.id) || k.sessionId;
+  if (sid) {
+    const open = keeperEl("button", "act-btn small", rv.status === "working" ? "Watch its terminal" : "Open session");
+    open.type = "button";
+    open.title = "Attach to its terminal (resumes it if it sleeps)";
+    open.onclick = () => openSession(sid);
+    head.appendChild(open);
+  }
+  box.appendChild(head);
+
+  const asked = keeperEl("div", "keeper-run-asked");
+  asked.appendChild(keeperEl("span", "keeper-run-k", `Woken by ${rv.woke}`));
+  const q = keeperEl("span", "keeper-run-q", rv.asked);
+  q.title = rv.asked;
+  asked.appendChild(q);
+  box.appendChild(asked);
+
+  if (rv.status === "working") {
+    const nowEl = keeperEl("div", "keeper-run-now");
+    nowEl.appendChild(keeperEl("span", "keeper-run-spin"));
+    const t = keeperEl("div", "keeper-run-now-text");
+    t.appendChild(keeperEl("b", "", rv.line));
+    if (rv.current && rv.current.detail) t.appendChild(keeperEl("span", "hint", rv.current.detail));
+    nowEl.appendChild(t);
+    box.appendChild(nowEl);
+  } else if (rv.status === "failed") {
+    const err = keeperEl("div", "keeper-run-error");
+    err.appendChild(keeperEl("b", "", rv.error || "It could not go on"));
+    err.appendChild(keeperEl("span", "hint", rv.hint));
+    box.appendChild(err);
+  } else if (rv.status === "stopped") {
+    box.appendChild(keeperEl("div", "keeper-run-error stopped", "Stopped before it finished — its session ended or you interrupted it."));
+  }
+
+  const cols = keeperEl("div", "keeper-run-cols");
+  // Steps, the newest last; the current one pulses.
+  const left = keeperEl("div", "keeper-run-col");
+  const shown = box._all ? rv.steps : rv.steps.slice(-KEEPER_RUN_STEPS);
+  const hidden = rv.skipped + rv.steps.length - shown.length;
+  left.appendChild(keeperEl("div", "keeper-run-sub", rv.steps.length ? `WHAT IT DID · ${rv.tools} tool call${rv.tools === 1 ? "" : "s"}` : "WHAT IT DID"));
+  if (hidden > 0) {
+    const more = keeperEl("button", "keeper-run-more", box._all ? "Show fewer" : `Show ${rv.steps.length - shown.length > 0 ? `all ${rv.steps.length}` : "all"} steps${rv.skipped ? ` (${rv.skipped} older not kept)` : ""}`);
+    more.type = "button";
+    more.onclick = () => {
+      box._all = !box._all;
+      paintKeeperRun(page, view);
+    };
+    left.appendChild(more);
+  }
+  const list = keeperEl("ol", "keeper-steps");
+  for (const st of shown) {
+    const li = keeperEl("li", `keeper-step ${st.kind}${st.current ? " current" : ""}${st.failed ? " failed" : ""}`);
+    li.appendChild(keeperEl("span", "keeper-step-dot"));
+    const text = keeperEl("span", "keeper-step-text", st.text);
+    text.title = [st.text, st.detail, st.failed ? "This step failed" : ""].filter(Boolean).join("\n");
+    li.appendChild(text);
+    li.appendChild(keeperEl("span", "keeper-step-at", st.offset));
+    list.appendChild(li);
+  }
+  if (!shown.length) list.appendChild(keeperEl("li", "keeper-step none hint", rv.status === "working" ? "Reading its call…" : "It took no step."));
+  left.appendChild(list);
+  cols.appendChild(left);
+
+  const right = keeperEl("div", "keeper-run-col");
+  if (rv.todos.length) {
+    right.appendChild(keeperEl("div", "keeper-run-sub", `ITS PLAN · ${rv.plan}`));
+    const plan = keeperEl("ul", "keeper-plan");
+    for (const t of rv.todos) plan.appendChild(keeperEl("li", `keeper-todo ${t.state}`, t.text));
+    right.appendChild(plan);
+  }
+  if (rv.answer) {
+    right.appendChild(keeperEl("div", "keeper-run-sub", "ITS ANSWER"));
+    const ans = keeperEl("div", "keeper-run-answer wf-md");
+    renderMarkdown(ans, rv.answer);
+    right.appendChild(ans);
+  }
+  const outcome = keeperEl("div", "keeper-run-facts");
+  if (k.mayStart || rv.started.length) {
+    const startedLine = keeperEl("div", "keeper-run-fact");
+    startedLine.appendChild(keeperEl("span", "keeper-run-k", "Sessions it started"));
+    if (!rv.started.length) startedLine.appendChild(keeperEl("span", "hint", rv.status === "working" ? "none so far" : "none this run"));
+    for (const name of rv.started) {
+      const st = (view.started || []).find((x) => x.name === name);
+      const chip = keeperEl("button", "keeper-run-chip", name);
+      chip.type = "button";
+      chip.disabled = !st;
+      chip.title = st ? "Open it" : "clash has not started it yet (or refused: the day's starts are used up)";
+      if (st) chip.onclick = () => openSession(st.sid);
+      startedLine.appendChild(chip);
+    }
+    outcome.appendChild(startedLine);
+  }
+  if (rv.files.length) {
+    const files = keeperEl("div", "keeper-run-fact");
+    files.appendChild(keeperEl("span", "keeper-run-k", "Files it changed"));
+    for (const f of rv.files.slice(0, 12)) files.appendChild(keeperEl("span", "keeper-run-chip file", f));
+    outcome.appendChild(files);
+  }
+  if (outcome.children.length) right.appendChild(outcome);
+  if (right.children.length) cols.appendChild(right);
+  else cols.classList.add("single");
+  box.appendChild(cols);
+}
+
 /// The sessions this keeper started, newest first, each openable.
 function keeperStartedEl(view) {
   const list = view.started || [];
@@ -8698,7 +8896,14 @@ function keeperStartedEl(view) {
   head.appendChild(keeperEl("span", "", "SESSIONS IT STARTED"));
   head.appendChild(keeperEl("span", "hint", `${view.startsToday || 0} today`));
   box.appendChild(head);
-  if (!list.length) box.appendChild(keeperEl("p", "hint", "None yet."));
+  if (!list.length)
+    box.appendChild(
+      keeperEl(
+        "p",
+        "hint",
+        "None yet. A session it asks clash to start appears here, and in its run's step list as it asks."
+      )
+    );
   for (const st of list.slice(0, 10)) {
     const live = (state.sessions || []).find((s) => s.id === st.sid);
     const line = keeperEl("div", "keeper-call");

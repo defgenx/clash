@@ -1,3 +1,5 @@
+/// A keeper's runs from its transcripts (docs/keepers.md → Following a keeper).
+pub mod activity;
 pub mod agent;
 pub mod app;
 pub mod clipboard;

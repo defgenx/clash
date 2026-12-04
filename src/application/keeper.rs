@@ -1185,9 +1185,11 @@ pub struct KeeperRow {
     pub daily_limit: u32,
     /// When its first scheduled wake fires next (`09:00`, `Mon 09:00`).
     pub next: String,
-    /// The newest call: `source · reason`, and when.
-    pub last: String,
-    pub last_at: i64,
+    /// What it is doing now, or how its latest run went
+    /// (`application::activity::run_line`), with a glyph; empty before any.
+    pub now: String,
+    /// When that run started or ended (0 while it works or before any).
+    pub now_at: i64,
 }
 
 pub fn keeper_rows(
@@ -1210,11 +1212,27 @@ pub fn keeper_rows(
                 .or(mine.first())
                 .map(|s| (s.is_running, s.status));
             let pending = v.calls.iter().any(|c| c.state == CallState::Pending);
-            let last = v.calls.first();
+            let running = row.is_some_and(|(r, _)| r);
+            let run = v.runs.last();
+            let status = run.map(|r| crate::application::activity::run_status(r, running));
+            let (now, now_at) = match (run, status) {
+                (Some(r), Some(st)) => {
+                    let glyph = match st {
+                        "working" => "◐",
+                        "finished" => "✓",
+                        "failed" => "✗",
+                        _ => "■",
+                    };
+                    let line = crate::application::activity::run_line(r, running);
+                    let at = if st == "working" { 0 } else { r.ended_at };
+                    (format!("{glyph} {st} · {line}"), at)
+                }
+                _ => (String::new(), 0),
+            };
             KeeperRow {
                 id: k.id.clone(),
                 name: k.name.clone(),
-                state: state_label(enabled, k.paused, pending, row),
+                state: state_label(enabled, k.paused, pending, row, status),
                 agent: AgentKind::parse(&k.agent).as_str().to_string(),
                 wakes: if v.wakes.is_empty() {
                     "when called".to_string()
@@ -1232,28 +1250,24 @@ pub fn keeper_rows(
                     .iter()
                     .find_map(|w| v.next.get(&w.id).cloned())
                     .unwrap_or_default(),
-                last: last
-                    .map(|c| {
-                        if c.reason.is_empty() {
-                            c.source.clone()
-                        } else {
-                            format!("{} · {}", c.source, c.reason)
-                        }
-                    })
-                    .unwrap_or_default(),
-                last_at: last.map(|c| c.at).unwrap_or(0),
+                now,
+                now_at,
             }
         })
         .collect()
 }
 
 /// Where a keeper stands, in words — the same rule as `keeperState` in
-/// `gui/dist/keepers.js`. `row` is its session's `(is_running, status)`.
+/// `gui/dist/keepers.js`. `row` is its session's `(is_running, status)`,
+/// `run` its latest run's `application::activity::run_status`: a turn can
+/// be silent and still going, and a keeper at its prompt has finished,
+/// failed or been stopped — never just "idle".
 pub fn state_label(
     enabled: bool,
     paused: bool,
     pending: bool,
     row: Option<(bool, SessionStatus)>,
+    run: Option<&str>,
 ) -> &'static str {
     if !enabled {
         return "keepers are off";
@@ -1263,8 +1277,13 @@ pub fn state_label(
     }
     match row {
         Some((true, SessionStatus::Prompting)) => "waiting for you",
-        Some((true, SessionStatus::Waiting)) if pending => "call due",
-        Some((true, SessionStatus::Waiting)) => "awake, idle",
+        Some((true, SessionStatus::Waiting)) if run != Some("working") => match run {
+            _ if pending => "call due",
+            Some("finished") => "finished",
+            Some("failed") => "failed",
+            Some("stopped") => "stopped",
+            _ => "awake, idle",
+        },
         Some((true, _)) => "working",
         _ if pending => "waking up",
         _ => "asleep",
@@ -2124,32 +2143,54 @@ mod tests {
     #[test]
     fn a_keeper_state_reads_like_the_desktop_card() {
         use SessionStatus::*;
-        assert_eq!(state_label(false, false, true, None), "keepers are off");
         assert_eq!(
-            state_label(true, true, true, Some((true, Waiting))),
+            state_label(false, false, true, None, None),
+            "keepers are off"
+        );
+        assert_eq!(
+            state_label(true, true, true, Some((true, Waiting)), None),
             "paused"
         );
-        assert_eq!(state_label(true, false, false, None), "asleep");
-        assert_eq!(state_label(true, false, true, None), "waking up");
+        assert_eq!(state_label(true, false, false, None, None), "asleep");
+        assert_eq!(state_label(true, false, true, None, None), "waking up");
         assert_eq!(
-            state_label(true, false, true, Some((true, Waiting))),
+            state_label(true, false, true, Some((true, Waiting)), None),
             "call due"
         );
         assert_eq!(
-            state_label(true, false, false, Some((true, Waiting))),
+            state_label(true, false, false, Some((true, Waiting)), None),
             "awake, idle"
         );
         assert_eq!(
-            state_label(true, false, false, Some((true, Prompting))),
+            state_label(true, false, false, Some((true, Prompting)), None),
             "waiting for you"
         );
         assert_eq!(
-            state_label(true, false, false, Some((true, Thinking))),
+            state_label(true, false, false, Some((true, Thinking)), None),
             "working"
         );
         assert_eq!(
-            state_label(true, false, false, Some((false, Thinking))),
+            state_label(true, false, false, Some((false, Thinking)), None),
             "asleep"
+        );
+        // Its latest run says how it ended; a silent turn is still working.
+        let w = Some((true, Waiting));
+        assert_eq!(
+            state_label(true, false, false, w, Some("finished")),
+            "finished"
+        );
+        assert_eq!(state_label(true, false, false, w, Some("failed")), "failed");
+        assert_eq!(
+            state_label(true, false, false, w, Some("stopped")),
+            "stopped"
+        );
+        assert_eq!(
+            state_label(true, false, false, w, Some("working")),
+            "working"
+        );
+        assert_eq!(
+            state_label(true, false, true, w, Some("finished")),
+            "call due"
         );
     }
 

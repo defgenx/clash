@@ -175,9 +175,10 @@ an expand/collapse caret. The GUI renders the same tree
 
 Reach the Keepers view with `:keepers` (also `:keeper`). Each row is a
 [keeper](keepers.md): its state, wakes, calls today, next scheduled wake and
-last call. `Enter` opens its details: its autonomy and what it becomes on
-its agent, who may call it, whether it may tell or start sessions, its
-wakes and recent calls.
+what it is doing now or how its last run went. `Enter` opens its details:
+its autonomy and what it becomes on its agent, who may call it, whether it
+may tell or start sessions, its latest run (steps, plan, answer), its wakes
+and recent calls.
 
 | Key | Action |
 |-----|--------|

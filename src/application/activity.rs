@@ -1,0 +1,1019 @@
+//! A session's runs from its transcript lines — what each prompt led to, in
+//! words — and which keeper call each run answers. Pure: the IO is
+//! `infrastructure::activity`. Contract: `docs/keepers.md` → *Following a
+//! keeper*.
+
+use crate::domain::activity::{Run, RunEnd, Step, Todo};
+use crate::domain::keeper::{Call, CallState};
+use serde_json::Value;
+
+/// Steps kept per run (the newest); older ones are counted in `skipped`.
+pub const MAX_STEPS: usize = 80;
+/// Runs kept per session (the newest).
+pub const MAX_RUNS: usize = 12;
+const MAX_ANSWER: usize = 4000;
+const MAX_PROMPT: usize = 1200;
+const MAX_WHAT: usize = 160;
+const MAX_FILES: usize = 30;
+
+/// Where paths are shortened from: the keeper's folder, the folder it works
+/// in, and the user's home (`~`).
+#[derive(Debug, Clone, Copy, Default)]
+pub struct Roots<'a> {
+    pub home: &'a str,
+    pub cwd: &'a str,
+    pub user: &'a str,
+}
+
+/// Every run in `lines`, oldest first. Claude Code (`type: user|assistant`)
+/// and OMP (`type: message`) transcripts both read; anything else is skipped.
+pub fn parse_runs<'a>(lines: impl IntoIterator<Item = &'a str>, roots: &Roots) -> Vec<Run> {
+    let mut runs: Vec<Run> = Vec::new();
+    // Tool call id → (run index, step index), to mark a failed result.
+    let mut calls: Vec<(String, usize, usize)> = Vec::new();
+    for line in lines {
+        let Ok(v) = serde_json::from_str::<Value>(line) else {
+            continue;
+        };
+        let kind = v.get("type").and_then(Value::as_str).unwrap_or("");
+        let Some(msg) = v.get("message") else {
+            continue;
+        };
+        let role = match kind {
+            "user" | "assistant" => kind,
+            "message" => msg.get("role").and_then(Value::as_str).unwrap_or(""),
+            _ => continue,
+        };
+        if v.get("isSidechain").and_then(Value::as_bool) == Some(true) {
+            continue;
+        }
+        let at = stamp(&v).or_else(|| stamp(msg)).unwrap_or(0);
+        let content = msg.get("content").unwrap_or(&Value::Null);
+        match role {
+            "user" => {
+                if v.get("isMeta").and_then(Value::as_bool) == Some(true) {
+                    continue;
+                }
+                let mut results = false;
+                if let Some(items) = content.as_array() {
+                    for it in items {
+                        if it.get("type").and_then(Value::as_str) == Some("tool_result") {
+                            results = true;
+                            if it.get("is_error").and_then(Value::as_bool) == Some(true) {
+                                let id =
+                                    it.get("tool_use_id").and_then(Value::as_str).unwrap_or("");
+                                mark_failed(&mut runs, &calls, id);
+                            }
+                        }
+                    }
+                }
+                if results {
+                    touch(&mut runs, at);
+                    continue;
+                }
+                let text = text_of(content);
+                if let Some(end) = interruption(&text) {
+                    if let Some(r) = runs.last_mut() {
+                        r.end = end;
+                        r.ended_at = at.max(r.ended_at);
+                    }
+                    continue;
+                }
+                let prompt = clean_prompt(&text);
+                if prompt.is_empty() || is_noise(&prompt) {
+                    continue;
+                }
+                runs.push(Run {
+                    started_at: at,
+                    ended_at: at,
+                    prompt: clip(&prompt, MAX_PROMPT),
+                    ..Default::default()
+                });
+            }
+            "toolResult" => {
+                if msg.get("isError").and_then(Value::as_bool) == Some(true) {
+                    let id = msg.get("toolCallId").and_then(Value::as_str).unwrap_or("");
+                    mark_failed(&mut runs, &calls, id);
+                }
+                touch(&mut runs, at);
+            }
+            "assistant" => {
+                let Some(ri) = runs.len().checked_sub(1) else {
+                    continue;
+                };
+                let run = &mut runs[ri];
+                run.ended_at = at.max(run.ended_at);
+                if v.get("isApiErrorMessage").and_then(Value::as_bool) == Some(true) {
+                    run.end = RunEnd::Failed;
+                    run.error = v
+                        .pointer("/apiErrorParams/plan_limit_line")
+                        .and_then(Value::as_str)
+                        .map(str::to_string)
+                        .unwrap_or_else(|| first_line(&text_of(content)));
+                    continue;
+                }
+                for it in content.as_array().into_iter().flatten() {
+                    match it.get("type").and_then(Value::as_str).unwrap_or("") {
+                        "text" => {
+                            let t = it.get("text").and_then(Value::as_str).unwrap_or("").trim();
+                            if t.is_empty() {
+                                continue;
+                            }
+                            run.answer = clip(t, MAX_ANSWER);
+                            push_step(
+                                run,
+                                Step {
+                                    at,
+                                    kind: "say".into(),
+                                    doing: "Writing".into(),
+                                    done: "Said".into(),
+                                    what: clip(&first_line(t), MAX_WHAT),
+                                    ..Default::default()
+                                },
+                            );
+                        }
+                        "tool_use" | "toolCall" => {
+                            let name = it.get("name").and_then(Value::as_str).unwrap_or("");
+                            let input = it
+                                .get("input")
+                                .or_else(|| it.get("arguments"))
+                                .unwrap_or(&Value::Null);
+                            let id = it
+                                .get("id")
+                                .and_then(Value::as_str)
+                                .unwrap_or("")
+                                .to_string();
+                            run.tools += 1;
+                            track(run, name, input, roots);
+                            let step = describe(name, input, roots, at);
+                            push_step(run, step);
+                            let si = run.steps.len() - 1;
+                            calls.retain(|(_, r, _)| *r == ri);
+                            calls.push((id, ri, si));
+                        }
+                        _ => {}
+                    }
+                }
+                // Each stop reason says whether the turn is over.
+                let stop = msg
+                    .get("stop_reason")
+                    .or_else(|| msg.get("stopReason"))
+                    .and_then(Value::as_str)
+                    .unwrap_or("");
+                run.end = match stop {
+                    "end_turn" | "stop_sequence" | "stop" | "max_tokens" | "length" => {
+                        RunEnd::Finished
+                    }
+                    "error" => {
+                        run.error = msg
+                            .get("errorMessage")
+                            .and_then(Value::as_str)
+                            .map(first_line)
+                            .unwrap_or_else(|| "the agent reported an error".into());
+                        RunEnd::Failed
+                    }
+                    "aborted" => RunEnd::Stopped,
+                    _ => RunEnd::Working,
+                };
+            }
+            _ => {}
+        }
+    }
+    runs
+}
+
+/// The newest runs only, oldest first.
+pub fn newest(mut runs: Vec<Run>) -> Vec<Run> {
+    runs.sort_by_key(|r| r.started_at);
+    let drop = runs.len().saturating_sub(MAX_RUNS);
+    runs.drain(..drop);
+    runs
+}
+
+/// How far a run may start before its call is marked sent: a sleeping
+/// keeper's prompt is its launch, a moment before the call is recorded.
+const CALL_SLACK_MS: i64 = 30_000;
+
+/// Pair each delivered call with the run it started: the first run (oldest
+/// first) carrying clash's call header that began no earlier than
+/// [`CALL_SLACK_MS`] before the call was sent and before the next call was —
+/// so a call whose agent never started claims nothing.
+pub fn match_calls(runs: &mut [Run], calls: &[Call]) {
+    let mut sent: Vec<&Call> = calls
+        .iter()
+        .filter(|c| c.state == CallState::Sent && c.sent_at > 0)
+        .collect();
+    sent.sort_by_key(|c| c.sent_at);
+    let mut order: Vec<usize> = (0..runs.len())
+        .filter(|&i| runs[i].prompt.contains("[clash keeper call"))
+        .collect();
+    order.sort_by_key(|&i| runs[i].started_at);
+    let mut next = 0;
+    for (n, c) in sent.iter().enumerate() {
+        let until = sent.get(n + 1).map(|d| d.sent_at - CALL_SLACK_MS);
+        while next < order.len() {
+            let at = runs[order[next]].started_at;
+            if at + CALL_SLACK_MS < c.sent_at {
+                next += 1; // older than this call: nobody's
+                continue;
+            }
+            if until.is_some_and(|u| at >= u) {
+                break; // the next call's
+            }
+            runs[order[next]].call_id = c.id.clone();
+            next += 1;
+            break;
+        }
+    }
+}
+
+/// A run's standing in one word, its session's liveness included: a
+/// working run whose session is gone stopped. The same rule as
+/// `keeperRunStatus` in `gui/dist/keepers.js`.
+pub fn run_status(run: &Run, session_running: bool) -> &'static str {
+    match run.end {
+        RunEnd::Working if !session_running => "stopped",
+        RunEnd::Working => "working",
+        RunEnd::Finished => "finished",
+        RunEnd::Failed => "failed",
+        RunEnd::Stopped => "stopped",
+    }
+}
+
+/// A run in one line: what it is doing or how it ended.
+pub fn run_line(run: &Run, session_running: bool) -> String {
+    match run_status(run, session_running) {
+        "working" => run
+            .steps
+            .last()
+            .map(|s| format!("{} {}", s.doing, s.what).trim().to_string())
+            .unwrap_or_else(|| "Starting".into()),
+        "finished" => plain_line(&run.answer),
+        "failed" => run.error.clone(),
+        _ => "stopped before it finished".into(),
+    }
+}
+
+// ── Steps in words ──────────────────────────────────────────────
+
+/// A tool call as a sentence: Claude Code's tools by name, OMP's in lower
+/// case, MCP tools by server and tool; anything else by its name.
+fn describe(name: &str, input: &Value, roots: &Roots, at: i64) -> Step {
+    let s = |k: &str| {
+        input
+            .get(k)
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .trim()
+            .to_string()
+    };
+    let path = || {
+        let p = s("file_path");
+        let p = if p.is_empty() { s("path") } else { p };
+        if p.is_empty() {
+            s("notebook_path")
+        } else {
+            p
+        }
+    };
+    let step = |kind: &str, doing: &str, done: &str, what: String, detail: String| Step {
+        at,
+        kind: kind.into(),
+        doing: doing.into(),
+        done: done.into(),
+        what: clip(&what, MAX_WHAT),
+        detail: clip(&detail, 400),
+        failed: false,
+    };
+    let lower = name.to_ascii_lowercase();
+    match lower.as_str() {
+        "bash" | "shell" | "exec" => {
+            let cmd = first_line(&s("command"));
+            let about = {
+                let d = s("description");
+                if d.is_empty() {
+                    s("i")
+                } else {
+                    d
+                }
+            };
+            step("tool", "Running", "Ran", format!("`{cmd}`"), about)
+        }
+        "read" | "view" => step(
+            "tool",
+            "Reading",
+            "Read",
+            short(&path(), roots),
+            String::new(),
+        ),
+        "write" | "create" => write_step(&path(), input, roots, at),
+        "edit" | "multiedit" | "notebookedit" | "apply_patch" | "patch" => step(
+            "tool",
+            "Editing",
+            "Edited",
+            short(&path(), roots),
+            String::new(),
+        ),
+        "grep" | "search" | "rg" => {
+            let p = s("pattern");
+            step(
+                "tool",
+                "Searching for",
+                "Searched for",
+                format!("\"{p}\""),
+                short(&path(), roots),
+            )
+        }
+        "glob" | "find" | "ls" | "list" => {
+            let p = {
+                let g = s("pattern");
+                if g.is_empty() {
+                    path()
+                } else {
+                    g
+                }
+            };
+            step("tool", "Listing", "Listed", short(&p, roots), String::new())
+        }
+        "webfetch" | "fetch" => step("tool", "Fetching", "Fetched", s("url"), String::new()),
+        "websearch" | "web_search" => step(
+            "tool",
+            "Searching the web for",
+            "Searched the web for",
+            format!("\"{}\"", s("query")),
+            String::new(),
+        ),
+        "task" | "agent" => {
+            let what = {
+                let d = s("description");
+                if d.is_empty() {
+                    first_line(&s("prompt"))
+                } else {
+                    d
+                }
+            };
+            step(
+                "tool",
+                "Asking a subagent to",
+                "Asked a subagent to",
+                what,
+                clip(&s("prompt"), 400),
+            )
+        }
+        "todowrite" | "todo" | "taskcreate" | "taskupdate" => step(
+            "tool",
+            "Updating",
+            "Updated",
+            "its plan".into(),
+            String::new(),
+        ),
+        "skill" => step(
+            "tool",
+            "Using",
+            "Used",
+            format!("the {} skill", s("skill")),
+            String::new(),
+        ),
+        "askuserquestion" | "ask" => {
+            let q = input
+                .pointer("/questions/0/question")
+                .and_then(Value::as_str)
+                .map(str::to_string)
+                .unwrap_or_else(|| s("question"));
+            step("ask", "Asking you", "Asked you", q, String::new())
+        }
+        _ => {
+            if let Some(rest) = name.strip_prefix("mcp__") {
+                let (server, tool) = rest.split_once("__").unwrap_or((rest, ""));
+                let server = server.rsplit('_').next().unwrap_or(server);
+                step(
+                    "tool",
+                    "Calling",
+                    "Called",
+                    format!("{server} · {}", tool.replace(['_', '-'], " ")),
+                    String::new(),
+                )
+            } else {
+                step("tool", "Using", "Used", name.to_string(), String::new())
+            }
+        }
+    }
+}
+
+/// A write is described by where it lands: clash's outbox is how a keeper
+/// asks clash for something, and the notebook is its memory.
+fn write_step(path: &str, input: &Value, roots: &Roots, at: i64) -> Step {
+    let rel = short(path, roots);
+    let content = input.get("content").and_then(Value::as_str).unwrap_or("");
+    let field = |k: &str| {
+        serde_json::from_str::<Value>(content)
+            .ok()
+            .and_then(|v| v.get(k).and_then(Value::as_str).map(str::to_string))
+            .unwrap_or_default()
+    };
+    let (kind, doing, done, what) = if rel.starts_with("outbox/start/") {
+        ("start", "Asking clash to start", "Asked clash to start", {
+            let n = field("name");
+            if n.is_empty() {
+                "a session".to_string()
+            } else {
+                n
+            }
+        })
+    } else if rel.starts_with("outbox/items/") {
+        (
+            "tool",
+            "Proposing",
+            "Proposed",
+            format!("a workflow item: {}", field("title")),
+        )
+    } else if rel.starts_with("outbox/tell/") {
+        (
+            "tool",
+            "Asking clash to message",
+            "Asked clash to message",
+            "a session".to_string(),
+        )
+    } else if rel.starts_with("outbox/") {
+        ("tool", "Writing", "Wrote", "its reply".to_string())
+    } else if rel == "notebook.md" {
+        ("tool", "Updating", "Updated", "its notebook".to_string())
+    } else {
+        ("tool", "Writing", "Wrote", rel.clone())
+    };
+    Step {
+        at,
+        kind: kind.into(),
+        doing: doing.into(),
+        done: done.into(),
+        what: clip(&what, MAX_WHAT),
+        detail: String::new(),
+        failed: false,
+    }
+}
+
+/// Files written, sessions asked for, and the plan, as a tool call changes
+/// them.
+fn track(run: &mut Run, name: &str, input: &Value, roots: &Roots) {
+    let s = |k: &str| {
+        input
+            .get(k)
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_string()
+    };
+    match name.to_ascii_lowercase().as_str() {
+        "write" | "create" | "edit" | "multiedit" | "notebookedit" => {
+            let p = {
+                let f = s("file_path");
+                if f.is_empty() {
+                    s("path")
+                } else {
+                    f
+                }
+            };
+            let rel = short(&p, roots);
+            if rel.starts_with("outbox/start/") {
+                let name = serde_json::from_str::<Value>(&s("content"))
+                    .ok()
+                    .and_then(|v| v.get("name").and_then(Value::as_str).map(str::to_string))
+                    .unwrap_or_else(|| "a session".into());
+                run.started.push(name);
+            }
+            if !rel.is_empty() && !run.files.contains(&rel) && run.files.len() < MAX_FILES {
+                run.files.push(rel);
+            }
+        }
+        "todowrite" => {
+            run.todos = input
+                .get("todos")
+                .and_then(Value::as_array)
+                .into_iter()
+                .flatten()
+                .map(|t| Todo {
+                    text: t
+                        .get("content")
+                        .and_then(Value::as_str)
+                        .unwrap_or("")
+                        .to_string(),
+                    state: todo_state(t.get("status").and_then(Value::as_str).unwrap_or("")),
+                })
+                .collect();
+        }
+        "taskcreate" => run.todos.push(Todo {
+            text: s("subject"),
+            state: "pending".into(),
+        }),
+        "taskupdate" => {
+            let idx = s("taskId")
+                .parse::<usize>()
+                .ok()
+                .and_then(|n| n.checked_sub(1));
+            if let Some(t) = idx.and_then(|i| run.todos.get_mut(i)) {
+                let st = s("status");
+                if !st.is_empty() {
+                    t.state = todo_state(&st);
+                }
+            }
+        }
+        _ => {}
+    }
+}
+
+fn todo_state(s: &str) -> String {
+    match s {
+        "completed" | "done" => "done",
+        "in_progress" | "in-progress" => "in-progress",
+        _ => "pending",
+    }
+    .into()
+}
+
+// ── Helpers ─────────────────────────────────────────────────────
+
+fn push_step(run: &mut Run, step: Step) {
+    run.steps.push(step);
+    if run.steps.len() > MAX_STEPS {
+        run.steps.remove(0);
+        run.skipped += 1;
+    }
+}
+
+fn touch(runs: &mut [Run], at: i64) {
+    if let Some(r) = runs.last_mut() {
+        r.ended_at = at.max(r.ended_at);
+    }
+}
+
+fn mark_failed(runs: &mut [Run], calls: &[(String, usize, usize)], id: &str) {
+    if id.is_empty() {
+        return;
+    }
+    if let Some((_, r, s)) = calls.iter().find(|(c, _, _)| c == id) {
+        if let Some(step) = runs.get_mut(*r).and_then(|run| run.steps.get_mut(*s)) {
+            step.failed = true;
+        }
+    }
+}
+
+/// Epoch millis from `timestamp`: an RFC 3339 string or a number.
+fn stamp(v: &Value) -> Option<i64> {
+    match v.get("timestamp")? {
+        Value::String(s) => chrono::DateTime::parse_from_rfc3339(s)
+            .ok()
+            .map(|d| d.timestamp_millis()),
+        Value::Number(n) => n.as_i64(),
+        _ => None,
+    }
+}
+
+/// The text of a message's content: a string, or its `text` items joined.
+fn text_of(content: &Value) -> String {
+    match content {
+        Value::String(s) => s.clone(),
+        Value::Array(items) => items
+            .iter()
+            .filter(|i| i.get("type").and_then(Value::as_str) == Some("text"))
+            .filter_map(|i| i.get("text").and_then(Value::as_str))
+            .collect::<Vec<_>>()
+            .join("\n"),
+        _ => String::new(),
+    }
+}
+
+/// An interruption marker ends the run it interrupts.
+fn interruption(text: &str) -> Option<RunEnd> {
+    text.trim_start()
+        .starts_with("[Request interrupted")
+        .then_some(RunEnd::Stopped)
+}
+
+/// What Claude Code writes as a user line that nobody typed: slash-command
+/// echoes and their output.
+fn is_noise(text: &str) -> bool {
+    [
+        "<command-name>",
+        "<local-command",
+        "<command-message>",
+        "Caveat: The messages below",
+    ]
+    .iter()
+    .any(|p| text.starts_with(p))
+}
+
+/// A prompt without the wrapper a bracketed paste is recorded in.
+fn clean_prompt(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(i) = rest.find("<pasted_content") {
+        out.push_str(&rest[..i]);
+        rest = &rest[i..];
+        rest = rest.find('>').map_or("", |j| &rest[j + 1..]);
+    }
+    out.push_str(rest);
+    out.replace("</pasted_content>", "").trim().to_string()
+}
+
+/// A path for reading: inside the keeper's folder relative to it, inside its
+/// working folder relative to that, else with `~` for the user's home.
+fn short(path: &str, roots: &Roots) -> String {
+    for root in [roots.home, roots.cwd] {
+        if root.is_empty() {
+            continue;
+        }
+        if let Some(rest) = path.strip_prefix(root).and_then(|r| r.strip_prefix('/')) {
+            return rest.to_string();
+        }
+    }
+    if !roots.user.is_empty() {
+        if let Some(rest) = path.strip_prefix(roots.user) {
+            return format!("~{rest}");
+        }
+    }
+    path.to_string()
+}
+
+/// An answer's first line as plain words: no emphasis, heading or list
+/// marks — `plainLine` in `gui/dist/keepers.js`.
+pub fn plain_line(s: &str) -> String {
+    let line = first_line(s);
+    let mut rest = line.as_str();
+    for mark in ["#", "-", "*", "+"] {
+        if let Some(r) = rest.strip_prefix(mark) {
+            let r = r.trim_start_matches('#');
+            if r.starts_with(' ') {
+                rest = r.trim_start();
+                break;
+            }
+        }
+    }
+    let digits = rest.chars().take_while(char::is_ascii_digit).count();
+    if digits > 0 && rest[digits..].starts_with(". ") {
+        rest = rest[digits + 2..].trim_start();
+    }
+    rest.replace("**", "").replace("__", "").trim().to_string()
+}
+
+fn first_line(s: &str) -> String {
+    s.trim().lines().next().unwrap_or("").trim().to_string()
+}
+
+fn clip(s: &str, max: usize) -> String {
+    if s.chars().count() <= max {
+        return s.to_string();
+    }
+    let mut out: String = s.chars().take(max.saturating_sub(1)).collect();
+    out.push('…');
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const HOME: &str = "/u/.claude/clash/keepers/rr";
+    fn roots() -> Roots<'static> {
+        Roots {
+            home: HOME,
+            cwd: "/u/work",
+            user: "/u",
+        }
+    }
+    fn parse(lines: &[String]) -> Vec<Run> {
+        parse_runs(lines.iter().map(String::as_str), &roots())
+    }
+    fn user(at: &str, text: &str) -> String {
+        serde_json::json!({"type":"user","timestamp":at,"message":{"role":"user","content":text}})
+            .to_string()
+    }
+    fn tool(at: &str, id: &str, name: &str, input: Value) -> String {
+        serde_json::json!({"type":"assistant","timestamp":at,"message":{"role":"assistant","stop_reason":"tool_use",
+            "content":[{"type":"tool_use","id":id,"name":name,"input":input}]}})
+        .to_string()
+    }
+    fn result(at: &str, id: &str, error: bool) -> String {
+        serde_json::json!({"type":"user","timestamp":at,"message":{"role":"user",
+            "content":[{"type":"tool_result","tool_use_id":id,"is_error":error,"content":"x"}]}})
+        .to_string()
+    }
+    fn say(at: &str, text: &str, stop: &str) -> String {
+        serde_json::json!({"type":"assistant","timestamp":at,"message":{"role":"assistant","stop_reason":stop,
+            "content":[{"type":"text","text":text}]}})
+        .to_string()
+    }
+
+    #[test]
+    fn a_keeper_run_reads_as_steps_in_words_and_ends_finished() {
+        let lines = vec![
+            user("2026-12-04T19:55:31Z", "<pasted_content id=\"9\">[clash keeper call · schedule · Fri 20:55] Run the sweep.</pasted_content>"),
+            tool("2026-12-04T19:55:34Z", "a", "Read", serde_json::json!({"file_path": format!("{HOME}/charter.md")})),
+            result("2026-12-04T19:55:34Z", "a", false),
+            tool("2026-12-04T19:55:36Z", "b", "Bash", serde_json::json!({"command":"gh search prs \"x\" --json url\nmore","description":"Find PRs"})),
+            result("2026-12-04T19:55:40Z", "b", true),
+            tool("2026-12-04T19:55:41Z", "c", "Write", serde_json::json!({"file_path": format!("{HOME}/outbox/start/o-r-1.json"),
+                "content": "{\"name\":\"Review r#1\",\"cwd\":\"/u/work/r\"}"})),
+            result("2026-12-04T19:55:42Z", "c", false),
+            tool("2026-12-04T19:55:43Z", "d", "Write", serde_json::json!({"file_path": format!("{HOME}/notebook.md"),"content":"# N"})),
+            result("2026-12-04T19:55:44Z", "d", false),
+            say("2026-12-04T19:55:52Z", "Started one review.\nDetails…", "end_turn"),
+        ];
+        let runs = parse(&lines);
+        assert_eq!(runs.len(), 1);
+        let r = &runs[0];
+        assert_eq!(
+            r.prompt, "[clash keeper call · schedule · Fri 20:55] Run the sweep.",
+            "the paste wrapper is gone"
+        );
+        assert_eq!(r.end, RunEnd::Finished);
+        assert_eq!(r.answer, "Started one review.\nDetails…");
+        let words: Vec<String> = r
+            .steps
+            .iter()
+            .map(|s| format!("{} {}", s.done, s.what))
+            .collect();
+        assert_eq!(
+            words,
+            [
+                "Read charter.md",
+                "Ran `gh search prs \"x\" --json url`",
+                "Asked clash to start Review r#1",
+                "Updated its notebook",
+                "Said Started one review.",
+            ]
+        );
+        assert!(r.steps[1].failed, "an error result marks its step");
+        assert_eq!(r.steps[1].detail, "Find PRs");
+        assert_eq!(r.steps[2].kind, "start");
+        assert_eq!(r.started, ["Review r#1"]);
+        assert_eq!(r.files, ["outbox/start/o-r-1.json", "notebook.md"]);
+        assert_eq!(r.tools, 4);
+        assert_eq!(r.started_at, 1796414131000);
+        assert_eq!(r.ended_at, 1796414152000);
+    }
+
+    #[test]
+    fn an_answer_reads_as_plain_words_in_one_line() {
+        for (md, want) in [
+            ("Triaged **3** new issues:\n- a", "Triaged 3 new issues:"),
+            ("## Done\nmore", "Done"),
+            ("- one item", "one item"),
+            ("2. second", "second"),
+            ("plain `code`", "plain `code`"),
+        ] {
+            assert_eq!(plain_line(md), want, "{md}");
+        }
+    }
+
+    #[test]
+    fn a_usage_limit_fails_the_run_with_its_line() {
+        let err = serde_json::json!({"type":"assistant","timestamp":"2026-12-04T19:25:10Z","isApiErrorMessage":true,
+            "apiErrorParams":{"plan_limit_line":"You've hit your 5-hour limit · resets 9pm"},
+            "message":{"role":"assistant","stop_reason":"stop_sequence","content":[{"type":"text","text":"You've hit your 5-hour limit · resets 9pm"}]}})
+        .to_string();
+        let runs = parse(&[
+            user("2026-12-04T19:25:10Z", "[clash keeper call · schedule] go"),
+            err,
+        ]);
+        assert_eq!(runs[0].end, RunEnd::Failed);
+        assert_eq!(runs[0].error, "You've hit your 5-hour limit · resets 9pm");
+        assert_eq!(runs[0].answer, "", "an error is not an answer");
+        assert_eq!(
+            run_line(&runs[0], true),
+            "You've hit your 5-hour limit · resets 9pm"
+        );
+    }
+
+    #[test]
+    fn a_run_mid_tool_is_working_and_says_what_it_is_doing() {
+        let lines = vec![
+            user("2026-12-04T10:00:00Z", "fix it"),
+            say("2026-12-04T10:00:01Z", "Let me look.", "tool_use"),
+            tool(
+                "2026-12-04T10:00:02Z",
+                "a",
+                "Grep",
+                serde_json::json!({"pattern":"fn main","path":"/u/work/src"}),
+            ),
+        ];
+        let r = &parse(&lines)[0];
+        assert_eq!(r.end, RunEnd::Working);
+        assert_eq!(run_status(r, true), "working");
+        assert_eq!(run_line(r, true), "Searching for \"fn main\"");
+        assert_eq!(r.steps[1].detail, "src");
+        assert_eq!(
+            run_status(r, false),
+            "stopped",
+            "a working run whose session is gone stopped"
+        );
+    }
+
+    #[test]
+    fn prompts_split_runs_and_noise_or_interruptions_do_not() {
+        let lines = vec![
+            user("2026-12-04T10:00:00Z", "first"),
+            say("2026-12-04T10:00:01Z", "one", "end_turn"),
+            user("2026-12-04T10:00:02Z", "<command-name>/clear</command-name>"),
+            user("2026-12-04T10:00:03Z", "second"),
+            tool("2026-12-04T10:00:04Z", "a", "Bash", serde_json::json!({"command":"sleep 9"})),
+            user("2026-12-04T10:00:05Z", "[Request interrupted by user for tool use]"),
+            serde_json::json!({"type":"user","isMeta":true,"timestamp":"2026-12-04T10:00:06Z","message":{"role":"user","content":"skill text"}}).to_string(),
+            serde_json::json!({"type":"user","isSidechain":true,"timestamp":"2026-12-04T10:00:06Z","message":{"role":"user","content":"sub"}}).to_string(),
+            "not json".into(),
+        ];
+        let runs = parse(&lines);
+        assert_eq!(
+            runs.iter().map(|r| r.prompt.as_str()).collect::<Vec<_>>(),
+            ["first", "second"]
+        );
+        assert_eq!(runs[0].end, RunEnd::Finished);
+        assert_eq!(runs[1].end, RunEnd::Stopped);
+    }
+
+    #[test]
+    fn omp_transcripts_read_the_same_way() {
+        let lines = [
+            r#"{"type":"message","timestamp":"2026-12-04T10:00:00Z","message":{"role":"user","content":[{"type":"text","text":"update"}]}}"#,
+            r#"{"type":"message","timestamp":"2026-12-04T10:00:01Z","message":{"role":"assistant","stopReason":"toolUse","content":[{"type":"toolCall","id":"c","name":"bash","arguments":{"command":"omp update","i":"Updating omp"}}]}}"#,
+            r#"{"type":"message","timestamp":"2026-12-04T10:00:02Z","message":{"role":"toolResult","toolCallId":"c","isError":true,"content":[]}}"#,
+            r#"{"type":"message","timestamp":"2026-12-04T10:00:03Z","message":{"role":"assistant","stopReason":"stop","content":[{"type":"text","text":"Updated."}]}}"#,
+        ];
+        let runs = parse_runs(lines, &roots());
+        let r = &runs[0];
+        assert_eq!(r.end, RunEnd::Finished);
+        assert_eq!(r.steps[0].what, "`omp update`");
+        assert_eq!(r.steps[0].detail, "Updating omp");
+        assert!(r.steps[0].failed);
+        assert_eq!(r.answer, "Updated.");
+        let err = r#"{"type":"message","message":{"role":"assistant","stopReason":"error","errorMessage":"quota\nmore","content":[]}}"#;
+        let failed = parse_runs([lines[0], err], &roots());
+        assert_eq!(
+            (failed[0].end, failed[0].error.as_str()),
+            (RunEnd::Failed, "quota")
+        );
+    }
+
+    #[test]
+    fn the_plan_follows_todowrite_and_the_task_tools() {
+        let lines = vec![
+            user("2026-12-04T10:00:00Z", "go"),
+            tool(
+                "2026-12-04T10:00:01Z",
+                "a",
+                "TodoWrite",
+                serde_json::json!({"todos":[
+                {"content":"Read","status":"completed"},{"content":"Fix","status":"in_progress"},{"content":"Test","status":"pending"}]}),
+            ),
+        ];
+        let todos: Vec<(String, String)> = parse(&lines)[0]
+            .todos
+            .iter()
+            .map(|t| (t.text.clone(), t.state.clone()))
+            .collect();
+        assert_eq!(
+            todos,
+            [
+                ("Read".into(), "done".into()),
+                ("Fix".into(), "in-progress".into()),
+                ("Test".into(), "pending".into())
+            ]
+        );
+        let lines = vec![
+            user("2026-12-04T10:00:00Z", "go"),
+            tool(
+                "2026-12-04T10:00:01Z",
+                "a",
+                "TaskCreate",
+                serde_json::json!({"subject":"One"}),
+            ),
+            tool(
+                "2026-12-04T10:00:02Z",
+                "b",
+                "TaskCreate",
+                serde_json::json!({"subject":"Two"}),
+            ),
+            tool(
+                "2026-12-04T10:00:03Z",
+                "c",
+                "TaskUpdate",
+                serde_json::json!({"taskId":"2","status":"in_progress"}),
+            ),
+        ];
+        let r = &parse(&lines)[0];
+        assert_eq!(r.todos[1].state, "in-progress");
+        assert_eq!(r.todos[0].state, "pending");
+    }
+
+    #[test]
+    fn tools_are_named_in_words() {
+        let d = |name: &str, input: Value| {
+            let s = describe(name, &input, &roots(), 0);
+            format!("{} {}", s.doing, s.what)
+        };
+        assert_eq!(
+            d("Edit", serde_json::json!({"file_path":"/u/work/src/a.rs"})),
+            "Editing src/a.rs"
+        );
+        assert_eq!(
+            d("Read", serde_json::json!({"file_path":"/u/notes.md"})),
+            "Reading ~/notes.md"
+        );
+        assert_eq!(
+            d("WebFetch", serde_json::json!({"url":"https://x.dev"})),
+            "Fetching https://x.dev"
+        );
+        assert_eq!(
+            d("Task", serde_json::json!({"description":"review the API"})),
+            "Asking a subagent to review the API"
+        );
+        assert_eq!(
+            d("mcp__claude_ai_Slack__slack_send_message", Value::Null),
+            "Calling Slack · slack send message"
+        );
+        assert_eq!(
+            d("Skill", serde_json::json!({"skill":"clash-pr-review"})),
+            "Using the clash-pr-review skill"
+        );
+        assert_eq!(
+            d(
+                "AskUserQuestion",
+                serde_json::json!({"questions":[{"question":"Which repo?"}]})
+            ),
+            "Asking you Which repo?"
+        );
+        assert_eq!(d("Frobnicate", Value::Null), "Using Frobnicate");
+        let w = |rel: &str, content: &str| {
+            let s = write_step(
+                &format!("{HOME}/{rel}"),
+                &serde_json::json!({"content":content}),
+                &roots(),
+                0,
+            );
+            format!("{} {}", s.done, s.what)
+        };
+        assert_eq!(w("outbox/c1.md", "hi"), "Wrote its reply");
+        assert_eq!(
+            w("outbox/items/a.json", r#"{"title":"Fix CI"}"#),
+            "Proposed a workflow item: Fix CI"
+        );
+        assert_eq!(
+            w("outbox/start/x.json", "not json"),
+            "Asked clash to start a session"
+        );
+    }
+
+    #[test]
+    fn calls_pair_with_the_runs_they_started() {
+        let call = |id: &str, sent_at: i64, state: CallState| Call {
+            id: id.into(),
+            sent_at,
+            state,
+            ..Default::default()
+        };
+        let run = |at: i64, prompt: &str| Run {
+            started_at: at,
+            prompt: prompt.into(),
+            ..Default::default()
+        };
+        let mut runs = vec![
+            run(100_000, "[clash keeper call · schedule] a"),
+            run(150_000, "typed by you"),
+            run(200_000, "[clash keeper call · you] b"),
+            run(500_000, "[clash keeper call · signal] c"),
+        ];
+        let calls = [
+            call("c1", 101_000, CallState::Sent),
+            call("c2", 199_000, CallState::Sent),
+            call("c3", 900_000, CallState::Pending),
+            // Its agent never started: it must not take c5's run.
+            call("c4", 300_000, CallState::Sent),
+            call("c5", 520_000, CallState::Sent),
+        ];
+        match_calls(&mut runs, &calls);
+        let ids: Vec<&str> = runs.iter().map(|r| r.call_id.as_str()).collect();
+        assert_eq!(ids, ["c1", "", "c2", "c5"]);
+    }
+
+    #[test]
+    fn newest_keeps_the_latest_runs_and_steps_are_capped() {
+        let runs: Vec<Run> = (0..20)
+            .map(|i| Run {
+                started_at: i,
+                ..Default::default()
+            })
+            .collect();
+        let kept = newest(runs);
+        assert_eq!(kept.len(), MAX_RUNS);
+        assert_eq!(kept[0].started_at, 8);
+        let mut lines = vec![user("2026-12-04T10:00:00Z", "go")];
+        for i in 0..(MAX_STEPS + 5) {
+            lines.push(tool(
+                "2026-12-04T10:00:01Z",
+                &format!("t{i}"),
+                "Read",
+                serde_json::json!({"file_path":"/u/work/a"}),
+            ));
+        }
+        let r = &parse(&lines)[0];
+        assert_eq!((r.steps.len(), r.skipped), (MAX_STEPS, 5));
+    }
+}

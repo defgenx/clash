@@ -11,6 +11,7 @@ use clash::application::keeper as rules;
 use clash::domain::entities::{AgentKind, Session, SessionStatus};
 use clash::domain::keeper::{Keeper, KeeperView};
 use clash::domain::ports::WorkflowRepository;
+use clash::infrastructure::activity::TranscriptDirs;
 use clash::infrastructure::agent::{self, Agents, Launch};
 use clash::infrastructure::hooks::registry::ClashSession;
 use clash::infrastructure::keeper_driver::{self as driver, KeeperDriver, KeeperHost};
@@ -246,19 +247,40 @@ fn checked_id(id: &str) -> Result<(), String> {
     }
 }
 
+/// Steps a run keeps on the phone (the newest).
+const PHONE_STEPS: usize = 6;
+
+/// Reads every keeper's transcripts (cached per file), so it runs on the
+/// blocking pool.
 #[tauri::command]
-pub(crate) fn list_keepers() -> Vec<KeeperView> {
-    driver::list_views(&store::root())
+pub(crate) async fn list_keepers(state: State<'_, GuiState>) -> Result<Vec<KeeperView>, String> {
+    let dirs = TranscriptDirs::from_config(&state.config.get());
+    tauri::async_runtime::spawn_blocking(move || views(&dirs))
+        .await
+        .map_err(|e| e.to_string())
+}
+
+fn views(dirs: &TranscriptDirs) -> Vec<KeeperView> {
+    driver::list_views(&store::root(), dirs)
 }
 
 /// The keepers as a paired phone lists them: what the desktop's cards show,
-/// minus anything only the desktop edits.
+/// minus anything only the desktop edits; a run keeps its last few steps.
 pub(crate) fn phone_keepers(app: &tauri::AppHandle) -> serde_json::Value {
-    let settings = settings_view(&app.state::<GuiState>());
-    let views: Vec<serde_json::Value> = list_keepers()
+    let state = app.state::<GuiState>();
+    let settings = settings_view(&state);
+    let dirs = TranscriptDirs::from_config(&state.config.get());
+    let views: Vec<serde_json::Value> = views(&dirs)
         .into_iter()
         .map(|mut v| {
             v.calls.truncate(10);
+            let keep = v.runs.len().saturating_sub(3);
+            v.runs.drain(..keep);
+            for r in &mut v.runs {
+                let drop = r.steps.len().saturating_sub(PHONE_STEPS);
+                r.steps.drain(..drop);
+                r.skipped += drop;
+            }
             let mut j = serde_json::to_value(&v).unwrap_or_default();
             j["keeper"]["cwd"] = serde_json::Value::Null;
             j["home"] = serde_json::Value::Null;

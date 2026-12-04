@@ -270,6 +270,7 @@ impl App {
         let store = &mut self.state.store;
         store.keepers = crate::infrastructure::keeper_driver::list_views(
             &crate::infrastructure::keepers::root(),
+            &crate::infrastructure::activity::TranscriptDirs::from_config(&cfg),
         );
         store.keepers_enabled = cfg.keepers.enabled;
         store.keepers_daily_calls = cfg.keepers.daily_calls;

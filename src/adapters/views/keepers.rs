@@ -26,10 +26,10 @@ pub fn ago(ms: i64) -> String {
 }
 
 fn texts(item: &KeeperRow) -> Vec<String> {
-    let last = if item.last.is_empty() {
-        "—".to_string()
-    } else {
-        format!("{} ({})", item.last, ago(item.last_at))
+    let last = match (item.now.is_empty(), item.now_at) {
+        (true, _) => "—".to_string(),
+        (false, 0) => item.now.clone(),
+        (false, at) => format!("{} ({})", item.now, ago(at)),
     };
     vec![
         item.name.clone(),
@@ -48,7 +48,8 @@ fn texts(item: &KeeperRow) -> Vec<String> {
 fn state_color(state: &str) -> ratatui::style::Color {
     match state {
         "working" => theme::STATUS_THINKING,
-        "awake, idle" => theme::STATUS_RUNNING,
+        "awake, idle" | "finished" => theme::STATUS_RUNNING,
+        "failed" => theme::ERROR_COLOR,
         "waiting for you" | "paused" => theme::STATUS_PROMPTING,
         "call due" | "waking up" => theme::STATUS_WAITING,
         _ => theme::STATUS_IDLE,
@@ -65,7 +66,7 @@ impl TableView for KeepersTable {
             ColumnDef::flex("WAKES", 8, 40),
             ColumnDef::flex("TODAY", 5, 8),
             ColumnDef::flex("NEXT", 4, 12),
-            ColumnDef::new("LAST CALL", 30),
+            ColumnDef::new("NOW / LAST RUN", 40),
         ]
     }
 

@@ -29,15 +29,19 @@ Keepers run in whichever clash drives them, the desktop app or the TUI (see
 Keepers are **off by default** (`keepers.enabled`): once on, they start agent
 turns nobody clicked for. They live in the sidebar's **KEEPERS** section,
 beside WORKFLOWS. Each row is one keeper: an orb shows how it stands
-(working, a call due, waiting for you, idle, asleep, paused), and a line under
-the name says what comes next (`next in 40 min`, `2 waiting`, `needs you`).
+(working, a call due, waiting for you, finished, failed, stopped, asleep,
+paused), and a line under the name says what it is doing right now
+(`Running \`gh search prs …\``), how its last run went (`finished 4 min ago`,
+`failed: You've hit your 5-hour limit`) or what comes next (`next in 40 min`,
+`2 waiting`, `needs you`). See [Following a keeper](#following-a-keeper).
 The section's badge counts the keepers, and turns to the number waiting for
 you (blocked on a prompt) when there are any. **＋** makes a
 keeper; **⊞** opens the overview.
 
 **The overview** holds the on/off switch, the daily call limit and the sleep
 delay (presets, not free numbers), a short *how it works* strip, and a tile
-per keeper: state, next wake, autonomy, and today's calls against its limit.
+per keeper: state, what it is doing now or how its last run went, next wake,
+autonomy, and today's calls against its limit.
 
 **A keeper's page** (click its row or tile) reads top to bottom:
 
@@ -46,12 +50,15 @@ per keeper: state, next wake, autonomy, and today's calls against its limit.
   don't apply), **Open session** (attach; resumes it if it sleeps), **Pause**
   (its wakes stop calling it; your own calls still go through), **Edit…** and
   **Remove…** (deletes the folder and kills the session).
+- **The run panel**: what it is doing now, or how its latest run went — see
+  [Following a keeper](#following-a-keeper).
 - **Wiring**: what wakes it on the left, where its work goes on the right.
   Each wake has its own switch and edit button; *＋ Add a wake* adds one. The
   outputs are its reply route, whether it may suggest work, and its notebook.
 - **Next 24 hours**: one lane per wake that fires on its own, one mark per
   firing.
-- **Calls** (a ✕ on any still waiting to be delivered), the **charter** and
+- **Calls** (a ✕ on any still waiting to be delivered; a delivered one says
+  how the run it started went, and a click shows that run), the **charter** and
   **notebook** (rendered; edit in place, ⌘↵ saves, Esc cancels), and the
   workflow items it proposed.
 
@@ -285,6 +292,54 @@ Woken: weekdays at 09:00
 The **daily limit** counts sent and pending calls since local midnight. A call
 raised past it is recorded as skipped. Calls you make yourself neither count
 toward it nor are held back by it.
+
+## Following a keeper
+
+A call being *sent* only says it reached the keeper's terminal. What it led
+to is read back from the keeper's transcript — Claude Code's
+`projects/<cwd>/<id>.jsonl`, or OMP's session file; every id its
+conversation has had, through the registry's lineage — as **runs**: one per
+prompt, until the next (`application::activity`, pure; IO and a per-file
+cache in `infrastructure::activity`). A run carries:
+
+- **how it stands**: *working*, *finished* (it answered and handed back),
+  *failed* (the agent could not go on: a usage limit, an API error — its line,
+  `You've hit your 5-hour limit · resets 9pm`, is the reason), or *stopped*
+  (interrupted, or working when its session ended);
+- **its steps in words**, the newest 80: `Read charter.md`, ``Ran `gh search
+  prs …` ``, `Edited src/billing/invoice.rs`, `Asked a subagent to …`, a
+  failed tool call marked as failed. Writes are named by where they land:
+  `outbox/start/*.json` is *Asked clash to start* the session it names,
+  `outbox/<call>.md` *Wrote its reply*, `notebook.md` *Updated its notebook*;
+- **its plan** (TodoWrite, or the Task tools), the **files it changed**, the
+  **sessions it asked clash to start**, and **its answer** (its last words).
+
+Each delivered call is paired with the run it started (`match_calls`: the
+first run carrying clash's call header that begins no earlier than 30 s
+before the call was sent and before the next call was — a call whose agent
+never started claims nothing). A prompt you typed in its terminal is a run
+of its own, woken by *you, in its terminal*.
+
+That is what makes a keeper followable without attaching to it:
+
+- **Its state** reads its latest run: at its prompt it has *finished*,
+  *failed* or been *stopped* — never just "idle" — and a turn that has been
+  silent for a while is still *working*. Same rule in both frontends
+  (`keeperState` in `gui/dist/keepers.js`, `state_label` in
+  `application::keeper`).
+- **The run panel** on its page: what woke it and what it was asked; while it
+  works, the step it is on (with the command's description) and every step so
+  far, the current one pulsing, its plan ticking off; once done, its answer,
+  or its error and what to do about it; the sessions it started this run and
+  the files it changed. Picking a call in **Calls** shows that call's run.
+- The **sidebar**, the **overview tiles**, the **TUI** (its *NOW / LAST RUN*
+  column and a *Run* section in a keeper's details) and the **phone** (tile
+  and sheet) all show the same line.
+
+While a keeper works, the desktop reads its runs every 2 s (else every 15 s);
+the transcript is parsed again only when the file changed. Hermes keeps its
+sessions in SQLite, not a transcript file, so a Hermes keeper has no runs —
+its state falls back to its session's status.
 
 ## From outside
 
@@ -521,8 +576,11 @@ The TUI runs keepers the same way the desktop app does: one engine, shared
 by both (`infrastructure::keeper_driver`). Schedules, session signals, call
 delivery, sleep, GitHub and tracker polls, Slack checks and outbox replies
 all work there. `:keepers` lists them, with the same states as the desktop's
-rows. `Enter` opens one: its autonomy, who may call it, what it may do to
-other sessions, its wakes, today's count, and its last 20 calls.
+rows and a *NOW / LAST RUN* column (what it is doing, or how its last run
+went). `Enter` opens one: its autonomy, who may call it, what it may do to
+other sessions, its latest **run** (status, what it was asked, its last 12
+steps, its plan and answer), its wakes, today's count, and its last 20 calls
+— each with how its run went.
 
 | Key | Action |
 |-----|--------|
@@ -551,11 +609,12 @@ but does not wake them.
 ## On the phone
 
 The [remote page](remote.md) has a **Keepers** tab, its badge counting the
-keepers waiting for you. It lists them as the desktop's tiles: state orb, next
-wake, autonomy, today's calls against the limit. A tap opens the keeper's page
-as a sheet — what wakes it (with each wake's next time and skill), where its
-work goes, its calls, the sessions it started, and **Open session** for its
-terminal. A keeper's session and the sessions it started are not listed under
+keepers waiting for you. It lists them as the desktop's tiles: state orb, what it
+is doing or how its last run went, next wake, autonomy, today's calls against
+the limit. A tap opens the keeper's page as a sheet — its run panel (kept
+current while the sheet is open), what wakes it (with each wake's next time
+and skill), where its work goes, its calls with how each run went, the
+sessions it started, and **Open session** for its terminal. A keeper's session and the sessions it started are not listed under
 UNASSIGNED on the phone either. With `remote.actions` on, the sheet can also
 call the keeper or pause it. Nothing else about a keeper can be changed from
 the phone.
@@ -664,7 +723,8 @@ settings of their own.
 
 | Part | Where |
 |---|---|
-| Types | `src/domain/keeper.rs` |
+| Types | `src/domain/keeper.rs`; runs `src/domain/activity.rs` |
+| Runs from transcripts (pure: steps in words, outcomes, call pairing) | `src/application/activity.rs`; IO and cache `src/infrastructure/activity.rs` |
 | Rules (validation, schedules, signals, calls, sleep, launch flags) | `src/application/keeper.rs` |
 | Store and clock | `src/infrastructure/keepers.rs` |
 | Registry entry, relaunch flags | `registry::register_keeper` / `registered_keeper`, `agent::with_keeper` |
