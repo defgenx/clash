@@ -215,6 +215,23 @@ pub const TOUR_STEPS: &[TourStep] = &[
         ],
     },
     TourStep {
+        title: "Keepers",
+        body: &[
+            "Press  :keepers  to list your keepers — sessions with a charter that clash wakes on a schedule, on its own signals, from outside (a webhook, a GitHub comment, a labelled ticket, Slack) or when you call them, and stashes again once idle.",
+            "",
+            "This TUI runs them as the desktop app does: it delivers their calls at the next idle prompt, wakes the ones asleep, posts their replies and polls GitHub, Linear, Jira and Slack. Only one clash runs keepers at a time. Keepers are made and edited in the desktop app (◉ Keepers); its webhook and workflow proposals need it too.",
+        ],
+        keys: &[
+            (":keepers", "Open the Keepers list"),
+            ("Enter", "Its details and latest calls"),
+            ("c", "Call it"),
+            ("a", "Attach to its session"),
+            ("p", "Pause / resume its wakes"),
+            ("x", "Cancel its next waiting call"),
+            ("e / E", "Edit its charter / open its notebook"),
+        ],
+    },
+    TourStep {
         title: "Workflows (GUI)",
         body: &[
             "The clash GUI adds Workflows — an all-in-one plan → review → implement → PR pipeline: launch a planning agent, approve or request changes, annotate the diff with line-level comments, and mark the draft PR ready once validated.",

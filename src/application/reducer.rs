@@ -33,6 +33,7 @@ pub fn reduce(state: &mut AppState, action: Action) -> Vec<Effect> {
         Action::Task(task) => reduce_task(state, task),
         Action::Scratch(scratch) => reduce_scratch(state, scratch),
         Action::Agent(agent) => reduce_agent(state, agent),
+        Action::Keeper(keeper) => reduce_keeper(state, keeper),
         Action::Ui(ui) => reduce_ui(state, ui),
         Action::Noop => vec![],
     }
@@ -565,6 +566,86 @@ fn reduce_scratch(state: &mut AppState, action: ScratchAction) -> Vec<Effect> {
             }
             clamp_scratch_selection(state);
             vec![]
+        }
+    }
+}
+
+fn reduce_keeper(state: &mut AppState, action: KeeperAction) -> Vec<Effect> {
+    let find = |state: &AppState, id: &str| {
+        state
+            .store
+            .keepers
+            .iter()
+            .find(|k| k.keeper.id == id)
+            .cloned()
+    };
+    match action {
+        KeeperAction::Call { id, text } => {
+            if text.trim().is_empty() {
+                state.toast = Some("Say what you want the keeper to do".to_string());
+                return vec![];
+            }
+            vec![Effect::CallKeeper { id, text }, Effect::RefreshKeepers]
+        }
+        KeeperAction::SetPaused { id, paused } => {
+            state.toast = Some(if paused {
+                "Paused — its wakes are held; your own calls still go through".to_string()
+            } else {
+                "Resumed".to_string()
+            });
+            vec![
+                Effect::SetKeeperPaused { id, paused },
+                Effect::RefreshKeepers,
+            ]
+        }
+        KeeperAction::CancelNext { id } => {
+            // Calls are listed newest first: the next one is the oldest pending.
+            let next = find(state, &id).and_then(|k| {
+                k.calls
+                    .iter()
+                    .rev()
+                    .find(|c| c.state == crate::domain::keeper::CallState::Pending)
+                    .map(|c| c.id.clone())
+            });
+            match next {
+                Some(call) => vec![
+                    Effect::CancelKeeperCall { id, call },
+                    Effect::RefreshKeepers,
+                ],
+                None => {
+                    state.toast = Some("No call is waiting".to_string());
+                    vec![]
+                }
+            }
+        }
+        KeeperAction::OpenFile { id, file } => match find(state, &id) {
+            Some(k) => vec![Effect::DetectEditors {
+                path: format!("{}/{}", k.home, file.file_name()),
+            }],
+            None => {
+                state.toast = Some("That keeper no longer exists".to_string());
+                vec![]
+            }
+        },
+        KeeperAction::Attach { id } => {
+            // The live row first: its id is the one the daemon owns.
+            let live = state
+                .store
+                .sessions
+                .iter()
+                .find(|s| s.keeper.as_deref() == Some(id.as_str()))
+                .map(|s| s.id.clone());
+            let recorded = find(state, &id)
+                .map(|k| k.keeper.session_id)
+                .filter(|s| !s.is_empty());
+            match live.or(recorded) {
+                Some(session_id) => reduce_agent(state, AgentAction::Attach { session_id }),
+                None => {
+                    state.toast =
+                        Some("It has no session yet — call it (c) to wake it".to_string());
+                    vec![]
+                }
+            }
         }
     }
 }
@@ -1327,6 +1408,17 @@ fn reduce_ui(state: &mut AppState, action: UiAction) -> Vec<Effect> {
             }
             vec![]
         }
+        UiAction::EnterKeeperCallMode => {
+            match state.current_keeper().map(|k| k.keeper.id.clone()) {
+                Some(id) => {
+                    state.keeper_call_target = Some(id);
+                    state.input_mode = InputMode::KeeperCall;
+                    state.input = tui_input::Input::default();
+                }
+                None => state.toast = Some("No keeper selected".to_string()),
+            }
+            vec![]
+        }
         UiAction::EnterQueuePromptMode => {
             let target = state
                 .filtered_sessions()
@@ -1590,6 +1682,7 @@ fn reduce_ui(state: &mut AppState, action: UiAction) -> Vec<Effect> {
             state.pending_team_edit = None;
             state.pending_member = None;
             state.scratch_op_target = None;
+            state.keeper_call_target = None;
             vec![]
         }
         UiAction::SubmitInput(text) => {
@@ -1677,6 +1770,15 @@ fn reduce_ui(state: &mut AppState, action: UiAction) -> Vec<Effect> {
                             parent,
                             name: input,
                         }),
+                    )
+                }
+                InputMode::KeeperCall => {
+                    let Some(id) = state.keeper_call_target.take() else {
+                        return vec![];
+                    };
+                    reduce(
+                        state,
+                        Action::Keeper(KeeperAction::Call { id, text: input }),
                     )
                 }
                 InputMode::QueuePrompt => {
@@ -2286,6 +2388,7 @@ fn current_item_count(state: &AppState) -> usize {
         }
         ViewKind::Sessions => state.filtered_sessions().len(),
         ViewKind::Subagents => state.store.all_subagents.len(),
+        ViewKind::Keepers => state.store.keepers.len(),
         _ => 0,
     }
 }
@@ -2295,6 +2398,7 @@ fn load_effects_for_view(state: &mut AppState, view: ViewKind) -> Vec<Effect> {
     match view {
         ViewKind::Teams => vec![Effect::RefreshAll],
         ViewKind::Scratch => vec![Effect::RefreshScratchNotes],
+        ViewKind::Keepers | ViewKind::KeeperDetail => vec![Effect::RefreshKeepers],
         ViewKind::Sessions => vec![
             Effect::RefreshSessions,
             Effect::LoadPresets {
@@ -4608,5 +4712,106 @@ mod tests {
             Effect::RenameScratch { ref id, ref new_name }
                 if id == "notes/old.md" && new_name == "new"
         ));
+    }
+
+    fn keeper_state() -> AppState {
+        use crate::domain::keeper::{Call, CallState, Keeper, KeeperView};
+        let mut state = test_state();
+        state.store.keepers = vec![KeeperView {
+            keeper: Keeper {
+                id: "ci".into(),
+                name: "CI".into(),
+                session_id: "s-old".into(),
+                ..Default::default()
+            },
+            home: "/data/keepers/ci".into(),
+            // Newest first, as the store lists them.
+            calls: vec![
+                Call {
+                    id: "c3".into(),
+                    state: CallState::Pending,
+                    ..Default::default()
+                },
+                Call {
+                    id: "c2".into(),
+                    state: CallState::Pending,
+                    ..Default::default()
+                },
+                Call {
+                    id: "c1".into(),
+                    state: CallState::Sent,
+                    ..Default::default()
+                },
+            ],
+            calls_today: 1,
+            next: Default::default(),
+            wakes: vec![],
+        }];
+        state.nav.push(ViewKind::Keepers, None);
+        state
+    }
+
+    #[test]
+    fn a_keeper_call_is_composed_then_recorded() {
+        let mut state = keeper_state();
+        reduce(&mut state, Action::Ui(UiAction::EnterKeeperCallMode));
+        assert_eq!(state.input_mode, InputMode::KeeperCall);
+        assert_eq!(state.keeper_call_target.as_deref(), Some("ci"));
+        state.input = tui_input::Input::new("look at CI".to_string());
+        let effects = reduce(&mut state, Action::Ui(UiAction::SubmitInput(String::new())));
+        assert!(matches!(
+            effects.first(),
+            Some(Effect::CallKeeper { id, text }) if id == "ci" && text == "look at CI"
+        ));
+        let empty = reduce(
+            &mut state,
+            Action::Keeper(KeeperAction::Call {
+                id: "ci".into(),
+                text: "  ".into(),
+            }),
+        );
+        assert!(empty.is_empty(), "an empty call records nothing");
+    }
+
+    #[test]
+    fn cancelling_drops_the_call_it_would_get_next() {
+        let mut state = keeper_state();
+        let effects = reduce(
+            &mut state,
+            Action::Keeper(KeeperAction::CancelNext { id: "ci".into() }),
+        );
+        assert!(matches!(
+            effects.first(),
+            Some(Effect::CancelKeeperCall { call, .. }) if call == "c2"
+        ));
+    }
+
+    #[test]
+    fn a_keeper_opens_its_own_files_and_attaches_to_its_live_row() {
+        let mut state = keeper_state();
+        let effects = reduce(
+            &mut state,
+            Action::Keeper(KeeperAction::OpenFile {
+                id: "ci".into(),
+                file: KeeperFile::Notebook,
+            }),
+        );
+        assert!(matches!(
+            effects.first(),
+            Some(Effect::DetectEditors { path }) if path == "/data/keepers/ci/notebook.md"
+        ));
+        // With a live row, its id wins over the recorded one.
+        state.store.sessions.push(crate::domain::entities::Session {
+            id: "s-live".into(),
+            keeper: Some("ci".into()),
+            is_running: true,
+            ..Default::default()
+        });
+        let effects = reduce(
+            &mut state,
+            Action::Keeper(KeeperAction::Attach { id: "ci".into() }),
+        );
+        let ids = format!("{effects:?}");
+        assert!(ids.contains("s-live") && !ids.contains("s-old"), "{ids}");
     }
 }

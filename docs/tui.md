@@ -200,6 +200,25 @@ an expand/collapse caret. The GUI renders the same tree
   clipboard-capable terminals (iTerm2, kitty, WezTerm, Ghostty, tmux with
   `set-clipboard on`).
 
+## Keepers
+
+Reach the Keepers view with `:keepers` (also `:keeper`). Each row is a
+[keeper](keepers.md): its state, wakes, calls today, next scheduled wake and
+last call. `Enter` opens its details (wakes, recent calls).
+
+| Key | Action |
+|-----|--------|
+| `Enter` | Open the keeper's details |
+| `c` | Call it (the text is delivered at its next idle prompt) |
+| `a` | Attach to its session |
+| `p` | Pause / resume its wakes |
+| `x` | Drop the call it would get next |
+| `e` / `E` | Open its charter / notebook in an editor |
+
+The TUI wakes keepers and delivers their calls when it is the clash that owns
+them. Creating and editing keepers stays in the desktop app
+([keepers.md → In the TUI](keepers.md#in-the-tui)).
+
 ## Commands
 
 | Command | Action |
@@ -212,6 +231,7 @@ an expand/collapse caret. The GUI renders the same tree
 | `:inbox` | Show the selected/drilled-in agent's inbox |
 | `:prompts` | Navigate to Prompts view |
 | `:scratch` / `:notes` | Navigate to Scratches view |
+| `:keepers` | Navigate to Keepers view |
 | `:create team <name>` | Create a new team |
 | `:rename team <old> <new>` | Rename a team |
 | `:delete team <name>` | Delete a team (also `:remove team`) |

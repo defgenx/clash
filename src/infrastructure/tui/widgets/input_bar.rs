@@ -50,6 +50,10 @@ pub fn render_input_bar(
             "Follow-up (delivered when idle): ",
             Style::default().fg(theme::PROMPT_COLOR),
         ),
+        InputMode::KeeperCall => (
+            "Call (delivered at its next idle prompt): ",
+            Style::default().fg(theme::PROMPT_COLOR),
+        ),
         _ => return,
     };
 

@@ -6,6 +6,8 @@ pub mod agent_detail;
 pub mod agents;
 pub mod diff;
 pub mod inbox;
+pub mod keeper_detail;
+pub mod keepers;
 pub mod prompts;
 pub mod scratch;
 pub mod session_detail;
@@ -55,6 +57,8 @@ pub enum ViewKind {
     Diff,
     Subagents,
     SubagentDetail,
+    Keepers,
+    KeeperDetail,
 }
 
 impl ViewKind {
@@ -74,6 +78,8 @@ impl ViewKind {
             Self::Diff => "Diff",
             Self::Subagents => "Subagents",
             Self::SubagentDetail => "Subagent",
+            Self::Keepers => "Keepers",
+            Self::KeeperDetail => "Keeper",
         }
     }
 
@@ -94,6 +100,8 @@ impl ViewKind {
             Self::Diff => "diff",
             Self::Subagents => "subagents",
             Self::SubagentDetail => "subagent_detail",
+            Self::Keepers => "keepers",
+            Self::KeeperDetail => "keeper_detail",
         }
     }
 
@@ -114,6 +122,8 @@ impl ViewKind {
             "diff" => Some(Self::Diff),
             "subagents" => Some(Self::Subagents),
             "subagent_detail" => Some(Self::SubagentDetail),
+            "keepers" => Some(Self::Keepers),
+            "keeper_detail" => Some(Self::KeeperDetail),
             _ => None,
         }
     }

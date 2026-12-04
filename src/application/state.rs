@@ -168,6 +168,8 @@ pub enum InputMode {
     /// Composing a follow-up prompt to deliver when the selected session next
     /// goes idle (session id in `prompt_queue_target`).
     QueuePrompt,
+    /// Composing a call to the keeper in `keeper_call_target`.
+    KeeperCall,
 }
 
 impl InputMode {
@@ -191,6 +193,7 @@ impl InputMode {
                 | InputMode::NewScratchDir
                 | InputMode::RenameScratch
                 | InputMode::QueuePrompt
+                | InputMode::KeeperCall
         )
     }
 }
@@ -420,6 +423,8 @@ pub struct AppState {
     /// Session the active `InputMode::QueuePrompt` is composing for. Consumed
     /// when the prompt is submitted or cancelled.
     pub prompt_queue_target: Option<String>,
+    /// Keeper the active `InputMode::KeeperCall` is composing for.
+    pub keeper_call_target: Option<String>,
 }
 
 /// Pending team-member creation state — filled step by step through the
@@ -479,6 +484,7 @@ impl AppState {
             scratch_op_target: None,
             prompt_queue: crate::application::prompt_queue::PromptQueue::default(),
             prompt_queue_target: None,
+            keeper_call_target: None,
         }
     }
 
@@ -510,6 +516,19 @@ impl AppState {
 
     pub fn current_session(&self) -> Option<&str> {
         self.nav.current_session()
+    }
+
+    /// The keeper the Keepers views act on: the selected row, or the one a
+    /// detail view was opened for.
+    pub fn current_keeper(&self) -> Option<&crate::domain::keeper::KeeperView> {
+        match self.current_view() {
+            ViewKind::Keepers => self.store.keepers.get(self.table_state.selected),
+            ViewKind::KeeperDetail => {
+                let id = self.nav.current().context.as_deref()?;
+                self.store.keepers.iter().find(|k| k.keeper.id == id)
+            }
+            _ => None,
+        }
     }
 
     /// The members currently shown in the Agents view: scoped to the drilled-in

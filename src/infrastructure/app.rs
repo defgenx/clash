@@ -7,10 +7,11 @@
 //! `tokio::select!`) so terminal input and daemon output are processed
 //! concurrently without blocking or starvation.
 
-use std::collections::{HashMap, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
+use crate::adapters::views::ViewKind;
 use crate::adapters::{input, renderer};
 use crate::application::actions::Action;
 use crate::application::effects::Effect;
@@ -62,6 +63,9 @@ pub struct App {
     /// "where we were" actually changed — and can persist it continuously (not
     /// just on a clean quit) so any exit resumes where we left off.
     last_ui_json: Option<String>,
+    /// The keeper engine (`keeper_driver`), ticked after every session
+    /// refresh, as the GUI's is.
+    keepers: crate::infrastructure::keeper_driver::KeeperDriver,
 }
 
 impl App {
@@ -260,7 +264,24 @@ impl App {
             pending_spinner_clear: None,
             wild_processes_rx,
             last_ui_json: None,
+            keepers: crate::infrastructure::keeper_driver::KeeperDriver::new(std::sync::Arc::new(
+                || {},
+            )),
         }
+    }
+
+    /// Reload the keepers (and whether they run) into the store.
+    fn refresh_keepers(&mut self) {
+        let cfg = self.config.get();
+        let store = &mut self.state.store;
+        store.keepers = crate::infrastructure::keeper_driver::list_views(
+            &crate::infrastructure::keepers::root(),
+        );
+        store.keepers_enabled = cfg.keepers.enabled;
+        store.keepers_daily_calls = cfg.keepers.daily_calls;
+        store.keepers_slack = crate::infrastructure::keeper_slack::status();
+        store.rebuild_keeper_rows();
+        self.needs_redraw = true;
     }
 
     /// Persist the UI snapshot ("where we were": nav stack, selection, filters,
@@ -364,6 +385,10 @@ impl App {
 
         // Restore registered sessions in the daemon (resume Claude conversations)
         self.restore_sessions().await;
+
+        // Keepers' Slack listener (docs/keepers.md → Slack): idle unless
+        // keepers are on, a token is set and this process owns the keepers.
+        crate::infrastructure::keeper_slack::start(self.config.clone(), std::sync::Arc::new(|| {}));
 
         // Load initial sessions
         self.refresh_daemon_sessions().await;
@@ -963,17 +988,20 @@ impl App {
         // Refresh sessions every ~500ms (50 ticks) on session-related views.
         // Also refresh during shutdown to detect dead sessions regardless of view.
         let is_shutting_down = self.state.shutting_down.is_some();
+        let session_view = matches!(
+            self.state.current_view(),
+            crate::adapters::views::ViewKind::Sessions
+                | crate::adapters::views::ViewKind::SessionDetail
+                | crate::adapters::views::ViewKind::Subagents
+                | crate::adapters::views::ViewKind::SubagentDetail
+                | crate::adapters::views::ViewKind::Diff
+        );
+        // The keeper engine rides this refresh, so it runs in every view
+        // while keepers are on — slower outside the session views.
+        let keepers_due = self.state.tick.is_multiple_of(200) && self.config.get().keepers.enabled;
         if self.state.input_mode != InputMode::Attached
-            && self.state.tick.is_multiple_of(50)
-            && (is_shutting_down
-                || matches!(
-                    self.state.current_view(),
-                    crate::adapters::views::ViewKind::Sessions
-                        | crate::adapters::views::ViewKind::SessionDetail
-                        | crate::adapters::views::ViewKind::Subagents
-                        | crate::adapters::views::ViewKind::SubagentDetail
-                        | crate::adapters::views::ViewKind::Diff
-                ))
+            && ((self.state.tick.is_multiple_of(50) && (is_shutting_down || session_view))
+                || keepers_due)
         {
             self.refresh_daemon_sessions().await;
             self.needs_redraw = true;
@@ -1248,6 +1276,7 @@ impl App {
             .refresh_changed_subagents(&self.backend, &previous_for_subagents);
         self.state.store.rebuild_all_members();
 
+        let delivered: HashSet<String>;
         // Deliver follow-up prompts that came due. The decision is pure
         // (`prompt_queue::due` — idle at its input prompt, and already idle at
         // the previous refresh); this only performs the write. The entry is
@@ -1265,6 +1294,7 @@ impl App {
                 |id| prev_status.get(id).copied(),
                 &self.state.store.sessions,
             );
+            let due_ids: HashSet<String> = due.iter().cloned().collect();
             for id in due {
                 let Some(text) = self.state.prompt_queue.pending(&id).first().cloned() else {
                     continue;
@@ -1284,6 +1314,45 @@ impl App {
                     }
                 });
                 self.needs_redraw = true;
+            }
+            delivered = due_ids;
+        }
+
+        // Keepers: calls, wakes, outbox and sleep (docs/keepers.md), after the
+        // follow-ups so a keeper's own queue goes first.
+        {
+            let prev_status: HashMap<String, crate::domain::entities::SessionStatus> =
+                previous_for_subagents
+                    .iter()
+                    .map(|s| (s.id.clone(), s.status))
+                    .collect();
+            let cfg = self.config.get();
+            let mut host = TuiKeeperHost {
+                daemon: &mut self.daemon,
+                queue: &self.state.prompt_queue,
+                attached: self.state.attached_session.clone(),
+                external: &self.state.externally_opened,
+                agents: &self.agents,
+                base: self.backend.base_dir().to_path_buf(),
+            };
+            let changed = self
+                .keepers
+                .tick(
+                    &mut host,
+                    &cfg,
+                    &self.state.store.sessions,
+                    &prev_status,
+                    &delivered,
+                )
+                .await;
+            let viewing = matches!(
+                self.state.current_view(),
+                ViewKind::Keepers | ViewKind::KeeperDetail
+            );
+            if changed || viewing {
+                self.refresh_keepers();
+            } else {
+                self.state.store.rebuild_keeper_rows();
             }
         }
 
@@ -1486,6 +1555,35 @@ impl App {
                     // already set an optimistic "Copied …" toast.
                     if !crate::infrastructure::clipboard::copy(&text) {
                         tracing::debug!("clipboard copy relied on OSC 52 (no platform command)");
+                    }
+                }
+                Effect::RefreshKeepers => self.refresh_keepers(),
+                Effect::CallKeeper { id, text } => {
+                    let root = crate::infrastructure::keepers::root();
+                    let enabled = self.config.get().keepers.enabled;
+                    self.state.toast = Some(
+                        match crate::infrastructure::keeper_driver::call(&root, &id, &text, enabled)
+                        {
+                            Ok(()) => "Called — delivered at its next idle prompt".to_string(),
+                            Err(e) => e,
+                        },
+                    );
+                }
+                Effect::CancelKeeperCall { id, call } => {
+                    let root = crate::infrastructure::keepers::root();
+                    self.state.toast = Some(
+                        match crate::infrastructure::keeper_driver::cancel_call(&root, &id, &call) {
+                            Ok(()) => "Call cancelled".to_string(),
+                            Err(e) => e,
+                        },
+                    );
+                }
+                Effect::SetKeeperPaused { id, paused } => {
+                    let root = crate::infrastructure::keepers::root();
+                    if let Err(e) =
+                        crate::infrastructure::keeper_driver::set_paused(&root, &id, paused)
+                    {
+                        self.state.toast = Some(e);
                     }
                 }
                 Effect::RefreshScratchNotes => {
@@ -2621,6 +2719,91 @@ fn cleanup_externally_opened(
         }
         keep
     });
+}
+
+/// The keeper engine's view of the TUI: its daemon connection, prompt queue
+/// and terminals (inline attach or a `clash attach` pane).
+struct TuiKeeperHost<'a> {
+    daemon: &'a mut DaemonClient,
+    queue: &'a crate::application::prompt_queue::PromptQueue,
+    attached: Option<String>,
+    external: &'a HashSet<String>,
+    agents: &'a crate::infrastructure::agent::Agents,
+    base: PathBuf,
+}
+
+impl crate::infrastructure::keeper_driver::KeeperHost for TuiKeeperHost<'_> {
+    async fn send_input(&mut self, sid: &str, bytes: &[u8]) -> Result<(), String> {
+        self.daemon
+            .send_input(sid, bytes)
+            .await
+            .map_err(|e| e.to_string())
+    }
+
+    async fn start(
+        &mut self,
+        sid: &str,
+        launch: crate::infrastructure::agent::Launch,
+        cwd: &str,
+        name: &str,
+    ) -> Result<(), String> {
+        use crate::infrastructure::keeper_driver::{COLS, ROWS};
+        if !self.daemon.is_connected() {
+            return Err("daemon not connected".into());
+        }
+        self.daemon
+            .create_session(
+                sid,
+                &launch.bin,
+                &launch.args,
+                Some(cwd),
+                Some(name.to_string()),
+                COLS,
+                ROWS,
+                launch.env,
+                launch.raw_startup,
+            )
+            .await
+            .map_err(|e| e.to_string())
+    }
+
+    async fn kill(&mut self, sid: &str) {
+        let _ = self.daemon.kill_session(sid).await;
+    }
+
+    async fn attached(&self, sid: &str) -> bool {
+        self.attached.as_deref() == Some(sid) || self.external.contains(sid)
+    }
+
+    fn queued(&self, sid: &str) -> usize {
+        self.queue.count(sid)
+    }
+
+    fn agents(&self) -> crate::infrastructure::agent::Agents {
+        self.agents.clone()
+    }
+
+    fn relaunch(
+        &self,
+        reg: &HashMap<String, crate::infrastructure::hooks::registry::ClashSession>,
+        sid: &str,
+        cwd: &str,
+    ) -> crate::infrastructure::agent::Launch {
+        self.agents.relaunch(reg, sid, Some(cwd))
+    }
+
+    fn base_dir(&self) -> PathBuf {
+        self.base.clone()
+    }
+
+    /// Workflow items are the GUI's: a proposal waits in the outbox for it.
+    fn propose(
+        &self,
+        _k: &crate::domain::keeper::Keeper,
+        _p: &crate::application::keeper::Proposal,
+    ) -> Option<Result<String, String>> {
+        None
+    }
 }
 
 #[cfg(test)]

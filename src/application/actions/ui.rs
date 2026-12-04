@@ -31,6 +31,8 @@ pub enum UiAction {
     EnterRenameScratchMode,
     /// Open the follow-up composer for the selected session.
     EnterQueuePromptMode,
+    /// Open the call composer for the selected keeper (Keepers views).
+    EnterKeeperCallMode,
     /// Cancel a follow-up queued for the selected session: straight through
     /// when only one is pending, otherwise a picker over the queue.
     EnterCancelFollowUpMode,

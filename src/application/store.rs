@@ -29,6 +29,17 @@ pub struct DataStore {
     pub presets: Vec<Preset>,
     /// Scratch notes (free-form text files under ~/.claude/clash/scratch/).
     pub scratch_notes: Vec<ScratchNote>,
+    /// Keepers as the Keepers view lists them (`docs/keepers.md`).
+    pub keepers: Vec<crate::domain::keeper::KeeperView>,
+    /// Whether keepers run at all (`keepers.enabled`).
+    pub keepers_enabled: bool,
+    /// The calls a keeper gets a day unless it sets its own.
+    pub keepers_daily_calls: u32,
+    /// The Slack listener, in words (`off`, `connected`, …).
+    pub keepers_slack: String,
+    /// The Keepers table, from `keepers` and `sessions`
+    /// (`rebuild_keeper_rows`).
+    pub keeper_rows: Vec<crate::application::keeper::KeeperRow>,
 }
 
 impl Default for DataStore {
@@ -38,6 +49,16 @@ impl Default for DataStore {
 }
 
 impl DataStore {
+    /// Recompute the Keepers table after keepers or sessions changed.
+    pub fn rebuild_keeper_rows(&mut self) {
+        self.keeper_rows = crate::application::keeper::keeper_rows(
+            &self.keepers,
+            &self.sessions,
+            self.keepers_enabled,
+            self.keepers_daily_calls,
+        );
+    }
+
     pub fn new() -> Self {
         Self {
             teams: Vec::new(),
@@ -51,6 +72,11 @@ impl DataStore {
             all_subagents: Vec::new(),
             presets: Vec::new(),
             scratch_notes: Vec::new(),
+            keepers: Vec::new(),
+            keepers_enabled: false,
+            keepers_daily_calls: 0,
+            keepers_slack: String::new(),
+            keeper_rows: Vec::new(),
         }
     }
 

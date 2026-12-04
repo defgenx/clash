@@ -360,6 +360,20 @@ pub fn with_keeper(
 /// non-empty `<id>.jsonl` (otherwise it exits 1 into a dead terminal), and
 /// Claude encodes the project dir from the *canonical* cwd (`/tmp` →
 /// `/private/tmp`), so both spellings are checked.
+/// Whether `bin` resolves to a file: a path (`~/` expanded) as is, a bare
+/// name on `PATH`.
+pub fn bin_available(bin: &str) -> bool {
+    if bin.contains('/') {
+        let path = match bin.strip_prefix("~/") {
+            Some(rest) => dirs::home_dir().unwrap_or_default().join(rest),
+            None => std::path::PathBuf::from(bin),
+        };
+        return path.is_file();
+    }
+    std::env::var_os("PATH")
+        .is_some_and(|path| std::env::split_paths(&path).any(|d| d.join(bin).is_file()))
+}
+
 pub fn claude_transcript_exists(projects: &Path, cwd: &str, session_id: &str) -> bool {
     use crate::infrastructure::fs::backend::encode_project_dir;
     let mut dirs = Vec::new();

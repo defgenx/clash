@@ -85,6 +85,16 @@
         "Blocked work first, oldest first. The count turns red when something is blocked.",
     },
     {
+      id: "keepers",
+      target: "keepers-btn",
+      title: "Keepers",
+      body:
+        "Sessions with a charter that clash wakes for you — on a schedule, when an agent hands " +
+        "an item back or CI fails, or when you call one (here, from your phone, a webhook, a " +
+        "GitHub comment or Slack). It sleeps between calls, keeps a notebook, and never " +
+        "approves anything.",
+    },
+    {
       id: "workflows",
       target: "wf-section",
       title: "Workflows",
@@ -300,15 +310,14 @@
       body: {
         workbench:
           "The suggested next step and why, then the decisions that move the item, then this " +
-          "step's tools (🔍 Check… runs reviews and explanations; 💬 Discuss… opens a " +
-          "conversation about the item that changes nothing). Back, share and abandon are " +
-          "under More. In a wide tab, a rail on the right keeps the item's waves, pull " +
-          "requests and agents in view.",
+          "step's tools: 🔍 Check… runs reviews and explanations, 💬 Discuss… talks it over, " +
+          "◉ Keepers… has a keeper watch it. Back, share and abandon are under More. A wide " +
+          "tab adds a rail with its waves, pull requests and agents.",
         tabs:
           "The suggested next step and why, this step's tools (🔍 Check… runs reviews and " +
-          "explanations; 💬 Discuss… opens a conversation about the item that changes " +
-          "nothing), the decisions that move the item, and on the right back, share and " +
-          "abandon.",
+          "explanations; 💬 Discuss… opens a conversation that changes nothing; ◉ Keepers… " +
+          "asks a keeper or has one watch the item), the decisions that move the item, and on " +
+          "the right back, share and abandon.",
       },
     },
     {

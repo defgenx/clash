@@ -53,7 +53,7 @@ the terminal-native fallback, backed by the same core.
   you call them, or — opt-in — from a signed webhook, a `/keeper` comment on
   GitHub, a labelled Linear/Jira ticket or a Slack mention, replying where the
   question came from; they can watch a workflow item or propose draft ones.
-  Stashed again once idle.
+  Stashed again once idle. They run in the desktop app or the TUI (`:keepers`).
   [docs/keepers.md](docs/keepers.md)
 - **Takeover of outside sessions** — `claude` processes started elsewhere show
   up as 🌿 Wild rows; one confirm moves their conversation under clash.

@@ -214,6 +214,25 @@ pub enum Effect {
         session_ids: Vec<String>,
     },
 
+    // ── Keeper effects (docs/keepers.md) ───────────────────────
+    /// Reload the keeper list and whether keepers are on.
+    RefreshKeepers,
+    /// Record a call you make to a keeper.
+    CallKeeper {
+        id: String,
+        text: String,
+    },
+    /// Drop a call still waiting for delivery.
+    CancelKeeperCall {
+        id: String,
+        call: String,
+    },
+    /// Hold or release a keeper's wakes.
+    SetKeeperPaused {
+        id: String,
+        paused: bool,
+    },
+
     // ── IDE effects ────────────────────────────────────────────
     /// Detect available IDEs for the given project directory.
     DetectIdes {

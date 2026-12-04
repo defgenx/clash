@@ -5,7 +5,8 @@ use crossterm::event::{KeyCode, KeyEvent};
 use crate::adapters::format;
 use crate::adapters::views::ViewKind;
 use crate::application::actions::{
-    Action, AgentAction, NavAction, ScratchAction, TableAction, TaskAction, UiAction,
+    Action, AgentAction, KeeperAction, KeeperFile, NavAction, ScratchAction, TableAction,
+    TaskAction, UiAction,
 };
 use crate::application::state::{visible_scratch_indices, AppState, InputMode};
 use crate::domain::entities::ScratchNote;
@@ -52,10 +53,15 @@ fn handle_normal_mode(key: KeyEvent, state: &AppState) -> Action {
         };
     }
 
+    if let Some(action) = handle_keeper_key(key, state) {
+        return action;
+    }
+
     // Check if we're in a detail view (scrollable, not a table)
     let is_detail_view = matches!(
         state.current_view(),
-        ViewKind::TeamDetail
+        ViewKind::KeeperDetail
+            | ViewKind::TeamDetail
             | ViewKind::AgentDetail
             | ViewKind::TaskDetail
             | ViewKind::SessionDetail
@@ -196,6 +202,55 @@ fn handle_normal_mode(key: KeyEvent, state: &AppState) -> Action {
 
         _ => Action::Noop,
     }
+}
+
+/// The Keepers views' own keys; `None` falls through to the shared ones
+/// (navigation, `:`, `/`, `?`, `r`, `q`).
+fn handle_keeper_key(key: KeyEvent, state: &AppState) -> Option<Action> {
+    let view = state.current_view();
+    if !matches!(view, ViewKind::Keepers | ViewKind::KeeperDetail) {
+        return None;
+    }
+    let keeper = state.current_keeper();
+    let id = || keeper.map(|k| k.keeper.id.clone());
+    let none = || Action::Ui(UiAction::Toast("No keeper selected".to_string()));
+    let action = match key.code {
+        KeyCode::Enter if view == ViewKind::Keepers => match id() {
+            Some(context) => Action::Nav(NavAction::DrillIn {
+                view: ViewKind::KeeperDetail,
+                context,
+            }),
+            None => Action::Noop,
+        },
+        KeyCode::Char('c') => Action::Ui(UiAction::EnterKeeperCallMode),
+        KeyCode::Char('a') => {
+            id().map_or_else(none, |id| Action::Keeper(KeeperAction::Attach { id }))
+        }
+        KeyCode::Char('p') => match keeper {
+            Some(k) => Action::Keeper(KeeperAction::SetPaused {
+                id: k.keeper.id.clone(),
+                paused: !k.keeper.paused,
+            }),
+            None => none(),
+        },
+        KeyCode::Char('x') => {
+            id().map_or_else(none, |id| Action::Keeper(KeeperAction::CancelNext { id }))
+        }
+        KeyCode::Char('e') => id().map_or_else(none, |id| {
+            Action::Keeper(KeeperAction::OpenFile {
+                id,
+                file: KeeperFile::Charter,
+            })
+        }),
+        KeyCode::Char('E') => id().map_or_else(none, |id| {
+            Action::Keeper(KeeperAction::OpenFile {
+                id,
+                file: KeeperFile::Notebook,
+            })
+        }),
+        _ => return None,
+    };
+    Some(action)
 }
 
 fn handle_input_mode(key: KeyEvent) -> Action {
@@ -1062,6 +1117,7 @@ pub fn parse_command(cmd: &str) -> Action {
         "inbox" => Action::Nav(NavAction::NavigateTo(ViewKind::Inbox)),
         "prompts" | "prompt" => Action::Nav(NavAction::NavigateTo(ViewKind::Prompts)),
         "scratch" | "notes" | "note" => Action::Nav(NavAction::NavigateTo(ViewKind::Scratch)),
+        "keepers" | "keeper" => Action::Nav(NavAction::NavigateTo(ViewKind::Keepers)),
         "sessions" | "session" => Action::Nav(NavAction::NavigateTo(ViewKind::Sessions)),
         "active" => Action::Ui(UiAction::SetSessionFilter(
             crate::application::state::SessionFilter::Active,
@@ -1748,5 +1804,52 @@ mod tests {
                 None
             );
         }
+    }
+
+    #[test]
+    fn the_keepers_views_have_their_own_keys() {
+        use crate::domain::keeper::{Keeper, KeeperView};
+        let mut state = AppState::new();
+        state.store.keepers = vec![KeeperView {
+            keeper: Keeper {
+                id: "ci".into(),
+                ..Default::default()
+            },
+            home: String::new(),
+            calls: vec![],
+            calls_today: 0,
+            next: Default::default(),
+            wakes: vec![],
+        }];
+        state.nav.push(ViewKind::Keepers, None);
+        let press = |c| KeyEvent::new(c, crossterm::event::KeyModifiers::NONE);
+        assert!(matches!(
+            handle_key(press(KeyCode::Enter), &state),
+            Action::Nav(NavAction::DrillIn { view: ViewKind::KeeperDetail, ref context }) if context == "ci"
+        ));
+        assert!(matches!(
+            handle_key(press(KeyCode::Char('p')), &state),
+            Action::Keeper(KeeperAction::SetPaused { paused: true, .. })
+        ));
+        assert!(matches!(
+            handle_key(press(KeyCode::Char('c')), &state),
+            Action::Ui(UiAction::EnterKeeperCallMode)
+        ));
+        assert!(matches!(
+            handle_key(press(KeyCode::Char('E')), &state),
+            Action::Keeper(KeeperAction::OpenFile {
+                file: KeeperFile::Notebook,
+                ..
+            })
+        ));
+        // Shared keys still work here.
+        assert!(matches!(
+            handle_key(press(KeyCode::Char('j')), &state),
+            Action::Table(TableAction::Next)
+        ));
+        assert!(matches!(
+            parse_command("keepers"),
+            Action::Nav(NavAction::NavigateTo(ViewKind::Keepers))
+        ));
     }
 }

@@ -283,6 +283,10 @@ fn draw_body(
         ViewKind::SubagentDetail => {
             detail::render_detail::<subagent_detail::SubagentDetailView>(state, frame, area)
         }
+        ViewKind::Keepers => table::render_table::<keepers::KeepersTable>(state, frame, area),
+        ViewKind::KeeperDetail => {
+            detail::render_detail::<keeper_detail::KeeperDetailView>(state, frame, area)
+        }
     }
 }
 
@@ -301,7 +305,8 @@ fn draw_footer(state: &AppState, frame: &mut Frame, area: ratatui::layout::Rect)
         | crate::application::state::InputMode::NewScratchTitle
         | crate::application::state::InputMode::NewScratchDir
         | crate::application::state::InputMode::RenameScratch
-        | crate::application::state::InputMode::QueuePrompt => {
+        | crate::application::state::InputMode::QueuePrompt
+        | crate::application::state::InputMode::KeeperCall => {
             input_bar::render_input_bar(
                 &state.input_mode,
                 state.input.value(),
@@ -414,6 +419,8 @@ fn draw_help(state: &AppState, frame: &mut Frame, area: ratatui::layout::Rect) {
         ViewKind::Diff => diff::DiffView::context_keybindings(),
         ViewKind::Subagents => subagents::SubagentsTable::context_keybindings(),
         ViewKind::SubagentDetail => subagent_detail::SubagentDetailView::context_keybindings(),
+        ViewKind::Keepers => keepers::KeepersTable::context_keybindings(),
+        ViewKind::KeeperDetail => keeper_detail::KeeperDetailView::context_keybindings(),
     };
 
     help_overlay::render_help_overlay(

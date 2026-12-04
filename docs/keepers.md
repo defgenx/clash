@@ -21,9 +21,8 @@ keeper is the folder that says who it is, and the calls clash types into it.
 | Lives | until you stop it | one item, plan → done | as long as the keeper exists, asleep when idle |
 | Decides anything | — | you approve every stage | nothing: it reports, you act |
 
-Keepers run in the desktop app. The TUI lists their sessions like any other,
-and resuming one there applies the keeper's launch flags, but the TUI does
-not wake keepers or deliver their calls.
+Keepers run in whichever clash drives them, the desktop app or the TUI (see
+[In the TUI](#in-the-tui)). You create and edit them in the desktop app.
 
 ## Using keepers
 
@@ -272,6 +271,38 @@ marker and comments from bots, so a keeper never answers itself.
   by** in the item header — and starts nothing. At most 5 a day per keeper;
   a refused proposal leaves `<name>.refused.txt` saying why.
 
+## In the TUI
+
+The TUI runs keepers the same way the desktop app does: one engine, shared
+by both (`infrastructure::keeper_driver`). Schedules, session signals, call
+delivery, sleep, GitHub and tracker polls, Slack and outbox replies all
+work there. `:keepers` lists them, with the same states as the desktop's
+cards. `Enter` opens one: its wakes, today's count, and its last 20 calls.
+
+| Key | Action |
+|-----|--------|
+| `Enter` | Open the keeper's details |
+| `c` | Call it (the text is delivered at its next idle prompt) |
+| `a` | Attach to its session |
+| `p` | Pause / resume its wakes |
+| `x` | Drop the call it would get next |
+| `e` / `E` | Open its charter / notebook in an editor |
+
+Some things the TUI does not do:
+
+- **Creating, editing and removing keepers**, and the `[keepers]` settings.
+  Config writes stay with the desktop app.
+- **Webhooks.** They arrive on the desktop app's remote server.
+- **Ticking while attached.** While the TUI shows a session inline (`a`),
+  keeper work waits until you detach. A `clash attach` pane does not hold it.
+- **Workflow signals and proposals.** Workflows are in the desktop app only.
+  A proposal stays in `outbox/items/` until the desktop app drives keepers
+  and files it.
+
+Whichever clash starts first owns the keepers (see *One clash drives
+keepers* below). A TUI started while the desktop app is open lists keepers
+but does not wake them.
+
 ## On the phone
 
 The [remote page](remote.md) lists keepers in **◉ Keepers** (in the drawer),
@@ -285,7 +316,8 @@ A keeper is stashed (stopped and kept resumable, like *Stash*) when all of these
 - it has sat idle at its prompt for `keepers.sleep_after` minutes (20 by
   default; 0 never stashes);
 - nothing is waiting for it, neither calls nor follow-ups;
-- no terminal is attached to it in the desktop app.
+- no terminal is attached to it, neither in the desktop app nor the TUI
+  (attached or opened in a pane).
 
 Its next call resumes the same conversation.
 
@@ -369,9 +401,12 @@ signal written by a newer clash reads as unknown and never fires.
 | Rules (validation, schedules, signals, calls, sleep, launch flags) | `src/application/keeper.rs` |
 | Store and clock | `src/infrastructure/keepers.rs` |
 | Registry entry, relaunch flags | `registry::register_keeper` / `registered_keeper`, `agent::with_keeper` |
-| Tick (driven by `list_sessions`) and commands | `gui/src-tauri/src/keepers.rs`; workflow signals from `list_workflow_items` |
+| The engine: wakes, delivery, sleep, polls, outbox, replies (`KeeperDriver`, `KeeperHost`) | `src/infrastructure/keeper_driver.rs` |
+| Slack Socket Mode listener | `src/infrastructure/keeper_slack.rs` |
+| Desktop host (driven by `list_sessions`) and commands | `gui/src-tauri/src/keepers.rs`; workflow signals from `list_workflow_items` |
+| TUI host (driven by the session refresh) | `TuiKeeperHost` in `src/infrastructure/app.rs`; `KeeperAction` → effects; views `src/adapters/views/keepers.rs` / `keeper_detail.rs`; rows `application::keeper::keeper_rows` |
 | Outside calls: signatures, GitHub/Slack commands, tracker payloads, replies (pure) | `src/application/keeper_ingress.rs` |
 | Slack Web API, GitHub comments, tracker searches | `src/infrastructure/slack.rs`, `gh::api_get` / `api_post_comment`, `linear::search_label`, `jira::search_label` |
-| Polls, Socket Mode, webhook, outbox, proposals, item commands | `gui/src-tauri/src/keepers_outside.rs`; routes in `remote.rs` |
+| Webhook and item commands (desktop only) | `gui/src-tauri/src/keepers_outside.rs`; routes in `remote.rs` |
 | Phone view | the *Keepers* section of `gui/dist/remote/remote.js` |
 | View model | `gui/dist/keepers.js` (`gui/tests/keepers.test.js`), view in the *Keepers* section of app.js (`gui/tests/keepers_smoke.test.js`) |

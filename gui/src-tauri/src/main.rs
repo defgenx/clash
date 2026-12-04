@@ -133,8 +133,11 @@ struct GuiState {
     /// The workflow list the frontend was last given — what the phone
     /// remote's API serves, so a phone poll never rebuilds it (`remote.rs`).
     last_workflows: Mutex<Vec<clash::domain::workflow::WorkflowItem>>,
-    /// Keepers' in-memory bookkeeping (`keepers::Runtime`).
-    keepers: Mutex<keepers::Runtime>,
+    /// The keeper engine (`clash::infrastructure::keeper_driver`), made on
+    /// the first tick; a tick still running is skipped, not queued.
+    keepers: tokio::sync::Mutex<Option<clash::infrastructure::keeper_driver::KeeperDriver>>,
+    /// Workflow-signal digests the keepers compare against.
+    keeper_watch: Mutex<clash::infrastructure::keeper_driver::WorkflowWatch>,
 }
 
 impl GuiState {
@@ -1966,11 +1969,7 @@ struct AgentSettings {
 }
 
 pub(crate) fn bin_available(bin: &str) -> bool {
-    if bin.contains('/') {
-        return expand_tilde(bin).is_file();
-    }
-    std::env::var_os("PATH")
-        .is_some_and(|path| std::env::split_paths(&path).any(|d| d.join(bin).is_file()))
+    clash::infrastructure::agent::bin_available(bin)
 }
 
 #[tauri::command]
@@ -3830,7 +3829,8 @@ fn main() {
         launching: Mutex::new(std::collections::HashSet::new()),
         done_cleaned: Mutex::new(std::collections::HashMap::new()),
         last_workflows: Mutex::new(Vec::new()),
-        keepers: Mutex::new(keepers::Runtime::default()),
+        keepers: tokio::sync::Mutex::new(None),
+        keeper_watch: Mutex::new(Default::default()),
     };
 
     // Status hooks: write the hook script and the settings file the daemon
@@ -3911,7 +3911,19 @@ fn main() {
             remote::apply(app.handle());
             // Keepers' Slack listener (docs/keepers.md → Slack): idle unless
             // keepers are on, a token is set and some keeper listens there.
-            keepers_outside::start_slack(app.handle().clone());
+            // `setup` runs outside the runtime, so the listener is started
+            // from inside it (`tokio::spawn` needs a reactor).
+            {
+                let handle = app.handle().clone();
+                let config = handle.state::<GuiState>().config.clone();
+                tauri::async_runtime::spawn(async move {
+                    let notify_app = handle.clone();
+                    clash::infrastructure::keeper_slack::start(
+                        config,
+                        std::sync::Arc::new(move || keepers::changed(&notify_app)),
+                    );
+                });
+            }
             // In-process PTY session manager — the GUI's backbone, identical
             // to the TUI's in-process daemon. Dies with the app. Per-instance
             // socket (daemon-<pid>.sock): TUI and GUI can run side by side,

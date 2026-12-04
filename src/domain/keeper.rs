@@ -243,3 +243,18 @@ pub struct KeeperState {
     /// Per wake id: when it last fired (or was first seen), epoch millis.
     pub last_fired: BTreeMap<String, i64>,
 }
+
+/// One keeper as a frontend lists it: the keeper, its folder, its latest
+/// calls and when its wakes fire next. A runtime view, never written.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct KeeperView {
+    pub keeper: Keeper,
+    pub home: String,
+    /// Newest first, at most 40.
+    pub calls: Vec<Call>,
+    pub calls_today: usize,
+    /// `HH:MM` per scheduled wake id, local time.
+    pub next: BTreeMap<String, String>,
+    pub wakes: Vec<String>,
+}

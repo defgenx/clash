@@ -127,6 +127,8 @@ pub fn save(root: &Path, k: &Keeper) -> std::io::Result<()> {
 }
 
 /// A fresh id for `name`: its slug, suffixed until no folder holds it.
+/// Creating keepers is the GUI's (its editor); the TUI never calls this.
+#[allow(dead_code)]
 pub fn new_id(root: &Path, name: &str) -> String {
     let mut base = crate::application::workflow::slugify(name);
     base.truncate(48);
@@ -146,6 +148,8 @@ pub fn new_id(root: &Path, name: &str) -> String {
 }
 
 /// Delete a keeper's folder — charter, notebook and calls with it.
+/// Removing keepers is the GUI's, like creating them.
+#[allow(dead_code)]
 pub fn remove(root: &Path, id: &str) -> std::io::Result<()> {
     if !valid_id(id) {
         return Err(std::io::Error::other(format!("invalid keeper id '{id}'")));

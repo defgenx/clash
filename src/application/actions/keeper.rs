@@ -1,0 +1,31 @@
+//! Keeper actions (the TUI's Keepers view). Contract: `docs/keepers.md`.
+
+/// Which of a keeper's own files to open.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum KeeperFile {
+    Charter,
+    Notebook,
+}
+
+impl KeeperFile {
+    pub fn file_name(self) -> &'static str {
+        match self {
+            KeeperFile::Charter => "charter.md",
+            KeeperFile::Notebook => "notebook.md",
+        }
+    }
+}
+
+#[derive(Debug, Clone)]
+pub enum KeeperAction {
+    /// Call it yourself: delivered at its next idle prompt, waking it first.
+    Call { id: String, text: String },
+    /// Hold or release its wakes; your own calls still go through.
+    SetPaused { id: String, paused: bool },
+    /// Drop the call it would get next.
+    CancelNext { id: String },
+    /// Open its charter or notebook in the editor picker.
+    OpenFile { id: String, file: KeeperFile },
+    /// Attach to its session (resumed when it sleeps).
+    Attach { id: String },
+}

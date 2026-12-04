@@ -832,6 +832,106 @@ pub fn notebook_template() -> String {
     "# Notebook\n\nWhat I learned between calls — short, current, no secrets.\n".into()
 }
 
+/// One row of the TUI's Keepers table, rebuilt whenever keepers or
+/// sessions are refreshed.
+#[derive(Debug, Clone, PartialEq)]
+pub struct KeeperRow {
+    pub id: String,
+    pub name: String,
+    pub state: &'static str,
+    pub agent: String,
+    /// Each wake in words, joined.
+    pub wakes: String,
+    pub calls_today: usize,
+    pub daily_limit: u32,
+    /// When its first scheduled wake fires next (`09:00`, `Mon 09:00`).
+    pub next: String,
+    /// The newest call: `source · reason`, and when.
+    pub last: String,
+    pub last_at: i64,
+}
+
+pub fn keeper_rows(
+    views: &[crate::domain::keeper::KeeperView],
+    sessions: &[Session],
+    enabled: bool,
+    default_limit: u32,
+) -> Vec<KeeperRow> {
+    views
+        .iter()
+        .map(|v| {
+            let k = &v.keeper;
+            let mine: Vec<&Session> = sessions
+                .iter()
+                .filter(|s| s.keeper.as_deref() == Some(k.id.as_str()))
+                .collect();
+            let row = mine
+                .iter()
+                .find(|s| s.is_running)
+                .or(mine.first())
+                .map(|s| (s.is_running, s.status));
+            let pending = v.calls.iter().any(|c| c.state == CallState::Pending);
+            let last = v.calls.first();
+            KeeperRow {
+                id: k.id.clone(),
+                name: k.name.clone(),
+                state: state_label(enabled, k.paused, pending, row),
+                agent: AgentKind::parse(&k.agent).as_str().to_string(),
+                wakes: if v.wakes.is_empty() {
+                    "when called".to_string()
+                } else {
+                    v.wakes.join(" · ")
+                },
+                calls_today: v.calls_today,
+                daily_limit: if k.daily_calls > 0 {
+                    k.daily_calls
+                } else {
+                    default_limit
+                },
+                next: k
+                    .wakes
+                    .iter()
+                    .find_map(|w| v.next.get(&w.id).cloned())
+                    .unwrap_or_default(),
+                last: last
+                    .map(|c| {
+                        if c.reason.is_empty() {
+                            c.source.clone()
+                        } else {
+                            format!("{} · {}", c.source, c.reason)
+                        }
+                    })
+                    .unwrap_or_default(),
+                last_at: last.map(|c| c.at).unwrap_or(0),
+            }
+        })
+        .collect()
+}
+
+/// Where a keeper stands, in words — the same rule as `keeperState` in
+/// `gui/dist/keepers.js`. `row` is its session's `(is_running, status)`.
+pub fn state_label(
+    enabled: bool,
+    paused: bool,
+    pending: bool,
+    row: Option<(bool, SessionStatus)>,
+) -> &'static str {
+    if !enabled {
+        return "keepers are off";
+    }
+    if paused {
+        return "paused";
+    }
+    match row {
+        Some((true, SessionStatus::Prompting)) => "waiting for you",
+        Some((true, SessionStatus::Waiting)) if pending => "call due",
+        Some((true, SessionStatus::Waiting)) => "awake, idle",
+        Some((true, _)) => "working",
+        _ if pending => "waking up",
+        _ => "asleep",
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1399,5 +1499,37 @@ mod tests {
         assert!(may_propose(&[1, 2, 3, 4], 0));
         assert!(!may_propose(&[1, 2, 3, 4, 5], 0));
         assert!(may_propose(&[1, 2, 3, 4, 5], 10));
+    }
+
+    #[test]
+    fn a_keeper_state_reads_like_the_desktop_card() {
+        use SessionStatus::*;
+        assert_eq!(state_label(false, false, true, None), "keepers are off");
+        assert_eq!(
+            state_label(true, true, true, Some((true, Waiting))),
+            "paused"
+        );
+        assert_eq!(state_label(true, false, false, None), "asleep");
+        assert_eq!(state_label(true, false, true, None), "waking up");
+        assert_eq!(
+            state_label(true, false, true, Some((true, Waiting))),
+            "call due"
+        );
+        assert_eq!(
+            state_label(true, false, false, Some((true, Waiting))),
+            "awake, idle"
+        );
+        assert_eq!(
+            state_label(true, false, false, Some((true, Prompting))),
+            "waiting for you"
+        );
+        assert_eq!(
+            state_label(true, false, false, Some((true, Thinking))),
+            "working"
+        );
+        assert_eq!(
+            state_label(true, false, false, Some((false, Thinking))),
+            "asleep"
+        );
     }
 }

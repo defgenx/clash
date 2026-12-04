@@ -67,6 +67,7 @@ pub fn render_help_overlay(
         (":inbox", "Navigate to Inbox"),
         (":prompts", "Navigate to Prompts"),
         (":scratch", "Navigate to Scratches"),
+        (":keepers", "Navigate to Keepers"),
         (":new <path>", "New session in directory"),
         (":new --preset X", "New session from preset"),
         (":new --agent A <path>", "New claude/omp/hermes session"),
