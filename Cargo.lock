@@ -598,6 +598,7 @@ version = "1.197.1"
 dependencies = [
  "axum",
  "base64 0.22.1",
+ "block2",
  "clash",
  "dirs",
  "http-body-util",

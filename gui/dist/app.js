@@ -134,6 +134,7 @@ async function spinButton(btn, work, minMs = 500) {
 const ICONS = {
   radar:
     '<circle cx="12" cy="12" r="2"/><path d="M16.24 7.76a6 6 0 0 1 0 8.49"/><path d="M7.76 16.24a6 6 0 0 1 0-8.49"/><path d="M19.07 4.93a10 10 0 0 1 0 14.14"/><path d="M4.93 19.07a10 10 0 0 1 0-14.14"/>',
+  target: '<circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="2"/><path d="M12 1v4M12 19v4M1 12h4M19 12h4"/>',
   clock: '<circle cx="12" cy="12" r="10"/><path d="M12 6v6l4 2"/>',
   pencil: '<path d="M17 3a2.828 2.828 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5L17 3z"/>',
   check: '<polyline points="20 6 9 17 4 12"/>',
@@ -21442,6 +21443,139 @@ function browserZoom(entry, delta) {
   invoke("browser_set_zoom", { tab: entry.tabId, factor: entry.zoom }).catch(() => {});
 }
 
+// ── Design mode ─────────────────────────────────────────────────
+// Pick an element in a browser tab and paste it, as data, into a session's
+// input (never sent: the user finishes the message). The picker runs in the
+// page; Rust cleans what it answers (`application::design_pick`).
+
+/// Start picking in `entry`'s tab, or stop when a pick is under way.
+async function browserPickElement(entry, button) {
+  if (entry.pickKey) {
+    entry.pickKey = null;
+    button.classList.remove("on");
+    invoke("browser_pick_cancel", { tab: entry.tabId }).catch(() => {});
+    return;
+  }
+  let key;
+  try {
+    key = await invoke("browser_pick_start", { tab: entry.tabId });
+  } catch (e) {
+    flashToast(`Design mode: ${e}`);
+    return;
+  }
+  entry.pickKey = key;
+  button.classList.add("on");
+  flashToast("Click an element on the page — Esc or ◎ to cancel");
+  try {
+    while (entry.pickKey === key) {
+      await new Promise((r) => setTimeout(r, 300));
+      if (entry.pickKey !== key) return;
+      const r = await invoke("browser_pick_poll", { tab: entry.tabId, key });
+      if (r.state === "pending") continue;
+      entry.pickKey = null;
+      button.classList.remove("on");
+      if (r.state === "picked") await sendPickedElement(r.pick);
+      return;
+    }
+  } catch (e) {
+    if (entry.pickKey === key && !/no such tab/.test(String(e))) flashToast(`Design mode: ${e}`);
+  }
+  if (entry.pickKey === key) entry.pickKey = null;
+  button.classList.remove("on");
+}
+
+/// Running sessions with a live terminal, this workspace's visible ones first.
+function pickTargets() {
+  const w = ws();
+  const live = state.sessions.filter((s) => {
+    const e = state.open.get(s.id);
+    return s.is_running && e && e.term && !e.deferred;
+  });
+  const rank = (s) => (w.panes.includes(s.id) ? 0 : sessionWorkspace(s.id) === state.activeWs ? 1 : 2);
+  return live.sort((a, b) => rank(a) - rank(b));
+}
+
+/// The picked element's dialog: a note, the session it goes to, and the
+/// exact message that will be pasted.
+async function sendPickedElement(pick) {
+  const targets = pickTargets();
+  const backdrop = document.createElement("div");
+  backdrop.className = "dialog-backdrop";
+  const box = document.createElement("div");
+  box.className = "dialog-box pick-dialog";
+  const title = document.createElement("h3");
+  title.textContent = "Send this element";
+  const head = document.createElement("div");
+  head.className = "pick-head";
+  const sel = document.createElement("code");
+  sel.textContent = pick.selector;
+  const dims = document.createElement("span");
+  dims.className = "hint";
+  dims.textContent = `${pick.tag || "element"} · ${pick.width}×${pick.height}${pick.url ? ` · ${pick.url}` : ""}`;
+  head.append(sel, dims);
+  const note = document.createElement("textarea");
+  note.className = "pick-note";
+  note.rows = 3;
+  note.placeholder = "What should change? (optional) — e.g. make it match the primary button";
+  const to = document.createElement("select");
+  for (const s of targets) to.add(new Option(s.name || s.id, s.id));
+  const toRow = document.createElement("label");
+  toRow.className = "pick-to";
+  toRow.append(Object.assign(document.createElement("span"), { textContent: "Paste into" }), to);
+  const preview = document.createElement("pre");
+  preview.className = "pick-preview";
+  const actions = document.createElement("div");
+  actions.className = "modal-actions";
+  const cancel = Object.assign(document.createElement("button"), { textContent: "Cancel" });
+  const copy = Object.assign(document.createElement("button"), { textContent: "Copy" });
+  const send = Object.assign(document.createElement("button"), { textContent: "Paste into session", className: "primary" });
+  send.disabled = !targets.length;
+  actions.append(cancel, copy, send);
+  box.append(title, head, note);
+  if (targets.length) box.appendChild(toRow);
+  else box.appendChild(Object.assign(document.createElement("p"), { className: "hint", textContent: "No running session is open — copy it, or open one first." }));
+  box.append(preview, actions);
+  backdrop.appendChild(box);
+  hideBrowserWebviews();
+  document.body.appendChild(backdrop);
+  const close = () => {
+    backdrop.remove();
+    fitAll();
+  };
+  const message = () => invoke("design_pick_message", { pick, note: note.value });
+  let pending = 0;
+  const repaint = async () => {
+    const n = ++pending;
+    const text = await message().catch((e) => `${e}`);
+    if (n === pending) preview.textContent = text;
+  };
+  note.oninput = repaint;
+  repaint();
+  cancel.onclick = close;
+  copy.onclick = async () => {
+    copyText(await message(), "Element");
+    close();
+  };
+  send.onclick = async () => {
+    const sid = to.value;
+    const entry = state.open.get(sid);
+    if (!entry || !entry.term) return;
+    // A paste, not keystrokes: bracketed when the agent asks for it, and no
+    // Enter — the user reads it in the session and sends it.
+    entry.term.paste(await message());
+    close();
+    if (ws().panes.includes(sid)) assignToFocusedPane(sid);
+    else flashToast(`Pasted into ${(state.sessions.find((s) => s.id === sid) || {}).name || "the session"} — open it to send`);
+  };
+  wireBackdropDismiss(backdrop, close);
+  backdrop.addEventListener("keydown", (e) => {
+    e.stopPropagation();
+    if (e.key === "Escape") close();
+    else if (e.key === "Enter" && (e.metaKey || e.ctrlKey) && !send.disabled) send.click();
+  });
+  setTimeout(() => note.focus(), 0);
+}
+
 /// Per-pane chrome strip — back/forward, reload⇄stop, address bar
 /// (URL or search), copy-URL, open-external — above the .b-slot div
 /// the native webview covers.
@@ -21527,6 +21661,7 @@ function buildBrowserPaneEl(entry) {
   chrome.appendChild(urlInput);
   entry.urlInput = urlInput;
 
+  const pickBtn = btn("target", "Design mode — pick an element and send it to a session", () => browserPickElement(entry, pickBtn));
   btn("copy", "Copy URL", () => copyText(entry.url, "URL"));
   btn("external-link", "Open in system browser", () =>
     invoke("open_external", { url: entry.url }).catch(console.error),

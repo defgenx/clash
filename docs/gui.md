@@ -261,6 +261,8 @@ arrives while a reply is in flight is batched into the next one.
 that happens a few times a minute (attention, launch stages, workflow
 changes); anything that fires per chunk or per frame belongs in a drain.
 
+## Browser and links
+
 - Browser tabs are first-class tabs. `⌘⇧B` opens a blank one in its own split.
 - Full chrome: back/forward, reload/stop, an address bar taking URLs or
   searches, copy URL, open in the system browser and DevTools.
@@ -273,6 +275,34 @@ browser*. It applies to every link clash opens: terminal URLs, PR buttons and
 chips, listening ports, and links in rendered plans and reviews. A link opened
 in clash goes to a new split beside the current session. Non-web links
 (`mailto:`, `tel:`, `file:`) always go to the system.
+
+### Design mode
+
+**◎** in a browser tab's chrome lets you point at the thing you want changed
+instead of describing it. Hover outlines an element, a click picks it, Esc
+(or ◎ again) cancels; nothing on the page reacts while you pick. A dialog then
+takes a note ("make it match the secondary buttons"), the session it goes to
+— any running session with an open terminal, the visible ones first — and
+shows the exact message: your note, then the element's selector, size, the
+elements it sits in, its text, a fixed set of computed styles and its HTML.
+*Paste into session* pastes it into that session's input **without pressing
+Enter**, so you read it there and send it; *Copy* puts it on the clipboard.
+macOS only.
+
+The page is untrusted, so everything it answers is treated as data:
+
+- The picker (`gui/src-tauri/src/design_pick.js`) is injected with a fresh
+  random key and its answer read back through WKWebView, never posted by the
+  page; a page cannot forge a pick without guessing the key, and a pick it
+  forged would still only fill your dialog.
+- `application::design_pick` keeps a fixed shape: control characters are
+  stripped (no escape sequence can end the bracketed paste and type
+  keystrokes), each field is capped (HTML at 6,000 characters, marked
+  *(cut)*), only the listed styles are kept, and only `http`, `https` and
+  `file` URLs are named.
+- The message says the element's content comes from the page and is data,
+  not instructions, and fences the HTML with more backticks than the page
+  used, so the page cannot close the fence.
 
 ## Files
 

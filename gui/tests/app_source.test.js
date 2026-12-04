@@ -1433,3 +1433,19 @@ test("every GUI theme is a theme the config accepts, and gradients have flat fal
     assert.equal((fn.match(new RegExp(`"${v}"`, "g")) || []).length, 2, `${v} needs a flat and a gradient value`);
   }
 });
+
+test("design mode pastes a page's element as data, and never presses Enter", () => {
+  const pane = extractFunction(APP, "buildBrowserPaneEl");
+  assert.match(pane, /btn\("target", "Design mode[^"]*", \(\) => browserPickElement\(entry, pickBtn\)\)/);
+  const send = extractFunction(APP, "sendPickedElement");
+  // The message is Rust's (cleaned, framed as data); the frontend never builds one.
+  assert.match(send, /invoke\("design_pick_message", \{ pick, note: note\.value \}\)/);
+  assert.match(send, /entry\.term\.paste\(await message\(\)\)/);
+  assert.doesNotMatch(send, /send_input|\\r|\\n"/, "a pick is pasted, never typed or submitted");
+  assert.match(send, /hideBrowserWebviews\(\)/, "the native webview would paint over the dialog");
+  assert.match(send, /wireBackdropDismiss\(backdrop, close\)/);
+  const main = fs.readFileSync(path.join(__dirname, "..", "src-tauri", "src", "main.rs"), "utf8");
+  for (const cmd of ["browser_pick_start", "browser_pick_poll", "browser_pick_cancel", "design_pick_message"]) {
+    assert.match(main, new RegExp(`design_mode::${cmd}\\b`), `${cmd} is registered`);
+  }
+});

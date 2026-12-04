@@ -193,7 +193,8 @@
       title: "The terminal",
       body:
         "Sessions render here. ⌥-drag selects text even while the agent is using the mouse, " +
-        "⌘C copies, links are clickable. Everything else is your terminal as usual.",
+        "⌘C copies, links are clickable. In a browser tab, ◎ picks an element on the page " +
+        "and pastes it into a session, for the agent to change.",
     },
     {
       id: "settings",

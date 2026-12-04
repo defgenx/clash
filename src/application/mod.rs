@@ -3,6 +3,9 @@ pub mod autonomy;
 /// Same allowance as `workflow`: the decision queue is driven by the GUI in v1.
 #[allow(dead_code)]
 pub mod decisions;
+/// The embedded browser's design mode is GUI-only — same allowance as `workflow`.
+#[allow(dead_code)]
+pub mod design_pick;
 pub mod diff;
 pub mod effects;
 /// Same allowance as `workflow`: drill-down explanations are GUI-only in v1.

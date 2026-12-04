@@ -22,6 +22,7 @@ use clash::infrastructure::fs::backend::{encode_project_dir, FsBackend};
 use clash::infrastructure::session_refresh;
 use tauri::{Emitter, Manager, State};
 
+mod design_mode;
 mod jev;
 mod keepers;
 mod keepers_outside;
@@ -4081,6 +4082,10 @@ fn main() {
             browser_history,
             browser_reload,
             browser_get_url,
+            design_mode::browser_pick_start,
+            design_mode::browser_pick_poll,
+            design_mode::browser_pick_cancel,
+            design_mode::design_pick_message,
             browser_close_tab,
             gui_log,
             open_external,

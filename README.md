@@ -186,7 +186,9 @@ it over after one confirm. How status and wild detection work:
 Terminals are xterm.js with WebGL rendering. `⌘⇧T` opens a shell terminal;
 ⌥-drag selects text while Claude Code holds the mouse; dropping a file types
 its path. Browser tabs (`⌘⇧B`) are first-class tabs with full chrome, and one
-setting decides whether links open in clash or the system browser.
+setting decides whether links open in clash or the system browser. In a
+browser tab, **◎ design mode** picks an element on the page and pastes it —
+selector, styles, HTML and your note — into a session.
 
 ### Files
 

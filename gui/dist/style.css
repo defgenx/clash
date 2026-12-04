@@ -6002,3 +6002,19 @@ button.keeper-time-cell:focus-visible { outline: 1px solid var(--accent); outlin
 .keeper-side-child.more { font-size: 10.5px; }
 .keeper-side-child .status-ring { flex: none; transform: scale(0.8); }
 .keeper-call > button:not(.icon-btn) { flex: none; font-size: 11px; padding: 2px 8px; }
+
+/* Design mode: the ◎ button while a pick is under way, and the send dialog. */
+.b-chrome .icon-btn.on { color: var(--accent); background: color-mix(in srgb, var(--accent) 14%, transparent); }
+.dialog-box.pick-dialog { width: min(640px, 92vw); display: flex; flex-direction: column; gap: 10px; }
+.pick-dialog h3 { margin: 0; font-size: 15px; }
+.pick-head { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+.pick-head code { font-size: 12px; color: var(--accent); overflow-wrap: anywhere; }
+.pick-head .hint { font-size: 11px; overflow-wrap: anywhere; }
+.dialog-box textarea.pick-note { width: 100%; box-sizing: border-box; margin: 0; resize: vertical; font-family: inherit; font-size: 13px; }
+.pick-to { display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--fg-dim); }
+.pick-to select { flex: 1; min-width: 0; }
+.pick-preview {
+  margin: 0; max-height: 220px; overflow: auto; padding: 8px 10px;
+  background: var(--bg-raised); border: 1px solid var(--border); border-radius: 6px;
+  font-size: 11px; line-height: 1.45; white-space: pre-wrap; overflow-wrap: anywhere; color: var(--fg-dim);
+}
