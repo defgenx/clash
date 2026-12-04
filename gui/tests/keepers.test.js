@@ -341,3 +341,12 @@ test("a day set reads as its named preset, or none when picked by hand", () => {
   assert.equal(k.dayPresetOf(["mon", "tue", "wed", "thu", "fri", "sat", "sun"]), "every");
   assert.equal(k.dayPresetOf(["mon", "tue", "wed", "thu"]), "");
 });
+
+test("the review-requests template may start its review sessions, and its prompt sizes the depth", () => {
+  const t = k.KEEPER_TEMPLATES.find((x) => x.id === "review-requests");
+  assert.equal(t.mayStart, true);
+  assert.ok(k.STARTS_PRESETS.includes(t.startsPerDay));
+  assert.ok(k.EVERY_PRESETS.includes(t.wakes[0].on.minutes));
+  const p = t.wakes[0].prompt;
+  for (const part of ["--review-requested=@me", "/clash-pr-review", "Depth: <depth>", "Interactive: yes", "outbox/start/"]) assert.ok(p.includes(part), part);
+});

@@ -632,9 +632,53 @@
         },
       ],
     },
+    {
+      id: "review-requests",
+      name: "Review requests",
+      label: "Review requests",
+      detail: "Every 30 min: a PR waits on your review → it starts a /clash-pr-review, deep when the PR is large.",
+      autonomy: "auto",
+      mayStart: true,
+      startsPerDay: 5,
+      about: "Finds pull requests waiting on my review and starts one review session for each.",
+      wakes: [
+        {
+          on: { kind: "every", minutes: 30 },
+          prompt:
+            "Find the pull requests waiting on my review: `gh search prs --review-requested=@me --state=open --json url,title,repository,isDraft` (skip drafts), plus any Slack message or thread asking me to review a PR if you have Slack tools. Skip every PR your notebook already lists. For each new one, measure it with `gh pr view <url> --json additions,deletions,changedFiles`: Depth deep when it is large (800 or more changed lines, or 25 or more files), standard otherwise. Start one session per PR: write outbox/start/<repo>-<number>.json with `cwd` = that repository's checkout inside your working folder and `prompt` = `/clash-pr-review <url> — Depth: <depth>. Interactive: yes. Post nothing to the PR until I confirm.` Record each PR in your notebook so it is never started twice; when you cannot find its checkout, say so in one line instead. If nothing new is waiting, stay quiet.",
+        },
+      ],
+    },
+    {
+      id: "my-prs",
+      name: "My PRs",
+      label: "My PRs",
+      detail: "Weekdays at 09:30: your open PRs that need you — failing checks, unanswered threads, conflicts, ready to merge.",
+      autonomy: "look",
+      wakes: [
+        {
+          on: { kind: "daily", at: "09:30", days: WEEKDAYS },
+          prompt:
+            "List my open pull requests (`gh search prs --author=@me --state=open`). For each, check its checks, unanswered review threads, merge conflicts and approvals. Tell me, in order, which need me today and why — failing first, ready-to-merge last — one line each. Change nothing.",
+        },
+      ],
+    },
+    {
+      id: "weekly",
+      name: "Weekly recap",
+      label: "Weekly recap",
+      detail: "Fridays at 16:00: what you merged, reviewed and left open this week, ready to paste.",
+      autonomy: "look",
+      wakes: [
+        {
+          on: { kind: "daily", at: "16:00", days: ["fri"] },
+          prompt:
+            "Write my weekly recap from GitHub: the pull requests I merged, the ones I reviewed and the ones still open, this week (`gh search prs` with `--author=@me` / `--reviewed-by=@me` and `--updated` since Monday). Short markdown, grouped by repository, ready to paste in a standup. Post it nowhere.",
+        },
+      ],
+    },
   ];
 
-  /// The new-keeper picker's cards: one per template, its glyph from its first wake.
   const PROVIDER_NAMES = { openrouter: "OpenRouter", anthropic: "Anthropic", openai: "OpenAI", "amazon-bedrock": "Amazon Bedrock", "bedrock-mantle": "Bedrock Mantle", google: "Google", nous: "Nous" };
 
   /// A provider id as a heading: `openrouter` → OpenRouter, `x-y` → X Y.
@@ -667,6 +711,7 @@
     return { groups, shown, total: list.length, catalog: list.some((m) => m.group) };
   }
 
+  /// The new-keeper picker's cards: one per template, its glyph from its first wake.
   function keeperTemplateCards() {
     return KEEPER_TEMPLATES.map((t) => {
       const kind = (t.wakes[0] && t.wakes[0].on && t.wakes[0].on.kind) || "";

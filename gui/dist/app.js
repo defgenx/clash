@@ -9318,6 +9318,8 @@ async function newKeeperFlow() {
       about: t.about || "",
       accepts: t.accepts || [],
       tell: t.tell || "",
+      mayStart: !!t.mayStart,
+      startsPerDay: t.startsPerDay || 0,
       wakes: t.wakes.map((w) => ({ ...w, enabled: true })),
     },
   });

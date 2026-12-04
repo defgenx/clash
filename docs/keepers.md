@@ -59,8 +59,12 @@ per keeper: state, next wake, autonomy, and today's calls against its limit.
 wakes it and its autonomy: *Blank*, *Morning brief* (weekdays at 09:00), *CI
 watcher* (a workflow PR's checks fail), *Hand-back reader* (an agent hands an
 item back), *PR helper* (`/keeper` comments), *Ticket triage* (a tracker label),
-*Reviewer on call* (sessions call it) and *Unsticker* (a tool fails in a
-session). Every part of it is changed in the editor that follows, which offers
+*Reviewer on call* (sessions call it), *Unsticker* (a tool fails in a
+session), *Review requests* (every 30 minutes; for each PR waiting on your
+review it starts one `/clash-pr-review` session — *May start sessions* on, 5 a
+day — deep at 800 changed lines or 25 files, interactive, posting nothing until
+you confirm), *My PRs* (weekdays at 09:30) and *Weekly recap* (Fridays at
+16:00). Every part of it is changed in the editor that follows, which offers
 only values that work:
 
 - **Name** and **Works in**: the folder its session starts in.
