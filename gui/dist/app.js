@@ -64,6 +64,7 @@ const state = {
     optionMeta: true,
     bellToast: false, // surface a terminal bell as an in-app toast
     linkOpen: "ask", // ask | embedded | external — how terminal links open
+    browserSignins: "off", // off | auto — bring the default browser's sign-ins into clash's browser
     notifications: true,
     titleAttention: true, // "clash (2!)" window title when sessions need input
     confirmKill: true, // confirm dialog before removing a session (never for stash)
@@ -23896,7 +23897,7 @@ function syncBrowserWebviews() {
       if (!entry.created) {
         if (entry.creating) continue;
         entry.creating = true;
-        invoke("browser_open", { tab: entry.tabId, url: entry.url, ...rect })
+        invoke("browser_open", { tab: entry.tabId, url: entry.url, ...rect, signins: state.settings.browserSignins === "auto" })
           .then(() => {
             entry.created = true;
             if (entry.zoom && entry.zoom !== 1) {
@@ -24926,6 +24927,7 @@ function syncSettingsUi() {
   $("set-option-meta").checked = s.optionMeta;
   $("set-bell-toast").checked = s.bellToast;
   $("set-link-open").value = s.linkOpen;
+  $("set-browser-signins").value = s.browserSignins || "off";
   $("set-notify").checked = s.notifications;
   $("set-title-attention").checked = s.titleAttention;
   $("set-confirm-kill").checked = s.confirmKill;
@@ -25576,6 +25578,39 @@ bindChoiceSetting("set-title-attention", "titleAttention", {
   onChange: () => refreshSessions(),
 });
 bindChoiceSetting("set-confirm-kill", "confirmKill");
+bindChoiceSetting("set-browser-signins", "browserSignins");
+
+// ── Browser sign-ins (docs/gui.md → Browser sign-ins) ──
+// Which browser they come from, and *Import now*; the first tab of a launch
+// imports on its own when the setting says `auto` (browser_open).
+async function syncBrowserSigninsUi() {
+  try {
+    const info = await invoke("browser_signins_info");
+    $("set-browser-signins-from").textContent = info.browser
+      ? `From ${info.browser}, your default browser${info.lastImport ? ` · last brought in ${wfAgo(info.lastImport * 1000)}` : ""}.`
+      : "Your default browser is not one clash can read sign-ins from (Chrome, Brave, Edge, Arc, Vivaldi or Chromium).";
+    $("set-browser-signins-now").disabled = !info.browser;
+  } catch (e) {
+    dlog(`browser sign-ins info: ${e}`);
+  }
+}
+$("set-browser-signins-now").onclick = () =>
+  busyButton($("set-browser-signins-now"), async () => {
+    try {
+      const r = await invoke("browser_import_signins");
+      flashToast(`Signed in like in ${r.browser} — ${r.imported.toLocaleString()} cookies${r.undecryptable ? ` (${r.undecryptable} unreadable)` : ""}`);
+    } catch (e) {
+      uiAlert(`Sign-ins not brought in: ${e}`);
+    }
+    syncBrowserSigninsUi();
+  });
+listen("browser-signins", (ev) => {
+  const p = ev.payload;
+  if (p === "importing") return flashToast("Bringing in your browser's sign-ins…");
+  if (p && p.error) return flashToast(`Sign-ins not brought in: ${p.error}`);
+  if (p && p.browser) flashToast(`Signed in like in ${p.browser} — ${p.imported.toLocaleString()} cookies`);
+});
+syncBrowserSigninsUi();
 bindNumberSetting("set-refresh-secs", "refreshSecs", { min: 1, max: 30 });
 // Second listener, after the bind above has validated and stored the value.
 $("set-refresh-secs").addEventListener("change", restartSessionPoll);

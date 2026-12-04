@@ -22,6 +22,7 @@ use clash::infrastructure::fs::backend::{encode_project_dir, FsBackend};
 use clash::infrastructure::session_refresh;
 use tauri::{Emitter, Manager, State};
 
+mod browser_signins;
 mod design_mode;
 mod insights;
 mod jev;
@@ -3039,6 +3040,54 @@ fn browser_tab(app: &tauri::AppHandle, tab: &str) -> Option<tauri::Webview> {
     app.webviews().get(&browser_tab_label(tab)).cloned()
 }
 
+/// Any open browser tab: they all share one data store.
+pub(crate) fn any_browser_tab(app: &tauri::AppHandle) -> Option<tauri::Webview> {
+    app.webviews()
+        .into_iter()
+        .find(|(label, _)| label.starts_with(BROWSER_LABEL_PREFIX))
+        .map(|(_, wv)| wv)
+}
+
+/// A browser webview nobody sees, on the shared store, for *Import now*
+/// with no tab open; the caller closes it.
+pub(crate) async fn hidden_browser_webview(
+    app: &tauri::AppHandle,
+) -> Result<tauri::Webview, String> {
+    let win = app.get_window("main").ok_or("no main window")?;
+    let label = format!("{BROWSER_LABEL_PREFIX}-signins");
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    let win2 = win.clone();
+    win.run_on_main_thread(move || {
+        let builder = browser_builder(
+            &label,
+            tauri::WebviewUrl::External("about:blank".parse().expect("about:blank")),
+        );
+        let res = win2
+            .add_child(
+                builder,
+                tauri::LogicalPosition::new(0.0, 0.0),
+                tauri::LogicalSize::new(1.0, 1.0),
+            )
+            .map_err(|e| e.to_string());
+        let _ = tx.send(res);
+    })
+    .map_err(|e| e.to_string())?;
+    let wv = rx.await.map_err(|e| e.to_string())??;
+    let _ = wv.hide();
+    Ok(wv)
+}
+
+/// Every browser webview starts from this: the shared persistent store.
+fn browser_builder(
+    label: &str,
+    url: tauri::WebviewUrl,
+) -> tauri::webview::WebviewBuilder<tauri::Wry> {
+    let b = tauri::webview::WebviewBuilder::new(label, url);
+    #[cfg(target_os = "macos")]
+    let b = b.data_store_identifier(browser_signins::STORE);
+    b
+}
+
 fn set_browser_bounds(wv: &tauri::Webview, x: f64, y: f64, w: f64, h: f64) {
     let _ = wv.set_position(tauri::LogicalPosition::new(x, y));
     let _ = wv.set_size(tauri::LogicalSize::new(w, h));
@@ -3104,6 +3153,7 @@ async fn browser_coord_offset(app: &tauri::AppHandle) -> (f64, f64) {
 /// the tab's pane slot rect reported by the frontend. Visibility of other
 /// tabs is the frontend's responsibility (tabs can live in different panes).
 #[tauri::command]
+#[allow(clippy::too_many_arguments)]
 async fn browser_open(
     app: tauri::AppHandle,
     tab: String,
@@ -3112,8 +3162,17 @@ async fn browser_open(
     y: f64,
     w: f64,
     h: f64,
+    signins: Option<bool>,
 ) -> Result<(), String> {
     let parsed: tauri::Url = url.parse().map_err(|e| format!("bad url: {}", e))?;
+    // The first tab of a launch with `browser.signins = auto` opens blank,
+    // takes the sign-ins, then goes to its page — so it loads signed in.
+    let bring_signins = browser_signins::due(signins.unwrap_or(false));
+    let first: tauri::Url = if bring_signins {
+        "about:blank".parse().expect("about:blank")
+    } else {
+        parsed.clone()
+    };
     let (dx, dy) = browser_coord_offset(&app).await;
     let (x, y) = (x + dx, y + dy);
     if let Some(wv) = browser_tab(&app, &tab) {
@@ -3135,31 +3194,30 @@ async fn browser_open(
     win.run_on_main_thread(move || {
         // Navigation lifecycle → frontend (spinner, stop button, URL bar,
         // tab label) without polling lag.
-        let builder =
-            tauri::webview::WebviewBuilder::new(label, tauri::WebviewUrl::External(parsed))
-                .on_page_load(move |_wv, payload| {
-                    let event = match payload.event() {
-                        tauri::webview::PageLoadEvent::Started => "started",
-                        tauri::webview::PageLoadEvent::Finished => "finished",
-                    };
-                    tracing::info!(tab = %tab2, event, url = %payload.url(), "browser page load");
-                    let _ = app2.emit(
-                        "browser-nav",
-                        serde_json::json!({
-                            "tab": tab2,
-                            "event": event,
-                            "url": payload.url().to_string(),
-                        }),
-                    );
-                })
-                // A link that wants a new window/tab (target="_blank",
-                // window.open) opens a new clash browser tab instead of being
-                // swallowed by WKWebView or replacing the current tab.
-                .on_new_window(move |url, _features| {
-                    tracing::info!(%url, "browser: new-window request → new tab");
-                    let _ = app3.emit("browser-open-tab", url.to_string());
-                    tauri::webview::NewWindowResponse::Deny
-                });
+        let builder = browser_builder(&label, tauri::WebviewUrl::External(first))
+            .on_page_load(move |_wv, payload| {
+                let event = match payload.event() {
+                    tauri::webview::PageLoadEvent::Started => "started",
+                    tauri::webview::PageLoadEvent::Finished => "finished",
+                };
+                tracing::info!(tab = %tab2, event, url = %payload.url(), "browser page load");
+                let _ = app2.emit(
+                    "browser-nav",
+                    serde_json::json!({
+                        "tab": tab2,
+                        "event": event,
+                        "url": payload.url().to_string(),
+                    }),
+                );
+            })
+            // A link that wants a new window/tab (target="_blank",
+            // window.open) opens a new clash browser tab instead of being
+            // swallowed by WKWebView or replacing the current tab.
+            .on_new_window(move |url, _features| {
+                tracing::info!(%url, "browser: new-window request → new tab");
+                let _ = app3.emit("browser-open-tab", url.to_string());
+                tauri::webview::NewWindowResponse::Deny
+            });
         let res = win2
             .add_child(
                 builder,
@@ -3177,6 +3235,22 @@ async fn browser_open(
     rx.await.map_err(|e| e.to_string())??;
     if let Some(wv) = browser_tab(&app, &tab) {
         let _ = wv.show();
+        if bring_signins {
+            let _ = app.emit("browser-signins", "importing");
+            match browser_signins::import_into(&wv, false).await {
+                Ok(r) => {
+                    let _ = app.emit(
+                        "browser-signins",
+                        serde_json::to_value(&r).unwrap_or_default(),
+                    );
+                }
+                Err(e) => {
+                    tracing::warn!(error = %e, "browser sign-ins not imported");
+                    let _ = app.emit("browser-signins", serde_json::json!({ "error": e }));
+                }
+            }
+            wv.navigate(parsed).map_err(|e| e.to_string())?;
+        }
     }
     Ok(())
 }
@@ -3817,6 +3891,8 @@ fn main() {
             save_gui_state,
             load_gui_state,
             keepers::list_keepers,
+            browser_signins::browser_signins_info,
+            browser_signins::browser_import_signins,
             proposals::list_proposals,
             proposals::remove_proposal,
             keepers::save_keeper,

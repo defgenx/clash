@@ -281,6 +281,29 @@ chips, listening ports, and links in rendered plans and reviews. A link opened
 in clash goes to a new split beside the current session. Non-web links
 (`mailto:`, `tel:`, `file:`) always go to the system.
 
+### Browser sign-ins
+
+Every browser tab shares one **persistent** store (a named WebKit data store,
+`browser_signins::STORE`), so a site you sign in to in clash stays signed in
+across launches. *Settings → General → Sign-ins in clash's browser* can also
+bring in the sign-ins of **your default browser** — Chrome, Brave, Edge, Arc,
+Vivaldi or Chromium (Safari's and Firefox's are not readable):
+
+- **Off** (default): only the sign-ins you make in clash.
+- **From my browser, at each launch**: the first browser tab of a launch opens
+  blank, takes that browser's cookies changed since the last import (all of
+  them the first time), then loads its page — signed in. A toast says how
+  many came in.
+- **Import now** brings every one of them in, whatever the setting says.
+
+clash reads a copy of the browser's cookie database from its last-used
+profile and decrypts the values with the key that browser keeps in your
+Keychain (`<Browser> Safe Storage`): macOS asks you the first time, and
+*Always Allow* makes later imports silent. Expired cookies are skipped. The
+cookies then live in clash's WebKit store like any it set itself; nothing
+else keeps a copy (`infrastructure::browser_signins`, the desktop side in
+`gui/src-tauri/src/browser_signins.rs`).
+
 ### Design mode
 
 **◎** in a browser tab's chrome lets you point at the thing you want changed

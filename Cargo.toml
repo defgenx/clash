@@ -69,6 +69,13 @@ uuid = { version = "1", features = ["v7"] }
 hmac = "0.12"
 sha2 = "0.10"
 
+# The embedded browser's sign-ins from a Chromium-family browser: its cookie
+# values are AES-128-CBC with a PBKDF2-SHA1 key (docs/gui.md → Browser sign-ins).
+aes = "0.8"
+cbc = { version = "0.1", features = ["alloc"] }
+pbkdf2 = { version = "0.12", default-features = false, features = ["hmac"] }
+sha1 = "0.10"
+
 [dev-dependencies]
 tempfile = "3"
 tokio-test = "0.4"

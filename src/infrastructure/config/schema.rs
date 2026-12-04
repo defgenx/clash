@@ -1093,6 +1093,18 @@ pub const PROPS: &[Prop] = &[
     )
     .gui("linkOpen")
     .local(),
+    Prop::new(
+        "browser.signins",
+        Kind::Enum(&["off", "auto"]),
+        Val::Str("off"),
+        "Sign-ins in clash's browser panel: off, or `auto` — at the first browser tab of each \
+         launch, bring in the cookies of your default browser (Chrome, Brave, Edge, Arc, \
+         Vivaldi or Chromium) changed since the last time, so its pages open signed in. macOS \
+         asks once for that browser's key. Every tab keeps its own sign-ins across launches \
+         either way.",
+    )
+    .gui("browserSignins")
+    .local(),
 ];
 
 /// Look up a property by its dotted path.
@@ -1551,7 +1563,7 @@ mod tests {
         // GUI-local keys added after the migration — never in the legacy blob,
         // listed so the "nothing else claims a GUI key" check below stays a
         // deliberate decision.
-        const ADDED_LOCAL: &[&str] = &["layout", "railStack", "workflowView"];
+        const ADDED_LOCAL: &[&str] = &["layout", "railStack", "workflowView", "browserSignins"];
         for key in ADDED_LOCAL {
             let p = prop_by_gui_key(key).unwrap_or_else(|| panic!("{} has no schema entry", key));
             assert_eq!(p.scope, Scope::GuiLocal, "{} should be GUI-local", key);

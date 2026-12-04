@@ -222,6 +222,15 @@
                     <option value="external">System browser</option>
                   </select>
                 </label>
+                <label class="setting-row inline" data-key="browser.signins"><span class="setting-label">Sign-ins in clash's browser</span><span class="setting-hint">Open pages signed in, like in your own browser. macOS asks once for its key.</span>
+                  <select id="set-browser-signins">
+                    <option value="off">Off</option>
+                    <option value="auto">From my browser, at each launch</option>
+                  </select>
+                </label>
+                <div class="setting-row inline" data-key="browser.signins"><span class="setting-label"></span><span class="setting-hint" id="set-browser-signins-from">…</span>
+                  <span class="setting-actions"><button id="set-browser-signins-now" class="act-btn small" type="button" title="Bring every sign-in in now, whatever the setting says">Import now</button></span>
+                </div>
               </div>
             </div>
             <div class="settings-set">

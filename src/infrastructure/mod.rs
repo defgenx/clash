@@ -2,6 +2,10 @@
 pub mod activity;
 pub mod agent;
 pub mod app;
+/// The embedded browser's sign-ins from your own browser — GUI-only, like
+/// `explorer`, so the binary's private-`mod` build would flag it.
+#[allow(dead_code)]
+pub mod browser_signins;
 pub mod clipboard;
 pub mod config;
 pub mod daemon;
