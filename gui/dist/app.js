@@ -134,6 +134,7 @@ async function spinButton(btn, work, minMs = 500) {
 const ICONS = {
   radar:
     '<circle cx="12" cy="12" r="2"/><path d="M16.24 7.76a6 6 0 0 1 0 8.49"/><path d="M7.76 16.24a6 6 0 0 1 0-8.49"/><path d="M19.07 4.93a10 10 0 0 1 0 14.14"/><path d="M4.93 19.07a10 10 0 0 1 0-14.14"/>',
+  clock: '<circle cx="12" cy="12" r="10"/><path d="M12 6v6l4 2"/>',
   pencil: '<path d="M17 3a2.828 2.828 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5L17 3z"/>',
   check: '<polyline points="20 6 9 17 4 12"/>',
   x: '<line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/>',
@@ -9764,34 +9765,64 @@ function wakeEditor(d, remove, repaint, settings = {}) {
     line.appendChild(i);
     return i;
   };
+  let schedule = null; // a daily wake's time panel and days, below the line
   if (d.kind === "daily") {
-    const at = Object.assign(document.createElement("input"), { type: "time", value: d.at });
-    at.onchange = () => (d.at = at.value);
-    line.appendChild(at);
-    const days = keeperEl("span", "keeper-days");
-    const paintDays = () => {
-      days.innerHTML = "";
-      for (const day of KEEPER_DAYS) {
-        const b = keeperEl("button", "keeper-day" + (d.days.includes(day) ? " on" : ""), day);
-        b.type = "button";
-        b.onclick = () => {
-          d.days = d.days.includes(day) ? d.days.filter((x) => x !== day) : [...d.days, day];
-          paintDays();
-        };
-        days.appendChild(b);
-      }
-      for (const [label, set] of [["weekdays", KEEPER_DAYS.slice(0, 5)], ["every day", KEEPER_DAYS]]) {
-        const b = keeperEl("button", "keeper-day preset", label);
-        b.type = "button";
-        b.onclick = () => {
-          d.days = [...set];
-          paintDays();
-        };
-        days.appendChild(b);
+    // A time is two picks (hour, then minute) — never typed, so never mistyped.
+    const at = keeperEl("button", "keeper-time-btn");
+    at.type = "button";
+    at.title = "When it wakes (local time)";
+    const panel = keeperEl("div", "keeper-time-panel");
+    panel.hidden = true;
+    const paintTime = () => {
+      const g = timeGrid(d.at);
+      at.innerHTML = `${svgIcon("clock", 13)}<span>${g.label}</span>`;
+      at.classList.toggle("open", !panel.hidden);
+      panel.innerHTML = "";
+      for (const [title, part, cells] of [["Hour", "h", g.hours], ["Minute", "m", g.minutes]]) {
+        panel.appendChild(keeperEl("span", "keeper-time-label", title));
+        const grid = keeperEl("div", `keeper-time-grid ${part === "h" ? "hours" : "minutes"}`);
+        for (const c of cells) {
+          const b = keeperEl("button", "keeper-time-cell" + (c.on ? " on" : ""), c.label);
+          b.type = "button";
+          b.onclick = () => {
+            d.at = withTime(d.at, part, c.v);
+            if (part === "m") panel.hidden = true;
+            paintTime();
+          };
+          grid.appendChild(b);
+        }
+        panel.appendChild(grid);
       }
     };
+    at.onclick = () => {
+      panel.hidden = !panel.hidden;
+      paintTime();
+    };
+    paintTime();
+    line.appendChild(at);
+    // Days: the editor's segmented control, the named sets beside it.
+    const days = keeperEl("div", "keeper-schedule");
+    const paintDays = () => {
+      days.innerHTML = "";
+      const seg = keeperEl("div", "keeper-seg multi keeper-days");
+      for (const day of KEEPER_DAYS) {
+        const b = keeperEl("button", "keeper-seg-btn" + (d.days.includes(day) ? " on" : ""), day[0].toUpperCase() + day.slice(1));
+        b.type = "button";
+        b.onclick = () => {
+          d.days = d.days.includes(day) ? d.days.filter((x) => x !== day) : KEEPER_DAYS.filter((x) => x === day || d.days.includes(x));
+          paintDays();
+        };
+        seg.appendChild(b);
+      }
+      const presets = keeperSegmented(DAY_PRESETS.map((p) => ({ id: p.id, label: p.label })), dayPresetOf(d.days), (id) => {
+        d.days = [...DAY_PRESETS.find((p) => p.id === id).days];
+        paintDays();
+      });
+      presets.classList.add("keeper-day-presets");
+      days.append(seg, presets);
+    };
     paintDays();
-    line.appendChild(days);
+    schedule = { el: days, panel };
   } else if (d.kind === "every") {
     const values = EVERY_PRESETS.includes(Number(d.minutes)) ? EVERY_PRESETS : [...EVERY_PRESETS, Number(d.minutes)].sort((a, b) => a - b);
     sel(values.map((m) => [String(m), `every ${minutesLabel(m)}`]), String(d.minutes), (v) => (d.minutes = Number(v)));
@@ -9875,6 +9906,7 @@ function wakeEditor(d, remove, repaint, settings = {}) {
   const head = keeperEl("div", "keeper-wake-head");
   head.append(line, tools);
   row.appendChild(head);
+  if (schedule) row.append(schedule.panel, schedule.el);
   if (d.kind === "slack")
     row.appendChild(
       keeperEl(

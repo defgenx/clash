@@ -278,7 +278,7 @@ test("the browser build publishes what app.js reads", () => {
   vm.runInNewContext(code, { window });
   const app = fs.readFileSync(path.join(__dirname, "../dist/app.js"), "utf8");
   // A rename here fails at click time, not at boot: pin every name app.js reads.
-  for (const name of ["keeperCard", "wakeDraft", "wakeFromDraft", "KEEPER_TEMPLATES", "KEEPER_SIGNALS", "KEEPER_AUTONOMY", "KEEPER_DAYS", "KEEPER_KINDS", "ITEM_SIGNALS", "EVERY_PRESETS", "SLACK_PRESETS", "DAILY_LIMITS", "SLEEP_PRESETS", "minutesLabel", "autonomyOf", "keeperOrb", "timelineLanes", "nextWake", "keeperWiring", "keeperProposals", "usage", "keeperSidebarLine", "keepersNeedingYouCount", "keeperReportChoices", "itemKeeperLines", "KEEPER_HOOK_EVENTS", "HOOK_TOOLS", "KEEPER_ACCEPTS", "KEEPER_TELL", "STARTS_PRESETS", "keeperStartedRows", "startedByKeeper", "keeperTemplateCards", "keeperModelGroups"]) {
+  for (const name of ["keeperCard", "wakeDraft", "wakeFromDraft", "KEEPER_TEMPLATES", "KEEPER_SIGNALS", "KEEPER_AUTONOMY", "KEEPER_DAYS", "KEEPER_KINDS", "ITEM_SIGNALS", "EVERY_PRESETS", "SLACK_PRESETS", "DAILY_LIMITS", "SLEEP_PRESETS", "minutesLabel", "autonomyOf", "keeperOrb", "timelineLanes", "nextWake", "keeperWiring", "keeperProposals", "usage", "keeperSidebarLine", "keepersNeedingYouCount", "keeperReportChoices", "itemKeeperLines", "KEEPER_HOOK_EVENTS", "HOOK_TOOLS", "KEEPER_ACCEPTS", "KEEPER_TELL", "STARTS_PRESETS", "keeperStartedRows", "startedByKeeper", "keeperTemplateCards", "keeperModelGroups", "DAY_PRESETS", "dayPresetOf", "timeGrid", "withTime"]) {
     assert.ok(app.includes(name), `${name} is read by app.js`);
     assert.notEqual(window[name], undefined, `${name} is published`);
   }
@@ -318,4 +318,26 @@ test("the model picker groups by provider, presets first, and the search keeps t
   assert.equal(gone.groups[0].models[0].label, "old-model (now)");
   assert.equal(k.keeperModelGroups([{ value: "", label: "Default" }], "", "").catalog, false);
   assert.equal(k.providerLabel("claude-subscription-directsdk"), "Claude Subscription Directsdk");
+});
+
+test("the time picker offers every hour and the minutes in fives, keeping an odd minute", () => {
+  const g = k.timeGrid("14:30");
+  assert.equal(g.label, "14:30");
+  assert.equal(g.hours.length, 24);
+  assert.deepEqual(g.hours.filter((c) => c.on).map((c) => c.label), ["14"]);
+  assert.equal(g.minutes.length, 12);
+  assert.deepEqual(g.minutes.filter((c) => c.on).map((c) => c.label), [":30"]);
+  const odd = k.timeGrid("07:37");
+  assert.equal(odd.minutes.length, 13);
+  assert.deepEqual(odd.minutes.slice(7, 9).map((c) => c.v), [35, 37]);
+  assert.equal(k.timeGrid("nonsense").label, "09:00");
+  assert.equal(k.withTime("14:30", "h", 7), "07:30");
+  assert.equal(k.withTime("14:30", "m", 5), "14:05");
+});
+
+test("a day set reads as its named preset, or none when picked by hand", () => {
+  assert.equal(k.dayPresetOf(["mon", "tue", "wed", "thu", "fri"]), "weekdays");
+  assert.equal(k.dayPresetOf(["sun", "sat"]), "weekend");
+  assert.equal(k.dayPresetOf(["mon", "tue", "wed", "thu", "fri", "sat", "sun"]), "every");
+  assert.equal(k.dayPresetOf(["mon", "tue", "wed", "thu"]), "");
 });

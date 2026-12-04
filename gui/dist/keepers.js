@@ -88,6 +88,49 @@
   const KEEPER_DAYS = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"];
   const WEEKDAYS = KEEPER_DAYS.slice(0, 5);
 
+  /// The day sets the editor names, and which one `days` is (none: picked).
+  const DAY_PRESETS = [
+    { id: "weekdays", label: "Weekdays", days: WEEKDAYS },
+    { id: "every", label: "Every day", days: KEEPER_DAYS },
+    { id: "weekend", label: "Weekend", days: ["sat", "sun"] },
+  ];
+  function dayPresetOf(days) {
+    const set = new Set(days || []);
+    const p = DAY_PRESETS.find((x) => x.days.length === set.size && x.days.every((d) => set.has(d)));
+    return p ? p.id : "";
+  }
+
+  /// `HH:MM` as hour and minute; anything else reads as 09:00.
+  function timeOf(at) {
+    const m = /^(\d{1,2}):(\d{2})$/.exec(String(at || "").trim());
+    const h = m ? Number(m[1]) : 9;
+    const min = m ? Number(m[2]) : 0;
+    return h < 24 && min < 60 ? { h, m: min } : { h: 9, m: 0 };
+  }
+  const pad2 = (n) => String(n).padStart(2, "0");
+
+  /// The time picker's cells: 24 hours and the minutes in fives, plus the
+  /// current minute when it is not one of them.
+  function timeGrid(at) {
+    const t = timeOf(at);
+    const mins = Array.from({ length: 12 }, (_, i) => i * 5);
+    if (!mins.includes(t.m)) mins.push(t.m);
+    mins.sort((a, b) => a - b);
+    return {
+      label: `${pad2(t.h)}:${pad2(t.m)}`,
+      hours: Array.from({ length: 24 }, (_, h) => ({ v: h, label: pad2(h), on: h === t.h })),
+      minutes: mins.map((m) => ({ v: m, label: `:${pad2(m)}`, on: m === t.m })),
+    };
+  }
+
+  /// `at` with its hour or minute replaced.
+  function withTime(at, part, value) {
+    const t = timeOf(at);
+    if (part === "h") t.h = value;
+    else t.m = value;
+    return `${pad2(t.h)}:${pad2(t.m)}`;
+  }
+
   /// Where a keeper stands. `row` is its session row, if the list has one.
   function keeperState(view, row, enabled) {
     const pending = (view.calls || []).some((c) => c.state === "pending");
@@ -635,6 +678,10 @@
   const api = {
     keeperTemplateCards,
     keeperModelGroups,
+    DAY_PRESETS,
+    dayPresetOf,
+    timeGrid,
+    withTime,
     providerLabel,
     KEEPER_HOOK_EVENTS,
     HOOK_TOOLS,

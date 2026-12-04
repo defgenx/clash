@@ -143,7 +143,7 @@ permission prompt.
 
 | Kind | Fires | Notes |
 |---|---|---|
-| At a time | `HH:MM`, local time, on the days ticked (all ticked = every day) | A time that passed more than 30 minutes ago (clash wasn't running, the Mac slept) is recorded as **missed**, not delivered: a 09:00 brief at 15:00 is noise. |
+| At a time | `HH:MM`, local time, on the days ticked (all ticked = every day); the editor picks the hour and the minute (in fives) from a grid, and the days as Weekdays / Every day / Weekend or one by one | A time that passed more than 30 minutes ago (clash wasn't running, the Mac slept) is recorded as **missed**, not delivered: a 09:00 brief at 15:00 is noise. |
 | Every… | every N minutes (5–1440), counted from the last call | Catches up once, never in a burst. |
 | When clash sees… | one of the signals below, on any project, one workflow project or one workflow item | The event's facts are appended to the wake's prompt. |
 | When a session… | another session finishes a turn, has a tool fail, asks for permission, ends or starts, optionally under a folder | See [Hook wakes](#hook-wakes). Claude Code sessions only. |

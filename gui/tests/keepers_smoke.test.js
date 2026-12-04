@@ -223,7 +223,8 @@ test("the editor offers only the agent's choices and every kind of wake row", as
   assert.equal(hermes.disabled, true, "an agent that is not installed is offered disabled");
   assert.ok(t.some((x) => x.startsWith("Auto")) && t.some((x) => x.startsWith("Look only")));
   assert.ok(t.includes("Claude Code: --permission-mode auto"), "the native mode is shown");
-  assert.ok(t.includes("weekdays") && t.includes("mon"), "the day toggles");
+  assert.ok(t.includes("Weekdays") && t.includes("Mon"), "the day toggles");
+  assert.ok(descendants(dialog).some((e) => (e.className || "") === "keeper-time-btn" && /09:00/.test(e.innerHTML || "")), "the time is a picker button");
   assert.ok(t.includes("＋ Add a wake"));
   assert.ok(descendants(dialog).some((e) => /Can suggest work/.test(e.innerHTML || "")), "the proposals explanation");
   const selects = descendants(dialog).filter((e) => e.tagName === "SELECT");
@@ -249,7 +250,7 @@ test("one wake edits in its own dialog", async () => {
   await sb.editOneWake(view, 0);
   const t = texts(sb.document.body.children[0]);
   assert.ok(t.includes("CI watcher — wake"));
-  assert.ok(t.includes("weekdays"), "the wake's own row");
+  assert.ok(t.includes("Weekdays"), "the wake's own row");
 });
 
 test("an item with no keepers offers to make one", async () => {

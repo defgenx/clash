@@ -5582,7 +5582,7 @@ button.keeper-pill.btn:hover { border-color: var(--accent); color: var(--accent)
 .keepers-view select,
 .keeper-dialog select,
 .keeper-dialog input[type="text"],
-.keeper-dialog input[type="time"],
+.keeper-dialog input[type="search"],
 .keeper-dialog textarea,
 .keeper-doc-edit {
   background: var(--bg);
@@ -5834,17 +5834,15 @@ button.keeper-file-tab.active { border-color: var(--border); background: var(--b
 .keeper-field { display: flex; flex-direction: column; gap: 4px; font-size: 11px; color: var(--fg-dim); }
 .keeper-field-label { font-size: 11px; }
 .keeper-field-hint { font-size: 11px; line-height: 1.4; }
-.dialog-box .keeper-field input[type="text"],
-.dialog-box .keeper-field input[type="time"] { margin-bottom: 0; }
+.dialog-box .keeper-field input[type="text"] { margin-bottom: 0; }
 .keeper-model-pick { display: flex; flex-direction: column; gap: 4px; }
 .dialog-box .keeper-model-pick input[type="search"] { margin-bottom: 0; }
 .keeper-dialog .keeper-field input[type="search"],
 .keeper-dialog .keeper-field select,
-.keeper-dialog .keeper-field input[type="text"],
-.keeper-dialog .keeper-field input[type="time"] { width: 100%; padding: 6px 8px; font-size: 13px; border-radius: 5px; outline: none; }
+.keeper-dialog .keeper-field input[type="text"] { width: 100%; padding: 6px 8px; font-size: 13px; border-radius: 5px; outline: none; }
 .keeper-dialog select:focus,
 .keeper-dialog input[type="text"]:focus,
-.keeper-dialog input[type="time"]:focus,
+.keeper-dialog input[type="search"]:focus,
 .keeper-dialog textarea:focus { border-color: var(--accent); }
 .keeper-dialog .input-with-btn { margin-bottom: 0; gap: 6px; }
 .keeper-dialog .input-with-btn > select { flex: 1 1 60%; min-width: 0; }
@@ -5956,28 +5954,44 @@ button.keeper-tpl:focus-visible { border-color: var(--accent); outline: none; tr
 .keeper-wake-head > .keeper-wake-line { flex: 1 1 auto; min-width: 0; }
 .keeper-wake-tools { flex: none; display: flex; align-items: center; gap: 6px; min-height: 30px; }
 .keeper-wake-line select,
-.keeper-wake-line input[type="text"],
-.keeper-wake-line input[type="time"] { height: 30px; box-sizing: border-box; }
+.keeper-wake-line input[type="text"] { height: 30px; box-sizing: border-box; }
 .keeper-wake-line > .hint { font-size: 11.5px; line-height: 1.4; }
 .keeper-wake-line { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; font-size: 12px; }
 .dialog-box .keeper-wake-line input:not([type="checkbox"]) { width: auto; margin-bottom: 0; }
 .dialog-box .keeper-wake-line input[type="text"] { flex: 1; min-width: 110px; }
 .dialog-box .keeper-wake-edit textarea { min-height: 54px; margin-bottom: 0; width: 100%; }
 .keeper-wake-edit > p.hint { font-size: 11px; }
-.keeper-days { display: inline-flex; gap: 3px; flex-wrap: wrap; }
-button.keeper-day {
-  font-size: 11px;
-  padding: 2px 6px;
-  border-radius: var(--r-sm);
-  border: 1px solid var(--border);
-  background: var(--bg);
-  color: var(--fg-dim);
-  cursor: pointer;
-  font-family: inherit;
+/* A daily wake: the time button on the line, its picker and the days below. */
+button.keeper-time-btn {
+  display: inline-flex; align-items: center; gap: 6px;
+  height: 30px; padding: 0 10px; box-sizing: border-box;
+  border: 1px solid var(--border); border-radius: 5px;
+  background: var(--bg); color: var(--fg);
+  font-family: inherit; font-size: 13px; font-variant-numeric: tabular-nums; cursor: pointer;
 }
-button.keeper-day:hover { color: var(--fg); }
-button.keeper-day.on { border-color: var(--accent); color: var(--accent); background: color-mix(in srgb, var(--accent) 12%, transparent); }
-button.keeper-day.preset { border-style: dashed; }
+button.keeper-time-btn svg { color: var(--fg-dim); }
+button.keeper-time-btn:hover { border-color: var(--fg-dim); }
+button.keeper-time-btn.open { border-color: var(--accent); }
+button.keeper-time-btn:focus-visible { outline: 1px solid var(--accent); outline-offset: 1px; }
+.keeper-time-panel { display: flex; flex-direction: column; gap: 6px; padding: 10px; border: 1px solid var(--border); border-radius: 6px; background: var(--bg-raised); }
+.keeper-time-panel[hidden] { display: none; }
+.keeper-time-label { font-size: 11px; color: var(--fg-dim); }
+.keeper-time-grid { display: grid; grid-template-columns: repeat(12, 1fr); border: 1px solid var(--border); border-radius: 6px; overflow: hidden; background: var(--bg); }
+button.keeper-time-cell {
+  height: 28px; border: 0; border-radius: 0; margin: 0;
+  background: transparent; color: var(--fg-dim);
+  font-family: inherit; font-size: 12px; font-variant-numeric: tabular-nums; cursor: pointer;
+  border-left: 1px solid var(--border);
+}
+.keeper-time-grid > button.keeper-time-cell:nth-child(12n + 1) { border-left: 0; }
+.keeper-time-grid > button.keeper-time-cell:nth-child(n + 13) { border-top: 1px solid var(--border); }
+button.keeper-time-cell:hover:not(.on) { background: var(--bg-hover); color: var(--fg); }
+button.keeper-time-cell.on { background: var(--grad-accent); color: var(--on-accent); font-weight: 600; }
+button.keeper-time-cell:focus-visible { outline: 1px solid var(--accent); outline-offset: -2px; }
+.keeper-schedule { display: flex; gap: 8px; flex-wrap: wrap; align-items: stretch; }
+.keeper-schedule > .keeper-days { flex: 7 1 340px; width: auto; }
+.keeper-schedule > .keeper-day-presets { flex: 3 1 220px; width: auto; }
+.keeper-schedule button.keeper-seg-btn { padding-left: 4px; padding-right: 4px; font-size: 12px; }
 .keeper-start-row { display: flex; flex-direction: column; gap: 6px; }
 .keeper-start-row > select { align-self: flex-start; margin-left: 30px; width: auto; padding: 5px 8px; }
 .keeper-start-row select:disabled { opacity: 0.45; }
