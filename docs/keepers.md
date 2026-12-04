@@ -65,7 +65,11 @@ review it starts one session running the `clash-pr-review` skill — *May start 
 day — deep at 800 changed lines or 25 files, interactive, posting nothing until
 you confirm), *My PRs* (weekdays at 09:30), *Weekly recap* (Fridays at
 16:00) and *Dependency PRs* (Mondays at 10:00: Dependabot and Renovate PRs,
-grouped ready / needs a look / failing). Every part of it is changed in the editor that follows, which offers
+grouped ready / needs a look / failing), *Merged → shipped* (weekdays at
+17:00: your PRs merged this week and whether a release carries them yet),
+*Flaky or real* (a workflow PR's checks fail: flaky on the base branch too, or
+caused by the change) and *Stale review threads* (weekdays at 10:00: threads
+on your PRs waiting on you for more than two days). Every part of it is changed in the editor that follows, which offers
 only values that work:
 
 - **Name** and **Works in**: the folder its session starts in.
@@ -112,7 +116,7 @@ On Claude Code, a keeper at any level but No checks may, without asking,
 write its own folder (`--allowedTools "Edit(//<keeper folder>/**)"` — the `//`
 makes the path absolute) and run read-only GitHub commands (`gh pr
 view|list|diff|checks|status`, `gh issue view|list`, `gh run view|list`, `gh
-search`, `gh repo view`). Everything else follows its level. OMP and Hermes
+search`, `gh repo view`, `gh release list|view`). Everything else follows its level. OMP and Hermes
 have no per-folder rule, so there a notebook write asks below Edit files.
 
 Claude Code reads the call as its **first** argument: `--add-dir` and

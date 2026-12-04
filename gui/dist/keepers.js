@@ -691,6 +691,48 @@
         },
       ],
     },
+    {
+      id: "shipped",
+      name: "Shipped?",
+      label: "Merged → shipped",
+      detail: "Weekdays at 17:00: your PRs merged this week, and whether each has reached a release yet.",
+      autonomy: "look",
+      wakes: [
+        {
+          on: { kind: "daily", at: "17:00", days: WEEKDAYS },
+          prompt:
+            "Find my pull requests merged in the last 7 days (`gh search prs --author=@me --merged --sort=updated`). For each, say whether it has shipped: its merge commit is in a published release (`gh pr view <url> --json mergeCommit` against `gh release list` / `gh release view <tag>`), or a release is still waiting. Skip the ones your notebook already marks shipped and mark the new ones. One line each, waiting first. Change nothing.",
+        },
+      ],
+    },
+    {
+      id: "flaky",
+      name: "Flaky or real",
+      label: "Flaky or real",
+      detail: "When a workflow PR's checks fail: is it flaky (fails on the base branch too) or caused by the change?",
+      autonomy: "look",
+      wakes: [
+        {
+          on: { kind: "signal", signal: "ci-failing", project: "" },
+          prompt:
+            "A pull request's checks started failing. Before anyone digs in, decide flaky or real: read the failing job (`gh run view <id> --log-failed`) and compare with the same workflow's recent runs on the base branch (`gh run list --branch <base> --workflow <name>`). Flaky = the same test fails on and off there; real = it fails only here or touches what the diff changed. Answer in a few lines with the evidence. Rerun nothing, push nothing.",
+        },
+      ],
+    },
+    {
+      id: "stale-threads",
+      name: "Stale threads",
+      label: "Stale review threads",
+      detail: "Weekdays at 10:00: review threads on your PRs waiting on you for more than two days.",
+      autonomy: "look",
+      wakes: [
+        {
+          on: { kind: "daily", at: "10:00", days: WEEKDAYS },
+          prompt:
+            "On my open pull requests (`gh search prs --author=@me --state=open`), find the review threads whose last comment is not mine and is more than two days old, and are not resolved (`gh pr view <url> --comments`, or the reviewThreads of `gh api graphql` when you may run it). One line each: PR, file, who, what they asked. Answer none of them.",
+        },
+      ],
+    },
   ];
 
   const PROVIDER_NAMES = { openrouter: "OpenRouter", anthropic: "Anthropic", openai: "OpenAI", "amazon-bedrock": "Amazon Bedrock", "bedrock-mantle": "Bedrock Mantle", google: "Google", nous: "Nous" };

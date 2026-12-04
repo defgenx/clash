@@ -1064,6 +1064,8 @@ const READ_ONLY_GH: &[&str] = &[
     "gh run list",
     "gh search",
     "gh repo view",
+    "gh release list",
+    "gh release view",
 ];
 
 /// What a Claude Code keeper may do without asking at any level: write its
