@@ -202,11 +202,34 @@
     sub.append(el("span", "agent-badge", (AGENT_BADGES[s.agent] || AGENT_BADGES.claude).short));
     const st = statusInfo(s);
     sub.append(el("span", `status-label ${st.cls}`, `${st.icon} ${st.label}`));
+    const mates = Number(s.teammates) || 0;
+    if (mates > 0) sub.append(teamChip(mates));
     if (s.git_branch) sub.append(el("span", "branch", s.git_branch));
     meta.append(sub);
     item.append(meta);
     item.onclick = () => open({ kind: "session", id: s.id });
     return item;
+  }
+
+  /// The desktop row's team chip (teamCountChip): the people icon and how
+  /// many teammates the lead has. Built as nodes, like everything here.
+  function teamChip(n) {
+    const chip = el("span", "team-chip");
+    chip.title = `Leads a team of ${n} teammate${n === 1 ? "" : "s"}`;
+    const NS = "http://www.w3.org/2000/svg";
+    const svg = document.createElementNS(NS, "svg");
+    const attrs = { viewBox: "0 0 24 24", width: "10", height: "10", fill: "none", stroke: "currentColor", "stroke-width": "2", "stroke-linecap": "round", "stroke-linejoin": "round", "aria-hidden": "true" };
+    for (const [k, v] of Object.entries(attrs)) svg.setAttribute(k, v);
+    for (const d of ["M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2", "M23 21v-2a4 4 0 0 0-3-3.87", "M16 3.13a4 4 0 0 1 0 7.75"]) {
+      const path = document.createElementNS(NS, "path");
+      path.setAttribute("d", d);
+      svg.appendChild(path);
+    }
+    const head = document.createElementNS(NS, "circle");
+    for (const [k, v] of Object.entries({ cx: "9", cy: "7", r: "4" })) head.setAttribute(k, v);
+    svg.appendChild(head);
+    chip.append(svg, document.createTextNode(String(n)));
+    return chip;
   }
 
   // ── Navigation ──────────────────────────────────────────────────────
@@ -829,8 +852,15 @@
         return;
       }
       lastTap = now;
-      tapFocused = !!(term && typing() && !termFocused);
-      if (tapFocused) term.t.focus();
+      tapFocused = false;
+      if (!term || !typing()) return;
+      // Android's back key hides the keyboard but leaves the focus, so a
+      // focus() on a focused terminal opens nothing: drop it and take it again.
+      const hidden = termFocused && !document.body.classList.contains("r-keyboard");
+      if (termFocused && !hidden) return;
+      tapFocused = true;
+      if (hidden && term.t.textarea) term.t.textarea.blur();
+      term.t.focus();
     };
     wirePinch(box);
     const foot = el("div", "r-term-foot");
@@ -839,7 +869,10 @@
     foot.append(dot, age);
     const noteEl = el("p", "hint r-note");
 
-    root.append(head, acts, err, box, foot, noteEl);
+    const team = el("div", "team-note info hidden");
+    const teamText = el("span");
+    team.append(teamText);
+    root.append(head, acts, err, team, box, foot, noteEl);
     host.append(root);
 
     // The dock: the prompt's answers, the keys and a follow-up, in reach.
@@ -863,7 +896,7 @@
     const keys = el("div", "r-keys");
     dock.append(sheet, keys, follow);
     dock.classList.remove("hidden");
-    parts = { head, ring, meta, sub, acts, start, reload, stash, kill, err, box, pan, fit, scale, zoom, tapType, zoomTag, age, noteEl, dock, sheet, question, choices, follow, ta, keys };
+    parts = { head, ring, meta, sub, acts, start, reload, stash, kill, err, team, teamText, box, pan, fit, scale, zoom, tapType, zoomTag, age, noteEl, dock, sheet, question, choices, follow, ta, keys };
   }
 
   /// The terminal, drawn by the desktop's xterm with the desktop's palette and
@@ -1034,6 +1067,12 @@
       if (row.project_path) parts.sub.append(el("span", "dim", String(row.project_path).split("/").pop()));
     }
 
+    // A running lead's team, read-only: how many teammates it has. Their
+    // tasks and messages are on the desktop's team tab.
+    const mates = row && row.is_running ? Number(row.teammates) || 0 : 0;
+    parts.team.classList.toggle("hidden", !mates);
+    parts.teamText.textContent = mates ? `Leads a team of ${mates} teammate${mates === 1 ? "" : "s"}. Stopping or reloading it ends them.` : "";
+
     parts.err.textContent = sessionError;
     parts.err.classList.toggle("hidden", !sessionError);
 
@@ -1048,6 +1087,8 @@
     parts.stash.classList.toggle("armed", !!isArmed("stash"));
 
     if (screen && screen.view && screen.view.ansi) paintTerminal(screen.view);
+    // Typing can be turned on or off on the desktop while this screen is open.
+    if (term && term.t.options.disableStdin !== !typing()) term.t.options.disableStdin = !typing();
     else if (!term) parts.scale.replaceChildren(el("p", "hint", screen ? screenTail(screen.lines).join("\n") || "Empty screen." : "Loading the screen…"));
     parts.age.textContent = screen ? `Live · updated ${wfAgo(screen.at)}` : "Connecting…";
     parts.zoom.textContent = termZoom == null ? "⤢" : "⤡";
@@ -1055,36 +1096,45 @@
     parts.box.classList.toggle("typing", termFocused);
     parts.tapType.classList.toggle("hidden", !(typing() && term && !termFocused));
 
-    // The prompt on screen: its options as big buttons, in the dock.
+    // The prompt on screen: its options as big buttons, in the dock. Both
+    // rows are rebuilt only when what they show changes (dockSignature).
+    const armedNow = armed && Date.now() - armed.at < ARM_MS ? armed.id : null;
     const choices = choiceButtons(screen && screen.prompt);
     parts.sheet.classList.toggle("hidden", !choices.length || !may);
-    parts.question.replaceChildren(
-      el("span", "r-sheet-tag", "ASKING"),
-      el("span", null, (screen && screen.prompt && screen.prompt.question) || "Choose an option")
-    );
-    parts.choices.replaceChildren(
-      ...choices.map((c) => {
-        const id = `choice-${c.key}`;
-        const text = c.label.replace(/^\d · /, "");
-        const b = button("", `wf-decision-option${isArmed(id) ? " armed" : ""}`, () => press(typing() ? { ...c, confirm: false } : c, id));
-        b.append(el("span", "wf-decision-key", c.key), el("span", "wf-decision-option-text", isArmed(id) ? `Tap again: ${text}` : text));
-        return keepFocus(b);
-      })
-    );
+    const question = (screen && screen.prompt && screen.prompt.question) || "Choose an option";
+    const choiceSig = dockSignature(choices, { question, typing: typing(), armed: armedNow });
+    if (parts.choiceSig !== choiceSig) {
+      parts.choiceSig = choiceSig;
+      parts.question.replaceChildren(el("span", "r-sheet-tag", "ASKING"), el("span", null, question));
+      parts.choices.replaceChildren(
+        ...choices.map((c) => {
+          const id = `choice-${c.key}`;
+          const text = c.label.replace(/^\d · /, "");
+          const b = button("", `wf-decision-option${isArmed(id) ? " armed" : ""}`, () => press(typing() ? { ...c, confirm: false } : c, id));
+          b.append(el("span", "wf-decision-key", c.key), el("span", "wf-decision-option-text", isArmed(id) ? `Tap again: ${text}` : text));
+          return keepFocus(b);
+        })
+      );
+    }
 
     parts.keys.classList.toggle("hidden", !may);
-    const followKey = button("✎ Follow-up", `r-key r-key-follow${followOpen ? " armed" : ""}`, () => {
-      followOpen = !followOpen;
-      renderSession();
-      if (followOpen) parts.ta.focus();
-    });
-    parts.keys.replaceChildren(
-      followKey,
-      ...keyBar(typing()).map((k) => {
-        const id = `key-${k.key}`;
-        return keepFocus(button(isArmed(id) ? `Tap again: ${k.label}` : k.label, `r-key${isArmed(id) ? " armed" : ""}`, () => press(k, id)));
-      })
-    );
+    const keys = keyBar(typing());
+    const keySig = dockSignature(keys, { typing: typing(), followOpen, armed: armedNow });
+    if (parts.keySig !== keySig) {
+      parts.keySig = keySig;
+      const followKey = button("✎ Follow-up", `r-key r-key-follow${followOpen ? " armed" : ""}`, () => {
+        followOpen = !followOpen;
+        renderSession();
+        if (followOpen) parts.ta.focus();
+      });
+      parts.keys.replaceChildren(
+        followKey,
+        ...keys.map((k) => {
+          const id = `key-${k.key}`;
+          return keepFocus(button(isArmed(id) ? `Tap again: ${k.label}` : k.label, `r-key${isArmed(id) ? " armed" : ""}`, () => press(k, id)));
+        })
+      );
+    }
     parts.follow.classList.toggle("hidden", !followOpen || !may);
     parts.dock.classList.toggle("hidden", !may);
     measureDock();
@@ -1239,7 +1289,7 @@
       const m = current();
       if (!(data.allow && data.allow.actions)) {
         const empty = el("div", "r-empty");
-        empty.append(el("span", "r-empty-ico", "🔒"), document.createTextNode("Actions are off on that clash: turn on Settings → Remote → Allow actions."));
+        empty.append(el("span", "r-empty-ico", "🔒"), document.createTextNode("Actions are off on that clash: turn on Settings › Remote access › Allow actions."));
         root.append(empty);
         return;
       }
@@ -1500,7 +1550,7 @@
       for (const a of actions) grid.append(actionButton(item, a));
       if (actions.length) card.append(grid);
       for (const n of notes) card.append(el("p", "hint r-card-note", n));
-      if (!actionsOn()) card.append(el("p", "hint r-card-note", "Actions are off on this Mac — turn on Settings → Remote → Allow actions."));
+      if (!actionsOn()) card.append(el("p", "hint r-card-note", "Actions are off on this Mac — turn on Settings › Remote access › Allow actions."));
       else if (!actions.length && !notes.length) card.append(el("p", "hint r-card-note", "Nothing to do here right now."));
       root.append(card);
     }
@@ -1780,7 +1830,7 @@
       sh.list.append(empty);
       return;
     }
-    if (!may) sh.list.append(el("p", "hint r-side-note", "Calling or pausing a keeper from here needs Settings → Remote → actions on the desktop."));
+    if (!may) sh.list.append(el("p", "hint r-side-note", "Calling or pausing a keeper from here needs Settings › Remote access › Allow actions on the desktop."));
     const now = Date.now();
     const grid = el("div", "keeper-grid");
     for (const v of keepers.keepers) grid.append(keeperTileRemote(v, keeperCard(v, data.sessions, st, now), st, now, may));
@@ -2193,7 +2243,7 @@
       );
       const steps = el("ol", "r-pair-steps");
       for (const [n, t] of [
-        ["1", "On the Mac, open Settings → Remote → Pair a new device."],
+        ["1", "On the Mac, open Settings › Remote access › Pair a new device."],
         ["2", "Type the 6-digit code it shows. It works once, for 2 minutes."],
       ]) {
         const li = el("li");

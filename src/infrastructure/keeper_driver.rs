@@ -23,6 +23,7 @@ use crate::infrastructure::config::Config;
 use crate::infrastructure::hooks;
 use crate::infrastructure::hooks::registry::{self, ClashSession};
 use crate::infrastructure::keepers::{self as store, day_start, local, now_ms};
+use crate::infrastructure::teams;
 
 /// Schedules are read at most this often (sessions refresh every few
 /// seconds; a minute-resolution schedule needs nothing finer).
@@ -1427,6 +1428,9 @@ async fn start_session<H: KeeperHost>(
     name: &str,
     req: &bus::StartRequest,
 ) -> Result<(), String> {
+    if !req.team.is_empty() {
+        return start_team(host, k, sid, name, req).await;
+    }
     let kind = AgentKind::parse(&k.agent);
     let agents = host.agents();
     let bin = agents.bin(kind);
@@ -1440,6 +1444,52 @@ async fn start_session<H: KeeperHost>(
     let mut launch = agents.fresh(kind, sid, &req.cwd);
     launch.args.extend(bus::start_flags(kind, k));
     launch.args = agent::with_prompt(kind, launch.args, &bus::start_prompt(kind, &k.name, req));
+    host.start(sid, launch, &req.cwd, name)
+        .await
+        .map_err(|e| format!("Failed to spawn session: {e}"))
+}
+
+/// Start a team's lead for a keeper (`docs/teams.md` → With the rest of
+/// clash): Claude Code, whatever the keeper's own agent.
+async fn start_team<H: KeeperHost>(
+    host: &mut H,
+    k: &Keeper,
+    sid: &str,
+    name: &str,
+    req: &bus::StartRequest,
+) -> Result<(), String> {
+    let agents = host.agents();
+    let base = host.base_dir();
+    let bin = agents.bin(AgentKind::Claude);
+    if !agent::bin_available(&bin) {
+        return Err(format!("claude not found ({bin})"));
+    }
+    // Installs role files and runs git: the blocking pool, never this worker.
+    let prepared = {
+        let (agents, base, team, cwd) = (
+            agents.clone(),
+            base.clone(),
+            req.team.clone(),
+            req.cwd.clone(),
+        );
+        tokio::task::spawn_blocking(move || teams::prepare(&agents, &base, &team, Some(&cwd)))
+            .await
+            .map_err(|e| e.to_string())??
+    };
+    let text = (!req.prompt.is_empty()).then_some(req.prompt.as_str());
+    let lead_prompt = prepared.prompt(None, text)?;
+    registry::register_lead(
+        sid,
+        name,
+        &req.cwd,
+        &req.team,
+        Some(&format!("keeper:{}", k.id)),
+    );
+    hooks::save_session_name(&base, sid, name, Some(&req.cwd));
+    hooks::write_session_status(&base, sid, "starting");
+    let first = bus::team_start_prompt(&k.name, &lead_prompt);
+    let mut launch = teams::lead_launch(&agents, sid, &prepared, &first);
+    launch.args.extend(bus::team_start_flags(k));
     host.start(sid, launch, &req.cwd, name)
         .await
         .map_err(|e| format!("Failed to spawn session: {e}"))
@@ -1735,6 +1785,7 @@ mod tests {
             subagent_model: None,
             keeper: keeper.map(str::to_string),
             started_by: None,
+            team: None,
         }
     }
 

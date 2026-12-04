@@ -21,6 +21,7 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 use crate::application::review_size::RoundModels;
+use crate::application::teams;
 use crate::domain::entities::AgentKind;
 use crate::infrastructure::config::Config;
 use crate::infrastructure::hooks::registry::{self, ClashSession};
@@ -75,6 +76,8 @@ pub struct Agents {
     pub workflow: WorkflowModels,
     /// Where the OMP subagent overlay is written (clash's data dir).
     pub omp_overlay_path: PathBuf,
+    /// `teams.enabled`: agent teams for the sessions they apply to.
+    pub teams_enabled: bool,
 }
 
 // ── Pure argv ────────────────────────────────────────────────────────
@@ -131,7 +134,63 @@ impl Agents {
             omp_overlay_path: Config::clash_data_dir()
                 .join("omp")
                 .join("workflow-models.yml"),
+            teams_enabled: cfg.teams.enabled,
         }
+    }
+
+    /// A session of your own — not a workflow, keeper or Insights one:
+    /// [`Self::fresh`] plus agent teams while they are on.
+    pub fn session(&self, agent: AgentKind, id: &str, cwd: &str) -> Launch {
+        self.with_teams(agent, self.fresh(agent, id, cwd))
+    }
+
+    /// Agent teams' env and flag on a Claude Code launch while
+    /// `teams.enabled` is on (`docs/teams.md`).
+    fn with_teams(&self, agent: AgentKind, mut launch: Launch) -> Launch {
+        if self.teams_enabled && agent == AgentKind::Claude {
+            launch.env.insert(teams::TEAMS_ENV.into(), "1".into());
+            launch
+                .args
+                .extend(teams::TEAMMATE_MODE_ARGS.map(String::from));
+        }
+        launch
+    }
+
+    /// A team lead: [`Self::with_teams`] plus the Task tools, and a gated
+    /// preset's composed `--settings`. Never the workflow subagent pin: it
+    /// would override every role's model.
+    pub fn team_lead(&self, agent: AgentKind, launch: Launch, settings: Option<&Path>) -> Launch {
+        let mut launch = self.with_teams(agent, launch);
+        if self.teams_enabled && agent == AgentKind::Claude {
+            launch.env.insert(teams::TODO_ENV.into(), "1".into());
+            if let Some(path) = settings {
+                launch.args.push("--settings".into());
+                launch.args.push(path.to_string_lossy().into_owned());
+            }
+        }
+        launch
+    }
+
+    /// Only the workflow lead model (`--model`), for a round run as a team.
+    pub fn with_lead_model(
+        &self,
+        agent: AgentKind,
+        mut launch: Launch,
+        round: &RoundModels,
+    ) -> Launch {
+        let w = &self.workflow;
+        let claude_lead = round.lead.as_deref().unwrap_or(&w.claude_lead);
+        if let Some(m) = crate::application::workflow::launch_model(
+            agent,
+            claude_lead,
+            &w.omp_lead,
+            &w.hermes_lead,
+        ) {
+            launch
+                .args
+                .extend(crate::application::harness::model_args(agent, m));
+        }
+        launch
     }
 
     /// Apply the workflow models for `agent` to `launch`: the lead model as
@@ -321,7 +380,17 @@ impl Agents {
         // workflow session would otherwise come back on the agent's default
         // model with its subagents unpinned.
         // A sized review round keeps the models it was launched with.
-        if registry::is_workflow_session(registry, session_id) {
+        let workflow = registry::is_workflow_session(registry, session_id);
+        if let Some(team) = registry::registered_team(registry, session_id) {
+            let round = registry::registered_round_models(registry, session_id);
+            let launch = if workflow {
+                self.with_lead_model(agent, launch, &round)
+            } else {
+                launch
+            };
+            let settings = crate::infrastructure::teams::relaunch_settings(&team);
+            self.team_lead(agent, launch, settings.as_deref())
+        } else if workflow {
             let round = registry::registered_round_models(registry, session_id);
             self.with_workflow_models(agent, launch, &round)
         } else if let Some(id) = registry::registered_keeper(registry, session_id) {
@@ -332,8 +401,11 @@ impl Agents {
                 Some(k) => with_keeper(agent, launch, &k, &root),
                 None => launch,
             }
-        } else {
+        } else if registry::registered_started_by(registry, session_id).is_some() {
+            // Started by a keeper or by Insights: never teams.
             launch
+        } else {
+            self.with_teams(agent, launch)
         }
     }
 }
@@ -520,6 +592,7 @@ mod tests {
                 workflow_item: None,
                 keeper: None,
                 started_by: None,
+                team: None,
                 lead_model: None,
                 subagent_model: None,
             },
@@ -611,6 +684,113 @@ mod tests {
         assert_eq!(args[0], "[keeper ci] the call");
     }
 
+    /// Only your own sessions get agent teams, at the first spawn and on
+    /// every relaunch; workflow, keeper and Insights sessions never do.
+    #[test]
+    fn only_your_own_sessions_and_leads_run_with_agent_teams() {
+        let dir = tempfile::TempDir::new().unwrap();
+        let mut a = agents_with(dir.path(), WorkflowModels::default());
+        let has_teams = |l: &Launch| {
+            l.env.contains_key(teams::TEAMS_ENV)
+                && l.args.windows(2).any(|w| w == teams::TEAMMATE_MODE_ARGS)
+        };
+        assert!(!has_teams(&a.session(AgentKind::Claude, "S", "/p")));
+        a.teams_enabled = true;
+        assert!(has_teams(&a.session(AgentKind::Claude, "S", "/p")));
+        assert!(!has_teams(&a.session(AgentKind::Omp, "S", "/p")));
+        assert!(!has_teams(&a.fresh(AgentKind::Claude, "S", "/p")));
+
+        let entry = |key: &str| ClashSession {
+            session_id: key.into(),
+            name: key.into(),
+            cwd: "/p".into(),
+            claude_session_id: key.into(),
+            created_at: String::new(),
+            source_branch: None,
+            previous_ids: Vec::new(),
+            agent: AgentKind::Claude,
+            workflow: false,
+            workflow_item: None,
+            keeper: None,
+            started_by: None,
+            team: None,
+            lead_model: None,
+            subagent_model: None,
+        };
+        let mut reg = HashMap::new();
+        reg.insert("mine".to_string(), entry("mine"));
+        reg.insert(
+            "wf".to_string(),
+            ClashSession {
+                workflow: true,
+                ..entry("wf")
+            },
+        );
+        reg.insert(
+            "kp".to_string(),
+            ClashSession {
+                keeper: Some("ci".into()),
+                ..entry("kp")
+            },
+        );
+        reg.insert(
+            "ins".to_string(),
+            ClashSession {
+                started_by: Some("insights".into()),
+                ..entry("ins")
+            },
+        );
+        reg.insert(
+            "lead".to_string(),
+            ClashSession {
+                team: Some("no-such-preset-for-this-test".into()),
+                ..entry("lead")
+            },
+        );
+        let relaunch = |id: &str| a.relaunch_with(&reg, id, Some("/p"), |_| false);
+        assert!(has_teams(&relaunch("mine")));
+        for id in ["wf", "kp", "ins"] {
+            assert!(!has_teams(&relaunch(id)), "{id} relaunched with teams");
+        }
+        let lead = relaunch("lead");
+        assert!(has_teams(&lead) && lead.env.contains_key(teams::TODO_ENV));
+    }
+
+    /// The teams env reaches a session only through `session` (yours) or
+    /// `team_lead` (a lead): the workflow, keeper and Insights launchers
+    /// build on `fresh`, and a workflow round leads a team only when
+    /// `workflow_round_is_team` says so.
+    #[test]
+    fn bot_launchers_cannot_give_a_session_agent_teams() {
+        for (name, src) in [
+            (
+                "gui workflows.rs",
+                include_str!("../../gui/src-tauri/src/workflows.rs"),
+            ),
+            ("keeper_driver.rs", include_str!("keeper_driver.rs")),
+            ("insights.rs", include_str!("insights.rs")),
+        ] {
+            for banned in [
+                ".session(",
+                "with_teams(",
+                "TEAMS_ENV",
+                "TEAMMATE_MODE_ARGS",
+            ] {
+                assert!(!src.contains(banned), "{name} calls {banned}");
+            }
+        }
+        let insights = include_str!("insights.rs");
+        assert!(!insights.contains("team_lead(") && !insights.contains("lead_launch("));
+        let wf = include_str!("../../gui/src-tauri/src/workflows.rs");
+        assert_eq!(wf.matches("team_lead(").count(), 1);
+        assert!(wf.contains("workflow_round_is_team("));
+        let keeper = include_str!("keeper_driver.rs");
+        assert!(!keeper.contains("team_lead("));
+        let start_team = &keeper[keeper.find("fn start_team").unwrap()..];
+        assert!(start_team.contains("lead_launch("));
+        assert_eq!(keeper.matches("lead_launch(").count(), 1);
+    }
+
     fn agents_with(dir: &Path, w: WorkflowModels) -> Agents {
         Agents {
             claude_bin: "claude".into(),
@@ -621,6 +801,7 @@ mod tests {
             hermes_home: dir.join("hermes"),
             workflow: w,
             omp_overlay_path: dir.join("clash").join("workflow-models.yml"),
+            teams_enabled: false,
         }
     }
 
@@ -733,6 +914,7 @@ mod tests {
             workflow_item: None,
             keeper: None,
             started_by: None,
+            team: None,
             lead_model: None,
             subagent_model: None,
         };
@@ -775,6 +957,7 @@ mod tests {
             subagent_model: subagent.map(str::to_string),
             keeper: None,
             started_by: None,
+            team: None,
         };
         let small: HashMap<String, ClashSession> =
             [("wf".to_string(), entry(Some("claude-sonnet-5-5"), None))].into();
@@ -819,6 +1002,7 @@ mod tests {
             hermes_home: PathBuf::from("/nope"),
             workflow: WorkflowModels::default(),
             omp_overlay_path: PathBuf::from("/nope/overlay.yml"),
+            teams_enabled: false,
         };
         let home = dirs::home_dir().unwrap();
         let cwd = home.join("some-project-that-does-not-exist");
@@ -851,6 +1035,7 @@ mod tests {
             hermes_home: PathBuf::from("/nope"),
             workflow: WorkflowModels::default(),
             omp_overlay_path: PathBuf::from("/nope/overlay.yml"),
+            teams_enabled: false,
         };
         let cwd = dir.path().join("proj");
         std::fs::create_dir_all(&cwd).unwrap();

@@ -1449,3 +1449,23 @@ test("design mode pastes a page's element as data, and never presses Enter", () 
     assert.match(main, new RegExp(`design_mode::${cmd}\\b`), `${cmd} is registered`);
   }
 });
+
+test("every view tab the save keeps comes back at boot", () => {
+  // workspacesJson persists a view tab only when restoreWorkspaceSessions and
+  // restoreWorkflowTab can rebuild it; a tab missing from either is saved and
+  // then silently dropped on the next launch.
+  const saved = extractFunction(APP, "workspacesJson");
+  const restore = extractFunction(APP, "restoreWorkspaceSessions");
+  const rebuild = extractFunction(APP, "restoreWorkflowTab");
+  const ids = (src, v) => [...src.matchAll(new RegExp(`${v} === "(view:[\\w:]+)"`, "g"))].map((m) => m[1]);
+  const prefixes = (src, v) => [...src.matchAll(new RegExp(`${v}\\.startsWith\\("(view:[\\w:]+)"\\)`, "g"))].map((m) => m[1]);
+  assert.ok(ids(saved, "id").includes("view:insights"), "the parse finds the saved tabs");
+  for (const id of ids(saved, "id")) {
+    assert.ok(ids(restore, "sid").includes(id), `${id} is saved but not restored`);
+    assert.ok(rebuild.includes(`"${id}"`), `${id} has no rebuild`);
+  }
+  for (const p of prefixes(saved, "id")) {
+    assert.ok(prefixes(restore, "sid").includes(p), `${p}… is saved but not restored`);
+    assert.ok(rebuild.includes(`"${p}"`), `${p}… has no rebuild`);
+  }
+});

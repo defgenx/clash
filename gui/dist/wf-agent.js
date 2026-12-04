@@ -20,7 +20,7 @@
         value: "claude",
         label: "Claude Code",
         available: claude,
-        reason: claude ? "" : "claude not found — set the Claude binary in Settings",
+        reason: claude ? "" : "claude not found — set the Claude binary in Settings › Claude Code",
       },
       {
         value: "omp",
@@ -28,7 +28,7 @@
         available: omp,
         reason: omp
           ? ""
-          : `omp not found (${settings.ompBin || "omp"}) — set the OMP binary in Settings`,
+          : `omp not found (${settings.ompBin || "omp"}) — set the OMP binary in Settings › OMP`,
       },
       {
         value: "hermes",
@@ -36,7 +36,7 @@
         available: hermes,
         reason: hermes
           ? ""
-          : `hermes not found (${settings.hermesBin || "hermes"}) — set the Hermes binary in Settings`,
+          : `hermes not found (${settings.hermesBin || "hermes"}) — set the Hermes binary in Settings › Hermes`,
       },
     ];
   }

@@ -273,6 +273,9 @@ fn draw_body(
         ViewKind::KeeperDetail => {
             detail::render_detail::<keeper_detail::KeeperDetailView>(state, frame, area)
         }
+        ViewKind::TeamDetail => {
+            detail::render_detail::<team_detail::TeamDetailView>(state, frame, area)
+        }
     }
 }
 
@@ -394,6 +397,7 @@ fn draw_help(state: &AppState, frame: &mut Frame, area: ratatui::layout::Rect) {
         ViewKind::SubagentDetail => subagent_detail::SubagentDetailView::context_keybindings(),
         ViewKind::Keepers => keepers::KeepersTable::context_keybindings(),
         ViewKind::KeeperDetail => keeper_detail::KeeperDetailView::context_keybindings(),
+        ViewKind::TeamDetail => team_detail::TeamDetailView::context_keybindings(),
     };
 
     help_overlay::render_help_overlay(

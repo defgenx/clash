@@ -25,9 +25,14 @@ const DIGEST: &str = "digest.json";
 const CONTEXT: &str = "context.json";
 const SUGGESTIONS: &str = "suggestions.json";
 
-/// `<clash data>/insights`.
+/// `<platform data dir>/clash/insights`, outside `~/.claude`: Claude Code
+/// refuses an agent's writes anywhere under a `.claude` folder, edits
+/// allowed or not, and the analyst writes its file here.
 pub fn root() -> PathBuf {
-    Config::clash_data_dir().join("insights")
+    dirs::data_dir()
+        .unwrap_or_else(|| PathBuf::from("."))
+        .join("clash")
+        .join("insights")
 }
 
 /// A run's folder; `id` is checked by every caller taking it from outside
@@ -193,7 +198,12 @@ pub fn change_requests(workflows_root: &Path, from_ms: i64, to_ms: i64) -> Vec<N
             else {
                 continue;
             };
-            if (from_ms..=to_ms).contains(&at) && !it.note.trim().is_empty() {
+            if !(from_ms..=to_ms).contains(&at) {
+                continue;
+            }
+            // Only your words: notes clash composed, and the sections it
+            // appends, are left out.
+            if let Some(text) = ins::own_note(&it.note) {
                 out.push(Note {
                     at,
                     project: item.meta.repo_path.clone(),
@@ -202,7 +212,7 @@ pub fn change_requests(workflows_root: &Path, from_ms: i64, to_ms: i64) -> Vec<N
                     } else {
                         item.meta.title.clone()
                     },
-                    text: it.note,
+                    text,
                 });
             }
         }
@@ -360,12 +370,15 @@ pub fn start_run(cfg: &Config, agent: AgentKind, now: i64) -> std::io::Result<Ru
         let id = ins::run_id(local(now), &taken);
         let dir = run_dir(&root, &id);
         std::fs::create_dir_all(&dir)?;
-        write_atomic(&dir.join(DIGEST), &pretty(&digest)?)?;
+        // Compact: the digest's bound (`MAX_DIGEST_BYTES`) is measured so.
+        let compact = serde_json::to_vec(&digest).map_err(std::io::Error::other)?;
+        write_atomic(&dir.join(DIGEST), &compact)?;
         write_atomic(&dir.join(CONTEXT), &pretty(&context(cfg, agent, state))?)?;
         let run = RunRecord {
             id,
             started_at: now,
             session_id: uuid::Uuid::now_v7().to_string(),
+            pid: std::process::id(),
             agent: agent.as_str().to_string(),
             status: RunStatus::Running,
             ..RunRecord::default()
@@ -381,16 +394,30 @@ fn pretty<T: serde::Serialize>(value: &T) -> std::io::Result<Vec<u8>> {
 
 /// The analyst's command line: a fresh session under the run's id, edits
 /// allowed (it writes `suggestions.json`), the kickoff as its prompt. The
-/// caller starts it in [`run_dir`].
+/// caller starts it in `root`, not the run folder: one folder to trust, and
+/// every run's files are inside it.
 pub fn launch(cfg: &Config, root: &Path, run: &RunRecord) -> Launch {
     let agent = AgentKind::parse(&run.agent);
-    let dir = run_dir(root, &run.id).to_string_lossy().into_owned();
-    let mut launch = Agents::from_config(cfg).fresh(agent, &run.session_id, &dir);
+    let cwd = root.to_string_lossy();
+    let mut launch = Agents::from_config(cfg).fresh(agent, &run.session_id, &cwd);
     launch
         .args
         .extend(autonomy::mapping(agent, Autonomy::Edits).flags);
-    launch.args = agent::with_prompt(agent, launch.args, &ins::kickoff_prompt(agent, &dir));
+    launch.args = agent::with_prompt(agent, launch.args, &ins::kickoff_prompt(agent, &run.id));
     launch
+}
+
+/// Register the analyst's session (named for its run, started by
+/// `insights`), so it is never a wild row and its conversation never feeds
+/// a digest. The GUI's sidebar reads `started_by: insights` too.
+pub fn register_session(root: &Path, run: &RunRecord) {
+    registry::register_started(
+        &run.session_id,
+        &ins::session_name(&run.id),
+        &root.to_string_lossy(),
+        AgentKind::parse(&run.agent),
+        "insights",
+    );
 }
 
 /// A run's `suggestions.json`: `None` while it does not exist.
@@ -400,13 +427,15 @@ pub fn read_suggestions(root: &Path, id: &str) -> Option<Result<Suggestions, Str
 }
 
 /// Settle the running runs: finished once `suggestions.json` parses, failed
-/// once `alive` says their session is gone (past the grace). Returns the
-/// state as written.
+/// once their session is gone (past the grace). `alive` answers for this
+/// process's sessions; a run another process holds lives while it does.
+/// Returns the state as written.
 pub fn refresh_runs(
     root: &Path,
     alive: &dyn Fn(&str) -> bool,
     now: i64,
 ) -> std::io::Result<InsightsState> {
+    let me = std::process::id();
     with_state(root, |state| {
         for run in state
             .runs
@@ -415,11 +444,24 @@ pub fn refresh_runs(
         {
             let file = read_suggestions(root, &run.id);
             let parsed = matches!(file, Some(Ok(_)));
-            let status = ins::run_status(parsed, alive(&run.session_id), run.started_at, now);
-            settle(run, status, file, now);
+            let alive = if run.pid == 0 || run.pid == me {
+                alive(&run.session_id)
+            } else {
+                process_alive(run.pid)
+            };
+            let status = ins::run_status(parsed, alive, run.started_at, now);
+            // Overdue says why only for a session still going; a gone one
+            // ended without the file.
+            let overdue = alive && ins::run_overdue(run.started_at, now);
+            settle(run, status, file.as_ref(), overdue, now);
         }
         state.clone()
     })
+}
+
+fn process_alive(pid: u32) -> bool {
+    i32::try_from(pid)
+        .is_ok_and(|p| nix::sys::signal::kill(nix::unistd::Pid::from_raw(p), None).is_ok())
 }
 
 /// Settle one run whose analyst has exited (the CLI waits for it).
@@ -432,15 +474,74 @@ pub fn finish_run(root: &Path, id: &str, now: i64) -> std::io::Result<Option<Run
         } else {
             RunStatus::Failed
         };
-        settle(run, status, file, now);
+        settle(run, status, file.as_ref(), false, now);
         Some(run.clone())
+    })
+}
+
+/// Settle a running run you ended: failed, [`ins::ENDED_BY_YOU`] — or
+/// finished, when its `suggestions.json` parses already. Returns the run as
+/// settled (its session and holder, to stop it); `Err` when it is not
+/// running.
+pub fn end_run(root: &Path, id: &str, now: i64) -> Result<RunRecord, String> {
+    if !ins::valid_run_id(id) {
+        return Err(format!("not a run id: {id}"));
+    }
+    with_state(root, |state| {
+        let run = state
+            .runs
+            .iter_mut()
+            .find(|r| r.id == id)
+            .ok_or_else(|| format!("no run {id}"))?;
+        if run.status != RunStatus::Running {
+            return Err(format!("run {id} is not running"));
+        }
+        let file = read_suggestions(root, id);
+        if matches!(file, Some(Ok(_))) {
+            settle(run, RunStatus::Finished, file.as_ref(), false, now);
+        } else {
+            run.status = RunStatus::Failed;
+            run.finished_at = now;
+            run.note = ins::ENDED_BY_YOU.to_string();
+        }
+        Ok(run.clone())
+    })
+    .map_err(|e| e.to_string())?
+}
+
+/// Stop the session of a run another process holds: through that process's
+/// daemon when it has one (the GUI, the TUI), else — a `clash insights run`
+/// in some terminal — by signalling the analyst found by its session id.
+pub async fn stop_elsewhere(run: &RunRecord) {
+    use crate::infrastructure::daemon::client::DaemonClient;
+    if run.pid != 0 && process_alive(run.pid) {
+        let mut daemon = DaemonClient::new(DaemonClient::socket_path_of(run.pid));
+        if daemon.connect().await.is_ok() {
+            if let Err(e) = daemon.kill_session(&run.session_id).await {
+                tracing::warn!("insights: run {} not stopped: {e}", run.id);
+            }
+            return;
+        }
+    }
+    crate::infrastructure::app::terminate_claude_process(&run.session_id).await;
+}
+
+/// Settle a run whose analyst never started, with why.
+pub fn fail_run(root: &Path, id: &str, why: &str, now: i64) -> std::io::Result<()> {
+    with_state(root, |state| {
+        if let Some(run) = state.runs.iter_mut().find(|r| r.id == id) {
+            run.status = RunStatus::Failed;
+            run.finished_at = now;
+            run.note = why.to_string();
+        }
     })
 }
 
 fn settle(
     run: &mut RunRecord,
     status: RunStatus,
-    file: Option<Result<Suggestions, String>>,
+    file: Option<&Result<Suggestions, String>>,
+    overdue: bool,
     now: i64,
 ) {
     if status == run.status {
@@ -448,12 +549,7 @@ fn settle(
     }
     run.status = status;
     run.finished_at = now;
-    run.note = match file {
-        Some(Ok(s)) if s.dropped > 0 => format!("{} entries dropped", s.dropped),
-        Some(Ok(_)) => String::new(),
-        Some(Err(e)) => format!("suggestions.json unreadable: {e}"),
-        None => "the analyst ended without writing suggestions.json".to_string(),
-    };
+    run.note = ins::settle_note(status, file, overdue);
 }
 
 /// The suggestions still waiting for you, newest run first.
@@ -487,7 +583,7 @@ pub fn record_outcome(
         .ok_or_else(|| format!("not a suggestion id: {id} (expected kind:key)"))?;
     let title = open(root)
         .into_iter()
-        .find(|o| o.id == id)
+        .find(|o| o.identity == id)
         .map(|o| o.suggestion.title)
         .unwrap_or_default();
     let o = Outcome {
@@ -610,22 +706,11 @@ mod tests {
     use super::*;
 
     fn session(workflow: bool, keeper: Option<&str>) -> ClashSession {
-        ClashSession {
-            session_id: "k".into(),
-            name: "n".into(),
-            cwd: "/w".into(),
-            claude_session_id: "c2".into(),
-            created_at: String::new(),
-            source_branch: None,
-            previous_ids: vec!["c1".into()],
-            agent: AgentKind::Claude,
-            workflow,
-            workflow_item: None,
-            lead_model: None,
-            subagent_model: None,
-            keeper: keeper.map(str::to_string),
-            started_by: None,
-        }
+        serde_json::from_value(serde_json::json!({
+            "session_id": "k", "name": "n", "cwd": "/w", "claude_session_id": "c2",
+            "previous_ids": ["c1"], "workflow": workflow, "keeper": keeper,
+        }))
+        .unwrap()
     }
 
     #[test]
@@ -730,6 +815,68 @@ mod tests {
         assert_eq!(o.title, "Lint first");
         assert_eq!(load_state(root).outcomes[0].reason, "later");
         assert!(open(root).is_empty());
+
+        // A run another, still-running process holds is left to it.
+        let held = RunRecord {
+            pid: std::os::unix::process::parent_id(),
+            ..run("20261204-0900")
+        };
+        with_state(root, |s| s.push_run(held)).unwrap();
+        let st = refresh_runs(root, &|_| false, 60_000).unwrap();
+        assert_eq!(st.runs[0].status, RunStatus::Running);
+
+        with_state(root, |s| s.push_run(run("20261203-0900"))).unwrap();
+        fail_run(root, "20261203-0900", "could not start claude", 2).unwrap();
+        let st = load_state(root);
+        assert_eq!(
+            (st.runs[0].status, st.runs[0].note.as_str()),
+            (RunStatus::Failed, "could not start claude")
+        );
+    }
+
+    #[test]
+    fn a_run_past_its_age_or_ended_by_you_is_failed() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let run = |id: &str| RunRecord {
+            id: id.into(),
+            session_id: format!("s-{id}"),
+            ..RunRecord::default()
+        };
+        with_state(root, |s| {
+            s.push_run(run("20261201-0900"));
+            s.push_run(run("20261202-0900"));
+            s.push_run(run("20261203-0900"));
+        })
+        .unwrap();
+        let late = ins::RUN_MAX_MINUTES * 60_000;
+        let st = refresh_runs(root, &|_| true, late).unwrap();
+        assert!(st.runs.iter().all(|r| r.status == RunStatus::Failed));
+        assert_eq!(st.runs[0].note, "took longer than 30 minutes");
+
+        with_state(root, |s| {
+            s.runs.clear();
+            s.push_run(run("20261201-0900"));
+            s.push_run(run("20261202-0900"));
+        })
+        .unwrap();
+        std::fs::create_dir_all(run_dir(root, "20261202-0900")).unwrap();
+        std::fs::write(
+            run_dir(root, "20261202-0900").join(SUGGESTIONS),
+            r#"{"version":1,"suggestions":[]}"#,
+        )
+        .unwrap();
+        let ended = end_run(root, "20261201-0900", 5).unwrap();
+        assert_eq!(
+            (ended.status, ended.note.as_str(), ended.session_id.as_str()),
+            (RunStatus::Failed, ins::ENDED_BY_YOU, "s-20261201-0900")
+        );
+        assert!(end_run(root, "20261201-0900", 6).is_err(), "not running");
+        assert!(end_run(root, "20261209-0900", 6).is_err(), "no such run");
+        assert!(end_run(root, "../x", 6).is_err());
+        let wrote = end_run(root, "20261202-0900", 7).unwrap();
+        assert_eq!(wrote.status, RunStatus::Finished, "its file was written");
+        assert_eq!(load_state(root).runs[1].finished_at, 5);
     }
 
     fn cfg_in(dir: &Path) -> Config {
@@ -791,14 +938,16 @@ mod tests {
         std::fs::write(
             item.join("review.md"),
             "## Iteration 1 — 2026-12-01 10:00\n\nSplit the module.\n\n\
-             ## Iteration 2 — 2020-01-01 10:00\n\nOld.\n",
+             ### Decisions\n\n- **D1** Which cache? → LRU\n\n\
+             ## Iteration 2 — 2020-01-01 10:00\n\nOld.\n\n\
+             ## Iteration 3 — 2026-12-02 10:00\n\nApply agent review round 1 to the code.\n",
         )
         .unwrap();
         let notes = change_requests(dir.path(), ms_local("2026-11-30 00:00"), i64::MAX);
-        assert_eq!(notes.len(), 1);
+        assert_eq!(notes.len(), 1, "clash's apply note is left out");
         assert_eq!(notes[0].item, "Auth");
         assert_eq!(notes[0].project, "/w/app");
-        assert!(notes[0].text.contains("Split the module."));
+        assert_eq!(notes[0].text, "Split the module.");
     }
 
     fn ms_local(s: &str) -> i64 {

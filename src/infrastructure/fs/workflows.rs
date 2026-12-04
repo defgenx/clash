@@ -324,6 +324,7 @@ fn build_item(root: &Path, project: &str, slug: &str) -> Result<WorkflowItem> {
         pr_checked_at: 0,
         pr_errors: Default::default(),
         jev: Default::default(),
+        team_missing: false,
         meta,
     })
 }

@@ -1,0 +1,265 @@
+// node --test gui/tests/ — agent teams' pure model (teams.js), and the team
+// rows of the attention inbox.
+const { test } = require("node:test");
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const path = require("node:path");
+const T = require("../dist/teams.js");
+const { attentionRows, rowActions, BAND } = require("../dist/attention.js");
+
+const RUST = fs.readFileSync(path.join(__dirname, "..", "..", "src", "application", "teams.rs"), "utf8");
+
+const preset = (over = {}) => ({
+  id: "feature-crew",
+  name: "Feature crew",
+  about: "Implementers and a reviewer.",
+  scope: "project",
+  project: "/src/clash",
+  roles: [
+    { name: "backend", description: "Server side.", color: "blue" },
+    { name: "reviewer", description: "Reviews.", color: "purple" },
+  ],
+  prompts: [{ id: "build", label: "Build a feature", text: "Build it." }],
+  gate: {},
+  localOnly: false,
+  ...over,
+});
+
+test("the model's lists are the ones teams.rs validates against", () => {
+  for (const c of T.TEAM_COLORS) assert.ok(RUST.includes(`"${c}"`), c);
+  for (const m of T.TEAM_MODELS.map((x) => x.value).filter(Boolean)) assert.ok(RUST.includes(`"${m}"`), m);
+  for (const e of T.TEAM_EFFORTS.filter(Boolean)) assert.ok(RUST.includes(`"${e}"`), e);
+  // InstallState is kebab-case on the wire.
+  const variants = RUST.slice(RUST.indexOf("pub enum InstallState"), RUST.indexOf("}", RUST.indexOf("pub enum InstallState")));
+  for (const s of Object.keys(T.TEAM_INSTALL_STATES)) {
+    const pascal = s.replace(/(^|-)([a-z])/g, (_, __, c) => c.toUpperCase());
+    assert.match(variants, new RegExp(`\\b${pascal}\\b`), s);
+  }
+});
+
+test("a listing entry carries its install state as words and a tone", () => {
+  const r = T.teamPresetRow({ ...preset(), install: "outdated" });
+  assert.equal(r.preset.id, "feature-crew");
+  assert.deepEqual([r.state, r.label, r.tone, r.action], ["outdated", "Update available", "warn", "Update"]);
+  assert.equal(T.teamPresetRow({ ...preset(), install: "installed" }).action, "", "nothing to do");
+  assert.equal(T.teamPresetRow(preset()).state, "not-installed", "no state reads as not installed");
+  assert.equal(T.teamPresetRow({ ...preset(), install: "edited" }).action, "Update…", "an edited file asks");
+});
+
+test("a preset's line says its roles and where they go", () => {
+  assert.equal(T.teamPresetSummary(preset()), "2 roles · in clash");
+  assert.equal(T.teamPresetSummary(preset({ scope: "user", roles: [{}] })), "1 role · every project");
+  assert.equal(T.teamPresetSummary(preset({ project: "" })), "2 roles · no project yet");
+});
+
+test("a template's draft is new: a unique id, the project, a role to start from", () => {
+  const d = T.teamPresetDraft(preset({ project: "" }), { project: "/work", taken: ["feature-crew", "feature-crew-2"] });
+  assert.equal(d.id, "feature-crew-3");
+  assert.equal(d.project, "/work");
+  assert.equal(d.roles[0].effort, "", "missing role fields are filled");
+  const blank = T.teamPresetDraft({ name: "" }, {});
+  assert.equal(blank.id, "team");
+  assert.equal(blank.roles.length, 1);
+  assert.equal(T.teamPresetDraft(preset(), { taken: [] }).id, "feature-crew", "an existing preset keeps its id");
+});
+
+test("lists are commas, or one per line for the files a role owns", () => {
+  assert.deepEqual(T.teamList(" Read, Grep ,, Bash"), ["Read", "Grep", "Bash"]);
+  assert.deepEqual(T.teamList("src/a/**\n\n  docs/, notes", { lines: true }), ["src/a/**", "docs/, notes"]);
+  assert.equal(T.teamListText(["a", "b"]), "a, b");
+  assert.equal(T.teamListText(["a", "b"], { lines: true }), "a\nb");
+});
+
+test("the editor names every problem by its field", () => {
+  const d = T.teamPresetDraft(preset(), {});
+  assert.deepEqual(T.teamDraftProblems(d), {});
+  d.name = " ";
+  d.project = "relative";
+  d.roles.push({ ...d.roles[0] });
+  d.roles.push({ name: "team-lead", description: "" });
+  d.prompts.push({ label: "x", text: "" });
+  const p = T.teamDraftProblems(d);
+  assert.ok(p.name && p.project);
+  assert.equal(p["roles.2.name"], "Another role has this name.");
+  assert.ok(p["roles.3.name"], "the lead's name is taken");
+  assert.ok(p["roles.3.description"]);
+  assert.ok(p["prompts.1.text"]);
+  assert.equal(T.teamDraftProblems({ ...d, scope: "user", project: "" }).project, undefined, "every project needs no folder");
+  const many = { ...T.teamPresetDraft(preset(), {}), roles: Array.from({ length: 11 }, (_, i) => T.teamEmptyRole(i + 1)) };
+  assert.equal(T.teamDraftProblems(many).roles, "At most 10 roles.");
+});
+
+test("a saved draft is trimmed, its gates only for roles that exist, its prompts named", () => {
+  const d = T.teamPresetDraft(preset(), {});
+  d.roles[0].tools = [" Read ", ""];
+  d.gate = { backend: " cargo test ", ghost: "rm -rf", reviewer: " " };
+  d.prompts = [{ label: "Fix a bug", text: " Fix it " }, { label: "Fix a bug", text: "Again" }];
+  d.localOnly = true;
+  const out = T.teamDraftPreset(d);
+  assert.deepEqual(out.roles[0].tools, ["Read"]);
+  assert.deepEqual(out.gate, { backend: "cargo test" });
+  assert.deepEqual(out.prompts.map((p) => p.id), ["fix-a-bug", "fix-a-bug-2"], "a repeated label gets its own id");
+  assert.equal(out.prompts[0].text, "Fix it");
+  assert.equal(out.localOnly, true);
+  assert.equal(T.teamDraftPreset({ ...d, scope: "user" }).project, "", "every project has no folder");
+  assert.equal(T.teamDraftPreset({ ...d, scope: "user" }).localOnly, false);
+});
+
+const live = (over = {}) => ({
+  team: { name: "session-1", leadSessionId: "s1", createdAt: 0, preset: "feature-crew" },
+  members: [
+    { name: "team-lead", lead: true },
+    { name: "backend", isActive: true, color: "blue" },
+    { name: "reviewer", isActive: false },
+    { name: "web" },
+  ],
+  tasks: [
+    { id: "1", subject: "API", status: "completed" },
+    { id: "2", subject: "UI", status: "in_progress", blockedBy: ["1"] },
+    { id: "3", subject: "Review", status: "pending", blockedBy: ["2", 9] },
+  ],
+  messages: [],
+  needsYou: [],
+  orphaned: false,
+  ...over,
+});
+
+test("a teammate's state is a label as well as a colour", () => {
+  const states = live().members.map((m) => T.teammateState(m).label);
+  assert.deepEqual(states, ["Lead", "Working", "Idle", "Joined"]);
+});
+
+test("tasks group in progress → to do → done, waiting only on open tasks", () => {
+  const g = T.teamTaskGroups(live().tasks);
+  assert.deepEqual(g.map((x) => x.label), ["In progress", "To do", "Done"]);
+  assert.deepEqual(g[0].tasks[0].blockedBy, [], "a done task blocks nothing");
+  assert.deepEqual(g[1].tasks[0].blockedBy, ["2"]);
+  assert.deepEqual(T.teamTaskGroups([]), []);
+  assert.equal(T.teamTaskState({ status: "blocked_on_review" }).label, "blocked on review");
+});
+
+test("the summary line counts teammates, who works and the tasks done", () => {
+  const s = T.teamSummary(live());
+  assert.deepEqual([s.teammates, s.working, s.tasks, s.done], [3, 1, 3, 1]);
+  assert.equal(s.line, "3 teammates · 1 working · 1 of 3 tasks done");
+  assert.equal(T.teamSummary(live({ members: [{ name: "team-lead", lead: true }], tasks: [] })).line, "0 teammates");
+  assert.equal(T.teamSummary(live({ members: [{ name: "a", isActive: false }] })).line, "1 teammate · all idle · 1 of 3 tasks done");
+});
+
+test("protocol messages are events with a label; the rest are messages", () => {
+  const tl = T.teamTimeline([
+    { from: "backend", to: "team-lead", text: "done", at: "2026-12-04T10:00:00Z" },
+    { from: "reviewer", event: "plan-approval-request", summary: "wants its plan approved" },
+    { from: "x", event: "something-new" },
+  ]);
+  assert.deepEqual(tl.map((e) => [e.kind, e.label, e.tone]), [
+    ["message", "", ""],
+    ["event", "Plan to approve", "warn"],
+    ["event", "Event", "dim"],
+  ]);
+});
+
+test("times are said the way people say them", () => {
+  const now = Date.parse("2026-12-04T12:00:00Z");
+  assert.equal(T.teamAgo("2026-12-04T11:59:40Z", now), "just now");
+  assert.equal(T.teamAgo("2026-12-04T11:55:00Z", now), "5 min ago");
+  assert.equal(T.teamAgo(now - 3 * 3600e3, now), "3 h ago");
+  assert.equal(T.teamAgo(now - 86400e3, now), "1 day ago");
+  assert.equal(T.teamAgo("", now), "");
+  assert.equal(T.teamAgo(0, now), "");
+});
+
+test("the guard asks only when teammates would be lost, and says how many", () => {
+  assert.equal(T.teamGuardQuestion("kill", "crew", 0), null);
+  assert.deepEqual(T.teamGuardQuestion("stash", "crew", 1), {
+    message: "Stash “crew”?",
+    detail: "Its teammate stops and does not come back.",
+    ok: "Stash",
+  });
+  assert.equal(T.teamGuardQuestion("takeover", "crew", 3).detail, "Its 3 teammates stop and do not come back.");
+  assert.ok(RUST.includes("teammates stop and do not come back"), "the same words as guard_question");
+});
+
+test("a batch names how many teammates it ends", () => {
+  assert.equal(T.teamBatchNote([{ teammates: 0 }, {}]), "");
+  assert.equal(T.teamBatchNote([{ teammates: 1 }]), "One of them leads a team: its teammate stops and does not come back.");
+  assert.equal(T.teamBatchNote([{ teammates: 2 }, { teammates: 3 }]), "2 of them lead teams: 5 teammates stop and do not come back.");
+});
+
+test("a dialog that stops agents names the teammates they take with them", () => {
+  assert.equal(T.teamStopNote([{ teammates: 3 }]), "Its 3 teammates stop and do not come back.", "one lead: its own line");
+  assert.equal(T.teamStopNote([undefined, { teammates: 0 }]), "", "nobody leads a team");
+  assert.equal(T.teamStopNote([{ teammates: 1 }, { teammates: 0 }]), "One of them leads a team: its teammate stops and does not come back.");
+  const APP = require("node:fs").readFileSync(require("node:path").join(__dirname, "..", "dist", "app.js"), "utf8");
+  const body = (name) => APP.slice(APP.indexOf(`function ${name}(`), APP.indexOf("\n}\n", APP.indexOf(`function ${name}(`)));
+  for (const name of ["wfStopAgents", "wfMoveBack"]) assert.ok(body(name).includes("teamStopNote("), `${name} says what a lead's stop costs`);
+  const stashAll = APP.slice(APP.indexOf('$("stash-all-btn").onclick'), APP.indexOf("};", APP.indexOf('$("stash-all-btn").onclick')));
+  assert.ok(stashAll.includes("teamBatchNote("), "Stash all says it too");
+});
+
+test("a resumed lead and an orphaned team say their teammates are gone", () => {
+  assert.equal(T.teamResumeNotice({ team: "crew", is_running: false }).startsWith("Its earlier teammates are gone"), true);
+  assert.equal(T.teamResumeNotice({ team: "crew", is_running: true }), "");
+  assert.equal(T.teamResumeNotice({ is_running: false }), "", "only a lead started from a preset");
+  const notes = T.teamCardNotes(live({ needsYou: [{ kind: "plan", text: "reviewer waits" }, { kind: "idle", text: "all idle" }], orphaned: true }), {});
+  assert.deepEqual(notes.map((n) => n.tone), ["warn", "info", "dim"]);
+  assert.deepEqual(T.teamCardNotes(null, { team: "crew", is_running: false }).map((n) => n.tone), ["dim"]);
+  assert.deepEqual(T.teamCardNotes(null, { team: "crew", is_running: true }), []);
+});
+
+test("teammates a resume ended are a note, in gone_note's words", () => {
+  assert.equal(T.teamGoneNote(0), "");
+  assert.equal(T.teamGoneNote(undefined), "");
+  assert.ok(RUST.includes(`"${T.teamGoneNote(1)}"`), "the one-teammate sentence of gone_note");
+  assert.equal(T.teamGoneNote(2), "2 teammates from an earlier run are gone; ask the lead to spawn new ones.");
+  assert.ok(RUST.includes('"{n} teammates from an earlier run are gone; ask the lead to spawn new ones."'));
+  const notes = T.teamCardNotes(live({ gone: 2 }), { team: "crew", is_running: true });
+  assert.deepEqual(notes.map((n) => n.text), [T.teamGoneNote(2)]);
+});
+
+test("a workflow item runs solo or as one of the presets, and a lost preset stays visible", () => {
+  const c = T.teamWorkflowChoices([preset()], "gone");
+  assert.deepEqual(c.map((x) => x.value), ["", "feature-crew", "gone"]);
+  assert.equal(c[1].label, "As the Feature crew team · 2 roles");
+  assert.match(c[2].label, /no such preset/);
+  assert.equal(T.teamWorkflowChoices([], "").length, 1);
+});
+
+test("the switch's warning says where Claude Code's settings already set it", () => {
+  assert.equal(T.teamsDetectedWarning([]), "");
+  assert.equal(T.teamsDetectedWarning([{ where: "x", value: "1", meaning: "custom" }]), "x sets it to 1: custom.");
+  assert.equal(
+    T.teamsDetectedWarning([
+      { where: "a", value: "0", meaning: "it has no effect" },
+      { where: "b", value: "1", meaning: "" },
+    ]),
+    "a sets it to 0: it has no effect. b sets it to 1."
+  );
+});
+
+test("a lead's team that waits on you is a reason on the lead's own row", () => {
+  const lead = { id: "s1", name: "crew", status: "Thinking", is_running: true, last_modified: "2026-12-04 10:00" };
+  const rows = attentionRows({
+    sessions: [lead],
+    teams: { s1: [{ kind: "plan", text: "reviewer waits for its plan to be approved" }] },
+  });
+  assert.equal(rows.length, 1, "one row for the lead");
+  assert.equal(rows[0].band, BAND.prompting);
+  assert.deepEqual(rows[0].reasons, ["team: reviewer waits for its plan to be approved"]);
+  assert.ok(rows[0].team);
+  assert.ok(rowActions(rows[0], { running: true }).includes("open-team"));
+  const idle = attentionRows({ sessions: [lead], teams: { s1: [{ kind: "idle", text: "every teammate is idle" }] } })[0];
+  assert.equal(idle.band, BAND.waiting);
+  assert.deepEqual(attentionRows({ sessions: [{ ...lead, is_running: false }], teams: { s1: [{ kind: "plan", text: "x" }] } }), [], "a stopped lead's team waits on nobody");
+  assert.deepEqual(attentionRows({ sessions: [lead], teams: {} }), []);
+});
+
+test("a message's backticks become code runs; an unclosed one stays text", () => {
+  assert.equal(JSON.stringify(T.teamTextRuns("A cursor: `?after=<id>`, 50 a page.")), JSON.stringify([
+    { code: false, text: "A cursor: " },
+    { code: true, text: "?after=<id>" },
+    { code: false, text: ", 50 a page." },
+  ]));
+  assert.equal(JSON.stringify(T.teamTextRuns("half `open")), JSON.stringify([{ code: false, text: "half `open" }]));
+  assert.equal(JSON.stringify(T.teamTextRuns("")), "[]");
+});

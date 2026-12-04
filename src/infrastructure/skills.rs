@@ -38,7 +38,7 @@
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
-use crate::application::skill_template;
+use crate::application::skill_template::{self, content_hash};
 use crate::domain::entities::AgentKind;
 use crate::infrastructure::fs::atomic::write_atomic;
 
@@ -189,20 +189,6 @@ struct Manifest {
     skills: BTreeMap<String, String>,
     /// Fingerprint of the embedded set the user last decided on.
     resolved_fingerprint: String,
-}
-
-/// FNV-1a 64-bit over the full content, hex. Same hand-rolled function family
-/// as `application::workflow::line_hash` (no hashing crate; stability across
-/// versions matters more than speed).
-fn content_hash(content: &str) -> String {
-    const OFFSET: u64 = 0xcbf2_9ce4_8422_2325;
-    const PRIME: u64 = 0x0000_0100_0000_01b3;
-    let mut hash = OFFSET;
-    for b in content.bytes() {
-        hash ^= b as u64;
-        hash = hash.wrapping_mul(PRIME);
-    }
-    format!("{:016x}", hash)
 }
 
 /// One value that changes iff any skill as rendered for `kind` changes — the

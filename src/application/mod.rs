@@ -58,6 +58,10 @@ pub mod review_size;
 pub mod skill_template;
 pub mod state;
 pub mod store;
+/// Same allowance as `workflow`: the preset editor (templates, adopt) and the
+/// install decisions are the GUI's commands.
+#[allow(dead_code)]
+pub mod teams;
 /// Same allowance as `workflow`: ticket trackers are used by the GUI's
 /// workflow and share commands in v1.
 #[allow(dead_code)]

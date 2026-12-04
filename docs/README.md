@@ -9,6 +9,7 @@ Start with the project [README](../README.md). The guides below go into detail.
 | [gui.md](gui.md) | The desktop app: workspaces, panes and tabs, sessions, terminals, browser and links, Files panel, scratches, attention inbox, queued follow-ups, settings, updates, keyboard shortcuts |
 | [workflows-guide.md](workflows-guide.md) | Workflows from the user's side: the pipeline, action bar, reviews, explanations, check runs, PRs, multi-repo work, ticket trackers and sharing, models and skills |
 | [keepers.md](keepers.md) | Keepers: sessions with a charter that clash wakes on a schedule, on its own signals or when you call them — wakes, calls, sleep, what clash enforces, files |
+| [teams.md](teams.md) | Agent teams: presets and their roles, installing them as `.claude/agents` files, starting a lead, watching a running team, guards, keepers and workflow rounds as teams, CLI, settings |
 | [insights.md](insights.md) | Insights: what you keep doing, mined from your conversations, and the keepers, items, skills and instructions an agent suggests for it — the digest, runs, suggestions, CLI, settings |
 | [tui.md](tui.md) | The terminal UI: every keybinding and `:` command, attached mode, scratches, opening sessions in external panes |
 | [sessions.md](sessions.md) | The session model shared by both frontends: status detection, session sources, wild sessions, OMP sessions, session presets |

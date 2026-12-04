@@ -24,9 +24,11 @@ const FUNCTIONS = [
   "insightsOffEl",
   "insightsSummaryEl",
   "insightsEmptyEl",
+  "insightsStateEl",
   "insightCardEl",
   "runInsightsNow",
   "openInsightsSession",
+  "insightsEndRun",
   "insightsOutcome",
   "insightsDismiss",
   "insightsAct",
@@ -120,7 +122,7 @@ const HARNESS = [
   { agent: "hermes", label: "Hermes", installed: false },
 ];
 
-function sandboxFor({ status = STATUS, list = LIST, keepersOn = true, dialog = null, choice = null } = {}) {
+function sandboxFor({ status = STATUS, list = LIST, keepersOn = true, dialog = null, choice = null, sessions = [], confirm = true } = {}) {
   const win = {};
   vm.runInNewContext(MODEL, { window: win });
   const calls = [];
@@ -128,8 +130,9 @@ function sandboxFor({ status = STATUS, list = LIST, keepersOn = true, dialog = n
   const els = {};
   const sandbox = {
     ...win,
-    state: { open: new Map(), sessions: [], insightsStatus: null, insightsList: null, insightsSettings: { enabled: true, days: 14 }, keeperSettings: { enabled: keepersOn } },
+    state: { open: new Map(), sessions, insightsStatus: null, insightsList: null, insightsSettings: { enabled: true, days: 14 }, keeperSettings: { enabled: keepersOn } },
     insightsSeenRun: "",
+    insightsOurs: [],
     insightsLoading: null,
     insightsTimer: null,
     document: { createElement: (tag) => stubEl(tag), body: stubEl(), hidden: false },
@@ -152,6 +155,7 @@ function sandboxFor({ status = STATUS, list = LIST, keepersOn = true, dialog = n
     renderMarkdown: (e, md) => (e.textContent = md),
     uiDialog: async () => dialog,
     uiChoice: async () => choice,
+    uiConfirm: async () => confirm,
     uiAlert: (m) => seen.alerts.push(m),
     flashToast: (m) => seen.toasts.push(m),
     copyText: (text, kind) => seen.copies.push([text, kind]),
@@ -252,7 +256,8 @@ test("Insights off explains itself and turns on through the settings path", asyn
 
 test("a running analysis disables Analyze now and offers its session", async () => {
   const running = { ...STATUS, running: { runId: "r3", sessionId: "an-2", startedAt: NOW - 120000 } };
-  const { sb, seen } = await openPage({ status: running, list: { ...LIST, runId: "r2" } });
+  const sessions = [{ id: "an-2", is_running: true, source: "Daemon" }];
+  const { sb, seen } = await openPage({ status: running, list: { ...LIST, runId: "r2" }, sessions });
   const root = page(sb);
   const run = button(root, "Analyzing…");
   assert.ok(run && run.disabled, "the button says what is happening");
@@ -260,6 +265,44 @@ test("a running analysis disables Analyze now and offers its session", async () 
   assert.equal(seen.timers.at(-1), 5000, "polled faster while it runs");
   await button(root, "Open session").onclick();
   assert.deepEqual(JSON.parse(JSON.stringify(seen.opened.at(-1))), ["an-2", "Insights", { home: { name: "main" } }]);
+});
+
+test("Open session never starts an analyst another process holds, or one that is gone", async () => {
+  const running = { ...STATUS, running: { runId: "r3", sessionId: "an-2", startedAt: NOW - 120000 } };
+  // `clash insights run` in a terminal: listed, not this window's daemon.
+  const cli = await openPage({ status: running, sessions: [{ id: "an-2", is_running: true, source: "Wild" }] });
+  const held = button(page(cli.sb), "Open session");
+  assert.equal(held.disabled, true, "offered, but not clickable");
+  await cli.sb.openInsightsSession();
+  assert.equal(cli.seen.opened.length, 0, "nothing is opened");
+  assert.ok(cli.seen.toasts.at(-1).includes("clash insights run"), "it says where the run is");
+  // A finished run whose session is no longer listed: nothing to open.
+  const gone = await openPage();
+  await gone.sb.openInsightsSession();
+  assert.equal(gone.seen.opened.length, 0);
+  // A finished run's stopped analyst is reopened to discuss it.
+  const done = await openPage({ sessions: [{ id: "an-1", is_running: false, source: "Unknown" }] });
+  await button(page(done.sb), "Open session").onclick();
+  assert.equal(done.seen.opened.at(-1)[0], "an-1");
+});
+
+test("an analysis started here opens before it is listed", async () => {
+  const { sb, seen } = await openPage();
+  await sb.runInsightsNow(button(page(sb), "Analyze now"));
+  sb.state.insightsStatus = { ...STATUS, running: { runId: "r3", sessionId: "an-2", startedAt: NOW } };
+  await sb.openInsightsSession();
+  assert.equal(seen.opened.at(-1)[0], "an-2");
+});
+
+test("End run stops the analysis in flight, after asking", async () => {
+  const running = { ...STATUS, running: { runId: "r3", sessionId: "an-2", startedAt: NOW - 120000 } };
+  const no = await openPage({ status: running, confirm: false });
+  await button(page(no.sb), "End run").onclick();
+  assert.ok(!no.calls.some(([c]) => c === "insights_end_run"), "cancelled: nothing ends");
+  const { sb, calls, seen } = await openPage({ status: running });
+  await button(page(sb), "End run").onclick();
+  assert.deepEqual({ ...calls.find(([c]) => c === "insights_end_run")[1] }, { runId: "r3" });
+  assert.ok(seen.toasts.includes("Analysis ended"));
 });
 
 test("Analyze now starts a run and polls", async () => {

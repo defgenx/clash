@@ -488,6 +488,7 @@ impl TableView for SessionsTable {
             Keybinding::new("s", "Stash/unstash session"),
             Keybinding::new("S", "Stash/unstash ALL sessions"),
             Keybinding::new("R", "Reload session (newest binary)"),
+            Keybinding::new("t", "Agent team it leads (teammates, tasks, messages)"),
             Keybinding::new("A", "Cycle section filter"),
             Keybinding::new("w", "Open in git worktree"),
             Keybinding::new("d", "Drop session (kill + unregister)"),

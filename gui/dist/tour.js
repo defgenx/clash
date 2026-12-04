@@ -180,7 +180,8 @@
         "Sessions, terminals and browser tabs live up here. ⌘D splits the view into " +
         "panes, or drag a tab onto a pane: the highlighted half is where it splits. " +
         "The buttons on the right are grouped: new tab, stash all, panes, then the " +
-        "Files and Inspector panels, lit while open.",
+        "Files and Inspector panels, lit while open. With agent teams on, new tab " +
+        "also starts a team from one of your presets.",
     },
     {
       id: "terminal",
@@ -197,20 +198,19 @@
       title: "Settings",
       body: {
         classic:
-          "Quick settings live here; ⚙ All settings… (⌘,) opens every setting by topic — " +
-          "theme, terminal, paths, workflows, models, trackers. Appearance → Layout rearranges " +
-          "this window (Classic, Rail, Stack, Tabbed, Dock, Split, Topbar); Workflow item view " +
-          "picks Workbench or Tabs. Rerun this tour from Settings → General.",
+          "Quick settings live here; ⚙ All settings… (⌘,) opens every setting, grouped: clash itself, " +
+          "the agents, automation, connections. Its search finds a setting by name or config key. " +
+          "Appearance → Sidebar layout rearranges this window (Classic, Rail, Stack, Tabbed, Dock, " +
+          "Split, Topbar). Rerun this tour from Settings › General.",
         rail:
           "Quick settings open from the ⚙ at the foot of the rail; ⚙ All settings… (⌘,) opens " +
-          "every setting by topic — theme, terminal, paths, workflows, models, trackers. " +
-          "Appearance → Layout rearranges this window (seven layouts); Workflow item view picks " +
-          "Workbench or Tabs. Rerun this tour from Settings → General.",
+          "every setting, grouped: clash itself, the agents, automation, connections. Its search " +
+          "finds a setting by name or config key. Appearance → Sidebar layout rearranges this " +
+          "window (seven layouts). Rerun this tour from Settings › General.",
         topbar:
           "Quick settings open from the ⚙ at the right end of the top bar; ⚙ All settings… (⌘,) " +
-          "opens every setting by topic — theme, terminal, paths, workflows, models, trackers. " +
-          "Appearance → Layout rearranges this window (seven layouts). Rerun this tour from " +
-          "Settings → General.",
+          "opens every setting, grouped: clash itself, the agents, automation, connections. Its " +
+          "search finds a setting by name or config key. Rerun this tour from Settings › General.",
       },
     },
   ];
@@ -262,7 +262,7 @@
   }
 
   /// The tour of a workflow item's tab — run the first time an item opens,
-  /// replayable from the **?** in its header and Settings → General. Anchors
+  /// replayable from the **?** in its header and Settings › General. Anchors
   /// are selectors inside the item tab (several items can be open, so ids
   /// would collide). A step may differ by item view: `selector` and `body`
   /// are either a string or `{ workbench, tabs }`; a step naming `views`
@@ -338,7 +338,7 @@
       title: "This item's settings",
       body:
         "Its own knobs: title, diff base, agent, PR skill, ticket, how its rounds run. " +
-        "Settings → Appearance → Workflow item view switches between Workbench and Tabs.",
+        "Settings › Appearance › Workflow item view switches between Workbench and Tabs.",
     },
   ];
 

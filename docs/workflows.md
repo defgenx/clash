@@ -128,14 +128,16 @@ overrides it. Renaming an item (⚙ Settings, or **Rename…**) rewrites
 `meta.title` only: the slug stays as created, because tab keys and recorded
 sessions reference it. `meta.base` is likewise editable there. All JSON is lenient: unknown fields must be preserved on
 read-modify-write (clash uses `#[serde(flatten)]` extras; the agent must
-merge, never rewrite from scratch). Three fields are clash-owned per-item settings
+merge, never rewrite from scratch). Four fields are clash-owned per-item settings
 (the item ⚙ Settings tab; agents never read or write them):
 `meta.bareSessionNames` switches that item's agent sessions from the
 title-prefixed default (`Auth refactor · implement`) to bare job names;
 `meta.prSkill` overrides the global PR skill for this item (`none`
 disables); `meta.interactionDefault` (`interactive` | `autonomous`, absent =
 ask) pre-answers the skills' opening question for rounds launched without an
-explicit choice.
+explicit choice; `meta.team` (a [team preset](teams.md) id, absent = solo)
+runs the item's implement rounds as an agent team (*Lead and subagents* →
+*Implement rounds as a team*).
 
 ## Statuses
 
@@ -2193,8 +2195,8 @@ because its ground truth is `plan.md` and the diff, and it adopts
 model: given a state and named questions it returns probabilities — a yes/no
 (`noul`), a pick among labels (`choice`), a graded level (`score`) — and no
 reasoning, fast and for a fraction of a cent. clash asks it where a workflow
-already decides something, under `[jev]` (off by default; Settings → Models →
-Decisions · Jev; `docs/config-file.md`). The pure half is
+already decides something, under `[jev]` (off by default; Settings →
+Decisions; `docs/config-file.md`). The pure half is
 `application::jev`, the transport `infrastructure::jev`, the GUI glue
 `gui/src-tauri/src/jev.rs`.
 
@@ -2335,6 +2337,41 @@ human and changes the status; every brief says so. An empty subagent model
 leaves the harness's own choice (Claude: inherit the lead's; omp: its `task`
 role).
 
+### Implement rounds as a team
+
+An item with `meta.team` (set through `set_workflow_item_settings`'s `team`,
+which refuses a preset that does not exist) runs its **implement** rounds as
+a Claude Code agent team — only while `teams.enabled` is on and the item runs
+on Claude Code (the pure `workflow_round_is_team`); every other round, and
+every round otherwise, runs solo. Before the round's meta write clash
+installs the preset's roles into the item's worktree (`teams::prepare_round`,
+which always keeps those role files out of the round's commits — see
+[teams.md](teams.md) → *Installing roles*; a failure refuses the launch as
+`team <id>: …`), then launches the executor as
+the team's lead (`Agents::team_lead`): the teams env and flag, the Task
+tools, a gated preset's `--settings`, and the workflow lead model (`--model`)
+— never the subagent pin, which would override every role's model. The
+registry entry carries `team` beside `workflow: true`, so a relaunch
+re-applies the same.
+
+The kickoff carries `Team: <id> — you are its lead; spawn these teammates,
+with exactly these names: "<role>" using the <id>-<role> agent type (owns:
+…), ….` (the pure `teams::kickoff_clause`, after the waves field). The
+`clash-workflow` skill's *Running as a team lead* section is the agent side:
+spawn exactly those teammates, split the work into tasks by `owns`, keep the
+item's files, git, PRs and `handoff.md` to the lead, verify each teammate's
+result, never commit `.claude/agents/<id>-*.md`, and shut the team down
+before handing back. Teammates do not survive a relaunch, so the lead
+finishes a relaunched round alone.
+
+**A deleted preset never fails a launch.** When `meta.team` names a preset
+that no longer exists, the round runs solo and its kickoff says why
+(`Team: none — this item names the team preset <id>, which no longer exists;
+run this round solo.`, the pure `teams::missing_team_clause`); the item
+carries `teamMissing: true` (computed at list time), and its ⚙ Settings say
+so and offer *Run solo* (clears `meta.team`) or another preset.
+Full model: `docs/teams.md`.
+
 ### Sized review rounds
 
 A code review (`diff`, and its verdict rounds, `self-review`) picks its models
@@ -2394,7 +2431,7 @@ Installing them becomes a **decision only where it could lose work**:
   hand-edited since clash last wrote them) and **retired-edited** dirs. The
   GUI shows a startup popup — **Keep my edits** / **Overwrite with the new
   skills** — or applies the `general.skills_update` setting silently when it
-  is not `ask` (Settings → Workflows → *Skill updates*). Esc defers: asked
+  is not `ask` (Settings → Workflows → *Skills you edited*). Esc defers: asked
   again next launch.
 - `apply_decision` performs the choice and stamps the manifest's
   `resolvedFingerprint` — a hash of the embedded set, so the question returns

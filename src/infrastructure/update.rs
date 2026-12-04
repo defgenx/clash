@@ -2,7 +2,8 @@
 
 use std::path::{Path, PathBuf};
 
-const REPO: &str = "defgenx/clash";
+/// clash's GitHub repository (`owner/repo`): releases, and the issues Insights proposes.
+pub const REPO: &str = "defgenx/clash";
 const CURRENT_VERSION: &str = env!("CARGO_PKG_VERSION");
 
 /// Result of checking for updates.

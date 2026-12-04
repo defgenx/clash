@@ -10,6 +10,9 @@ clash reads directly from Claude Code's filesystem:
 │   ├── sessions-index.json            # Session index with summaries
 │   ├── {session-id}.jsonl             # Conversation log
 │   └── {session-id}/subagents/        # Subagent transcripts
+├── teams/{team}/config.json           # A running agent team, read-only (teams.md)
+│   └── inboxes/{agent}.json           #   its messages
+└── tasks/{team}/{id}.json             #   its shared task list
 ```
 
 OMP sessions are read from `~/.omp/agent/sessions/` (see
@@ -19,7 +22,10 @@ Outside its own `~/.claude/clash/` directory, clash writes its embedded
 workflow skills under `~/.claude/skills/<name>/` (with a `.clash-skills.json`
 manifest; also under `~/.omp/agent/skills/` and `~/.hermes/skills/clash/` when
 those agent CLIs are installed, each folder holding the copy written for that
-CLI — [workflows.md](workflows.md#skills-per-agent-cli)). It
+CLI — [workflows.md](workflows.md#skills-per-agent-cli)), and an installed
+team preset's role files as `.claude/agents/<preset>-<role>.md` in its project
+(or `~/.claude/agents/`), plus a marked block in the repository's
+`.git/info/exclude` for a `localOnly` preset ([teams.md](teams.md)). It
 registers nothing in your Claude settings files; older versions' entry in
 `~/.claude/settings.local.json` is withdrawn at startup. See
 [hooks.md](hooks.md) for how status hooks are registered instead.
@@ -46,8 +52,8 @@ clash maintains its own state in `~/.claude/clash/`:
 ├── drops/                             # Copies of files dropped on a GUI terminal (kept 7 days)
 ├── keepers/<id>/                      # Keepers: keeper.json, charter.md, notebook.md,
 │                                       #   calls.json, state.json (see keepers.md → Files)
-├── insights/                          # Insights: state.json (runs, outcomes) and
-│                                       #   runs/<id>/ (digest, context, suggestions; insights.md)
+├── teams/<id>/                        # Team presets: team.json, installed.json (what clash
+│                                       #   wrote where), settings.json (a gated lead's --settings)
 ├── remote-token                       # The remote page's pairing token (0600; see remote.md)
 ├── remote-peers.json                  # Paired clash instances and their tokens (0600)
 └── share/                             # Payloads handed to share sessions
@@ -68,4 +74,7 @@ presets.json               # global session presets
 gui-state.json             # GUI workspaces, layout and GUI-only settings
 clash.log                  # log, rotated after 24h (CLASH_LOG_RETENTION_HOURS)
 daemon-<pid>.sock          # one per running instance; `clash attach` finds the owner
+insights/                  # Insights: state.json (runs, outcomes), runs/<id>/ (digest,
+                           #   context, suggestions) — here, not under ~/.claude, because
+                           #   Claude Code refuses agent writes there (insights.md)
 ```

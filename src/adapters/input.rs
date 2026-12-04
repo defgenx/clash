@@ -8,6 +8,7 @@ use crate::application::actions::{
     Action, AgentAction, KeeperAction, KeeperFile, NavAction, ScratchAction, TableAction, UiAction,
 };
 use crate::application::state::{visible_scratch_indices, AppState, InputMode};
+use crate::application::teams;
 use crate::domain::entities::ScratchNote;
 
 /// Map a key event to an action based on current state.
@@ -60,6 +61,7 @@ fn handle_normal_mode(key: KeyEvent, state: &AppState) -> Action {
     let is_detail_view = matches!(
         state.current_view(),
         ViewKind::KeeperDetail
+            | ViewKind::TeamDetail
             | ViewKind::SessionDetail
             | ViewKind::SubagentDetail
             | ViewKind::Diff
@@ -169,6 +171,22 @@ fn handle_normal_mode(key: KeyEvent, state: &AppState) -> Action {
                     Some(session_id) => Action::Agent(AgentAction::ReloadSession {
                         session_id,
                         confirmed: false,
+                    }),
+                    None => Action::Ui(UiAction::Toast("No session selected".to_string())),
+                };
+            }
+            Action::Noop
+        }
+        KeyCode::Char('t') => {
+            // On a session, `t` shows the agent team it leads.
+            if matches!(
+                state.current_view(),
+                ViewKind::Sessions | ViewKind::SessionDetail
+            ) {
+                return match resolve_session_id(state) {
+                    Some(context) => Action::Nav(NavAction::DrillIn {
+                        view: ViewKind::TeamDetail,
+                        context,
                     }),
                     None => Action::Ui(UiAction::Toast("No session selected".to_string())),
                 };
@@ -408,9 +426,8 @@ fn handle_delete(state: &AppState) -> Action {
         ViewKind::Sessions => {
             let items = state.filtered_sessions();
             if let Some(session) = items.get(state.table_state.selected) {
-                let display = format::session_display_name(session);
                 Action::Ui(UiAction::ShowConfirm {
-                    message: format!("Drop session '{}'?", display),
+                    message: drop_question(session),
                     on_confirm: Box::new(Action::Agent(AgentAction::DropSession {
                         session_id: session.id.clone(),
                     })),
@@ -422,9 +439,8 @@ fn handle_delete(state: &AppState) -> Action {
         ViewKind::SessionDetail => {
             if let Some(session_id) = state.current_session() {
                 if let Some(session) = state.store.find_session(session_id) {
-                    let display = format::session_display_name(session);
                     Action::Ui(UiAction::ShowConfirm {
-                        message: format!("Drop session '{}'?", display),
+                        message: drop_question(session),
                         on_confirm: Box::new(Action::Agent(AgentAction::DropSession {
                             session_id: session.id.clone(),
                         })),
@@ -457,6 +473,13 @@ fn handle_delete(state: &AppState) -> Action {
     }
 }
 
+/// Dropping a lead ends its teammates; the question says so.
+fn drop_question(session: &crate::domain::entities::Session) -> String {
+    let display = format::session_display_name(session);
+    teams::guard_question(teams::GuardAction::Kill, display, session.teammates)
+        .unwrap_or_else(|| format!("Drop session '{}'?", display))
+}
+
 fn handle_delete_all(state: &AppState) -> Action {
     match state.current_view() {
         ViewKind::Sessions => Action::Ui(UiAction::ShowConfirm {
@@ -478,6 +501,7 @@ fn resolve_session_id(state: &AppState) -> Option<String> {
             .get(state.table_state.selected)
             .map(|s| s.id.clone()),
         ViewKind::SessionDetail => state.current_session().map(|s| s.to_string()),
+        ViewKind::TeamDetail => state.nav.current().context.clone(),
         ViewKind::Subagents => {
             let items = subagent_items(state);
             items
@@ -519,11 +543,15 @@ fn handle_attach(state: &AppState) -> Action {
                             .clone()
                             .filter(|n| !n.trim().is_empty())
                             .unwrap_or_else(|| format::short_id(&session.id, 8).to_string());
+                        let mut message = format!(
+                            "Take over '{}' (PID {})? The outside claude is killed and its conversation resumes here.",
+                            name, pid
+                        );
+                        if let Some(lost) = teams::teammates_lost(session.teammates) {
+                            message = format!("{message} {lost}");
+                        }
                         Action::Ui(UiAction::ShowConfirm {
-                            message: format!(
-                                "Take over '{}' (PID {})? The outside claude is killed and its conversation resumes here.",
-                                name, pid
-                            ),
+                            message,
                             on_confirm: Box::new(Action::Agent(AgentAction::TakeoverWild {
                                 session_id,
                             })),
@@ -602,9 +630,17 @@ fn handle_s_key(state: &AppState) -> Action {
         ViewKind::Sessions => {
             let items = state.filtered_sessions();
             if let Some(session) = items.get(state.table_state.selected) {
-                Action::Agent(AgentAction::StashSession {
+                let stash = Action::Agent(AgentAction::StashSession {
                     session_id: session.id.clone(),
-                })
+                });
+                let display = format::session_display_name(session);
+                match teams::guard_question(teams::GuardAction::Stash, display, session.teammates) {
+                    Some(message) if session.is_running => Action::Ui(UiAction::ShowConfirm {
+                        message,
+                        on_confirm: Box::new(stash),
+                    }),
+                    _ => stash,
+                }
             } else {
                 Action::Noop
             }
@@ -1149,6 +1185,34 @@ mod tests {
             }
             other => panic!("Expected ShowConfirm, got {:?}", other),
         }
+    }
+
+    #[test]
+    fn dropping_or_stashing_a_lead_says_its_teammates_stop() {
+        let mut state = AppState::new();
+        state.store.sessions = vec![crate::domain::entities::Session {
+            id: "abcdef1234567890".to_string(),
+            name: Some("crew".to_string()),
+            is_running: true,
+            teammates: 2,
+            ..Default::default()
+        }];
+        state.table_state.selected = 0;
+        for c in ['d', 's'] {
+            let key = KeyEvent::new(KeyCode::Char(c), crossterm::event::KeyModifiers::NONE);
+            match handle_key(key, &state) {
+                Action::Ui(UiAction::ShowConfirm { message, .. }) => {
+                    assert!(message.contains("Its 2 teammates stop"), "{c}: {message}")
+                }
+                other => panic!("{c}: expected ShowConfirm, got {other:?}"),
+            }
+        }
+        let key = KeyEvent::new(KeyCode::Char('t'), crossterm::event::KeyModifiers::NONE);
+        assert!(matches!(
+            handle_key(key, &state),
+            Action::Nav(NavAction::DrillIn { view: ViewKind::TeamDetail, ref context })
+                if context == "abcdef1234567890"
+        ));
     }
 
     #[test]

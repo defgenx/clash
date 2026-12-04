@@ -12,7 +12,7 @@ attention inbox and [Workflows](workflows-guide.md) are GUI-only.
 The first launch opens a **guided tour**, a spotlight walkthrough of
 workspaces, starting a session, sessions, the inbox, workflows, scratches,
 files, tabs and panes, the terminal and settings. Replay it from
-*Settings → General → ▶ Show the tour*. It follows the layout: its text describes
+*Settings → General → Guided tours → Window tour*. It follows the layout: its text describes
 what that layout shows (workspace chips or rail buttons, sections or one view
 at a time, docked panels or drawers), a step about a view opens that view
 first, and the sidebar is left as the tour found it.
@@ -20,8 +20,8 @@ first, and the sidebar is left as the tour found it.
 The first workflow item you open gets a second, shorter tour of the item tab
 (its header, the stage stepper, its documents, the next-step card, the last
 review, the content and its settings), in whichever item view it is showing.
-Replay it from the **?** in any item's header or *Settings → General → ▶ Show
-the workflow item tour*.
+Replay it from the **?** in any item's header or *Settings → General → Guided
+tours → Workflow item tour*.
 
 - [Layouts](#layouts)
 - [Workspaces, panes and tabs](#workspaces-panes-and-tabs)
@@ -34,13 +34,16 @@ the workflow item tour*.
 - [Attention inbox](#attention-inbox)
 - [Machines](#machines)
 - [Queued follow-ups](#queued-follow-ups)
+- [Keepers](#keepers)
+- [Teams](#teams)
+- [Insights](#insights)
 - [Settings](#settings)
 - [Updates](#updates)
 - [Keyboard shortcuts](#keyboard-shortcuts)
 
 ## Layouts
 
-How the sidebar is arranged is a setting (*Settings → Appearance → Layout*, also
+How the sidebar is arranged is a setting (*Settings → Appearance → Sidebar layout*, also
 in the sidebar's quick settings). The features are the same in every layout;
 only their arrangement changes, live, without a restart:
 
@@ -402,7 +405,7 @@ stays unified because line comments anchor to unified rows.
 Scratches are an IntelliJ-style **"Scratches and Consoles"** tree of free-form
 notes and folders, shared with the TUI (its keys are in
 [tui.md](tui.md#scratches)). They are plain files and folders under
-`~/.claude/clash/scratch/` by default; *Settings → Paths → Scratch directory*
+`~/.claude/clash/scratch/` by default; *Settings → Folders → Scratches*
 writes `scratch_dir` in `config.toml`, so the TUI honours it too.
 
 - The collapsible **SCRATCHES** sidebar section renders the tree: folders sort
@@ -478,10 +481,10 @@ list).
 can see: this one first, then every clash you paired with — each **connected**,
 **reconnecting** or **unreachable · last seen …**, with its version, uptime,
 running sessions and how many things wait on you there. To add one, start
-*Pair a new device…* on that clash (its Settings → Remote) and type its
+*Pair a new device…* on that clash (its Settings → Remote access) and type its
 address and the 6-digit code it shows; *Forget* removes it. A
 connected clash's card lists what waits on you there. When that clash has
-Settings → Remote → *Allow actions* on, a session row opens a tab where you
+Settings → Remote access → *Allow actions* on, a session row opens a tab where you
 answer it (its screen, the prompt's options, Enter/Esc/⌃C, a follow-up,
 stash; anything that answers takes a second click), and a workflow row opens
 its decisions to answer. Your phone gets the same from the remote page. Setup
@@ -511,8 +514,9 @@ when you call them, and stashes again once idle. Each row's orb says how the
 keeper stands and its second line what comes next; the badge counts keepers, or
 those waiting for you when any are, and a right-click offers call, open session, pause, edit and
 remove. **＋** makes a keeper (from blank or a starting point); **⊞** opens the
-overview — the on/off switch, the daily limit and sleep presets, and a tile
-per keeper.
+overview, a tile per keeper. The on/off switch, the daily call limit and the
+idle sleep are in *Settings → Keepers*, which the overview's **Settings…**
+(**Turn on…** while keepers are off) opens.
 
 A keeper's page (its row or tile) shows the keeper and its actions, its
 **wiring** (what wakes it → the keeper → where its work goes, each wake with a
@@ -530,6 +534,35 @@ UNASSIGNED. From a workflow item, **◉ Keepers…** asks a keeper about the ite
 or makes one watch it; an item a keeper filed shows **◉ proposed by** in its
 header. Everything else is in [keepers.md](keepers.md).
 
+## Teams
+
+With *Agent teams* on (*Settings → Claude Code → Experimental*), the
+**⚇ Teams** page (*Open Teams* in *Settings → Teams*, or the new-tab menu's
+*Start team…*) lists the running teams, then one card per team preset: its
+roles as coloured chips, whether they are installed, **Start team…**,
+**Install roles** / **Update roles**, **Edit…** and a menu with *Duplicate…*,
+*Uninstall roles…* and *Delete preset…*. A preset starts from a template, from
+blank, or by **Adopt…** from a project's existing agent files.
+
+- **The editor** holds the team (name, about), where its roles are installed
+  (one project or every project), each role (colour, model, effort, what it
+  owns, instructions, tools, a gate command) and its prompts. A problem is
+  marked on its field before saving.
+- **Start team…** picks the preset, the prompt (editable before it is sent)
+  and the folder, and says what the team costs (about one session per role
+  plus the lead). The lead opens like any session.
+- **The team tab** (a lead's row menu, or its Inspector card) shows the
+  teammates with their state (lead, working, idle, joined), the tasks by
+  state and the message timeline, refreshed every 2 s while open. What the
+  lead waits on you for is a note on top, and a row in the inbox.
+- A lead's row and tab carry its live teammate count, and its Inspector has a
+  **Team** card. Reloading, stashing, killing, taking over or closing a lead
+  with live teammates asks first, because they do not come back.
+- A workflow item can run its implement rounds as a team (*⚙ Settings →
+  Implement rounds*). The phone shows a lead's team card read-only.
+
+Presets, installing, guards and the integrations: [teams.md](teams.md).
+
 ## Insights
 
 **Insights** (the bulb beside the inbox, also on the rail) reads your recent
@@ -539,8 +572,11 @@ the page explains what it reads and turns it on, like **Settings → Insights**
 (look-back days, how often it runs on its own, folders left out, the agent).
 
 The page shows the analysis's summary of how you work, its status with
-**Analyze now** and **Open session** (the analyst's session, to watch a run or
-ask it about one), and a card per suggestion, grouped by confidence: what it
+**Analyze now**, **Open session** (attaches to a running analysis's session,
+or reopens a finished one's to ask about it — never starts an analyst, and
+disabled while a terminal elsewhere holds the run) and, while one runs,
+**End run** (asks first, then stops it, recorded as *ended by you*), and a
+card per suggestion, grouped by confidence: what it
 is, why, how often it was seen, what it would save, and the examples behind
 it. Each card's main action prepares the thing and lets you finish it — the
 keeper editor or the new-item dialog filled in, a skill or a CLAUDE.md line
@@ -554,20 +590,39 @@ the digest, the files — is in [insights.md](insights.md).
 ## Settings
 
 Every setting lives in the **Settings** window: `⌘,`, or **⚙ All settings…** in
-the sidebar's SETTINGS panel. A search box at the top searches every tab (type
-"cursor" or "font"), and every terminal setting applies live.
+the sidebar's SETTINGS panel. Its pages are grouped in the nav; a page whose
+feature is switched on says **On** beside its name. Every row says in a line
+what it does, and every terminal setting applies live.
 
-| Tab | Settings |
-|---|---|
-| **General** | how links open · refresh interval · default shell · terminal for the TUI launcher · default agent (Claude Code / OMP / Hermes) · desktop notifications · attention count in the window title · confirm before killing a session · check for updates in the background · ▶ Show the tour |
-| **Appearance** | theme (12 palettes, below) · layout (Classic / Rail — with its *Stack views in the right sidebar* option — / Tabbed / Dock / Split / Topbar, [above](#layouts)) · workflow item view (Workbench / Tabs, see [Reading an item](workflows-guide.md#reading-an-item)) · terminal text: font family (searchable picker), size, weight, bold weight, line height, letter spacing · cursor: style, unfocused style, bar width, blink · colors: minimum contrast ratio, bold text in bright colors |
-| **Terminal** | scrollback · scroll speed · smooth scroll · copy on select · right-click selects word · ⌥ sends Esc (Meta) · toast on terminal bell |
-| **Paths** | default session directory · scratch directory · workflows directory · `claude` binary · OMP binary · Hermes binary (clash enables its Hermes status plugin at startup; a note with the `hermes plugins enable clash-status` command appears only if that failed or you disabled the plugin) |
-| **Workflows** | workflow agent (ask / Claude Code / OMP / Hermes) · next-step assist (suggest / autopilot / off) · explanation detail · delegation (team / solo) · PR skill · forge · PR stacking · skill updates |
-| **Models** | Claude Code: lead model, subagent model, review sizing, small review lead, large review subagents · OMP: lead model, subagent model · Hermes: lead model (its subagents follow Hermes's own `delegation.model`) |
-| **Trackers & sharing** | primary tracker · Jira (site, key prefixes, who posts: agent / clash, skill, email, API token) · Linear (workspace, key prefixes, who posts, skill, API key) · who posts to Slack/Discord (agent / clash), chat skill, webhooks · decision notifications |
-| **Remote** | serve the phone page · listen address with this Mac's addresses one click each · allow actions from paired devices (confirmed) · let them type (confirmed) · from anywhere: ngrok run by clash (confirmed; found binary and version, static domain, write-only authtoken, binary path, live status with Retry) · public address for a tunnel you run yourself · devices at most · pair a new device by 6-digit code · paired devices with rename / unlink / unlink all · wrong pairing codes: devices blocked for an hour after three, with unlock / block for good — [remote.md](remote.md) |
-| **Insights** | use Insights · look back (3–60 days) · analyze automatically (every N days, or only when you ask) · folders left out · the agent that writes the suggestions — [insights.md](insights.md#settings) |
+| Group | Page | Settings |
+|---|---|---|
+| **clash** | **General** | how links open · check for updates in the background · terminal for the TUI launcher · guided tours (window, workflow item) |
+| | **Appearance** | theme (13 palettes, below) · sidebar layout (Classic / Rail / Tabbed / Dock / Split / Topbar, [above](#layouts)) · stack views in both sidebars (Rail) · workflow item view (Workbench / Tabs, see [Reading an item](workflows-guide.md#reading-an-item)) |
+| | **Terminal** | text: font family (searchable picker), size, weight, bold weight, line height, letter spacing · cursor: style, unfocused style, bar width, blink · colours: minimum contrast, bold in bright colours · scrolling: scrollback, speed, smooth scroll · mouse and keyboard: copy on select, right-click selects word, ⌥ sends Esc (Meta), notice on bell |
+| | **Folders** | default session directory · workspace · scratches · workflow items |
+| | **Notifications** | desktop notifications · attention count in the window title · announce decisions in a channel |
+| **Agents** | **Sessions** | default agent (Claude Code / OMP / Hermes) · default shell · refresh interval · confirm before killing a session |
+| | **Claude Code** | `claude` binary · workflow models: lead, subagents, review sizing, small review lead, large review subagents · experimental: agent teams ([Teams](#teams)) |
+| | **OMP** | OMP binary · lead model · subagent model |
+| | **Hermes** | Hermes binary (clash enables its status plugin at startup; a note with the `hermes plugins enable clash-status` command appears only if that failed or you disabled the plugin) · lead model (its subagents follow Hermes's own `delegation.model`) |
+| **Automation** | **Workflows** | workflow agent (ask / Claude Code / OMP / Hermes) · next-step assist (suggest / autopilot / off) · explanation detail · subagents (let the agent delegate to subagents / one agent; not agent teams) · PR skill · forge · PR stacking · skills you edited |
+| | **Keepers** | use keepers · calls a day · sleep when idle for · your keepers — [keepers.md](keepers.md) |
+| | **Teams** | whether agent teams are on · the team presets, with their install state — [teams.md](teams.md#settings) |
+| | **Insights** | use Insights · look back (3–60 days) · analyze automatically (every N days, or only when you ask) · folders left out · the agent that writes the suggestions — [insights.md](insights.md#settings) |
+| | **Decisions** | Jev: provider, endpoint, API key, model, confidence, what it may do, a connection test — [workflows.md](workflows.md#jev) |
+| **Connections** | **Trackers** | primary tracker · Jira (site, key prefixes, who posts: agent / clash, skill, email, API token) · Linear (workspace, key prefixes, who posts, skill, API key) |
+| | **Slack & Discord** | who posts (agent / clash) · chat skill · Slack and Discord webhooks |
+| | **Remote access** | serve the phone page · listen address with this Mac's addresses one click each · allow actions from paired devices (confirmed) · let them type (confirmed) · from anywhere: ngrok run by clash (confirmed; found binary and version, static domain, write-only authtoken, binary path, live status with Retry) · public address for a tunnel you run yourself · devices at most · pair a new device by 6-digit code · paired devices with rename / unlink / unlink all · wrong pairing codes: devices blocked for an hour after three, with unlock / block for good — [remote.md](remote.md) |
+
+**Search** (the box at the top, focused when the window opens) matches every row's
+name, its description and its config key (`remote.bind`, `keepers.`), across
+all pages at once. A line above the hits counts them (*N settings on M pages
+match*); in the page list each page shows its number of matches and a page
+without any is dimmed. Each hit says where it lives (*Automation › Insights*) with
+the matching words marked; `↑`/`↓` move between hits, `Enter` opens the
+highlighted one on its page, and `Esc` clears the search, then closes the
+window. Elsewhere in clash, a link to a setting (an off feature's *Turn on…*,
+a callout's *Settings…*) opens its page and briefly highlights the row.
 
 The sidebar's **SETTINGS** panel keeps only the quick settings — theme, layout,
 font size, how links open, default agent — plus **⚙ All settings…** and the

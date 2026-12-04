@@ -505,7 +505,12 @@ Two outputs, both off by default:
   recorded as `started_by: keeper:<id>` and listed under its keeper in the
   sidebar (and on its page) instead of UNASSIGNED. The capped autonomy is a
   first-spawn flag: a later resume of that session is an ordinary session
-  and runs in the agent's default mode.
+  and runs in the agent's default mode. While `teams.enabled` is on, a
+  request may name a [team preset](teams.md) instead (`"team": "<id>"`, no
+  `skill`): clash starts that team's Claude Code lead in `cwd`, its optional
+  `prompt` replacing the preset's first prompt, at the same capped autonomy
+  and on the roles' own models — counted like any start. A session a keeper
+  starts without naming a team never runs with agent teams.
 
 A request clash refuses leaves `<name>.refused.txt` beside it saying why
 (removed after a day). The page's wiring shows both, with today's counts.

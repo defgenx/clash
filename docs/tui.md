@@ -18,7 +18,7 @@ context help.
 
 - [Navigation](#navigation) · [Modes](#modes) · [Sessions](#sessions) ·
   [Attached mode](#attached-mode) · [Session detail](#session-detail) ·
-  [Subagents](#subagents) · [Diff view](#diff-view)
+  [Subagents](#subagents) · [Diff view](#diff-view) · [Team](#team)
 - [Scratches](#scratches) · [Keepers](#keepers) · [Commands](#commands)
 - [Opening sessions externally](#opening-sessions-externally) ·
   [Updates](#updates)
@@ -68,7 +68,11 @@ Status icons and the `⊞` / 🌿 source prefixes are explained in
 | `A` | Cycle section filter (All/Active/Done/Fail/External; Fail is skipped under `:active`) |
 | `S` | Stash / unstash ALL sessions (with confirmation) |
 | `R` | Reload session: restart it on the newest agent binary, resuming its latest conversation (asks first when a turn may be in flight; also on the session detail view) |
+| `t` | The [agent team](teams.md) the session leads (also on the session detail view) |
 | `d` | Drop session |
+
+`R`, `s` and `d` on a lead with live teammates ask first: its teammates stop
+and do not come back.
 | `D` | Drop ALL sessions |
 
 Queued follow-ups behave as described in
@@ -95,7 +99,24 @@ is resized to fit above the bar.
 | `o` | Open in new pane / tab / window |
 | `w` | Spawn a session in a git worktree |
 | `e` | Open in IDE |
+| `t` | Its agent team |
 | `d` | Drop |
+
+## Team
+
+`t` on a session opens the [agent team](teams.md) it leads, read-only from
+Claude Code's files: the team and what it waits on you for, its teammates,
+the shared task list and the latest 30 messages, refreshed with the session
+list while open. A session that leads no team says so.
+
+| Key | Action |
+|-----|--------|
+| `j` / `k` | Scroll |
+| `a` | Attach to the lead |
+| `Esc` | Back |
+
+Presets are listed with `clash team list` and started with
+`clash team start <id>`; they are made and edited in the desktop app.
 
 ## Subagents
 

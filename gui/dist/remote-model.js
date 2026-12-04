@@ -208,7 +208,7 @@
       unreachable: p.okAt
         ? `unreachable — last seen ${remoteAgo(now - p.okAt)}`
         : "unreachable — never answered",
-      unpaired: "not paired — this device was unlinked there: pair it again from that clash's Settings → Remote",
+      unpaired: "not paired — this device was unlinked there: pair it again from that clash's Settings › Remote access",
     }[state];
     return {
       key: instanceKey(inst),
@@ -307,10 +307,19 @@
     return { do: "arm", armed: { id, at: now } };
   }
 
+  /// What a row of dock buttons (keys, or a prompt's choices) looks like.
+  /// The phone rebuilds a row only when this changes: a screen update every
+  /// 150 ms would otherwise replace the button under a finger mid-tap, and
+  /// the tap lands on nothing. `state` is everything else a button shows or
+  /// sends (typing mode, the follow-up's state, the armed button, the question).
+  function dockSignature(buttons, state = {}) {
+    return JSON.stringify([(buttons || []).map((b) => [b.key, b.label, !!b.confirm]), state]);
+  }
+
   /// What the session view says when an action call fails.
   function actionError(status) {
-    if (status === 401) return "This device was unlinked from that clash — pair it again from its Settings → Remote.";
-    if (status === 403) return "Actions are off on that clash: turn on Settings → Remote → Allow actions.";
+    if (status === 401) return "This device was unlinked from that clash — pair it again from its Settings › Remote access.";
+    if (status === 403) return "Actions are off on that clash: turn on Settings › Remote access › Allow actions.";
     if (status === 404) return "That session is gone.";
     if (status === 502) return "That session isn't running on its clash (stashed or exited).";
     if (status === 429) return "Too many live screens open on that clash — retrying.";
@@ -397,6 +406,7 @@
     KEY_BAR,
     choiceButtons,
     keyBar,
+    dockSignature,
     typedBatches,
     tapButton,
     actionError,

@@ -42,14 +42,22 @@ Left out, so the digest is about *you*:
 - Claude Code's own slash commands (`/clear`, `/model`…). A skill typed with
   arguments (`/clash-pr-review 42 fix the findings`) also counts as a prompt;
 - prompts clash wrote — workflow kickoffs, keeper calls and replies, share
-  and discussion prompts, the analyst's own sessions (anything under the
-  insights folder) — recognised by their markers and, for sessions whose
-  registry entry is a workflow or keeper session, the first prompt.
+  and discussion prompts, team-lead kickoffs (their *Spawn these teammates*
+  line), the analyst's own sessions (anything under the insights folder) —
+  recognised by their markers and, for sessions whose registry entry is a
+  workflow or keeper session, the first prompt.
 
-Everything that reaches the digest passes `redact`: tokens and keys
-(`ghp_`, `gho_`, `sk-`, `xox[abp]-`, `AKIA…`, JWTs, any 32+ character
-hex/base64 run), e-mail addresses, `password=`/`token=` values; the home
-directory becomes `~`. Examples are cut to 300 characters.
+Every string in the digest has passed `redact` — labels, examples, short
+messages (redacted before they are keyed), commands, skill names and folder
+paths: tokens and keys (`ghp_`, `gho_`, `glpat-`, `sk-`, `xox[abp]-`,
+`AKIA…`, JWTs, any 32+ character hex/base64 run), e-mail addresses, the
+values of secret keys however they are written (`password=x`, `password = x`,
+`"api_key" : "x"`, `--token x`), the value after `Bearer` and the
+`user:password` after `Basic`, the password in `scheme://user:pass@host`, and
+a MySQL client's `-p<password>` / `-p <password>`; the home directory becomes
+`~`. `redact` is idempotent, so a digest string never changes when redacted
+again (a test pins it over a whole digest). Examples are flattened to one
+line, then cut to 300 characters.
 
 The miner keeps no cache: it reads the window afresh (two weeks of heavy use,
 about 150 transcripts and 1 GB, take well under a second).
@@ -71,7 +79,7 @@ Pure, in `application::insights`; IO in `infrastructure::insights`.
 | `pairs` | `{ first, then, count, sessions }`: one command followed by another ≥ 5 times, top 20 |
 | `skills` | `{ name, typed, invoked }`: skills and slash commands typed, and skills agents ran |
 | `interrupts` | interrupted turns per project |
-| `change_requests` | clusters of workflow change-request notes (`review.md` sections in the window), top 15 |
+| `change_requests` | clusters of workflow change-request notes (`review.md` sections in the window), top 15 — only what you wrote: a note clash composed (an applied review round, a check run's combined apply) and the `### Decisions` section clash appends are left out |
 
 Every entry has an `id`, `<list>:<rank>` (`repeated:3`, `pairs:1`): the
 analyst cites it as evidence.
@@ -93,31 +101,64 @@ any count — a rule said once is still one your agents were not told.
 `routine` is set when at least 60 % of a cluster's occurrences fall in the
 same two-hour band on 3+ distinct days: `{ from_hour, to_hour, weekdays }`.
 
-The digest is bounded (≈ 60 KB): every list is capped as above.
+The digest is bounded (≈ 60 KB, measured compact, the form `digest.json` is
+written in): every list is capped as above.
 
-## A run (`<clash data>/insights/runs/<id>/`)
+## A run (`<insights root>/runs/<id>/`)
+
+The **insights root** is `insights/` in clash's platform data directory
+(`~/Library/Application Support/clash/insights/` on macOS,
+`~/.local/share/clash/insights/` on Linux) — not `~/.claude/clash/`, because
+Claude Code treats every path under a `.claude` folder as sensitive and
+refuses an agent's write there even with edits allowed.
 
 `<id>` is a sortable stamp (`20261204-0930`). clash writes:
 
-- `digest.json` — the digest;
+- `digest.json` — the digest, compact JSON;
 - `context.json` — what already exists, so nothing is suggested twice: the
   keepers (name, about, wakes), the installed skills of the analyst's agent
   (`skill_catalog`), the open workflow items (title, project), and every
   earlier suggestion you dismissed or acted on (`key`, `kind`, `title`,
-  outcome, reason);
-- the session's working directory is the run folder.
+  outcome, reason).
 
 The analyst is a fresh session of `insights.agent` with autonomy `edits`
-(it writes a file); its kickoff is `/clash-insights` as the first line on
-Claude Code, then the `[clash insights run]` marker, `Run directory: <path>`
-and a `Skill:` line naming the skill for every agent. It writes one file, `suggestions.json`, and nothing
-else. A run is **finished** when that file parses, **failed** when its
-session is gone without it (after a 20 s grace; `clash insights run` waits
-for its analyst, so it settles the run as soon as it exits). Runs are recorded
-in clash-only `<clash data>/insights/state.json` (`runs`, `outcomes`,
-`last_run_at`), read-modify-written under a lock (`.state.lock`); an
-unreadable one is set aside as `state.json.bad`, never overwritten. Only one
-process starts automatic runs (`flock` on `insights/.owner`).
+(it writes a file). Its working directory is the insights root, not
+the run folder: Claude Code asks once whether to trust a new folder, so one
+stable folder asks once rather than every run, and `edits` covers
+`runs/<id>/suggestions.json` because it is inside. Its kickoff is
+`/clash-insights` as the first line on Claude Code, then the
+`[clash insights run]` marker, `Run directory: runs/<id>` (relative to the
+working directory) and a `Skill:` line naming the skill for every agent. It
+writes one file, `suggestions.json`, and nothing else, with its file tools
+only — no shell, since an automatic run has nobody to approve a command.
+
+The session is registered with `started_by: insights` and named
+`Insights · <date>`, so it is never a wild row and its conversation never
+feeds a digest. The GUI does not list an unowned analyst as UNASSIGNED: its
+home is the Insights page, whose **Open session** claims it for the
+workspace you click in.
+
+A run is **finished** when that file parses, **failed** when its session is
+gone without it (after a 20 s grace), when it is still going after
+`RUN_MAX_MINUTES` (30) — note *took longer than 30 minutes* — when you end
+it (*ended by you*), or when the analyst could not start. A run
+belongs to the process that started it (`pid`: the CLI, or the GUI whose
+daemon holds the session), because only that process can see its session:
+another process leaves it alone while that process lives, and settles it as
+failed once it is gone. `clash insights run` waits for its analyst and
+settles the run as soon as it exits. Runs are recorded in clash-only
+`<insights root>/state.json` (`runs`, `outcomes`, `last_run_at`),
+read-modify-written under a lock (`.state.lock`); an unreadable one is set
+aside as `state.json.bad`, never overwritten.
+
+**Automatic runs.** While the GUI runs, its session refresh checks every
+10 s (off the refresh's own path): it settles running runs against its
+daemon — when the daemon did not answer, only the finished and overdue ones —
+and, with `insights.enabled`,
+starts a run once `insights.every_days` have passed since the last one. Only
+one process starts automatic runs (`flock` on `insights/.owner`); a run that
+could not be built waits an hour before the next try. **Analyze now** works
+whether or not `insights.enabled` is on, and never beside a running run.
 
 ## Suggestions (`suggestions.json`)
 
@@ -173,7 +214,16 @@ expanded when clash lists the suggestions.
 
 Every card also has **Dismiss** (optionally with a reason, which the next
 run reads) and **Done already**. Both are outcomes; the suggestion is gone
-for good. **Open session** reopens the analyst to discuss a run.
+for good. An outcome or run status written by a newer clash still reads
+(`unknown`): the suggestion stays hidden, the run settled.
+
+**Open session** never starts an analyst: it attaches to a running run's live
+session, reopens a finished run's conversation to discuss it, and is disabled
+while a terminal elsewhere holds the run. **End run** (on a running run, after
+a confirm) marks it failed *ended by you* — finished instead, if its
+`suggestions.json` already parses — and then stops its session: through this
+GUI's daemon, the daemon of the process that holds it, or, for a
+`clash insights run` in a terminal, by signalling its analyst.
 
 ## CLI
 
@@ -183,6 +233,29 @@ for good. **Open session** reopens the analyst to discuss a run.
 | `clash insights run` | builds a run and starts the analyst in this terminal (registered, so the GUI can reopen it) |
 | `clash insights list [--json]` | the open suggestions |
 | `clash insights dismiss <kind:key> [--reason …] [--done]` | records an outcome (`dismissed`, or `done` with `--done`) |
+| `clash insights end <run-id>` | ends a running run as above |
+
+`clash insights run` spawns the analyst with the environment the daemon gives
+every agent: clash's session variables of the parent removed
+(`CLASH_KEEPER_ID`, the agent-teams flag), its own `CLASH_SESSION_ID`, and the
+status hooks' `--settings` when that file exists (`docs/hooks.md`).
+
+## GUI commands
+
+Every object is camelCase; times are epoch millis or `null`. The backend
+emits `insights-changed` when a run starts or settles and after an outcome.
+
+| Command | Returns |
+|---|---|
+| `insights_status` | `{enabled, agent, running: null\|{runId, sessionId, startedAt}, lastRunAt, nextRunAt, lastError, featureRepo, runs}` — `runs` the last 10, each `{runId, status, startedAt, suggestions, sessionId}`; `lastError` the newest settled run's note when it failed; `featureRepo` clash's `owner/repo` |
+| `insights_list` | `{runId, finishedAt, summary, dropped, suggestions}` — the newest finished run, and every run's open suggestions, each with its `identity` (`kind:key`) and `runId` |
+| `insights_run({cols, rows})` | `{runId, sessionId}` |
+| `insights_outcome({identity, outcome, reason?})` | records `dismissed`, `done` or `acted` |
+| `insights_install_skill({agent, name, body})` | the `SKILL.md` path |
+| `insights_add_instruction({scope, project?, text})` | the `CLAUDE.md` path |
+| `insights_end_run({runId})` | `null`; ends a running run (errors when it is not running) |
+| `get_insights_settings` | `{enabled, days, everyDays, exclude, agent}` |
+| `set_insights_settings({enabled?, days?, everyDays?, exclude?, agent?})` | the settings as saved; each argument optional, an absent one unchanged |
 
 ## Settings
 

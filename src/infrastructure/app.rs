@@ -282,6 +282,22 @@ impl App {
         self.needs_redraw = true;
     }
 
+    /// Reload the team `session_id` leads, for the Team view.
+    fn refresh_team(&mut self, session_id: &str) {
+        let running = self
+            .state
+            .store
+            .find_session(session_id)
+            .is_some_and(|s| s.is_running);
+        self.state.store.team = crate::infrastructure::teams::live(
+            self.backend.base_dir(),
+            &self.registry_cache.get(),
+            session_id,
+            running,
+        );
+        self.needs_redraw = true;
+    }
+
     /// Persist the UI snapshot ("where we were": nav stack, selection, filters,
     /// expanded rows) to `ui_state.json` whenever it changed since the last
     /// write. Called on every key event so any exit — clean quit, closed
@@ -329,6 +345,8 @@ impl App {
         if changed.iter().any(|p| p == "paths.workflows_dir") {
             self.backend.set_workflows_dir(settings.workflows_dir());
         }
+        // Sessions started from now on follow the switch.
+        self.agents.teams_enabled = settings.teams.enabled;
 
         use crate::infrastructure::config::schema;
         let deferred: Vec<&str> = changed
@@ -1225,7 +1243,12 @@ impl App {
         // Gather all input (IO)
         let previous = &self.state.store.sessions;
         let registry = self.registry_cache.get();
-        let mut input = session_refresh::gather_sync_input(&self.backend, previous, registry);
+        let mut input = session_refresh::gather_sync_input(
+            &self.backend,
+            previous,
+            registry,
+            self.config.get().teams.enabled,
+        );
         let daemon_infos = session_refresh::gather_daemon_input(&mut self.daemon).await;
         input.daemon_infos = daemon_infos.clone();
         // Snapshot the latest wild-process list from the background scan
@@ -1345,6 +1368,13 @@ impl App {
                 self.refresh_keepers();
             } else {
                 self.state.store.rebuild_keeper_rows();
+            }
+        }
+
+        // The Team view follows its team while it is on screen.
+        if self.state.current_view() == ViewKind::TeamDetail {
+            if let Some(sid) = self.state.nav.current().context.clone() {
+                self.refresh_team(&sid);
             }
         }
 
@@ -1508,6 +1538,7 @@ impl App {
                     }
                 }
                 Effect::RefreshKeepers => self.refresh_keepers(),
+                Effect::RefreshTeam { session_id } => self.refresh_team(&session_id),
                 Effect::CallKeeper { id, text } => {
                     let root = crate::infrastructure::keepers::root();
                     let enabled = self.config.get().keepers.enabled;
@@ -1782,7 +1813,7 @@ impl App {
                     // and Claude's resume forks so a stale conversation is
                     // never reopened.
                     let launch = match fresh {
-                        Some(agent) => self.agents.fresh(
+                        Some(agent) => self.agents.session(
                             agent,
                             &session_id,
                             resolved_cwd.as_deref().unwrap_or(""),
@@ -2129,7 +2160,7 @@ impl App {
                                 continue;
                             }
 
-                            let launch = self.agents.fresh(agent, &new_session_id, &wt_str);
+                            let launch = self.agents.session(agent, &new_session_id, &wt_str);
                             let size = terminal
                                 .size()
                                 .unwrap_or(ratatui::layout::Size::new(120, 40));

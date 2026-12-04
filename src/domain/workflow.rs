@@ -1385,6 +1385,10 @@ pub struct WorkflowMeta {
     /// inherits the global `workflows.pr_stacking` setting.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub pr_stacking: String,
+    /// Team preset whose lead runs this item's implement rounds (item
+    /// Settings tab); empty runs them solo (`docs/teams.md`).
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub team: String,
     /// Per-item default for how agent rounds run (item Settings tab):
     /// `""`/`ask` (the skill asks in-session), `interactive`, or
     /// `autonomous`. Pre-fills the review composer and applies to executor
@@ -2053,6 +2057,10 @@ pub struct WorkflowItem {
     /// GUI layer (`application::jev::advice`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub jev: Option<JevAdvice>,
+    /// `meta.team` names a team preset that no longer exists: its rounds
+    /// run solo. Computed by the GUI layer.
+    #[serde(default)]
+    pub team_missing: bool,
 }
 
 // ── Jev ─────────────────────────────────────────────────────────────────

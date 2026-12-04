@@ -212,6 +212,19 @@ pub const TOUR_STEPS: &[TourStep] = &[
         ],
     },
     TourStep {
+        title: "Agent Teams",
+        body: &[
+            "With  teams.enabled = true  in config.toml, the Claude Code sessions you start can lead an agent team: teammates that share a task list and message each other. A team preset names its roles; clash installs them as .claude/agents files.",
+            "",
+            "Start a preset's lead with  clash team start <id>  (clash team list shows them). On a session that leads a team, press  t  for its teammates, tasks and latest messages. Reloading, stashing or dropping a lead ends its teammates, so clash asks first. Presets are made and edited in the desktop app.",
+        ],
+        keys: &[
+            ("t", "The selected session's team (read-only)"),
+            ("a", "Attach to the lead (team view)"),
+            ("Esc", "Back to the session"),
+        ],
+    },
+    TourStep {
         title: "Workflows (GUI)",
         body: &[
             "The clash GUI adds Workflows — an all-in-one plan → review → implement → PR pipeline: launch a planning agent, approve or request changes, annotate the diff with line-level comments, and mark the draft PR ready once validated.",

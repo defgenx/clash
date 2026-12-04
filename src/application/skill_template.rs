@@ -146,6 +146,20 @@ pub fn render(template: &str, kind: AgentKind) -> Result<String, String> {
         .join("\n"))
 }
 
+/// FNV-1a 64-bit over the full content, hex: the hash a manifest records for
+/// a file clash wrote (embedded skills, team role files). No hashing crate;
+/// stability across versions matters more than speed.
+pub fn content_hash(content: &str) -> String {
+    const OFFSET: u64 = 0xcbf2_9ce4_8422_2325;
+    const PRIME: u64 = 0x0000_0100_0000_01b3;
+    let mut hash = OFFSET;
+    for b in content.bytes() {
+        hash ^= b as u64;
+        hash = hash.wrapping_mul(PRIME);
+    }
+    format!("{:016x}", hash)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

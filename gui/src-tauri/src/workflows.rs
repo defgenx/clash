@@ -152,6 +152,7 @@ pub(crate) async fn list_workflow_items(
         }
         let (stacking, stack) = item_stack(&state, &item.meta);
         item.pr_stacking = stacking;
+        item.team_missing = team_preset_missing(&item.meta.team);
         match stack {
             Ok(s) => item.pr_stack = s,
             Err(issue) => item.pr_stack_issue = Some(issue),
@@ -866,6 +867,12 @@ pub(crate) fn set_workflow_pr_stacking(
     Ok(state.config.get().workflows.pr_stacking)
 }
 
+/// The item names a team preset that no longer exists.
+fn team_preset_missing(id: &str) -> bool {
+    !id.is_empty()
+        && clash::infrastructure::teams::load(&clash::infrastructure::teams::root(), id).is_none()
+}
+
 /// Patch the per-item settings (the item ⚙ Settings tab). Every field is
 /// optional: `Some` sets, `None` leaves the current value — one command for
 /// the whole tab, so it grows without new commands per knob.
@@ -901,6 +908,7 @@ pub(crate) fn set_workflow_item_settings(
     base: Option<String>,
     work_in_place: Option<bool>,
     pr_stacking: Option<String>,
+    team: Option<String>,
 ) -> Result<clash::domain::workflow::WorkflowMeta, String> {
     let mut meta = state
         .backend
@@ -959,6 +967,13 @@ pub(crate) fn set_workflow_item_settings(
             return Err(format!("Unknown PR stacking setting '{}'", stacking));
         }
         meta.pr_stacking = stacking;
+    }
+    if let Some(team) = team {
+        let team = team.trim().to_ascii_lowercase();
+        if team_preset_missing(&team) {
+            return Err(format!("No team preset '{}'", team));
+        }
+        meta.team = team;
     }
     state
         .backend
@@ -2251,6 +2266,8 @@ struct ItemSessionSpawn<'a> {
     /// A sized review round's models (`review_size::models_for_round`);
     /// default = the workflow pins. Recorded on the registry entry.
     round: clash::application::review_size::RoundModels,
+    /// An implement round run as a team: the agent is its lead.
+    team: Option<&'a clash::infrastructure::teams::Prepared>,
 }
 
 /// The agent a launch runs on (`workflow::resolve_launch_agent`), recorded as
@@ -2296,6 +2313,7 @@ async fn spawn_item_session(
         cols,
         rows,
         round,
+        team,
     } = spawn;
     let name = name.to_string();
     let cfg = state.config.get();
@@ -2327,6 +2345,9 @@ async fn spawn_item_session(
         Some(format!("{}/{}", project, slug).as_str()),
         &round,
     );
+    if let Some(t) = team {
+        clash::infrastructure::hooks::registry::mark_team(session_id, &t.preset.id);
+    }
     clash::infrastructure::hooks::save_session_name(
         state.backend.base_dir(),
         session_id,
@@ -2351,8 +2372,18 @@ async fn spawn_item_session(
     // The lead model (`--model`) and the subagent pin (env), per harness —
     // the same call every relaunch of this session makes, so a resume after a
     // restart comes back on the same models. The prompt goes last.
+    // A team lead gets the lead model alone: the subagent pin would override
+    // every role's model.
     let agents = state.agents();
-    let launch = agents.with_workflow_models(agent, agents.fresh(agent, session_id, cwd), &round);
+    let fresh = agents.fresh(agent, session_id, cwd);
+    let launch = match team {
+        Some(t) => agents.team_lead(
+            agent,
+            agents.with_lead_model(agent, fresh, &round),
+            t.settings.as_deref(),
+        ),
+        None => agents.with_workflow_models(agent, fresh, &round),
+    };
     let args = clash::infrastructure::agent::with_prompt(agent, launch.args, &prompt);
     let env = launch.env;
     let mut control = state.control.lock().await;
@@ -2512,6 +2543,44 @@ pub(crate) async fn start_workflow_agent(
     } else {
         String::new()
     };
+    // An implement round on an item that names a team runs as its lead, the
+    // roles installed where the round works and kept out of its commits; a
+    // deleted preset runs the round solo (docs/teams.md).
+    let wants_team = clash::application::teams::workflow_round_is_team(
+        state.config.get().teams.enabled,
+        clash::domain::entities::AgentKind::parse(&meta.agent)
+            == clash::domain::entities::AgentKind::Claude,
+        &phase,
+        &meta.team,
+    );
+    let team_missing = wants_team && team_preset_missing(&meta.team);
+    let team = if wants_team && !team_missing {
+        let agents = state.agents();
+        let claude_dir = state.config.get().claude_dir();
+        let (id, dir) = (meta.team.clone(), cwd.clone());
+        let ready = tauri::async_runtime::spawn_blocking(move || {
+            clash::infrastructure::teams::prepare_round(&agents, &claude_dir, &id, &dir)
+        })
+        .await
+        .map_err(|e| e.to_string())
+        .and_then(|r| r);
+        match ready {
+            Ok(t) => Some(t),
+            Err(e) => {
+                if work_dir == clash::application::workflow::WorkDir::CreateWorktree {
+                    record_created_worktree(&state, &project, &slug, &meta);
+                }
+                return Err(format!("team {}: {e}", meta.team));
+            }
+        }
+    } else {
+        None
+    };
+    let team_clause = match &team {
+        Some(t) => clash::application::teams::kickoff_clause(&t.preset),
+        None if team_missing => clash::application::teams::missing_team_clause(&meta.team),
+        None => String::new(),
+    };
     // Everything above may have awaited (a worktree checkout takes a minute):
     // carry this launch's own fields onto the file as it is now.
     let prepared = meta;
@@ -2601,6 +2670,7 @@ pub(crate) async fn start_workflow_agent(
             cols,
             rows,
             round: Default::default(),
+            team: team.as_ref(),
         },
         |item_dir| {
             clash::application::workflow::build_agent_prompt(
@@ -2631,6 +2701,7 @@ pub(crate) async fn start_workflow_agent(
                     }),
                 },
             ) + &waves_clause
+                + &team_clause
                 + &repos_clause
                 + &setup_clause
                 + &decisions_clause
@@ -3496,6 +3567,7 @@ pub(crate) async fn launch_review(
             cols,
             rows,
             round: round_models.clone(),
+            team: None,
         },
         |item_dir| {
             clash::application::workflow::build_review_prompt(
@@ -3776,6 +3848,7 @@ async fn start_explainer(
             cols,
             rows,
             round: Default::default(),
+            team: None,
         },
         |item_dir| {
             clash::application::workflow::build_review_prompt(
@@ -4099,6 +4172,7 @@ pub(crate) async fn start_workflow_dive(
             cols,
             rows,
             round: Default::default(),
+            team: None,
         },
         |_| prompt.clone(),
     )
@@ -5414,7 +5488,7 @@ pub(crate) async fn share_workflow_ticket(
             if base.is_empty() || email.trim().is_empty() || token.trim().is_empty() {
                 return Err(
                     "Jira is not configured — set the site, email and API token in Settings → \
-                     Trackers & sharing"
+                     Trackers"
                         .to_string(),
                 );
             }
@@ -5428,8 +5502,7 @@ pub(crate) async fn share_workflow_ticket(
             let key = cfg.trackers.linear.api_key.clone();
             if key.trim().is_empty() {
                 return Err(
-                    "Linear is not configured — set the API key in Settings → Trackers & sharing"
-                        .to_string(),
+                    "Linear is not configured — set the API key in Settings → Trackers".to_string(),
                 );
             }
             tauri::async_runtime::spawn_blocking(move || {
@@ -5533,6 +5606,7 @@ pub(crate) async fn share_workflow_via_agent(
             cols,
             rows,
             round: Default::default(),
+            team: None,
         },
         |_item_dir| {
             clash::application::workflow_share::share_prompt(
@@ -5596,6 +5670,7 @@ pub(crate) async fn start_workflow_discussion(
             cols,
             rows,
             round: Default::default(),
+            team: None,
         },
         |item_dir| {
             // Top-level names only: the session gets a map, never the contents.

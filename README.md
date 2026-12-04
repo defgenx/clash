@@ -65,6 +65,11 @@ the terminal-native fallback, backed by the same core.
   CLAUDE.md line that would do it for you, each with its evidence and a ready
   draft; nothing is created without your click (`clash insights`).
   [docs/insights.md](docs/insights.md)
+- **Agent teams** (experimental, opt-in) — team presets whose roles clash
+  installs as `.claude/agents` files; start a Claude Code lead that spawns
+  them as teammates, watch its teammates, shared tasks and messages, and let
+  a keeper or a workflow implement round start one (`clash team`).
+  [docs/teams.md](docs/teams.md)
 - **Takeover of outside sessions** — `claude` processes started elsewhere show
   up as 🌿 Wild rows; one confirm moves their conversation under clash.
 - **Git worktrees** — start a session in an isolated worktree; diffs, PR
@@ -130,8 +135,8 @@ regular desktop application, discoverable like any other app:
 ## Quick start
 
 1. Launch **Clash** from your applications (or run `clash-gui`). The first
-   launch opens a guided tour; replay it from *Settings → General → ▶ Show the
-   tour*.
+   launch opens a guided tour; replay it from *Settings → General → Guided
+   tours*.
 2. Press `⌘T` (**＋ New session**), pick a directory, optionally a preset or a
    git worktree, and the agent (Claude Code, OMP or Hermes).
 3. Your existing sessions are already in the sidebar, grouped by status. Click

@@ -174,7 +174,7 @@
         enabled: clientConfigured,
         hint: clientConfigured
           ? "clash posts it directly"
-          : "clash posts this one directly, but its credentials are missing — fill them in, or switch this destination to an agent session in Settings → Trackers & sharing",
+          : `clash posts this one directly, but its credentials are missing — fill them in, or switch this destination to an agent session in Settings › ${id === "slack" || id === "discord" ? "Slack & Discord" : "Trackers"}`,
       };
     }
     return {

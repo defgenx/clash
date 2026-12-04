@@ -385,7 +385,7 @@ pub const PROPS: &[Prop] = &[
         Val::Bool(false),
         "Let a paired device type into a session, as at the desktop's keyboard: any text and \
          key, not only the named keys. Needs `remote.actions`. A device's token then types \
-         commands, so unlink any device you lose (Settings → Remote → Paired devices).",
+         commands, so unlink any device you lose (Settings → Remote access → Paired devices).",
     ),
     Prop::new(
         "remote.max_devices",
@@ -571,6 +571,18 @@ pub const PROPS: &[Prop] = &[
         Kind::Enum(&["claude", "omp", "hermes"]),
         Val::Str("claude"),
         "Agent CLI that runs the analyst.",
+    ),
+    // ── [teams] ─────────────────────────────────────────────────────
+    // Claude Code agent teams (docs/teams.md). Off by default: experimental
+    // in Claude Code, and every teammate is a full session.
+    Prop::new(
+        "teams.enabled",
+        Kind::Bool,
+        Val::Bool(false),
+        "Agent teams (experimental): every Claude Code session clash starts runs with \
+         CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS=1 and --teammate-mode in-process, and team presets \
+         and Start team appear. Workflow, keeper and Insights sessions never get it. See \
+         docs/teams.md.",
     ),
     // ── [workflows] ─────────────────────────────────────────────────
     Prop::new(

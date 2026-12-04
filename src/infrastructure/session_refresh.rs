@@ -75,6 +75,9 @@ pub struct RefreshInput<'a> {
     /// clash restarts (the in-memory set resets to empty, and the row
     /// falls through to `Wild` if its process is still alive).
     pub externally_opened: HashSet<String>,
+    /// Claude Code's team configs (`~/.claude/teams/*/config.json`), for the
+    /// teammate count of each running lead.
+    pub team_configs: Vec<crate::application::teams::TeamConfig>,
 }
 
 // ── Gathering (IO-touching) ──────────────────────────────────────
@@ -88,6 +91,7 @@ pub fn gather_sync_input<'a>(
     backend: &crate::infrastructure::fs::backend::FsBackend,
     previous: &'a [Session],
     registry: HashMap<String, ClashSession>,
+    teams_enabled: bool,
 ) -> RefreshInput<'a> {
     use crate::domain::ports::DataRepository;
 
@@ -113,7 +117,6 @@ pub fn gather_sync_input<'a>(
 
     RefreshInput {
         disk_sessions,
-        registry,
         hook_statuses,
         daemon_infos: None,
         saved_names,
@@ -121,7 +124,19 @@ pub fn gather_sync_input<'a>(
         jsonl_mtimes,
         wild_processes: Vec::new(),
         externally_opened: HashSet::new(),
+        team_configs: if wants_team_configs(teams_enabled, &registry) {
+            crate::infrastructure::teams::load_configs(backend.base_dir())
+        } else {
+            Vec::new()
+        },
+        registry,
     }
+}
+
+/// Team configs are read only when teams are on or a registered session is
+/// a lead (one started before teams were turned off).
+fn wants_team_configs(teams_enabled: bool, registry: &HashMap<String, ClashSession>) -> bool {
+    teams_enabled || registry.values().any(|e| e.team.is_some())
 }
 
 /// Gather daemon input (async IPC). Returns `None` if daemon is unreachable.
@@ -253,6 +268,9 @@ pub fn build_session_list(input: &RefreshInput<'_>) -> Vec<Session> {
         &input.hook_statuses,
         SystemTime::now(),
     );
+
+    // Phase 7.7: a running lead's live teammates; nothing else has any.
+    stamp_teammates(&mut sessions, &input.registry, &input.team_configs);
 
     // Phase 8: Sort by section (Active/Done/Fail/External) then name
     sort_sessions_by_section(&mut sessions);
@@ -1212,6 +1230,26 @@ fn stamp_registered_agents(sessions: &mut [Session], registry: &HashMap<String, 
         s.keeper = crate::infrastructure::hooks::registry::registered_keeper(registry, &s.id);
         s.started_by =
             crate::infrastructure::hooks::registry::registered_started_by(registry, &s.id);
+        s.team = crate::infrastructure::hooks::registry::registered_team(registry, &s.id);
+    }
+}
+
+// ── Phase 7.7: Teammates of running leads ────────────────────────
+
+fn stamp_teammates(
+    sessions: &mut [Session],
+    registry: &HashMap<String, ClashSession>,
+    configs: &[crate::application::teams::TeamConfig],
+) {
+    for s in sessions.iter_mut() {
+        s.teammates = if s.is_running && !configs.is_empty() {
+            crate::application::teams::live_teammates(
+                crate::infrastructure::teams::config_for(configs, registry, &s.id),
+                true,
+            )
+        } else {
+            0
+        };
     }
 }
 
@@ -1487,6 +1525,7 @@ mod tests {
             workflow_item: None,
             keeper: None,
             started_by: None,
+            team: None,
             lead_model: None,
             subagent_model: None,
         }
@@ -1516,7 +1555,45 @@ mod tests {
             jsonl_mtimes: HashMap::new(),
             wild_processes: Vec::new(),
             externally_opened: HashSet::new(),
+            team_configs: Vec::new(),
         }
+    }
+
+    // ── Phase 7.7: teammates ─────────────────────────────────────
+
+    #[test]
+    fn team_configs_are_read_only_with_teams_on_or_a_lead_registered() {
+        let plain = make_registry_entry("a", "A", "/w");
+        let mut lead = make_registry_entry("b", "B", "/w");
+        lead.team = Some("crew".to_string());
+        let solo = HashMap::from([("a".to_string(), plain.clone())]);
+        let with_lead = HashMap::from([("a".to_string(), plain), ("b".to_string(), lead)]);
+        assert!(!wants_team_configs(false, &solo));
+        assert!(wants_team_configs(true, &solo));
+        assert!(wants_team_configs(false, &with_lead));
+    }
+
+    /// The guard asks before a lead with teammates is stopped; a lead found
+    /// under its pre-resume conversation id still counts, a stopped one never.
+    #[test]
+    fn a_running_lead_counts_its_teammates_and_a_stopped_one_none() {
+        let mut entry = make_registry_entry("pty", "Crew team", "/w");
+        entry.claude_session_id = "conv".to_string();
+        entry.team = Some("crew".to_string());
+        let mut input = empty_input(&[]);
+        input.registry = HashMap::from([("pty".to_string(), entry)]);
+        input.daemon_infos = Some(vec![make_daemon_info("pty", "/w", "thinking", true)]);
+        input.team_configs = vec![crate::application::teams::parse_config(
+            r#"{"name":"session-conv","leadSessionId":"conv",
+                "members":[{"name":"team-lead"},{"name":"a"},{"name":"b"}]}"#,
+        )
+        .unwrap()];
+        let list = build_session_list(&input);
+        let lead = list.iter().find(|s| s.id == "pty").unwrap();
+        assert_eq!(lead.team.as_deref(), Some("crew"));
+        assert_eq!(lead.teammates, 2);
+        input.daemon_infos = Some(Vec::new());
+        assert!(build_session_list(&input).iter().all(|s| s.teammates == 0));
     }
 
     // ── Phase 5.8: registry fields on the row ────────────────────

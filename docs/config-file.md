@@ -92,6 +92,9 @@ ngrok_domain = ""          # override: a domain reserved on your account; empty 
 ngrok_authtoken = ""       # override, handed to ngrok as NGROK_AUTHTOKEN; empty = ngrok's own (ngrok.yml or NGROK_AUTHTOKEN)
 ngrok_path = ""            # the ngrok binary; empty = PATH, then /opt/homebrew/bin, /usr/local/bin
 
+[teams]                    # Claude Code agent teams (docs/teams.md); off by default
+enabled = false            # your Claude Code sessions run with agent teams (never workflow, keeper or Insights ones); presets and Start team appear
+
 [workflows]
 agent = "ask"              # agent CLI workflow sessions run on: ask | claude | omp | hermes (per-item override)
 omp_model = ""             # --model for OMP workflow sessions; empty = omp's default

@@ -1,0 +1,395 @@
+// Agent teams — the pure half (docs/teams.md). Preset listings and the
+// editor's draft, the live view of a running team, and the guard's question.
+// The pages, the Inspector card and the dialogs are the *Teams* section of
+// app.js.
+(function () {
+  "use strict";
+
+  // The same lists are enforced by src/application/teams.rs (`problems`).
+  const TEAM_MODELS = [
+    { value: "", label: "Default" },
+    { value: "inherit", label: "Same as the lead" },
+    { value: "fable", label: "Fable" },
+    { value: "opus", label: "Opus" },
+    { value: "sonnet", label: "Sonnet" },
+    { value: "haiku", label: "Haiku" },
+  ];
+  const TEAM_EFFORTS = ["", "low", "medium", "high", "xhigh", "max"];
+  const TEAM_COLORS = ["red", "blue", "green", "yellow", "purple", "orange", "pink", "cyan"];
+  const LEAD_NAME = "team-lead";
+  const MAX_ROLES = 10;
+
+  /// A listing's install state, as words and a tone (`ok` · `warn` · `dim`).
+  const TEAM_INSTALL_STATES = {
+    "not-installed": { label: "Not installed", tone: "dim", action: "Install" },
+    installed: { label: "Installed", tone: "ok", action: "" },
+    outdated: { label: "Update available", tone: "warn", action: "Update" },
+    edited: { label: "Edited outside clash", tone: "warn", action: "Update…" },
+  };
+
+  /// One listing entry: a preset with its `install` state flattened in.
+  function teamPresetRow(entry) {
+    const preset = entry || {};
+    const id = preset.install || "not-installed";
+    const st = TEAM_INSTALL_STATES[id] || TEAM_INSTALL_STATES["not-installed"];
+    return { preset, state: id, label: st.label, tone: st.tone, action: st.action };
+  }
+
+  /// "3 roles · in clash" / "3 roles · every project".
+  function teamPresetSummary(p) {
+    const n = (p.roles || []).length;
+    const where = p.scope === "user" ? "every project" : p.project ? `in ${baseName(p.project)}` : "no project yet";
+    return `${n} role${n === 1 ? "" : "s"} · ${where}`;
+  }
+
+  function baseName(path) {
+    const parts = String(path || "").replace(/\/+$/, "").split("/");
+    return parts[parts.length - 1] || path;
+  }
+
+  /// `[a-z0-9-]` from any text, at most `max` long, never starting with `-`.
+  function teamSlug(text, max = 40) {
+    return String(text || "")
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, "-")
+      .replace(/^-+|-+$/g, "")
+      .slice(0, max)
+      .replace(/-+$/, "");
+  }
+
+  function teamEmptyRole(n = 1) {
+    return {
+      name: `role-${n}`,
+      description: "",
+      model: "",
+      effort: "",
+      tools: [],
+      disallowedTools: [],
+      color: TEAM_COLORS[(n - 1) % TEAM_COLORS.length],
+      owns: [],
+      instructions: "",
+    };
+  }
+
+  /// An editable copy of a preset or template; a template's copy is new, so
+  /// its id is made unique among `taken`.
+  function teamPresetDraft(source, { project = "", taken = [] } = {}) {
+    const p = JSON.parse(JSON.stringify(source || {}));
+    const draft = {
+      id: p.id || "",
+      name: p.name || "",
+      about: p.about || "",
+      scope: p.scope === "user" ? "user" : "project",
+      project: p.project || project,
+      roles: (p.roles || []).map((r, i) => ({ ...teamEmptyRole(i + 1), ...r })),
+      prompts: (p.prompts || []).map((x) => ({ id: x.id || "", label: x.label || "", text: x.text || "" })),
+      gate: { ...(p.gate || {}) },
+      localOnly: !!p.localOnly,
+    };
+    if (!draft.id || taken.includes(draft.id)) {
+      const base = teamSlug(draft.name) || "team";
+      let id = base;
+      for (let i = 2; taken.includes(id); i++) id = `${base}-${i}`.slice(0, 40);
+      draft.id = id;
+    }
+    if (!draft.roles.length) draft.roles.push(teamEmptyRole(1));
+    return draft;
+  }
+
+  /// "a, b" → ["a", "b"]; one entry per line for `owns` (`lines: true`).
+  function teamList(text, { lines = false } = {}) {
+    return String(text || "")
+      .split(lines ? /\r?\n/ : /,/)
+      .map((t) => t.trim())
+      .filter(Boolean);
+  }
+  function teamListText(list, { lines = false } = {}) {
+    return (list || []).join(lines ? "\n" : ", ");
+  }
+
+  /// What the editor refuses before saving, in plain words, keyed by field
+  /// (`name`, `project`, `roles.0.name`, …). The backend checks again.
+  function teamDraftProblems(d) {
+    const out = {};
+    if (!String(d.name || "").trim()) out.name = "Give the team a name.";
+    if (!/^[a-z0-9][a-z0-9-]{0,39}$/.test(d.id || "")) out.id = "Use 1–40 lowercase letters, digits and dashes.";
+    if (d.scope !== "user" && !String(d.project || "").startsWith("/")) out.project = "Choose the project's folder.";
+    if (!(d.roles || []).length) out.roles = "Add at least one role.";
+    if ((d.roles || []).length > MAX_ROLES) out.roles = `At most ${MAX_ROLES} roles.`;
+    const seen = new Set();
+    (d.roles || []).forEach((r, i) => {
+      const name = r.name || "";
+      if (!/^[a-z0-9][a-z0-9-]{0,29}$/.test(name) || name === LEAD_NAME) out[`roles.${i}.name`] = "Lowercase letters, digits and dashes.";
+      else if (seen.has(name)) out[`roles.${i}.name`] = "Another role has this name.";
+      seen.add(name);
+      if (!String(r.description || "").trim()) out[`roles.${i}.description`] = "Say in one line what this role does.";
+    });
+    (d.prompts || []).forEach((p, i) => {
+      if (!String(p.text || "").trim()) out[`prompts.${i}.text`] = "Write what the lead is asked.";
+    });
+    return out;
+  }
+
+  /// The draft as the backend stores it: lists trimmed, empty gates and
+  /// prompt ids filled in.
+  function teamDraftPreset(d) {
+    const gate = {};
+    for (const [role, cmd] of Object.entries(d.gate || {})) {
+      if (String(cmd || "").trim() && (d.roles || []).some((r) => r.name === role)) gate[role] = String(cmd).trim();
+    }
+    const ids = new Set();
+    return {
+      id: d.id,
+      name: String(d.name || "").trim(),
+      about: String(d.about || "").trim(),
+      scope: d.scope === "user" ? "user" : "project",
+      project: d.scope === "user" ? "" : String(d.project || "").trim(),
+      roles: (d.roles || []).map((r) => ({
+        ...r,
+        name: String(r.name || "").trim(),
+        description: String(r.description || "").trim(),
+        tools: (r.tools || []).map((t) => t.trim()).filter(Boolean),
+        disallowedTools: (r.disallowedTools || []).map((t) => t.trim()).filter(Boolean),
+        owns: (r.owns || []).map((t) => t.trim()).filter(Boolean),
+      })),
+      prompts: (d.prompts || []).map((p, i) => {
+        let id = p.id || teamSlug(p.label) || `prompt-${i + 1}`;
+        while (ids.has(id)) id = `${id}-${i + 1}`;
+        ids.add(id);
+        return { id, label: String(p.label || "").trim(), text: String(p.text || "").trim() };
+      }),
+      gate,
+      localOnly: d.scope !== "user" && !!d.localOnly,
+    };
+  }
+
+  // ── A running team ──────────────────────────────────────────────
+
+  /// A member's state, as words, an id for its colour, and whether it is the
+  /// lead. Claude Code writes `isActive`; a file that does not say is "joined".
+  function teammateState(m) {
+    if (m.lead) return { id: "lead", label: "Lead" };
+    if (m.isActive === true) return { id: "working", label: "Working" };
+    if (m.isActive === false) return { id: "idle", label: "Idle" };
+    return { id: "joined", label: "Joined" };
+  }
+
+  const TASK_STATES = {
+    in_progress: { id: "working", label: "In progress", order: 0 },
+    pending: { id: "pending", label: "To do", order: 1 },
+    completed: { id: "done", label: "Done", order: 2 },
+  };
+  function teamTaskState(t) {
+    return TASK_STATES[t.status] || { id: "pending", label: t.status ? t.status.replace(/_/g, " ") : "To do", order: 1 };
+  }
+
+  /// Tasks grouped in progress → to do → done, each with whether an open
+  /// task it waits on blocks it.
+  function teamTaskGroups(tasks) {
+    const open = new Set((tasks || []).filter((t) => t.status !== "completed").map((t) => String(t.id)));
+    const groups = [
+      { id: "working", label: "In progress", tasks: [] },
+      { id: "pending", label: "To do", tasks: [] },
+      { id: "done", label: "Done", tasks: [] },
+    ];
+    for (const t of tasks || []) {
+      const st = teamTaskState(t);
+      const blockedBy = (t.blockedBy || []).map(String).filter((id) => open.has(id));
+      groups.find((g) => g.id === st.id).tasks.push({ ...t, state: st, blockedBy });
+    }
+    return groups.filter((g) => g.tasks.length);
+  }
+
+  /// The team at a glance: counts, and the line the card and the row say.
+  function teamSummary(live) {
+    const members = (live && live.members) || [];
+    const mates = members.filter((m) => !m.lead);
+    const working = mates.filter((m) => m.isActive === true).length;
+    const tasks = (live && live.tasks) || [];
+    const done = tasks.filter((t) => t.status === "completed").length;
+    const parts = [`${mates.length} teammate${mates.length === 1 ? "" : "s"}`];
+    if (mates.length) parts.push(working ? `${working} working` : "all idle");
+    if (tasks.length) parts.push(`${done} of ${tasks.length} task${tasks.length === 1 ? "" : "s"} done`);
+    return { teammates: mates.length, working, tasks: tasks.length, done, line: parts.join(" · ") };
+  }
+
+  /// A protocol event's label and tone; a plain message has none.
+  const EVENTS = {
+    idle: { label: "Idle", tone: "dim" },
+    "task-assigned": { label: "Task assigned", tone: "info" },
+    "task-completed": { label: "Task done", tone: "ok" },
+    terminated: { label: "Stopped", tone: "dim" },
+    "shutdown-request": { label: "Shutdown asked", tone: "warn" },
+    "shutdown-approved": { label: "Shutdown approved", tone: "dim" },
+    "shutdown-rejected": { label: "Shutdown refused", tone: "warn" },
+    "plan-approval-request": { label: "Plan to approve", tone: "warn" },
+    "plan-approval-response": { label: "Plan answered", tone: "info" },
+    permission: { label: "Permission asked", tone: "warn" },
+    protocol: { label: "Event", tone: "dim" },
+  };
+
+  /// The message timeline, oldest first: each entry a message (from → to,
+  /// its text) or an event (its label, tone and line).
+  function teamTimeline(messages) {
+    return (messages || []).map((m) => {
+      const ev = m.event ? EVENTS[m.event] || EVENTS.protocol : null;
+      return {
+        kind: ev ? "event" : "message",
+        from: m.from || "?",
+        to: m.to || "",
+        at: m.at || "",
+        text: m.text || "",
+        summary: m.summary || "",
+        label: ev ? ev.label : "",
+        tone: ev ? ev.tone : "",
+        color: m.color || "",
+      };
+    });
+  }
+
+  /// A message's text in runs, `code` where it sat between backticks. An
+  /// unclosed backtick stays text.
+  function teamTextRuns(text) {
+    const out = [];
+    const re = /`([^`\n]+)`/g;
+    let at = 0;
+    for (let m; (m = re.exec(String(text || ""))); at = re.lastIndex) {
+      if (m.index > at) out.push({ code: false, text: text.slice(at, m.index) });
+      out.push({ code: true, text: m[1] });
+    }
+    if (at < String(text || "").length) out.push({ code: false, text: String(text).slice(at) });
+    return out;
+  }
+
+  /// "2 min ago" from an ISO stamp or epoch millis; "" when unknown.
+  function teamAgo(at, now = Date.now()) {
+    const t = typeof at === "number" ? at : Date.parse(at || "");
+    if (!Number.isFinite(t) || t <= 0) return "";
+    const s = Math.max(0, Math.round((now - t) / 1000));
+    if (s < 45) return "just now";
+    const m = Math.round(s / 60);
+    if (m < 60) return `${m} min ago`;
+    const h = Math.round(m / 60);
+    if (h < 24) return `${h} h ago`;
+    const d = Math.round(h / 24);
+    return `${d} day${d === 1 ? "" : "s"} ago`;
+  }
+
+  // ── Guards ──────────────────────────────────────────────────────
+
+  const GUARD_VERBS = { reload: "Reload", stash: "Stash", kill: "Kill", takeover: "Take over" };
+
+  /// The question before `action` ends a lead's `teammates`, or null when
+  /// nothing would be lost. Mirrors `guard_question` in teams.rs.
+  function teamGuardQuestion(action, name, teammates) {
+    const n = Number(teammates) || 0;
+    if (n <= 0) return null;
+    const them = n === 1 ? "Its teammate stops and does not come back." : `Its ${n} teammates stop and do not come back.`;
+    return { message: `${GUARD_VERBS[action] || "Stop"} “${name}”?`, detail: them, ok: GUARD_VERBS[action] || "Stop" };
+  }
+
+  /// The toast when a stopped lead is opened again: its earlier teammates do
+  /// not come back with it. Empty for any other session.
+  function teamResumeNotice(session) {
+    if (!session || !session.team || session.is_running) return "";
+    return "Its earlier teammates are gone — the lead starts the team again when you ask it to.";
+  }
+
+  /// What the views say about `gone`, the teammates a resume ended. Mirrors
+  /// `gone_note` in teams.rs.
+  function teamGoneNote(gone) {
+    const n = Number(gone) || 0;
+    if (n <= 0) return "";
+    if (n === 1) return "A teammate from an earlier run is gone; ask the lead to spawn a new one.";
+    return `${n} teammates from an earlier run are gone; ask the lead to spawn new ones.`;
+  }
+
+  /// The Team card's notes, most pressing first: what the team waits on you
+  /// for, then why teammates are gone.
+  function teamCardNotes(live, session) {
+    const out = ((live && live.needsYou) || []).map((n) => ({ tone: n.kind === "idle" ? "info" : "warn", text: n.text }));
+    const gone = teamGoneNote(live && live.gone);
+    if (gone) out.push({ tone: "dim", text: gone });
+    if (live && live.orphaned) out.push({ tone: "dim", text: "The lead stopped before its team did, so these teammates are gone." });
+    else if (session && session.team && !session.is_running)
+      out.push({ tone: "dim", text: "Stopped. Its teammates are gone; resuming the lead starts the team again." });
+    return out;
+  }
+
+  /// The line a batch reload or kill adds when some of `sessions` lead
+  /// teams; empty when none does.
+  function teamBatchNote(sessions) {
+    const leads = (sessions || []).filter((s) => (Number(s.teammates) || 0) > 0);
+    if (!leads.length) return "";
+    const n = leads.reduce((sum, s) => sum + Number(s.teammates), 0);
+    const who = leads.length === 1 ? "One of them leads a team" : `${leads.length} of them lead teams`;
+    return `${who}: ${n === 1 ? "its teammate stops" : `${n} teammates stop`} and do${n === 1 ? "es" : ""} not come back.`;
+  }
+
+  /// What stopping `sessions` costs in teammates, for a dialog that already
+  /// asks: the single lead's line, else the batch line; empty when none leads.
+  function teamStopNote(sessions) {
+    const list = (sessions || []).filter(Boolean);
+    if (list.length !== 1) return teamBatchNote(list);
+    const q = teamGuardQuestion("stash", "", list[0].teammates);
+    return q ? q.detail : "";
+  }
+
+  /// The workflow item's "Implement rounds" choices: solo, or one per
+  /// preset; a preset that is gone stays listed so the setting stays visible.
+  function teamWorkflowChoices(presets, current = "") {
+    const out = [{ value: "", label: "Solo — one agent (default)" }];
+    for (const p of presets || []) {
+      const n = (p.roles || []).length;
+      out.push({ value: p.id, label: `As the ${p.name || p.id} team · ${n} role${n === 1 ? "" : "s"}` });
+    }
+    if (current && !out.some((c) => c.value === current)) out.push({ value: current, label: `${current} (no such preset)` });
+    return out;
+  }
+
+  // ── Settings ────────────────────────────────────────────────────
+
+  /// The Agent teams row's warning: where Claude Code's own settings set the
+  /// variable, and what that does to clash's switch (`meaning`, worded by
+  /// `flag_meaning` in teams.rs).
+  function teamsDetectedWarning(detected) {
+    return (detected || [])
+      .filter((d) => d && d.where)
+      .map((d) => `${d.where} sets it to ${d.value}${d.meaning ? `: ${d.meaning}` : ""}.`)
+      .join(" ");
+  }
+
+  const api = {
+    TEAM_MODELS,
+    TEAM_EFFORTS,
+    TEAM_COLORS,
+    TEAM_INSTALL_STATES,
+    teamPresetRow,
+    teamPresetSummary,
+    teamSlug,
+    teamEmptyRole,
+    teamPresetDraft,
+    teamList,
+    teamListText,
+    teamDraftProblems,
+    teamDraftPreset,
+    teammateState,
+    teamTaskState,
+    teamTaskGroups,
+    teamSummary,
+    teamTimeline,
+    teamAgo,
+    teamGuardQuestion,
+    teamResumeNotice,
+    teamCardNotes,
+    teamGoneNote,
+    teamTextRuns,
+    teamBatchNote,
+    teamStopNote,
+    teamWorkflowChoices,
+    teamsDetectedWarning,
+  };
+
+  if (typeof module !== "undefined" && module.exports) module.exports = api;
+  else Object.assign(window, api);
+})();

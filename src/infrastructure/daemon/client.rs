@@ -71,7 +71,12 @@ impl DaemonClient {
     /// Per-instance sockets let multiple clash apps (TUI and/or GUI) run
     /// simultaneously without fighting over a shared socket.
     pub fn instance_socket_path() -> PathBuf {
-        Self::socket_dir().join(format!("daemon-{}.sock", std::process::id()))
+        Self::socket_path_of(std::process::id())
+    }
+
+    /// The in-process daemon socket of clash process `pid`.
+    pub fn socket_path_of(pid: u32) -> PathBuf {
+        Self::socket_dir().join(format!("daemon-{pid}.sock"))
     }
 
     fn socket_dir() -> PathBuf {

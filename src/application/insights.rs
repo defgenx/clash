@@ -34,6 +34,11 @@ pub const MAX_DIGEST_BYTES: usize = 60 * 1024;
 pub const MAX_SUGGESTIONS: usize = 12;
 /// A run whose session is gone this long without `suggestions.json` failed.
 pub const RUN_GRACE_MS: i64 = 20_000;
+/// A run unfinished this long failed, its session alive or not: an analyst
+/// stuck at a prompt or rewriting bad JSON would block every later run.
+pub const RUN_MAX_MINUTES: i64 = 30;
+/// What a run ended from the page or `clash insights end` records.
+pub const ENDED_BY_YOU: &str = "ended by you";
 /// Run records `state.json` keeps.
 const MAX_RUNS: usize = 50;
 
@@ -51,8 +56,8 @@ const MIN_PAIR: usize = 5;
 
 // ── Extraction ───────────────────────────────────────────────────────
 
-/// What the miner keeps of one transcript. Cached per file, so it holds
-/// everything every filter needs and nothing it does not.
+/// What the miner keeps of one transcript: everything every filter needs
+/// and nothing it does not. Rebuilt every run; nothing is cached.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Extract {
@@ -381,17 +386,20 @@ fn read_user(l: &Line, at: i64, out: &mut Extract) {
 pub const KICKOFF_MARK: &str = "[clash insights run]";
 
 /// Lines that start a prompt one of clash's generators wrote.
-const LINE_MARKS: [(&str, &str); 5] = [
+const LINE_MARKS: [(&str, &str); 6] = [
     ("[clash keeper call · ", "keeper"),
     ("[reply from keeper ", "keeper"),
     ("[from keeper ", "keeper"),
     ("[started by keeper ", "keeper"),
     (KICKOFF_MARK, "insights"),
+    // `teams::spawn_line`, which ends every team lead's first prompt.
+    ("Spawn these teammates, with exactly these names:", "team"),
 ];
 
 /// Which of clash's generators wrote `text`, if one did: workflow kickoffs,
-/// discussions, shares, keeper calls/replies/tells/starts and the analyst's
-/// kickoff. A test pins every generator's output here.
+/// discussions, shares, keeper calls/replies/tells/starts, team-lead
+/// kickoffs and the analyst's kickoff. A test pins every generator's output
+/// here.
 pub fn clash_origin(text: &str) -> Option<&'static str> {
     let t = text.trim_start();
     if t.starts_with("Use the ") && t.contains(" skill. Workflow item directory: ") {
@@ -413,17 +421,58 @@ pub fn clash_origin(text: &str) -> Option<&'static str> {
     })
 }
 
+/// How change-request notes clash composes open: an applied review round
+/// (`applyReviewNote` in `gui/dist/wf-plan.js`, `combinedApplyNote` in
+/// `gui/dist/wf-checks.js`; a test pins both).
+const NOTE_OPENINGS: [&str; 2] = ["Apply agent review round ", "This change round applies "];
+/// Sections clash appends to a note (`decisions::change_request_section`).
+const NOTE_SECTIONS: [&str; 1] = ["### Decisions"];
+
+/// The part of a change-request note you wrote: `None` for a note clash
+/// composed or one with nothing of yours, else the note without the
+/// sections clash appended.
+pub fn own_note(note: &str) -> Option<String> {
+    if NOTE_OPENINGS
+        .iter()
+        .any(|o| note.trim_start().starts_with(o))
+    {
+        return None;
+    }
+    let mut kept: Vec<&str> = Vec::new();
+    let mut clash = false;
+    for line in note.lines() {
+        if line.starts_with("## ") || line.starts_with("### ") {
+            clash = NOTE_SECTIONS.contains(&line.trim_end());
+        }
+        if !clash {
+            kept.push(line);
+        }
+    }
+    let text = kept.join("\n").trim().to_string();
+    (!text.is_empty()).then_some(text)
+}
+
 /// The analyst's first input: on Claude Code `/clash-insights` as its first
-/// line (so the skill runs), then the run folder.
-pub fn kickoff_prompt(agent: AgentKind, run_dir: &str) -> String {
+/// line (so the skill runs), then the run folder, relative to its working
+/// directory (the insights root, trusted once for every run).
+pub fn kickoff_prompt(agent: AgentKind, run_id: &str) -> String {
     let skill = match agent {
         AgentKind::Claude => "/clash-insights\n",
         _ => "",
     };
     format!(
-        "{skill}{KICKOFF_MARK}\nRun directory: {run_dir}\nSkill: run the clash-insights skill \
-         on digest.json and context.json in this folder; write suggestions.json and nothing else."
+        "{skill}{KICKOFF_MARK}\nRun directory: runs/{run_id}\nSkill: run the clash-insights skill \
+         on digest.json and context.json in that folder; write suggestions.json there and \
+         nothing else."
     )
+}
+
+/// The analyst session's name: `Insights · YYYY-MM-DD`, from the run id.
+pub fn session_name(run_id: &str) -> String {
+    match (run_id.get(..4), run_id.get(4..6), run_id.get(6..8)) {
+        (Some(y), Some(m), Some(d)) if valid_run_id(run_id) => format!("Insights · {y}-{m}-{d}"),
+        _ => "Insights".to_string(),
+    }
 }
 
 // ── Redaction ────────────────────────────────────────────────────────
@@ -441,13 +490,14 @@ const SECRET_KEYS: [&str; 10] = [
     "access_key",
     "private_key",
 ];
-const TOKEN_PREFIXES: [&str; 13] = [
+const TOKEN_PREFIXES: [&str; 14] = [
     "ghp_",
     "gho_",
     "ghs_",
     "ghu_",
     "ghr_",
     "github_pat_",
+    "glpat-",
     "sk-",
     "sk_live_",
     "xoxb-",
@@ -456,9 +506,29 @@ const TOKEN_PREFIXES: [&str; 13] = [
     "xoxs-",
     "AKIA",
 ];
+/// MySQL clients, whose `-p<password>` is the password itself.
+const MYSQL_CLIENTS: [&str; 5] = ["mysql", "mysqldump", "mysqladmin", "mysqlsh", "mariadb"];
+/// What may stand between a bare key and its value (`password = x`); the
+/// two-character ones first.
+const KEY_SEPARATORS: [&str; 4] = [":=", "=>", "=", ":"];
+
+/// What the words before this one say about it.
+#[derive(Default)]
+struct Redactor {
+    /// This word is a secret (`Bearer <x>`, `password: <x>`, `--token <x>`).
+    pending: bool,
+    /// The last word was a bare secret key: a separator now makes the next
+    /// word the value.
+    key: bool,
+    /// The last word was `Basic`.
+    basic: bool,
+    /// Inside a MySQL client's command, up to the end of the line or step.
+    mysql: bool,
+}
 
 /// `text` with secrets, e-mail addresses and the home directory taken out
-/// (`docs/insights.md` → *What the miner reads*).
+/// (`docs/insights.md` → *What the miner reads*). Idempotent: redacting a
+/// redacted text changes nothing.
 pub fn redact(text: &str, home: &str) -> String {
     let text = if home.len() > 1 {
         text.replace(home, "~")
@@ -466,12 +536,12 @@ pub fn redact(text: &str, home: &str) -> String {
         text.to_string()
     };
     let mut out = String::with_capacity(text.len());
-    let mut pending = false;
+    let mut st = Redactor::default();
     let mut start: Option<usize> = None;
     for (i, c) in text.char_indices() {
         match (c.is_whitespace(), start) {
             (true, Some(s)) => {
-                out.push_str(&redact_word(&text[s..i], &mut pending));
+                out.push_str(&redact_word(&text[s..i], &mut st));
                 out.push(c);
                 start = None;
             }
@@ -479,44 +549,142 @@ pub fn redact(text: &str, home: &str) -> String {
             (false, None) => start = Some(i),
             (false, Some(_)) => {}
         }
+        if c == '\n' {
+            st.mysql = false;
+            st.key = false;
+        }
     }
     if let Some(s) = start {
-        out.push_str(&redact_word(&text[s..], &mut pending));
+        out.push_str(&redact_word(&text[s..], &mut st));
     }
     out
 }
 
 fn is_secret_key(key: &str) -> bool {
+    // `[secret]:x` is a redacted token beside a value, not a key.
+    if key.contains(SECRET) {
+        return false;
+    }
     let k: String = key
         .trim_matches(|c: char| !c.is_alphanumeric())
         .to_ascii_lowercase();
     SECRET_KEYS.iter().any(|s| k.ends_with(s))
 }
 
-fn redact_word(word: &str, pending: &mut bool) -> String {
-    if std::mem::take(pending) {
+/// A word that is only a secret key (`password`, `{"api_key"`, `--token`).
+fn is_bare_key(word: &str) -> bool {
+    let k = word.trim_matches(|c: char| "\"'`,{(".contains(c));
+    let k = k.trim_start_matches('-');
+    !k.is_empty()
+        && k.chars()
+            .all(|c| c.is_ascii_alphanumeric() || "_-".contains(c))
+        && is_secret_key(k)
+}
+
+fn trim_value(v: &str) -> &str {
+    v.trim_matches(|c: char| c == '"' || c == '\'' || c == ',')
+}
+
+fn redact_word(word: &str, st: &mut Redactor) -> String {
+    let after_key = std::mem::take(&mut st.key);
+    let after_basic = std::mem::take(&mut st.basic);
+    if std::mem::take(&mut st.pending) {
         return SECRET.to_string();
     }
+    // `password = x`, `"api_key" : "x"`, `password =x`.
+    if after_key {
+        if let Some(rest) = KEY_SEPARATORS.iter().find_map(|s| word.strip_prefix(s)) {
+            if trim_value(rest).is_empty() {
+                st.pending = true;
+                return word.to_string();
+            }
+            return format!("{}{SECRET}", &word[..word.len() - rest.len()]);
+        }
+    }
     if word.eq_ignore_ascii_case("bearer") {
-        *pending = true;
+        st.pending = true;
         return word.to_string();
+    }
+    if word.eq_ignore_ascii_case("basic") {
+        st.basic = true;
+        return word.to_string();
+    }
+    if after_basic {
+        let value = word.trim_matches(|c: char| "\"'`,;".contains(c));
+        if is_basic_credentials(value) {
+            return word.replacen(value, SECRET, 1);
+        }
+    }
+    let program = word.trim_matches(|c: char| "\"'`(".contains(c));
+    if MYSQL_CLIENTS.contains(&program.rsplit('/').next().unwrap_or(program)) {
+        st.mysql = true;
+        return word.to_string();
+    }
+    if st.mysql {
+        if matches!(word, "|" | "||" | "&&") || word.ends_with(';') {
+            st.mysql = false;
+        } else if word == "-p" {
+            st.pending = true;
+            return word.to_string();
+        } else if let Some(pw) = word.strip_prefix("-p").filter(|p| !p.is_empty()) {
+            if pw != SECRET {
+                return format!("-p{SECRET}");
+            }
+        }
     }
     // `key=value`, `key: value`, `"key":"value"`.
     if let Some(i) = word.find(['=', ':']) {
         let (key, rest) = (&word[..i], &word[i + 1..]);
         if is_secret_key(key) {
-            let value = rest.trim_matches(|c: char| c == '"' || c == '\'' || c == ',');
-            if value.is_empty() {
-                *pending = true;
+            if trim_value(rest).is_empty() {
+                st.pending = true;
                 return word.to_string();
             }
             return format!("{}{SECRET}", &word[..=i]);
         }
     }
+    if is_bare_key(word) {
+        // A flag takes its value as the next word; a key needs a separator.
+        if word.starts_with('-') {
+            st.pending = true;
+        } else {
+            st.key = true;
+        }
+        return word.to_string();
+    }
+    if let Some(w) = url_credentials(word) {
+        return redact_runs(&w);
+    }
     if let Some(e) = email_span(word) {
         return format!("{}[email]{}", &word[..e.0], &word[e.1..]);
     }
     redact_runs(word)
+}
+
+/// `scheme://user:pass@host…` with the password taken out, whatever the
+/// host looks like.
+fn url_credentials(word: &str) -> Option<String> {
+    let start = word.find("://")? + 3;
+    let rest = &word[start..];
+    let authority = &rest[..rest.find(['/', '?', '#']).unwrap_or(rest.len())];
+    let at = authority.rfind('@')?;
+    let colon = authority[..at].find(':')?;
+    let (from, to) = (start + colon + 1, start + at);
+    (from < to && &word[from..to] != SECRET)
+        .then(|| format!("{}{SECRET}{}", &word[..from], &word[to..]))
+}
+
+/// The `<b64>` of `Authorization: Basic <b64>`: base64 of `user:password`.
+fn is_basic_credentials(v: &str) -> bool {
+    use base64::Engine as _;
+    v.len() >= 4
+        && v.chars()
+            .all(|c| c.is_ascii_alphanumeric() || "+/=".contains(c))
+        && base64::engine::general_purpose::STANDARD
+            .decode(v)
+            .ok()
+            .and_then(|b| String::from_utf8(b).ok())
+            .is_some_and(|s| s.contains(':') && !s.chars().any(char::is_control))
 }
 
 /// Byte span of an e-mail address inside `word`.
@@ -608,15 +776,20 @@ fn is_secret_run(run: &str) -> bool {
 
 /// A redacted example: one line, at most [`MAX_EXAMPLE`] characters.
 pub fn example(text: &str, home: &str) -> String {
-    let flat = redact(text, home)
-        .split_whitespace()
-        .collect::<Vec<_>>()
-        .join(" ");
+    let flat = redact(&text.split_whitespace().collect::<Vec<_>>().join(" "), home);
     if flat.chars().count() <= MAX_EXAMPLE {
-        flat
-    } else {
-        format!("{}…", cap_chars(&flat, MAX_EXAMPLE - 1))
+        return flat;
     }
+    // A cut word can read as a key with `…` for its value, so the cut is
+    // redacted again, with room for the one `[secret]` that may add.
+    let cut = cap_chars(&flat, MAX_EXAMPLE - 1 - SECRET.len());
+    redact(&format!("{cut}…"), home)
+}
+
+/// A path as the digest shows it: `~` for home, redacted (a synced folder's
+/// name can carry an e-mail address).
+fn shown_path(path: &str, home: &str) -> String {
+    redact(&tilde(path, home), home)
 }
 
 // ── Normalisation ────────────────────────────────────────────────────
@@ -1408,6 +1581,22 @@ pub fn auto_run_due(state: &InsightsState, every_days: u32, now_ms: i64) -> bool
         && now_ms - state.last_run_at >= i64::from(every_days) * 86_400_000
 }
 
+/// When the next automatic run starts: `every_days` after the last one, or
+/// now when that is past; `None` with `every_days = 0`.
+pub fn next_auto_run(state: &InsightsState, every_days: u32, now_ms: i64) -> Option<i64> {
+    (every_days > 0).then(|| (state.last_run_at + i64::from(every_days) * 86_400_000).max(now_ms))
+}
+
+/// Why the newest settled run failed; `None` when it finished.
+pub fn last_failure(state: &InsightsState) -> Option<&str> {
+    state
+        .runs
+        .iter()
+        .find(|r| r.status != RunStatus::Running)
+        .filter(|r| r.status == RunStatus::Failed)
+        .map(|r| r.note.as_str())
+}
+
 /// The digest of `src`, bounded to about [`MAX_DIGEST_BYTES`].
 pub fn build_digest(src: &Sources) -> Digest {
     let local = src.local;
@@ -1465,8 +1654,10 @@ pub fn build_digest(src: &Sources) -> Digest {
             let opener = std::mem::take(&mut first);
             if is_restated(&p.text) && p.text.split_whitespace().nth(1).is_some() {
                 restated.push(occ);
-            } else if let Some(key) = short_key(&p.text) {
-                short.push((key, occ));
+            } else if let Some(key) = short_key(&redact(&p.text, src.home)) {
+                // Keyed redacted, then redacted as keyed: lower case and a
+                // trimmed `:` can change what a word reads as.
+                short.push((redact(&key, src.home), occ));
             } else if opener {
                 openers.push(occ);
             } else {
@@ -1482,7 +1673,7 @@ pub fn build_digest(src: &Sources) -> Digest {
     let mut projects: Vec<ProjectCount> = by_project
         .iter()
         .map(|(path, (prompts, s))| ProjectCount {
-            path: tilde(path, src.home),
+            path: shown_path(path, src.home),
             prompts: *prompts,
             sessions: s.len(),
         })
@@ -1516,10 +1707,10 @@ pub fn build_digest(src: &Sources) -> Digest {
         src.home,
     );
 
-    let (commands, pairs) = command_counts(&kept, &in_window, local);
+    let (commands, pairs) = command_counts(&kept, &in_window, local, src.home);
     d.commands = commands;
     d.pairs = pairs;
-    d.skills = skill_counts(&kept, &in_window);
+    d.skills = skill_counts(&kept, &in_window, src.home);
     d.interrupts = interrupt_counts(&kept, &in_window, src.home);
     fit_budget(&mut d, MAX_DIGEST_BYTES);
     d
@@ -1559,22 +1750,25 @@ fn command_counts(
     kept: &[&Extract],
     in_window: InWindow,
     local: &dyn Fn(i64) -> NaiveDateTime,
+    home: &str,
 ) -> (Vec<CommandCount>, Vec<PairCount>) {
-    let mut by: HashMap<&str, (usize, HashSet<chrono::NaiveDate>, HashSet<&str>)> = HashMap::new();
-    let mut pairs: HashMap<(&str, &str), (usize, HashSet<&str>)> = HashMap::new();
+    let mut by: HashMap<String, (usize, HashSet<chrono::NaiveDate>, HashSet<&str>)> =
+        HashMap::new();
+    let mut pairs: HashMap<(String, String), (usize, HashSet<&str>)> = HashMap::new();
     for e in kept {
-        let mut prev: Option<&str> = None;
+        let mut prev: Option<String> = None;
         for c in e.commands.iter().filter(|c| in_window(c.at)) {
-            let entry = by.entry(c.command.as_str()).or_default();
+            let command = redact(&c.command, home);
+            let entry = by.entry(command.clone()).or_default();
             entry.0 += 1;
             entry.1.insert(local(c.at).date());
             entry.2.insert(&e.session);
-            if let Some(p) = prev.filter(|p| *p != c.command) {
-                let pair = pairs.entry((p, c.command.as_str())).or_default();
+            if let Some(p) = prev.filter(|p| *p != command) {
+                let pair = pairs.entry((p, command.clone())).or_default();
                 pair.0 += 1;
                 pair.1.insert(&e.session);
             }
-            prev = Some(&c.command);
+            prev = Some(command);
         }
     }
     let mut commands: Vec<CommandCount> = by
@@ -1582,7 +1776,7 @@ fn command_counts(
         .filter(|(_, (n, _, _))| *n >= 3)
         .map(|(command, (count, days, s))| CommandCount {
             id: String::new(),
-            command: command.to_string(),
+            command,
             count,
             days: days.len(),
             sessions: s.len(),
@@ -1598,8 +1792,8 @@ fn command_counts(
         .filter(|(_, (n, _))| *n >= MIN_PAIR)
         .map(|((first, then), (count, s))| PairCount {
             id: String::new(),
-            first: first.to_string(),
-            then: then.to_string(),
+            first,
+            then,
             count,
             sessions: s.len(),
         })
@@ -1617,14 +1811,14 @@ fn command_counts(
     (commands, pairs)
 }
 
-fn skill_counts(kept: &[&Extract], in_window: InWindow) -> Vec<SkillCount> {
-    let mut by: BTreeMap<&str, (usize, usize)> = BTreeMap::new();
+fn skill_counts(kept: &[&Extract], in_window: InWindow, home: &str) -> Vec<SkillCount> {
+    let mut by: BTreeMap<String, (usize, usize)> = BTreeMap::new();
     for s in kept
         .iter()
         .flat_map(|e| e.skills.iter())
         .filter(|s| in_window(s.at))
     {
-        let e = by.entry(s.name.as_str()).or_default();
+        let e = by.entry(redact(&s.name, home)).or_default();
         if s.typed {
             e.0 += 1;
         } else {
@@ -1635,7 +1829,7 @@ fn skill_counts(kept: &[&Extract], in_window: InWindow) -> Vec<SkillCount> {
         .into_iter()
         .map(|(name, (typed, invoked))| SkillCount {
             id: String::new(),
-            name: name.to_string(),
+            name,
             typed,
             invoked,
         })
@@ -1664,7 +1858,7 @@ fn interrupt_counts(kept: &[&Extract], in_window: InWindow, home: &str) -> Vec<I
     let mut out: Vec<InterruptCount> = by
         .into_iter()
         .map(|(p, (count, s))| InterruptCount {
-            project: tilde(p, home),
+            project: shown_path(p, home),
             count,
             sessions: s.len(),
         })
@@ -1825,19 +2019,23 @@ fn cluster_of(members: &[usize], tokens: &[String], occs: &[Occ], home: &str) ->
     }
     Cluster {
         id: String::new(),
-        label: tokens
-            .iter()
-            .take(12)
-            .cloned()
-            .collect::<Vec<_>>()
-            .join(" "),
+        // Redacted again: `bearer secret` reads as a bearer token.
+        label: redact(
+            &tokens
+                .iter()
+                .take(12)
+                .cloned()
+                .collect::<Vec<_>>()
+                .join(" "),
+            home,
+        ),
         count: ms.len(),
         days: days.len(),
         sessions: sessions.len(),
         projects: projects
             .iter()
             .take(3)
-            .map(|(p, _)| tilde(p, home))
+            .map(|(p, _)| shown_path(p, home))
             .collect(),
         first: ms.first().map(|o| stamp(o.at)).unwrap_or_default(),
         last: ms.last().map(|o| stamp(o.at)).unwrap_or_default(),
@@ -2346,6 +2544,10 @@ pub enum OutcomeKind {
     Done,
     /// Acted on through its action (a keeper saved, a skill installed…).
     Acted,
+    /// Written by a newer clash; still an outcome, so the suggestion stays
+    /// hidden.
+    #[serde(other)]
+    Unknown,
 }
 
 impl OutcomeKind {
@@ -2381,6 +2583,9 @@ pub enum RunStatus {
     Running,
     Finished,
     Failed,
+    /// Written by a newer clash: settled, left as it is.
+    #[serde(other)]
+    Unknown,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -2391,6 +2596,9 @@ pub struct RunRecord {
     pub started_at: i64,
     /// The analyst's clash session id.
     pub session_id: String,
+    /// The process running the analyst (the CLI, or the GUI whose daemon
+    /// holds it); only that process can see its session.
+    pub pid: u32,
     pub agent: String,
     pub status: RunStatus,
     pub finished_at: i64,
@@ -2398,7 +2606,7 @@ pub struct RunRecord {
     pub note: String,
 }
 
-/// `<clash data>/insights/state.json` (clash-only).
+/// `<insights root>/state.json` (clash-only; `docs/insights.md`).
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct InsightsState {
@@ -2427,14 +2635,49 @@ impl InsightsState {
 
 /// A run's status from what is on disk: finished once `suggestions.json`
 /// parses; failed once its session is gone without one, past a grace for a
-/// session that is not listed yet.
+/// session that is not listed yet, or once it is [`run_overdue`].
 pub fn run_status(parsed: bool, alive: bool, started_at: i64, now_ms: i64) -> RunStatus {
     if parsed {
         RunStatus::Finished
+    } else if run_overdue(started_at, now_ms) {
+        RunStatus::Failed
     } else if alive || now_ms - started_at < RUN_GRACE_MS {
         RunStatus::Running
     } else {
         RunStatus::Failed
+    }
+}
+
+/// Whether a run has been going longer than [`RUN_MAX_MINUTES`].
+pub fn run_overdue(started_at: i64, now_ms: i64) -> bool {
+    now_ms - started_at >= RUN_MAX_MINUTES * 60_000
+}
+
+/// A settled run's note: how many entries `suggestions.json` lost, or why
+/// the run failed. `file` is the run's `suggestions.json`, `None` when absent.
+pub fn settle_note(
+    status: RunStatus,
+    file: Option<&Result<Suggestions, String>>,
+    overdue: bool,
+) -> String {
+    let unreadable = match file {
+        Some(Err(e)) => Some(format!("suggestions.json unreadable: {e}")),
+        _ => None,
+    };
+    match (status, file) {
+        (RunStatus::Finished, Some(Ok(s))) if s.dropped > 0 => {
+            format!("{} entries dropped", s.dropped)
+        }
+        (RunStatus::Failed, _) if overdue => {
+            let took = format!("took longer than {RUN_MAX_MINUTES} minutes");
+            match unreadable {
+                Some(u) => format!("{took}; {u}"),
+                None => took,
+            }
+        }
+        (RunStatus::Failed, _) => unreadable
+            .unwrap_or_else(|| "the analyst ended without writing suggestions.json".to_string()),
+        _ => String::new(),
     }
 }
 
@@ -2482,9 +2725,11 @@ impl Suggestion {
 
 /// A suggestion still waiting for you, with the run that made it.
 #[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct OpenSuggestion {
-    pub run: String,
-    pub id: String,
+    pub run_id: String,
+    /// `kind:key`.
+    pub identity: String,
     #[serde(flatten)]
     pub suggestion: Suggestion,
 }
@@ -2503,8 +2748,8 @@ pub fn open_suggestions(
             let id = s.identity();
             if !closed.contains(id.as_str()) && seen.insert(id.clone()) {
                 out.push(OpenSuggestion {
-                    run: run.clone(),
-                    id,
+                    run_id: run.clone(),
+                    identity: id,
                     suggestion: s.clone(),
                 });
             }
@@ -2605,10 +2850,19 @@ mod tests {
 
     #[test]
     fn every_clash_generator_is_recognised() {
+        use crate::application::teams;
         use crate::application::{keeper, keeper_bus, workflow, workflow_share};
         use crate::domain::keeper::Call;
         use crate::domain::workflow::{WorkflowMeta, WorkflowMode, WorkflowReview};
         let solo = workflow::Delegation::from_settings("solo", "");
+        let crew = teams::TeamPreset {
+            id: "crew".into(),
+            roles: vec![teams::Role {
+                name: "backend".into(),
+                ..teams::Role::default()
+            }],
+            ..teams::TeamPreset::default()
+        };
         let k = Keeper {
             name: "CI".into(),
             skill: "clash-pr-review".into(),
@@ -2666,8 +2920,10 @@ mod tests {
             keeper_bus::start_prompt(AgentKind::Claude, "CI", &start("")),
             keeper_bus::start_prompt(AgentKind::Claude, "CI", &start("clash-pr-review")),
             keeper_bus::start_prompt(AgentKind::Omp, "CI", &start("clash-pr-review")),
-            kickoff_prompt(AgentKind::Claude, "/r"),
-            kickoff_prompt(AgentKind::Hermes, "/r"),
+            kickoff_prompt(AgentKind::Claude, "20261204-0930"),
+            kickoff_prompt(AgentKind::Hermes, "20261204-0930"),
+            teams::lead_prompt(&crew, "build the login page"),
+            keeper_bus::team_start_prompt("CI", &teams::lead_prompt(&crew, "fix it")),
         ];
         for g in &generated {
             // Claude Code records a `/skill` first line as a slash command
@@ -2683,6 +2939,11 @@ mod tests {
         }
         assert_eq!(clash_origin("fix the login test"), None);
         assert_eq!(clash_origin("Use the force"), None);
+        // The change-request notes clash composes open as `own_note` expects.
+        let plan = include_str!("../../gui/dist/wf-plan.js");
+        let checks = include_str!("../../gui/dist/wf-checks.js");
+        assert!(plan.contains(&format!("`{}${{n}}", NOTE_OPENINGS[0])));
+        assert!(checks.contains(&format!("`{}${{parts.length}}", NOTE_OPENINGS[1])));
     }
 
     #[test]
@@ -2720,6 +2981,251 @@ mod tests {
             assert_eq!(redact(keep, home), keep);
         }
         assert!(example(&"word ".repeat(200), home).chars().count() <= MAX_EXAMPLE);
+    }
+
+    #[test]
+    fn redaction_covers_spaced_keys_url_credentials_and_client_passwords() {
+        let home = "/Users/ada";
+        let cases = [
+            ("password = hunter2 ok", "password = [secret] ok"),
+            ("password =hunter2", "password =[secret]"),
+            (
+                r#"{"api_key" : "k3y", "n": 1}"#,
+                r#"{"api_key" : [secret] "n": 1}"#,
+            ),
+            (
+                "db postgres://admin:hunter2@db/app",
+                "db postgres://admin:[secret]@db/app",
+            ),
+            (
+                "redis://:hunter2@cache:6379",
+                "redis://:[secret]@cache:6379",
+            ),
+            ("token glpat-abcdefghijklmnopqrst", "token [secret]"),
+            (
+                "Authorization: Basic dXNlcjpwYXNzd29yZA==",
+                "Authorization: Basic [secret]",
+            ),
+            (
+                "mysql -u root -phunter2 app",
+                "mysql -u root -p[secret] app",
+            ),
+            (
+                "mysql -u root -p hunter2 app",
+                "mysql -u root -p [secret] app",
+            ),
+            (
+                "/usr/bin/mysqldump -phunter2 app",
+                "/usr/bin/mysqldump -p[secret] app",
+            ),
+        ];
+        for (input, want) in cases {
+            assert_eq!(redact(input, home), want, "{input}");
+        }
+        // Not secrets: a basic auth word, a `-p` outside a MySQL command or
+        // past its end, a URL without credentials.
+        for keep in [
+            "the basic idea is simple",
+            "mkdir -p src/app",
+            "mysql -u root app | grep -p x",
+            "see https://example.com:8080/a@b",
+        ] {
+            assert_eq!(redact(keep, home), keep);
+        }
+    }
+
+    /// Whatever the input, a redacted text is a fixed point of `redact`:
+    /// what the digest's no-secret property rests on.
+    #[test]
+    fn redaction_is_idempotent() {
+        let home = "/Users/ada";
+        for text in [
+            "password = hunter2\nmysql -phunter2 then -p x",
+            r#""api_key" : "x", token: "y""#,
+            "postgres://a:b@h/x and ada@example.com, Basic dXNlcjpwYXNzd29yZA==",
+            "Bearer abc export GITHUB_TOKEN= hunter2 --token xyz",
+            "glpat-abcdefghijklmnopqrst ghp_abcdefghijklmnopqrstuvwxyz0123:abc",
+        ] {
+            let once = redact(text, home);
+            assert_eq!(redact(&once, home), once, "{text}");
+            let ex = example(text, home);
+            assert_eq!(redact(&ex, home), ex, "{text}");
+        }
+    }
+
+    /// Every string the digest carries is already redacted, wherever it came
+    /// from: short messages, openers, rules, requests, notes, commands,
+    /// skills and folder names.
+    #[test]
+    fn no_digest_string_changes_under_redaction() {
+        const RAW: [&str; 8] = [
+            "hunter2pw",
+            "k3yvalue9",
+            "s3cretpw",
+            "dXNlcjpwYXNzd29yZA",
+            "myp4ss",
+            "ada@example.com",
+            "glpat-abc",
+            "abcdefghijklmnopqrstuvwxyz0123",
+        ];
+        let prompts = [
+            "glpat-abcdefghijklmnopqrst is what the deploy job reads on every run",
+            "connect to postgres://admin:s3cretpw@db/app and dump the users table",
+            "password = hunter2pw",
+            "don't paste the api_key : k3yvalue9 into the logs again",
+            "use Authorization: Basic dXNlcjpwYXNzd29yZA== against the staging api please",
+            "run mysql -u root -p myp4ss2 db then check the rows for ada@example.com",
+        ];
+        let cwd = "/Users/ada/ada@example.com/app";
+        let extracts: Vec<Extract> = (2..5)
+            .map(|day| {
+                let at = |m: usize| format!("2026-11-0{day} 09:{m:02}");
+                let stamps: Vec<String> = (0..prompts.len()).map(at).collect();
+                let texts: Vec<(&str, &str)> = stamps
+                    .iter()
+                    .zip(prompts)
+                    .map(|(a, p)| (a.as_str(), p))
+                    .collect();
+                let mut e = extract(&format!("s{day}"), cwd, &texts);
+                for c in [
+                    "mysql -u root -pmyp4ss db",
+                    "deploy --token ghp_abcdefghijklmnopqrstuvwxyz0123",
+                ] {
+                    e.commands.push(CommandRec {
+                        at: ms(&at(50)),
+                        command: c.into(),
+                    });
+                }
+                e.skills.push(SkillRec {
+                    at: ms(&at(51)),
+                    name: "ship-ada@example.com".into(),
+                    typed: true,
+                });
+                e.interrupts.push(ms(&at(52)));
+                e
+            })
+            .collect();
+        let notes: Vec<Note> = (2..5)
+            .map(|day| Note {
+                at: ms(&format!("2026-11-0{day} 10:00")),
+                project: cwd.into(),
+                item: format!("i{day}"),
+                text: "set PGPASSWORD=hunter2pw before the migration step runs".into(),
+            })
+            .collect();
+        let none = HashSet::new();
+        let mut src = sources(&extracts, &none, &[]);
+        src.notes = &notes;
+        let d = build_digest(&src);
+        for (list, n) in [
+            ("short", d.short.len()),
+            ("repeated", d.repeated.len()),
+            ("restated", d.restated.len()),
+            ("openers", d.openers.len()),
+            ("change_requests", d.change_requests.len()),
+            ("commands", d.commands.len()),
+            ("skills", d.skills.len()),
+            ("interrupts", d.interrupts.len()),
+        ] {
+            assert!(n > 0, "{list} is empty");
+        }
+        fn strings(v: &serde_json::Value, out: &mut Vec<String>) {
+            match v {
+                serde_json::Value::String(s) => out.push(s.clone()),
+                serde_json::Value::Array(a) => a.iter().for_each(|v| strings(v, out)),
+                serde_json::Value::Object(o) => o.iter().for_each(|(k, v)| {
+                    out.push(k.clone());
+                    strings(v, out);
+                }),
+                _ => {}
+            }
+        }
+        let mut all = Vec::new();
+        strings(&serde_json::to_value(&d).unwrap(), &mut all);
+        for s in &all {
+            assert_eq!(&redact(s, "/Users/ada"), s);
+            for raw in RAW {
+                assert!(!s.contains(raw), "{raw} in {s}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_run_settles_after_its_maximum_age() {
+        let max = RUN_MAX_MINUTES * 60_000;
+        assert!(!run_overdue(0, max - 1) && run_overdue(0, max));
+        assert_eq!(run_status(false, true, 0, max - 1), RunStatus::Running);
+        assert_eq!(run_status(false, true, 0, max), RunStatus::Failed);
+        assert_eq!(run_status(true, true, 0, max), RunStatus::Finished);
+        let dropped = Ok(Suggestions {
+            dropped: 2,
+            ..Suggestions::default()
+        });
+        let bad: Result<Suggestions, String> = Err("eof".into());
+        assert_eq!(
+            settle_note(RunStatus::Finished, Some(&dropped), false),
+            "2 entries dropped"
+        );
+        assert_eq!(
+            settle_note(RunStatus::Failed, None, true),
+            "took longer than 30 minutes"
+        );
+        assert_eq!(
+            settle_note(RunStatus::Failed, Some(&bad), true),
+            "took longer than 30 minutes; suggestions.json unreadable: eof"
+        );
+        assert_eq!(
+            settle_note(RunStatus::Failed, Some(&bad), false),
+            "suggestions.json unreadable: eof"
+        );
+        assert_eq!(
+            settle_note(RunStatus::Failed, None, false),
+            "the analyst ended without writing suggestions.json"
+        );
+    }
+
+    #[test]
+    fn a_newer_clashs_statuses_and_outcomes_still_read() {
+        let run: RunRecord = serde_json::from_str(r#"{"id":"a","status":"paused"}"#).unwrap();
+        assert_eq!(run.status, RunStatus::Unknown);
+        let o: Outcome =
+            serde_json::from_str(r#"{"id":"skill:lint","outcome":"snoozed"}"#).unwrap();
+        assert_eq!(o.outcome, OutcomeKind::Unknown);
+        let file = parse_suggestions(GOOD).unwrap();
+        let open = open_suggestions(&[("r".into(), file)], &[o]);
+        assert!(open.iter().all(|s| s.identity != "skill:lint"));
+        assert!(!open.is_empty());
+    }
+
+    #[test]
+    fn a_change_request_keeps_only_what_you_wrote() {
+        use crate::domain::workflow::{DecisionRecord, DecisionStatus, DecisionsFile};
+        assert_eq!(
+            own_note("Apply agent review round 2 to the code.\n\nfix it"),
+            None
+        );
+        assert_eq!(
+            own_note("This change round applies 2 review rounds from one check run."),
+            None
+        );
+        let file = DecisionsFile {
+            decisions: vec![DecisionRecord {
+                id: "D5".into(),
+                text: "Which cache?".into(),
+                status: DecisionStatus::Answered,
+                answer: "LRU".into(),
+                ..DecisionRecord::default()
+            }],
+            ..DecisionsFile::default()
+        };
+        let (section, _) = crate::application::decisions::change_request_section(&file);
+        assert!(section.starts_with("### Decisions"), "{section}");
+        assert_eq!(own_note(&section), None);
+        let mine = format!("Rename the flag.\n\n### Changes\n\n1. rename it\n\n{section}");
+        assert_eq!(
+            own_note(&mine).as_deref(),
+            Some("Rename the flag.\n\n### Changes\n\n1. rename it")
+        );
     }
 
     #[test]
@@ -3065,8 +3571,13 @@ mod tests {
         let open = open_suggestions(&runs, &state.outcomes);
         assert_eq!(open.len(), 3);
         assert_eq!(open[0].suggestion.title, "Deps on Mondays");
-        assert_eq!(open[0].run, "r2");
-        assert!(open.iter().all(|o| o.id != "skill:lint"));
+        assert_eq!(open[0].run_id, "r2");
+        assert!(open.iter().all(|o| o.identity != "skill:lint"));
+        let json = serde_json::to_value(&open[0]).unwrap();
+        assert_eq!(
+            (json["runId"].as_str(), json["identity"].as_str()),
+            (Some("r2"), Some("keeper:monday-deps"))
+        );
     }
 
     #[test]
@@ -3097,14 +3608,40 @@ mod tests {
         state.runs[0].status = RunStatus::Finished;
         assert!(auto_run_due(&state, 1, 9 * day));
         assert!(!auto_run_due(&state, 7, 9 * day));
+        assert_eq!(next_auto_run(&state, 7, 9 * day), Some(14 * day));
+        assert_eq!(
+            next_auto_run(&state, 1, 9 * day),
+            Some(9 * day),
+            "past due is now"
+        );
+        assert_eq!(next_auto_run(&state, 0, 9 * day), None);
+        assert_eq!(last_failure(&state), None);
+        state.runs[0].status = RunStatus::Failed;
+        state.runs[0].note = "gone".into();
+        assert_eq!(last_failure(&state), Some("gone"));
+        state.push_run(RunRecord {
+            id: "b".into(),
+            ..RunRecord::default()
+        });
+        assert_eq!(
+            last_failure(&state),
+            Some("gone"),
+            "a running run settles nothing"
+        );
+        state.runs[0].status = RunStatus::Finished;
+        assert_eq!(last_failure(&state), None);
     }
 
     #[test]
     fn the_kickoff_runs_the_skill_on_claude_code() {
-        let p = kickoff_prompt(AgentKind::Claude, "/d/runs/1");
-        assert!(p.starts_with("/clash-insights\n[clash insights run]\nRun directory: /d/runs/1"));
-        let p = kickoff_prompt(AgentKind::Omp, "/d/runs/1");
+        let p = kickoff_prompt(AgentKind::Claude, "20261204-0930");
+        assert!(p.starts_with(
+            "/clash-insights\n[clash insights run]\nRun directory: runs/20261204-0930\n"
+        ));
+        let p = kickoff_prompt(AgentKind::Omp, "20261204-0930");
         assert!(p.starts_with(KICKOFF_MARK) && p.contains("clash-insights skill"));
+        assert_eq!(session_name("20261204-0930-2"), "Insights · 2026-12-04");
+        assert_eq!(session_name("../x"), "Insights");
     }
 
     #[test]

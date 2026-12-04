@@ -1,0 +1,502 @@
+//! Insights in the GUI: the page's commands, and automatic runs from the
+//! session refresh. Rules and IO are the core's (`application::insights`,
+//! `infrastructure::insights`); the contract is `docs/insights.md`.
+
+use std::collections::HashSet;
+use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Mutex;
+use std::time::{Duration, Instant};
+
+use clash::application::insights::{
+    self as ins, OpenSuggestion, OutcomeKind, RunRecord, RunStatus,
+};
+use clash::domain::entities::AgentKind;
+use clash::infrastructure::config::Config;
+use clash::infrastructure::hooks;
+use clash::infrastructure::insights as store;
+use clash::infrastructure::keeper_driver::{COLS, ROWS};
+use clash::infrastructure::keepers::now_ms;
+use serde::Serialize;
+use tauri::{Emitter, Manager, State};
+
+use crate::GuiState;
+
+/// A few times a run at most: started, settled, an outcome recorded.
+fn changed(app: &tauri::AppHandle) {
+    let _ = app.emit("insights-changed", ());
+}
+
+async fn blocking<T: Send + 'static>(
+    f: impl FnOnce() -> Result<T, String> + Send + 'static,
+) -> Result<T, String> {
+    tauri::async_runtime::spawn_blocking(f)
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+// ── Runs ─────────────────────────────────────────────────────────────
+
+/// Held while a run is being started, so a click and the tick never start
+/// two.
+static STARTING: AtomicBool = AtomicBool::new(false);
+
+struct Starting;
+
+impl Starting {
+    fn claim() -> Option<Self> {
+        (!STARTING.swap(true, Ordering::AcqRel)).then_some(Starting)
+    }
+}
+
+impl Drop for Starting {
+    fn drop(&mut self) {
+        STARTING.store(false, Ordering::Release);
+    }
+}
+
+/// The ids of this daemon's live sessions; `None` when it did not answer,
+/// which is no evidence that a run died.
+async fn daemon_alive(state: &GuiState) -> Option<HashSet<String>> {
+    let mut control = state.control.lock().await;
+    crate::ensure_connected(&mut control).await;
+    let infos = control.list_sessions().await.ok()?;
+    Some(
+        infos
+            .into_iter()
+            .filter(|i| i.is_alive)
+            .map(|i| i.session_id)
+            .collect(),
+    )
+}
+
+/// Settle the running runs against the daemon. Emits when one settled. A
+/// daemon that did not answer is no evidence that a run died, so then only
+/// finished and overdue runs settle.
+async fn settle(app: &tauri::AppHandle, state: &GuiState) -> Result<(), String> {
+    let root = store::root();
+    let running = |st: &ins::InsightsState| -> Vec<String> {
+        st.runs
+            .iter()
+            .filter(|r| r.status == RunStatus::Running)
+            .map(|r| r.id.clone())
+            .collect()
+    };
+    let before = {
+        let root = root.clone();
+        blocking(move || Ok(running(&store::load_state(&root)))).await?
+    };
+    if before.is_empty() {
+        return Ok(());
+    }
+    let alive = daemon_alive(state).await;
+    let after = blocking(move || {
+        let alive = |sid: &str| alive.as_ref().is_none_or(|a| a.contains(sid));
+        store::refresh_runs(&root, &alive, now_ms())
+            .map(|st| running(&st))
+            .map_err(|e| e.to_string())
+    })
+    .await?;
+    if after != before {
+        changed(app);
+    }
+    Ok(())
+}
+
+/// Build a run and start its analyst in the daemon, registered and named
+/// like every other session clash starts.
+async fn start(state: &GuiState, cols: u16, rows: u16) -> Result<RunRecord, String> {
+    let _claim = Starting::claim().ok_or("An analysis is starting already")?;
+    let cfg = state.config.get();
+    let root = store::root();
+    let run = {
+        let (cfg, root) = (cfg.clone(), root.clone());
+        blocking(move || {
+            if store::load_state(&root)
+                .runs
+                .iter()
+                .any(|r| r.status == RunStatus::Running)
+            {
+                return Err("An analysis is running already".into());
+            }
+            let agent = AgentKind::parse(&cfg.insights.agent);
+            store::start_run(&cfg, agent, now_ms()).map_err(|e| e.to_string())
+        })
+        .await?
+    };
+    let launch = store::launch(&cfg, &root, &run);
+    let cwd = root.to_string_lossy().into_owned();
+    let name = ins::session_name(&run.id);
+    store::register_session(&root, &run);
+    let base = state.backend.base_dir();
+    hooks::save_session_name(base, &run.session_id, &name, Some(&cwd));
+    hooks::write_session_status(base, &run.session_id, "starting");
+    let spawned = {
+        let mut control = state.control.lock().await;
+        crate::ensure_connected(&mut control).await;
+        control
+            .create_session(
+                &run.session_id,
+                &launch.bin,
+                &launch.args,
+                Some(&cwd),
+                Some(name),
+                cols,
+                rows,
+                launch.env,
+                launch.raw_startup,
+            )
+            .await
+    };
+    if let Err(e) = spawned {
+        let why = format!("could not start {}: {e}", launch.bin);
+        hooks::registry::unregister(&run.session_id);
+        let id = run.id.clone();
+        let note = why.clone();
+        blocking(move || store::fail_run(&root, &id, &note, now_ms()).map_err(|e| e.to_string()))
+            .await?;
+        return Err(why);
+    }
+    Ok(run)
+}
+
+/// What the tick last did, so it runs every [`TICK_EVERY`] and backs off
+/// after a run that could not be built.
+struct Tick {
+    last: Option<Instant>,
+    retry_after: Option<Instant>,
+}
+
+static TICK: Mutex<Tick> = Mutex::new(Tick {
+    last: None,
+    retry_after: None,
+});
+
+const TICK_EVERY: Duration = Duration::from_secs(10);
+const RETRY_AFTER: Duration = Duration::from_secs(3600);
+
+/// From every `list_sessions`: settle running runs, and start an automatic
+/// one when due — only in the process that owns `insights/.owner`. Returns
+/// at once; the work runs on its own task.
+pub(crate) fn tick(app: &tauri::AppHandle) {
+    {
+        let mut t = TICK.lock().unwrap_or_else(|e| e.into_inner());
+        let now = Instant::now();
+        if t.last.is_some_and(|l| now.duration_since(l) < TICK_EVERY) {
+            return;
+        }
+        t.last = Some(now);
+    }
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move {
+        let state = app.state::<GuiState>();
+        if let Err(e) = settle(&app, &state).await {
+            tracing::warn!("insights: settling runs failed: {e}");
+        }
+        let cfg = state.config.get();
+        let backing_off = TICK
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .retry_after
+            .is_some_and(|t| Instant::now() < t);
+        if !cfg.insights.enabled || backing_off {
+            return;
+        }
+        let every = cfg.insights.every_days;
+        let due = blocking(move || {
+            let root = store::root();
+            let st = store::load_state(&root);
+            Ok(ins::auto_run_due(&st, every, now_ms()) && store::claim_owner(&root))
+        })
+        .await
+        .unwrap_or(false);
+        if !due {
+            return;
+        }
+        match start(&state, COLS, ROWS).await {
+            Ok(run) => {
+                tracing::info!("insights: automatic run {} started", run.id);
+                changed(&app);
+            }
+            Err(e) => {
+                tracing::warn!("insights: automatic run not started: {e}");
+                TICK.lock().unwrap_or_else(|e| e.into_inner()).retry_after =
+                    Some(Instant::now() + RETRY_AFTER);
+                changed(&app);
+            }
+        }
+    });
+}
+
+// ── Commands ─────────────────────────────────────────────────────────
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct RunningView {
+    run_id: String,
+    session_id: String,
+    started_at: i64,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct RunView {
+    run_id: String,
+    status: RunStatus,
+    started_at: i64,
+    /// What its `suggestions.json` holds (0 until it parses).
+    suggestions: usize,
+    session_id: String,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct StatusView {
+    enabled: bool,
+    agent: String,
+    running: Option<RunningView>,
+    last_run_at: Option<i64>,
+    next_run_at: Option<i64>,
+    last_error: Option<String>,
+    /// clash's `owner/repo`, where a `clash-feature` is proposed.
+    feature_repo: &'static str,
+    /// The last 10, newest first.
+    runs: Vec<RunView>,
+}
+
+fn status_view(cfg: &Config, root: &Path, now: i64) -> StatusView {
+    let st = store::load_state(root);
+    let count = |r: &RunRecord| {
+        store::read_suggestions(root, &r.id)
+            .and_then(Result::ok)
+            .map_or(0, |s| s.suggestions.len())
+    };
+    StatusView {
+        enabled: cfg.insights.enabled,
+        agent: cfg.insights.agent.clone(),
+        running: st
+            .runs
+            .iter()
+            .find(|r| r.status == RunStatus::Running)
+            .map(|r| RunningView {
+                run_id: r.id.clone(),
+                session_id: r.session_id.clone(),
+                started_at: r.started_at,
+            }),
+        last_run_at: (st.last_run_at > 0).then_some(st.last_run_at),
+        next_run_at: cfg
+            .insights
+            .enabled
+            .then(|| ins::next_auto_run(&st, cfg.insights.every_days, now))
+            .flatten(),
+        last_error: ins::last_failure(&st).map(str::to_string),
+        feature_repo: clash::infrastructure::update::REPO,
+        runs: st
+            .runs
+            .iter()
+            .take(10)
+            .map(|r| RunView {
+                run_id: r.id.clone(),
+                status: r.status,
+                started_at: r.started_at,
+                suggestions: count(r),
+                session_id: r.session_id.clone(),
+            })
+            .collect(),
+    }
+}
+
+#[tauri::command]
+pub(crate) async fn insights_status(state: State<'_, GuiState>) -> Result<StatusView, String> {
+    let cfg = state.config.get();
+    blocking(move || Ok(status_view(&cfg, &store::root(), now_ms()))).await
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct ListView {
+    /// The newest finished run; `None` before the first.
+    run_id: Option<String>,
+    finished_at: Option<i64>,
+    summary: String,
+    dropped: usize,
+    /// Every run's open suggestions, newest run first.
+    suggestions: Vec<OpenSuggestion>,
+}
+
+fn list_view(root: &Path) -> ListView {
+    let st = store::load_state(root);
+    let latest = st.runs.iter().find(|r| r.status == RunStatus::Finished);
+    let file = latest
+        .and_then(|r| store::read_suggestions(root, &r.id))
+        .and_then(Result::ok)
+        .unwrap_or_default();
+    ListView {
+        run_id: latest.map(|r| r.id.clone()),
+        finished_at: latest.map(|r| r.finished_at),
+        summary: file.summary,
+        dropped: file.dropped,
+        suggestions: store::open(root),
+    }
+}
+
+#[tauri::command]
+pub(crate) async fn insights_list() -> Result<ListView, String> {
+    blocking(|| Ok(list_view(&store::root()))).await
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct RunStarted {
+    run_id: String,
+    session_id: String,
+}
+
+/// **Analyze now**: works whether or not automatic runs are on.
+#[tauri::command]
+pub(crate) async fn insights_run(
+    app: tauri::AppHandle,
+    state: State<'_, GuiState>,
+    cols: u16,
+    rows: u16,
+) -> Result<RunStarted, String> {
+    settle(&app, &state).await?;
+    let run = start(&state, cols, rows).await;
+    changed(&app);
+    let run = run?;
+    Ok(RunStarted {
+        run_id: run.id,
+        session_id: run.session_id,
+    })
+}
+
+/// End a running run: settled first (failed, "ended by you"), so no tick
+/// settles it otherwise meanwhile, then its analyst stopped — through this
+/// daemon like a stash, or through the process that holds it.
+#[tauri::command]
+pub(crate) async fn insights_end_run(
+    app: tauri::AppHandle,
+    state: State<'_, GuiState>,
+    run_id: String,
+) -> Result<(), String> {
+    let run = blocking(move || store::end_run(&store::root(), &run_id, now_ms())).await?;
+    if run.pid == 0 || run.pid == std::process::id() {
+        crate::stash_session(state, run.session_id.clone(), None).await?;
+    } else {
+        tauri::async_runtime::spawn(async move { store::stop_elsewhere(&run).await });
+    }
+    changed(&app);
+    Ok(())
+}
+
+#[tauri::command]
+pub(crate) async fn insights_outcome(
+    app: tauri::AppHandle,
+    identity: String,
+    outcome: String,
+    reason: Option<String>,
+) -> Result<(), String> {
+    let kind =
+        OutcomeKind::parse(&outcome).ok_or_else(|| format!("Unknown outcome '{outcome}'"))?;
+    blocking(move || {
+        let reason = reason.unwrap_or_default();
+        store::record_outcome(&store::root(), &identity, kind, &reason, now_ms()).map(|_| ())
+    })
+    .await?;
+    changed(&app);
+    Ok(())
+}
+
+/// Install a suggested skill; the path it was written to.
+#[tauri::command]
+pub(crate) async fn insights_install_skill(
+    state: State<'_, GuiState>,
+    agent: String,
+    name: String,
+    body: String,
+) -> Result<String, String> {
+    let cfg = state.config.get();
+    blocking(move || {
+        store::install_skill(&cfg, AgentKind::parse(&agent), &name, &body)
+            .map(|p| p.to_string_lossy().into_owned())
+    })
+    .await
+}
+
+/// Append a suggested instruction to a `CLAUDE.md`; the file's path.
+#[tauri::command]
+pub(crate) async fn insights_add_instruction(
+    state: State<'_, GuiState>,
+    scope: String,
+    project: Option<String>,
+    text: String,
+) -> Result<String, String> {
+    let cfg = state.config.get();
+    blocking(move || {
+        store::add_instruction(&cfg, &scope, project.as_deref().unwrap_or(""), &text)
+            .map(|p| p.to_string_lossy().into_owned())
+    })
+    .await
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct InsightsSettingsView {
+    enabled: bool,
+    days: u32,
+    every_days: u32,
+    exclude: String,
+    agent: String,
+}
+
+fn settings_view(state: &GuiState) -> InsightsSettingsView {
+    let i = state.config.get().insights;
+    InsightsSettingsView {
+        enabled: i.enabled,
+        days: i.days,
+        every_days: i.every_days,
+        exclude: i.exclude,
+        agent: i.agent,
+    }
+}
+
+#[tauri::command]
+pub(crate) fn get_insights_settings(state: State<'_, GuiState>) -> InsightsSettingsView {
+    settings_view(&state)
+}
+
+/// Patch `[insights]`; `None` leaves a value as it is. The schema checks
+/// ranges and the agent.
+#[tauri::command]
+pub(crate) fn set_insights_settings(
+    state: State<'_, GuiState>,
+    enabled: Option<bool>,
+    days: Option<u32>,
+    every_days: Option<u32>,
+    exclude: Option<String>,
+    agent: Option<String>,
+) -> Result<InsightsSettingsView, String> {
+    let mut sets: Vec<(&str, serde_json::Value)> = Vec::new();
+    if let Some(v) = enabled {
+        sets.push(("insights.enabled", serde_json::Value::Bool(v)));
+    }
+    if let Some(v) = days {
+        sets.push(("insights.days", serde_json::Value::from(v)));
+    }
+    if let Some(v) = every_days {
+        sets.push(("insights.every_days", serde_json::Value::from(v)));
+    }
+    if let Some(v) = exclude {
+        sets.push((
+            "insights.exclude",
+            serde_json::Value::String(v.trim().to_string()),
+        ));
+    }
+    if let Some(v) = agent {
+        sets.push(("insights.agent", serde_json::Value::String(v)));
+    }
+    if !sets.is_empty() {
+        state.config.set_json(&sets).map_err(|e| e.to_string())?;
+    }
+    Ok(settings_view(&state))
+}

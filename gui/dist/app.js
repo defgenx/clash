@@ -192,6 +192,14 @@ const ICONS = {
   bulb: '<path d="M9 18h6"/><path d="M10 22h4"/><path d="M12 2a7 7 0 0 0-4 12.74V16a1 1 0 0 0 1 1h6a1 1 0 0 0 1-1v-1.26A7 7 0 0 0 12 2z"/>',
   inbox:
     '<polyline points="22 12 16 12 14 15 10 15 8 12 2 12"/><path d="M5.45 5.11 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11z"/>',
+  sliders:
+    '<line x1="4" y1="21" x2="4" y2="14"/><line x1="4" y1="10" x2="4" y2="3"/><line x1="12" y1="21" x2="12" y2="12"/><line x1="12" y1="8" x2="12" y2="3"/><line x1="20" y1="21" x2="20" y2="16"/><line x1="20" y1="12" x2="20" y2="3"/><line x1="1" y1="14" x2="7" y2="14"/><line x1="9" y1="8" x2="15" y2="8"/><line x1="17" y1="16" x2="23" y2="16"/>',
+  bell: '<path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/>',
+  users:
+    '<path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/>',
+  tag: '<path d="M20.59 13.41 13.42 20.58a2 2 0 0 1-2.83 0L2 12V2h10l8.59 8.59a2 2 0 0 1 0 2.82z"/><line x1="7" y1="7" x2="7.01" y2="7"/>',
+  message: '<path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/>',
+  phone: '<rect x="5" y="2" width="14" height="20" rx="2"/><line x1="12" y1="18" x2="12.01" y2="18"/>',
 };
 
 function svgIcon(name, size = 15) {
@@ -249,6 +257,8 @@ function wireBackdropDismiss(backdrop, dismiss, hits = (t) => t === backdrop) {
 
 function uiDialog({
   message,
+  detail = null,
+  placeholder = "",
   input = null,
   okLabel = "OK",
   cancelable = true,
@@ -266,6 +276,12 @@ function uiDialog({
     const msg = document.createElement("p");
     msg.textContent = message;
     box.appendChild(msg);
+    if (detail !== null) {
+      const d = document.createElement("p");
+      d.className = "dialog-detail";
+      d.textContent = detail;
+      box.appendChild(d);
+    }
     let field = null;
     if (input !== null) {
       // A pasted plan is many lines: same dialog, textarea instead of input,
@@ -274,6 +290,7 @@ function uiDialog({
       if (!multiline) field.type = "text";
       else field.rows = 14;
       field.value = input;
+      field.placeholder = placeholder;
       field.spellcheck = false;
       if (browse && !multiline) {
         // Every path prompt gets the native picker, whether it names a
@@ -583,6 +600,7 @@ function uiChoice({ message, detail = null, choices }) {
       const b = document.createElement("button");
       b.textContent = c.label;
       if (c.primary) b.className = "primary";
+      if (c.danger) b.className = "danger-primary";
       if (c.title) b.title = c.title;
       // Shown but greyed: a choice that exists and can't be taken right now
       // (a binary that isn't installed) says why, rather than vanishing.
@@ -712,6 +730,8 @@ function workspacesJson() {
       id === "view:skills" ||
       id === "view:keepers" ||
       id === "view:insights" ||
+      id === "view:teams" ||
+      id.startsWith("view:team:") ||
       id.startsWith("view:keeper:") ||
       id.startsWith("view:workflow:")
     ) {
@@ -1085,6 +1105,9 @@ async function restoreWorkspaceSessions() {
           sid === "view:wfprs" ||
           sid === "view:skills" ||
           sid === "view:keepers" ||
+          sid === "view:insights" ||
+          sid === "view:teams" ||
+          (sid.startsWith("view:team:") && byId.has(sid.slice("view:team:".length))) ||
           sid.startsWith("view:keeper:") ||
           sid.startsWith("view:workflow:")
         ) {
@@ -1471,7 +1494,9 @@ async function closeWorkspace(i = state.activeWs) {
     !(await uiConfirm(
       `Close workspace "${w.name}" and kill its ${sessions.length} session${
         sessions.length === 1 ? "" : "s"
-      }? They are removed from clash, not moved to another workspace.`,
+      }? They are removed from clash, not moved to another workspace.${
+        teamBatchNote(sessions.map((sid) => byId.get(sid))) ? ` ${teamBatchNote(sessions.map((sid) => byId.get(sid)))}` : ""
+      }`,
       "Close and kill"
     ))
   )
@@ -1629,9 +1654,12 @@ function renderSidebar() {
     // workspace has claimed yet. Other workspaces' sessions live in
     // their own workspace (switch via chips / ⌘1-9 / search).
     const mine = managed.filter((s) => ws().sessions.includes(s.id));
-    // Keepers belong to clash rather than a workspace: unowned, they are
-    // listed in the KEEPERS section, never as UNASSIGNED.
-    const unassigned = managed.filter((s) => !s.keeper && !startedByKeeper(s, state.keeperViews) && sessionWorkspace(s.id) === -1);
+    // Keepers and the Insights analyst belong to clash rather than a
+    // workspace: unowned, they are listed in the KEEPERS section or on the
+    // Insights page (whose Open session claims one), never as UNASSIGNED.
+    const unassigned = managed.filter(
+      (s) => !s.keeper && !startedByKeeper(s, state.keeperViews) && s.started_by !== "insights" && sessionWorkspace(s.id) === -1
+    );
     renderStatusSections(list, mine);
     if (unassigned.length) {
       const header = document.createElement("div");
@@ -1761,6 +1789,8 @@ function sessionItem(s) {
     sub.appendChild(kb);
   }
   sub.appendChild(stLabel);
+  const mates = Number(s.teammates) || 0;
+  if (mates > 0) sub.appendChild(teamCountChip(s, mates));
   // Queued follow-ups: the whole point is to be visible while the session is
   // busy, which is exactly when you are looking at this list and not at the
   // terminal.
@@ -1864,6 +1894,7 @@ function sessionMenu(s, x, y) {
   showContextMenu(x, y, [
     { label: "Rename session…", icon: "pencil", action: () => startRename(s.id) },
     { label: "Details", icon: "info", action: () => showDetails(s.id) },
+    ...(s.team ? [{ label: "Open team", icon: "users", action: () => openTeamTab(s) }] : []),
     ...(s.source !== "Wild"
       ? [
           {
@@ -1906,6 +1937,7 @@ function sessionMenu(s, x, y) {
             label: "Stash (stop, keep resumable)",
             icon: "pause",
             action: async () => {
+              if ((await teamGuard(s, "stash")) === false) return;
               await invoke("stash_session", { sessionId: s.id }).catch(console.error);
               dropTerminal(s.id);
               refreshSessions();
@@ -1918,7 +1950,9 @@ function sessionMenu(s, x, y) {
       icon: "alert",
       danger: true,
       action: async () => {
-        if (!(await confirmKillSession(`Kill session "${displayName(s)}"?`))) return;
+        const guard = await teamGuard(s, "kill");
+        if (guard === false) return;
+        if (guard === null && !(await confirmKillSession(`Kill session "${displayName(s)}"?`))) return;
         await invoke("kill_session", { sessionId: s.id }).catch(console.error);
         dropTerminal(s.id);
         refreshSessions();
@@ -2160,6 +2194,7 @@ async function refreshSessionsOnce() {
     syncInbox();
     keepersTick();
     if (state.detailsFor) renderDetails();
+    syncTeamPolling();
     wfSyncAgentLiveness();
     wfDriveTurnEnds();
   } catch (e) {
@@ -2172,9 +2207,10 @@ async function refreshSessionsOnce() {
 /// already-pluralized noun phrase shown in the confirm dialog.
 async function massKill(ids, what) {
   if (!ids.length) return;
+  const teams = teamBatchNote(ids.map((id) => state.sessions.find((s) => s.id === id)).filter(Boolean));
   if (
     !(await uiConfirm(
-      `Kill ${ids.length} ${what}? This removes them from clash.`,
+      `Kill ${ids.length} ${what}? This removes them from clash.${teams ? ` ${teams}` : ""}`,
       "Kill all"
     ))
   )
@@ -2229,7 +2265,10 @@ async function reloadSession(sid) {
 /// without reloading if the user cancels the confirm.
 async function reloadSessionInteractive(s) {
   if (!s || s.source === "Wild") return;
+  const guard = await teamGuard(s, "reload");
+  if (guard === false) return;
   if (
+    guard === null &&
     isActivelyWorking(s) &&
     !(await uiConfirm(
       `"${displayName(s)}" is working right now. Reload anyway? The in-flight turn may be lost.`,
@@ -2257,9 +2296,9 @@ async function reloadAll(ids, what) {
     );
     return;
   }
-  const skipNote = skipped
-    ? ` ${skipped} working ${skipped === 1 ? "session is" : "sessions are"} left alone.`
-    : "";
+  const skipNote =
+    (skipped ? ` ${skipped} working ${skipped === 1 ? "session is" : "sessions are"} left alone.` : "") +
+    (teamBatchNote(todo) ? ` ${teamBatchNote(todo)}` : "");
   if (
     !(await uiConfirm(
       `Reload ${todo.length} ${what}? Each restarts on the latest agent binary, ` +
@@ -2530,6 +2569,7 @@ function tabContextMenu(ev, sid) {
       label: "Stash (stop, keep resumable)",
       icon: "pause",
       action: async () => {
+        if ((await teamGuard(state.sessions.find((x) => x.id === sid), "stash")) === false) return;
         await invoke("stash_session", { sessionId: sid }).catch(console.error);
         dropTerminal(sid);
         refreshSessions();
@@ -2542,7 +2582,9 @@ function tabContextMenu(ev, sid) {
       action: async () => {
         const s = state.sessions.find((x) => x.id === sid);
         const label = s ? displayName(s) : sid.slice(0, 8);
-        if (!(await confirmKillSession(`Kill session "${label}"?`))) return;
+        const guard = await teamGuard(s, "kill");
+        if (guard === false) return;
+        if (guard === null && !(await confirmKillSession(`Kill session "${label}"?`))) return;
         await invoke("kill_session", { sessionId: sid }).catch(console.error);
         dropTerminal(sid);
         refreshSessions();
@@ -2627,6 +2669,13 @@ function renderTabs() {
     };
 
     tab.appendChild(label);
+    if (s && Number(s.teammates) > 0) {
+      const team = document.createElement("span");
+      team.className = "tab-team";
+      team.innerHTML = `${svgIcon("users", 10)}${Number(s.teammates)}`;
+      team.title = `Leads a team of ${s.teammates} teammate${Number(s.teammates) === 1 ? "" : "s"}`;
+      tab.appendChild(team);
+    }
 
     // Reload (Claude tabs only): restart on the latest Claude, resuming the
     // conversation. Shells/browsers/views have nothing to resume.
@@ -3676,7 +3725,10 @@ function pushRemoteAppearance() {
 /// under our daemon, then open the terminal — same flow as the TUI's
 /// `a` on a wild row.
 async function adoptWild(s) {
+  const guard = await teamGuard(s, "takeover");
+  if (guard === false) return;
   if (
+    guard === null &&
     !(await uiConfirm(
       `Take over "${displayName(s)}"? The outside claude (PID ${s.wild_pid}) is killed and its conversation resumes here.`,
       "Take over"
@@ -3955,6 +4007,7 @@ async function openSession(sid, label, opts = {}) {
         cols: term.cols,
         rows: term.rows,
       });
+      if (s) noteTeamResume(s);
       // A resize sent before the attach finished was refused ("Not attached").
       invoke("resize_session", { sessionId: sid, cols: term.cols, rows: term.rows }).catch(() => {});
     } catch (e) {
@@ -4031,6 +4084,8 @@ async function resumeDeferred(sid) {
       cols: entry.term.cols,
       rows: entry.term.rows,
     });
+    const s = state.sessions.find((x) => x.id === sid);
+    if (s) noteTeamResume(s);
     invoke("resize_session", { sessionId: sid, cols: entry.term.cols, rows: entry.term.rows }).catch(() => {});
   } catch (e) {
     entry.term.writeln(`\x1b[31mFailed to resume: ${e}\x1b[0m`);
@@ -4052,6 +4107,7 @@ async function closeTab(sid) {
     // A deferred (not-yet-resumed) tab has no live process — it's already
     // stashed on disk, so just drop the placeholder.
     if (!entry.deferred) {
+      if ((await teamGuard(state.sessions.find((x) => x.id === sid), "stash")) === false) return;
       await invoke("stash_session", { sessionId: sid }).catch(console.error);
     }
     dropTerminal(sid);
@@ -4868,6 +4924,7 @@ function showDetails(sid) {
   state.detailsFor = sid;
   openDetailsPanel("Session");
   renderDetails();
+  syncTeamPolling();
 }
 
 /// Open the inspector (session details) as the layout presents it —
@@ -5213,6 +5270,7 @@ function renderDetails() {
       stEl.className = `status-label ${st.cls}`;
       stEl.textContent = `${st.icon} ${st.label}`;
     }
+    paintDetailsTeam(s);
     return;
   }
   detailsShellFor = s.id;
@@ -5242,6 +5300,7 @@ function renderDetails() {
       <button id="d-browser" title="Open its repository or PR in a browser">↗<span>Browser</span></button>
       <button id="d-ports" title="List the ports its processes listen on">⇆<span>Ports</span></button>
     </div>
+    <section class="ins-card team-card hidden" id="d-team"></section>
     <section class="ins-card">
       <h4>Summary</h4>
       <p class="ins-summary" id="d-kv-summary">${escapeHtml(s.summary || s.first_prompt || "—")}</p>
@@ -5263,6 +5322,7 @@ function renderDetails() {
   for (const el of body.querySelectorAll("[data-copy]")) {
     el.onclick = () => copyText(el.dataset.copy, el.dataset.what);
   }
+  paintDetailsTeam(s);
   $("d-browser").onclick = () => showBrowserOpenPicker(s);
   $("d-diff").onclick = () => openDiffTab(s);
   $("d-conv").onclick = () => openConversationTab(s);
@@ -7872,6 +7932,14 @@ function restoreWorkflowTab(key, saved) {
     openInsightsTab();
     return;
   }
+  if (key === "view:teams") {
+    openTeamsTab();
+    return;
+  }
+  if (key.startsWith("view:team:")) {
+    openTeamTab(state.sessions.find((s) => s.id === key.slice("view:team:".length)));
+    return;
+  }
   if (key === "view:machines") {
     openMachinesTab();
     return;
@@ -7951,6 +8019,7 @@ function loadKeepers() {
 function paintKeepers() {
   renderKeepersList();
   syncSidebarRail();
+  syncKeeperSettingsUi();
   for (const [id, e] of state.open) {
     if (id === "view:keepers") renderKeepersView(e.el);
     else if (id.startsWith("view:keeper:")) renderKeeperTab(e.el, id.slice("view:keeper:".length));
@@ -8021,8 +8090,8 @@ function renderKeepersList() {
     const off = document.createElement("div");
     off.className = "keepers-side-off hint";
     off.textContent = "Keepers are off — nothing is woken.";
-    off.title = "Turn them on in the overview (⊞)";
-    off.onclick = () => openKeepersTab();
+    off.title = "Turn them on in Settings › Keepers";
+    off.onclick = () => openSettings("keepers.enabled");
     out.appendChild(off);
   }
   for (const l of lines) {
@@ -8162,24 +8231,22 @@ function renderKeepersView(el) {
 
   const head = keeperEl("div", "keepers-head");
   head.appendChild(keeperEl("h4", "", `KEEPERS${views.length ? ` · ${views.length}` : ""}`));
-  const sw = keeperEl("label", "keeper-switch");
-  sw.title = "Off: nothing is woken and nothing is delivered; keepers and their calls stay.";
-  sw.innerHTML = `<input type="checkbox" ${settings.enabled ? "checked" : ""}/><span class="keeper-switch-track"></span><span>${settings.enabled ? "On" : "Off"}</span>`;
-  sw.querySelector("input").onchange = (e) => setKeeperSettings({ enabled: e.target.checked });
-  head.appendChild(sw);
-  const lim = keeperEl("label", "setting-row inline", "Calls a day");
-  lim.title = "Per keeper, unless its own limit says otherwise; calls past it are skipped.";
-  lim.appendChild(
-    keeperPresetSelect(DAILY_LIMITS.filter(Boolean), settings.dailyCalls, String, (n) => setKeeperSettings({ dailyCalls: n }))
+  head.appendChild(keeperEl("span", `keeper-pill ${settings.enabled ? "on" : "off"}`, settings.enabled ? "On" : "Off"));
+  head.appendChild(
+    keeperEl(
+      "span",
+      "keepers-head-facts",
+      settings.enabled
+        ? `${settings.dailyCalls} calls a day · ${settings.sleepAfter ? `sleeps after ${settings.sleepAfter} min idle` : "never sleeps"}`
+        : "Nothing is woken or delivered."
+    )
   );
-  head.appendChild(lim);
-  const sleep = keeperEl("label", "setting-row inline", "Sleep when idle for");
-  sleep.title = "An idle keeper is stashed after this long, unless its terminal is open; its next call resumes it.";
-  sleep.appendChild(
-    keeperPresetSelect(SLEEP_PRESETS, settings.sleepAfter, (m) => (m ? `${m} min` : "never"), (n) => setKeeperSettings({ sleepAfter: n }))
-  );
-  head.appendChild(sleep);
   head.appendChild(keeperEl("span", "spacer"));
+  const prefs = keeperEl("button", "act-btn", settings.enabled ? "Settings…" : "Turn on…");
+  prefs.type = "button";
+  prefs.title = "On or off, calls a day and when an idle keeper sleeps";
+  prefs.onclick = () => openSettings("keepers.enabled");
+  head.appendChild(prefs);
   const add = keeperEl("button", "primary", "＋ New keeper…");
   add.onclick = () => newKeeperFlow();
   head.appendChild(add);
@@ -8283,6 +8350,35 @@ async function setKeeperSettings(patch) {
   }
   syncKeepersView();
 }
+
+/// Settings › Keepers, from the cache paintKeepers repaints from.
+function syncKeeperSettingsUi() {
+  const s = state.keeperSettings;
+  if (!s) return;
+  $("set-keepers-enabled").checked = !!s.enabled;
+  const fill = (sel, values, current, fmt) => {
+    const all = values.includes(current) ? values : [...values, current].sort((a, b) => a - b);
+    const sig = all.join(",");
+    if (sel.dataset.values !== sig) {
+      sel.replaceChildren(...all.map((v) => new Option(fmt(v), String(v))));
+      sel.dataset.values = sig;
+    }
+    sel.value = String(current);
+  };
+  fill($("set-keepers-daily"), DAILY_LIMITS.filter(Boolean), s.dailyCalls, (n) => `${n} calls`);
+  fill($("set-keepers-sleep"), SLEEP_PRESETS, s.sleepAfter, (m) => (m ? `${m} min` : "Never"));
+  for (const id of ["set-keepers-daily", "set-keepers-sleep"]) $(id).closest(".setting-row").classList.toggle("setting-inactive", !s.enabled);
+  const n = (state.keeperViews || []).length;
+  $("set-keepers-count").textContent = n ? `${n} keeper${n === 1 ? "" : "s"}, their state and their calls today.` : "None yet: the keepers page creates one from a template.";
+  if (settingsOpen()) syncSettingsNavState();
+}
+$("set-keepers-enabled").addEventListener("change", () => setKeeperSettings({ enabled: $("set-keepers-enabled").checked }));
+$("set-keepers-daily").addEventListener("change", () => setKeeperSettings({ dailyCalls: Number($("set-keepers-daily").value) }));
+$("set-keepers-sleep").addEventListener("change", () => setKeeperSettings({ sleepAfter: Number($("set-keepers-sleep").value) }));
+$("set-keepers-open").onclick = () => {
+  closeSettings();
+  openKeepersTab();
+};
 
 /// Save a keeper changed in place (a toggled wake, a new output), keeping
 /// everything else as it is.
@@ -8738,7 +8834,7 @@ function keeperHookRow(card, settings) {
   row.className = "keeper-hook";
   const text = document.createElement("span");
   text.className = "hint";
-  text.textContent = settings.remoteOn ? "Webhook: …" : "Webhook: turn on Settings → Remote to receive it";
+  text.textContent = settings.remoteOn ? "Webhook: …" : "Webhook: needs the remote page, which is off";
   row.appendChild(text);
   const btn = (label, title, fn) => {
     const b = document.createElement("button");
@@ -8757,7 +8853,10 @@ function keeperHookRow(card, settings) {
     })
     .catch(() => {});
   btn("Copy address", "The URL to POST to", async () => {
-    if (!url) return flashToast("The remote server is off — Settings → Remote");
+    if (!url)
+      return flashActionToast("The remote page is off, so the webhook has no address", [
+        { label: "Turn it on…", run: () => openSettings("remote.enabled") },
+      ]);
     copyText(url);
     flashToast("Webhook address copied");
   });
@@ -9517,7 +9616,7 @@ function wakeEditor(d, remove, repaint, settings = {}, skills = {}) {
     const trackers = settings.trackers || [];
     const names = { linear: "Linear", jira: "Jira" };
     if (!trackers.length) {
-      line.appendChild(keeperEl("span", "keeper-error-inline", "No tracker is set up — Settings → Trackers & sharing"));
+      line.appendChild(keeperEl("span", "keeper-error-inline", "No tracker is set up — Settings › Trackers"));
     } else {
       if (!trackers.includes(d.tracker)) d.tracker = trackers[0];
       sel(trackers.map((t) => [t, names[t] || t]), d.tracker, (v) => (d.tracker = v));
@@ -9550,7 +9649,7 @@ function wakeEditor(d, remove, repaint, settings = {}, skills = {}) {
       "Only sessions working under this folder"
     );
   } else {
-    line.appendChild(keeperEl("span", "hint", settings.remoteOn ? "a signed POST to its address — on its page once saved" : "needs Settings → Remote on to be reachable"));
+    line.appendChild(keeperEl("span", "hint", settings.remoteOn ? "a signed POST to its address — on its page once saved" : "needs the remote page on (Settings › Remote access) to be reachable"));
   }
   const on = keeperEl("label", "keeper-switch mini");
   on.title = "On / off";
@@ -10240,6 +10339,7 @@ function inboxRows() {
     unread: state.unread,
     wfUnread: state.wfUnread,
     insights: state.insightsNew || null,
+    teams: teamNeeds(),
   });
 }
 
@@ -10318,10 +10418,13 @@ function inboxRowButtons(r, snoozed) {
       );
     } else if (act === "stash") {
       add("Stash", "Stop this session and keep it resumable", async () => {
+        if ((await teamGuard(sess, "stash")) === false) return;
         await invoke("stash_session", { sessionId: sess.id }).catch(console.error);
         dropTerminal(sess.id);
         refreshSessions();
       });
+    } else if (act === "open-team") {
+      add("Open team", "Its teammates, tasks and messages", () => openTeamTab(sess));
     } else if (act === "reload") {
       add("Reload", "Restart this session on the latest agent binary", () =>
         reloadSessionInteractive(sess || { id: r.sessionId })
@@ -10533,14 +10636,1150 @@ function syncInbox() {
   if (entry) renderInbox(entry.el);
 }
 
+// ── Teams ─────────────────────────────────────────────────────────────
+// Claude Code agent teams (docs/teams.md): the presets and their editor, the
+// start dialog, a running team's tab and Inspector card, and the question
+// before an action ends a lead's teammates. The model is teams.js.
+
+const TEAM_POLL_MS = 2000;
+/// A lead nobody is looking at is read this often, for the inbox.
+const TEAM_BACKGROUND_MS = 15000;
+/// A template tile's icon (svgIcon names): glyphs render at a font's whim.
+const TEAM_ICONS = { "feature-crew": "users", "debug-squad": "search", "review-panel": "eye" };
+/// Messages a team tab shows before "Show earlier".
+const TEAM_TIMELINE_TAIL = 60;
+
+let teamsLoading = null;
+let teamTimer = null;
+/// Live views by lead session id: `{ live, at, tried, error }`; `live` is
+/// null while the lead leads no team.
+const teamLive = new Map();
+
+function teamsOn() {
+  return !!(state.teamsSettings && state.teamsSettings.enabled);
+}
+
+function teamPresetList() {
+  return (state.teamPresets || []).map(teamPresetRow);
+}
+
+/// Settings, presets and (once) the templates. One load at a time.
+function loadTeams() {
+  if (teamsLoading) return teamsLoading;
+  teamsLoading = (async () => {
+    try {
+      const [settings, presets] = await Promise.all([invoke("teams_settings"), invoke("team_presets")]);
+      state.teamsSettings = settings;
+      state.teamPresets = presets;
+      state.teamsError = "";
+      if (!state.teamTemplates) state.teamTemplates = await invoke("team_templates");
+    } catch (e) {
+      state.teamsError = `${e}`;
+    }
+  })().finally(() => {
+    teamsLoading = null;
+  });
+  return teamsLoading;
+}
+
+async function syncTeams() {
+  await loadTeams();
+  paintTeams();
+}
+
+/// Repaint what shows the presets and the switch.
+function paintTeams() {
+  syncTeamsSettingsUi();
+  const entry = state.open.get("view:teams");
+  if (entry) renderTeamsPage(entry.el);
+  syncTeamPolling();
+}
+
+async function setTeamsEnabled(on) {
+  try {
+    await invoke("set_teams_enabled", { enabled: on });
+  } catch (e) {
+    uiAlert(`Agent teams: ${e}`);
+  }
+  await syncTeams();
+}
+
+// Settings › Claude Code › Experimental and Settings › Teams.
+function syncTeamsSettingsUi() {
+  const cfg = state.teamsSettings;
+  if (!cfg) return;
+  const on = !!cfg.enabled;
+  $("set-teams-enabled").checked = on;
+  const warn = teamsDetectedWarning(cfg.detected);
+  $("set-teams-detected").textContent = warn;
+  $("set-teams-detected").classList.toggle("hidden", !warn);
+  $("set-teams-state").textContent = on
+    ? "On. Start a team from a preset, or from the New tab menu."
+    : "Off. Turn them on in Claude Code settings.";
+  const box = $("set-teams-presets");
+  box.replaceChildren();
+  const rows = teamPresetList();
+  const add = (label, hint, button, run) => {
+    const row = keeperEl("div", "setting-row inline");
+    const act = keeperEl("span", "setting-actions");
+    const b = keeperEl("button", "act-btn small", button);
+    b.type = "button";
+    b.disabled = !on;
+    b.onclick = () => {
+      closeSettings();
+      run();
+    };
+    act.appendChild(b);
+    row.append(keeperEl("span", "setting-label", label), keeperEl("span", "setting-hint", hint), act);
+    row.classList.toggle("setting-inactive", !on);
+    box.appendChild(row);
+  };
+  if (!rows.length) add("No presets yet", "Start from a template, or adopt the role files a project already has.", "New team…", newTeamFlow);
+  for (const r of rows) add(r.preset.name || r.preset.id, `${teamPresetSummary(r.preset)} · ${r.label}`, "Edit…", () => editTeamFlow(r.preset));
+  if (settingsOpen()) syncSettingsNavState();
+}
+$("set-teams-enabled").addEventListener("change", () => setTeamsEnabled($("set-teams-enabled").checked));
+$("set-teams-goto").onclick = () => openSettings("teams.enabled");
+$("set-teams-open").onclick = () => {
+  closeSettings();
+  openTeamsTab();
+};
+
+// ── The Teams page ──
+
+function openTeamsTab() {
+  openViewTab("view:teams", "⚇ Teams", (el) => {
+    el.classList.add("teams-view");
+    el._teams = null;
+    el._teamsSig = null;
+    renderTeamsPage(el);
+    syncTeams();
+  });
+}
+
+function teamButton(label, cls, title, run) {
+  const b = keeperEl("button", `act-btn${cls ? ` ${cls}` : ""}`, label);
+  b.type = "button";
+  if (title) b.title = title;
+  b.onclick = (ev) => {
+    ev.stopPropagation();
+    run(b, ev);
+  };
+  return b;
+}
+
+/// The header, built once and kept on the element; the body it repaints.
+function buildTeamsShell(el) {
+  el.innerHTML = "";
+  const head = keeperEl("div", "ins-head");
+  const top = keeperEl("div", "ins-head-top");
+  const pill = keeperEl("span", "keeper-pill hidden");
+  const settings = teamButton("Settings…", "", "Agent teams, and where Claude Code's own settings already set them", () => openSettings("teams"));
+  const adopt = teamButton("Adopt…", "", "Make a preset from the role files a project already has (.claude/agents/)", () => adoptTeamFlow());
+  const add = teamButton("＋ New team…", "primary", "Start from a template, or from nothing", () => newTeamFlow());
+  top.append(keeperEl("h2", "", "Teams"), pill, keeperEl("span", "spacer"), settings, adopt, add);
+  const intro = keeperEl(
+    "p",
+    "ins-intro",
+    "A team is one Claude Code session — the lead — that starts teammates, hands them tasks from a shared list and talks with them. A preset names the roles; clash writes them for Claude Code and starts the lead with teams on for that session only."
+  );
+  head.append(top, intro);
+  const body = keeperEl("div", "teams-body");
+  el.append(head, body);
+  return { pill, adopt, add, intro, body };
+}
+
+/// Running sessions that lead a team, or were started as one's lead.
+function teamLeads() {
+  return state.sessions.filter((s) => s.is_running && ((Number(s.teammates) || 0) > 0 || s.team));
+}
+
+function renderTeamsPage(el) {
+  if (!el._teams) el._teams = buildTeamsShell(el);
+  const sh = el._teams;
+  const cfg = state.teamsSettings;
+  const on = teamsOn();
+  sh.pill.textContent = on ? "On" : "Off";
+  sh.pill.className = `keeper-pill ${on ? "on" : "off"}${cfg ? "" : " hidden"}`;
+  // Off, the state card's "Turn them on" is the page's one action.
+  for (const b of [sh.adopt, sh.add]) b.classList.toggle("hidden", !!cfg && !on);
+  sh.intro.classList.toggle("hidden", !!cfg && !on);
+  const leads = teamLeads().map((s) => [s.id, displayName(s), s.teammates, s.status, (teamLive.get(s.id) || {}).live]);
+  const sig = JSON.stringify([cfg, state.teamPresets, state.teamTemplates, state.teamsError, leads]);
+  if (sig === el._teamsSig) return;
+  el._teamsSig = sig;
+  const body = sh.body;
+  body.replaceChildren();
+  if (!cfg) {
+    if (state.teamsError) {
+      body.appendChild(
+        teamsStateCard("alert", "Teams could not be loaded", state.teamsError, teamButton("Retry", "", "", (b) => busyButton(b, syncTeams)))
+      );
+    } else body.appendChild(keeperEl("p", "teams-loading", "Loading presets…"));
+    return;
+  }
+  if (!on) {
+    const card = teamsStateCard(
+      "users",
+      "Agent teams are off",
+      "Agent teams are an experimental Claude Code feature. Every teammate is a full Claude Code session, so a team costs several times one session — keep teams small and give each teammate its own files.",
+      teamButton("Turn them on", "primary", "Settings › Claude Code › Experimental", () => openSettings("teams.enabled"))
+    );
+    const where = teamButton("Settings › Claude Code › Experimental", "", "Open the agent teams switch", () => openSettings("teams.enabled"));
+    where.className = "teams-state-where";
+    card.appendChild(where);
+    body.appendChild(card);
+    return;
+  }
+  const running = teamLeads();
+  if (running.length) {
+    const sec = teamsSection(body, "Running", `${running.length} lead${running.length === 1 ? "" : "s"}`);
+    for (const s of running) sec.appendChild(teamRunRow(s));
+  }
+  const rows = teamPresetList();
+  if (rows.length) {
+    const sec = teamsSection(body, "Presets", `${rows.length}`);
+    const grid = keeperEl("div", "teams-grid");
+    for (const r of rows) grid.appendChild(teamPresetCard(r));
+    sec.appendChild(grid);
+  }
+  const tpl = teamsSection(body, rows.length ? "Start from a template" : "No team presets yet", "");
+  if (!rows.length) tpl.appendChild(keeperEl("p", "teams-section-hint", "Pick a template to start from. Every part of it can be changed before it is saved."));
+  tpl.appendChild(teamTemplateGrid((pick) => startTeamDraft(pick)));
+}
+
+function teamsStateCard(icon, title, text, button) {
+  const card = keeperEl("div", "teams-state");
+  const glyph = keeperEl("div", "teams-state-glyph");
+  glyph.innerHTML = svgIcon(icon, 22);
+  card.append(glyph, keeperEl("h3", "", title), keeperEl("p", "", text), button);
+  return card;
+}
+
+function teamsSection(parent, title, count) {
+  const sec = keeperEl("section", "teams-section");
+  const head = keeperEl("div", "teams-section-head");
+  head.appendChild(keeperEl("h3", "", title));
+  if (count) head.appendChild(keeperEl("span", "teams-section-count", count));
+  sec.appendChild(head);
+  parent.appendChild(sec);
+  return sec;
+}
+
+function teamRunRow(s) {
+  const row = keeperEl("div", "teams-run");
+  row.appendChild(keeperEl("span", `status-ring ${statusClass(s)}`));
+  const text = keeperEl("div", "teams-run-text");
+  const got = teamLive.get(s.id);
+  const n = Number(s.teammates) || 0;
+  const line = got && got.live ? teamSummary(got.live).line : n ? `${n} teammate${n === 1 ? "" : "s"}` : "No teammates yet";
+  text.append(keeperEl("span", "teams-run-name", displayName(s)), keeperEl("span", "teams-run-line", line));
+  row.append(
+    text,
+    teamButton("Open session", "small", "The lead's terminal: teammates live inside it", () => openSession(s.id)),
+    teamButton("Open team", "small", "Its teammates, tasks and messages", () => openTeamTab(s))
+  );
+  return row;
+}
+
+function teamColorClass(color) {
+  return TEAM_COLORS.includes(color) ? `team-c-${color}` : "team-c-none";
+}
+
+function teamRoleChips(roles) {
+  const box = keeperEl("div", "team-roles");
+  for (const role of roles || []) {
+    const c = keeperEl("span", `team-role-chip ${teamColorClass(role.color)}`);
+    c.append(keeperEl("i", "team-dot"), document.createTextNode(role.name));
+    c.title = role.description || "";
+    box.appendChild(c);
+  }
+  return box;
+}
+
+const TEAM_INSTALL_TITLES = {
+  "not-installed": "Write the role files for Claude Code now — starting the team writes them too",
+  outdated: "The preset changed since its role files were written",
+  edited: "A role file was edited outside clash: you choose what to keep",
+};
+
+function teamPresetCard(r) {
+  const p = r.preset;
+  const card = keeperEl("article", "team-preset");
+  const head = keeperEl("div", "team-preset-head");
+  head.append(keeperEl("h4", "", p.name || p.id), keeperEl("span", `team-state ${r.tone}`, r.label));
+  card.appendChild(head);
+  card.appendChild(keeperEl("p", "team-preset-about", p.about || "No description."));
+  card.appendChild(teamRoleChips(p.roles));
+  const facts = [teamPresetSummary(p)];
+  const prompts = (p.prompts || []).length;
+  if (prompts) facts.push(`${prompts} prompt${prompts === 1 ? "" : "s"}`);
+  if (Object.keys(p.gate || {}).length) facts.push("checks finished tasks");
+  if (p.localOnly) facts.push("kept out of commits");
+  card.appendChild(keeperEl("p", "team-preset-facts", facts.join(" · ")));
+  const acts = keeperEl("div", "team-preset-actions");
+  acts.appendChild(teamButton("Start team…", "primary small", "Choose the prompt and the folder, then start the lead", () => startTeamFlow(p.id)));
+  if (r.action) acts.appendChild(teamButton(r.action, "small", TEAM_INSTALL_TITLES[r.state], (b) => busyButton(b, () => installTeam(p))));
+  acts.appendChild(teamButton("Edit…", "small", "Roles, prompts and where the role files go", () => editTeamFlow(p)));
+  acts.appendChild(keeperEl("span", "spacer"));
+  const more = teamButton("", "small icon-only", "More", (b) => {
+    const at = b.getBoundingClientRect();
+    showContextMenu(at.left, at.bottom + 4, [
+      { label: "Duplicate…", icon: "copy", action: () => editTeamFlow({ ...p, id: "", name: `${p.name || p.id} copy` }, { isNew: true }) },
+      ...(r.state === "not-installed"
+        ? []
+        : [{ label: "Uninstall roles…", icon: "minus", action: () => uninstallTeam(p) }]),
+      null,
+      { label: "Delete preset…", icon: "x", danger: true, action: () => deleteTeam(p) },
+    ]);
+  });
+  more.innerHTML = svgIcon("kebab", 14);
+  more.setAttribute("aria-label", "More");
+  acts.appendChild(more);
+  card.appendChild(acts);
+  return card;
+}
+
+/// The template tiles, a blank team and Adopt; `pick` gets the template,
+/// `"blank"` or `"adopt"`.
+function teamTemplateGrid(pick) {
+  const grid = keeperEl("div", "keeper-tpl-grid teams-tpl-grid");
+  const tile = (icon, name, detail, value) => {
+    const b = keeperEl("button", "keeper-tpl");
+    b.type = "button";
+    const glyph = keeperEl("span", "keeper-tpl-glyph");
+    glyph.innerHTML = svgIcon(icon, 15);
+    b.appendChild(glyph);
+    const text = keeperEl("span", "keeper-tpl-text");
+    text.append(keeperEl("span", "keeper-tpl-name", name), keeperEl("span", "keeper-tpl-detail", detail));
+    b.appendChild(text);
+    b.onclick = () => pick(value);
+    grid.appendChild(b);
+  };
+  for (const t of state.teamTemplates || []) {
+    const n = (t.roles || []).length;
+    tile(TEAM_ICONS[t.id] || "users", t.name, `${t.about} ${n} role${n === 1 ? "" : "s"}: ${(t.roles || []).map((x) => x.name).join(", ")}.`, t);
+  }
+  tile("plus", "Blank team", "One role to start from; add the others yourself.", "blank");
+  tile("download", "Adopt from a project", "Turn the agent files a project already has in .claude/agents/ into a preset.", "adopt");
+  return grid;
+}
+
+function startTeamDraft(pick) {
+  if (!pick) return;
+  if (pick === "adopt") return adoptTeamFlow();
+  editTeamFlow(pick === "blank" ? { name: "", roles: [] } : pick, { isNew: true });
+}
+
+function newTeamFlow() {
+  if (!teamsOn()) return openSettings("teams.enabled");
+  const d = keeperDialog("New team", false);
+  d.box.classList.add("keeper-picker");
+  d.save.remove();
+  d.body.appendChild(keeperEl("p", "keeper-picker-intro", "Start from a template — every part of it can be changed in the next step."));
+  const grid = teamTemplateGrid((pick) => {
+    d.close();
+    startTeamDraft(pick);
+  });
+  d.body.appendChild(grid);
+  setTimeout(() => grid.firstChild && grid.firstChild.focus(), 0);
+}
+
+async function adoptTeamFlow() {
+  const project = await uiPathPrompt(
+    "Adopt the role files of which project? clash reads its .claude/agents/ folder and makes a preset you can edit before saving.",
+    state.settings.defaultCwd || ""
+  );
+  if (!project || !project.trim()) return;
+  let got;
+  try {
+    got = await invoke("team_adopt", { project: project.trim() });
+  } catch (e) {
+    return uiAlert(`Adopt: ${e}`);
+  }
+  if (!(got.preset.roles || []).length) return uiAlert(`There are no agent files in ${project.trim()}/.claude/agents/ to adopt.`);
+  editTeamFlow(got.preset, { isNew: true, notes: got.notes });
+}
+
+/// Install or update a preset's role files; an edited file asks first.
+async function installTeam(p) {
+  try {
+    let rep = await invoke("team_install", { id: p.id, overwriteEdited: null });
+    if (rep.needsDecision) {
+      const names = rep.edited.map((f) => f.split("/").pop());
+      const pick = await uiChoice({
+        message: `${names.length === 1 ? "A role file was" : `${names.length} role files were`} edited outside clash`,
+        detail: `${names.join(", ")}. Keep your edits and update the other files, or overwrite them with ${p.name || p.id}'s roles?`,
+        choices: [
+          { label: "Keep my edits", value: "keep", primary: true },
+          { label: "Overwrite", value: "overwrite", danger: true },
+        ],
+      });
+      if (!pick) return;
+      rep = await invoke("team_install", { id: p.id, overwriteEdited: pick === "overwrite" });
+    }
+    const kept = rep.kept.length ? `, ${rep.kept.length} kept as you edited ${rep.kept.length === 1 ? "it" : "them"}` : "";
+    flashToast(`${p.name || p.id}: ${rep.written.length} role file${rep.written.length === 1 ? "" : "s"} written${kept}`);
+  } catch (e) {
+    uiAlert(`Install ${p.name || p.id}: ${e}`);
+  }
+  await syncTeams();
+}
+
+async function uninstallTeam(p) {
+  if (!(await uiConfirm(`Remove ${p.name || p.id}'s role files? Files edited since clash wrote them are kept; the preset stays.`, "Uninstall"))) return;
+  try {
+    const rep = await invoke("team_uninstall", { id: p.id });
+    flashToast(`${p.name || p.id}: ${rep.removed.length} removed${rep.kept.length ? `, ${rep.kept.length} edited file${rep.kept.length === 1 ? "" : "s"} kept` : ""}`);
+  } catch (e) {
+    uiAlert(`Uninstall ${p.name || p.id}: ${e}`);
+  }
+  await syncTeams();
+}
+
+async function deleteTeam(p) {
+  if (!(await uiConfirm(`Delete the ${p.name || p.id} preset? Its role files go too, except those edited since clash wrote them.`, "Delete"))) return;
+  try {
+    await invoke("team_preset_delete", { id: p.id });
+    flashToast(`${p.name || p.id} deleted`);
+  } catch (e) {
+    uiAlert(`Delete ${p.name || p.id}: ${e}`);
+  }
+  await syncTeams();
+}
+
+// ── The editor ──
+
+function teamInput(value, placeholder, opts = {}) {
+  const i = document.createElement(opts.multiline ? "textarea" : "input");
+  if (!opts.multiline) i.type = "text";
+  else i.rows = opts.rows || 3;
+  i.value = value || "";
+  i.placeholder = placeholder || "";
+  i.spellcheck = !!opts.spell;
+  return i;
+}
+
+function teamSelect(options, value) {
+  const sel = document.createElement("select");
+  for (const o of options) sel.appendChild(new Option(o.label, o.value, false, o.value === value));
+  sel.value = value || "";
+  return sel;
+}
+
+/// The preset editor: who the team is, where its role files go, its roles
+/// and the prompts a start offers. Saves through `team_preset_save`.
+function editTeamFlow(source, opts = {}) {
+  const isNew = !!opts.isNew;
+  const taken = teamPresetList()
+    .map((r) => r.preset.id)
+    .filter((id) => isNew || id !== source.id);
+  const draft = teamPresetDraft(source, { project: state.settings.defaultCwd || "", taken });
+  let idTouched = !isNew;
+  const d = keeperDialog(isNew ? "New team" : `Edit ${draft.name || draft.id}`);
+  d.box.classList.add("team-editor");
+  d.save.textContent = isNew ? "Create" : "Save";
+  // Field problems by key (teamDraftProblems); repainted lists re-mark theirs.
+  let problems = {};
+  const marks = new Map();
+  const mark = (key, control, parent) => {
+    const err = keeperEl("span", "team-field-error hidden");
+    parent.appendChild(err);
+    marks.set(key, { control, err });
+    paintMark(key);
+  };
+  const paintMark = (key) => {
+    const m = marks.get(key);
+    if (!m || !m.control.isConnected) return;
+    const msg = problems[key] || "";
+    m.control.classList.toggle("invalid", !!msg);
+    m.err.textContent = msg;
+    m.err.classList.toggle("hidden", !msg);
+  };
+
+  if (opts.notes && opts.notes.length) {
+    const note = keeperEl("div", "setting-callout warn team-adopt-notes");
+    note.appendChild(keeperEl("b", "", "Not carried over"));
+    const ul = keeperEl("ul");
+    for (const n of opts.notes) ul.appendChild(keeperEl("li", "", n));
+    note.appendChild(ul);
+    d.body.appendChild(note);
+  }
+
+  const who = keeperSection(d.body, "The team", "the name the lead and the Teams page show");
+  const name = keeperField(who, "Name", teamInput(draft.name, "Feature crew", { spell: true }));
+  mark("name", name, name.parentNode);
+  const id = keeperField(who, "ID", teamInput(draft.id, "feature-crew"), "Role files are named after it (<id>-<role>.md). Fixed once saved.");
+  id.disabled = !isNew;
+  mark("id", id, id.parentNode);
+  name.oninput = () => {
+    draft.name = name.value;
+    if (!idTouched) {
+      const base = teamSlug(name.value) || "team";
+      let next = base;
+      for (let i = 2; taken.includes(next); i++) next = `${base}-${i}`.slice(0, 40);
+      id.value = draft.id = next;
+    }
+  };
+  id.oninput = () => {
+    idTouched = true;
+    draft.id = id.value.trim();
+  };
+  const about = keeperField(who, "What it is for", teamInput(draft.about, "one line, e.g. “Implementers split by area, and a reviewer”", { spell: true }));
+  about.oninput = () => (draft.about = about.value);
+
+  const where = keeperSection(d.body, "Where its roles go", "Claude Code reads them from a project's .claude/agents/, or from your own ~/.claude/agents/");
+  const scopeSlot = keeperEl("div");
+  const projectSlot = keeperEl("div", "team-project");
+  where.append(scopeSlot, projectSlot);
+  const paintWhere = () => {
+    scopeSlot.replaceChildren();
+    keeperField(
+      scopeSlot,
+      "Scope",
+      keeperSegmented(
+        [
+          { id: "project", label: "One project", title: "<project>/.claude/agents/ — the roles exist in that repository only" },
+          { id: "user", label: "Every project", title: "~/.claude/agents/ — the roles exist wherever you run Claude Code" },
+        ],
+        draft.scope,
+        (v) => {
+          draft.scope = v;
+          paintWhere();
+        }
+      )
+    );
+    projectSlot.replaceChildren();
+    if (draft.scope === "user") {
+      projectSlot.appendChild(keeperEl("p", "hint", "A start asks for the folder the lead works in."));
+      return;
+    }
+    const rowEl = keeperEl("div", "input-with-btn");
+    const project = teamInput(draft.project, "/path/to/the/repository");
+    project.oninput = () => (draft.project = project.value);
+    const browse = keeperEl("button", "icon-btn");
+    browse.type = "button";
+    browse.title = "Choose a folder";
+    browse.innerHTML = svgIcon("folder", 14);
+    browse.onclick = async () => {
+      const picked = await pickDirectory(project.value, "The project the roles belong to");
+      if (picked) project.value = draft.project = picked;
+    };
+    rowEl.append(project, browse);
+    keeperField(projectSlot, "Project", rowEl, "Also where a start runs the lead, unless you choose another folder.");
+    mark("project", project, rowEl.parentNode);
+    const local = keeperEl("label", "team-check");
+    const cb = document.createElement("input");
+    cb.type = "checkbox";
+    cb.checked = draft.localOnly;
+    cb.onchange = () => (draft.localOnly = cb.checked);
+    local.append(cb, document.createTextNode(" Keep the role files out of commits (listed in .git/info/exclude)"));
+    projectSlot.appendChild(local);
+  };
+  paintWhere();
+
+  const rolesSec = keeperSection(d.body, "Roles", "");
+  const rolesHint = rolesSec.querySelector(".keeper-form-head");
+  const rolesCount = keeperEl("span", "hint");
+  rolesHint.appendChild(rolesCount);
+  const rolesList = keeperEl("div", "team-role-list");
+  const rolesErr = keeperEl("span", "team-field-error hidden");
+  const addRole = teamButton("＋ Add role", "small", "", () => {
+    draft.roles.push(teamEmptyRole(draft.roles.length + 1));
+    open.add(draft.roles.length - 1);
+    paintRoles();
+    const last = rolesList.lastChild && rolesList.lastChild.querySelector("input");
+    if (last) last.focus();
+  });
+  rolesSec.append(rolesList, rolesErr, addRole);
+  marks.set("roles", { control: rolesList, err: rolesErr });
+  // Which role cards are expanded: a new team's first, else none.
+  const open = new Set(isNew ? [0] : []);
+  const paintRoles = () => {
+    rolesList.replaceChildren();
+    draft.roles.forEach((role, i) => rolesList.appendChild(teamRoleEditor(role, i)));
+    const n = draft.roles.length;
+    rolesCount.textContent = `${n} of 10 · teams of 3–5 work best; each teammate is a full session`;
+    addRole.disabled = n >= 10;
+    for (const key of marks.keys()) paintMark(key);
+  };
+  const teamRoleEditor = (role, i) => {
+    const card = keeperEl("div", `team-role-edit ${teamColorClass(role.color)}${open.has(i) ? " open" : ""}`);
+    const head = keeperEl("button", "team-role-head");
+    head.type = "button";
+    head.setAttribute("aria-expanded", String(open.has(i)));
+    const label = keeperEl("span", "team-role-label");
+    const preview = () => {
+      label.replaceChildren(
+        keeperEl("i", "team-dot"),
+        keeperEl("b", "", role.name || `role ${i + 1}`),
+        keeperEl("span", "team-role-desc", role.description || "no description yet")
+      );
+      const model = TEAM_MODELS.find((m) => m.value === role.model);
+      if (role.model) label.appendChild(keeperEl("span", "team-role-model", model ? model.label : role.model));
+    };
+    preview();
+    const chev = keeperEl("span", "team-role-chev");
+    chev.innerHTML = svgIcon("chevron", 12);
+    head.append(label, chev);
+    head.onclick = () => {
+      if (open.has(i)) open.delete(i);
+      else open.add(i);
+      paintRoles();
+    };
+    const remove = teamButton("", "small icon-only danger", "Remove this role", () => {
+      draft.roles.splice(i, 1);
+      delete draft.gate[role.name];
+      const next = new Set([...open].filter((x) => x !== i).map((x) => (x > i ? x - 1 : x)));
+      open.clear();
+      next.forEach((x) => open.add(x));
+      paintRoles();
+    });
+    remove.innerHTML = svgIcon("x", 12);
+    remove.disabled = draft.roles.length <= 1;
+    const bar = keeperEl("div", "team-role-bar");
+    bar.append(head, remove);
+    card.appendChild(bar);
+    if (!open.has(i)) return card;
+
+    const body = keeperEl("div", "team-role-body");
+    const two = keeperEl("div", "team-two");
+    const nameIn = keeperField(two, "Name", teamInput(role.name, "backend"), "Lowercase letters, digits and dashes.");
+    mark(`roles.${i}.name`, nameIn, nameIn.parentNode);
+    nameIn.oninput = () => {
+      const was = role.name;
+      role.name = nameIn.value.trim();
+      if (draft.gate[was] !== undefined) {
+        draft.gate[role.name] = draft.gate[was];
+        delete draft.gate[was];
+      }
+      preview();
+    };
+    const swatches = keeperEl("div", "team-swatches");
+    for (const c of TEAM_COLORS) {
+      const s = keeperEl("button", `team-swatch ${teamColorClass(c)}${role.color === c ? " on" : ""}`);
+      s.type = "button";
+      s.title = c;
+      s.setAttribute("aria-label", c);
+      s.onclick = () => {
+        role.color = c;
+        for (const x of swatches.children) x.classList.toggle("on", x === s);
+        card.className = `team-role-edit ${teamColorClass(c)} open`;
+      };
+      swatches.appendChild(s);
+    }
+    keeperField(two, "Colour", swatches, "Its colour in the lead's terminal.");
+    body.appendChild(two);
+    const desc = keeperField(body, "What it does", teamInput(role.description, "Implements the server and core side of a change.", { spell: true }), "One line. Claude Code shows it, and the lead reads it to decide what to hand this teammate.");
+    mark(`roles.${i}.description`, desc, desc.parentNode);
+    desc.oninput = () => {
+      role.description = desc.value;
+      preview();
+    };
+    const three = keeperEl("div", "team-two");
+    const model = keeperField(three, "Model", teamSelect(TEAM_MODELS, role.model));
+    model.onchange = () => {
+      role.model = model.value;
+      preview();
+    };
+    const effort = keeperField(three, "Effort", teamSelect(TEAM_EFFORTS.map((e) => ({ value: e, label: e ? e[0].toUpperCase() + e.slice(1) : "Default" })), role.effort));
+    effort.onchange = () => (role.effort = effort.value);
+    body.appendChild(three);
+    const owns = keeperField(body, "Files it owns", teamInput(teamListText(role.owns, { lines: true }), "src/server/**\nmigrations/", { multiline: true, rows: 3 }), "One per line — paths, globs or a sentence. Teammates share a checkout, so give each its own files.");
+    owns.oninput = () => (role.owns = teamList(owns.value, { lines: true }));
+    const instr = keeperField(body, "Instructions", teamInput(role.instructions, "You are **backend**, an implementer on this team. …", { multiline: true, rows: 5, spell: true }), "What the teammate is told: the role file's body, in markdown.");
+    instr.oninput = () => (role.instructions = instr.value);
+    const four = keeperEl("div", "team-two");
+    const tools = keeperField(four, "Tools", teamInput(teamListText(role.tools), "every tool the lead has"), "Comma-separated. Empty allows every tool.");
+    tools.oninput = () => (role.tools = teamList(tools.value));
+    const denied = keeperField(four, "Never these tools", teamInput(teamListText(role.disallowedTools), "e.g. WebFetch"), "Comma-separated.");
+    denied.oninput = () => (role.disallowedTools = teamList(denied.value));
+    body.appendChild(four);
+    const gate = keeperField(body, "Check before a task counts as done", teamInput(draft.gate[role.name] || "", "e.g. cargo test"), "Optional. Runs when this teammate completes a task; a failing command keeps the task open and sends it the output.");
+    gate.oninput = () => (draft.gate[role.name] = gate.value);
+    card.appendChild(body);
+    return card;
+  };
+  paintRoles();
+
+  const promptsSec = keeperSection(d.body, "Prompts", "what the lead is asked at a start; clash adds the line naming each role");
+  const promptList = keeperEl("div", "team-prompt-list");
+  const addPrompt = teamButton("＋ Add prompt", "small", "", () => {
+    draft.prompts.push({ id: "", label: "", text: "" });
+    paintPrompts();
+    const last = promptList.lastChild && promptList.lastChild.querySelector("input");
+    if (last) last.focus();
+  });
+  promptsSec.append(promptList, addPrompt);
+  const paintPrompts = () => {
+    promptList.replaceChildren();
+    if (!draft.prompts.length) promptList.appendChild(keeperEl("p", "hint", "None: a start asks the lead to create the team, and you can write the task in the start dialog."));
+    draft.prompts.forEach((pr, i) => {
+      const card = keeperEl("div", "team-prompt-edit");
+      const bar = keeperEl("div", "team-prompt-bar");
+      const label = teamInput(pr.label, `Prompt ${i + 1}, e.g. “Build a feature”`, { spell: true });
+      label.oninput = () => (pr.label = label.value);
+      const remove = teamButton("", "small icon-only danger", "Remove this prompt", () => {
+        draft.prompts.splice(i, 1);
+        paintPrompts();
+      });
+      remove.innerHTML = svgIcon("x", 12);
+      bar.append(label, remove);
+      const text = teamInput(pr.text, "Build <the feature>. Split the work by area and have the reviewer check each part.", { multiline: true, rows: 3, spell: true });
+      text.oninput = () => (pr.text = text.value);
+      card.append(bar, text);
+      mark(`prompts.${i}.text`, text, card);
+      promptList.appendChild(card);
+    });
+  };
+  paintPrompts();
+
+  d.save.onclick = () =>
+    busyButton(d.save, async () => {
+      problems = teamDraftProblems(draft);
+      const keys = Object.keys(problems);
+      if (keys.length) {
+        // A problem inside a folded role opens it.
+        for (const k of keys) {
+          const m = /^roles\.(\d+)\./.exec(k);
+          if (m) open.add(Number(m[1]));
+        }
+        paintRoles();
+        paintPrompts();
+        for (const key of marks.keys()) paintMark(key);
+        const first = d.body.querySelector(".invalid");
+        if (first && first.focus) first.focus();
+        return d.fail(keys.length === 1 ? problems[keys[0]] : `${keys.length} fields need your attention — they are marked.`);
+      }
+      try {
+        const saved = await invoke("team_preset_save", { preset: teamDraftPreset(draft) });
+        d.close();
+        flashActionToast(`${saved.name || saved.id} ${isNew ? "created" : "saved"}`, [{ label: "Start team…", run: () => startTeamFlow(saved.id) }]);
+        await syncTeams();
+      } catch (e) {
+        d.fail(`${e}`);
+      }
+    });
+  setTimeout(() => name.focus(), 0);
+}
+
+// ── Starting a team ──
+
+/// The start dialog: which preset, what the lead is asked, where it works.
+async function startTeamFlow(presetId) {
+  if (!teamsOn()) return openSettings("teams.enabled");
+  if (!state.teamPresets) await loadTeams();
+  const rows = teamPresetList();
+  if (!rows.length) {
+    flashActionToast("No team presets yet", [{ label: "New team…", run: newTeamFlow }]);
+    return;
+  }
+  // The workspace the click came from owns the lead, wherever you are when it lands.
+  const home = ws();
+  let pick = rows.find((r) => r.preset.id === presetId) || rows[0];
+  let promptId = "";
+  let edited = false;
+  const d = keeperDialog("Start team", false);
+  d.box.classList.add("team-start");
+  d.save.textContent = "Start team";
+  const what = keeperSection(d.body, "The team", "");
+  const sel = keeperField(what, "Preset", teamSelect(rows.map((r) => ({ value: r.preset.id, label: r.preset.name || r.preset.id })), pick.preset.id));
+  const roster = keeperEl("div", "team-start-roster");
+  what.appendChild(roster);
+  const ask = keeperSection(d.body, "What the lead is asked", "edit it freely; clash adds the line naming each role");
+  const promptSlot = keeperEl("div");
+  const text = teamInput("", "", { multiline: true, rows: 6, spell: true });
+  text.oninput = () => (edited = true);
+  ask.append(promptSlot, text);
+  const where = keeperSection(d.body, "Where the lead works", "");
+  const cwdRow = keeperEl("div", "input-with-btn");
+  const cwd = teamInput("", "/path/to/the/repository");
+  const browse = keeperEl("button", "icon-btn");
+  browse.type = "button";
+  browse.title = "Choose a folder";
+  browse.innerHTML = svgIcon("folder", 14);
+  browse.onclick = async () => {
+    const picked = await pickDirectory(cwd.value, "Where the lead works");
+    if (!picked) return;
+    cwd.value = picked;
+    cwd.dataset.auto = ""; // a folder you chose survives a change of preset
+  };
+  cwdRow.append(cwd, browse);
+  keeperField(where, "Folder", cwdRow, "Its roles are written there too, if they are not yet.");
+  const cost = keeperEl("p", "team-start-cost");
+  d.body.appendChild(cost);
+  const paint = () => {
+    const p = pick.preset;
+    roster.replaceChildren(teamRoleChips(p.roles));
+    const prompts = p.prompts || [];
+    if (!prompts.some((x) => x.id === promptId)) promptId = prompts.length ? prompts[0].id : "";
+    promptSlot.replaceChildren();
+    if (prompts.length > 1) {
+      promptSlot.appendChild(
+        keeperSegmented(
+          prompts.map((x) => ({ id: x.id, label: x.label || x.id, title: x.text })),
+          promptId,
+          (v) => {
+            promptId = v;
+            edited = false;
+            text.value = (prompts.find((x) => x.id === v) || {}).text || "";
+          }
+        )
+      );
+    }
+    if (!edited) {
+      const pr = prompts.find((x) => x.id === promptId);
+      text.value = pr ? pr.text : "";
+      text.placeholder = pr ? "" : `What the ${p.name || p.id} team should do — the lead plans it, splits it and hands it out.`;
+    }
+    if (!cwd.value || cwd.dataset.auto === "1") {
+      cwd.value = p.project || state.settings.defaultCwd || "";
+      cwd.dataset.auto = "1";
+    }
+    const n = (p.roles || []).length;
+    cost.textContent = `${n} teammate${n === 1 ? "" : "s"} and the lead: each is a full Claude Code session, so this costs about ${n + 1}× one session.`;
+  };
+  cwd.oninput = () => (cwd.dataset.auto = "");
+  sel.onchange = () => {
+    pick = rows.find((r) => r.preset.id === sel.value) || pick;
+    edited = false;
+    paint();
+  };
+  paint();
+  d.save.onclick = () =>
+    busyButton(d.save, async () => {
+      const dir = cwd.value.trim();
+      if (!dir) return d.fail("Choose the folder the lead works in.");
+      const args = { id: pick.preset.id, promptId: promptId || null, cwd: dir, cols: 120, rows: 40 };
+      if (edited && text.value.trim()) args.text = text.value;
+      try {
+        const { sessionId } = await invoke("team_start", args);
+        d.close();
+        await refreshSessions();
+        openSession(sessionId, undefined, { home });
+      } catch (e) {
+        d.fail(`${e}`);
+      }
+    });
+  setTimeout(() => text.focus(), 0);
+}
+
+// ── A running team ──
+
+/// Leads whose team is on screen: a team tab, or the Inspector's card.
+function teamWatched() {
+  const ids = new Set();
+  if (document.hidden) return ids;
+  for (const [key, e] of state.open) if (key.startsWith("view:team:") && e.el.isConnected) ids.add(key.slice("view:team:".length));
+  if (detailsShown() && state.detailsFor) {
+    const s = state.sessions.find((x) => x.id === state.detailsFor);
+    if (s && (s.team || Number(s.teammates) > 0)) ids.add(s.id);
+  }
+  return ids;
+}
+
+async function fetchTeamLive(sid) {
+  const prev = teamLive.get(sid);
+  try {
+    teamLive.set(sid, { live: await invoke("team_live", { sessionId: sid }), at: Date.now(), tried: Date.now(), error: "" });
+  } catch (e) {
+    teamLive.set(sid, { live: prev ? prev.live : null, at: prev ? prev.at : 0, tried: Date.now(), error: `${e}` });
+  }
+}
+
+/// Polls every 2 s while a team is on screen, every 15 s for the other
+/// running leads (the inbox's "waits on you"); stops when there is neither.
+function syncTeamPolling() {
+  if (teamTimer) return;
+  if (!teamWatched().size && !teamLeads().length) return;
+  teamTimer = setTimeout(teamTick, TEAM_POLL_MS);
+}
+
+async function teamTick() {
+  const now = Date.now();
+  const due = teamWatched();
+  for (const s of teamLeads()) if (now - ((teamLive.get(s.id) || {}).tried || 0) >= TEAM_BACKGROUND_MS) due.add(s.id);
+  for (const sid of [...teamLive.keys()]) if (!state.sessions.some((s) => s.id === sid)) teamLive.delete(sid);
+  await Promise.all([...due].map(fetchTeamLive));
+  teamTimer = null;
+  paintTeamViews();
+  syncTeamPolling();
+}
+
+function paintTeamViews() {
+  for (const [key, e] of state.open) if (key.startsWith("view:team:")) renderTeamTab(e.el, key.slice("view:team:".length));
+  if (detailsShown() && state.detailsFor) {
+    const s = state.sessions.find((x) => x.id === state.detailsFor);
+    if (s) paintDetailsTeam(s);
+  }
+  const page = state.open.get("view:teams");
+  if (page) renderTeamsPage(page.el);
+  syncInbox();
+}
+
+/// What each running lead's team waits on you for, by session id — the
+/// inbox's `teams`.
+function teamNeeds() {
+  const out = {};
+  for (const [sid, got] of teamLive) if (got.live && (got.live.needsYou || []).length) out[sid] = got.live.needsYou;
+  return out;
+}
+
+function openTeamTab(s) {
+  if (!s) return;
+  openViewTab(`view:team:${s.id}`, `⚇ ${displayName(s)}`, (el) => {
+    el.classList.add("team-view");
+    el._team = null;
+    el._teamSig = null;
+    renderTeamTab(el, s.id);
+    fetchTeamLive(s.id).then(paintTeamViews);
+    syncTeamPolling();
+  });
+}
+
+function teamPresetName(id) {
+  const r = teamPresetList().find((x) => x.preset.id === id);
+  return r ? r.preset.name || id : id;
+}
+
+function buildTeamTabShell(el, sid) {
+  el.innerHTML = "";
+  const head = keeperEl("div", "ins-head team-head");
+  const top = keeperEl("div", "ins-head-top");
+  const ring = keeperEl("span", "status-ring");
+  const title = keeperEl("h2", "", "Team");
+  const preset = keeperEl("span", "ins-chip hidden");
+  const live = keeperEl("span", "team-live");
+  const open = teamButton("Open session", "", "The lead's terminal: ↑/↓ pick a teammate, Enter opens it, Ctrl+T shows the tasks", () => openSession(sid));
+  top.append(ring, title, preset, live, keeperEl("span", "spacer"), open);
+  head.appendChild(top);
+  const body = keeperEl("div", "team-body");
+  el.append(head, body);
+  return { ring, title, preset, live, open, body, showAll: false };
+}
+
+function renderTeamTab(el, sid) {
+  if (!el._team) el._team = buildTeamTabShell(el, sid);
+  const sh = el._team;
+  const s = state.sessions.find((x) => x.id === sid);
+  const got = teamLive.get(sid);
+  sh.title.textContent = s ? displayName(s) : "Team";
+  sh.ring.className = `status-ring ${s ? statusClass(s) : ""}`;
+  const presetId = (got && got.live && got.live.team.preset) || (s && s.team) || "";
+  sh.preset.textContent = presetId ? teamPresetName(presetId) : "";
+  sh.preset.classList.toggle("hidden", !presetId);
+  const fresh = got && got.at && Date.now() - got.at < 3 * TEAM_POLL_MS;
+  sh.live.className = `team-live${fresh && s && s.is_running ? " on" : ""}`;
+  sh.live.textContent = !got ? "" : fresh && s && s.is_running ? "Live" : got.at ? `Read ${teamAgo(got.at)}` : "";
+  const sig = JSON.stringify([got && got.live, got && got.error, s && [s.is_running, s.team, s.teammates], sh.showAll, teamAgo((got && got.live && got.live.team.createdAt) || 0)]);
+  if (sig === el._teamSig) return;
+  el._teamSig = sig;
+  const body = sh.body;
+  body.replaceChildren();
+  sh.open.classList.remove("hidden");
+  if (!got) {
+    body.appendChild(keeperEl("p", "teams-loading", "Reading the team…"));
+    return;
+  }
+  const live = got.live;
+  const empty = !live || !(live.members || []).length;
+  // With no team the state card says why; only what the lead waits on stays.
+  for (const n of teamCardNotes(live, s)) if (!empty || n.tone !== "dim") body.appendChild(teamNote(n, sid));
+  if (got.error && !live) {
+    body.appendChild(teamsStateCard("alert", "The team could not be read", got.error, teamButton("Retry", "", "", (b) => busyButton(b, () => fetchTeamLive(sid).then(paintTeamViews)))));
+    return;
+  }
+  if (empty) {
+    // The card's button is the page's one action, so the header's goes.
+    sh.open.classList.add("hidden");
+    const running = s && s.is_running;
+    body.appendChild(
+      teamsStateCard(
+        "users",
+        running ? "No team yet" : "The team stopped with its lead",
+        running
+          ? "This session leads no team right now. A team forms when the lead spawns its teammates — ask it to create an agent team."
+          : "Teammates do not outlive their lead. Open the session to resume it, then ask the lead to start the team again.",
+        teamButton(running ? "Open session" : "Resume the lead", "primary", "", () => openSession(sid))
+      )
+    );
+    return;
+  }
+  const sum = teamSummary(live);
+  const stats = keeperEl("div", "team-stats");
+  const stat = (n, label, tone) => {
+    const t = keeperEl("div", `team-stat${tone ? ` ${tone}` : ""}`);
+    t.append(keeperEl("b", "", String(n)), keeperEl("span", "", label));
+    stats.appendChild(t);
+  };
+  stat(sum.teammates, sum.teammates === 1 ? "teammate" : "teammates");
+  stat(sum.working, "working", sum.working ? "working" : "");
+  stat(sum.tasks ? `${sum.done}/${sum.tasks}` : "—", "tasks done", sum.tasks && sum.done === sum.tasks ? "done" : "");
+  const started = teamAgo(live.team.createdAt);
+  stat(started || "—", "started");
+  body.appendChild(stats);
+
+  const cols = keeperEl("div", "team-cols");
+  const mates = teamsSection(cols, "Teammates", "");
+  for (const m of live.members) mates.appendChild(teamMemberRow(m));
+  const tasks = teamsSection(cols, "Tasks", (live.tasks || []).length ? `${(live.tasks || []).length}` : "");
+  const groups = teamTaskGroups(live.tasks);
+  if (!groups.length) tasks.appendChild(keeperEl("p", "hint", "No tasks yet — the lead writes them to the shared list as it splits the work."));
+  for (const g of groups) {
+    tasks.appendChild(keeperEl("div", "team-task-group", `${g.label} · ${g.tasks.length}`));
+    for (const t of g.tasks) tasks.appendChild(teamTaskRow(t));
+  }
+  body.appendChild(cols);
+
+  const all = teamTimeline(live.messages);
+  const msgs = teamsSection(body, "Messages", all.length ? `${all.length}` : "");
+  if (!all.length) msgs.appendChild(keeperEl("p", "hint", "No messages yet. Teammates write to each other and to the lead as they work."));
+  const shown = sh.showAll ? all : all.slice(-TEAM_TIMELINE_TAIL);
+  if (shown.length < all.length) {
+    msgs.appendChild(
+      teamButton(`Show ${all.length - shown.length} earlier`, "small team-earlier", "", () => {
+        sh.showAll = true;
+        renderTeamTab(el, sid);
+      })
+    );
+  }
+  const list = keeperEl("div", "team-timeline");
+  for (const e of shown) list.appendChild(teamTimelineRow(e));
+  msgs.appendChild(list);
+}
+
+function teamNote(n, sid) {
+  const box = keeperEl("div", `team-note ${n.tone}`);
+  box.appendChild(keeperEl("span", "", n.text));
+  if (n.tone === "warn") box.appendChild(teamButton("Answer in the terminal", "small", "The lead's terminal, where the question waits", () => openSession(sid)));
+  return box;
+}
+
+function teamMemberRow(m) {
+  const st = teammateState(m);
+  const row = keeperEl("div", `team-member ${teamColorClass(m.color)}`);
+  const who = keeperEl("div", "team-member-who");
+  who.append(keeperEl("span", "team-member-name", m.name), keeperEl("span", "team-member-type", [m.agentType, m.model].filter(Boolean).join(" · ")));
+  row.append(keeperEl("i", "team-dot"), who, keeperEl("span", `team-badge ${st.id}`, st.label));
+  const joined = teamAgo(m.joinedAt);
+  if (joined) row.title = `Joined ${joined}`;
+  return row;
+}
+
+const TEAM_TASK_MARKS = { working: "◐", pending: "○", done: "✓" };
+
+function teamTaskRow(t) {
+  const row = keeperEl("div", `team-task ${t.state.id}`);
+  const text = keeperEl("div", "team-task-text");
+  text.appendChild(keeperEl("span", "team-task-subject", t.subject || `Task ${t.id}`));
+  const meta = [];
+  if (t.state.id === "working" && t.activeForm) meta.push(t.activeForm);
+  if (t.owner) meta.push(t.owner);
+  if (t.blockedBy.length) meta.push(`waits on #${t.blockedBy.join(", #")}`);
+  if (meta.length) text.appendChild(keeperEl("span", "team-task-meta", meta.join(" · ")));
+  row.append(keeperEl("span", "team-task-mark", TEAM_TASK_MARKS[t.state.id] || "○"), text, keeperEl("span", "team-task-id", `#${t.id}`));
+  if (t.description) row.title = t.description;
+  return row;
+}
+
+function teamTimelineRow(e) {
+  const row = keeperEl("div", `team-msg ${e.kind}`);
+  const head = keeperEl("div", "team-msg-head");
+  head.appendChild(keeperEl("span", `team-msg-from ${teamColorClass(e.color)}`, e.from));
+  if (e.to) head.appendChild(keeperEl("span", "team-msg-to", `→ ${e.to}`));
+  if (e.kind === "event") head.appendChild(keeperEl("span", `team-event ${e.tone}`, e.label));
+  const at = keeperEl("time", "team-msg-at", teamAgo(e.at));
+  at.title = e.at;
+  head.append(keeperEl("span", "spacer"), at);
+  row.appendChild(head);
+  const text = e.kind === "event" ? e.summary || e.text : e.text || e.summary;
+  if (text) {
+    const p = keeperEl("p", "team-msg-text");
+    for (const r of teamTextRuns(text)) p.appendChild(r.code ? keeperEl("code", "", r.text) : document.createTextNode(r.text));
+    p.title = "Click to show all of it";
+    p.onclick = () => p.classList.toggle("open");
+    row.appendChild(p);
+  }
+  return row;
+}
+
+/// The Inspector's Team card for a lead: its line, what it waits on you
+/// for, its teammates, and a way to the team tab.
+function paintDetailsTeam(s) {
+  const box = $("d-team");
+  if (!box) return;
+  const got = teamLive.get(s.id);
+  const live = got && got.live;
+  const show = !!(s.team || Number(s.teammates) > 0 || (live && (live.members || []).length));
+  box.classList.toggle("hidden", !show);
+  if (!show) return;
+  const sig = JSON.stringify([live, s.is_running, s.team, s.teammates, got && got.error]);
+  if (box._sig === sig) return;
+  box._sig = sig;
+  box.replaceChildren();
+  const head = keeperEl("div", "team-card-head");
+  head.appendChild(keeperEl("h4", "", "Team"));
+  const presetId = (live && live.team.preset) || s.team;
+  if (presetId) head.appendChild(keeperEl("span", "ins-chip", teamPresetName(presetId)));
+  box.appendChild(head);
+  const n = Number(s.teammates) || 0;
+  const line = live && (live.members || []).length ? teamSummary(live).line : n ? `${n} teammate${n === 1 ? "" : "s"}` : s.is_running ? "No teammates yet" : "Stopped";
+  box.appendChild(keeperEl("p", "team-card-line", line));
+  for (const note of teamCardNotes(live, s)) box.appendChild(teamNote(note, s.id));
+  if (live) {
+    const mates = (live.members || []).filter((m) => !m.lead);
+    const list = keeperEl("div", "team-card-members");
+    for (const m of mates.slice(0, 6)) list.appendChild(teamMemberRow(m));
+    if (mates.length > 6) list.appendChild(keeperEl("p", "hint", `and ${mates.length - 6} more`));
+    box.appendChild(list);
+  }
+  box.appendChild(teamButton("Open team", "small", "Its teammates, tasks and messages, live", () => openTeamTab(s)));
+}
+
+/// A lead's teammate count, on its session row.
+function teamCountChip(s, n) {
+  const chip = keeperEl("span", "team-chip");
+  chip.innerHTML = `${svgIcon("users", 10)}${n}`;
+  chip.title = `Leads a team of ${n} teammate${n === 1 ? "" : "s"} — click to open the team`;
+  chip.onclick = (ev) => {
+    ev.stopPropagation();
+    openTeamTab(s);
+  };
+  return chip;
+}
+
+/// Before `action` ends a lead's teammates: ask, naming how many. Null when
+/// it leads none (nothing was asked), else whether to go ahead. The count is
+/// `team_guard`'s, or the row's own when that fails.
+async function teamGuard(s, action) {
+  if (!s || !(s.team || Number(s.teammates) > 0)) return null;
+  let n = Number(s.teammates) || 0;
+  try {
+    n = (await invoke("team_guard", { sessionId: s.id })).activeTeammates;
+  } catch (e) {
+    console.error("team_guard failed:", e);
+  }
+  const q = teamGuardQuestion(action, displayName(s), n);
+  if (!q) return null;
+  return (await uiChoice({ message: q.message, detail: q.detail, choices: [{ label: q.ok, value: true, danger: true }] })) === true;
+}
+
+/// Opening a stopped lead resumes it without its teammates: say so.
+function noteTeamResume(s) {
+  const text = teamResumeNotice(s);
+  if (text) flashToast(`${displayName(s)}: ${text}`);
+}
+
 // ── Insights ────────────────────────────────────────────────────────
 // What clash noticed you keep doing, and what could do it for you
 // (docs/insights.md). The model is insights.js; this is the page and the
-// actions behind its cards. Settings → Insights is bound with the settings.
+// actions behind its cards. Settings › Insights is bound with the settings.
 
 /// The run whose suggestions the page has shown (gui-state.json
 /// `insights.seenRun`); the inbox row lasts until then.
 let insightsSeenRun = "";
+/// Analysts an *Analyze now* in this window started (see insightsSessionAction).
+const insightsOurs = [];
 let insightsLoading = null;
 let insightsTimer = null;
 
@@ -10627,17 +11866,21 @@ function buildInsightsShell(el) {
   const status = keeperEl("span", "ins-status");
   top.appendChild(status);
   top.appendChild(keeperEl("span", "spacer"));
-  const session = keeperEl("button", "ins-btn hidden", "Open session");
+  const session = keeperEl("button", "act-btn hidden", "Open session");
   session.type = "button";
   session.onclick = () => busyButton(session, () => openInsightsSession());
-  const settings = keeperEl("button", "ins-btn", "Settings…");
+  const end = keeperEl("button", "act-btn hidden", "End run");
+  end.type = "button";
+  end.title = "Stop the analysis that is running now";
+  end.onclick = () => insightsEndRun(end);
+  const settings = keeperEl("button", "act-btn", "Settings…");
   settings.type = "button";
   settings.title = "What Insights reads, how often it runs, and which agent writes the suggestions";
   settings.onclick = () => openSettings("insights");
-  const run = keeperEl("button", "primary", "Analyze now");
+  const run = keeperEl("button", "act-btn primary", "Analyze now");
   run.type = "button";
   run.onclick = () => runInsightsNow(run);
-  top.append(session, settings, run);
+  top.append(session, end, settings, run);
   head.appendChild(top);
   const intro = keeperEl(
     "p",
@@ -10647,7 +11890,7 @@ function buildInsightsShell(el) {
   head.appendChild(intro);
   const body = keeperEl("div", "ins-body");
   el.append(head, body);
-  return { status, run, session, intro, body };
+  return { status, run, session, end, intro, body };
 }
 
 /// The page: the header's status and buttons on every paint, the summary
@@ -10661,9 +11904,16 @@ function renderInsights(el) {
   const on = !!(status && status.enabled);
   const running = !!(status && status.running);
   // Off, the body says so and explains it; the header stays quiet.
-  shell.status.textContent = line.tone === "off" ? "" : line.text;
+  // A failure's reason is the body's note; the header keeps the headline.
+  const headline = line.tone === "failed" ? line.text.replace(/: [\s\S]*$/, "") : line.text;
+  shell.status.textContent = line.tone === "off" ? "" : headline;
+  shell.status.title = line.tone === "off" ? "" : line.text;
   shell.status.className = `ins-status ${line.tone}`;
   shell.intro.classList.toggle("hidden", !!status && !on);
+  // Off, or before a first analysis, the body's state card holds the one
+  // action: the header does not offer it twice.
+  const first = on && !running && !status.lastRunAt && !(list && list.runId) && !((list && list.suggestions) || []).length;
+  shell.run.classList.toggle("hidden", !!status && (!on || first));
   if (!shell.run.dataset.busy) {
     shell.run.disabled = !on || running;
     shell.run.textContent = running ? "Analyzing…" : "Analyze now";
@@ -10673,13 +11923,19 @@ function renderInsights(el) {
     : running
       ? "An analysis is running — Open session to watch it"
       : "Read your recent conversations now and ask an agent for suggestions";
-  const sid = insightsRunSession(status);
-  shell.session.classList.toggle("hidden", !sid || !on);
-  shell.session.title = running
-    ? "Watch the analysis as it runs"
-    : "Reopen the agent that wrote these suggestions, to ask it about them";
+  shell.end.classList.toggle("hidden", !running || !on);
+  const act = insightsSessionAction(status, state.sessions, insightsOurs);
+  shell.session.classList.toggle("hidden", act.kind === "none" || !on);
+  if (!shell.session.dataset.busy) shell.session.disabled = act.kind === "elsewhere";
+  shell.session.title =
+    act.kind === "elsewhere"
+      ? "Another clash process runs this analysis (clash insights run in a terminal) — watch it there"
+      : act.kind === "attach"
+        ? "Watch the analysis as it runs"
+        : "Reopen the agent that wrote these suggestions, to ask it about them";
   const days = state.insightsSettings && state.insightsSettings.days;
-  const sig = JSON.stringify([on, running, status && status.lastRunAt, status && status.featureRepo, days, list]);
+  const canOpen = act.kind === "attach" || act.kind === "resume";
+  const sig = JSON.stringify([on, running, status && status.lastRunAt, status && status.featureRepo, days, list, canOpen]);
   if (el._insightsSig === sig) return;
   el._insightsSig = sig;
   const body = shell.body;
@@ -10691,6 +11947,13 @@ function renderInsights(el) {
   if (!on) {
     body.appendChild(insightsOffEl());
     return;
+  }
+  if (!running && (status.lastError || "").trim()) {
+    const note = keeperEl("div", "team-note warn ins-failed");
+    note.appendChild(
+      keeperEl("span", "", `The last analysis failed: ${status.lastError.trim()}. ${canOpen ? "Open session shows what the agent did; " : ""}Analyze now tries again.`)
+    );
+    body.appendChild(note);
   }
   if (list && (list.summary || "").trim()) body.appendChild(insightsSummaryEl(list));
   const view = insightsView(list, { featureRepo: status.featureRepo });
@@ -10712,32 +11975,43 @@ function renderInsights(el) {
 /// Insights is off: what it would do, what it reads, and the switch.
 function insightsOffEl() {
   const days = (state.insightsSettings && state.insightsSettings.days) || 14;
-  const box = keeperEl("div", "ins-off");
-  box.appendChild(keeperEl("h3", "", "Insights is off"));
-  box.appendChild(
-    keeperEl(
-      "p",
-      "",
-      `When it is on, clash reads your Claude Code conversations of the last ${days} days on this machine and counts what you keep asking for, restating or running. An agent then turns those patterns into a few suggestions you can act on in one click — or dismiss.`
-    )
-  );
-  box.appendChild(
-    keeperEl(
-      "p",
-      "",
-      "What it reads stays on this machine. The agent sees only a digest — counts, times of day and a few short examples with keys, tokens and e-mail addresses removed — in a session you can open like any other."
-    )
-  );
-  const acts = keeperEl("div", "ins-acts");
-  const turnOn = keeperEl("button", "primary", "Turn on Insights");
+  const turnOn = keeperEl("button", "act-btn primary", "Turn on Insights");
   turnOn.type = "button";
   turnOn.onclick = () => busyButton(turnOn, () => setInsightsSettings({ enabled: true }));
-  const more = keeperEl("button", "ins-btn", "Settings…");
-  more.type = "button";
-  more.onclick = () => openSettings("insights");
-  acts.append(turnOn, more);
-  box.appendChild(acts);
-  return box;
+  return insightsStateEl(
+    "bulb",
+    "Insights is off",
+    [
+      `When it is on, clash reads your Claude Code conversations of the last ${days} days on this machine and counts what you keep asking for, restating or running. An agent then turns those patterns into a few suggestions you can act on in one click — or dismiss.`,
+      "What it reads stays on this machine. The agent sees only a digest — counts, times of day and a few short examples with keys, tokens and e-mail addresses removed — in a session you can open like any other.",
+    ],
+    [turnOn],
+    "insights"
+  );
+}
+
+/// An off, empty or running page: a glyph, what it is, and at most one
+/// action — the Teams page's state card. `where` names the settings page
+/// the crumb under it opens.
+function insightsStateEl(icon, title, texts, actions = [], where = null) {
+  const card = keeperEl("div", "teams-state ins-state");
+  const glyph = keeperEl("div", "teams-state-glyph");
+  glyph.innerHTML = svgIcon(icon, 22);
+  card.append(glyph, keeperEl("h3", "", title));
+  for (const t of texts) card.appendChild(keeperEl("p", "", t));
+  if (actions.length) {
+    const acts = keeperEl("div", "ins-acts");
+    acts.append(...actions);
+    card.appendChild(acts);
+  }
+  if (where) {
+    const crumb = keeperEl("button", "teams-state-where", "Settings › Automation › Insights");
+    crumb.type = "button";
+    crumb.title = "What Insights reads, how often it runs, and which agent writes the suggestions";
+    crumb.onclick = () => openSettings(where);
+    card.appendChild(crumb);
+  }
+  return card;
 }
 
 /// The analyst's summary of how you work, with where it comes from.
@@ -10756,12 +12030,28 @@ function insightsSummaryEl(list) {
 }
 
 function insightsEmptyEl(status, list) {
-  const text = status.running
-    ? "An analysis is running. Its suggestions appear here when the agent is done — usually within a few minutes."
-    : !status.lastRunAt && !(list && list.runId)
-      ? "No analysis yet. Analyze now reads your recent conversations and asks an agent what could save you time; it takes a few minutes."
-      : "Nothing open. Every suggestion of the last analysis was dismissed or acted on, or it found nothing worth suggesting. The next analysis looks again.";
-  return keeperEl("p", "ins-empty", text);
+  if (status.running) {
+    const card = insightsStateEl("reload", "Analyzing your recent work", [
+      "An agent is reading the digest of your recent conversations. Its suggestions appear here when it is done — usually within a few minutes. Open session to watch it.",
+    ]);
+    card.classList.add("running");
+    return card;
+  }
+  if (!status.lastRunAt && !(list && list.runId)) {
+    const run = keeperEl("button", "act-btn primary", "Analyze now");
+    run.type = "button";
+    run.onclick = () => runInsightsNow(run);
+    return insightsStateEl(
+      "bulb",
+      "No analysis yet",
+      ["Analyze now reads your recent conversations and asks an agent what could save you time. It takes a few minutes, and nothing is created until you click."],
+      [run]
+    );
+  }
+  const next = status.nextRunAt ? ` The next one looks again ${untilWords(status.nextRunAt, Date.now())}.` : " Analyze now looks again.";
+  return insightsStateEl("check", "Nothing open", [
+    `Every suggestion of the last analysis was dismissed or acted on, or it found nothing worth suggesting.${next}`,
+  ]);
 }
 
 /// One suggestion: what it is, why, the evidence, and what to do with it.
@@ -10803,13 +12093,13 @@ function insightCardEl(s, card) {
       : keeperEl("p", "ins-does", card.action.does)
   );
   const acts = keeperEl("div", "ins-acts");
-  const go = keeperEl("button", "primary", card.action.label);
+  const go = keeperEl("button", "act-btn primary", card.action.label);
   go.type = "button";
   go.disabled = !!card.action.problem;
   go.onclick = () => busyButton(go, () => insightsAct(s));
   acts.appendChild(go);
   if (card.copy) {
-    const copy = keeperEl("button", "ins-btn", "Copy");
+    const copy = keeperEl("button", "act-btn", "Copy");
     copy.type = "button";
     copy.title = "Copy the whole proposal as markdown";
     copy.onclick = () => copyText(featureIssueText(s), "the proposal");
@@ -10817,14 +12107,14 @@ function insightCardEl(s, card) {
   }
   // The two that retire the card stay together, at the end, when the row wraps.
   const retire = keeperEl("span", "ins-acts-end");
-  const done = keeperEl("button", "ins-btn", "Done already");
+  const done = keeperEl("button", "act-btn", "Done already");
   done.type = "button";
   done.title = "You already have this, or did it yourself — it will not be suggested again";
   done.onclick = () =>
     busyButton(done, async () => {
       if (await insightsOutcome(s, "done")) flashToast("Marked done — it will not be suggested again");
     });
-  const dismiss = keeperEl("button", "ins-btn", "Dismiss…");
+  const dismiss = keeperEl("button", "act-btn", "Dismiss…");
   dismiss.type = "button";
   dismiss.title = "Not useful — it will not be suggested again. You can say why; the next analysis reads it";
   dismiss.onclick = () => busyButton(dismiss, () => insightsDismiss(s));
@@ -10839,7 +12129,8 @@ function insightCardEl(s, card) {
 async function runInsightsNow(btn) {
   const started = await busyButton(btn, async () => {
     try {
-      await invoke("insights_run", { cols: 120, rows: 40 });
+      const run = await invoke("insights_run", { cols: 120, rows: 40 });
+      if (run && run.sessionId) insightsOurs.push(run.sessionId);
       return true;
     } catch (e) {
       uiAlert(`Could not start the analysis: ${e}`);
@@ -10851,11 +12142,39 @@ async function runInsightsNow(btn) {
   pollInsights();
 }
 
+/// **End run**: stop the analysis in flight, after asking.
+async function insightsEndRun(btn) {
+  const run = state.insightsStatus && state.insightsStatus.running;
+  if (!run) return;
+  const ok = await uiConfirm(
+    "End the running analysis? Its agent stops, and what it has not written yet is lost. Analyze now starts a new one.",
+    "End run"
+  );
+  if (!ok) return;
+  await busyButton(btn, async () => {
+    try {
+      await invoke("insights_end_run", { runId: run.runId });
+      flashToast("Analysis ended");
+    } catch (e) {
+      uiAlert(`Could not end the analysis: ${e}`);
+    }
+  });
+  await syncInsights(true);
+  pollInsights();
+}
+
+/// Attach to the analyst, or reopen a finished run's — never start one.
 async function openInsightsSession() {
-  const sid = insightsRunSession(state.insightsStatus);
-  if (!sid) return;
+  const home = ws();
   await refreshSessions();
-  openSession(sid, "Insights", { home: ws() });
+  const act = insightsSessionAction(state.insightsStatus, state.sessions, insightsOurs);
+  if (act.kind === "attach" || act.kind === "resume") return openSession(act.sid, "Insights", { home });
+  flashToast(
+    act.kind === "elsewhere"
+      ? "Another clash process runs this analysis (clash insights run in a terminal) — watch it there"
+      : "The analysis session is no longer listed"
+  );
+  paintInsights();
 }
 
 /// Record what became of a suggestion; it leaves the page at once.
@@ -10874,9 +12193,10 @@ async function insightsOutcome(s, outcome, reason = null) {
 
 async function insightsDismiss(s) {
   const reason = await uiDialog({
-    message:
-      "Dismiss this suggestion? It will not come back. Saying why is optional — the next analysis reads it and suggests better.",
+    message: `Dismiss “${s.title}”?`,
+    detail: "It will not be suggested again. Saying why is optional — the next analysis reads it and suggests better.",
     input: "",
+    placeholder: "Why not? (optional)",
     okLabel: "Dismiss",
   });
   if (reason === null) return;
@@ -11070,8 +12390,8 @@ function buildMachinesView(el) {
   head.className = "mx-head";
   head.innerHTML =
     "<h2>Machines</h2>" +
-    "<p class='hint'>This clash and the clash instances paired with it — whether each one is running, its sessions and what waits on you there. Open a paired clash's session to answer it, or its item to answer a decision (that clash must allow actions: Settings → Remote).</p>";
-  // Pairing like a TV: the other clash shows a code (its Settings → Remote →
+    "<p class='hint'>This clash and the clash instances paired with it — whether each one is running, its sessions and what waits on you there. Open a paired clash's session to answer it, or its item to answer a decision (that clash must allow actions: Settings › Remote access).</p>";
+  // Pairing like a TV: the other clash shows a code (its Settings › Remote access →
   // Pair a new device); type its address and that code here.
   const form = document.createElement("form");
   form.className = "mx-pair";
@@ -11093,7 +12413,7 @@ function buildMachinesView(el) {
   form.onsubmit = async (e) => {
     e.preventDefault();
     if (!parseOrigin(input.value)) {
-      flashToast("Type the other clash's address, as its Settings → Remote shows it");
+      flashToast("Type the other clash's address, as its Settings › Remote access shows it");
       return;
     }
     if (pairCode(code.value).length !== 6) {
@@ -14667,10 +15987,12 @@ async function wfStopAgents(item, root) {
       ? wfSid(item, item.meta.sessionId)
       : null;
   const moves = owner ? wfMoveTargets(item) : [];
+  const teams = teamStopNote(agents.map((sid) => state.sessions.find((s) => s.id === sid)));
+  const also = teams ? ` ${teams}` : "";
   if (moves.length) {
     const here = wfStatusInfo(item.meta.status).label;
     const pick = await uiListChoice({
-      message: `Stop ${what}? The conversation is kept either way.`,
+      message: `Stop ${what}? The conversation is kept either way.${also}`,
       items: [
         {
           label: `Stop — keep it at ${here}`,
@@ -14696,7 +16018,7 @@ async function wfStopAgents(item, root) {
     }
   } else if (
     !(await uiConfirm(
-      `Stop ${what}? The item stays where it is and the conversation is kept — Resume picks it up where it left off.`,
+      `Stop ${what}? The item stays where it is and the conversation is kept — Resume picks it up where it left off.${also}`,
       "Stop"
     ))
   )
@@ -15095,12 +16417,14 @@ async function wfMoveBack(item, root, status = null) {
   if (!targets.length) return;
   const owner = working && item.agentAlive && m.sessionId ? wfSid(item, m.sessionId) : null;
   const title = m.title || item.slug;
+  const teams = owner ? teamStopNote([state.sessions.find((s) => s.id === owner)]) : "";
+  const also = teams ? ` ${teams}` : "";
   let pick = status;
   if (!pick) {
     pick = await uiListChoice({
       message: working
         ? `${owner ? "Stop the agent and move" : "Move"} "${title}" to which stage?${
-            owner ? " Its conversation is kept." : ""
+            owner ? ` Its conversation is kept.${also}` : ""
           }`
         : `Move "${title}" to which stage? Nothing is deleted or rewritten.`,
       items: targets.map((t) => ({
@@ -15112,7 +16436,7 @@ async function wfMoveBack(item, root, status = null) {
   } else if (
     owner &&
     !(await uiConfirm(
-      `Stop the agent and move "${title}" to ${wfStatusInfo(pick).label}? Its conversation is kept.`,
+      `Stop the agent and move "${title}" to ${wfStatusInfo(pick).label}? Its conversation is kept.${also}`,
       "Stop and move"
     ))
   )
@@ -15729,7 +17053,7 @@ function wfGhHint(e) {
   if (msg.startsWith("forge-unsupported:"))
     return (
       "This repository's forge isn't supported for PR features — " +
-      "Settings → Workflows → Forge can force GitHub if the detection is wrong."
+      "Settings › Workflows › Forge can force GitHub if the detection is wrong."
     );
   return null;
 }
@@ -19270,6 +20594,7 @@ async function renderWfSubView(body, root, item, ts) {
       agentSetting: item.meta.agentSetting || "",
       workInPlace: !!item.meta.workInPlace,
       prStacking: item.meta.prStacking || "",
+      team: item.meta.team || "",
     };
     const save = async (patch, revert) => {
       try {
@@ -19379,7 +20704,7 @@ async function renderWfSubView(body, root, item, ts) {
     agentSel.onchange = () =>
       save({ agentSetting: agentSel.value }, () => (agentSel.value = committed.agentSetting));
     agentSel.title =
-      "Which agent CLI this item's sessions run on — per-item override of Settings → Workflows → Workflow agent. 'ask' asks at every start, pre-selecting the agent last used.";
+      "Which agent CLI this item's sessions run on — per-item override of Settings › Workflows › Workflow agent. 'ask' asks at every start, pre-selecting the agent last used.";
     agentRow.appendChild(agentSel);
     agents.appendChild(agentRow);
 
@@ -19416,7 +20741,7 @@ async function renderWfSubView(body, root, item, ts) {
     prInput.placeholder = "inherit global setting";
     prInput.value = item.meta.prSkill || "";
     prInput.title =
-      "Per-item override of Settings → Workflows → PR skill. Empty inherits the global value; “none” disables the skill for this item.";
+      "Per-item override of Settings › Workflows › PR skill. Empty inherits the global value; “none” disables the skill for this item.";
     prInput.onchange = () =>
       save({ prSkill: prInput.value.trim() }, () => (prInput.value = committed.prSkill));
     prRow.appendChild(prInput);
@@ -19441,7 +20766,7 @@ async function renderWfSubView(body, root, item, ts) {
     stackSel.onchange = () =>
       save({ prStacking: stackSel.value }, () => (stackSel.value = committed.prStacking));
     stackSel.title =
-      "Per-item override of Settings → Workflows → PR stacking. On GitHub, PRs whose base branch is another's head are ordered base → tip: chips show the layer, PR actions default to the whole stack and reviews read each layer against its parent.";
+      "Per-item override of Settings › Workflows › PR stacking. On GitHub, PRs whose base branch is another's head are ordered base → tip: chips show the layer, PR actions default to the whole stack and reviews read each layer against its parent.";
     stackRow.appendChild(stackSel);
     agents.appendChild(stackRow);
     if (item.prStacking) {
@@ -19456,6 +20781,51 @@ async function renderWfSubView(body, root, item, ts) {
           ? `Stack unclear: ${item.prStackIssue}.`
           : "No stack: none of this item's PRs builds on another (branches are read on each PR refresh).";
       agents.appendChild(stackHint);
+    }
+    // Implement rounds as a team (docs/teams.md → With the rest of clash).
+    if (teamsOn() || committed.team) {
+      const teamRow = document.createElement("label");
+      teamRow.className = "wf-settings-row";
+      teamRow.appendChild(document.createTextNode("Implement rounds "));
+      const teamSel = document.createElement("select");
+      for (const c of teamWorkflowChoices(teamPresetList().map((r) => r.preset), committed.team))
+        teamSel.appendChild(new Option(c.label, c.value));
+      teamSel.value = committed.team;
+      teamSel.title = "Run this item's implement rounds as a Claude Code agent team: the round's agent is the lead, and the roles split the worktree by the files each owns.";
+      teamRow.appendChild(teamSel);
+      agents.appendChild(teamRow);
+      // The preset the item names was deleted (`item.teamMissing`; before the
+      // backend says, the loaded preset list): say so, and offer the way out.
+      const missing =
+        item.teamMissing === true ||
+        (item.teamMissing === undefined &&
+          !!committed.team &&
+          Array.isArray(state.teamPresets) &&
+          !teamPresetList().some((r) => r.preset.id === committed.team));
+      const gone = document.createElement("div");
+      gone.className = "team-note warn wf-team-missing";
+      const goneText = document.createElement("span");
+      goneText.textContent = `The “${committed.team}” team preset no longer exists. Pick another preset above, or run implement rounds solo.`;
+      const solo = document.createElement("button");
+      solo.type = "button";
+      solo.className = "act-btn small";
+      solo.textContent = "Run solo";
+      solo.title = "Implement rounds run as one agent, as on an item with no team";
+      gone.append(goneText, solo);
+      gone.classList.toggle("hidden", !missing);
+      agents.appendChild(gone);
+      const settle = () => {
+        teamSel.value = committed.team;
+        if (committed.team !== item.meta.team) gone.classList.add("hidden");
+      };
+      teamSel.onchange = () => save({ team: teamSel.value }, () => (teamSel.value = committed.team)).then(settle);
+      solo.onclick = () => busyButton(solo, () => save({ team: "" }).then(settle));
+      const teamHint = document.createElement("p");
+      teamHint.className = "hint";
+      teamHint.textContent = teamsOn()
+        ? "Claude Code only. A relaunched round continues without its teammates, and a team round costs several times a solo one. Plan, review and explain rounds always run solo."
+        : "Agent teams are off (Settings › Claude Code), so rounds run solo whatever this says.";
+      agents.appendChild(teamHint);
     }
     wrap.appendChild(agents);
 
@@ -20631,7 +22001,8 @@ $("ns-preset").addEventListener("change", () => {
 });
 
 $("stash-all-btn").onclick = async () => {
-  if (!(await uiConfirm("Stash all running sessions?", "Stash all"))) return;
+  const teams = teamBatchNote(state.sessions.filter((s) => s.is_running && s.source !== "Wild"));
+  if (!(await uiConfirm(`Stash all running sessions?${teams ? ` ${teams}` : ""}`, "Stash all"))) return;
   try {
     const n = await invoke("stash_all");
     for (const sid of [...state.open.keys()]) dropTerminal(sid);
@@ -21188,7 +22559,9 @@ document.addEventListener("keydown", (e) => {
   }
   if (e.key === "Escape") {
     if (settingsOpen()) {
-      closeSettings();
+      // A search is cleared first; the next Esc closes.
+      if ($("settings-filter").value) clearSettingsSearch();
+      else closeSettings();
       return;
     }
     if (rightDrawerOpen()) {
@@ -22209,7 +23582,7 @@ loadPanelSizes();
 // ── Sidebar layout adapter ──────────────────────────────────────
 // The app speaks in layout-neutral actions — sidebarShow(view),
 // sidebarToggle(view), sidebarCollapse(), syncSidebarRail() — and the layout
-// chosen in Settings → Appearance → Layout decides what each one looks like.
+// chosen in Settings → Appearance → Sidebar layout decides what each one looks like.
 // The decisions are the pure SidebarLayout (layout.js); this adapter only
 // applies them. `state.wfOpen` / `notesOpen` / `keepersOpen` stay the one answer
 // to "is that list expanded", so every refresh path that reads them works the
@@ -22542,7 +23915,9 @@ function syncSidebarRail() {
   button(
     "rail-view" + (state.insightsNew ? " has-news" : ""),
     svgIcon("bulb", 18),
-    state.insightsNew ? `Insights — ${state.insightsNew.count} new suggestions` : "Insights",
+    state.insightsNew
+      ? `Insights — ${state.insightsNew.count} new suggestion${state.insightsNew.count === 1 ? "" : "s"}`
+      : "Insights",
     () => openInsightsTab()
   );
   if (updateAvailable && !updateInstalled) {
@@ -23031,26 +24406,111 @@ function syncPickerSelects() {
 }
 
 // ── Settings modal (⌘,) ─────────────────────────────────────────
-// Every setting, by topic. The sidebar's quick settings (`data-mirror`) are
-// thin proxies of a few of these controls: the modal's control stays the one
-// its binding listens to, so nothing is wired twice.
+// Every setting, in pages the nav groups by their `data-group`. Rows carry
+// their config key (`data-key`): search matches it, and openSettings(key)
+// opens the row's page and flashes the row. The matching, marking and deep
+// link rules are the pure settings-search.js. The sidebar's quick settings
+// (`data-mirror`) are thin proxies of a few of these controls: the modal's
+// control stays the one its binding listens to, so nothing is wired twice.
 
 let settingsTab = "general";
+let settingsCurrent = -1; // the search result ↑/↓ points at
+let settingsHits = null; // while searching: page id → its matching rows
+const SETTINGS_ROW = ".settings-card .setting-row, .settings-card .setting-check";
 
 function settingsTabs() {
   return [...document.querySelectorAll("#settings-pane .settings-tab")];
 }
+function settingsPages() {
+  return settingsTabs().map((sec) => ({ id: sec.dataset.tab, label: sec.dataset.label, group: sec.dataset.group }));
+}
+/// Config key → the page whose row sets it.
+function settingsKeyPages() {
+  const out = {};
+  for (const row of document.querySelectorAll("#settings-pane [data-key]")) out[row.dataset.key] = row.closest(".settings-tab").dataset.tab;
+  return out;
+}
+
+/// Once: each page's head and search crumb, the key tag on every row, the
+/// search field's icon, and the links between pages.
+function initSettingsPages() {
+  const pane = $("settings-pane");
+  if (pane.dataset.built) return;
+  pane.dataset.built = "1";
+  $("settings-filter").insertAdjacentHTML("beforebegin", svgIcon("search", 13));
+  for (const sec of settingsTabs()) {
+    const page = { id: sec.dataset.tab, label: sec.dataset.label, group: sec.dataset.group };
+    const head = document.createElement("header");
+    head.className = "settings-page-head";
+    head.appendChild(keeperEl("div", "settings-page-crumb", page.group));
+    head.appendChild(keeperEl("h2", "", page.label));
+    if (sec.dataset.about) head.appendChild(keeperEl("p", "", sec.dataset.about));
+    const crumb = keeperEl("button", "settings-result-crumb");
+    crumb.type = "button";
+    crumb.title = `Open ${settingsCrumb(page)}`;
+    crumb.innerHTML = `<span>${escapeHtml(page.group)} ›</span> ${escapeHtml(page.label)} ${svgIcon("chevron", 12)}`;
+    crumb.onclick = () => showSettingsTab(page.id);
+    sec.prepend(head, crumb);
+  }
+  for (const row of pane.querySelectorAll("[data-key]")) {
+    const label = row.querySelector(".setting-label");
+    if (label) label.appendChild(keeperEl("code", "setting-key", row.dataset.key));
+  }
+  pane.addEventListener("click", (e) => {
+    const link = e.target.closest("[data-open]");
+    if (!link) return;
+    e.preventDefault();
+    openSettings(link.dataset.open);
+  });
+  // Programmatic changes (a backend answer) fire nothing; a user's do.
+  pane.addEventListener("change", () => setTimeout(syncSettingsNavState, 0));
+}
 
 function renderSettingsTabs() {
+  initSettingsPages();
   const nav = $("settings-tabs");
   nav.replaceChildren();
-  for (const sec of settingsTabs()) {
-    const b = document.createElement("button");
-    b.type = "button";
-    b.textContent = sec.dataset.label;
-    b.dataset.tab = sec.dataset.tab;
-    b.onclick = () => showSettingsTab(sec.dataset.tab);
-    nav.appendChild(b);
+  const sections = new Map(settingsTabs().map((s) => [s.dataset.tab, s]));
+  for (const g of settingsNavGroups(settingsPages())) {
+    nav.appendChild(keeperEl("div", "settings-nav-group" + (g.group === "clash" ? " brand" : ""), g.group));
+    for (const p of g.pages) {
+      const sec = sections.get(p.id);
+      const b = document.createElement("button");
+      b.type = "button";
+      b.dataset.tab = p.id;
+      const badge = sec.dataset.agent && AGENT_BADGES[sec.dataset.agent];
+      const icon = badge ? `<span class="agent-badge">${escapeHtml(badge.short)}</span>` : svgIcon(sec.dataset.icon, 15);
+      b.innerHTML = `<span class="settings-nav-icon">${icon}</span><span class="settings-nav-label">${escapeHtml(p.label)}</span><span class="settings-nav-state hidden"></span>`;
+      b.onclick = () => showSettingsTab(p.id);
+      nav.appendChild(b);
+    }
+  }
+  syncSettingsNavState();
+}
+
+/// The nav's "On" beside a page whose feature is switched on (`data-switch`
+/// names the page's switch), and the nav's current page. While searching no
+/// page is current: each page shows how many of its rows match instead, and
+/// a page with none steps back.
+function syncSettingsNavState() {
+  const searching = $("settings-pane").classList.contains("searching");
+  $("settings-tabs").classList.toggle("searching", searching);
+  for (const b of $("settings-tabs").querySelectorAll("button")) {
+    const sec = document.querySelector(`#settings-pane .settings-tab[data-tab="${b.dataset.tab}"]`);
+    const sw = sec && sec.dataset.switch && $(sec.dataset.switch);
+    const st = b.querySelector(".settings-nav-state");
+    const on = !!(sw && sw.checked);
+    const hits = searching && settingsHits ? settingsHits.get(b.dataset.tab) || 0 : null;
+    b.classList.toggle("no-hits", hits === 0);
+    st.classList.toggle("hits", hits !== null);
+    st.classList.toggle("hidden", hits !== null ? !hits : !on);
+    st.textContent = hits !== null ? (hits ? String(hits) : "") : on ? "On" : "";
+    b.title = hits ? `${hits} matching setting${hits === 1 ? "" : "s"} — open ${sec.dataset.label}` : "";
+    const current = !searching && b.dataset.tab === settingsTab;
+    b.classList.toggle("on", current);
+    b.tabIndex = b.dataset.tab === settingsTab ? 0 : -1;
+    if (current) b.setAttribute("aria-current", "page");
+    else b.removeAttribute("aria-current");
   }
 }
 
@@ -23065,13 +24525,29 @@ function settingsOpen() {
   return !$("settings-modal").classList.contains("hidden");
 }
 
-function openSettings(tab) {
+/// Open Settings on a page (`"insights"`) or on the row of a config key
+/// (`"insights.days"`), which is scrolled to, flashed and focused. Anything
+/// else opens the last page shown.
+function openSettings(target) {
   if (railSettingsOpen) toggleRailSettings(false);
   hideBrowserWebviews();
   $("settings-modal").classList.remove("hidden");
   renderSettingsTabs();
-  showSettingsTab(tab || settingsTab);
-  setTimeout(() => $("settings-filter").focus(), 0);
+  const hit = settingsTarget(target, settingsPages(), settingsKeyPages());
+  showSettingsTab(hit ? hit.page : settingsTab);
+  const row = hit && hit.key && document.querySelector(`#settings-pane [data-key="${hit.key}"]`);
+  setTimeout(() => (row ? revealSettingRow(row) : $("settings-filter").focus()), 0);
+}
+
+/// Scroll a row into view, flash it, and put the keyboard on its control.
+function revealSettingRow(row) {
+  row.scrollIntoView({ block: "center" });
+  row.classList.remove("setting-flash");
+  void row.offsetWidth; // restart the animation on a second link to the same row
+  row.classList.add("setting-flash");
+  row.addEventListener("animationend", () => row.classList.remove("setting-flash"), { once: true });
+  const control = row.querySelector("input, select, button");
+  if (control) control.focus({ preventScroll: true });
 }
 
 function closeSettings() {
@@ -23084,43 +24560,166 @@ $("settings-open-btn").onclick = () => openSettings();
 $("settings-close").onclick = closeSettings;
 wireBackdropDismiss($("settings-modal"), closeSettings);
 
-/// Search every tab at once: an empty query shows the current tab; a query
-/// stacks the matching rows of every tab (each labelled with its tab) and
-/// hides a group header with nothing matching under it. `filtered-out`, not
-/// `hidden`: some rows are hidden by their own logic (sizing, transports),
-/// and clearing a search must not reveal them.
+/// Search every page at once: an empty query shows the current page; a
+/// query shows each matching row under its page's crumb, marks what matched
+/// and points ↑/↓ at the first hit. A row matches on its page, its set's
+/// heading, its text and its config key. `filtered-out`, not `hidden`: some
+/// rows are hidden by their own logic (sizing, transports), and clearing a
+/// search must not reveal them.
 function filterSettings(query) {
-  const q = query.trim().toLowerCase();
+  const tokens = settingsTokens(query);
+  const q = tokens.length > 0;
+  const pane = $("settings-pane");
+  unmarkSettings(pane);
   let any = false;
+  const hits = new Map();
   for (const sec of settingsTabs()) {
-    let group = null;
-    let groupHit = false;
+    const page = `${sec.dataset.group} ${sec.dataset.label}`;
     let secHit = false;
-    const flush = () => {
-      if (group) group.classList.toggle("filtered-out", !!q && !groupHit);
-    };
-    for (const el of sec.children) {
-      if (el.classList.contains("settings-group")) {
-        flush();
-        group = el;
-        groupHit = false;
-        continue;
+    let secRows = 0;
+    for (const set of sec.querySelectorAll(".settings-set")) {
+      const heading = set.querySelector(".settings-group");
+      let setHit = false;
+      for (const row of set.querySelectorAll(SETTINGS_ROW)) {
+        const hit = settingMatches(`${page} ${heading ? heading.textContent : ""} ${row.textContent}`, tokens);
+        row.classList.toggle("filtered-out", !hit);
+        if (hit && !row.classList.contains("hidden")) {
+          setHit = true;
+          secRows++;
+        }
       }
-      const hit = !q || el.textContent.toLowerCase().includes(q);
-      el.classList.toggle("filtered-out", !hit);
-      if (hit) {
-        groupHit = true;
-        secHit = true;
-      }
+      // Notes, lists and status lines are a page's context, not results.
+      for (const el of set.querySelectorAll(
+        ":scope > .settings-note, :scope > .settings-card-foot, .settings-card > :not(.setting-row):not(.setting-check):not(.setting-sub), .setting-sub > :not(.setting-row):not(.setting-check)"
+      ))
+        el.classList.toggle("filtered-out", q);
+      for (const sub of set.querySelectorAll(".setting-sub"))
+        sub.classList.toggle("filtered-out", q && !sub.querySelector(":scope > :is(.setting-row, .setting-check):not(.filtered-out)"));
+      set.classList.toggle("filtered-out", q && !setHit);
+      if (setHit) secHit = true;
     }
-    flush();
     sec.classList.toggle("hidden", q ? !secHit : sec.dataset.tab !== settingsTab);
     if (secHit) any = true;
+    hits.set(sec.dataset.tab, secRows);
   }
-  $("settings-pane").classList.toggle("searching", !!q);
-  $("settings-empty").classList.toggle("hidden", !q || any);
-  for (const b of $("settings-tabs").children) b.classList.toggle("on", !q && b.dataset.tab === settingsTab);
+  settingsHits = q ? hits : null;
+  pane.classList.toggle("searching", q);
+  renderSettingsResults(query, hits, q && any);
+  if (q) for (const el of pane.querySelectorAll(".settings-tab:not(.hidden) :is(.settings-result-crumb, .settings-group, .setting-label, .setting-hint)")) markSettingText(el, tokens);
+  const empty = $("settings-empty");
+  empty.classList.toggle("hidden", !q || any);
+  if (q && !any) {
+    empty.innerHTML = `${svgIcon("search", 26)}<b>No setting matches “${escapeHtml(query.trim())}”</b><p>Try a shorter word, or a config key such as <code>terminal.font_size</code>.</p>`;
+    const clear = keeperEl("button", "act-btn", "Clear search");
+    clear.type = "button";
+    clear.onclick = () => clearSettingsSearch();
+    empty.appendChild(clear);
+  }
+  setSettingsCurrent(q && any ? 0 : -1);
+  syncSettingsNavState();
 }
+
+/// The line over a search's results: how many, on how many pages, and the
+/// keys that move through them.
+function renderSettingsResults(query, hits, show) {
+  const box = $("settings-results");
+  box.classList.toggle("hidden", !show);
+  if (!show) return box.replaceChildren();
+  const rows = [...hits.values()].reduce((a, b) => a + b, 0);
+  const pages = [...hits.values()].filter(Boolean).length;
+  const what = keeperEl("span", "settings-results-count");
+  what.innerHTML = `<b>${rows} setting${rows === 1 ? "" : "s"}</b> on ${pages} page${pages === 1 ? "" : "s"} match “${escapeHtml(query.trim())}”`;
+  const keys = keeperEl("span", "settings-results-keys");
+  keys.innerHTML = "<kbd>↑</kbd><kbd>↓</kbd> move <kbd>↵</kbd> open <kbd>esc</kbd> clear";
+  box.replaceChildren(what, keys);
+}
+
+/// Wrap every token found in `el`'s own text in a mark; option labels and
+/// buttons are left alone.
+function markSettingText(el, tokens) {
+  const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+  const nodes = [];
+  while (walker.nextNode()) {
+    const n = walker.currentNode;
+    if (!n.parentElement.closest("select, option, button:not(.settings-result-crumb), input")) nodes.push(n);
+  }
+  for (const n of nodes) {
+    const ranges = settingsMarkRanges(n.data, tokens);
+    if (!ranges.length) continue;
+    const frag = document.createDocumentFragment();
+    let at = 0;
+    for (const [a, b] of ranges) {
+      if (a > at) frag.appendChild(document.createTextNode(n.data.slice(at, a)));
+      frag.appendChild(keeperEl("mark", "settings-mark", n.data.slice(a, b)));
+      at = b;
+    }
+    if (at < n.data.length) frag.appendChild(document.createTextNode(n.data.slice(at)));
+    n.replaceWith(frag);
+  }
+}
+/// Undo the marks in place, so text a binding rewrote since is kept.
+function unmarkSettings(root) {
+  for (const m of root.querySelectorAll("mark.settings-mark")) {
+    const parent = m.parentNode;
+    m.replaceWith(document.createTextNode(m.textContent));
+    parent.normalize();
+  }
+}
+
+function settingsResults() {
+  return [...document.querySelectorAll(`#settings-pane .settings-tab:not(.hidden) :is(${SETTINGS_ROW})`)].filter(
+    (r) => r.getClientRects().length > 0
+  );
+}
+function setSettingsCurrent(i) {
+  for (const r of document.querySelectorAll("#settings-pane .setting-current")) r.classList.remove("setting-current");
+  const rows = settingsResults();
+  settingsCurrent = i >= 0 && i < rows.length ? i : -1;
+  const row = rows[settingsCurrent];
+  if (!row) return;
+  row.classList.add("setting-current");
+  row.scrollIntoView({ block: "nearest" });
+}
+function clearSettingsSearch() {
+  $("settings-filter").value = "";
+  filterSettings("");
+  $("settings-filter").focus();
+}
+/// A search result opened: its page, the row flashed and focused.
+function openSettingRow(row) {
+  showSettingsTab(row.closest(".settings-tab").dataset.tab);
+  revealSettingRow(row);
+}
+
+$("settings-filter").addEventListener("input", () => filterSettings($("settings-filter").value));
+$("settings-filter").addEventListener("keydown", (e) => {
+  const searching = !!$("settings-filter").value.trim();
+  if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+    e.preventDefault();
+    if (!searching) {
+      if (e.key === "ArrowDown") $("settings-tabs").querySelector(`button[data-tab="${settingsTab}"]`)?.focus();
+      return;
+    }
+    setSettingsCurrent(settingsStep(settingsCurrent, e.key === "ArrowDown" ? 1 : -1, settingsResults().length));
+  } else if (e.key === "Enter" && searching) {
+    e.preventDefault();
+    const rows = settingsResults();
+    const row = rows[settingsCurrent] || rows[0];
+    if (row) openSettingRow(row);
+  }
+});
+// The nav is one tab stop: ↑/↓ (Home/End) move through the pages and show them.
+$("settings-tabs").addEventListener("keydown", (e) => {
+  if (!["ArrowDown", "ArrowUp", "Home", "End"].includes(e.key)) return;
+  const buttons = [...$("settings-tabs").querySelectorAll("button")];
+  const at = buttons.indexOf(document.activeElement);
+  if (at < 0) return;
+  e.preventDefault();
+  if (e.key === "ArrowUp" && at === 0) return $("settings-filter").focus();
+  const next = e.key === "Home" ? 0 : e.key === "End" ? buttons.length - 1 : Math.min(buttons.length - 1, Math.max(0, at + (e.key === "ArrowDown" ? 1 : -1)));
+  showSettingsTab(buttons[next].dataset.tab);
+  $("settings-tabs").querySelector(`button[data-tab="${settingsTab}"]`).focus();
+});
 
 /// The sidebar's quick settings: each proxies the modal control named by its
 /// `data-mirror`. A change is forwarded as that control's own `change`, so its
@@ -23200,6 +24799,7 @@ function applyConfigChange(payload) {
     );
   }
   if (changed.includes("notifications.title_attention")) refreshSessions();
+  if (changed.some((k) => k.startsWith("teams."))) syncTeams();
   if (changed.some((k) => k.startsWith("insights."))) {
     invoke("get_insights_settings").then(syncInsightsSettingsUi).catch(() => {});
     syncInsights(true);
@@ -23527,7 +25127,7 @@ for (const [id, key] of [
   });
 }
 
-/// `[jev]` (config.toml): the Decisions · Jev group of Settings → Models.
+/// `[jev]` (config.toml): Settings › Decisions.
 /// The key is write-only: the backend says whether one is set, never which.
 function syncJevSettingsUi(cfg) {
   state.jev = cfg;
@@ -23590,7 +25190,7 @@ $("set-jev-threshold").addEventListener("change", () => {
 $("set-jev-test").onclick = () =>
   busyButton($("set-jev-test"), async () => {
     const out = $("set-jev-status");
-    out.className = "setting-test-status";
+    out.className = "setting-hint setting-test-status";
     out.textContent = "asking…";
     try {
       out.textContent = `✓ ${await invoke("test_jev")}`;
@@ -23602,7 +25202,7 @@ $("set-jev-test").onclick = () =>
   });
 invoke("get_jev_settings").then(syncJevSettingsUi).catch(() => {});
 
-/// `[insights]` (config.toml): Settings → Insights. The page and the inbox
+/// `[insights]` (config.toml): Settings › Insights. The page and the inbox
 /// row follow every change (`setInsightsSettings` → `syncInsights`).
 function syncInsightsSettingsUi(cfg) {
   state.insightsSettings = cfg;
@@ -23858,7 +25458,9 @@ $("remote-tunnel-retry").onclick = async () => {
 // ngrok's state changes on its own (online, dropped, refused).
 listen("remote-tunnel", () => invoke("get_remote_info").then(renderRemoteInfo, () => {})).catch(() => {});
 listen("remote-pair-blocked", (e) => {
-  flashToast(`${e.payload || "A device"} was blocked for an hour after three wrong pairing codes — Settings → Remote`);
+  flashActionToast(`${e.payload || "A device"} was blocked for an hour after three wrong pairing codes`, [
+    { label: "Review…", run: () => openSettings("remote") },
+  ]);
   invoke("get_remote_info").then(renderRemoteInfo, () => {});
 }).catch(() => {});
 $("set-remote-max-devices").addEventListener("change", () => {
@@ -24213,6 +25815,7 @@ const PATH_SETTINGS = [
   { id: "default-cwd", kind: "dir", title: "Choose the default working directory" },
   { id: "set-scratch-dir", kind: "dir", title: "Choose the scratch directory" },
   { id: "set-workflows-dir", kind: "dir", title: "Choose the workflows directory" },
+  { id: "set-wf-workspace", kind: "dir", title: "Choose your workspace folder" },
   // A binary has no extension to filter on, so this is an unfiltered file pick.
   { id: "set-claude-bin", kind: "file", title: "Choose the claude executable" },
   { id: "set-omp-bin", kind: "file", title: "Choose the omp executable" },
@@ -24235,8 +25838,6 @@ for (const { id, kind, title } of PATH_SETTINGS) {
     $(id).dispatchEvent(new Event("change"));
   };
 }
-
-$("settings-filter").addEventListener("input", () => filterSettings($("settings-filter").value));
 
 $("tour-guide-btn").onclick = () => startGuiTour();
 // The item tour walks a tab that is open: the focused one, else any.
@@ -24362,6 +25963,7 @@ function showNewTabMenu(x, y) {
       hint: "⌘T",
       action: showNewSessionModal,
     },
+    ...(teamsOn() ? [{ label: "Start team…", icon: "users", action: () => startTeamFlow(null) }] : []),
   ]);
 }
 
@@ -24422,7 +26024,7 @@ document.addEventListener("click", () => iconTip.remove(), true);
 // The GUI twin of the TUI's tour widget: a scrim, a spotlight ring on one
 // area at a time, and a tooltip placed by the pure `tourPlacement` (tour.js).
 // Runs once on first launch (persisted top-level in gui-state.json) and any
-// time from Settings → clash → "Show the tour".
+// time from Settings › General › Guided tours.
 
 /// The window tour (tour.js windowTourSteps): anchors are element ids, revealed
 /// under the current layout first (`tourAnchorFor`).
@@ -24459,7 +26061,7 @@ function startGuiTour() {
 /// The tour of one workflow item's tab (tour.js ITEM_TOUR_STEPS) in the view
 /// it is showing. Anchors are found inside that tab: several items can be
 /// open at once. Runs once on its own (the first item opened), and on the
-/// **?** in the item header or Settings → General.
+/// **?** in the item header or Settings › General.
 function startItemTour(root) {
   const view = root.classList.contains("wf-bench-view") ? "workbench" : "tabs";
   return runTour(itemTourSteps(view), {
@@ -24721,7 +26323,7 @@ function restartSessionPoll() {
         message: `clash v${plan.version} ships agent skills you have edited by hand — overwrite your edits?`,
         detail:
           parts.join(" · ") +
-          ". Skills you never touched are already up to date. Choosing here settles it until the next upgrade; automate it in Settings → Workflows → Skill updates.",
+          ". Skills you never touched are already up to date. Choosing here settles it until the next upgrade; automate it in Settings › Workflows › Skills you edited.",
         choices: [
           // Keeping is focused: the only reason this popup exists is that the
           // other answer destroys something.
@@ -24768,8 +26370,9 @@ function restartSessionPoll() {
   await refreshWorkflows();
   syncKeepersView();
   syncInsights();
+  syncTeams();
   // First launch only: walk the window once the layout has settled. Skipping
-  // or finishing persists the flag; Settings → clash → "Show the tour" reruns.
+  // or finishing persists the flag; Settings › General › Guided tours reruns.
   if (!tourSeen) setTimeout(startGuiTour, 800);
   // One line in clash.log per launch saying the webview got all the way through
   // boot. Without it, a frontend that dies early is indistinguishable from a

@@ -239,7 +239,7 @@ manifest declares hooks only. The outcome is read back from the config rather
 than trusted from the exit status, and the child is killed after 3 minutes
 (Hermes may install its Python dependencies first). `plugins.disabled` is what
 `hermes plugins disable` writes, so a plugin the user turned off is never
-re-enabled. The GUI shows the command under Settings → Paths → Hermes binary
+re-enabled. The GUI shows the command under Settings → Hermes → Hermes binary
 when the plugin is disabled or the enable failed; the TUI logs it at startup
 when disabled.
 

@@ -85,7 +85,7 @@ reconnecting / lost).
 
 ## Answering a session from your phone
 
-Turn on **Settings → Remote → Allow actions from paired devices**
+Turn on **Settings → Remote access → Allow actions from paired devices**
 (`remote.actions`, off by default). Then, on the phone page, tap a session in
 the inbox or the Sessions tab:
 
@@ -236,7 +236,7 @@ off, not paired, session gone).
 
 ## Setting it up
 
-1. On the machine whose clash you want to see: **Settings → Remote**, tick
+1. On the machine whose clash you want to see: **Settings → Remote access**, tick
    **Serve the remote page**.
 2. Choose the address it listens on (`remote.bind`). Settings lists the ones
    this Mac has, one click each:
@@ -319,7 +319,7 @@ itself: it starts with the remote server, follows it to a new bind, and stops
 with it, with clash's quit, or when the setting goes off. Its `https://`
 address goes in the pairing QR code and address, ahead of
 `remote.public_url` (the Public address field is disabled meanwhile).
-Settings → Remote → *From anywhere* says whether ngrok was found (and its
+Settings → Remote access → *From anywhere* says whether ngrok was found (and its
 version) and what the tunnel is doing: starting, online at its address,
 reconnecting (ngrok retries a dropped session on its own), or stopped with
 the reason.
@@ -382,7 +382,7 @@ the reason.
   `X-Forwarded-For` entry, which ngrok appends. The header is trusted only
   from a loopback connection. A blocked device is refused before its code
   is tried, so it costs the window nothing, and the Mac shows a
-  notification. **Settings → Remote → Wrong pairing codes** lists these
+  notification. **Settings → Remote access → Wrong pairing codes** lists these
   devices: **Unlock** lifts a block, **Block for good** keeps one out
   until it is unlocked. The list is kept in `~/.claude/clash/remote-blocks.json`
   (0600; at most 200 entries, and a block is never dropped to make room).

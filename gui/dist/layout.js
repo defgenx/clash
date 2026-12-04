@@ -19,7 +19,7 @@
     { id: "scratches", label: "Scratches", icon: "pencil", elements: ["notes-section"], body: "notes-section", header: "notes-toggle", min: 56, resizer: "notes-resizer", openKey: "notesOpen" },
   ];
 
-  /// The layouts a user can pick (Settings → Appearance → Layout).
+  /// The layouts a user can pick (Settings → Appearance → Sidebar layout).
   ///
   /// - `place`: where the sidebar sits — `left` (beside the terminals),
   ///   `bottom` (Dock: a panel under them, the views as columns), `split`

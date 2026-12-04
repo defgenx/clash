@@ -10,6 +10,7 @@ pub mod session_detail;
 pub mod sessions;
 pub mod subagent_detail;
 pub mod subagents;
+pub mod team_detail;
 
 use ratatui::widgets::Cell;
 
@@ -43,6 +44,7 @@ pub enum ViewKind {
     SubagentDetail,
     Keepers,
     KeeperDetail,
+    TeamDetail,
 }
 
 impl ViewKind {
@@ -56,6 +58,7 @@ impl ViewKind {
             Self::SubagentDetail => "Subagent",
             Self::Keepers => "Keepers",
             Self::KeeperDetail => "Keeper",
+            Self::TeamDetail => "Team",
         }
     }
 
@@ -70,6 +73,8 @@ impl ViewKind {
             Self::SubagentDetail => "subagent_detail",
             Self::Keepers => "keepers",
             Self::KeeperDetail => "keeper_detail",
+            // Not `team_detail`: older builds saved that key for a team name.
+            Self::TeamDetail => "session_team",
         }
     }
 
@@ -84,6 +89,7 @@ impl ViewKind {
             "subagent_detail" => Some(Self::SubagentDetail),
             "keepers" => Some(Self::Keepers),
             "keeper_detail" => Some(Self::KeeperDetail),
+            "session_team" => Some(Self::TeamDetail),
             _ => None,
         }
     }

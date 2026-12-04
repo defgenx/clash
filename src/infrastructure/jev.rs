@@ -45,7 +45,7 @@ pub fn api_key_source(
 pub const NO_OPENROUTER_KEY: &str = "No OpenRouter API key found: clash looks for \
      OPENROUTER_API_KEY (or JEV_API_KEY) in its environment and your login shell, then for \
      the key Hermes (~/.hermes/.env) or OMP (its /login) holds, and none has one. Paste a \
-     key in Settings → Models → Jev (openrouter.ai → Keys).";
+     key in Settings → Decisions (openrouter.ai → Keys).";
 
 /// Ask `asks` about `state` and return the answers by question name.
 pub fn ask(
@@ -72,7 +72,7 @@ pub fn ask(
                 .map_err(|e| match key {
                     Some(_) => e,
                     None => format!(
-                        "{e} — sent without an API key: set one in Settings → Models → Jev, \
+                        "{e} — sent without an API key: set one in Settings → Decisions, \
                      or OPENROUTER_API_KEY"
                     ),
                 })?;

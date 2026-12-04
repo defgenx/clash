@@ -507,7 +507,7 @@ checks first and uses it only where those are silent.
 
 ## Linking tickets
 
-Link every ticket you mention (`PS-12345`, `ENG-42`) wherever you write it — documents, reports, annotations, PR text. The kickoff's `Ticket links:` field says where keys link: one URL template, or a routing table such as `PS, OPS → https://acme.atlassian.net/browse/{key}; any other key → https://linear.app/acme/issue/{key}` — Jira and Linear keys look alike, so the key's prefix picks the template. Replace `{key}` with the key: `[PS-12345](https://acme.atlassian.net/browse/PS-12345)`. `Ticket links: none` means mention keys unlinked. Without the field, **ask the human for the ticket host** the first time you need one (interactive) and tell them it can be saved in Settings → Trackers & sharing; in an autonomous run leave the key unlinked and say so in your report. Never guess a host. The field is for ticket keys only: an external document (a Confluence page, a Google doc, any page you have a URL for) is linked with its own full URL.
+Link every ticket you mention (`PS-12345`, `ENG-42`) wherever you write it — documents, reports, annotations, PR text. The kickoff's `Ticket links:` field says where keys link: one URL template, or a routing table such as `PS, OPS → https://acme.atlassian.net/browse/{key}; any other key → https://linear.app/acme/issue/{key}` — Jira and Linear keys look alike, so the key's prefix picks the template. Replace `{key}` with the key: `[PS-12345](https://acme.atlassian.net/browse/PS-12345)`. `Ticket links: none` means mention keys unlinked. Without the field, **ask the human for the ticket host** the first time you need one (interactive) and tell them it can be saved in Settings → Trackers; in an autonomous run leave the key unlinked and say so in your report. Never guess a host. The field is for ticket keys only: an external document (a Confluence page, a Google doc, any page you have a URL for) is linked with its own full URL.
 
 ## Lead and subagents — `Delegation: team`
 
@@ -612,6 +612,35 @@ How to delegate (the `delegate_task` tool):
 - **Report the split.** Your final message says how you sized the round, how
   the work was divided (or why it was not), and what verification dropped
   or changed.
+
+<!-- clash:if claude -->
+## Running as a team lead — `Team:`
+
+An implement round on an item that opted in names a team in its kickoff
+(`Team: <id> — you are its lead; spawn these teammates…`). The round then runs
+as a Claude Code agent team, and `Delegation:` does not apply:
+
+- **Spawn exactly the teammates named**, with those names and agent types,
+  before any work — no others.
+- **Split by what each owns.** Write the plan's work units as tasks in the
+  shared task list, each inside one teammate's files; a unit crossing owners
+  becomes one task per owner, the later one blocked by the earlier.
+- **You still own the item.** Teammates edit code in the worktree only — no
+  git, no item-directory writes, no status change; say so in every task. You
+  commit, write `handoff.md` and hand the item back.
+- **Never commit the role files.** `.claude/agents/<team>-*.md` are clash's,
+  installed for this round and kept out by `.git/info/exclude`; never stage
+  them, even by path or with `git add -f`.
+- **Wait, then verify.** Do not implement tasks yourself while teammates work;
+  once every task is complete, run the plan's checks over the whole diff.
+- **Shut the team down** before you hand the item back. Teammates do not
+  survive a relaunch: after one, finish the round yourself.
+- **Report the split** as under `Delegation: team`.
+
+`Team: none — … no longer exists; run this round solo.` means the item's preset
+was deleted: run the round on your own (`Delegation:` applies) and say so in
+`handoff.md`.
+<!-- clash:end -->
 
 ## Phase: plan
 

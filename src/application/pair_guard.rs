@@ -114,11 +114,12 @@ pub fn parse_arp_mac(out: &str) -> Option<String> {
 pub fn refusal(list: &[Offender], c: &Caller, now: i64) -> Option<String> {
     let o = list.iter().find(|o| o.is(c) && o.blocking(now))?;
     Some(if o.banned {
-        "this device is blocked on the Mac — it can be unblocked in Settings → Remote".to_string()
+        "this device is blocked on the Mac — it can be unblocked in Settings → Remote access"
+            .to_string()
     } else {
         let mins = ((o.blocked_until - now) as f64 / 60_000.0).ceil().max(1.0) as i64;
         format!(
-            "too many wrong codes — try again in {mins} min, or unlock this device on the Mac (Settings → Remote)"
+            "too many wrong codes — try again in {mins} min, or unlock this device on the Mac (Settings → Remote access)"
         )
     })
 }

@@ -46,6 +46,9 @@ function sandboxFor(state) {
     openInsightsTab: () => (sandbox.__insightsOpened = true),
     wfItem: () => null,
     queueFollowUp: () => {},
+    teamNeeds: () => ({}),
+    teamGuard: async () => null,
+    openTeamTab: () => {},
     renderSidebar: () => {},
     invoke: async () => ({}),
   };

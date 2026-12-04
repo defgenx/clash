@@ -183,7 +183,7 @@ pub fn room_to_pair(paired: usize, max: u32) -> Result<(), String> {
     } else {
         Err(format!(
             "device-limit: this clash already has {paired} paired device{} (the most it allows \
-             is {max}): unlink one on the Mac — Settings → Remote → Paired devices — or raise \
+             is {max}): unlink one on the Mac — Settings → Remote access → Paired devices — or raise \
              the limit",
             if paired == 1 { "" } else { "s" }
         ))
@@ -868,7 +868,7 @@ pub fn peer_route(call: &PeerCall) -> Result<(&'static str, String, Option<Strin
 pub fn peer_call_error(status: u16) -> String {
     match status {
         401 => "That clash no longer accepts this pairing — pair it again.".into(),
-        403 => "Actions are off on that clash: Settings → Remote → Allow actions.".into(),
+        403 => "Actions are off on that clash: Settings → Remote access → Allow actions.".into(),
         404 => "That session or item is gone on that clash.".into(),
         400 => "That clash refused the request.".into(),
         502 => "That session isn't running on its clash (stashed or exited).".into(),

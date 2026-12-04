@@ -43,7 +43,7 @@ The `+` button on the WORKFLOWS section asks how the item starts:
 
 Then say where the work happens. **Workspace** (the default) ties the item to
 no repository: it lives in the folder that holds your repositories (set once in
-Settings → Workflows → Workspace, or asked the first time — clash never creates
+Settings → Folders → Workspace, or asked the first time — clash never creates
 it), and the ticket and the plan decide which repositories change. The agent
 creates a worktree in each one, `<repo>-worktrees/<branch>`, and clash finds
 them again from the item's branches and PRs: the Diff tab lists one row per
@@ -121,7 +121,7 @@ flight, the strip shows its progress instead. The agents advise too, through a
 hand-off, but clash's own checks rank first. "Reviewed" means reviewed **at this
 iteration**: after a fix round, the code is due for review again.
 
-**Jev** can join in (*Settings → Models → Decisions · Jev*, off by default,
+**Jev** can join in (*Settings → Decisions*, off by default,
 with an OpenRouter key): TypeSafe's decision model suggests the next step where
 neither clash nor the agents said anything, and rates how risky a change is,
 which makes a suggested review deep. It can also hold back a check run's
@@ -212,7 +212,7 @@ also runs by itself the first time you open an item).
 | **◫ Plan explained** / **◫ Changes explained** | the explainer's two documents (see [Explaining](#explaining)) |
 | **⇄ Plan vs changes** | the latest plan-vs-changes comparison |
 | **Timeline** | one newest-first feed of every change round (your note, the plan diff, the plan as it stood, the code diff) and every review round |
-| **⚙ Settings** | per-item knobs: title, description, diff base, agent CLI, PR skill, ticket, default interaction mode, work in place, session-name prefix, Jira ticket — plus the item's facts |
+| **⚙ Settings** | per-item knobs: title, description, diff base, agent CLI, PR skill, ticket, default interaction mode, work in place, session-name prefix, Jira ticket, agent team (implement rounds run as a [team](teams.md) while agent teams are on) — plus the item's facts |
 
 Workflow sessions are named by item and job (`Auth refactor · implement`,
 `· plan review r2`, `· code review r1`, `· explain plan`, `· plan vs changes r1`,
@@ -800,14 +800,14 @@ show **⚠ stack unclear** with the reason and are treated as unstacked.
 ## Ticket trackers and sharing
 
 Everything about ticket systems (Jira, Linear) and chat destinations (Slack,
-Discord) is in this one section. The settings live in *Settings → Trackers &
-sharing*; the config keys are listed in
+Discord) is in this one section. The settings live in *Settings → Trackers* and
+*Settings → Slack & Discord*; the config keys are listed in
 [config-file.md](config-file.md#settings).
 
 ### Trackers and ticket links
 
 clash knows two ticket systems, **Jira** and **Linear**, and can use both at
-once (handy mid-migration). Configure them in *Settings → Trackers & sharing*:
+once (handy mid-migration). Configure them in *Settings → Trackers*:
 
 - **Jira**: the site (`yourorg.atlassian.net`). Keys link to `…/browse/KEY`.
 - **Linear**: the workspace, as its slug (`acme`) or any `linear.app` URL. Keys
@@ -911,7 +911,8 @@ configured webhook. Your own clicks never post.
   verification. `solo` keeps everything in one session.
   [Details](workflows.md#lead-and-subagents).
 
-  Each harness has its own pair, in *Settings → Models*:
+  Each harness has its own pair, on its own Settings page (*Claude Code*,
+  *OMP*, *Hermes*):
   - Claude Code: `workflows.lead_model` (default `claude-opus-5-5`) and
     `workflows.subagent_model` (default `claude-sonnet-5-5`), forced on every
     subagent except Claude Code's built-in Explore agent;
@@ -941,7 +942,7 @@ configured webhook. Your own clicks never post.
   Startup installs missing skills and refreshes the ones you never edited. clash
   asks (*Keep my edits* / *Overwrite*) only when an upgrade would replace a
   skill you edited by hand; `general.skills_update` (*Settings → Workflows →
-  Skill updates*) pins the answer. Each agent CLI gets its own copy, written
+  Skills you edited*) pins the answer. Each agent CLI gets its own copy, written
   for its tools (Claude Code's `AskUserQuestion`, OMP's `ask`, Hermes's
   `clarify`, and so on). The ☰ button on the WORKFLOWS section lists every
   installed skill once — clash's own first, under *Managed by clash* — with a

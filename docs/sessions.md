@@ -146,7 +146,7 @@ change-request composers) offers it.
   nothing to do by hand. If you disable it (`hermes plugins disable
   clash-status`), clash leaves that choice alone and Hermes sessions fall back
   to status read from the screen, which can miss an approval prompt.
-  Settings → Paths says so, with the command to turn it back on; it also shows
+  Settings → Hermes says so, with the command to turn it back on; it also shows
   when the automatic enable failed (the reason is in `clash.log`).
 
   | To… | Run |

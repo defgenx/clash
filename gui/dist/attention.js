@@ -97,6 +97,16 @@
     return { band: BAND.waiting, text: "turn finished — waiting for your next message" };
   }
 
+  /// Why a running lead's team waits on you (`needsYou` of its live view):
+  /// a plan or a shutdown nobody answered blocks a teammate like a held
+  /// approval; a team all idle with tasks open is a finished turn.
+  function teamReasons(needs) {
+    return (needs || []).map((n) => ({
+      band: n.kind === "idle" ? BAND.waiting : BAND.prompting,
+      text: `team: ${n.text}`,
+    }));
+  }
+
   /// Why this workflow item wants you: zero or more reasons, most urgent
   /// first. An item can want two things at once (parked on a review *and*
   /// carrying unanswered PR comments) and must stay one row — two rows for one
@@ -144,8 +154,9 @@
   /// lists; `unread`/`wfUnread` are the Sets of keys with unseen attention
   /// events, surfaced as a dot rather than as ordering (an event you already
   /// saw is not less urgent). `insights` is insights.js `insightsNews`: one
-  /// row while a run's suggestions are unseen.
-  function attentionRows({ sessions, workflows, unread, wfUnread, insights } = {}) {
+  /// row while a run's suggestions are unseen. `teams` maps a lead's session
+  /// id to its team's `needsYou`; the lead stays one row carrying both.
+  function attentionRows({ sessions, workflows, unread, wfUnread, insights, teams } = {}) {
     const rows = [];
     if (insights && insights.count > 0) {
       const n = insights.count;
@@ -163,8 +174,10 @@
       });
     }
     for (const s of sessions || []) {
-      const reason = sessionReason(s);
-      if (!reason) continue;
+      const own = sessionReason(s);
+      const reasons = (own ? [own] : []).concat(s.is_running && teams ? teamReasons(teams[s.id]) : []);
+      if (!reasons.length) continue;
+      reasons.sort((a, b) => a.band - b.band);
       rows.push({
         key: `session:${s.id}`,
         kind: "session",
@@ -172,9 +185,10 @@
         title: s.name || s.summary || s.first_prompt || String(s.id).slice(0, 8),
         context: [s.worktree ? `⊟ ${s.worktree}` : "", s.project].filter(Boolean).join(" · "),
         status: s.status,
-        band: reason.band,
-        bands: [reason.band],
-        reasons: [reason.text],
+        band: reasons[0].band,
+        bands: reasons.map((r) => r.band),
+        reasons: reasons.map((r) => r.text),
+        team: !!(teams && (teams[s.id] || []).length && s.is_running),
         since: parseStamp(s.last_modified),
         unread: !!(unread && unread.has(s.id)),
       });
@@ -346,6 +360,7 @@
     const out = [];
     const bands = row.bands || [row.band];
     if (row.kind === "session") {
+      if (row.team) out.push("open-team");
       if (running && row.band === BAND.waiting) out.push("followup", "stash");
       if (row.band === BAND.errored) out.push("reload");
     } else if (hasPr && (bands.includes(BAND.ciFailing) || bands.includes(BAND.prComments))) {
@@ -393,6 +408,7 @@
     unansweredCount,
     ciFailingPrs,
     sessionReason,
+    teamReasons,
     workflowReasons,
     attentionRows,
     attentionSummary,

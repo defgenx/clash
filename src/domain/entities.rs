@@ -274,6 +274,13 @@ pub struct Session {
     /// Who started it, when not you: `keeper:<id>` (from clash registry).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub started_by: Option<String>,
+    /// Team preset this session leads (from clash registry).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub team: Option<String>,
+    /// Live teammates of a running lead, from Claude Code's team files;
+    /// 0 for every other session.
+    #[serde(default)]
+    pub teammates: u32,
     /// Repo-level configuration discovered from the session's cwd (lazy-loaded, not serialized).
     #[serde(skip)]
     pub repo_config: Option<RepoConfig>,

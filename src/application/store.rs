@@ -34,6 +34,8 @@ pub struct DataStore {
     /// The Keepers table, from `keepers` and `sessions`
     /// (`rebuild_keeper_rows`).
     pub keeper_rows: Vec<crate::application::keeper::KeeperRow>,
+    /// The team the Team view's session leads, if any (`docs/teams.md`).
+    pub team: Option<crate::application::teams::TeamLive>,
 }
 
 impl Default for DataStore {
@@ -68,6 +70,7 @@ impl DataStore {
             keepers_daily_calls: 0,
             keepers_slack: String::new(),
             keeper_rows: Vec::new(),
+            team: None,
         }
     }
 

@@ -408,14 +408,14 @@
       id: "chat",
       label: "The chat webhook",
       disabled: !settings.chatWebhookSet,
-      title: settings.chatWebhookSet ? "workflows.notify_webhook" : "Set a chat webhook in Settings → Trackers & sharing first",
+      title: settings.chatWebhookSet ? "workflows.notify_webhook" : "Set a chat webhook in Settings › Slack & Discord first",
     });
     if (settings.slackBy === "webhook") {
       out.push({
         id: "slack:webhook",
         label: "Slack, through clash's webhook",
         disabled: !settings.slackWebhookSet,
-        title: settings.slackWebhookSet ? "workflows.slack_webhook" : "Set the Slack webhook in Settings → Trackers & sharing first",
+        title: settings.slackWebhookSet ? "workflows.slack_webhook" : "Set the Slack webhook in Settings › Slack & Discord first",
       });
     } else {
       out.push({ id: "slack:", label: "A Slack channel", title: `It posts there with its own Slack tools${settings.slackSkill ? `, through the ${settings.slackSkill} skill` : " (a Slack MCP or the browser)"}` });

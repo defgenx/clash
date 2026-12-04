@@ -170,6 +170,22 @@
     return runs.length ? runs[0].sessionId : null;
   }
 
+  /// What *Open session* may do — it never starts an analyst. `attach`:
+  /// this window's daemon runs it (`ours` = the sessions an *Analyze now* here
+  /// started, listed or not yet); `resume`: a finished run's stopped analyst,
+  /// reopened to discuss the run; `elsewhere`: another process holds the run
+  /// (`clash insights run` in a terminal), so opening it here would start a
+  /// second analyst; `none`: no session is listed.
+  function insightsSessionAction(status, sessions, ours = []) {
+    const sid = insightsRunSession(status);
+    if (!sid) return { kind: "none", sid: null };
+    const inFlight = !!(status.running && status.running.sessionId === sid);
+    const s = (sessions || []).find((x) => x && x.id === sid);
+    if (s && s.is_running) return { kind: s.source === "Daemon" ? "attach" : "elsewhere", sid };
+    if (inFlight) return { kind: ours.includes(sid) ? "attach" : "elsewhere", sid };
+    return { kind: s ? "resume" : "none", sid };
+  }
+
   // ── Drafts ────────────────────────────────────────────────────
 
   const SKILL_NAME = /^[a-z0-9][a-z0-9-]{0,63}$/;
@@ -430,6 +446,7 @@
     untilWords,
     insightsStatusLine,
     insightsRunSession,
+    insightsSessionAction,
     draftProblem,
     insightCard,
     insightsView,

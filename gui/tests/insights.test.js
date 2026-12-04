@@ -10,6 +10,7 @@ const {
   untilWords,
   insightsStatusLine,
   insightsRunSession,
+  insightsSessionAction,
   draftProblem,
   insightCard,
   insightsView,
@@ -115,6 +116,21 @@ test("Open session names the run in flight, else the latest run's session", () =
   );
   assert.equal(insightsRunSession({ running: null, runs: [] }), null);
   assert.equal(insightsRunSession(null), null);
+});
+
+test("Open session attaches or reopens, and never starts a second analyst", () => {
+  const run = { running: { sessionId: "a" }, runs: [] };
+  const done = { running: null, runs: [{ sessionId: "a", startedAt: 1 }] };
+  const row = (is_running, source) => [{ id: "a", is_running, source }];
+  assert.equal(insightsSessionAction(run, row(true, "Daemon")).kind, "attach", "this window runs it");
+  assert.equal(insightsSessionAction(run, row(true, "Wild")).kind, "elsewhere", "a terminal runs it");
+  assert.equal(insightsSessionAction(run, row(false, "Unknown")).kind, "elsewhere", "in flight, not running here");
+  assert.equal(insightsSessionAction(run, []).kind, "elsewhere", "in flight, not listed yet, not ours");
+  assert.equal(insightsSessionAction(run, [], ["a"]).kind, "attach", "started here, not listed yet");
+  assert.equal(insightsSessionAction(done, row(false, "Unknown")).kind, "resume", "a finished run is discussed");
+  assert.equal(insightsSessionAction(done, row(true, "Wild")).kind, "elsewhere");
+  assert.equal(insightsSessionAction(done, []).kind, "none", "gone: nothing to open");
+  assert.equal(insightsSessionAction(null, []).kind, "none");
 });
 
 test("a draft is checked before its action is offered", () => {

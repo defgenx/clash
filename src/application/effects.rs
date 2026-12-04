@@ -176,6 +176,11 @@ pub enum Effect {
         session_ids: Vec<String>,
     },
 
+    /// Reload the agent team `session_id` leads (`docs/teams.md`).
+    RefreshTeam {
+        session_id: String,
+    },
+
     // ── Keeper effects (docs/keepers.md) ───────────────────────
     /// Reload the keeper list and whether keepers are on.
     RefreshKeepers,

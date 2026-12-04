@@ -580,6 +580,9 @@ pub struct StartRequest {
     pub name: String,
     /// A skill the session runs first, with `prompt` as its arguments.
     pub skill: String,
+    /// A team preset whose lead to start instead; `prompt`, optional then,
+    /// replaces the preset's first prompt (`docs/teams.md`).
+    pub team: String,
 }
 
 pub fn parse_start(json: &str) -> Result<StartRequest, String> {
@@ -590,7 +593,11 @@ pub fn parse_start(json: &str) -> Result<StartRequest, String> {
         return Err("a start request's cwd is an absolute folder".into());
     }
     s.prompt = prompt_queue::sanitize(&s.prompt);
-    if s.prompt.is_empty() {
+    s.team = s.team.trim().to_ascii_lowercase();
+    if !s.team.is_empty() && !crate::application::teams::valid_id(&s.team) {
+        return Err("a start request's team is a team preset id".into());
+    }
+    if s.prompt.is_empty() && s.team.is_empty() {
         return Err("a start request needs a prompt".into());
     }
     if s.prompt.len() > MAX_TELL_BYTES {
@@ -600,6 +607,9 @@ pub fn parse_start(json: &str) -> Result<StartRequest, String> {
         ));
     }
     s.skill = normalize_skill(&s.skill)?;
+    if !s.team.is_empty() && !s.skill.is_empty() {
+        return Err("a team start runs no skill".into());
+    }
     s.name = s.name.split_whitespace().collect::<Vec<_>>().join(" ");
     if s.name.chars().count() > 60 {
         return Err("a session's name is at most 60 characters".into());
@@ -641,6 +651,17 @@ pub fn start_flags(agent: AgentKind, k: &Keeper) -> Vec<String> {
     let mut out = crate::application::harness::model_args(agent, &k.model);
     out.extend(autonomy::mapping(agent, started_autonomy(k)).flags);
     out
+}
+
+/// A team lead's flags: the capped autonomy only — the roles carry their
+/// own models.
+pub fn team_start_flags(k: &Keeper) -> Vec<String> {
+    autonomy::mapping(AgentKind::Claude, started_autonomy(k)).flags
+}
+
+/// A started team lead's first input: who started it, then the lead prompt.
+pub fn team_start_prompt(keeper_name: &str, lead_prompt: &str) -> String {
+    format!("[started by keeper {keeper_name}]\n{lead_prompt}")
 }
 
 pub fn started_name(k: &Keeper, req: &StartRequest, file: &str) -> String {
@@ -689,7 +710,9 @@ pub fn abilities_text(k: &Keeper, home: &str) -> String {
              ({{\"cwd\": \"<absolute folder>\", \"prompt\", \"name\", \"skill\"}}) and clash \
              starts it with your agent and model, never with more autonomy than auto. To have it \
              run a skill, name the skill in \"skill\" and put only its arguments in \"prompt\": \
-             a skill named inside the prompt may not run.\n",
+             a skill named inside the prompt may not run. With agent teams on, \
+             \"team\": \"<preset id>\" starts that team's lead instead (\"prompt\" optional, \
+             no skill).\n",
             starts_limit(k)
         ));
     }
@@ -1145,6 +1168,31 @@ mod tests {
             let json = serde_json::json!({ "cwd": "/w", "skill": bad, "prompt": "x" }).to_string();
             assert!(parse_start(&json).is_err(), "{bad:?}");
         }
+    }
+
+    #[test]
+    fn a_start_may_name_a_team_instead_of_a_prompt() {
+        let req = parse_start(r#"{"cwd":"/w","team":" Debug-Squad "}"#).unwrap();
+        assert_eq!(req.team, "debug-squad");
+        assert!(req.prompt.is_empty());
+        for bad in [
+            r#"{"cwd":"/w","team":"../x"}"#,
+            r#"{"cwd":"/w","team":"crew","skill":"x","prompt":"y"}"#,
+            r#"{"cwd":"/w"}"#,
+        ] {
+            assert!(parse_start(bad).is_err(), "{bad}");
+        }
+        let mut k = keeper();
+        k.autonomy = "full".into();
+        k.model = "some-omp-model".into();
+        assert_eq!(
+            team_start_flags(&k),
+            autonomy::mapping(AgentKind::Claude, Autonomy::Auto).flags
+        );
+        assert_eq!(
+            team_start_prompt("CI", "Bug: x"),
+            "[started by keeper CI]\nBug: x"
+        );
     }
 
     #[test]

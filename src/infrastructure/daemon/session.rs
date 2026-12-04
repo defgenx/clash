@@ -141,25 +141,7 @@ impl PtySession {
             cmd.env("LC_CTYPE", ctype);
         }
 
-        // How a session reaches `clash keeper …` (docs/keepers.md → Sessions
-        // and keepers). A keeper id is only ever the launch's own (`with_keeper`
-        // puts it in env_vars): one inherited from clash's own environment
-        // would mark every session as that keeper.
-        cmd.env_remove("CLASH_KEEPER_ID");
-        if crate::application::keeper_bus::session_env_applies(&session_id) {
-            cmd.env("CLASH_SESSION_ID", &session_id);
-        } else {
-            cmd.env_remove("CLASH_SESSION_ID");
-        }
-        if let Some(bin) = crate::infrastructure::keepers::cli_bin() {
-            cmd.env("CLASH_BIN", bin);
-        }
-
-        // Inherit parent environment (includes Vertex, Bedrock, and other cloud provider vars).
-        // Additional env vars from repo config override on top.
-        for (key, val) in env_vars {
-            cmd.env(key, val);
-        }
+        let args = agent_command(&mut cmd, &session_id, bin, args, env_vars);
 
         // Keep Claude Code's native colors. Launched from Finder/Dock the
         // app inherits launchd's environment, which has no TERM/COLORTERM —
@@ -179,19 +161,6 @@ impl PtySession {
             if p.is_dir() {
                 cmd.current_dir(p);
             }
-        }
-
-        // Register clash's status hooks for this child. Claude Code does not
-        // read `~/.claude/settings.local.json`, where clash used to merge the
-        // registration, so the path is passed explicitly instead — see
-        // `infrastructure::hooks`. Done here because this is the one place
-        // every claude spawn passes through, so no future call site can
-        // forget it.
-        let args = with_hook_settings(bin, args);
-        let args = args.as_ref();
-
-        if !args.is_empty() {
-            cmd.args(args);
         }
 
         unsafe {
@@ -722,6 +691,51 @@ fn has_thinking_indicator(bottom: &str, _last_lines: &[&str]) -> bool {
     false
 }
 
+/// What every agent process clash starts gets, in the daemon's PTY or in a
+/// CLI's own terminal (`clash insights run`, `clash team start`): the
+/// inherited environment scrubbed of what belongs to one launch, the
+/// launch's env on top, and the status hooks. Returns the argv given to `cmd`.
+pub fn agent_command(
+    cmd: &mut Command,
+    session_id: &str,
+    bin: &str,
+    args: &[String],
+    env_vars: &HashMap<String, String>,
+) -> Vec<String> {
+    // How a session reaches `clash keeper …` (docs/keepers.md → Sessions
+    // and keepers). A keeper id is only ever the launch's own (`with_keeper`
+    // puts it in env_vars): one inherited from clash's own environment
+    // would mark every session as that keeper.
+    cmd.env_remove("CLASH_KEEPER_ID");
+    // Agent teams are the launch's own (`Agents::session`, `team_lead`):
+    // inherited from clash's environment they would reach workflow, keeper
+    // and Insights sessions too (docs/teams.md).
+    if basename(bin) == Some("claude") {
+        cmd.env_remove(crate::application::teams::TEAMS_ENV);
+    }
+    if crate::application::keeper_bus::session_env_applies(session_id) {
+        cmd.env("CLASH_SESSION_ID", session_id);
+    } else {
+        cmd.env_remove("CLASH_SESSION_ID");
+    }
+    if let Some(bin) = crate::infrastructure::keepers::cli_bin() {
+        cmd.env("CLASH_BIN", bin);
+    }
+    // Inherit parent environment (includes Vertex, Bedrock, and other cloud provider vars).
+    // Additional env vars from repo config override on top.
+    for (key, val) in env_vars {
+        cmd.env(key, val);
+    }
+    // Register clash's status hooks for this child. Claude Code does not
+    // read `~/.claude/settings.local.json`, where clash used to merge the
+    // registration, so the path is passed explicitly instead — see
+    // `infrastructure::hooks`. Done here because every agent spawn passes
+    // through, so no future call site can forget it.
+    let args = with_hook_settings(bin, args).into_owned();
+    cmd.args(&args);
+    args
+}
+
 /// Which status-hook registration a spawn gets, by the binary's basename.
 #[derive(Debug, PartialEq)]
 enum HookFlag {
@@ -812,6 +826,37 @@ fn default_lc_ctype(
 
 #[cfg(test)]
 mod tests {
+    /// A CLI spawn gets the daemon's scrub: one launch's ids never leak into
+    /// the next, and teams reach a session only through its own env.
+    #[test]
+    fn an_agent_command_scrubs_what_belongs_to_one_launch() {
+        use std::ffi::OsStr;
+        let env = |cmd: &Command, key: &str| {
+            cmd.get_envs()
+                .find(|(k, _)| *k == OsStr::new(key))
+                .map(|(_, v)| v.map(|v| v.to_string_lossy().into_owned()))
+        };
+        let mut cmd = Command::new("claude");
+        let args = agent_command(&mut cmd, "sid-1", "claude", &[], &HashMap::new());
+        assert_eq!(env(&cmd, "CLASH_KEEPER_ID"), Some(None));
+        assert_eq!(env(&cmd, crate::application::teams::TEAMS_ENV), Some(None));
+        assert_eq!(env(&cmd, "CLASH_SESSION_ID"), Some(Some("sid-1".into())));
+        assert_eq!(
+            args.iter().any(|a| a == "--settings"),
+            crate::infrastructure::hooks::hook_settings_path().is_file()
+        );
+        let lead = HashMap::from([(
+            crate::application::teams::TEAMS_ENV.to_string(),
+            "1".to_string(),
+        )]);
+        let mut cmd = Command::new("claude");
+        agent_command(&mut cmd, "sid-2", "claude", &[], &lead);
+        assert_eq!(
+            env(&cmd, crate::application::teams::TEAMS_ENV),
+            Some(Some("1".into()))
+        );
+    }
+
     /// The flag is claude's alone: a shell session would reject it.
     #[test]
     fn hook_flags_are_for_the_agent_binaries_only() {

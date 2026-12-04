@@ -349,6 +349,21 @@ impl Default for Insights {
     }
 }
 
+/// `[teams]` — Claude Code agent teams (`docs/teams.md`).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Teams {
+    pub enabled: bool,
+}
+
+impl Default for Teams {
+    fn default() -> Self {
+        Self {
+            enabled: default_bool("teams.enabled"),
+        }
+    }
+}
+
 /// `[trackers]` — the ticket systems (see `application::trackers`).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -518,6 +533,7 @@ pub struct Config {
     pub jev: Jev,
     pub keepers: Keepers,
     pub insights: Insights,
+    pub teams: Teams,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub ides: Vec<IdeEntry>,
 }
@@ -537,6 +553,7 @@ impl Default for Config {
             jev: Jev::default(),
             keepers: Keepers::default(),
             insights: Insights::default(),
+            teams: Teams::default(),
             ides: Vec::new(),
         }
     }

@@ -653,6 +653,8 @@ impl FsBackend {
             workflow_item: None,
             keeper: None,
             started_by: None,
+            team: None,
+            teammates: 0,
             repo_config: None,
             source: crate::domain::entities::SessionSource::default(),
             wild_pid: None,

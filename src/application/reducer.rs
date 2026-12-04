@@ -647,14 +647,22 @@ fn reduce_agent(state: &mut AppState, action: AgentAction) -> Vec<Effect> {
                 state.toast = Some("Not running — s starts it".to_string());
                 return vec![];
             }
-            if s.status.is_mid_turn() && !confirmed {
-                let name = s.name.clone().unwrap_or_else(|| session_id.clone());
+            let name = s.name.clone().unwrap_or_else(|| session_id.clone());
+            let lost = crate::application::teams::guard_question(
+                crate::application::teams::GuardAction::Reload,
+                &name,
+                s.teammates,
+            );
+            if (s.status.is_mid_turn() || lost.is_some()) && !confirmed {
+                let message = match (s.status.is_mid_turn(), lost) {
+                    (true, Some(q)) => format!("{q} The turn in flight is lost too."),
+                    (false, Some(q)) => q,
+                    _ => format!("{name} is mid-turn. Reload anyway? The turn in flight is lost."),
+                };
                 return reduce(
                     state,
                     Action::Ui(UiAction::ShowConfirm {
-                        message: format!(
-                            "{name} is mid-turn. Reload anyway? The turn in flight is lost."
-                        ),
+                        message,
                         on_confirm: Box::new(Action::Agent(AgentAction::ReloadSession {
                             session_id,
                             confirmed: true,
@@ -1879,6 +1887,10 @@ fn load_effects_for_view(state: &mut AppState, view: ViewKind) -> Vec<Effect> {
     match view {
         ViewKind::Scratch => vec![Effect::RefreshScratchNotes],
         ViewKind::Keepers | ViewKind::KeeperDetail => vec![Effect::RefreshKeepers],
+        ViewKind::TeamDetail => match state.nav.current().context.clone() {
+            Some(session_id) => vec![Effect::RefreshTeam { session_id }],
+            None => Vec::new(),
+        },
         ViewKind::Sessions => vec![
             Effect::RefreshSessions,
             Effect::LoadPresets {
@@ -2353,6 +2365,14 @@ mod tests {
         assert!(reduce(&mut state, reload("busy", false)).is_empty());
         assert!(state.confirm_dialog.is_some());
         assert_eq!(reduce(&mut state, reload("busy", true)).len(), 5);
+
+        // A lead's teammates do not survive a reload: it asks, and says so.
+        state.confirm_dialog = None;
+        state.store.sessions[0].teammates = 2;
+        assert!(reduce(&mut state, reload("idle-at-prompt", false)).is_empty());
+        let asked = state.confirm_dialog.as_ref().map(|d| d.message.clone());
+        assert!(asked.unwrap_or_default().contains("Its 2 teammates stop"));
+        assert_eq!(reduce(&mut state, reload("idle-at-prompt", true)).len(), 5);
 
         // Nothing to reload on a stashed session.
         assert!(reduce(&mut state, reload("stashed", false)).is_empty());

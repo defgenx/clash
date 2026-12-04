@@ -32,7 +32,7 @@ function extractFunction(source, name) {
 function stubEl(tag = "div") {
   const target = { tagName: tag.toUpperCase(), children: [] };
   return new Proxy(target, {
-    get(t, p) {
+    get(t, p, self) {
       if (p === "classList")
         return {
           add(c) {
@@ -67,6 +67,7 @@ function stubEl(tag = "div") {
         };
       if (p === "appendChild" || p === "append")
         return (...cs) => {
+          for (const c of cs) if (c && typeof c === "object") c.parentNode = self;
           t.children.push(...cs);
           return cs[0];
         };

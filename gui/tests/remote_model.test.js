@@ -152,7 +152,7 @@ test("the browser branch publishes every name the GUI and the phone page use", (
     assert.ok(name in win, `${name} must be on window`);
     assert.ok(app.includes(name), `app.js is expected to use ${name}`);
   }
-  for (const name of ["termSize", "addInstance", "removeInstance", "loadInstances", "saveInstances", "recordPoll", "instanceView", "connectionIndicator", "lookVars", "usedColumns", "termScale", "sessionSections"]) {
+  for (const name of ["termSize", "addInstance", "removeInstance", "loadInstances", "saveInstances", "recordPoll", "instanceView", "connectionIndicator", "lookVars", "usedColumns", "termScale", "sessionSections", "dockSignature"]) {
     assert.ok(name in win, `${name} must be on window`);
     assert.ok(page.includes(name), `remote.js is expected to use ${name}`);
   }
@@ -279,4 +279,30 @@ test("with typing allowed the key bar is a keyboard: the keys a phone lacks, non
   assert.deepEqual(typedBatches(["l", "s", "\r"]), ["ls\r"]);
   assert.deepEqual(typedBatches(["abcdef"], 4), ["abcd", "ef"]);
   assert.deepEqual(typedBatches([]), []);
+});
+
+test("a dock row is rebuilt only when what it shows changes", () => {
+  const keys = m.keyBar(true);
+  const base = { typing: true, followOpen: false, armed: null };
+  assert.equal(m.dockSignature(keys, base), m.dockSignature(m.keyBar(true), { ...base }), "a new screen alone: same row");
+  assert.notEqual(m.dockSignature(keys, base), m.dockSignature(m.keyBar(false), { ...base, typing: false }), "typing mode");
+  assert.notEqual(m.dockSignature(keys, base), m.dockSignature(keys, { ...base, followOpen: true }), "the follow-up opened");
+  assert.notEqual(m.dockSignature(keys, base), m.dockSignature(keys, { ...base, armed: "key-esc" }), "a button armed");
+  const prompt = (q, label) => m.choiceButtons({ question: q, choices: [{ key: "1", label }] });
+  assert.notEqual(m.dockSignature(prompt("Go?", "Yes"), { question: "Go?" }), m.dockSignature(prompt("Go?", "Yes, always"), { question: "Go?" }));
+  assert.equal(m.dockSignature(null), m.dockSignature([]));
+});
+
+test("the session view keeps its buttons, its keyboard and its typing mode in step", () => {
+  const page = fs.readFileSync(path.join(__dirname, "..", "dist", "remote", "remote.js"), "utf8");
+  const render = page.slice(page.indexOf("function renderSession()"), page.indexOf("function measureDock()"));
+  // Every rebuild of a dock row sits behind its signature.
+  for (const [row, sig] of [["parts.keys.replaceChildren", "parts.keySig !== keySig"], ["parts.choices.replaceChildren", "parts.choiceSig !== choiceSig"]]) {
+    assert.ok(render.includes(row), row);
+    assert.ok(render.indexOf(sig) >= 0 && render.indexOf(sig) < render.indexOf(row), `${row} only when ${sig}`);
+  }
+  assert.match(render, /disableStdin = !typing\(\)/, "typing turned on or off reaches the open terminal");
+  const tap = page.slice(page.indexOf("box.onclick = () => {"), page.indexOf("wirePinch(box);"));
+  assert.match(tap, /r-keyboard/, "a focused terminal with no keyboard up takes the focus again");
+  assert.match(tap, /textarea\.blur\(\)[\s\S]*term\.t\.focus\(\)/);
 });

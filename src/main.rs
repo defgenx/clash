@@ -64,6 +64,48 @@ enum Cmd {
         #[command(subcommand)]
         action: InsightsCmd,
     },
+    /// Agent team presets: list, install their roles, start a lead
+    Team {
+        #[command(subcommand)]
+        action: TeamCmd,
+    },
+}
+
+#[derive(Subcommand, Debug)]
+enum TeamCmd {
+    /// Presets, their scope and install state
+    List {
+        /// Print JSON
+        #[arg(long)]
+        json: bool,
+    },
+    /// Write a preset's role files (`.claude/agents/<id>-<role>.md`)
+    Install {
+        id: String,
+        /// Overwrite role files edited since clash wrote them
+        #[arg(long, conflicts_with = "keep")]
+        overwrite: bool,
+        /// Keep role files edited since clash wrote them
+        #[arg(long)]
+        keep: bool,
+    },
+    /// Remove a preset's role files (edited ones stay)
+    Uninstall { id: String },
+    /// Save a draft preset from a project's `.claude/agents/*.md`
+    Adopt { project: std::path::PathBuf },
+    /// Start the lead in this terminal, with agent teams on
+    Start {
+        id: String,
+        /// The preset prompt to ask (default: its first)
+        #[arg(long)]
+        prompt: Option<String>,
+        /// Working directory (default: the preset's project)
+        #[arg(long)]
+        cwd: Option<String>,
+    },
+    /// The `TaskCompleted` hook of a gated lead (reads the hook's JSON)
+    #[command(hide = true)]
+    Gate { id: String },
 }
 
 #[derive(Subcommand, Debug)]
@@ -80,6 +122,11 @@ enum InsightsCmd {
     },
     /// Build a run and start the analyst in this terminal
     Run,
+    /// End a running run: its analyst stopped, the run failed ("ended by you")
+    End {
+        /// The run's id (`YYYYMMDD-HHMM`, as `clash insights run` prints it)
+        run_id: String,
+    },
     /// The suggestions still waiting for you
     List {
         /// Print JSON
@@ -206,7 +253,10 @@ async fn main() -> Result<()> {
             return run_keeper(action);
         }
         Some(Cmd::Insights { action }) => {
-            return run_insights(action);
+            return run_insights(action).await;
+        }
+        Some(Cmd::Team { action }) => {
+            return run_team(action);
         }
         None => {}
     }
@@ -366,7 +416,7 @@ fn run_keeper(action: KeeperCmd) -> Result<()> {
     Ok(())
 }
 
-fn run_insights(action: InsightsCmd) -> Result<()> {
+async fn run_insights(action: InsightsCmd) -> Result<()> {
     use application::insights as ins;
     use infrastructure::insights as store;
     let cfg = infrastructure::config::ConfigHandle::load().get();
@@ -386,31 +436,36 @@ fn run_insights(action: InsightsCmd) -> Result<()> {
         InsightsCmd::Run => {
             let agent = domain::entities::AgentKind::parse(&cfg.insights.agent);
             let run = store::start_run(&cfg, agent, now())?;
-            let dir = store::run_dir(&root, &run.id);
             let launch = store::launch(&cfg, &root, &run);
             // Registered so the GUI can reopen the analyst to discuss the run.
-            infrastructure::hooks::registry::register(
-                &run.session_id,
-                &format!("Insights {}", run.id),
-                &dir.to_string_lossy(),
-                None,
-                agent,
-                None,
-                &Default::default(),
+            store::register_session(&root, &run);
+            println!(
+                "Run {} — the analyst starts in {}",
+                run.id,
+                store::run_dir(&root, &run.id).display()
             );
-            println!("Run {} — the analyst starts in {}", run.id, dir.display());
-            let status = std::process::Command::new(&launch.bin)
-                .args(&launch.args)
-                .envs(&launch.env)
-                .current_dir(&dir)
-                .status();
-            if let Err(e) = &status {
-                eprintln!("could not start {}: {e}", launch.bin);
-            }
-            match store::finish_run(&root, &run.id, now())? {
+            let mut cmd = std::process::Command::new(&launch.bin);
+            infrastructure::daemon::session::agent_command(
+                &mut cmd,
+                &run.session_id,
+                &launch.bin,
+                &launch.args,
+                &launch.env,
+            );
+            let status = cmd.current_dir(&root).status();
+            let settled = match &status {
+                Err(e) => {
+                    let why = format!("could not start {}: {e}", launch.bin);
+                    store::fail_run(&root, &run.id, &why, now())?;
+                    println!("Run {} failed: {why}", run.id);
+                    None
+                }
+                Ok(_) => store::finish_run(&root, &run.id, now())?,
+            };
+            match settled {
                 Some(r) if r.status == ins::RunStatus::Finished => {
                     let open = store::open(&root);
-                    let mine = open.iter().filter(|o| o.run == r.id).count();
+                    let mine = open.iter().filter(|o| o.run_id == r.id).count();
                     println!(
                         "Run {} finished: {mine} new suggestion(s). See `clash insights list`.",
                         r.id
@@ -418,6 +473,21 @@ fn run_insights(action: InsightsCmd) -> Result<()> {
                 }
                 Some(r) => println!("Run {} failed: {}", r.id, r.note),
                 None => {}
+            }
+        }
+        InsightsCmd::End { run_id } => {
+            let run = store::end_run(&root, &run_id, now()).unwrap_or_else(|e| {
+                eprintln!("{e}");
+                std::process::exit(1);
+            });
+            store::stop_elsewhere(&run).await;
+            infrastructure::hooks::write_session_status(&cfg.claude_dir(), &run.session_id, "idle");
+            match run.status {
+                ins::RunStatus::Finished => println!(
+                    "Run {} had finished: see `clash insights list`. Its analyst is stopped.",
+                    run.id
+                ),
+                _ => println!("Ended run {}.", run.id),
             }
         }
         InsightsCmd::List { json } => {
@@ -428,7 +498,10 @@ fn run_insights(action: InsightsCmd) -> Result<()> {
                 println!("No open suggestions.");
             } else {
                 for o in &open {
-                    println!("{}\t{} — {}", o.id, o.suggestion.title, o.suggestion.why);
+                    println!(
+                        "{}\t{} — {}",
+                        o.identity, o.suggestion.title, o.suggestion.why
+                    );
                 }
             }
         }
@@ -451,6 +524,120 @@ fn run_insights(action: InsightsCmd) -> Result<()> {
                     format!(" ({})", o.title)
                 }
             );
+        }
+    }
+    Ok(())
+}
+
+/// `clash team …` (`docs/teams.md` → CLI).
+fn run_team(action: TeamCmd) -> Result<()> {
+    use infrastructure::teams as store;
+    let fail = |e: String| -> ! {
+        eprintln!("{e}");
+        std::process::exit(1);
+    };
+    let root = store::root();
+    let cfg = infrastructure::config::ConfigHandle::load().get();
+    let claude_dir = cfg.claude_dir();
+    let load =
+        |id: &str| store::load(&root, id).unwrap_or_else(|| fail(format!("no team preset {id}")));
+    match action {
+        TeamCmd::List { json } => {
+            let all = store::listing(&root, &claude_dir);
+            if json {
+                println!("{}", serde_json::to_string_pretty(&all)?);
+            } else if all.is_empty() {
+                println!("No team presets.");
+            } else {
+                for l in &all {
+                    let scope = match l.preset.scope {
+                        application::teams::Scope::User => "user".to_string(),
+                        application::teams::Scope::Project => l.preset.project.clone(),
+                    };
+                    println!(
+                        "{}\t{} — {} role(s), {scope}, {}",
+                        l.preset.id,
+                        l.preset.name,
+                        l.preset.roles.len(),
+                        l.install.label()
+                    );
+                }
+            }
+        }
+        TeamCmd::Install {
+            id,
+            overwrite,
+            keep,
+        } => {
+            let choice = (overwrite || keep).then_some(overwrite);
+            let r = store::install(
+                &root,
+                &claude_dir,
+                &load(&id),
+                &[],
+                store::Extra::AsPreset,
+                choice,
+            )
+            .unwrap_or_else(|e| fail(e));
+            if r.needs_decision {
+                println!("Edited since clash wrote them:");
+                r.edited.iter().for_each(|f| println!("  {f}"));
+                fail("Nothing written: pass --keep or --overwrite.".into());
+            }
+            r.written.iter().for_each(|f| println!("wrote   {f}"));
+            r.removed.iter().for_each(|f| println!("removed {f}"));
+            r.kept.iter().for_each(|f| println!("kept    {f} (edited)"));
+            if r.written.is_empty() && r.removed.is_empty() {
+                println!("Up to date.");
+            }
+        }
+        TeamCmd::Uninstall { id } => {
+            let r = store::uninstall(&root, &claude_dir, &load(&id)).unwrap_or_else(|e| fail(e));
+            r.removed.iter().for_each(|f| println!("removed {f}"));
+            r.kept.iter().for_each(|f| println!("kept    {f} (edited)"));
+        }
+        TeamCmd::Adopt { project } => {
+            let project = std::fs::canonicalize(&project).unwrap_or(project);
+            let a = store::adopt(&project).unwrap_or_else(|e| fail(e));
+            if store::load(&root, &a.preset.id).is_some() {
+                fail(format!("a preset {} exists already", a.preset.id));
+            }
+            let p = store::save(&root, &a.preset).unwrap_or_else(|e| fail(e));
+            println!("Saved preset {} ({} role(s)).", p.id, p.roles.len());
+            a.notes.iter().for_each(|n| println!("  {n}"));
+        }
+        TeamCmd::Start { id, prompt, cwd } => {
+            let agents = infrastructure::agent::Agents::from_config(&cfg);
+            let prepared = store::prepare(&agents, &claude_dir, &id, cwd.as_deref())
+                .unwrap_or_else(|e| fail(e));
+            let first = prepared
+                .prompt(prompt.as_deref(), None)
+                .unwrap_or_else(|e| fail(e));
+            let sid = uuid::Uuid::now_v7().to_string();
+            let launch = store::lead_launch(&agents, &sid, &prepared, &first);
+            let name = store::lead_name(&prepared.preset);
+            infrastructure::hooks::registry::register_lead(&sid, &name, &prepared.cwd, &id, None);
+            let mut cmd = std::process::Command::new(&launch.bin);
+            infrastructure::daemon::session::agent_command(
+                &mut cmd,
+                &sid,
+                &launch.bin,
+                &launch.args,
+                &launch.env,
+            );
+            let status = cmd.current_dir(&prepared.cwd).status();
+            if let Err(e) = status {
+                fail(format!("could not start {}: {e}", launch.bin));
+            }
+        }
+        TeamCmd::Gate { id } => {
+            let mut input = String::new();
+            let _ = std::io::Read::read_to_string(&mut std::io::stdin(), &mut input);
+            let (code, msg) = store::run_gate(&root, &id, &input);
+            if !msg.is_empty() {
+                eprintln!("{msg}");
+            }
+            std::process::exit(code);
         }
     }
     Ok(())

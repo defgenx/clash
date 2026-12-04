@@ -96,6 +96,10 @@ pub struct ClashSession {
     /// `keeper:<id>` when a keeper started it (`outbox/start/*.json`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub started_by: Option<String>,
+    /// Id of the team preset this session leads, so every relaunch re-applies
+    /// the lead's env and flags (`docs/teams.md`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub team: Option<String>,
 }
 
 /// Path to the session registry file.
@@ -308,6 +312,7 @@ pub fn register(
             subagent_model: round.subagent.clone(),
             keeper: None,
             started_by: None,
+            team: None,
         },
     );
     save_checked(&registry, "register", false);
@@ -316,13 +321,27 @@ pub fn register(
 /// Register a keeper's session (`docs/keepers.md`): an ordinary entry that
 /// also names its keeper.
 pub fn register_keeper(session_id: &str, name: &str, cwd: &str, agent: AgentKind, keeper: &str) {
-    register_tagged(session_id, name, cwd, agent, Some(keeper), None);
+    register_tagged(session_id, name, cwd, agent, Some(keeper), None, None);
 }
 
 /// Register a session a keeper started: an ordinary entry that records who
 /// started it (`started_by`, e.g. `keeper:<id>`).
 pub fn register_started(session_id: &str, name: &str, cwd: &str, agent: AgentKind, by: &str) {
-    register_tagged(session_id, name, cwd, agent, None, Some(by));
+    register_tagged(session_id, name, cwd, agent, None, Some(by), None);
+}
+
+/// Register the lead of team preset `team` (`docs/teams.md`), and who
+/// started it when not you.
+pub fn register_lead(session_id: &str, name: &str, cwd: &str, team: &str, by: Option<&str>) {
+    register_tagged(
+        session_id,
+        name,
+        cwd,
+        AgentKind::Claude,
+        None,
+        by,
+        Some(team),
+    );
 }
 
 fn register_tagged(
@@ -332,6 +351,7 @@ fn register_tagged(
     agent: AgentKind,
     keeper: Option<&str>,
     started_by: Option<&str>,
+    team: Option<&str>,
 ) {
     let Some(mut registry) = load_for_mutation("register") else {
         return;
@@ -353,6 +373,7 @@ fn register_tagged(
             subagent_model: None,
             keeper: keeper.map(str::to_string),
             started_by: started_by.map(str::to_string),
+            team: team.map(str::to_string),
         },
     );
     save_checked(&registry, "register", false);
@@ -425,6 +446,37 @@ pub fn registered_started_by(
         .iter()
         .find(|(k, v)| entry_answers_to(k, v, session_id))
         .and_then(|(_, v)| v.started_by.clone())
+}
+
+/// Mark the entry `session_id` registered as the lead of team preset `team`.
+/// `dead_code` allowed: only the GUI's workflow launcher runs rounds as teams.
+#[allow(dead_code)]
+pub fn mark_team(session_id: &str, team: &str) {
+    let Some(mut registry) = load_for_mutation("mark team") else {
+        return;
+    };
+    let Some(key) = registry
+        .iter()
+        .find(|(k, v)| entry_answers_to(k, v, session_id))
+        .map(|(k, _)| k.clone())
+    else {
+        return;
+    };
+    if let Some(entry) = registry.get_mut(&key) {
+        entry.team = Some(team.to_string());
+    }
+    save_checked(&registry, "mark team", false);
+}
+
+/// The team preset `session_id` leads, under any of its ids.
+pub fn registered_team(
+    registry: &HashMap<String, ClashSession>,
+    session_id: &str,
+) -> Option<String> {
+    registry
+        .iter()
+        .find(|(k, v)| entry_answers_to(k, v, session_id))
+        .and_then(|(_, v)| v.team.clone())
 }
 
 /// The registry entry answering to `session_id` under any of its ids (key,
@@ -799,6 +851,7 @@ mod tests {
                 workflow_item: None,
                 keeper: None,
                 started_by: None,
+                team: None,
                 lead_model: None,
                 subagent_model: None,
             },
@@ -827,6 +880,7 @@ mod tests {
             workflow_item: None,
             keeper: None,
             started_by: None,
+            team: None,
             lead_model: None,
             subagent_model: None,
         };
@@ -878,6 +932,7 @@ mod tests {
             workflow_item: None,
             keeper: None,
             started_by: None,
+            team: None,
             lead_model: None,
             subagent_model: None,
         }
@@ -1021,6 +1076,7 @@ mod tests {
                 workflow_item: None,
                 keeper: None,
                 started_by: None,
+                team: None,
                 lead_model: None,
                 subagent_model: None,
             },
@@ -1045,6 +1101,7 @@ mod tests {
             workflow_item: None,
             keeper: None,
             started_by: None,
+            team: None,
             lead_model: None,
             subagent_model: None,
         }

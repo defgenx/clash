@@ -23,11 +23,13 @@ use clash::infrastructure::session_refresh;
 use tauri::{Emitter, Manager, State};
 
 mod design_mode;
+mod insights;
 mod jev;
 mod keepers;
 mod keepers_outside;
 mod pty_outbox;
 mod remote;
+mod teams;
 mod tunnel;
 mod workflows;
 
@@ -274,7 +276,12 @@ async fn list_sessions(
     let disk = tauri::async_runtime::spawn_blocking(move || {
         let state = gather.state::<GuiState>();
         let registry = clash::infrastructure::hooks::registry::load();
-        session_refresh::gather_sync_input(&state.backend, &[], registry)
+        session_refresh::gather_sync_input(
+            &state.backend,
+            &[],
+            registry,
+            state.config.get().teams.enabled,
+        )
     })
     .await
     .map_err(|e| format!("session scan failed: {e}"))?;
@@ -378,6 +385,7 @@ async fn list_sessions(
         let prev = state.prev_statuses.lock().unwrap().clone();
         keepers::tick(&app, &state, &sessions, &prev, &delivered_now).await;
     }
+    insights::tick(&app);
 
     let focused = app
         .get_webview_window("main")
@@ -452,7 +460,12 @@ fn resume_context(state: &GuiState, session_id: &str) -> (String, Option<String>
     }
     // Last resort: rebuild the session list straight from disk (no daemon /
     // wild input — just the on-disk record for this session's project dir).
-    let input = session_refresh::gather_sync_input(&state.backend, &[], registry);
+    let input = session_refresh::gather_sync_input(
+        &state.backend,
+        &[],
+        registry,
+        state.config.get().teams.enabled,
+    );
     if let Some(s) = session_refresh::build_session_list(&input)
         .iter()
         .find(|s| s.id == session_id)
@@ -1173,7 +1186,7 @@ async fn create_new_session(
         "starting",
     );
 
-    let launch = state.agents().fresh(agent, &session_id, cwd);
+    let launch = state.agents().session(agent, &session_id, cwd);
     let mut control = state.control.lock().await;
     ensure_connected(&mut control).await;
     control
@@ -1189,7 +1202,7 @@ async fn create_new_session(
             },
             cols,
             rows,
-            HashMap::new(),
+            launch.env.clone(),
             launch.raw_startup,
         )
         .await
@@ -2602,7 +2615,7 @@ async fn create_worktree_session(
         "starting",
     );
 
-    let launch = state.agents().fresh(agent, &session_id, &wt_str);
+    let launch = state.agents().session(agent, &session_id, &wt_str);
     let mut control = state.control.lock().await;
     ensure_connected(&mut control).await;
     control
@@ -3815,6 +3828,27 @@ fn main() {
             keepers::write_keeper_file,
             keepers::get_keeper_settings,
             keepers::set_keeper_settings,
+            insights::insights_status,
+            insights::insights_list,
+            insights::insights_run,
+            insights::insights_end_run,
+            insights::insights_outcome,
+            insights::insights_install_skill,
+            insights::insights_add_instruction,
+            insights::get_insights_settings,
+            insights::set_insights_settings,
+            teams::teams_settings,
+            teams::set_teams_enabled,
+            teams::team_presets,
+            teams::team_templates,
+            teams::team_preset_save,
+            teams::team_preset_delete,
+            teams::team_adopt,
+            teams::team_install,
+            teams::team_uninstall,
+            teams::team_start,
+            teams::team_live,
+            teams::team_guard,
             keepers_outside::keeper_hook_info,
             keepers_outside::copy_keeper_hook_secret,
             keepers_outside::keepers_for_item,

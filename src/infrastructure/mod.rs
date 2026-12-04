@@ -71,6 +71,10 @@ pub mod session_refresh;
 #[allow(dead_code)]
 pub mod skill_catalog;
 pub mod skills;
+/// Deleting presets and reading Claude Code's settings for the Settings row
+/// are the GUI's — same allowance as `gh`/`forge`.
+#[allow(dead_code)]
+pub mod teams;
 pub mod tui;
 pub mod update;
 /// Webhook transport is consumed only through the lib crate (GUI share and

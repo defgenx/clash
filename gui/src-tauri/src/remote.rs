@@ -1090,7 +1090,7 @@ fn refuse(src: &Source, headers: &HeaderMap, target: Target) -> Option<Response>
         return Some(cors(
             (
                 StatusCode::FORBIDDEN,
-                "actions are off on this clash (Settings → Remote → Allow actions)",
+                "actions are off on this clash (Settings → Remote access → Allow actions)",
             )
                 .into_response(),
         ));
@@ -1264,7 +1264,7 @@ async fn api_pair(
                 return cors(
                     (
                         StatusCode::TOO_MANY_REQUESTS,
-                        "too many wrong codes — this device is blocked for an hour; the Mac can unlock it (Settings → Remote)",
+                        "too many wrong codes — this device is blocked for an hour; the Mac can unlock it (Settings → Remote access)",
                     )
                         .into_response(),
                 );
@@ -1279,7 +1279,7 @@ async fn api_pair(
         core::PairAttempt::Closed => cors(
             (
                 StatusCode::GONE,
-                "no pairing is open: on the Mac, Settings → Remote → Pair a new device",
+                "no pairing is open: on the Mac, Settings → Remote access → Pair a new device",
             )
                 .into_response(),
         ),
@@ -1380,7 +1380,7 @@ async fn api_input(
         return cors(
             (
                 StatusCode::FORBIDDEN,
-                "typing is off on this clash (Settings → Remote → Let paired devices type into sessions)",
+                "typing is off on this clash (Settings → Remote access → Let paired devices type into sessions)",
             )
                 .into_response(),
         );
