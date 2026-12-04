@@ -1,61 +1,25 @@
-mod helpers;
-
 use clash::adapters::views::ViewKind;
-use clash::application::actions::{Action, NavAction, TableAction, TaskAction, UiAction};
+use clash::application::actions::{Action, AgentAction, NavAction, TableAction, UiAction};
 use clash::application::effects::Effect;
 use clash::application::reducer;
 use clash::application::state::{AppState, InputMode, PickerAction, PickerItem};
-use clash::infrastructure::fs::backend::FsBackend;
 
-use helpers::test_data_dir::TestDataDir;
-
-fn setup() -> (TestDataDir, FsBackend, AppState) {
-    let test_dir = TestDataDir::new();
-    let backend = FsBackend::new(test_dir.path.clone());
-    let mut state = AppState::new();
-    state.store.refresh_all(&backend).unwrap();
-    (test_dir, backend, state)
+fn setup() -> AppState {
+    AppState::new()
 }
 
-#[test]
-fn test_navigate_teams_to_tasks() {
-    let (_dir, _backend, mut state) = setup();
-
-    assert_eq!(state.current_view(), ViewKind::Sessions);
-    assert_eq!(state.store.teams.len(), 5);
-
-    // Navigate to Teams first, then drill in
-    reducer::reduce(
-        &mut state,
-        Action::Nav(NavAction::NavigateTo(ViewKind::Teams)),
-    );
-    assert_eq!(state.current_view(), ViewKind::Teams);
-
-    reducer::reduce(
-        &mut state,
-        Action::Nav(NavAction::DrillIn {
-            view: ViewKind::TeamDetail,
-            context: "alpha-team".to_string(),
-        }),
-    );
-    assert_eq!(state.current_view(), ViewKind::TeamDetail);
-
-    reducer::reduce(
-        &mut state,
-        Action::Nav(NavAction::NavigateTo(ViewKind::Tasks)),
-    );
-    assert_eq!(state.current_view(), ViewKind::Tasks);
+fn running(id: &str) -> clash::domain::entities::Session {
+    clash::domain::entities::Session {
+        id: id.to_string(),
+        is_running: true,
+        ..Default::default()
+    }
 }
 
 #[test]
 fn test_table_navigation() {
-    let (_dir, _backend, mut state) = setup();
-
-    // Navigate to Teams (default is now Sessions, which has no test data)
-    reducer::reduce(
-        &mut state,
-        Action::Nav(NavAction::NavigateTo(ViewKind::Teams)),
-    );
+    let mut state = setup();
+    state.store.sessions = ["s1", "s2", "s3", "s4", "s5"].map(running).to_vec();
 
     reducer::reduce(&mut state, Action::Table(TableAction::Next));
     assert_eq!(state.table_state.selected, 1);
@@ -68,54 +32,8 @@ fn test_table_navigation() {
 }
 
 #[test]
-fn test_cycle_task_status() {
-    let (_dir, backend, mut state) = setup();
-
-    reducer::reduce(
-        &mut state,
-        Action::Nav(NavAction::DrillIn {
-            view: ViewKind::TeamDetail,
-            context: "alpha-team".to_string(),
-        }),
-    );
-
-    state.store.refresh_tasks(&backend, "alpha-team").unwrap();
-
-    let effects = reducer::reduce(
-        &mut state,
-        Action::Task(TaskAction::CycleStatus {
-            team: "alpha-team".to_string(),
-            task_id: "task-2".to_string(),
-        }),
-    );
-
-    assert!(effects
-        .iter()
-        .any(|e| matches!(e, Effect::PersistTask { .. })));
-}
-
-#[test]
-fn test_create_task_effects() {
-    let (_dir, _backend, mut state) = setup();
-
-    let effects = reducer::reduce(
-        &mut state,
-        Action::Task(TaskAction::Create {
-            team: "alpha-team".to_string(),
-            subject: "New task".to_string(),
-            description: "Test".to_string(),
-        }),
-    );
-
-    assert!(effects
-        .iter()
-        .any(|e| matches!(e, Effect::PersistTask { .. })));
-    assert_eq!(state.toast.as_deref(), Some("Task created"));
-}
-
-#[test]
 fn test_command_mode_navigation() {
-    let (_dir, _backend, mut state) = setup();
+    let mut state = setup();
 
     reducer::reduce(&mut state, Action::Ui(UiAction::EnterCommandMode));
     assert!(matches!(
@@ -125,53 +43,52 @@ fn test_command_mode_navigation() {
 
     reducer::reduce(
         &mut state,
-        Action::Ui(UiAction::SubmitInput("tasks".to_string())),
+        Action::Ui(UiAction::SubmitInput("scratch".to_string())),
     );
-    assert_eq!(state.current_view(), ViewKind::Tasks);
+    assert_eq!(state.current_view(), ViewKind::Scratch);
 }
 
 #[test]
 fn test_breadcrumb_trail() {
-    let (_dir, _backend, mut state) = setup();
+    let mut state = setup();
 
     reducer::reduce(
         &mut state,
         Action::Nav(NavAction::DrillIn {
-            view: ViewKind::TeamDetail,
-            context: "alpha-team".to_string(),
+            view: ViewKind::SessionDetail,
+            context: "s1".to_string(),
         }),
     );
 
     let crumbs = state.nav.breadcrumbs();
     assert_eq!(crumbs.len(), 2);
-    assert!(crumbs[1].contains("alpha-team"));
+    assert!(crumbs[1].contains("s1"));
 }
 
 #[test]
 fn test_confirm_cancel() {
-    let (_dir, _backend, mut state) = setup();
-    let initial_teams = state.store.teams.len();
+    let mut state = setup();
+    state.store.sessions = vec![running("s1")];
 
     reducer::reduce(
         &mut state,
         Action::Ui(UiAction::ShowConfirm {
-            message: "Delete?".to_string(),
-            on_confirm: Box::new(Action::Team(
-                clash::application::actions::TeamAction::Delete {
-                    name: "alpha-team".to_string(),
-                },
-            )),
+            message: "Drop?".to_string(),
+            on_confirm: Box::new(Action::Agent(AgentAction::DropSession {
+                session_id: "s1".to_string(),
+            })),
         }),
     );
 
-    reducer::reduce(&mut state, Action::Ui(UiAction::ConfirmNo));
+    let effects = reducer::reduce(&mut state, Action::Ui(UiAction::ConfirmNo));
+    assert!(effects.is_empty());
     assert!(state.confirm_dialog.is_none());
-    assert_eq!(state.store.teams.len(), initial_teams);
+    assert_eq!(state.store.sessions.len(), 1);
 }
 
 #[test]
 fn test_quit_shows_confirm_dialog() {
-    let (_dir, _backend, mut state) = setup();
+    let mut state = setup();
     let effects = reducer::reduce(&mut state, Action::Ui(UiAction::Quit));
     assert!(effects.is_empty()); // Shows confirm dialog, no immediate quit
     assert!(state.confirm_dialog.is_some());
@@ -179,7 +96,7 @@ fn test_quit_shows_confirm_dialog() {
 
 #[test]
 fn test_quit_confirmed_immediate_when_no_running_sessions() {
-    let (_dir, _backend, mut state) = setup();
+    let mut state = setup();
     // No running sessions in the default test fixtures
     let effects = reducer::reduce(&mut state, Action::Ui(UiAction::QuitConfirmed));
     assert!(effects.iter().any(|e| matches!(e, Effect::Quit)));
@@ -188,7 +105,7 @@ fn test_quit_confirmed_immediate_when_no_running_sessions() {
 
 #[test]
 fn test_quit_confirmed_graceful_when_sessions_running() {
-    let (_dir, _backend, mut state) = setup();
+    let mut state = setup();
     state.store.sessions = vec![
         clash::domain::entities::Session {
             id: "s1".to_string(),
@@ -217,7 +134,7 @@ fn test_quit_confirmed_graceful_when_sessions_running() {
 
 #[test]
 fn test_shutdown_tick_quits_when_all_dead() {
-    let (_dir, _backend, mut state) = setup();
+    let mut state = setup();
     state.shutting_down = Some(0);
     state.tick = 50;
     // No running sessions → should quit
@@ -227,7 +144,7 @@ fn test_shutdown_tick_quits_when_all_dead() {
 
 #[test]
 fn test_shutdown_tick_timeout() {
-    let (_dir, _backend, mut state) = setup();
+    let mut state = setup();
     state.shutting_down = Some(0);
     state.tick = 1499; // Will be incremented to 1500 by Tick
     state.store.sessions = vec![clash::domain::entities::Session {
@@ -241,7 +158,7 @@ fn test_shutdown_tick_timeout() {
 
 #[test]
 fn test_shutdown_tick_updates_spinner() {
-    let (_dir, _backend, mut state) = setup();
+    let mut state = setup();
     state.shutting_down = Some(0);
     state.tick = 99; // Will be incremented to 100 (multiple of 100)
     state.store.sessions = vec![
@@ -263,7 +180,7 @@ fn test_shutdown_tick_updates_spinner() {
 
 #[test]
 fn test_force_quit() {
-    let (_dir, _backend, mut state) = setup();
+    let mut state = setup();
     state.shutting_down = Some(0); // Even during shutdown
     let effects = reducer::reduce(&mut state, Action::Ui(UiAction::ForceQuit));
     assert!(effects.iter().any(|e| matches!(e, Effect::Quit)));
@@ -271,7 +188,7 @@ fn test_force_quit() {
 
 #[test]
 fn test_quit_dialog_message_no_running() {
-    let (_dir, _backend, mut state) = setup();
+    let mut state = setup();
     // No running sessions
     reducer::reduce(&mut state, Action::Ui(UiAction::Quit));
     let dialog = state.confirm_dialog.as_ref().unwrap();
@@ -280,7 +197,7 @@ fn test_quit_dialog_message_no_running() {
 
 #[test]
 fn test_quit_dialog_message_one_running() {
-    let (_dir, _backend, mut state) = setup();
+    let mut state = setup();
     state.store.sessions = vec![clash::domain::entities::Session {
         id: "s1".to_string(),
         is_running: true,
@@ -293,7 +210,7 @@ fn test_quit_dialog_message_one_running() {
 
 #[test]
 fn test_quit_dialog_message_multiple_running() {
-    let (_dir, _backend, mut state) = setup();
+    let mut state = setup();
     state.store.sessions = vec![
         clash::domain::entities::Session {
             id: "s1".to_string(),
@@ -318,7 +235,7 @@ fn test_quit_dialog_message_multiple_running() {
 
 #[test]
 fn test_graceful_shutdown_full_flow() {
-    let (_dir, _backend, mut state) = setup();
+    let mut state = setup();
 
     // 1. Set up 2 running sessions
     state.store.sessions = vec![
@@ -359,7 +276,7 @@ fn test_graceful_shutdown_full_flow() {
 
 #[test]
 fn test_open_in_ide_picker_cycle() {
-    let (_dir, _backend, mut state) = setup();
+    let mut state = setup();
 
     // ShowPicker with multiple items → sets picker dialog
     let items = vec![

@@ -10,14 +10,7 @@ pub enum UiAction {
     ConfirmNo,
     Toast(String),
     EnterCommandMode,
-    /// Enter command mode with the input pre-seeded (cursor at end) — used by
-    /// keybindings that scaffold a command for the user to complete, e.g.
-    /// `create team `, `create task <team> `, `rename team <name> `.
-    EnterCommandModeWith(String),
     EnterFilterMode,
-    /// Open a picker to assign the selected task's owner (Tasks view) — lists
-    /// the team's members plus an "unassigned" option.
-    AssignTaskOwner,
     /// Prompt for directory and spawn a new session.
     EnterNewSessionMode,
     /// Prompt for a title and create a new scratch note (Scratch view).
@@ -44,12 +37,6 @@ pub enum UiAction {
     /// (Scratch view) — absolute path, path relative to the scratch root, or
     /// file name (IntelliJ-style "Copy Path/Reference…").
     EnterCopyScratchPathMode,
-    /// Edit the current team's description (Teams/TeamDetail views).
-    EditTeamDescription,
-    /// Start the add-member input chain for the current team.
-    AddTeamMember,
-    /// Open a picker to remove a member from the current team.
-    RemoveTeamMember,
     ExitInputMode,
     SubmitInput(String),
     CycleSectionFilter,

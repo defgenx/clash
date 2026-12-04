@@ -91,56 +91,6 @@ impl DetailView for SessionDetailView {
             Some(rc)
         });
 
-        // Linked Teams section — teams where lead_session_id matches this session
-        let linked_teams: Vec<_> = state
-            .store
-            .teams
-            .iter()
-            .filter(|t| t.lead_session_id.as_deref() == Some(&session_id))
-            .collect();
-
-        let mut linked_teams_section = Section::new("Linked Teams");
-        if linked_teams.is_empty() {
-            linked_teams_section = linked_teams_section.row("", "No linked teams");
-        } else {
-            for team in &linked_teams {
-                let member_count = team.members.len();
-                linked_teams_section =
-                    linked_teams_section.row(&team.name, &format!("{} members", member_count));
-            }
-        }
-
-        // Team Members section — members from linked teams
-        let mut sections = vec![info];
-        if let Some(rc) = repo_config_section {
-            sections.push(rc);
-        }
-        sections.push(linked_teams_section);
-
-        if !linked_teams.is_empty() {
-            let mut members_section = Section::new("Team Members");
-            for team in &linked_teams {
-                for member in &team.members {
-                    let status_icon = if member.is_active { "●" } else { "○" };
-                    let type_label = if member.agent_type.is_empty() {
-                        "agent"
-                    } else {
-                        &member.agent_type
-                    };
-                    let model_str = if member.model.is_empty() {
-                        String::new()
-                    } else {
-                        format!(" {}", member.model)
-                    };
-                    members_section = members_section.row(
-                        &member.name,
-                        &format!("{} [{}]{}", status_icon, type_label, model_str),
-                    );
-                }
-            }
-            sections.push(members_section);
-        }
-
         // Subagents section — show all subagents inline
         let subagents_for_session: Vec<_> = state
             .store
@@ -148,6 +98,11 @@ impl DetailView for SessionDetailView {
             .get(&session_id)
             .map(|subs| subs.iter().collect::<Vec<_>>())
             .unwrap_or_default();
+
+        let mut sections = vec![info];
+        if let Some(rc) = repo_config_section {
+            sections.push(rc);
+        }
 
         let agents_section = if !subagents_for_session.is_empty() {
             let mut section = Section::new("Subagents");
@@ -202,8 +157,6 @@ impl DetailView for SessionDetailView {
             Keybinding::new("o", "Open in new window"),
             Keybinding::new("s", "View subagents"),
             Keybinding::new("R", "Reload session (newest binary)"),
-            Keybinding::new("m", "View team members"),
-            Keybinding::new("t", "View linked team"),
             Keybinding::new("w", "Open in git worktree"),
             Keybinding::new("d", "Drop session"),
             Keybinding::new("j/k", "Scroll"),

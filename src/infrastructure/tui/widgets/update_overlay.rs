@@ -54,13 +54,13 @@ pub fn render_update_overlay(phase: &UpdatePhase, tick: usize, frame: &mut Frame
                 // All done — every step gets a checkmark
                 (
                     "  \u{2714} ", // ✔
-                    Style::default().fg(theme::TASK_COMPLETED),
+                    Style::default().fg(theme::SUCCESS_COLOR),
                 )
             } else if i < current_idx {
                 // Completed phase
                 (
                     "  \u{2714} ", // ✔
-                    Style::default().fg(theme::TASK_COMPLETED),
+                    Style::default().fg(theme::SUCCESS_COLOR),
                 )
             } else if i == current_idx && !is_terminal {
                 // Current phase — animated
@@ -110,7 +110,7 @@ pub fn render_update_overlay(phase: &UpdatePhase, tick: usize, frame: &mut Frame
         UpdatePhase::Done { version } => Line::from(Span::styled(
             format!("Updated to v{}! Restart to apply.", version),
             Style::default()
-                .fg(theme::TASK_COMPLETED)
+                .fg(theme::SUCCESS_COLOR)
                 .add_modifier(Modifier::BOLD),
         )),
         UpdatePhase::Failed { message } => Line::from(Span::styled(
@@ -145,7 +145,7 @@ fn render_progress_bar(phase: &UpdatePhase, tick: usize, frame: &mut Frame, area
             let span = Span::styled(
                 bar,
                 Style::default()
-                    .fg(theme::TASK_COMPLETED)
+                    .fg(theme::SUCCESS_COLOR)
                     .add_modifier(Modifier::BOLD),
             );
             frame.render_widget(Paragraph::new(Line::from(span)), bar_area);

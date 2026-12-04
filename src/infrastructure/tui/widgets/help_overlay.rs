@@ -59,13 +59,8 @@ pub fn render_help_overlay(
     )));
     lines.push(Line::from(""));
     for &(cmd, desc) in &[
-        (":teams", "Navigate to Teams"),
         (":sessions", "Navigate to Sessions"),
-        (":agents", "Navigate to Agents"),
-        (":tasks", "Navigate to Tasks"),
         (":subagents", "Navigate to Subagents"),
-        (":inbox", "Navigate to Inbox"),
-        (":prompts", "Navigate to Prompts"),
         (":scratch", "Navigate to Scratches"),
         (":keepers", "Navigate to Keepers"),
         (":new <path>", "New session in directory"),
@@ -73,14 +68,6 @@ pub fn render_help_overlay(
         (":new --agent A <path>", "New claude/omp/hermes session"),
         (":diff", "View diff for session"),
         (":rename <name>", "Rename session (detail view)"),
-        (":create team X", "Create team"),
-        (":rename team X Y", "Rename team X to Y"),
-        (":delete team X", "Delete team"),
-        (":member model X Y", "Set member model (team views)"),
-        (":member type X Y", "Set member agent type"),
-        (":member prompt X …", "Set member system prompt"),
-        (":member rename X Y", "Rename member X to Y"),
-        (":create task T S", "Create task (team + subject)"),
         (":active", "Show active sessions"),
         (":all", "Show all sessions"),
         (":external", "Show only external/wild sessions"),

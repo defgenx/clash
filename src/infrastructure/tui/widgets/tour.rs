@@ -21,7 +21,7 @@ pub const TOUR_STEPS: &[TourStep] = &[
     TourStep {
         title: "Welcome to clash",
         body: &[
-            "clash is a terminal UI for managing Claude Code and OMP sessions and agent teams.",
+            "clash is a terminal UI for managing Claude Code and OMP sessions.",
             "",
             "This guided tour will walk you through the main features.",
             "You can restart it anytime with  :tour",
@@ -148,8 +148,6 @@ pub const TOUR_STEPS: &[TourStep] = &[
         ],
         keys: &[
             ("Enter / s", "View subagents table"),
-            ("t", "Jump to linked team"),
-            ("m", "Jump to team members (agents)"),
             ("a", "Attach to this session"),
             ("e", "Open project in IDE"),
             ("o", "Open in new pane/tab"),
@@ -173,24 +171,6 @@ pub const TOUR_STEPS: &[TourStep] = &[
             ("j / k", "Scroll diff content"),
             ("n / p", "Next / previous file"),
             ("Esc", "Go back"),
-        ],
-    },
-    TourStep {
-        title: "Teams & Agents",
-        body: &[
-            "clash manages Claude Code Agent Teams — groups of Claude instances collaborating on tasks.",
-            "Open a team (Enter) to see its members and tasks; a ● dot marks members whose session is currently running.",
-        ],
-        keys: &[
-            (":teams", "Teams view"),
-            ("Enter", "Open team → members; again → agent detail"),
-            ("t", "View the team's tasks (from team detail)"),
-            ("c", "Create team (Teams) / task (Tasks)"),
-            ("R", "Rename the selected team"),
-            ("d", "Delete team (Teams) / task (Tasks)"),
-            ("e / m / x", "Edit description / add / remove member"),
-            ("s / a", "Cycle task status / assign owner (Tasks)"),
-            (":member type|prompt|rename|model", "Edit an agent"),
         ],
     },
     TourStep {

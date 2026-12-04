@@ -5,8 +5,7 @@ use crossterm::event::{KeyCode, KeyEvent};
 use crate::adapters::format;
 use crate::adapters::views::ViewKind;
 use crate::application::actions::{
-    Action, AgentAction, KeeperAction, KeeperFile, NavAction, ScratchAction, TableAction,
-    TaskAction, UiAction,
+    Action, AgentAction, KeeperAction, KeeperFile, NavAction, ScratchAction, TableAction, UiAction,
 };
 use crate::application::state::{visible_scratch_indices, AppState, InputMode};
 use crate::domain::entities::ScratchNote;
@@ -61,12 +60,8 @@ fn handle_normal_mode(key: KeyEvent, state: &AppState) -> Action {
     let is_detail_view = matches!(
         state.current_view(),
         ViewKind::KeeperDetail
-            | ViewKind::TeamDetail
-            | ViewKind::AgentDetail
-            | ViewKind::TaskDetail
             | ViewKind::SessionDetail
             | ViewKind::SubagentDetail
-            | ViewKind::Prompts
             | ViewKind::Diff
     );
 
@@ -119,11 +114,17 @@ fn handle_normal_mode(key: KeyEvent, state: &AppState) -> Action {
             }
         }
         KeyCode::Char('D') => handle_delete_all(state),
-        KeyCode::Char('a') => handle_attach_or_assign(state),
+        KeyCode::Char('a') => handle_attach(state),
         KeyCode::Char('i') => handle_inspect(state),
         KeyCode::Char('s') => handle_s_key(state),
-        KeyCode::Char('m') => handle_message(state),
-        KeyCode::Char('t') => handle_t_key(state),
+        KeyCode::Char('m') => {
+            // On the Scratch view, `m` moves the selected entry into another folder.
+            if state.current_view() == ViewKind::Scratch {
+                Action::Ui(UiAction::EnterMoveScratchMode)
+            } else {
+                Action::Noop
+            }
+        }
         KeyCode::Char('n') => {
             if state.current_view() == ViewKind::Diff {
                 Action::Ui(UiAction::DiffNextFile)
@@ -144,26 +145,16 @@ fn handle_normal_mode(key: KeyEvent, state: &AppState) -> Action {
                 handle_diff_view(state)
             }
         }
-        KeyCode::Char('r') => {
+        KeyCode::Char('r') => match state.current_view() {
             // On the Scratch view, `r` renames the selected entry.
-            if state.current_view() == ViewKind::Scratch {
-                Action::Ui(UiAction::EnterRenameScratchMode)
-            } else {
-                handle_refresh(state)
-            }
-        }
+            ViewKind::Scratch => Action::Ui(UiAction::EnterRenameScratchMode),
+            ViewKind::Diff => Action::Ui(UiAction::RefreshDiff),
+            _ => Action::Noop,
+        },
         KeyCode::Char('y') => {
             // On the Scratch view, `y` copies the selected entry's path.
             if state.current_view() == ViewKind::Scratch {
                 Action::Ui(UiAction::EnterCopyScratchPathMode)
-            } else {
-                Action::Noop
-            }
-        }
-        KeyCode::Char('x') => {
-            // Remove a member from the current team (picker).
-            if matches!(state.current_view(), ViewKind::Teams | ViewKind::TeamDetail) {
-                Action::Ui(UiAction::RemoveTeamMember)
             } else {
                 Action::Noop
             }
@@ -182,18 +173,7 @@ fn handle_normal_mode(key: KeyEvent, state: &AppState) -> Action {
                     None => Action::Ui(UiAction::Toast("No session selected".to_string())),
                 };
             }
-            // Rename the selected/current team (command pre-seeded with the name).
-            if matches!(state.current_view(), ViewKind::Teams | ViewKind::TeamDetail) {
-                match selected_team_name(state) {
-                    Some(team) => Action::Ui(UiAction::EnterCommandModeWith(format!(
-                        "rename team {} ",
-                        team
-                    ))),
-                    None => Action::Noop,
-                }
-            } else {
-                Action::Noop
-            }
+            Action::Noop
         }
         KeyCode::Tab => Action::Ui(UiAction::ToggleExpand),
 
@@ -205,7 +185,7 @@ fn handle_normal_mode(key: KeyEvent, state: &AppState) -> Action {
 }
 
 /// The Keepers views' own keys; `None` falls through to the shared ones
-/// (navigation, `:`, `/`, `?`, `r`, `q`).
+/// (navigation, `:`, `/`, `?`, `q`).
 fn handle_keeper_key(key: KeyEvent, state: &AppState) -> Option<Action> {
     let view = state.current_view();
     if !matches!(view, ViewKind::Keepers | ViewKind::KeeperDetail) {
@@ -385,22 +365,12 @@ fn handle_enter(state: &AppState) -> Action {
         }
         // Enter on Scratch = open the selected note in an editor
         ViewKind::Scratch => open_selected_scratch(state),
-        // TeamDetail → drill into Agents table
-        ViewKind::TeamDetail => Action::Nav(NavAction::DrillIn {
-            view: ViewKind::Agents,
+        // SessionDetail → drill into its Subagents table
+        ViewKind::SessionDetail => Action::Nav(NavAction::DrillIn {
+            view: ViewKind::Subagents,
             context: String::new(),
         }),
-        // Other views drill in
-        _ => Action::Nav(NavAction::DrillIn {
-            view: match state.current_view() {
-                ViewKind::Teams => ViewKind::TeamDetail,
-                ViewKind::Agents => ViewKind::AgentDetail,
-                ViewKind::Tasks => ViewKind::TaskDetail,
-                ViewKind::SessionDetail => ViewKind::Subagents,
-                _ => return Action::Noop,
-            },
-            context: String::new(),
-        }),
+        _ => Action::Noop,
     }
 }
 
@@ -426,85 +396,15 @@ fn open_selected_scratch(state: &AppState) -> Action {
 }
 
 fn handle_create(state: &AppState) -> Action {
-    // `c`/`a`/`n` are context-sensitive create keys:
-    //  • Scratch  → new note
-    //  • Teams    → create team (command pre-seeded, user types the name)
-    //  • TeamDetail/Tasks → create task for the current team
-    //  • elsewhere → new Claude session
+    // `c` creates what the view lists: a note on Scratch, a session elsewhere.
     match state.current_view() {
         ViewKind::Scratch => Action::Ui(UiAction::EnterNewScratchMode),
-        ViewKind::Teams => Action::Ui(UiAction::EnterCommandModeWith("create team ".to_string())),
-        ViewKind::TeamDetail | ViewKind::Tasks => match state.current_team() {
-            Some(team) => Action::Ui(UiAction::EnterCommandModeWith(format!(
-                "create task {} ",
-                team
-            ))),
-            None => Action::Ui(UiAction::EnterCommandModeWith("create team ".to_string())),
-        },
         _ => Action::Ui(UiAction::EnterNewSessionMode),
     }
 }
 
-/// Team name for a delete/rename action: the drilled-in team, or the selected
-/// row on the Teams list (mirrors the reducer's `resolve_team_name`).
-fn selected_team_name(state: &AppState) -> Option<String> {
-    state.current_team().map(|s| s.to_string()).or_else(|| {
-        if state.current_view() == ViewKind::Teams {
-            state
-                .store
-                .teams
-                .get(state.table_state.selected)
-                .map(|t| t.name.clone())
-        } else {
-            None
-        }
-    })
-}
-
 fn handle_delete(state: &AppState) -> Action {
     match state.current_view() {
-        ViewKind::Teams | ViewKind::TeamDetail => {
-            // Resolve the selected team even on the list (current_team() is None
-            // there) so `d` works consistently with `e`/`m`/`x`.
-            if let Some(team) = selected_team_name(state) {
-                Action::Ui(UiAction::ShowConfirm {
-                    message: format!("Delete team '{}' and all its tasks?", team),
-                    on_confirm: Box::new(Action::Team(
-                        crate::application::actions::TeamAction::Delete { name: team },
-                    )),
-                })
-            } else {
-                Action::Noop
-            }
-        }
-        ViewKind::Tasks | ViewKind::TaskDetail => {
-            let team = match state.current_team() {
-                Some(t) => t.to_string(),
-                None => return Action::Noop,
-            };
-            let Some(task_id) = current_task_id(state) else {
-                return Action::Noop;
-            };
-            let label = state
-                .store
-                .get_tasks(&team)
-                .iter()
-                .find(|t| t.id == task_id)
-                .map(|t| {
-                    if t.subject.is_empty() {
-                        t.id.clone()
-                    } else {
-                        t.subject.clone()
-                    }
-                })
-                .unwrap_or_else(|| task_id.clone());
-            Action::Ui(UiAction::ShowConfirm {
-                message: format!("Delete task '{}'?", label),
-                on_confirm: Box::new(Action::Task(
-                    crate::application::actions::TaskAction::Delete { team, task_id },
-                )),
-            })
-        }
         ViewKind::Sessions => {
             let items = state.filtered_sessions();
             if let Some(session) = items.get(state.table_state.selected) {
@@ -595,14 +495,10 @@ fn resolve_session_id(state: &AppState) -> Option<String> {
     }
 }
 
-fn handle_attach_or_assign(state: &AppState) -> Action {
+fn handle_attach(state: &AppState) -> Action {
     // On the Scratch view, `a` creates a new note (there are no sessions here).
     if state.current_view() == ViewKind::Scratch {
         return Action::Ui(UiAction::EnterNewScratchMode);
-    }
-    // On the Tasks view, `a` assigns the selected task's owner (member picker).
-    if state.current_view() == ViewKind::Tasks {
-        return Action::Ui(UiAction::AssignTaskOwner);
     }
     if let Some(session_id) = resolve_session_id(state) {
         // Route based on Session.source: wild/external rows take over
@@ -639,21 +535,10 @@ fn handle_attach_or_assign(state: &AppState) -> Action {
         }
         return Action::Agent(AgentAction::Attach { session_id });
     }
-    // Non-session views: TeamDetail drills into Agents
-    match state.current_view() {
-        ViewKind::TeamDetail => Action::Nav(NavAction::DrillIn {
-            view: ViewKind::Agents,
-            context: String::new(),
-        }),
-        _ => Action::Noop,
-    }
+    Action::Noop
 }
 
 fn handle_open_in_ide(state: &AppState) -> Action {
-    // On team views, `e` edits the team description instead.
-    if matches!(state.current_view(), ViewKind::Teams | ViewKind::TeamDetail) {
-        return Action::Ui(UiAction::EditTeamDescription);
-    }
     // On the Scratch view, `e` opens the selected note in an editor.
     if state.current_view() == ViewKind::Scratch {
         return open_selected_scratch(state);
@@ -729,118 +614,6 @@ fn handle_s_key(state: &AppState) -> Action {
             view: ViewKind::Subagents,
             context: String::new(),
         }),
-        // On TeamDetail, `s` views lead session
-        ViewKind::TeamDetail => {
-            if let Some(team_name) = state.current_team() {
-                if let Some(team) = state.store.find_team(team_name) {
-                    if let Some(ref session_id) = team.lead_session_id {
-                        return Action::Nav(NavAction::DrillIn {
-                            view: ViewKind::SessionDetail,
-                            context: session_id.clone(),
-                        });
-                    }
-                }
-            }
-            Action::Noop
-        }
-        // On Tasks, `s` cycles task status
-        ViewKind::Tasks => {
-            if let Some(team) = state.current_team() {
-                let tasks = state.store.get_tasks(team);
-                if let Some(task) = tasks.get(state.table_state.selected) {
-                    return Action::Task(TaskAction::CycleStatus {
-                        team: team.to_string(),
-                        task_id: task.id.clone(),
-                    });
-                }
-            }
-            Action::Noop
-        }
-        // On TaskDetail, `s` cycles the drilled-in task's status.
-        ViewKind::TaskDetail => {
-            match (
-                state.current_team().map(String::from),
-                current_task_id(state),
-            ) {
-                (Some(team), Some(task_id)) => {
-                    Action::Task(TaskAction::CycleStatus { team, task_id })
-                }
-                _ => Action::Noop,
-            }
-        }
-        _ => Action::Noop,
-    }
-}
-
-/// The task the user is acting on: the drilled-in task on TaskDetail, or the
-/// selected row on the Tasks list.
-fn current_task_id(state: &AppState) -> Option<String> {
-    match state.current_view() {
-        ViewKind::TaskDetail => state.nav.current().context.clone(),
-        ViewKind::Tasks => {
-            let team = state.current_team()?;
-            state
-                .store
-                .get_tasks(team)
-                .get(state.table_state.selected)
-                .map(|t| t.id.clone())
-        }
-        _ => None,
-    }
-}
-
-fn handle_t_key(state: &AppState) -> Action {
-    match state.current_view() {
-        // On SessionDetail, `t` drills into linked team (or falls back to Teams list)
-        ViewKind::SessionDetail => {
-            if let Some(session_id) = state.current_session() {
-                // Find a team whose lead_session_id matches this session
-                if let Some(team) = state
-                    .store
-                    .teams
-                    .iter()
-                    .find(|t| t.lead_session_id.as_deref() == Some(session_id))
-                {
-                    return Action::Nav(NavAction::DrillIn {
-                        view: ViewKind::TeamDetail,
-                        context: team.name.clone(),
-                    });
-                }
-            }
-            Action::Nav(NavAction::NavigateTo(ViewKind::Teams))
-        }
-        // On TeamDetail, `t` drills into Tasks
-        ViewKind::TeamDetail => Action::Nav(NavAction::DrillIn {
-            view: ViewKind::Tasks,
-            context: String::new(),
-        }),
-        _ => Action::Noop,
-    }
-}
-
-fn handle_message(state: &AppState) -> Action {
-    match state.current_view() {
-        // On team views, `m` adds a member to the current team.
-        ViewKind::Teams | ViewKind::TeamDetail => Action::Ui(UiAction::AddTeamMember),
-        // On the Scratch view, `m` moves the selected entry into another folder.
-        ViewKind::Scratch => Action::Ui(UiAction::EnterMoveScratchMode),
-        ViewKind::SessionDetail => {
-            if let Some(session_id) = state.current_session() {
-                if let Some(team) = state
-                    .store
-                    .teams
-                    .iter()
-                    .find(|t| t.lead_session_id.as_deref() == Some(session_id))
-                {
-                    return Action::Nav(NavAction::DrillIn {
-                        view: ViewKind::Agents,
-                        context: team.name.clone(),
-                    });
-                }
-            }
-            // No linked team — show all agents
-            Action::Nav(NavAction::NavigateTo(ViewKind::Agents))
-        }
         _ => Action::Noop,
     }
 }
@@ -862,16 +635,6 @@ fn handle_inspect(state: &AppState) -> Action {
             view: ViewKind::SubagentDetail,
             context: String::new(),
         }),
-        ViewKind::Teams => {
-            if let Some(team) = state.store.teams.get(state.table_state.selected) {
-                Action::Nav(NavAction::DrillIn {
-                    view: ViewKind::TeamDetail,
-                    context: team.name.clone(),
-                })
-            } else {
-                Action::Noop
-            }
-        }
         _ => Action::Noop,
     }
 }
@@ -884,14 +647,6 @@ fn handle_diff_view(state: &AppState) -> Action {
         });
     }
     Action::Noop
-}
-
-fn handle_refresh(state: &AppState) -> Action {
-    if state.current_view() == ViewKind::Diff {
-        // Manual refresh on the diff view — reload the diff
-        return Action::Ui(UiAction::RefreshDiff);
-    }
-    Action::Team(crate::application::actions::TeamAction::Refresh)
 }
 
 fn handle_new_session(state: &AppState) -> Action {
@@ -930,123 +685,6 @@ fn handle_worktree(state: &AppState) -> Action {
 /// Parse a command string (from `:` mode).
 pub fn parse_command(cmd: &str) -> Action {
     let cmd = cmd.trim();
-
-    // Handle "delete team <name>" / "remove team <name>"
-    if let Some(rest) = cmd
-        .strip_prefix("delete team ")
-        .or_else(|| cmd.strip_prefix("remove team "))
-    {
-        let name = rest.trim();
-        if !name.is_empty() {
-            return Action::Ui(UiAction::ShowConfirm {
-                message: format!("Delete team '{}'?", name),
-                on_confirm: Box::new(Action::Team(
-                    crate::application::actions::TeamAction::Delete {
-                        name: name.to_string(),
-                    },
-                )),
-            });
-        }
-        return Action::Ui(UiAction::Toast("Usage: delete team <name>".to_string()));
-    }
-
-    // Handle "create team <name>" and "create task <team> <subject>"
-    if let Some(rest) = cmd.strip_prefix("create team ") {
-        let name = rest.trim();
-        if !name.is_empty() {
-            return Action::Team(crate::application::actions::TeamAction::Create {
-                name: name.to_string(),
-                description: String::new(),
-            });
-        }
-        return Action::Ui(UiAction::Toast("Usage: create team <name>".to_string()));
-    }
-    // "member model <member> <model>" — change a member's model on the
-    // current team (Teams/TeamDetail view). Empty model = inherit.
-    if let Some(rest) = cmd.strip_prefix("member model ") {
-        let mut parts = rest.trim().splitn(2, ' ');
-        let member = parts.next().unwrap_or("").trim().to_string();
-        let model = parts.next().unwrap_or("").trim().to_string();
-        if member.is_empty() {
-            return Action::Ui(UiAction::Toast(
-                "Usage: member model <member> [model]".to_string(),
-            ));
-        }
-        return Action::Team(crate::application::actions::TeamAction::SetMemberModel {
-            member,
-            model,
-        });
-    }
-    // "member type <member> <type>" — change a member's agent type on the
-    // current team (empty type = general-purpose).
-    if let Some(rest) = cmd.strip_prefix("member type ") {
-        let mut parts = rest.trim().splitn(2, ' ');
-        let member = parts.next().unwrap_or("").trim().to_string();
-        let agent_type = parts.next().unwrap_or("").trim().to_string();
-        if member.is_empty() {
-            return Action::Ui(UiAction::Toast(
-                "Usage: member type <member> [type]".to_string(),
-            ));
-        }
-        return Action::Team(crate::application::actions::TeamAction::SetMemberType {
-            member,
-            agent_type,
-        });
-    }
-    // "member prompt <member> <text…>" — set a member's system prompt.
-    if let Some(rest) = cmd.strip_prefix("member prompt ") {
-        let mut parts = rest.splitn(2, ' ');
-        let member = parts.next().unwrap_or("").trim().to_string();
-        let prompt = parts.next().unwrap_or("").to_string();
-        if member.is_empty() {
-            return Action::Ui(UiAction::Toast(
-                "Usage: member prompt <member> <text>".to_string(),
-            ));
-        }
-        return Action::Team(crate::application::actions::TeamAction::SetMemberPrompt {
-            member,
-            prompt,
-        });
-    }
-    // "member rename <old> <new>" — rename a member on the current team.
-    if let Some(rest) = cmd.strip_prefix("member rename ") {
-        let mut parts = rest.trim().splitn(2, ' ');
-        let old = parts.next().unwrap_or("").trim().to_string();
-        let new = parts.next().unwrap_or("").trim().to_string();
-        if old.is_empty() || new.is_empty() {
-            return Action::Ui(UiAction::Toast(
-                "Usage: member rename <old> <new>".to_string(),
-            ));
-        }
-        return Action::Team(crate::application::actions::TeamAction::RenameMember { old, new });
-    }
-    if let Some(rest) = cmd.strip_prefix("create task ") {
-        let parts: Vec<&str> = rest.splitn(2, ' ').collect();
-        if parts.len() == 2 && !parts[0].is_empty() && !parts[1].is_empty() {
-            return Action::Task(crate::application::actions::TaskAction::Create {
-                team: parts[0].to_string(),
-                subject: parts[1].to_string(),
-                description: String::new(),
-            });
-        }
-        return Action::Ui(UiAction::Toast(
-            "Usage: create task <team> <subject>".to_string(),
-        ));
-    }
-
-    // "rename team <old> <new>" — must precede the session-rename handler
-    // below (which would otherwise swallow "rename team …").
-    if let Some(rest) = cmd.strip_prefix("rename team ") {
-        let mut parts = rest.trim().splitn(2, ' ');
-        let old = parts.next().unwrap_or("").trim().to_string();
-        let new = parts.next().unwrap_or("").trim().to_string();
-        if old.is_empty() || new.is_empty() {
-            return Action::Ui(UiAction::Toast(
-                "Usage: rename team <old> <new>".to_string(),
-            ));
-        }
-        return Action::Team(crate::application::actions::TeamAction::Rename { old, new });
-    }
 
     // Handle "rename <name>" — rename the current session (resolved by reducer)
     if cmd == "rename" || cmd.starts_with("rename ") {
@@ -1111,11 +749,6 @@ pub fn parse_command(cmd: &str) -> Action {
     }
 
     match cmd {
-        "teams" | "team" => Action::Nav(NavAction::NavigateTo(ViewKind::Teams)),
-        "agents" | "agent" => Action::Nav(NavAction::NavigateTo(ViewKind::Agents)),
-        "tasks" | "task" => Action::Nav(NavAction::NavigateTo(ViewKind::Tasks)),
-        "inbox" => Action::Nav(NavAction::NavigateTo(ViewKind::Inbox)),
-        "prompts" | "prompt" => Action::Nav(NavAction::NavigateTo(ViewKind::Prompts)),
         "scratch" | "notes" | "note" => Action::Nav(NavAction::NavigateTo(ViewKind::Scratch)),
         "keepers" | "keeper" => Action::Nav(NavAction::NavigateTo(ViewKind::Keepers)),
         "sessions" | "session" => Action::Nav(NavAction::NavigateTo(ViewKind::Sessions)),
@@ -1144,14 +777,6 @@ pub fn parse_command(cmd: &str) -> Action {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn test_parse_command_teams() {
-        match parse_command("teams") {
-            Action::Nav(NavAction::NavigateTo(ViewKind::Teams)) => {}
-            _ => panic!("Expected NavigateTo Teams"),
-        }
-    }
 
     /// `config.toml` is watched, so `:reload` is only ever a nudge — but it is
     /// the documented escape hatch when a watcher is unavailable.
@@ -1234,13 +859,13 @@ mod tests {
     }
 
     #[test]
-    fn test_w_key_on_teams_view_is_noop() {
+    fn test_w_key_on_scratch_view_is_noop() {
         let mut state = AppState::new();
-        state.nav.push(ViewKind::Teams, None);
+        state.nav.push(ViewKind::Scratch, None);
         let key = KeyEvent::new(KeyCode::Char('w'), crossterm::event::KeyModifiers::NONE);
         match handle_key(key, &state) {
             Action::Noop => {}
-            other => panic!("Expected Noop on Teams view, got {:?}", other),
+            other => panic!("Expected Noop on Scratch view, got {:?}", other),
         }
     }
 
@@ -1429,25 +1054,6 @@ mod tests {
     }
 
     #[test]
-    fn test_i_on_teams_drills_to_detail() {
-        let mut state = AppState::new();
-        state.nav.push(ViewKind::Teams, None);
-        state.store.teams = vec![crate::domain::entities::Team {
-            name: "my-team".to_string(),
-            ..Default::default()
-        }];
-        state.table_state.selected = 0;
-        let key = KeyEvent::new(KeyCode::Char('i'), crossterm::event::KeyModifiers::NONE);
-        match handle_key(key, &state) {
-            Action::Nav(NavAction::DrillIn { view, context }) => {
-                assert_eq!(view, ViewKind::TeamDetail);
-                assert_eq!(context, "my-team");
-            }
-            other => panic!("Expected DrillIn to TeamDetail, got {:?}", other),
-        }
-    }
-
-    #[test]
     fn test_e_key_sessions_view() {
         let mut state = AppState::new();
         state.store.sessions = vec![crate::domain::entities::Session {
@@ -1466,40 +1072,11 @@ mod tests {
     }
 
     #[test]
-    fn test_team_view_keys_edit_team_config() {
+    fn test_e_key_without_a_session_toasts() {
         let mut state = AppState::new();
         state
             .nav
-            .push(crate::adapters::views::ViewKind::Teams, None);
-
-        // `e` edits the team description (not open-in-IDE).
-        let key = KeyEvent::new(KeyCode::Char('e'), crossterm::event::KeyModifiers::NONE);
-        assert!(matches!(
-            handle_key(key, &state),
-            Action::Ui(UiAction::EditTeamDescription)
-        ));
-
-        // `m` adds a member (not command mode).
-        let key = KeyEvent::new(KeyCode::Char('m'), crossterm::event::KeyModifiers::NONE);
-        assert!(matches!(
-            handle_key(key, &state),
-            Action::Ui(UiAction::AddTeamMember)
-        ));
-
-        // `x` opens the remove-member picker (Noop on other views).
-        let key = KeyEvent::new(KeyCode::Char('x'), crossterm::event::KeyModifiers::NONE);
-        assert!(matches!(
-            handle_key(key, &state),
-            Action::Ui(UiAction::RemoveTeamMember)
-        ));
-    }
-
-    #[test]
-    fn test_e_key_non_team_view_without_session_toasts() {
-        let mut state = AppState::new();
-        state
-            .nav
-            .push(crate::adapters::views::ViewKind::Inbox, None);
+            .push(crate::adapters::views::ViewKind::Subagents, None);
         let key = KeyEvent::new(KeyCode::Char('e'), crossterm::event::KeyModifiers::NONE);
         match handle_key(key, &state) {
             Action::Ui(UiAction::Toast(msg)) => {
@@ -1537,11 +1114,11 @@ mod tests {
     }
 
     #[test]
-    fn test_o_key_on_teams_view_toasts() {
+    fn test_o_key_on_scratch_view_toasts() {
         let mut state = AppState::new();
         state
             .nav
-            .push(crate::adapters::views::ViewKind::Teams, None);
+            .push(crate::adapters::views::ViewKind::Scratch, None);
         let key = KeyEvent::new(KeyCode::Char('o'), crossterm::event::KeyModifiers::NONE);
         match handle_key(key, &state) {
             Action::Ui(UiAction::Toast(msg)) => {

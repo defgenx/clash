@@ -13,34 +13,12 @@ impl TestDataDir {
         let temp = TempDir::new().expect("Failed to create temp dir");
         let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures");
 
-        // Copy teams
-        let teams_src = fixtures.join("teams");
-        if teams_src.exists() {
-            copy_dir_recursive(&teams_src, &temp.path().join("teams"));
-        }
-
-        // Copy tasks
-        let tasks_src = fixtures.join("tasks");
-        if tasks_src.exists() {
-            copy_dir_recursive(&tasks_src, &temp.path().join("tasks"));
-        }
-
         // Copy workflow items into FsBackend's default workflows root.
         let workflows_src = fixtures.join("workflows");
         if workflows_src.exists() {
             copy_dir_recursive(&workflows_src, &temp.path().join("clash/workflows"));
         }
 
-        Self {
-            path: temp.path().to_path_buf(),
-            _temp: temp,
-        }
-    }
-
-    /// Create an empty test data dir (no fixtures).
-    #[allow(dead_code)]
-    pub fn empty() -> Self {
-        let temp = TempDir::new().expect("Failed to create temp dir");
         Self {
             path: temp.path().to_path_buf(),
             _temp: temp,

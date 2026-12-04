@@ -5,24 +5,18 @@
 
 use std::collections::HashMap;
 
-use crate::domain::entities::{
-    ConversationMessage, Member, Preset, ScratchNote, Session, Subagent, Task, Team,
-};
+use crate::domain::entities::{ConversationMessage, Preset, ScratchNote, Session, Subagent};
 use crate::domain::error::Result;
 use crate::domain::ports::DataRepository;
 
 /// In-memory data store with targeted refresh support.
 pub struct DataStore {
-    pub teams: Vec<Team>,
-    pub tasks: HashMap<String, Vec<Task>>,
     pub sessions: Vec<Session>,
     pub subagents: Vec<Subagent>,
     /// Subagents indexed by parent session ID (for tree view).
     pub subagents_by_session: HashMap<String, Vec<Subagent>>,
     pub conversation: Vec<ConversationMessage>,
     pub conversation_loaded: bool,
-    /// Flattened members from all teams (with team_name set).
-    pub all_members: Vec<Member>,
     /// Flattened subagents from all sessions.
     pub all_subagents: Vec<Subagent>,
     /// Cached presets (loaded from .clash/presets.json, global config, .superset/config.json).
@@ -61,14 +55,11 @@ impl DataStore {
 
     pub fn new() -> Self {
         Self {
-            teams: Vec::new(),
-            tasks: HashMap::new(),
             sessions: Vec::new(),
             subagents: Vec::new(),
             subagents_by_session: HashMap::new(),
             conversation: Vec::new(),
             conversation_loaded: false,
-            all_members: Vec::new(),
             all_subagents: Vec::new(),
             presets: Vec::new(),
             scratch_notes: Vec::new(),
@@ -83,33 +74,6 @@ impl DataStore {
     /// Reload the scratch-note list from disk.
     pub fn refresh_scratch_notes(&mut self, backend: &dyn DataRepository) -> Result<()> {
         self.scratch_notes = backend.load_scratch_notes()?;
-        Ok(())
-    }
-
-    pub fn refresh_teams(&mut self, backend: &dyn DataRepository) -> Result<()> {
-        // Drop Claude Code's auto per-session teams (session-* / team-lead only)
-        // — internal scaffolding, not user teams. Presentation filtering lives
-        // here in the application layer, not the backend.
-        self.teams = backend
-            .load_teams()?
-            .into_iter()
-            .filter(|t| !t.is_session_team())
-            .collect();
-        self.rebuild_all_members();
-        Ok(())
-    }
-
-    pub fn refresh_tasks(&mut self, backend: &dyn DataRepository, team: &str) -> Result<()> {
-        let tasks = backend.load_tasks(team)?;
-        self.tasks.insert(team.to_string(), tasks);
-        Ok(())
-    }
-
-    pub fn refresh_all_tasks(&mut self, backend: &dyn DataRepository) -> Result<()> {
-        let team_names: Vec<String> = self.teams.iter().map(|t| t.name.clone()).collect();
-        for name in team_names {
-            self.refresh_tasks(backend, &name)?;
-        }
         Ok(())
     }
 
@@ -176,37 +140,6 @@ impl DataStore {
         self.rebuild_flat_subagents();
     }
 
-    /// Flatten teams->members into `all_members`, setting `team_name` on each.
-    /// Cross-references `is_active` with session liveness — if config.json says
-    /// active but no matching running session exists, marks the agent as inactive.
-    pub fn rebuild_all_members(&mut self) {
-        self.all_members.clear();
-        for team in &self.teams {
-            for member in &team.members {
-                let mut m = member.clone();
-                m.team_name = team.name.clone();
-                // Cross-reference: if config.json says active but no matching
-                // running session exists (by CWD), mark as inactive.
-                if m.is_active {
-                    let has_running = self.sessions.iter().any(|s| {
-                        s.is_running
-                            && m.cwd.as_deref().is_some_and(|cwd| {
-                                let cwd = cwd.trim_end_matches('/');
-                                s.project_path.trim_end_matches('/') == cwd
-                                    || s.cwd
-                                        .as_deref()
-                                        .is_some_and(|sc| sc.trim_end_matches('/') == cwd)
-                            })
-                    });
-                    if !has_running {
-                        m.is_active = false;
-                    }
-                }
-                self.all_members.push(m);
-            }
-        }
-    }
-
     /// Flatten `subagents_by_session` into `all_subagents` (sorted for stable ordering).
     pub fn rebuild_flat_subagents(&mut self) {
         self.all_subagents.clear();
@@ -261,24 +194,6 @@ impl DataStore {
         self.conversation_loaded = true;
         Ok(())
     }
-
-    pub fn refresh_all(&mut self, backend: &dyn DataRepository) -> Result<()> {
-        self.refresh_teams(backend)?;
-        self.refresh_all_tasks(backend)?;
-        Ok(())
-    }
-
-    pub fn get_tasks(&self, team: &str) -> &[Task] {
-        self.tasks.get(team).map(|v| v.as_slice()).unwrap_or(&[])
-    }
-
-    pub fn find_team(&self, name: &str) -> Option<&Team> {
-        self.teams.iter().find(|t| t.name == name)
-    }
-
-    pub fn find_task(&self, team: &str, task_id: &str) -> Option<&Task> {
-        self.get_tasks(team).iter().find(|t| t.id == task_id)
-    }
 }
 
 #[cfg(test)]
@@ -292,30 +207,6 @@ mod tests {
     }
 
     impl crate::domain::ports::DataRepository for MockBackend {
-        fn load_teams(&self) -> crate::domain::error::Result<Vec<Team>> {
-            Ok(vec![])
-        }
-        fn create_team(&self, _name: &str, _description: &str) -> crate::domain::error::Result<()> {
-            Ok(())
-        }
-        fn update_team(&self, _team: &Team) -> crate::domain::error::Result<()> {
-            Ok(())
-        }
-        fn load_tasks(&self, _team: &str) -> crate::domain::error::Result<Vec<Task>> {
-            Ok(vec![])
-        }
-        fn write_task(&self, _team: &str, _task: &Task) -> crate::domain::error::Result<()> {
-            Ok(())
-        }
-        fn delete_team(&self, _name: &str) -> crate::domain::error::Result<()> {
-            Ok(())
-        }
-        fn teams_dir(&self) -> std::path::PathBuf {
-            std::path::PathBuf::new()
-        }
-        fn tasks_dir(&self) -> std::path::PathBuf {
-            std::path::PathBuf::new()
-        }
         fn load_sessions(&self) -> crate::domain::error::Result<Vec<Session>> {
             Ok(self.sessions.clone())
         }
@@ -343,41 +234,6 @@ mod tests {
         {
             Ok(vec![])
         }
-    }
-
-    #[test]
-    fn test_rebuild_all_members() {
-        let mut store = DataStore::new();
-        store.teams = vec![
-            Team {
-                name: "alpha".to_string(),
-                members: vec![
-                    Member {
-                        name: "alice".to_string(),
-                        ..Default::default()
-                    },
-                    Member {
-                        name: "bob".to_string(),
-                        ..Default::default()
-                    },
-                ],
-                ..Default::default()
-            },
-            Team {
-                name: "beta".to_string(),
-                members: vec![Member {
-                    name: "charlie".to_string(),
-                    ..Default::default()
-                }],
-                ..Default::default()
-            },
-        ];
-        store.rebuild_all_members();
-        assert_eq!(store.all_members.len(), 3);
-        assert_eq!(store.all_members[0].team_name, "alpha");
-        assert_eq!(store.all_members[0].name, "alice");
-        assert_eq!(store.all_members[2].team_name, "beta");
-        assert_eq!(store.all_members[2].name, "charlie");
     }
 
     #[test]
@@ -409,80 +265,6 @@ mod tests {
         );
         store.rebuild_flat_subagents();
         assert_eq!(store.all_subagents.len(), 3);
-    }
-
-    #[test]
-    fn test_rebuild_members_cross_ref_active_with_running_session() {
-        let mut store = DataStore::new();
-        store.sessions = vec![Session {
-            id: "s1".to_string(),
-            is_running: true,
-            status: SessionStatus::Running,
-            project_path: "/home/user/project".to_string(),
-            ..Default::default()
-        }];
-        store.teams = vec![Team {
-            name: "team1".to_string(),
-            members: vec![Member {
-                name: "alice".to_string(),
-                is_active: true,
-                cwd: Some("/home/user/project".to_string()),
-                ..Default::default()
-            }],
-            ..Default::default()
-        }];
-        store.rebuild_all_members();
-        assert!(store.all_members[0].is_active);
-    }
-
-    #[test]
-    fn test_rebuild_members_cross_ref_stale_active() {
-        let mut store = DataStore::new();
-        // No running sessions
-        store.sessions = vec![Session {
-            id: "s1".to_string(),
-            is_running: false,
-            status: SessionStatus::Stashed,
-            project_path: "/home/user/project".to_string(),
-            ..Default::default()
-        }];
-        store.teams = vec![Team {
-            name: "team1".to_string(),
-            members: vec![Member {
-                name: "alice".to_string(),
-                is_active: true,
-                cwd: Some("/home/user/project".to_string()),
-                ..Default::default()
-            }],
-            ..Default::default()
-        }];
-        store.rebuild_all_members();
-        // Agent should be marked inactive since no running session matches
-        assert!(!store.all_members[0].is_active);
-    }
-
-    #[test]
-    fn test_rebuild_members_cross_ref_trailing_slash_normalized() {
-        let mut store = DataStore::new();
-        store.sessions = vec![Session {
-            id: "s1".to_string(),
-            is_running: true,
-            status: SessionStatus::Running,
-            project_path: "/home/user/project/".to_string(),
-            ..Default::default()
-        }];
-        store.teams = vec![Team {
-            name: "team1".to_string(),
-            members: vec![Member {
-                name: "bob".to_string(),
-                is_active: true,
-                cwd: Some("/home/user/project".to_string()),
-                ..Default::default()
-            }],
-            ..Default::default()
-        }];
-        store.rebuild_all_members();
-        assert!(store.all_members[0].is_active);
     }
 
     #[test]
@@ -540,28 +322,5 @@ mod tests {
         // s2 was unchanged → kept from before
         assert!(store.subagents_by_session.contains_key("s2"));
         assert_eq!(store.subagents_by_session["s2"][0].id, "sa-existing");
-    }
-
-    #[test]
-    fn test_refresh_teams_hides_session_teams() {
-        use crate::domain::ports::DataRepository;
-        use crate::infrastructure::fs::backend::FsBackend;
-        let dir = tempfile::TempDir::new().unwrap();
-        let backend = FsBackend::new(dir.path().to_path_buf());
-        backend.create_team("real", "").unwrap();
-        // Hand-write one of Claude Code's auto per-session teams.
-        let cfg = dir.path().join("teams/session-abc123/config.json");
-        std::fs::create_dir_all(cfg.parent().unwrap()).unwrap();
-        std::fs::write(
-            &cfg,
-            r#"{"name":"session-abc123","members":[{"name":"team-lead","agentType":"team-lead"}]}"#,
-        )
-        .unwrap();
-
-        let mut store = DataStore::new();
-        store.refresh_teams(&backend).unwrap();
-        // The session team is hidden; only the real team survives.
-        assert_eq!(store.teams.len(), 1);
-        assert_eq!(store.teams[0].name, "real");
     }
 }

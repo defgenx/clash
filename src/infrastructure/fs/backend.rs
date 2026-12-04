@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 use crate::adapters::format;
-use crate::domain::entities::{InboxMessage, ScratchNote, Session, Subagent, Task, Team};
+use crate::domain::entities::{ScratchNote, Session, Subagent};
 use crate::domain::error::Result;
 use crate::domain::ports::DataRepository;
 use crate::infrastructure::fs::atomic::write_atomic;
@@ -32,18 +32,6 @@ pub(crate) fn sanitize_component(name: &str) -> Result<String> {
         return Err(scratch_err(format!("Invalid name: '{}'", t)));
     }
     Ok(t.to_string())
-}
-
-/// Validate a team name used as a directory: non-empty, no path separators or
-/// `..`. Shared by create/update/rename so the rules never drift.
-fn validate_team_name(name: &str) -> Result<()> {
-    if name.is_empty() || name.contains('/') || name.contains('\\') || name.contains("..") {
-        return Err(crate::domain::error::DomainError::Parse(format!(
-            "Invalid team name: '{}'",
-            name
-        )));
-    }
-    Ok(())
 }
 
 /// Validate a relative parent path (POSIX `/` separators; empty = scratch root).
@@ -565,12 +553,6 @@ impl FsBackend {
         out
     }
 
-    fn read_json_file<T: serde::de::DeserializeOwned>(path: &Path) -> Result<T> {
-        let content = std::fs::read_to_string(path)?;
-        let value = serde_json::from_str(&content)?;
-        Ok(value)
-    }
-
     /// Build a Session from metadata + filesystem checks.
     #[allow(clippy::too_many_arguments)]
     fn build_session(
@@ -814,215 +796,6 @@ struct SessionMetadata {
 }
 
 impl DataRepository for FsBackend {
-    fn load_teams(&self) -> Result<Vec<Team>> {
-        let teams_dir = self.teams_dir();
-        if !teams_dir.exists() {
-            return Ok(Vec::new());
-        }
-
-        let mut teams = Vec::new();
-        let entries = std::fs::read_dir(&teams_dir)?;
-
-        for entry in entries {
-            let entry = entry?;
-            let path = entry.path();
-            if !path.is_dir() {
-                continue;
-            }
-
-            let config_path = path.join("config.json");
-            if !config_path.exists() {
-                continue;
-            }
-
-            match Self::read_json_file::<Team>(&config_path) {
-                Ok(mut team) => {
-                    if team.name.is_empty() {
-                        if let Some(name) = path.file_name().and_then(|n| n.to_str()) {
-                            team.name = name.to_string();
-                        }
-                    }
-                    teams.push(team);
-                }
-                Err(e) => {
-                    tracing::warn!("Failed to parse team config at {:?}: {}", config_path, e);
-                    teams.push(Team {
-                        name: path
-                            .file_name()
-                            .and_then(|n| n.to_str())
-                            .unwrap_or("unknown")
-                            .to_string(),
-                        description: format!("Parse error: {}", e),
-                        ..Default::default()
-                    });
-                }
-            }
-        }
-
-        teams.sort_by(|a, b| a.name.cmp(&b.name));
-        Ok(teams)
-    }
-
-    fn load_tasks(&self, team: &str) -> Result<Vec<Task>> {
-        let tasks_dir = self.tasks_dir().join(team);
-        if !tasks_dir.exists() {
-            return Ok(Vec::new());
-        }
-
-        let mut tasks = Vec::new();
-        let entries = std::fs::read_dir(&tasks_dir)?;
-
-        for entry in entries {
-            let entry = entry?;
-            let path = entry.path();
-            if path.extension().and_then(|e| e.to_str()) != Some("json") {
-                continue;
-            }
-
-            match Self::read_json_file::<Task>(&path) {
-                Ok(task) => tasks.push(task),
-                Err(e) => tracing::warn!("Failed to parse task at {:?}: {}", path, e),
-            }
-        }
-
-        tasks.sort_by(|a, b| a.id.cmp(&b.id));
-        Ok(tasks)
-    }
-
-    fn write_task(&self, team: &str, task: &Task) -> Result<()> {
-        let path = self
-            .tasks_dir()
-            .join(team)
-            .join(format!("{}.json", task.id));
-        let data = serde_json::to_vec_pretty(task)?;
-        write_atomic(&path, &data)?;
-        Ok(())
-    }
-
-    fn create_team(&self, name: &str, description: &str) -> Result<()> {
-        validate_team_name(name)?;
-        let team_dir = self.teams_dir().join(name);
-        let config_path = team_dir.join("config.json");
-        if config_path.exists() {
-            return Err(crate::domain::error::DomainError::Parse(format!(
-                "Team '{}' already exists",
-                name
-            )));
-        }
-        // inboxes/ matches the on-disk layout Claude Code's team feature uses.
-        std::fs::create_dir_all(team_dir.join("inboxes"))?;
-        let team = Team {
-            name: name.to_string(),
-            description: description.to_string(),
-            ..Default::default()
-        };
-        let json = serde_json::to_string_pretty(&team)?;
-        write_atomic(&config_path, json.as_bytes())?;
-        Ok(())
-    }
-
-    fn update_team(&self, team: &Team) -> Result<()> {
-        validate_team_name(&team.name)?;
-        let config_path = self.teams_dir().join(&team.name).join("config.json");
-        if !config_path.exists() {
-            return Err(crate::domain::error::DomainError::Parse(format!(
-                "Team '{}' does not exist",
-                team.name
-            )));
-        }
-        let json = serde_json::to_string_pretty(team)?;
-        write_atomic(&config_path, json.as_bytes())?;
-        Ok(())
-    }
-
-    fn delete_team(&self, name: &str) -> Result<()> {
-        let team_dir = self.teams_dir().join(name);
-        if team_dir.exists() {
-            std::fs::remove_dir_all(&team_dir)?;
-        }
-        let tasks_dir = self.tasks_dir().join(name);
-        if tasks_dir.exists() {
-            std::fs::remove_dir_all(&tasks_dir)?;
-        }
-        Ok(())
-    }
-
-    fn rename_team(&self, old: &str, new_name: &str) -> Result<()> {
-        validate_team_name(new_name)?;
-        if old == new_name {
-            return Ok(());
-        }
-        let old_dir = self.teams_dir().join(old);
-        let new_dir = self.teams_dir().join(new_name);
-        if !old_dir.join("config.json").exists() {
-            return Err(crate::domain::error::DomainError::Parse(format!(
-                "Team '{}' does not exist",
-                old
-            )));
-        }
-        if new_dir.exists() {
-            return Err(crate::domain::error::DomainError::Parse(format!(
-                "Team '{}' already exists",
-                new_name
-            )));
-        }
-        std::fs::rename(&old_dir, &new_dir)?;
-        // Keep the config's `name` field in sync with the new directory so a
-        // later load doesn't read the stale name out of the JSON.
-        let config_path = new_dir.join("config.json");
-        if let Ok(mut team) = Self::read_json_file::<Team>(&config_path) {
-            team.name = new_name.to_string();
-            let json = serde_json::to_string_pretty(&team)?;
-            write_atomic(&config_path, json.as_bytes())?;
-        }
-        // Move the team's tasks dir alongside it (task ids are unaffected).
-        let old_tasks = self.tasks_dir().join(old);
-        if old_tasks.exists() {
-            let new_tasks = self.tasks_dir().join(new_name);
-            if !new_tasks.exists() {
-                std::fs::rename(&old_tasks, &new_tasks)?;
-            }
-        }
-        Ok(())
-    }
-
-    fn delete_task(&self, team: &str, task_id: &str) -> Result<()> {
-        let path = self
-            .tasks_dir()
-            .join(team)
-            .join(format!("{}.json", task_id));
-        if path.exists() {
-            std::fs::remove_file(&path)?;
-        }
-        Ok(())
-    }
-
-    fn load_inbox(&self, team: &str, agent: &str) -> Result<Vec<InboxMessage>> {
-        // Path-safety guard: agent/team are user-facing names — never let them
-        // traverse out of the inboxes dir.
-        let unsafe_seg = |s: &str| s.contains('/') || s.contains('\\') || s.contains("..");
-        if unsafe_seg(team) || unsafe_seg(agent) {
-            return Ok(Vec::new());
-        }
-        let path = self
-            .teams_dir()
-            .join(team)
-            .join("inboxes")
-            .join(format!("{}.json", agent));
-        if !path.exists() {
-            return Ok(Vec::new());
-        }
-        Self::read_json_file::<Vec<InboxMessage>>(&path)
-    }
-
-    fn teams_dir(&self) -> PathBuf {
-        self.base_dir.join("teams")
-    }
-
-    fn tasks_dir(&self) -> PathBuf {
-        self.base_dir.join("tasks")
-    }
-
     fn load_scratch_notes(&self) -> Result<Vec<ScratchNote>> {
         let dir = self.scratch_dir();
         if !dir.exists() {
@@ -2051,83 +1824,6 @@ mod tests {
     }
 
     #[test]
-    fn test_load_teams_empty_dir() {
-        let (_dir, backend) = setup_test_dir();
-        let teams = backend.load_teams().unwrap();
-        assert!(teams.is_empty());
-    }
-
-    #[test]
-    fn test_rename_team_moves_config_and_tasks() {
-        let (_dir, backend) = setup_test_dir();
-        backend.create_team("squad", "the squad").unwrap();
-        // A task under the old name.
-        backend
-            .write_task(
-                "squad",
-                &Task {
-                    id: "t1".to_string(),
-                    subject: "x".to_string(),
-                    ..Default::default()
-                },
-            )
-            .unwrap();
-
-        backend.rename_team("squad", "alpha").unwrap();
-
-        // Old dirs gone, new dirs present with synced name.
-        assert!(!backend.teams_dir().join("squad").exists());
-        assert!(backend.teams_dir().join("alpha/config.json").exists());
-        assert!(backend.tasks_dir().join("alpha/t1.json").exists());
-        let teams = backend.load_teams().unwrap();
-        assert_eq!(teams.len(), 1);
-        assert_eq!(teams[0].name, "alpha");
-        assert_eq!(teams[0].description, "the squad");
-
-        // Collision + invalid-name rejected.
-        backend.create_team("beta", "").unwrap();
-        assert!(backend.rename_team("alpha", "beta").is_err());
-        assert!(backend.rename_team("alpha", "../evil").is_err());
-    }
-
-    #[test]
-    fn test_delete_task() {
-        let (_dir, backend) = setup_test_dir();
-        backend.create_team("squad", "").unwrap();
-        backend
-            .write_task(
-                "squad",
-                &Task {
-                    id: "t1".to_string(),
-                    ..Default::default()
-                },
-            )
-            .unwrap();
-        assert_eq!(backend.load_tasks("squad").unwrap().len(), 1);
-        backend.delete_task("squad", "t1").unwrap();
-        assert_eq!(backend.load_tasks("squad").unwrap().len(), 0);
-        // Deleting a missing task is a no-op, not an error.
-        assert!(backend.delete_task("squad", "nope").is_ok());
-    }
-
-    #[test]
-    fn test_load_inbox() {
-        let (_dir, backend) = setup_test_dir();
-        backend.create_team("squad", "").unwrap();
-        // Absent inbox → empty.
-        assert!(backend.load_inbox("squad", "alice").unwrap().is_empty());
-        // Write a message file and read it back.
-        let inbox_path = backend.teams_dir().join("squad/inboxes/alice.json");
-        std::fs::write(&inbox_path, r#"[{"from":"bob","text":"hi","read":false}]"#).unwrap();
-        let msgs = backend.load_inbox("squad", "alice").unwrap();
-        assert_eq!(msgs.len(), 1);
-        assert_eq!(msgs[0].from, "bob");
-        assert_eq!(msgs[0].text, "hi");
-        // Path traversal in the agent name is refused (returns empty).
-        assert!(backend.load_inbox("squad", "../secret").unwrap().is_empty());
-    }
-
-    #[test]
     fn test_sanitize_note_filename() {
         // Plain title gets .md appended.
         assert_eq!(sanitize_note_filename("ideas").unwrap(), "ideas.md");
@@ -2318,53 +2014,6 @@ mod tests {
         assert_eq!(encode_project_dir("/tmp/a.b"), "-tmp-a-b");
     }
 
-    #[test]
-    fn test_load_teams_with_config() {
-        let (dir, backend) = setup_test_dir();
-        let team_dir = dir.path().join("teams").join("my-team");
-        std::fs::create_dir_all(&team_dir).unwrap();
-        std::fs::write(
-            team_dir.join("config.json"),
-            r#"{"name": "my-team", "description": "Test team", "members": []}"#,
-        )
-        .unwrap();
-
-        let teams = backend.load_teams().unwrap();
-        assert_eq!(teams.len(), 1);
-        assert_eq!(teams[0].name, "my-team");
-    }
-
-    #[test]
-    fn test_load_teams_malformed_json() {
-        let (dir, backend) = setup_test_dir();
-        let team_dir = dir.path().join("teams").join("bad-team");
-        std::fs::create_dir_all(&team_dir).unwrap();
-        std::fs::write(team_dir.join("config.json"), "not valid json").unwrap();
-
-        let teams = backend.load_teams().unwrap();
-        assert_eq!(teams.len(), 1);
-        assert_eq!(teams[0].name, "bad-team");
-        assert!(teams[0].description.contains("Parse error"));
-    }
-
-    #[test]
-    fn test_write_and_load_task() {
-        let (dir, backend) = setup_test_dir();
-        let tasks_dir = dir.path().join("tasks").join("my-team");
-        std::fs::create_dir_all(&tasks_dir).unwrap();
-
-        let task = Task {
-            id: "task-1".to_string(),
-            subject: "Test task".to_string(),
-            ..Default::default()
-        };
-
-        backend.write_task("my-team", &task).unwrap();
-        let tasks = backend.load_tasks("my-team").unwrap();
-        assert_eq!(tasks.len(), 1);
-        assert_eq!(tasks[0].id, "task-1");
-    }
-
     /// A freshly scanned project must appear in the *returned* list, not only
     /// in the cache: the first load scans everything, and every load after a
     /// watcher invalidation re-scans the dirty project. Dropping those rows
@@ -2519,12 +2168,5 @@ mod tests {
             1,
             "noise paths must not re-scan the project"
         );
-    }
-
-    #[test]
-    fn test_load_tasks_empty() {
-        let (_dir, backend) = setup_test_dir();
-        let tasks = backend.load_tasks("nonexistent").unwrap();
-        assert!(tasks.is_empty());
     }
 }

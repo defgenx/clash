@@ -253,20 +253,6 @@ fn draw_body(
     area: ratatui::layout::Rect,
 ) {
     match state.current_view() {
-        ViewKind::Teams => table::render_table::<teams::TeamsTable>(state, frame, area),
-        ViewKind::TeamDetail => {
-            detail::render_detail::<team_detail::TeamDetailView>(state, frame, area)
-        }
-        ViewKind::Agents => table::render_table::<agents::AgentsTable>(state, frame, area),
-        ViewKind::AgentDetail => {
-            detail::render_detail::<agent_detail::AgentDetailView>(state, frame, area)
-        }
-        ViewKind::Tasks => table::render_table::<tasks::TasksTable>(state, frame, area),
-        ViewKind::TaskDetail => {
-            detail::render_detail::<task_detail::TaskDetailView>(state, frame, area)
-        }
-        ViewKind::Inbox => table::render_table::<inbox::InboxTable>(state, frame, area),
-        ViewKind::Prompts => detail::render_detail::<prompts::PromptsView>(state, frame, area),
         ViewKind::Scratch => scratch::render_scratch_table(state, frame, area),
         ViewKind::Sessions => {
             if sessions::SessionsTable::has_items(state) {
@@ -298,10 +284,6 @@ fn draw_footer(state: &AppState, frame: &mut Frame, area: ratatui::layout::Rect)
         | crate::application::state::InputMode::NewSessionName
         | crate::application::state::InputMode::NewSessionWorktree
         | crate::application::state::InputMode::NewSessionAgent
-        | crate::application::state::InputMode::TeamDescription
-        | crate::application::state::InputMode::NewMemberName
-        | crate::application::state::InputMode::NewMemberType
-        | crate::application::state::InputMode::NewMemberModel
         | crate::application::state::InputMode::NewScratchTitle
         | crate::application::state::InputMode::NewScratchDir
         | crate::application::state::InputMode::RenameScratch
@@ -400,20 +382,11 @@ fn draw_help(state: &AppState, frame: &mut Frame, area: ratatui::layout::Rect) {
         Keybinding::new("w", "Open in git worktree"),
         Keybinding::new(":", "Command mode"),
         Keybinding::new("/", "Filter mode"),
-        Keybinding::new("r", "Refresh"),
         Keybinding::new("q", "Quit"),
     ];
 
     let context_keys = match state.current_view() {
-        ViewKind::Teams => teams::TeamsTable::context_keybindings(),
-        ViewKind::Tasks => tasks::TasksTable::context_keybindings(),
-        ViewKind::Agents => agents::AgentsTable::context_keybindings(),
-        ViewKind::Inbox => inbox::InboxTable::context_keybindings(),
         ViewKind::Scratch => scratch::ScratchTable::context_keybindings(),
-        ViewKind::TeamDetail => team_detail::TeamDetailView::context_keybindings(),
-        ViewKind::TaskDetail => task_detail::TaskDetailView::context_keybindings(),
-        ViewKind::AgentDetail => agent_detail::AgentDetailView::context_keybindings(),
-        ViewKind::Prompts => prompts::PromptsView::context_keybindings(),
         ViewKind::Sessions => sessions::SessionsTable::context_keybindings(),
         ViewKind::SessionDetail => session_detail::SessionDetailView::context_keybindings(),
         ViewKind::Diff => diff::DiffView::context_keybindings(),

@@ -2,22 +2,14 @@
 //!
 //! Views are adapters: they translate application state into UI-renderable structures.
 
-pub mod agent_detail;
-pub mod agents;
 pub mod diff;
-pub mod inbox;
 pub mod keeper_detail;
 pub mod keepers;
-pub mod prompts;
 pub mod scratch;
 pub mod session_detail;
 pub mod sessions;
 pub mod subagent_detail;
 pub mod subagents;
-pub mod task_detail;
-pub mod tasks;
-pub mod team_detail;
-pub mod teams;
 
 use ratatui::widgets::Cell;
 
@@ -28,7 +20,7 @@ use crate::domain::entities::SessionSource;
 /// prefix in the sessions list and reused in the help/tour legends.
 ///
 /// Centralized here so the visual character is defined exactly once
-/// (mirrors the `worktree_display_from_cwd` precedent in CLAUDE.md).
+/// (mirrors the `worktree_display` precedent in CLAUDE.md).
 /// Returns the empty string for `Daemon` so daemon-managed rows have
 /// no prefix at all — the visual default.
 pub fn source_glyph(source: SessionSource) -> &'static str {
@@ -43,14 +35,6 @@ pub fn source_glyph(source: SessionSource) -> &'static str {
 /// All view kinds in the application.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ViewKind {
-    Teams,
-    TeamDetail,
-    Agents,
-    AgentDetail,
-    Tasks,
-    TaskDetail,
-    Inbox,
-    Prompts,
     Scratch,
     Sessions,
     SessionDetail,
@@ -64,14 +48,6 @@ pub enum ViewKind {
 impl ViewKind {
     pub fn label(&self) -> &'static str {
         match self {
-            Self::Teams => "Teams",
-            Self::TeamDetail => "Team",
-            Self::Agents => "Agents",
-            Self::AgentDetail => "Agent",
-            Self::Tasks => "Tasks",
-            Self::TaskDetail => "Task",
-            Self::Inbox => "Inbox",
-            Self::Prompts => "Prompts",
             Self::Scratch => "Scratches",
             Self::Sessions => "Sessions",
             Self::SessionDetail => "Session",
@@ -86,14 +62,6 @@ impl ViewKind {
     /// Machine-readable key for serialization (used in UI state persistence).
     pub fn key(&self) -> &'static str {
         match self {
-            Self::Teams => "teams",
-            Self::TeamDetail => "team_detail",
-            Self::Agents => "agents",
-            Self::AgentDetail => "agent_detail",
-            Self::Tasks => "tasks",
-            Self::TaskDetail => "task_detail",
-            Self::Inbox => "inbox",
-            Self::Prompts => "prompts",
             Self::Scratch => "scratch",
             Self::Sessions => "sessions",
             Self::SessionDetail => "session_detail",
@@ -108,14 +76,6 @@ impl ViewKind {
     /// Parse from a serialized key string.
     pub fn from_key(s: &str) -> Option<Self> {
         match s {
-            "teams" => Some(Self::Teams),
-            "team_detail" => Some(Self::TeamDetail),
-            "agents" => Some(Self::Agents),
-            "agent_detail" => Some(Self::AgentDetail),
-            "tasks" => Some(Self::Tasks),
-            "task_detail" => Some(Self::TaskDetail),
-            "inbox" => Some(Self::Inbox),
-            "prompts" => Some(Self::Prompts),
             "scratch" => Some(Self::Scratch),
             "sessions" => Some(Self::Sessions),
             "session_detail" => Some(Self::SessionDetail),

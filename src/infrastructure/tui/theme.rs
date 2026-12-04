@@ -39,13 +39,6 @@ pub const STATUS_STARTING: Color = Color::Rgb(165, 145, 215); // soft lavender
 pub const STATUS_PROMPTING: Color = Color::Rgb(210, 145, 135); // muted salmon
 pub const STATUS_IDLE: Color = Color::Rgb(95, 88, 115); // muted plum
 
-// ── Task status colors ─────────────────────────────────────────
-pub const TASK_COMPLETED: Color = Color::Rgb(130, 195, 150); // soft sage
-pub const TASK_IN_PROGRESS: Color = Color::Rgb(210, 190, 120); // muted gold
-pub const TASK_BLOCKED: Color = Color::Rgb(200, 130, 135); // muted rose
-pub const TASK_PENDING: Color = Color::Rgb(95, 88, 115); // muted plum
-pub const TASK_UNKNOWN: Color = Color::Rgb(165, 145, 215); // soft lavender
-
 // ── Section header colors ─────────────────────────────────────
 pub const SECTION_ACTIVE: Color = Color::Rgb(145, 175, 210); // soft steel blue
 pub const SECTION_DONE: Color = Color::Rgb(130, 195, 150); // soft sage
@@ -54,7 +47,7 @@ pub const SECTION_EXTERNAL: Color = Color::Rgb(165, 145, 215); // soft lavender 
 
 // ── Feedback colors ────────────────────────────────────────────
 pub const ERROR_COLOR: Color = Color::Rgb(200, 130, 135); // muted rose
-pub const UNREAD_COLOR: Color = Color::Rgb(210, 190, 120); // muted gold
+pub const SUCCESS_COLOR: Color = Color::Rgb(130, 195, 150); // soft sage
 
 // ── Diff colors ───────────────────────────────────────────────
 pub const DIFF_ADD: Color = STATUS_RUNNING; // pastel green

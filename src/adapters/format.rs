@@ -211,17 +211,6 @@ pub fn worktree_display(name: &str, project: Option<&str>) -> String {
     }
 }
 
-/// Format a worktree display string by detecting worktree info from a cwd path.
-///
-/// Convenience function that combines `detect_worktree` + `worktree_display`.
-/// Returns `"—"` if the path is not a worktree.
-pub fn worktree_display_from_cwd(cwd: &str) -> String {
-    match detect_worktree(cwd) {
-        Some(info) => worktree_display(&info.name, info.parent_project.as_deref()),
-        None => "—".to_string(),
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -317,16 +306,5 @@ mod tests {
     #[test]
     fn worktree_display_without_project() {
         assert_eq!(worktree_display("wt-abc", None), "⊟ wt-abc");
-    }
-
-    #[test]
-    fn worktree_display_from_cwd_non_worktree() {
-        // A path that doesn't exist or has no .git file → "—"
-        assert_eq!(worktree_display_from_cwd("/nonexistent/path"), "—");
-    }
-
-    #[test]
-    fn worktree_display_from_cwd_empty() {
-        assert_eq!(worktree_display_from_cwd(""), "—");
     }
 }

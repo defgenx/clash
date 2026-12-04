@@ -2,7 +2,7 @@
 //
 // `syncInbox()` runs inside `refreshSessions`' try block on every poll tick, so
 // a dangling reference in the render path does not just break the tab: it
-// aborts the rest of the refresh (details panel, teams) every two seconds,
+// aborts the rest of the refresh (details panel, keepers) every two seconds,
 // while clash.log still shows a healthy boot line. This executes the real
 // `renderInbox` / `renderInboxBadge` / `inboxRows` bodies extracted from
 // app.js — the shell, the sections, every row's buttons and the keyboard —

@@ -10,17 +10,12 @@ clash reads directly from Claude Code's filesystem:
 │   ├── sessions-index.json            # Session index with summaries
 │   ├── {session-id}.jsonl             # Conversation log
 │   └── {session-id}/subagents/        # Subagent transcripts
-├── teams/{name}/config.json           # Team config + members
-│                                       #   (Claude's auto session-* teams are hidden)
-├── teams/{name}/inboxes/{agent}.json  # Per-agent inboxes
-└── tasks/{team-name}/{id}.json        # Tasks
 ```
 
 OMP sessions are read from `~/.omp/agent/sessions/` (see
 [sessions.md → OMP sessions](sessions.md#omp-sessions)).
 
-Outside its own `~/.claude/clash/` directory, clash writes only where you ask it
-to — team configs, inboxes and tasks when you edit them — plus its embedded
+Outside its own `~/.claude/clash/` directory, clash writes its embedded
 workflow skills under `~/.claude/skills/<name>/` (with a `.clash-skills.json`
 manifest; also under `~/.omp/agent/skills/` and `~/.hermes/skills/clash/` when
 those agent CLIs are installed, each folder holding the copy written for that

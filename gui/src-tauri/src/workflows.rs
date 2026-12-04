@@ -100,8 +100,7 @@ pub(crate) async fn list_workflow_items(
     let mut items = state.backend.load_workflow_items().map_err(e2s)?;
 
     // A dead agent session must not leave an item claiming "agent working"
-    // forever: cross-reference against the last session list (the
-    // `rebuild_all_members` liveness precedent).
+    // forever: cross-reference against the last session list.
     let live = live_session_ids(&state);
     let rows: Vec<(String, bool)> = state
         .previous

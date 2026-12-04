@@ -14,12 +14,9 @@ const state = {
   activeWs: 0,
   activeTab: null, // session id highlighted in the tab bar
   detailsFor: null, // session id shown in the details panel, or null
-  teams: [],
-  teamsOpen: false,
   keepersOpen: false,
   keeperViews: null, // list_keepers, cached; null until the first load
   keeperSettings: null,
-  openTeamPanel: null, // team name shown in the details panel (for live refresh)
   notes: [],
   notesOpen: false,
   notesExpanded: new Set(), // scratch folder ids (rel paths) expanded in the tree
@@ -155,8 +152,6 @@ const ICONS = {
   columns: '<rect x="3" y="3" width="18" height="18" rx="2"/><line x1="12" y1="3" x2="12" y2="21"/>',
   square: '<rect x="3" y="3" width="18" height="18" rx="2"/>',
   terminal: '<polyline points="4 17 10 11 4 5"/><line x1="12" y1="19" x2="20" y2="19"/>',
-  users:
-    '<path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/>',
   search: '<circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/>',
   folder:
     '<path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/>',
@@ -209,7 +204,6 @@ function svgIcon(name, size = 15) {
 function applyStaticIcons() {
   const map = {
     "new-ws-btn": "plus",
-    "new-team-btn": "plus",
     "new-note-btn": "plus",
     "new-wf-btn": "plus",
     "split-btn": "columns",
@@ -796,7 +790,6 @@ function sidebarPersistState() {
   return {
     // Classic's own sections, even while another layout drives the flags.
     open: {
-      teams: !!(classicOpen ? classicOpen.teamsOpen : state.teamsOpen),
       keepers: !!(classicOpen ? classicOpen.keepersOpen : state.keepersOpen),
       notes: !!(classicOpen ? classicOpen.notesOpen : state.notesOpen),
       wf: !!(classicOpen ? classicOpen.wfOpen : state.wfOpen),
@@ -2169,34 +2162,6 @@ async function refreshSessionsOnce() {
     if (state.detailsFor) renderDetails();
     wfSyncAgentLiveness();
     wfDriveTurnEnds();
-
-    // Teams change on disk when Claude spawns/retires agents, and members go
-    // live/idle as sessions come and go — keep the open section AND the open
-    // detail panel live without an explicit refresh.
-    if (state.teamsOpen || state.openTeamPanel) {
-      invoke("list_teams")
-        .then((teams) => {
-          const changed = JSON.stringify(teams) !== JSON.stringify(state.teams);
-          state.teams = teams;
-          // Sidebar rollup depends on running sessions (refreshed each tick),
-          // so re-render even when the on-disk config is unchanged.
-          if (state.teamsOpen) renderTeams();
-          // Re-render the open panel when the team config or the running-member
-          // set changed — but never while a context menu is open (it would
-          // vanish under the rebuild).
-          if (state.openTeamPanel && !$("context-menu")) {
-            const t = teams.find((x) => x.name === state.openTeamPanel);
-            if (t) {
-              const sig = teamRunSignature(t);
-              if (changed || sig !== state._teamRunSig) {
-                state._teamRunSig = sig;
-                showTeamDetails(t);
-              }
-            }
-          }
-        })
-        .catch(() => {});
-    }
   } catch (e) {
     console.error("list_sessions failed:", e);
   }
@@ -4197,7 +4162,7 @@ async function buildSubagentsList(el, s) {
     for (const sub of subs) {
       const row = document.createElement("div");
       row.className = "row-item";
-      row.innerHTML = `<span class="team-icon">${svgIcon("zap", 12)}</span><span>${escapeHtml(
+      row.innerHTML = `<span class="list-icon">${svgIcon("zap", 12)}</span><span>${escapeHtml(
         sub.agent_type || sub.id
       )}</span><span class="dim">${escapeHtml(sub.summary || "")}</span>`;
       row.onclick = async () => {
@@ -4905,7 +4870,7 @@ function showDetails(sid) {
   renderDetails();
 }
 
-/// Open the inspector (session or team details) as the layout presents it —
+/// Open the inspector (session details) as the layout presents it —
 /// see `rightPanelOpening`.
 function openDetailsPanel(title) {
   rightPanelOpening("details");
@@ -4964,7 +4929,6 @@ function overlayOut() {
 
 function hideDetails() {
   state.detailsFor = null;
-  state.openTeamPanel = null;
   detailsShellFor = null;
   $("details").classList.add("hidden");
   $("details-resizer").classList.add("hidden");
@@ -5424,126 +5388,6 @@ async function showIdePicker(s) {
   }
 }
 
-// ── Teams ───────────────────────────────────────────────────────
-
-async function toggleTeams() {
-  state.teamsOpen = !state.teamsOpen;
-  saveWorkspaces();
-  $("teams-caret").textContent = state.teamsOpen ? "▾" : "▸";
-  $("teams-list").classList.toggle("hidden", !state.teamsOpen);
-  applySectionHeight("teams-section", "teams-resizer", state.teamsOpen, "teamsHeight");
-  if (state.teamsOpen) {
-    try {
-      state.teams = await invoke("list_teams");
-    } catch (e) {
-      console.error("list_teams failed:", e);
-      state.teams = [];
-    }
-    renderTeams();
-  }
-}
-
-/// A member is "running" when a live session shares its working directory
-/// (same cwd match the core uses for `is_active`). Returns that session, or null.
-function runningSessionForMember(m) {
-  const norm = (p) => (p || "").replace(/\/+$/, "");
-  const mcwd = norm(m && m.cwd);
-  if (!mcwd) return null;
-  return (
-    state.sessions.find(
-      (s) =>
-        s.is_running &&
-        (norm(s.cwd) === mcwd || norm(s.project_path) === mcwd)
-    ) || null
-  );
-}
-
-/// Active / total member counts for a team's sidebar rollup. "Active" is
-/// session-derived (a live session shares the member's cwd) OR the flag stored
-/// in config.json — the GUI's list_teams doesn't run the runtime cross-check.
-function teamActivity(t) {
-  const members = t.members || [];
-  const active = members.filter((m) => runningSessionForMember(m) || m.isActive).length;
-  return { active, total: members.length };
-}
-
-/// Compact signature of which members are currently running — used to decide
-/// whether the open team panel needs a live re-render.
-function teamRunSignature(t) {
-  return (t.members || []).map((m) => (runningSessionForMember(m) ? "1" : "0")).join("");
-}
-
-function renderTeams() {
-  const list = $("teams-list");
-  list.innerHTML = "";
-  if (state.teams.length === 0) {
-    const empty = document.createElement("div");
-    empty.className = "list-empty";
-    empty.textContent = "no teams — + to create one";
-    list.appendChild(empty);
-    return;
-  }
-  for (const t of state.teams) {
-    const item = document.createElement("div");
-    item.className = "team-item";
-    if (state.openTeamPanel === t.name) item.classList.add("active");
-    const { active, total } = teamActivity(t);
-    // Rollup: a live dot + "n/m" when any agent is running, else a plain count.
-    const rollup =
-      active > 0
-        ? `<span class="member-dot active"></span><span class="count">${active}/${total}</span>`
-        : `<span class="count">${total} agent${total === 1 ? "" : "s"}</span>`;
-    item.innerHTML = `<span class="team-icon">${svgIcon("users", 13)}</span><span class="team-name">${escapeHtml(
-      t.name
-    )}</span>${rollup}`;
-    item.onclick = () => showTeamDetails(t);
-    item.oncontextmenu = (ev) => {
-      ev.preventDefault();
-      ev.stopPropagation();
-      showContextMenu(ev.clientX, ev.clientY, [
-        { label: "Details", icon: "info", action: () => showTeamDetails(t) },
-        { label: "Rename team…", icon: "pencil", action: () => renameTeamPrompt(t.name) },
-        null,
-        {
-          label: "Delete team…",
-          icon: "alert",
-          danger: true,
-          action: () => deleteTeamConfirm(t.name),
-        },
-      ]);
-    };
-    list.appendChild(item);
-  }
-}
-
-async function renameTeamPrompt(name) {
-  const next = await uiPrompt("Rename team to:", name);
-  if (next === null || !next.trim() || next.trim() === name) return;
-  try {
-    await invoke("rename_team", { old: name, new: next.trim() });
-  } catch (e) {
-    uiAlert(`Rename failed: ${e}`);
-    return;
-  }
-  state.teams = await invoke("list_teams");
-  if (state.openTeamPanel === name) state.openTeamPanel = next.trim();
-  renderTeams();
-  const fresh = state.teams.find((t) => t.name === next.trim());
-  if (fresh && $("details") && !$("details").classList.contains("hidden")) showTeamDetails(fresh);
-}
-
-async function deleteTeamConfirm(name) {
-  if (!(await uiConfirm(`Delete team "${name}" and all its tasks?`, "Delete"))) return;
-  try {
-    await invoke("delete_team", { name });
-    hideDetails();
-    state.teams = await invoke("list_teams");
-    renderTeams();
-  } catch (e) {
-    uiAlert(`Delete failed: ${e}`);
-  }
-}
-
 // ── Notes (scratch) ─────────────────────────────────────────────
 
 async function toggleNotes() {
@@ -5603,7 +5447,7 @@ function renderNotes() {
 /// drop target (folders), click-to-open / click-to-toggle, and a context menu.
 function buildNoteRow(n) {
   const item = document.createElement("div");
-  item.className = "team-item note-item" + (n.isDir ? " note-dir" : "");
+  item.className = "list-item note-item" + (n.isDir ? " note-dir" : "");
   item.style.paddingLeft = `${8 + n.depth * 14}px`;
 
   const caret = n.isDir
@@ -5612,7 +5456,7 @@ function buildNoteRow(n) {
       }">${svgIcon("chevron", 12)}</span>`
     : `<span class="note-caret note-caret-spacer"></span>`;
   const icon = svgIcon(n.isDir ? "folder" : "file", 13);
-  item.innerHTML = `${caret}<span class="team-icon">${icon}</span><span class="team-name">${escapeHtml(
+  item.innerHTML = `${caret}<span class="list-icon">${icon}</span><span class="list-name">${escapeHtml(
     n.title
   )}</span>`;
 
@@ -5655,7 +5499,7 @@ function wireNoteDropTarget(el, targetId) {
     if (!canDropNote(targetId)) return;
     ev.preventDefault();
     ev.dataTransfer.dropEffect = "move";
-    if (el.classList.contains("team-item")) el.classList.add("note-drop-hover");
+    if (el.classList.contains("list-item")) el.classList.add("note-drop-hover");
   });
   el.addEventListener("dragleave", () => el.classList.remove("note-drop-hover"));
   el.addEventListener("drop", async (ev) => {
@@ -6202,7 +6046,7 @@ function renderFilesPanel() {
 function buildFileRow(row) {
   const item = document.createElement("div");
   item.className =
-    "team-item note-item file-item" +
+    "list-item note-item file-item" +
     (row.isDir ? " note-dir" : "") +
     (row.ignored ? " file-ignored" : "") +
     (row.rel === filesPanel.selected ? " selected" : "");
@@ -6218,14 +6062,14 @@ function buildFileRow(row) {
     const dir = row.rel.includes("/") ? row.rel.slice(0, row.rel.lastIndexOf("/")) : "";
     const name = row.match ? highlightMatch(row.rel, row.match.positions) : escapeHtml(row.name);
     const where = row.changed && dir ? ` <span class="file-dir">${escapeHtml(dir)}</span>` : "";
-    item.innerHTML = `${icon}<span class="team-name file-match">${name}${where}</span>`;
+    item.innerHTML = `${icon}<span class="list-name file-match">${name}${where}</span>`;
     item.title = dir ? row.rel : row.name;
   } else {
     item.style.paddingLeft = `${8 + row.depth * 14}px`;
     const caret = row.isDir
       ? `<span class="note-caret ${open ? "open" : ""}">${svgIcon("chevron", 12)}</span>`
       : `<span class="note-caret note-caret-spacer"></span>`;
-    item.innerHTML = `${caret}${icon}<span class="team-name">${escapeHtml(row.name)}${
+    item.innerHTML = `${caret}${icon}<span class="list-name">${escapeHtml(row.name)}${
       row.isSymlink ? " <span class='dim'>↪</span>" : ""
     }</span>`;
     item.title = row.isDir ? row.rel : `${row.rel} · ${formatSize(row.size)}`;
@@ -7050,340 +6894,6 @@ function renderFileEditor(el, abs, entry) {
     });
   }
 }
-
-const TASK_STATES = ["pending", "in_progress", "completed", "blocked"];
-
-async function showTeamDetails(team) {
-  openDetailsPanel("Team");
-  state.detailsFor = null;
-  state.openTeamPanel = team.name; // enables live refresh while open
-  detailsShellFor = null; // team view replaces the session shell
-  const body = $("details-body");
-  let tasks = [];
-  try {
-    tasks = await invoke("list_tasks", { team: team.name });
-  } catch (e) {
-    console.error("list_tasks failed:", e);
-  }
-  const members = team.members || [];
-  const { active } = teamActivity(team);
-  const activeNote =
-    active > 0
-      ? `<span class="dim" style="font-weight:400">— ${active} running</span>`
-      : "";
-  body.innerHTML = `
-    <h3>${svgIcon("users", 13)} <span id="d-team-name" title="Click to rename">${escapeHtml(
-      team.name
-    )}</span></h3>
-    <p class="hint" id="d-team-desc" title="Click to edit description">${
-      team.description ? escapeHtml(team.description) : "<span class='dim'>no description — click to add</span>"
-    } ✎</p>
-    <h4>MEMBERS (${members.length}) ${activeNote}</h4>
-    <div id="d-members"></div>
-    <button id="d-member-add" class="ghost-action">＋ Add member</button>
-    <h4>TASKS (${tasks.length}) <button id="d-task-add" class="mini-add" title="New task">＋</button></h4>
-    <div id="d-tasks"></div>
-    <div class="actions">
-      <button id="d-team-rename">Rename</button>
-      <button id="d-team-delete" class="danger">Delete team</button>
-      <button id="d-close">Close panel</button>
-    </div>
-    <div id="d-out"></div>
-  `;
-
-  // ── Members ──────────────────────────────────────────────────
-  const membersEl = $("d-members");
-  if (members.length === 0) {
-    membersEl.innerHTML =
-      "<p class='hint'>none yet — add one, or agents join when Claude Code spawns them into this team</p>";
-  }
-  for (const m of members) {
-    const sess = runningSessionForMember(m);
-    const running = !!sess;
-    const row = document.createElement("div");
-    row.className = "row-item member-row" + (running ? " is-running" : "");
-    // Member serializes camelCase (serde rename_all) — agentType/isActive.
-    const dot = running || m.isActive ? "active" : "idle";
-    const openHint = running
-      ? `<span class="member-open" title="Open running session">▶</span>`
-      : "";
-    row.innerHTML =
-      `<span class="member-dot ${dot}"></span>` +
-      `<span class="member-name">${escapeHtml(m.name)}</span>` +
-      `<span class="dim">${escapeHtml(m.agentType || "")}</span>` +
-      (m.model ? `<span class="mini-chip">${escapeHtml(m.model)}</span>` : "") +
-      openHint;
-    // Left-click: jump to the running session if there is one, else the inbox.
-    row.onclick = () => {
-      if (running) openSession(sess.id);
-      else showInbox(team.name, m.name);
-    };
-    row.oncontextmenu = (ev) => {
-      ev.preventDefault();
-      ev.stopPropagation();
-      const items = [];
-      if (running)
-        items.push({
-          label: "Open session",
-          icon: "external-link",
-          action: () => openSession(sess.id),
-        });
-      items.push({ label: "Inbox", icon: "info", action: () => showInbox(team.name, m.name) });
-      items.push(null);
-      items.push({
-        label: "Change model…",
-        icon: "terminal",
-        action: () => editMember(team.name, m, "model"),
-      });
-      items.push({
-        label: "Change type…",
-        icon: "pencil",
-        action: () => editMember(team.name, m, "type"),
-      });
-      items.push({
-        label: "Edit prompt…",
-        icon: "pencil",
-        action: () => editMember(team.name, m, "prompt"),
-      });
-      items.push({
-        label: "Rename member…",
-        icon: "pencil",
-        action: () => editMember(team.name, m, "rename"),
-      });
-      items.push(null);
-      items.push({
-        label: "Remove member…",
-        icon: "alert",
-        danger: true,
-        action: async () => {
-          if (!(await uiConfirm(`Remove "${m.name}" from "${team.name}"?`, "Remove"))) return;
-          await teamMutation(team.name, () =>
-            invoke("remove_team_member", { team: team.name, member: m.name })
-          );
-        },
-      });
-      showContextMenu(ev.clientX, ev.clientY, items);
-    };
-    membersEl.appendChild(row);
-  }
-
-  // ── Tasks ────────────────────────────────────────────────────
-  const tasksEl = $("d-tasks");
-  if (tasks.length === 0) tasksEl.innerHTML = "<p class='hint'>no tasks — ＋ to add one</p>";
-  for (const t of tasks) {
-    const st = String(t.status || "").toLowerCase().replace(/\s+/g, "_");
-    const row = document.createElement("div");
-    row.className = "task-item";
-    row.innerHTML =
-      `<span class="task-status ${st}" title="Click to cycle status">${escapeHtml(
-        String(t.status)
-      )}</span>` +
-      `<span class="task-subject">${escapeHtml(t.subject || t.id)}</span>` +
-      (t.owner ? `<span class="mini-chip">${escapeHtml(t.owner)}</span>` : "");
-    // Click the status badge to cycle it.
-    row.querySelector(".task-status").onclick = (ev) => {
-      ev.stopPropagation();
-      taskMutation(team.name, () =>
-        invoke("cycle_task_status", { team: team.name, taskId: t.id })
-      );
-    };
-    row.oncontextmenu = (ev) => {
-      ev.preventDefault();
-      ev.stopPropagation();
-      const statusItems = TASK_STATES.map((s) => ({
-        label: s === st ? `● ${s.replace("_", " ")}` : `  ${s.replace("_", " ")}`,
-        action: () =>
-          taskMutation(team.name, () =>
-            invoke("set_task_status", { team: team.name, taskId: t.id, status: s })
-          ),
-      }));
-      showContextMenu(ev.clientX, ev.clientY, [
-        ...statusItems,
-        null,
-        {
-          label: "Assign owner…",
-          icon: "users",
-          action: () => assignTaskOwner(team, t),
-        },
-        null,
-        {
-          label: "Delete task…",
-          icon: "alert",
-          danger: true,
-          action: async () => {
-            if (!(await uiConfirm(`Delete task "${t.subject || t.id}"?`, "Delete"))) return;
-            await taskMutation(team.name, () =>
-              invoke("delete_task", { team: team.name, taskId: t.id })
-            );
-          },
-        },
-      ]);
-    };
-    tasksEl.appendChild(row);
-  }
-
-  // ── Actions / edit affordances ───────────────────────────────
-  $("d-team-name").onclick = () => renameTeamPrompt(team.name);
-  $("d-team-desc").onclick = async () => {
-    const description = await uiPrompt("Team description:", team.description || "");
-    if (description === null) return;
-    await teamMutation(team.name, () =>
-      invoke("update_team_description", { name: team.name, description: description.trim() })
-    );
-  };
-  $("d-member-add").onclick = async () => {
-    const name = await uiPrompt("Member name:");
-    if (!name || !name.trim()) return;
-    const agentType = await uiPrompt("Agent type:", "general-purpose");
-    if (agentType === null) return;
-    const model = await uiPrompt("Model (empty = inherit):");
-    if (model === null) return;
-    await teamMutation(team.name, () =>
-      invoke("add_team_member", {
-        team: team.name,
-        name: name.trim(),
-        agentType: agentType.trim(),
-        model: model.trim(),
-      })
-    );
-  };
-  $("d-task-add").onclick = async (ev) => {
-    ev.stopPropagation();
-    const subject = await uiPrompt("Task subject:");
-    if (!subject || !subject.trim()) return;
-    const description = (await uiPrompt("Description (optional):")) || "";
-    await taskMutation(team.name, () =>
-      invoke("create_task", { team: team.name, subject: subject.trim(), description })
-    );
-  };
-  $("d-team-rename").onclick = () => renameTeamPrompt(team.name);
-  $("d-close").onclick = hideDetails;
-  $("d-team-delete").onclick = () => deleteTeamConfirm(team.name);
-  fitAll();
-}
-
-/// Edit one field of a member via a prompt, then persist + refresh.
-async function editMember(teamName, m, field) {
-  if (field === "model") {
-    const model = await uiPrompt(`Model for "${m.name}" (empty = inherit):`, m.model || "");
-    if (model === null) return;
-    return teamMutation(teamName, () =>
-      invoke("set_team_member_model", { team: teamName, member: m.name, model: model.trim() })
-    );
-  }
-  if (field === "type") {
-    const t = await uiPrompt(`Agent type for "${m.name}":`, m.agentType || "general-purpose");
-    if (t === null) return;
-    return teamMutation(teamName, () =>
-      invoke("set_team_member_type", { team: teamName, member: m.name, agentType: t.trim() })
-    );
-  }
-  if (field === "prompt") {
-    const p = await uiPrompt(`System prompt for "${m.name}":`, m.prompt || "");
-    if (p === null) return;
-    return teamMutation(teamName, () =>
-      invoke("set_team_member_prompt", { team: teamName, member: m.name, prompt: p })
-    );
-  }
-  if (field === "rename") {
-    const next = await uiPrompt(`Rename "${m.name}" to:`, m.name);
-    if (next === null || !next.trim() || next.trim() === m.name) return;
-    return teamMutation(teamName, () =>
-      invoke("rename_team_member", { team: teamName, old: m.name, new: next.trim() })
-    );
-  }
-}
-
-/// Assign a task's owner via a picker of the team's members (blank = clear).
-async function assignTaskOwner(team, task) {
-  const members = team.members || [];
-  const items = [
-    { label: "(unassigned)", action: () => setOwner("") },
-    ...members.map((m) => ({ label: m.name, icon: "users", action: () => setOwner(m.name) })),
-  ];
-  function setOwner(owner) {
-    taskMutation(team.name, () =>
-      invoke("set_task_owner", { team: team.name, taskId: task.id, owner })
-    );
-  }
-  // Anchor near the panel; a simple centered menu is fine here.
-  const r = $("details").getBoundingClientRect();
-  showContextMenu(r.left + 20, r.top + 60, items);
-}
-
-/// Run a team mutation, then reload teams and re-open the details panel
-/// so the change is visible immediately.
-async function teamMutation(teamName, run) {
-  try {
-    await run();
-  } catch (e) {
-    uiAlert(`Team update failed: ${e}`);
-    return;
-  }
-  await refreshTeamPanel(teamName);
-}
-
-/// Task mutations reuse the same reload-and-reopen path (showTeamDetails
-/// re-fetches the task list).
-async function taskMutation(teamName, run) {
-  try {
-    await run();
-  } catch (e) {
-    uiAlert(`Task update failed: ${e}`);
-    return;
-  }
-  await refreshTeamPanel(teamName);
-}
-
-/// Reload teams and, if the panel is still on this team, re-render it.
-async function refreshTeamPanel(teamName) {
-  try {
-    state.teams = await invoke("list_teams");
-    renderTeams();
-    const fresh = state.teams.find((t) => t.name === teamName);
-    if (fresh && state.openTeamPanel === teamName) await showTeamDetails(fresh);
-  } catch (e) {
-    console.error("team refresh failed:", e);
-  }
-}
-
-async function showInbox(team, agent) {
-  const out = $("d-out");
-  out.innerHTML = `<h4>INBOX · ${escapeHtml(agent)}</h4>`;
-  try {
-    const msgs = await invoke("get_inbox", { team, agent });
-    if (!msgs.length) {
-      out.innerHTML += "<p class='hint'>empty inbox</p>";
-      return;
-    }
-    for (const m of msgs) {
-      const div = document.createElement("div");
-      div.className = "inbox-msg" + (m.read ? "" : " unread");
-      const who = document.createElement("div");
-      who.className = "who";
-      who.textContent = m.from || "?";
-      div.appendChild(who);
-      div.appendChild(document.createTextNode(m.text || ""));
-      out.appendChild(div);
-    }
-  } catch (e) {
-    out.innerHTML += `<p class='hint'>failed: ${escapeHtml(e)}</p>`;
-  }
-}
-
-async function createTeamPrompt() {
-  const name = await uiPrompt("Team name:");
-  if (!name || !name.trim()) return;
-  const description = (await uiPrompt("Description (optional):")) || "";
-  try {
-    await invoke("create_team", { name: name.trim(), description });
-    state.teams = await invoke("list_teams");
-    renderTeams();
-  } catch (e) {
-    uiAlert(`Create team failed: ${e}`);
-  }
-}
-
 
 // ── Workflows (plan → review → implement → PR pipeline) ────────
 
@@ -21132,11 +20642,6 @@ $("stash-all-btn").onclick = async () => {
   }
 };
 
-$("new-team-btn").onclick = (e) => {
-  e.stopPropagation();
-  createTeamPrompt();
-};
-
 $("notes-toggle").onclick = () => sidebarToggle("scratches");
 // Manual refresh (re-list the scratch dir). A backend watcher also pushes
 // `scratch-changed` on external edits, but the button is an always-works
@@ -21299,7 +20804,6 @@ $("details-btn").onclick = () => {
     hideDetails();
   }
 };
-$("teams-toggle").onclick = () => sidebarToggle("teams");
 $("keepers-toggle").onclick = () => sidebarToggle("keepers");
 $("keepers-overview-btn").onclick = (e) => {
   e.stopPropagation();
@@ -21310,7 +20814,7 @@ $("new-keeper-btn").onclick = (e) => {
   newKeeperFlow();
 };
 
-// SETTINGS section collapses like TEAMS; the choice persists. Collapsed
+// SETTINGS section collapses like SCRATCHES; the choice persists. Collapsed
 // by default — the footer rows (session count, version) stay visible.
 function toggleSettings(open) {
   const want = open ?? $("settings-body").classList.contains("hidden");
@@ -22707,14 +22211,13 @@ loadPanelSizes();
 // sidebarToggle(view), sidebarCollapse(), syncSidebarRail() — and the layout
 // chosen in Settings → Appearance → Layout decides what each one looks like.
 // The decisions are the pure SidebarLayout (layout.js); this adapter only
-// applies them. `state.wfOpen` / `notesOpen` / `teamsOpen` stay the one answer
+// applies them. `state.wfOpen` / `notesOpen` / `keepersOpen` stay the one answer
 // to "is that list expanded", so every refresh path that reads them works the
 // same under every layout. Full design: docs/gui.md → Layouts.
 
 const SECTION_TOGGLES = {
   workflows: () => toggleWorkflows(),
   scratches: () => toggleNotes(),
-  teams: () => toggleTeams(),
   keepers: () => toggleKeepers(),
 };
 /// (The adapter's state — sidebarView, panelOut, classicOpen — is declared
@@ -22728,7 +22231,6 @@ function sidebarOpenFlags() {
   return {
     wfOpen: !!state.wfOpen,
     notesOpen: !!state.notesOpen,
-    teamsOpen: !!state.teamsOpen,
     keepersOpen: !!state.keepersOpen,
   };
 }
@@ -22851,7 +22353,6 @@ async function switchSidebarLayout(next) {
     await setSectionsOpen({
       workflows: classicOpen.wfOpen,
       scratches: classicOpen.notesOpen,
-      teams: classicOpen.teamsOpen,
       keepers: classicOpen.keepersOpen,
     });
     classicOpen = null;
@@ -23278,7 +22779,6 @@ async function restoreSidebarState() {
   const jobs = [];
   if (open.wf && !state.wfOpen) jobs.push(toggleWorkflows());
   if (open.notes && !state.notesOpen) jobs.push(toggleNotes());
-  if (open.teams && !state.teamsOpen) jobs.push(toggleTeams());
   if (open.keepers && !state.keepersOpen) jobs.push(toggleKeepers());
   if (open.settings) toggleSettings(true);
   filesPanel.showIgnored = !!savedSidebar.files?.showIgnored;
@@ -23296,7 +22796,7 @@ async function restoreSidebarState() {
   reapplySectionHeights();
 }
 
-// ── Sidebar section heights (TEAMS / SCRATCHES) ─────────────────
+// ── Sidebar section heights (WORKFLOWS / KEEPERS / SCRATCHES) ───
 // The collapsible lower sidebar sections get a draggable divider on top so
 // the user can trade vertical space between them and the session list (which
 // flexes to absorb the difference). Heights persist alongside panel widths.
@@ -23347,7 +22847,6 @@ function applySectionHeight(sectionId, resizerId, open, key) {
 }
 
 function reapplySectionHeights() {
-  applySectionHeight("teams-section", "teams-resizer", state.teamsOpen, "teamsHeight");
   applySectionHeight("keepers-section", "keepers-resizer", state.keepersOpen, "keepersHeight");
   applySectionHeight("notes-section", "notes-resizer", state.notesOpen, "notesHeight");
   applySectionHeight("wf-section", "wf-resizer", state.wfOpen, "wfHeight");
@@ -23383,7 +22882,6 @@ function initSectionResizer(handleId, sectionId, key) {
   });
 }
 
-initSectionResizer("teams-resizer", "teams-section", "teamsHeight");
 initSectionResizer("keepers-resizer", "keepers-section", "keepersHeight");
 initSectionResizer("notes-resizer", "notes-section", "notesHeight");
 initSectionResizer("wf-resizer", "wf-section", "wfHeight");

@@ -5,13 +5,13 @@ sharing the TUI's core: the session pipeline, the in-process PTY daemon and the
 protocol. Both frontends can run side by side, each instance owning its own
 sessions.
 
-Sessions, teams, scratches, queued follow-ups and presets exist in both
+Sessions, scratches, queued follow-ups and presets exist in both
 frontends. Workspaces, split panes, the embedded browser, the Files panel, the
 attention inbox and [Workflows](workflows-guide.md) are GUI-only.
 
 The first launch opens a **guided tour**, a spotlight walkthrough of
 workspaces, starting a session, sessions, the inbox, workflows, scratches,
-teams, files, tabs and panes, the terminal and settings. Replay it from
+files, tabs and panes, the terminal and settings. Replay it from
 *Settings → General → ▶ Show the tour*. It follows the layout: its text describes
 what that layout shows (workspace chips or rail buttons, sections or one view
 at a time, docked panels or drawers), a step about a view opens that view
@@ -31,7 +31,6 @@ the workflow item tour*.
 - [Files](#files)
 - [Diff viewer](#diff-viewer)
 - [Scratches](#scratches)
-- [Teams](#teams)
 - [Attention inbox](#attention-inbox)
 - [Machines](#machines)
 - [Queued follow-ups](#queued-follow-ups)
@@ -47,11 +46,11 @@ only their arrangement changes, live, without a restart:
 
 | Layout | Arrangement |
 |---|---|
-| **Classic** (default) | One sidebar: workspace chips, sessions, then collapsible Workflows, Keepers, Scratches and Teams, each with its own height. |
-| **Rail** | An icon rail on the left holds the workspaces (their initials; right-click for the workspace menu), the views (Sessions, Workflows, Scratches, Teams, with badges), the inbox, an update button when a release is found, and a ⚙ at its foot that opens the quick settings in a popover (*All settings…* and `⌘,` open the full Settings). Sessions stay open beside the rail, and a second sidebar on the **right** shows one of Workflows, Scratches or Teams at a time, full height. The rail's view icons switch the right sidebar; clicking an open view's icon folds its side alone (Sessions folds the left panel). **Stack views in both sidebars** (a checkbox under the Layout setting, also in the quick settings) makes both sidebars **stack** views instead: every view sits on a side (Sessions left, the others right to begin with), a rail icon adds or removes its view there, ⌥-click shows it alone on its side. To move a view to the other side, right-click its rail icon (*Move to left / right sidebar*) or drag the icon — or the view's header — over the half of the window it should go to. Stacked views always sit in the same order (Sessions, Workflows, Scratches, Teams) on their side and share its height; drag the divider between two of them to move height from one to the other (the rest keep theirs), double-click it to share the height equally again. Removing a side's last view folds that side, and the next click brings it back; a side holding no view at all (everything moved across) disappears. The stack, the sides and the sizes are remembered across restarts. |
-| **Tabbed** | One sidebar with the workspace chips, like Classic, but a tab strip at its top switches between Sessions, Workflows, Keepers, Scratches and Teams (with badges), and the open view takes the sidebar's full height. The quick settings stay in the footer. |
-| **Dock** | The terminals take the window's full width; the sidebar becomes a panel **under** them, with its views side by side as columns — Sessions (with the workspace chips), Workflows, Scratches, Teams, then the settings. Every view is open at once. Drag the panel's top edge to set its height (kept apart from the sidebar's width). |
-| **Split** | Two sidebars: Sessions (with the workspace chips and the settings) on the left, and Workflows, Keepers, Scratches and Teams stacked in a second sidebar on the **right** of the terminals, all open, Workflows taking the larger share. Each sidebar has its own width handle. |
+| **Classic** (default) | One sidebar: workspace chips, sessions, then collapsible Workflows, Keepers and Scratches, each with its own height. |
+| **Rail** | An icon rail on the left holds the workspaces (their initials; right-click for the workspace menu), the views (Sessions, Workflows, Keepers, Scratches, with badges), the inbox, an update button when a release is found, and a ⚙ at its foot that opens the quick settings in a popover (*All settings…* and `⌘,` open the full Settings). Sessions stay open beside the rail, and a second sidebar on the **right** shows one of Workflows, Keepers or Scratches at a time, full height. The rail's view icons switch the right sidebar; clicking an open view's icon folds its side alone (Sessions folds the left panel). **Stack views in both sidebars** (a checkbox under the Layout setting, also in the quick settings) makes both sidebars **stack** views instead: every view sits on a side (Sessions left, the others right to begin with), a rail icon adds or removes its view there, ⌥-click shows it alone on its side. To move a view to the other side, right-click its rail icon (*Move to left / right sidebar*) or drag the icon — or the view's header — over the half of the window it should go to. Stacked views always sit in the same order (Sessions, Workflows, Keepers, Scratches) on their side and share its height; drag the divider between two of them to move height from one to the other (the rest keep theirs), double-click it to share the height equally again. Removing a side's last view folds that side, and the next click brings it back; a side holding no view at all (everything moved across) disappears. The stack, the sides and the sizes are remembered across restarts. |
+| **Tabbed** | One sidebar with the workspace chips, like Classic, but a tab strip at its top switches between Sessions, Workflows, Keepers and Scratches (with badges), and the open view takes the sidebar's full height. The quick settings stay in the footer. |
+| **Dock** | The terminals take the window's full width; the sidebar becomes a panel **under** them, with its views side by side as columns — Sessions (with the workspace chips), Workflows, Keepers, Scratches, then the settings. Every view is open at once. Drag the panel's top edge to set its height (kept apart from the sidebar's width). |
+| **Split** | Two sidebars: Sessions (with the workspace chips and the settings) on the left, and Workflows, Keepers and Scratches stacked in a second sidebar on the **right** of the terminals, all open, Workflows taking the larger share. Each sidebar has its own width handle. |
 | **Topbar** | No sidebar column: the rail runs **across the top** of the window — workspaces on the left, then the views, the inbox, an update button and the ⚙. Opening a view drops its panel down under the bar, over the terminals; Esc, a click outside, or picking a session puts it away. |
 
 A layout chosen before **Flyout** was retired (it was Rail with the panel over
@@ -67,7 +66,7 @@ panel's header; Dock and Tabbed stack them like Classic; Topbar opens either as
 a **drawer** over the terminals, closing on Esc or a press outside. The top-right actions are grouped the same way in every layout:
 new tab · stash all · panes · panels (lit while open).
 
-The **Inspector** shows the focused session (or a team) as cards: status, agent,
+The **Inspector** shows the focused session as cards: status, agent,
 branch and Wild badge; quick actions (conversation, subagents, diff, open in IDE,
 browser, listening ports); the summary; where it runs, with the worktree and
 directory copied by a click; activity; and the session ID, also copyable.
@@ -166,8 +165,8 @@ Panes nest freely, like iTerm.
 On relaunch clash restores **where you were**: workspace, tabs, layout, focused
 pane and browser tabs. Stashed sessions resume the moment you click them.
 
-The sidebar and details panel are drag-resizable. The WORKFLOWS / SCRATCHES /
-TEAMS sections have a draggable divider and their own scrollbars.
+The sidebar and details panel are drag-resizable. The WORKFLOWS / KEEPERS /
+SCRATCHES sections have a draggable divider and their own scrollbars.
 
 ## Sessions
 
@@ -425,21 +424,6 @@ writes `scratch_dir` in `config.toml`, so the TUI honours it too.
 - The tree **auto-refreshes** when the scratch directory changes on disk (a note
   saved from an editor, the TUI, a `git pull`…) via a filesystem watcher; the
   section's **⟳** button forces a manual re-list.
-
-## Teams
-
-The TEAMS section lists real, user-managed Claude Code agent teams, each with a
-live `n/m` running count; Claude Code's per-session `session-<id>` teams are
-hidden.
-
-- A team's panel lists its members with run indicators and model chips.
-  Left-click a running member to jump to its session, or a stopped one to open
-  its inbox.
-- Right-click a member to edit its model, agent type, prompt or name, remove it,
-  or open its inbox. **＋ Add member** adds one.
-- Tasks can be created, have their status cycled (click the badge), get an
-  owner, or be deleted.
-- The name and description are click-to-edit, and the panel live-refreshes.
 
 ## Attention inbox
 

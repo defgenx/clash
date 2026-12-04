@@ -6,7 +6,7 @@ use crate::adapters::views::ViewKind;
 #[derive(Debug, Clone)]
 pub struct NavEntry {
     pub view: ViewKind,
-    /// Optional context (e.g., team name, task id).
+    /// Optional context (e.g., session id, keeper id).
     pub context: Option<String>,
 }
 
@@ -76,39 +76,9 @@ impl NavigationStack {
             .and_then(|e| e.context.as_deref())
     }
 
-    /// Get the currently selected team name from the nav context.
-    pub fn current_team(&self) -> Option<&str> {
-        for entry in self.stack.iter().rev() {
-            if matches!(
-                entry.view,
-                ViewKind::Teams | ViewKind::TeamDetail | ViewKind::Agents | ViewKind::Tasks
-            ) {
-                return entry.context.as_deref();
-            }
-        }
-        self.context_for(ViewKind::TeamDetail)
-            .or_else(|| self.context_for(ViewKind::Teams))
-            .or_else(|| self.context_for(ViewKind::Agents))
-            .or_else(|| self.context_for(ViewKind::Tasks))
-    }
-
     /// Get a reference to the internal stack entries.
     pub fn entries(&self) -> &[NavEntry] {
         &self.stack
-    }
-
-    /// Rewrite every team-view context matching `old` to `new` (used when a
-    /// team is renamed so drilled-in Team/Agents/Tasks views stay valid).
-    pub fn rename_context(&mut self, old: &str, new: &str) {
-        for entry in self.stack.iter_mut() {
-            if matches!(
-                entry.view,
-                ViewKind::Teams | ViewKind::TeamDetail | ViewKind::Agents | ViewKind::Tasks
-            ) && entry.context.as_deref() == Some(old)
-            {
-                entry.context = Some(new.to_string());
-            }
-        }
     }
 
     /// Restore the navigation stack from a list of (view, context) pairs.
@@ -152,8 +122,8 @@ mod tests {
     #[test]
     fn test_push_pop() {
         let mut nav = NavigationStack::new();
-        nav.push(ViewKind::Tasks, Some("my-team".to_string()));
-        assert_eq!(nav.current().view, ViewKind::Tasks);
+        nav.push(ViewKind::SessionDetail, Some("s1".to_string()));
+        assert_eq!(nav.current().view, ViewKind::SessionDetail);
         assert_eq!(nav.breadcrumbs().len(), 2);
 
         assert!(nav.pop());
@@ -169,11 +139,11 @@ mod tests {
     #[test]
     fn test_breadcrumbs() {
         let mut nav = NavigationStack::new();
-        nav.push(ViewKind::TeamDetail, Some("my-team".to_string()));
-        nav.push(ViewKind::Tasks, None);
+        nav.push(ViewKind::SessionDetail, Some("s1".to_string()));
+        nav.push(ViewKind::Subagents, None);
         let crumbs = nav.breadcrumbs();
         assert_eq!(crumbs.len(), 3);
         assert_eq!(crumbs[0], "Sessions");
-        assert_eq!(crumbs[1], "Team > my-team");
+        assert_eq!(crumbs[1], "Session > s1");
     }
 }

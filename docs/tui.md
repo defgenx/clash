@@ -19,8 +19,7 @@ context help.
 - [Navigation](#navigation) · [Modes](#modes) · [Sessions](#sessions) ·
   [Attached mode](#attached-mode) · [Session detail](#session-detail) ·
   [Subagents](#subagents) · [Diff view](#diff-view)
-- [Teams](#teams) · [Team detail](#team-detail) · [Tasks](#tasks)
-- [Scratches](#scratches) · [Commands](#commands)
+- [Scratches](#scratches) · [Keepers](#keepers) · [Commands](#commands)
 - [Opening sessions externally](#opening-sessions-externally) ·
   [Updates](#updates)
 
@@ -32,7 +31,6 @@ context help.
 | `g` / `G` | Jump to first / last |
 | `Enter` | Drill in |
 | `Esc` | Go back |
-| `r` | Refresh |
 | `q` / `Ctrl+C` | Quit (with confirmation; `Ctrl+C` again while shutting down force-quits) |
 
 In dialogs: `y` / `n` (or `Esc`) answer a confirmation; pickers take `j`/`k`,
@@ -44,7 +42,7 @@ In dialogs: `y` / `n` (or `Esc`) answer a confirmation; pickers take `j`/`k`,
 
 | Key | Description |
 |-----|-------------|
-| `:` | Command mode — `:teams`, `:sessions`, `:tour`, `:update`, `:quit` (see [Commands](#commands)) |
+| `:` | Command mode — `:sessions`, `:scratch`, `:tour`, `:update`, `:quit` (see [Commands](#commands)) |
 | `/` | Fuzzy filter |
 | `?` | Context help |
 
@@ -92,8 +90,6 @@ is resized to fit above the bar.
 |-----|--------|
 | `j` / `k` | Scroll |
 | `s` / `Enter` | Subagents |
-| `t` | Linked team (the Teams list when none is linked) |
-| `m` | Team members (all agents when no team is linked) |
 | `p` | View git diff |
 | `a` | Attach |
 | `o` | Open in new pane / tab / window |
@@ -120,52 +116,6 @@ is resized to fit above the bar.
 | `n` / `p` | Next / previous file |
 | `r` | Refresh diff |
 | `Esc` | Go back |
-
-## Teams
-
-| Key | Action |
-|-----|--------|
-| `Enter` / `i` | Open the team's detail (its members and tasks from there) |
-| `c` | Create team |
-| `R` | Rename team (moves its config + tasks) |
-| `d` | Delete team |
-| `e` | Edit team description |
-| `m` | Add member (name → agent type → model) |
-| `x` | Remove member (picker) |
-
-## Team detail
-
-Opening a team scopes the Agents and Tasks views to that team. Its member list
-marks members whose session is currently running with `●` (`○` otherwise); the
-Agents view says `active` / `idle`. Per-member edits are commands run from a
-team view — `:member model <name> [model]`, `:member type <name> <type>`,
-`:member prompt <name> <text>`, `:member rename <old> <new>`.
-
-| Key | Action |
-|-----|--------|
-| `Enter` / `a` | View agents (team-scoped) |
-| `t` | View tasks (team-scoped) |
-| `s` | View lead session |
-| `e` | Edit team description |
-| `m` | Add member (name → agent type → model) |
-| `x` | Remove member (picker) |
-| `R` | Rename team |
-| `d` | Delete team |
-
-## Tasks
-
-The Tasks view is scoped to the current team.
-
-| Key | Action |
-|-----|--------|
-| `Enter` | View task detail |
-| `c` | Create task |
-| `s` | Cycle status (pending → in-progress → completed → …) |
-| `a` | Assign owner (picker of the team's members) |
-| `d` | Delete task |
-
-In a task's detail view, `s` cycles its status and `d` deletes it (with
-confirmation).
 
 ## Scratches
 
@@ -225,23 +175,10 @@ them. Creating and editing keepers stays in the desktop app
 
 | Command | Action |
 |---------|--------|
-| `:teams` | Navigate to Teams view (each view name also works singular: `:team`, `:session`, …) |
-| `:sessions` | Navigate to Sessions view |
-| `:agents` | Navigate to Agents view |
-| `:tasks` | Navigate to Tasks view |
+| `:sessions` | Navigate to Sessions view (each view name also works singular: `:session`, `:keeper`, …) |
 | `:subagents` | Navigate to Subagents view |
-| `:inbox` | Show the selected/drilled-in agent's inbox |
-| `:prompts` | Navigate to Prompts view |
 | `:scratch` / `:notes` | Navigate to Scratches view |
 | `:keepers` | Navigate to Keepers view |
-| `:create team <name>` | Create a new team |
-| `:rename team <old> <new>` | Rename a team |
-| `:delete team <name>` | Delete a team (also `:remove team`) |
-| `:member model <member> [model]` | Set a member's model (current team; empty = inherit) |
-| `:member type <member> [type]` | Set a member's agent type (empty = general-purpose) |
-| `:member prompt <member> <text>` | Set a member's system prompt |
-| `:member rename <old> <new>` | Rename a member |
-| `:create task <team> <subject>` | Create a task |
 | `:new [path]` | Spawn a new session (default agent) |
 | `:new --agent <claude\|omp\|hermes> <path>` | Spawn a new Claude Code, OMP or Hermes session (the path is required for the agent to stick) |
 | `:new --preset <name>` | Spawn session from a preset |

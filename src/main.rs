@@ -16,7 +16,7 @@ const VERSION_INFO: &str = concat!(
     ")"
 );
 
-/// clash — Terminal UI for Claude Code Sessions & Agent Teams
+/// clash — Terminal UI for Claude Code Sessions
 #[derive(Parser, Debug)]
 #[command(version = VERSION_INFO, about)]
 struct Args {

@@ -9,12 +9,12 @@ const L = require("../dist/layout.js");
 const by = (plan) => Object.fromEntries(plan.views.map((v) => [v.id, v]));
 
 test("Classic stacks every view and keeps each section's own collapse flag", () => {
-  const p = L.sidebarPlan("classic", { active: "teams", open: { wfOpen: true, notesOpen: false } });
+  const p = L.sidebarPlan("classic", { active: "keepers", open: { wfOpen: true, notesOpen: false } });
   const v = by(p);
   assert.ok(p.views.every((x) => x.shown), "everything on screen");
   assert.equal(v.workflows.expanded, true);
   assert.equal(v.scratches.expanded, false);
-  assert.equal(v.teams.expanded, false, "the active view means nothing to Classic");
+  assert.equal(v.keepers.expanded, false, "the active view means nothing to Classic");
   assert.ok(p.views.every((x) => !x.fill));
   assert.equal(p.rail, false);
   assert.equal(p.workspaceChips, true);
@@ -34,12 +34,12 @@ test("Topbar shows the active view alone, full height, only while dropped down",
 
 test("Rail's Stack option: both sidebars stack, each view on its own side, in catalogue order", () => {
   const shown = (p) => p.views.filter((v) => v.shown).map((v) => v.id);
-  const sides = { sessions: "left", workflows: "left", keepers: "left", scratches: "right", teams: "right" };
-  const p = L.sidebarPlan("rail", { stack: true, stacked: ["teams", "sessions", "teams", "workflows", "nope"], sides });
-  assert.deepEqual(shown(p), ["sessions", "workflows", "teams"], "known views, once each, catalogue order");
-  assert.deepEqual(p.stacked, ["sessions", "workflows", "teams"]);
+  const sides = { sessions: "left", workflows: "left", keepers: "right", scratches: "right" };
+  const p = L.sidebarPlan("rail", { stack: true, stacked: ["scratches", "sessions", "scratches", "workflows", "nope"], sides });
+  assert.deepEqual(shown(p), ["sessions", "workflows", "scratches"], "known views, once each, catalogue order");
+  assert.deepEqual(p.stacked, ["sessions", "workflows", "scratches"]);
   assert.equal(p.stacking, true);
-  assert.deepEqual(p.right, ["scratches", "teams"], "placed by side, shown or not");
+  assert.deepEqual(p.right, ["keepers", "scratches"], "placed by side, shown or not");
   assert.deepEqual(p.empty, { left: false, right: false });
   assert.ok(p.views.filter((v) => v.shown).every((v) => v.expanded && v.fill), "they share the height");
   assert.equal(p.place, "split");
@@ -48,13 +48,13 @@ test("Rail's Stack option: both sidebars stack, each view on its own side, in ca
   assert.match(L.layoutOf("rail", { stack: true }).detail, /two sidebars that stack/);
   assert.ok(L.managesSections(L.layoutOf("rail", { stack: true })));
   // Everything moved left leaves the right side empty: hidden, not folded.
-  const allLeft = L.sidebarPlan("rail", { stack: true, stacked: ["sessions", "teams"], sides: { teams: "left" } });
+  const allLeft = L.sidebarPlan("rail", { stack: true, stacked: ["sessions", "scratches"], sides: { scratches: "left" } });
   assert.deepEqual(allLeft.empty, { left: false, right: true });
   // Defaults: Sessions left with Workflows on the right; garbage sides are their default.
   assert.deepEqual(L.normalizeStack([]), L.DEFAULT_STACK);
-  assert.deepEqual(L.normalizeStack("teams"), L.DEFAULT_STACK);
+  assert.deepEqual(L.normalizeStack("scratches"), L.DEFAULT_STACK);
   assert.deepEqual(L.DEFAULT_STACK, ["sessions", "workflows"]);
-  assert.deepEqual(L.normalizeSides({ sessions: "up", teams: "left" }), { sessions: "left", workflows: "right", keepers: "right", scratches: "right", teams: "left" });
+  assert.deepEqual(L.normalizeSides({ sessions: "up", scratches: "left" }), { sessions: "left", workflows: "right", keepers: "right", scratches: "left" });
   // The option only means something to a stackable layout, and off is plain Rail.
   assert.equal(L.sidebarPlan("rail", {}).stacked, null);
   assert.equal(L.sidebarPlan("rail", {}).stacking, false);
@@ -66,34 +66,34 @@ test("Rail's Stack option: both sidebars stack, each view on its own side, in ca
   // A view's side follows the option; lit icons are the stacked views whose side shows.
   assert.equal(L.sideOf("rail", "workflows", { stack: true, sides }), "left");
   assert.equal(L.sideOf("rail", "workflows", { sides }), "right", "without the option, Rail's fixed sides");
-  assert.deepEqual(L.railLit(p), ["sessions", "workflows", "teams"]);
+  assert.deepEqual(L.railLit(p), ["sessions", "workflows", "scratches"]);
   assert.deepEqual(L.railLit(p, { right: false }), ["sessions", "workflows"]);
-  assert.deepEqual(L.railLit(p, { left: false }), ["teams"]);
+  assert.deepEqual(L.railLit(p, { left: false }), ["scratches"]);
 });
 
 test("moving a view to a side stacks it there, and a drop lands in the half it is over", () => {
-  const m = L.stackMove(["sessions"], {}, "teams", "left");
-  assert.deepEqual(m.stacked, ["sessions", "teams"]);
-  assert.equal(m.sides.teams, "left");
+  const m = L.stackMove(["sessions"], {}, "scratches", "left");
+  assert.deepEqual(m.stacked, ["sessions", "scratches"]);
+  assert.equal(m.sides.scratches, "left");
   assert.equal(m.sides.workflows, "right", "nothing else moves");
-  assert.deepEqual(L.stackMove(["sessions"], {}, "teams", "up").sides, L.normalizeSides({}), "an unknown side changes nothing");
+  assert.deepEqual(L.stackMove(["sessions"], {}, "scratches", "up").sides, L.normalizeSides({}), "an unknown side changes nothing");
   assert.equal(L.stackDropSide(100, 1400), "left");
   assert.equal(L.stackDropSide(900, 1400), "right");
 });
 
 test("Stack's dividers: one per pair of neighbours, trading height between those two only", () => {
-  assert.deepEqual(L.stackDividers(["teams", "scratches", "workflows"]), [
-    { above: "workflows", below: "scratches" },
-    { above: "scratches", below: "teams" },
+  assert.deepEqual(L.stackDividers(["scratches", "keepers", "workflows"]), [
+    { above: "workflows", below: "keepers" },
+    { above: "keepers", below: "scratches" },
   ]);
   assert.deepEqual(L.stackDividers(["scratches"]), [], "one view, no divider");
   // Neighbours only within a side: no divider runs across the window.
-  assert.deepEqual(L.stackDividers(["sessions", "workflows", "teams"], { workflows: "left" }), [{ above: "sessions", below: "workflows" }]);
+  assert.deepEqual(L.stackDividers(["sessions", "workflows", "scratches"], { workflows: "left" }), [{ above: "sessions", below: "workflows" }]);
   const g = { hAbove: 200, hBelow: 200, minAbove: 80, minBelow: 56 };
   const w = L.stackResize({}, "sessions", "workflows", { ...g, delta: 100 });
   assert.equal(w.sessions, 1.5);
   assert.equal(w.workflows, 0.5);
-  assert.equal(w.teams, 1, "a view outside the pair keeps its share");
+  assert.equal(w.keepers, 1, "a view outside the pair keeps its share");
   assert.equal(w.sessions + w.workflows, 2, "the pair keeps its combined weight");
   // Each side stops at its minimum.
   assert.equal(L.stackResize({}, "sessions", "workflows", { ...g, delta: -500 }).sessions, 0.4);
@@ -106,34 +106,34 @@ test("each side's stacked views fill its height, whatever weights a drag left be
   // The reported case: Workflows alone on the right with 0.918 left over from
   // the old one-panel Stack — it must take the whole side, not 91.8% of it.
   const stacked = ["sessions", "workflows", "scratches"];
-  const sides = { sessions: "left", workflows: "right", scratches: "left", teams: "right" };
-  const f = L.stackFlex(stacked, sides, { sessions: 1.754, workflows: 0.918, scratches: 0.328, teams: 1 });
+  const sides = { sessions: "left", workflows: "right", scratches: "left", keepers: "right" };
+  const f = L.stackFlex(stacked, sides, { sessions: 1.754, workflows: 0.918, scratches: 0.328, keepers: 1 });
   assert.equal(f.workflows, 1, "alone on its side");
   assert.equal(Math.round((f.sessions + f.scratches) * 1000) / 1000, 2, "a side's grows add up to its count");
   assert.ok(Math.abs(f.sessions / f.scratches - 1.754 / 0.328) < 0.01, "the ratio a drag set is kept");
-  assert.equal(f.teams, 1, "an unstacked view is left at 1");
+  assert.equal(f.keepers, 1, "an unstacked view is left at 1");
 });
 
 test("Stack's weights: anything unreadable is an equal share, nothing collapses to zero", () => {
-  assert.deepEqual(L.normalizeStackWeights(null), { sessions: 1, workflows: 1, keepers: 1, scratches: 1, teams: 1 });
-  const w = L.normalizeStackWeights({ sessions: 0, workflows: -2, scratches: "x", teams: 1e9 });
-  assert.deepEqual(w, { sessions: 1, workflows: 1, keepers: 1, scratches: 1, teams: 20 });
-  assert.equal(L.normalizeStackWeights({ teams: 0.001 }).teams, 0.05);
+  assert.deepEqual(L.normalizeStackWeights(null), { sessions: 1, workflows: 1, keepers: 1, scratches: 1 });
+  const w = L.normalizeStackWeights({ sessions: 0, workflows: -2, scratches: "x", keepers: 1e9 });
+  assert.deepEqual(w, { sessions: 1, workflows: 1, keepers: 20, scratches: 1 });
+  assert.equal(L.normalizeStackWeights({ keepers: 0.001 }).keepers, 0.05);
 });
 
 test("a stacking click adds, removes or solos a view on its side, and a side's last one folds that side", () => {
-  assert.deepEqual(L.stackToggle(["sessions", "teams"], "workflows"), { stacked: ["sessions", "workflows", "teams"], fold: null });
-  assert.deepEqual(L.stackToggle(["sessions", "workflows", "teams"], "teams"), { stacked: ["sessions", "workflows"], fold: null });
-  assert.deepEqual(L.stackToggle(["sessions", "teams"], "teams"), { stacked: ["sessions", "teams"], fold: "right" }, "last on the right");
-  assert.deepEqual(L.stackToggle(["sessions", "teams"], "sessions"), { stacked: ["sessions", "teams"], fold: "left" }, "last on the left");
+  assert.deepEqual(L.stackToggle(["sessions", "scratches"], "workflows"), { stacked: ["sessions", "workflows", "scratches"], fold: null });
+  assert.deepEqual(L.stackToggle(["sessions", "workflows", "scratches"], "scratches"), { stacked: ["sessions", "workflows"], fold: null });
+  assert.deepEqual(L.stackToggle(["sessions", "scratches"], "scratches"), { stacked: ["sessions", "scratches"], fold: "right" }, "last on the right");
+  assert.deepEqual(L.stackToggle(["sessions", "scratches"], "sessions"), { stacked: ["sessions", "scratches"], fold: "left" }, "last on the left");
   // ⌥ solos within the view's side; the other side keeps what it shows.
-  assert.deepEqual(L.stackToggle(["sessions", "workflows", "teams"], "scratches", { solo: true }), { stacked: ["sessions", "scratches"], fold: null });
-  assert.deepEqual(L.stackToggle(["teams"], "nope"), { stacked: ["teams"], fold: null });
+  assert.deepEqual(L.stackToggle(["sessions", "workflows", "scratches"], "keepers", { solo: true }), { stacked: ["sessions", "keepers"], fold: null });
+  assert.deepEqual(L.stackToggle(["scratches"], "nope"), { stacked: ["scratches"], fold: null });
 });
 
 test("Dock and Split show every view at once, open and filling, whatever was active or collapsed", () => {
   for (const id of ["dock", "split"]) {
-    const p = L.sidebarPlan(id, { active: "teams", open: { wfOpen: false, notesOpen: false } });
+    const p = L.sidebarPlan(id, { active: "keepers", open: { wfOpen: false, notesOpen: false } });
     assert.ok(p.views.every((v) => v.shown && v.expanded && v.fill), id);
     assert.equal(p.rail, false, id);
     assert.equal(p.workspaceChips, true, `${id} keeps the chips`);
@@ -144,15 +144,15 @@ test("Dock and Split show every view at once, open and filling, whatever was act
   assert.equal(L.sidebarPlan("split", {}).place, "split");
   assert.equal(L.managesSections(L.layoutOf("classic")), false, "Classic leaves them to their flags");
   // Split moves the work lists, never Sessions.
-  assert.deepEqual(L.SPLIT_RIGHT, ["workflows", "keepers", "scratches", "teams"]);
+  assert.deepEqual(L.SPLIT_RIGHT, ["workflows", "keepers", "scratches"]);
   for (const id of L.SPLIT_RIGHT) assert.ok(L.viewOf(id), id);
 });
 
 test("Rail: Sessions always on the left, one right-hand view, switched from the rail", () => {
   const plan = (active) => L.sidebarPlan("rail", { active });
   const shown = (p) => p.views.filter((v) => v.shown).map((v) => v.id);
-  assert.deepEqual(shown(plan("teams")), ["sessions", "teams"]);
-  assert.equal(plan("teams").rightView, "teams");
+  assert.deepEqual(shown(plan("keepers")), ["sessions", "keepers"]);
+  assert.equal(plan("keepers").rightView, "keepers");
   // Choosing Sessions (or nothing usable) keeps a right view on screen.
   assert.deepEqual(shown(plan("sessions")), ["sessions", "workflows"]);
   assert.deepEqual(shown(plan("nope")), ["sessions", "workflows"]);
@@ -164,21 +164,21 @@ test("Rail: Sessions always on the left, one right-hand view, switched from the 
   assert.equal(p.panels, "single");
   assert.ok(p.views.filter((v) => v.shown).every((v) => v.expanded && v.fill));
   // Split shows every view, so it has no right view to pick.
-  assert.equal(L.sidebarPlan("split", { active: "teams" }).rightView, null);
-  assert.equal(L.sidebarPlan("topbar", { active: "teams" }).rightView, null);
+  assert.equal(L.sidebarPlan("split", { active: "keepers" }).rightView, null);
+  assert.equal(L.sidebarPlan("topbar", { active: "keepers" }).rightView, null);
 });
 
 test("a view's side, and the rail icons lit for what is on screen", () => {
-  assert.equal(L.sideOf("rail", "teams"), "right");
+  assert.equal(L.sideOf("rail", "keepers"), "right");
   assert.equal(L.sideOf("rail", "sessions"), "left");
   assert.equal(L.sideOf("split", "workflows"), "right");
   assert.equal(L.sideOf("tabbed", "workflows"), "left", "only the split layouts have a right side");
-  const rs = L.sidebarPlan("rail", { active: "teams" });
-  assert.deepEqual(L.railLit(rs), ["sessions", "teams"]);
-  assert.deepEqual(L.railLit(rs, { left: false }), ["teams"], "a folded side lights nothing");
+  const rs = L.sidebarPlan("rail", { active: "keepers" });
+  assert.deepEqual(L.railLit(rs), ["sessions", "keepers"]);
+  assert.deepEqual(L.railLit(rs, { left: false }), ["keepers"], "a folded side lights nothing");
   assert.deepEqual(L.railLit(rs, { right: false }), ["sessions"]);
-  assert.deepEqual(L.railLit(L.sidebarPlan("topbar", { active: "teams" })), [], "Topbar's panel is not out");
-  assert.deepEqual(L.railLit(L.sidebarPlan("topbar", { active: "teams", panelOpen: true })), ["teams"]);
+  assert.deepEqual(L.railLit(L.sidebarPlan("topbar", { active: "keepers" })), [], "Topbar's panel is not out");
+  assert.deepEqual(L.railLit(L.sidebarPlan("topbar", { active: "keepers", panelOpen: true })), ["keepers"]);
 });
 
 test("every layout says where it sits and how its sections behave", () => {
@@ -200,15 +200,36 @@ test("unknown layouts and views fall back instead of blanking the sidebar", () =
   assert.equal(L.sidebarPlan("rail", { active: "nope" }).active, "sessions");
 });
 
+test("a saved sidebar naming a view this build lacks loads without it", () => {
+  // gui-state.json written by an older build may name `teams` anywhere a view
+  // id is kept: the Rail/Tabbed/Topbar view, the stack, its sides and
+  // weights, and Classic's open flags. Each one drops it.
+  const VIEWS = ["sessions", "workflows", "keepers", "scratches"];
+  assert.equal(L.viewOf("teams"), null);
+  assert.equal(L.sidebarPlan("tabbed", { active: "teams" }).active, "sessions");
+  assert.equal(L.sidebarPlan("rail", { active: "teams" }).rightView, "workflows");
+  assert.deepEqual(L.normalizeStack(["sessions", "teams", "workflows"]), ["sessions", "workflows"]);
+  assert.deepEqual(L.normalizeStack(["teams"]), L.DEFAULT_STACK);
+  assert.deepEqual(Object.keys(L.normalizeSides({ teams: "left", scratches: "left" })), VIEWS);
+  assert.deepEqual(Object.keys(L.normalizeStackWeights({ teams: 3 })), VIEWS);
+  const stacked = L.sidebarPlan("rail", { stack: true, stacked: ["teams", "sessions"], sides: { teams: "right" } });
+  assert.deepEqual(stacked.stacked, ["sessions"]);
+  assert.deepEqual(stacked.empty, { left: false, right: true });
+  assert.deepEqual(L.stackMove(["sessions"], {}, "teams", "right"), { stacked: ["sessions"], sides: L.normalizeSides({}) });
+  assert.deepEqual(L.stackToggle(["sessions"], "teams"), { stacked: ["sessions"], fold: null });
+  const classic = L.sidebarPlan("classic", { open: { teamsOpen: true, wfOpen: true } });
+  assert.deepEqual(classic.views.map((v) => v.id), VIEWS);
+});
+
 test("workspace initials and rail badges", () => {
   assert.equal(L.workspaceInitials("Saturn Core", 0), "SC");
   assert.equal(L.workspaceInitials("main", 0), "MA");
   assert.equal(L.workspaceInitials("audit-logs", 0), "AL");
   assert.equal(L.workspaceInitials("  ", 4), "5");
-  const items = L.railItems("teams", { workflows: 3, teams: 0 });
+  const items = L.railItems("keepers", { workflows: 3, keepers: 0 });
   assert.deepEqual(items.map((i) => i.id), L.SIDEBAR_VIEWS.map((v) => v.id));
   assert.equal(items.find((i) => i.id === "workflows").badge, 3);
-  assert.equal(items.find((i) => i.id === "teams").active, true);
+  assert.equal(items.find((i) => i.id === "keepers").active, true);
 });
 
 test("every view's elements and every layout exist where app.js expects them", () => {
@@ -262,13 +283,13 @@ test("quick settings: a footer section in Classic, the rail's ⚙ popover in Rai
 });
 
 test("Tabbed: one view at a time like Rail, but switched by a tab strip beside the workspace chips", () => {
-  const plan = L.sidebarPlan("tabbed", { active: "teams", open: { wfOpen: true } });
+  const plan = L.sidebarPlan("tabbed", { active: "keepers", open: { wfOpen: true } });
   assert.equal(plan.rail, false);
   assert.equal(plan.viewTabs, true);
   assert.equal(plan.workspaceChips, true, "no rail, so the chips stay");
   assert.equal(plan.panel, true);
-  assert.deepEqual(plan.views.filter((v) => v.shown).map((v) => v.id), ["teams"]);
-  assert.ok(plan.views.find((v) => v.id === "teams").fill);
+  assert.deepEqual(plan.views.filter((v) => v.shown).map((v) => v.id), ["keepers"]);
+  assert.ok(plan.views.find((v) => v.id === "keepers").fill);
   assert.equal(plan.quickSettings, "footer");
   for (const id of ["classic", "rail", "dock", "split", "topbar"]) assert.equal(L.sidebarPlan(id, {}).viewTabs, false, id);
 });

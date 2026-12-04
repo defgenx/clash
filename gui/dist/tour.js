@@ -51,7 +51,7 @@
           "elsewhere show up as “wild” — one click adopts them.",
         rail:
           "Sessions always sit beside the rail: every session, grouped by state. The rail's other " +
-          "icons switch the sidebar on the right between Workflows, Keepers, Scratches and Teams; clicking " +
+          "icons switch the sidebar on the right between Workflows, Keepers and Scratches; clicking " +
           "an open one folds its side, and ⌘B folds both.",
         railstack:
           "Both sidebars stack views: click a rail icon to add or remove its view, ⌥-click to " +
@@ -60,14 +60,14 @@
         tabbed:
           "The Sessions view: every session, grouped by state. Click to open its terminal, " +
           "right-click for actions, ⟳ hot-restarts it. The tabs above switch between Sessions, " +
-          "Workflows, Keepers, Scratches and Teams, each taking the sidebar's full height.",
+          "Workflows, Keepers and Scratches, each taking the sidebar's full height.",
         dock:
           "The first column of the panel under the terminals: every session, grouped by state. " +
-          "Click to open its terminal, right-click for actions. Workflows, Keepers, Scratches and Teams " +
+          "Click to open its terminal, right-click for actions. Workflows, Keepers and Scratches " +
           "sit beside it; drag the panel's top edge to give it more height.",
         split:
           "The left sidebar holds sessions only, grouped by state. Click to open its terminal, " +
-          "right-click for actions, ⟳ hot-restarts it. Workflows, Keepers, Scratches and Teams live in " +
+          "right-click for actions, ⟳ hot-restarts it. Workflows, Keepers and Scratches live in " +
           "the sidebar on the right; ⌘B folds both.",
         topbar:
           "The Sessions view drops down from the top bar: every session, grouped by state. Pick " +
@@ -131,12 +131,6 @@
       body:
         "Free-form notes in a folder tree — drag to reorganize, right-click to copy a " +
         "path or open one in your editor. They live in ~/.claude/clash/scratch as plain files.",
-    },
-    {
-      id: "teams",
-      target: "teams-section",
-      title: "Teams",
-      body: "Agent teams from Claude Code: members, their tasks and inboxes, at a glance.",
     },
     {
       id: "files",

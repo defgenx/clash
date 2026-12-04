@@ -3,7 +3,7 @@
 </p>
 
 <p align="center">
-  <strong>Desktop app & terminal UI for Claude Code sessions, agent teams and dev workflows</strong>
+  <strong>Desktop app & terminal UI for Claude Code sessions and dev workflows</strong>
 </p>
 
 <p align="center">
@@ -70,8 +70,6 @@ the terminal-native fallback, backed by the same core.
 - **Git worktrees** — start a session in an isolated worktree; diffs, PR
   detection and *open in IDE* (Cursor, VS Code, Zed, JetBrains, vim…) per
   session.
-- **Teams & tasks** — create and edit Claude Code agent teams, members, tasks
-  and per-agent inboxes.
 - **Scratches** — an IntelliJ-style tree of free-form notes and folders.
 - **Session presets** — reusable directory / worktree / prompt / setup-script
   templates, per project or global (Superset-compatible).
@@ -202,12 +200,10 @@ on every file, fuzzy find (`⌘P`), syntax-highlighted / Markdown / image
 previews, and *Mention in session* to type `@path` into the agent.
 [Details](docs/gui.md#files).
 
-### Scratches, teams and inbox
+### Scratches and inbox
 
 - **Scratches** — a tree of notes and folders under `~/.claude/clash/scratch/`,
   reorganized by drag and drop and opened in your editor of choice.
-- **Teams** — Claude Code agent teams with live running counts; edit members
-  and tasks, and jump from a running member to its session.
 - **Attention inbox** (`⌘I`) — blocked tool calls, dead workflow agents,
   errors, parked decisions, unanswered PR threads and finished turns, in that
   order.
@@ -282,9 +278,9 @@ contract the agents follow is [docs/workflows.md](docs/workflows.md).
 
 ## Terminal UI (TUI)
 
-`clash` starts the terminal UI: the same sessions, teams, tasks, scratches and
-presets, driven from the keyboard and usable over SSH. Workflows, workspaces,
-the browser, the Files panel and the inbox are GUI-only.
+`clash` starts the terminal UI: the same sessions, scratches and presets,
+driven from the keyboard and usable over SSH. Workflows, workspaces, the
+browser, the Files panel and the inbox are GUI-only.
 
 | Key | Action |
 |---|---|
@@ -316,7 +312,7 @@ Every key and the layering rules: [docs/config-file.md](docs/config-file.md).
 
 | Document | What it covers |
 |---|---|
-| [docs/gui.md](docs/gui.md) | The desktop app in full: panes, sessions, terminals, browser, files, scratches, teams, inbox, settings, shortcuts |
+| [docs/gui.md](docs/gui.md) | The desktop app in full: panes, sessions, terminals, browser, files, scratches, inbox, settings, shortcuts |
 | [docs/workflows-guide.md](docs/workflows-guide.md) | Workflows from the user's side, including ticket trackers and sharing |
 | [docs/keepers.md](docs/keepers.md) | Keepers: sessions clash wakes on a schedule, on its signals or when you call them |
 | [docs/tui.md](docs/tui.md) | Every TUI keybinding and command |

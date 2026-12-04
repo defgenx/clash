@@ -135,7 +135,7 @@ const entry = (rel, isDir = false) => ({
 
 test("FUNCTIONS covers every function of the panel section", () => {
   const start = APP.indexOf("// ── Files panel ──");
-  const end = APP.indexOf("const TASK_STATES");
+  const end = APP.indexOf("// ── Workflows (plan → review → implement → PR pipeline)");
   const declared = [...APP.slice(start, end).matchAll(/^(?:async )?function (\w+)\(/gm)].map(
     (m) => m[1]
   );

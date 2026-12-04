@@ -178,8 +178,6 @@ impl App {
         let config_dir = config.watch_dir();
         let _ = std::fs::create_dir_all(&config_dir);
         let watch_paths = vec![
-            backend.teams_dir(),
-            backend.tasks_dir(),
             backend.projects_dir(),
             crate::infrastructure::omp::sessions_root(&settings.omp_dir()),
             scratch_dir,
@@ -205,10 +203,6 @@ impl App {
             state.tour_step = Some(0);
             let _ = std::fs::create_dir_all(&clash_data);
             let _ = std::fs::write(&tour_marker, "1");
-        }
-
-        if let Err(e) = state.store.refresh_all(&backend) {
-            tracing::error!("Initial data load failed: {}", e);
         }
 
         // Restore UI state from previous session (best-effort)
@@ -439,7 +433,7 @@ impl App {
 
                 // Non-blocking FS event check
                 if let Some(ref mut rx) = fs_rx {
-                    let mut needs_refresh_all = false;
+                    let mut needs_full_refresh = false;
                     let mut needs_scratch_refresh = false;
                     let mut needs_config_reload = false;
                     let mut changed_jsonl_paths: Vec<std::path::PathBuf> = Vec::new();
@@ -478,7 +472,7 @@ impl App {
                                 // results and memory files dirty nothing.
                                 changed_jsonl_paths.push(p.clone());
                             } else if !self.is_config_sibling(p) {
-                                needs_refresh_all = true;
+                                needs_full_refresh = true;
                             }
                         }
                     }
@@ -491,10 +485,9 @@ impl App {
                         }
                         self.needs_redraw = true;
                     }
-                    if needs_refresh_all {
+                    if needs_full_refresh {
                         self.backend.invalidate_session_cache_all();
                         self.registry_cache.invalidate();
-                        let _ = self.state.store.refresh_all(&self.backend);
                         self.needs_redraw = true;
                     } else if !changed_jsonl_paths.is_empty() {
                         // Invalidate only the affected project directories
@@ -1274,7 +1267,6 @@ impl App {
         self.state
             .store
             .refresh_changed_subagents(&self.backend, &previous_for_subagents);
-        self.state.store.rebuild_all_members();
 
         let delivered: HashSet<String>;
         // Deliver follow-up prompts that came due. The decision is pure
@@ -1482,48 +1474,6 @@ impl App {
                     return true;
                 }
 
-                // ── Domain persistence → filesystem IO ──────────
-                Effect::PersistTask { team, task } => {
-                    if let Err(e) = self.backend.write_task(&team, &task) {
-                        self.state.toast = Some(format!("Write failed: {}", e));
-                    }
-                }
-                Effect::RemoveTeam { name } => {
-                    if let Err(e) = self.backend.delete_team(&name) {
-                        self.state.toast = Some(format!("Delete failed: {}", e));
-                    }
-                }
-                Effect::RenameTeam { old, new_name } => {
-                    if let Err(e) = self.backend.rename_team(&old, &new_name) {
-                        self.state.toast = Some(format!("Rename failed: {}", e));
-                    }
-                }
-                Effect::DeleteTask { team, task_id } => {
-                    if let Err(e) = self.backend.delete_task(&team, &task_id) {
-                        self.state.toast = Some(format!("Delete task failed: {}", e));
-                    }
-                }
-                Effect::UpdateTeam { team } => {
-                    if let Err(e) = self.backend.update_team(&team) {
-                        self.state.toast = Some(format!("Team update failed: {}", e));
-                    }
-                }
-                Effect::CreateTeam { name, description } => {
-                    match self.backend.create_team(&name, &description) {
-                        Ok(()) => {
-                            let follow_up = reducer::reduce(
-                                &mut self.state,
-                                Action::Team(crate::application::actions::TeamAction::Refresh),
-                            );
-                            for (i, e) in follow_up.into_iter().enumerate() {
-                                queue.insert(i, e);
-                            }
-                        }
-                        Err(e) => {
-                            self.state.toast = Some(format!("Create team failed: {}", e));
-                        }
-                    }
-                }
                 // ── Scratch notes ───────────────────────────────
                 Effect::CreateScratchNote { parent, title } => {
                     if let Err(e) = self.backend.create_scratch_note(&parent, &title) {
@@ -1592,24 +1542,9 @@ impl App {
                     }
                 }
                 // ── Data refresh ────────────────────────────────
-                Effect::RefreshAll => {
-                    if let Err(e) = self.state.store.refresh_all(&self.backend) {
-                        tracing::warn!("Refresh failed: {}", e);
-                    }
-                }
                 Effect::RefreshSessions => {
                     self.refresh_daemon_sessions().await;
                 }
-                Effect::RefreshTeamTasks { team } => {
-                    let _ = self.state.store.refresh_tasks(&self.backend, &team);
-                }
-                Effect::LoadInbox { team, agent } => match self.backend.load_inbox(&team, &agent) {
-                    Ok(msgs) => self.state.inbox_messages = msgs,
-                    Err(e) => {
-                        self.state.inbox_messages.clear();
-                        tracing::warn!("Inbox load failed: {}", e);
-                    }
-                },
                 Effect::RefreshSubagents {
                     project,
                     session_id,

@@ -4,11 +4,7 @@
 //! (domain/application) define the interfaces, outer layers (infrastructure)
 //! provide the implementations.
 
-use std::path::PathBuf;
-
-use crate::domain::entities::{
-    ConversationMessage, InboxMessage, ScratchNote, Session, Subagent, Task, Team,
-};
+use crate::domain::entities::{ConversationMessage, ScratchNote, Session, Subagent};
 use crate::domain::error::Result;
 use crate::domain::workflow::{
     Annotation, AnnotationsFile, NewWorkflowItem, WorkflowItem, WorkflowMeta,
@@ -18,51 +14,6 @@ use crate::domain::workflow::{
 ///
 /// Implemented by `FsBackend` in production and mock backends in tests.
 pub trait DataRepository: Send + Sync {
-    /// Load all teams.
-    fn load_teams(&self) -> Result<Vec<Team>>;
-
-    /// Create a team (writes its config under the teams dir). Errors if a
-    /// team with that name already exists.
-    fn create_team(&self, name: &str, description: &str) -> Result<()>;
-
-    /// Persist a full team config (description, members, …). Errors if the
-    /// team does not exist — creation goes through `create_team`.
-    fn update_team(&self, team: &Team) -> Result<()>;
-
-    /// Load tasks for a specific team.
-    fn load_tasks(&self, team: &str) -> Result<Vec<Task>>;
-
-    /// Persist a task (create or update).
-    fn write_task(&self, team: &str, task: &Task) -> Result<()>;
-
-    /// Delete a team and all associated data.
-    fn delete_team(&self, name: &str) -> Result<()>;
-
-    /// Rename a team: move its config dir and its tasks dir to `new_name`.
-    /// Errors if `new_name` is invalid or already exists. Default no-op keeps
-    /// lightweight mock backends valid (real impl on `FsBackend`).
-    fn rename_team(&self, _old: &str, _new_name: &str) -> Result<()> {
-        Ok(())
-    }
-
-    /// Delete a single task from a team. Default no-op for mock backends.
-    fn delete_task(&self, _team: &str, _task_id: &str) -> Result<()> {
-        Ok(())
-    }
-
-    /// Load an agent's inbox messages (`teams/{team}/inboxes/{agent}.json`).
-    /// Returns an empty list if the file is absent. Default empty impl for
-    /// mock backends.
-    fn load_inbox(&self, _team: &str, _agent: &str) -> Result<Vec<InboxMessage>> {
-        Ok(Vec::new())
-    }
-
-    /// Get the base directory for teams.
-    fn teams_dir(&self) -> PathBuf;
-
-    /// Get the base directory for tasks.
-    fn tasks_dir(&self) -> PathBuf;
-
     /// Load all Claude Code sessions from ~/.claude/projects/.
     fn load_sessions(&self) -> Result<Vec<Session>>;
 

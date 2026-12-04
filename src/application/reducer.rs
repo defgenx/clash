@@ -29,8 +29,6 @@ pub fn reduce(state: &mut AppState, action: Action) -> Vec<Effect> {
     match action {
         Action::Nav(nav) => reduce_nav(state, nav),
         Action::Table(table) => reduce_table(state, table),
-        Action::Team(team) => reduce_team(state, team),
-        Action::Task(task) => reduce_task(state, task),
         Action::Scratch(scratch) => reduce_scratch(state, scratch),
         Action::Agent(agent) => reduce_agent(state, agent),
         Action::Keeper(keeper) => reduce_keeper(state, keeper),
@@ -60,12 +58,7 @@ fn reduce_nav(state: &mut AppState, action: NavAction) -> Vec<Effect> {
             // — the parent context is already on the nav stack
             let needs_context = matches!(
                 view,
-                ViewKind::TeamDetail
-                    | ViewKind::AgentDetail
-                    | ViewKind::TaskDetail
-                    | ViewKind::SessionDetail
-                    | ViewKind::SubagentDetail
-                    | ViewKind::Diff
+                ViewKind::SessionDetail | ViewKind::SubagentDetail | ViewKind::Diff
             );
 
             if let Some(ctx) = ctx {
@@ -124,251 +117,6 @@ fn reduce_table(state: &mut AppState, action: TableAction) -> Vec<Effect> {
         }
     }
     vec![]
-}
-
-fn reduce_team(state: &mut AppState, action: TeamAction) -> Vec<Effect> {
-    match action {
-        TeamAction::Create { name, description } => {
-            state.toast = Some(format!("Created team '{}'", name));
-            vec![Effect::CreateTeam { name, description }]
-        }
-        TeamAction::Delete { name } => {
-            state.toast = Some(format!("Deleted team '{}'", name));
-            if state.current_team() == Some(&name) {
-                // Pop back to the Teams list (preserving the stack so Esc
-                // still returns to Sessions). Don't use replace() — that
-                // clears the entire stack and makes Teams the root.
-                while state.current_view() != ViewKind::Teams {
-                    if !state.nav.pop() {
-                        break;
-                    }
-                }
-            }
-            state.table_state.selected = 0;
-            vec![Effect::RemoveTeam { name }, Effect::RefreshAll]
-        }
-        TeamAction::Rename { old, new } => {
-            let new = new.trim().to_string();
-            if new.is_empty() {
-                state.toast = Some("Team name cannot be empty".to_string());
-                return vec![];
-            }
-            if new == old {
-                return vec![];
-            }
-            if state.store.teams.iter().any(|t| t.name == new) {
-                state.toast = Some(format!("Team '{}' already exists", new));
-                return vec![];
-            }
-            // Optimistically rename in the store (team + its tasks-map key) and
-            // rewrite any nav context so drilled-in views keep pointing at it.
-            if let Some(team) = state.store.teams.iter_mut().find(|t| t.name == old) {
-                team.name = new.clone();
-            }
-            if let Some(tasks) = state.store.tasks.remove(&old) {
-                state.store.tasks.insert(new.clone(), tasks);
-            }
-            state.nav.rename_context(&old, &new);
-            state.toast = Some(format!("Renamed team → '{}'", new));
-            vec![
-                Effect::RenameTeam { old, new_name: new },
-                Effect::RefreshAll,
-            ]
-        }
-        TeamAction::Refresh => {
-            vec![Effect::RefreshAll]
-        }
-        TeamAction::SetDescription { name, description } => mutate_team(state, &name, |team| {
-            team.set_description(&description);
-            Ok("Description updated".to_string())
-        }),
-        TeamAction::AddMember {
-            team,
-            name,
-            agent_type,
-            model,
-        } => mutate_team(state, &team, |t| {
-            t.add_member(&name, &agent_type, &model)?;
-            Ok(format!("Added member '{}'", name.trim()))
-        }),
-        TeamAction::RemoveMember { team, member } => mutate_team(state, &team, |t| {
-            t.remove_member(&member)?;
-            Ok(format!("Removed member '{}'", member))
-        }),
-        TeamAction::RenameMember { old, new } => {
-            let Some(team) = resolve_team_name(state) else {
-                state.toast = Some("No team selected".to_string());
-                return vec![];
-            };
-            mutate_team(state, &team, |t| {
-                t.rename_member(&old, &new)?;
-                Ok(format!("Renamed member → '{}'", new.trim()))
-            })
-        }
-        TeamAction::SetMemberType { member, agent_type } => {
-            let Some(team) = resolve_team_name(state) else {
-                state.toast = Some("No team selected".to_string());
-                return vec![];
-            };
-            mutate_team(state, &team, |t| {
-                t.set_member_type(&member, &agent_type)?;
-                Ok(format!("Type for '{}' → {}", member, {
-                    let a = agent_type.trim();
-                    if a.is_empty() {
-                        "general-purpose"
-                    } else {
-                        a
-                    }
-                }))
-            })
-        }
-        TeamAction::SetMemberPrompt { member, prompt } => {
-            let Some(team) = resolve_team_name(state) else {
-                state.toast = Some("No team selected".to_string());
-                return vec![];
-            };
-            mutate_team(state, &team, |t| {
-                t.set_member_prompt(&member, &prompt)?;
-                Ok(format!("Updated prompt for '{}'", member))
-            })
-        }
-        TeamAction::SetMemberModel { member, model } => {
-            let Some(team) = resolve_team_name(state) else {
-                state.toast = Some("No team selected".to_string());
-                return vec![];
-            };
-            mutate_team(state, &team, |t| {
-                t.set_member_model(&member, &model)?;
-                Ok(format!(
-                    "Model for '{}' → {}",
-                    member,
-                    if model.is_empty() { "inherit" } else { &model }
-                ))
-            })
-        }
-    }
-}
-
-/// Clone a team out of the store, apply a pure mutation, and emit the
-/// persistence effect. The store copy is updated optimistically so the UI
-/// reflects the change before the next refresh lands.
-fn mutate_team(
-    state: &mut AppState,
-    name: &str,
-    change: impl FnOnce(&mut crate::domain::entities::Team) -> std::result::Result<String, String>,
-) -> Vec<Effect> {
-    let Some(team) = state.store.teams.iter_mut().find(|t| t.name == name) else {
-        state.toast = Some(format!("Team '{}' not found", name));
-        return vec![];
-    };
-    let mut updated = team.clone();
-    match change(&mut updated) {
-        Ok(message) => {
-            *team = updated.clone();
-            state.toast = Some(message);
-            vec![Effect::UpdateTeam { team: updated }, Effect::RefreshAll]
-        }
-        Err(e) => {
-            state.toast = Some(e);
-            vec![]
-        }
-    }
-}
-
-fn reduce_task(state: &mut AppState, action: TaskAction) -> Vec<Effect> {
-    match action {
-        TaskAction::Create {
-            team,
-            subject,
-            description,
-        } => {
-            let id = format!("{}", chrono::Utc::now().timestamp_millis());
-            let task = crate::domain::entities::Task {
-                id,
-                subject,
-                description,
-                ..Default::default()
-            };
-            state.toast = Some("Task created".to_string());
-            vec![Effect::PersistTask { team, task }, Effect::RefreshAll]
-        }
-        TaskAction::UpdateStatus {
-            team,
-            task_id,
-            status,
-        } => {
-            if let Some(tasks) = state.store.tasks.get(&team) {
-                if let Some(task) = tasks.iter().find(|t| t.id == task_id) {
-                    let mut updated = task.clone();
-                    updated.status = status;
-                    return vec![
-                        Effect::PersistTask {
-                            team,
-                            task: updated,
-                        },
-                        Effect::RefreshAll,
-                    ];
-                }
-            }
-            vec![]
-        }
-        TaskAction::CycleStatus { team, task_id } => {
-            if let Some(tasks) = state.store.tasks.get(&team) {
-                if let Some(task) = tasks.iter().find(|t| t.id == task_id) {
-                    let new_status = task.status.next();
-                    state.toast = Some(format!("Status → {}", new_status));
-                    return reduce_task(
-                        state,
-                        TaskAction::UpdateStatus {
-                            team,
-                            task_id,
-                            status: new_status,
-                        },
-                    );
-                }
-            }
-            vec![]
-        }
-        TaskAction::SetOwner {
-            team,
-            task_id,
-            owner,
-        } => {
-            if let Some(tasks) = state.store.tasks.get(&team) {
-                if let Some(task) = tasks.iter().find(|t| t.id == task_id) {
-                    let mut updated = task.clone();
-                    let owner = owner.trim();
-                    updated.owner = if owner.is_empty() {
-                        None
-                    } else {
-                        Some(owner.to_string())
-                    };
-                    state.toast = Some(if owner.is_empty() {
-                        "Owner cleared".to_string()
-                    } else {
-                        format!("Owner → {}", owner)
-                    });
-                    return vec![
-                        Effect::PersistTask {
-                            team,
-                            task: updated,
-                        },
-                        Effect::RefreshAll,
-                    ];
-                }
-            }
-            vec![]
-        }
-        TaskAction::Delete { team, task_id } => {
-            // If the deleted task is the one drilled into, step back to Tasks.
-            if state.current_view() == ViewKind::TaskDetail {
-                state.nav.pop();
-            }
-            state.table_state.selected = 0;
-            state.toast = Some("Task deleted".to_string());
-            vec![Effect::DeleteTask { team, task_id }, Effect::RefreshAll]
-        }
-    }
 }
 
 /// The scratch entry currently under the table selection, accounting for the
@@ -1321,11 +1069,6 @@ fn reduce_ui(state: &mut AppState, action: UiAction) -> Vec<Effect> {
             state.input = tui_input::Input::default();
             vec![]
         }
-        UiAction::EnterCommandModeWith(seed) => {
-            state.input_mode = InputMode::Command;
-            state.input = tui_input::Input::new(seed);
-            vec![]
-        }
         UiAction::EnterFilterMode => {
             state.input_mode = InputMode::Filter;
             state.input = tui_input::Input::default();
@@ -1558,129 +1301,10 @@ fn reduce_ui(state: &mut AppState, action: UiAction) -> Vec<Effect> {
             state.input_mode = InputMode::Picker;
             vec![]
         }
-        UiAction::EditTeamDescription => {
-            let Some(name) = resolve_team_name(state) else {
-                state.toast = Some("No team selected".to_string());
-                return vec![];
-            };
-            let description = state
-                .store
-                .teams
-                .iter()
-                .find(|t| t.name == name)
-                .map(|t| t.description.clone())
-                .unwrap_or_default();
-            state.pending_team_edit = Some(name);
-            state.input_mode = InputMode::TeamDescription;
-            state.input = tui_input::Input::new(description);
-            vec![]
-        }
-        UiAction::AddTeamMember => {
-            let Some(team) = resolve_team_name(state) else {
-                state.toast = Some("No team selected".to_string());
-                return vec![];
-            };
-            state.pending_member = Some(crate::application::state::PendingMember {
-                team,
-                name: String::new(),
-                agent_type: String::new(),
-            });
-            state.input_mode = InputMode::NewMemberName;
-            state.input = tui_input::Input::default();
-            vec![]
-        }
-        UiAction::RemoveTeamMember => {
-            let Some(name) = resolve_team_name(state) else {
-                state.toast = Some("No team selected".to_string());
-                return vec![];
-            };
-            let items: Vec<crate::application::state::PickerItem> = state
-                .store
-                .teams
-                .iter()
-                .find(|t| t.name == name)
-                .map(|t| {
-                    t.members
-                        .iter()
-                        .map(|m| crate::application::state::PickerItem {
-                            label: m.name.clone(),
-                            description: format!(
-                                "{} · {}",
-                                m.agent_type,
-                                if m.model.is_empty() {
-                                    "inherit"
-                                } else {
-                                    m.model.as_str()
-                                }
-                            ),
-                            value: m.name.clone(),
-                        })
-                        .collect()
-                })
-                .unwrap_or_default();
-            if items.is_empty() {
-                state.toast = Some(format!("Team '{}' has no members", name));
-                return vec![];
-            }
-            state.picker_dialog = Some(crate::application::state::PickerDialog {
-                title: format!("Remove member from '{}'", name),
-                items,
-                selected: 0,
-                on_select_action: crate::application::state::PickerAction::RemoveTeamMember {
-                    team: name,
-                },
-            });
-            state.input_mode = InputMode::Picker;
-            vec![]
-        }
-        UiAction::AssignTaskOwner => {
-            let Some(team) = state.current_team().map(|s| s.to_string()) else {
-                state.toast = Some("No team selected".to_string());
-                return vec![];
-            };
-            let Some(task) = state.store.get_tasks(&team).get(state.table_state.selected) else {
-                state.toast = Some("No task selected".to_string());
-                return vec![];
-            };
-            let task_id = task.id.clone();
-            let subject = if task.subject.is_empty() {
-                task.id.clone()
-            } else {
-                task.subject.clone()
-            };
-            // "(unassigned)" first (clears the owner), then each team member.
-            let mut items = vec![crate::application::state::PickerItem {
-                label: "(unassigned)".to_string(),
-                description: "clear the owner".to_string(),
-                value: String::new(),
-            }];
-            if let Some(t) = state.store.find_team(&team) {
-                for m in &t.members {
-                    items.push(crate::application::state::PickerItem {
-                        label: m.name.clone(),
-                        description: m.agent_type.clone(),
-                        value: m.name.clone(),
-                    });
-                }
-            }
-            state.picker_dialog = Some(crate::application::state::PickerDialog {
-                title: format!("Assign owner for '{}'", subject),
-                items,
-                selected: 0,
-                on_select_action: crate::application::state::PickerAction::AssignTaskOwner {
-                    team,
-                    task_id,
-                },
-            });
-            state.input_mode = InputMode::Picker;
-            vec![]
-        }
         UiAction::ExitInputMode => {
             state.input_mode = InputMode::Normal;
             state.input = tui_input::Input::default();
             state.pending_session = None;
-            state.pending_team_edit = None;
-            state.pending_member = None;
             state.scratch_op_target = None;
             state.keeper_call_target = None;
             vec![]
@@ -1740,18 +1364,6 @@ fn reduce_ui(state: &mut AppState, action: UiAction) -> Vec<Effect> {
                     state.input = tui_input::Input::new("n".to_string());
                     vec![]
                 }
-                InputMode::TeamDescription => {
-                    let Some(name) = state.pending_team_edit.take() else {
-                        return vec![];
-                    };
-                    reduce(
-                        state,
-                        Action::Team(TeamAction::SetDescription {
-                            name,
-                            description: input,
-                        }),
-                    )
-                }
                 InputMode::NewScratchTitle => {
                     let parent = state.scratch_op_target.take().unwrap_or_default();
                     reduce(
@@ -1802,42 +1414,6 @@ fn reduce_ui(state: &mut AppState, action: UiAction) -> Vec<Effect> {
                         Action::Scratch(ScratchAction::Rename {
                             id,
                             new_name: input,
-                        }),
-                    )
-                }
-                InputMode::NewMemberName => {
-                    let name = input.trim().to_string();
-                    if name.is_empty() {
-                        state.toast = Some("Member name cannot be empty".to_string());
-                        state.pending_member = None;
-                        return vec![];
-                    }
-                    if let Some(ref mut pending) = state.pending_member {
-                        pending.name = name;
-                    }
-                    state.input_mode = InputMode::NewMemberType;
-                    state.input = tui_input::Input::new("general-purpose".to_string());
-                    vec![]
-                }
-                InputMode::NewMemberType => {
-                    if let Some(ref mut pending) = state.pending_member {
-                        pending.agent_type = input.trim().to_string();
-                    }
-                    state.input_mode = InputMode::NewMemberModel;
-                    state.input = tui_input::Input::default();
-                    vec![]
-                }
-                InputMode::NewMemberModel => {
-                    let Some(pending) = state.pending_member.take() else {
-                        return vec![];
-                    };
-                    reduce(
-                        state,
-                        Action::Team(TeamAction::AddMember {
-                            team: pending.team,
-                            name: pending.name,
-                            agent_type: pending.agent_type,
-                            model: input.trim().to_string(),
                         }),
                     )
                 }
@@ -2014,17 +1590,6 @@ fn reduce_ui(state: &mut AppState, action: UiAction) -> Vec<Effect> {
                     {
                         return handle_preset_selection(state, &item.value, project_dir);
                     }
-                    // Member removal re-enters the reducer (needs state access)
-                    if let crate::application::state::PickerAction::RemoveTeamMember { ref team } =
-                        picker.on_select_action
-                    {
-                        let team = team.clone();
-                        let member = item.value.clone();
-                        return reduce(
-                            state,
-                            Action::Team(TeamAction::RemoveMember { team, member }),
-                        );
-                    }
                     // Scratch move re-enters the reducer (needs state access);
                     // the picked item's value is the destination parent path.
                     if let crate::application::state::PickerAction::MoveScratch { ref id } =
@@ -2035,24 +1600,6 @@ fn reduce_ui(state: &mut AppState, action: UiAction) -> Vec<Effect> {
                         return reduce(
                             state,
                             Action::Scratch(ScratchAction::Move { id, new_parent }),
-                        );
-                    }
-                    // Task-owner assignment re-enters the reducer (needs state).
-                    if let crate::application::state::PickerAction::AssignTaskOwner {
-                        ref team,
-                        ref task_id,
-                    } = picker.on_select_action
-                    {
-                        let team = team.clone();
-                        let task_id = task_id.clone();
-                        let owner = item.value.clone();
-                        return reduce(
-                            state,
-                            Action::Task(TaskAction::SetOwner {
-                                team,
-                                task_id,
-                                owner,
-                            }),
                         );
                     }
                     // Follow-up cancellation re-enters the reducer; the picked
@@ -2286,28 +1833,10 @@ fn emit_picker_effect(
         // before this function is reached — they need state access, which an
         // effect-only emitter does not have.
         crate::application::state::PickerAction::SelectPreset { .. } => vec![],
-        crate::application::state::PickerAction::RemoveTeamMember { .. } => vec![],
         crate::application::state::PickerAction::MoveScratch { .. } => vec![],
         crate::application::state::PickerAction::CopyToClipboard => vec![],
-        crate::application::state::PickerAction::AssignTaskOwner { .. } => vec![],
         crate::application::state::PickerAction::CancelQueuedPrompt { .. } => vec![],
     }
-}
-
-/// Resolve the team the user is acting on: the drilled-in team
-/// (TeamDetail and deeper) or the selected row in the Teams table.
-fn resolve_team_name(state: &AppState) -> Option<String> {
-    state.current_team().map(|s| s.to_string()).or_else(|| {
-        if state.current_view() == ViewKind::Teams {
-            state
-                .store
-                .teams
-                .get(state.table_state.selected)
-                .map(|t| t.name.clone())
-        } else {
-            None
-        }
-    })
 }
 
 /// Clamp the table selection after the filtered session list may have shrunk
@@ -2319,48 +1848,10 @@ fn clamp_session_selection(state: &mut AppState) {
     }
 }
 
-/// Which agent's inbox to show: an explicit Inbox context, then a drilled-in
-/// agent (AgentDetail), then the selected Agents row.
-fn inbox_agent(state: &AppState) -> Option<String> {
-    state
-        .nav
-        .context_for(ViewKind::Inbox)
-        .map(|s| s.to_string())
-        .or_else(|| {
-            state
-                .nav
-                .context_for(ViewKind::AgentDetail)
-                .map(|s| s.to_string())
-        })
-        .or_else(|| {
-            if state.current_view() == ViewKind::Agents {
-                state
-                    .visible_members()
-                    .get(state.table_state.selected)
-                    .map(|m| m.name.clone())
-            } else {
-                None
-            }
-        })
-}
-
 /// Resolve the context string for drill-in based on current selection.
 fn resolve_context(state: &AppState) -> Option<String> {
     let idx = state.table_state.selected;
     match state.current_view() {
-        ViewKind::Teams => state.store.teams.get(idx).map(|t| t.name.clone()),
-        // Drilling from a team's detail into its Agents/Tasks: carry the team
-        // name forward so the pushed entry stays scoped (fixes the historical
-        // bug where these drill-ins lost the team and showed all/none).
-        ViewKind::TeamDetail => state.current_team().map(|s| s.to_string()),
-        ViewKind::Tasks => {
-            if let Some(team) = state.current_team() {
-                state.store.get_tasks(team).get(idx).map(|t| t.id.clone())
-            } else {
-                None
-            }
-        }
-        ViewKind::Agents => state.visible_members().get(idx).map(|m| m.name.clone()),
         ViewKind::Sessions => {
             let items = state.filtered_sessions();
             items.get(idx).map(|s| s.id.clone())
@@ -2373,16 +1864,6 @@ fn resolve_context(state: &AppState) -> Option<String> {
 /// Get the count of items in the current table view.
 fn current_item_count(state: &AppState) -> usize {
     match state.current_view() {
-        ViewKind::Teams => state.store.teams.len(),
-        ViewKind::Tasks => {
-            if let Some(team) = state.current_team() {
-                state.store.get_tasks(team).len()
-            } else {
-                0
-            }
-        }
-        ViewKind::Agents => state.visible_members().len(),
-        ViewKind::Inbox => state.inbox_messages.len(),
         ViewKind::Scratch => {
             visible_scratch_indices(&state.store.scratch_notes, &state.expanded_scratch_dirs).len()
         }
@@ -2396,7 +1877,6 @@ fn current_item_count(state: &AppState) -> usize {
 /// Return effects needed to load data for a view.
 fn load_effects_for_view(state: &mut AppState, view: ViewKind) -> Vec<Effect> {
     match view {
-        ViewKind::Teams => vec![Effect::RefreshAll],
         ViewKind::Scratch => vec![Effect::RefreshScratchNotes],
         ViewKind::Keepers | ViewKind::KeeperDetail => vec![Effect::RefreshKeepers],
         ViewKind::Sessions => vec![
@@ -2405,17 +1885,8 @@ fn load_effects_for_view(state: &mut AppState, view: ViewKind) -> Vec<Effect> {
                 project_dir: state.default_cwd.clone(),
             },
         ],
-        ViewKind::Tasks => {
-            if let Some(team) = state.current_team() {
-                vec![Effect::RefreshTeamTasks {
-                    team: team.to_string(),
-                }]
-            } else {
-                vec![]
-            }
-        }
         ViewKind::SessionDetail => {
-            let mut effects = vec![Effect::RefreshAll];
+            let mut effects = Vec::new();
             if let Some(session_id) = state.current_session() {
                 // Clone fields out of the borrow before mutating state
                 let session_info = state
@@ -2452,22 +1923,6 @@ fn load_effects_for_view(state: &mut AppState, view: ViewKind) -> Vec<Effect> {
             }
             vec![Effect::RefreshSessions]
         }
-        ViewKind::Agents => {
-            vec![Effect::RefreshAll]
-        }
-        ViewKind::Inbox => {
-            // Load the targeted agent's inbox (team from the nav scope, agent
-            // from the Inbox entry / drilled-in agent / selected row).
-            let team = state.current_team().map(|s| s.to_string());
-            let agent = inbox_agent(state);
-            match (team, agent) {
-                (Some(team), Some(agent)) => vec![Effect::LoadInbox { team, agent }],
-                _ => {
-                    state.inbox_messages.clear();
-                    vec![]
-                }
-            }
-        }
         ViewKind::SubagentDetail => {
             // Load the subagent's conversation
             if let Some(agent_id) = state.nav.current().context.as_deref() {
@@ -2503,7 +1958,6 @@ fn load_effects_for_view(state: &mut AppState, view: ViewKind) -> Vec<Effect> {
                 vec![]
             }
         }
-        _ => vec![],
     }
 }
 
@@ -2725,260 +2179,6 @@ mod tests {
         state.table_state.selected = 3;
         clamp_session_selection(&mut state);
         assert_eq!(state.table_state.selected, 3);
-    }
-
-    #[test]
-    fn test_team_config_actions() {
-        let mut state = test_state();
-        state.store.teams = vec![crate::domain::entities::Team {
-            name: "squad".to_string(),
-            description: "old".to_string(),
-            ..Default::default()
-        }];
-
-        // SetDescription mutates the store copy and emits UpdateTeam.
-        let effects = reduce(
-            &mut state,
-            Action::Team(TeamAction::SetDescription {
-                name: "squad".to_string(),
-                description: "new".to_string(),
-            }),
-        );
-        assert_eq!(state.store.teams[0].description, "new");
-        assert!(matches!(effects[0], Effect::UpdateTeam { ref team } if team.description == "new"));
-
-        // AddMember appends with defaults applied.
-        let effects = reduce(
-            &mut state,
-            Action::Team(TeamAction::AddMember {
-                team: "squad".to_string(),
-                name: "alice".to_string(),
-                agent_type: String::new(),
-                model: "sonnet".to_string(),
-            }),
-        );
-        assert_eq!(state.store.teams[0].members.len(), 1);
-        assert_eq!(
-            state.store.teams[0].members[0].agent_type,
-            "general-purpose"
-        );
-        assert!(matches!(effects[0], Effect::UpdateTeam { .. }));
-
-        // Duplicate member: toast, no effect.
-        let effects = reduce(
-            &mut state,
-            Action::Team(TeamAction::AddMember {
-                team: "squad".to_string(),
-                name: "alice".to_string(),
-                agent_type: String::new(),
-                model: String::new(),
-            }),
-        );
-        assert!(effects.is_empty());
-        assert!(state.toast.as_deref().unwrap().contains("already exists"));
-
-        // RemoveMember drops it.
-        let effects = reduce(
-            &mut state,
-            Action::Team(TeamAction::RemoveMember {
-                team: "squad".to_string(),
-                member: "alice".to_string(),
-            }),
-        );
-        assert!(state.store.teams[0].members.is_empty());
-        assert!(matches!(effects[0], Effect::UpdateTeam { .. }));
-
-        // Unknown team: toast, no effect.
-        let effects = reduce(
-            &mut state,
-            Action::Team(TeamAction::SetDescription {
-                name: "ghost".to_string(),
-                description: String::new(),
-            }),
-        );
-        assert!(effects.is_empty());
-        assert!(state.toast.as_deref().unwrap().contains("not found"));
-    }
-
-    /// Regression: drilling TeamDetail → Agents/Tasks must keep the team scope
-    /// (historically it was lost, showing all members / no tasks).
-    #[test]
-    fn test_team_scope_survives_drill_into_agents_and_tasks() {
-        use crate::domain::entities::Team;
-        let mut state = test_state();
-        let mut squad = Team {
-            name: "squad".to_string(),
-            ..Default::default()
-        };
-        squad.add_member("alice", "", "").unwrap();
-        squad.add_member("bob", "", "").unwrap();
-        let mut other = Team {
-            name: "other".to_string(),
-            ..Default::default()
-        };
-        other.add_member("carol", "", "").unwrap();
-        state.store.teams = vec![squad, other];
-        state.store.rebuild_all_members(); // all_members == 3
-
-        // Teams → TeamDetail (select "squad").
-        state.nav.push(ViewKind::Teams, None);
-        state.table_state.selected = 0;
-        reduce(
-            &mut state,
-            Action::Nav(NavAction::DrillIn {
-                view: ViewKind::TeamDetail,
-                context: String::new(),
-            }),
-        );
-        assert_eq!(state.current_team(), Some("squad"));
-
-        // TeamDetail → Agents: empty context must resolve to "squad".
-        reduce(
-            &mut state,
-            Action::Nav(NavAction::DrillIn {
-                view: ViewKind::Agents,
-                context: String::new(),
-            }),
-        );
-        assert_eq!(state.current_view(), ViewKind::Agents);
-        assert_eq!(state.current_team(), Some("squad"));
-        let members = state.visible_members();
-        assert_eq!(
-            members.len(),
-            2,
-            "Agents must be scoped to squad, not all 3"
-        );
-        assert!(members.iter().all(|m| m.name == "alice" || m.name == "bob"));
-
-        // Back to TeamDetail, then → Tasks: must refresh squad's tasks.
-        reduce(&mut state, Action::Nav(NavAction::GoBack));
-        let effects = reduce(
-            &mut state,
-            Action::Nav(NavAction::DrillIn {
-                view: ViewKind::Tasks,
-                context: String::new(),
-            }),
-        );
-        assert_eq!(state.current_team(), Some("squad"));
-        assert!(
-            effects
-                .iter()
-                .any(|e| matches!(e, Effect::RefreshTeamTasks { team } if team == "squad")),
-            "drilling into Tasks from a team must refresh that team's tasks"
-        );
-    }
-
-    #[test]
-    fn test_team_rename_and_member_edits() {
-        use crate::domain::entities::Team;
-        let mut state = test_state();
-        let mut squad = Team {
-            name: "squad".to_string(),
-            ..Default::default()
-        };
-        squad.add_member("alice", "reviewer", "").unwrap();
-        state.store.teams = vec![squad];
-        state.store.tasks.insert("squad".to_string(), Vec::new());
-
-        // Rename team: store + tasks-map key move, effect emitted.
-        let effects = reduce(
-            &mut state,
-            Action::Team(TeamAction::Rename {
-                old: "squad".to_string(),
-                new: "alpha".to_string(),
-            }),
-        );
-        assert_eq!(state.store.teams[0].name, "alpha");
-        assert!(state.store.tasks.contains_key("alpha"));
-        assert!(!state.store.tasks.contains_key("squad"));
-        assert!(effects
-            .iter()
-            .any(|e| matches!(e, Effect::RenameTeam { old, new_name } if old == "squad" && new_name == "alpha")));
-
-        // Rename collision is rejected.
-        state.store.teams.push(Team {
-            name: "beta".to_string(),
-            ..Default::default()
-        });
-        let effects = reduce(
-            &mut state,
-            Action::Team(TeamAction::Rename {
-                old: "alpha".to_string(),
-                new: "beta".to_string(),
-            }),
-        );
-        assert!(effects.is_empty());
-        assert_eq!(state.store.teams[0].name, "alpha");
-
-        // Member edits resolve the current team from the nav context.
-        state
-            .nav
-            .push(ViewKind::TeamDetail, Some("alpha".to_string()));
-        reduce(
-            &mut state,
-            Action::Team(TeamAction::SetMemberType {
-                member: "alice".to_string(),
-                agent_type: "planner".to_string(),
-            }),
-        );
-        assert_eq!(state.store.teams[0].members[0].agent_type, "planner");
-        reduce(
-            &mut state,
-            Action::Team(TeamAction::SetMemberPrompt {
-                member: "alice".to_string(),
-                prompt: "be terse".to_string(),
-            }),
-        );
-        assert_eq!(state.store.teams[0].members[0].prompt, "be terse");
-        reduce(
-            &mut state,
-            Action::Team(TeamAction::RenameMember {
-                old: "alice".to_string(),
-                new: "alicia".to_string(),
-            }),
-        );
-        assert_eq!(state.store.teams[0].members[0].name, "alicia");
-        assert_eq!(state.store.teams[0].members[0].agent_id, "alicia@alpha");
-    }
-
-    #[test]
-    fn test_task_set_owner_and_delete() {
-        use crate::domain::entities::Task;
-        let mut state = test_state();
-        state.store.tasks.insert(
-            "squad".to_string(),
-            vec![Task {
-                id: "t1".to_string(),
-                subject: "do".to_string(),
-                ..Default::default()
-            }],
-        );
-
-        // SetOwner builds a PersistTask with the owner set.
-        let effects = reduce(
-            &mut state,
-            Action::Task(TaskAction::SetOwner {
-                team: "squad".to_string(),
-                task_id: "t1".to_string(),
-                owner: "alice".to_string(),
-            }),
-        );
-        assert!(effects.iter().any(|e| matches!(
-            e,
-            Effect::PersistTask { task, .. } if task.owner.as_deref() == Some("alice")
-        )));
-
-        // Delete emits DeleteTask + RefreshAll.
-        let effects = reduce(
-            &mut state,
-            Action::Task(TaskAction::Delete {
-                team: "squad".to_string(),
-                task_id: "t1".to_string(),
-            }),
-        );
-        assert!(effects
-            .iter()
-            .any(|e| matches!(e, Effect::DeleteTask { team, task_id } if team == "squad" && task_id == "t1")));
     }
 
     #[test]
@@ -3246,9 +2446,9 @@ mod tests {
         let mut state = test_state();
         let _ = reduce(
             &mut state,
-            Action::Nav(NavAction::NavigateTo(ViewKind::Tasks)),
+            Action::Nav(NavAction::NavigateTo(ViewKind::Scratch)),
         );
-        assert_eq!(state.current_view(), ViewKind::Tasks);
+        assert_eq!(state.current_view(), ViewKind::Scratch);
     }
 
     #[test]
@@ -3332,24 +2532,10 @@ mod tests {
         let mut state = test_state();
         reduce(
             &mut state,
-            Action::Nav(NavAction::NavigateTo(ViewKind::Tasks)),
+            Action::Nav(NavAction::NavigateTo(ViewKind::Scratch)),
         );
         reduce(&mut state, Action::Nav(NavAction::GoBack));
-    }
-
-    #[test]
-    fn test_reduce_team_create() {
-        let mut state = test_state();
-        let effects = reduce(
-            &mut state,
-            Action::Team(TeamAction::Create {
-                name: "test".to_string(),
-                description: "A test".to_string(),
-            }),
-        );
-        assert!(effects
-            .iter()
-            .any(|e| matches!(e, Effect::CreateTeam { .. })));
+        assert_eq!(state.current_view(), ViewKind::Sessions);
     }
 
     #[test]
@@ -3361,37 +2547,6 @@ mod tests {
         state.input = tui_input::Input::new("test".to_string());
         reduce(&mut state, Action::Ui(UiAction::SubmitInput(String::new())));
         assert_eq!(state.filter, "test");
-    }
-
-    #[test]
-    fn test_reduce_task_create_produces_persist_effect() {
-        let mut state = test_state();
-        let effects = reduce(
-            &mut state,
-            Action::Task(TaskAction::Create {
-                team: "my-team".to_string(),
-                subject: "Test task".to_string(),
-                description: "Description".to_string(),
-            }),
-        );
-        assert!(effects
-            .iter()
-            .any(|e| matches!(e, Effect::PersistTask { .. })));
-        assert!(effects.iter().any(|e| matches!(e, Effect::RefreshAll)));
-    }
-
-    #[test]
-    fn test_reduce_team_delete_produces_remove_effect() {
-        let mut state = test_state();
-        let effects = reduce(
-            &mut state,
-            Action::Team(TeamAction::Delete {
-                name: "old-team".to_string(),
-            }),
-        );
-        assert!(effects
-            .iter()
-            .any(|e| matches!(e, Effect::RemoveTeam { .. })));
     }
 
     #[test]

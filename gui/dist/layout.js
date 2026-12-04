@@ -17,7 +17,6 @@
     { id: "workflows", label: "Workflows", icon: "pr", elements: ["wf-section"], body: "wf-section", header: "wf-toggle", min: 56, resizer: "wf-resizer", openKey: "wfOpen" },
     { id: "keepers", label: "Keepers", icon: "radar", elements: ["keepers-section"], body: "keepers-section", header: "keepers-toggle", min: 56, resizer: "keepers-resizer", openKey: "keepersOpen" },
     { id: "scratches", label: "Scratches", icon: "pencil", elements: ["notes-section"], body: "notes-section", header: "notes-toggle", min: 56, resizer: "notes-resizer", openKey: "notesOpen" },
-    { id: "teams", label: "Teams", icon: "users", elements: ["teams-section"], body: "teams-section", header: "teams-toggle", min: 56, resizer: "teams-resizer", openKey: "teamsOpen" },
   ];
 
   /// The layouts a user can pick (Settings → Appearance → Layout).
@@ -50,7 +49,7 @@
     {
       id: "classic",
       label: "Classic",
-      detail: "One sidebar: workspaces, sessions, then collapsible Workflows, Keepers, Scratches and Teams.",
+      detail: "One sidebar: workspaces, sessions, then collapsible Workflows, Keepers and Scratches.",
       place: "left",
       sections: "collapsible",
       rail: false,
@@ -61,7 +60,7 @@
     {
       id: "rail",
       label: "Rail",
-      detail: "An icon rail and Sessions on the left; a sidebar on the right shows Workflows, Scratches or Teams, one at a time.",
+      detail: "An icon rail and Sessions on the left; a sidebar on the right shows Workflows, Keepers or Scratches, one at a time.",
       stackDetail: "An icon rail and two sidebars that stack views: click an icon to add or remove its view, ⌥-click to show it alone on its side, right-click or drag it to move it to the other side.",
       place: "split",
       sections: "one",
@@ -86,7 +85,7 @@
     {
       id: "dock",
       label: "Dock",
-      detail: "The terminals take the full width; Sessions, Workflows, Keepers, Scratches and Teams sit side by side in a panel under them.",
+      detail: "The terminals take the full width; Sessions, Workflows, Keepers and Scratches sit side by side in a panel under them.",
       place: "bottom",
       sections: "all",
       rail: false,
@@ -97,7 +96,7 @@
     {
       id: "split",
       label: "Split",
-      detail: "Sessions on the left; Workflows, Keepers, Scratches and Teams in a second sidebar on the right.",
+      detail: "Sessions on the left; Workflows, Keepers and Scratches in a second sidebar on the right.",
       place: "split",
       sections: "all",
       rail: false,
@@ -210,7 +209,7 @@
   }
 
   /// Which views a Split layout moves into its right-hand sidebar.
-  const SPLIT_RIGHT = ["workflows", "keepers", "scratches", "teams"];
+  const SPLIT_RIGHT = ["workflows", "keepers", "scratches"];
 
   /// The sidebar a view sits in under a layout: under Rail's Stack option
   /// the side it was moved to, `right` for Split's work lists, `left` for
@@ -238,7 +237,7 @@
 
   /// What the Stack option stacks before you choose, and where each view sits.
   const DEFAULT_STACK = ["sessions", "workflows"];
-  const DEFAULT_SIDES = { sessions: "left", workflows: "right", keepers: "right", scratches: "right", teams: "right" };
+  const DEFAULT_SIDES = { sessions: "left", workflows: "right", keepers: "right", scratches: "right" };
 
   /// A stack as the plan uses it: known views only, once each, in the
   /// catalogue's order — never the order they were clicked, so a view always

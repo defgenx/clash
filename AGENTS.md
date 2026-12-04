@@ -2,7 +2,7 @@
 
 ## What is clash?
 
-Terminal UI for managing Codex Sessions & Agent Teams. Built in Rust with ratatui.
+Terminal UI for managing Codex Sessions. Built in Rust with ratatui.
 
 ## Quick Commands
 
@@ -47,7 +47,7 @@ Infrastructure → Adapters → Application → Domain
 
 | Layer | Path | Purpose | May depend on |
 |-------|------|---------|---------------|
-| **Domain** | `src/domain/` | Entities (`Team`, `Task`, `Member`, `InboxMessage`, `TaskStatus`) and the `DataRepository` port trait | Nothing |
+| **Domain** | `src/domain/` | Entities (`Session`, `Subagent`, `ConversationMessage`, `ScratchNote`, `Preset`) and the `DataRepository` port trait | Nothing |
 | **Application** | `src/application/` | `AppState`, `Action` enums, `Effect` enum, pure `reducer`, `NavigationStack` | Domain |
 | **Adapters** | `src/adapters/` | `input.rs` (KeyEvent→Action), `renderer.rs` (State→Frame), `views/` (TableView/DetailView impls) | Application, Domain |
 | **Infrastructure** | `src/infrastructure/` | `app.rs` (event loop), `fs/` (FsBackend, atomic writes, watcher), `tui/` (widgets, theme, layout), `windowing/` (pane/tab/window spawning, standalone attach client), `config/` (schema, layers, migrations, write path), `error.rs`, `event.rs` | All layers |
@@ -57,8 +57,8 @@ Infrastructure → Adapters → Application → Domain
 - `src/domain/entities.rs` — All domain types with lenient serde (`#[serde(default)]` + `#[serde(flatten)]`)
 - `src/domain/ports.rs` — `DataRepository` trait definition
 - `src/application/reducer.rs` — **Pure function** `fn(state, action) → (state, effects)`. No IO. All business logic lives here.
-- `src/application/effects.rs` — Abstract effects (`PersistTask`, `CreateTeam`, `RemoveTeam`). No file paths — infrastructure translates these to real IO.
-- `src/application/actions/mod.rs` — Nested action enums: `Nav`, `Table`, `Team`, `Task`, `Agent`, `Ui`
+- `src/application/effects.rs` — Abstract effects (`CreateScratchNote`, `DaemonKill`, `LoadDiff`). No file paths — infrastructure translates these to real IO.
+- `src/application/actions/mod.rs` — Nested action enums: `Nav`, `Table`, `Agent`, `Scratch`, `Keeper`, `Ui`
 - `src/infrastructure/app.rs` — Event loop coordinator. Executes effects by calling the `DataRepository` impl. Session refresh is a thin call to `session_refresh`.
 - `src/infrastructure/session_refresh.rs` — Pure session refresh pipeline: gathers input (disk, hooks, daemon), builds a complete sorted session list via `build_session_list()` (no IO), then swaps atomically into `DataStore`.
 - `src/application/prompt_queue.rs` — **Queued follow-up prompts**, pure. The queue itself (per session, FIFO, capped at `MAX_QUEUED`), the delivery decision (`is_ready`/`due`) and the PTY encoding (`pty_paste`). Both frontends hold a `PromptQueue` and drain it in their own refresh path — the TUI in `app.rs::refresh_sessions`, the GUI in `list_sessions` — so the *when* is decided once and only the write differs (the GUI's drain is therefore only as regular as its frontend poll, which is why delivery is announced by an event rather than assumed). Three properties are the whole feature and each is pinned by a test: a prompt is never delivered while the session is `Prompting` (Enter would accept a tool-approval dialog nobody read); delivery needs two consecutive `Waiting` samples (the daemon's screen detector calls eight silent seconds "waiting", so one sample can land mid-turn); and the text ships as a bracketed paste plus exactly one CR, with control bytes stripped at *enqueue* time — an `ESC[201~` in the text would end the paste early and turn the rest into keystrokes, and stripping late would let the UI list something other than what gets sent. The queue is in-memory and per instance on purpose: it belongs to the process whose daemon owns the PTY, and a shared on-disk queue would let one instance fire at another's session. A failed write drops the entry rather than retrying — the session is still idle next tick, so a retry loop would be unbounded and invisible.
@@ -90,9 +90,7 @@ clash reads from Codex's filesystem:
 
 ```
 ~/.Codex/
-├── teams/{name}/config.json          # Team config + members[]
-│   └── inboxes/{agent}.json          # InboxMessage[]
-├── tasks/{team-name}/{id}.json       # Task with status, owner, dependencies
+├── projects/{name}/{session-id}.jsonl  # Session transcripts (+ sessions-index.json, subagents/)
 └── clash/scratch/{…tree}            # Scratches: a nested tree of free-form text files and folders (dir configurable)
 ```
 
@@ -134,7 +132,7 @@ Scratches are an exception: the file on disk *is* the note (no structured JSON),
 - **Atomic writes everywhere.** Use `write_atomic()` for any file mutation to prevent corruption during concurrent access.
 - **Lenient serde on all domain types.** Never fail on unknown/missing fields — use defaults and capture extras.
 - **Each view is a trait impl.** `TableView` for list screens, `DetailView` for detail screens. Generic widgets in `tui/widgets/` render them.
-- **Nested action enums.** `Action::Team(TeamAction::Create { .. })`, not flat variants. Each domain has its own sub-reducer.
+- **Nested action enums.** `Action::Scratch(ScratchAction::Move { .. })`, not flat variants. Each domain has its own sub-reducer.
 - **Tests alongside code.** Unit tests in `#[cfg(test)]` modules within each file. Integration tests in `tests/`.
 
 ## Clean Architecture Principles
@@ -147,10 +145,9 @@ These rules must be followed on every change:
 - **Pure functions for testability.** When logic parses strings, formats output, or makes decisions, extract it into a pure function (no IO) and test it directly. Filesystem-touching wrappers should be thin. Example: `parse_gitdir_content()` (pure) wraps into `detect_worktree()` (reads file).
 - **Domain port traits stay minimal.** Never leak infrastructure concerns (filesystem paths, watcher events, cache hints) into `DataRepository`. If the infrastructure layer needs an optimization API (e.g., cache invalidation), put it on the concrete struct (`FsBackend`), not the trait.
 - **No dead code.** Do not leave unused functions, imports, or fields. If trait obligations force methods that are never called through the generic path (e.g., `SessionsTable::row()` — needed by `TableView` but bypassed by `render_sessions_table()`), document why with a comment.
-- **DRY display helpers.** When the same formatting logic is needed in multiple views, create a single helper function (e.g., `worktree_display_from_cwd()`) rather than repeating the pattern at each call site.
+- **DRY display helpers.** When the same formatting logic is needed in multiple views, create a single helper function (e.g., `worktree_display()`) rather than repeating the pattern at each call site.
 - **Stable session ordering.** Sessions are sorted by section (Active/Pending/Done/Fail) then alphabetically by name inside `session_refresh::build_session_list()`. The backend returns unsorted data; sorting happens in the pure pipeline before atomic swap. Selection is stabilized by ID across refreshes.
 - **Shadow-swap session refresh.** The session refresh pipeline builds a complete new session list in a staging `Vec<Session>` without touching `store.sessions`, then swaps atomically. If daemon IPC fails, running daemon-only sessions are preserved from the previous cycle. This prevents flickering.
-- **Agent liveness cross-reference.** `DataStore::rebuild_all_members()` checks each agent's `is_active` against running sessions (CWD-based matching). Agents with no matching running session are marked inactive.
 - **Delta subagent reloading.** `refresh_changed_subagents()` only reloads subagents for sessions whose status or subagent_count changed since the last refresh, avoiding N disk reads per refresh cycle.
 - **Cache transparency.** `FsBackend`'s internal `SessionCache` is invisible to the `DataRepository` trait. Invalidation is driven by the FS watcher in `app.rs` via `invalidate_session_cache()`. On first load, everything is scanned; on subsequent loads, only dirty projects are re-parsed.
 
@@ -158,7 +155,7 @@ These rules must be followed on every change:
 
 - **Unit tests** (inline): reducer actions, serde parsing, navigation, input handling, atomic writes, CLI commands
 - **Integration tests** (`tests/`): `data_layer_test.rs` (fixtures → DataRepository), `full_cycle_test.rs` (action→state→effect cycles)
-- **Test fixtures** (`tests/fixtures/`): 5 teams (valid, empty, malformed, extra fields), 4 tasks, inbox messages
+- **Test fixtures** (`tests/fixtures/`): workflow items (a sample item with a history round, a malformed one)
 - **TestDataDir helper** (`tests/helpers/test_data_dir.rs`): copies fixtures to a temp dir for isolated tests
 
 ## Common Tasks
@@ -189,7 +186,7 @@ These rules must be followed on every change:
 
 ## Dependencies
 
-Key crates: `ratatui` (TUI), `crossterm` (terminal events, TUI raw mode), `nix` (termios for attach raw mode, PTY), `tokio` (async), `serde`/`serde_json` (data), `notify-debouncer-full` (FS watching), `clap` (CLI args), `color-eyre`/`thiserror` (errors), `lru` (inbox cache), `tui-input` (text input widget), `chrono` (timestamps), `fuzzy-matcher` (filter mode).
+Key crates: `ratatui` (TUI), `crossterm` (terminal events, TUI raw mode), `nix` (termios for attach raw mode, PTY), `tokio` (async), `serde`/`serde_json` (data), `notify-debouncer-full` (FS watching), `clap` (CLI args), `color-eyre`/`thiserror` (errors), `tui-input` (text input widget), `chrono` (timestamps), `fuzzy-matcher` (filter mode).
 
 ## Gotchas
 
@@ -203,7 +200,6 @@ Key crates: `ratatui` (TUI), `crossterm` (terminal events, TUI raw mode), `nix` 
 - `main.rs` uses `mod` (private), `lib.rs` uses `pub mod` (public for tests). Both declare the same 4 layers.
 - The `notify-debouncer-full` error type lives at `notify_debouncer_full::notify::Error`, not `notify::Error`.
 - Raw strings containing `#` in JSON values (like hex colors) need `r##"..."##` delimiters.
-- Inboxes are lazy-loaded with LRU(3) eviction — they're only fetched when navigating to the inbox view.
 - Agent attach uses suspend-and-resume: save state → restore terminal → spawn `Codex --resume` → reclaim terminal on exit.
 - External session opening (`o`/`O`) uses the `windowing` module: pane-capable terminals (tmux, iTerm, WezTerm, Kitty) get split panes; others get tabs/windows. Sessions opened externally are tracked in-memory via `externally_opened` and shown with `⊞` prefix.
 - `clash attach <id>` is a lightweight subcommand for external panes — it connects to the in-process daemon of a running clash app (TUI or GUI), not a standalone daemon. Multiple instances may run simultaneously, each with its own `daemon-<pid>.sock`; attach probes live sockets and picks the instance that owns the session.

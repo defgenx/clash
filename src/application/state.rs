@@ -8,7 +8,7 @@ use crate::adapters::views::ViewKind;
 use crate::application::actions::Action;
 use crate::application::nav::NavigationStack;
 use crate::application::store::DataStore;
-use crate::domain::entities::{InboxMessage, Preset, ScratchNote, Session, SessionSection};
+use crate::domain::entities::{Preset, ScratchNote, Session, SessionSection};
 
 /// Phases of the self-update process (displayed in the update overlay).
 #[derive(Debug, Clone)]
@@ -144,14 +144,6 @@ pub enum InputMode {
     NewSessionWorktree,
     /// Prompting user for the agent CLI of the new session (claude/omp/hermes).
     NewSessionAgent,
-    /// Editing a team's description (team name in `pending_team_edit`).
-    TeamDescription,
-    /// Prompting for a new team member's name.
-    NewMemberName,
-    /// Prompting for a new team member's agent type.
-    NewMemberType,
-    /// Prompting for a new team member's model.
-    NewMemberModel,
     /// Prompting for the title of a new scratch note (parent in
     /// `scratch_op_target`).
     NewScratchTitle,
@@ -185,10 +177,6 @@ impl InputMode {
                 | InputMode::NewSessionName
                 | InputMode::NewSessionWorktree
                 | InputMode::NewSessionAgent
-                | InputMode::TeamDescription
-                | InputMode::NewMemberName
-                | InputMode::NewMemberType
-                | InputMode::NewMemberModel
                 | InputMode::NewScratchTitle
                 | InputMode::NewScratchDir
                 | InputMode::RenameScratch
@@ -225,10 +213,6 @@ pub enum PickerAction {
     SelectPreset {
         project_dir: String,
     },
-    /// Remove the picked member (item value = member name) from a team.
-    RemoveTeamMember {
-        team: String,
-    },
     /// Move the scratch entry `id` into the picked folder (item value = the
     /// destination parent's relative path; `""` = root).
     MoveScratch {
@@ -240,12 +224,6 @@ pub enum PickerAction {
     /// Cancel one queued follow-up (item value = its index, or `"all"`).
     CancelQueuedPrompt {
         session_id: String,
-    },
-    /// Assign the picked member (item value = member name; `""` = unassigned)
-    /// as the owner of a task.
-    AssignTaskOwner {
-        team: String,
-        task_id: String,
     },
 }
 
@@ -373,7 +351,6 @@ pub struct AppState {
     pub confirm_dialog: Option<ConfirmDialog>,
     pub picker_dialog: Option<PickerDialog>,
     pub tick: usize,
-    pub inbox_messages: Vec<InboxMessage>,
     pub session_filter: SessionFilter,
     pub section_filter: SectionFilter,
     /// Currently attached daemon session ID.
@@ -406,10 +383,6 @@ pub struct AppState {
     /// Pending session selection by ID — set on restore, consumed by the first
     /// daemon refresh to find the correct row index.
     pub pending_selection_id: Option<String>,
-    /// Team whose description is being edited (InputMode::TeamDescription).
-    pub pending_team_edit: Option<String>,
-    /// Pending add-member flow state (InputMode::NewMember*).
-    pub pending_member: Option<PendingMember>,
     /// Scratch folder ids (relative paths) currently expanded in the tree.
     /// Folders default to collapsed; absence here means collapsed.
     pub expanded_scratch_dirs: HashSet<String>,
@@ -425,15 +398,6 @@ pub struct AppState {
     pub prompt_queue_target: Option<String>,
     /// Keeper the active `InputMode::KeeperCall` is composing for.
     pub keeper_call_target: Option<String>,
-}
-
-/// Pending team-member creation state — filled step by step through the
-/// NewMemberName → NewMemberType → NewMemberModel input chain.
-#[derive(Debug, Clone)]
-pub struct PendingMember {
-    pub team: String,
-    pub name: String,
-    pub agent_type: String,
 }
 
 impl Default for AppState {
@@ -459,7 +423,6 @@ impl AppState {
             confirm_dialog: None,
             picker_dialog: None,
             tick: 0,
-            inbox_messages: Vec::new(),
             session_filter: SessionFilter::Active,
             section_filter: SectionFilter::default(),
             attached_session: None,
@@ -478,8 +441,6 @@ impl AppState {
             pending_toast: None,
             shutting_down: None,
             pending_selection_id: None,
-            pending_team_edit: None,
-            pending_member: None,
             expanded_scratch_dirs: HashSet::new(),
             scratch_op_target: None,
             prompt_queue: crate::application::prompt_queue::PromptQueue::default(),
@@ -510,10 +471,6 @@ impl AppState {
             })
     }
 
-    pub fn current_team(&self) -> Option<&str> {
-        self.nav.current_team()
-    }
-
     pub fn current_session(&self) -> Option<&str> {
         self.nav.current_session()
     }
@@ -529,19 +486,6 @@ impl AppState {
             }
             _ => None,
         }
-    }
-
-    /// The members currently shown in the Agents view: scoped to the drilled-in
-    /// team when there is one, otherwise every member across all teams. Single
-    /// source of truth shared by the renderer, selection resolution, and
-    /// item-count so a team-scoped Agents view never drifts.
-    pub fn visible_members(&self) -> Vec<&crate::domain::entities::Member> {
-        if let Some(team_name) = self.current_team() {
-            if let Some(team) = self.store.find_team(team_name) {
-                return team.members.iter().collect();
-            }
-        }
-        self.store.all_members.iter().collect()
     }
 
     /// Capture current UI state for persistence.
@@ -1098,6 +1042,27 @@ mod tests {
         // Session not found — should set pending_selection_id
         assert_eq!(state.pending_selection_id, Some("s3".to_string()));
         assert_eq!(state.table_state.selected, 2); // falls back to index
+    }
+
+    /// A `ui_state.json` written by a build with other views must still load:
+    /// the stack keeps the views this build knows, up to the first it doesn't.
+    #[test]
+    fn test_restore_stops_at_a_view_this_build_does_not_know() {
+        let entry = |key: &str| (key.to_string(), None::<String>);
+        let mut state = AppState::new();
+        state.restore(UiSnapshot {
+            nav_stack: vec![entry("sessions"), entry("teams"), entry("scratch")],
+            ..Default::default()
+        });
+        assert_eq!(state.nav.entries().len(), 1);
+        assert_eq!(state.current_view(), ViewKind::Sessions);
+
+        let mut state = AppState::new();
+        state.restore(UiSnapshot {
+            nav_stack: vec![entry("team_detail")],
+            ..Default::default()
+        });
+        assert_eq!(state.current_view(), ViewKind::Sessions);
     }
 
     fn scratch_dir(id: &str, depth: usize) -> ScratchNote {

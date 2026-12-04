@@ -1119,7 +1119,7 @@ test("the sidebar's arrangement goes through the layout adapter only", () => {
   for (const [header, view] of [
     ["wf-toggle", "workflows"],
     ["notes-toggle", "scratches"],
-    ["teams-toggle", "teams"],
+    ["keepers-toggle", "keepers"],
   ]) {
     assert.ok(
       APP.includes(`$("${header}").onclick = () => sidebarToggle("${view}");`),
@@ -1127,7 +1127,7 @@ test("the sidebar's arrangement goes through the layout adapter only", () => {
     );
   }
   // Revealing a section is sidebarShow's job, never a bare toggle.
-  assert.doesNotMatch(APP, /if \(!state\.(wfOpen|notesOpen|teamsOpen)\) (await )?toggle(Workflows|Notes|Teams)\(\)/);
+  assert.doesNotMatch(APP, /if \(!state\.(wfOpen|notesOpen|keepersOpen)\) (await )?toggle(Workflows|Notes|Keepers)\(\)/);
   // ⌘B and the rail fold the panel through one function, which folds Split's
   // right-hand sidebar with it.
   const folds = APP.match(/classList\.(toggle|remove|add)\("collapsed"/g) || [];
