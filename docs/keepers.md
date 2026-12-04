@@ -61,10 +61,11 @@ watcher* (a workflow PR's checks fail), *Hand-back reader* (an agent hands an
 item back), *PR helper* (`/keeper` comments), *Ticket triage* (a tracker label),
 *Reviewer on call* (sessions call it), *Unsticker* (a tool fails in a
 session), *Review requests* (every 30 minutes; for each PR waiting on your
-review it starts one `/clash-pr-review` session — *May start sessions* on, 5 a
+review it starts one session running the `clash-pr-review` skill — *May start sessions* on, 5 a
 day — deep at 800 changed lines or 25 files, interactive, posting nothing until
-you confirm), *My PRs* (weekdays at 09:30) and *Weekly recap* (Fridays at
-16:00). Every part of it is changed in the editor that follows, which offers
+you confirm), *My PRs* (weekdays at 09:30), *Weekly recap* (Fridays at
+16:00) and *Dependency PRs* (Mondays at 10:00: Dependabot and Renovate PRs,
+grouped ready / needs a look / failing). Every part of it is changed in the editor that follows, which offers
 only values that work:
 
 - **Name** and **Works in**: the folder its session starts in.
@@ -97,11 +98,26 @@ its nearest **safer** mode, and the editor says so.
 
 | Level | Means | Claude Code | OMP | Hermes |
 |---|---|---|---|---|
-| **Look only** | reads and plans, changes nothing | `--permission-mode plan` | ≈ `--approval-mode=always-ask` | ≈ its default |
+| **Look only** | reads and reports, changes nothing without asking | ≈ its default | ≈ `--approval-mode=always-ask` | ≈ its default |
 | **Ask first** | stops before every change | its default | `--approval-mode=always-ask` | its default |
 | **Edit files** | edits on its own, asks before commands | `--permission-mode acceptEdits` | `--approval-mode=write` | ≈ its default |
 | **Auto** | works on its own; the agent's safety checks block risky actions | `--permission-mode auto` | ≈ `--approval-mode=write` | ≈ its default |
 | **No checks** | nothing is checked — only in a sandbox | `--permission-mode bypassPermissions` | `--approval-mode=yolo` | `--yolo` |
+
+Look only is not Claude Code's plan mode: plan mode writes nothing at all, not
+even the keeper's own notebook or outbox, so a keeper there could neither
+remember nor answer.
+
+On Claude Code, a keeper at any level but No checks may, without asking,
+write its own folder (`--allowedTools "Edit(//<keeper folder>/**)"` — the `//`
+makes the path absolute) and run read-only GitHub commands (`gh pr
+view|list|diff|checks|status`, `gh issue view|list`, `gh run view|list`, `gh
+search`, `gh repo view`). Everything else follows its level. OMP and Hermes
+have no per-folder rule, so there a notebook write asks below Edit files.
+
+Claude Code reads the call as its **first** argument: `--add-dir` and
+`--allowedTools` take every bare argument after them, so a call placed last
+would be read as one more folder.
 
 The default is **Auto** on Claude Code and **Ask first** on the others, which
 have no auto mode. A keeper that must ask leaves its session at a prompt,

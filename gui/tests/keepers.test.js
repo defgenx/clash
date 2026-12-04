@@ -348,5 +348,7 @@ test("the review-requests template may start its review sessions, and its prompt
   assert.ok(k.STARTS_PRESETS.includes(t.startsPerDay));
   assert.ok(k.EVERY_PRESETS.includes(t.wakes[0].on.minutes));
   const p = t.wakes[0].prompt;
-  for (const part of ["--review-requested=@me", "/clash-pr-review", "Depth: <depth>", "Interactive: yes", "outbox/start/"]) assert.ok(p.includes(part), part);
+  for (const part of ["--review-requested=@me", "Use the clash-pr-review skill", "Depth: <depth>", "Interactive: yes", "outbox/start/", '"cwd"', '"name"', '"prompt"']) assert.ok(p.includes(part), part);
+  // A started session's first line is clash's "[started by keeper …]", so a slash command there would never run.
+  assert.ok(!/"prompt": "\//.test(p), "the started prompt names the skill, not a slash command");
 });

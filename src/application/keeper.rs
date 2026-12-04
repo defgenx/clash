@@ -1043,7 +1043,36 @@ pub fn launch_flags(agent: AgentKind, k: &Keeper, home: &str) -> Vec<String> {
     out.extend(autonomy::mapping(agent, level).flags);
     if agent == AgentKind::Claude && !home.is_empty() {
         out.extend(["--add-dir".into(), home.to_string()]);
+        if level != Autonomy::Full {
+            out.push("--allowedTools".into());
+            out.extend(claude_keeper_allow(home));
+        }
     }
+    out
+}
+
+/// GitHub reads every keeper makes; none of them changes anything.
+const READ_ONLY_GH: &[&str] = &[
+    "gh pr view",
+    "gh pr list",
+    "gh pr diff",
+    "gh pr checks",
+    "gh pr status",
+    "gh issue view",
+    "gh issue list",
+    "gh run view",
+    "gh run list",
+    "gh search",
+    "gh repo view",
+];
+
+/// What a Claude Code keeper may do without asking at any level: write its
+/// own folder (notebook, outbox — `//` makes the rule's path absolute) and
+/// read GitHub.
+pub fn claude_keeper_allow(home: &str) -> Vec<String> {
+    let home = home.trim_end_matches('/');
+    let mut out = vec![format!("Edit(/{home}/**)")];
+    out.extend(READ_ONLY_GH.iter().map(|c| format!("Bash({c}:*)")));
     out
 }
 
@@ -1541,25 +1570,37 @@ mod tests {
             ..Default::default()
         };
         assert_eq!(
-            launch_flags(AgentKind::Claude, &k, "/k/ci"),
+            launch_flags(AgentKind::Claude, &k, "/k/ci")[..5],
             [
                 "--model",
                 "claude-sonnet-5-5",
-                "--permission-mode",
-                "plan",
                 "--add-dir",
-                "/k/ci"
+                "/k/ci",
+                "--allowedTools"
             ]
         );
+        let allow = claude_keeper_allow("/k/ci/");
+        assert_eq!(allow[0], "Edit(//k/ci/**)", "an absolute rule needs `//`");
+        assert!(allow[1..]
+            .iter()
+            .all(|r| r.starts_with("Bash(gh ") && r.ends_with(":*)")));
+        assert!(
+            !allow
+                .iter()
+                .any(|r| r.contains("gh api") || r.contains("merge") || r.contains("comment")),
+            "nothing that writes"
+        );
+        let full = Keeper {
+            autonomy: "full".into(),
+            ..Default::default()
+        };
+        assert!(!launch_flags(AgentKind::Claude, &full, "/k/ci")
+            .contains(&"--allowedTools".to_string()));
         assert_eq!(
             launch_flags(AgentKind::Omp, &k, "/k/ci"),
             ["--model", "claude-sonnet-5-5", "--approval-mode=always-ask"]
         );
         assert!(launch_flags(AgentKind::Hermes, &Keeper::default(), "/k").is_empty());
-        let full = Keeper {
-            autonomy: "full".into(),
-            ..Default::default()
-        };
         assert_eq!(launch_flags(AgentKind::Hermes, &full, "/k"), ["--yolo"]);
     }
 

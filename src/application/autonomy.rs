@@ -7,7 +7,7 @@ use crate::domain::entities::AgentKind;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Autonomy {
-    /// Reads and plans; changes nothing.
+    /// Reads and reports; changes nothing without asking.
     Look,
     /// Asks before each tool that changes something.
     Ask,
@@ -64,7 +64,7 @@ impl Autonomy {
 
     pub fn detail(self) -> &'static str {
         match self {
-            Self::Look => "Reads and plans, changes nothing.",
+            Self::Look => "Reads and reports; changes nothing without asking.",
             Self::Ask => "Stops before every change and waits for you — it shows in the Inbox.",
             Self::Edits => "Edits files on its own, asks before running commands.",
             Self::Auto => "Works on its own; the agent's safety checks block risky actions.",
@@ -109,7 +109,12 @@ pub fn mapping(agent: AgentKind, level: Autonomy) -> Mapping {
     use Autonomy::*;
     match agent {
         AgentKind::Claude => match level {
-            Look => exact(&["--permission-mode", "plan"]),
+            // Plan mode writes nothing at all — not even a keeper's own
+            // notebook — so Look asks before every change instead.
+            Look => Mapping {
+                native: "its default: asks before every change".into(),
+                ..nearest(&[])
+            },
             Ask => exact(&[]),
             Edits => exact(&["--permission-mode", "acceptEdits"]),
             Auto => exact(&["--permission-mode", "auto"]),

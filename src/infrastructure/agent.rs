@@ -98,18 +98,20 @@ pub fn resume_args(agent: AgentKind, conversation: &str, omp_file: &Path) -> Vec
     }
 }
 
-/// Append an initial prompt. Claude Code and OMP take it as the last
-/// positional argument, so it goes after every flag (`--model` included);
-/// Hermes takes it as `-q`, whose text seeds the interactive chat on a TTY.
+/// Add an initial prompt. Claude Code takes it **first**: its variadic flags
+/// (`--add-dir`, `--allowedTools`) swallow every later bare argument, so a
+/// prompt after them would be read as one more folder or rule. OMP takes it
+/// last; Hermes as `-q`, whose text seeds the interactive chat on a TTY.
 ///
 /// `dead_code` is allowed because the only caller is the sibling `clash-gui`
 /// crate (workflow launchers); the TUI launches no prompted sessions.
 #[allow(dead_code)]
 pub fn with_prompt(agent: AgentKind, mut args: Vec<String>, prompt: &str) -> Vec<String> {
-    if agent == AgentKind::Hermes {
-        args.push("-q".into());
+    match agent {
+        AgentKind::Claude => args.insert(0, prompt.into()),
+        AgentKind::Hermes => args.extend(["-q".into(), prompt.into()]),
+        AgentKind::Omp => args.push(prompt.into()),
     }
-    args.push(prompt.into());
     args
 }
 
@@ -578,17 +580,39 @@ mod tests {
         }
     }
 
+    /// The regression: a keeper woken by a call ran `claude … --add-dir
+    /// <home> <call>`, and claude read the call as a second folder.
     #[test]
-    fn the_prompt_is_the_last_argument() {
+    fn a_prompt_is_never_read_as_a_flag_value() {
         let base = vec!["--model".to_string(), "opus".to_string()];
         assert_eq!(
             with_prompt(AgentKind::Claude, base.clone(), "do it"),
+            ["do it", "--model", "opus"]
+        );
+        assert_eq!(
+            with_prompt(AgentKind::Omp, base.clone(), "do it"),
             ["--model", "opus", "do it"]
         );
         assert_eq!(
             with_prompt(AgentKind::Hermes, base, "do it"),
             ["--model", "opus", "-q", "do it"]
         );
+        let dir = tempfile::TempDir::new().unwrap();
+        let a = agents_with(dir.path(), WorkflowModels::default());
+        let k = crate::domain::keeper::Keeper {
+            id: "ci".into(),
+            autonomy: "ask".into(),
+            ..Default::default()
+        };
+        let launch = with_keeper(
+            AgentKind::Claude,
+            a.fresh(AgentKind::Claude, "S", "/p"),
+            &k,
+            dir.path(),
+        );
+        assert!(launch.args.contains(&"--add-dir".to_string()));
+        let args = with_prompt(AgentKind::Claude, launch.args, "[keeper ci] the call");
+        assert_eq!(args[0], "[keeper ci] the call");
     }
 
     fn agents_with(dir: &Path, w: WorkflowModels) -> Agents {

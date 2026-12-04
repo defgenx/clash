@@ -17,7 +17,7 @@
   /// src/application/autonomy.rs (a test reads it). What each one means on a
   /// given agent CLI comes from the backend (`keeper_harness_options`).
   const KEEPER_AUTONOMY = [
-    { id: "look", label: "Look only", short: "Look", detail: "Reads and plans, changes nothing." },
+    { id: "look", label: "Look only", short: "Look", detail: "Reads and reports; changes nothing without asking." },
     { id: "ask", label: "Ask first", short: "Ask", detail: "Stops before every change and waits for you — it shows in the Inbox." },
     { id: "edits", label: "Edit files", short: "Edits", detail: "Edits files on its own, asks before running commands." },
     { id: "auto", label: "Auto", short: "Auto", detail: "Works on its own; the agent's safety checks block risky actions." },
@@ -636,7 +636,7 @@
       id: "review-requests",
       name: "Review requests",
       label: "Review requests",
-      detail: "Every 30 min: a PR waits on your review → it starts a /clash-pr-review, deep when the PR is large.",
+      detail: "Every 30 min: a PR waits on your review → it starts a clash-pr-review session, deep when the PR is large.",
       autonomy: "auto",
       mayStart: true,
       startsPerDay: 5,
@@ -645,7 +645,7 @@
         {
           on: { kind: "every", minutes: 30 },
           prompt:
-            "Find the pull requests waiting on my review: `gh search prs --review-requested=@me --state=open --json url,title,repository,isDraft` (skip drafts), plus any Slack message or thread asking me to review a PR if you have Slack tools. Skip every PR your notebook already lists. For each new one, measure it with `gh pr view <url> --json additions,deletions,changedFiles`: Depth deep when it is large (800 or more changed lines, or 25 or more files), standard otherwise. Start one session per PR: write outbox/start/<repo>-<number>.json with `cwd` = that repository's checkout inside your working folder and `prompt` = `/clash-pr-review <url> — Depth: <depth>. Interactive: yes. Post nothing to the PR until I confirm.` Record each PR in your notebook so it is never started twice; when you cannot find its checkout, say so in one line instead. If nothing new is waiting, stay quiet.",
+            "Find the pull requests waiting on my review: `gh search prs --review-requested=@me --state=open --json url,title,repository,isDraft` (skip drafts), plus any Slack message or thread asking me to review a PR if you have Slack tools. Skip every PR your notebook already lists. For each new one, measure it with `gh pr view <url> --json additions,deletions,changedFiles`: Depth deep when it is large (800 or more changed lines, or 25 or more files), standard otherwise. Start one session per PR: write outbox/start/<repo>-<number>.json as `{\"cwd\": \"<absolute path of that repository's checkout inside your working folder>\", \"name\": \"Review <repo>#<number>\", \"prompt\": \"Use the clash-pr-review skill to review <url>. Depth: <depth>. Interactive: yes. Post nothing to the PR until I confirm.\"}`. Record each PR in your notebook so it is never started twice; when you cannot find its checkout, say so in one line instead. If nothing new is waiting, stay quiet.",
         },
       ],
     },
@@ -674,6 +674,20 @@
           on: { kind: "daily", at: "16:00", days: ["fri"] },
           prompt:
             "Write my weekly recap from GitHub: the pull requests I merged, the ones I reviewed and the ones still open, this week (`gh search prs` with `--author=@me` / `--reviewed-by=@me` and `--updated` since Monday). Short markdown, grouped by repository, ready to paste in a standup. Post it nowhere.",
+        },
+      ],
+    },
+    {
+      id: "deps",
+      name: "Dependency PRs",
+      label: "Dependency PRs",
+      detail: "Mondays at 10:00: open Dependabot / Renovate PRs, which are green and safe to merge, which need a look.",
+      autonomy: "look",
+      wakes: [
+        {
+          on: { kind: "daily", at: "10:00", days: ["mon"] },
+          prompt:
+            "List the open dependency pull requests on the repositories in your working folder (`gh search prs --state=open --author=app/dependabot` and `--author=app/renovate`). For each: checks, whether it is a patch, minor or major bump, and anything in its release notes that breaks. Group them: ready to merge, needs a look, failing. Merge nothing, comment nothing.",
         },
       ],
     },
