@@ -486,6 +486,14 @@ It is safe to leave running:
 - the queue is in memory for that clash instance;
 - every delivery is announced by a toast.
 
+## Keepers
+
+**◉ Keepers** (the eye button in the title bar) is where keepers live: sessions
+with a charter that clash wakes on a schedule, on one of its own signals or
+when you call them, and stashes again once idle. Keeper sessions no workspace
+has claimed are listed under **KEEPERS** in the sidebar, marked ◉. Everything
+else — wakes, calls, sleep, what clash enforces — is in [keepers.md](keepers.md).
+
 ## Settings
 
 Every setting lives in the **Settings** window: `⌘,`, or **⚙ All settings…** in

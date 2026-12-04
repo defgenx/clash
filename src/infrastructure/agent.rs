@@ -325,10 +325,35 @@ impl Agents {
         if registry::is_workflow_session(registry, session_id) {
             let round = registry::registered_round_models(registry, session_id);
             self.with_workflow_models(agent, launch, &round)
+        } else if let Some(id) = registry::registered_keeper(registry, session_id) {
+            // A keeper's flags, from its current keeper.json; a keeper since
+            // removed relaunches as a plain session.
+            let root = crate::infrastructure::keepers::root();
+            match crate::infrastructure::keepers::load(&root, &id) {
+                Some(k) => with_keeper(agent, launch, &k, &root),
+                None => launch,
+            }
         } else {
             launch
         }
     }
+}
+
+/// Apply a keeper's launch flags (`application::keeper::launch_flags`) to
+/// `launch` — at its first wake and at every resume, which keeps none of them.
+pub fn with_keeper(
+    agent: AgentKind,
+    mut launch: Launch,
+    k: &crate::domain::keeper::Keeper,
+    root: &Path,
+) -> Launch {
+    let home = crate::infrastructure::keepers::home(root, &k.id);
+    launch.args.extend(crate::application::keeper::launch_flags(
+        agent,
+        k,
+        &home.to_string_lossy(),
+    ));
+    launch
 }
 
 /// Does a resumable Claude transcript exist? `claude --resume <id>` needs a
@@ -477,6 +502,7 @@ mod tests {
                 agent: AgentKind::Hermes,
                 workflow: false,
                 workflow_item: None,
+                keeper: None,
                 lead_model: None,
                 subagent_model: None,
             },
@@ -645,6 +671,7 @@ mod tests {
             agent: AgentKind::Claude,
             workflow,
             workflow_item: None,
+            keeper: None,
             lead_model: None,
             subagent_model: None,
         };
@@ -685,6 +712,7 @@ mod tests {
             workflow_item: Some("p/s".into()),
             lead_model: lead.map(str::to_string),
             subagent_model: subagent.map(str::to_string),
+            keeper: None,
         };
         let small: HashMap<String, ClashSession> =
             [("wf".to_string(), entry(Some("claude-sonnet-5-5"), None))].into();

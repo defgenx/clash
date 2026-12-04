@@ -5412,3 +5412,90 @@ a.wf-wave-ticket.wf-chip:hover { --chip: var(--accent); }
 .mx-decision-own { display: flex; gap: 6px; align-items: flex-start; }
 .mx-decision-own textarea { flex: 1; min-height: 34px; }
 
+
+/* ◉ Keepers view (docs/keepers.md) */
+.keepers-view { display: flex; flex-direction: column; gap: 10px; }
+.keepers-head { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; }
+.keepers-head h4 { margin: 0; }
+.keepers-head .spacer { flex: 1; }
+.keepers-head .setting-row.inline { display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--fg-dim); }
+.keepers-head input[type="number"] {
+  width: 64px;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: var(--r-sm);
+  color: var(--fg);
+  padding: 3px 6px;
+}
+.keepers-empty { max-width: 640px; font-size: 13px; line-height: 1.5; color: var(--fg); }
+.keepers-empty p { margin-bottom: 8px; }
+.keeper-card {
+  border: 1px solid var(--border);
+  border-radius: var(--r-md);
+  background: var(--bg-sidebar);
+  padding: 10px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-width: 880px;
+}
+.keeper-top { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.keeper-name { font-size: 14px; font-weight: 600; }
+.keeper-where { font-family: var(--mono, "SF Mono", Menlo, monospace); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.keeper-wakes { display: flex; flex-direction: column; gap: 2px; font-size: 12px; }
+.keeper-wake.off { color: var(--fg-dim); text-decoration: line-through; }
+.keeper-acts { display: flex; gap: 6px; flex-wrap: wrap; }
+.keeper-acts button {
+  font-size: 12px;
+  padding: 3px 10px;
+  border-radius: var(--r-sm);
+  border: 1px solid var(--border);
+  background: var(--bg);
+  color: var(--fg);
+  cursor: pointer;
+}
+.keeper-acts button:hover { background: var(--bg-hover); }
+.keeper-acts button:disabled { opacity: 0.45; cursor: default; }
+.keeper-acts button.primary { background: var(--grad-accent); border-color: var(--accent); color: var(--on-accent); font-weight: 600; }
+.keeper-acts button.danger { color: var(--red); }
+.keeper-acts button.danger:hover { border-color: var(--red); }
+.keeper-calls summary { cursor: pointer; font-size: 12px; color: var(--fg-dim); }
+.keeper-call { display: flex; align-items: center; gap: 8px; font-size: 12px; padding: 2px 0 2px 12px; }
+.keeper-call > span:first-child { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.keeper-call.skipped, .keeper-call.missed { color: var(--fg-dim); }
+.keeper-call.pending { color: var(--accent); }
+.keeper-badge { color: var(--accent); font-size: 10px; }
+.section-label.keepers { cursor: pointer; }
+.dialog-box.keeper-dialog { width: 600px; max-height: 86vh; overflow-y: auto; }
+.keeper-field { display: grid; grid-template-columns: 110px 1fr; align-items: baseline; gap: 8px; font-size: 12px; color: var(--fg-dim); }
+.keeper-field select { margin-bottom: 12px; }
+.keeper-dialog select,
+.keeper-wake-line input[type="time"],
+.keeper-wake-line input[type="number"],
+.keeper-wake-line input[type="text"] {
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  color: var(--fg);
+  padding: 5px 7px;
+  font-size: 12px;
+}
+.dialog-box .keeper-wake-line input:not([type="checkbox"]) { width: auto; margin-bottom: 0; }
+.dialog-box .keeper-wake-line input[type="number"] { width: 72px; }
+.dialog-box .keeper-wake-line input[type="text"] { flex: 1; min-width: 100px; }
+.keeper-wakes-head { margin: 6px 0 6px; font-weight: 600; }
+.keeper-wake-list { display: flex; flex-direction: column; gap: 8px; margin-bottom: 8px; }
+.keeper-wake-edit { border: 1px solid var(--border); border-radius: var(--r-sm); padding: 8px; }
+.keeper-wake-line { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; margin-bottom: 6px; font-size: 12px; }
+.dialog-box .keeper-wake-edit textarea { min-height: 54px; margin-bottom: 0; }
+.keeper-day {
+  font-size: 11px;
+  padding: 2px 6px;
+  border-radius: var(--r-sm);
+  border: 1px solid var(--border);
+  background: var(--bg);
+  color: var(--fg-dim);
+  cursor: pointer;
+}
+.keeper-day.on { border-color: var(--accent); color: var(--accent); background: color-mix(in srgb, var(--accent) 12%, transparent); }
+.keeper-error { color: var(--red); font-size: 12px; }

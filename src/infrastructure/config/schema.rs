@@ -512,6 +512,31 @@ pub const PROPS: &[Prop] = &[
         "Jev scores how risky a change is; a risky one makes the suggested code review a deep \
          one (a deep review it alone asked for never starts on autopilot).",
     ),
+    // ── [keepers] ───────────────────────────────────────────────────
+    // Sessions with a standing charter (docs/keepers.md). Off by default:
+    // an enabled keeper starts agent turns nobody clicked for.
+    Prop::new(
+        "keepers.enabled",
+        Kind::Bool,
+        Val::Bool(false),
+        "Run keepers: sessions with a charter that clash wakes on a schedule, on one of its own \
+         signals (a hand-back, failing CI, new PR threads or decisions, an errored session) or \
+         when you call them, and stashes again once idle. See docs/keepers.md.",
+    ),
+    Prop::new(
+        "keepers.daily_calls",
+        Kind::Int { min: 1, max: 500 },
+        Val::Int(24),
+        "How many calls a keeper gets a day unless its own limit says otherwise. Calls past it \
+         are recorded as skipped.",
+    ),
+    Prop::new(
+        "keepers.sleep_after",
+        Kind::Int { min: 0, max: 1440 },
+        Val::Int(20),
+        "Minutes an idle keeper stays running before it is stashed; its next call resumes the \
+         same conversation. 0 keeps keepers running.",
+    ),
     // ── [workflows] ─────────────────────────────────────────────────
     Prop::new(
         "workflows.agent",

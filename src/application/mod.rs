@@ -14,6 +14,9 @@ pub mod explorer;
 /// Same allowance as `workflow`: Jev advises the GUI's workflows in v1.
 #[allow(dead_code)]
 pub mod jev;
+/// Same allowance as `workflow`: keepers are run by the GUI in v1.
+#[allow(dead_code)]
+pub mod keeper;
 pub mod nav;
 /// Same allowance as `remote`.
 #[allow(dead_code)]

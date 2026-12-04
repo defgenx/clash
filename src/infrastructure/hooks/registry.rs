@@ -89,6 +89,10 @@ pub struct ClashSession {
     pub lead_model: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub subagent_model: Option<String>,
+    /// Id of the keeper this session is, so every relaunch re-applies the
+    /// keeper's launch flags (`docs/keepers.md`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub keeper: Option<String>,
 }
 
 /// Path to the session registry file.
@@ -299,6 +303,36 @@ pub fn register(
             workflow_item: workflow_item.map(str::to_string),
             lead_model: round.lead.clone(),
             subagent_model: round.subagent.clone(),
+            keeper: None,
+        },
+    );
+    save_checked(&registry, "register", false);
+}
+
+/// Register a keeper's session (`docs/keepers.md`): an ordinary entry that
+/// also names its keeper. Only the GUI wakes keepers in v1, hence the allow
+/// for the binary's private-`mod` build.
+#[allow(dead_code)]
+pub fn register_keeper(session_id: &str, name: &str, cwd: &str, agent: AgentKind, keeper: &str) {
+    let Some(mut registry) = load_for_mutation("register") else {
+        return;
+    };
+    registry.insert(
+        session_id.to_string(),
+        ClashSession {
+            session_id: session_id.to_string(),
+            name: name.to_string(),
+            cwd: cwd.to_string(),
+            claude_session_id: session_id.to_string(),
+            created_at: chrono::Utc::now().to_rfc3339(),
+            source_branch: None,
+            previous_ids: Vec::new(),
+            agent,
+            workflow: false,
+            workflow_item: None,
+            lead_model: None,
+            subagent_model: None,
+            keeper: Some(keeper.to_string()),
         },
     );
     save_checked(&registry, "register", false);
@@ -349,6 +383,17 @@ pub fn registered_workflow_item(
         .iter()
         .find(|(k, v)| entry_answers_to(k, v, session_id))
         .and_then(|(_, v)| v.workflow_item.clone())
+}
+
+/// The keeper `session_id` is, under any of its ids.
+pub fn registered_keeper(
+    registry: &HashMap<String, ClashSession>,
+    session_id: &str,
+) -> Option<String> {
+    registry
+        .iter()
+        .find(|(k, v)| entry_answers_to(k, v, session_id))
+        .and_then(|(_, v)| v.keeper.clone())
 }
 
 /// The sized-round model overrides recorded for `session_id`, under any of
@@ -710,6 +755,7 @@ mod tests {
                 agent: Default::default(),
                 workflow: false,
                 workflow_item: None,
+                keeper: None,
                 lead_model: None,
                 subagent_model: None,
             },
@@ -736,6 +782,7 @@ mod tests {
             agent: Default::default(),
             workflow: false,
             workflow_item: None,
+            keeper: None,
             lead_model: None,
             subagent_model: None,
         };
@@ -785,6 +832,7 @@ mod tests {
             agent: Default::default(),
             workflow: false,
             workflow_item: None,
+            keeper: None,
             lead_model: None,
             subagent_model: None,
         }
@@ -926,6 +974,7 @@ mod tests {
                 agent: Default::default(),
                 workflow: false,
                 workflow_item: None,
+                keeper: None,
                 lead_model: None,
                 subagent_model: None,
             },
@@ -948,6 +997,7 @@ mod tests {
             agent: Default::default(),
             workflow: false,
             workflow_item: None,
+            keeper: None,
             lead_model: None,
             subagent_model: None,
         }

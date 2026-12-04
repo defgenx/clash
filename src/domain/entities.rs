@@ -523,6 +523,9 @@ pub struct Session {
     /// registry).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub workflow_item: Option<String>,
+    /// Id of the keeper this session is (from clash registry).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub keeper: Option<String>,
     /// Repo-level configuration discovered from the session's cwd (lazy-loaded, not serialized).
     #[serde(skip)]
     pub repo_config: Option<RepoConfig>,

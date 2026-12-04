@@ -23,6 +23,7 @@ use clash::infrastructure::session_refresh;
 use tauri::{Emitter, Manager, State};
 
 mod jev;
+mod keepers;
 mod pty_outbox;
 mod remote;
 mod tunnel;
@@ -131,6 +132,8 @@ struct GuiState {
     /// The workflow list the frontend was last given — what the phone
     /// remote's API serves, so a phone poll never rebuilds it (`remote.rs`).
     last_workflows: Mutex<Vec<clash::domain::workflow::WorkflowItem>>,
+    /// Keepers' in-memory bookkeeping (`keepers::Runtime`).
+    keepers: Mutex<keepers::Runtime>,
 }
 
 impl GuiState {
@@ -314,6 +317,7 @@ async fn list_sessions(
     // it), and drops each entry whether or not the write succeeded — a delivery
     // that failed once fails again next tick, and a queue that retries forever
     // is one nobody can see the end of.
+    let mut delivered_now = std::collections::HashSet::new();
     {
         use clash::application::prompt_queue;
         let due = {
@@ -325,6 +329,7 @@ async fn list_sessions(
             let mut control = state.control.lock().await;
             ensure_connected(&mut control).await;
             for id in due {
+                delivered_now.insert(id.clone());
                 let next = state
                     .prompt_queue
                     .lock()
@@ -360,6 +365,13 @@ async fn list_sessions(
                 );
             }
         }
+    }
+
+    // Keepers: signals, schedules and their calls' delivery, against the
+    // statuses of the previous cycle (overwritten just below).
+    {
+        let prev = state.prev_statuses.lock().unwrap().clone();
+        keepers::tick(&app, &state, &sessions, &prev, &delivered_now).await;
     }
 
     let focused = app
@@ -471,7 +483,7 @@ fn resume_context(state: &GuiState, session_id: &str) -> (String, Option<String>
 /// present and non-empty; without it Claude exits 1. Checks every plausible
 /// encoded project dir (resolved cwd plus the last-known session's cwd /
 /// project path) to tolerate worktrees and daemon-only sessions.
-fn has_resumable_conversation(state: &GuiState, session_id: &str, cwd: &str) -> bool {
+pub(crate) fn has_resumable_conversation(state: &GuiState, session_id: &str, cwd: &str) -> bool {
     // Canonical-path-aware check shared with the TUI (handles symlinked cwds
     // like /tmp → /private/tmp, which Claude encodes from the resolved path).
     // Covers both the raw and canonicalized encodings of `cwd`.
@@ -3817,6 +3829,7 @@ fn main() {
         launching: Mutex::new(std::collections::HashSet::new()),
         done_cleaned: Mutex::new(std::collections::HashMap::new()),
         last_workflows: Mutex::new(Vec::new()),
+        keepers: Mutex::new(keepers::Runtime::default()),
     };
 
     // Status hooks: write the hook script and the settings file the daemon
@@ -4080,6 +4093,16 @@ fn main() {
             save_dropped_file,
             save_gui_state,
             load_gui_state,
+            keepers::list_keepers,
+            keepers::save_keeper,
+            keepers::remove_keeper,
+            keepers::set_keeper_paused,
+            keepers::call_keeper,
+            keepers::cancel_keeper_call,
+            keepers::read_keeper_file,
+            keepers::write_keeper_file,
+            keepers::get_keeper_settings,
+            keepers::set_keeper_settings,
             workflows::list_workflow_items,
             workflows::get_workflow_doc,
             workflows::get_workflow_annotations,

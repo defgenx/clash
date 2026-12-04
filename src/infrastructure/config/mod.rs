@@ -306,6 +306,25 @@ impl Default for Jev {
     }
 }
 
+/// `[keepers]` — sessions with a standing charter (`docs/keepers.md`).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Keepers {
+    pub enabled: bool,
+    pub daily_calls: u32,
+    pub sleep_after: u32,
+}
+
+impl Default for Keepers {
+    fn default() -> Self {
+        Self {
+            enabled: default_bool("keepers.enabled"),
+            daily_calls: default_int("keepers.daily_calls") as u32,
+            sleep_after: default_int("keepers.sleep_after") as u32,
+        }
+    }
+}
+
 /// `[trackers]` — the ticket systems (see `application::trackers`).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -473,6 +492,7 @@ pub struct Config {
     pub workflows: Workflows,
     pub trackers: Trackers,
     pub jev: Jev,
+    pub keepers: Keepers,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub ides: Vec<IdeEntry>,
 }
@@ -490,6 +510,7 @@ impl Default for Config {
             workflows: Workflows::default(),
             trackers: Trackers::default(),
             jev: Jev::default(),
+            keepers: Keepers::default(),
             ides: Vec::new(),
         }
     }

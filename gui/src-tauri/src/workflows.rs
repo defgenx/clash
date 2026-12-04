@@ -232,6 +232,16 @@ pub(crate) async fn list_workflow_items(
     }
 
     let events = state.attention.lock().unwrap().observe(&items);
+    let handbacks: Vec<(String, String, String)> = events
+        .iter()
+        .map(|ev| {
+            (
+                format!("{}/{}", ev.project, ev.slug),
+                ev.title.clone(),
+                ev.status.as_str().to_string(),
+            )
+        })
+        .collect();
     if !events.is_empty() {
         let focused = app
             .get_webview_window("main")
@@ -321,6 +331,7 @@ pub(crate) async fn list_workflow_items(
         }
     }
 
+    crate::keepers::observe_workflows(&app, &state, &items, &handbacks);
     sweep_done_worktrees(&app, &state, &items);
     *state.last_workflows.lock().unwrap() = items.clone();
     Ok(items)

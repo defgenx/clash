@@ -40,6 +40,10 @@ pub mod jev;
 /// command) — same dead-code allowance as `gh`/`forge`.
 #[allow(dead_code)]
 pub mod jira;
+/// Same allowance as `jira`: keepers are run by the GUI in v1; the TUI only
+/// relaunches their sessions.
+#[allow(dead_code)]
+pub mod keepers;
 /// Same allowance as `jira`: the Linear share transport is GUI-only.
 #[allow(dead_code)]
 pub mod linear;

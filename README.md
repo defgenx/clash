@@ -48,6 +48,10 @@ the terminal-native fallback, backed by the same core.
   [Diff viewer](docs/gui.md#diff-viewer)
 - **Queued follow-ups** — type the next instruction while an agent works; clash
   delivers it once the session is idle, never to a tool-approval question.
+- **Keepers** — sessions with a standing charter that clash wakes on a
+  schedule, on its own signals (a hand-back, failing CI, new PR threads) or
+  when you call them, and stashes again once idle.
+  [docs/keepers.md](docs/keepers.md)
 - **Takeover of outside sessions** — `claude` processes started elsewhere show
   up as 🌿 Wild rows; one confirm moves their conversation under clash.
 - **Git worktrees** — start a session in an isolated worktree; diffs, PR
@@ -296,6 +300,7 @@ Every key and the layering rules: [docs/config-file.md](docs/config-file.md).
 |---|---|
 | [docs/gui.md](docs/gui.md) | The desktop app in full: panes, sessions, terminals, browser, files, scratches, teams, inbox, settings, shortcuts |
 | [docs/workflows-guide.md](docs/workflows-guide.md) | Workflows from the user's side, including ticket trackers and sharing |
+| [docs/keepers.md](docs/keepers.md) | Keepers: sessions clash wakes on a schedule, on its signals or when you call them |
 | [docs/tui.md](docs/tui.md) | Every TUI keybinding and command |
 | [docs/sessions.md](docs/sessions.md) | Status detection, session sources, wild sessions, OMP and Hermes sessions, presets |
 | [docs/config-file.md](docs/config-file.md) | The configuration file and every key |
