@@ -266,7 +266,7 @@ test("the inbox sorts its rows into sections by their most urgent reason, empty 
       ["turns", ["idle"]],
     ]
   );
-  assert.deepEqual(v.counts, { all: 4, snoozed: 0, now: 1, decisions: 1, prs: 1, turns: 1 });
+  assert.deepEqual(v.counts, { all: 4, snoozed: 0, now: 1, decisions: 1, prs: 1, turns: 1, suggestions: 0 });
   assert.equal(v.total, 4);
   assert.equal(v.blocking, 1);
   // Every band has a section.
@@ -366,4 +366,22 @@ test("keyboard selection walks the drawn order and stops at both ends", () => {
   assert.equal(inboxMove(keys, "a", -1), "a");
   assert.equal(inboxMove(keys, "gone", -1), "a");
   assert.equal(inboxMove([], "a", 1), null);
+});
+
+test("new Insights suggestions are one row, after everything that blocks you", () => {
+  const insights = { runId: "20261204-0930", count: 3, finishedAt: 5 };
+  const rows = attentionRows({ sessions: [sess({ status: "Waiting" })], insights });
+  assert.deepEqual(rows.map((r) => r.kind), ["session", "insights"], "a finished turn still comes first");
+  const row = rows[1];
+  assert.equal(row.key, "insights:20261204-0930");
+  assert.equal(row.title, "3 new suggestions from Insights");
+  assert.equal(row.since, 5);
+  assert.deepEqual(rowActions(row), [], "its only action is opening it");
+  assert.equal(attentionSummary(rows).blocking, 0);
+  const v = inboxView(rows, { now: 0 });
+  assert.deepEqual(v.groups.map((g) => g.id), ["turns", "suggestions"]);
+  assert.equal(v.counts.suggestions, 1);
+  assert.equal(attentionRows({ insights: { runId: "r", count: 1, finishedAt: 0 } })[0].title, "1 new suggestion from Insights");
+  assert.deepEqual(attentionRows({ insights: null }), []);
+  assert.deepEqual(attentionRows({ insights: { runId: "r", count: 0 } }), []);
 });

@@ -51,6 +51,7 @@
         <span class="spacer"></span>
         <button id="machines-btn" class="icon-btn" title="Machines — this clash and the clash instances paired with it"></button>
         <button id="inbox-btn" class="icon-btn" title="Inbox (⌘I) — every session and workflow item waiting on you"></button>
+        <button id="insights-btn" class="icon-btn" title="Insights — what you keep doing, and what could do it for you"></button>
         <button id="tui-btn" class="icon-btn" title="Launch the clash TUI in a terminal"></button>
       </div>
       <div id="workspace-bar">
@@ -661,6 +662,28 @@
             <p class="settings-note">A device that types three wrong codes is blocked for an hour. It is recognised by its address, the id its page keeps and — on this network — its MAC, so clearing one does not get it round the block. Unlock one early, or block it for good.</p>
             <div id="remote-blocked" class="remote-devices"></div>
           </section>
+          <section class="settings-tab" data-tab="insights" data-label="Insights">
+            <div class="settings-group">Analysis</div>
+            <p class="settings-note">Insights reads your Claude Code conversations on this machine, finds what you keep asking for, restating or running, and has an agent suggest what could do it for you — a keeper, a workflow item, a skill, an instruction for CLAUDE.md, or an idea for clash. The agent sees a digest — counts and a few short examples with keys, tokens and e-mail addresses removed — never whole conversations. Nothing is created until you click.</p>
+            <label class="setting-check"><input id="set-insights-enabled" type="checkbox" /> Use Insights</label>
+            <label class="setting-row inline" title="How far back each analysis reads, from 3 to 60 days.">Look back (days)
+              <input id="set-insights-days" type="number" min="3" max="60" step="1" />
+            </label>
+            <label class="setting-row inline">Analyze automatically
+              <select id="set-insights-every" title="How often clash starts an analysis on its own, while it is running. Only when I ask means Analyze now on the Insights page."></select>
+            </label>
+            <label class="setting-row">Leave out
+              <input id="set-insights-exclude" type="text" placeholder="~/personal, ~/work/client-x" autocomplete="off" spellcheck="false" title="Folders whose conversations are never read, as comma-separated path prefixes — ~/personal, ~/work/client-x. Everything under them is skipped." />
+            </label>
+            <label class="setting-row inline">Agent
+              <select id="set-insights-agent" title="The agent CLI that writes the suggestions, and the one a suggested skill is installed for first.">
+                <option value="claude">Claude Code</option>
+                <option value="omp">OMP</option>
+                <option value="hermes">Hermes</option>
+              </select>
+            </label>
+            <p class="settings-note">Automatic analyses start only while the clash app is open; their suggestions wait on the Insights page (the bulb beside the inbox). Conversations in a folder you leave out are never read.</p>
+          </section>
           <p id="settings-empty" class="settings-note hidden">No setting matches.</p>
         </div>
       </div>
@@ -721,6 +744,7 @@
   <script src="skills-view.js"></script>
   <script src="keepers.js"></script>
   <script src="status-info.js"></script>
+  <script src="insights.js"></script>
   <script src="attention.js"></script>
   <script src="remote-model.js"></script>
   <script src="tour.js"></script>

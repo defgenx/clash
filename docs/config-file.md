@@ -132,6 +132,13 @@ enabled = false            # run keepers: wake them, deliver their calls, stash 
 daily_calls = 24           # calls a keeper's wakes get a day (1–500), unless the keeper sets its own
 sleep_after = 20           # idle minutes before a keeper is stashed (0–1440); 0 keeps it running
 
+[insights]                 # what you keep doing, and what would do it for you (docs/insights.md); off by default
+enabled = false            # read your recent conversations and have an agent suggest keepers, items, skills, instructions
+days = 14                  # days of history the miner reads (3–60)
+every_days = 7             # a run on its own every N days while the GUI runs (0–90); 0 = only when asked
+exclude = ""               # comma-separated path prefixes never read, e.g. "~/work/secret, /private"
+agent = "claude"           # agent CLI the analyst runs on: claude | omp | hermes
+
 [trackers]                 # ticket systems: where keys link, where a share posts
 primary = "jira"           # owner of keys no tracker lists: jira | linear | none (no linking)
 

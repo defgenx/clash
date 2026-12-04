@@ -33,6 +33,10 @@ pub mod git_log;
 pub mod hermes;
 pub mod hooks;
 pub mod ide;
+/// The CLI reads the digest, runs and outcomes; acting on a suggestion and
+/// automatic runs are the GUI's (lib crate) — same allowance as `gh`/`forge`.
+#[allow(dead_code)]
+pub mod insights;
 /// Same allowance as `jira`: Jev advises the GUI's workflows only.
 #[allow(dead_code)]
 pub mod jev;

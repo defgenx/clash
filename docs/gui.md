@@ -454,12 +454,15 @@ has waited:
    not launched (never one a check run is working, nor a finished item);
 5. workflow items whose open PR fails CI;
 6. PRs with open review threads;
-7. sessions waiting for your next message.
+7. sessions waiting for your next message;
+8. new [Insights](#insights) suggestions — one row per analysis, until the
+   Insights page has shown them.
 
 The count turns red only when something is blocked. Clicking a row jumps to it.
 
 The list is split into sections — **Needs you now** (1–3), **Decisions** (4),
-**Pull requests** (5–6), **Finished turns** (7) — each with its count. An item
+**Pull requests** (5–6), **Finished turns** (7), **Suggestions** (8) — each
+with its count. An item
 that wants two things stays one row, in the section of its most urgent reason.
 The filter chips show one section at a time, and the search box narrows every
 count to rows whose title, project, status or reason matches.
@@ -543,6 +546,27 @@ UNASSIGNED. From a workflow item, **◉ Keepers…** asks a keeper about the ite
 or makes one watch it; an item a keeper filed shows **◉ proposed by** in its
 header. Everything else is in [keepers.md](keepers.md).
 
+## Insights
+
+**Insights** (the bulb beside the inbox, also on the rail) reads your recent
+Claude Code conversations, finds what you keep asking for, restating or
+running, and has an agent suggest what could do it for you. Off by default:
+the page explains what it reads and turns it on, like **Settings → Insights**
+(look-back days, how often it runs on its own, folders left out, the agent).
+
+The page shows the analysis's summary of how you work, its status with
+**Analyze now** and **Open session** (the analyst's session, to watch a run or
+ask it about one), and a card per suggestion, grouped by confidence: what it
+is, why, how often it was seen, what it would save, and the examples behind
+it. Each card's main action prepares the thing and lets you finish it — the
+keeper editor or the new-item dialog filled in, a skill or a CLAUDE.md line
+shown before it is written, a clash idea as a filled-in GitHub issue (or
+**Copy**) — and nothing is created until you confirm. **Done already** and
+**Dismiss…** (with an optional reason the next analysis reads) retire a
+suggestion for good. A dot on the bulb and a row in the inbox mark an analysis
+whose suggestions you have not opened yet. Everything else — what is read,
+the digest, the files — is in [insights.md](insights.md).
+
 ## Settings
 
 Every setting lives in the **Settings** window: `⌘,`, or **⚙ All settings…** in
@@ -559,6 +583,7 @@ the sidebar's SETTINGS panel. A search box at the top searches every tab (type
 | **Models** | Claude Code: lead model, subagent model, review sizing, small review lead, large review subagents · OMP: lead model, subagent model · Hermes: lead model (its subagents follow Hermes's own `delegation.model`) |
 | **Trackers & sharing** | primary tracker · Jira (site, key prefixes, who posts: agent / clash, skill, email, API token) · Linear (workspace, key prefixes, who posts, skill, API key) · who posts to Slack/Discord (agent / clash), chat skill, webhooks · decision notifications |
 | **Remote** | serve the phone page · listen address with this Mac's addresses one click each · allow actions from paired devices (confirmed) · let them type (confirmed) · from anywhere: ngrok run by clash (confirmed; found binary and version, static domain, write-only authtoken, binary path, live status with Retry) · public address for a tunnel you run yourself · devices at most · pair a new device by 6-digit code · paired devices with rename / unlink / unlink all · wrong pairing codes: devices blocked for an hour after three, with unlock / block for good — [remote.md](remote.md) |
+| **Insights** | use Insights · look back (3–60 days) · analyze automatically (every N days, or only when you ask) · folders left out · the agent that writes the suggestions — [insights.md](insights.md#settings) |
 
 The sidebar's **SETTINGS** panel keeps only the quick settings — theme, layout,
 font size, how links open, default agent — plus **⚙ All settings…** and the

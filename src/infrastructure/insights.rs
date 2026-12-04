@@ -1,0 +1,813 @@
+//! Insights, IO half: reads Claude Code transcripts, workflow change
+//! requests and what already exists; writes run folders, `state.json`, a
+//! suggested skill and an appended instruction. The rules are
+//! `application::insights`; the contract is `docs/insights.md`.
+
+use std::collections::{HashMap, HashSet};
+use std::io::{BufRead, BufReader, Write};
+use std::path::{Path, PathBuf};
+
+use crate::application::autonomy::{self, Autonomy};
+use crate::application::insights::{
+    self as ins, Context, Digest, Extract, InsightsState, ItemBrief, KeeperBrief, Note,
+    OpenSuggestion, Outcome, OutcomeKind, RunRecord, RunStatus, SkillBrief, SuggestionKind,
+    Suggestions,
+};
+use crate::domain::entities::AgentKind;
+use crate::infrastructure::agent::{self, Agents, Launch};
+use crate::infrastructure::config::Config;
+use crate::infrastructure::fs::atomic::write_atomic;
+use crate::infrastructure::hooks::registry::{self, ClashSession};
+use crate::infrastructure::keepers::local;
+
+const STATE: &str = "state.json";
+const DIGEST: &str = "digest.json";
+const CONTEXT: &str = "context.json";
+const SUGGESTIONS: &str = "suggestions.json";
+
+/// `<clash data>/insights`.
+pub fn root() -> PathBuf {
+    Config::clash_data_dir().join("insights")
+}
+
+/// A run's folder; `id` is checked by every caller taking it from outside
+/// ([`ins::valid_run_id`]).
+pub fn run_dir(root: &Path, id: &str) -> PathBuf {
+    root.join("runs").join(id)
+}
+
+/// Whether this process starts automatic runs: the first to take the
+/// `flock` on `insights/.owner` keeps it for its lifetime.
+pub fn claim_owner(root: &Path) -> bool {
+    use std::sync::Mutex;
+    static HELD: Mutex<Option<nix::fcntl::Flock<std::fs::File>>> = Mutex::new(None);
+    let mut held = HELD.lock().unwrap_or_else(|e| e.into_inner());
+    if held.is_some() {
+        return true;
+    }
+    if std::fs::create_dir_all(root).is_err() {
+        return false;
+    }
+    let Ok(file) = std::fs::OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .open(root.join(".owner"))
+    else {
+        return false;
+    };
+    match nix::fcntl::Flock::lock(file, nix::fcntl::FlockArg::LockExclusiveNonblock) {
+        Ok(lock) => {
+            *held = Some(lock);
+            true
+        }
+        Err(_) => false,
+    }
+}
+
+// ── State ────────────────────────────────────────────────────────────
+
+/// `state.json`; missing fields default. An unreadable file is set aside
+/// as `state.json.bad` rather than overwritten, so outcomes are never lost
+/// silently.
+pub fn load_state(root: &Path) -> InsightsState {
+    let path = root.join(STATE);
+    let Ok(text) = std::fs::read_to_string(&path) else {
+        return InsightsState::default();
+    };
+    serde_json::from_str(&text).unwrap_or_else(|e| {
+        tracing::warn!("insights: {} unreadable ({e}); set aside", path.display());
+        let _ = std::fs::rename(&path, root.join("state.json.bad"));
+        InsightsState::default()
+    })
+}
+
+/// Read-modify-write `state.json` under an exclusive lock (the GUI and the
+/// CLI both write it); written only on change.
+pub fn with_state<T>(root: &Path, f: impl FnOnce(&mut InsightsState) -> T) -> std::io::Result<T> {
+    std::fs::create_dir_all(root)?;
+    let lock = std::fs::OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .open(root.join(".state.lock"))?;
+    let _held = nix::fcntl::Flock::lock(lock, nix::fcntl::FlockArg::LockExclusive)
+        .map_err(|(_, e)| std::io::Error::from(e))?;
+    let before = load_state(root);
+    let mut state = before.clone();
+    let out = f(&mut state);
+    if state != before {
+        write_atomic(&root.join(STATE), &pretty(&state)?)?;
+    }
+    Ok(out)
+}
+
+// ── Transcripts ──────────────────────────────────────────────────────
+
+/// `projects/*/*.jsonl` modified at or after `from_ms`.
+pub fn transcript_files(projects: &Path, from_ms: i64) -> Vec<PathBuf> {
+    let mut out = Vec::new();
+    for project in std::fs::read_dir(projects).into_iter().flatten().flatten() {
+        for file in std::fs::read_dir(project.path())
+            .into_iter()
+            .flatten()
+            .flatten()
+        {
+            let path = file.path();
+            if path.extension().is_some_and(|x| x == "jsonl")
+                && modified_ms(&path).is_some_and(|m| m >= from_ms)
+            {
+                out.push(path);
+            }
+        }
+    }
+    out.sort();
+    out
+}
+
+fn modified_ms(path: &Path) -> Option<i64> {
+    let m = std::fs::metadata(path).ok()?.modified().ok()?;
+    let d = m.duration_since(std::time::UNIX_EPOCH).ok()?;
+    i64::try_from(d.as_millis()).ok()
+}
+
+/// One transcript, streamed line by line through the prefilter.
+pub fn extract_file(path: &Path) -> Extract {
+    let mut out = Extract {
+        session: path
+            .file_stem()
+            .map(|s| s.to_string_lossy().into_owned())
+            .unwrap_or_default(),
+        ..Extract::default()
+    };
+    let Ok(file) = std::fs::File::open(path) else {
+        return out;
+    };
+    let mut reader = BufReader::with_capacity(1 << 20, file);
+    let mut buf = Vec::new();
+    loop {
+        buf.clear();
+        match reader.read_until(b'\n', &mut buf) {
+            Ok(0) | Err(_) => break,
+            Ok(_) => {}
+        }
+        let line = String::from_utf8_lossy(&buf);
+        if ins::worth_parsing(&line) {
+            ins::read_line(&line, &mut out);
+        }
+    }
+    out
+}
+
+/// Conversation ids whose first prompt is clash's: workflow and keeper
+/// sessions, current and earlier conversations alike.
+pub fn bot_sessions(registry: &HashMap<String, ClashSession>) -> HashSet<String> {
+    registry
+        .iter()
+        .filter(|(_, s)| s.workflow || s.keeper.is_some() || s.started_by.is_some())
+        .flat_map(|(key, s)| {
+            [key.clone(), s.claude_session_id.clone()]
+                .into_iter()
+                .chain(s.previous_ids.iter().cloned())
+        })
+        .filter(|id| !id.is_empty())
+        .collect()
+}
+
+/// Change-request notes (`review.md`'s `## Iteration N — <local stamp>`)
+/// written inside the window.
+pub fn change_requests(workflows_root: &Path, from_ms: i64, to_ms: i64) -> Vec<Note> {
+    use chrono::TimeZone;
+    let items =
+        crate::infrastructure::fs::workflows::load_items(workflows_root).unwrap_or_default();
+    let mut out = Vec::new();
+    for item in items {
+        let md =
+            std::fs::read_to_string(Path::new(&item.path).join("review.md")).unwrap_or_default();
+        for it in crate::application::workflow::parse_review_iterations(&md) {
+            let stamp = it.heading.get(..16).unwrap_or_default();
+            let Some(at) = chrono::NaiveDateTime::parse_from_str(stamp, "%Y-%m-%d %H:%M")
+                .ok()
+                .and_then(|t| chrono::Local.from_local_datetime(&t).earliest())
+                .map(|t| t.timestamp_millis())
+            else {
+                continue;
+            };
+            if (from_ms..=to_ms).contains(&at) && !it.note.trim().is_empty() {
+                out.push(Note {
+                    at,
+                    project: item.meta.repo_path.clone(),
+                    item: if item.meta.title.is_empty() {
+                        item.slug.clone()
+                    } else {
+                        item.meta.title.clone()
+                    },
+                    text: it.note,
+                });
+            }
+        }
+    }
+    out
+}
+
+fn home_dir() -> String {
+    dirs::home_dir()
+        .map(|h| h.to_string_lossy().into_owned())
+        .unwrap_or_default()
+}
+
+/// The last `days` days of work, as the digest. Reads only; writes nothing.
+pub fn digest(cfg: &Config, days: u32, now: i64) -> Digest {
+    let days = days.clamp(1, 60);
+    let from = now - i64::from(days) * 86_400_000;
+    let files = transcript_files(&cfg.claude_dir().join("projects"), from);
+    let extracts = extract_all(&files);
+    let bots = bot_sessions(&registry::load());
+    let home = home_dir();
+    let mut exclude = ins::exclude_list(&cfg.insights.exclude, &home);
+    // The analyst's own sessions run in the run folders.
+    let own = root();
+    exclude.extend(
+        std::fs::canonicalize(&own)
+            .ok()
+            .map(|p| p.to_string_lossy().into_owned()),
+    );
+    exclude.push(own.to_string_lossy().into_owned());
+    let notes = change_requests(&cfg.workflows_dir(), from, now);
+    ins::build_digest(&ins::Sources {
+        extracts: &extracts,
+        bot_sessions: &bots,
+        exclude: &exclude,
+        notes: &notes,
+        from_ms: from,
+        to_ms: now,
+        days,
+        home: &home,
+        local: &local,
+    })
+}
+
+/// Every file's extract, read on a few threads (the work is parsing).
+fn extract_all(files: &[PathBuf]) -> Vec<Extract> {
+    let threads = std::thread::available_parallelism()
+        .map(|n| n.get())
+        .unwrap_or(1)
+        .clamp(1, 8);
+    let next = std::sync::atomic::AtomicUsize::new(0);
+    let mut out: Vec<(usize, Extract)> = std::thread::scope(|s| {
+        let workers: Vec<_> = (0..threads)
+            .map(|_| {
+                s.spawn(|| {
+                    let mut mine = Vec::new();
+                    loop {
+                        let i = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                        let Some(path) = files.get(i) else { break };
+                        mine.push((i, extract_file(path)));
+                    }
+                    mine
+                })
+            })
+            .collect();
+        workers
+            .into_iter()
+            .flat_map(|w| w.join().unwrap_or_default())
+            .collect()
+    });
+    out.sort_by_key(|(i, _)| *i);
+    out.into_iter().map(|(_, e)| e).collect()
+}
+
+// ── Runs ─────────────────────────────────────────────────────────────
+
+/// The skills folder clash would install a skill for `agent` into, when
+/// that agent is installed.
+fn skills_folder(cfg: &Config, agent: AgentKind) -> Option<PathBuf> {
+    crate::infrastructure::skills::installed_folders(
+        &cfg.claude_dir(),
+        &cfg.omp_dir(),
+        &cfg.hermes_home(),
+    )
+    .into_iter()
+    .find(|(k, _)| *k == agent)
+    .map(|(_, folder)| folder)
+}
+
+/// `context.json`: the keepers, `agent`'s skills, the open workflow items
+/// and every earlier outcome.
+pub fn context(cfg: &Config, agent: AgentKind, state: &InsightsState) -> Context {
+    use crate::infrastructure::keepers as store;
+    let keepers_root = store::root();
+    let keepers = store::list(&keepers_root)
+        .into_iter()
+        .map(|k| {
+            let charter =
+                std::fs::read_to_string(store::home(&keepers_root, &k.id).join("charter.md"))
+                    .unwrap_or_default();
+            KeeperBrief {
+                name: k.name.clone(),
+                about: crate::application::keeper_bus::about_line(&k, &charter),
+                wakes: k
+                    .wakes
+                    .iter()
+                    .map(|w| crate::application::keeper::describe_wake(&w.on))
+                    .collect(),
+            }
+        })
+        .collect();
+    let skills = skills_folder(cfg, agent)
+        .map(|folder| {
+            crate::infrastructure::skill_catalog::agent_skills(agent, &folder, &cfg.claude_dir())
+        })
+        .unwrap_or_default()
+        .into_iter()
+        .map(|s| SkillBrief {
+            name: s.name,
+            description: s.description,
+            source: s.source.to_string(),
+        })
+        .collect();
+    let workflow_items = crate::infrastructure::fs::workflows::load_items(&cfg.workflows_dir())
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|i| !i.meta.status.is_terminal())
+        .map(|i| ItemBrief {
+            title: i.meta.title,
+            project: i.project,
+            status: i.meta.status.as_str().to_string(),
+        })
+        .collect();
+    Context {
+        keepers,
+        skills,
+        workflow_items,
+        outcomes: state.outcomes.clone(),
+    }
+}
+
+/// Build a run: its folder with `digest.json` and `context.json`, recorded
+/// as running in `state.json` under a fresh session id. Starts nothing.
+pub fn start_run(cfg: &Config, agent: AgentKind, now: i64) -> std::io::Result<RunRecord> {
+    let root = root();
+    let digest = digest(cfg, cfg.insights.days, now);
+    with_state(&root, |state| {
+        let mut taken: Vec<String> = std::fs::read_dir(root.join("runs"))
+            .into_iter()
+            .flatten()
+            .flatten()
+            .map(|e| e.file_name().to_string_lossy().into_owned())
+            .collect();
+        taken.extend(state.runs.iter().map(|r| r.id.clone()));
+        let id = ins::run_id(local(now), &taken);
+        let dir = run_dir(&root, &id);
+        std::fs::create_dir_all(&dir)?;
+        write_atomic(&dir.join(DIGEST), &pretty(&digest)?)?;
+        write_atomic(&dir.join(CONTEXT), &pretty(&context(cfg, agent, state))?)?;
+        let run = RunRecord {
+            id,
+            started_at: now,
+            session_id: uuid::Uuid::now_v7().to_string(),
+            agent: agent.as_str().to_string(),
+            status: RunStatus::Running,
+            ..RunRecord::default()
+        };
+        state.push_run(run.clone());
+        Ok(run)
+    })?
+}
+
+fn pretty<T: serde::Serialize>(value: &T) -> std::io::Result<Vec<u8>> {
+    serde_json::to_vec_pretty(value).map_err(std::io::Error::other)
+}
+
+/// The analyst's command line: a fresh session under the run's id, edits
+/// allowed (it writes `suggestions.json`), the kickoff as its prompt. The
+/// caller starts it in [`run_dir`].
+pub fn launch(cfg: &Config, root: &Path, run: &RunRecord) -> Launch {
+    let agent = AgentKind::parse(&run.agent);
+    let dir = run_dir(root, &run.id).to_string_lossy().into_owned();
+    let mut launch = Agents::from_config(cfg).fresh(agent, &run.session_id, &dir);
+    launch
+        .args
+        .extend(autonomy::mapping(agent, Autonomy::Edits).flags);
+    launch.args = agent::with_prompt(agent, launch.args, &ins::kickoff_prompt(agent, &dir));
+    launch
+}
+
+/// A run's `suggestions.json`: `None` while it does not exist.
+pub fn read_suggestions(root: &Path, id: &str) -> Option<Result<Suggestions, String>> {
+    let text = std::fs::read_to_string(run_dir(root, id).join(SUGGESTIONS)).ok()?;
+    Some(ins::parse_suggestions(&text))
+}
+
+/// Settle the running runs: finished once `suggestions.json` parses, failed
+/// once `alive` says their session is gone (past the grace). Returns the
+/// state as written.
+pub fn refresh_runs(
+    root: &Path,
+    alive: &dyn Fn(&str) -> bool,
+    now: i64,
+) -> std::io::Result<InsightsState> {
+    with_state(root, |state| {
+        for run in state
+            .runs
+            .iter_mut()
+            .filter(|r| r.status == RunStatus::Running)
+        {
+            let file = read_suggestions(root, &run.id);
+            let parsed = matches!(file, Some(Ok(_)));
+            let status = ins::run_status(parsed, alive(&run.session_id), run.started_at, now);
+            settle(run, status, file, now);
+        }
+        state.clone()
+    })
+}
+
+/// Settle one run whose analyst has exited (the CLI waits for it).
+pub fn finish_run(root: &Path, id: &str, now: i64) -> std::io::Result<Option<RunRecord>> {
+    with_state(root, |state| {
+        let run = state.runs.iter_mut().find(|r| r.id == id)?;
+        let file = read_suggestions(root, id);
+        let status = if matches!(file, Some(Ok(_))) {
+            RunStatus::Finished
+        } else {
+            RunStatus::Failed
+        };
+        settle(run, status, file, now);
+        Some(run.clone())
+    })
+}
+
+fn settle(
+    run: &mut RunRecord,
+    status: RunStatus,
+    file: Option<Result<Suggestions, String>>,
+    now: i64,
+) {
+    if status == run.status {
+        return;
+    }
+    run.status = status;
+    run.finished_at = now;
+    run.note = match file {
+        Some(Ok(s)) if s.dropped > 0 => format!("{} entries dropped", s.dropped),
+        Some(Ok(_)) => String::new(),
+        Some(Err(e)) => format!("suggestions.json unreadable: {e}"),
+        None => "the analyst ended without writing suggestions.json".to_string(),
+    };
+}
+
+/// The suggestions still waiting for you, newest run first.
+pub fn open(root: &Path) -> Vec<OpenSuggestion> {
+    let state = load_state(root);
+    let runs: Vec<(String, Suggestions)> = state
+        .runs
+        .iter()
+        .filter_map(|r| Some((r.id.clone(), read_suggestions(root, &r.id)?.ok()?)))
+        .collect();
+    let home = home_dir();
+    let mut open = ins::open_suggestions(&runs, &state.outcomes);
+    for o in &mut open {
+        o.suggestion.expand_home(&home);
+    }
+    open
+}
+
+/// Record what became of suggestion `id` (`kind:key`); its title is taken
+/// from the newest run that made it.
+pub fn record_outcome(
+    root: &Path,
+    id: &str,
+    outcome: OutcomeKind,
+    reason: &str,
+    now: i64,
+) -> Result<Outcome, String> {
+    let (kind, key) = id
+        .split_once(':')
+        .filter(|(k, key)| SuggestionKind::parse(k).is_some() && ins::valid_key(key))
+        .ok_or_else(|| format!("not a suggestion id: {id} (expected kind:key)"))?;
+    let title = open(root)
+        .into_iter()
+        .find(|o| o.id == id)
+        .map(|o| o.suggestion.title)
+        .unwrap_or_default();
+    let o = Outcome {
+        id: id.to_string(),
+        kind: kind.to_string(),
+        key: key.to_string(),
+        title,
+        outcome,
+        reason: reason.to_string(),
+        at: now,
+    };
+    with_state(root, |state| state.record(o.clone())).map_err(|e| e.to_string())?;
+    Ok(o)
+}
+
+// ── Acting on a suggestion ───────────────────────────────────────────
+
+/// Install a suggested skill as `<agent's skills folder>/<name>/SKILL.md`.
+/// Refused when a skill of that name exists anywhere the agent reads, or is
+/// one of clash's.
+pub fn install_skill(
+    cfg: &Config,
+    agent: AgentKind,
+    name: &str,
+    body: &str,
+) -> Result<PathBuf, String> {
+    if !ins::valid_skill_name(name) {
+        return Err(format!("not a skill name: {name}"));
+    }
+    if crate::infrastructure::skills::SKILLS
+        .iter()
+        .any(|s| s.name == name)
+    {
+        return Err(format!("{name} is one of clash's own skills"));
+    }
+    let body = body.trim();
+    if body.is_empty() || body.len() > ins::MAX_SKILL_BODY {
+        return Err("the skill is empty or too long".to_string());
+    }
+    let managed =
+        skills_folder(cfg, agent).ok_or_else(|| format!("{} is not installed", agent.as_str()))?;
+    if crate::infrastructure::skill_catalog::skill_files(agent, &managed)
+        .iter()
+        .any(|(n, _)| n == name)
+    {
+        return Err(format!("a skill named {name} already exists"));
+    }
+    // Hermes's `clash` category is clash-managed; yours go beside it.
+    let folder = match agent {
+        AgentKind::Hermes => managed.parent().map(Path::to_path_buf).unwrap_or(managed),
+        AgentKind::Claude | AgentKind::Omp => managed,
+    };
+    std::fs::create_dir_all(&folder).map_err(|e| e.to_string())?;
+    let dir = folder.join(name);
+    std::fs::create_dir(&dir).map_err(|e| match e.kind() {
+        std::io::ErrorKind::AlreadyExists => format!("{} already exists", dir.display()),
+        _ => e.to_string(),
+    })?;
+    let path = dir.join("SKILL.md");
+    write_atomic(&path, format!("{body}\n").as_bytes()).map_err(|e| e.to_string())?;
+    Ok(path)
+}
+
+/// Where an instruction goes: `~/.claude/CLAUDE.md` (`user`) or
+/// `<project>/CLAUDE.md`, the project an existing directory.
+pub fn instruction_target(cfg: &Config, scope: &str, project: &str) -> Result<PathBuf, String> {
+    match scope {
+        "user" => Ok(cfg.claude_dir().join("CLAUDE.md")),
+        "project" => {
+            let project = ins::expand_tilde(project, &home_dir());
+            let dir = Path::new(&project);
+            if dir.is_absolute() && dir.is_dir() {
+                Ok(dir.join("CLAUDE.md"))
+            } else {
+                Err(format!("not a project folder: {project}"))
+            }
+        }
+        _ => Err(format!("unknown scope: {scope}")),
+    }
+}
+
+/// Append an instruction to its CLAUDE.md, after a blank line. Append-only:
+/// the file is never rewritten, and text already in it is not added twice.
+pub fn add_instruction(
+    cfg: &Config,
+    scope: &str,
+    project: &str,
+    text: &str,
+) -> Result<PathBuf, String> {
+    let text = text.trim();
+    if text.is_empty() || text.chars().count() > ins::MAX_INSTRUCTION {
+        return Err("the instruction is empty or too long".to_string());
+    }
+    let path = instruction_target(cfg, scope, project)?;
+    let existing = std::fs::read_to_string(&path).unwrap_or_default();
+    if existing.contains(text) {
+        return Ok(path);
+    }
+    let sep = match existing.len() {
+        0 => "",
+        _ if existing.ends_with("\n\n") => "",
+        _ if existing.ends_with('\n') => "\n",
+        _ => "\n\n",
+    };
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+    }
+    let mut file = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(&path)
+        .map_err(|e| e.to_string())?;
+    file.write_all(format!("{sep}{text}\n").as_bytes())
+        .map_err(|e| e.to_string())?;
+    Ok(path)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn session(workflow: bool, keeper: Option<&str>) -> ClashSession {
+        ClashSession {
+            session_id: "k".into(),
+            name: "n".into(),
+            cwd: "/w".into(),
+            claude_session_id: "c2".into(),
+            created_at: String::new(),
+            source_branch: None,
+            previous_ids: vec!["c1".into()],
+            agent: AgentKind::Claude,
+            workflow,
+            workflow_item: None,
+            lead_model: None,
+            subagent_model: None,
+            keeper: keeper.map(str::to_string),
+            started_by: None,
+        }
+    }
+
+    #[test]
+    fn bot_sessions_are_workflow_and_keeper_conversations() {
+        let mut reg = HashMap::new();
+        reg.insert("wf".to_string(), session(true, None));
+        reg.insert("plain".to_string(), {
+            let mut s = session(false, None);
+            s.claude_session_id = "p".into();
+            s.previous_ids.clear();
+            s
+        });
+        reg.insert("kp".to_string(), {
+            let mut s = session(false, Some("ci"));
+            s.claude_session_id = "k2".into();
+            s.previous_ids.clear();
+            s
+        });
+        let bots = bot_sessions(&reg);
+        for id in ["wf", "c1", "c2", "kp", "k2"] {
+            assert!(bots.contains(id), "{id}");
+        }
+        assert!(!bots.contains("plain") && !bots.contains("p"));
+    }
+
+    #[test]
+    fn a_transcript_file_is_streamed_through_the_prefilter() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(dir.path().join("p").join("abc")).unwrap();
+        let path = dir.path().join("p").join("abc.jsonl");
+        let user = serde_json::json!({
+            "type": "user", "timestamp": "2026-12-01T10:00:00Z", "cwd": "/w/app",
+            "origin": { "kind": "human" },
+            "message": { "role": "user", "content": "run the tests" }
+        });
+        let noise = serde_json::json!({ "type": "progress", "data": "x".repeat(5000) });
+        std::fs::write(&path, format!("{user}\n{noise}\nnot json\n{user}")).unwrap();
+        let e = extract_file(&path);
+        assert_eq!(e.session, "abc");
+        assert_eq!(e.cwd, "/w/app");
+        assert_eq!(e.prompts.len(), 2);
+        assert_eq!(transcript_files(dir.path(), 0), vec![path.clone()]);
+        assert!(transcript_files(dir.path(), i64::MAX).is_empty());
+    }
+
+    #[test]
+    fn state_writes_only_on_change_and_survives_a_bad_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        with_state(root, |_| ()).unwrap();
+        assert!(!root.join(STATE).exists());
+        with_state(root, |s| s.last_run_at = 5).unwrap();
+        assert_eq!(load_state(root).last_run_at, 5);
+        std::fs::write(root.join(STATE), "{not json").unwrap();
+        assert_eq!(load_state(root), InsightsState::default());
+        assert!(root.join("state.json.bad").exists());
+    }
+
+    #[test]
+    fn runs_settle_and_outcomes_close_suggestions() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let run = |id: &str| RunRecord {
+            id: id.into(),
+            started_at: 0,
+            session_id: format!("s-{id}"),
+            status: RunStatus::Running,
+            ..RunRecord::default()
+        };
+        with_state(root, |s| {
+            s.push_run(run("20261201-0900"));
+            s.push_run(run("20261202-0900"));
+        })
+        .unwrap();
+        let file = serde_json::json!({ "version": 1, "summary": "s", "suggestions": [
+            { "key": "lint", "kind": "instruction", "title": "Lint first",
+              "instruction": { "text": "Run the linter before pushing.", "scope": "user" } }
+        ]});
+        std::fs::create_dir_all(run_dir(root, "20261202-0900")).unwrap();
+        std::fs::write(
+            run_dir(root, "20261202-0900").join(SUGGESTIONS),
+            file.to_string(),
+        )
+        .unwrap();
+        let st = refresh_runs(root, &|sid| sid == "s-20261201-0900", 60_000).unwrap();
+        assert_eq!(st.runs[0].status, RunStatus::Finished);
+        assert_eq!(st.runs[1].status, RunStatus::Running);
+        let st = refresh_runs(root, &|_| false, 60_000).unwrap();
+        assert_eq!(st.runs[1].status, RunStatus::Failed);
+        assert!(st.runs[1].note.contains("without"));
+
+        assert_eq!(open(root).len(), 1);
+        assert!(record_outcome(root, "nope", OutcomeKind::Done, "", 1).is_err());
+        let o = record_outcome(
+            root,
+            "instruction:lint",
+            OutcomeKind::Dismissed,
+            " later ",
+            1,
+        )
+        .unwrap();
+        assert_eq!(o.title, "Lint first");
+        assert_eq!(load_state(root).outcomes[0].reason, "later");
+        assert!(open(root).is_empty());
+    }
+
+    fn cfg_in(dir: &Path) -> Config {
+        let mut cfg = Config::default();
+        cfg.paths.claude_dir = Some(dir.join("claude"));
+        cfg.paths.omp_dir = Some(dir.join("no-omp"));
+        cfg.paths.hermes_dir = Some(dir.join("no-hermes"));
+        cfg
+    }
+
+    #[test]
+    fn a_skill_installs_once_and_never_over_an_existing_one() {
+        let dir = tempfile::tempdir().unwrap();
+        let cfg = cfg_in(dir.path());
+        let body = "---\nname: lint-all\ndescription: d\n---\nRun it.";
+        let path = install_skill(&cfg, AgentKind::Claude, "lint-all", body).unwrap();
+        assert!(std::fs::read_to_string(&path)
+            .unwrap()
+            .ends_with("Run it.\n"));
+        assert!(install_skill(&cfg, AgentKind::Claude, "lint-all", body).is_err());
+        assert!(install_skill(&cfg, AgentKind::Claude, "../x", body).is_err());
+        assert!(install_skill(&cfg, AgentKind::Claude, "clash-workflow", body).is_err());
+        assert!(install_skill(&cfg, AgentKind::Omp, "other", body).is_err());
+    }
+
+    #[test]
+    fn an_instruction_is_appended_once_and_nothing_is_rewritten() {
+        let dir = tempfile::tempdir().unwrap();
+        let cfg = cfg_in(dir.path());
+        std::fs::create_dir_all(dir.path().join("claude")).unwrap();
+        let md = dir.path().join("claude").join("CLAUDE.md");
+        std::fs::write(&md, "# Mine\nkeep this").unwrap();
+        add_instruction(&cfg, "user", "", "Never add comments.").unwrap();
+        add_instruction(&cfg, "user", "", "Never add comments.").unwrap();
+        assert_eq!(
+            std::fs::read_to_string(&md).unwrap(),
+            "# Mine\nkeep this\n\nNever add comments.\n"
+        );
+        let proj = dir.path().join("proj");
+        assert!(add_instruction(&cfg, "project", "relative", "x").is_err());
+        assert!(add_instruction(&cfg, "project", &proj.to_string_lossy(), "x").is_err());
+        std::fs::create_dir_all(&proj).unwrap();
+        let p = add_instruction(&cfg, "project", &proj.to_string_lossy(), "Use pnpm.").unwrap();
+        assert_eq!(std::fs::read_to_string(p).unwrap(), "Use pnpm.\n");
+        assert!(add_instruction(&cfg, "team", "", "x").is_err());
+        assert!(add_instruction(&cfg, "user", "", "  ").is_err());
+    }
+
+    #[test]
+    fn change_requests_in_the_window_become_notes() {
+        let dir = tempfile::tempdir().unwrap();
+        let item = dir.path().join("proj").join("auth");
+        std::fs::create_dir_all(&item).unwrap();
+        std::fs::write(
+            item.join("meta.json"),
+            r#"{"title":"Auth","status":"diff-review","repoPath":"/w/app"}"#,
+        )
+        .unwrap();
+        std::fs::write(
+            item.join("review.md"),
+            "## Iteration 1 — 2026-12-01 10:00\n\nSplit the module.\n\n\
+             ## Iteration 2 — 2020-01-01 10:00\n\nOld.\n",
+        )
+        .unwrap();
+        let notes = change_requests(dir.path(), ms_local("2026-11-30 00:00"), i64::MAX);
+        assert_eq!(notes.len(), 1);
+        assert_eq!(notes[0].item, "Auth");
+        assert_eq!(notes[0].project, "/w/app");
+        assert!(notes[0].text.contains("Split the module."));
+    }
+
+    fn ms_local(s: &str) -> i64 {
+        use chrono::TimeZone;
+        let t = chrono::NaiveDateTime::parse_from_str(s, "%Y-%m-%d %H:%M").unwrap();
+        chrono::Local
+            .from_local_datetime(&t)
+            .earliest()
+            .unwrap()
+            .timestamp_millis()
+    }
+}

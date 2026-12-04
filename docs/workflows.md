@@ -2380,6 +2380,8 @@ is installed beside them: it teaches any session to hand a standing job to a
 keeper (`clash keeper list` / `clash keeper call`) and to read the reply that
 comes back as a follow-up; no workflow kickoff starts it
 ([keepers.md → Sessions and keepers](keepers.md#sessions-and-keepers)).
+`clash-insights` is too: it is the analyst an Insights run starts
+([insights.md](insights.md)).
 Installing them becomes a **decision only where it could lose work**:
 
 - `sync_unattended` runs at every startup and needs no permission: it

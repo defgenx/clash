@@ -43,6 +43,7 @@ function sandboxFor(state) {
     wfStatusInfo: () => ({ cls: "wf-review", icon: "◆", label: "PLAN REVIEW" }),
     openSession: () => {},
     openWorkflowTab: () => {},
+    openInsightsTab: () => (sandbox.__insightsOpened = true),
     wfItem: () => null,
     queueFollowUp: () => {},
     renderSidebar: () => {},
@@ -150,6 +151,22 @@ test("the inbox renders every row kind without throwing", () => {
   sandbox.renderInboxBadge();
   assert.match(sandbox.__button.innerHTML, /inbox-pill hot">5</);
   assert.match(sandbox.__button.title, /5 waiting on you, 3 blocked/);
+});
+
+test("new Insights suggestions render as one row that opens the page", () => {
+  const state = baseState();
+  state.insightsNew = { runId: "r2", count: 5, finishedAt: Date.UTC(2026, 8, 1, 9) };
+  const sandbox = sandboxFor(state);
+  const el = stubEl();
+  sandbox.renderInbox(el);
+  const body = el.children[1];
+  assert.ok(body.children.some((c) => c.className === "inbox-group" && /Suggestions/.test(c.innerHTML)));
+  const row = body.children.find((c) => String(c.className).startsWith("inbox-row"));
+  assert.match(row.innerHTML, /5 new suggestions from Insights/);
+  assert.match(row.innerHTML, /status-label insights/);
+  assert.deepEqual(row.children.map((b) => b.textContent), ["Snooze ▾"]);
+  row.onclick();
+  assert.equal(sandbox.__insightsOpened, true);
 });
 
 test("a running session row offers the follow-up composer", () => {

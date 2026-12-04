@@ -102,10 +102,6 @@ pub fn resume_args(agent: AgentKind, conversation: &str, omp_file: &Path) -> Vec
 /// (`--add-dir`, `--allowedTools`) swallow every later bare argument, so a
 /// prompt after them would be read as one more folder or rule. OMP takes it
 /// last; Hermes as `-q`, whose text seeds the interactive chat on a TTY.
-///
-/// `dead_code` is allowed because the only caller is the sibling `clash-gui`
-/// crate (workflow launchers); the TUI launches no prompted sessions.
-#[allow(dead_code)]
 pub fn with_prompt(agent: AgentKind, mut args: Vec<String>, prompt: &str) -> Vec<String> {
     match agent {
         AgentKind::Claude => args.insert(0, prompt.into()),

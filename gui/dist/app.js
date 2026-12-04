@@ -194,6 +194,7 @@ const ICONS = {
     '<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/>',
   download: '<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/>',
   monitor: '<rect x="2" y="3" width="20" height="14" rx="2"/><line x1="8" y1="21" x2="16" y2="21"/><line x1="12" y1="17" x2="12" y2="21"/>',
+  bulb: '<path d="M9 18h6"/><path d="M10 22h4"/><path d="M12 2a7 7 0 0 0-4 12.74V16a1 1 0 0 0 1 1h6a1 1 0 0 0 1-1v-1.26A7 7 0 0 0 12 2z"/>',
   inbox:
     '<polyline points="22 12 16 12 14 15 10 15 8 12 2 12"/><path d="M5.45 5.11 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11z"/>',
 };
@@ -716,6 +717,7 @@ function workspacesJson() {
       id === "view:wfprs" ||
       id === "view:skills" ||
       id === "view:keepers" ||
+      id === "view:insights" ||
       id.startsWith("view:keeper:") ||
       id.startsWith("view:workflow:")
     ) {
@@ -756,6 +758,8 @@ function workspacesJson() {
     tour: { seen: tourSeen, itemSeen: itemTourSeen },
     // Inbox rows snoozed until they change or for an hour (attention.js).
     inbox: { snoozes: inboxSnoozes },
+    // The Insights run whose suggestions were seen (its inbox row is gone).
+    insights: { seenRun: insightsSeenRun },
     // The diff viewer's layout and options (diff-view.js diffPrefsFrom).
     diffView: diffPrefs,
   });
@@ -896,6 +900,7 @@ function applyWorkspacesData(data, { migratable = false } = {}) {
   if (data.tour && data.tour.seen) tourSeen = true;
   if (data.tour && data.tour.itemSeen) itemTourSeen = true;
   if (data.inbox) inboxSnoozes = normalizeSnoozes(data.inbox.snoozes);
+  if (data.insights && typeof data.insights.seenRun === "string") insightsSeenRun = data.insights.seenRun;
   if (data.diffView) Object.assign(diffPrefs, DiffView.diffPrefsFrom(data.diffView));
   // Settings ride along with the workspaces blob but load independently — a
   // fresh install with no workspaces yet still gets its saved settings. First
@@ -8247,22 +8252,43 @@ async function explainPrFlow() {
 }
 
 /// New-item flow: entry mode → repo/project → whatever that mode needs.
-async function newWorkflowFlow() {
+/// `prefill` ({ title, description, repoPath }) fills its prompts in — an item
+/// drafted by Insights; `onCreated` is told about the item once it exists.
+async function newWorkflowFlow({ prefill = null, onCreated = null } = {}) {
   await sidebarShow("workflows");
   const mode = await uiListChoice({
     message: "How does this workflow item start?",
-    items: WF_MODES.map((m) => ({ label: m.label, detail: m.detail, value: m.value })),
+    // A review starts from a PR or branch, which a drafted item does not name.
+    items: WF_MODES.filter((m) => !prefill || m.value !== "review-only").map((m) => ({
+      label: m.label,
+      detail: m.detail,
+      value: m.value,
+    })),
   });
   if (mode === null) return;
 
+  // A drafted item offers the repository it was drafted for first.
+  let repo = null;
+  if (prefill && prefill.repoPath) {
+    const rp = prefill.repoPath;
+    const pick = await uiListChoice({
+      message: "Where does this item's work happen?",
+      items: [
+        { label: `${repoBaseName(rp)} — the repository it was drafted for`, detail: rp, value: "drafted" },
+        { label: "Somewhere else…", detail: "the workspace, or another repository", value: "other" },
+      ],
+    });
+    if (pick === null) return;
+    if (pick === "drafted") repo = { project: wfRepoCandidates().get(rp) || repoBaseName(rp), repoPath: rp };
+  }
   // A review starts from one PR or branch, so it needs its repository.
-  const repo = mode === "review-only" ? await pickWorkflowRepo() : await pickWorkflowHome();
+  if (!repo) repo = mode === "review-only" ? await pickWorkflowRepo() : await pickWorkflowHome();
   if (!repo) return;
 
   // Review-only takes its title from the PR/branch, so it asks for neither.
   if (mode === "review-only") return newReviewWorkflow(repo);
 
-  const title = await uiPrompt("Workflow item — title");
+  const title = await uiPrompt("Workflow item — title", (prefill && prefill.title) || "");
   if (!title || !title.trim()) return;
 
   // The intent in the human's words — the planning agent's primary source
@@ -8272,7 +8298,7 @@ async function newWorkflowFlow() {
   if (mode !== "from-plan") {
     const d = await uiTextPrompt(
       "What is this about? Goal, scope, constraints — the planning agent reads this first (optional)",
-      "",
+      (prefill && prefill.description) || "",
       "Continue"
     );
     if (d === null) return;
@@ -8296,6 +8322,7 @@ async function newWorkflowFlow() {
       planFile: seed.planFile,
       description,
     });
+    if (onCreated) onCreated(item);
     await refreshWorkflows();
     openWorkflowTab(item);
   } catch (e) {
@@ -8329,6 +8356,10 @@ function restoreWorkflowTab(key, saved) {
   }
   if (key === "view:inbox") {
     openInboxTab();
+    return;
+  }
+  if (key === "view:insights") {
+    openInsightsTab();
     return;
   }
   if (key === "view:machines") {
@@ -9785,6 +9816,7 @@ async function editKeeperFlow(view, opts = {}) {
         });
         d.close();
         flashToast(k.id ? `${saved.name} saved` : `${saved.name} created — its charter says what it may do`);
+        if (opts.onSaved) opts.onSaved(saved);
         await syncKeepersView();
         if (!k.id) openKeeperTab(saved.id);
       } catch (e) {
@@ -10697,6 +10729,7 @@ function inboxRows() {
     workflows: state.workflows,
     unread: state.unread,
     wfUnread: state.wfUnread,
+    insights: state.insightsNew || null,
   });
 }
 
@@ -10734,10 +10767,12 @@ function inboxSnoozeMenu(ev, row) {
   ]);
 }
 
-/// Open what a row is about: the session, or the workflow item's tab.
+/// Open what a row is about: the session, the workflow item's tab, or Insights.
 function openInboxRow(r) {
   if (r.kind === "session") {
     openSession(r.sessionId, r.title);
+  } else if (r.kind === "insights") {
+    openInsightsTab();
   } else {
     const item = wfItem(r.project, r.slug);
     if (item) openWorkflowTab(item);
@@ -10928,7 +10963,9 @@ function renderInbox(el) {
       const info =
         r.kind === "session"
           ? statusInfo(state.sessions.find((x) => x.id === r.sessionId) || { status: r.status })
-          : wfStatusInfo(r.status);
+          : r.kind === "insights"
+            ? { cls: "insights", label: "INSIGHTS" }
+            : wfStatusInfo(r.status);
       const ringCls = r.kind === "session" ? "status-ring" : "status-ring wf-ring";
       row.innerHTML =
         `<span class="${ringCls} ${info.cls}" title="${info.label}"></span>` +
@@ -10944,7 +10981,12 @@ function renderInbox(el) {
         `</span>` +
         `<span class="inbox-age dim">${escapeHtml(wfAgo(r.since))}</span>`;
       for (const b of inboxRowButtons(r, shell.snoozed)) row.appendChild(b);
-      row.title = r.kind === "session" ? "Open this session (Enter)" : "Open this workflow item (Enter)";
+      row.title =
+        r.kind === "session"
+          ? "Open this session (Enter)"
+          : r.kind === "insights"
+            ? "Open Insights (Enter)"
+            : "Open this workflow item (Enter)";
       row.onclick = () => {
         inboxSelected = r.key;
         openInboxRow(r);
@@ -10979,6 +11021,514 @@ function syncInbox() {
   syncWaveLive();
   const entry = state.open.get("view:inbox");
   if (entry) renderInbox(entry.el);
+}
+
+// ── Insights ────────────────────────────────────────────────────────
+// What clash noticed you keep doing, and what could do it for you
+// (docs/insights.md). The model is insights.js; this is the page and the
+// actions behind its cards. Settings → Insights is bound with the settings.
+
+/// The run whose suggestions the page has shown (gui-state.json
+/// `insights.seenRun`); the inbox row lasts until then.
+let insightsSeenRun = "";
+let insightsLoading = null;
+let insightsTimer = null;
+
+/// `insights_status`, then `insights_list` when the status moved, nothing
+/// is cached yet, or `force`. One load at a time.
+function loadInsights(force = false) {
+  if (insightsLoading) return insightsLoading;
+  insightsLoading = (async () => {
+    try {
+      const key = (st) =>
+        st ? JSON.stringify([st.enabled, st.running && st.running.runId, st.lastRunAt, st.lastError, (st.runs || []).length]) : "";
+      const before = key(state.insightsStatus);
+      state.insightsStatus = await invoke("insights_status");
+      if (force || !state.insightsList || before !== key(state.insightsStatus))
+        state.insightsList = await invoke("insights_list");
+    } catch (e) {
+      console.error("insights failed:", e);
+    }
+  })().finally(() => {
+    insightsLoading = null;
+  });
+  return insightsLoading;
+}
+
+/// Repaint what shows Insights — the page, the header button, the inbox
+/// row — from the cache.
+function paintInsights() {
+  state.insightsNew = insightsNews(state.insightsList, insightsSeenRun, state.insightsStatus);
+  const btn = $("insights-btn");
+  if (btn) btn.classList.toggle("has-news", !!state.insightsNew);
+  const entry = state.open.get("view:insights");
+  if (entry) renderInsights(entry.el);
+  syncInbox();
+}
+
+async function syncInsights(force = false) {
+  await loadInsights(force);
+  markInsightsSeen();
+  paintInsights();
+}
+
+/// The page is on screen with the latest run: that run's inbox row goes.
+function markInsightsSeen() {
+  const list = state.insightsList;
+  const entry = state.open.get("view:insights");
+  if (!entry || !entry.el.isConnected || !list || !list.runId || list.runId === insightsSeenRun) return;
+  insightsSeenRun = list.runId;
+  saveWorkspaces();
+}
+
+/// Open (or focus) the Insights page. Singleton tab, like the inbox.
+function openInsightsTab() {
+  openViewTab("view:insights", "✦ Insights", (el) => {
+    el.classList.add("insights-view");
+    el._insights = null;
+    el._insightsSig = null;
+    renderInsights(el);
+    syncInsights(true).then(pollInsights);
+  });
+}
+
+/// While the page is open and on screen: every 5 s during a run, every 30 s
+/// otherwise. Ends once the tab is closed.
+function pollInsights() {
+  clearTimeout(insightsTimer);
+  insightsTimer = null;
+  if (!state.open.has("view:insights")) return;
+  const running = !!(state.insightsStatus && state.insightsStatus.running);
+  insightsTimer = setTimeout(async () => {
+    const entry = state.open.get("view:insights");
+    if (!entry) return;
+    if (entry.el.isConnected && !document.hidden) await syncInsights();
+    pollInsights();
+  }, running ? 5000 : 30000);
+}
+
+/// The header — built once and kept on the element, so a repaint never
+/// rebuilds the buttons under the pointer — and the body it repaints.
+function buildInsightsShell(el) {
+  el.innerHTML = "";
+  const head = keeperEl("div", "ins-head");
+  const top = keeperEl("div", "ins-head-top");
+  top.appendChild(keeperEl("h2", "", "Insights"));
+  const status = keeperEl("span", "ins-status");
+  top.appendChild(status);
+  top.appendChild(keeperEl("span", "spacer"));
+  const session = keeperEl("button", "ins-btn hidden", "Open session");
+  session.type = "button";
+  session.onclick = () => busyButton(session, () => openInsightsSession());
+  const settings = keeperEl("button", "ins-btn", "Settings…");
+  settings.type = "button";
+  settings.title = "What Insights reads, how often it runs, and which agent writes the suggestions";
+  settings.onclick = () => openSettings("insights");
+  const run = keeperEl("button", "primary", "Analyze now");
+  run.type = "button";
+  run.onclick = () => runInsightsNow(run);
+  top.append(session, settings, run);
+  head.appendChild(top);
+  const intro = keeperEl(
+    "p",
+    "ins-intro",
+    "clash reads how you have worked lately, finds what you keep doing, and suggests what could do it for you: a keeper, a workflow item, a skill, an instruction for your agents, or an idea for clash itself. Nothing is created until you click."
+  );
+  head.appendChild(intro);
+  const body = keeperEl("div", "ins-body");
+  el.append(head, body);
+  return { status, run, session, intro, body };
+}
+
+/// The page: the header's status and buttons on every paint, the summary
+/// and the cards only when what they show changed.
+function renderInsights(el) {
+  if (!el._insights) el._insights = buildInsightsShell(el);
+  const shell = el._insights;
+  const status = state.insightsStatus;
+  const list = state.insightsList;
+  const line = insightsStatusLine(status, Date.now());
+  const on = !!(status && status.enabled);
+  const running = !!(status && status.running);
+  // Off, the body says so and explains it; the header stays quiet.
+  shell.status.textContent = line.tone === "off" ? "" : line.text;
+  shell.status.className = `ins-status ${line.tone}`;
+  shell.intro.classList.toggle("hidden", !!status && !on);
+  if (!shell.run.dataset.busy) {
+    shell.run.disabled = !on || running;
+    shell.run.textContent = running ? "Analyzing…" : "Analyze now";
+  }
+  shell.run.title = !on
+    ? "Turn Insights on first"
+    : running
+      ? "An analysis is running — Open session to watch it"
+      : "Read your recent conversations now and ask an agent for suggestions";
+  const sid = insightsRunSession(status);
+  shell.session.classList.toggle("hidden", !sid || !on);
+  shell.session.title = running
+    ? "Watch the analysis as it runs"
+    : "Reopen the agent that wrote these suggestions, to ask it about them";
+  const days = state.insightsSettings && state.insightsSettings.days;
+  const sig = JSON.stringify([on, running, status && status.lastRunAt, status && status.featureRepo, days, list]);
+  if (el._insightsSig === sig) return;
+  el._insightsSig = sig;
+  const body = shell.body;
+  body.innerHTML = "";
+  if (!status) {
+    body.appendChild(keeperEl("p", "hint", "loading…"));
+    return;
+  }
+  if (!on) {
+    body.appendChild(insightsOffEl());
+    return;
+  }
+  if (list && (list.summary || "").trim()) body.appendChild(insightsSummaryEl(list));
+  const view = insightsView(list, { featureRepo: status.featureRepo });
+  if (!view.total) {
+    body.appendChild(insightsEmptyEl(status, list));
+    return;
+  }
+  for (const g of view.groups) {
+    const head = keeperEl("div", "ins-group");
+    head.appendChild(keeperEl("b", "", g.label));
+    head.appendChild(keeperEl("span", "", `${g.cards.length} · ${g.hint}`));
+    body.appendChild(head);
+    const grid = keeperEl("div", "ins-grid");
+    for (const { s, card } of g.cards) grid.appendChild(insightCardEl(s, card));
+    body.appendChild(grid);
+  }
+}
+
+/// Insights is off: what it would do, what it reads, and the switch.
+function insightsOffEl() {
+  const days = (state.insightsSettings && state.insightsSettings.days) || 14;
+  const box = keeperEl("div", "ins-off");
+  box.appendChild(keeperEl("h3", "", "Insights is off"));
+  box.appendChild(
+    keeperEl(
+      "p",
+      "",
+      `When it is on, clash reads your Claude Code conversations of the last ${days} days on this machine and counts what you keep asking for, restating or running. An agent then turns those patterns into a few suggestions you can act on in one click — or dismiss.`
+    )
+  );
+  box.appendChild(
+    keeperEl(
+      "p",
+      "",
+      "What it reads stays on this machine. The agent sees only a digest — counts, times of day and a few short examples with keys, tokens and e-mail addresses removed — in a session you can open like any other."
+    )
+  );
+  const acts = keeperEl("div", "ins-acts");
+  const turnOn = keeperEl("button", "primary", "Turn on Insights");
+  turnOn.type = "button";
+  turnOn.onclick = () => busyButton(turnOn, () => setInsightsSettings({ enabled: true }));
+  const more = keeperEl("button", "ins-btn", "Settings…");
+  more.type = "button";
+  more.onclick = () => openSettings("insights");
+  acts.append(turnOn, more);
+  box.appendChild(acts);
+  return box;
+}
+
+/// The analyst's summary of how you work, with where it comes from.
+function insightsSummaryEl(list) {
+  const box = keeperEl("div", "ins-summary");
+  box.appendChild(keeperEl("div", "ins-summary-label", "HOW YOU WORK"));
+  box.appendChild(keeperEl("p", "ins-summary-text", list.summary.trim()));
+  const facts = [];
+  if (list.finishedAt)
+    facts.push(`From the analysis of ${new Date(list.finishedAt).toLocaleDateString(undefined, { day: "numeric", month: "long" })}`);
+  const n = (list.suggestions || []).length;
+  facts.push(`${n} open suggestion${n === 1 ? "" : "s"}`);
+  if (list.dropped) facts.push(`${list.dropped} unreadable suggestion${list.dropped === 1 ? "" : "s"} left out`);
+  box.appendChild(keeperEl("div", "ins-summary-facts", facts.join(" · ")));
+  return box;
+}
+
+function insightsEmptyEl(status, list) {
+  const text = status.running
+    ? "An analysis is running. Its suggestions appear here when the agent is done — usually within a few minutes."
+    : !status.lastRunAt && !(list && list.runId)
+      ? "No analysis yet. Analyze now reads your recent conversations and asks an agent what could save you time; it takes a few minutes."
+      : "Nothing open. Every suggestion of the last analysis was dismissed or acted on, or it found nothing worth suggesting. The next analysis looks again.";
+  return keeperEl("p", "ins-empty", text);
+}
+
+/// One suggestion: what it is, why, the evidence, and what to do with it.
+function insightCardEl(s, card) {
+  const el = keeperEl("div", `ins-card kind-${card.kind}`);
+  const top = keeperEl("div", "ins-card-top");
+  const kind = keeperEl("span", "ins-kind");
+  kind.appendChild(keeperEl("span", "ins-kind-glyph", card.glyph));
+  kind.appendChild(keeperEl("span", "", card.kindLabel));
+  top.appendChild(kind);
+  top.appendChild(keeperEl("span", `ins-conf ${card.confidence.id}`, card.confidence.label));
+  el.appendChild(top);
+  el.appendChild(keeperEl("h3", "ins-title", card.title));
+  if (card.why) el.appendChild(keeperEl("p", "ins-why", card.why));
+  const facts = keeperEl("div", "ins-facts");
+  const fact = (label, text) => {
+    const f = keeperEl("span", "ins-fact");
+    f.appendChild(keeperEl("b", "", label));
+    f.appendChild(keeperEl("span", "", text));
+    facts.appendChild(f);
+  };
+  if (card.evidence.line) fact("Seen", card.evidence.line);
+  if (card.saves) fact("Saves", card.saves);
+  if (facts.children.length) el.appendChild(facts);
+  if (card.evidence.examples.length) {
+    const ex = document.createElement("details");
+    ex.className = "ins-examples";
+    const sum = document.createElement("summary");
+    sum.textContent = card.evidence.about ? `What it saw — ${card.evidence.about}` : "What it saw";
+    ex.appendChild(sum);
+    const ul = keeperEl("ul");
+    for (const x of card.evidence.examples) ul.appendChild(keeperEl("li", "", x));
+    ex.appendChild(ul);
+    el.appendChild(ex);
+  }
+  el.appendChild(
+    card.action.problem
+      ? keeperEl("p", "ins-problem", `This one cannot be acted on: ${card.action.problem}. Dismiss it, or mark it done.`)
+      : keeperEl("p", "ins-does", card.action.does)
+  );
+  const acts = keeperEl("div", "ins-acts");
+  const go = keeperEl("button", "primary", card.action.label);
+  go.type = "button";
+  go.disabled = !!card.action.problem;
+  go.onclick = () => busyButton(go, () => insightsAct(s));
+  acts.appendChild(go);
+  if (card.copy) {
+    const copy = keeperEl("button", "ins-btn", "Copy");
+    copy.type = "button";
+    copy.title = "Copy the whole proposal as markdown";
+    copy.onclick = () => copyText(featureIssueText(s), "the proposal");
+    acts.appendChild(copy);
+  }
+  // The two that retire the card stay together, at the end, when the row wraps.
+  const retire = keeperEl("span", "ins-acts-end");
+  const done = keeperEl("button", "ins-btn", "Done already");
+  done.type = "button";
+  done.title = "You already have this, or did it yourself — it will not be suggested again";
+  done.onclick = () =>
+    busyButton(done, async () => {
+      if (await insightsOutcome(s, "done")) flashToast("Marked done — it will not be suggested again");
+    });
+  const dismiss = keeperEl("button", "ins-btn", "Dismiss…");
+  dismiss.type = "button";
+  dismiss.title = "Not useful — it will not be suggested again. You can say why; the next analysis reads it";
+  dismiss.onclick = () => busyButton(dismiss, () => insightsDismiss(s));
+  retire.append(done, dismiss);
+  acts.appendChild(retire);
+  el.appendChild(acts);
+  return el;
+}
+
+/// Start an analysis now. The button repaints as running once the busy
+/// lock lets go of it.
+async function runInsightsNow(btn) {
+  const started = await busyButton(btn, async () => {
+    try {
+      await invoke("insights_run", { cols: 120, rows: 40 });
+      return true;
+    } catch (e) {
+      uiAlert(`Could not start the analysis: ${e}`);
+      return false;
+    }
+  });
+  if (started) flashToast("Analysis started — Open session to watch it; the suggestions appear here when it is done");
+  await syncInsights(true);
+  pollInsights();
+}
+
+async function openInsightsSession() {
+  const sid = insightsRunSession(state.insightsStatus);
+  if (!sid) return;
+  await refreshSessions();
+  openSession(sid, "Insights", { home: ws() });
+}
+
+/// Record what became of a suggestion; it leaves the page at once.
+async function insightsOutcome(s, outcome, reason = null) {
+  try {
+    await invoke("insights_outcome", { identity: s.identity, outcome, reason });
+  } catch (e) {
+    uiAlert(`Insights: ${e}`);
+    return false;
+  }
+  const list = state.insightsList;
+  if (list) state.insightsList = { ...list, suggestions: (list.suggestions || []).filter((x) => x.identity !== s.identity) };
+  paintInsights();
+  return true;
+}
+
+async function insightsDismiss(s) {
+  const reason = await uiDialog({
+    message:
+      "Dismiss this suggestion? It will not come back. Saying why is optional — the next analysis reads it and suggests better.",
+    input: "",
+    okLabel: "Dismiss",
+  });
+  if (reason === null) return;
+  if (await insightsOutcome(s, "dismissed", reason.trim() || null)) flashToast("Dismissed — it will not be suggested again");
+}
+
+/// A card's primary action, by kind (docs/insights.md → Acting on a suggestion).
+function insightsAct(s) {
+  if (s.kind === "keeper") return insightsCreateKeeper(s);
+  if (s.kind === "workflow") return insightsCreateItem(s);
+  if (s.kind === "skill") return insightsInstallSkill(s);
+  if (s.kind === "instruction") return insightsAddInstruction(s);
+  if (s.kind === "clash-feature") return insightsProposeFeature(s);
+}
+
+/// The keeper editor, filled in; the suggestion is acted on once it is saved.
+async function insightsCreateKeeper(s) {
+  if (!state.keeperSettings) await loadKeepers();
+  if (!(state.keeperSettings && state.keeperSettings.enabled)) {
+    const pick = await uiChoice({
+      message: "Keepers are off",
+      detail:
+        "A keeper you create now would not wake until keepers are on. Turn them on and continue, or open the keepers settings first.",
+      choices: [
+        { label: "Keepers settings…", value: "page" },
+        { label: "Turn on and continue", value: "on", primary: true },
+      ],
+    });
+    if (pick === "page") return openKeepersTab();
+    if (pick !== "on") return;
+    await setKeeperSettings({ enabled: true });
+  }
+  await editKeeperFlow(insightsKeeperView(s), { onSaved: () => insightsOutcome(s, "acted") });
+}
+
+function insightsCreateItem(s) {
+  const d = s.workflow || {};
+  return newWorkflowFlow({
+    prefill: { title: d.title || s.title || "", description: d.description || "", repoPath: d.repo_path || d.repoPath || "" },
+    onCreated: () => insightsOutcome(s, "acted"),
+  });
+}
+
+/// The SKILL.md, rendered and as source, and the agent it is installed for.
+async function insightsInstallSkill(s) {
+  const draft = s.skill;
+  const harness = await keeperHarnessOptions().catch(() => null);
+  const choice = insightsAgentChoices(harness, state.insightsStatus && state.insightsStatus.agent);
+  let agent = choice.value;
+  const d = keeperDialog(`Install the skill “${draft.name}”`);
+  d.save.textContent = "Install";
+  if (draft.description) d.body.appendChild(keeperEl("p", "ins-dialog-lead", draft.description));
+  const where = keeperEl("p", "ins-dialog-note");
+  const sayWhere = () => {
+    const a = choice.items.find((x) => x.id === agent);
+    where.textContent = `Written to ${a ? a.label : agent}'s skills folder as ${draft.name}/SKILL.md. A skill of that name already there is never replaced: the install is refused.`;
+  };
+  keeperField(d.body, "Install for", keeperSegmented(choice.items, agent, (id) => ((agent = id), sayWhere())));
+  d.body.appendChild(where);
+  sayWhere();
+  const md = keeperEl("div", "wf-md ins-preview");
+  renderMarkdown(md, skillFrontmatter(draft.body).body);
+  const src = keeperEl("pre", "ins-preview ins-source hidden", draft.body);
+  const show = (id) => {
+    md.classList.toggle("hidden", id !== "read");
+    src.classList.toggle("hidden", id !== "src");
+  };
+  keeperField(d.body, "What it says", keeperSegmented([{ id: "read", label: "Preview" }, { id: "src", label: "SKILL.md source" }], "read", show));
+  d.body.append(md, src);
+  d.save.onclick = () =>
+    busyButton(d.save, async () => {
+      try {
+        const path = await invoke("insights_install_skill", { agent, name: draft.name, body: draft.body });
+        d.close();
+        flashToast(`Installed ${draft.name} — ${path}`);
+        insightsOutcome(s, "acted");
+      } catch (e) {
+        d.fail(`${e}`);
+      }
+    });
+}
+
+/// The line and the CLAUDE.md it goes into; confirming appends it.
+function insightsAddInstruction(s) {
+  const draft = s.instruction;
+  const form = { scope: draft.scope === "project" ? "project" : "user", project: draft.project || "", text: draft.text || "" };
+  const d = keeperDialog("Add an instruction for your agents");
+  d.save.textContent = "Append";
+  d.body.appendChild(
+    keeperEl("p", "ins-dialog-lead", "Your agents read CLAUDE.md at the start of every session, so this is something you will not have to say again.")
+  );
+  const text = document.createElement("textarea");
+  text.rows = 3;
+  text.className = "ins-instruction";
+  text.value = form.text;
+  text.oninput = () => (form.text = text.value);
+  keeperField(d.body, "The line", text, "appended as written — edit it here if you like");
+  const target = keeperEl("div", "ins-target");
+  const projSlot = keeperEl("div");
+  const sayTarget = () => {
+    projSlot.classList.toggle("hidden", form.scope !== "project");
+    const t = instructionTarget(form.scope, form.project);
+    target.replaceChildren(
+      ...(t ? [keeperEl("span", "", "Appends to"), keeperEl("code", "", t)] : [keeperEl("span", "", "Pick the project whose CLAUDE.md gets the line")])
+    );
+  };
+  keeperField(
+    d.body,
+    "Read by",
+    keeperSegmented(
+      [
+        { id: "user", label: "Every project", title: "~/.claude/CLAUDE.md — read in every session" },
+        { id: "project", label: "One project", title: "The project's CLAUDE.md — read in that project's sessions" },
+      ],
+      form.scope,
+      (id) => ((form.scope = id), sayTarget())
+    )
+  );
+  const projRow = keeperEl("div", "input-with-btn");
+  const proj = Object.assign(document.createElement("input"), { type: "text", value: form.project, placeholder: "the project's folder", spellcheck: false });
+  proj.oninput = () => ((form.project = proj.value), sayTarget());
+  const browse = keeperEl("button", "icon-btn");
+  browse.type = "button";
+  browse.title = "Choose a folder";
+  browse.innerHTML = svgIcon("folder", 14);
+  browse.onclick = async () => {
+    const picked = await pickDirectory(proj.value, "The project whose CLAUDE.md gets the line");
+    if (picked) {
+      proj.value = picked;
+      form.project = picked;
+      sayTarget();
+    }
+  };
+  projRow.append(proj, browse);
+  keeperField(projSlot, "Project", projRow);
+  d.body.append(projSlot, target);
+  sayTarget();
+  d.save.onclick = () =>
+    busyButton(d.save, async () => {
+      if (!form.text.trim()) return d.fail("The line is empty");
+      if (form.scope === "project" && !form.project.trim()) return d.fail("Pick the project whose CLAUDE.md gets the line");
+      try {
+        const path = await invoke("insights_add_instruction", {
+          scope: form.scope,
+          project: form.scope === "project" ? form.project.trim() : null,
+          text: form.text.trim(),
+        });
+        d.close();
+        flashToast(`Added to ${path}`);
+        insightsOutcome(s, "acted");
+      } catch (e) {
+        d.fail(`${e}`);
+      }
+    });
+}
+
+/// GitHub's new-issue form, filled in; you submit it there.
+function insightsProposeFeature(s) {
+  const url = featureIssueUrl(state.insightsStatus && state.insightsStatus.featureRepo, s);
+  if (!url) return uiAlert("clash's repository is not known here, so the issue form cannot be opened. Copy the proposal instead.");
+  openLink(url);
+  flashToast("The issue is filled in — review and submit it on GitHub, then mark this suggestion Done already");
 }
 
 // ── Machines ──────────────────────────────────────────────────────────
@@ -20494,6 +21044,7 @@ listen("session-attention", (event) => {
 // something else — the badge dropping on its own is not an answer to "did it
 // send?".
 listen("keepers-changed", () => syncKeepersView());
+listen("insights-changed", () => syncInsights(true));
 listen("prompt-delivered", (event) => {
   const { name, remaining, error } = event.payload;
   if (error) flashToast(`Follow-up to ${name} failed: ${error}`);
@@ -21327,6 +21878,11 @@ $("refresh-wf-btn").onclick = (e) => {
 $("inbox-btn").onclick = (e) => {
   e.stopPropagation();
   openInboxTab();
+};
+$("insights-btn").innerHTML = svgIcon("bulb", 13);
+$("insights-btn").onclick = (e) => {
+  e.stopPropagation();
+  openInsightsTab();
 };
 $("machines-btn").innerHTML = svgIcon("monitor", 13);
 $("machines-btn").onclick = (e) => {
@@ -22482,6 +23038,12 @@ function syncSidebarRail() {
   button("rail-view", svgIcon("inbox", 18) + badge(inbox.total, inbox.blocking > 0), "Inbox (⌘I)", () =>
     $("inbox-btn").click()
   );
+  button(
+    "rail-view" + (state.insightsNew ? " has-news" : ""),
+    svgIcon("bulb", 18),
+    state.insightsNew ? `Insights — ${state.insightsNew.count} new suggestions` : "Insights",
+    () => openInsightsTab()
+  );
   if (updateAvailable && !updateInstalled) {
     button("rail-view rail-update", svgIcon("download", 18), `clash v${updateAvailable} is available — install`, () =>
       startUpdateFlow()
@@ -23140,6 +23702,10 @@ function applyConfigChange(payload) {
     );
   }
   if (changed.includes("notifications.title_attention")) refreshSessions();
+  if (changed.some((k) => k.startsWith("insights."))) {
+    invoke("get_insights_settings").then(syncInsightsSettingsUi).catch(() => {});
+    syncInsights(true);
+  }
 
   if (payload && payload.refit && payload.refit.length) queueRefit();
   dlog(`config reloaded: ${changed.join(", ")}`);
@@ -23537,6 +24103,46 @@ $("set-jev-test").onclick = () =>
     }
   });
 invoke("get_jev_settings").then(syncJevSettingsUi).catch(() => {});
+
+/// `[insights]` (config.toml): Settings → Insights. The page and the inbox
+/// row follow every change (`setInsightsSettings` → `syncInsights`).
+function syncInsightsSettingsUi(cfg) {
+  state.insightsSettings = cfg;
+  $("set-insights-enabled").checked = !!cfg.enabled;
+  $("set-insights-days").value = String(cfg.days ?? 14);
+  const every = $("set-insights-every");
+  const current = cfg.everyDays ?? 7;
+  every.innerHTML = "";
+  for (const c of everyChoices(current)) every.appendChild(new Option(c.label, String(c.value)));
+  every.value = String(current);
+  $("set-insights-exclude").value = Array.isArray(cfg.exclude) ? cfg.exclude.join(", ") : cfg.exclude || "";
+  $("set-insights-agent").value = cfg.agent || "claude";
+  for (const id of ["set-insights-days", "set-insights-every", "set-insights-exclude", "set-insights-agent"])
+    $(id).closest(".setting-row").classList.toggle("setting-inactive", !cfg.enabled);
+}
+async function setInsightsSettings(patch) {
+  try {
+    syncInsightsSettingsUi(await invoke("set_insights_settings", patch));
+  } catch (e) {
+    uiAlert(`Insights: ${e}`);
+    invoke("get_insights_settings").then(syncInsightsSettingsUi).catch(() => {});
+  }
+  await syncInsights(true);
+}
+$("set-insights-enabled").addEventListener("change", () => setInsightsSettings({ enabled: $("set-insights-enabled").checked }));
+$("set-insights-days").addEventListener("change", () => {
+  const days = cleanDays($("set-insights-days").value);
+  if (days === null) {
+    uiAlert("Look back takes a whole number of days, from 3 to 60.");
+    $("set-insights-days").value = String((state.insightsSettings && state.insightsSettings.days) || 14);
+    return;
+  }
+  setInsightsSettings({ days });
+});
+$("set-insights-every").addEventListener("change", () => setInsightsSettings({ everyDays: Number($("set-insights-every").value) }));
+$("set-insights-exclude").addEventListener("change", () => setInsightsSettings({ exclude: $("set-insights-exclude").value.trim() }));
+$("set-insights-agent").addEventListener("change", () => setInsightsSettings({ agent: $("set-insights-agent").value }));
+invoke("get_insights_settings").then(syncInsightsSettingsUi).catch(() => {});
 
 /// Ask Jev about an open item when something it would read changed. The
 /// answers land in `jev.json`, whose write brings the item's tab back through
@@ -24663,6 +25269,7 @@ function restartSessionPoll() {
   // the list refresh is what drives them (wfScheduleRunDrives).
   await refreshWorkflows();
   syncKeepersView();
+  syncInsights();
   // First launch only: walk the window once the layout has settled. Skipping
   // or finishing persists the flag; Settings → clash → "Show the tour" reruns.
   if (!tourSeen) setTimeout(startGuiTour, 800);

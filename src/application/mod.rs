@@ -18,6 +18,10 @@ pub mod explorer;
 /// Same allowance as `workflow`: the GUI's keeper form offers these.
 #[allow(dead_code)]
 pub mod harness;
+/// Same allowance as `infrastructure::insights`: part of it serves only the
+/// GUI's commands.
+#[allow(dead_code)]
+pub mod insights;
 /// Same allowance as `workflow`: Jev advises the GUI's workflows in v1.
 #[allow(dead_code)]
 pub mod jev;

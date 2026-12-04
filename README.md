@@ -60,6 +60,11 @@ the terminal-native fallback, backed by the same core.
   onto each agent CLI. Stashed again once idle. They run in the desktop app or
   the TUI (`:keepers`).
   [docs/keepers.md](docs/keepers.md)
+- **Insights** — clash reads how you worked over the last days, finds what you
+  keep repeating, and an agent suggests the keeper, workflow item, skill or
+  CLAUDE.md line that would do it for you, each with its evidence and a ready
+  draft; nothing is created without your click (`clash insights`).
+  [docs/insights.md](docs/insights.md)
 - **Takeover of outside sessions** — `claude` processes started elsewhere show
   up as 🌿 Wild rows; one confirm moves their conversation under clash.
 - **Git worktrees** — start a session in an isolated worktree; diffs, PR
@@ -267,9 +272,10 @@ The agent side is five skills embedded in the binary and installed at startup:
 `clash-workflow` (the executor), `clash-plan-review`, `clash-pr-review` (the
 code reviewer, verdicts included, also usable on any PR with
 `/clash-pr-review`), `clash-explain` and `clash-drift-review` (plan vs
-changes). A sixth, `clash-keepers`, is for every session rather than
-workflows: sessions reach keepers through it (`clash keeper call <id> …`),
-and the keeper's reply comes back into the session.
+changes). Two more are not workflow skills: `clash-keepers`, through which
+any session reaches keepers (`clash keeper call <id> …`, the reply comes back
+into the session), and `clash-insights`, the analyst behind
+[Insights](docs/insights.md).
 
 The user guide is [docs/workflows-guide.md](docs/workflows-guide.md); the file
 contract the agents follow is [docs/workflows.md](docs/workflows.md).

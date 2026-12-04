@@ -59,6 +59,43 @@ enum Cmd {
         #[command(subcommand)]
         action: KeeperCmd,
     },
+    /// Insights: what you keep doing, and what would do it for you
+    Insights {
+        #[command(subcommand)]
+        action: InsightsCmd,
+    },
+}
+
+#[derive(Subcommand, Debug)]
+enum InsightsCmd {
+    /// Build the digest of your recent conversations and print it (no
+    /// agent, nothing written)
+    Digest {
+        /// Days of history (default: insights.days)
+        #[arg(long)]
+        days: Option<u32>,
+        /// Print the digest as JSON
+        #[arg(long)]
+        json: bool,
+    },
+    /// Build a run and start the analyst in this terminal
+    Run,
+    /// The suggestions still waiting for you
+    List {
+        /// Print JSON
+        #[arg(long)]
+        json: bool,
+    },
+    /// Close a suggestion for good (its id is `kind:key`, see `list`)
+    Dismiss {
+        id: String,
+        /// Why — the next run reads it
+        #[arg(long, default_value = "")]
+        reason: String,
+        /// It is already done another way
+        #[arg(long)]
+        done: bool,
+    },
 }
 
 #[derive(Subcommand, Debug)]
@@ -167,6 +204,9 @@ async fn main() -> Result<()> {
         }
         Some(Cmd::Keeper { action }) => {
             return run_keeper(action);
+        }
+        Some(Cmd::Insights { action }) => {
+            return run_insights(action);
         }
         None => {}
     }
@@ -321,6 +361,96 @@ fn run_keeper(action: KeeperCmd) -> Result<()> {
             } else {
                 println!("Called {name}. Its reply comes back to this session as a follow-up.");
             }
+        }
+    }
+    Ok(())
+}
+
+fn run_insights(action: InsightsCmd) -> Result<()> {
+    use application::insights as ins;
+    use infrastructure::insights as store;
+    let cfg = infrastructure::config::ConfigHandle::load().get();
+    let root = store::root();
+    let now = infrastructure::keepers::now_ms;
+    match action {
+        InsightsCmd::Digest { days, json } => {
+            let started = std::time::Instant::now();
+            let digest = store::digest(&cfg, days.unwrap_or(cfg.insights.days), now());
+            if json {
+                println!("{}", serde_json::to_string_pretty(&digest)?);
+            } else {
+                print!("{}", ins::summary_text(&digest));
+                eprintln!("(built in {:.1}s)", started.elapsed().as_secs_f64());
+            }
+        }
+        InsightsCmd::Run => {
+            let agent = domain::entities::AgentKind::parse(&cfg.insights.agent);
+            let run = store::start_run(&cfg, agent, now())?;
+            let dir = store::run_dir(&root, &run.id);
+            let launch = store::launch(&cfg, &root, &run);
+            // Registered so the GUI can reopen the analyst to discuss the run.
+            infrastructure::hooks::registry::register(
+                &run.session_id,
+                &format!("Insights {}", run.id),
+                &dir.to_string_lossy(),
+                None,
+                agent,
+                None,
+                &Default::default(),
+            );
+            println!("Run {} — the analyst starts in {}", run.id, dir.display());
+            let status = std::process::Command::new(&launch.bin)
+                .args(&launch.args)
+                .envs(&launch.env)
+                .current_dir(&dir)
+                .status();
+            if let Err(e) = &status {
+                eprintln!("could not start {}: {e}", launch.bin);
+            }
+            match store::finish_run(&root, &run.id, now())? {
+                Some(r) if r.status == ins::RunStatus::Finished => {
+                    let open = store::open(&root);
+                    let mine = open.iter().filter(|o| o.run == r.id).count();
+                    println!(
+                        "Run {} finished: {mine} new suggestion(s). See `clash insights list`.",
+                        r.id
+                    );
+                }
+                Some(r) => println!("Run {} failed: {}", r.id, r.note),
+                None => {}
+            }
+        }
+        InsightsCmd::List { json } => {
+            let open = store::open(&root);
+            if json {
+                println!("{}", serde_json::to_string_pretty(&open)?);
+            } else if open.is_empty() {
+                println!("No open suggestions.");
+            } else {
+                for o in &open {
+                    println!("{}\t{} — {}", o.id, o.suggestion.title, o.suggestion.why);
+                }
+            }
+        }
+        InsightsCmd::Dismiss { id, reason, done } => {
+            let kind = if done {
+                ins::OutcomeKind::Done
+            } else {
+                ins::OutcomeKind::Dismissed
+            };
+            let o = store::record_outcome(&root, &id, kind, &reason, now()).unwrap_or_else(|e| {
+                eprintln!("{e}");
+                std::process::exit(1);
+            });
+            println!(
+                "Closed {}{}.",
+                o.id,
+                if o.title.is_empty() {
+                    String::new()
+                } else {
+                    format!(" ({})", o.title)
+                }
+            );
         }
     }
     Ok(())

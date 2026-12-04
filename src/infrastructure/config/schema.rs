@@ -537,6 +537,41 @@ pub const PROPS: &[Prop] = &[
         "Minutes an idle keeper stays running before it is stashed; its next call resumes the \
          same conversation. 0 keeps keepers running.",
     ),
+    // ── [insights] ──────────────────────────────────────────────────
+    // docs/insights.md. Off by default: a run reads your transcripts and
+    // starts an agent session.
+    Prop::new(
+        "insights.enabled",
+        Kind::Bool,
+        Val::Bool(false),
+        "Insights: read how you worked over the last days, find what you repeat, and have an \
+         agent suggest a keeper, a workflow item, a skill or an instruction that would do it for \
+         you. Nothing is created without your click. See docs/insights.md.",
+    ),
+    Prop::new(
+        "insights.days",
+        Kind::Int { min: 3, max: 60 },
+        Val::Int(14),
+        "Days of conversations the miner reads.",
+    ),
+    Prop::new(
+        "insights.every_days",
+        Kind::Int { min: 0, max: 90 },
+        Val::Int(7),
+        "Start a run on its own every N days while the GUI runs; 0 runs only when asked.",
+    ),
+    Prop::new(
+        "insights.exclude",
+        Kind::Str,
+        Val::Str(""),
+        "Comma-separated path prefixes whose conversations are never read (`~` allowed).",
+    ),
+    Prop::new(
+        "insights.agent",
+        Kind::Enum(&["claude", "omp", "hermes"]),
+        Val::Str("claude"),
+        "Agent CLI that runs the analyst.",
+    ),
     // ── [workflows] ─────────────────────────────────────────────────
     Prop::new(
         "workflows.agent",

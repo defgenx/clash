@@ -42,6 +42,7 @@
     ciFailing: 4, // an open PR's build is red; nothing merges until it is fixed
     prComments: 5,
     waiting: 6, // turn finished, no question pending
+    suggestions: 7, // Insights has new suggestions; nothing is blocked on them
   };
 
   /// `Session.last_modified` is formatted local time at minute resolution
@@ -142,9 +143,25 @@
   /// The inbox, ordered. `sessions` and `workflows` are the frontend's own
   /// lists; `unread`/`wfUnread` are the Sets of keys with unseen attention
   /// events, surfaced as a dot rather than as ordering (an event you already
-  /// saw is not less urgent).
-  function attentionRows({ sessions, workflows, unread, wfUnread } = {}) {
+  /// saw is not less urgent). `insights` is insights.js `insightsNews`: one
+  /// row while a run's suggestions are unseen.
+  function attentionRows({ sessions, workflows, unread, wfUnread, insights } = {}) {
     const rows = [];
+    if (insights && insights.count > 0) {
+      const n = insights.count;
+      rows.push({
+        key: `insights:${insights.runId}`,
+        kind: "insights",
+        title: `${n} new suggestion${n === 1 ? "" : "s"} from Insights`,
+        context: "what clash noticed you keep doing",
+        status: "insights",
+        band: BAND.suggestions,
+        bands: [BAND.suggestions],
+        reasons: ["review them — nothing is created until you click"],
+        since: parseStamp(insights.finishedAt),
+        unread: false,
+      });
+    }
     for (const s of sessions || []) {
       const reason = sessionReason(s);
       if (!reason) continue;
@@ -212,6 +229,7 @@
     { id: "decisions", label: "Decisions", bands: [BAND.decision] },
     { id: "prs", label: "Pull requests", bands: [BAND.ciFailing, BAND.prComments] },
     { id: "turns", label: "Finished turns", bands: [BAND.waiting] },
+    { id: "suggestions", label: "Suggestions", bands: [BAND.suggestions] },
   ];
 
   function groupOf(row) {

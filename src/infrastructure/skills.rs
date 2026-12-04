@@ -88,6 +88,10 @@ pub const SKILLS: &[EmbeddedSkill] = &[
         name: "clash-keepers",
         content: include_str!("../../skills/clash-keepers/SKILL.md"),
     },
+    EmbeddedSkill {
+        name: "clash-insights",
+        content: include_str!("../../skills/clash-insights/SKILL.md"),
+    },
 ];
 
 /// Skills clash used to ship and no longer does. Removed when an update
@@ -1107,9 +1111,10 @@ mod tests {
     fn every_skill_links_tickets_through_the_kickoff_field() {
         // Every kickoff may carry `Ticket links:`; a skill without the rule
         // would ignore it, or guess a host when the field is absent.
-        // No kickoff starts `clash-keepers`, so no kickoff field reaches it.
-        const NO_KICKOFF: &[&str] = &["clash-keepers"];
-        for skill in SKILLS.iter().filter(|s| !NO_KICKOFF.contains(&s.name)) {
+        // No kickoff starts `clash-keepers`, and the insights kickoff names
+        // no ticket, so the field reaches neither.
+        const NO_TICKETS: &[&str] = &["clash-keepers", "clash-insights"];
+        for skill in SKILLS.iter().filter(|s| !NO_TICKETS.contains(&s.name)) {
             let content = skill.render(AgentKind::Claude);
             assert!(
                 content.contains("## Linking tickets")

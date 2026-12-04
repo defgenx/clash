@@ -1,0 +1,383 @@
+// node --test gui/tests/ — smoke-render the Insights page and its actions
+// against a stub DOM: the real app.js bodies, so a name that is not in scope
+// fails here rather than at click time in a webview with no console.
+const { test } = require("node:test");
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const path = require("node:path");
+const vm = require("node:vm");
+const { extractFunction, stubEl, descendants } = require("./extract-fn.js");
+
+const APP = fs.readFileSync(path.join(__dirname, "..", "dist", "app.js"), "utf8");
+const MODEL = fs.readFileSync(path.join(__dirname, "..", "dist", "insights.js"), "utf8");
+
+/// Every function of the Insights section, plus the helpers it borrows.
+const FUNCTIONS = [
+  "loadInsights",
+  "paintInsights",
+  "syncInsights",
+  "markInsightsSeen",
+  "openInsightsTab",
+  "pollInsights",
+  "buildInsightsShell",
+  "renderInsights",
+  "insightsOffEl",
+  "insightsSummaryEl",
+  "insightsEmptyEl",
+  "insightCardEl",
+  "runInsightsNow",
+  "openInsightsSession",
+  "insightsOutcome",
+  "insightsDismiss",
+  "insightsAct",
+  "insightsCreateKeeper",
+  "insightsCreateItem",
+  "insightsInstallSkill",
+  "insightsAddInstruction",
+  "insightsProposeFeature",
+];
+const HELPERS = ["keeperEl", "keeperDialog", "keeperField", "keeperSegmented", "skillFrontmatter", "syncInsightsSettingsUi", "setInsightsSettings"];
+
+const DAY = 86400000;
+const NOW = Date.now();
+const STATUS = {
+  enabled: true,
+  agent: "claude",
+  running: null,
+  lastRunAt: NOW - 3 * DAY,
+  nextRunAt: NOW + 4 * DAY,
+  lastError: null,
+  featureRepo: "clash-org/clash",
+  runs: [{ runId: "r2", status: "done", startedAt: NOW - 3 * DAY, suggestions: 5, sessionId: "an-1" }],
+};
+const ev = (count, days, signal) => ({ signal, count, days, examples: ["bump the deps and open a PR", "update dependencies again"] });
+const SUGGESTIONS = [
+  {
+    identity: "keeper:dep-bump",
+    key: "dep-bump",
+    kind: "keeper",
+    title: "A keeper that bumps dependencies on Mondays",
+    why: "You asked for dependency updates 7 times in 2 weeks, always on Monday morning.",
+    evidence: ev(7, 2, "repeated:12"),
+    saves: "about 15 minutes a week",
+    confidence: "high",
+    runId: "r2",
+    keeper: { name: "Dependency bumper", about: "", autonomy: "edits", skill: "", wakes: [{ on: { kind: "daily", at: "09:00", days: [1] }, prompt: "Bump the dependencies and open a draft PR.", skill: "" }] },
+  },
+  {
+    identity: "workflow:flaky-login",
+    key: "flaky-login",
+    kind: "workflow",
+    title: "Fix the flaky login test",
+    why: "You re-ran the login test by hand in 5 sessions this week.",
+    evidence: ev(5, 4, "command:3"),
+    saves: "a re-run a day",
+    confidence: "medium",
+    runId: "r2",
+    workflow: { title: "Fix the flaky login test", description: "It fails about one run in five.", repo_path: "/w/app" },
+  },
+  {
+    identity: "skill:release-notes",
+    key: "release-notes",
+    kind: "skill",
+    title: "A skill that drafts release notes",
+    why: "You wrote the same release-notes prompt 4 times.",
+    evidence: ev(4, 4, "repeated:2"),
+    saves: "10 minutes a release",
+    confidence: "high",
+    runId: "r2",
+    skill: { name: "release-notes", description: "Draft release notes from merged PRs", body: "---\nname: release-notes\ndescription: Draft release notes\n---\n# Release notes\n\nRead the merged PRs." },
+  },
+  {
+    identity: "instruction:fmt-first",
+    key: "fmt-first",
+    kind: "instruction",
+    title: "Tell agents to run cargo fmt before committing",
+    why: "You reminded agents to format 6 times.",
+    evidence: ev(6, 5, "restated:1"),
+    saves: "one reminder a day",
+    confidence: "low",
+    runId: "r2",
+    instruction: { text: "Run cargo fmt before every commit.", scope: "user" },
+  },
+  {
+    identity: "clash-feature:stash-all",
+    key: "stash-all",
+    kind: "clash-feature",
+    title: "Stash every idle session at once",
+    why: "You stashed sessions one by one 9 times.",
+    evidence: ev(9, 3, "clash:1"),
+    saves: "a minute a day",
+    confidence: "medium",
+    runId: "r2",
+    feature: { title: "Stash all idle sessions", problem: "Stashing is one session at a time.", proposal: "A Stash idle button on the section header." },
+  },
+];
+const LIST = { runId: "r2", finishedAt: NOW - 3 * DAY, summary: "You work across two repositories, mostly in the morning.", dropped: 1, suggestions: SUGGESTIONS };
+const HARNESS = [
+  { agent: "claude", label: "Claude Code", installed: true },
+  { agent: "omp", label: "OMP", installed: true },
+  { agent: "hermes", label: "Hermes", installed: false },
+];
+
+function sandboxFor({ status = STATUS, list = LIST, keepersOn = true, dialog = null, choice = null } = {}) {
+  const win = {};
+  vm.runInNewContext(MODEL, { window: win });
+  const calls = [];
+  const seen = { keeperFlow: null, itemFlow: null, links: [], copies: [], toasts: [], timers: [], opened: [], alerts: [], settings: [] };
+  const els = {};
+  const sandbox = {
+    ...win,
+    state: { open: new Map(), sessions: [], insightsStatus: null, insightsList: null, insightsSettings: { enabled: true, days: 14 }, keeperSettings: { enabled: keepersOn } },
+    insightsSeenRun: "",
+    insightsLoading: null,
+    insightsTimer: null,
+    document: { createElement: (tag) => stubEl(tag), body: stubEl(), hidden: false },
+    $: (id) => {
+      if (!els[id]) {
+        els[id] = stubEl(id === "set-insights-every" ? "select" : "input");
+        els[id].closest = () => stubEl();
+      }
+      return els[id];
+    },
+    Option: function (label, value) {
+      this.textContent = label;
+      this.value = value;
+    },
+    svgIcon: () => "<svg/>",
+    busyButton: async (_b, fn) => fn(),
+    hideBrowserWebviews: () => {},
+    fitAll: () => {},
+    wireBackdropDismiss: () => {},
+    renderMarkdown: (e, md) => (e.textContent = md),
+    uiDialog: async () => dialog,
+    uiChoice: async () => choice,
+    uiAlert: (m) => seen.alerts.push(m),
+    flashToast: (m) => seen.toasts.push(m),
+    copyText: (text, kind) => seen.copies.push([text, kind]),
+    openLink: (url) => seen.links.push(url),
+    openSettings: (tab) => seen.settings.push(tab),
+    saveWorkspaces: () => {},
+    syncInbox: () => {},
+    setTimeout: (fn, ms) => (seen.timers.push(ms), seen.timers.length),
+    clearTimeout: () => {},
+    openViewTab: (key, name, build) => {
+      if (!sandbox.state.open.has(key)) {
+        const el = stubEl();
+        el.isConnected = true;
+        sandbox.state.open.set(key, { kind: "view", el, name });
+      }
+      build(sandbox.state.open.get(key).el);
+    },
+    editKeeperFlow: async (view, opts) => (seen.keeperFlow = { view, opts }),
+    newWorkflowFlow: async (opts) => (seen.itemFlow = opts),
+    setKeeperSettings: async (patch) => (sandbox.state.keeperSettings = { ...sandbox.state.keeperSettings, ...patch }),
+    loadKeepers: async () => {},
+    openKeepersTab: () => seen.opened.push("keepers"),
+    keeperHarnessOptions: async () => HARNESS,
+    pickDirectory: async () => "/w/app",
+    openSession: (sid, label, opts) => seen.opened.push([sid, label, opts]),
+    refreshSessions: async () => {},
+    ws: () => ({ name: "main" }),
+    invoke: async (cmd, args) => {
+      calls.push([cmd, args]);
+      if (cmd === "insights_status") return status;
+      if (cmd === "insights_list") return list;
+      if (cmd === "insights_run") return { runId: "r3", sessionId: "an-2" };
+      if (cmd === "insights_install_skill") return `/Users/me/.claude/skills/${args.name}/SKILL.md`;
+      if (cmd === "insights_add_instruction") return "/Users/me/.claude/CLAUDE.md";
+      if (cmd === "set_insights_settings") return { enabled: true, days: 14, everyDays: 7, exclude: "", agent: "claude", ...args };
+      if (cmd === "get_insights_settings") return { enabled: true, days: 14, everyDays: 7, exclude: "", agent: "claude" };
+      return null;
+    },
+  };
+  vm.createContext(sandbox);
+  for (const fn of [...FUNCTIONS, ...HELPERS]) vm.runInContext(extractFunction(APP, fn), sandbox);
+  return { sb: sandbox, calls, seen, els };
+}
+
+const texts = (root) => descendants(root).map((e) => e.textContent).filter(Boolean);
+const button = (root, label) => descendants(root).find((e) => e.tagName === "BUTTON" && e.textContent === label);
+const cardOf = (root, title) =>
+  descendants(root).find((e) => (e.className || "").startsWith("ins-card ") && descendants(e).some((x) => x.textContent === title));
+const page = (sb) => sb.state.open.get("view:insights").el;
+
+async function openPage(opts) {
+  const ctx = sandboxFor(opts);
+  ctx.sb.openInsightsTab();
+  await ctx.sb.insightsLoading;
+  await new Promise((r) => setImmediate(r));
+  return ctx;
+}
+
+test("FUNCTIONS covers every function of the Insights section", () => {
+  const start = APP.indexOf("// ── Insights ──");
+  const end = APP.indexOf("// ── Machines ──");
+  assert.ok(start > 0 && end > start, "the section markers exist");
+  const declared = [...APP.slice(start, end).matchAll(/^(?:async )?function (\w+)\(/gm)].map((m) => m[1]);
+  for (const name of declared) assert.ok(FUNCTIONS.includes(name), `${name} is not smoke-tested`);
+});
+
+test("the page shows the summary, the status line and one card per suggestion", async () => {
+  const { sb, calls } = await openPage();
+  const root = page(sb);
+  const t = texts(root);
+  assert.ok(calls.some(([c]) => c === "insights_status") && calls.some(([c]) => c === "insights_list"));
+  for (const want of ["Insights", "Open session", "Settings…", "Analyze now", "HOW YOU WORK", "You work across two repositories, mostly in the morning."])
+    assert.ok(t.includes(want), want);
+  assert.ok(t.some((x) => x.startsWith("Last analysis 3 days ago")), "the status line");
+  assert.ok(t.some((x) => x.includes("1 unreadable suggestion left out")), "dropped entries are said");
+  for (const label of ["Create keeper…", "Create item…", "Install skill…", "Add to CLAUDE.md…", "Propose to clash…"])
+    assert.ok(button(root, label), label);
+  assert.equal(descendants(root).filter((e) => e.tagName === "BUTTON" && e.textContent === "Dismiss…").length, 5);
+  assert.equal(descendants(root).filter((e) => e.tagName === "BUTTON" && e.textContent === "Done already").length, 5);
+  assert.ok(button(root, "Copy"), "the clash idea can be copied");
+  assert.ok(t.includes("Clear patterns") && t.includes("Likely patterns") && t.includes("Weaker signals"), "grouped by confidence");
+  const keeper = cardOf(root, "A keeper that bumps dependencies on Mondays");
+  assert.ok(texts(keeper).includes("High confidence") && texts(keeper).includes("7 times on 2 days"));
+  assert.ok(descendants(keeper).some((e) => e.tagName === "DETAILS"), "the examples fold away");
+  const before = descendants(root).length;
+  sb.renderInsights(root);
+  assert.equal(descendants(root).length, before, "unchanged data: the repaint writes nothing");
+});
+
+test("Insights off explains itself and turns on through the settings path", async () => {
+  const { sb, calls } = await openPage({ status: { ...STATUS, enabled: false }, list: { ...LIST, suggestions: [] } });
+  const root = page(sb);
+  assert.ok(texts(root).includes("Insights is off"));
+  assert.equal(button(root, "Analyze now").disabled, true);
+  await button(root, "Turn on Insights").onclick();
+  assert.ok(calls.some(([c, a]) => c === "set_insights_settings" && a.enabled === true));
+});
+
+test("a running analysis disables Analyze now and offers its session", async () => {
+  const running = { ...STATUS, running: { runId: "r3", sessionId: "an-2", startedAt: NOW - 120000 } };
+  const { sb, seen } = await openPage({ status: running, list: { ...LIST, runId: "r2" } });
+  const root = page(sb);
+  const run = button(root, "Analyzing…");
+  assert.ok(run && run.disabled, "the button says what is happening");
+  assert.ok(texts(root).some((x) => x.startsWith("Analyzing — started 2 min ago")));
+  assert.equal(seen.timers.at(-1), 5000, "polled faster while it runs");
+  await button(root, "Open session").onclick();
+  assert.deepEqual(JSON.parse(JSON.stringify(seen.opened.at(-1))), ["an-2", "Insights", { home: { name: "main" } }]);
+});
+
+test("Analyze now starts a run and polls", async () => {
+  const { sb, calls, seen } = await openPage();
+  await sb.runInsightsNow(button(page(sb), "Analyze now"));
+  assert.ok(calls.some(([c, a]) => c === "insights_run" && a.cols === 120 && a.rows === 40));
+  assert.ok(seen.toasts.some((m) => m.startsWith("Analysis started")));
+});
+
+test("a keeper suggestion opens the editor filled in and is acted on once saved", async () => {
+  const { sb, calls, seen } = await openPage();
+  await button(cardOf(page(sb), "A keeper that bumps dependencies on Mondays"), "Create keeper…").onclick();
+  const { view, opts } = seen.keeperFlow;
+  assert.equal(view.keeper.id, "", "a new keeper");
+  assert.equal(view.keeper.name, "Dependency bumper");
+  assert.equal(view.keeper.wakes[0].on.days[0], "mon");
+  assert.ok(!calls.some(([c]) => c === "insights_outcome"), "nothing is recorded before the save");
+  await opts.onSaved({ id: "dependency-bumper" });
+  assert.ok(calls.some(([c, a]) => c === "insights_outcome" && a.identity === "keeper:dep-bump" && a.outcome === "acted"));
+  assert.ok(!sb.state.insightsList.suggestions.some((s) => s.identity === "keeper:dep-bump"), "the card leaves the page");
+});
+
+test("with keepers off, a keeper suggestion asks first", async () => {
+  const { sb, seen } = await openPage({ keepersOn: false, choice: "page" });
+  await sb.insightsAct(SUGGESTIONS[0]);
+  assert.equal(seen.keeperFlow, null, "the editor waits");
+  assert.ok(seen.opened.includes("keepers"));
+  const on = await openPage({ keepersOn: false, choice: "on" });
+  await on.sb.insightsAct(SUGGESTIONS[0]);
+  assert.equal(on.sb.state.keeperSettings.enabled, true);
+  assert.ok(on.seen.keeperFlow, "then the editor opens");
+});
+
+test("a workflow suggestion opens the new-item dialog filled in", async () => {
+  const { sb, calls, seen } = await openPage();
+  await sb.insightsAct(SUGGESTIONS[1]);
+  assert.deepEqual(JSON.parse(JSON.stringify(seen.itemFlow.prefill)), { title: "Fix the flaky login test", description: "It fails about one run in five.", repoPath: "/w/app" });
+  await seen.itemFlow.onCreated({ slug: "fix-the-flaky-login-test" });
+  assert.ok(calls.some(([c, a]) => c === "insights_outcome" && a.identity === "workflow:flaky-login" && a.outcome === "acted"));
+});
+
+test("a skill suggestion previews the SKILL.md and installs it for the chosen agent", async () => {
+  const { sb, calls, seen } = await openPage();
+  await sb.insightsAct(SUGGESTIONS[2]);
+  const dialog = sb.document.body.children.at(-1);
+  const t = texts(dialog);
+  assert.ok(t.includes("Install the skill “release-notes”"));
+  assert.ok(t.includes("Preview") && t.includes("SKILL.md source"));
+  assert.equal(button(dialog, "Hermes").disabled, true, "an agent that is not installed is offered disabled");
+  assert.ok(t.some((x) => x.startsWith("Written to Claude Code's skills folder")));
+  button(dialog, "OMP").onclick();
+  assert.ok(texts(dialog).some((x) => x.startsWith("Written to OMP's skills folder")), "the note follows the pick");
+  await button(dialog, "Install").onclick();
+  const [, args] = calls.find(([c]) => c === "insights_install_skill");
+  assert.deepEqual({ ...args }, { agent: "omp", name: "release-notes", body: SUGGESTIONS[2].skill.body });
+  assert.ok(seen.toasts.some((m) => m.includes("/release-notes/SKILL.md")));
+  assert.ok(calls.some(([c, a]) => c === "insights_outcome" && a.outcome === "acted"));
+});
+
+test("an instruction suggestion shows its target and appends on confirm", async () => {
+  const { sb, calls } = await openPage();
+  await sb.insightsAct(SUGGESTIONS[3]);
+  const dialog = sb.document.body.children.at(-1);
+  assert.ok(texts(dialog).includes("Appends to") && texts(dialog).includes("~/.claude/CLAUDE.md"), "the target is named");
+  await button(dialog, "Append").onclick();
+  const [, args] = calls.find(([c]) => c === "insights_add_instruction");
+  assert.deepEqual({ ...args }, { scope: "user", project: null, text: "Run cargo fmt before every commit." });
+  // One project: the target follows the folder, and an empty one is refused.
+  await sb.insightsAct({ ...SUGGESTIONS[3], instruction: { text: "x", scope: "project" } });
+  const second = sb.document.body.children.at(-1);
+  assert.ok(texts(second).includes("Pick the project whose CLAUDE.md gets the line"));
+  await button(second, "Append").onclick();
+  assert.equal(calls.filter(([c]) => c === "insights_add_instruction").length, 1, "nothing appended without a project");
+});
+
+test("a clash idea opens the filled-in issue form, and can be copied", async () => {
+  const { sb, seen } = await openPage();
+  const card = cardOf(page(sb), "Stash every idle session at once");
+  await button(card, "Propose to clash…").onclick();
+  assert.ok(seen.links[0].startsWith("https://github.com/clash-org/clash/issues/new?"));
+  button(card, "Copy").onclick();
+  assert.ok(seen.copies[0][0].includes("Stash all idle sessions"));
+});
+
+test("Dismiss records the reason; cancelling records nothing; Done already is one click", async () => {
+  const cancelled = await openPage({ dialog: null });
+  await cancelled.sb.insightsDismiss(SUGGESTIONS[1]);
+  assert.ok(!cancelled.calls.some(([c]) => c === "insights_outcome"));
+  const { sb, calls } = await openPage({ dialog: "  we already have a test owner  " });
+  await button(cardOf(page(sb), "Fix the flaky login test"), "Dismiss…").onclick();
+  const [, args] = calls.find(([c]) => c === "insights_outcome");
+  assert.deepEqual({ ...args }, { identity: "workflow:flaky-login", outcome: "dismissed", reason: "we already have a test owner" });
+  await button(cardOf(page(sb), "Stash every idle session at once"), "Done already").onclick();
+  assert.ok(calls.some(([c, a]) => c === "insights_outcome" && a.identity === "clash-feature:stash-all" && a.outcome === "done" && a.reason === null));
+});
+
+test("new suggestions stay news until the page has shown them", async () => {
+  const { sb } = sandboxFor();
+  await sb.loadInsights(true);
+  sb.paintInsights();
+  assert.equal(sb.state.insightsNew.count, 5);
+  sb.openInsightsTab();
+  await sb.insightsLoading;
+  await new Promise((r) => setImmediate(r));
+  assert.equal(sb.insightsSeenRun, "r2");
+  assert.equal(sb.state.insightsNew, null);
+});
+
+test("Settings → Insights fills in, and a change reaches the page", async () => {
+  const { sb, els, calls, seen } = sandboxFor();
+  sb.syncInsightsSettingsUi({ enabled: true, days: 21, everyDays: 10, exclude: "~/personal", agent: "omp" });
+  assert.equal(els["set-insights-days"].value, "21");
+  assert.equal(els["set-insights-every"].value, "10");
+  assert.ok(els["set-insights-every"].children.some((o) => o.textContent === "Every 10 days"), "a stored value off the presets is kept");
+  assert.equal(els["set-insights-exclude"].value, "~/personal");
+  assert.equal(els["set-insights-agent"].value, "omp");
+  await sb.setInsightsSettings({ everyDays: 0 });
+  assert.ok(calls.some(([c, a]) => c === "set_insights_settings" && a.everyDays === 0));
+  assert.ok(calls.some(([c]) => c === "insights_status"), "the page follows the change");
+  assert.equal(seen.alerts.length, 0);
+});

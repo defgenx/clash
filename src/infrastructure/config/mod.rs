@@ -325,6 +325,30 @@ impl Default for Keepers {
     }
 }
 
+/// `[insights]` — what you keep doing, and what would do it for you
+/// (`docs/insights.md`).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Insights {
+    pub enabled: bool,
+    pub days: u32,
+    pub every_days: u32,
+    pub exclude: String,
+    pub agent: String,
+}
+
+impl Default for Insights {
+    fn default() -> Self {
+        Self {
+            enabled: default_bool("insights.enabled"),
+            days: default_int("insights.days") as u32,
+            every_days: default_int("insights.every_days") as u32,
+            exclude: default_str("insights.exclude"),
+            agent: default_str("insights.agent"),
+        }
+    }
+}
+
 /// `[trackers]` — the ticket systems (see `application::trackers`).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -493,6 +517,7 @@ pub struct Config {
     pub trackers: Trackers,
     pub jev: Jev,
     pub keepers: Keepers,
+    pub insights: Insights,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub ides: Vec<IdeEntry>,
 }
@@ -511,6 +536,7 @@ impl Default for Config {
             trackers: Trackers::default(),
             jev: Jev::default(),
             keepers: Keepers::default(),
+            insights: Insights::default(),
             ides: Vec::new(),
         }
     }
