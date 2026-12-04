@@ -9269,11 +9269,41 @@ async function keeperHarnessOptions() {
   return keeperHarness;
 }
 
-async function newKeeperFlow() {
-  const pick = await uiChoice({
-    message: "New keeper — start from",
-    choices: KEEPER_TEMPLATES.map((t) => ({ value: t.id, label: t.label, title: t.detail })),
+/// The new-keeper template picker: a card per template; resolves its id, or null.
+function pickKeeperTemplate() {
+  return new Promise((resolve) => {
+    const d = keeperDialog("New keeper", false);
+    d.box.classList.add("keeper-picker");
+    d.save.remove();
+    d.body.appendChild(keeperEl("p", "keeper-picker-intro", "Start from a template — every part of it can be changed in the next step."));
+    const grid = keeperEl("div", "keeper-tpl-grid");
+    let done = false;
+    const finish = (id) => {
+      if (done) return;
+      done = true;
+      d.close();
+      resolve(id);
+    };
+    for (const c of keeperTemplateCards()) {
+      const b = keeperEl("button", "keeper-tpl");
+      b.type = "button";
+      b.appendChild(keeperEl("span", "keeper-tpl-glyph", c.glyph));
+      const text = keeperEl("span", "keeper-tpl-text");
+      const head = keeperEl("span", "keeper-tpl-name", c.label);
+      if (c.autonomy) head.appendChild(keeperEl("span", "keeper-tpl-level", c.autonomy));
+      text.append(head, keeperEl("span", "keeper-tpl-detail", c.detail));
+      b.appendChild(text);
+      b.onclick = () => finish(c.id);
+      grid.appendChild(b);
+    }
+    d.body.appendChild(grid);
+    d.onClose(() => finish(null));
+    setTimeout(() => grid.firstChild && grid.firstChild.focus(), 0);
   });
+}
+
+async function newKeeperFlow() {
+  const pick = await pickKeeperTemplate();
   if (!pick) return;
   const t = KEEPER_TEMPLATES.find((x) => x.id === pick);
   editKeeperFlow({
@@ -9314,22 +9344,26 @@ function keeperDialog(titleText, wide = true) {
   const backdrop = document.createElement("div");
   backdrop.className = "dialog-backdrop";
   const box = keeperEl("div", "dialog-box keeper-dialog" + (wide ? " wide" : ""));
-  box.appendChild(keeperEl("p", "keeper-dialog-title", titleText));
+  box.appendChild(keeperEl("h3", "keeper-dialog-title", titleText));
   const body = keeperEl("div", "keeper-dialog-body");
   box.appendChild(body);
+  // The footer stays put while the body scrolls, so Save is never off-screen.
+  const foot = keeperEl("div", "keeper-dialog-foot");
   const err = keeperEl("p", "keeper-error hidden");
-  box.appendChild(err);
   const actions = keeperEl("div", "modal-actions");
   const cancel = keeperEl("button", "", "Cancel");
   const save = keeperEl("button", "primary", "Save");
   actions.append(cancel, save);
-  box.appendChild(actions);
+  foot.append(err, actions);
+  box.appendChild(foot);
   backdrop.appendChild(box);
   hideBrowserWebviews();
   document.body.appendChild(backdrop);
+  const onClosed = [];
   const close = () => {
     backdrop.remove();
     fitAll();
+    for (const f of onClosed) f();
   };
   cancel.onclick = close;
   wireBackdropDismiss(backdrop, close);
@@ -9341,7 +9375,7 @@ function keeperDialog(titleText, wide = true) {
     err.textContent = msg;
     err.classList.remove("hidden");
   };
-  return { box, body, actions, save, close, fail };
+  return { box, body, actions, save, close, fail, onClose: (f) => onClosed.push(f) };
 }
 
 function keeperSection(parent, title, hint) {
@@ -9520,9 +9554,9 @@ async function editKeeperFlow(view, opts = {}) {
     Object.assign(document.createElement("input"), { type: "text", value: form.about, maxLength: 200, placeholder: "what it is for — sessions read this before calling it", spellcheck: true })
   );
   about.oninput = () => (form.about = about.value);
-  const accepts = keeperEl("span", "keeper-days");
+  const accepts = keeperEl("div", "keeper-seg multi");
   for (const a of KEEPER_ACCEPTS) {
-    const b = keeperEl("button", "keeper-day" + (form.accepts.includes(a.id) ? " on" : ""), a.label);
+    const b = keeperEl("button", "keeper-seg-btn" + (form.accepts.includes(a.id) ? " on" : ""), a.label);
     b.type = "button";
     b.title = a.detail;
     b.onclick = () => {
@@ -9581,7 +9615,7 @@ async function editKeeperFlow(view, opts = {}) {
     );
   };
   paintWakes();
-  const addWake = keeperEl("button", "", "＋ Add a wake");
+  const addWake = keeperEl("button", "keeper-add-wake", "＋ Add a wake");
   addWake.type = "button";
   addWake.onclick = () => {
     drafts.push(wakeDraft(null));
@@ -9807,16 +9841,20 @@ function wakeEditor(d, remove, repaint, settings = {}) {
   on.title = "On / off";
   on.innerHTML = `<input type="checkbox" ${d.enabled ? "checked" : ""}/><span class="keeper-switch-track"></span>`;
   on.querySelector("input").onchange = (e) => (d.enabled = e.target.checked);
-  line.appendChild(on);
+  // The switch and × sit apart from the fields, so a wrapping line never strands them.
+  const tools = keeperEl("div", "keeper-wake-tools");
+  tools.appendChild(on);
   if (remove) {
     const x = keeperEl("button", "icon-btn mini danger");
     x.type = "button";
     x.innerHTML = svgIcon("x", 12);
     x.title = "Remove this wake";
     x.onclick = remove;
-    line.appendChild(x);
+    tools.appendChild(x);
   }
-  row.appendChild(line);
+  const head = keeperEl("div", "keeper-wake-head");
+  head.append(line, tools);
+  row.appendChild(head);
   if (d.kind === "slack")
     row.appendChild(
       keeperEl(
@@ -23164,11 +23202,14 @@ $("set-jev-threshold").addEventListener("change", () => {
 $("set-jev-test").onclick = () =>
   busyButton($("set-jev-test"), async () => {
     const out = $("set-jev-status");
+    out.className = "setting-test-status";
     out.textContent = "asking…";
     try {
       out.textContent = `✓ ${await invoke("test_jev")}`;
+      out.classList.add("ok");
     } catch (e) {
       out.textContent = `✕ ${e}`;
+      out.classList.add("fail");
     }
   });
 invoke("get_jev_settings").then(syncJevSettingsUi).catch(() => {});

@@ -2246,6 +2246,7 @@ button.busy:disabled { opacity: 1; }
   cursor: pointer;
 }
 .modal-actions button.primary { background: var(--grad-accent); color: var(--on-accent); border-color: var(--accent); font-weight: 600; }
+.modal-actions button:focus-visible { outline: 2px solid color-mix(in srgb, var(--accent) 70%, transparent); outline-offset: 1px; }
 .modal-actions button.danger-primary { background: var(--red); color: var(--on-accent); border-color: var(--red); font-weight: 600; }
 .error { color: var(--red); font-size: 12px; margin-top: 8px; }
 
@@ -5537,7 +5538,6 @@ button.keeper-pill.btn:hover { border-color: var(--accent); color: var(--accent)
 .keeper-wire-add,
 .keepers-side-empty button,
 .keeper-hook button,
-.keeper-dialog-body > .keeper-form-section > button,
 .keeper-dialog .modal-actions button.danger {
   font-size: 12px;
   padding: 4px 11px;
@@ -5554,8 +5554,7 @@ button.keeper-pill.btn:hover { border-color: var(--accent); color: var(--accent)
 .keeper-proposal button:hover,
 .keeper-call > button:not(.icon-btn):hover,
 .keeper-wire-add:hover,
-.keeper-hook button:hover,
-.keeper-dialog-body > .keeper-form-section > button:hover { background: var(--bg-hover); border-color: var(--fg-dim); }
+.keeper-hook button:hover { background: var(--bg-hover); border-color: var(--fg-dim); }
 .keeper-acts button:disabled { opacity: 0.45; cursor: default; }
 .keeper-acts button.primary,
 .keepers-side-empty button.primary { background: var(--grad-accent); border-color: var(--accent); color: var(--on-accent); font-weight: 600; }
@@ -5809,40 +5808,154 @@ button.keeper-file-tab.active { border-color: var(--border); background: var(--b
 }
 .keeper-hook .hint { flex: 1 1 260px; min-width: 0; overflow-wrap: anywhere; font-family: var(--mono, monospace); }
 
-/* Editor */
-.dialog-box.keeper-dialog { width: 560px; max-height: 88vh; overflow-y: auto; }
-.dialog-box.keeper-dialog.wide { width: 680px; }
-.keeper-dialog-title { font-weight: 650; font-size: 14px; }
-.keeper-dialog-body { display: flex; flex-direction: column; gap: 14px; }
-.keeper-form-section { display: flex; flex-direction: column; gap: 8px; padding-top: 10px; border-top: 1px solid var(--border); }
-.keeper-form-head { display: flex; align-items: baseline; gap: 10px; }
-.keeper-form-head b { font-size: 12.5px; }
-.keeper-field { display: grid; grid-template-columns: 110px 1fr; align-items: center; gap: 4px 10px; font-size: 12px; color: var(--fg-dim); }
-.keeper-field-hint { grid-column: 2; font-size: 11px; }
-.dialog-box .keeper-field input[type="text"] { margin-bottom: 0; }
-.keeper-seg { display: inline-flex; flex-wrap: wrap; border: 1px solid var(--border); border-radius: var(--r-sm); overflow: hidden; justify-self: start; }
-button.keeper-seg-btn {
-  font-size: 12px;
-  padding: 5px 11px;
-  border: 0;
-  border-right: 1px solid var(--border);
-  background: var(--bg);
-  color: var(--fg);
-  cursor: pointer;
-  font-family: inherit;
+/* Editor — the New session modal's look: labels above fields, full-width
+   segmented pickers, a footer that stays visible while the body scrolls. */
+.dialog-box.keeper-dialog {
+  width: 560px;
+  max-width: calc(100vw - 48px);
+  max-height: 88vh;
+  display: flex;
+  flex-direction: column;
+  padding: 18px 0 0;
+  border-radius: 8px;
 }
-button.keeper-seg-btn:last-child { border-right: 0; }
-button.keeper-seg-btn:hover:not(:disabled) { background: var(--bg-hover); }
+.dialog-box.keeper-dialog.wide { width: 600px; }
+.keeper-dialog-title { font-size: 15px; font-weight: 650; margin: 0 18px 12px; }
+.keeper-dialog-body { flex: 1 1 auto; min-height: 0; overflow-y: auto; padding: 0 18px 4px; display: flex; flex-direction: column; gap: 18px; }
+.keeper-dialog-foot { flex: none; padding: 12px 18px 16px; border-top: 1px solid var(--border); display: flex; flex-direction: column; gap: 8px; }
+.keeper-dialog-foot .modal-actions { margin-top: 0; }
+.keeper-dialog-foot .keeper-error { margin: 0; }
+.keeper-dialog input[type="checkbox"] { accent-color: var(--accent); }
+.keeper-form-section { display: flex; flex-direction: column; gap: 10px; }
+.keeper-form-section + .keeper-form-section { padding-top: 16px; border-top: 1px solid var(--border); }
+.keeper-form-head { display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; }
+.keeper-form-head b { font-size: 10.5px; font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase; color: var(--fg-dim); }
+.keeper-form-head .hint { font-size: 11px; }
+.keeper-field { display: flex; flex-direction: column; gap: 4px; font-size: 11px; color: var(--fg-dim); }
+.keeper-field-label { font-size: 11px; }
+.keeper-field-hint { font-size: 11px; line-height: 1.4; }
+.dialog-box .keeper-field input[type="text"],
+.dialog-box .keeper-field input[type="time"] { margin-bottom: 0; }
+.keeper-dialog .keeper-field select,
+.keeper-dialog .keeper-field input[type="text"],
+.keeper-dialog .keeper-field input[type="time"] { width: 100%; padding: 6px 8px; font-size: 13px; border-radius: 5px; outline: none; }
+.keeper-dialog select:focus,
+.keeper-dialog input[type="text"]:focus,
+.keeper-dialog input[type="time"]:focus,
+.keeper-dialog textarea:focus { border-color: var(--accent); }
+.keeper-dialog .input-with-btn { margin-bottom: 0; gap: 6px; }
+.keeper-dialog .input-with-btn > select { flex: 1 1 60%; min-width: 0; }
+.keeper-dialog .input-with-btn > input { flex: 1 1 40%; min-width: 0; }
+/* Segmented picker: the agent row of the New session modal. */
+.keeper-seg { display: flex; width: 100%; border: 1px solid var(--border); border-radius: 6px; overflow: hidden; background: var(--bg); }
+button.keeper-seg-btn {
+  flex: 1 1 0;
+  min-width: 0;
+  margin: 0;
+  padding: 6px 8px;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  color: var(--fg-dim);
+  font: inherit;
+  font-size: 12px;
+  text-align: center;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  cursor: pointer;
+}
+button.keeper-seg-btn + button.keeper-seg-btn { border-left: 1px solid var(--border); }
+button.keeper-seg-btn:hover:not(:disabled):not(.on) { background: var(--bg-hover); color: var(--fg); }
 button.keeper-seg-btn.on { background: var(--grad-accent); color: var(--on-accent); font-weight: 600; }
-button.keeper-seg-btn:disabled { opacity: 0.4; cursor: default; }
-.keeper-native { grid-column: 1 / -1; margin: 4px 0 0 120px; display: flex; flex-direction: column; gap: 3px; font-size: 11.5px; color: var(--fg-dim); }
+button.keeper-seg-btn:disabled { opacity: 0.4; cursor: not-allowed; }
+button.keeper-seg-btn:focus-visible { outline: 1px solid var(--accent); outline-offset: -2px; }
+/* Several may be on: a lit option reads as ticked, not as the one choice. */
+.keeper-seg.multi button.keeper-seg-btn.on { background: color-mix(in srgb, var(--accent) 16%, transparent); color: var(--accent); }
+.keeper-seg.multi button.keeper-seg-btn.on::before { content: "✓ "; }
+.keeper-native { display: flex; flex-direction: column; gap: 3px; margin-top: 2px; font-size: 11px; line-height: 1.4; color: var(--fg-dim); }
 .keeper-native code { font-size: 11px; color: var(--green); }
 .keeper-native code.approx { color: var(--accent); }
-.keeper-propose { display: flex; gap: 8px; align-items: flex-start; font-size: 12px; line-height: 1.45; color: var(--fg-dim); cursor: pointer; }
+.keeper-propose {
+  display: flex;
+  gap: 9px;
+  align-items: flex-start;
+  padding: 9px 10px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--bg);
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--fg-dim);
+  cursor: pointer;
+}
+.keeper-propose:hover { border-color: var(--fg-dim); }
+.keeper-propose:has(input:checked) { border-color: color-mix(in srgb, var(--accent) 55%, var(--border)); }
 .keeper-propose b { color: var(--fg); }
-.keeper-propose input { margin-top: 2px; }
+.keeper-propose input { flex: none; margin: 2px 0 0; }
+button.keeper-add-wake {
+  align-self: stretch;
+  padding: 7px 10px;
+  border: 1px dashed var(--border);
+  border-radius: 6px;
+  background: transparent;
+  color: var(--fg-dim);
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+button.keeper-add-wake:hover { border-color: var(--accent); color: var(--accent); }
+/* The new-keeper template picker. */
+.dialog-box.keeper-dialog.keeper-picker { width: 620px; }
+.keeper-picker-intro { font-size: 12px !important; color: var(--fg-dim); margin: -4px 0 0 !important; }
+.keeper-tpl-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+button.keeper-tpl {
+  display: flex;
+  gap: 10px;
+  align-items: flex-start;
+  margin: 0;
+  padding: 10px 11px;
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  background: var(--bg);
+  color: var(--fg);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition: border-color 0.12s, transform 0.12s;
+}
+button.keeper-tpl:hover,
+button.keeper-tpl:focus-visible { border-color: var(--accent); outline: none; transform: translateY(-1px); }
+.keeper-tpl-glyph {
+  flex: none;
+  width: 28px;
+  height: 28px;
+  display: grid;
+  place-items: center;
+  border-radius: 7px;
+  background: color-mix(in srgb, var(--accent) 14%, transparent);
+  color: var(--accent);
+  font-size: 14px;
+}
+.keeper-tpl-text { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+.keeper-tpl-name { display: flex; align-items: center; gap: 6px; font-size: 12.5px; font-weight: 600; }
+.keeper-tpl-level { font-size: 10px; font-weight: 500; padding: 0 5px; border: 1px solid var(--border); border-radius: 8px; color: var(--fg-dim); }
+.keeper-tpl-detail { font-size: 11.5px; line-height: 1.4; color: var(--fg-dim); }
+/* Settings: a "test the connection" row and what it answered. */
+.setting-test { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.setting-test .update-big { margin-top: 0; }
+.setting-test-status { font-size: 12px; color: var(--fg-dim); overflow-wrap: anywhere; min-width: 0; flex: 1 1 200px; }
+.setting-test-status.ok { color: var(--green); }
+.setting-test-status.fail { color: var(--red); }
 .keeper-wake-list { display: flex; flex-direction: column; gap: 8px; }
-.keeper-wake-edit { border: 1px solid var(--border); border-radius: var(--r-sm); padding: 8px; display: flex; flex-direction: column; gap: 6px; }
+.keeper-wake-edit { border: 1px solid var(--border); border-radius: 6px; padding: 10px; display: flex; flex-direction: column; gap: 8px; background: var(--bg); }
+.keeper-wake-head { display: flex; align-items: flex-start; gap: 10px; }
+.keeper-wake-head > .keeper-wake-line { flex: 1 1 auto; min-width: 0; }
+.keeper-wake-tools { flex: none; display: flex; align-items: center; gap: 6px; min-height: 30px; }
+.keeper-wake-line select,
+.keeper-wake-line input[type="text"],
+.keeper-wake-line input[type="time"] { height: 30px; box-sizing: border-box; }
+.keeper-wake-line > .hint { font-size: 11.5px; line-height: 1.4; }
 .keeper-wake-line { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; font-size: 12px; }
 .dialog-box .keeper-wake-line input:not([type="checkbox"]) { width: auto; margin-bottom: 0; }
 .dialog-box .keeper-wake-line input[type="text"] { flex: 1; min-width: 110px; }
@@ -5862,8 +5975,8 @@ button.keeper-day {
 button.keeper-day:hover { color: var(--fg); }
 button.keeper-day.on { border-color: var(--accent); color: var(--accent); background: color-mix(in srgb, var(--accent) 12%, transparent); }
 button.keeper-day.preset { border-style: dashed; }
-.keeper-start-row { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
-.keeper-start-row .keeper-propose { flex: 1 1 320px; }
+.keeper-start-row { display: flex; flex-direction: column; gap: 6px; }
+.keeper-start-row > select { align-self: flex-start; margin-left: 30px; width: auto; padding: 5px 8px; }
 .keeper-start-row select:disabled { opacity: 0.45; }
 .keeper-col { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
 .keeper-side-child { display: flex; align-items: center; gap: 7px; padding: 2px 12px 2px 34px; cursor: pointer; border-left: 2px solid transparent; }

@@ -591,7 +591,17 @@
     },
   ];
 
+  /// The new-keeper picker's cards: one per template, its glyph from its first wake.
+  function keeperTemplateCards() {
+    return KEEPER_TEMPLATES.map((t) => {
+      const kind = (t.wakes[0] && t.wakes[0].on && t.wakes[0].on.kind) || "";
+      const level = KEEPER_AUTONOMY.find((a) => a.id === t.autonomy);
+      return { id: t.id, label: t.label, detail: t.detail, glyph: KIND_GLYPH[kind] || ((t.accepts || []).length ? "⇄" : "○"), autonomy: level ? level.label : "" };
+    });
+  }
+
   const api = {
+    keeperTemplateCards,
     KEEPER_HOOK_EVENTS,
     HOOK_TOOLS,
     KEEPER_ACCEPTS,

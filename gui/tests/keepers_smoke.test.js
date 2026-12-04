@@ -121,6 +121,7 @@ function sandboxFor(views, calls) {
     "keeperHarnessOptions",
     "keeperSegmented",
     "keeperDialog",
+    "pickKeeperTemplate",
     "keeperSection",
     "keeperField",
     "editKeeperFlow",
@@ -237,7 +238,8 @@ test("the editor says who may call a keeper and what it may do to sessions", asy
   const t = texts(dialog);
   for (const label of ["Sessions", "Any session", "Workflow agents", "Other keepers", "No session", "Its callers", "Can be called by", "May tell"]) assert.ok(t.includes(label), label);
   assert.ok(descendants(dialog).some((e) => /May start sessions/.test(e.innerHTML || "")), "the start switch");
-  const on = descendants(dialog).filter((e) => (e.className || "").includes("keeper-day on")).map((e) => e.textContent);
+  const multi = descendants(dialog).find((e) => (e.className || "") === "keeper-seg multi");
+  const on = multi.children.filter((e) => (e.className || "").includes(" on")).map((e) => e.textContent);
   assert.ok(on.includes("Any session") && !on.includes("Other keepers"), "the chips show who may call it");
   assert.ok(t.some((x) => x.startsWith("Claude Code sessions only")), "a hook wake says which sessions count");
 });

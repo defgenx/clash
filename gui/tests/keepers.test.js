@@ -250,6 +250,18 @@ test("reply destinations are only the ones that would work", () => {
   assert.ok(k.keeperReportChoices({ slackBy: "keeper" }, "slack:ops").some((c) => c.id === "slack:ops"), "the current channel stays");
 });
 
+test("the template picker has a card per template, glyph from its first wake", () => {
+  const cards = k.keeperTemplateCards();
+  assert.equal(cards.length, k.KEEPER_TEMPLATES.length);
+  const by = Object.fromEntries(cards.map((c) => [c.id, c]));
+  assert.equal(by.blank.glyph, "○");
+  assert.equal(by.blank.autonomy, "");
+  assert.equal(by.morning.glyph, "⏰");
+  assert.equal(by.morning.autonomy, "Look only");
+  assert.equal(by.unsticker.glyph, "⚡");
+  for (const c of cards) assert.ok(c.label && c.detail, c.id);
+});
+
 test("the sidebar line says what needs you before what is next", () => {
   const now = 0;
   const v = { ...view({ wakes: [{ id: "a", on: { kind: "every", minutes: 60 } }] }), nextAt: { a: 30 * 60_000 } };
@@ -266,7 +278,7 @@ test("the browser build publishes what app.js reads", () => {
   vm.runInNewContext(code, { window });
   const app = fs.readFileSync(path.join(__dirname, "../dist/app.js"), "utf8");
   // A rename here fails at click time, not at boot: pin every name app.js reads.
-  for (const name of ["keeperCard", "wakeDraft", "wakeFromDraft", "KEEPER_TEMPLATES", "KEEPER_SIGNALS", "KEEPER_AUTONOMY", "KEEPER_DAYS", "KEEPER_KINDS", "ITEM_SIGNALS", "EVERY_PRESETS", "SLACK_PRESETS", "DAILY_LIMITS", "SLEEP_PRESETS", "minutesLabel", "autonomyOf", "keeperOrb", "timelineLanes", "nextWake", "keeperWiring", "keeperProposals", "usage", "keeperSidebarLine", "keepersNeedingYouCount", "keeperReportChoices", "itemKeeperLines", "KEEPER_HOOK_EVENTS", "HOOK_TOOLS", "KEEPER_ACCEPTS", "KEEPER_TELL", "STARTS_PRESETS", "keeperStartedRows", "startedByKeeper"]) {
+  for (const name of ["keeperCard", "wakeDraft", "wakeFromDraft", "KEEPER_TEMPLATES", "KEEPER_SIGNALS", "KEEPER_AUTONOMY", "KEEPER_DAYS", "KEEPER_KINDS", "ITEM_SIGNALS", "EVERY_PRESETS", "SLACK_PRESETS", "DAILY_LIMITS", "SLEEP_PRESETS", "minutesLabel", "autonomyOf", "keeperOrb", "timelineLanes", "nextWake", "keeperWiring", "keeperProposals", "usage", "keeperSidebarLine", "keepersNeedingYouCount", "keeperReportChoices", "itemKeeperLines", "KEEPER_HOOK_EVENTS", "HOOK_TOOLS", "KEEPER_ACCEPTS", "KEEPER_TELL", "STARTS_PRESETS", "keeperStartedRows", "startedByKeeper", "keeperTemplateCards"]) {
     assert.ok(app.includes(name), `${name} is read by app.js`);
     assert.notEqual(window[name], undefined, `${name} is published`);
   }

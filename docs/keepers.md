@@ -55,9 +55,13 @@ per keeper: state, next wake, autonomy, and today's calls against its limit.
   **notebook** (rendered; edit in place, ⌘↵ saves, Esc cancels), and the
   workflow items it proposed.
 
-**＋ New keeper…** starts from blank or from a starting point: *Morning brief*
-(weekdays at 09:00), *CI watcher* (a workflow PR's checks fail) or *Hand-back
-reader* (an agent hands an item back). The editor offers only values that work:
+**＋ New keeper…** opens a picker of starting points, one card each with what
+wakes it and its autonomy: *Blank*, *Morning brief* (weekdays at 09:00), *CI
+watcher* (a workflow PR's checks fail), *Hand-back reader* (an agent hands an
+item back), *PR helper* (`/keeper` comments), *Ticket triage* (a tracker label),
+*Reviewer on call* (sessions call it) and *Unsticker* (a tool fails in a
+session). Every part of it is changed in the editor that follows, which offers
+only values that work:
 
 - **Name** and **Works in**: the folder its session starts in.
 - **Agent**: the agent CLIs installed on this machine; one that is not
