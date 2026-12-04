@@ -27,6 +27,7 @@ mod insights;
 mod jev;
 mod keepers;
 mod keepers_outside;
+mod proposals;
 mod pty_outbox;
 mod remote;
 mod teams;
@@ -3816,6 +3817,8 @@ fn main() {
             save_gui_state,
             load_gui_state,
             keepers::list_keepers,
+            proposals::list_proposals,
+            proposals::remove_proposal,
             keepers::save_keeper,
             keepers::keeper_harness_options,
             keepers::keeper_skills,

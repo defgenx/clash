@@ -24,6 +24,10 @@ Do the work yourself when it is part of what you were asked to do, when it is
 quick, or when you need the answer before you can continue — a keeper answers
 at its own pace.
 
+No keeper owns the job, and the human wants one? Making a keeper is a
+different job: the `clash-automate` skill designs it with them and proposes
+it; they create it in the clash desktop app.
+
 ## Commands
 
 Run them in the shell. `CLASH_BIN` is the clash CLI that started this

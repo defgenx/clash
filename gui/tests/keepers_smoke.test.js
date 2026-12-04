@@ -86,7 +86,11 @@ function sandboxFor(views, calls) {
     openSession: (sid) => (sandbox.opened = sid),
     statusClass: () => "",
     KEEPER_RUN_STEPS: 8,
-    syncKeepersView: () => {},
+    syncKeepersView: async () => {},
+    wfAgo: () => "2 min ago",
+    showContextMenu: (_x, _y, items) => (sandbox.menu = items),
+    loadTeams: async () => {},
+    editTeamFlow: (preset, opts) => (sandbox.teamEditor = { preset, opts }),
     setTimeout: () => {},
     invoke: async (cmd, args) => {
       calls.push([cmd, args]);
@@ -137,6 +141,13 @@ function sandboxFor(views, calls) {
     "keeperKnownRepos",
     "keeperKnownFolders",
     "wfKeepersFlow",
+    "proposalsOf",
+    "proposalName",
+    "reviewProposal",
+    "declineProposal",
+    "proposalCreated",
+    "appendProposalRows",
+    "proposalBanner",
   ])
     vm.runInContext(extractFunction(APP, fn), sandbox);
   return sandbox;
@@ -318,4 +329,50 @@ test("the run panel follows a working keeper, then says how each run ended", () 
   const r2 = stubEl();
   fresh.renderKeeperTab(r2, "ci");
   assert.ok(texts(r2._runBox).some((x) => x.startsWith("No run yet.")));
+});
+
+test("a proposed keeper waits in the sidebar, opens its editor pre-filled, and is created only from there", async () => {
+  const calls = [];
+  const proposal = {
+    id: "p1",
+    kind: "keeper",
+    at: 1,
+    by: "session Review bot",
+    why: "You re-run CI by hand every morning.",
+    notes: ["It asked for full autonomy (no checks at all); it is proposed at Auto — raise it yourself if you mean it."],
+    charter: "# CI watcher\n\nI watch CI.",
+    keeper: { ...view.keeper, id: "", name: "Morning CI", wakes: [view.keeper.wakes[0]] },
+  };
+  const sb = sandboxFor([view], calls);
+  sb.state.proposals = [proposal, { id: "p2", kind: "team", by: "you", team: { name: "PR review", roles: [] } }];
+  sb.renderKeepersList();
+  const list = sb.$("keepers-list");
+  assert.ok(texts(list).includes("Morning CI") && texts(list).includes("Review"), "it is listed above the keepers");
+  assert.ok(texts(list).includes("proposed by session Review bot · 2 min ago"));
+  assert.ok(!texts(list).includes("PR review"), "a team proposal waits in TEAMS, not here");
+  const row = descendants(list).find((e) => (e.className || "").includes("proposal-row"));
+  row.oncontextmenu({ preventDefault() {}, clientX: 0, clientY: 0 });
+  assert.equal(JSON.stringify(sb.menu.map((i) => i && i.label)), JSON.stringify(["Review…", null, "Decline…"]));
+  // Review: the editor says who proposed it, why, what clash changed, and holds its charter.
+  await sb.reviewProposal("p1");
+  const dialog = sb.document.body.children.at(-1);
+  const t = texts(dialog);
+  assert.ok(t.includes("Review Morning CI"));
+  assert.ok(t.includes("Proposed by session Review bot") && t.includes(proposal.why));
+  assert.ok(t.some((x) => x.startsWith("It asked for full autonomy")));
+  const charter = descendants(dialog).find((e) => (e.className || "") === "proposal-charter");
+  assert.equal(charter.value, proposal.charter);
+  // Created: the keeper is saved, its charter written, the proposal removed.
+  await sb.proposalCreated(proposal, { id: "morning-ci", name: "Morning CI" }, "# edited");
+  assert.equal(JSON.stringify(calls.filter(([c]) => c === "write_keeper_file").at(-1)[1]), JSON.stringify({ id: "morning-ci", file: "charter.md", text: "# edited" }));
+  assert.equal(JSON.stringify(calls.filter(([c]) => c === "remove_proposal").at(-1)[1]), JSON.stringify({ id: "p1" }));
+  // A team proposal opens the team editor.
+  await sb.reviewProposal("p2");
+  assert.equal(sb.teamEditor.opts.proposal.id, "p2");
+  assert.equal(sb.teamEditor.opts.isNew, true);
+  // Declining asks first: the stub says no, so nothing is removed.
+  const removals = calls.filter(([c]) => c === "remove_proposal").length;
+  await sb.declineProposal(proposal);
+  assert.equal(calls.filter(([c]) => c === "remove_proposal").length, removals);
+  await sb.reviewProposal("gone");
 });

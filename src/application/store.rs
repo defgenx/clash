@@ -31,6 +31,9 @@ pub struct DataStore {
     pub keepers_daily_calls: u32,
     /// Who posts keepers' Slack replies, in words (`SlackBy::describe`).
     pub keepers_slack: String,
+    /// Keepers and teams sessions proposed, waiting for the desktop app
+    /// (`application::proposals`); listed after the keepers.
+    pub proposals: Vec<crate::application::proposals::Proposal>,
     /// The Keepers table, from `keepers` and `sessions`
     /// (`rebuild_keeper_rows`).
     pub keeper_rows: Vec<crate::application::keeper::KeeperRow>,
@@ -53,6 +56,11 @@ impl DataStore {
             self.keepers_enabled,
             self.keepers_daily_calls,
         );
+        self.keeper_rows.extend(
+            self.proposals
+                .iter()
+                .map(crate::application::proposals::keeper_row),
+        );
     }
 
     pub fn new() -> Self {
@@ -69,6 +77,7 @@ impl DataStore {
             keepers_enabled: false,
             keepers_daily_calls: 0,
             keepers_slack: String::new(),
+            proposals: Vec::new(),
             keeper_rows: Vec::new(),
             team: None,
         }

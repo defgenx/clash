@@ -94,6 +94,10 @@
     if (s.status !== "Errored" && !s.is_running) return null;
     if (s.status === "Prompting") return { band: BAND.prompting, text: "needs your approval" };
     if (s.status === "Errored") return { band: BAND.errored, text: "errored" };
+    // clash's own sessions — a keeper, the Insights analyst — wait on nobody
+    // when they finish: their outcome is the keeper's row and page, and the
+    // Insights row. A held approval or an error still is news.
+    if (s.keeper || s.started_by === "insights") return null;
     return { band: BAND.waiting, text: "turn finished — waiting for your next message" };
   }
 
@@ -156,8 +160,25 @@
   /// saw is not less urgent). `insights` is insights.js `insightsNews`: one
   /// row while a run's suggestions are unseen. `teams` maps a lead's session
   /// id to its team's `needsYou`; the lead stays one row carrying both.
-  function attentionRows({ sessions, workflows, unread, wfUnread, insights, teams } = {}) {
+  function attentionRows({ sessions, workflows, unread, wfUnread, insights, teams, proposals } = {}) {
     const rows = [];
+    // A keeper or team a session proposed: nothing runs until you create it.
+    for (const p of proposals || []) {
+      const name = (p.keeper && p.keeper.name) || (p.team && p.team.name) || "?";
+      rows.push({
+        key: `proposal:${p.id}`,
+        kind: "proposal",
+        proposalId: p.id,
+        title: `Proposed ${p.kind === "team" ? "team" : "keeper"}: ${name}`,
+        context: `by ${p.by || "you"}`,
+        status: "proposal",
+        band: BAND.suggestions,
+        bands: [BAND.suggestions],
+        reasons: ["review it — nothing runs until you create it"],
+        since: p.at || 0,
+        unread: false,
+      });
+    }
     if (insights && insights.count > 0) {
       const n = insights.count;
       rows.push({

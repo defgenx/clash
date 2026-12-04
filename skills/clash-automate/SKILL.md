@@ -1,0 +1,174 @@
+---
+name: clash-automate
+description: Turn something the human keeps doing into a clash keeper (a long-lived bot session with a charter, woken on a schedule, by a clash signal, a GitHub/tracker/Slack request or a call) or a Claude Code agent team preset — designed with the human, then proposed with `clash keeper propose` / `clash team propose`. A proposal is only a draft: it shows in the clash desktop app, pre-filled in its editor, and nothing exists or runs until the human creates it there. Triggers on "make a keeper", "create a keeper for…", "automate this", "have something watch…", "every morning, do…", "set up a team for…", "a team that reviews…", or when the human asks for a standing job or a recurring routine.
+---
+
+# clash-automate — proposing a keeper or a team
+
+clash can keep a job going without anyone at the keyboard. You do not create
+that job: you **design it with the human and propose it**. The proposal lands
+in their clash desktop app — the inbox, and the KEEPERS or TEAMS section —
+opened in the very editor they would have filled in themselves, with your
+charter, your reasons and anything clash changed. Nothing exists, nothing is
+woken, nothing is spent until they press **Create**.
+
+Never write into clash's folders (`keepers/`, `teams/`, `proposals/`) and
+never say a keeper or team exists because you proposed it.
+
+## First: is it a keeper, a team, or neither?
+
+| The human wants… | Propose |
+|---|---|
+| a job that **comes back** — on a schedule, when CI fails, when an agent hands an item back, when someone asks on GitHub, a tracker or Slack | a **keeper** |
+| **several agents at once on one piece of work**, each owning different files, talking to each other (a feature across backend and frontend, a review from three angles, competing debugging hypotheses) | a **team** preset |
+| one piece of work with a plan and a review | neither: a clash workflow item |
+| the same instructions every time, run by whoever does the work | neither: a skill, or a line in CLAUDE.md |
+| something to do once, now | neither: do it |
+
+A keeper costs a session's turns each time it wakes; a team costs about one
+session per role plus the lead. Say which you would propose and why before
+writing anything, and propose neither when a skill or doing it now is enough.
+
+## Designing a keeper with the human
+
+Ask what you do not know — in one round, with your recommendation for each:
+
+- **What it is for**, in one line (`about`).
+- **Where it works** (`cwd`): an absolute folder; the repository it acts on, or
+  the workspace that holds several.
+- **What wakes it** — the fewest wakes that do the job (see the formats below).
+- **How freely it works** (`autonomy`): the lowest that does the job. `look`
+  reads and reports; `ask` asks before each change; `edits` edits files alone
+  and asks before commands; `auto` decides alone with the agent's own checks.
+  clash never proposes `full` (no checks at all): it is lowered to `auto`, and
+  the human raises it themselves if they mean it.
+- **Where its answers go** (`report`): nowhere, `slack:<channel id>`,
+  `slack:@me`, or `chat`.
+- **What it may do to other sessions**: be called by them (`accepts`), type
+  into them (`tell`), start sessions for one job each (`mayStart`,
+  `startsPerDay`). Each is off unless the job needs it.
+
+### The charter is the keeper
+
+Every call names it, so write it as the keeper's standing orders, in markdown:
+
+1. **Who it is and what it is for** — two lines.
+2. **Scope** — what it looks at and what it ignores, concretely (owners,
+   repositories, labels, people).
+3. **What it runs each time** — numbered steps with the exact commands
+   (`gh search prs … --json …`), what counts as new, and where it keeps track
+   (its notebook: a `notebook.md` beside the charter that it writes itself).
+   A first run that only records a baseline is often right.
+4. **How it answers** — a few lines: what it did, what is waiting, what it
+   skipped and why; times in the human's zone.
+5. **I never** — the things it must not do (post, approve, merge, delete,
+   message people), stated plainly.
+
+Keep it short enough to read in a minute; a long charter is skimmed.
+
+## Designing a team with the human
+
+- **Two to five roles**, each with a one-line `description`, `instructions`,
+  and what it `owns` (globs or prose): two teammates editing one file
+  overwrite each other.
+- **Where its role files go**: `scope: "project"` with an absolute `project`
+  folder (`.claude/agents/` there), or `"user"` (every project).
+- **Prompts** the lead is started with (`prompts`: `id`, `label`, `text`) —
+  one per kind of job the team does.
+- Optional per role: `model`, `effort`, `color` (one of red, blue, green,
+  yellow, purple, orange, pink, cyan), `tools`; and `gate`: role → a command
+  run when that teammate completes a task (`cargo test`).
+
+Teams run on Claude Code only, and only while the human has agent teams on.
+
+## Proposing
+
+Write the draft to a file (a temp file, or stdin with `-`) and run the
+command. `CLASH_BIN` is the clash that started this session; fall back to
+`clash`:
+
+```sh
+"${CLASH_BIN:-clash}" keeper propose /tmp/keeper-draft.json
+"${CLASH_BIN:-clash}" team propose /tmp/team-draft.json
+```
+
+clash checks the draft with the same rules as its editors and answers with
+what it changed (`note: …`) or why it refused (`Not proposed: …`, exit 1):
+fix the draft and run it again. Proposing again from this session with the
+same name **replaces** your earlier proposal, so revise freely. At most 12
+proposals wait at once.
+
+Then tell the human, in a line or two: what you proposed, that it waits in
+the clash desktop app (inbox, and the KEEPERS or TEAMS section) for them to
+review and create, and anything clash noted. Do not repeat the whole draft.
+
+### Keeper draft
+
+`keeper.json`'s fields plus `charter` and `why`:
+
+```json
+{
+  "name": "Review requests",
+  "about": "Starts a review session for each PR that asks for my review",
+  "cwd": "/Users/me/work",
+  "agent": "claude",
+  "model": "",
+  "autonomy": "auto",
+  "wakes": [
+    { "on": { "kind": "every", "minutes": 30 }, "prompt": "Run the sweep in your charter." }
+  ],
+  "report": "",
+  "accepts": ["sessions"],
+  "tell": "",
+  "mayStart": true,
+  "startsPerDay": 4,
+  "propose": false,
+  "skill": "",
+  "dailyCalls": 0,
+  "charter": "# Review requests\n\nI start reviews of pull requests that ask for my own review…",
+  "why": "You asked to stop missing review requests; this sweeps them every 30 minutes."
+}
+```
+
+`agent` is `claude`, `omp` or `hermes`. Each wake is `{ "on": …, "prompt": "…",
+"skill": "" }`; `on` is one of:
+
+| `kind` | Fields | Wakes it |
+|---|---|---|
+| `every` | `minutes` | every N minutes, counted from its last call |
+| `daily` | `at` (`HH:MM`), `days` (`mon`…`sun`; empty = every day) | at that time |
+| `signal` | `signal`: `handback` · `ci-failing` · `new-threads` · `new-decisions` · `session-errored`; optional `project`, `item` | when clash sees it |
+| `github` | `repos` (`owner/repo`), `from` (logins; empty = the human) | a `/keeper <id>` comment there |
+| `tracker` | `tracker` (`linear` or `jira`), `label` | an issue newly carrying the label |
+| `slack` | `channels`, `from`, `every` (minutes) | it checks Slack with its own tools |
+| `hook` | `event` (`stop` · `tool-failed` · `permission` · `session-end` · `session-start`), `cwd`, `tool` | a Claude Code event in another session |
+| `webhook` | — | a signed request to clash's remote server |
+
+A wake's `skill` (or the keeper's `skill`, for calls) runs that skill with the
+prompt as its request.
+
+### Team draft
+
+`team.json`'s fields plus `why` (the `id` comes from the name):
+
+```json
+{
+  "name": "PR review",
+  "about": "Three reviewers read a large PR from three angles",
+  "scope": "project",
+  "project": "/Users/me/work/app",
+  "roles": [
+    { "name": "security", "description": "Looks for security holes", "instructions": "Read the diff for…", "owns": [], "color": "red" },
+    { "name": "tests", "description": "Checks the tests prove the change", "instructions": "…", "owns": [], "color": "green" }
+  ],
+  "prompts": [{ "id": "review", "label": "Review a PR", "text": "Review <PR URL>: each teammate takes one angle…" }],
+  "gate": {},
+  "localOnly": true,
+  "why": "Your large PRs get one-angle reviews; this splits them."
+}
+```
+
+## Agent CLI
+
+This copy is rendered for {{harness}}. The commands are ordinary shell
+commands and work the same on every agent CLI clash runs.

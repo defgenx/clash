@@ -61,6 +61,10 @@ pub mod model_catalog;
 pub mod ngrok;
 pub mod omp;
 pub mod process_scan;
+/// Where proposed keepers and teams wait (`application::proposals`).
+/// `remove` serves only the GUI's commands — same allowance as `insights`.
+#[allow(dead_code)]
+pub mod proposals;
 /// Same allowance as `jira`: read for Jev, which the GUI runs.
 #[allow(dead_code)]
 pub mod provider_keys;

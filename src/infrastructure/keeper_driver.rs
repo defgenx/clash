@@ -1111,6 +1111,22 @@ pub fn cli_call(
     Ok(k.name)
 }
 
+/// Who proposes a keeper or a team, by the registry (as for a call): the
+/// session's id and a label, `you` from a terminal of yours.
+pub fn proposer(root: &Path, session: &str, keeper: &str) -> (String, String) {
+    let req = bus::InboxRequest {
+        session: session.to_string(),
+        keeper: if store::valid_id(keeper) {
+            keeper.to_string()
+        } else {
+            String::new()
+        },
+        ..Default::default()
+    };
+    let caller = classify_caller(&req, root, &registry::load(), &[]);
+    (session.to_string(), caller.label())
+}
+
 /// The registry, read on first use: most ticks find no call and no event.
 type LazyRegistry = Option<HashMap<String, ClashSession>>;
 

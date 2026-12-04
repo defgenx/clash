@@ -272,6 +272,8 @@ impl App {
             &crate::infrastructure::keepers::root(),
             &crate::infrastructure::activity::TranscriptDirs::from_config(&cfg),
         );
+        store.proposals =
+            crate::infrastructure::proposals::list(&crate::infrastructure::proposals::root());
         store.keepers_enabled = cfg.keepers.enabled;
         store.keepers_daily_calls = cfg.keepers.daily_calls;
         store.keepers_slack = crate::application::keeper::SlackBy::from_config(

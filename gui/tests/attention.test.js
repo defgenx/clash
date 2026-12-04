@@ -385,3 +385,34 @@ test("new Insights suggestions are one row, after everything that blocks you", (
   assert.deepEqual(attentionRows({ insights: null }), []);
   assert.deepEqual(attentionRows({ insights: { runId: "r", count: 0 } }), []);
 });
+
+test("a proposed keeper or team is a suggestion row that opens its review", () => {
+  const A = require("../dist/attention.js");
+  const rows = A.attentionRows({
+    sessions: [],
+    workflows: [],
+    proposals: [
+      { id: "p1", kind: "keeper", at: 5, by: "session Review bot", keeper: { name: "Morning CI" } },
+      { id: "p2", kind: "team", at: 6, by: "", team: { name: "PR review" } },
+    ],
+  });
+  assert.deepEqual(
+    rows.map((r) => [r.key, r.kind, r.title, r.context, r.band]),
+    [
+      ["proposal:p1", "proposal", "Proposed keeper: Morning CI", "by session Review bot", A.BAND.suggestions],
+      ["proposal:p2", "proposal", "Proposed team: PR review", "by you", A.BAND.suggestions],
+    ]
+  );
+  assert.equal(A.groupOf(rows[0]).id, "suggestions");
+  assert.deepEqual(A.rowActions(rows[0]), [], "its one action is opening it");
+});
+
+test("a keeper or the Insights analyst at its prompt waits on nobody; its approvals and errors still show", () => {
+  const A = require("../dist/attention.js");
+  const rows = (s) => A.attentionRows({ sessions: [s], workflows: [] });
+  assert.equal(rows({ id: "k", keeper: "ci", status: "Waiting", is_running: true }).length, 0);
+  assert.equal(rows({ id: "i", started_by: "insights", status: "Waiting", is_running: true }).length, 0);
+  assert.equal(rows({ id: "k", keeper: "ci", status: "Prompting", is_running: true })[0].band, A.BAND.prompting);
+  assert.equal(rows({ id: "k", keeper: "ci", status: "Errored", is_running: false })[0].band, A.BAND.errored);
+  assert.equal(rows({ id: "s", status: "Waiting", is_running: true })[0].band, A.BAND.waiting, "your own sessions still do");
+});

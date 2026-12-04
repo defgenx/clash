@@ -211,9 +211,24 @@ fn handle_keeper_key(key: KeyEvent, state: &AppState) -> Option<Action> {
     }
     let keeper = state.current_keeper();
     let id = || keeper.map(|k| k.keeper.id.clone());
-    let none = || Action::Ui(UiAction::Toast("No keeper selected".to_string()));
+    // A proposal's row (after the keepers): it only opens, read-only.
+    let proposal = (view == ViewKind::Keepers)
+        .then(|| state.store.keeper_rows.get(state.table_state.selected))
+        .flatten()
+        .filter(|r| r.id.starts_with(crate::application::proposals::ROW_PREFIX))
+        .map(|r| r.id.clone());
+    let none = || {
+        Action::Ui(UiAction::Toast(if proposal.is_some() {
+            "A proposal — create it in the clash desktop app".to_string()
+        } else {
+            "No keeper selected".to_string()
+        }))
+    };
+    if proposal.is_some() && key.code == KeyCode::Char('c') {
+        return Some(none());
+    }
     let action = match key.code {
-        KeyCode::Enter if view == ViewKind::Keepers => match id() {
+        KeyCode::Enter if view == ViewKind::Keepers => match id().or_else(|| proposal.clone()) {
             Some(context) => Action::Nav(NavAction::DrillIn {
                 view: ViewKind::KeeperDetail,
                 context,
@@ -1498,5 +1513,23 @@ mod tests {
             parse_command("keepers"),
             Action::Nav(NavAction::NavigateTo(ViewKind::Keepers))
         ));
+        // A proposal's row, after the keepers: Enter opens it, nothing acts on it.
+        state.store.proposals = vec![crate::application::proposals::Proposal {
+            id: "p1".into(),
+            kind: "keeper".into(),
+            ..Default::default()
+        }];
+        state.store.rebuild_keeper_rows();
+        state.table_state.selected = 1;
+        assert!(matches!(
+            handle_key(press(KeyCode::Enter), &state),
+            Action::Nav(NavAction::DrillIn { view: ViewKind::KeeperDetail, ref context }) if context == "proposal:p1"
+        ));
+        for key in ['c', 'p', 'a'] {
+            assert!(matches!(
+                handle_key(press(KeyCode::Char(key)), &state),
+                Action::Ui(UiAction::Toast(ref m)) if m.contains("desktop app")
+            ));
+        }
     }
 }

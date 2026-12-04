@@ -178,7 +178,9 @@ Reach the Keepers view with `:keepers` (also `:keeper`). Each row is a
 what it is doing now or how its last run went. `Enter` opens its details:
 its autonomy and what it becomes on its agent, who may call it, whether it
 may tell or start sessions, its latest run (steps, plan, answer), its wakes
-and recent calls.
+and recent calls. Keepers and teams a session proposed are listed after
+the keepers (state *proposed*); `Enter` shows one read-only — create it in
+the desktop app.
 
 | Key | Action |
 |-----|--------|

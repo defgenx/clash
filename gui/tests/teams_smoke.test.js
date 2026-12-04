@@ -118,6 +118,8 @@ function sandboxFor({ settings = { enabled: true, detected: [] }, presets = [{ .
     applySectionHeight: () => {},
     syncSidebarRail: () => (seen.rails = (seen.rails || 0) + 1),
     saveWorkspaces: () => {},
+    proposalsOf: () => [],
+    appendProposalRows: () => {},
     setTimeout: (fn, ms) => (seen.timers.push(ms), seen.timers.length),
     openViewTab: (key, name, build) => {
       if (!sandbox.state.open.has(key)) {

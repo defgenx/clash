@@ -341,6 +341,41 @@ the transcript is parsed again only when the file changed. Hermes keeps its
 sessions in SQLite, not a transcript file, so a Hermes keeper has no runs —
 its state falls back to its session's status.
 
+## Proposed by a session
+
+A session can design a keeper (or an agent-team preset) with you and
+**propose** it; only you create it. The `clash-automate` skill teaches the
+design — keeper or team or neither, a charter that holds up, the fewest
+wakes, the lowest autonomy that works — and ends with:
+
+```sh
+clash keeper propose draft.json     # keeper.json's fields + "charter" + "why"
+clash team propose draft.json       # team.json's fields + "why"   (- reads stdin)
+```
+
+The draft is checked with the editors' own rules (`application::keeper::
+normalize`, `application::teams::validated`) and refused with the reason
+when it fails them. clash then changes what only it may set — no id, no
+session, not paused — and never proposes **full** autonomy: a draft asking
+for it is lowered to *Auto*, with a note saying so. A keeper proposal needs
+a charter. The proposer is named from the registry, as a call's caller is
+(`session <name>`, `keeper <name>`, or `you` from a terminal of yours).
+
+Proposals wait in `<clash data>/proposals/<id>.json`, at most 12 at once; a
+session proposing again with the same name replaces its own earlier draft.
+Nothing in them runs. In the desktop app each one is a row in the inbox
+(*Suggestions*) and at the top of the KEEPERS or TEAMS section; a click
+opens the ordinary editor, pre-filled, under a banner naming who proposed
+it, why, and what clash changed, with the keeper's charter in a field of its
+own. **Create** makes it exactly as the form then says — the charter is
+written, the proposal removed; **Decline** removes it. The TUI lists
+proposals after the keepers (state *proposed*) and shows one read-only on
+`Enter`; creating stays in the desktop app, like the editor.
+
+Why only a proposal: a session that could create a keeper could give itself a
+schedule, an autonomy level, the right to start sessions or a webhook — and
+spend your usage on it — with nobody having looked.
+
 ## From outside
 
 Four wake kinds let something other than clash and you raise a call. Each is
@@ -724,6 +759,7 @@ settings of their own.
 | Part | Where |
 |---|---|
 | Types | `src/domain/keeper.rs`; runs `src/domain/activity.rs` |
+| Proposals: drafts, limits, TUI rows (pure) | `src/application/proposals.rs`; store `src/infrastructure/proposals.rs`; `clash keeper propose` in `src/main.rs`; desktop `gui/src-tauri/src/proposals.rs` + the *Proposed keepers and teams* part of app.js |
 | Runs from transcripts (pure: steps in words, outcomes, call pairing) | `src/application/activity.rs`; IO and cache `src/infrastructure/activity.rs` |
 | Rules (validation, schedules, signals, calls, sleep, launch flags) | `src/application/keeper.rs` |
 | Store and clock | `src/infrastructure/keepers.rs` |

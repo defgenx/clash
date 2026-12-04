@@ -444,9 +444,12 @@ has waited:
    not launched (never one a check run is working, nor a finished item);
 5. workflow items whose open PR fails CI;
 6. PRs with open review threads;
-7. sessions waiting for your next message;
+7. sessions waiting for your next message (not a keeper or the Insights
+   analyst: their outcome is the keeper's row and the Insights row);
 8. new [Insights](#insights) suggestions — one row per analysis, until the
-   Insights page has shown them.
+   Insights page has shown them — and keepers or teams a session proposed,
+   one row each, until you create or decline them
+   ([keepers.md → Proposed by a session](keepers.md#proposed-by-a-session)).
 
 The count turns red only when something is blocked. Clicking a row jumps to it.
 
@@ -540,7 +543,10 @@ chosen agent: installed agents, the models clash knows for it, clash's
 and the [skills](keepers.md#skills) that agent has, a template's likely ones
 suggested first. Each wake says in one line when it fires.
 Keeper sessions are reached through their keeper, never listed under
-UNASSIGNED. From a workflow item, **◉ Keepers…** asks a keeper about the item
+UNASSIGNED. A keeper or team a session **proposed** sits at the top of
+KEEPERS or TEAMS (and in the inbox): a click opens its editor pre-filled under
+a banner saying who proposed it and why, with the keeper's charter in a field
+of its own; **Create** makes it, **Decline…** drops it. From a workflow item, **◉ Keepers…** asks a keeper about the item
 or makes one watch it; an item a keeper filed shows **◉ proposed by** in its
 header. Everything else is in [keepers.md](keepers.md).
 

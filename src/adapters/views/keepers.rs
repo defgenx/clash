@@ -50,6 +50,7 @@ fn state_color(state: &str) -> ratatui::style::Color {
         "working" => theme::STATUS_THINKING,
         "awake, idle" | "finished" => theme::STATUS_RUNNING,
         "failed" => theme::ERROR_COLOR,
+        "proposed" => theme::STATUS_STARTING,
         "waiting for you" | "paused" => theme::STATUS_PROMPTING,
         "call due" | "waking up" => theme::STATUS_WAITING,
         _ => theme::STATUS_IDLE,

@@ -275,8 +275,10 @@ code reviewer, verdicts included, also usable on any PR with
 `/clash-pr-review`), `clash-explain` and `clash-drift-review` (plan vs
 changes). Two more are not workflow skills: `clash-keepers`, through which
 any session reaches keepers (`clash keeper call <id> …`, the reply comes back
-into the session), and `clash-insights`, the analyst behind
-[Insights](docs/insights.md).
+into the session), `clash-insights`, the analyst behind
+[Insights](docs/insights.md), and `clash-automate`, which designs a keeper or
+an agent team with you and proposes it — clash opens it pre-filled in its
+editor, and nothing runs until you create it.
 
 The user guide is [docs/workflows-guide.md](docs/workflows-guide.md); the file
 contract the agents follow is [docs/workflows.md](docs/workflows.md).

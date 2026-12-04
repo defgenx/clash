@@ -8012,9 +8012,14 @@ function loadKeepers() {
   if (keepersLoading) return keepersLoading;
   keepersLoading = (async () => {
     try {
-      const [views, settings] = await Promise.all([invoke("list_keepers"), invoke("get_keeper_settings")]);
+      const [views, settings, proposals] = await Promise.all([
+        invoke("list_keepers"),
+        invoke("get_keeper_settings"),
+        invoke("list_proposals").catch(() => state.proposals || []),
+      ]);
       state.keeperViews = views;
       state.keeperSettings = settings;
+      state.proposals = proposals;
     } catch (e) {
       console.error("list_keepers failed:", e);
       if (!state.keeperViews) state.keeperViews = [];
@@ -8029,6 +8034,8 @@ function loadKeepers() {
 /// Repaint everything that shows keepers from the cache.
 function paintKeepers() {
   renderKeepersList();
+  renderTeamsSidebar();
+  syncInbox();
   syncSidebarRail();
   syncKeeperSettingsUi();
   for (const [id, e] of state.open) {
@@ -8088,10 +8095,11 @@ function renderKeepersList() {
   badge.classList.toggle("hot", need > 0);
   badge.title = need ? `${need} keeper${need === 1 ? "" : "s"} waiting for you` : `${views.length} keeper${views.length === 1 ? "" : "s"}`;
   if (!state.keepersOpen) return;
-  const sig = JSON.stringify([lines, settings.enabled, state.activeTab, Math.floor(now / 60000)]);
+  const sig = JSON.stringify([lines, settings.enabled, state.activeTab, proposalsOf("keeper"), Math.floor(now / 60000)]);
   if (out._sig === sig) return;
   out._sig = sig;
   out.innerHTML = "";
+  appendProposalRows(out, "keeper");
   if (state.keeperViews && !views.length) {
     const empty = document.createElement("div");
     empty.className = "keepers-side-empty";
@@ -9164,6 +9172,103 @@ function pickKeeperTemplate() {
   });
 }
 
+// ── Proposed keepers and teams ──
+// A session proposes one with `clash keeper propose` / `clash team propose`
+// (the clash-automate skill); it waits in <clash data>/proposals until you
+// create it from its editor, pre-filled, or decline it. Nothing runs before.
+// docs/keepers.md → Proposed by a session.
+
+function proposalsOf(kind) {
+  return (state.proposals || []).filter((p) => p.kind === kind);
+}
+
+function proposalName(p) {
+  return (p.keeper && p.keeper.name) || (p.team && p.team.name) || "?";
+}
+
+/// Open a proposal in its editor; creating it removes the proposal.
+async function reviewProposal(id) {
+  const p = (state.proposals || []).find((x) => x.id === id);
+  if (!p) return flashToast("That proposal is gone — created or declined already");
+  if (p.kind === "team") {
+    if (!state.teamPresets) await loadTeams();
+    return editTeamFlow(p.team, { isNew: true, proposal: p });
+  }
+  return editKeeperFlow({ keeper: { ...p.keeper, id: "" } }, { proposal: p });
+}
+
+async function declineProposal(p) {
+  const ok = await uiConfirm(
+    `Decline the proposed ${p.kind} “${proposalName(p)}”? It is removed; ${p.by || "the session"} is not told.`,
+    "Decline"
+  );
+  if (!ok) return;
+  try {
+    await invoke("remove_proposal", { id: p.id });
+  } catch (e) {
+    return uiAlert(`${e}`);
+  }
+  await syncKeepersView();
+  flashToast(`Declined ${proposalName(p)}`);
+}
+
+/// After the editor created it: the charter it proposed, then the proposal
+/// goes.
+async function proposalCreated(p, saved, charter) {
+  try {
+    if (p.kind === "keeper" && charter.trim()) await invoke("write_keeper_file", { id: saved.id, file: "charter.md", text: charter });
+    await invoke("remove_proposal", { id: p.id });
+  } catch (e) {
+    uiAlert(`${saved.name || saved.id} was created, but: ${e}`);
+  }
+  await syncKeepersView();
+}
+
+/// A sidebar row per proposal of `kind`, above the section's own rows.
+function appendProposalRows(out, kind) {
+  for (const p of proposalsOf(kind)) {
+    const row = keeperEl("div", "keeper-side-row proposal-row");
+    row.title = `Proposed by ${p.by || "you"}${p.why ? ` — ${p.why}` : ""}\nClick to review it; nothing runs until you create it`;
+    const mark = keeperEl("span", "proposal-mark");
+    mark.innerHTML = svgIcon("bulb", 12);
+    row.appendChild(mark);
+    const text = keeperEl("span", "keeper-side-text");
+    text.append(keeperEl("span", "keeper-side-name", proposalName(p)), keeperEl("span", "keeper-side-sub", `proposed by ${p.by || "you"} · ${wfAgo(p.at)}`));
+    row.appendChild(text);
+    row.appendChild(keeperEl("span", "proposal-chip", "Review"));
+    row.onclick = () => reviewProposal(p.id);
+    row.oncontextmenu = (e) => {
+      e.preventDefault();
+      showContextMenu(e.clientX, e.clientY, [
+        { label: "Review…", icon: "pencil", action: () => reviewProposal(p.id) },
+        null,
+        { label: "Decline…", icon: "x", danger: true, action: () => declineProposal(p) },
+      ]);
+    };
+    out.appendChild(row);
+  }
+}
+
+/// The top of an editor opened on a proposal: who proposed it and why, what
+/// clash changed in it, and that nothing exists yet.
+function proposalBanner(p, onDecline) {
+  const box = keeperEl("div", "proposal-banner");
+  const head = keeperEl("div", "proposal-banner-head");
+  const mark = keeperEl("span", "proposal-mark");
+  mark.innerHTML = svgIcon("bulb", 14);
+  head.append(mark, keeperEl("b", "", `Proposed by ${p.by || "you"}`), keeperEl("span", "hint", wfAgo(p.at)));
+  head.appendChild(keeperEl("span", "spacer"));
+  const decline = keeperEl("button", "act-btn small", "Decline…");
+  decline.type = "button";
+  decline.onclick = onDecline;
+  head.appendChild(decline);
+  box.appendChild(head);
+  if (p.why) box.appendChild(keeperEl("p", "proposal-why", p.why));
+  for (const n of p.notes || []) box.appendChild(keeperEl("p", "proposal-note", n));
+  box.appendChild(keeperEl("p", "hint", "Nothing exists yet. Check every field — it runs as you leave it — then create it."));
+  return box;
+}
+
 async function newKeeperFlow() {
   const pick = await pickKeeperTemplate();
   if (!pick) return;
@@ -9356,8 +9461,16 @@ async function editKeeperFlow(view, opts = {}) {
   if (!form.autonomy) form.autonomy = optsFor().defaultAutonomy;
   form.autonomy = autonomyOf({ autonomy: form.autonomy });
   const drafts = (k.wakes || []).map(wakeDraft);
-  const d = keeperDialog(k.id ? `Edit ${k.name}` : "New keeper");
+  const proposal = opts.proposal || null;
+  const d = keeperDialog(k.id ? `Edit ${k.name}` : proposal ? `Review ${k.name}` : "New keeper");
   d.save.textContent = k.id ? "Save" : "Create";
+  if (proposal)
+    d.body.appendChild(
+      proposalBanner(proposal, async () => {
+        d.close();
+        await declineProposal(proposal);
+      })
+    );
   // What the keeper will do, in one sentence, kept current as the form changes.
   const sentence = keeperEl("p", "keeper-sentence");
   d.body.appendChild(sentence);
@@ -9366,7 +9479,7 @@ async function editKeeperFlow(view, opts = {}) {
   d.body.addEventListener("change", () => setTimeout(resay, 0));
   d.body.addEventListener("click", () => setTimeout(resay, 0));
 
-  const who = keeperSection(d.body, "Who it is", "its charter is written from the name — you can edit it afterwards");
+  const who = keeperSection(d.body, "Who it is", proposal ? "the charter below says what it may do" : "its charter is written from the name — you can edit it afterwards");
   const name = keeperField(who, "Name", Object.assign(document.createElement("input"), { type: "text", value: form.name, placeholder: "CI watcher", spellcheck: false }));
   name.oninput = () => (form.name = name.value);
   const cwdRow = keeperEl("div", "input-with-btn");
@@ -9616,6 +9729,14 @@ async function editKeeperFlow(view, opts = {}) {
   bus.appendChild(startRow);
   paintWakes();
   resay();
+  // A proposal carries its charter: what it is for, its steps, what it never
+  // does — the part worth reading most closely.
+  let charter = null;
+  if (proposal) {
+    const sec = keeperSection(d.body, "Charter", "named in every call; edit it freely");
+    charter = Object.assign(document.createElement("textarea"), { className: "proposal-charter", value: proposal.charter || "", spellcheck: true, rows: 12 });
+    sec.appendChild(charter);
+  }
 
   d.save.onclick = () =>
     busyButton(d.save, async () => {
@@ -9640,6 +9761,7 @@ async function editKeeperFlow(view, opts = {}) {
         });
         d.close();
         flashToast(k.id ? `${saved.name} saved` : `${saved.name} created — its charter says what it may do`);
+        if (proposal) await proposalCreated(proposal, saved, charter.value);
         if (opts.onSaved) opts.onSaved(saved);
         await syncKeepersView();
         if (!k.id) openKeeperTab(saved.id);
@@ -10555,6 +10677,7 @@ function inboxRows() {
     wfUnread: state.wfUnread,
     insights: state.insightsNew || null,
     teams: teamNeeds(),
+    proposals: state.proposals || [],
   });
 }
 
@@ -10598,6 +10721,8 @@ function openInboxRow(r) {
     openSession(r.sessionId, r.title);
   } else if (r.kind === "insights") {
     openInsightsTab();
+  } else if (r.kind === "proposal") {
+    reviewProposal(r.proposalId);
   } else {
     const item = wfItem(r.project, r.slug);
     if (item) openWorkflowTab(item);
@@ -10793,7 +10918,9 @@ function renderInbox(el) {
           ? statusInfo(state.sessions.find((x) => x.id === r.sessionId) || { status: r.status })
           : r.kind === "insights"
             ? { cls: "insights", label: "INSIGHTS" }
-            : wfStatusInfo(r.status);
+            : r.kind === "proposal"
+              ? { cls: "insights", label: "PROPOSED" }
+              : wfStatusInfo(r.status);
       const ringCls = r.kind === "session" ? "status-ring" : "status-ring wf-ring";
       row.innerHTML =
         `<span class="${ringCls} ${info.cls}" title="${info.label}"></span>` +
@@ -10814,7 +10941,9 @@ function renderInbox(el) {
           ? "Open this session (Enter)"
           : r.kind === "insights"
             ? "Open Insights (Enter)"
-            : "Open this workflow item (Enter)";
+            : r.kind === "proposal"
+              ? "Review it in its editor (Enter) — nothing runs until you create it"
+              : "Open this workflow item (Enter)";
       row.onclick = () => {
         inboxSelected = r.key;
         openInboxRow(r);
@@ -11029,15 +11158,16 @@ function renderTeamsSidebar() {
   if (!state.teamsOpen || !teamsOn()) return;
   const out = $("teams-list");
   const rings = m.running.map((r) => statusClass(state.sessions.find((s) => s.id === r.id) || {}));
-  const sig = JSON.stringify([m, rings, state.activeTab, !!state.teamPresets]);
+  const sig = JSON.stringify([m, rings, state.activeTab, !!state.teamPresets, proposalsOf("team")]);
   if (out._sig === sig) return;
   out._sig = sig;
   out.replaceChildren();
+  appendProposalRows(out, "team");
   if (!state.teamPresets) {
     out.appendChild(keeperEl("p", "teams-side-empty", "Loading presets…"));
     return;
   }
-  if (m.empty) {
+  if (m.empty && !proposalsOf("team").length) {
     const empty = keeperEl("div", "teams-side-empty");
     empty.appendChild(
       keeperEl("p", "", "A team is one lead session that starts teammates and hands them tasks. Start from a template — every part of it can be changed.")
@@ -11448,9 +11578,17 @@ function editTeamFlow(source, opts = {}) {
     .filter((id) => isNew || id !== source.id);
   const draft = teamPresetDraft(source, { project: state.settings.defaultCwd || "", taken });
   let idTouched = !isNew;
-  const d = keeperDialog(isNew ? "New team" : `Edit ${draft.name || draft.id}`);
+  const proposal = opts.proposal || null;
+  const d = keeperDialog(proposal ? `Review ${draft.name || draft.id}` : isNew ? "New team" : `Edit ${draft.name || draft.id}`);
   d.box.classList.add("team-editor");
   d.save.textContent = isNew ? "Create" : "Save";
+  if (proposal)
+    d.body.appendChild(
+      proposalBanner(proposal, async () => {
+        d.close();
+        await declineProposal(proposal);
+      })
+    );
   // Field problems by key (teamDraftProblems); repainted lists re-mark theirs.
   let problems = {};
   const marks = new Map();
@@ -11726,6 +11864,7 @@ function editTeamFlow(source, opts = {}) {
       try {
         const saved = await invoke("team_preset_save", { preset: teamDraftPreset(draft) });
         d.close();
+        if (proposal) await proposalCreated(proposal, saved, "");
         flashActionToast(`${saved.name || saved.id} ${isNew ? "created" : "saved"}`, [{ label: "Start team…", run: () => startTeamFlow(saved.id) }]);
         await syncTeams();
       } catch (e) {

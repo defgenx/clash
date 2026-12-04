@@ -46,6 +46,8 @@ pub mod pair_guard;
 #[allow(dead_code)]
 pub mod pr_stack;
 pub mod prompt_queue;
+/// Keepers and team presets a session proposes; a human creates them.
+pub mod proposals;
 pub mod reducer;
 /// Same allowance as `workflow`: the phone remote is served by the GUI.
 #[allow(dead_code)]

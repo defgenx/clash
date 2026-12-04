@@ -2418,7 +2418,11 @@ keeper (`clash keeper list` / `clash keeper call`) and to read the reply that
 comes back as a follow-up; no workflow kickoff starts it
 ([keepers.md → Sessions and keepers](keepers.md#sessions-and-keepers)).
 `clash-insights` is too: it is the analyst an Insights run starts
-([insights.md](insights.md)).
+([insights.md](insights.md)). So is `clash-automate`: it designs a keeper or
+a team preset with the human and proposes it (`clash keeper propose` /
+`clash team propose`) — a draft the desktop app opens pre-filled, created
+only when the human saves it ([keepers.md → Proposed by a
+session](keepers.md#proposed-by-a-session)).
 Installing them becomes a **decision only where it could lose work**:
 
 - `sync_unattended` runs at every startup and needs no permission: it

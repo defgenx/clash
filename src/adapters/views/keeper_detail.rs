@@ -5,6 +5,7 @@ use crate::adapters::views::keepers::{ago, keeper_keys};
 use crate::adapters::views::{DetailView, Keybinding, Section};
 use crate::application::activity;
 use crate::application::autonomy::{self, Autonomy};
+use crate::application::proposals::{self, Proposal};
 use crate::application::state::AppState;
 use crate::domain::entities::AgentKind;
 use crate::domain::keeper::{CallState, KeeperView};
@@ -18,6 +19,59 @@ fn glyph(state: CallState) -> &'static str {
         CallState::Skipped => "⊘",
         CallState::Missed => "⏰",
     }
+}
+
+/// The proposal a detail view was opened on (its row id carries
+/// `proposals::ROW_PREFIX`).
+fn proposal(state: &AppState) -> Option<&Proposal> {
+    let id = state
+        .nav
+        .current()
+        .context
+        .as_deref()?
+        .strip_prefix(proposals::ROW_PREFIX)?;
+    state.store.proposals.iter().find(|p| p.id == id)
+}
+
+/// A proposal, read-only: who asked, why, what it would be. It is created
+/// in the desktop app, whose editor opens on it pre-filled.
+fn proposal_sections(p: &Proposal) -> Vec<Section> {
+    let by = if p.by.is_empty() {
+        "you"
+    } else {
+        p.by.as_str()
+    };
+    let mut s = Section::new("Proposal")
+        .row("Kind", &p.kind)
+        .row("By", by)
+        .row("Why", &p.why);
+    for n in &p.notes {
+        s = s.row("Note", n);
+    }
+    s = s.row(
+        "Create it",
+        "in the clash desktop app: its inbox, or the KEEPERS / TEAMS section",
+    );
+    let mut what = Section::new(if p.kind == "team" { "Team" } else { "Keeper" });
+    if let Some(k) = &p.keeper {
+        what = what
+            .row("Works in", &k.cwd)
+            .row("Agent", &k.agent)
+            .row("Autonomy", &k.autonomy);
+        for w in &k.wakes {
+            what = what.row("Wakes", &crate::application::keeper::describe_wake(&w.on));
+        }
+    }
+    if let Some(t) = &p.team {
+        for r in &t.roles {
+            what = what.row(&r.name, &r.description);
+        }
+    }
+    let mut charter = Section::new("Charter");
+    for line in p.charter.lines().filter(|l| !l.trim().is_empty()).take(40) {
+        charter = charter.row("", line);
+    }
+    vec![s, what, charter]
 }
 
 /// Steps the Run section lists (the newest).
@@ -96,6 +150,9 @@ fn run_section(v: &KeeperView, running: bool) -> Section {
 
 impl DetailView for KeeperDetailView {
     fn title(state: &AppState) -> String {
+        if let Some(p) = proposal(state) {
+            return format!("✦ Proposed {} {}", p.kind, p.name());
+        }
         match state.current_keeper() {
             Some(v) => format!("◉ Keeper {}", v.keeper.name),
             None => "Keeper".to_string(),
@@ -103,6 +160,9 @@ impl DetailView for KeeperDetailView {
     }
 
     fn sections(state: &AppState) -> Vec<Section> {
+        if let Some(p) = proposal(state) {
+            return proposal_sections(p);
+        }
         let Some(v) = state.current_keeper() else {
             return vec![Section::new("Keeper").row("", "That keeper no longer exists")];
         };

@@ -93,6 +93,9 @@ enum TeamCmd {
     Uninstall { id: String },
     /// Save a draft preset from a project's `.claude/agents/*.md`
     Adopt { project: std::path::PathBuf },
+    /// Propose a preset from a JSON draft (`-` reads stdin); it is created
+    /// only when you save it from the desktop app (docs/teams.md)
+    Propose { file: std::path::PathBuf },
     /// Start the lead in this terminal, with agent teams on
     Start {
         id: String,
@@ -165,6 +168,9 @@ enum KeeperCmd {
         #[arg(long, default_value = "")]
         from: String,
     },
+    /// Propose a keeper from a JSON draft (`-` reads stdin); it is created
+    /// only when you save it from the desktop app (docs/keepers.md)
+    Propose { file: std::path::PathBuf },
 }
 
 #[derive(Subcommand, Debug)]
@@ -388,6 +394,7 @@ fn run_keeper(action: KeeperCmd) -> Result<()> {
                 }
             }
         }
+        KeeperCmd::Propose { file } => propose(&file, application::proposals::keeper_draft)?,
         KeeperCmd::Call { id, text, from } => {
             let env = |k: &str| std::env::var(k).unwrap_or_default();
             let session = env("CLASH_SESSION_ID");
@@ -412,6 +419,49 @@ fn run_keeper(action: KeeperCmd) -> Result<()> {
                 println!("Called {name}. Its reply comes back to this session as a follow-up.");
             }
         }
+    }
+    Ok(())
+}
+
+/// `clash keeper propose` / `clash team propose`: check the draft, name who
+/// proposes it from the registry, and file it for the desktop app to review.
+fn propose(
+    file: &std::path::Path,
+    parse: fn(&str) -> Result<application::proposals::Proposal, String>,
+) -> Result<()> {
+    let text = if file.as_os_str() == "-" {
+        let mut s = String::new();
+        std::io::Read::read_to_string(&mut std::io::stdin(), &mut s)?;
+        s
+    } else {
+        std::fs::read_to_string(file)?
+    };
+    let mut p = parse(&text).unwrap_or_else(|e| {
+        eprintln!("Not proposed: {e}");
+        std::process::exit(1);
+    });
+    let env = |k: &str| std::env::var(k).unwrap_or_default();
+    let (sid, by) = infrastructure::keeper_driver::proposer(
+        &infrastructure::keepers::root(),
+        &env("CLASH_SESSION_ID"),
+        &env("CLASH_KEEPER_ID"),
+    );
+    p.by_session = sid;
+    p.by = by;
+    p.at = infrastructure::keepers::now_ms();
+    let root = infrastructure::proposals::root();
+    infrastructure::proposals::file(&root, p.clone()).unwrap_or_else(|e| {
+        eprintln!("Not proposed: {e}");
+        std::process::exit(1);
+    });
+    println!(
+        "Proposed {} \"{}\". Nothing runs until you review and create it in the clash desktop app (it shows in the inbox and the {} section).",
+        p.kind,
+        p.name(),
+        if p.kind == "team" { "TEAMS" } else { "KEEPERS" }
+    );
+    for n in &p.notes {
+        println!("  note: {n}");
     }
     Ok(())
 }
@@ -596,6 +646,7 @@ fn run_team(action: TeamCmd) -> Result<()> {
             r.removed.iter().for_each(|f| println!("removed {f}"));
             r.kept.iter().for_each(|f| println!("kept    {f} (edited)"));
         }
+        TeamCmd::Propose { file } => propose(&file, application::proposals::team_draft)?,
         TeamCmd::Adopt { project } => {
             let project = std::fs::canonicalize(&project).unwrap_or(project);
             let a = store::adopt(&project).unwrap_or_else(|e| fail(e));
