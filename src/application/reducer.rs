@@ -502,7 +502,7 @@ fn reduce_agent(state: &mut AppState, action: AgentAction) -> Vec<Effect> {
             }
 
             // No teardown — proceed with immediate drop
-            state.spinner = Some("Dropping session...".to_string());
+            state.spinner = Some("Removing session...".to_string());
             let worktree = session.as_ref().and_then(|s| s.worktree.clone());
             // For wild/synthetic rows the only signal that actually
             // terminates the bare claude is its PID — the existing
@@ -531,7 +531,7 @@ fn reduce_agent(state: &mut AppState, action: AgentAction) -> Vec<Effect> {
             ]
         }
         AgentAction::DropAllSessions => {
-            state.spinner = Some("Dropping all sessions...".to_string());
+            state.spinner = Some("Removing all sessions...".to_string());
             state.store.sessions.clear();
             state.table_state.selected = 0;
             vec![
@@ -965,7 +965,7 @@ fn reduce_agent(state: &mut AppState, action: AgentAction) -> Vec<Effect> {
         }
         AgentAction::DropSessionAfterTeardown { session_id } => {
             // Two-phase drop: teardown has completed — now do the actual kill/unregister
-            state.spinner = Some("Dropping session...".to_string());
+            state.spinner = Some("Removing session...".to_string());
             let session = state.store.find_session(&session_id);
             let worktree = session.and_then(|s| s.worktree.clone());
             let wild_pid = session.and_then(|s| s.wild_pid);

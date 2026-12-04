@@ -314,7 +314,7 @@ pub const PROPS: &[Prop] = &[
         "sessions.confirm_kill",
         Kind::Bool,
         Val::Bool(true),
-        "Ask for confirmation before killing a session. Stashing never asks.",
+        "Ask for confirmation before removing a session. Stashing never asks.",
     )
     .gui("confirmKill"),
     Prop::new(

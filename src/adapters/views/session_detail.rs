@@ -159,7 +159,7 @@ impl DetailView for SessionDetailView {
             Keybinding::new("R", "Reload session (newest binary)"),
             Keybinding::new("t", "Agent team it leads"),
             Keybinding::new("w", "Open in git worktree"),
-            Keybinding::new("d", "Drop session"),
+            Keybinding::new("d", "Remove session"),
             Keybinding::new("j/k", "Scroll"),
         ]
     }

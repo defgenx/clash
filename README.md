@@ -19,7 +19,7 @@
 
 clash manages every Claude Code, [OMP](https://omp.sh) (oh-my-pi) and
 [Hermes](https://github.com/NousResearch/hermes-agent) agent session on your machine from one place: it lists them with live status, starts,
-attaches, stashes, resumes and kills them, and takes over `claude` processes
+attaches, stashes, resumes and removes them, and takes over `claude` processes
 started elsewhere. On top of that it runs **Workflows** — one item per piece of
 work, taken from plan to code to PR by agents, with you approving each step.
 The desktop app (GUI) is the primary way to use clash; the terminal UI (TUI) is
@@ -184,7 +184,7 @@ restores workspaces, tabs, layout and browser tabs.
 The sidebar groups sessions by status (PROMPTING, THINKING, RUNNING, WAITING,
 STARTING, STASHED, ERRORED, DONE), with a **CC** / **OMP** / **HM** badge on every row.
 Each row's `⋯` menu renames, ⟳ reloads (hot-restarts on the newest `claude`
-binary), stashes, kills, queues a follow-up or opens the PR. A `claude` started
+binary), stashes, removes, queues a follow-up or opens the PR. A `claude` started
 outside clash appears under `⚡ EXTERNAL` as a 🌿 Wild session; clicking it takes
 it over after one confirm. How status and wild detection work:
 [docs/sessions.md](docs/sessions.md).

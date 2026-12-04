@@ -694,7 +694,7 @@ The charter is advice to the agent. These are rules clash itself enforces:
 - **One clash drives keepers.** The first process to take the lock on
   `<clash data>/keepers/.owner` ticks, polls and listens. A second instance
   lists keepers but never wakes or delivers, so no call is sent twice.
-- **Killing a keeper's session** (✕) unregisters it like any session. The
+- **Removing a keeper's session** (✕) unregisters it like any session. The
   next wake starts a new conversation under a fresh id instead of resuming a
   conversation nobody tracks.
 

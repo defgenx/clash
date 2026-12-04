@@ -117,7 +117,7 @@ Workspaces (cmux-style) each own a pane layout *and* their sessions.
 - Drag a workspace's chip (or its rail button, in Rail and Topbar) to reorder
   the workspaces; `⌘1–9` follow the new order, and the active one stays active.
 - `⌘⇧W` or the chip's `×` closes it; the last one can't be closed. Closing a
-  workspace **kills its sessions** (after one confirm) and closes its other
+  workspace **removes its sessions** (after one confirm) and closes its other
   tabs — nothing is moved to another workspace. Sessions started outside clash
   are left running.
 - The sidebar is scoped to the active workspace, plus an **UNASSIGNED** group
@@ -194,13 +194,13 @@ elsewhere is described in [sessions.md](sessions.md).
     the agent (Claude Code, OMP or Hermes; one whose binary doesn't resolve is greyed
     out).
 - **Session actions**: each row's `⋯` menu (or right-click) offers rename,
-  ⟳ reload, details, stash, kill, open PR, queue or cancel a follow-up, and take
+  ⟳ reload, details, stash, remove (it stops and leaves clash; stash keeps it resumable), open PR, queue or cancel a follow-up, and take
   over (for wild rows).
 - **External claudes** started outside clash are listed under `⚡ EXTERNAL`.
   Clicking one (or its ⚡ button) takes it over after a confirm: the outside
   process is killed and its conversation opens under clash. See
   [Wild sessions](sessions.md#wild-sessions).
-- **Section buttons**: every section header has `✕` (kill the whole group, one
+- **Section buttons**: every section header has `✕` (remove the whole group, one
   confirm). The topbar's **⏸** button stashes every running session.
 - **⟳ Reload** hot-restarts a session on the newest `claude` binary, resuming
   its latest conversation. It is on rows, tabs and section headers, and `⌘R`

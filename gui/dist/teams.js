@@ -277,7 +277,7 @@
 
   // ── Guards ──────────────────────────────────────────────────────
 
-  const GUARD_VERBS = { reload: "Reload", stash: "Stash", kill: "Kill", takeover: "Take over" };
+  const GUARD_VERBS = { reload: "Reload", stash: "Stash", kill: "Remove", takeover: "Take over" };
 
   /// The question before `action` ends a lead's `teammates`, or null when
   /// nothing would be lost. Mirrors `guard_question` in teams.rs.

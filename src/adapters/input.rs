@@ -488,17 +488,17 @@ fn handle_delete(state: &AppState) -> Action {
     }
 }
 
-/// Dropping a lead ends its teammates; the question says so.
+/// Removing a lead ends its teammates; the question says so.
 fn drop_question(session: &crate::domain::entities::Session) -> String {
     let display = format::session_display_name(session);
     teams::guard_question(teams::GuardAction::Kill, display, session.teammates)
-        .unwrap_or_else(|| format!("Drop session '{}'?", display))
+        .unwrap_or_else(|| format!("Remove session '{}'?", display))
 }
 
 fn handle_delete_all(state: &AppState) -> Action {
     match state.current_view() {
         ViewKind::Sessions => Action::Ui(UiAction::ShowConfirm {
-            message: "Drop ALL sessions?".to_string(),
+            message: "Remove ALL sessions?".to_string(),
             on_confirm: Box::new(Action::Agent(AgentAction::DropAllSessions)),
         }),
         _ => Action::Noop,

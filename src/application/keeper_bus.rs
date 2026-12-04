@@ -67,12 +67,24 @@ fn sorted_accepts(xs: &[String]) -> Result<Vec<String>, String> {
     Ok(out)
 }
 
+/// `about` cut to [`MAX_ABOUT`] characters at a word, with an ellipsis.
+fn shorten_about(about: &str) -> String {
+    if about.chars().count() <= MAX_ABOUT {
+        return about.to_string();
+    }
+    let head: String = about.chars().take(MAX_ABOUT - 1).collect();
+    let cut = match head.rfind(' ') {
+        Some(i) if i > MAX_ABOUT / 2 => &head[..i],
+        _ => head.as_str(),
+    };
+    format!("{}…", cut.trim_end_matches([' ', ',', ';', '—', '-']))
+}
+
 /// The bus fields of a keeper as they may be saved, or why not.
 pub fn normalize_bus(k: &mut Keeper) -> Result<(), String> {
-    k.about = k.about.split_whitespace().collect::<Vec<_>>().join(" ");
-    if k.about.chars().count() > MAX_ABOUT {
-        return Err(format!("'About' is at most {MAX_ABOUT} characters"));
-    }
+    // Shortened, never refused: a line written into keeper.json by hand (or
+    // by an older clash) must not block every later save of the keeper.
+    k.about = shorten_about(&k.about.split_whitespace().collect::<Vec<_>>().join(" "));
     k.accepts = sorted_accepts(&k.accepts)?;
     k.tell = match k.tell.trim() {
         "" | "none" => "",
@@ -773,10 +785,6 @@ mod tests {
                 starts_per_day: 21,
                 ..keeper()
             },
-            Keeper {
-                about: "x".repeat(201),
-                ..keeper()
-            },
         ] {
             let mut b = bad;
             assert!(normalize_bus(&mut b).is_err(), "{b:?}");
@@ -787,6 +795,21 @@ mod tests {
         };
         normalize_bus(&mut none).unwrap();
         assert_eq!(none.tell, "");
+        // An over-long line written by hand is shortened, never refused:
+        // refusing it blocked every later save (a wake removed, a toggle).
+        let mut long = Keeper {
+            about: format!("{} end", "word ".repeat(60)),
+            ..keeper()
+        };
+        normalize_bus(&mut long).unwrap();
+        assert!(long.about.chars().count() <= MAX_ABOUT);
+        assert!(long.about.ends_with("word…"), "{}", long.about);
+        let mut one = Keeper {
+            about: "x".repeat(250),
+            ..keeper()
+        };
+        normalize_bus(&mut one).unwrap();
+        assert_eq!(one.about.chars().count(), MAX_ABOUT);
     }
 
     #[test]

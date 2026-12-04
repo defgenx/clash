@@ -459,7 +459,7 @@
                 <label class="setting-row inline" data-key="sessions.refresh_secs"><span class="setting-label">Refresh every (s)</span><span class="setting-hint">How often the session list updates, from 1 to 30 seconds.</span>
                   <input id="set-refresh-secs" type="number" min="1" max="30" step="1" />
                 </label>
-                <label class="setting-check" data-key="sessions.confirm_kill"><span class="setting-label">Confirm before killing a session</span><span class="setting-hint">Ask first. Stashing never asks: a stashed session resumes.</span><input id="set-confirm-kill" type="checkbox" /></label>
+                <label class="setting-check" data-key="sessions.confirm_kill"><span class="setting-label">Confirm before removing a session</span><span class="setting-hint">Ask first. Stashing never asks: a stashed session resumes.</span><input id="set-confirm-kill" type="checkbox" /></label>
               </div>
             </div>
           </section>
@@ -812,7 +812,7 @@
               <div class="settings-group">Serving</div>
               <div class="settings-card">
                 <label class="setting-check" data-key="remote.enabled"><span class="setting-label">Serve the remote page</span><span class="setting-hint">Paired devices see this clash: its sessions and what waits on you.</span><input id="set-remote-enabled" type="checkbox" /></label>
-                <label class="setting-check" data-key="remote.actions"><span class="setting-label">Allow actions from paired devices</span><span class="setting-hint">Open, answer, stash and kill sessions. Off keeps it read-only.</span><input id="set-remote-actions" type="checkbox" /></label>
+                <label class="setting-check" data-key="remote.actions"><span class="setting-label">Allow actions from paired devices</span><span class="setting-hint">Open, answer, stash and remove sessions. Off keeps it read-only.</span><input id="set-remote-actions" type="checkbox" /></label>
                 <label class="setting-check" data-key="remote.control"><span class="setting-label">Let paired devices type into sessions</span><span class="setting-hint">Any text and key, as at this keyboard.</span><input id="set-remote-control" type="checkbox" /></label>
                 <label class="setting-row" data-key="remote.bind"><span class="setting-label">Listen on</span><span class="setting-hint">127.0.0.1 is this Mac only. Pick an address to reach it from your phone.</span>
                   <input id="set-remote-bind" type="text" placeholder="127.0.0.1:7878" autocomplete="off" spellcheck="false" />

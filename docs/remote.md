@@ -127,7 +127,7 @@ With actions on, the phone runs sessions as the desktop does:
 - **▶ Start** on a stashed session resumes its latest conversation
   in its folder, through the same code as opening it on the desktop.
 - **⟳ Reload** restarts it on the newest agent binary (the desktop's ⟳).
-- **✕ Kill** kills it and removes it from the list (a second tap).
+- **✕ Remove** stops it and removes it from the list (a second tap).
 - **＋ New** (the last tab) starts one: a folder (the folders your sessions
   use are offered first, or type any folder on that machine), a name, and
   the agent (Claude Code, OMP or Hermes).
@@ -459,7 +459,7 @@ the reason.
 | `GET /api/state` | token | `{ status, sessions, workflows, workspaces, allow }`: the lists the GUI last built, and its workspaces' names and owned session ids (`{ list, active }`, nothing else of gui-state.json) |
 | `GET /api/sessions/{id}/screen` | token + actions | `{ lines, prompt, view, hash }`: the visible rows; `{ question, choices: [{ key, label }] }` when a numbered prompt is on screen (else `null`); `view`, the screen with its colours (`{ ansi, cols, rows, cursor, cursor_hidden }`, `ansi` = base64 of bytes that redraw it); and `hash`, its fingerprint. With `?after=<hash>&wait=<s>` the answer is held until the screen differs from that one, up to `wait` seconds (10 by default, 15 at most); past 16 held watches, 429 |
 | `POST /api/sessions` | token + actions | `{ "cwd": "/path", "name": "…", "agent": "claude" }` → `{ id }`: a new session there; not a folder is 400 |
-| `POST /api/sessions/{id}/start` · `/reload` · `/kill` | token + actions | 204: start a stashed session (resume), restart it on the newest binary, kill and remove it |
+| `POST /api/sessions/{id}/start` · `/reload` · `/kill` | token + actions | 204: start a stashed session (resume), restart it on the newest binary, stop and remove it (the route keeps its name) |
 | `POST /api/sessions/{id}/input` | token + actions + control | `{ "text": "ls\r" }` → 204: typed as is; empty or over 16 KB is 400, typing off is 403 |
 | `POST /api/sessions/{id}/keys` | token + actions | `{ "key": "1" }` → 204; an unknown key is 400 |
 | `POST /api/sessions/{id}/followup` | token + actions | `{ "text": "…" }` → `{ queued }` |

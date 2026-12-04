@@ -393,7 +393,7 @@ test("the guard asks with the live count, and asks nothing of a session without 
   assert.equal(await sb.teamGuard({ id: "x", name: "solo", teammates: 0 }, "kill"), null);
   assert.ok(!calls.some(([c]) => c === "team_guard"));
   assert.equal(await sb.teamGuard(LEAD, "kill"), true);
-  assert.equal(seen.choices[0].message, "Kill “crew lead”?");
+  assert.equal(seen.choices[0].message, "Remove “crew lead”?");
   assert.equal(seen.choices[0].detail, "Its 3 teammates stop and do not come back.");
   const failing = sandboxFor({ fail: { team_guard: "gone" }, choice: null });
   assert.equal(await failing.sb.teamGuard(LEAD, "stash"), false, "the row's own count still asks");

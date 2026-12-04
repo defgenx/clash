@@ -1862,7 +1862,7 @@ pub fn guard_question(action: GuardAction, name: &str, teammates: u32) -> Option
     let verb = match action {
         GuardAction::Reload => "Reload",
         GuardAction::Stash => "Stash",
-        GuardAction::Kill => "Drop",
+        GuardAction::Kill => "Remove",
     };
     teammates_lost(teammates).map(|lost| format!("{verb} '{name}'? {lost}"))
 }
@@ -2551,7 +2551,7 @@ mod tests {
         );
         assert_eq!(
             guard_question(GuardAction::Kill, "lead", 1).unwrap(),
-            "Drop 'lead'? Its teammate stops and does not come back."
+            "Remove 'lead'? Its teammate stops and does not come back."
         );
         assert_eq!(teammates_lost(0), None);
     }

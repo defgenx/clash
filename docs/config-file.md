@@ -69,7 +69,7 @@ workflows_dir = ""         # empty = <claude_dir>/clash/workflows
 
 [sessions]
 default_cwd = ""           # prefill for a new session; empty = home
-confirm_kill = true        # ask before killing (stash never asks)
+confirm_kill = true        # ask before removing a session (stash never asks)
 refresh_secs = 2           # GUI session-list poll cadence
 
 [terminal]

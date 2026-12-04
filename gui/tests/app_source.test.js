@@ -1147,7 +1147,10 @@ test("the sidebar's arrangement goes through the layout adapter only", () => {
   assert.match(extractFunction(APP, "stackClick"), /SidebarLayout\.stackToggle\(stackViews, id, \{ solo, sides: stackSides, hidden: sidebarHidden\(\) \}\)/);
   // A view moves sides through the pure rule, from the right-click menu or a drag.
   assert.match(extractFunction(APP, "moveViewToSide"), /SidebarLayout\.stackMove\(stackViews, stackSides, id, side\)/);
-  assert.match(extractFunction(APP, "stackSideMenu"), /moveViewToSide\(id, "left"\)[\s\S]*moveViewToSide\(id, "right"\)/);
+  assert.match(extractFunction(APP, "railViewMenu"), /moveViewToSide\(id, "left"\)[\s\S]*moveViewToSide\(id, "right"\)/);
+  // Every rail icon has a right-click menu (its view's actions, then placement), stacking or not.
+  assert.match(extractFunction(APP, "syncSidebarRail"), /b\.oncontextmenu = \(ev\) => railViewMenu\(ev, item\.id\);/);
+  for (const id of ["sessions", "workflows", "keepers", "teams", "scratches"]) assert.match(APP.slice(APP.indexOf("const RAIL_VIEW_ACTIONS")), new RegExp(`\\n  ${id}: \\[`), id);
   assert.match(extractFunction(APP, "dragViewToSide"), /SidebarLayout\.stackDropSide\(ev\.clientX, window\.innerWidth\)/);
   assert.match(extractFunction(APP, "sidebarPersistState"), /stackSides,/);
   assert.match(extractFunction(APP, "restoreSidebarState"), /stackSides = SidebarLayout\.normalizeSides\(savedSidebar\.stackSides\);/);

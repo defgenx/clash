@@ -473,7 +473,7 @@ reviews** (`agent-review.md`).
   it also offers **Stop and move to…** — forward to the stage the round would
   have handed back to (plan review, code review) or back to any stage before
   it; **↩ Move to…** does the same in one step. Stop a workflow agent this
-  way rather than with *Kill session*, which removes the session the item still
+  way rather than with *Remove session*, which removes the session the item still
   records.
 
 ## Applying a round

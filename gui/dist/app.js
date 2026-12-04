@@ -66,7 +66,7 @@ const state = {
     linkOpen: "ask", // ask | embedded | external — how terminal links open
     notifications: true,
     titleAttention: true, // "clash (2!)" window title when sessions need input
-    confirmKill: true, // confirm dialog before a kill (never for stash)
+    confirmKill: true, // confirm dialog before removing a session (never for stash)
     refreshSecs: 2, // session-list poll cadence
     tuiTerminal: "", // last terminal picked for the TUI launcher ("" = auto)
     termShell: "", // last shell picked for in-app terminals ("" = $SHELL)
@@ -360,7 +360,7 @@ const uiConfirm = (message, okLabel = "Confirm") =>
 /// Confirm a single-session kill, unless the user turned that prompt off in
 /// Settings. Batch kills (`massKill`) always ask — one click taking out several
 /// sessions is a different order of mistake.
-const confirmKillSession = (message, okLabel = "Kill") =>
+const confirmKillSession = (message, okLabel = "Remove") =>
   state.settings.confirmKill ? uiConfirm(message, okLabel) : Promise.resolve(true);
 const uiPrompt = (message, def = "") => uiDialog({ message, input: def });
 /// Prompt for a directory: text field plus the native folder picker.
@@ -1169,7 +1169,7 @@ function renderWorkspaceBar() {
       const close = document.createElement("span");
       close.className = "ws-close";
       close.innerHTML = svgIcon("x", 11);
-      close.title = "Close workspace and kill its sessions (⌘⇧W)";
+      close.title = "Close workspace and remove its sessions (⌘⇧W)";
       close.onclick = (ev) => {
         ev.stopPropagation();
         state.activeWs = i;
@@ -1304,7 +1304,7 @@ function workspaceMenu(ev, i) {
       ? [
           null,
           {
-            label: `Kill all ${ids.length} session${ids.length === 1 ? "" : "s"}…`,
+            label: `Remove all ${ids.length} session${ids.length === 1 ? "" : "s"}…`,
             icon: "alert",
             danger: true,
             action: () =>
@@ -1494,12 +1494,12 @@ async function closeWorkspace(i = state.activeWs) {
   if (
     sessions.length &&
     !(await uiConfirm(
-      `Close workspace "${w.name}" and kill its ${sessions.length} session${
+      `Close workspace "${w.name}" and remove its ${sessions.length} session${
         sessions.length === 1 ? "" : "s"
       }? They are removed from clash, not moved to another workspace.${
         teamBatchNote(sessions.map((sid) => byId.get(sid))) ? ` ${teamBatchNote(sessions.map((sid) => byId.get(sid)))}` : ""
       }`,
-      "Close and kill"
+      "Close and remove"
     ))
   )
     return;
@@ -1521,7 +1521,7 @@ async function closeWorkspace(i = state.activeWs) {
   const next = idx <= state.activeWs ? state.activeWs - 1 : state.activeWs;
   switchWorkspace(Math.max(0, Math.min(next, state.workspaces.length - 1)));
   const failed = results.filter((r) => r.status === "rejected").length;
-  if (failed) uiAlert(`${failed} of ${sessions.length} sessions could not be killed.`);
+  if (failed) uiAlert(`${failed} of ${sessions.length} sessions could not be removed.`);
   refreshSessions();
 }
 
@@ -1609,7 +1609,7 @@ function renderStatusSections(list, items) {
       )
     );
     header.appendChild(
-      sectionKillAllButton(ids, plural, `Kill all ${noun} sessions`)
+      sectionKillAllButton(ids, plural, `Remove all ${noun} sessions`)
     );
     list.appendChild(header);
     for (const s of group) list.appendChild(sessionItem(s));
@@ -1678,7 +1678,7 @@ function renderSidebar() {
         )
       );
       header.appendChild(
-        sectionKillAllButton(ids, plural, "Kill all unassigned sessions")
+        sectionKillAllButton(ids, plural, "Remove all unassigned sessions")
       );
       list.appendChild(header);
       for (const s of unassigned) list.appendChild(sessionItem(s));
@@ -1948,13 +1948,13 @@ function sessionMenu(s, x, y) {
         ]
       : []),
     {
-      label: "Kill session…",
+      label: "Remove session…",
       icon: "alert",
       danger: true,
       action: async () => {
         const guard = await teamGuard(s, "kill");
         if (guard === false) return;
-        if (guard === null && !(await confirmKillSession(`Kill session "${displayName(s)}"?`))) return;
+        if (guard === null && !(await confirmKillSession(`Remove session "${displayName(s)}"? It stops and leaves clash — Stash keeps it resumable.`))) return;
         await invoke("kill_session", { sessionId: s.id }).catch(console.error);
         dropTerminal(s.id);
         refreshSessions();
@@ -2220,8 +2220,8 @@ async function massKill(ids, what) {
   const teams = teamBatchNote(ids.map((id) => state.sessions.find((s) => s.id === id)).filter(Boolean));
   if (
     !(await uiConfirm(
-      `Kill ${ids.length} ${what}? This removes them from clash.${teams ? ` ${teams}` : ""}`,
-      "Kill all"
+      `Remove ${ids.length} ${what}? They stop and leave clash.${teams ? ` ${teams}` : ""}`,
+      "Remove all"
     ))
   )
     return;
@@ -2235,7 +2235,7 @@ async function massKill(ids, what) {
   }
   saveWorkspaces();
   const failed = results.filter((r) => r.status === "rejected").length;
-  if (failed) uiAlert(`${failed} of ${ids.length} kills failed.`);
+  if (failed) uiAlert(`${failed} of ${ids.length} could not be removed.`);
   refreshSessions();
 }
 
@@ -2586,7 +2586,7 @@ function tabContextMenu(ev, sid) {
       },
     },
     {
-      label: "Kill session…",
+      label: "Remove session…",
       icon: "alert",
       danger: true,
       action: async () => {
@@ -2594,7 +2594,7 @@ function tabContextMenu(ev, sid) {
         const label = s ? displayName(s) : sid.slice(0, 8);
         const guard = await teamGuard(s, "kill");
         if (guard === false) return;
-        if (guard === null && !(await confirmKillSession(`Kill session "${label}"?`))) return;
+        if (guard === null && !(await confirmKillSession(`Remove session "${label}"? It stops and leaves clash — Stash keeps it resumable.`))) return;
         await invoke("kill_session", { sessionId: sid }).catch(console.error);
         dropTerminal(sid);
         refreshSessions();
@@ -8424,7 +8424,7 @@ async function saveKeeperPatch(view, patch, done) {
     const saved = await invoke("save_keeper", { keeper: { ...view.keeper, ...patch } });
     if (done) flashToast(done.replace("{name}", saved.name));
   } catch (e) {
-    uiAlert(`${e}`);
+    uiAlert(`Could not save ${view.keeper.name}: ${e}`);
   }
   syncKeepersView();
 }
@@ -8518,7 +8518,7 @@ function keeperHero(view, card, settings) {
     invoke("set_keeper_paused", { id: card.id, paused: !card.paused }).then(syncKeepersView, (e) => uiAlert(`${e}`))
   );
   btn("Edit…", "Name, folder, agent, model, autonomy, limits and wakes", () => editKeeperFlow(view));
-  btn("Remove…", "Delete this keeper and kill its session", () => removeKeeperFlow(card, view), "danger");
+  btn("Remove…", "Delete this keeper and stop its session", () => removeKeeperFlow(card, view), "danger");
   hero.appendChild(acts);
   return hero;
 }
@@ -9118,7 +9118,7 @@ async function callKeeperFlow(card) {
 
 async function removeKeeperFlow(card, view) {
   const ok = await uiConfirm(
-    `Remove ${card.name}? Its charter, notebook and calls are deleted and its session is killed.`,
+    `Remove ${card.name}? Its charter, notebook and calls are deleted and its session is stopped.`,
     "Remove"
   );
   if (!ok) return;
@@ -24430,10 +24430,8 @@ function syncSidebarRail() {
       syncSidebarRail();
       fitAll();
     });
-    if (stacks) {
-      b.oncontextmenu = (ev) => stackSideMenu(ev, item.id);
-      b.addEventListener("mousedown", (ev) => dragViewToSide(ev, item.id, b));
-    }
+    b.oncontextmenu = (ev) => railViewMenu(ev, item.id);
+    if (stacks) b.addEventListener("mousedown", (ev) => dragViewToSide(ev, item.id, b));
   }
   rail.appendChild(Object.assign(document.createElement("div"), { className: "spacer" }));
   const inbox = attentionSummary(inboxActiveRows());
@@ -24541,14 +24539,46 @@ async function moveViewToSide(id, side) {
   saveWorkspaces();
 }
 
-/// A stacking rail icon's right-click: which sidebar the view sits in.
-function stackSideMenu(ev, id) {
+/// What a view offers from its rail icon's right-click, besides placing it.
+const RAIL_VIEW_ACTIONS = {
+  sessions: [
+    { label: "New session…", icon: "plus", run: () => $("new-session-btn").click() },
+    { label: "Search sessions", icon: "search", hint: "/", run: () => sidebarShow("sessions").then(() => $("search").focus()) },
+    { label: "Stash all running", icon: "pause", run: () => $("stash-all-btn").click() },
+  ],
+  workflows: [
+    { label: "New workflow item…", icon: "plus", run: () => $("new-wf-btn").click() },
+    { label: "Board", icon: "columns", run: () => $("wf-board-btn").click() },
+  ],
+  keepers: [
+    { label: "New keeper…", icon: "plus", run: () => newKeeperFlow() },
+    { label: "All keepers", icon: "radar", run: () => openKeepersTab() },
+  ],
+  teams: [
+    { label: "Start a team…", icon: "users", run: () => $("new-team-btn").click() },
+    { label: "Teams page", icon: "columns", run: () => openTeamsTab() },
+  ],
+  scratches: [{ label: "New scratch…", icon: "plus", run: () => $("new-note-btn").click() }],
+};
+
+/// A rail icon's right-click: the view's own actions, then where it shows —
+/// stacking, alone on its side or in the other sidebar; otherwise, show it.
+function railViewMenu(ev, id) {
   ev.preventDefault();
-  const here = stackSides[id];
-  showContextMenu(ev.clientX, ev.clientY, [
-    { label: "Move to left sidebar", hint: here === "left" ? "✓" : "", action: () => moveViewToSide(id, "left") },
-    { label: "Move to right sidebar", hint: here === "right" ? "✓" : "", action: () => moveViewToSide(id, "right") },
-  ]);
+  const view = SidebarLayout.viewOf(id);
+  const items = (RAIL_VIEW_ACTIONS[id] || []).map((a) => ({ label: a.label, icon: a.icon, hint: a.hint, action: a.run }));
+  if (items.length) items.push(null);
+  if (currentLayout().stacking) {
+    const here = stackSides[id];
+    items.push(
+      { label: `Show ${view.label} alone on its side`, icon: "expand", hint: "⌥-click", action: () => stackClick(id, true) },
+      { label: "Move to left sidebar", icon: "sidebar", hint: here === "left" ? "✓" : "", action: () => moveViewToSide(id, "left") },
+      { label: "Move to right sidebar", icon: "sidebar", hint: here === "right" ? "✓" : "", action: () => moveViewToSide(id, "right") }
+    );
+  } else {
+    items.push({ label: `Show ${view.label}`, icon: "eye", action: () => sidebarShow(id) });
+  }
+  showContextMenu(ev.clientX, ev.clientY, items);
 }
 
 /// Drag a view (its rail icon, or its header in a sidebar) to the half of the

@@ -33,7 +33,7 @@ writing anything, and propose neither when a skill or doing it now is enough.
 
 Ask what you do not know — in one round, with your recommendation for each:
 
-- **What it is for**, in one line (`about`).
+- **What it is for**, in one line of at most 200 characters (`about`).
 - **Where it works** (`cwd`): an absolute folder; the repository it acts on, or
   the workspace that holds several.
 - **What wakes it** — the fewest wakes that do the job (see the formats below).

@@ -814,12 +814,12 @@
     meta.append(sub);
     head.append(ring, meta);
 
-    // Running it, as on the desktop: start a stashed one, reload, stash, kill.
+    // Running it, as on the desktop: start a stashed one, reload, stash, remove.
     const acts = el("div", "r-acts");
     const start = button("▶ Start", "r-btn sm primary", () => lifecycle("start"));
     const reload = button("⟳ Reload", "r-btn sm", () => lifecycle("reload"));
     const stash = button("⏸ Stash", "r-btn sm", () => stashNow());
-    const kill = button("✕ Kill", "r-btn sm danger", () => lifecycle("kill"));
+    const kill = button("✕ Remove", "r-btn sm danger", () => lifecycle("kill"));
     acts.append(start, reload, stash, kill);
 
     const err = el("p", "r-error hidden");
@@ -1081,7 +1081,7 @@
     parts.start.classList.toggle("hidden", !!(row && row.is_running));
     parts.reload.classList.toggle("hidden", !(row && row.is_running));
     parts.stash.classList.toggle("hidden", !(row && row.is_running));
-    parts.kill.textContent = isArmed("kill") ? "Tap again to kill" : "✕ Kill";
+    parts.kill.textContent = isArmed("kill") ? "Tap again to remove" : "✕ Remove";
     parts.kill.classList.toggle("armed", !!isArmed("kill"));
     parts.stash.textContent = isArmed("stash") ? "Tap again to stash" : "⏸ Stash";
     parts.stash.classList.toggle("armed", !!isArmed("stash"));
@@ -1209,7 +1209,7 @@
     }
     const m = current();
     if (!m) return;
-    flash(what === "start" ? "Starting…" : what === "reload" ? "Reloading on the newest binary…" : "Killing…");
+    flash(what === "start" ? "Starting…" : what === "reload" ? "Reloading on the newest binary…" : "Removing…");
     const r = await call(m, sessionPath(what), {}, 20000);
     if (!r.ok) {
       sessionError = actionError(r.status);
@@ -1217,7 +1217,7 @@
       return;
     }
     if (what === "kill") {
-      flash("Killed");
+      flash("Removed");
       back();
     } else {
       startScreen();

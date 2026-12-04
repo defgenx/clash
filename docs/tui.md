@@ -69,11 +69,11 @@ Status icons and the `⊞` / 🌿 source prefixes are explained in
 | `S` | Stash / unstash ALL sessions (with confirmation) |
 | `R` | Reload session: restart it on the newest agent binary, resuming its latest conversation (asks first when a turn may be in flight; also on the session detail view) |
 | `t` | The [agent team](teams.md) the session leads (also on the session detail view) |
-| `d` | Drop session |
+| `d` | Remove session (it stops and leaves clash; `s` stashes instead) |
 
 `R`, `s` and `d` on a lead with live teammates ask first: its teammates stop
 and do not come back.
-| `D` | Drop ALL sessions |
+| `D` | Remove ALL sessions |
 
 Queued follow-ups behave as described in
 [gui.md → Queued follow-ups](gui.md#queued-follow-ups).
@@ -100,7 +100,7 @@ is resized to fit above the bar.
 | `w` | Spawn a session in a git worktree |
 | `e` | Open in IDE |
 | `t` | Its agent team |
-| `d` | Drop |
+| `d` | Remove |
 
 ## Team
 
