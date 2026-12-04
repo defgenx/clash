@@ -150,6 +150,25 @@ The desktop's Machines view does the same for a paired clash that allows it.
 With actions off, the page still shows the inbox; tapping a session says the
 actions are off on that clash.
 
+### Fit to the phone
+
+A session is laid out for the desktop's terminal, so on a phone it used to be
+the whole wide screen shrunk to fit. With actions on, opening a running
+session **sizes it to the phone**: the page works out how many columns and
+rows its screen holds in the desktop's terminal font and asks the machine
+for that size (`POST …/fit`), so Claude Code redraws itself — its input box
+included — for the phone, at a readable size. A tablet gets its own width
+the same way.
+
+The desktop gets its size back as soon as you leave the session on the phone,
+put the page in the background, or tap **⇔** (which keeps the desktop's size
+for this device, remembered) — and whenever you use that terminal on the
+desktop: a click into it or a key resizes it back first. Meanwhile the
+desktop's terminal shows the session laid out for the phone. clash keeps the
+desktop's last size per session to give back (`GuiState.desktop_size` /
+`phone_fit`); `application::remote::fit_size` bounds what a phone may ask
+(30–300 columns, 8–200 rows).
+
 ### Workflows from your phone
 
 The **Workflows** tab lists the open items, the ones parked on you first
@@ -462,6 +481,7 @@ the reason.
 | `POST /api/sessions/{id}/start` · `/reload` · `/kill` | token + actions | 204: start a stashed session (resume), restart it on the newest binary, stop and remove it (the route keeps its name) |
 | `POST /api/sessions/{id}/input` | token + actions + control | `{ "text": "ls\r" }` → 204: typed as is; empty or over 16 KB is 400, typing off is 403 |
 | `POST /api/sessions/{id}/keys` | token + actions | `{ "key": "1" }` → 204; an unknown key is 400 |
+| `POST /api/sessions/{id}/fit` | token + actions | `{ "cols": 47, "rows": 34 }` → 204: size the session for the phone (outside 30–300 × 8–200 is 400); `{ "release": true }` gives the desktop its size back |
 | `POST /api/sessions/{id}/followup` | token + actions | `{ "text": "…" }` → `{ queued }` |
 | `POST /api/sessions/{id}/stash` | token + actions | 204 |
 | `POST /api/workflows/{project}/{slug}/decisions/{id}` | token + actions | `{ "answer": "a) …" }` → the item's decisions; empty or over 4000 characters is 400 |

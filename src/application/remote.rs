@@ -549,6 +549,12 @@ pub fn needs_you(sessions: &[Session], items: &[WorkflowItem]) -> usize {
 
 // ── Actions (`remote.actions`) ──────────────────────────────────────────
 
+/// The size a phone may give a session (`/fit`): enough for Claude Code's
+/// input box, never larger than a desktop terminal would be. `None` refuses.
+pub fn fit_size(cols: u16, rows: u16) -> Option<(u16, u16)> {
+    ((30..=300).contains(&cols) && (8..=200).contains(&rows)).then_some((cols, rows))
+}
+
 /// The keys a paired device may send, by name. A fixed list rather than raw
 /// bytes: answering a prompt needs these, and a phone that could send any
 /// byte sequence could type anything into a shell.
@@ -1382,5 +1388,13 @@ mod tests {
         ))
         .unwrap();
         assert_eq!(p.choices.len(), 3);
+    }
+
+    #[test]
+    fn a_phone_fits_a_session_within_bounds() {
+        assert_eq!(fit_size(47, 34), Some((47, 34)));
+        assert_eq!(fit_size(29, 34), None, "too narrow for Claude Code's box");
+        assert_eq!(fit_size(47, 7), None);
+        assert_eq!(fit_size(301, 40), None);
     }
 }

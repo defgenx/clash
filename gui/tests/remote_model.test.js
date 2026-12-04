@@ -306,3 +306,18 @@ test("the session view keeps its buttons, its keyboard and its typing mode in st
   assert.match(tap, /r-keyboard/, "a focused terminal with no keyboard up takes the focus again");
   assert.match(tap, /textarea\.blur\(\)[\s\S]*term\.t\.focus\(\)/);
 });
+
+test("a phone that sized a session always gives the desktop its size back", () => {
+  const fs = require("node:fs");
+  const path = require("node:path");
+  const page = fs.readFileSync(path.join(__dirname, "..", "dist", "remote", "remote.js"), "utf8");
+  const app = fs.readFileSync(path.join(__dirname, "..", "dist", "app.js"), "utf8");
+  // Leaving the session, or the page going to the background, releases it.
+  assert.match(page, /function open\(next\) \{\n    if \(view\.kind === "session" && \(next\.kind !== "session" \|\| next\.id !== view\.id\)\) releaseFit\(\);/);
+  assert.match(page, /if \(document\.visibilityState !== "visible"\) return releaseFit\(\);/);
+  assert.match(page, /\{ release: true \}/);
+  // It only ever asks while it may act, for a running session.
+  assert.match(page, /if \(!fitOn \|\| !actionsOn\(\) \|\| view\.kind !== "session" \|\| !parts\) return;/);
+  // The desktop takes it back when its terminal gets the focus.
+  assert.match(app, /term\.textarea\.addEventListener\("focus", \(\) => invoke\("resize_session"/);
+});

@@ -473,6 +473,9 @@ struct Source {
     /// Read one of `wf::DEVICE_DOCS` of item `<project>/<slug>`.
     doc: Act<String, String>,
     keys: Act<&'static [u8], ()>,
+    /// Size the session for the phone (`Some`), or give the desktop its
+    /// size back (`None`).
+    fit: Act<Option<(u16, u16)>, ()>,
     followup: Act<String, usize>,
     stash: Act<(), ()>,
     /// `remote.control`, read on every call: may a device type freely.
@@ -519,6 +522,7 @@ fn gui_source(app: AppHandle) -> Source {
     let for_actions = app.clone();
     let for_known = app.clone();
     let for_keys = app.clone();
+    let for_fit = app.clone();
     let for_followup = app.clone();
     let for_stash = app.clone();
     let for_items = app.clone();
@@ -702,6 +706,34 @@ fn gui_source(app: AppHandle) -> Source {
                 crate::ensure_connected(&mut control).await;
                 control
                     .send_input(&id, bytes)
+                    .await
+                    .map_err(|e| e.to_string())
+            })
+        }),
+        fit: std::sync::Arc::new(move |id, size| {
+            let app = for_fit.clone();
+            Box::pin(async move {
+                let state = app.state::<GuiState>();
+                let to = match size {
+                    Some(size) => {
+                        let desktop = state.desktop_size.lock().unwrap().get(&id).copied();
+                        state
+                            .phone_fit
+                            .lock()
+                            .unwrap()
+                            .entry(id.clone())
+                            .or_insert(desktop);
+                        Some(size)
+                    }
+                    None => state.phone_fit.lock().unwrap().remove(&id).flatten(),
+                };
+                let Some((cols, rows)) = to else {
+                    return Ok(());
+                };
+                let mut control = state.control.lock().await;
+                crate::ensure_connected(&mut control).await;
+                control
+                    .resize(&id, cols, rows)
                     .await
                     .map_err(|e| e.to_string())
             })
@@ -905,6 +937,7 @@ fn router(source: Source) -> Router {
             get(api_screen).options(preflight),
         )
         .route("/api/sessions/{id}/keys", post(api_keys).options(preflight))
+        .route("/api/sessions/{id}/fit", post(api_fit).options(preflight))
         .route(
             "/api/sessions/{id}/input",
             post(api_input).options(preflight),
@@ -1413,6 +1446,42 @@ async fn api_keys(
         return cors((StatusCode::BAD_REQUEST, "unknown key").into_response());
     };
     match (src.keys)(id, bytes).await {
+        Ok(()) => cors(StatusCode::NO_CONTENT.into_response()),
+        Err(e) => failed(e),
+    }
+}
+
+#[derive(serde::Deserialize)]
+struct FitBody {
+    #[serde(default)]
+    cols: u16,
+    #[serde(default)]
+    rows: u16,
+    /// Give the desktop its size back.
+    #[serde(default)]
+    release: bool,
+}
+
+/// Size the session for the phone's screen, or give the desktop its size
+/// back. Gated like the keys: a token, `remote.actions`, a listed session.
+async fn api_fit(
+    AxState(src): AxState<Source>,
+    AxPath(id): AxPath<String>,
+    headers: HeaderMap,
+    axum::Json(body): axum::Json<FitBody>,
+) -> Response {
+    if let Some(r) = refuse(&src, &headers, Target::Session(&id)) {
+        return r;
+    }
+    let size = if body.release {
+        None
+    } else {
+        match core::fit_size(body.cols, body.rows) {
+            Some(size) => Some(size),
+            None => return cors((StatusCode::BAD_REQUEST, "no such size").into_response()),
+        }
+    };
+    match (src.fit)(id, size).await {
         Ok(()) => cors(StatusCode::NO_CONTENT.into_response()),
         Err(e) => failed(e),
     }
@@ -2561,6 +2630,10 @@ mod tests {
                 LOG.lock().unwrap().push(format!("keys {id} {bytes:?}"));
                 Box::pin(async { Ok(()) })
             }),
+            fit: Arc::new(|id, size| {
+                LOG.lock().unwrap().push(format!("fit {id} {size:?}"));
+                Box::pin(async { Ok(()) })
+            }),
             followup: Arc::new(|id, text| {
                 LOG.lock().unwrap().push(format!("followup {id} {text}"));
                 Box::pin(async { Ok(1) })
@@ -3217,6 +3290,7 @@ mod tests {
         for handler in [
             "async fn api_screen(",
             "async fn api_keys(",
+            "async fn api_fit(",
             "async fn api_followup(",
             "async fn api_stash(",
             "async fn api_decide(",

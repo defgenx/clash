@@ -4000,6 +4000,10 @@ async function openSession(sid, label, opts = {}) {
   });
   if (!defer) assignToFocusedPane(sid);
   term.open(el);
+  // Clicking into it takes the session back from a phone that sized it for
+  // itself (remote `/fit`); a same-size resize changes nothing otherwise.
+  if (term.textarea)
+    term.textarea.addEventListener("focus", () => invoke("resize_session", { sessionId: sid, cols: term.cols, rows: term.rows }).catch(() => {}));
   wireTerminalDrop(el, sid);
   // GPU-accelerated rendering. The default DOM renderer repaints cells as
   // styled <span>s and, under Claude Code's rapid streaming output (spinners,

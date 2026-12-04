@@ -238,6 +238,7 @@
 
   /// Go to a tab or open a session/item on top of the current tab.
   function open(next) {
+    if (view.kind === "session" && (next.kind !== "session" || next.id !== view.id)) releaseFit();
     if (isTab(next.kind)) tab = next.kind;
     view = next;
     pairingAnother = false;
@@ -740,6 +741,83 @@
 
   const sessionPath = (what) => `/api/sessions/${encodeURIComponent(view.id)}/${what}`;
 
+  // ── Fit to the phone (docs/remote.md → Fit to the phone) ──
+  // While this device shows a session (and may act), the session is sized to
+  // its screen, so Claude Code lays itself out for it instead of being shrunk.
+  // Leaving the session, hiding the page or ⇔ gives the desktop its size back
+  // — and so does using that terminal on the desktop.
+  const FIT_KEY = "clash-remote-fit";
+  let fitOn = (() => {
+    try {
+      return !store || store.getItem(FIT_KEY) !== "off";
+    } catch (_) {
+      return true;
+    }
+  })();
+  let fitted = null; // { url, id, cols, rows }: what this device asked for
+
+  /// The columns and rows this screen shows at the desktop's terminal font.
+  function phoneSize() {
+    if (!parts || !parts.box.isConnected) return null;
+    const size = (termLook && termLook.fontSize) || 13;
+    const family = `${(termLook && termLook.fontFamily) || "SF Mono"}, Menlo, "SF Mono", ui-monospace, monospace`;
+    const ctx = document.createElement("canvas").getContext("2d");
+    ctx.font = `${size}px ${family}`;
+    const cell = ctx.measureText("W".repeat(20)).width / 20 || size * 0.6;
+    const line = size * 1.2 * ((termLook && termLook.lineHeight) || 1);
+    const dock = parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--r-dock-h")) || 0;
+    const top = parts.box.getBoundingClientRect().top;
+    const cols = Math.floor((parts.box.clientWidth - 12) / cell);
+    const rows = Math.floor((window.innerHeight - top - dock - 36) / line);
+    return { cols: Math.max(30, Math.min(300, cols)), rows: Math.max(8, Math.min(200, rows)) };
+  }
+
+  /// Ask the machine for this screen's size, once per size.
+  async function syncFit() {
+    if (!fitOn || !actionsOn() || view.kind !== "session" || !parts) return;
+    const s = data && data.sessions.find((x) => x.id === view.id);
+    if (!s || !s.is_running) return;
+    const want = phoneSize();
+    const m = current();
+    if (!want || !m) return;
+    if (fitted && fitted.url === m.url && fitted.id === view.id && fitted.cols === want.cols && fitted.rows === want.rows) return;
+    fitted = { url: m.url, id: view.id, ...want };
+    // A machine without the route (an older clash) answers 404: `fitted`
+    // stays, so it is not asked again for this session.
+    await call(m, sessionPath("fit"), { cols: want.cols, rows: want.rows });
+  }
+
+  /// Give the desktop its size back.
+  function releaseFit() {
+    if (!fitted) return;
+    const f = fitted;
+    fitted = null;
+    const m = machines.find((x) => x.url === f.url);
+    if (m) call(m, `/api/sessions/${encodeURIComponent(f.id)}/fit`, { release: true });
+  }
+
+  function toggleFit() {
+    fitOn = !fitOn;
+    try {
+      if (store) fitOn ? store.removeItem(FIT_KEY) : store.setItem(FIT_KEY, "off");
+    } catch (_) {}
+    buzz(6);
+    if (fitOn) {
+      flash("Laid out for this screen");
+      syncFit();
+    } else {
+      releaseFit();
+      flash("The desktop's size");
+    }
+    renderSession();
+  }
+
+  let fitResize = 0;
+  window.addEventListener("resize", () => {
+    clearTimeout(fitResize);
+    fitResize = setTimeout(syncFit, 250);
+  });
+
   // May this device type freely into sessions (the machine's
   // `remote.control`)? Then the terminal is a keyboard.
   const typing = () => !!(data && data.allow && data.allow.control);
@@ -835,9 +913,13 @@
       e.stopPropagation();
       toggleZoom();
     });
+    const fitBtn = button("⇔", "icon-btn r-term-fitbtn", (e) => {
+      e.stopPropagation();
+      toggleFit();
+    });
     const tapType = el("div", "r-tap-type hidden", "⌨  Tap to type");
     const zoomTag = el("div", "r-zoom-tag");
-    box.append(pan, zoom, tapType, zoomTag);
+    box.append(pan, fitBtn, zoom, tapType, zoomTag);
     // Typing goes into the terminal itself: tap it for the keyboard. A
     // double tap switches between the fit and the desktop's size (and gives
     // back the focus its first tap took).
@@ -896,7 +978,7 @@
     const keys = el("div", "r-keys");
     dock.append(sheet, keys, follow);
     dock.classList.remove("hidden");
-    parts = { head, ring, meta, sub, acts, start, reload, stash, kill, err, team, teamText, box, pan, fit, scale, zoom, tapType, zoomTag, age, noteEl, dock, sheet, question, choices, follow, ta, keys };
+    parts = { head, ring, meta, sub, acts, start, reload, stash, kill, err, team, teamText, box, pan, fit, fitBtn, scale, zoom, tapType, zoomTag, age, noteEl, dock, sheet, question, choices, follow, ta, keys };
   }
 
   /// The terminal, drawn by the desktop's xterm with the desktop's palette and
@@ -956,6 +1038,7 @@
     term.t.write("\x1b[0m\x1b[H\x1b[2J");
     term.t.write(bytes);
     term.t.write(`\x1b[${cr + 1};${cc + 1}H\x1b[?25${v.cursor_hidden ? "l" : "h"}`, fitTerminal);
+    syncFit();
   }
 
   /// Scale the terminal: fitted to the columns in use, or to `zoom` (a pinch
@@ -1082,6 +1165,9 @@
     parts.reload.classList.toggle("hidden", !(row && row.is_running));
     parts.stash.classList.toggle("hidden", !(row && row.is_running));
     parts.kill.textContent = isArmed("kill") ? "Tap again to remove" : "✕ Remove";
+    parts.fitBtn.classList.toggle("hidden", !actionsOn());
+    parts.fitBtn.classList.toggle("on", fitOn);
+    parts.fitBtn.title = fitOn ? "Laid out for this screen — tap for the desktop's size" : "The desktop's size — tap to lay it out for this screen";
     parts.kill.classList.toggle("armed", !!isArmed("kill"));
     parts.stash.textContent = isArmed("stash") ? "Tap again to stash" : "⏸ Stash";
     parts.stash.classList.toggle("armed", !!isArmed("stash"));
@@ -2600,7 +2686,7 @@
   tick();
   setInterval(tick, REMOTE_POLL_MS);
   document.addEventListener("visibilitychange", () => {
-    if (document.visibilityState !== "visible") return;
+    if (document.visibilityState !== "visible") return releaseFit();
     tick();
     if (view.kind === "session") startScreen();
   });

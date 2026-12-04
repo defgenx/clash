@@ -117,6 +117,12 @@ struct GuiState {
     /// per instance, like the TUI's: the queue belongs to the same process as
     /// the daemon holding the PTY it will be written to.
     prompt_queue: Mutex<clash::application::prompt_queue::PromptQueue>,
+    /// The size the desktop last gave each attached session's terminal.
+    desktop_size: Mutex<HashMap<String, (u16, u16)>>,
+    /// Sessions a phone sized for itself (`/fit`), with the desktop size to
+    /// give back — on the phone's release, or the desktop's next keystroke
+    /// or resize, whichever comes first (docs/remote.md → *Fit to the phone*).
+    phone_fit: Mutex<HashMap<String, Option<(u16, u16)>>>,
     /// Terminal output and exits waiting for the frontend's `pty_drain`.
     pty_outbox: std::sync::Arc<pty_outbox::PtyOutbox>,
     /// Workflow items (`<project>/<slug>`) with an agent launch in flight.
@@ -704,10 +710,20 @@ async fn send_input(
     session_id: String,
     text: String,
 ) -> Result<(), String> {
+    let take_back = state
+        .phone_fit
+        .lock()
+        .unwrap()
+        .remove(&session_id)
+        .flatten();
     let mut attached = state.attached.lock().await;
     let client = attached
         .get_mut(&session_id)
         .ok_or_else(|| "Not attached".to_string())?;
+    // Typing here takes the session back from a phone that sized it.
+    if let Some((cols, rows)) = take_back {
+        let _ = client.resize(&session_id, cols, rows).await;
+    }
     client
         .send_input(&session_id, text.as_bytes())
         .await
@@ -762,6 +778,12 @@ async fn resize_session(
     cols: u16,
     rows: u16,
 ) -> Result<(), String> {
+    state
+        .desktop_size
+        .lock()
+        .unwrap()
+        .insert(session_id.clone(), (cols, rows));
+    state.phone_fit.lock().unwrap().remove(&session_id);
     let mut attached = state.attached.lock().await;
     let client = attached
         .get_mut(&session_id)
@@ -3635,6 +3657,8 @@ fn main() {
         pr_errors: Mutex::new(HashMap::new()),
         forge_cache: Mutex::new(HashMap::new()),
         prompt_queue: Mutex::new(clash::application::prompt_queue::PromptQueue::default()),
+        desktop_size: Mutex::new(HashMap::new()),
+        phone_fit: Mutex::new(HashMap::new()),
         pty_outbox: std::sync::Arc::new(pty_outbox::PtyOutbox::default()),
         launching: Mutex::new(std::collections::HashSet::new()),
         done_cleaned: Mutex::new(std::collections::HashMap::new()),
