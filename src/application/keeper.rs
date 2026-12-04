@@ -129,16 +129,112 @@ pub fn normalize(mut k: Keeper) -> Result<Keeper, String> {
                     picked.iter().map(|w| day_name(*w).to_string()).collect()
                 };
             }
-            WakeOn::Signal { signal, project } => {
+            WakeOn::Signal {
+                signal,
+                project,
+                item,
+            } => {
                 if *signal == SignalKind::Unknown {
                     return Err("Unknown signal".into());
                 }
                 *project = project.trim().to_string();
+                *item = item.trim().to_string();
+                if !item.is_empty() {
+                    if *signal == SignalKind::SessionErrored {
+                        return Err("A session signal is not about a workflow item".into());
+                    }
+                    let Some((p, slug)) = item.split_once('/') else {
+                        return Err(format!("'{item}' is not <project>/<slug>"));
+                    };
+                    if p.is_empty() || slug.is_empty() || slug.contains('/') {
+                        return Err(format!("'{item}' is not <project>/<slug>"));
+                    }
+                    *project = p.to_string();
+                }
+            }
+            WakeOn::Webhook => {}
+            WakeOn::Github { repos, from } => {
+                *repos = clean_list(repos);
+                if repos.is_empty() {
+                    return Err("A GitHub wake names at least one repository".into());
+                }
+                if let Some(r) = repos.iter().find(|r| !valid_repo(r)) {
+                    return Err(format!("'{r}' is not owner/repo"));
+                }
+                *from = clean_list(from);
+                if let Some(u) = from.iter().find(|u| !valid_login(u)) {
+                    return Err(format!("'{u}' is not a GitHub login"));
+                }
+            }
+            WakeOn::Tracker { tracker, label } => {
+                *tracker = tracker.trim().to_ascii_lowercase();
+                if !matches!(tracker.as_str(), "linear" | "jira") {
+                    return Err("A tracker wake is on Linear or Jira".into());
+                }
+                *label = label.trim().to_string();
+                if label.is_empty() || label.chars().count() > 80 || label.contains('"') {
+                    return Err("A tracker wake needs a label (no quotes)".into());
+                }
+            }
+            WakeOn::Slack { channels, from } => {
+                *channels = clean_list(channels);
+                *from = clean_list(from);
+                if from.is_empty() {
+                    return Err("A Slack wake names who may call it (Slack user ids)".into());
+                }
+                if let Some(x) = channels
+                    .iter()
+                    .chain(from.iter())
+                    .find(|x| !valid_slack_id(x))
+                {
+                    return Err(format!("'{x}' is not a Slack id"));
+                }
             }
             WakeOn::Unknown => return Err("Unknown wake kind".into()),
         }
     }
+    k.report = k.report.trim().to_string();
+    match k.report.split_once(':') {
+        _ if k.report.is_empty() || k.report == "chat" => {}
+        Some(("slack", ch)) if valid_slack_id(ch) => {}
+        _ => return Err(format!("'{}' is not a place to report to", k.report)),
+    }
     Ok(k)
+}
+
+/// Trimmed, de-duplicated, empties dropped; commas and spaces separate.
+fn clean_list(xs: &[String]) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for x in xs.iter().flat_map(|x| x.split([',', ' ', '\n'])) {
+        let x = x.trim().trim_start_matches('@').trim_start_matches('#');
+        if !x.is_empty() && !out.iter().any(|o| o == x) {
+            out.push(x.to_string());
+        }
+    }
+    out
+}
+
+pub fn valid_repo(r: &str) -> bool {
+    let ok = |p: &str| {
+        !p.is_empty()
+            && p != "."
+            && p != ".."
+            && p.chars()
+                .all(|c| c.is_ascii_alphanumeric() || "-_.".contains(c))
+    };
+    matches!(r.split_once('/'), Some((o, n)) if ok(o) && ok(n) && !n.contains('/'))
+}
+
+pub fn valid_login(u: &str) -> bool {
+    !u.is_empty() && u.len() <= 39 && u.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')
+}
+
+/// `C…`, `U…`, `G…`, `D…`, `W…`: upper-case letters and digits.
+pub fn valid_slack_id(x: &str) -> bool {
+    x.len() >= 2
+        && x.len() <= 24
+        && x.chars()
+            .all(|c| c.is_ascii_uppercase() || c.is_ascii_digit())
 }
 
 fn day_name(w: Weekday) -> &'static str {
@@ -164,16 +260,38 @@ pub fn describe_wake(on: &WakeOn) -> String {
             };
             format!("{when} at {at}")
         }
-        WakeOn::Signal { signal, project } => {
+        WakeOn::Signal {
+            signal,
+            project,
+            item,
+        } => {
             let what = signal_label(*signal);
-            if project.is_empty() {
+            if !item.is_empty() {
+                format!("when {what} on {item}")
+            } else if project.is_empty() {
                 format!("when {what}")
             } else {
                 format!("when {what} in {project}")
             }
         }
+        WakeOn::Webhook => "on a signed webhook".into(),
+        WakeOn::Github { repos, .. } => format!("on /keeper in {}", repos.join(", ")),
+        WakeOn::Tracker { tracker, label } => {
+            let t = if tracker == "jira" { "Jira" } else { "Linear" };
+            format!("when a {t} issue gets the label {label}")
+        }
+        WakeOn::Slack { channels, .. } if channels.is_empty() => "when asked on Slack".into(),
+        WakeOn::Slack { channels, .. } => format!("when asked on Slack in {}", channels.join(", ")),
         WakeOn::Unknown => "never (unknown kind)".into(),
     }
+}
+
+/// Whether a wake is fired by something outside this machine.
+pub fn is_external(on: &WakeOn) -> bool {
+    matches!(
+        on,
+        WakeOn::Webhook | WakeOn::Github { .. } | WakeOn::Tracker { .. } | WakeOn::Slack { .. }
+    )
 }
 
 pub fn signal_label(kind: SignalKind) -> &'static str {
@@ -241,7 +359,7 @@ pub fn wake_tick(on: &WakeOn, last: Option<NaiveDateTime>, now: NaiveDateTime) -
             }
             _ => Tick::Wait,
         },
-        WakeOn::Signal { .. } | WakeOn::Unknown => Tick::Wait,
+        _ => Tick::Wait,
     }
 }
 
@@ -256,7 +374,7 @@ pub fn next_fire(
     match on {
         WakeOn::Every { minutes } => Some(last + Duration::minutes(i64::from(*minutes))),
         WakeOn::Daily { at, days } => next_daily(at, days, last),
-        WakeOn::Signal { .. } | WakeOn::Unknown => None,
+        _ => None,
     }
 }
 
@@ -453,8 +571,14 @@ pub fn matching_wakes<'a>(k: &'a Keeper, ev: &SignalEvent) -> Vec<&'a Wake> {
         .iter()
         .filter(|w| w.enabled)
         .filter(|w| match &w.on {
-            WakeOn::Signal { signal, project } => {
-                *signal == ev.kind && (project.is_empty() || *project == ev.project)
+            WakeOn::Signal {
+                signal,
+                project,
+                item,
+            } => {
+                *signal == ev.kind
+                    && (project.is_empty() || *project == ev.project)
+                    && (item.is_empty() || *item == ev.subject)
             }
             _ => false,
         })
@@ -525,11 +649,105 @@ pub fn call_prompt(k: &Keeper, home: &str, charter_stamp: &str, call: &Call, whe
     if !call.reason.is_empty() {
         out.push_str(&format!("Woken: {}\n", call.reason));
     }
+    if !call.reply_to.is_empty() {
+        out.push_str(&format!(
+            "Reply: write your answer, in markdown, to {home}/outbox/{}.md — clash posts it to {}. \
+             Never post it yourself.\n",
+            call.id, call.reply_to
+        ));
+    }
+    if k.propose {
+        out.push_str(&format!(
+            "Work that needs code goes to a workflow item: write {home}/outbox/items/<name>.json \
+             ({{\"title\", \"description\", \"project\", \"repo\", \"ticket\"}}) and clash files \
+             it as a draft for the human. Do not change code for it yourself.\n"
+        ));
+    }
     if !call.text.is_empty() {
         out.push('\n');
         out.push_str(&call.text);
     }
     out
+}
+
+/// What `report` (`Keeper::report`) sends replies to, in words.
+pub fn report_label(report: &str) -> String {
+    match report.split_once(':') {
+        Some(("slack", ch)) => format!("Slack {ch}"),
+        _ if report == "chat" => "the chat webhook".into(),
+        _ => String::new(),
+    }
+}
+
+// ── Proposed workflow items ──────────────────────────────────────────
+
+/// Drafts one keeper may file a day.
+pub const MAX_PROPOSALS_A_DAY: usize = 5;
+
+/// `outbox/items/<name>.json`, as the keeper writes it.
+#[derive(Debug, Clone, Default, PartialEq, serde::Deserialize)]
+#[serde(default)]
+pub struct Proposal {
+    pub title: String,
+    pub description: String,
+    /// The workflows project it is filed under; empty = `keepers`.
+    pub project: String,
+    /// A repository folder; empty = the workspace.
+    pub repo: String,
+    pub ticket: String,
+}
+
+pub fn parse_proposal(json: &str) -> Result<Proposal, String> {
+    let mut p: Proposal = serde_json::from_str(json).map_err(|e| format!("not a proposal: {e}"))?;
+    p.title = p.title.trim().to_string();
+    if p.title.is_empty() || p.title.chars().count() > 120 {
+        return Err("a proposal needs a title of at most 120 characters".into());
+    }
+    p.description = p.description.trim().to_string();
+    if p.description.chars().count() > 8000 {
+        return Err("a proposal's description is at most 8000 characters".into());
+    }
+    p.project = match p.project.trim() {
+        "" => "keepers".to_string(),
+        x if x.len() <= 60
+            && x != "."
+            && x != ".."
+            && x.chars()
+                .all(|c| c.is_ascii_alphanumeric() || "-_.".contains(c)) =>
+        {
+            x.to_string()
+        }
+        x => return Err(format!("'{x}' is not a project name")),
+    };
+    p.repo = p.repo.trim().to_string();
+    if !p.repo.is_empty() && !p.repo.starts_with('/') {
+        return Err("a proposal's repo is an absolute folder".into());
+    }
+    p.ticket = p.ticket.trim().to_ascii_uppercase();
+    if !p.ticket.is_empty() && !crate::application::trackers::valid_ticket_key(&p.ticket) {
+        return Err(format!("'{}' is not a ticket key", p.ticket));
+    }
+    Ok(p)
+}
+
+/// The draft's description: who proposed it and that nothing has started,
+/// then the keeper's own words.
+pub fn proposal_description(keeper_name: &str, p: &Proposal) -> String {
+    let mut out = format!(
+        "Proposed by the keeper {keeper_name}. Nothing has started: read it, then start planning \
+         or remove it."
+    );
+    if !p.description.is_empty() {
+        out.push_str("\n\n");
+        out.push_str(&p.description);
+    }
+    out
+}
+
+/// Whether one more proposal fits today (`filed` = when the earlier ones
+/// were filed, epoch millis).
+pub fn may_propose(filed: &[i64], day_start: i64) -> bool {
+    filed.iter().filter(|t| **t >= day_start).count() < MAX_PROPOSALS_A_DAY
 }
 
 /// The text a call carries for a signal: the wake's own prompt, then the
@@ -726,7 +944,8 @@ mod tests {
             w.on,
             WakeOn::Signal {
                 signal: SignalKind::Unknown,
-                project: String::new()
+                project: String::new(),
+                item: String::new()
             }
         );
     }
@@ -781,6 +1000,7 @@ mod tests {
         let sig = WakeOn::Signal {
             signal: SignalKind::Handback,
             project: String::new(),
+            item: String::new(),
         };
         assert_eq!(wake_tick(&sig, None, at(7, 9, 0)), Tick::Wait);
     }
@@ -849,6 +1069,7 @@ mod tests {
             wake(WakeOn::Signal {
                 signal: s,
                 project: p.into(),
+                item: String::new(),
             })
         };
         let mut k = keeper(vec![
@@ -1028,9 +1249,155 @@ mod tests {
         assert_eq!(
             describe_wake(&WakeOn::Signal {
                 signal: SignalKind::CiFailing,
-                project: "p".into()
+                project: "p".into(),
+                item: String::new()
             }),
             "when a PR's checks fail in p"
         );
+    }
+
+    #[test]
+    fn a_signal_wake_can_watch_one_item() {
+        let k = normalize(keeper(vec![wake(WakeOn::Signal {
+            signal: SignalKind::CiFailing,
+            project: String::new(),
+            item: " api/auth ".into(),
+        })]))
+        .unwrap();
+        let WakeOn::Signal { project, item, .. } = &k.wakes[0].on else {
+            panic!("a signal");
+        };
+        assert_eq!((project.as_str(), item.as_str()), ("api", "api/auth"));
+        assert_eq!(
+            describe_wake(&k.wakes[0].on),
+            "when a PR's checks fail on api/auth"
+        );
+        let ev = |subject: &str| SignalEvent {
+            kind: SignalKind::CiFailing,
+            project: "api".into(),
+            subject: subject.into(),
+            title: "T".into(),
+            detail: String::new(),
+            path: String::new(),
+        };
+        assert_eq!(matching_wakes(&k, &ev("api/auth")).len(), 1);
+        assert!(matching_wakes(&k, &ev("api/other")).is_empty());
+        for bad in ["nope", "/x", "a/b/c"] {
+            assert!(normalize(keeper(vec![wake(WakeOn::Signal {
+                signal: SignalKind::Handback,
+                project: String::new(),
+                item: bad.into(),
+            })]))
+            .is_err());
+        }
+        assert!(normalize(keeper(vec![wake(WakeOn::Signal {
+            signal: SignalKind::SessionErrored,
+            project: String::new(),
+            item: "a/b".into(),
+        })]))
+        .is_err());
+    }
+
+    #[test]
+    fn outside_wakes_are_validated() {
+        let k = normalize(keeper(vec![
+            wake(WakeOn::Github {
+                repos: vec!["o/r, o/s".into()],
+                from: vec!["@ana".into()],
+            }),
+            wake(WakeOn::Tracker {
+                tracker: "Linear".into(),
+                label: " keeper ".into(),
+            }),
+            wake(WakeOn::Slack {
+                channels: vec!["#C01".into()],
+                from: vec!["U1 U2".into()],
+            }),
+            wake(WakeOn::Webhook),
+        ]))
+        .unwrap();
+        assert_eq!(
+            k.wakes[0].on,
+            WakeOn::Github {
+                repos: vec!["o/r".into(), "o/s".into()],
+                from: vec!["ana".into()]
+            }
+        );
+        assert!(k.wakes.iter().all(|w| is_external(&w.on)));
+        let bad = |on| normalize(keeper(vec![wake(on)])).is_err();
+        assert!(bad(WakeOn::Github {
+            repos: vec![],
+            from: vec![]
+        }));
+        assert!(bad(WakeOn::Github {
+            repos: vec!["../x".into()],
+            from: vec![]
+        }));
+        assert!(bad(WakeOn::Tracker {
+            tracker: "gitlab".into(),
+            label: "x".into()
+        }));
+        assert!(bad(WakeOn::Tracker {
+            tracker: "jira".into(),
+            label: "a\"b".into()
+        }));
+        assert!(bad(WakeOn::Slack {
+            channels: vec![],
+            from: vec![]
+        }));
+        assert!(bad(WakeOn::Slack {
+            channels: vec![],
+            from: vec!["bob".into()]
+        }));
+        assert!(normalize(Keeper {
+            report: "slack:C01".into(),
+            ..keeper(vec![])
+        })
+        .is_ok());
+        assert!(normalize(Keeper {
+            report: "email".into(),
+            ..keeper(vec![])
+        })
+        .is_err());
+    }
+
+    #[test]
+    fn a_call_says_where_its_reply_goes() {
+        let k = Keeper {
+            name: "CI".into(),
+            propose: true,
+            ..Default::default()
+        };
+        let call = Call {
+            id: "c1".into(),
+            source: "github".into(),
+            reply_to: "o/r#4".into(),
+            ..Default::default()
+        };
+        let text = call_prompt(&k, "/k/ci", "1234", &call, "Mon 09:00");
+        assert!(text.contains("/k/ci/outbox/c1.md — clash posts it to o/r#4"));
+        assert!(text.contains("/k/ci/outbox/items/<name>.json"));
+        let quiet = call_prompt(&Keeper::default(), "/k", "1", &Call::default(), "now");
+        assert!(!quiet.contains("outbox"));
+        assert_eq!(report_label("slack:C1"), "Slack C1");
+    }
+
+    #[test]
+    fn proposals_are_checked_and_bounded() {
+        let p =
+            parse_proposal(r#"{"title":" Fix CI ","ticket":"eng-4","description":"why"}"#).unwrap();
+        assert_eq!(
+            (p.project.as_str(), p.ticket.as_str()),
+            ("keepers", "ENG-4")
+        );
+        assert!(proposal_description("CI", &p).ends_with("\n\nwhy"));
+        assert!(parse_proposal(r#"{"title":""}"#).is_err());
+        assert!(parse_proposal(r#"{"title":"x","project":"../etc"}"#).is_err());
+        assert!(parse_proposal(r#"{"title":"x","repo":"relative"}"#).is_err());
+        assert!(parse_proposal(r#"{"title":"x","ticket":"nope"}"#).is_err());
+        assert!(parse_proposal("[]").is_err());
+        assert!(may_propose(&[1, 2, 3, 4], 0));
+        assert!(!may_propose(&[1, 2, 3, 4, 5], 0));
+        assert!(may_propose(&[1, 2, 3, 4, 5], 10));
     }
 }

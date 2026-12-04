@@ -418,6 +418,7 @@ const STYLE_CSS: &str = include_str!("../../dist/style.css");
 const STATUS_JS: &str = include_str!("../../dist/status-info.js");
 const DECISIONS_JS: &str = include_str!("../../dist/wf-decisions.js");
 const PIPELINE_JS: &str = include_str!("../../dist/wf-pipeline.js");
+const KEEPERS_JS: &str = include_str!("../../dist/keepers.js");
 const MARKED_JS: &str = include_str!("../../dist/vendor/marked.js");
 const PURIFY_JS: &str = include_str!("../../dist/vendor/purify.js");
 const REMOTE_WF_JS: &str = include_str!("../../dist/remote-wf.js");
@@ -493,6 +494,20 @@ struct Source {
     kill: Act<(), ()>,
     /// Start a new session: `.0` = folder, `(name, agent)` → its id.
     create: Act<(String, Option<String>), String>,
+    /// A keeper's webhook: `(signature, delivery id, body)`; an error is
+    /// `"<status>:<why>"`.
+    hook: Act<(String, Option<String>, Vec<u8>), ()>,
+    /// The keepers as the phone lists them.
+    keepers: std::sync::Arc<dyn Fn() -> serde_json::Value + Send + Sync>,
+    /// Call or pause keeper `id`.
+    keeper: Act<KeeperOp, ()>,
+}
+
+/// What a device may do to a keeper.
+#[derive(Debug, Clone)]
+enum KeeperOp {
+    Call(String),
+    Pause(bool),
 }
 
 /// The GUI's own caches: what the frontend was last given, never rebuilt here,
@@ -519,7 +534,34 @@ fn gui_source(app: AppHandle) -> Source {
     let for_reload = app.clone();
     let for_kill = app.clone();
     let for_create = app.clone();
+    let for_hook = app.clone();
+    let for_keepers = app.clone();
+    let for_keeper = app.clone();
     Source {
+        hook: std::sync::Arc::new(move |id, (sig, delivery, body)| {
+            let app = for_hook.clone();
+            Box::pin(async move {
+                crate::keepers_outside::accept_hook(&app, &id, &sig, delivery.as_deref(), &body)
+                    .map_err(|(code, why)| format!("{code}:{why}"))
+            })
+        }),
+        keepers: std::sync::Arc::new(move || {
+            let app = for_keepers.clone();
+            serde_json::to_value(crate::keepers::phone_keepers(&app)).unwrap_or_default()
+        }),
+        keeper: std::sync::Arc::new(move |id, op| {
+            let app = for_keeper.clone();
+            Box::pin(async move {
+                match op {
+                    KeeperOp::Call(text) => {
+                        crate::keepers::call_keeper(app.clone(), app.state::<GuiState>(), id, text)
+                    }
+                    KeeperOp::Pause(paused) => {
+                        crate::keepers::set_keeper_paused(app.clone(), id, paused)
+                    }
+                }
+            })
+        }),
         start: std::sync::Arc::new(move |id, ()| {
             let app = for_start.clone();
             Box::pin(async move {
@@ -822,6 +864,7 @@ fn router(source: Source) -> Router {
             "/remote/wf-pipeline.js",
             get(|| async { page(PIPELINE_JS, JS) }),
         )
+        .route("/remote/keepers.js", get(|| async { page(KEEPERS_JS, JS) }))
         .route("/remote/marked.js", get(|| async { page(MARKED_JS, JS) }))
         .route("/remote/purify.js", get(|| async { page(PURIFY_JS, JS) }))
         .route(
@@ -877,6 +920,16 @@ fn router(source: Source) -> Router {
             post(api_reload).options(preflight),
         )
         .route("/api/sessions/{id}/kill", post(api_kill).options(preflight))
+        .route("/api/keepers", get(api_keepers).options(preflight))
+        .route(
+            "/api/keepers/{id}/call",
+            post(api_keeper_call).options(preflight),
+        )
+        .route(
+            "/api/keepers/{id}/pause",
+            post(api_keeper_pause).options(preflight),
+        )
+        .route("/api/keepers/{id}/hook", post(api_keeper_hook))
         .route(
             "/api/sessions/{id}/followup",
             post(api_followup).options(preflight),
@@ -1386,6 +1439,82 @@ async fn api_followup(
     }
 }
 
+/// The keepers, for a paired device.
+async fn api_keepers(AxState(src): AxState<Source>, headers: HeaderMap) -> Response {
+    if !authorized(&headers) {
+        return unauthorized();
+    }
+    cors(axum::Json((src.keepers)()).into_response())
+}
+
+async fn api_keeper_call(
+    AxState(src): AxState<Source>,
+    AxPath(id): AxPath<String>,
+    headers: HeaderMap,
+    axum::Json(body): axum::Json<FollowupBody>,
+) -> Response {
+    if let Some(r) = refuse(&src, &headers, Target::New) {
+        return r;
+    }
+    match (src.keeper)(id, KeeperOp::Call(body.text)).await {
+        Ok(()) => cors(StatusCode::NO_CONTENT.into_response()),
+        Err(e) => cors((StatusCode::BAD_REQUEST, e).into_response()),
+    }
+}
+
+#[derive(serde::Deserialize)]
+struct PauseBody {
+    paused: bool,
+}
+
+async fn api_keeper_pause(
+    AxState(src): AxState<Source>,
+    AxPath(id): AxPath<String>,
+    headers: HeaderMap,
+    axum::Json(body): axum::Json<PauseBody>,
+) -> Response {
+    if let Some(r) = refuse(&src, &headers, Target::New) {
+        return r;
+    }
+    match (src.keeper)(id, KeeperOp::Pause(body.paused)).await {
+        Ok(()) => cors(StatusCode::NO_CONTENT.into_response()),
+        Err(e) => cors((StatusCode::BAD_REQUEST, e).into_response()),
+    }
+}
+
+/// A keeper's webhook. Public (no device token): the HMAC signature over the
+/// body is what authorizes it — `X-Clash-Signature`, or GitHub's own
+/// `X-Hub-Signature-256` so a repository webhook can point straight here.
+async fn api_keeper_hook(
+    AxState(src): AxState<Source>,
+    AxPath(id): AxPath<String>,
+    headers: HeaderMap,
+    body: axum::body::Bytes,
+) -> Response {
+    let get = |name: &str| {
+        headers
+            .get(name)
+            .and_then(|v| v.to_str().ok())
+            .map(str::to_string)
+    };
+    let sig = get("x-clash-signature")
+        .or_else(|| get("x-hub-signature-256"))
+        .unwrap_or_default();
+    let delivery = get("x-clash-delivery").or_else(|| get("x-github-delivery"));
+    match (src.hook)(id, (sig, delivery, body.to_vec())).await {
+        Ok(()) => StatusCode::ACCEPTED.into_response(),
+        Err(e) => {
+            let (code, why) = e.split_once(':').unwrap_or(("400", e.as_str()));
+            let code = code
+                .parse::<u16>()
+                .ok()
+                .and_then(|c| StatusCode::from_u16(c).ok())
+                .unwrap_or(StatusCode::BAD_REQUEST);
+            (code, why.to_string()).into_response()
+        }
+    }
+}
+
 /// Stash the session: stop it, keep it resumable.
 async fn api_stash(
     AxState(src): AxState<Source>,
@@ -1564,6 +1693,19 @@ pub(crate) struct TunnelInfo {
 pub(crate) struct PairingState {
     expires_at: i64,
     attempts_left: u32,
+}
+
+/// The address devices and webhooks reach this clash at (no trailing
+/// slash), while the server is up.
+pub(crate) fn origin(app: &AppHandle) -> Option<String> {
+    let cfg = app.state::<GuiState>().config.get().remote;
+    let listening = RUNNING.lock().unwrap().as_ref().map(|r| r.addr)?;
+    let page = device_url(&cfg, &listening);
+    Some(
+        page.trim_end_matches('/')
+            .trim_end_matches("/remote")
+            .to_string(),
+    )
 }
 
 fn info(app: &AppHandle) -> RemoteInfo {
@@ -2364,6 +2506,23 @@ mod tests {
                 LOG.lock().unwrap().push(format!("kill {id}"));
                 Box::pin(async { Ok(()) })
             }),
+            hook: Arc::new(|id, (sig, _, body)| {
+                LOG.lock()
+                    .unwrap()
+                    .push(format!("hook {id} {}", body.len()));
+                Box::pin(async move {
+                    if sig == "sha256=good" {
+                        Ok(())
+                    } else {
+                        Err("401:bad signature".into())
+                    }
+                })
+            }),
+            keepers: Arc::new(|| serde_json::json!([{ "id": "ci" }])),
+            keeper: Arc::new(|id, op| {
+                LOG.lock().unwrap().push(format!("keeper {id} {op:?}"));
+                Box::pin(async { Ok(()) })
+            }),
             create: Arc::new(|cwd, (name, _)| {
                 Box::pin(async move {
                     if cwd == "/nope" {
@@ -2411,6 +2570,45 @@ mod tests {
                 Box::pin(async { Ok(()) })
             }),
         }
+    }
+
+    /// A keeper's webhook needs no device token but a signature; the keeper
+    /// routes need the token, and calling one needs actions on.
+    #[tokio::test]
+    async fn keeper_routes_are_gated_by_signature_and_token() {
+        let token = core::encode_token(&[7; core::TOKEN_BYTES]);
+        pair_for_tests(&token);
+        let on = serve(test_actions(true)).await;
+        let off = serve(test_actions(false)).await;
+        let (code, body) = http_request(&on, "POST", "/api/keepers/ci/hook", "", Some("{}".into()))
+            .await
+            .unwrap();
+        assert_eq!(
+            (code, String::from_utf8_lossy(&body).as_ref()),
+            (401, "bad signature")
+        );
+        assert_eq!(http_get(&on, "/api/keepers", "").await.unwrap().0, 401);
+        let (code, body) = http_get(&on, "/api/keepers", &token).await.unwrap();
+        assert_eq!(code, 200);
+        assert_eq!(
+            serde_json::from_slice::<serde_json::Value>(&body).unwrap()[0]["id"],
+            "ci"
+        );
+        let call = Some(r#"{"text":"look"}"#.to_string());
+        assert_eq!(
+            http_request(&on, "POST", "/api/keepers/ci/call", &token, call.clone())
+                .await
+                .unwrap()
+                .0,
+            204
+        );
+        assert_eq!(
+            http_request(&off, "POST", "/api/keepers/ci/call", &token, call)
+                .await
+                .unwrap()
+                .0,
+            403
+        );
     }
 
     /// The Machines view's calls, as the backend sends them, against the real

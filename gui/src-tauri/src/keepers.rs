@@ -36,28 +36,47 @@ pub(crate) struct Runtime {
     /// Keeper id → when its session was last started.
     woken_at: HashMap<String, i64>,
     last_schedule: i64,
+    pub(crate) last_poll: i64,
+    owner_logged: bool,
 }
 
 use store::{day_start, local, now_ms};
 
-fn changed(app: &tauri::AppHandle) {
+pub(crate) fn changed(app: &tauri::AppHandle) {
     let _ = app.emit("keepers-changed", ());
 }
 
 /// Record a call for `k`: pending when it may be delivered, skipped (with
-/// the reason) when the keeper is paused or out of calls for the day.
-fn raise(root: &Path, k: &Keeper, mut call: Call, limit: u32) {
+/// the reason) when the keeper is paused or out of calls for the day. A
+/// call nothing outside asked for replies where the keeper reports to.
+pub(crate) fn raise(root: &Path, k: &Keeper, mut call: Call, limit: u32) -> Call {
     let mut calls = store::load_calls(root, &k.id);
     call.id = uuid::Uuid::now_v7().to_string();
     call.at = now_ms();
+    if call.reply_to.is_empty() {
+        call.reply_to = rules::report_label(&k.report);
+    }
     if let Err(why) = rules::admit(k, &calls, limit, day_start(call.at)) {
         call.state = CallState::Skipped;
         call.note = why;
     }
-    rules::push_call(&mut calls, call);
+    rules::push_call(&mut calls, call.clone());
     if let Err(e) = store::save_calls(root, &k.id, &calls) {
         tracing::warn!("keeper {}: calls not saved: {}", k.id, e);
     }
+    call
+}
+
+/// Record a request that was refused before it became a call (a sender not
+/// on the list): never dropped silently.
+pub(crate) fn refuse(root: &Path, k: &Keeper, mut call: Call, why: &str) {
+    let mut calls = store::load_calls(root, &k.id);
+    call.id = uuid::Uuid::now_v7().to_string();
+    call.at = now_ms();
+    call.state = CallState::Skipped;
+    call.note = why.to_string();
+    rules::push_call(&mut calls, call);
+    let _ = store::save_calls(root, &k.id, &calls);
 }
 
 fn settle(root: &Path, id: &str, call_id: &str, state: CallState, note: &str) {
@@ -162,9 +181,18 @@ pub(crate) async fn tick(
     if keepers.is_empty() {
         return;
     }
+    if !store::claim_owner(&root) {
+        let mut rt = state.keepers.lock().unwrap();
+        if !rt.owner_logged {
+            rt.owner_logged = true;
+            tracing::info!("keepers: another clash runs them; this one leaves them be");
+        }
+        return;
+    }
     let now = now_ms();
     let limit = cfg.keepers.daily_calls;
     let mut dirty = false;
+    crate::keepers_outside::maybe_poll(app, state, &keepers, now);
 
     if let Some(prev) = prev {
         let events = rules::session_signals(&prev, sessions);
@@ -251,6 +279,7 @@ pub(crate) async fn tick(
                 }
             }
         }
+        dirty |= crate::keepers_outside::drain_outbox(app, &cfg, k, &root, now).await;
         dirty |= maybe_sleep(state, k, row, &calls, now, cfg.keepers.sleep_after).await;
     }
     if dirty {
@@ -453,20 +482,32 @@ pub(crate) struct KeeperView {
     wakes: Vec<String>,
 }
 
-#[derive(serde::Serialize)]
+#[derive(serde::Serialize, Clone)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct KeeperSettingsView {
     enabled: bool,
     daily_calls: u32,
     sleep_after: u32,
+    /// Whether each Slack token is set — the tokens never leave the backend.
+    slack_app_set: bool,
+    slack_bot_set: bool,
+    /// The Socket Mode connection, in words.
+    slack_status: String,
+    /// Whether the remote server is on (a webhook needs it).
+    remote_on: bool,
 }
 
 fn settings_view(state: &GuiState) -> KeeperSettingsView {
-    let k = state.config.get().keepers.clone();
+    let cfg = state.config.get();
+    let k = cfg.keepers.clone();
     KeeperSettingsView {
         enabled: k.enabled,
         daily_calls: k.daily_calls,
         sleep_after: k.sleep_after,
+        slack_app_set: !k.slack_app_token.trim().is_empty(),
+        slack_bot_set: !k.slack_bot_token.trim().is_empty(),
+        slack_status: crate::keepers_outside::slack_status(),
+        remote_on: cfg.remote.enabled,
     }
 }
 
@@ -515,6 +556,24 @@ pub(crate) fn list_keepers() -> Vec<KeeperView> {
             }
         })
         .collect()
+}
+
+/// The keepers as a paired phone lists them: what the desktop's cards show,
+/// minus anything only the desktop edits.
+pub(crate) fn phone_keepers(app: &tauri::AppHandle) -> serde_json::Value {
+    use tauri::Manager;
+    let settings = settings_view(&app.state::<GuiState>());
+    let views: Vec<serde_json::Value> = list_keepers()
+        .into_iter()
+        .map(|mut v| {
+            v.calls.truncate(10);
+            let mut j = serde_json::to_value(&v).unwrap_or_default();
+            j["keeper"]["cwd"] = serde_json::Value::Null;
+            j["home"] = serde_json::Value::Null;
+            j
+        })
+        .collect();
+    serde_json::json!({ "settings": settings, "keepers": views })
 }
 
 /// Create (empty id) or update a keeper. Its session id and creation time
@@ -665,8 +724,22 @@ pub(crate) fn set_keeper_settings(
     enabled: Option<bool>,
     daily_calls: Option<u32>,
     sleep_after: Option<u32>,
+    slack_app_token: Option<String>,
+    slack_bot_token: Option<String>,
 ) -> Result<KeeperSettingsView, String> {
     let mut sets: Vec<(&str, serde_json::Value)> = Vec::new();
+    if let Some(v) = slack_app_token {
+        sets.push((
+            "keepers.slack_app_token",
+            serde_json::Value::String(v.trim().into()),
+        ));
+    }
+    if let Some(v) = slack_bot_token {
+        sets.push((
+            "keepers.slack_bot_token",
+            serde_json::Value::String(v.trim().into()),
+        ));
+    }
     if let Some(v) = enabled {
         sets.push(("keepers.enabled", serde_json::Value::Bool(v)));
     }
@@ -757,6 +830,7 @@ mod tests {
                 on: WakeOn::Signal {
                     signal: SignalKind::Handback,
                     project: String::new(),
+                    item: String::new(),
                 },
                 ..Default::default()
             }],

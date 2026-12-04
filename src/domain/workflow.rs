@@ -1320,6 +1320,9 @@ pub struct WorkflowMeta {
     /// requirements discussion; empty means the title is all there is.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub description: String,
+    /// `keeper:<id>` when a keeper proposed the item; clash-only.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub proposed_by: String,
     #[serde(default)]
     pub status: WorkflowStatus,
     /// Entry mode, fixed at creation. Missing on pre-mode items → `full`.

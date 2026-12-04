@@ -49,8 +49,11 @@ the terminal-native fallback, backed by the same core.
 - **Queued follow-ups** — type the next instruction while an agent works; clash
   delivers it once the session is idle, never to a tool-approval question.
 - **Keepers** — sessions with a standing charter that clash wakes on a
-  schedule, on its own signals (a hand-back, failing CI, new PR threads) or
-  when you call them, and stashes again once idle.
+  schedule, on its own signals (a hand-back, failing CI, new PR threads), when
+  you call them, or — opt-in — from a signed webhook, a `/keeper` comment on
+  GitHub, a labelled Linear/Jira ticket or a Slack mention, replying where the
+  question came from; they can watch a workflow item or propose draft ones.
+  Stashed again once idle.
   [docs/keepers.md](docs/keepers.md)
 - **Takeover of outside sessions** — `claude` processes started elsewhere show
   up as 🌿 Wild rows; one confirm moves their conversation under clash.

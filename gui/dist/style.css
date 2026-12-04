@@ -5499,3 +5499,23 @@ a.wf-wave-ticket.wf-chip:hover { --chip: var(--accent); }
 }
 .keeper-day.on { border-color: var(--accent); color: var(--accent); background: color-mix(in srgb, var(--accent) 12%, transparent); }
 .keeper-error { color: var(--red); font-size: 12px; }
+.keeper-hook {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin: 4px 0;
+}
+.keeper-hook .hint {
+  flex: 1 1 260px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  font-family: var(--mono, monospace);
+}
+.keeper-reply {
+  color: var(--fg-dim);
+  margin-left: 8px;
+}
+.keeper-reply.failed {
+  color: var(--red);
+}

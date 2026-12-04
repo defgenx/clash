@@ -35,11 +35,23 @@ function sandboxFor(views, calls) {
     hideBrowserWebviews: () => {},
     fitAll: () => {},
     wireBackdropDismiss: () => {},
+    uiConfirm: async () => false,
+    uiChoice: async () => null,
+    uiTextPrompt: async () => null,
+    uiCheckChoice: async () => null,
+    uiAlert: () => {},
+    flashToast: () => {},
+    copyText: () => {},
+    openKeepersTab: () => {},
+    syncKeepersView: () => {},
     setTimeout: () => {},
     invoke: async (cmd, args) => {
       calls.push([cmd, args]);
       if (cmd === "list_keepers") return views;
-      if (cmd === "get_keeper_settings") return { enabled: true, dailyCalls: 24, sleepAfter: 20 };
+      if (cmd === "get_keeper_settings")
+        return { enabled: true, dailyCalls: 24, sleepAfter: 20, slackStatus: "connected", remoteOn: true };
+      if (cmd === "keeper_hook_info") return { url: "https://x/api/keepers/ci/hook", hasSecret: true };
+      if (cmd === "keepers_for_item") return [];
       return {};
     },
   };
@@ -50,6 +62,8 @@ function sandboxFor(views, calls) {
     "keeperCardEl",
     "editKeeperFlow",
     "wakeEditor",
+    "keeperHookRow",
+    "wfKeepersFlow",
   ])
     vm.runInContext(extractFunction(APP, fn), sandbox);
   return sandbox;
@@ -66,13 +80,19 @@ const view = {
       { id: "w1", on: { kind: "daily", at: "09:00", days: ["mon"] }, prompt: "brief", enabled: true },
       { id: "w2", on: { kind: "signal", signal: "ci-failing", project: "" }, prompt: "", enabled: true },
       { id: "w3", on: { kind: "every", minutes: 60 }, prompt: "look", enabled: false },
+      { id: "w4", on: { kind: "github", repos: ["o/r"], from: [] }, prompt: "", enabled: true },
+      { id: "w5", on: { kind: "tracker", tracker: "linear", label: "keeper" }, prompt: "", enabled: true },
+      { id: "w6", on: { kind: "slack", channels: [], from: ["U1"] }, prompt: "", enabled: true },
+      { id: "w7", on: { kind: "webhook" }, prompt: "", enabled: true },
     ],
+    report: "slack:C01",
+    propose: true,
   },
   home: "/k/ci",
   calls: [{ id: "c1", state: "pending", source: "you", text: "hi", at: 1 }],
   callsToday: 1,
   next: { w1: "09:00" },
-  wakes: ["mon at 09:00", "when a PR's checks fail", "every hour"],
+  wakes: ["mon at 09:00", "when a PR's checks fail", "every hour", "on /keeper in o/r", "when a Linear issue gets the label keeper", "when asked on Slack", "on a signed webhook"],
 };
 
 test("the Keepers view renders its head and a card", async () => {
@@ -86,6 +106,9 @@ test("the Keepers view renders its head and a card", async () => {
   assert.ok(texts.includes("call due"), "idle with a call waiting");
   assert.ok(texts.some((t) => t.startsWith("⏰ mon at 09:00 · next 09:00")));
   assert.ok(texts.includes("Call…") && texts.includes("Remove…"));
+  assert.ok(texts.includes("Slack · connected"));
+  assert.ok(texts.includes("Copy address") && texts.includes("Rotate"), "the webhook row");
+  assert.ok(texts.some((t) => t === "Replies to Slack C01 · may propose workflow items"));
   // Nothing changed: the second paint writes nothing.
   const before = root.children.length;
   await sb.renderKeepersView(root);
@@ -108,4 +131,16 @@ test("the editor builds every kind of wake row", () => {
   assert.ok(texts.includes("minutes"), "the interval row");
   assert.ok(texts.includes("mon"), "the day toggles");
   assert.ok(texts.includes("＋ Add a wake"));
+  assert.ok(
+    descendants(dialog).some((e) => /May propose workflow items/.test(e.innerHTML || "")),
+    "the propose box"
+  );
+});
+
+test("an item with no keepers offers to make one", async () => {
+  const calls = [];
+  const sb = sandboxFor([view], calls);
+  await sb.wfKeepersFlow({ project: "p", slug: "a", meta: { title: "A" } });
+  assert.deepEqual(calls.map((c) => c[0]), ["keepers_for_item"]);
+  assert.equal(JSON.stringify(calls[0][1]), JSON.stringify({ item: "p/a" }));
 });

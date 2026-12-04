@@ -6,7 +6,7 @@
 use std::path::{Path, PathBuf};
 
 use crate::application::keeper;
-use crate::domain::keeper::{Call, Keeper, KeeperState};
+use crate::domain::keeper::{Call, Keeper, KeeperPrivate, KeeperState};
 use crate::infrastructure::config::Config;
 use crate::infrastructure::fs::atomic::write_atomic;
 
@@ -150,6 +150,7 @@ pub fn remove(root: &Path, id: &str) -> std::io::Result<()> {
     if !valid_id(id) {
         return Err(std::io::Error::other(format!("invalid keeper id '{id}'")));
     }
+    let _ = std::fs::remove_file(private_path(root, id));
     std::fs::remove_dir_all(home(root, id))
 }
 
@@ -178,6 +179,162 @@ pub fn charter_stamp(root: &Path, id: &str) -> String {
             h.chars().take(8).collect()
         })
         .unwrap_or_default()
+}
+
+// ── Owner ── one clash process drives keepers; another one leaves them be.
+
+/// Whether this process drives keepers: the first caller takes an exclusive
+/// `flock` on `<root>/.owner` and holds it for the life of the process; a
+/// second instance gets `false` until the first exits.
+pub fn claim_owner(root: &Path) -> bool {
+    use std::sync::Mutex;
+    static HELD: Mutex<Option<nix::fcntl::Flock<std::fs::File>>> = Mutex::new(None);
+    let mut held = HELD.lock().unwrap_or_else(|e| e.into_inner());
+    if held.is_some() {
+        return true;
+    }
+    if std::fs::create_dir_all(root).is_err() {
+        return false;
+    }
+    let Ok(file) = std::fs::OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .open(root.join(".owner"))
+    else {
+        return false;
+    };
+    match nix::fcntl::Flock::lock(file, nix::fcntl::FlockArg::LockExclusiveNonblock) {
+        Ok(lock) => {
+            *held = Some(lock);
+            true
+        }
+        Err(_) => false,
+    }
+}
+
+// ── Private ── outside the keeper's folder: its agent can write that one.
+
+fn private_path(root: &Path, id: &str) -> PathBuf {
+    root.with_file_name("keepers-private")
+        .join(format!("{id}.json"))
+}
+
+pub fn load_private(root: &Path, id: &str) -> KeeperPrivate {
+    read_json(&private_path(root, id))
+}
+
+/// Written 0600: it holds the webhook secret.
+pub fn save_private(root: &Path, id: &str, p: &KeeperPrivate) -> std::io::Result<()> {
+    let path = private_path(root, id);
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir)?;
+    }
+    write_json(&path, p)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600))?;
+    }
+    Ok(())
+}
+
+// ── Outbox ── what the keeper wrote for clash to post or file.
+
+/// A file in `outbox/` is taken once it has not changed for this long (the
+/// agent may still be writing it).
+const SETTLED_MS: i64 = 2_000;
+/// Anything longer is cut: a reply is a message, not a document.
+const MAX_OUTBOX_BYTES: u64 = 256 * 1024;
+/// Archived files kept per folder (`sent/`, `failed/`).
+const KEEP_ARCHIVED: usize = 50;
+
+pub struct OutboxEntry {
+    /// The file name without its extension: the call id for a reply, any
+    /// name for a proposal.
+    pub name: String,
+    pub path: PathBuf,
+    pub text: String,
+}
+
+pub fn outbox(root: &Path, id: &str) -> PathBuf {
+    home(root, id).join("outbox")
+}
+
+fn settled(dir: &Path, ext: &str, now: i64) -> Vec<OutboxEntry> {
+    let Ok(rd) = std::fs::read_dir(dir) else {
+        return Vec::new();
+    };
+    let mut out: Vec<OutboxEntry> = rd
+        .flatten()
+        .filter_map(|e| {
+            let path = e.path();
+            let meta = std::fs::symlink_metadata(&path).ok()?;
+            if !meta.is_file() || path.extension().and_then(|x| x.to_str()) != Some(ext) {
+                return None;
+            }
+            let modified = meta
+                .modified()
+                .ok()?
+                .duration_since(std::time::UNIX_EPOCH)
+                .ok()?
+                .as_millis() as i64;
+            if now - modified < SETTLED_MS {
+                return None;
+            }
+            let mut bytes = Vec::new();
+            use std::io::Read;
+            std::fs::File::open(&path)
+                .ok()?
+                .take(MAX_OUTBOX_BYTES)
+                .read_to_end(&mut bytes)
+                .ok()?;
+            Some(OutboxEntry {
+                name: path.file_stem()?.to_string_lossy().into_owned(),
+                text: String::from_utf8_lossy(&bytes).into_owned(),
+                path,
+            })
+        })
+        .collect();
+    out.sort_by(|a, b| a.name.cmp(&b.name));
+    out
+}
+
+/// Replies waiting to be posted: `outbox/<call id>.md`.
+pub fn outbox_replies(root: &Path, id: &str, now: i64) -> Vec<OutboxEntry> {
+    settled(&outbox(root, id), "md", now)
+}
+
+/// Workflow items it proposes: `outbox/items/<name>.json`.
+pub fn outbox_items(root: &Path, id: &str, now: i64) -> Vec<OutboxEntry> {
+    settled(&outbox(root, id).join("items"), "json", now)
+}
+
+/// Move a handled file to `outbox/<folder>/`, keeping the newest
+/// [`KEEP_ARCHIVED`] there.
+pub fn archive(root: &Path, id: &str, entry: &OutboxEntry, folder: &str) {
+    let dir = outbox(root, id).join(folder);
+    if std::fs::create_dir_all(&dir).is_err() {
+        let _ = std::fs::remove_file(&entry.path);
+        return;
+    }
+    let name = entry.path.file_name().unwrap_or_default();
+    if std::fs::rename(&entry.path, dir.join(name)).is_err() {
+        let _ = std::fs::remove_file(&entry.path);
+    }
+    let Ok(rd) = std::fs::read_dir(&dir) else {
+        return;
+    };
+    let mut files: Vec<(std::time::SystemTime, PathBuf)> = rd
+        .flatten()
+        .filter_map(|e| Some((e.metadata().ok()?.modified().ok()?, e.path())))
+        .collect();
+    if files.len() > KEEP_ARCHIVED {
+        files.sort();
+        for (_, p) in &files[..files.len() - KEEP_ARCHIVED] {
+            let _ = std::fs::remove_file(p);
+        }
+    }
 }
 
 #[cfg(test)]
@@ -221,6 +378,56 @@ mod tests {
         assert_eq!(load_calls(root, &id), calls);
         remove(root, &id).unwrap();
         assert!(list(root).is_empty());
+    }
+
+    #[test]
+    fn private_state_lives_outside_the_folder_and_outbox_files_settle() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().join("keepers");
+        let k = Keeper {
+            id: "ci".into(),
+            name: "CI".into(),
+            cwd: "/w".into(),
+            ..Default::default()
+        };
+        save(&root, &k).unwrap();
+        let p = KeeperPrivate {
+            hook_secret: "s".into(),
+            ..Default::default()
+        };
+        save_private(&root, "ci", &p).unwrap();
+        let path = tmp.path().join("keepers-private/ci.json");
+        assert!(path.is_file() && !home(&root, "ci").join("ci.json").exists());
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = std::fs::metadata(&path).unwrap().permissions().mode();
+            assert_eq!(mode & 0o777, 0o600);
+        }
+        assert_eq!(load_private(&root, "ci"), p);
+
+        let dir = outbox(&root, "ci");
+        std::fs::create_dir_all(dir.join("items")).unwrap();
+        std::fs::write(dir.join("c1.md"), "Found it").unwrap();
+        std::fs::write(dir.join("items/fix.json"), "{}").unwrap();
+        std::fs::write(dir.join("notes.txt"), "x").unwrap();
+        assert!(
+            outbox_replies(&root, "ci", now_ms()).is_empty(),
+            "still settling"
+        );
+        let later = now_ms() + 5_000;
+        let replies = outbox_replies(&root, "ci", later);
+        assert_eq!(replies.len(), 1);
+        assert_eq!(
+            (replies[0].name.as_str(), replies[0].text.as_str()),
+            ("c1", "Found it")
+        );
+        assert_eq!(outbox_items(&root, "ci", later).len(), 1);
+        archive(&root, "ci", &replies[0], "sent");
+        assert!(dir.join("sent/c1.md").is_file());
+        assert!(outbox_replies(&root, "ci", later).is_empty());
+        remove(&root, "ci").unwrap();
+        assert!(!path.exists());
     }
 
     #[test]

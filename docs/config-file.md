@@ -129,6 +129,8 @@ review_depth = true        # a risky change makes the suggested code review a de
 enabled = false            # run keepers: wake them, deliver their calls, stash them when idle
 daily_calls = 24           # calls a keeper's wakes get a day (1–500), unless the keeper sets its own
 sleep_after = 20           # idle minutes before a keeper is stashed (0–1440); 0 keeps it running
+slack_app_token = ""       # Slack app-level token (xapp-…) keepers listen through (Socket Mode)
+slack_bot_token = ""       # Slack bot token (xoxb-…) keeper replies are posted with
 
 [trackers]                 # ticket systems: where keys link, where a share posts
 primary = "jira"           # owner of keys no tracker lists: jira | linear | none (no linking)

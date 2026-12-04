@@ -123,6 +123,34 @@ pub fn post_comment(api_key: &str, key: &str, markdown: &str) -> Result<bool, St
     result
 }
 
+/// The issues carrying `label` (`keeper_ingress::linear_search_payload`), as
+/// Linear answered. Blocking.
+pub fn search_label(api_key: &str, label: &str) -> Result<String, String> {
+    let api_key = api_key.trim();
+    if api_key.is_empty() {
+        return Err("Linear API key not configured".to_string());
+    }
+    if api_key.contains('"') || api_key.chars().any(|c| c.is_control()) {
+        return Err("the Linear API key contains unsupported characters".to_string());
+    }
+    let tmp_body = crate::infrastructure::secure_post::private_temp("linear", "json");
+    let tmp_auth = crate::infrastructure::secure_post::private_temp("linear", "curl");
+    let result = (|| {
+        crate::infrastructure::secure_post::write_private(
+            &tmp_auth,
+            &format!("header = \"Authorization: {}\"\n", api_key),
+        )?;
+        crate::infrastructure::secure_post::write_private(
+            &tmp_body,
+            &crate::application::keeper_ingress::linear_search_payload(label),
+        )?;
+        crate::infrastructure::secure_post::post_json(API_URL, &tmp_body, &tmp_auth, "Linear")
+    })();
+    let _ = std::fs::remove_file(&tmp_body);
+    let _ = std::fs::remove_file(&tmp_auth);
+    result
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

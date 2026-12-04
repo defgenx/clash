@@ -17,6 +17,10 @@ pub mod jev;
 /// Same allowance as `workflow`: keepers are run by the GUI in v1.
 #[allow(dead_code)]
 pub mod keeper;
+/// Calls from outside the machine for keepers: signatures, GitHub, tracker
+/// and Slack payloads, and replies (docs/keepers.md → From outside).
+#[allow(dead_code)]
+pub mod keeper_ingress;
 pub mod nav;
 /// Same allowance as `remote`.
 #[allow(dead_code)]

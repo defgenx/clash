@@ -143,6 +143,7 @@
   async function tick() {
     await Promise.all(machines.filter((m) => m.url !== selected).map(pollOne));
     await pollSelected();
+    if (view.kind === "keepers") await pollKeepers();
     render();
   }
 
@@ -223,6 +224,7 @@
     renderView(true);
     if (next.kind === "session") startScreen();
     else stopScreen();
+    if (next.kind === "keepers") pollKeepers().then(() => renderView(false));
   }
 
   const back = () => open(view.from || { kind: tab });
@@ -310,7 +312,7 @@
     $("r-machine-name").textContent = v ? v.name : "No machine";
     $("r-machine").title = ind.text;
 
-    let title = { inbox: "Inbox", sessions: "Sessions", workflows: "Workflows", new: "New session", pairing: "Pair" }[view.kind] || "";
+    let title = { inbox: "Inbox", sessions: "Sessions", workflows: "Workflows", new: "New session", pairing: "Pair", keepers: "Keepers" }[view.kind] || "";
     if (view.kind === "session") {
       const s = data && data.sessions.find((x) => x.id === view.id);
       title = s ? displayName(s) : "Session";
@@ -319,7 +321,7 @@
       title = it ? (it.meta && it.meta.title) || it.slug : "Workflow item";
     }
     $("r-title").textContent = title;
-    const deep = view.kind === "session" || view.kind === "item";
+    const deep = view.kind === "session" || view.kind === "item" || view.kind === "keepers";
     $("r-back").classList.toggle("hidden", !deep && !(view.kind === "pairing" && pairingAnother));
     document.body.classList.toggle("r-session", view.kind === "session");
     document.body.classList.toggle("r-onboard", view.kind === "pairing");
@@ -405,6 +407,7 @@
     else if (view.kind === "workflows") renderWorkflows(host);
     else if (view.kind === "item") renderItem(host);
     else if (view.kind === "new") renderNew(host);
+    else if (view.kind === "keepers") renderKeepers(host);
     else renderSession();
   }
 
@@ -1738,6 +1741,116 @@
     }
   }
 
+  // ── Keepers: the desktop's cards (keepers.js decides every line) ─────
+
+  let keepers = null; // { url, settings, keepers } of the selected machine
+
+  async function pollKeepers() {
+    const m = current();
+    if (!m) return;
+    const r = await call(m, "/api/keepers");
+    if (r.ok && r.body) keepers = { url: m.url, settings: r.body.settings || {}, keepers: Array.isArray(r.body.keepers) ? r.body.keepers : [] };
+  }
+
+  function renderKeepers(host) {
+    const sh = shell(host, (root) => {
+      const list = el("div", "r-list keepers-view");
+      root.append(list);
+      return { list };
+    });
+    if (!keepers || keepers.url !== selected || !data) {
+      sh.list.replaceChildren(loading());
+      sh._keys = {};
+      return;
+    }
+    const may = actionsOn();
+    if (!changed(sh, "all", keepers, may, data.sessions.filter((s) => s.keeper), minute())) return;
+    sh.list.replaceChildren();
+    const st = keepers.settings;
+    if (!st.enabled) sh.list.append(el("p", "hint r-side-note", "Keepers are off on this machine: nothing is woken or delivered until they are turned on there."));
+    if (!keepers.keepers.length) {
+      const empty = el("div", "r-empty");
+      empty.append(el("span", "r-empty-ico", "◉"), document.createTextNode("No keepers yet — make one on the desktop."));
+      sh.list.append(empty);
+      return;
+    }
+    if (!may) sh.list.append(el("p", "hint r-side-note", "Calling or pausing a keeper from here needs Settings → Remote → actions on the desktop."));
+    const now = Date.now();
+    for (const v of keepers.keepers) sh.list.append(keeperCardRemote(keeperCard(v, data.sessions, st, now), may));
+  }
+
+  function keeperCardRemote(card, may) {
+    const box = el("div", "keeper-card");
+    const top = el("div", "keeper-top");
+    top.append(el("span", "keeper-name", card.name), el("span", `wf-chip ${card.state.cls}`, card.state.label), el("span", "hint", card.today));
+    box.append(top);
+    const wakes = el("div", "keeper-wakes");
+    if (!card.wakes.length) wakes.append(el("span", "hint", "No wakes — it works when you call it."));
+    for (const w of card.wakes) {
+      const glyph = { signal: "◎", github: "⌥", tracker: "▣", slack: "#", webhook: "⇲" }[w.kind] || "⏰";
+      wakes.append(el("div", `keeper-wake${w.enabled ? "" : " off"}`, `${glyph} ${w.text}${w.next ? ` · next ${w.next}` : ""}${w.enabled ? "" : " · off"}`));
+    }
+    box.append(wakes);
+    if (may) {
+      const acts = el("div", "keeper-acts");
+      acts.append(
+        button("Call…", "r-btn primary sm", () => keeperCallSheet(card)),
+        button(card.paused ? "Resume" : "Pause", "r-btn sm", async (e) => {
+          const b = e.currentTarget;
+          b.disabled = true;
+          const r = await call(current(), `/api/keepers/${encodeURIComponent(card.id)}/pause`, { paused: !card.paused });
+          b.disabled = false;
+          flash(r.ok ? (card.paused ? "Resumed" : "Paused — your own calls still go through") : r.message || r.error);
+          await pollKeepers();
+          renderView(false, true);
+        })
+      );
+      box.append(acts);
+    }
+    if (card.calls.length) {
+      const calls = el("details", "keeper-calls");
+      calls.open = card.pending > 0;
+      calls.append(el("summary", null, `Calls${card.pending ? ` · ${card.pending} waiting` : ""}`));
+      for (const c of card.calls) {
+        const line = el("div", `keeper-call ${c.state}`);
+        line.append(el("span", null, `${c.glyph} ${c.text}${c.note ? ` — ${c.note}` : ""}`));
+        if (c.reply) line.append(el("span", `keeper-reply${c.replyFailed ? " failed" : ""}`, c.reply));
+        line.append(el("span", "hint", c.when));
+        calls.append(line);
+      }
+      box.append(calls);
+    }
+    return box;
+  }
+
+  function keeperCallSheet(card) {
+    openSheet((host) => {
+      sheetHead(host, `Call ${card.name}`, "Delivered at its next prompt, after your queued follow-ups — it wakes if it sleeps.");
+      const ta = el("textarea", "r-ta");
+      ta.maxLength = 4000;
+      ta.placeholder = "What should it look at?";
+      const err = el("p", "r-error hidden");
+      const send = button("Call it", "r-btn primary wide", async () => {
+        const text = ta.value.trim();
+        if (!text) return;
+        send.disabled = true;
+        const r = await call(current(), `/api/keepers/${encodeURIComponent(card.id)}/call`, { text });
+        send.disabled = false;
+        if (!r.ok) {
+          err.textContent = r.message || r.error;
+          err.classList.remove("hidden");
+          return;
+        }
+        closeSheet();
+        flash("Called");
+        await pollKeepers();
+        renderView(false, true);
+      });
+      host.append(ta, err, send);
+      setTimeout(() => ta.focus(), 320);
+    });
+  }
+
   // ── Bottom sheets: a change request, a check run ─────────────────────
 
   function openSheet(build) {
@@ -2120,6 +2233,7 @@
   const closeDrawer = () => document.body.classList.remove("drawer-open");
   $("r-machine").onclick = openDrawer;
   $("r-close").onclick = closeDrawer;
+  $("r-open-keepers").onclick = () => open({ kind: "keepers", from: { kind: tab } });
   $("r-scrim").onclick = closeDrawer;
   $("r-bscrim").onclick = closeSheet;
   $("r-back").onclick = () => {

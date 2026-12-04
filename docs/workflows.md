@@ -2056,6 +2056,17 @@ failed for want of a PR asks for it and retries; a code review that was to post
 its findings can run locally instead (`local` control) — a verdict or a reply
 to a thread cannot, because their output is the post.
 
+## Keepers
+
+A keeper can watch one item (a signal wake whose `item` is `<project>/<slug>`,
+set from **◉ Keepers…** via `watch_item_with_keeper`) or be asked about one
+(`ask_keeper_about_item`: a call naming the item, its stage and its folder).
+A keeper with `propose: true` may file draft items through its outbox;
+`create_workflow_item` makes them and `meta.proposedBy` (`keeper:<id>`,
+clash-only) records who did. A keeper never writes an item's files on its
+own authority and never approves. Contract: `docs/keepers.md` → *Keepers and
+workflows*.
+
 ## Discussions
 
 **💬 Discuss…** (every stage, *This step*) opens a session to talk about the

@@ -26,6 +26,12 @@ pub struct Keeper {
     /// Calls a day; 0 = the `keepers.daily_calls` setting.
     pub daily_calls: u32,
     pub wakes: Vec<Wake>,
+    /// Where replies to calls nothing outside asked go: empty = nowhere,
+    /// `slack:<channel id>` = that Slack channel, `chat` = the chat webhook.
+    pub report: String,
+    /// May propose workflow items (`outbox/items/*.json`): clash files them
+    /// as drafts, which start nothing until you do.
+    pub propose: bool,
     /// Epoch millis.
     pub created_at: i64,
 }
@@ -62,11 +68,40 @@ pub enum WakeOn {
         #[serde(default)]
         days: Vec<String>,
     },
-    /// When clash sees `signal`, on any project or only `project`.
+    /// When clash sees `signal`, on any project or only `project`, or only
+    /// on workflow item `item` (`<project>/<slug>`).
     Signal {
         signal: SignalKind,
         #[serde(default)]
         project: String,
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        item: String,
+    },
+    /// A signed `POST` to `/api/keepers/<id>/hook` on the remote server.
+    Webhook,
+    /// A comment saying `/keeper <id>` on an issue or PR of `repos`
+    /// (`owner/repo`), by one of `from` (GitHub logins; empty = you).
+    Github {
+        #[serde(default)]
+        repos: Vec<String>,
+        #[serde(default)]
+        from: Vec<String>,
+    },
+    /// A `tracker` (`linear` | `jira`) issue newly carrying `label`.
+    Tracker {
+        #[serde(default)]
+        tracker: String,
+        #[serde(default)]
+        label: String,
+    },
+    /// A Slack message to clash's app naming the keeper, in `channels`
+    /// (empty = any the app is in, and direct messages), by one of `from`
+    /// (Slack user ids).
+    Slack {
+        #[serde(default)]
+        channels: Vec<String>,
+        #[serde(default)]
+        from: Vec<String>,
     },
     /// A kind a newer clash wrote; never fires.
     #[serde(other)]
@@ -121,8 +156,17 @@ pub struct Call {
     pub at: i64,
     /// The wake that raised it; empty for a call you made.
     pub wake: String,
-    /// `schedule` | `signal` | `you`.
+    /// `schedule` | `signal` | `you` | `webhook` | `github` | `linear` |
+    /// `jira` | `slack`.
     pub source: String,
+    /// Who asked, for a call from outside (a login, a Slack user id).
+    pub from: String,
+    /// Where its reply goes, in words (`owner/repo#12`, `Slack #ops`); empty
+    /// = nowhere. The route itself is clash-only (`KeeperPrivate::routes`).
+    pub reply_to: String,
+    /// The reply's fate: empty, `posted`, or why it was not.
+    pub replied: String,
+    pub replied_at: i64,
     /// What woke it, in a line (`daily 09:30`, `CI failing on Auth refactor`).
     pub reason: String,
     /// What it is asked.
@@ -146,6 +190,50 @@ pub enum CallState {
     Skipped,
     /// A scheduled time that passed while clash was not running.
     Missed,
+}
+
+/// Where clash posts a call's reply. Kept out of the keeper's own folder
+/// (which its agent can write), so a keeper cannot redirect it.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "kebab-case")]
+pub enum Route {
+    /// `api` = `repos/<o>/<r>/issues/<n>/comments` or
+    /// `repos/<o>/<r>/pulls/<n>/comments/<id>/replies`.
+    Github {
+        api: String,
+    },
+    Linear {
+        key: String,
+    },
+    Jira {
+        key: String,
+    },
+    Slack {
+        channel: String,
+        #[serde(default)]
+        thread: String,
+    },
+}
+
+/// `<clash data>/keepers-private/<id>.json` (0600): what the keeper's agent
+/// must neither read nor write.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct KeeperPrivate {
+    /// HMAC key of its webhook; empty until one is made.
+    pub hook_secret: String,
+    /// Call id → where its reply goes.
+    pub routes: BTreeMap<String, Route>,
+    /// Per poll (`<wake>:<repo>` …): what was already seen, so a restart
+    /// raises nothing twice and a first poll raises nothing old.
+    pub seen: BTreeMap<String, Vec<String>>,
+    /// Per poll: when it last ran, epoch millis (absent = never: the first
+    /// poll only records what is there).
+    pub polled: BTreeMap<String, i64>,
+    /// When each workflow item it proposed was filed, epoch millis.
+    pub proposed: Vec<i64>,
+    /// Webhook deliveries already accepted (replays are refused).
+    pub deliveries: Vec<String>,
 }
 
 /// `state.json` — clash-only bookkeeping per keeper.

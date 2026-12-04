@@ -24,6 +24,7 @@ use tauri::{Emitter, Manager, State};
 
 mod jev;
 mod keepers;
+mod keepers_outside;
 mod pty_outbox;
 mod remote;
 mod tunnel;
@@ -3908,6 +3909,9 @@ fn main() {
             // The phone remote (docs/remote.md): off unless `remote.enabled`.
             remote::mark_started();
             remote::apply(app.handle());
+            // Keepers' Slack listener (docs/keepers.md → Slack): idle unless
+            // keepers are on, a token is set and some keeper listens there.
+            keepers_outside::start_slack(app.handle().clone());
             // In-process PTY session manager — the GUI's backbone, identical
             // to the TUI's in-process daemon. Dies with the app. Per-instance
             // socket (daemon-<pid>.sock): TUI and GUI can run side by side,
@@ -4103,6 +4107,11 @@ fn main() {
             keepers::write_keeper_file,
             keepers::get_keeper_settings,
             keepers::set_keeper_settings,
+            keepers_outside::keeper_hook_info,
+            keepers_outside::copy_keeper_hook_secret,
+            keepers_outside::keepers_for_item,
+            keepers_outside::watch_item_with_keeper,
+            keepers_outside::ask_keeper_about_item,
             workflows::list_workflow_items,
             workflows::get_workflow_doc,
             workflows::get_workflow_annotations,

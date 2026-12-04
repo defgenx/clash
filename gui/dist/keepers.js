@@ -19,6 +19,18 @@
     { id: "plan", label: "Read-only (plan mode)" },
   ];
 
+  /// The editor's wake kinds, in its menu's order. `outside` = something
+  /// beyond this machine fires it (docs/keepers.md → From outside).
+  const KEEPER_KINDS = [
+    { id: "daily", label: "At a time" },
+    { id: "every", label: "Every…" },
+    { id: "signal", label: "When clash sees…" },
+    { id: "github", label: "On a GitHub comment", outside: true },
+    { id: "tracker", label: "On a tracker label", outside: true },
+    { id: "slack", label: "When asked on Slack", outside: true },
+    { id: "webhook", label: "On a webhook", outside: true },
+  ];
+
   const KEEPER_DAYS = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"];
   const WEEKDAYS = KEEPER_DAYS.slice(0, 5);
 
@@ -61,19 +73,39 @@
     missed: { glyph: "◌", label: "missed" },
   };
 
-  const SOURCES = { schedule: "scheduled", signal: "signal", you: "you" };
+  const SOURCES = {
+    schedule: "scheduled",
+    signal: "signal",
+    you: "you",
+    webhook: "webhook",
+    github: "GitHub",
+    linear: "Linear",
+    jira: "Jira",
+    slack: "Slack",
+  };
+
+  /// A call's reply, in a few words: where it went, or why it did not.
+  function replyLine(call) {
+    if (!call.replyTo) return "";
+    if (call.replied === "posted") return `↩ replied to ${call.replyTo}`;
+    if (call.replied) return `↩ ${call.replied}`;
+    return call.state === "sent" ? `↩ reply goes to ${call.replyTo}` : "";
+  }
 
   /// One line of a keeper's call history.
   function callLine(call, now) {
     const st = CALL_STATES[call.state] || CALL_STATES.pending;
     const what = call.reason || (call.text || "").split("\n")[0] || "call";
+    const from = call.from ? ` from ${call.from}` : "";
     return {
       glyph: st.glyph,
       state: call.state,
-      text: `${SOURCES[call.source] || call.source || "call"} · ${what}`,
+      text: `${SOURCES[call.source] || call.source || "call"}${from} · ${what}`,
       when: ago(call.sentAt || call.at, now),
       note: call.note || "",
-      title: [st.label, call.note, call.text].filter(Boolean).join("\n\n"),
+      reply: replyLine(call),
+      replyFailed: !!call.replied && call.replied !== "posted",
+      title: [st.label, call.note, replyLine(call), call.text].filter(Boolean).join("\n\n"),
       cancellable: call.state === "pending",
     };
   }
@@ -95,26 +127,44 @@
       today: `${view.callsToday || 0}/${limit} calls today`,
       wakes: (k.wakes || []).map((w, i) => ({
         id: w.id,
+        kind: (w.on && w.on.kind) || "",
         text: (view.wakes || [])[i] || "",
         next: (view.next || {})[w.id] || "",
         enabled: w.enabled !== false,
       })),
+      hasWebhook: (k.wakes || []).some((w) => w.on && w.on.kind === "webhook" && w.enabled !== false),
+      report: k.report || "",
+      propose: !!k.propose,
       calls: (view.calls || []).map((c) => ({ id: c.id, ...callLine(c, now) })),
       pending: (view.calls || []).filter((c) => c.state === "pending").length,
     };
   }
 
+  const list = (xs) => (xs || []).join(", ");
+  const split = (s) =>
+    String(s || "")
+      .split(/[\s,]+/)
+      .map((x) => x.replace(/^[@#]/, "").trim())
+      .filter(Boolean);
+
   /// A wake as the editor's form holds it.
   function wakeDraft(w) {
     const on = (w && w.on) || { kind: "daily", at: "09:00", days: WEEKDAYS };
+    const kind = KEEPER_KINDS.some((x) => x.id === on.kind) ? on.kind : "daily";
     return {
       id: (w && w.id) || "",
-      kind: on.kind === "every" || on.kind === "signal" ? on.kind : "daily",
+      kind,
       minutes: on.kind === "every" ? on.minutes : 60,
       at: on.kind === "daily" ? on.at : "09:00",
       days: on.kind === "daily" ? (on.days && on.days.length ? [...on.days] : [...KEEPER_DAYS]) : [...WEEKDAYS],
       signal: on.kind === "signal" ? on.signal : "handback",
       project: on.kind === "signal" ? on.project || "" : "",
+      item: on.kind === "signal" ? on.item || "" : "",
+      repos: on.kind === "github" ? list(on.repos) : "",
+      from: on.kind === "github" || on.kind === "slack" ? list(on.from) : "",
+      channels: on.kind === "slack" ? list(on.channels) : "",
+      tracker: on.kind === "tracker" ? on.tracker || "linear" : "linear",
+      label: on.kind === "tracker" ? on.label || "" : "keeper",
       prompt: (w && w.prompt) || "",
       enabled: !w || w.enabled !== false,
     };
@@ -131,16 +181,65 @@
     } else if (d.kind === "signal") {
       if (!KEEPER_SIGNALS.some((s) => s.id === d.signal)) return { error: "Pick a signal" };
       on = { kind: "signal", signal: d.signal, project: (d.project || "").trim() };
+      const item = (d.item || "").trim();
+      if (item) {
+        if (!/^[^/\s]+\/[^/\s]+$/.test(item)) return { error: "A workflow item is <project>/<slug>" };
+        if (d.signal === "session-errored") return { error: "A session signal is not about a workflow item" };
+        on.item = item;
+      }
+    } else if (d.kind === "github") {
+      const repos = split(d.repos);
+      if (!repos.length) return { error: "Name at least one repository (owner/repo)" };
+      const bad = repos.find((r) => !/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(r));
+      if (bad) return { error: `'${bad}' is not owner/repo` };
+      on = { kind: "github", repos, from: split(d.from) };
+    } else if (d.kind === "tracker") {
+      const label = (d.label || "").trim();
+      if (!label || label.includes('"')) return { error: "A tracker wake needs a label (no quotes)" };
+      on = { kind: "tracker", tracker: d.tracker === "jira" ? "jira" : "linear", label };
+    } else if (d.kind === "slack") {
+      const from = split(d.from);
+      if (!from.length) return { error: "Say who may call it on Slack (their Slack user ids)" };
+      const ids = [...from, ...split(d.channels)];
+      const bad = ids.find((x) => !/^[A-Z0-9]{2,24}$/.test(x));
+      if (bad) return { error: `'${bad}' is not a Slack id (like U012AB3CD or C012AB3CD)` };
+      on = { kind: "slack", channels: split(d.channels), from };
+    } else if (d.kind === "webhook") {
+      on = { kind: "webhook" };
     } else {
       if (!/^([01]?\d|2[0-3]):[0-5]\d$/.test((d.at || "").trim())) return { error: "A time is HH:MM" };
       const days = KEEPER_DAYS.filter((x) => (d.days || []).includes(x));
       if (!days.length) return { error: "Pick at least one day" };
       on = { kind: "daily", at: d.at.trim(), days: days.length === 7 ? [] : days };
     }
-    if (on.kind !== "signal" && !(d.prompt || "").trim())
+    if ((on.kind === "daily" || on.kind === "every") && !(d.prompt || "").trim())
       return { error: "Say what the keeper does when this wakes it" };
     return { wake: { id: d.id || "", on, prompt: (d.prompt || "").trim(), enabled: d.enabled !== false } };
   }
+
+  /// Where replies to calls nothing outside asked go, for the editor.
+  function reportChoices(current) {
+    const out = [
+      { id: "", label: "Nowhere — it answers in its session" },
+      { id: "chat", label: "The chat webhook (Settings → Trackers & sharing)" },
+    ];
+    if (current && current.startsWith("slack:")) out.push({ id: current, label: `Slack ${current.slice(6)}` });
+    return out;
+  }
+
+  /// A workflow item's keepers: who watches it and for what, for its view.
+  function itemKeeperLines(rows) {
+    const label = (id) => (KEEPER_SIGNALS.find((s) => s.id === id) || { label: id }).label;
+    return (rows || []).map((r) => ({
+      id: r.id,
+      name: r.name,
+      watching: (r.watching || []).length > 0,
+      text: (r.watching || []).length ? `watches it: when ${r.watching.map(label).join(", when ")}` : "not watching it",
+    }));
+  }
+
+  /// The signals an item watch offers (the session signal is not about items).
+  const ITEM_SIGNALS = KEEPER_SIGNALS.filter((s) => s.id !== "session-errored");
 
   /// Keeper sessions the sidebar lists under KEEPERS: those no workspace
   /// owns (an owned one stays with its workspace like any session).
@@ -194,6 +293,34 @@
         },
       ],
     },
+    {
+      id: "pr-helper",
+      name: "PR helper",
+      label: "PR helper",
+      detail: "Answers `/keeper pr-helper …` comments on your repositories.",
+      permission: "plan",
+      wakes: [
+        {
+          on: { kind: "github", repos: [], from: [] },
+          prompt: "Someone asked you on a pull request or issue. Read it and the code it is about, and answer in a few short paragraphs.",
+        },
+      ],
+    },
+    {
+      id: "triage",
+      name: "Triage",
+      label: "Ticket triage",
+      detail: "A Linear issue labelled `keeper`: investigate, answer on the ticket, propose a workflow item.",
+      permission: "plan",
+      propose: true,
+      wakes: [
+        {
+          on: { kind: "tracker", tracker: "linear", label: "keeper" },
+          prompt:
+            "A ticket was handed to you. Find where in the code it lives, say what you found on the ticket, and if it needs a change, propose a workflow item for it.",
+        },
+      ],
+    },
   ];
 
   const api = {
@@ -201,6 +328,11 @@
     KEEPER_SIGNALS,
     KEEPER_PERMISSIONS,
     KEEPER_DAYS,
+    KEEPER_KINDS,
+    ITEM_SIGNALS,
+    reportChoices,
+    itemKeeperLines,
+    replyLine,
     keeperState,
     keeperRow,
     keeperCard,

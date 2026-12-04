@@ -78,9 +78,60 @@ test("wake drafts round-trip and refuse what the backend refuses", () => {
   assert.equal(bad({ kind: "signal", signal: "handback", prompt: "" }), undefined);
 });
 
-test("templates are valid wakes", () => {
+test("templates are valid wakes once their blanks are filled", () => {
   for (const t of k.KEEPER_TEMPLATES)
-    for (const w of t.wakes) assert.equal(k.wakeFromDraft(k.wakeDraft(w)).error, undefined, t.id);
+    for (const w of t.wakes) {
+      const d = k.wakeDraft(w);
+      // A GitHub wake names your repositories: the template cannot.
+      if (d.kind === "github") d.repos = "o/r";
+      assert.equal(k.wakeFromDraft(d).error, undefined, t.id);
+    }
+});
+
+test("outside wakes round-trip and refuse what the backend refuses", () => {
+  for (const w of [
+    { id: "w1", on: { kind: "github", repos: ["o/r", "o/s"], from: ["ana"] }, prompt: "", enabled: true },
+    { id: "w2", on: { kind: "tracker", tracker: "jira", label: "keeper" }, prompt: "triage", enabled: true },
+    { id: "w3", on: { kind: "slack", channels: ["C01"], from: ["U1"] }, prompt: "", enabled: true },
+    { id: "w4", on: { kind: "webhook" }, prompt: "", enabled: false },
+    { id: "w5", on: { kind: "signal", signal: "ci-failing", project: "", item: "api/auth" }, prompt: "", enabled: true },
+  ])
+    assert.deepEqual(k.wakeFromDraft(k.wakeDraft(w)).wake, w);
+  const bad = (d) => k.wakeFromDraft({ ...k.wakeDraft(null), ...d }).error;
+  assert.ok(bad({ kind: "github", repos: "" }));
+  assert.ok(bad({ kind: "github", repos: "not-a-repo" }));
+  assert.ok(bad({ kind: "tracker", label: 'a"b' }));
+  assert.ok(bad({ kind: "slack", from: "" }));
+  assert.ok(bad({ kind: "slack", from: "bob" }));
+  assert.ok(bad({ kind: "signal", signal: "handback", item: "noslash" }));
+  assert.ok(bad({ kind: "signal", signal: "session-errored", item: "a/b" }));
+  // Every kind the editor offers is one the backend knows.
+  const rust = fs.readFileSync(path.join(__dirname, "../../src/domain/keeper.rs"), "utf8");
+  for (const kind of k.KEEPER_KINDS) {
+    const variant = kind.id.charAt(0).toUpperCase() + kind.id.slice(1);
+    assert.ok(new RegExp(`^\\s+${variant}\\b`, "m").test(rust), kind.id);
+  }
+});
+
+test("a call line says where its reply went", () => {
+  const sent = { id: "c", state: "sent", source: "github", from: "ana", reason: "/keeper on o/r#4", replyTo: "o/r#4", at: 1 };
+  assert.equal(k.callLine(sent, 2).text, "GitHub from ana · /keeper on o/r#4");
+  assert.equal(k.callLine(sent, 2).reply, "↩ reply goes to o/r#4");
+  assert.equal(k.callLine({ ...sent, replied: "posted" }, 2).reply, "↩ replied to o/r#4");
+  const failed = k.callLine({ ...sent, replied: "not posted: 403" }, 2);
+  assert.equal(failed.reply, "↩ not posted: 403");
+  assert.ok(failed.replyFailed);
+  assert.equal(k.callLine({ id: "x", state: "sent", source: "you" }, 2).reply, "");
+});
+
+test("an item's keepers say what they watch it for", () => {
+  const lines = k.itemKeeperLines([
+    { id: "ci", name: "CI", watching: ["ci-failing", "handback"] },
+    { id: "b", name: "Brief", watching: [] },
+  ]);
+  assert.equal(lines[0].text, "watches it: when a PR's checks fail, when an agent hands an item back");
+  assert.equal(lines[1].watching, false);
+  assert.ok(!k.ITEM_SIGNALS.some((s) => s.id === "session-errored"));
 });
 
 test("signals and permissions match the Rust side", () => {
@@ -103,8 +154,21 @@ test("the browser build publishes what app.js reads", () => {
   vm.runInNewContext(code, { window });
   const app = fs.readFileSync(path.join(__dirname, "../dist/app.js"), "utf8");
   // A rename here fails at click time, not at boot: pin every name app.js reads.
-  for (const name of ["keeperCard", "wakeDraft", "wakeFromDraft", "sidebarKeeperRows", "KEEPER_TEMPLATES", "KEEPER_SIGNALS", "KEEPER_PERMISSIONS", "KEEPER_DAYS"]) {
+  for (const name of ["keeperCard", "wakeDraft", "wakeFromDraft", "sidebarKeeperRows", "KEEPER_TEMPLATES", "KEEPER_SIGNALS", "KEEPER_PERMISSIONS", "KEEPER_DAYS", "KEEPER_KINDS", "ITEM_SIGNALS", "reportChoices", "itemKeeperLines"]) {
     assert.ok(app.includes(name), `${name} is read by app.js`);
     assert.notEqual(window[name], undefined, `${name} is published`);
   }
+});
+
+test("the phone page shows keepers through the desktop's own model", () => {
+  const dist = path.join(__dirname, "..", "dist");
+  const page = fs.readFileSync(path.join(dist, "remote", "index.html"), "utf8");
+  const js = fs.readFileSync(path.join(dist, "remote", "remote.js"), "utf8");
+  const rs = fs.readFileSync(path.join(__dirname, "..", "src-tauri", "src", "remote.rs"), "utf8");
+  assert.match(page, /<script src="keepers\.js"><\/script>/);
+  assert.match(rs, /"\/remote\/keepers\.js"/);
+  assert.match(js, /keeperCard\(v, data\.sessions/);
+  // Call and pause are actions: offered only when the desktop allows them.
+  assert.match(js, /const may = actionsOn\(\);/);
+  for (const route of ["/call`", "/pause`"]) assert.ok(js.includes(route), route);
 });

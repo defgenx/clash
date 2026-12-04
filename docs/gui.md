@@ -491,8 +491,13 @@ It is safe to leave running:
 **◉ Keepers** (the eye button in the title bar) is where keepers live: sessions
 with a charter that clash wakes on a schedule, on one of its own signals or
 when you call them, and stashes again once idle. Keeper sessions no workspace
-has claimed are listed under **KEEPERS** in the sidebar, marked ◉. Everything
-else — wakes, calls, sleep, what clash enforces — is in [keepers.md](keepers.md).
+has claimed are listed under **KEEPERS** in the sidebar, marked ◉. The header's
+**Slack · …** button takes the Slack tokens keepers listen through, and a card
+with a webhook wake has **Copy address** / **Copy secret** / **Rotate**. From a
+workflow item, **◉ Keepers…** asks a keeper about the item or makes one watch
+it; an item a keeper filed shows **◉ proposed by** in its header. Everything
+else — wakes, calls from outside, replies, sleep, what clash enforces — is in
+[keepers.md](keepers.md).
 
 ## Settings
 

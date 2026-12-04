@@ -163,6 +163,13 @@ item. When the conversation reaches work for the next round it suggests the
 change request to record. It runs beside whatever
 the item is doing and shows among the item's agents.
 
+**◉ Keepers…** (also in *This step*) hands the item to a
+[keeper](keepers.md#keepers-and-workflows): ask one about it now, or have one
+watch it — its hand-backs, failing CI, new PR threads and new decisions each
+become a call. A keeper allowed to propose items can also file new ones; they
+arrive as drafts marked **◉ proposed by** in the header, and nothing starts
+until you start it.
+
 ## Reading an item
 
 An item tab opens in one of two views (*Settings → Appearance → Workflow item

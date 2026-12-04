@@ -8459,6 +8459,12 @@ function keepersHead(settings, count) {
   const spacer = document.createElement("span");
   spacer.className = "spacer";
   head.appendChild(spacer);
+  const slack = document.createElement("button");
+  slack.textContent = `Slack · ${settings.slackStatus || "off"}`;
+  slack.title =
+    "The Slack app keepers listen through (Socket Mode — no public address). Set its tokens here; they are never shown back.";
+  slack.onclick = () => keeperSlackFlow(settings);
+  head.appendChild(slack);
   const add = document.createElement("button");
   add.className = "primary";
   add.textContent = "＋ New keeper…";
@@ -8513,10 +8519,23 @@ function keeperCardEl(card, view, settings) {
   for (const w of card.wakes) {
     const line = document.createElement("div");
     line.className = "keeper-wake" + (w.enabled ? "" : " off");
-    line.textContent = `⏰ ${w.text}${w.next ? ` · next ${w.next}` : ""}${w.enabled ? "" : " · off"}`;
+    const glyph = { signal: "◎", github: "⌥", tracker: "▣", slack: "#", webhook: "⇲" }[w.kind] || "⏰";
+    line.textContent = `${glyph} ${w.text}${w.next ? ` · next ${w.next}` : ""}${w.enabled ? "" : " · off"}`;
     wakes.appendChild(line);
   }
   box.appendChild(wakes);
+  if (card.hasWebhook) box.appendChild(keeperHookRow(card, settings));
+  if (card.report || card.propose) {
+    const out = document.createElement("div");
+    out.className = "keeper-where hint";
+    out.textContent = [
+      card.report ? `Replies to ${card.report === "chat" ? "the chat webhook" : `Slack ${card.report.slice(6)}`}` : "",
+      card.propose ? "may propose workflow items" : "",
+    ]
+      .filter(Boolean)
+      .join(" · ");
+    box.appendChild(out);
+  }
 
   const acts = document.createElement("div");
   acts.className = "keeper-acts";
@@ -8556,6 +8575,12 @@ function keeperCardEl(card, view, settings) {
       const text = document.createElement("span");
       text.textContent = `${c.glyph} ${c.text}${c.note ? ` — ${c.note}` : ""}`;
       line.appendChild(text);
+      if (c.reply) {
+        const r = document.createElement("span");
+        r.className = "keeper-reply" + (c.replyFailed ? " failed" : "");
+        r.textContent = c.reply;
+        line.appendChild(r);
+      }
       const when = document.createElement("span");
       when.className = "hint";
       when.textContent = c.when;
@@ -8574,6 +8599,78 @@ function keeperCardEl(card, view, settings) {
     box.appendChild(calls);
   }
   return box;
+}
+
+/// A keeper's webhook: its address and its secret, which is copied to the
+/// clipboard by the backend and never shown here.
+function keeperHookRow(card, settings) {
+  const row = document.createElement("div");
+  row.className = "keeper-hook";
+  const text = document.createElement("span");
+  text.className = "hint";
+  text.textContent = settings.remoteOn ? "Webhook: …" : "Webhook: turn on Settings → Remote to receive it";
+  row.appendChild(text);
+  const btn = (label, title, fn) => {
+    const b = document.createElement("button");
+    b.textContent = label;
+    b.title = title;
+    b.onclick = () => busyButton(b, fn);
+    row.appendChild(b);
+    return b;
+  };
+  let url = null;
+  invoke("keeper_hook_info", { id: card.id })
+    .then((info) => {
+      url = info.url;
+      text.textContent = info.url ? `Webhook: ${info.url}` : text.textContent;
+      secret.textContent = info.hasSecret ? "Copy secret" : "Make a secret";
+    })
+    .catch(() => {});
+  btn("Copy address", "The URL to POST to", async () => {
+    if (!url) return flashToast("The remote server is off — Settings → Remote");
+    copyText(url);
+    flashToast("Webhook address copied");
+  });
+  const secret = btn("Copy secret", "Sign each body with HMAC-SHA256: X-Clash-Signature: sha256=<hex> (GitHub's X-Hub-Signature-256 works too)", async () => {
+    try {
+      await invoke("copy_keeper_hook_secret", { id: card.id, rotate: false });
+      secret.textContent = "Copy secret";
+      flashToast("Webhook secret copied — it is not shown anywhere");
+    } catch (e) {
+      uiAlert(`${e}`);
+    }
+  });
+  btn("Rotate", "Make a new secret; the old one stops working", async () => {
+    if (!(await uiConfirm("Make a new webhook secret? Senders using the old one are refused from now on.", "Rotate"))) return;
+    try {
+      await invoke("copy_keeper_hook_secret", { id: card.id, rotate: true });
+      flashToast("New webhook secret copied");
+    } catch (e) {
+      uiAlert(`${e}`);
+    }
+  });
+  return row;
+}
+
+/// Slack tokens: write-only — a field left empty keeps the stored token.
+async function keeperSlackFlow(settings) {
+  const app = await uiTextPrompt(
+    `Slack app-level token (xapp-…, scope connections:write) — ${settings.slackAppSet ? "set; leave empty to keep it" : "not set"}. ` +
+      "Socket Mode: the app connects out, nothing needs a public address.",
+    "",
+    "Next"
+  );
+  if (app === null) return;
+  const bot = await uiTextPrompt(
+    `Slack bot token (xoxb-…, scopes app_mentions:read, im:history, chat:write) — ${settings.slackBotSet ? "set; leave empty to keep it" : "not set"}`,
+    "",
+    "Save"
+  );
+  if (bot === null) return;
+  const patch = {};
+  if (app.trim()) patch.slackAppToken = app.trim();
+  if (bot.trim()) patch.slackBotToken = bot.trim();
+  if (Object.keys(patch).length) await setKeeperSettings(patch);
 }
 
 async function callKeeperFlow(card) {
@@ -8636,6 +8733,7 @@ async function newKeeperFlow() {
       agent: "claude",
       cwd: "",
       permission: t.permission,
+      propose: !!t.propose,
       wakes: t.wakes.map((w) => ({ ...w, enabled: true })),
     },
   });
@@ -8707,6 +8805,23 @@ function editKeeperFlow(view) {
   const permission = field("Tools", select(KEEPER_PERMISSIONS, k.permission || "ask"));
   permission.title = "Claude Code's permission mode for this keeper. A tool it must ask for shows as “waiting for you”.";
   const daily = field("Calls a day", input(k.dailyCalls ? String(k.dailyCalls) : "", "the setting's"));
+  const reportRow = document.createElement("div");
+  reportRow.className = "input-with-btn";
+  const report = select(reportChoices(k.report), k.report || "");
+  report.add(new Option("A Slack channel…", "slack:"));
+  const slackCh = input(k.report && k.report.startsWith("slack:") ? k.report.slice(6) : "", "C012AB3CD");
+  slackCh.title = "The Slack channel id replies go to (the app must be in it)";
+  const reportValue = () => String(report.value || "");
+  const syncReport = () => slackCh.classList.toggle("hidden", !reportValue().startsWith("slack:"));
+  report.onchange = syncReport;
+  reportRow.append(report, slackCh);
+  syncReport();
+  field("Replies go to", reportRow).title =
+    "For calls nothing outside asked: scheduled, signals, yours. A GitHub, tracker or Slack request is always answered where it was asked.";
+  const proposeRow = document.createElement("label");
+  proposeRow.className = "setting-check";
+  proposeRow.innerHTML = `<input type="checkbox" ${k.propose ? "checked" : ""}/> May propose workflow items — clash files them as drafts; nothing starts until you do`;
+  box.appendChild(proposeRow);
 
   const wakesHead = document.createElement("p");
   wakesHead.className = "keeper-wakes-head";
@@ -8782,6 +8897,8 @@ function editKeeperFlow(view) {
             model: model.value,
             permission: permission.value,
             dailyCalls: Number.isInteger(limit) && limit > 0 ? limit : 0,
+            report: reportValue().startsWith("slack:") ? `slack:${slackCh.value.trim()}` : reportValue(),
+            propose: proposeRow.querySelector("input").checked,
             wakes,
           },
         });
@@ -8804,8 +8921,7 @@ function wakeEditor(d, remove, repaint) {
   const line = document.createElement("div");
   line.className = "keeper-wake-line";
   const kind = document.createElement("select");
-  for (const [id, label] of [["daily", "At a time"], ["every", "Every…"], ["signal", "When clash sees…"]])
-    kind.add(new Option(label, id, false, id === d.kind));
+  for (const k of KEEPER_KINDS) kind.add(new Option(k.label, k.id, false, k.id === d.kind));
   kind.onchange = () => {
     d.kind = kind.value;
     repaint();
@@ -8839,7 +8955,7 @@ function wakeEditor(d, remove, repaint) {
     const unit = document.createElement("span");
     unit.textContent = "minutes";
     line.appendChild(unit);
-  } else {
+  } else if (d.kind === "signal") {
     const sig = document.createElement("select");
     for (const s of KEEPER_SIGNALS) sig.add(new Option(s.label, s.id, false, s.id === d.signal));
     sig.onchange = () => (d.signal = sig.value);
@@ -8847,10 +8963,68 @@ function wakeEditor(d, remove, repaint) {
     const proj = document.createElement("input");
     proj.type = "text";
     proj.placeholder = "any project";
-    proj.value = d.project;
+    proj.value = d.item ? "" : d.project;
+    proj.disabled = !!d.item;
     proj.title = "Only items of this workflow project (empty = all)";
     proj.oninput = () => (d.project = proj.value);
     line.appendChild(proj);
+    const item = document.createElement("input");
+    item.type = "text";
+    item.placeholder = "any item";
+    item.value = d.item;
+    item.title = "Only this workflow item, as <project>/<slug> (an item's ◉ Keepers… sets it for you)";
+    item.oninput = () => {
+      d.item = item.value;
+      proj.disabled = !!item.value.trim();
+    };
+    line.appendChild(item);
+  } else if (d.kind === "github") {
+    const repos = document.createElement("input");
+    repos.type = "text";
+    repos.placeholder = "owner/repo, owner/other";
+    repos.value = d.repos;
+    repos.title = "Comments saying /keeper <this keeper's id> on issues and PRs here wake it";
+    repos.oninput = () => (d.repos = repos.value);
+    line.appendChild(repos);
+    const from = document.createElement("input");
+    from.type = "text";
+    from.placeholder = "only you";
+    from.value = d.from;
+    from.title = "GitHub logins who may call it (empty = only the account gh is signed in as)";
+    from.oninput = () => (d.from = from.value);
+    line.appendChild(from);
+  } else if (d.kind === "tracker") {
+    const tracker = document.createElement("select");
+    for (const [id, label] of [["linear", "Linear"], ["jira", "Jira"]]) tracker.add(new Option(label, id, false, id === d.tracker));
+    tracker.onchange = () => (d.tracker = tracker.value);
+    line.appendChild(tracker);
+    const label = document.createElement("input");
+    label.type = "text";
+    label.placeholder = "label";
+    label.value = d.label;
+    label.title = "An issue that newly carries this label wakes it; the reply goes on the issue";
+    label.oninput = () => (d.label = label.value);
+    line.appendChild(label);
+  } else if (d.kind === "slack") {
+    const from = document.createElement("input");
+    from.type = "text";
+    from.placeholder = "U012AB3CD, …";
+    from.value = d.from;
+    from.title = "Slack user ids who may call it (required) — Slack profile → ⋯ → Copy member ID";
+    from.oninput = () => (d.from = from.value);
+    line.appendChild(from);
+    const ch = document.createElement("input");
+    ch.type = "text";
+    ch.placeholder = "any channel, and DMs";
+    ch.value = d.channels;
+    ch.title = "Channel ids it answers in (empty = any channel the app is in, and direct messages)";
+    ch.oninput = () => (d.channels = ch.value);
+    line.appendChild(ch);
+  } else {
+    const hint = document.createElement("span");
+    hint.className = "hint";
+    hint.textContent = "a signed POST to its address — see its card once saved";
+    line.appendChild(hint);
   }
   const on = document.createElement("label");
   on.className = "setting-check";
@@ -8868,7 +9042,9 @@ function wakeEditor(d, remove, repaint) {
   const prompt = document.createElement("textarea");
   prompt.rows = 3;
   prompt.placeholder =
-    d.kind === "signal" ? "What it does with the event (the event's facts are added)" : "What it does when this wakes it";
+    d.kind === "daily" || d.kind === "every"
+      ? "What it does when this wakes it"
+      : "What it does with the request (what was asked, and by whom, is added)";
   prompt.value = d.prompt;
   prompt.oninput = () => (d.prompt = prompt.value);
   row.appendChild(prompt);
@@ -10413,6 +10589,11 @@ async function buildWorkflowView(el, project, slug) {
     `<span class="wf-meta">${escapeHtml(item.project)}${branchBit} · it.${
       item.meta.iteration || 1
     }${warn}</span>` +
+    (item.meta.proposedBy
+      ? `<span class="wf-chip" title="A keeper proposed this item; nothing ran until you started it">◉ proposed by ${escapeHtml(
+          item.meta.proposedBy.replace(/^keeper:/, "")
+        )}</span>`
+      : "") +
     `<span class="spacer"></span>`;
   head.querySelector(".wf-title").ondblclick = () => renameWorkflowItem(item);
   // One button per PR: the primary (numbers only — its repo is the item's),
@@ -13594,6 +13775,63 @@ async function wfStartWaves(item, root, opts = {}) {
   await launchWfAgent(item, "implement", root, null, { waves: picks, home });
 }
 
+/// An item's keepers (docs/keepers.md → Keepers and workflows): pick one,
+/// then ask it about the item or set what it watches the item for.
+async function wfKeepersFlow(item) {
+  const key = `${item.project}/${item.slug}`;
+  let rows;
+  try {
+    rows = itemKeeperLines(await invoke("keepers_for_item", { item: key }));
+  } catch (e) {
+    return uiAlert(`${e}`);
+  }
+  if (!rows.length) {
+    if (await uiConfirm("No keepers yet. A keeper is a session clash wakes for you — make one first?", "Open Keepers"))
+      openKeepersTab();
+    return;
+  }
+  const id = await uiChoice({
+    message: `Keepers — ${item.meta.title || item.slug}`,
+    detail: "A keeper reads the item and reports; moving or approving it stays yours.",
+    choices: rows.map((r) => ({ value: r.id, label: `${r.name} — ${r.text}` })),
+  });
+  if (!id) return;
+  const row = rows.find((r) => r.id === id);
+  const act = await uiChoice({
+    message: row.name,
+    choices: [
+      { value: "ask", label: "Ask it about this item…" },
+      { value: "watch", label: row.watching ? "Change what it watches this item for…" : "Watch this item…" },
+    ],
+  });
+  if (act === "ask") {
+    const text = await uiTextPrompt(`Ask ${row.name} about ${item.meta.title || item.slug}`, "", "Call");
+    if (!text || !text.trim()) return;
+    try {
+      await invoke("ask_keeper_about_item", { id, item: key, text });
+      flashToast(`${row.name} will get it at its next prompt`);
+    } catch (e) {
+      uiAlert(`${e}`);
+    }
+  } else if (act === "watch") {
+    const current = (await invoke("keepers_for_item", { item: key })).find((r) => r.id === id)?.watching || [];
+    const picked = await uiCheckChoice({
+      message: `${row.name} watches ${item.meta.title || item.slug} — wake it when:`,
+      items: ITEM_SIGNALS.map((s) => ({ value: s.id, label: s.label, checked: current.includes(s.id) })),
+      okLabel: "Save",
+      allowNone: true,
+    });
+    if (!picked) return;
+    try {
+      await invoke("watch_item_with_keeper", { id, item: key, signals: picked });
+      flashToast(picked.length ? `${row.name} watches this item` : `${row.name} stopped watching this item`);
+      syncKeepersView();
+    } catch (e) {
+      uiAlert(`${e}`);
+    }
+  }
+}
+
 /// A conversation about an item (`start_workflow_discussion`): ask what it is
 /// about (optional — an empty answer lets the agent open with where the item
 /// stands), pick the agent, open the session. It parks nothing, so it runs
@@ -15295,6 +15533,14 @@ function renderWfActions(bar, root, item) {
     "Open a conversation about this item — an agent with its plan, reviews, waves and PRs in context. It changes nothing unless you ask; decisions go back through Request changes.",
     "step",
     "discuss"
+  );
+  add(
+    "◉ Keepers…",
+    "",
+    () => wfKeepersFlow(item),
+    "Ask a keeper about this item, or have one watch it — woken when an agent hands it back, its CI fails, new PR threads or decisions arrive. A keeper never moves or approves it.",
+    "step",
+    "keepers"
   );
 
   // A zone with no buttons would render as a floating caption.

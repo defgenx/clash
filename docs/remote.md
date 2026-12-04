@@ -200,6 +200,10 @@ picking or signing off waves, a round that opens a PR, moving an item back,
 abandoning or deleting one. When a stage leaves something to the Mac, the
 page says why.
 
+**◉ Keepers** (in the drawer) lists the desktop's keepers with their wakes
+and recent calls. With actions on, a keeper can be called or paused from
+there (`docs/keepers.md` → *On the phone*).
+
 The Mac decides, not the page. Every action is one `op` checked against the
 item as the GUI last listed it (`application::remote_workflow::plan`), and a
 refusal comes back with its reason, which the phone shows as is. The work
@@ -358,7 +362,9 @@ the reason.
   mode 0600, and never logged or shown on this machine. Every `/api/*` call
   but `/api/pair` must send `Authorization: Bearer <token>`, compared against
   every device's in constant time. The page itself (HTML/JS) is public; it
-  shows nothing without a token.
+  shows nothing without a token. The one other public route is a keeper's
+  webhook, which is answered only when its HMAC signature matches that
+  keeper's secret (`docs/keepers.md` → *Webhook*).
 - **Pairing by code, never by link.** A token is handed out only as the
   answer to `POST /api/pair` with the code shown on this machine's screen:
   six digits from the OS's random source, valid for 120 s, compared in
@@ -443,7 +449,7 @@ the reason.
 
 | Route | Auth | Answer |
 |---|---|---|
-| `GET /remote/` (+ `remote.js`, `remote-model.js`, `remote-wf.js`, `attention.js`, `status-info.js`, `wf-decisions.js`, `wf-pipeline.js`, `marked.js`, `purify.js`, `style.css`, `xterm.js`, `xterm.css`, `logo.svg`, `icon.png`, `manifest.webmanifest`) | none | the remote page, the desktop's own assets it uses, and what installs it as an app |
+| `GET /remote/` (+ `remote.js`, `remote-model.js`, `remote-wf.js`, `attention.js`, `status-info.js`, `wf-decisions.js`, `wf-pipeline.js`, `keepers.js`, `marked.js`, `purify.js`, `style.css`, `xterm.js`, `xterm.css`, `logo.svg`, `icon.png`, `manifest.webmanifest`) | none | the remote page, the desktop's own assets it uses, and what installs it as an app |
 | `POST /api/pair` | none — the code | `{ "code": "424242", "name": "iPhone", "device": "<page id>" }` → `{ token, name, host }`; a wrong code is 403 (`wrong code — N tries left`), no open window 410, a full device list 409 (`remote.max_devices`), a blocked device 429 (the third wrong code in a row included) |
 | `GET /api/appearance` | token | the look the desktop last pushed: `{ theme, light, vars, terminal }` (`{}` before the first) |
 | `GET /api/status` | token | `{ app: "clash", hostname, version, pid, startedAt, now, sessionsRunning, needsYou }` |
@@ -458,6 +464,10 @@ the reason.
 | `POST /api/workflows/{project}/{slug}/decisions/{id}` | token + actions | `{ "answer": "a) …" }` → the item's decisions; empty or over 4000 characters is 400 |
 | `POST /api/workflows/{project}/{slug}/action` | token + actions | one op: `{"op":"launch"}`, `{"op":"approve-plan","launch":true}`, `{"op":"approve-done"}`, `{"op":"request-changes","note":"…","launch":true}`, `{"op":"end-round"}`, `{"op":"check","passes":["diff","drift"],"interactive":false}`, `{"op":"drop-decision","id":"D2"}` → `{}` (`{ session }` when it launched an agent); an unknown op or field is 400, one the stage does not allow is 409 with the reason |
 | `GET /api/workflows/{project}/{slug}/docs/{name}` | token | the markdown of one of the seven named documents; any other name, or one not written yet, is 404 |
+| `GET /api/keepers` | token | `{ settings, keepers }`: the desktop's keeper list with each keeper's last 10 calls, folders left out |
+| `POST /api/keepers/{id}/call` | token + actions | `{ "text": "…" }` → 204: a call, as if typed on the desktop; empty, over 4000 characters, keepers off or an unknown keeper is 400 |
+| `POST /api/keepers/{id}/pause` | token + actions | `{ "paused": true }` → 204 |
+| `POST /api/keepers/{id}/hook` | none — the signature | a keeper's [webhook](keepers.md#webhook): 202, or 401 (bad signature), 404 (no such webhook), 409 (already delivered) |
 
 Action routes answer 403 while `remote.actions` is off, 404 for a session or
 workflow item the GUI does not list, and 502 when the daemon refused (a

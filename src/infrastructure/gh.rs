@@ -661,6 +661,42 @@ pub fn viewer_login(dir: &Path) -> Option<String> {
         .clone()
 }
 
+/// `gh api <path>` (a GET), its body. For keeper polls: the caller builds
+/// `path` from validated parts only.
+pub fn api_get(path: &str) -> Result<String, GhError> {
+    let dir = dirs::home_dir().unwrap_or_else(std::env::temp_dir);
+    let output = run(&dir, &["api", path])?;
+    if !output.status.success() {
+        return Err(GhError::Command(
+            String::from_utf8_lossy(&output.stderr).trim().to_string(),
+        ));
+    }
+    Ok(String::from_utf8_lossy(&output.stdout).into_owned())
+}
+
+/// `POST <path>` with `{"body": markdown}` — a comment or a thread reply.
+/// The body travels in a file, never argv.
+pub fn api_post_comment(path: &str, markdown: &str) -> Result<(), GhError> {
+    let dir = dirs::home_dir().unwrap_or_else(std::env::temp_dir);
+    let tmp = crate::infrastructure::secure_post::private_temp("gh-comment", "json");
+    crate::infrastructure::secure_post::write_private(
+        &tmp,
+        &serde_json::json!({ "body": markdown }).to_string(),
+    )
+    .map_err(GhError::Command)?;
+    let file = tmp.to_string_lossy().into_owned();
+    let result = run(&dir, &["api", "-X", "POST", path, "--input", &file]);
+    let _ = std::fs::remove_file(&tmp);
+    let output = result?;
+    if output.status.success() {
+        Ok(())
+    } else {
+        Err(GhError::Command(
+            String::from_utf8_lossy(&output.stderr).trim().to_string(),
+        ))
+    }
+}
+
 /// Review comments are fetched this many per page…
 const REVIEW_COMMENTS_PER_PAGE: usize = 100;
 /// …for at most this many pages. A PR past a thousand line comments gets a
