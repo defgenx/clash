@@ -1,6 +1,8 @@
 //! What a keeper may be set to on each agent CLI: the models clash offers
 //! and the autonomy levels with what each becomes there. The GUI's keeper
-//! form shows exactly these, and `save_keeper` accepts nothing else.
+//! form shows exactly these, and `save_keeper` accepts nothing else. OMP and
+//! Hermes offer the models their own catalogs list (OpenRouter's included),
+//! and a model becomes its flags in one place, [`model_args`].
 //! Contract: `docs/keepers.md` → *Agent and model*.
 
 use serde::Serialize;
@@ -8,7 +10,8 @@ use serde::Serialize;
 use crate::application::autonomy::{self, Autonomy};
 use crate::domain::entities::AgentKind;
 
-/// The models already configured for workflows, offered beside the presets.
+/// The models already configured for workflows, offered beside the presets,
+/// and what each agent CLI's own catalog lists.
 #[derive(Debug, Clone, Default)]
 pub struct ConfiguredModels {
     /// `workflows.omp_model`.
@@ -17,6 +20,10 @@ pub struct ConfiguredModels {
     pub hermes: String,
     /// `workflows.lead_model` (Claude Code).
     pub lead: String,
+    /// `omp models --json`, parsed by [`parse_omp_models`].
+    pub omp_catalog: Vec<ModelOption>,
+    /// Hermes's provider model cache, parsed by [`parse_hermes_models`].
+    pub hermes_catalog: Vec<ModelOption>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -26,6 +33,9 @@ pub struct ModelOption {
     pub value: String,
     pub label: String,
     pub detail: String,
+    /// The provider it runs on (`openrouter`, `anthropic`…); empty for
+    /// clash's own presets.
+    pub group: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -74,7 +84,100 @@ fn model(value: &str, label: &str, detail: &str) -> ModelOption {
         value: value.into(),
         label: label.into(),
         detail: detail.into(),
+        group: String::new(),
     }
+}
+
+/// A token that can ride argv as one value: no whitespace, not a flag.
+fn plain_token(s: &str) -> bool {
+    !s.is_empty() && !s.starts_with('-') && !s.chars().any(|c| c.is_whitespace() || c.is_control())
+}
+
+/// A provider name as Hermes spells them: `openrouter`, `claude-subscription-…`.
+fn provider_name(s: &str) -> bool {
+    !s.is_empty()
+        && s.chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'))
+}
+
+/// The chat models `omp models --json` lists, each by its exact selector
+/// (`openrouter/anthropic/claude-…`), grouped by provider. Unreadable JSON
+/// lists nothing.
+pub fn parse_omp_models(json: &str) -> Vec<ModelOption> {
+    let Ok(v) = serde_json::from_str::<serde_json::Value>(json) else {
+        return Vec::new();
+    };
+    let mut out: Vec<ModelOption> = Vec::new();
+    for m in v["models"].as_array().into_iter().flatten() {
+        let kind = m["kind"].as_str().unwrap_or("chat");
+        let selector = m["selector"].as_str().unwrap_or("").trim();
+        if kind != "chat" || !plain_token(selector) || out.iter().any(|o| o.value == selector) {
+            continue;
+        }
+        let provider = m["provider"].as_str().unwrap_or("").trim();
+        let name = m["name"].as_str().map(str::trim).filter(|n| !n.is_empty());
+        out.push(ModelOption {
+            value: selector.into(),
+            label: name.unwrap_or(selector).into(),
+            detail: selector.into(),
+            group: provider.into(),
+        });
+    }
+    out
+}
+
+/// The models Hermes's provider cache (`provider_models_cache.json`: one
+/// `{ models: [...] }` per provider) lists, each as `provider:model` so the
+/// launch can name both.
+pub fn parse_hermes_models(json: &str) -> Vec<ModelOption> {
+    let Ok(serde_json::Value::Object(providers)) = serde_json::from_str(json) else {
+        return Vec::new();
+    };
+    let mut out: Vec<ModelOption> = Vec::new();
+    for (provider, entry) in &providers {
+        if !provider_name(provider) {
+            continue;
+        }
+        for m in entry["models"].as_array().into_iter().flatten() {
+            let Some(id) = m.as_str().map(str::trim).filter(|id| plain_token(id)) else {
+                continue;
+            };
+            let value = format!("{provider}:{id}");
+            if out.iter().any(|o| o.value == value) {
+                continue;
+            }
+            out.push(ModelOption {
+                detail: format!("--provider {provider} --model {id}"),
+                value,
+                label: id.into(),
+                group: provider.clone(),
+            });
+        }
+    }
+    out
+}
+
+/// The flags that run `model` on `agent`. A Hermes model may name its
+/// provider (`openrouter:anthropic/claude-…`, split at the first `:`), which
+/// becomes `--provider`; everything else is `--model <model>` as written.
+pub fn model_args(agent: AgentKind, model: &str) -> Vec<String> {
+    let model = model.trim();
+    if model.is_empty() {
+        return Vec::new();
+    }
+    if agent == AgentKind::Hermes {
+        if let Some((provider, id)) = model.split_once(':') {
+            if provider_name(provider) && plain_token(id) {
+                return vec![
+                    "--provider".into(),
+                    provider.into(),
+                    "--model".into(),
+                    id.into(),
+                ];
+            }
+        }
+    }
+    vec!["--model".into(), model.into()]
 }
 
 /// Appends a configured model unless it is empty or already offered.
@@ -82,6 +185,14 @@ fn push_configured(models: &mut Vec<ModelOption>, value: &str, setting: &str) {
     let value = value.trim();
     if !value.is_empty() && !models.iter().any(|m| m.value == value) {
         models.push(model(value, value, &format!("from {setting}")));
+    }
+}
+
+fn push_catalog(models: &mut Vec<ModelOption>, catalog: &[ModelOption]) {
+    for m in catalog {
+        if !models.iter().any(|o| o.value == m.value) {
+            models.push(m.clone());
+        }
     }
 }
 
@@ -101,8 +212,12 @@ fn models_for(agent: AgentKind, cfg: &ConfiguredModels) -> Vec<ModelOption> {
                     out.push(model(value, value, "OMP model alias"));
                 }
             }
+            push_catalog(&mut out, &cfg.omp_catalog);
         }
-        AgentKind::Hermes => push_configured(&mut out, &cfg.hermes, "workflows.hermes_model"),
+        AgentKind::Hermes => {
+            push_configured(&mut out, &cfg.hermes, "workflows.hermes_model");
+            push_catalog(&mut out, &cfg.hermes_catalog);
+        }
     }
     out
 }
@@ -170,8 +285,8 @@ mod tests {
     fn each_agent_offers_its_own_models_and_levels() {
         let cfg = ConfiguredModels {
             omp: "gpt-5".into(),
-            hermes: String::new(),
             lead: "claude-opus-5-5".into(),
+            ..Default::default()
         };
         let o = opts(&cfg);
         assert_eq!(
@@ -222,7 +337,7 @@ mod tests {
         let o = opts(&ConfiguredModels {
             omp: "opus".into(),
             hermes: "nous-4".into(),
-            lead: String::new(),
+            ..Default::default()
         });
         assert_eq!(values(&o[1]), ["", "opus", "sonnet"]);
         assert_eq!(values(&o[2]), ["", "nous-4"]);
@@ -239,5 +354,120 @@ mod tests {
         assert!(!model_allowed(&o, "hermes", "claude-opus-5-5", ""));
         assert!(model_allowed(&o, "hermes", "old-model", "old-model"));
         assert!(!model_allowed(&o, "codex", "", ""));
+    }
+
+    #[test]
+    fn omp_offers_every_chat_model_its_catalog_lists() {
+        let json = r#"{"models":[
+            {"provider":"openrouter","kind":"chat","selector":"openrouter/anthropic/claude-fable-5.2","name":"Claude Fable 5.2"},
+            {"provider":"openrouter","kind":"image","selector":"openrouter/x/img"},
+            {"provider":"amazon-bedrock","kind":"chat","selector":"amazon-bedrock/anthropic.claude-haiku"},
+            {"provider":"openrouter","kind":"chat","selector":"openrouter/anthropic/claude-fable-5.2"},
+            {"provider":"evil","kind":"chat","selector":"--yolo"}
+        ]}"#;
+        let cat = parse_omp_models(json);
+        assert_eq!(
+            cat.iter()
+                .map(|m| (m.value.as_str(), m.label.as_str(), m.group.as_str()))
+                .collect::<Vec<_>>(),
+            [
+                (
+                    "openrouter/anthropic/claude-fable-5.2",
+                    "Claude Fable 5.2",
+                    "openrouter"
+                ),
+                (
+                    "amazon-bedrock/anthropic.claude-haiku",
+                    "amazon-bedrock/anthropic.claude-haiku",
+                    "amazon-bedrock"
+                ),
+            ]
+        );
+        assert!(parse_omp_models("not json").is_empty());
+        let o = opts(&ConfiguredModels {
+            omp_catalog: cat,
+            ..Default::default()
+        });
+        assert_eq!(
+            values(&o[1]),
+            [
+                "",
+                "opus",
+                "sonnet",
+                "openrouter/anthropic/claude-fable-5.2",
+                "amazon-bedrock/anthropic.claude-haiku"
+            ]
+        );
+        assert!(model_allowed(
+            &o,
+            "omp",
+            "openrouter/anthropic/claude-fable-5.2",
+            ""
+        ));
+        assert!(!model_allowed(&o, "omp", "openrouter/made/up", ""));
+    }
+
+    #[test]
+    fn hermes_offers_each_providers_models_with_the_provider() {
+        let json = r#"{
+            "openrouter": {"fp": "x", "models": ["anthropic/claude-fable-5.2", "meta/llama:free", "bad id"]},
+            "anthropic": {"models": ["claude-fable-5-2"]},
+            "../evil": {"models": ["x"]}
+        }"#;
+        let cat = parse_hermes_models(json);
+        let vals: Vec<&str> = cat.iter().map(|m| m.value.as_str()).collect();
+        assert!(vals.contains(&"openrouter:anthropic/claude-fable-5.2"));
+        assert!(vals.contains(&"openrouter:meta/llama:free"));
+        assert!(vals.contains(&"anthropic:claude-fable-5-2"));
+        assert_eq!(vals.len(), 3);
+        let or = cat
+            .iter()
+            .find(|m| m.value == "openrouter:anthropic/claude-fable-5.2")
+            .unwrap();
+        assert_eq!(
+            (or.label.as_str(), or.group.as_str()),
+            ("anthropic/claude-fable-5.2", "openrouter")
+        );
+        assert!(parse_hermes_models("[]").is_empty());
+        let o = opts(&ConfiguredModels {
+            hermes_catalog: cat,
+            ..Default::default()
+        });
+        assert!(model_allowed(
+            &o,
+            "hermes",
+            "openrouter:anthropic/claude-fable-5.2",
+            ""
+        ));
+    }
+
+    #[test]
+    fn a_model_becomes_its_flags_per_agent() {
+        assert!(model_args(AgentKind::Hermes, " ").is_empty());
+        assert_eq!(
+            model_args(AgentKind::Hermes, "openrouter:anthropic/claude-fable-5.2"),
+            [
+                "--provider",
+                "openrouter",
+                "--model",
+                "anthropic/claude-fable-5.2"
+            ]
+        );
+        assert_eq!(
+            model_args(AgentKind::Hermes, "openrouter:meta/llama:free"),
+            ["--provider", "openrouter", "--model", "meta/llama:free"]
+        );
+        assert_eq!(
+            model_args(AgentKind::Hermes, "anthropic/claude-opus-4.6"),
+            ["--model", "anthropic/claude-opus-4.6"]
+        );
+        assert_eq!(
+            model_args(AgentKind::Omp, "openrouter/anthropic/claude-fable-5.2"),
+            ["--model", "openrouter/anthropic/claude-fable-5.2"]
+        );
+        assert_eq!(
+            model_args(AgentKind::Claude, "claude-opus-5-5"),
+            ["--model", "claude-opus-5-5"]
+        );
     }
 }

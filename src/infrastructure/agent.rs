@@ -151,8 +151,9 @@ impl Agents {
         let w = &self.workflow;
         let claude_lead = round.lead.as_deref().unwrap_or(&w.claude_lead);
         if let Some(m) = launch_model(agent, claude_lead, &w.omp_lead, &w.hermes_lead) {
-            launch.args.push("--model".into());
-            launch.args.push(m.to_string());
+            launch
+                .args
+                .extend(crate::application::harness::model_args(agent, m));
         }
         let delegation = Delegation::from_settings(
             &w.delegation,
@@ -655,6 +656,27 @@ mod tests {
             ]
         );
         assert!(h.env.is_empty());
+        let routed = agents_with(
+            dir.path(),
+            WorkflowModels {
+                hermes_lead: "openrouter:anthropic/claude-fable-5.2".into(),
+                ..models()
+            },
+        );
+        let r = routed.with_workflow_models(
+            AgentKind::Hermes,
+            Launch::default(),
+            &RoundModels::default(),
+        );
+        assert_eq!(
+            r.args,
+            [
+                "--provider",
+                "openrouter",
+                "--model",
+                "anthropic/claude-fable-5.2"
+            ]
+        );
 
         // Solo pins nothing, empty leads leave the agent's own default.
         let bare = agents_with(

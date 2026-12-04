@@ -1038,11 +1038,7 @@ pub fn should_sleep(
 /// Claude Code its home folder (so the charter and notebook are in reach
 /// without a prompt).
 pub fn launch_flags(agent: AgentKind, k: &Keeper, home: &str) -> Vec<String> {
-    let mut out = Vec::new();
-    if !k.model.is_empty() {
-        out.push("--model".into());
-        out.push(k.model.clone());
-    }
+    let mut out = crate::application::harness::model_args(agent, &k.model);
     let level = Autonomy::parse(&k.autonomy).unwrap_or(Autonomy::Ask);
     out.extend(autonomy::mapping(agent, level).flags);
     if agent == AgentKind::Claude && !home.is_empty() {

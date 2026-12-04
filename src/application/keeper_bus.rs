@@ -635,11 +635,7 @@ pub fn started_autonomy(k: &Keeper) -> Autonomy {
 /// The flags a started session runs with: the keeper's model and its capped
 /// autonomy in the agent CLI's terms.
 pub fn start_flags(agent: AgentKind, k: &Keeper) -> Vec<String> {
-    let mut out = Vec::new();
-    if !k.model.is_empty() {
-        out.push("--model".into());
-        out.push(k.model.clone());
-    }
+    let mut out = crate::application::harness::model_args(agent, &k.model);
     out.extend(autonomy::mapping(agent, started_autonomy(k)).flags);
     out
 }

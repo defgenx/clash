@@ -111,8 +111,21 @@ old `permission` (`plan` → Look only, `edits` → Edit files, else Ask first).
 `save_keeper` accepts only an agent clash knows and a model it offers for that
 agent (or the one the keeper already had, so a changed setting never locks a
 keeper's form). The models are the agent's default, clash's list for Claude
-Code (Opus, Sonnet, Haiku, Fable), OMP's `opus`/`sonnet` aliases, and the
-model already configured for workflows on that agent.
+Code (Opus, Sonnet, Haiku, Fable), OMP's `opus`/`sonnet` aliases, the model
+already configured for workflows on that agent, and the models the agent CLI
+itself lists:
+
+- **OMP**: every chat model `omp models --json` prints (OpenRouter, Bedrock…),
+  stored by its selector (`openrouter/anthropic/claude-…`) and passed as
+  `--model`. clash asks once every ten minutes; a missing or slow `omp` (8 s
+  limit) lists nothing extra.
+- **Hermes**: every model in Hermes's own `provider_models_cache.json` (in its
+  home), stored as `provider:model` (`openrouter:anthropic/claude-…`) and
+  launched as `--provider <provider> --model <model>`. clash reads only that
+  file — never Hermes's `.env` or `auth.json`. A provider appears once Hermes
+  has fetched its list.
+
+The editor groups them by provider under clash's presets, with a search.
 
 ## Charter and notebook
 

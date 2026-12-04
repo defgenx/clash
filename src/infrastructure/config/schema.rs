@@ -557,8 +557,9 @@ pub const PROPS: &[Prop] = &[
         "workflows.hermes_model",
         Kind::Str,
         Val::Str(""),
-        "Model Hermes workflow sessions are launched with (`-m`, e.g. \
-         `anthropic/claude-opus-4.6`). Empty uses Hermes's own default model. Hermes subagents \
+        "Model Hermes workflow sessions are launched with (`--model`, e.g. \
+         `anthropic/claude-opus-4.6`; `provider:model` such as `openrouter:anthropic/claude-…` \
+         also passes `--provider`). Empty uses Hermes's own default model. Hermes subagents \
          always run on `delegation.model` from Hermes's `config.yaml`: Hermes has no \
          per-session override, and its delegation runs in its shared gateway.",
     ),

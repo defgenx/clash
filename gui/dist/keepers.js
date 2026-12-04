@@ -592,6 +592,38 @@
   ];
 
   /// The new-keeper picker's cards: one per template, its glyph from its first wake.
+  const PROVIDER_NAMES = { openrouter: "OpenRouter", anthropic: "Anthropic", openai: "OpenAI", "amazon-bedrock": "Amazon Bedrock", "bedrock-mantle": "Bedrock Mantle", google: "Google", nous: "Nous" };
+
+  /// A provider id as a heading: `openrouter` → OpenRouter, `x-y` → X Y.
+  function providerLabel(id) {
+    if (!id) return "";
+    if (PROVIDER_NAMES[id]) return PROVIDER_NAMES[id];
+    return id.split(/[-_]/).filter(Boolean).map((w) => w[0].toUpperCase() + w.slice(1)).join(" ");
+  }
+
+  /// The model picker's groups: clash's presets first, then one per provider
+  /// in the catalog's order. `query` keeps the models whose name, value or
+  /// provider holds every word of it; the current model always stays, marked
+  /// "(now)" when nothing offers it any more.
+  function keeperModelGroups(models, current, query) {
+    const list = (models || []).slice();
+    if (current && !list.some((m) => m.value === current)) list.push({ value: current, label: `${current} (now)`, detail: "", group: "" });
+    const words = String(query || "").toLowerCase().split(/\s+/).filter(Boolean);
+    const groups = [];
+    let shown = 0;
+    for (const m of list) {
+      const group = m.group || "";
+      const hay = `${m.label} ${m.value} ${group} ${providerLabel(group)}`.toLowerCase();
+      if (m.value !== current && !words.every((w) => hay.includes(w))) continue;
+      let g = groups.find((x) => x.group === group);
+      if (!g) groups.push((g = { group, label: providerLabel(group), models: [] }));
+      g.models.push(m);
+      shown++;
+    }
+    groups.sort((a, b) => (a.group ? 1 : 0) - (b.group ? 1 : 0));
+    return { groups, shown, total: list.length, catalog: list.some((m) => m.group) };
+  }
+
   function keeperTemplateCards() {
     return KEEPER_TEMPLATES.map((t) => {
       const kind = (t.wakes[0] && t.wakes[0].on && t.wakes[0].on.kind) || "";
@@ -602,6 +634,8 @@
 
   const api = {
     keeperTemplateCards,
+    keeperModelGroups,
+    providerLabel,
     KEEPER_HOOK_EVENTS,
     HOOK_TOOLS,
     KEEPER_ACCEPTS,

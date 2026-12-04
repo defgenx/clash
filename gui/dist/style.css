@@ -5836,6 +5836,9 @@ button.keeper-file-tab.active { border-color: var(--border); background: var(--b
 .keeper-field-hint { font-size: 11px; line-height: 1.4; }
 .dialog-box .keeper-field input[type="text"],
 .dialog-box .keeper-field input[type="time"] { margin-bottom: 0; }
+.keeper-model-pick { display: flex; flex-direction: column; gap: 4px; }
+.dialog-box .keeper-model-pick input[type="search"] { margin-bottom: 0; }
+.keeper-dialog .keeper-field input[type="search"],
 .keeper-dialog .keeper-field select,
 .keeper-dialog .keeper-field input[type="text"],
 .keeper-dialog .keeper-field input[type="time"] { width: 100%; padding: 6px 8px; font-size: 13px; border-radius: 5px; outline: none; }

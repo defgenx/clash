@@ -2253,7 +2253,8 @@ proxy), and a refusal then says no key was sent.
 Every workflow session runs on one pinned **lead model** per harness —
 `workflows.lead_model` (default `claude-opus-5-5`) under Claude Code,
 `workflows.omp_model` (default empty: omp's own) under OMP,
-`workflows.hermes_model` (default empty: Hermes's own; passed as `-m`) under
+`workflows.hermes_model` (default empty: Hermes's own; passed as `--model`, and
+`provider:model` adds `--provider`) under
 Hermes — rather than
 whatever the user last selected, so rounds are reproducible — two review rounds on one item
 are comparable because the reviewer was the same model both times. The lead

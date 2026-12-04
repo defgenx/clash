@@ -9474,15 +9474,35 @@ async function editKeeperFlow(view, opts = {}) {
       )
     );
     modelSlot.innerHTML = "";
+    const pick = keeperEl("div", "keeper-model-pick");
     const model = document.createElement("select");
-    const models = o.models.some((m) => m.value === form.model) ? o.models : [...o.models, { value: form.model, label: `${form.model} (now)`, detail: "" }];
-    for (const m of models) {
-      const opt = new Option(m.label, m.value, false, m.value === form.model);
-      opt.title = m.detail || "";
-      model.add(opt);
-    }
+    const all = keeperModelGroups(o.models, form.model, "");
+    const search = document.createElement("input");
+    search.type = "search";
+    search.placeholder = `Search ${all.total} models…`;
+    search.className = "keeper-model-search";
+    const fill = () => {
+      const view = keeperModelGroups(o.models, form.model, search.value);
+      model.innerHTML = "";
+      for (const g of view.groups) {
+        const parent = g.group ? document.createElement("optgroup") : model;
+        if (g.group) {
+          parent.label = `${g.label} · ${g.models.length}`;
+          model.appendChild(parent);
+        }
+        for (const m of g.models) {
+          const opt = new Option(m.label, m.value, false, m.value === form.model);
+          opt.title = m.detail || "";
+          parent.appendChild(opt);
+        }
+      }
+    };
+    search.oninput = fill;
     model.onchange = () => (form.model = model.value);
-    keeperField(modelSlot, "Model", model, "the models clash offers for this agent");
+    if (all.catalog) pick.appendChild(search);
+    pick.appendChild(model);
+    fill();
+    keeperField(modelSlot, "Model", pick, all.catalog ? `clash's presets, then every model ${o.label} lists, by provider` : "the models clash offers for this agent");
     autoSlot.innerHTML = "";
     const native = keeperEl("div", "keeper-native");
     const showNative = () => {

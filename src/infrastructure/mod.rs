@@ -46,6 +46,10 @@ pub mod keepers;
 #[allow(dead_code)]
 pub mod linear;
 pub mod logging;
+/// Agent CLIs' model catalogs, for the GUI's keeper editor (keepers are
+/// edited only there) — same dead-code allowance as `gh`/`forge`.
+#[allow(dead_code)]
+pub mod model_catalog;
 /// Same allowance as `jira`: the remote page's tunnel is run by the GUI.
 #[allow(dead_code)]
 pub mod ngrok;

@@ -64,6 +64,7 @@ mod tests {
             "src/infrastructure/explorer.rs",
             "src/infrastructure/hermes.rs",
             "src/infrastructure/ngrok.rs",
+            "src/infrastructure/model_catalog.rs",
         ];
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
         let mut offenders = Vec::new();

@@ -8,13 +8,14 @@ use std::path::PathBuf;
 
 use clash::application::harness;
 use clash::application::keeper as rules;
-use clash::domain::entities::{Session, SessionStatus};
+use clash::domain::entities::{AgentKind, Session, SessionStatus};
 use clash::domain::keeper::{Keeper, KeeperView};
 use clash::domain::ports::WorkflowRepository;
 use clash::infrastructure::agent::{self, Agents, Launch};
 use clash::infrastructure::hooks::registry::ClashSession;
 use clash::infrastructure::keeper_driver::{self as driver, KeeperDriver, KeeperHost};
 use clash::infrastructure::keepers::{self as store, now_ms};
+use clash::infrastructure::model_catalog;
 use tauri::{Emitter, Manager, State};
 
 use crate::GuiState;
@@ -274,15 +275,23 @@ fn harness_options(state: &GuiState) -> Vec<harness::HarnessOptions> {
         omp: cfg.workflows.omp_model.clone(),
         hermes: cfg.workflows.hermes_model.clone(),
         lead: cfg.workflows.lead_model.clone(),
+        omp_catalog: model_catalog::omp_models(&agents.bin(AgentKind::Omp)),
+        hermes_catalog: model_catalog::hermes_models(&cfg.hermes_home()),
     };
     harness::keeper_options(|kind| agent::bin_available(&agents.bin(kind)), &models)
 }
 
-/// Per agent CLI: whether it is installed, the models clash offers and what
-/// each autonomy level becomes there — all the keeper form may choose from.
+/// Per agent CLI: whether it is installed, the models clash offers (OMP's
+/// and Hermes's own catalogs included) and what each autonomy level becomes
+/// there — all the keeper form may choose from. Asks OMP, so it runs on the
+/// blocking pool.
 #[tauri::command]
-pub(crate) fn keeper_harness_options(state: State<'_, GuiState>) -> Vec<harness::HarnessOptions> {
-    harness_options(&state)
+pub(crate) async fn keeper_harness_options(
+    app: tauri::AppHandle,
+) -> Result<Vec<harness::HarnessOptions>, String> {
+    tokio::task::spawn_blocking(move || harness_options(&app.state::<GuiState>()))
+        .await
+        .map_err(|e| e.to_string())
 }
 
 /// How a session or a terminal reaches keepers: the `clash` CLI this app
@@ -310,11 +319,14 @@ pub(crate) fn keeper_cli_hint(id: Option<String>) -> serde_json::Value {
 /// are clash's, never the caller's; its model is one clash offers for its
 /// agent (or the one it already had there).
 #[tauri::command]
-pub(crate) fn save_keeper(
-    app: tauri::AppHandle,
-    state: State<'_, GuiState>,
-    keeper: Keeper,
-) -> Result<Keeper, String> {
+pub(crate) async fn save_keeper(app: tauri::AppHandle, keeper: Keeper) -> Result<Keeper, String> {
+    tokio::task::spawn_blocking(move || save_keeper_blocking(&app, keeper))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+fn save_keeper_blocking(app: &tauri::AppHandle, keeper: Keeper) -> Result<Keeper, String> {
+    let state = app.state::<GuiState>();
     let root = store::root();
     let mut k = rules::normalize(keeper)?;
     let old = if k.id.is_empty() {
@@ -349,7 +361,7 @@ pub(crate) fn save_keeper(
         }
     }
     store::save(&root, &k).map_err(|e| e.to_string())?;
-    changed(&app);
+    changed(app);
     Ok(k)
 }
 
