@@ -359,7 +359,51 @@
       .join(" ");
   }
 
+  /// The sidebar's TEAMS section: each running lead (`leads`: `{ id, name,
+  /// teammates }`) with its live line, what waits on you and its teammates
+  /// (from `live[id]`, a `team_live` answer or nothing yet), then the presets
+  /// a team starts from; the header badge counts what waits on you, else the
+  /// running teams.
+  function teamSidebarModel(leads, live, presets) {
+    const running = (leads || []).map((l) => {
+      const got = live && live[l.id];
+      const n = Number(l.teammates) || 0;
+      const members = (got && got.members) || [];
+      return {
+        id: l.id,
+        name: l.name,
+        line: got ? teamSummary(got).line : n ? `${n} teammate${n === 1 ? "" : "s"}` : "No teammates yet",
+        needs: ((got && got.needsYou) || []).length,
+        mates: members.filter((m) => !m.lead).map((m) => ({ name: m.name || "?", color: m.color || "", state: teammateState(m) })),
+      };
+    });
+    const rows = (presets || []).map((entry) => {
+      const r = teamPresetRow(entry);
+      return {
+        id: r.preset.id,
+        name: r.preset.name || r.preset.id,
+        sub: teamPresetSummary(r.preset),
+        state: r.state,
+        label: r.label,
+        tone: r.tone,
+        colors: (r.preset.roles || []).map((x) => x.color || ""),
+      };
+    });
+    const needs = running.reduce((t, r) => t + r.needs, 0);
+    const plural = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
+    return {
+      running,
+      presets: rows,
+      empty: !running.length && !rows.length,
+      needs,
+      badge: needs || running.length,
+      hot: needs > 0,
+      title: needs ? `${plural(needs, "question")} from your teams wait for you` : running.length ? `${plural(running.length, "team")} running` : "",
+    };
+  }
+
   const api = {
+    teamSidebarModel,
     TEAM_MODELS,
     TEAM_EFFORTS,
     TEAM_COLORS,

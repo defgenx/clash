@@ -236,6 +236,9 @@ pub(crate) struct RunningView {
     run_id: String,
     session_id: String,
     started_at: i64,
+    /// This process runs it (its daemon holds the session), so the page may
+    /// attach before the session is listed.
+    here: bool,
 }
 
 #[derive(Serialize)]
@@ -282,6 +285,7 @@ fn status_view(cfg: &Config, root: &Path, now: i64) -> StatusView {
                 run_id: r.id.clone(),
                 session_id: r.session_id.clone(),
                 started_at: r.started_at,
+                here: r.pid == 0 || r.pid == std::process::id(),
             }),
         last_run_at: (st.last_run_at > 0).then_some(st.last_run_at),
         next_run_at: cfg

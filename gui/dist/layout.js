@@ -11,11 +11,14 @@
   /// `min` the height below which it stops being usable; `header` the label a
   /// view is dragged by to move it to the other sidebar; `openKey` is the
   /// `state` flag a collapsible section keeps (Classic collapses sections, the
-  /// other layouts decide it themselves).
+  /// other layouts decide it themselves). A view the app turns off (Teams,
+  /// while agent teams are off) is passed as `hidden`: it shows nowhere and
+  /// keeps its place in a saved stack for when it comes back.
   const SIDEBAR_VIEWS = [
     { id: "sessions", label: "Sessions", icon: "terminal", elements: ["new-session-btn", "search-wrap", "session-list"], body: "session-list", min: 80 },
     { id: "workflows", label: "Workflows", icon: "pr", elements: ["wf-section"], body: "wf-section", header: "wf-toggle", min: 56, resizer: "wf-resizer", openKey: "wfOpen" },
     { id: "keepers", label: "Keepers", icon: "radar", elements: ["keepers-section"], body: "keepers-section", header: "keepers-toggle", min: 56, resizer: "keepers-resizer", openKey: "keepersOpen" },
+    { id: "teams", label: "Teams", icon: "users", elements: ["teams-section"], body: "teams-section", header: "teams-toggle", min: 56, resizer: "teams-resizer", openKey: "teamsOpen" },
     { id: "scratches", label: "Scratches", icon: "pencil", elements: ["notes-section"], body: "notes-section", header: "notes-toggle", min: 56, resizer: "notes-resizer", openKey: "notesOpen" },
   ];
 
@@ -151,26 +154,33 @@
   /// `active` is the view the user last chose (the one-view layouts); `open`
   /// the Classic collapse flags; `panelOpen` whether an overlay panel is out;
   /// `stack` whether the Stack option is on; `stacked` the views it stacks
-  /// and `sides` which sidebar each view sits in.
+  /// and `sides` which sidebar each view sits in; `hidden` the views turned
+  /// off, which show nowhere (an active one falls back to Sessions).
   ///
   /// A one-view Split (Rail) keeps Sessions on the left at all times and
   /// shows one right-hand view: `active` when it is one, else the first.
   /// With the Stack option each side shows its stacked views; `right` lists
   /// the views placed in the right sidebar and `empty` the sides with nothing
   /// stacked (hidden, not folded).
-  function sidebarPlan(layoutId, { active = "sessions", open = {}, panelOpen = false, stack = false, stacked = DEFAULT_STACK, sides = DEFAULT_SIDES } = {}) {
+  function sidebarPlan(layoutId, { active = "sessions", open = {}, panelOpen = false, stack = false, stacked = DEFAULT_STACK, sides = DEFAULT_SIDES, hidden = [] } = {}) {
     const layout = layoutOf(layoutId, { stack });
-    const current = viewOf(active) ? active : "sessions";
+    const off = new Set(hidden || []);
+    off.delete("sessions");
+    const current = viewOf(active) && !off.has(active) ? active : "sessions";
     const oneRight = layout.place === "split" && layout.sections === "one";
-    const rightView = oneRight ? (SPLIT_RIGHT.includes(current) ? current : SPLIT_RIGHT[0]) : null;
+    const rights = SPLIT_RIGHT.filter((id) => !off.has(id));
+    const rightView = oneRight ? (rights.includes(current) ? current : rights[0]) : null;
+    const kept = normalizeStack(stacked).filter((id) => !off.has(id));
+    const stackedNow = kept.length ? kept : DEFAULT_STACK.slice();
     const views = SIDEBAR_VIEWS.map((v) => {
+      if (off.has(v.id)) return { id: v.id, shown: false, expanded: false, fill: false };
       if (layout.sections === "collapsible") {
         // Classic: everything stacked, each section as its own flag says.
         return { id: v.id, shown: true, expanded: v.openKey ? !!open[v.openKey] : true, fill: false };
       }
       if (layout.sections === "all") return { id: v.id, shown: true, expanded: true, fill: true };
       if (layout.sections === "some") {
-        const on = normalizeStack(stacked).includes(v.id);
+        const on = stackedNow.includes(v.id);
         return { id: v.id, shown: on, expanded: on, fill: on };
       }
       if (rightView) {
@@ -183,7 +193,6 @@
     });
     const split = layout.place === "split";
     const side = layout.stacking ? normalizeSides(sides) : null;
-    const stackedNow = normalizeStack(stacked);
     const right = !split ? [] : side ? SIDEBAR_VIEWS.map((v) => v.id).filter((id) => side[id] === "right") : SPLIT_RIGHT.slice();
     const empty = side
       ? { left: !stackedNow.some((id) => side[id] === "left"), right: !stackedNow.some((id) => side[id] === "right") }
@@ -198,7 +207,7 @@
       place: layout.place,
       rightView,
       stacking: !!layout.stacking,
-      stacked: layout.sections === "some" ? normalizeStack(stacked) : null,
+      stacked: layout.sections === "some" ? stackedNow : null,
       rail: layout.rail,
       viewTabs: !!layout.tabs,
       panel: layout.overlay ? !!panelOpen : true,
@@ -209,7 +218,7 @@
   }
 
   /// Which views a Split layout moves into its right-hand sidebar.
-  const SPLIT_RIGHT = ["workflows", "keepers", "scratches"];
+  const SPLIT_RIGHT = ["workflows", "keepers", "teams", "scratches"];
 
   /// The sidebar a view sits in under a layout: under Rail's Stack option
   /// the side it was moved to, `right` for Split's work lists, `left` for
@@ -237,7 +246,7 @@
 
   /// What the Stack option stacks before you choose, and where each view sits.
   const DEFAULT_STACK = ["sessions", "workflows"];
-  const DEFAULT_SIDES = { sessions: "left", workflows: "right", keepers: "right", scratches: "right" };
+  const DEFAULT_SIDES = { sessions: "left", workflows: "right", keepers: "right", teams: "right", scratches: "right" };
 
   /// A stack as the plan uses it: known views only, once each, in the
   /// catalogue's order — never the order they were clicked, so a view always
@@ -331,12 +340,13 @@
   /// A click on a stacking rail icon: adds the view to its side, or removes
   /// it; `solo` (⌥) shows it alone on its side, leaving the other side as it
   /// is. Removing the last view of a side folds that side instead of emptying
-  /// it (`fold` names it), so the next click brings back what was there.
-  function stackToggle(stacked, id, { solo = false, sides = DEFAULT_SIDES } = {}) {
+  /// it (`fold` names it), so the next click brings back what was there; a
+  /// `hidden` view stacked there does not count as one left.
+  function stackToggle(stacked, id, { solo = false, sides = DEFAULT_SIDES, hidden = [] } = {}) {
     const now = normalizeStack(stacked);
     if (!viewOf(id)) return { stacked: now, fold: null };
     const side = normalizeSides(sides);
-    const mine = now.filter((v) => side[v] === side[id]);
+    const mine = now.filter((v) => side[v] === side[id] && !(hidden || []).includes(v));
     if (solo) return { stacked: normalizeStack([...now.filter((v) => side[v] !== side[id]), id]), fold: null };
     if (!now.includes(id)) return { stacked: normalizeStack([...now, id]), fold: null };
     if (mine.length === 1) return { stacked: now, fold: side[id] };
@@ -356,9 +366,9 @@
   }
 
   /// The view switcher's buttons — the rail's icons or Tabbed's tab strip —
-  /// with their badges (`badges[id]` = a count).
-  function railItems(active, badges = {}) {
-    return SIDEBAR_VIEWS.map((v) => ({
+  /// with their badges (`badges[id]` = a count); `hidden` views have none.
+  function railItems(active, badges = {}, hidden = []) {
+    return SIDEBAR_VIEWS.filter((v) => !(hidden || []).includes(v.id)).map((v) => ({
       id: v.id,
       label: v.label,
       icon: v.icon,

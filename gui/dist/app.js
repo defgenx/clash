@@ -15,6 +15,7 @@ const state = {
   activeTab: null, // session id highlighted in the tab bar
   detailsFor: null, // session id shown in the details panel, or null
   keepersOpen: false,
+  teamsOpen: false,
   keeperViews: null, // list_keepers, cached; null until the first load
   keeperSettings: null,
   notes: [],
@@ -811,6 +812,7 @@ function sidebarPersistState() {
     // Classic's own sections, even while another layout drives the flags.
     open: {
       keepers: !!(classicOpen ? classicOpen.keepersOpen : state.keepersOpen),
+      teams: !!(classicOpen ? classicOpen.teamsOpen : state.teamsOpen),
       notes: !!(classicOpen ? classicOpen.notesOpen : state.notesOpen),
       wf: !!(classicOpen ? classicOpen.wfOpen : state.wfOpen),
       settings: !$("settings-body").classList.contains("hidden"),
@@ -1654,11 +1656,11 @@ function renderSidebar() {
     // workspace has claimed yet. Other workspaces' sessions live in
     // their own workspace (switch via chips / ⌘1-9 / search).
     const mine = managed.filter((s) => ws().sessions.includes(s.id));
-    // Keepers and the Insights analyst belong to clash rather than a
-    // workspace: unowned, they are listed in the KEEPERS section or on the
-    // Insights page (whose Open session claims one), never as UNASSIGNED.
+    // Keepers belong to clash rather than a workspace: unowned, they are
+    // listed in the KEEPERS section, never as UNASSIGNED. (The Insights
+    // analyst is claimed by the main workspace on every refresh.)
     const unassigned = managed.filter(
-      (s) => !s.keeper && !startedByKeeper(s, state.keeperViews) && s.started_by !== "insights" && sessionWorkspace(s.id) === -1
+      (s) => !s.keeper && !startedByKeeper(s, state.keeperViews) && sessionWorkspace(s.id) === -1
     );
     renderStatusSections(list, mine);
     if (unassigned.length) {
@@ -2166,6 +2168,13 @@ async function refreshSessionsOnce() {
         console.error("resolve_session_ids failed:", e);
       }
     }
+    // clash's own sessions (the Insights analyst) are always listed: one no
+    // workspace owns goes to the main workspace (ws-ownership.js).
+    const claims = clashSessionClaims(sessions, state.workspaces);
+    if (claims.length) {
+      state.workspaces[mainWorkspaceIndex(state.workspaces)].sessions.push(...claims);
+      saveWorkspaces();
+    }
 
     // Keep open-terminal labels (tabs, pane titles) in sync with the
     // authoritative names from the backend, so a rename made anywhere
@@ -2193,6 +2202,7 @@ async function refreshSessionsOnce() {
     renderTabs();
     syncInbox();
     keepersTick();
+    renderTeamsSidebar();
     if (state.detailsFor) renderDetails();
     syncTeamPolling();
     wfSyncAgentLiveness();
@@ -10690,6 +10700,7 @@ async function syncTeams() {
 /// Repaint what shows the presets and the switch.
 function paintTeams() {
   syncTeamsSettingsUi();
+  syncTeamsSidebar();
   const entry = state.open.get("view:teams");
   if (entry) renderTeamsPage(entry.el);
   syncTeamPolling();
@@ -10744,6 +10755,162 @@ $("set-teams-open").onclick = () => {
   closeSettings();
   openTeamsTab();
 };
+
+// ── The TEAMS sidebar section ──
+// A sidebar view like KEEPERS (layout.js), on screen only while agent teams
+// are on: the running teams with their teammates, then the presets.
+
+/// The sidebar views turned off now (layout.js `hidden`).
+function sidebarHidden() {
+  return teamsOn() ? [] : ["teams"];
+}
+
+async function toggleTeams() {
+  state.teamsOpen = !state.teamsOpen;
+  saveWorkspaces();
+  $("teams-caret").textContent = state.teamsOpen ? "▾" : "▸";
+  $("teams-list").classList.toggle("hidden", !state.teamsOpen);
+  applySectionHeight("teams-section", "teams-resizer", state.teamsOpen && teamsOn(), "teamsHeight");
+  if (state.teamsOpen) {
+    if (!state.teamPresets) await loadTeams();
+    renderTeamsSidebar();
+  }
+}
+
+function teamsSidebarNow() {
+  const leads = teamLeads().map((s) => ({ id: s.id, name: displayName(s), teammates: s.teammates }));
+  const live = {};
+  for (const [sid, got] of teamLive) if (got.live) live[sid] = got.live;
+  return teamSidebarModel(leads, live, state.teamPresets || []);
+}
+
+function teamPresetMenu(ev, id) {
+  ev.preventDefault();
+  const entry = (state.teamPresets || []).find((p) => p.id === id);
+  if (!entry) return;
+  const r = teamPresetRow(entry);
+  showContextMenu(ev.clientX, ev.clientY, [
+    { label: "Start team…", icon: "users", action: () => startTeamFlow(id) },
+    { label: "Edit…", icon: "pencil", action: () => editTeamFlow(entry) },
+    ...(r.action ? [{ label: `${r.action.replace(/…$/, "")} roles${r.action.endsWith("…") ? "…" : ""}`, icon: "download", action: () => installTeam(entry) }] : []),
+    null,
+    { label: "Delete preset…", icon: "x", danger: true, action: () => deleteTeam(entry) },
+  ]);
+}
+
+function teamLeadMenu(ev, s) {
+  ev.preventDefault();
+  showContextMenu(ev.clientX, ev.clientY, [
+    { label: "Open team", icon: "users", action: () => openTeamTab(s) },
+    { label: "Open the lead's terminal", icon: "terminal", action: () => openSession(s.id) },
+  ]);
+}
+
+/// The section: its badge always (it shows on the folded header), its rows
+/// while expanded — repainted only when what they show changed.
+let teamsRailNeeds = 0;
+function renderTeamsSidebar() {
+  const m = teamsSidebarNow();
+  // The rail's badge is what waits on you; rebuild the rail only when it moves.
+  if (m.needs !== teamsRailNeeds) {
+    teamsRailNeeds = m.needs;
+    syncSidebarRail();
+  }
+  const badge = $("teams-badge");
+  badge.textContent = m.badge ? String(m.badge) : "";
+  badge.classList.toggle("hidden", !m.badge);
+  badge.classList.toggle("hot", m.hot);
+  badge.title = m.title;
+  if (!state.teamsOpen || !teamsOn()) return;
+  const out = $("teams-list");
+  const rings = m.running.map((r) => statusClass(state.sessions.find((s) => s.id === r.id) || {}));
+  const sig = JSON.stringify([m, rings, state.activeTab, !!state.teamPresets]);
+  if (out._sig === sig) return;
+  out._sig = sig;
+  out.replaceChildren();
+  if (!state.teamPresets) {
+    out.appendChild(keeperEl("p", "teams-side-empty", "Loading presets…"));
+    return;
+  }
+  if (m.empty) {
+    const empty = keeperEl("div", "teams-side-empty");
+    empty.appendChild(
+      keeperEl("p", "", "A team is one lead session that starts teammates and hands them tasks. Start from a template — every part of it can be changed.")
+    );
+    const b = keeperEl("button", "primary", "＋ New team…");
+    b.type = "button";
+    b.onclick = () => newTeamFlow();
+    empty.appendChild(b);
+    out.appendChild(empty);
+    return;
+  }
+  const both = m.running.length && m.presets.length;
+  if (both) out.appendChild(keeperEl("div", "team-side-head", "Running"));
+  for (const r of m.running) {
+    const s = state.sessions.find((x) => x.id === r.id);
+    const row = keeperEl("div", "keeper-side-row team-side-row" + (state.activeTab === `view:team:${r.id}` ? " active" : ""));
+    row.title = `${r.name} — ${r.line}. Click for its teammates, tasks and messages`;
+    row.appendChild(keeperEl("span", `status-ring ${statusClass(s || {})}`));
+    const text = keeperEl("span", "keeper-side-text");
+    text.append(keeperEl("span", "keeper-side-name", r.name), keeperEl("span", "keeper-side-sub", r.line));
+    row.appendChild(text);
+    if (r.needs) {
+      const n = keeperEl("span", "wf-badge hot", String(r.needs));
+      n.title = "Waits on you — answer in the lead's terminal";
+      row.appendChild(n);
+    }
+    row.onclick = () => openTeamTab(s);
+    row.oncontextmenu = (e) => teamLeadMenu(e, s);
+    out.appendChild(row);
+    for (const mate of r.mates.slice(0, 6)) {
+      const child = keeperEl("div", "keeper-side-child team-side-mate");
+      child.title = `${mate.name} — ${mate.state.label}`;
+      child.append(
+        keeperEl("i", `team-dot ${teamColorClass(mate.color)}`),
+        keeperEl("span", "keeper-side-sub", mate.name),
+        keeperEl("span", `team-side-state ${mate.state.id}`, mate.state.label)
+      );
+      child.onclick = () => openTeamTab(s);
+      out.appendChild(child);
+    }
+    if (r.mates.length > 6) {
+      const more = keeperEl("div", "keeper-side-child team-side-more", `+${r.mates.length - 6} more`);
+      more.onclick = () => openTeamTab(s);
+      out.appendChild(more);
+    }
+  }
+  if (both) out.appendChild(keeperEl("div", "team-side-head", "Presets"));
+  for (const p of m.presets) {
+    const row = keeperEl("div", "keeper-side-row team-side-row preset");
+    row.title = `${p.name} — ${p.sub}. Click to start the team; right-click for more`;
+    const dots = keeperEl("span", "team-side-dots");
+    for (const c of p.colors.slice(0, 4)) dots.appendChild(keeperEl("i", `team-dot ${teamColorClass(c)}`));
+    if (!p.colors.length) dots.innerHTML = svgIcon("users", 12);
+    row.appendChild(dots);
+    const text = keeperEl("span", "keeper-side-text");
+    text.append(keeperEl("span", "keeper-side-name", p.name), keeperEl("span", "keeper-side-sub", p.sub));
+    row.appendChild(text);
+    if (p.tone === "warn") {
+      const chip = keeperEl("span", "team-state warn", "Update");
+      chip.title = p.label;
+      row.appendChild(chip);
+    }
+    row.onclick = () => startTeamFlow(p.id);
+    row.oncontextmenu = (e) => teamPresetMenu(e, p.id);
+    out.appendChild(row);
+  }
+}
+
+/// Agent teams turned on or off: the section comes and goes in every layout.
+let teamsShown = false;
+function syncTeamsSidebar() {
+  if (teamsOn() !== teamsShown) {
+    teamsShown = teamsOn();
+    applySidebarLayout();
+    reapplySectionHeights();
+  }
+  renderTeamsSidebar();
+}
 
 // ── The Teams page ──
 
@@ -11514,6 +11681,7 @@ function paintTeamViews() {
   }
   const page = state.open.get("view:teams");
   if (page) renderTeamsPage(page.el);
+  renderTeamsSidebar();
   syncInbox();
 }
 
@@ -11778,8 +11946,6 @@ function noteTeamResume(s) {
 /// The run whose suggestions the page has shown (gui-state.json
 /// `insights.seenRun`); the inbox row lasts until then.
 let insightsSeenRun = "";
-/// Analysts an *Analyze now* in this window started (see insightsSessionAction).
-const insightsOurs = [];
 let insightsLoading = null;
 let insightsTimer = null;
 
@@ -11924,7 +12090,7 @@ function renderInsights(el) {
       ? "An analysis is running — Open session to watch it"
       : "Read your recent conversations now and ask an agent for suggestions";
   shell.end.classList.toggle("hidden", !running || !on);
-  const act = insightsSessionAction(status, state.sessions, insightsOurs);
+  const act = insightsSessionAction(status, state.sessions);
   shell.session.classList.toggle("hidden", act.kind === "none" || !on);
   if (!shell.session.dataset.busy) shell.session.disabled = act.kind === "elsewhere";
   shell.session.title =
@@ -12130,14 +12296,15 @@ async function runInsightsNow(btn) {
   const started = await busyButton(btn, async () => {
     try {
       const run = await invoke("insights_run", { cols: 120, rows: 40 });
-      if (run && run.sessionId) insightsOurs.push(run.sessionId);
+      // clash's own session: listed in the main workspace from the start.
+      if (run && run.sessionId) claimSession(run.sessionId, mainWorkspaceIndex(state.workspaces));
       return true;
     } catch (e) {
       uiAlert(`Could not start the analysis: ${e}`);
       return false;
     }
   });
-  if (started) flashToast("Analysis started — Open session to watch it; the suggestions appear here when it is done");
+  if (started) flashToast("Analysis started in the main workspace — Open session to watch it; the suggestions appear here when it is done");
   await syncInsights(true);
   pollInsights();
 }
@@ -12163,12 +12330,15 @@ async function insightsEndRun(btn) {
   pollInsights();
 }
 
-/// Attach to the analyst, or reopen a finished run's — never start one.
+/// Attach to the analyst, or reopen a finished run's — never start one. It
+/// lives in the main workspace (unless moved), which openSession switches to.
 async function openInsightsSession() {
-  const home = ws();
   await refreshSessions();
-  const act = insightsSessionAction(state.insightsStatus, state.sessions, insightsOurs);
-  if (act.kind === "attach" || act.kind === "resume") return openSession(act.sid, "Insights", { home });
+  const act = insightsSessionAction(state.insightsStatus, state.sessions);
+  if (act.kind === "attach" || act.kind === "resume") {
+    claimSession(act.sid, mainWorkspaceIndex(state.workspaces));
+    return openSession(act.sid, "Insights");
+  }
   flashToast(
     act.kind === "elsewhere"
       ? "Another clash process runs this analysis (clash insights run in a terminal) — watch it there"
@@ -22184,6 +22354,15 @@ $("new-keeper-btn").onclick = (e) => {
   e.stopPropagation();
   newKeeperFlow();
 };
+$("teams-toggle").onclick = () => sidebarToggle("teams");
+$("teams-overview-btn").onclick = (e) => {
+  e.stopPropagation();
+  openTeamsTab();
+};
+$("new-team-btn").onclick = (e) => {
+  e.stopPropagation();
+  (state.teamPresets || []).length ? startTeamFlow(null) : newTeamFlow();
+};
 
 // SETTINGS section collapses like SCRATCHES; the choice persists. Collapsed
 // by default — the footer rows (session count, version) stay visible.
@@ -23584,7 +23763,7 @@ loadPanelSizes();
 // sidebarToggle(view), sidebarCollapse(), syncSidebarRail() — and the layout
 // chosen in Settings → Appearance → Sidebar layout decides what each one looks like.
 // The decisions are the pure SidebarLayout (layout.js); this adapter only
-// applies them. `state.wfOpen` / `notesOpen` / `keepersOpen` stay the one answer
+// applies them. `state.wfOpen` / `notesOpen` / `keepersOpen` / `teamsOpen` stay the one answer
 // to "is that list expanded", so every refresh path that reads them works the
 // same under every layout. Full design: docs/gui.md → Layouts.
 
@@ -23592,6 +23771,7 @@ const SECTION_TOGGLES = {
   workflows: () => toggleWorkflows(),
   scratches: () => toggleNotes(),
   keepers: () => toggleKeepers(),
+  teams: () => toggleTeams(),
 };
 /// (The adapter's state — sidebarView, panelOut, classicOpen — is declared
 /// with sidebarPersistState, which reads it during load.)
@@ -23605,6 +23785,7 @@ function sidebarOpenFlags() {
     wfOpen: !!state.wfOpen,
     notesOpen: !!state.notesOpen,
     keepersOpen: !!state.keepersOpen,
+    teamsOpen: !!state.teamsOpen,
   };
 }
 
@@ -23616,6 +23797,7 @@ function sidebarPlanNow() {
     stack: !!state.settings.railStack,
     stacked: stackViews,
     sides: stackSides,
+    hidden: sidebarHidden(),
   });
 }
 
@@ -23677,6 +23859,7 @@ async function applySidebarLayout() {
   body.toggle("layout-managed", managed);
   body.toggle("layout-panel-out", plan.panel);
   body.toggle("layout-stacking", plan.stacking);
+  body.toggle("layout-view-teams", plan.views.some((v) => v.id === "teams" && v.shown));
   placeSplitViews(plan);
   placeStackDividers(plan.stacked);
   for (const v of plan.views) {
@@ -23727,6 +23910,7 @@ async function switchSidebarLayout(next) {
       workflows: classicOpen.wfOpen,
       scratches: classicOpen.notesOpen,
       keepers: classicOpen.keepersOpen,
+      teams: classicOpen.teamsOpen,
     });
     classicOpen = null;
   }
@@ -23885,7 +24069,7 @@ function syncSidebarRail() {
   rail.appendChild(Object.assign(document.createElement("div"), { className: "rail-sep" }));
   const plan = sidebarPlanNow();
   const lit = SidebarLayout.railLit(plan, { left: !sidebarFolded("left"), right: !sidebarFolded("right") });
-  for (const item of SidebarLayout.railItems(plan.active, { workflows: state.wfUnread.size, keepers: keepersNeedingYou() })) {
+  for (const item of SidebarLayout.railItems(plan.active, { workflows: state.wfUnread.size, keepers: keepersNeedingYou(), teams: teamsRailNeeds }, sidebarHidden())) {
     const on = lit.includes(item.id);
     const stacks = !!plan.stacked;
     const title = stacks
@@ -23935,8 +24119,8 @@ function syncSidebarRail() {
 
 /// The stack's height shares: each view's body grows by its weight (a CSS
 /// variable only the stacking rules read, so no other layout sees it).
-function applyStackWeights(on) {
-  const grow = SidebarLayout.stackFlex(stackViews, stackSides, stackWeights);
+function applyStackWeights(on, stacked = stackViews) {
+  const grow = SidebarLayout.stackFlex(stacked, stackSides, stackWeights);
   for (const v of SidebarLayout.SIDEBAR_VIEWS) {
     const el = $(v.body);
     if (on) el.style.setProperty("--stack-w", String(grow[v.id]));
@@ -23950,7 +24134,7 @@ function applyStackWeights(on) {
 /// shares the height equally again.
 function placeStackDividers(stacked) {
   document.querySelectorAll(".stack-divider").forEach((d) => d.remove());
-  applyStackWeights(!!stacked);
+  applyStackWeights(!!stacked, stacked || stackViews);
   if (!stacked) return;
   for (const { above, below } of SidebarLayout.stackDividers(stacked, stackSides)) {
     const div = document.createElement("div");
@@ -23995,7 +24179,7 @@ function dragStackDivider(e, div, above, below) {
 /// `stackToggle`).
 async function stackClick(id, solo) {
   if (sidebarFolded(viewSide(id))) return sidebarShow(id);
-  const next = SidebarLayout.stackToggle(stackViews, id, { solo, sides: stackSides });
+  const next = SidebarLayout.stackToggle(stackViews, id, { solo, sides: stackSides, hidden: sidebarHidden() });
   stackViews = next.stacked;
   if (next.fold) setSidebarCollapsed(true, [next.fold]);
   await applySidebarLayout();
@@ -24083,7 +24267,7 @@ function syncSidebarTabs() {
   if (!strip) return;
   strip.replaceChildren();
   const plan = sidebarPlanNow();
-  for (const item of SidebarLayout.railItems(plan.active, { workflows: state.wfUnread.size, keepers: keepersNeedingYou() })) {
+  for (const item of SidebarLayout.railItems(plan.active, { workflows: state.wfUnread.size, keepers: keepersNeedingYou(), teams: teamsRailNeeds }, sidebarHidden())) {
     const b = document.createElement("button");
     b.type = "button";
     b.className = "layout-tab" + (item.active ? " active" : "");
@@ -24155,6 +24339,7 @@ async function restoreSidebarState() {
   if (open.wf && !state.wfOpen) jobs.push(toggleWorkflows());
   if (open.notes && !state.notesOpen) jobs.push(toggleNotes());
   if (open.keepers && !state.keepersOpen) jobs.push(toggleKeepers());
+  if (open.teams && !state.teamsOpen) jobs.push(toggleTeams());
   if (open.settings) toggleSettings(true);
   filesPanel.showIgnored = !!savedSidebar.files?.showIgnored;
   filesPanel.changedOnly = !!savedSidebar.files?.changedOnly;
@@ -24171,7 +24356,7 @@ async function restoreSidebarState() {
   reapplySectionHeights();
 }
 
-// ── Sidebar section heights (WORKFLOWS / KEEPERS / SCRATCHES) ───
+// ── Sidebar section heights (WORKFLOWS / KEEPERS / TEAMS / SCRATCHES) ───
 // The collapsible lower sidebar sections get a draggable divider on top so
 // the user can trade vertical space between them and the session list (which
 // flexes to absorb the difference). Heights persist alongside panel widths.
@@ -24223,6 +24408,7 @@ function applySectionHeight(sectionId, resizerId, open, key) {
 
 function reapplySectionHeights() {
   applySectionHeight("keepers-section", "keepers-resizer", state.keepersOpen, "keepersHeight");
+  applySectionHeight("teams-section", "teams-resizer", state.teamsOpen && teamsOn(), "teamsHeight");
   applySectionHeight("notes-section", "notes-resizer", state.notesOpen, "notesHeight");
   applySectionHeight("wf-section", "wf-resizer", state.wfOpen, "wfHeight");
 }
@@ -24258,6 +24444,7 @@ function initSectionResizer(handleId, sectionId, key) {
 }
 
 initSectionResizer("keepers-resizer", "keepers-section", "keepersHeight");
+initSectionResizer("teams-resizer", "teams-section", "teamsHeight");
 initSectionResizer("notes-resizer", "notes-section", "notesHeight");
 initSectionResizer("wf-resizer", "wf-section", "wfHeight");
 reapplySectionHeights();
@@ -26040,7 +26227,10 @@ function startGuiTour() {
   // The steps' text follows the layout: chips or rail buttons, docked panels
   // or drawers (tour.js windowTourSteps).
   return runTour(windowTourSteps(currentLayout().stacking ? "railstack" : currentLayout().id), {
-    exists: (step) => !!document.getElementById(step.target),
+    // A step about a view turned off (Teams, while agent teams are off) is skipped.
+    exists: (step) =>
+      !!document.getElementById(step.target) &&
+      !sidebarHidden().some((id) => SidebarLayout.viewOf(id).elements.includes(step.target)),
     resolve: (step) => {
       const a = tourAnchorFor(step.target);
       return { find: () => document.getElementById(a.id), revealed: a.revealed };

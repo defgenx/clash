@@ -263,3 +263,41 @@ test("a message's backticks become code runs; an unclosed one stays text", () =>
   assert.equal(JSON.stringify(T.teamTextRuns("half `open")), JSON.stringify([{ code: false, text: "half `open" }]));
   assert.equal(JSON.stringify(T.teamTextRuns("")), "[]");
 });
+
+test("the sidebar lists running teams, then the presets, badged by what waits on you", () => {
+  const live = {
+    lead: {
+      members: [
+        { name: "team-lead", lead: true },
+        { name: "backend", color: "blue", isActive: true },
+        { name: "reviewer", color: "purple", isActive: false },
+      ],
+      tasks: [{ status: "completed" }, { status: "pending" }],
+      needsYou: [{ kind: "permission" }],
+    },
+  };
+  const m = T.teamSidebarModel(
+    [{ id: "lead", name: "Auth crew", teammates: 2 }, { id: "fresh", name: "Debug", teammates: 0 }, { id: "known", name: "Review", teammates: 3 }],
+    live,
+    [{ ...preset(), install: "outdated" }, { id: "solo", roles: [] }]
+  );
+  assert.deepEqual(m.running.map((r) => [r.id, r.line, r.needs]), [
+    ["lead", "2 teammates · 1 working · 1 of 2 tasks done", 1],
+    ["fresh", "No teammates yet", 0],
+    ["known", "3 teammates", 0],
+  ]);
+  assert.deepEqual(m.running[0].mates.map((x) => [x.name, x.color, x.state.id]), [["backend", "blue", "working"], ["reviewer", "purple", "idle"]]);
+  assert.deepEqual(m.presets.map((p) => [p.id, p.name, p.label, p.tone, p.colors]), [
+    ["feature-crew", "Feature crew", "Update available", "warn", ["blue", "purple"]],
+    ["solo", "solo", "Not installed", "dim", []],
+  ]);
+  assert.equal(m.badge, 1);
+  assert.equal(m.hot, true);
+  assert.match(m.title, /1 question from your teams/);
+  const quiet = T.teamSidebarModel([{ id: "a", name: "A", teammates: 1 }], {}, []);
+  assert.equal(quiet.badge, 1);
+  assert.equal(quiet.hot, false);
+  assert.equal(quiet.title, "1 team running");
+  assert.equal(T.teamSidebarModel([], {}, []).empty, true);
+  assert.equal(T.teamSidebarModel(null, null, null).badge, 0);
+});

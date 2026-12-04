@@ -125,6 +125,15 @@
         "for its page — what wakes it, where its work goes, its next 24 hours. ⊞ shows them all.",
     },
     {
+      id: "teams",
+      target: "teams-section",
+      title: "Teams",
+      body:
+        "Claude Code agent teams, while you have them on: one lead session that starts teammates, " +
+        "hands them tasks and talks with them. Running teams show their teammates and anything " +
+        "waiting on you; click a preset to start one, ⊞ for templates and settings.",
+    },
+    {
       id: "scratches",
       target: "notes-section",
       title: "Scratches",

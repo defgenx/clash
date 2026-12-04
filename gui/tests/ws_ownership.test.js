@@ -15,6 +15,8 @@ const {
   ownershipTransfers,
   pruneOwnership,
   moveTabToWorkspace,
+  mainWorkspaceIndex,
+  clashSessionClaims,
 } = require("../dist/ws-ownership.js");
 
 // Mirrors app.js's isRealSessionId.
@@ -277,4 +279,23 @@ test("an unknown target workspace changes nothing", () => {
   const wss = [{ panes: ["a"], focused: 0, sessions: ["a"] }];
   assert.equal(moveTabToWorkspace(wss, "a", 3), false);
   assert.deepEqual(wss[0], { panes: ["a"], focused: 0, sessions: ["a"] });
+});
+
+test("the main workspace is the one named main, else the first", () => {
+  assert.equal(mainWorkspaceIndex([{ name: "Saturn" }, { name: " Main " }]), 1);
+  assert.equal(mainWorkspaceIndex([{ name: "Saturn" }, { name: "Hydra" }]), 0);
+  assert.equal(mainWorkspaceIndex([]), 0);
+});
+
+test("an Insights analyst nobody owns is claimed; one the user moved stays", () => {
+  const sessions = [
+    { id: "a", started_by: "insights", source: "Daemon" },
+    { id: "b", started_by: "insights", source: "Unknown" },
+    { id: "c", started_by: "keeper:ci", source: "Daemon" },
+    { id: "d", source: "Daemon" },
+    { id: "e", started_by: "insights", source: "Wild" },
+  ];
+  const workspaces = [{ name: "main", sessions: [] }, { name: "Hydra", sessions: ["b"] }];
+  assert.deepEqual(clashSessionClaims(sessions, workspaces), ["a"]);
+  assert.deepEqual(clashSessionClaims(null, workspaces), []);
 });

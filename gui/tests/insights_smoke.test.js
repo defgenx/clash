@@ -126,13 +126,12 @@ function sandboxFor({ status = STATUS, list = LIST, keepersOn = true, dialog = n
   const win = {};
   vm.runInNewContext(MODEL, { window: win });
   const calls = [];
-  const seen = { keeperFlow: null, itemFlow: null, links: [], copies: [], toasts: [], timers: [], opened: [], alerts: [], settings: [] };
+  const seen = { claimed: [], keeperFlow: null, itemFlow: null, links: [], copies: [], toasts: [], timers: [], opened: [], alerts: [], settings: [] };
   const els = {};
   const sandbox = {
     ...win,
     state: { open: new Map(), sessions, insightsStatus: null, insightsList: null, insightsSettings: { enabled: true, days: 14 }, keeperSettings: { enabled: keepersOn } },
     insightsSeenRun: "",
-    insightsOurs: [],
     insightsLoading: null,
     insightsTimer: null,
     document: { createElement: (tag) => stubEl(tag), body: stubEl(), hidden: false },
@@ -181,6 +180,8 @@ function sandboxFor({ status = STATUS, list = LIST, keepersOn = true, dialog = n
     keeperHarnessOptions: async () => HARNESS,
     pickDirectory: async () => "/w/app",
     openSession: (sid, label, opts) => seen.opened.push([sid, label, opts]),
+    claimSession: (sid, i) => seen.claimed.push([sid, i]),
+    mainWorkspaceIndex: () => 0,
     refreshSessions: async () => {},
     ws: () => ({ name: "main" }),
     invoke: async (cmd, args) => {
@@ -264,7 +265,8 @@ test("a running analysis disables Analyze now and offers its session", async () 
   assert.ok(texts(root).some((x) => x.startsWith("Analyzing — started 2 min ago")));
   assert.equal(seen.timers.at(-1), 5000, "polled faster while it runs");
   await button(root, "Open session").onclick();
-  assert.deepEqual(JSON.parse(JSON.stringify(seen.opened.at(-1))), ["an-2", "Insights", { home: { name: "main" } }]);
+  assert.deepEqual(seen.opened.at(-1).slice(0, 2), ["an-2", "Insights"]);
+  assert.deepEqual(seen.claimed.at(-1), ["an-2", 0], "it opens in the main workspace");
 });
 
 test("Open session never starts an analyst another process holds, or one that is gone", async () => {
@@ -289,7 +291,8 @@ test("Open session never starts an analyst another process holds, or one that is
 test("an analysis started here opens before it is listed", async () => {
   const { sb, seen } = await openPage();
   await sb.runInsightsNow(button(page(sb), "Analyze now"));
-  sb.state.insightsStatus = { ...STATUS, running: { runId: "r3", sessionId: "an-2", startedAt: NOW } };
+  assert.deepEqual(seen.claimed.at(-1), ["an-2", 0], "claimed by the main workspace at once");
+  sb.state.insightsStatus = { ...STATUS, running: { runId: "r3", sessionId: "an-2", startedAt: NOW, here: true } };
   await sb.openInsightsSession();
   assert.equal(seen.opened.at(-1)[0], "an-2");
 });

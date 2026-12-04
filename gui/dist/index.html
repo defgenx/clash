@@ -87,6 +87,14 @@
         </div>
         <div id="keepers-list" class="hidden"></div>
       </div>
+      <div class="section-resizer hidden" id="teams-resizer" title="Drag to resize"></div>
+      <div id="teams-section" class="layout-off">
+        <div class="section-label collapsible" id="teams-toggle">TEAMS <span id="teams-caret">▸</span><span id="teams-badge" class="wf-badge hidden"></span>
+          <button id="teams-overview-btn" class="icon-btn mini" title="All teams — presets, templates and the agent teams switch">⊞</button>
+          <button id="new-team-btn" class="icon-btn mini" title="Start a team…">+</button>
+        </div>
+        <div id="teams-list" class="hidden"></div>
+      </div>
       <div class="section-resizer hidden" id="notes-resizer" title="Drag to resize"></div>
       <div id="notes-section">
         <div class="section-label collapsible" id="notes-toggle">SCRATCHES <span id="notes-caret">▸</span>
@@ -181,9 +189,9 @@
       </div>
     </main>
 
-    <!-- Split's right-hand sidebar: Workflows, Keepers and Scratches move in here (placeSplitViews). -->
+    <!-- Split's right-hand sidebar: Workflows, Keepers, Teams and Scratches move in here (placeSplitViews). -->
     <div class="panel-resizer hidden" id="sidebar-right-resizer" title="Drag to resize"></div>
-    <aside id="sidebar-right" class="hidden" aria-label="Workflows, Keepers and Scratches"></aside>
+    <aside id="sidebar-right" class="hidden" aria-label="Workflows, Keepers, Teams and Scratches"></aside>
   </div>
 
   <!-- Every setting, grouped in pages (⌘,). The nav is built from each page's data-group / data-label;

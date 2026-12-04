@@ -134,9 +134,11 @@ only — no shell, since an automatic run has nobody to approve a command.
 
 The session is registered with `started_by: insights` and named
 `Insights · <date>`, so it is never a wild row and its conversation never
-feeds a digest. The GUI does not list an unowned analyst as UNASSIGNED: its
-home is the Insights page, whose **Open session** claims it for the
-workspace you click in.
+feeds a digest. The GUI lists every analyst in the **main workspace** (the
+one named `main`, else the first): a session clash started for itself is
+part of clash, so the refresh claims any analyst no workspace owns —
+automatic runs and `clash insights run` included — and **Analyze now** claims
+its own at once. One you move to another workspace stays there.
 
 A run is **finished** when that file parses, **failed** when its session is
 gone without it (after a 20 s grace), when it is still going after
@@ -217,9 +219,11 @@ run reads) and **Done already**. Both are outcomes; the suggestion is gone
 for good. An outcome or run status written by a newer clash still reads
 (`unknown`): the suggestion stays hidden, the run settled.
 
-**Open session** never starts an analyst: it attaches to a running run's live
-session, reopens a finished run's conversation to discuss it, and is disabled
-while a terminal elsewhere holds the run. **End run** (on a running run, after
+**Open session** never starts an analyst: it switches to the workspace that
+holds it and attaches to a running run's live session (before it is listed
+too, when this process runs it — `running.here`), reopens a finished run's
+conversation to discuss it, and is disabled while a terminal elsewhere holds
+the run. **End run** (on a running run, after
 a confirm) marks it failed *ended by you* — finished instead, if its
 `suggestions.json` already parses — and then stops its session: through this
 GUI's daemon, the daemon of the process that holds it, or, for a

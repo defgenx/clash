@@ -113,6 +113,11 @@ function sandboxFor({ settings = { enabled: true, detected: [] }, presets = [{ .
     statusClass: () => "thinking",
     detailsShown: () => true,
     syncInbox: () => {},
+    applySidebarLayout: () => (seen.layouts = (seen.layouts || 0) + 1),
+    reapplySectionHeights: () => {},
+    applySectionHeight: () => {},
+    syncSidebarRail: () => (seen.rails = (seen.rails || 0) + 1),
+    saveWorkspaces: () => {},
     setTimeout: (fn, ms) => (seen.timers.push(ms), seen.timers.length),
     openViewTab: (key, name, build) => {
       if (!sandbox.state.open.has(key)) {
@@ -404,6 +409,44 @@ test("the poll reads watched teams now and the other leads for the inbox", async
   same(read, ["s1", "s2"]);
   same(Object.keys(sb.teamNeeds()).sort(), ["s1", "s2"]);
   assert.equal(sb.teamPresetName("feature-crew"), "feature-crew", "an unknown preset reads as its id");
+});
+
+test("the TEAMS sidebar section: running teams with their teammates, then the presets", async () => {
+  const { sb, seen, els } = sandboxFor();
+  await sb.syncTeams();
+  assert.equal(seen.layouts, 1, "turning up on repaints the layout once");
+  await sb.syncTeams();
+  assert.equal(seen.layouts, 1, "and not again while nothing changed");
+  same(sb.sidebarHidden(), []);
+  await sb.fetchTeamLive("s1");
+  await sb.toggleTeams();
+  const list = els["teams-list"];
+  const t = texts(list);
+  for (const want of ["Running", "crew lead", "backend", "Working", "reviewer", "Idle", "Presets", "Feature crew", "Update"])
+    assert.ok(t.includes(want), `the section shows ${want}`);
+  assert.equal(els["teams-badge"].textContent, "1", "the badge counts what waits on you");
+  assert.ok(seen.rails >= 1, "the rail's badge follows");
+  const rows = descendants(list).filter((e) => typeof e.className === "string" && e.className.includes("team-side-row"));
+  const ev = { preventDefault() {}, clientX: 0, clientY: 0 };
+  rows[0].onclick();
+  assert.ok(sb.state.open.has("view:team:s1"), "a lead's row opens its team");
+  rows[0].oncontextmenu(ev);
+  same(seen.menus.at(-1).map((i) => i.label), ["Open team", "Open the lead's terminal"]);
+  seen.menus.at(-1)[1].action();
+  assert.equal(seen.opened.at(-1)[0], "s1");
+  rows[1].oncontextmenu(ev);
+  same(seen.menus.at(-1).map((i) => i && i.label), ["Start team…", "Edit…", "Update roles", null, "Delete preset…"]);
+  rows[1].onclick();
+  await flush();
+  // Nothing yet: the section offers a first team.
+  const fresh = sandboxFor({ presets: [], sessions: [] });
+  await fresh.sb.syncTeams();
+  await fresh.sb.toggleTeams();
+  assert.ok(button(fresh.els["teams-list"], "＋ New team…"));
+  // Off: the view is hidden everywhere.
+  const off = sandboxFor({ settings: { enabled: false, detected: [] } });
+  await off.sb.syncTeams();
+  same(off.sb.sidebarHidden(), ["teams"]);
 });
 
 test("every function of the Teams section ran", () => {

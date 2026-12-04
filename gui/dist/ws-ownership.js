@@ -152,7 +152,26 @@
     return true;
   }
 
+  /// The workspace clash's own sessions belong to: the one named `main`
+  /// (wherever it was dragged), else the first.
+  function mainWorkspaceIndex(workspaces) {
+    const i = (workspaces || []).findIndex((w) => String((w && w.name) || "").trim().toLowerCase() === "main");
+    return i >= 0 ? i : 0;
+  }
+
+  /// Sessions clash starts for itself (the Insights analyst) that no
+  /// workspace owns yet: they go to the main workspace, so they are always
+  /// listed somewhere. One the user moved elsewhere is owned, and stays.
+  function clashSessionClaims(sessions, workspaces) {
+    const owned = new Set((workspaces || []).flatMap((w) => (w && w.sessions) || []));
+    return (sessions || [])
+      .filter((s) => s && s.started_by === "insights" && s.source !== "Wild" && !owned.has(s.id))
+      .map((s) => s.id);
+  }
+
   const api = {
+    mainWorkspaceIndex,
+    clashSessionClaims,
     persistedSessionIds,
     remapWorkspaceIds,
     ownershipTransfers,

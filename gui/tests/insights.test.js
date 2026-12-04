@@ -125,8 +125,9 @@ test("Open session attaches or reopens, and never starts a second analyst", () =
   assert.equal(insightsSessionAction(run, row(true, "Daemon")).kind, "attach", "this window runs it");
   assert.equal(insightsSessionAction(run, row(true, "Wild")).kind, "elsewhere", "a terminal runs it");
   assert.equal(insightsSessionAction(run, row(false, "Unknown")).kind, "elsewhere", "in flight, not running here");
-  assert.equal(insightsSessionAction(run, []).kind, "elsewhere", "in flight, not listed yet, not ours");
-  assert.equal(insightsSessionAction(run, [], ["a"]).kind, "attach", "started here, not listed yet");
+  assert.equal(insightsSessionAction(run, []).kind, "elsewhere", "in flight, not listed yet, another process");
+  const here = { running: { sessionId: "a", here: true }, runs: [] };
+  assert.equal(insightsSessionAction(here, []).kind, "attach", "this process runs it, not listed yet (an automatic run too)");
   assert.equal(insightsSessionAction(done, row(false, "Unknown")).kind, "resume", "a finished run is discussed");
   assert.equal(insightsSessionAction(done, row(true, "Wild")).kind, "elsewhere");
   assert.equal(insightsSessionAction(done, []).kind, "none", "gone: nothing to open");

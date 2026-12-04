@@ -1144,7 +1144,7 @@ test("the sidebar's arrangement goes through the layout adapter only", () => {
   assert.match(extractFunction(APP, "syncSidebarRail"), /SidebarLayout\.railLit\(plan,/);
   // Stack's icons toggle through the pure rule, ⌥ solos, and the stack is saved.
   assert.match(extractFunction(APP, "syncSidebarRail"), /if \(stacks\) return stackClick\(item\.id, ev\.altKey\);/);
-  assert.match(extractFunction(APP, "stackClick"), /SidebarLayout\.stackToggle\(stackViews, id, \{ solo, sides: stackSides \}\)/);
+  assert.match(extractFunction(APP, "stackClick"), /SidebarLayout\.stackToggle\(stackViews, id, \{ solo, sides: stackSides, hidden: sidebarHidden\(\) \}\)/);
   // A view moves sides through the pure rule, from the right-click menu or a drag.
   assert.match(extractFunction(APP, "moveViewToSide"), /SidebarLayout\.stackMove\(stackViews, stackSides, id, side\)/);
   assert.match(extractFunction(APP, "stackSideMenu"), /moveViewToSide\(id, "left"\)[\s\S]*moveViewToSide\(id, "right"\)/);
@@ -1164,7 +1164,9 @@ test("the sidebar's arrangement goes through the layout adapter only", () => {
   assert.doesNotMatch(drag, /savePanelSize/, "Stack's sizes are not Classic's heights");
   assert.match(extractFunction(APP, "sidebarPersistState"), /stackWeights,/);
   // What reaches the CSS is per-side normalized, never a raw weight.
-  assert.match(extractFunction(APP, "applyStackWeights"), /SidebarLayout\.stackFlex\(stackViews, stackSides, stackWeights\)/);
+  // (over the plan's stack, which leaves out a view turned off).
+  assert.match(extractFunction(APP, "applyStackWeights"), /SidebarLayout\.stackFlex\(stacked, stackSides, stackWeights\)/);
+  assert.match(extractFunction(APP, "placeStackDividers"), /applyStackWeights\(!!stacked, stacked \|\| stackViews\)/);
   assert.match(extractFunction(APP, "restoreSidebarState"), /stackWeights = SidebarLayout\.normalizeStackWeights\(savedSidebar\.stackWeights\);/);
   // The layout is applied at boot, after the saved sections are restored.
   const boot = APP.slice(APP.indexOf("await restoreSidebarState();"));

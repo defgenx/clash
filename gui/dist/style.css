@@ -492,6 +492,7 @@ body.ws-dragging, body.ws-dragging * { cursor: grabbing !important; user-select:
    not resize anything. */
 #notes-section,
 #keepers-section,
+#teams-section,
 #wf-section {
   border-top: 1px solid var(--border);
   max-height: 35%;
@@ -506,9 +507,11 @@ body.ws-dragging, body.ws-dragging * { cursor: grabbing !important; user-select:
 }
 #notes-section > .section-label,
 #keepers-section > .section-label,
+#teams-section > .section-label,
 #wf-section > .section-label { flex: none; }
 #notes-list,
 #keepers-list,
+#teams-list,
 #wf-list {
   flex: 1 1 auto;
   min-height: 0;
@@ -3747,6 +3750,7 @@ mark.settings-mark {
    Classic height (inline, from the section resizer) must not cap them. */
 #wf-section.layout-fill,
 #keepers-section.layout-fill,
+#teams-section.layout-fill,
 #notes-section.layout-fill {
   flex: 1 1 0 !important;
   height: auto !important;
@@ -3836,9 +3840,12 @@ mark.settings-mark {
 /* Outside Classic a section header is the view's title, not a toggle. */
 body.layout-managed .section-label.collapsible { cursor: default; }
 body.layout-managed #wf-caret,
+body.layout-managed #keepers-caret,
+body.layout-managed #teams-caret,
 body.layout-managed #notes-caret { display: none; }
 body.layout-managed #wf-section,
 body.layout-managed #keepers-section,
+body.layout-managed #teams-section,
 body.layout-managed #notes-section { border-top: 0; }
 
 /* Tabbed: the views as a tab strip under the workspace chips. */
@@ -3871,6 +3878,11 @@ body.layout-managed #notes-section { border-top: 0; }
 .layout-tab.active { color: var(--fg); background: var(--bg-hover); box-shadow: inset 0 -2px 0 var(--accent); }
 .layout-tab .layout-tab-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .layout-tab .rail-badge { position: static; }
+/* Five views do not fit five labels: the open view is named, the others are
+   icons (their names are the tooltips). */
+.layout-tab:not(.active) { flex: 0 0 34px; }
+.layout-tab:not(.active) .layout-tab-label { display: none; }
+.layout-tab:not(.active) .rail-badge { position: absolute; top: 1px; right: 1px; }
 
 /* The rail's ⚙ popover holds the quick settings (#settings-body, moved in by
    placeQuickSettings). It floats beside the rail's foot, over the panel. */
@@ -3896,7 +3908,7 @@ body.layout-has-rail #settings-toggle { display: none; }
 
 /* Dock: the terminals on top at the full width, the sidebar under them with
    its views as columns — Sessions (with the header and workspace chips),
-   Workflows, Keepers, Scratches, then the footer's settings. The sidebar's
+   Workflows, Keepers, Teams (while on), Scratches, then the footer's settings. The sidebar's
    handle above it sets the height (--dock-h, applyDockHeight). */
 body.layout-dock #app { flex-direction: column; }
 body.layout-dock #main { order: 1; min-height: 0; }
@@ -3927,15 +3939,24 @@ body.layout-dock #wf-section { grid-column: 2; grid-row: 1 / -1; }
 body.layout-dock #keepers-section { grid-column: 3; grid-row: 1 / -1; }
 body.layout-dock #notes-section { grid-column: 4; grid-row: 1 / -1; }
 body.layout-dock #sidebar-footer { grid-column: 5; grid-row: 1 / -1; border-top: 0; min-height: 0; }
+/* Teams is a column of its own only while agent teams are on; Workflows keeps
+   the room its eight header buttons need, the footer gives some up. */
+body.layout-dock.layout-view-teams #sidebar {
+  grid-template-columns: minmax(240px, 1.1fr) minmax(250px, 1.1fr) repeat(3, minmax(150px, 1fr)) minmax(160px, 0.6fr);
+}
+body.layout-dock.layout-view-teams #teams-section { grid-column: 4; grid-row: 1 / -1; }
+body.layout-dock.layout-view-teams #notes-section { grid-column: 5; }
+body.layout-dock.layout-view-teams #sidebar-footer { grid-column: 6; }
 body.layout-dock #settings-body { max-height: none; flex: 1 1 auto; min-height: 0; }
 body.layout-dock #sidebar-footer .footer-row { margin-top: auto; }
 body.layout-dock #wf-section,
 body.layout-dock #keepers-section,
+body.layout-dock #teams-section,
 body.layout-dock #notes-section,
 body.layout-dock #sidebar-footer { border-left: 1px solid var(--border); }
 
-/* Split: Sessions alone in the left sidebar; Workflows, Keepers and Scratches
-   stacked in a second one on the right (placeSplitViews moves them there),
+/* Split: Sessions alone in the left sidebar; Workflows, Keepers, Teams and
+   Scratches stacked in a second one on the right (placeSplitViews moves them there),
    Workflows taking twice the others' share. */
 #sidebar-right {
   width: 300px;
@@ -3949,6 +3970,7 @@ body.layout-dock #sidebar-footer { border-left: 1px solid var(--border); }
 #sidebar-right.collapsed { display: none; }
 body.layout-split #sidebar-right #wf-section.layout-fill { flex-grow: 2 !important; }
 body.layout-split #keepers-section,
+body.layout-split #teams-section,
 body.layout-split #notes-section { border-top: 1px solid var(--border); }
 
 /* Rail's Stack option: the views stacked in each sidebar share its height by
@@ -3975,6 +3997,7 @@ body.layout-stacking .section-label[id$="-toggle"] { cursor: grab; }
 body.layout-stacking #session-list,
 body.layout-stacking #wf-section.layout-fill,
 body.layout-stacking #keepers-section.layout-fill,
+body.layout-stacking #teams-section.layout-fill,
 body.layout-stacking #notes-section.layout-fill { flex: var(--stack-w, 1) 1 0 !important; }
 .stack-divider {
   flex: none;
@@ -5779,8 +5802,32 @@ a.wf-wave-ticket.wf-chip:hover { --chip: var(--accent); }
 .keeper-side-text { flex: 1; min-width: 0; display: flex; flex-direction: column; line-height: 1.25; }
 .keeper-side-name { font-size: 12.5px; color: var(--fg); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .keeper-side-sub { font-size: 10.5px; color: var(--fg-dim); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.keepers-side-empty { padding: 8px 14px 10px; font-size: 11.5px; color: var(--fg-dim); line-height: 1.45; }
-.keepers-side-empty p { margin-bottom: 8px; }
+.keepers-side-empty,
+.teams-side-empty { padding: 8px 14px 10px; font-size: 11.5px; color: var(--fg-dim); line-height: 1.45; }
+.keepers-side-empty p,
+.teams-side-empty p { margin-bottom: 8px; }
+/* ⚇ TEAMS (docs/teams.md): rows read like KEEPERS'; teammates hang under
+   their lead, presets show their roles' colours. */
+.team-side-head {
+  padding: 8px 14px 3px;
+  font-size: 9.5px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--fg-dim);
+}
+.team-side-row .status-ring { margin-top: 0; flex: none; }
+.team-side-row .wf-badge,
+.team-side-row .team-state { flex: none; }
+.team-side-dots { flex: none; width: 18px; display: inline-flex; flex-wrap: wrap; gap: 2px; align-items: center; color: var(--fg-dim); }
+.team-side-dots .team-dot { width: 7px; height: 7px; }
+.team-side-mate { cursor: pointer; }
+.team-side-mate .team-dot { width: 6px; height: 6px; }
+.team-side-mate .keeper-side-sub { flex: 1; min-width: 0; }
+.team-side-state { flex: none; font-size: 10px; color: var(--fg-dim); }
+.team-side-state.working { color: var(--blue); }
+.team-side-more { font-size: 10.5px; color: var(--fg-dim); cursor: pointer; }
+.team-side-more:hover { color: var(--accent); }
 .keepers-side-off { padding: 4px 14px; font-size: 11px; cursor: pointer; }
 
 /* Shared controls */
@@ -5834,6 +5881,7 @@ button.keeper-pill.btn:hover { border-color: var(--accent); color: var(--accent)
 .keeper-wire-add,
 .keepers-side-empty button,
 .keeper-hook button,
+.teams-side-empty button,
 .keeper-dialog .modal-actions button.danger {
   font-size: 12px;
   padding: 4px 11px;
@@ -5850,10 +5898,15 @@ button.keeper-pill.btn:hover { border-color: var(--accent); color: var(--accent)
 .keeper-proposal button:hover,
 .keeper-call > button:not(.icon-btn):hover,
 .keeper-wire-add:hover,
+.keepers-side-empty button:not(.primary):hover,
+.teams-side-empty button:not(.primary):hover,
 .keeper-hook button:hover { background: var(--bg-hover); border-color: var(--fg-dim); }
+.keepers-side-empty button.primary:hover,
+.teams-side-empty button.primary:hover { filter: brightness(1.08); }
 .keeper-acts button:disabled { opacity: 0.45; cursor: default; }
 .keeper-acts button.primary,
-.keepers-side-empty button.primary { background: var(--grad-accent); border-color: var(--accent); color: var(--on-accent); font-weight: 600; }
+.keepers-side-empty button.primary,
+.teams-side-empty button.primary { background: var(--grad-accent); border-color: var(--accent); color: var(--on-accent); font-weight: 600; }
 .keeper-acts button.danger,
 .keeper-dialog .modal-actions button.danger { color: var(--red); margin-right: auto; }
 .keeper-acts button.danger:hover,
