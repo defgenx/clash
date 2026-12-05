@@ -117,7 +117,7 @@ impl PromptQueue {
     }
 
     /// Pop the next follow-up for delivery.
-    pub fn take_next(&mut self, session_id: &str) -> Option<String> {
+    fn take_next(&mut self, session_id: &str) -> Option<String> {
         let q = self.by_session.get_mut(session_id)?;
         let next = q.pop_front();
         if q.is_empty() {
@@ -137,11 +137,13 @@ impl PromptQueue {
             .collect()
     }
 
-    /// Sessions with a follow-up that is due now, sorted for determinism.
+    /// Pop the next follow-up of every session it is due for, sorted by id.
     /// `prev_status` answers "what did the previous refresh say about this
     /// id?" — the TUI holds the old session list, the GUI a status map, and
-    /// neither shape needs to leak in here.
-    pub fn due<F>(&self, prev_status: F, current: &[Session]) -> Vec<String>
+    /// neither shape needs to leak in here. A popped entry is gone whether or
+    /// not its write succeeds: a delivery that failed once fails again next
+    /// tick, and a queue that retries forever is one nobody can see the end of.
+    pub fn take_due<F>(&mut self, prev_status: F, current: &[Session]) -> Vec<Due>
     where
         F: Fn(&str) -> Option<SessionStatus>,
     {
@@ -151,8 +153,28 @@ impl PromptQueue {
             .map(|s| s.id.clone())
             .collect();
         ids.sort();
-        ids
+        ids.dedup();
+        ids.into_iter()
+            .filter_map(|id| {
+                let text = self.take_next(&id)?;
+                let remaining = self.count(&id);
+                Some(Due {
+                    session_id: id,
+                    text,
+                    remaining,
+                })
+            })
+            .collect()
     }
+}
+
+/// A follow-up taken off the queue for delivery.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Due {
+    pub session_id: String,
+    pub text: String,
+    /// What is still queued for that session after it.
+    pub remaining: usize,
 }
 
 /// Whether this session can take a queued prompt right now.
@@ -304,9 +326,10 @@ mod tests {
     }
 
     #[test]
-    fn due_lists_only_queued_ready_sessions_sorted() {
+    fn take_due_pops_one_per_ready_session_sorted() {
         let mut q = PromptQueue::default();
-        q.enqueue("b-ready", "x").unwrap();
+        q.enqueue("b-ready", "first").unwrap();
+        q.enqueue("b-ready", "second").unwrap();
         q.enqueue("a-ready", "x").unwrap();
         q.enqueue("busy", "x").unwrap();
         let current = vec![
@@ -317,7 +340,16 @@ mod tests {
             session("empty", SessionStatus::Waiting),
         ];
         let prev = |_: &str| Some(SessionStatus::Waiting);
-        assert_eq!(q.due(prev, &current), ["a-ready", "b-ready"]);
+        let due = q.take_due(prev, &current);
+        let got: Vec<(&str, &str, usize)> = due
+            .iter()
+            .map(|d| (d.session_id.as_str(), d.text.as_str(), d.remaining))
+            .collect();
+        assert_eq!(got, [("a-ready", "x", 0), ("b-ready", "first", 1)]);
+        // Popped either way: the next tick delivers the next one.
+        assert_eq!(q.pending("b-ready"), ["second"]);
+        assert_eq!(q.count("a-ready"), 0);
+        assert_eq!(q.count("busy"), 1);
     }
 
     #[test]

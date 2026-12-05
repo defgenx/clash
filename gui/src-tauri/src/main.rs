@@ -321,54 +321,35 @@ async fn list_sessions(
         displayed.clone()
     };
 
-    // Deliver follow-up prompts that came due. Reads `prev_statuses` while it
-    // still holds the *previous* cycle (the attention block below overwrites
-    // it), and drops each entry whether or not the write succeeded — a delivery
-    // that failed once fails again next tick, and a queue that retries forever
-    // is one nobody can see the end of.
+    // Deliver follow-up prompts that came due (`prompt_queue::take_due`).
+    // Reads `prev_statuses` while it still holds the *previous* cycle (the
+    // attention block below overwrites it).
     let mut delivered_now = std::collections::HashSet::new();
     {
-        use clash::application::prompt_queue;
         let due = {
             let prev = state.prev_statuses.lock().unwrap();
-            let q = state.prompt_queue.lock().unwrap();
-            q.due(|id| prev.get(id).copied(), &sessions)
+            let mut q = state.prompt_queue.lock().unwrap();
+            q.take_due(|id| prev.get(id).copied(), &sessions)
         };
         if !due.is_empty() {
+            delivered_now.extend(due.iter().map(|d| d.session_id.clone()));
             let mut control = state.control.lock().await;
             ensure_connected(&mut control).await;
-            for id in due {
-                delivered_now.insert(id.clone());
-                let next = state
-                    .prompt_queue
-                    .lock()
-                    .unwrap()
-                    .pending(&id)
-                    .first()
-                    .cloned();
-                let Some(text) = next else { continue };
-                let outcome = control
-                    .send_input(&id, &prompt_queue::pty_paste(&text))
-                    .await;
-                let remaining = {
-                    let mut q = state.prompt_queue.lock().unwrap();
-                    q.take_next(&id);
-                    q.count(&id)
-                };
-                if let Err(ref e) = outcome {
-                    tracing::warn!("follow-up delivery failed for {}: {}", id, e);
-                }
+            let sent =
+                clash::infrastructure::session_ops::deliver_follow_ups(&mut control, due).await;
+            drop(control);
+            for (d, error) in sent {
                 let _ = app.emit(
                     "prompt-delivered",
                     PromptDelivered {
-                        session_id: id.clone(),
-                        name: sessions.iter().find(|s| s.id == id).map_or_else(
-                            || clash::domain::entities::short_id(&id, 8).to_string(),
+                        name: sessions.iter().find(|s| s.id == d.session_id).map_or_else(
+                            || clash::domain::entities::short_id(&d.session_id, 8).to_string(),
                             |s| s.display_name().to_string(),
                         ),
-                        text,
-                        remaining,
-                        error: outcome.err().map(|e| e.to_string()),
+                        session_id: d.session_id,
+                        text: d.text,
+                        remaining: d.remaining,
+                        error,
                     },
                 );
             }

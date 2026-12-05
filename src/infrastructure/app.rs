@@ -1301,46 +1301,31 @@ impl App {
             .store
             .refresh_changed_subagents(&self.backend, &previous_for_subagents);
 
+        // Deliver follow-up prompts that came due (`prompt_queue::take_due`).
         let delivered: HashSet<String>;
-        // Deliver follow-up prompts that came due. The decision is pure
-        // (`prompt_queue::due` — idle at its input prompt, and already idle at
-        // the previous refresh); this only performs the write. The entry is
-        // dropped either way: a delivery that failed once will fail again next
-        // tick, and a queue that retries forever is a queue nobody can see the
-        // end of.
         {
-            use crate::application::prompt_queue;
             let prev_status: HashMap<&str, crate::domain::entities::SessionStatus> =
                 previous_for_subagents
                     .iter()
                     .map(|s| (s.id.as_str(), s.status))
                     .collect();
-            let due = self.state.prompt_queue.due(
+            let due = self.state.prompt_queue.take_due(
                 |id| prev_status.get(id).copied(),
                 &self.state.store.sessions,
             );
-            let due_ids: HashSet<String> = due.iter().cloned().collect();
-            for id in due {
-                let Some(text) = self.state.prompt_queue.pending(&id).first().cloned() else {
-                    continue;
-                };
-                let outcome = self
-                    .daemon
-                    .send_input(&id, &prompt_queue::pty_paste(&text))
-                    .await;
-                self.state.prompt_queue.take_next(&id);
-                let left = self.state.prompt_queue.count(&id);
-                self.state.toast = Some(match outcome {
-                    Ok(()) if left > 0 => format!("Follow-up delivered ({left} still queued)"),
-                    Ok(()) => "Follow-up delivered".to_string(),
-                    Err(e) => {
-                        tracing::warn!("follow-up delivery failed for {}: {}", id, e);
-                        format!("Follow-up delivery failed: {e}")
+            delivered = due.iter().map(|d| d.session_id.clone()).collect();
+            let sent =
+                crate::infrastructure::session_ops::deliver_follow_ups(&mut self.daemon, due).await;
+            for (d, error) in sent {
+                self.state.toast = Some(match error {
+                    None if d.remaining > 0 => {
+                        format!("Follow-up delivered ({} still queued)", d.remaining)
                     }
+                    None => "Follow-up delivered".to_string(),
+                    Some(e) => format!("Follow-up delivery failed: {e}"),
                 });
                 self.needs_redraw = true;
             }
-            delivered = due_ids;
         }
 
         // Keepers: calls, wakes, outbox and sleep (docs/keepers.md), after the
