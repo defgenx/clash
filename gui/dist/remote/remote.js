@@ -179,7 +179,7 @@
   async function tick() {
     await Promise.all(machines.filter((m) => m.url !== selected).map(pollOne));
     await pollSelected();
-    if (tab === "keepers") await pollKeepers();
+    await pollKeepers();
     render();
   }
   async function lookTick() {
@@ -189,7 +189,7 @@
       const look = await call(m, "/api/appearance");
       if (look.ok && m.url === selected) applyLook(look.body);
     }
-    if (tab === "keepers") await pollKeepers();
+    await pollKeepers();
     renderDrawer();
     renderView(false);
   }
@@ -353,7 +353,8 @@
   }
 
   function rows() {
-    return data && data.url === selected ? attentionRows({ sessions: data.sessions, workflows: data.workflows }) : [];
+    if (!data || data.url !== selected) return [];
+    return attentionRows({ sessions: data.sessions, workflows: data.workflows, keepers: keeperInboxRows(keeperViews(), Date.now()) });
   }
 
   function renderDrawer() {
@@ -416,16 +417,21 @@
     conn.classList.toggle("hidden", !banner);
     conn.classList.toggle("lost", ind.state === "lost");
 
-    let title = { inbox: "Inbox", sessions: "Sessions", workflows: "Workflows", new: "New session", pairing: "Pair", keepers: "Keepers" }[view.kind] || "";
+    const names = { inbox: "Inbox", sessions: "Sessions", workflows: "Workflows", new: "New session", pairing: "Pair", keepers: "Keepers" };
+    const deep = isDeep(view);
+    let opened = "";
     if (view.kind === "session") {
       const s = data && data.sessions.find((x) => x.id === view.id);
-      title = s ? displayName(s) : "Session";
+      opened = s ? displayName(s) : "Session";
     } else if (view.kind === "item") {
       const it = findItem(view.key);
-      title = it ? (it.meta && it.meta.title) || it.slug : "Workflow item";
+      opened = it ? (it.meta && it.meta.title) || it.slug : "Workflow item";
     }
-    $("r-title").textContent = title;
-    const deep = isDeep(view);
+    // Side by side, each pane has its own name: the list's over the list,
+    // what is open over the detail pane.
+    const split = wide() && deep;
+    $("r-title").textContent = split ? names[tab] || "" : deep ? opened : names[view.kind] || "";
+    $("r-open-title").textContent = split ? opened : "";
     // On a tablet the list stays beside what is open: Back only returns to
     // the item a terminal was opened from.
     $("r-back").classList.toggle("hidden", !(deep && (!wide() || view.from)) && !(view.kind === "pairing" && pairingAnother));
@@ -448,7 +454,10 @@
     sb.textContent = prompting ? String(prompting) : "";
     sb.classList.toggle("hot", prompting > 0);
     // Keepers waiting for you (blocked on a prompt), as the desktop's sidebar counts them.
-    const kNeeds = data ? data.sessions.filter((s) => s.keeper && s.is_running && s.status === "Prompting").length : 0;
+    // … plus the results of their runs that need you.
+    const kNeeds =
+      (data ? data.sessions.filter((s) => s.keeper && s.is_running && s.status === "Prompting").length : 0) +
+      keeperViews().reduce((n, v) => n + keeperNeeds(v, Date.now()).length, 0);
     const kb = $("r-badge-keepers");
     kb.textContent = kNeeds ? String(kNeeds) : "";
     kb.classList.toggle("hot", kNeeds > 0);
@@ -647,10 +656,15 @@
       label.append(el("span", "wf-seg-n", String(g.rows.length)));
       sh.body.append(label);
       for (const r of g.rows) {
-        const key = r.kind === "session" ? `s:${r.sessionId}` : `i:${r.project}/${r.slug}`;
-        const row = el("div", `inbox-row band-${r.band}${key === selectedKey() ? " selected" : ""}`);
+        const key = r.kind === "session" ? `s:${r.sessionId}` : r.kind === "keeper" ? "" : `i:${r.project}/${r.slug}`;
+        const row = el("div", `inbox-row band-${r.band}${key && key === selectedKey() ? " selected" : ""}`);
         const s = r.kind === "session" && data.sessions.find((x) => x.id === r.sessionId);
-        const info = r.kind === "session" ? statusInfo(s || { status: r.status }) : wfStatusInfo(r.status);
+        const info =
+          r.kind === "session"
+            ? statusInfo(s || { status: r.status })
+            : r.kind === "keeper"
+              ? { cls: r.status === "failed" ? "errored" : "wf-changes", label: r.status === "failed" ? "KEEPER · FAILED" : "KEEPER · NEEDS YOU" }
+              : wfStatusInfo(r.status);
         row.append(el("span", `${r.kind === "session" ? "status-ring" : "status-ring wf-ring"} ${info.cls}`));
         const main = el("span", "inbox-main");
         main.append(el("span", "inbox-title", r.title));
@@ -659,7 +673,11 @@
         main.append(sub, el("span", "inbox-why", r.reasons.join(" · ")));
         row.append(main, el("span", "inbox-age dim", wfAgo(r.since)));
         row.onclick = () =>
-          r.kind === "session" ? open({ kind: "session", id: r.sessionId }) : open({ kind: "item", key: `${r.project}/${r.slug}` });
+          r.kind === "session"
+            ? open({ kind: "session", id: r.sessionId })
+            : r.kind === "keeper"
+              ? openKeeper(r.keeperId, "needs")
+              : open({ kind: "item", key: `${r.project}/${r.slug}` });
         sh.body.append(row);
       }
     }
@@ -2234,6 +2252,62 @@
     if (r.ok && r.body) keepers = { url: m.url, settings: r.body.settings || {}, keepers: Array.isArray(r.body.keepers) ? r.body.keepers : [] };
   }
 
+  /// The selected machine's keepers ([] until its list arrived).
+  const keeperViews = () => (keepers && keepers.url === selected ? keepers.keepers : []);
+
+  /// Open a keeper's sheet from anywhere, on `filter` ("needs": only the
+  /// results waiting for you).
+  function openKeeper(id, filter) {
+    const v = keeperViews().find((x) => x.keeper.id === id);
+    if (!v || !data) return;
+    if (tab !== "keepers") open({ kind: "keepers" });
+    const now = Date.now();
+    keeperSheet(v, keeperCard(v, data.sessions, keepers.settings, now), keepers.settings, now, actionsOn(), filter);
+  }
+
+  /// "2 need you", as the desktop's tiles and hero say it.
+  function needsButton(n, run) {
+    const b = button(`${n} need${n === 1 ? "s" : ""} you`, "keeper-needs-btn", (e) => {
+      e.stopPropagation();
+      run();
+    });
+    return b;
+  }
+
+  /// One thing a run acted on (keepers.js `resultView`), as the desktop's
+  /// card: what was done to what, how it went, and the session started for
+  /// it. Every field is set as text; links are https only (`openOutside`).
+  function keeperResultEl(r) {
+    const card = el("div", `keeper-result ${r.outcome}`);
+    card.append(el("span", `keeper-result-badge ${r.outcome}`, `${r.glyph} ${r.badge}`));
+    const main = el("div", "keeper-result-main");
+    const head = el("div", "keeper-result-head");
+    if (r.did) head.append(el("span", "keeper-result-did", r.did));
+    if (r.ref) head.append(r.url ? button(`${r.kindGlyph} ${r.ref}`, "keeper-ref", () => openOutside(r.url)) : el("span", "keeper-ref", `${r.kindGlyph} ${r.ref}`));
+    main.append(head);
+    if (r.title) main.append(el("div", "keeper-result-title", r.title));
+    // `why` marks the line that explains the badge: the session's, else its own.
+    if (r.summary) main.append(el("div", `keeper-result-line${r.session ? "" : " why"}`, r.summary));
+    if (r.session) {
+      const live = r.sessionId && data ? data.sessions.find((x) => x.id === r.sessionId) : null;
+      const row = el("div", "keeper-result-session");
+      row.append(el("span", `status-ring ${live ? statusClass(live) : "stashed"}`));
+      const go = button(`${r.session} ›`, "keeper-run-chip", () => open({ kind: "session", id: r.sessionId, from: { kind: "keepers" } }));
+      // Only a session this machine lists can be opened from here.
+      go.disabled = !live;
+      row.append(go);
+      main.append(row);
+      if (r.sessionLine) main.append(el("div", "keeper-result-line why", r.sessionLine));
+    }
+    if (r.links.length) {
+      const links = el("div", "keeper-result-links");
+      for (const l of r.links) links.append(button(l.label || "link", "keeper-ref", () => openOutside(l.url)));
+      main.append(links);
+    }
+    card.append(main);
+    return card;
+  }
+
   function renderKeepers(host) {
     const sh = shell(host, (root) => {
       const list = el("div", "r-list keepers-view");
@@ -2291,11 +2365,15 @@
     if (card.run) {
       const r = card.run;
       const doing = el("div", `keeper-tile-run ${r.status}`);
-      doing.append(
-        el("span", "keeper-tile-run-glyph", r.glyph),
-        el("span", "keeper-tile-run-text", r.status === "working" ? r.line : `${r.label} ${r.when.split(" · ")[0]} — ${r.line}`)
-      );
+      // The count sits beside the line, so the line does not say it twice.
+      const line = card.needs.length ? withoutNeeds(r.line) : r.line;
+      doing.append(el("span", "keeper-tile-run-glyph", r.glyph), el("span", "keeper-tile-run-text", r.status === "working" ? line : `${r.label} ${r.when.split(" · ")[0]} — ${line}`));
       tile.append(doing);
+    }
+    if (card.needs.length) {
+      const needs = el("div", "r-keeper-needs");
+      needs.append(needsButton(card.needs.length, () => keeperSheet(v, card, st, now, may, "needs")));
+      tile.append(needs);
     }
     tile.append(facts, keeperMeterRemote(usage(v, st)));
     if (card.pending) tile.append(el("span", "keeper-pending", `${card.pending} waiting to be delivered`));
@@ -2316,7 +2394,7 @@
   function paintKeeperRunRemote(box, v) {
     const row = keeperRow(data.sessions, v.keeper.id);
     const run = keeperLatestRun(v);
-    const rv = run ? keeperRunView(run, row, v.calls, Date.now()) : null;
+    const rv = run ? keeperRunView(run, row, v.calls, Date.now(), keeperOutcomeOf(v, run)) : null;
     const sig = JSON.stringify(rv);
     if (box._sig === sig) return;
     box._sig = sig;
@@ -2344,13 +2422,22 @@
       err.append(el("b", null, rv.error), el("span", "hint", rv.hint));
       box.append(err);
     }
+    if (rv.results.length) {
+      const res = el("div", "keeper-results");
+      const sub = el("div", "keeper-run-sub", rv.status === "working" ? `SO FAR · ${rv.results.length}` : `WHAT IT DID · ${rv.results.length}`);
+      // No report written for this run: these come from its commands.
+      if (!rv.reported) sub.append(el("span", "keeper-results-from", "read from its commands"));
+      res.append(sub);
+      for (const r of rv.results) res.append(keeperResultEl(r));
+      box.append(res);
+    }
     const steps = el("ol", "keeper-steps");
     for (const s of rv.steps.slice(-6)) {
       const li = el("li", `keeper-step ${s.kind}${s.current ? " current" : ""}${s.failed ? " failed" : ""}`);
       li.append(el("span", "keeper-step-dot"), el("span", "keeper-step-text", s.text), el("span", "keeper-step-at", s.offset));
       steps.append(li);
     }
-    if (rv.steps.length) box.append(el("div", "keeper-run-sub", `WHAT IT DID · ${rv.tools} tool call${rv.tools === 1 ? "" : "s"}`), steps);
+    if (rv.steps.length) box.append(el("div", "keeper-run-sub", `ITS STEPS · ${rv.tools} tool call${rv.tools === 1 ? "" : "s"}`), steps);
     if (rv.todos.length) {
       const plan = el("ul", "keeper-plan");
       for (const t of rv.todos) plan.append(el("li", `keeper-todo ${t.state}`, t.text));
@@ -2365,7 +2452,7 @@
   }
 
   /// A keeper's page, as a sheet: what wakes it, where its work goes, its calls.
-  function keeperSheet(v, card, st, now, may) {
+  function keeperSheet(v, card, st, now, may, filter) {
     openSheet((host) => {
       sheetHead(host, card.name);
       const page = el("div", "keeper-page r-keeper-page");
@@ -2378,6 +2465,7 @@
       line.append(el("span", "keeper-pill", `${level.label}${v.keeper.model ? ` · ${v.keeper.model}` : ""}`));
       main.append(line, el("div", "hint", level.detail), keeperMeterRemote(usage(v, st)));
       hero.append(main);
+      if (card.needs.length) line.append(needsButton(card.needs.length, () => showNeeds()));
       page.append(hero);
       const runBox = el("section", "keeper-run");
       page.append(runBox);
@@ -2410,21 +2498,48 @@
       );
 
       const feed = el("div", "keeper-feed");
-      const head = el("div", "keeper-section-head");
-      head.append(el("span", null, "CALLS"), el("span", "hint", card.pending ? `${card.pending} waiting to be delivered` : card.today));
-      feed.append(head);
-      if (!card.calls.length) feed.append(el("p", "hint", "No calls yet."));
-      for (const c of card.calls) {
-        const row = el("div", `keeper-call ${c.state}`);
-        const body = el("div", "keeper-call-body");
-        body.append(el("span", "keeper-call-text", `${c.text}${c.note ? ` — ${c.note}` : ""}`));
-        if (c.reply) body.append(el("span", `keeper-reply${c.replyFailed ? " failed" : ""}`, c.reply));
-        const run = keeperCallRun(v, keeperRow(data ? data.sessions : [], card.id), c.id, now);
-        if (run) body.append(el("span", `keeper-call-run ${run.status}`, `${run.glyph} ${run.label}${run.status === "working" ? "" : ` · ${run.line}`}`));
-        row.append(el("span", "keeper-call-glyph", c.glyph), body, el("span", "hint", c.when));
-        feed.append(row);
-      }
       page.append(feed);
+      const krow = keeperRow(data ? data.sessions : [], card.id);
+      const latest = keeperLatestRun(v);
+      // All / Needs you: the desktop's filter over the same model.
+      const paintFeed = (pick) => {
+        const fv = keeperFeedView(v, krow, now, pick);
+        feed.replaceChildren();
+        const head = el("div", "keeper-section-head");
+        head.append(el("span", null, "CALLS"));
+        if (fv.counts.needs) {
+          const seg = el("div", "keeper-feed-filter");
+          for (const [id, label] of [
+            ["all", `All ${fv.counts.all}`],
+            ["needs", `Needs you ${fv.counts.needs}`],
+          ])
+            seg.append(button(label, fv.filter === id ? "on" : "", () => paintFeed(id)));
+          head.append(seg);
+        } else head.append(el("span", "hint", card.pending ? `${card.pending} waiting to be delivered` : card.today));
+        feed.append(head);
+        if (!fv.rows.length) feed.append(el("p", "hint", "No calls yet. Each call lands here with what its run did."));
+        for (const c of fv.rows) {
+          const row = el("div", `keeper-call ${c.state}`);
+          const body = el("div", "keeper-call-body");
+          body.append(el("span", "keeper-call-text", `${c.text}${c.note ? ` — ${c.note}` : ""}`));
+          if (c.reply) body.append(el("span", `keeper-reply${c.replyFailed ? " failed" : ""}`, c.reply));
+          if (c.run) body.append(el("span", `keeper-call-run ${c.run.status}`, `${c.run.glyph} ${c.run.status === "working" || !c.run.line ? c.run.label : c.run.line}`));
+          else if (c.line) body.append(el("span", "keeper-call-run finished", `✓ ${c.line}`));
+          // The latest run's results are the run panel's, just above.
+          row.append(el("span", "keeper-call-glyph", c.glyph), body, el("span", "hint", c.when));
+          if (c.results.length && (fv.filter === "needs" || !latest || c.id !== latest.callId)) {
+            const res = el("div", "keeper-results r-call-results");
+            for (const r of c.results) res.append(keeperResultEl(r));
+            row.append(res);
+          }
+          feed.append(row);
+        }
+      };
+      const showNeeds = () => {
+        paintFeed("needs");
+        requestAnimationFrame(() => feed.scrollIntoView({ block: "start", behavior: "smooth" }));
+      };
+      filter === "needs" ? showNeeds() : paintFeed("all");
       const started = data ? keeperStartedRows(data.sessions, card.id) : [];
       if (started.length) {
         const box = el("div", "keeper-feed");

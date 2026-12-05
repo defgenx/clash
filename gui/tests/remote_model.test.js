@@ -383,3 +383,17 @@ test("the next session that needs you follows the open one, and wraps", () => {
   assert.deepEqual(m.nextNeedingYou(list, "gone"), { id: "a", more: 1 });
   assert.equal(m.nextNeedingYou(null, "a"), null);
 });
+
+test("the phone's Keepers tab shows what a run did through the desktop's model", () => {
+  const page = fs.readFileSync(path.join(__dirname, "..", "dist", "remote", "remote.js"), "utf8");
+  // The shared helpers decide every line; the page only draws them.
+  for (const name of ["keeperInboxRows", "keeperNeeds", "keeperFeedView", "keeperOutcomeOf", "withoutNeeds"]) assert.ok(page.includes(`${name}(`), name);
+  const card = page.slice(page.indexOf("function keeperResultEl"), page.indexOf("function renderKeepers"));
+  assert.ok(card.length > 0);
+  // A result's text is set as text, and its links leave through the https-only opener.
+  assert.ok(!/innerHTML|insertAdjacentHTML|renderMd/.test(card), "a result is never markup");
+  assert.ok(!/window\.open|location/.test(card) && card.includes("openOutside(r.url)") && card.includes("openOutside(l.url)"));
+  // The inbox gets the keeper rows, and one opens its keeper on what needs you.
+  assert.match(page, /attentionRows\(\{[^}]*keepers: keeperInboxRows\(/);
+  assert.ok(page.includes('openKeeper(r.keeperId, "needs")'));
+});

@@ -60,6 +60,7 @@
     background: var(--bg-sidebar); border-bottom: 1px solid var(--border);
   }
   #r-top h1 { flex: 1; min-width: 0; margin: 0; font-size: 17px; font-weight: 650; letter-spacing: -0.01em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  #r-open-title { display: none; }
   #r-back { flex: none; width: 34px; height: 34px; font-size: 30px; line-height: 1; margin-left: -6px; color: var(--accent); }
   #r-back.hidden { display: none; }
   .r-machine {
@@ -442,6 +443,19 @@
   .r-keeper-page .keeper-wire-chip { margin-top: 6px; }
   .r-keeper-page .keeper-wire-chip .hint { margin-left: auto; flex: none; }
   .r-keeper-acts { padding: 12px 0 0; }
+  /* Result cards on a phone: the badge over the text, 44px targets. */
+  .r-keeper-page .keeper-result { flex-direction: column; gap: 6px; padding: 10px 12px; }
+  .r-keeper-page .keeper-result-head { flex-wrap: wrap; font-size: 13.5px; }
+  .r-keeper-page .keeper-result-title { white-space: normal; font-size: 14px; }
+  .r-keeper-page .keeper-result-line { font-size: 13px; line-height: 1.4; }
+  .r-keeper-page .keeper-ref, .r-keeper-page .keeper-run-chip { font-size: 12.5px; padding: 6px 12px; max-width: 100%; }
+  .r-keeper-page .keeper-run-chip:disabled { opacity: 0.55; }
+  .r-keeper-page .keeper-result-badge { font-size: 11.5px; padding: 2px 9px; }
+  .r-keeper-page .keeper-call { flex-wrap: wrap; }
+  .r-call-results { flex: 0 0 100%; margin-top: 4px; }
+  .r-keeper-page .keeper-feed-filter button { font-size: 13px; padding: 7px 14px; min-height: 34px; }
+  .r-keeper-needs { display: flex; }
+  body.remote button.keeper-needs-btn { font-size: 12.5px; padding: 5px 12px; }
   .r-keeper-page .session-item { margin: 0; }
   .r-ta { display: block; width: 100%; min-height: 150px; padding: 10px 12px; border-radius: 10px; border: 1px solid var(--border); background: var(--bg); color: var(--fg); font: inherit; line-height: 1.45; resize: none; }
   .r-ta:focus { outline: none; border-color: var(--accent); }
@@ -498,6 +512,14 @@
     .r-tab.on::before { top: 18%; bottom: 18%; left: 0; right: auto; width: 3px; height: auto; border-radius: 0 2px 2px 0; }
     .r-badge { top: 6px; left: calc(50% + 8px); }
     #r-panes { grid-template: minmax(0, 1fr) / minmax(320px, 380px) minmax(0, 1fr); }
+    /* Each pane's name sits over its own pane: the list's over the list. */
+    body.r-deep #r-top h1 { flex: 0 0 362px; }
+    body.r-deep #r-open-title {
+      display: block; order: 2; flex: 1; min-width: 0; margin: 0; padding-left: 8px; font-size: 17px; font-weight: 650;
+      letter-spacing: -0.01em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+    }
+    body.r-deep #r-back { order: 1; margin-left: 0; }
+    body.r-deep #r-machine { order: 3; }
     #r-list-pane { grid-area: 1 / 1; border-right: 1px solid var(--border); background: var(--bg-sidebar); }
     #r-detail-pane, body.r-deep #r-detail-pane { grid-area: 1 / 2; transform: none; visibility: visible; box-shadow: none; transition: none; padding-right: env(safe-area-inset-right); }
     body.r-deep #r-list-pane { transform: none; opacity: 1; pointer-events: auto; }
@@ -564,6 +586,7 @@
       <header id="r-top">
         <button id="r-back" class="icon-btn hidden" type="button" aria-label="Back">‹</button>
         <h1 id="r-title">Inbox</h1>
+        <h2 id="r-open-title"></h2>
         <button id="r-machine" class="r-machine" type="button" aria-label="Machines"><span id="r-machine-ring" class="status-ring done"></span><span id="r-machine-name" class="r-machine-name">clash</span><span class="r-caret">▾</span></button>
       </header>
       <div id="r-conn" class="r-conn hidden" role="status" aria-live="polite"></div>
