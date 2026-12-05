@@ -1343,6 +1343,24 @@ function switchWorkspace(i) {
   if (sid) focusTerm(sid);
 }
 
+/// Keepers' sessions, and the sessions they started, that no workspace owns
+/// go to the Keepers workspace (ws-ownership.js), made on first need — while
+/// `keepers.workspace` is on. Without it such a session would belong to
+/// whichever workspace first opened it.
+function claimKeeperSessions(sessions) {
+  if (!(state.keeperSettings && state.keeperSettings.workspace)) return;
+  const claims = keeperSessionClaims(sessions, state.workspaces);
+  if (!claims.length) return;
+  let i = keepersWorkspaceIndex(state.workspaces);
+  if (i < 0) {
+    i = createWorkspace();
+    state.workspaces[i].name = KEEPERS_WORKSPACE;
+    renderWorkspaceBar();
+  }
+  state.workspaces[i].sessions.push(...claims);
+  saveWorkspaces();
+}
+
 /// Append an empty workspace and return its index (without switching to it).
 function createWorkspace() {
   state.workspaces.push({
@@ -2176,6 +2194,7 @@ async function refreshSessionsOnce() {
       state.workspaces[mainWorkspaceIndex(state.workspaces)].sessions.push(...claims);
       saveWorkspaces();
     }
+    claimKeeperSessions(sessions);
 
     // Keep open-terminal labels (tabs, pane titles) in sync with the
     // authoritative names from the backend, so a rename made anywhere
@@ -3839,6 +3858,7 @@ async function openSession(sid, label, opts = {}) {
   // Sessions are workspace-scoped: owned elsewhere → switch there first;
   // unowned → `opts.home` (the workspace a launch was clicked in) claims it,
   // else the active workspace.
+  claimKeeperSessions(state.sessions.filter((s) => s.id === sid));
   const owner = sessionWorkspace(sid);
   const home = opts.home ? state.workspaces.indexOf(opts.home) : -1;
   if (owner === -1 && home >= 0 && home !== state.activeWs) {
@@ -8045,7 +8065,12 @@ const KEEPER_LIVE_MS = 2000;
 /// Whether a keeper is working now (its session, or its latest run).
 function keepersWorking() {
   const settings = state.keeperSettings || {};
-  return (state.keeperViews || []).some((v) => keeperCard(v, state.sessions, settings, Date.now()).state.id === "working");
+  return (state.keeperViews || []).some(
+    (v) =>
+      keeperCard(v, state.sessions, settings, Date.now()).state.id === "working" ||
+      // A session it started is still at work: its results are moving.
+      (v.outcomes || []).some((o) => o.working > 0)
+  );
 }
 
 function keepersNeedingYou() {
@@ -8118,27 +8143,37 @@ function renderKeepersList() {
     name.textContent = l.name;
     const sub = document.createElement("span");
     sub.className = "keeper-side-sub" + (l.state.id === "working" ? " live" : l.state.id === "failed" ? " failed" : "");
-    sub.textContent = l.sub;
+    // The badge beside the name counts what needs you.
+    sub.textContent = l.needs ? withoutNeeds(l.sub) : l.sub;
     sub.title = l.sub;
     text.append(name, sub);
     row.appendChild(text);
+    if (l.needs) {
+      const n = document.createElement("span");
+      n.className = "keeper-side-needs";
+      n.textContent = String(l.needs);
+      n.title = `${l.needs} result${l.needs === 1 ? "" : "s"} of its runs need${l.needs === 1 ? "s" : ""} you — click to see`;
+      row.appendChild(n);
+    }
     const badge = AGENT_BADGES[l.agent] || AGENT_BADGES.claude;
     const agent = document.createElement("span");
     agent.className = "agent-badge";
     agent.textContent = badge.short;
     agent.title = badge.title;
     row.appendChild(agent);
-    row.onclick = () => openKeeperTab(l.id);
+    row.onclick = () => openKeeperTab(l.id, l.needs ? { filter: "needs" } : {});
     row.oncontextmenu = (e) => {
       e.preventDefault();
       keeperMenu(e, l.id);
     };
     out.appendChild(row);
     const started = keeperStartedRows(state.sessions, l.id);
+    const startedFor = keeperStartedFor(views.find((v) => v.keeper.id === l.id));
     for (const st of started.slice(0, 4)) {
       const child = document.createElement("div");
       child.className = "keeper-side-child" + (state.activeTab === st.id ? " active" : "");
-      child.title = `Started by ${l.name} — click to open`;
+      const why = startedFor[st.id];
+      child.title = `Started by ${l.name}${why ? ` — ${why.did} ${why.ref || why.title}${why.sessionLine ? `\n${why.sessionLine}` : ""}` : ""}\nClick to open`;
       const ring = document.createElement("span");
       ring.className = "status-ring " + statusClass(st);
       const name = document.createElement("span");
@@ -8182,13 +8217,21 @@ function keeperMenu(e, id) {
 }
 
 /// A keeper's own tab.
-function openKeeperTab(id) {
+/// `filter: "needs"` opens (or turns) its calls feed to the results that
+/// need you.
+function openKeeperTab(id, { filter } = {}) {
   const view = keeperViewById(id);
   const name = view ? view.keeper.name : id;
   openViewTab(`view:keeper:${id}`, `◉ ${name}`, (el) => {
     el._keeperSig = null;
     renderKeeperTab(el, id);
   });
+  const open = state.open.get(`view:keeper:${id}`);
+  if (filter && open && view) {
+    open.el._feedFilter = filter;
+    paintKeeperFeed(open.el, view);
+    if (open.el._feedBox) open.el._feedBox.scrollIntoView({ block: "nearest" });
+  }
   renderKeepersList();
 }
 
@@ -8324,7 +8367,12 @@ function keeperTile(view, card, settings, now) {
     const r = card.run;
     const doing = keeperEl("div", `keeper-tile-run ${r.status}`);
     doing.appendChild(keeperEl("span", "keeper-tile-run-glyph", r.glyph));
-    const txt = keeperEl("span", "keeper-tile-run-text", r.status === "working" ? r.line : `${r.label} ${r.when.split(" · ")[0]} — ${r.line}`);
+    // A run with results reads as what it achieved; the chip below counts what needs you.
+    const txt = keeperEl(
+      "span",
+      "keeper-tile-run-text",
+      r.status === "working" ? r.line : r.results.length ? withoutNeeds(r.line) : `${r.label} ${r.when.split(" · ")[0]} — ${r.line}`
+    );
     txt.title = r.status === "working" ? `${r.line} (${r.when})` : `${r.label} ${r.when}\n${r.line}`;
     doing.appendChild(txt);
     tile.appendChild(doing);
@@ -8345,6 +8393,17 @@ function keeperTile(view, card, settings, now) {
   };
   acts.appendChild(call);
   if (card.pending) acts.appendChild(keeperEl("span", "keeper-pending", `${card.pending} waiting`));
+  if (card.needs.length) {
+    const n = card.needs.length;
+    const b = keeperEl("button", "keeper-needs-btn", `${n} need${n === 1 ? "s" : ""} you`);
+    b.type = "button";
+    b.title = card.needs.map((r) => `${r.did} ${r.ref || r.title} — ${r.sessionLine || r.summary || r.badge}`).join("\n");
+    b.onclick = (e) => {
+      e.stopPropagation();
+      openKeeperTab(card.id, { filter: "needs" });
+    };
+    acts.appendChild(b);
+  }
   tile.appendChild(acts);
   return tile;
 }
@@ -8376,6 +8435,7 @@ function syncKeeperSettingsUi() {
   const s = state.keeperSettings;
   if (!s) return;
   $("set-keepers-enabled").checked = !!s.enabled;
+  $("set-keepers-workspace").checked = !!s.workspace;
   const fill = (sel, values, current, fmt) => {
     const all = values.includes(current) ? values : [...values, current].sort((a, b) => a - b);
     const sig = all.join(",");
@@ -8393,6 +8453,7 @@ function syncKeeperSettingsUi() {
   if (settingsOpen()) syncSettingsNavState();
 }
 $("set-keepers-enabled").addEventListener("change", () => setKeeperSettings({ enabled: $("set-keepers-enabled").checked }));
+$("set-keepers-workspace").addEventListener("change", () => setKeeperSettings({ workspace: $("set-keepers-workspace").checked }));
 $("set-keepers-daily").addEventListener("change", () => setKeeperSettings({ dailyCalls: Number($("set-keepers-daily").value) }));
 $("set-keepers-sleep").addEventListener("change", () => setKeeperSettings({ sleepAfter: Number($("set-keepers-sleep").value) }));
 $("set-keepers-open").onclick = () => {
@@ -8432,17 +8493,30 @@ function renderKeeperTab(el, id) {
   const proposals = keeperProposals(state.workflows, id);
   // Runs are left out: the run panel repaints itself (paintKeeperRun), so a
   // working keeper's steps never rebuild the charter and notebook.
+  // The same for the calls feed and the started sessions (paintKeeperFeed).
   const outcomes = (view.runs || []).map((r) => [r.callId, keeperRunStatus(r, keeperRow(state.sessions, id))]);
-  const sig = JSON.stringify([{ ...view, runs: outcomes }, settings, card.state, card.rowId, proposals.map((p) => [p.slug, p.meta.status]), Math.floor(now / 60000)]);
+  const sig = JSON.stringify([
+    { ...view, runs: outcomes, outcomes: null, calls: null, started: (view.started || []).length },
+    settings,
+    card.state,
+    card.rowId,
+    proposals.map((p) => [p.slug, p.meta.status]),
+    Math.floor(now / 60000),
+  ]);
   if (el._keeperSig === sig || keeperEditing(el)) {
+    paintKeeperHeadline(el, card);
     paintKeeperRun(el, view);
+    paintKeeperFeed(el, view);
     return;
   }
   el._keeperSig = sig;
   const scroll = el.scrollTop;
   el.classList.add("keeper-page");
   el.innerHTML = "";
-  el.appendChild(keeperHero(view, card, settings));
+  const hero = keeperHero(view, card, settings);
+  el._nowBox = hero._now;
+  el.appendChild(hero);
+  paintKeeperHeadline(el, card);
   el._runBox = keeperEl("section", "keeper-run");
   el._runBox._sig = null;
   el.appendChild(el._runBox);
@@ -8453,9 +8527,10 @@ function renderKeeperTab(el, id) {
   el.appendChild(keeperTimelineEl(view, now));
   const cols = keeperEl("div", "keeper-cols");
   const feed = keeperEl("div", "keeper-col");
-  feed.appendChild(keeperCallsEl(card, view, el));
-  const started = keeperStartedEl(view);
-  if (started) feed.appendChild(started);
+  el._feedBox = keeperEl("div", "keeper-feed");
+  el._startedBox = keeperEl("div", "keeper-feed");
+  feed.append(el._feedBox, el._startedBox);
+  paintKeeperFeed(el, view);
   cols.appendChild(feed);
   cols.appendChild(keeperFilesEl(card));
   el.appendChild(cols);
@@ -8481,6 +8556,9 @@ function keeperHero(view, card, settings) {
   pill.onclick = () => editKeeperFlow(view, { focus: "harness" });
   line.appendChild(pill);
   main.appendChild(line);
+  // Painted on its own (paintKeeperHeadline).
+  hero._now = keeperEl("div", "keeper-hero-now");
+  main.appendChild(hero._now);
   const where = keeperEl("div", "keeper-hero-where hint", `works in ${card.cwd}`);
   where.title = `Charter and notebook in ${card.home}`;
   main.appendChild(where);
@@ -8504,6 +8582,123 @@ function keeperHero(view, card, settings) {
   btn("Remove…", "Delete this keeper and stop its session", () => removeKeeperFlow(card, view), "danger");
   hero.appendChild(acts);
   return hero;
+}
+
+/// The hero's one line: what it is doing, or what its last run achieved and
+/// what is left for you. Repainted on its own, like the run panel.
+function paintKeeperHeadline(page, card) {
+  const box = page._nowBox;
+  if (!box) return;
+  const run = card.run;
+  const needs = card.needs.length;
+  const text =
+    card.state.id === "blocked"
+      ? "Waiting for your answer in its session"
+      : run && run.status === "working"
+        ? run.line
+        : run
+          ? `${run.line} · ${run.when.split(" · ")[0]}`
+          : card.state.id === "off"
+            ? "Keepers are off: nothing wakes it"
+            : "No run yet";
+  // The button beside it says how many need you.
+  const shown = needs ? withoutNeeds(text) : text;
+  const sig = JSON.stringify([shown, needs, run && run.status]);
+  if (box._sig === sig) return;
+  box._sig = sig;
+  box.className = `keeper-hero-now ${run ? run.status : ""}`;
+  const now = keeperEl("span", "keeper-hero-now-text", shown);
+  now.title = shown;
+  box.replaceChildren(now);
+  if (needs) {
+    const b = keeperEl("button", "keeper-needs-btn", `${needs} need${needs === 1 ? "s" : ""} you`);
+    b.type = "button";
+    b.title = "Show the results that need you";
+    b.onclick = () => {
+      page._feedFilter = "needs";
+      paintKeeperFeed(page, keeperViewById(card.id));
+      page._feedBox.scrollIntoView({ block: "nearest", behavior: "smooth" });
+    };
+    box.appendChild(b);
+  }
+}
+
+/// One thing a run acted on (keepers.js `resultView`): what was done to
+/// what, how it went, and the session started for it. `compact` is the
+/// calls feed's one-line form. Every field is text.
+function keeperResultEl(r, compact) {
+  const card = keeperEl("div", `keeper-result ${r.outcome}${compact ? " compact" : ""}`);
+  const badge = keeperEl("span", `keeper-result-badge ${r.outcome}`, compact ? r.glyph : `${r.glyph} ${r.badge}`);
+  badge.title = r.badge;
+  card.appendChild(badge);
+  const main = keeperEl("div", "keeper-result-main");
+  const head = keeperEl("div", "keeper-result-head");
+  if (r.did) head.appendChild(keeperEl("span", "keeper-result-did", r.did));
+  if (r.ref) {
+    const ref = keeperEl(r.url ? "button" : "span", "keeper-ref", `${r.kindGlyph} ${r.ref}`);
+    if (r.url) {
+      ref.type = "button";
+      ref.title = `Open ${r.url}`;
+      ref.onclick = (ev) => {
+        ev.stopPropagation();
+        openLink(r.url);
+      };
+    }
+    head.appendChild(ref);
+  }
+  if (r.title) {
+    const t = keeperEl("span", "keeper-result-title", r.title);
+    t.title = r.title;
+    head.appendChild(t);
+  }
+  main.appendChild(head);
+  const live = r.sessionId ? (state.sessions || []).find((x) => x.id === r.sessionId) : null;
+  if (compact) {
+    const detail = r.sessionLine || r.summary;
+    if (detail) main.appendChild(keeperEl("span", "keeper-result-line why", detail)).title = detail;
+  } else {
+    // `why` marks the line that explains the badge: the session's, else its own.
+    if (r.summary) main.appendChild(keeperEl("div", "keeper-result-line" + (r.session ? "" : " why"), r.summary));
+    if (r.session) {
+      const row = keeperEl("div", "keeper-result-session");
+      row.appendChild(keeperEl("span", "status-ring " + (live ? statusClass(live) : "stashed")));
+      const open = keeperEl("button", "keeper-run-chip", r.session);
+      open.type = "button";
+      open.disabled = !r.sessionId;
+      open.title = r.sessionId ? (live ? "Open this session" : "Open this session (resumes it)") : "clash has not started this session";
+      if (r.sessionId)
+        open.onclick = (ev) => {
+          ev.stopPropagation();
+          openSession(r.sessionId, r.session);
+        };
+      row.appendChild(open);
+      if (r.sessionLine) row.appendChild(keeperEl("span", "keeper-result-line why", r.sessionLine)).title = r.sessionLine;
+      main.appendChild(row);
+    }
+    if (r.links.length) {
+      const links = keeperEl("div", "keeper-result-links");
+      for (const l of r.links) {
+        const a = keeperEl("button", "keeper-ref", l.label || "link");
+        a.type = "button";
+        a.title = `Open ${l.url}`;
+        a.onclick = () => openLink(l.url);
+        links.appendChild(a);
+      }
+      main.appendChild(links);
+    }
+  }
+  card.appendChild(main);
+  if (compact && r.sessionId) {
+    const open = keeperEl("button", "", "Open");
+    open.type = "button";
+    open.title = `Open the session ${r.session}`;
+    open.onclick = (ev) => {
+      ev.stopPropagation();
+      openSession(r.sessionId, r.session);
+    };
+    card.appendChild(open);
+  }
+  return card;
 }
 
 /// Triggers → keeper → outputs, each chip live: toggle, edit, add.
@@ -8683,26 +8878,61 @@ function keeperTimelineEl(view, now) {
 
 /// The calls, newest first; a delivered one says how the run it started
 /// went, and a click shows that run in the run panel.
-function keeperCallsEl(card, view, page) {
-  const box = keeperEl("div", "keeper-feed");
-  const head = keeperEl("div", "keeper-section-head");
-  head.appendChild(keeperEl("span", "", "CALLS"));
-  head.appendChild(keeperEl("span", "hint", card.pending ? `${card.pending} waiting to be delivered` : card.today));
-  box.appendChild(head);
-  if (!card.calls.length) box.appendChild(keeperEl("p", "hint", "No calls yet."));
-  const row = keeperRow(state.sessions, card.id);
+/// How many results a call's row lists before *+n more*.
+const KEEPER_FEED_RESULTS = 6;
+
+/// The calls feed and the sessions it started, repainted on their own:
+/// each call with what its run achieved (keepers.js `keeperFeedView`), one
+/// line per thing it acted on; *Needs you* keeps only what is left for you.
+function paintKeeperFeed(page, view) {
+  const box = page._feedBox;
+  if (!box || !view) return;
+  const settings = state.keeperSettings || {};
   const now = Date.now();
-  for (const c of card.calls.slice(0, 30)) {
+  const card = keeperCard(view, state.sessions, settings, now);
+  const row = keeperRow(state.sessions, card.id);
+  const feed = keeperFeedView(view, row, now, page._feedFilter || "all");
+  const live = (view.started || []).map((st) => {
+    const x = (state.sessions || []).find((y) => y.id === st.sid);
+    return x ? statusClass(x) : "";
+  });
+  const sig = JSON.stringify([feed, card.pending, card.today, live, view.started, view.startsToday, Math.floor(now / 60000)]);
+  if (box._sig === sig) return;
+  box._sig = sig;
+  box.replaceChildren();
+  const head = keeperEl("div", "keeper-section-head");
+  head.appendChild(keeperEl("span", "", "CALLS AND WHAT THEY DID"));
+  if (feed.counts.needs) {
+    const seg = keeperEl("div", "keeper-feed-filter");
+    for (const [id, label] of [
+      ["all", `All ${feed.counts.all}`],
+      ["needs", `Needs you ${feed.counts.needs}`],
+    ]) {
+      const b = keeperEl("button", feed.filter === id ? "on" : "", label);
+      b.type = "button";
+      b.onclick = () => {
+        page._feedFilter = id;
+        paintKeeperFeed(page, view);
+      };
+      seg.appendChild(b);
+    }
+    head.appendChild(seg);
+  } else {
+    head.appendChild(keeperEl("span", "hint", card.pending ? `${card.pending} waiting to be delivered` : card.today));
+  }
+  box.appendChild(head);
+  if (!feed.rows.length)
+    box.appendChild(keeperEl("p", "hint", "No calls yet. Each call lands here with what its run did: the PRs, issues or sessions it acted on, and how each went."));
+  for (const c of feed.rows.slice(0, 30)) {
     const line = keeperEl("div", `keeper-call ${c.state}`);
     line.title = c.title;
     line.appendChild(keeperEl("span", "keeper-call-glyph", c.glyph));
     const body = keeperEl("div", "keeper-call-body");
     body.appendChild(keeperEl("span", "keeper-call-text", `${c.text}${c.note ? ` — ${c.note}` : ""}`));
     if (c.reply) body.appendChild(keeperEl("span", "keeper-reply" + (c.replyFailed ? " failed" : ""), c.reply));
-    const run = keeperCallRun(view, row, c.id, now);
+    const run = c.run;
     if (run) {
-      const out = keeperEl("span", `keeper-call-run ${run.status}`, `${run.glyph} ${run.label}${run.status === "working" ? "" : ` · ${run.line}`}`);
-      body.appendChild(out);
+      body.appendChild(keeperEl("span", `keeper-call-run ${run.status}`, `${run.glyph} ${run.status === "finished" && run.line ? run.line : run.status === "working" || !run.line ? run.label : `${run.label} · ${run.line}`}`));
       line.classList.add("has-run");
       line.title = `${c.title}\nClick to see what this run did`;
       line.onclick = (ev) => {
@@ -8711,9 +8941,14 @@ function keeperCallsEl(card, view, page) {
         paintKeeperRun(page, view);
         page._runBox.scrollIntoView({ block: "nearest", behavior: "smooth" });
       };
+    } else if (c.line) {
+      body.appendChild(keeperEl("span", "keeper-call-run finished", `✓ ${c.line}`));
     } else if (c.state === "sent" && card.agent !== "hermes") {
       body.appendChild(keeperEl("span", "keeper-call-run none", "no run seen for it"));
     }
+    for (const r of c.results.slice(0, KEEPER_FEED_RESULTS)) body.appendChild(keeperResultEl(r, true));
+    if (c.results.length > KEEPER_FEED_RESULTS)
+      body.appendChild(keeperEl("span", "hint", `+${c.results.length - KEEPER_FEED_RESULTS} more — click to see this run`));
     line.appendChild(body);
     line.appendChild(keeperEl("span", "hint", c.when));
     if (c.cancellable) {
@@ -8725,7 +8960,7 @@ function keeperCallsEl(card, view, page) {
     }
     box.appendChild(line);
   }
-  return box;
+  paintKeeperStarted(page._startedBox, view);
 }
 
 /// How many steps the run panel shows before *Show all*.
@@ -8743,8 +8978,9 @@ function paintKeeperRun(page, view) {
   const picked = page._runPick ? runs.find((r) => r.callId === page._runPick) : null;
   if (page._runPick && !picked) page._runPick = null;
   const run = picked || keeperLatestRun(view);
-  const rv = run ? keeperRunView(run, row, view.calls, now) : null;
-  const sig = JSON.stringify([rv && { ...rv, when: "" }, rv && rv.when, !!picked, box._all, k.agent, (view.started || []).length]);
+  const rv = run ? keeperRunView(run, row, view.calls, now, keeperOutcomeOf(view, run)) : null;
+  const liveNow = rv ? rv.results.map((r) => r.sessionId && statusClass((state.sessions || []).find((x) => x.id === r.sessionId) || {})) : [];
+  const sig = JSON.stringify([rv && { ...rv, when: "" }, rv && rv.when, !!picked, box._all, k.agent, (view.started || []).length, liveNow]);
   if (box._sig === sig) return;
   box._sig = sig;
   box.className = `keeper-run ${rv ? rv.status : "none"}`;
@@ -8753,7 +8989,7 @@ function paintKeeperRun(page, view) {
     const text =
       (k.agent || "claude") === "hermes"
         ? "clash cannot follow a Hermes keeper's steps: Hermes keeps no transcript file. Its terminal shows them."
-        : "No run yet. When a call wakes it, this shows what it was asked, each step it takes as it takes it, and how it ended.";
+        : "No run yet. When a call wakes it, this shows what it was asked, each step as it takes it, and what it achieved: the PRs, issues or sessions it acted on, and how each went.";
     box.appendChild(keeperEl("div", "keeper-section-head", "")).appendChild(keeperEl("span", "", "RUN"));
     box.appendChild(keeperEl("p", "hint keeper-run-empty", text));
     return;
@@ -8775,6 +9011,23 @@ function paintKeeperRun(page, view) {
     head.appendChild(back);
   }
   const sid = (row && row.id) || k.sessionId;
+  if ((rv.status === "failed" || rv.status === "stopped") && rv.asked) {
+    const again = keeperEl("button", "act-btn small", "↻ Run again");
+    again.type = "button";
+    again.title = "Call it again with the same request — delivered at its next prompt, waking it if it sleeps";
+    again.onclick = () =>
+      busyButton(again, () =>
+        invoke("call_keeper", { id: k.id, text: rv.asked }).then(
+          () => {
+            flashToast(`${k.name} called again`);
+            page._runPick = null;
+            return syncKeepersView();
+          },
+          (e) => uiAlert(`${e}`)
+        )
+      );
+    head.appendChild(again);
+  }
   if (sid) {
     const open = keeperEl("button", "act-btn small", rv.status === "working" ? "Watch its terminal" : "Open session");
     open.type = "button";
@@ -8808,12 +9061,26 @@ function paintKeeperRun(page, view) {
     box.appendChild(keeperEl("div", "keeper-run-error stopped", "Stopped before it finished — its session ended or you interrupted it."));
   }
 
+  if (rv.results.length) {
+    const res = keeperEl("div", "keeper-results");
+    const n = rv.results.length;
+    const sub = keeperEl("div", "keeper-run-sub", rv.status === "working" ? `SO FAR · ${n}` : `WHAT IT DID · ${n}`);
+    if (!rv.reported) {
+      const from = keeperEl("span", "keeper-results-from", "read from its commands");
+      from.title = "It wrote no report for this run: these are what its gh commands and start requests show. Its next call asks it for a report.";
+      sub.appendChild(from);
+    }
+    res.appendChild(sub);
+    for (const r of rv.results) res.appendChild(keeperResultEl(r, false));
+    box.appendChild(res);
+  }
+
   const cols = keeperEl("div", "keeper-run-cols");
   // Steps, the newest last; the current one pulses.
   const left = keeperEl("div", "keeper-run-col");
   const shown = box._all ? rv.steps : rv.steps.slice(-KEEPER_RUN_STEPS);
   const hidden = rv.skipped + rv.steps.length - shown.length;
-  left.appendChild(keeperEl("div", "keeper-run-sub", rv.steps.length ? `WHAT IT DID · ${rv.tools} tool call${rv.tools === 1 ? "" : "s"}` : "WHAT IT DID"));
+  left.appendChild(keeperEl("div", "keeper-run-sub", rv.steps.length ? `ITS STEPS · ${rv.tools} tool call${rv.tools === 1 ? "" : "s"}` : "ITS STEPS"));
   if (hidden > 0) {
     const more = keeperEl("button", "keeper-run-more", box._all ? "Show fewer" : `Show ${rv.steps.length - shown.length > 0 ? `all ${rv.steps.length}` : "all"} steps${rv.skipped ? ` (${rv.skipped} older not kept)` : ""}`);
     more.type = "button";
@@ -8851,7 +9118,8 @@ function paintKeeperRun(page, view) {
     right.appendChild(ans);
   }
   const outcome = keeperEl("div", "keeper-run-facts");
-  if (k.mayStart || rv.started.length) {
+  // The results name the sessions it started; this line is for a run without any.
+  if (!rv.results.length && (k.mayStart || rv.started.length)) {
     const startedLine = keeperEl("div", "keeper-run-fact");
     startedLine.appendChild(keeperEl("span", "keeper-run-k", "Sessions it started"));
     if (!rv.started.length) startedLine.appendChild(keeperEl("span", "hint", rv.status === "working" ? "none so far" : "none this run"));
@@ -8878,39 +9146,43 @@ function paintKeeperRun(page, view) {
   box.appendChild(cols);
 }
 
-/// The sessions this keeper started, newest first, each openable.
-function keeperStartedEl(view) {
+/// The sessions this keeper started, newest first: what each was for (the
+/// PR its result names), how it stands, and a button to open it.
+function paintKeeperStarted(box, view) {
+  if (!box) return;
   const list = view.started || [];
-  if (!list.length && !view.keeper.mayStart) return null;
-  const box = keeperEl("div", "keeper-feed");
+  box.replaceChildren();
+  box.classList.toggle("hidden", !list.length && !view.keeper.mayStart);
+  if (!list.length && !view.keeper.mayStart) return;
   const head = keeperEl("div", "keeper-section-head");
   head.appendChild(keeperEl("span", "", "SESSIONS IT STARTED"));
   head.appendChild(keeperEl("span", "hint", `${view.startsToday || 0} today`));
   box.appendChild(head);
-  if (!list.length)
-    box.appendChild(
-      keeperEl(
-        "p",
-        "hint",
-        "None yet. A session it asks clash to start appears here, and in its run's step list as it asks."
-      )
-    );
+  if (!list.length) box.appendChild(keeperEl("p", "hint", "None yet. A session it asks clash to start appears here with what it is for and how it is going."));
+  const what = keeperStartedFor(view);
   for (const st of list.slice(0, 10)) {
     const live = (state.sessions || []).find((s) => s.id === st.sid);
-    const line = keeperEl("div", "keeper-call");
-    const ring = keeperEl("span", "status-ring " + (live ? statusClass(live) : ""));
-    line.appendChild(ring);
+    const why = what[st.sid];
+    const line = keeperEl("div", `keeper-call started ${why ? why.outcome : ""}`);
+    line.appendChild(keeperEl("span", "status-ring " + (live ? statusClass(live) : "stashed")));
     const body = keeperEl("div", "keeper-call-body");
     body.appendChild(keeperEl("span", "keeper-call-text", st.name || st.sid));
+    if (why) {
+      const forWhat = keeperEl("span", "keeper-call-run", `for ${why.ref || why.title}${why.ref && why.title ? ` — ${why.title}` : ""}`);
+      forWhat.title = forWhat.textContent;
+      body.appendChild(forWhat);
+      if (why.sessionLine) body.appendChild(keeperEl("span", `keeper-result-line ${why.outcome}`, why.sessionLine)).title = why.sessionLine;
+    } else if (!live) {
+      body.appendChild(keeperEl("span", "keeper-call-run none", "ended"));
+    }
     line.appendChild(body);
     line.appendChild(keeperEl("span", "hint", st.at ? new Date(st.at).toLocaleString([], { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" }) : ""));
     const open = keeperEl("button", "", "Open");
-    open.title = live ? "Attach to it" : "It is gone — its conversation may still resume";
-    open.onclick = () => openSession(st.sid);
+    open.title = live ? "Attach to it" : "It is not running — opening it resumes its conversation";
+    open.onclick = () => openSession(st.sid, st.name);
     line.appendChild(open);
     box.appendChild(line);
   }
-  return box;
 }
 
 /// Charter and notebook, read rendered, edited in place.
@@ -10661,6 +10933,7 @@ function inboxRows() {
     insights: state.insightsNew || null,
     teams: teamNeeds(),
     proposals: state.proposals || [],
+    keepers: keeperInboxRows(state.keeperViews, Date.now()),
   });
 }
 
@@ -10706,6 +10979,8 @@ function openInboxRow(r) {
     openInsightsTab();
   } else if (r.kind === "proposal") {
     reviewProposal(r.proposalId);
+  } else if (r.kind === "keeper") {
+    openKeeperTab(r.keeperId, { filter: "needs" });
   } else {
     const item = wfItem(r.project, r.slug);
     if (item) openWorkflowTab(item);
@@ -10903,7 +11178,9 @@ function renderInbox(el) {
             ? { cls: "insights", label: "INSIGHTS" }
             : r.kind === "proposal"
               ? { cls: "insights", label: "PROPOSED" }
-              : wfStatusInfo(r.status);
+              : r.kind === "keeper"
+                ? { cls: r.status === "failed" ? "errored" : "wf-changes", label: r.status === "failed" ? "KEEPER · FAILED" : "KEEPER · NEEDS YOU" }
+                : wfStatusInfo(r.status);
       const ringCls = r.kind === "session" ? "status-ring" : "status-ring wf-ring";
       row.innerHTML =
         `<span class="${ringCls} ${info.cls}" title="${info.label}"></span>` +
@@ -10926,7 +11203,9 @@ function renderInbox(el) {
             ? "Open Insights (Enter)"
             : r.kind === "proposal"
               ? "Review it in its editor (Enter) — nothing runs until you create it"
-              : "Open this workflow item (Enter)";
+              : r.kind === "keeper"
+                ? "Open this keeper on the results that need you (Enter)"
+                : "Open this workflow item (Enter)";
       row.onclick = () => {
         inboxSelected = r.key;
         openInboxRow(r);
@@ -11359,10 +11638,16 @@ function teamRunRow(s) {
   const n = Number(s.teammates) || 0;
   const line = got && got.live ? teamSummary(got.live).line : n ? `${n} teammate${n === 1 ? "" : "s"}` : "No teammates yet";
   text.append(keeperEl("span", "teams-run-name", displayName(s)), keeperEl("span", "teams-run-line", line));
+  // What it waits on you for, said on the row with the way to answer.
+  const needs = ((got && got.live && got.live.needsYou) || []).filter((x) => x.kind !== "idle");
+  if (needs.length) text.appendChild(keeperEl("span", "teams-run-needs", needs.map((x) => x.text).join(" · ")));
   row.append(
     text,
-    teamButton("Open session", "small", "The lead's terminal: teammates live inside it", () => openSession(s.id)),
-    teamButton("Open team", "small", "Its teammates, tasks and messages", () => openTeamTab(s))
+    needs.length
+      ? teamButton("Answer in the terminal", "small primary", "The lead's terminal, where the question waits", () => openSession(s.id))
+      : teamButton("Open session", "small", "The lead's terminal: teammates live inside it", () => openSession(s.id)),
+    teamButton("Open team", "small", "Its teammates, tasks and messages", () => openTeamTab(s)),
+    teamButton("Stop…", "small", "Stash the lead: its teammates stop with it, and the lead stays resumable", (b) => busyButton(b, () => stopTeam(s.id)))
   );
   return row;
 }
@@ -12046,11 +12331,14 @@ function buildTeamTabShell(el, sid) {
   const preset = keeperEl("span", "ins-chip hidden");
   const live = keeperEl("span", "team-live");
   const open = teamButton("Open session", "", "The lead's terminal: ↑/↓ pick a teammate, Enter opens it, Ctrl+T shows the tasks", () => openSession(sid));
-  top.append(ring, title, preset, live, keeperEl("span", "spacer"), open);
+  const stop = teamButton("Stop team…", "hidden", "Stash the lead: its teammates stop with it, and the lead stays resumable", (b) => busyButton(b, () => stopTeam(sid)));
+  top.append(ring, title, preset, live, keeperEl("span", "spacer"), stop, open);
   head.appendChild(top);
+  const now = keeperEl("div", "team-now hidden");
+  head.appendChild(now);
   const body = keeperEl("div", "team-body");
   el.append(head, body);
-  return { ring, title, preset, live, open, body, showAll: false };
+  return { ring, title, preset, live, open, stop, now, body, showAll: false };
 }
 
 function renderTeamTab(el, sid) {
@@ -12066,6 +12354,10 @@ function renderTeamTab(el, sid) {
   const fresh = got && got.at && Date.now() - got.at < 3 * TEAM_POLL_MS;
   sh.live.className = `team-live${fresh && s && s.is_running ? " on" : ""}`;
   sh.live.textContent = !got ? "" : fresh && s && s.is_running ? "Live" : got.at ? `Read ${teamAgo(got.at)}` : "";
+  sh.stop.classList.toggle("hidden", !(s && s.is_running));
+  const headline = teamHeadline(got && got.live, s);
+  sh.now.textContent = headline.text;
+  sh.now.className = `team-now ${headline.tone}${headline.text ? "" : " hidden"}`;
   const sig = JSON.stringify([got && got.live, got && got.error, s && [s.is_running, s.team, s.teammates], sh.showAll, teamAgo((got && got.live && got.live.team.createdAt) || 0)]);
   if (sig === el._teamSig) return;
   el._teamSig = sig;
@@ -12116,7 +12408,7 @@ function renderTeamTab(el, sid) {
 
   const cols = keeperEl("div", "team-cols");
   const mates = teamsSection(cols, "Teammates", "");
-  for (const m of live.members) mates.appendChild(teamMemberRow(m));
+  for (const m of live.members) mates.appendChild(teamMemberRow(m, live));
   const tasks = teamsSection(cols, "Tasks", (live.tasks || []).length ? `${(live.tasks || []).length}` : "");
   const groups = teamTaskGroups(live.tasks);
   if (!groups.length) tasks.appendChild(keeperEl("p", "hint", "No tasks yet — the lead writes them to the shared list as it splits the work."));
@@ -12150,15 +12442,39 @@ function teamNote(n, sid) {
   return box;
 }
 
-function teamMemberRow(m) {
+function teamMemberRow(m, live) {
   const st = teammateState(m);
   const row = keeperEl("div", `team-member ${teamColorClass(m.color)}`);
   const who = keeperEl("div", "team-member-who");
-  who.append(keeperEl("span", "team-member-name", m.name), keeperEl("span", "team-member-type", [m.agentType, m.model].filter(Boolean).join(" · ")));
-  row.append(keeperEl("i", "team-dot"), who, keeperEl("span", `team-badge ${st.id}`, st.label));
+  const now = teammateNow(m, live);
+  const type = [m.agentType, m.model].filter(Boolean).join(" · ");
+  who.appendChild(keeperEl("span", "team-member-name", m.name));
+  // What it is on; its agent type moves to the tooltip.
+  const line = keeperEl("span", now.text ? `team-member-now ${now.tone}` : "team-member-type", now.text || type);
+  line.title = now.text || type;
+  who.appendChild(line);
+  row.append(keeperEl("i", "team-dot"), who, keeperEl("span", `team-badge ${now.tone === "warn" ? "needs" : st.id}`, now.tone === "warn" ? "Needs you" : st.label));
   const joined = teamAgo(m.joinedAt);
-  if (joined) row.title = `Joined ${joined}`;
+  row.title = [type, joined ? `joined ${joined}` : ""].filter(Boolean).join(" · ");
   return row;
+}
+
+/// **Stop team…**: stash the lead after the guard's question; its
+/// teammates stop with it.
+async function stopTeam(sid) {
+  const s = state.sessions.find((x) => x.id === sid);
+  if (!s || !s.is_running) return;
+  const ok = await teamGuard(s, "stash");
+  if (ok === false) return;
+  if (ok === null && !(await uiConfirm(`Stop “${displayName(s)}”? The lead is stashed and stays resumable.`, "Stop"))) return;
+  try {
+    await invoke("stash_session", { sessionId: sid });
+    flashToast(`${displayName(s)} stopped — Resume the lead to start the team again`);
+  } catch (e) {
+    uiAlert(`Could not stop the team: ${e}`);
+  }
+  dropTerminal(sid);
+  await refreshSessions();
 }
 
 const TEAM_TASK_MARKS = { working: "◐", pending: "○", done: "✓" };
@@ -12302,7 +12618,15 @@ function loadInsights(force = false) {
 function paintInsights() {
   state.insightsNew = insightsNews(state.insightsList, insightsSeenRun, state.insightsStatus);
   const btn = $("insights-btn");
-  if (btn) btn.classList.toggle("has-news", !!state.insightsNew);
+  const st = state.insightsStatus;
+  const failed = !!(st && st.enabled && !st.running && (st.lastError || "").trim());
+  if (btn) {
+    btn.classList.toggle("has-news", !!state.insightsNew);
+    btn.classList.toggle("has-error", failed);
+    btn.title = failed
+      ? "Insights — the last analysis failed: open it to see why and try again"
+      : "Insights — what you keep doing, and what could do it for you";
+  }
   const entry = state.open.get("view:insights");
   if (entry) renderInsights(entry.el);
   syncInbox();
@@ -12393,7 +12717,7 @@ function renderInsights(el) {
   const shell = el._insights;
   const status = state.insightsStatus;
   const list = state.insightsList;
-  const line = insightsStatusLine(status, Date.now());
+  const line = insightsStatusLine(status, Date.now(), state.sessions);
   const on = !!(status && status.enabled);
   const running = !!(status && status.running);
   // Off, the body says so and explains it; the header stays quiet.
@@ -12428,7 +12752,9 @@ function renderInsights(el) {
         : "Reopen the agent that wrote these suggestions, to ask it about them";
   const days = state.insightsSettings && state.insightsSettings.days;
   const canOpen = act.kind === "attach" || act.kind === "resume";
-  const sig = JSON.stringify([on, running, status && status.lastRunAt, days, list, canOpen]);
+  const history = insightsHistory(status, Date.now());
+  const listed = history.runs.map((r) => (state.sessions || []).some((x) => x.id === r.sessionId));
+  const sig = JSON.stringify([on, running, status && status.lastRunAt, days, list, canOpen, history, listed]);
   if (el._insightsSig === sig) return;
   el._insightsSig = sig;
   const body = shell.body;
@@ -12443,17 +12769,24 @@ function renderInsights(el) {
   }
   if (!running && (status.lastError || "").trim()) {
     const note = keeperEl("div", "team-note warn ins-failed");
-    note.appendChild(
-      keeperEl("span", "", `The last analysis failed: ${status.lastError.trim()}. ${canOpen ? "Open session shows what the agent did; " : ""}Analyze now tries again.`)
-    );
+    note.appendChild(keeperEl("span", "ins-failed-text", `The last analysis failed: ${status.lastError.trim()}`));
+    const retry = keeperEl("button", "act-btn small", "Try again");
+    retry.type = "button";
+    retry.title = "Read your recent conversations again and start a new analysis";
+    retry.onclick = () => runInsightsNow(retry);
+    note.appendChild(retry);
+    if (canOpen) {
+      const open = keeperEl("button", "act-btn small", "See what the agent did");
+      open.type = "button";
+      open.title = "Reopen the failed analysis's session";
+      open.onclick = () => busyButton(open, () => openInsightsSession());
+      note.appendChild(open);
+    }
     body.appendChild(note);
   }
   if (list && (list.summary || "").trim()) body.appendChild(insightsSummaryEl(list));
   const view = insightsView(list);
-  if (!view.total) {
-    body.appendChild(insightsEmptyEl(status, list));
-    return;
-  }
+  if (!view.total) body.appendChild(insightsEmptyEl(status, list, history));
   for (const g of view.groups) {
     const head = keeperEl("div", "ins-group");
     head.appendChild(keeperEl("b", "", g.label));
@@ -12463,6 +12796,50 @@ function renderInsights(el) {
     for (const { s, card } of g.cards) grid.appendChild(insightCardEl(s, card));
     body.appendChild(grid);
   }
+  if (history.runs.length || history.decided.length) body.appendChild(insightsHistoryEl(history, el));
+}
+
+/// Past analyses and what became of the suggestions you decided on
+/// (insights.js `insightsHistory`), folded: the page is about what is open.
+function insightsHistoryEl(history, page) {
+  const box = keeperEl("details", "ins-history");
+  box.open = !!page._historyOpen;
+  box.ontoggle = () => (page._historyOpen = box.open);
+  const runs = history.runs.length;
+  const tally = tallyWords(history.tally);
+  box.appendChild(
+    keeperEl("summary", "", ["History", runs ? `${runs} analys${runs === 1 ? "is" : "es"}` : "", tally ? `suggestions: ${tally}` : ""].filter(Boolean).join(" · "))
+  );
+  if (runs) {
+    box.appendChild(keeperEl("div", "ins-history-label", "ANALYSES"));
+    for (const r of history.runs) {
+      const row = keeperEl("div", `ins-history-row ${r.tone}`);
+      row.appendChild(keeperEl("span", "ins-history-glyph", r.tone === "failed" ? "✗" : "✓"));
+      const text = keeperEl("span", "ins-history-text", r.text);
+      text.title = r.text;
+      row.append(text, keeperEl("span", "hint", r.when));
+      if ((state.sessions || []).some((x) => x.id === r.sessionId)) {
+        const open = keeperEl("button", "act-btn small", "Open session");
+        open.type = "button";
+        open.title = "Reopen this analysis's agent, to see what it did or ask it about its suggestions";
+        open.onclick = () => openSession(r.sessionId, "Insights");
+        row.appendChild(open);
+      }
+      box.appendChild(row);
+    }
+  }
+  if (history.decided.length) {
+    box.appendChild(keeperEl("div", "ins-history-label", "WHAT YOU DECIDED"));
+    for (const d of history.decided) {
+      const row = keeperEl("div", `ins-history-row ${d.what}`);
+      row.appendChild(keeperEl("span", "ins-history-glyph", d.what === "dismissed" ? "–" : "✓"));
+      const text = keeperEl("span", "ins-history-text", `${d.title}${d.reason ? ` — ${d.reason}` : ""}`);
+      text.title = text.textContent;
+      row.append(text, keeperEl("span", "ins-history-what", [d.kind, d.label].filter(Boolean).join(" · ")), keeperEl("span", "hint", d.when));
+      box.appendChild(row);
+    }
+  }
+  return box;
 }
 
 /// Insights is off: what it would do, what it reads, and the switch.
@@ -12522,7 +12899,7 @@ function insightsSummaryEl(list) {
   return box;
 }
 
-function insightsEmptyEl(status, list) {
+function insightsEmptyEl(status, list, history) {
   if (status.running) {
     const card = insightsStateEl("reload", "Analyzing your recent work", [
       "An agent is reading the digest of your recent conversations. Its suggestions appear here when it is done — usually within a few minutes. Open session to watch it.",
@@ -12541,10 +12918,15 @@ function insightsEmptyEl(status, list) {
       [run]
     );
   }
-  const next = status.nextRunAt ? ` The next one looks again ${untilWords(status.nextRunAt, Date.now())}.` : " Analyze now looks again.";
-  return insightsStateEl("check", "Nothing open", [
-    `Every suggestion of the last analysis was dismissed or acted on, or it found nothing worth suggesting.${next}`,
-  ]);
+  const next = status.nextRunAt ? ` The next analysis runs ${untilWords(status.nextRunAt, Date.now())}.` : " Analyze now looks again.";
+  const last = history.runs.find((r) => r.tone === "ok");
+  const tally = tallyWords(history.tally);
+  const what = tally
+    ? `You have decided on every suggestion so far: ${tally}.`
+    : last
+      ? `The last analysis (${last.when}) found ${last.text.split(" · ")[0]}.`
+      : "No analysis has finished yet.";
+  return insightsStateEl("check", "Nothing open", [`${what}${next}`]);
 }
 
 /// One suggestion: what it is, why, the evidence, and what to do with it.

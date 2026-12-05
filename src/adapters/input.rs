@@ -1482,6 +1482,7 @@ mod tests {
             starts_today: 0,
             tells_today: 0,
             runs: vec![],
+            outcomes: vec![],
         }];
         state.nav.push(ViewKind::Keepers, None);
         let press = |c| KeyEvent::new(c, crossterm::event::KeyModifiers::NONE);

@@ -160,8 +160,40 @@
   /// saw is not less urgent). `insights` is insights.js `insightsNews`: one
   /// row while a run's suggestions are unseen. `teams` maps a lead's session
   /// id to its team's `needsYou`; the lead stays one row carrying both.
-  function attentionRows({ sessions, workflows, unread, wfUnread, insights, teams, proposals } = {}) {
+  /// `keepers` is keepers.js `keeperInboxRows`: one row per keeper whose
+  /// runs left results that need you (a review that failed, a session it
+  /// started waiting on an answer).
+  function attentionRows({ sessions, workflows, unread, wfUnread, insights, teams, proposals, keepers } = {}) {
     const rows = [];
+    // A result whose session is itself a row is told there, once: the
+    // session's row says which keeper started it and what for.
+    const listed = new Set(
+      (sessions || []).filter((s) => sessionReason(s) || (s.is_running && teams && (teams[s.id] || []).length)).map((s) => s.id)
+    );
+    const startedFor = new Map();
+    for (const k of keepers || []) {
+      for (const it of k.items || []) if (listed.has(it.sessionId)) startedFor.set(it.sessionId, `${k.name} started it for ${it.about}`);
+      const items = (k.items || []).filter((it) => !listed.has(it.sessionId));
+      if (!items.length) continue;
+      const failed = items.some((it) => it.failed);
+      const band = failed ? BAND.errored : BAND.decision;
+      rows.push({
+        key: `keeper:${k.id}`,
+        kind: "keeper",
+        keeperId: k.id,
+        title: k.name,
+        context: "keeper",
+        status: failed ? "failed" : "needs you",
+        band,
+        bands: [band],
+        reasons: items
+          .slice(0, 3)
+          .map((it) => it.text)
+          .concat(items.length > 3 ? [`+${items.length - 3} more`] : []),
+        since: Math.min(...items.map((it) => it.at || 0)),
+        unread: false,
+      });
+    }
     // A keeper or team a session proposed: nothing runs until you create it.
     for (const p of proposals || []) {
       const name = (p.keeper && p.keeper.name) || (p.team && p.team.name) || "?";
@@ -204,7 +236,7 @@
         kind: "session",
         sessionId: s.id,
         title: s.name || s.summary || s.first_prompt || String(s.id).slice(0, 8),
-        context: [s.worktree ? `⊟ ${s.worktree}` : "", s.project].filter(Boolean).join(" · "),
+        context: [startedFor.get(s.id) || "", s.worktree ? `⊟ ${s.worktree}` : "", s.project].filter(Boolean).join(" · "),
         status: s.status,
         band: reasons[0].band,
         bands: reasons.map((r) => r.band),

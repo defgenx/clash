@@ -271,6 +271,7 @@ impl App {
         store.keepers = crate::infrastructure::keeper_driver::list_views(
             &crate::infrastructure::keepers::root(),
             &crate::infrastructure::activity::TranscriptDirs::from_config(&cfg),
+            &store.sessions,
         );
         store.proposals =
             crate::infrastructure::proposals::list(&crate::infrastructure::proposals::root());

@@ -219,6 +219,14 @@ run reads) and **Done already**. Both are outcomes; the suggestion is gone
 for good. An outcome or run status written by a newer clash still reads
 (`unknown`): the suggestion stays hidden, the run settled.
 
+The page's **History** (folded, under the suggestions) is those `runs` and
+`decided`: each past analysis with what it found or why it failed, and what
+became of each suggestion you decided on (pure `insightsHistory`). The empty
+state reads from it (*You have decided on every suggestion so far: 2 acted
+on, 1 dismissed*). A failed analysis is a note with **Try again** and **See
+what the agent did**, and a red bulb in the header; an analyst held at a
+permission prompt reads *waits for your answer*.
+
 **Open session** never starts an analyst: it switches to the workspace that
 holds it and attaches to a running run's live session (before it is listed
 too, when this process runs it — `running.here`), reopens a finished run's
@@ -251,7 +259,7 @@ emits `insights-changed` when a run starts or settles and after an outcome.
 
 | Command | Returns |
 |---|---|
-| `insights_status` | `{enabled, agent, running: null\|{runId, sessionId, startedAt}, lastRunAt, nextRunAt, lastError, featureRepo, runs}` — `runs` the last 10, each `{runId, status, startedAt, suggestions, sessionId}`; `lastError` the newest settled run's note when it failed; `featureRepo` clash's `owner/repo` |
+| `insights_status` | `{enabled, agent, running: null\|{runId, sessionId, startedAt, here}, lastRunAt, nextRunAt, lastError, featureRepo, runs, decided}` — `runs` the last 10, each `{runId, status, startedAt, finishedAt, suggestions, note, sessionId}`; `decided` the newest 30 outcomes, each `{id, kind, key, title, outcome, reason, at}`; `lastError` the newest settled run's note when it failed; `featureRepo` clash's `owner/repo` |
 | `insights_clash_checkout` | `candidates` (folders) → the first main checkout whose origin is `featureRepo`, among them and the workflow workspace's repositories; `null` when none |
 | `insights_list` | `{runId, finishedAt, summary, dropped, suggestions}` — the newest finished run, and every run's open suggestions, each with its `identity` (`kind:key`) and `runId` |
 | `insights_run({cols, rows})` | `{runId, sessionId}` |

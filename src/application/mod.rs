@@ -38,6 +38,7 @@ pub mod keeper_bus;
 /// tracker payloads, and replies (docs/keepers.md → From outside).
 #[allow(dead_code)]
 pub mod keeper_ingress;
+pub mod keeper_report;
 pub mod nav;
 /// Same allowance as `remote`.
 #[allow(dead_code)]

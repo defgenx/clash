@@ -1666,6 +1666,8 @@ pub struct NeedsYou {
     /// `plan` | `shutdown` | `idle`.
     pub kind: String,
     pub text: String,
+    /// The teammate asking; empty when it is the whole team (`idle`).
+    pub from: String,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize)]
@@ -1712,6 +1714,7 @@ pub fn needs_you(
                 out.push(NeedsYou {
                     kind: "plan".into(),
                     text: format!("{} waits for its plan to be approved", p.s("from")),
+                    from: p.s("from"),
                 })
             }
             "shutdown_request"
@@ -1721,6 +1724,7 @@ pub fn needs_you(
                 out.push(NeedsYou {
                     kind: "shutdown".into(),
                     text: format!("{} asks to shut down", p.s("from")),
+                    from: p.s("from"),
                 })
             }
             _ => {}
@@ -1735,6 +1739,7 @@ pub fn needs_you(
                 "every teammate is idle with {open} task{} open",
                 if open == 1 { "" } else { "s" }
             ),
+            from: String::new(),
         });
     }
     out

@@ -149,8 +149,13 @@ ones" — the lead may otherwise message them). Every session row carries
 
 The GUI lists running teams and presets in the sidebar's **TEAMS** section
 (a sidebar view, present only while teams are on — `docs/gui.md` → *Teams*),
-shows a **Team** card in the lead's Inspector and a team tab with teammates,
-tasks and the message timeline, polled every 2 s while visible (every 15 s for
+shows a **Team** card in the lead's Inspector and a team tab — one sentence
+saying where the team stands (`teamHeadline`), each teammate with what it is
+on (`teammateNow`: its task in progress, its next one and what blocks it,
+what it finished, or that it waits for you — `needsYou[].from` names who
+asks), the
+tasks and the message timeline, and **Stop team…** (a stash, through the
+guard) — polled every 2 s while visible (every 15 s for
 the other running leads, which feeds the section and the inbox); a lead's
 session row carries a teammate count. In the TUI, `t` on a session
 (Sessions or its detail) opens the **Team** view — teammates, tasks and the

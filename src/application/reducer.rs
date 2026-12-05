@@ -3927,6 +3927,7 @@ mod tests {
             starts_today: 0,
             tells_today: 0,
             runs: vec![],
+            outcomes: vec![],
         }];
         state.nav.push(ViewKind::Keepers, None);
         state

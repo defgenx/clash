@@ -9,6 +9,8 @@ const {
   agoWords,
   untilWords,
   insightsStatusLine,
+  insightsHistory,
+  tallyWords,
   insightsRunSession,
   insightsSessionAction,
   draftProblem,
@@ -278,4 +280,41 @@ test("the automatic cadence and the days of history are checked", () => {
   assert.equal(cleanDays(2), null);
   assert.equal(cleanDays(61), null);
   assert.equal(cleanDays("7.5"), null);
+});
+
+test("an analyst held at a permission prompt waits for you; otherwise it is analyzing", () => {
+  const status = { enabled: true, running: { runId: "r", sessionId: "an", startedAt: NOW - 120000 } };
+  assert.equal(insightsStatusLine(status, NOW, [{ id: "an", status: "Prompting" }]).tone, "blocked");
+  assert.equal(insightsStatusLine(status, NOW, [{ id: "an", status: "Thinking" }]).tone, "running");
+  assert.equal(insightsStatusLine(status, NOW).tone, "running", "no session list");
+});
+
+test("the history says how each analysis ended and what became of the suggestions", () => {
+  const status = {
+    runs: [
+      { runId: "r4", status: "running", startedAt: NOW - 1000, finishedAt: 0, suggestions: 0, note: "", sessionId: "s4" },
+      { runId: "r3", status: "failed", startedAt: NOW - DAY, finishedAt: NOW - DAY + 60000, suggestions: 0, note: "the agent exited before writing suggestions.json", sessionId: "s3" },
+      { runId: "r2", status: "finished", startedAt: NOW - 3 * DAY, finishedAt: NOW - 3 * DAY + 240000, suggestions: 5, note: "", sessionId: "s2" },
+      { runId: "r1", status: "finished", startedAt: NOW - 9 * DAY, finishedAt: 0, suggestions: 0, note: "", sessionId: "" },
+    ],
+    decided: [
+      { id: "keeper:deps", kind: "keeper", key: "deps", title: "Bump dependencies", outcome: "acted", reason: "", at: NOW - DAY },
+      { id: "skill:notes", kind: "skill", key: "notes", title: "", outcome: "dismissed", reason: "not worth it", at: NOW - 2 * DAY },
+      { id: "x:y", kind: "nope", key: "y", title: "Later", outcome: "unknown", reason: "", at: NOW - 2 * DAY },
+    ],
+  };
+  const h = insightsHistory(status, NOW);
+  assert.deepEqual(h.runs.map((r) => [r.runId, r.tone, r.text, r.when]), [
+    ["r3", "failed", "failed: the agent exited before writing suggestions.json", "yesterday"],
+    ["r2", "ok", "5 suggestions · took 4 min", "3 days ago"],
+    ["r1", "ok", "nothing worth suggesting", "9 days ago"],
+  ]);
+  assert.deepEqual(h.decided.map((d) => [d.title, d.kind, d.label, d.reason]), [
+    ["Bump dependencies", "Keeper", "acted on", ""],
+    ["notes", "Skill", "dismissed", "not worth it"],
+    ["Later", "", "dismissed", ""],
+  ]);
+  assert.equal(tallyWords(h.tally), "1 acted on, 2 dismissed");
+  assert.deepEqual(insightsHistory(null, NOW), { runs: [], decided: [], tally: { acted: 0, done: 0, dismissed: 0 } });
+  assert.equal(tallyWords(insightsHistory({}, NOW).tally), "");
 });

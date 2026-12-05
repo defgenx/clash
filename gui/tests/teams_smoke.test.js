@@ -59,7 +59,7 @@ const LIVE = {
     { from: "backend", to: "team-lead", at: new Date().toISOString(), text: "API done", summary: "", read: true, event: "", color: "blue" },
     { from: "reviewer", to: "team-lead", at: new Date().toISOString(), text: "", summary: "wants its plan approved", read: false, event: "plan-approval-request", color: "purple" },
   ],
-  needsYou: [{ kind: "plan", text: "reviewer waits for its plan to be approved" }],
+  needsYou: [{ kind: "plan", text: "reviewer waits for its plan to be approved", from: "reviewer" }],
   orphaned: false,
 };
 
@@ -108,6 +108,7 @@ function sandboxFor({ settings = { enabled: true, detected: [] }, presets = [{ .
     pickDirectory: async () => "/w/picked",
     openSession: (sid, label, opts) => seen.opened.push([sid, label, opts]),
     refreshSessions: async () => {},
+    dropTerminal: () => {},
     ws: () => ({ name: "main" }),
     displayName: (s) => s.name,
     statusClass: () => "thinking",
@@ -344,9 +345,31 @@ test("a team tab shows teammates with their state, the tasks and the messages", 
   await flush();
   const root = page(sb, "view:team:s1");
   const t = texts(root);
-  for (const want of ["crew lead", "Feature crew", "Live", "Teammates", "backend", "Working", "Idle", "Tasks", "In progress · 1", "Done · 1", "Messages", "API done", "Plan to approve", "reviewer waits for its plan to be approved", "Answer in the terminal"])
+  for (const want of ["crew lead", "Feature crew", "Live", "Teammates", "backend", "Working", "Tasks", "In progress · 1", "Done · 1", "Messages", "API done", "Plan to approve", "reviewer waits for its plan to be approved", "Answer in the terminal"])
     assert.ok(t.includes(want), want);
   assert.ok(t.includes("waits on #2"), "an open blocker is said");
+  // Five seconds: the team in a sentence, and each teammate's line.
+  assert.ok(t.includes("One teammate waits for you"), "the headline");
+  assert.ok(t.includes("finished #1 API"), "what backend last did");
+  assert.ok(t.includes("waits for you to approve its plan") && t.includes("Needs you"), "who waits for you");
+  assert.ok(t.includes("2 of 3 tasks still open"), "the lead's line is what is left");
+});
+
+test("Stop team asks with the guard, stashes the lead and says how to get it back", async () => {
+  const { sb, seen, calls } = sandboxFor();
+  await sb.syncTeams();
+  sb.openTeamTab(LEAD);
+  await flush();
+  const stop = button(page(sb, "view:team:s1"), "Stop team…");
+  assert.ok(stop, "the tab's own stop");
+  await sb.stopTeam("s1");
+  assert.equal(seen.choices.at(-1).message, "Stash “crew lead”?");
+  assert.ok(calls.some(([c, a]) => c === "stash_session" && a.sessionId === "s1"));
+  assert.match(seen.toasts.pop(), /Resume the lead/);
+  // Declined: nothing is stashed.
+  const no = sandboxFor({ choice: null });
+  await no.sb.stopTeam("s1");
+  assert.ok(!no.calls.some(([c]) => c === "stash_session"));
 });
 
 test("a lead without a team, and a team that cannot be read", async () => {

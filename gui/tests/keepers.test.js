@@ -495,3 +495,78 @@ test("the sidebar says what a keeper is doing, or how its last run went", () => 
   assert.equal(line([failed], row("Waiting")), `failed: ${failed.error}`);
   assert.equal(line([finished], row("Waiting", false)), "last run finished 4 min ago");
 });
+
+// ── What a run did ──────────────────────────────────────────────────
+const NOW_R = 1_800_000_000_000;
+const result = (over) => ({ kind: "pr", ref: "o/r#1", url: "https://github.com/o/r/pull/1", title: "T", did: "reviewed", outcome: "ok", summary: "", session: "", sessionId: "", sessionLine: "", links: [], ...over });
+const outcome = (over) => ({ callId: "c1", startedAt: NOW_R - 60000, at: NOW_R - 30000, status: "finished", woke: "you", summary: "", results: [], reported: true, line: "", attention: 0, failed: 0, working: 0, ...over });
+const resultsView = (outcomes, extra = {}) => ({ keeper: { id: "rr", name: "Review requests", wakes: [] }, calls: [], runs: [], started: [], ...extra, outcomes });
+
+test("a result is shown as text: an unknown outcome reads ok, and only http(s) addresses are links", () => {
+  const r = k.resultView(result({ outcome: "<b>", url: "javascript:alert(1)", links: [{ label: "x", url: "file:///etc/passwd" }, { label: "CI", url: "https://ci/1" }] }));
+  assert.equal(r.outcome, "ok");
+  assert.equal(r.url, "");
+  assert.deepEqual(r.links.map((l) => l.label), ["CI"]);
+  assert.equal(k.resultView(result({ outcome: "failed" })).badge, "failed");
+});
+
+test("what needs you is each thing's newest word, for a day", () => {
+  const v = resultsView([
+    outcome({ at: NOW_R - 1000, results: [result({ ref: "o/r#1", outcome: "ok" }), result({ ref: "o/r#2", outcome: "attention" })] }),
+    outcome({ callId: "c0", at: NOW_R - 5000, results: [result({ ref: "o/r#1", outcome: "failed" }), result({ ref: "o/r#3", outcome: "failed" })] }),
+    outcome({ callId: "old", at: NOW_R - 25 * 3600000, results: [result({ ref: "o/r#4", outcome: "failed" })] }),
+  ]);
+  assert.deepEqual(k.keeperNeeds(v, NOW_R).map((r) => r.ref), ["o/r#2", "o/r#3"], "#1 was reviewed since; #4 is a day old");
+  assert.deepEqual(k.keeperNeeds(resultsView(undefined), NOW_R), [], "a view from an older clash has no outcomes");
+  assert.equal(k.withoutNeeds("reviewed 3 PRs · 1 needs you · 1 in progress"), "reviewed 3 PRs · 1 in progress");
+});
+
+test("the calls feed pairs each call with its results; Needs you keeps only those", () => {
+  const call = (id) => ({ id, state: "sent", source: "you", text: "go", at: NOW_R - 61000, sentAt: NOW_R - 60000 });
+  const run = (callId) => ({ callId, startedAt: NOW_R - 60000, endedAt: NOW_R - 30000, prompt: "[clash keeper call · you] go", steps: [], skipped: 0, end: "finished", error: "", answer: "", todos: [], files: [], started: [], tools: 0 });
+  const v = resultsView(
+    [
+      outcome({ callId: "c1", line: "reviewed 2 PRs · 1 needs you", results: [result({}), result({ ref: "o/r#2", outcome: "attention" })] }),
+      outcome({ callId: "gone", startedAt: 0, line: "Nothing new.", results: [] }),
+    ],
+    { calls: [call("c1"), call("gone"), call("bare")], runs: [run("c1")] }
+  );
+  const all = k.keeperFeedView(v, null, NOW_R, "all");
+  assert.deepEqual(all.counts, { all: 3, needs: 1 });
+  assert.equal(all.rows[0].run.line, "reviewed 2 PRs · 1 needs you", "a finished run reads as what it did");
+  assert.equal(all.rows[0].results.length, 2);
+  assert.equal(all.rows[1].run, null);
+  assert.equal(all.rows[1].line, "Nothing new.", "a report outlives its transcript");
+  assert.equal(all.rows[2].line, "");
+  const needs = k.keeperFeedView(v, null, NOW_R, "needs");
+  assert.deepEqual(needs.rows.map((r) => [r.id, r.results.map((x) => x.ref)]), [["c1", ["o/r#2"]]]);
+  assert.equal(k.keeperFeedView(resultsView([], { calls: [call("a")] }), null, NOW_R, "needs").filter, "all", "nothing needs you: the filter falls back");
+});
+
+test("a started session says what it was started for; the inbox gets one row per keeper", () => {
+  const v = resultsView([
+    outcome({ results: [result({ ref: "o/r#2", did: "started a review of", outcome: "attention", session: "Review r#2", sessionId: "s2", sessionLine: "waiting for your answer" }), result({ ref: "o/r#3", did: "tried", outcome: "failed", summary: "no checkout" })] }),
+  ]);
+  assert.equal(k.keeperStartedFor(v).s2.ref, "o/r#2");
+  const rows = k.keeperInboxRows([v, resultsView([outcome({ results: [result({})] })])], NOW_R);
+  assert.equal(rows.length, 1, "a keeper whose results are all fine has no row");
+  assert.deepEqual(rows[0].items.map((i) => [i.text, i.failed, i.sessionId, i.about]), [
+    ["started a review of o/r#2 — waiting for your answer", false, "s2", "o/r#2"],
+    ["tried o/r#3 — no checkout", true, "", "o/r#3"],
+  ]);
+});
+
+test("the sidebar line and the tile say what the last run did and how many need you", () => {
+  const run = { callId: "c1", startedAt: NOW_R - 60000, endedAt: NOW_R - 30000, prompt: "[clash keeper call · you] go", steps: [], skipped: 0, end: "finished", error: "", answer: "", todos: [], files: [], started: [], tools: 0 };
+  const v = resultsView([outcome({ line: "reviewed 2 PRs · 1 needs you", results: [result({}), result({ ref: "o/r#2", outcome: "attention" })] })], {
+    keeper: { id: "rr", name: "Review requests", wakes: [], sessionId: "s" },
+    calls: [{ id: "c1", state: "sent", source: "you", text: "go", at: NOW_R - 61000, sentAt: NOW_R - 60000 }],
+    runs: [run],
+  });
+  const sessions = [{ id: "s", keeper: "rr", status: "Waiting", is_running: true }];
+  const settings = { enabled: true, dailyCalls: 24 };
+  assert.equal(k.keeperCard(v, sessions, settings, NOW_R).needs.length, 1);
+  const line = k.keeperSidebarLine(v, sessions, settings, NOW_R);
+  assert.ok(line.sub.startsWith("reviewed 2 PRs · 1 needs you"), line.sub);
+  assert.equal(line.needs, 1);
+});

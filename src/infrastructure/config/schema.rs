@@ -537,6 +537,14 @@ pub const PROPS: &[Prop] = &[
         "Minutes an idle keeper stays running before it is stashed; its next call resumes the \
          same conversation. 0 keeps keepers running.",
     ),
+    Prop::new(
+        "keepers.workspace",
+        Kind::Bool,
+        Val::Bool(true),
+        "Desktop app: keep keepers' sessions, and the sessions keepers start, in a workspace of \
+         their own named Keepers (created when the first one appears). Off: such a session \
+         joins whichever workspace you open it in.",
+    ),
     // ── [insights] ──────────────────────────────────────────────────
     // docs/insights.md. Off by default: a run reads your transcripts and
     // starts an agent session.

@@ -67,4 +67,73 @@ pub struct Run {
     /// Sessions it asked clash to start (their names).
     pub started: Vec<String>,
     pub tools: usize,
+    /// What its tool calls show it acted on (`application::keeper_report`);
+    /// frontends read the merged [`Outcome`] instead.
+    #[serde(skip)]
+    pub found: Vec<RunResult>,
+}
+
+/// A link a result carries besides its own.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Link {
+    pub label: String,
+    pub url: String,
+}
+
+/// One thing a run acted on, and how that went. Every string is plain text.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RunResult {
+    /// `pr` | `issue` | `branch` | `file` | `message` | `session` | `note`
+    pub kind: String,
+    /// `owner/repo#12`, a branch, a path, a session's name.
+    #[serde(rename = "ref")]
+    pub reference: String,
+    /// `http(s)` only; empty when unknown.
+    pub url: String,
+    pub title: String,
+    /// What was done to it, as a verb taking it as object: `reviewed`,
+    /// `commented on`, `started a review of`.
+    pub did: String,
+    /// `ok` | `attention` | `failed` | `working`
+    pub outcome: String,
+    pub summary: String,
+    /// The session started for it: its name, and its id once clash started
+    /// it (only clash's own record of the keeper's starts names an id).
+    pub session: String,
+    pub session_id: String,
+    /// How that session stands, in a line; empty without one.
+    pub session_line: String,
+    pub links: Vec<Link>,
+    /// The `outbox/start/<stem>.json` that asked for the session.
+    #[serde(skip)]
+    pub start: String,
+}
+
+/// What one run achieved, as every frontend lists it. Built by
+/// `application::keeper_report::outcomes`, never written to disk.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Outcome {
+    pub call_id: String,
+    /// The run's start; 0 when only its report is left.
+    pub started_at: i64,
+    /// When it ended, or its last sign of life.
+    pub at: i64,
+    /// `working` | `finished` | `failed` | `stopped`
+    pub status: String,
+    /// What woke it, in words.
+    pub woke: String,
+    /// The report's summary, else its answer's first line or its error.
+    pub summary: String,
+    pub results: Vec<RunResult>,
+    /// The keeper wrote a report for it; otherwise the results are what its
+    /// tool calls show.
+    pub reported: bool,
+    /// The whole run in a line: `reviewed 3 PRs · 1 needs you`.
+    pub line: String,
+    pub attention: usize,
+    pub failed: usize,
+    pub working: usize,
 }

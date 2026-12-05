@@ -247,10 +247,17 @@ pub(crate) struct RunView {
     run_id: String,
     status: RunStatus,
     started_at: i64,
+    /// 0 while it runs.
+    finished_at: i64,
     /// What its `suggestions.json` holds (0 until it parses).
     suggestions: usize,
+    /// Why it failed, or what its suggestions file lost.
+    note: String,
     session_id: String,
 }
+
+/// How many decided suggestions the page's history lists.
+const DECIDED_SHOWN: usize = 30;
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -265,6 +272,8 @@ pub(crate) struct StatusView {
     feature_repo: &'static str,
     /// The last 10, newest first.
     runs: Vec<RunView>,
+    /// What became of the suggestions you decided on, newest first.
+    decided: Vec<ins::Outcome>,
 }
 
 fn status_view(cfg: &Config, root: &Path, now: i64) -> StatusView {
@@ -303,9 +312,18 @@ fn status_view(cfg: &Config, root: &Path, now: i64) -> StatusView {
                 run_id: r.id.clone(),
                 status: r.status,
                 started_at: r.started_at,
+                finished_at: r.finished_at,
                 suggestions: count(r),
+                note: r.note.clone(),
                 session_id: r.session_id.clone(),
             })
+            .collect(),
+        decided: st
+            .outcomes
+            .iter()
+            .rev()
+            .take(DECIDED_SHOWN)
+            .cloned()
             .collect(),
     }
 }

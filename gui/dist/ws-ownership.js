@@ -169,9 +169,31 @@
       .map((s) => s.id);
   }
 
+  /// The name of the workspace keepers' sessions live in.
+  const KEEPERS_WORKSPACE = "Keepers";
+
+  /// That workspace's index (by name, wherever it was dragged), or -1.
+  function keepersWorkspaceIndex(workspaces) {
+    return (workspaces || []).findIndex((w) => String((w && w.name) || "").trim().toLowerCase() === "keepers");
+  }
+
+  /// Keepers' sessions and the sessions keepers started that no workspace
+  /// owns yet: they go to the Keepers workspace, instead of to whichever
+  /// workspace happens to open them first. One the user moved is owned, and
+  /// stays.
+  function keeperSessionClaims(sessions, workspaces) {
+    const owned = new Set((workspaces || []).flatMap((w) => (w && w.sessions) || []));
+    return (sessions || [])
+      .filter((s) => s && (s.keeper || /^keeper:/.test(s.started_by || "")) && s.source !== "Wild" && !owned.has(s.id))
+      .map((s) => s.id);
+  }
+
   const api = {
     mainWorkspaceIndex,
     clashSessionClaims,
+    KEEPERS_WORKSPACE,
+    keepersWorkspaceIndex,
+    keeperSessionClaims,
     persistedSessionIds,
     remapWorkspaceIds,
     ownershipTransfers,

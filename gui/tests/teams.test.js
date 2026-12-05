@@ -301,3 +301,34 @@ test("the sidebar lists running teams, then the presets, badged by what waits on
   assert.equal(T.teamSidebarModel([], {}, []).empty, true);
   assert.equal(T.teamSidebarModel(null, null, null).badge, 0);
 });
+
+test("each teammate says what it is on, and the team says where it stands", () => {
+  const m = (name, over = {}) => ({ name, lead: false, isActive: false, ...over });
+  const task = (id, owner, status, over = {}) => ({ id, subject: `T${id}`, owner, status, activeForm: "", blockedBy: [], ...over });
+  const live = {
+    members: [m("team-lead", { lead: true }), m("a", { isActive: true }), m("b"), m("c"), m("d"), m("e")],
+    tasks: [task("1", "a", "in_progress", { activeForm: "Writing T1" }), task("2", "b", "pending", { blockedBy: ["1", "9"] }), task("3", "c", "completed"), task("4", "c", "completed")],
+    messages: [{ from: "d", event: "idle", text: "x" }, { from: "d", event: "", text: "the   cursor is ?after", summary: "" }],
+    needsYou: [],
+  };
+  const now = (name) => T.teammateNow(live.members.find((x) => x.name === name), live);
+  assert.deepEqual(now("a"), { text: "Writing T1 · #1", tone: "working" });
+  assert.deepEqual(now("b"), { text: "next: #2 T2 (waits on #1)", tone: "dim" }, "only an open blocker is named");
+  assert.deepEqual(now("c"), { text: "finished #4 T4 and 1 more", tone: "done" });
+  assert.deepEqual(now("d"), { text: "said: the cursor is ?after", tone: "dim" });
+  assert.deepEqual(now("e"), { text: "", tone: "dim" });
+  assert.deepEqual(now("team-lead"), { text: "2 of 4 tasks still open", tone: "dim" });
+  const asks = { ...live, needsYou: [{ kind: "plan", text: "a waits", from: "a" }, { kind: "idle", text: "all idle", from: "" }] };
+  assert.deepEqual(T.teammateNow(asks.members[1], asks), { text: "waits for you to approve its plan", tone: "warn" });
+
+  const run = { is_running: true };
+  assert.deepEqual(T.teamHeadline(live, run), { text: "Working: 1 of 5 teammates, 2 of 4 tasks done", tone: "working" });
+  assert.equal(T.teamHeadline(asks, run).text, "One teammate waits for you");
+  const idle = { ...live, members: live.members.map((x) => ({ ...x, isActive: false })) };
+  assert.equal(T.teamHeadline(idle, run).tone, "warn", "open tasks and nobody working is a stall");
+  const done = { ...idle, tasks: idle.tasks.map((t) => ({ ...t, status: "completed" })) };
+  assert.deepEqual(T.teamHeadline(done, run), { text: "Finished: every task is done and every teammate is idle", tone: "done" });
+  assert.equal(T.teamHeadline(live, { is_running: false }).text, "Stopped with 2 of 4 tasks done");
+  assert.equal(T.teamHeadline(null, run).text, "");
+  assert.match(RUST, /pub from: String,/, "NeedsYou names who asks: teammateNow reads it");
+});

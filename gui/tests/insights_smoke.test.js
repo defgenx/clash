@@ -24,6 +24,7 @@ const FUNCTIONS = [
   "insightsOffEl",
   "insightsSummaryEl",
   "insightsEmptyEl",
+  "insightsHistoryEl",
   "insightsStateEl",
   "insightCardEl",
   "runInsightsNow",

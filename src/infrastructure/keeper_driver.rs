@@ -13,6 +13,7 @@ use std::sync::Arc;
 use crate::application::keeper::{self as rules, ItemDigest, SignalEvent, Tick};
 use crate::application::keeper_bus as bus;
 use crate::application::keeper_ingress as ingress;
+use crate::application::keeper_report as report;
 use crate::domain::entities::{AgentKind, Session, SessionSource, SessionStatus};
 use crate::domain::keeper::{
     Call, CallState, Keeper, KeeperPrivate, KeeperView, Route, Wake, WakeOn,
@@ -651,6 +652,7 @@ async fn drain_outbox<H: KeeperHost>(
         start_one(host, k, root, entry, now).await;
         any = true;
     }
+    store::prune_reports(root, &k.id);
     let out = store::outbox(root, &k.id);
     for dir in ["items", "tell", "start"] {
         store::expire_refusals(&out.join(dir), now, bus::REFUSED_TTL_MS);
@@ -1542,11 +1544,32 @@ fn next_fires(
     (labels, at)
 }
 
+/// How each listed session stands, for the results that name one.
+fn liveness(sessions: &[Session]) -> BTreeMap<String, report::Live> {
+    sessions
+        .iter()
+        .filter_map(|s| {
+            let live = match s.status {
+                SessionStatus::Errored => report::Live::Errored,
+                _ if !s.is_running => return None,
+                SessionStatus::Prompting => report::Live::Blocked,
+                SessionStatus::Waiting => report::Live::Idle,
+                _ => report::Live::Working,
+            };
+            Some((s.id.clone(), live))
+        })
+        .collect()
+}
+
+/// Every keeper as a frontend lists it; `sessions` is the current session
+/// list, which says how the keepers and the sessions they started stand.
 pub fn list_views(
     root: &Path,
     dirs: &crate::infrastructure::activity::TranscriptDirs,
+    sessions: &[Session],
 ) -> Vec<KeeperView> {
     let now = now_ms();
+    let live = liveness(sessions);
     store::list(root)
         .into_iter()
         .map(|k| {
@@ -1562,8 +1585,28 @@ pub fn list_views(
             started.reverse();
             let home = store::home(root, &k.id).to_string_lossy().into_owned();
             let runs = crate::infrastructure::activity::keeper_runs(dirs, &k, &home, &calls);
+            let reports = store::reports(root, &k.id)
+                .into_iter()
+                .filter_map(|(id, (at, text))| Some((id, report::parse_report(&text, at)?)))
+                .collect();
+            let outcomes = report::outcomes(&report::Inputs {
+                keeper_name: &k.name,
+                runs: &runs,
+                calls: &calls,
+                running: sessions
+                    .iter()
+                    .any(|s| s.is_running && s.keeper.as_deref() == Some(k.id.as_str())),
+                reports: &reports,
+                started: &started,
+                refused: &store::start_refusals(root, &k.id),
+                followed: &crate::infrastructure::activity::started_runs(dirs, &k, &started),
+                live: &live,
+                followable: AgentKind::parse(&k.agent) != AgentKind::Hermes,
+                now,
+            });
             KeeperView {
                 runs,
+                outcomes,
                 started,
                 starts_today: bus::count_since(&pv.starts, today),
                 tells_today: bus::count_since(&pv.tells, today),

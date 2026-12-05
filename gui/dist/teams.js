@@ -213,6 +213,53 @@
     return { teammates: mates.length, working, tasks: tasks.length, done, line: parts.join(" · ") };
   }
 
+  const clipText = (text, max) => {
+    const t = String(text || "").replace(/\s+/g, " ").trim();
+    return t.length > max ? `${t.slice(0, max - 1)}…` : t;
+  };
+
+  /// What a teammate is on right now, in a line: `{ text, tone }`, tone one
+  /// of warn (it waits for you) | working | done | dim; text "" when the
+  /// files say nothing. The lead's line is what the team still has to do.
+  function teammateNow(m, live) {
+    const tasks = (live && live.tasks) || [];
+    const name = (t) => `#${t.id} ${t.subject || "task"}`;
+    if (m.lead) {
+      const open = tasks.filter((t) => t.status !== "completed").length;
+      return { text: tasks.length ? (open ? `${open} of ${tasks.length} task${tasks.length === 1 ? "" : "s"} still open` : "every task is done") : "", tone: "dim" };
+    }
+    const ask = ((live && live.needsYou) || []).find((n) => n.from && n.from === m.name);
+    if (ask) return { text: ask.kind === "plan" ? "waits for you to approve its plan" : "asks to shut down", tone: "warn" };
+    const mine = tasks.filter((t) => t.owner === m.name);
+    const doing = mine.find((t) => t.status === "in_progress");
+    if (doing) return { text: `${doing.activeForm || doing.subject || "working"} · #${doing.id}`, tone: "working" };
+    const open = new Set(tasks.filter((t) => t.status !== "completed").map((t) => String(t.id)));
+    const next = mine.find((t) => t.status === "pending");
+    if (next) {
+      const waits = (next.blockedBy || []).map(String).filter((id) => open.has(id));
+      return { text: `next: ${name(next)}${waits.length ? ` (waits on #${waits.join(", #")})` : ""}`, tone: "dim" };
+    }
+    const done = mine.filter((t) => t.status === "completed");
+    if (done.length) return { text: `finished ${name(done[done.length - 1])}${done.length > 1 ? ` and ${done.length - 1} more` : ""}`, tone: "done" };
+    const said = ((live && live.messages) || []).filter((x) => x.from === m.name && !x.event).pop();
+    if (said) return { text: `said: ${clipText(said.summary || said.text, 90)}`, tone: "dim" };
+    return { text: "", tone: "dim" };
+  }
+
+  /// The running team in one sentence: what it waits on you for first,
+  /// else whether it is working, finished or stalled.
+  function teamHeadline(live, session) {
+    if (!live || !(live.members || []).some((m) => !m.lead)) return { text: "", tone: "dim" };
+    const needs = (live.needsYou || []).filter((n) => n.kind !== "idle");
+    if (needs.length) return { text: needs.length === 1 ? "One teammate waits for you" : `${needs.length} teammates wait for you`, tone: "warn" };
+    const sum = teamSummary(live);
+    if (session && !session.is_running) return { text: `Stopped with ${sum.done} of ${sum.tasks} tasks done`, tone: "dim" };
+    if (sum.tasks && sum.done === sum.tasks)
+      return { text: sum.working ? "Every task is done; teammates are wrapping up" : "Finished: every task is done and every teammate is idle", tone: "done" };
+    if (!sum.working) return { text: sum.tasks ? "Stalled: tasks are open and nobody is working — ask the lead to move it on" : "Idle: no tasks yet", tone: sum.tasks ? "warn" : "dim" };
+    return { text: `Working: ${sum.working} of ${sum.teammates} teammate${sum.teammates === 1 ? "" : "s"}${sum.tasks ? `, ${sum.done} of ${sum.tasks} tasks done` : ""}`, tone: "working" };
+  }
+
   /// A protocol event's label and tone; a plain message has none.
   const EVENTS = {
     idle: { label: "Idle", tone: "dim" },
@@ -426,6 +473,8 @@
     teamGuardQuestion,
     teamResumeNotice,
     teamCardNotes,
+    teammateNow,
+    teamHeadline,
     teamGoneNote,
     teamTextRuns,
     teamBatchNote,

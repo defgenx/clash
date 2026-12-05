@@ -17,6 +17,8 @@ const {
   moveTabToWorkspace,
   mainWorkspaceIndex,
   clashSessionClaims,
+  keeperSessionClaims,
+  keepersWorkspaceIndex,
 } = require("../dist/ws-ownership.js");
 
 // Mirrors app.js's isRealSessionId.
@@ -298,4 +300,20 @@ test("an Insights analyst nobody owns is claimed; one the user moved stays", () 
   const workspaces = [{ name: "main", sessions: [] }, { name: "Hydra", sessions: ["b"] }];
   assert.deepEqual(clashSessionClaims(sessions, workspaces), ["a"]);
   assert.deepEqual(clashSessionClaims(null, workspaces), []);
+});
+
+test("keepers' sessions and the sessions they started go to the Keepers workspace, unless one was moved", () => {
+  const sessions = [
+    { id: "k", keeper: "ci", source: "Daemon" },
+    { id: "r1", started_by: "keeper:ci", source: "Daemon" },
+    { id: "r2", started_by: "keeper:ci", source: "Unknown" },
+    { id: "mine", source: "Daemon" },
+    { id: "an", started_by: "insights", source: "Daemon" },
+    { id: "w", keeper: "ci", source: "Wild" },
+  ];
+  const workspaces = [{ name: "main", sessions: ["r2"] }, { name: " keepers ", sessions: [] }];
+  assert.deepEqual(keeperSessionClaims(sessions, workspaces), ["k", "r1"]);
+  assert.deepEqual(keeperSessionClaims(null, workspaces), []);
+  assert.equal(keepersWorkspaceIndex(workspaces), 1, "found by name, wherever it sits");
+  assert.equal(keepersWorkspaceIndex([{ name: "main", sessions: [] }]), -1);
 });

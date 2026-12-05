@@ -5,6 +5,7 @@ use crate::adapters::views::keepers::{ago, keeper_keys};
 use crate::adapters::views::{DetailView, Keybinding, Section};
 use crate::application::activity;
 use crate::application::autonomy::{self, Autonomy};
+use crate::application::keeper_report;
 use crate::application::proposals::{self, Proposal};
 use crate::application::state::AppState;
 use crate::domain::entities::AgentKind;
@@ -148,6 +149,31 @@ fn run_section(v: &KeeperView, running: bool) -> Section {
     s
 }
 
+/// Runs the Results section lists (the newest).
+const RESULT_RUNS: usize = 6;
+
+/// What its latest runs achieved, newest first: each run in a line, then
+/// one line per thing it acted on (`application::keeper_report`; the
+/// desktop's *What it did* shows the same).
+fn results_section(v: &KeeperView) -> Section {
+    let mut s = Section::new("What it did");
+    if v.outcomes.is_empty() {
+        return s.row("", "nothing yet — each run's results show here");
+    }
+    for o in v.outcomes.iter().take(RESULT_RUNS) {
+        let line = if o.line.is_empty() {
+            &o.status
+        } else {
+            &o.line
+        };
+        s = s.row(&ago(o.at), &format!("{} — {line}", o.woke));
+        for r in &o.results {
+            s = s.row("", &keeper_report::result_line(r));
+        }
+    }
+    s
+}
+
 impl DetailView for KeeperDetailView {
     fn title(state: &AppState) -> String {
         if let Some(p) = proposal(state) {
@@ -270,7 +296,7 @@ impl DetailView for KeeperDetailView {
             }
             calls = calls.row(&ago(c.at), &line);
         }
-        vec![info, run, wakes, calls]
+        vec![info, results_section(v), run, wakes, calls]
     }
 
     fn context_keybindings() -> Vec<Keybinding> {

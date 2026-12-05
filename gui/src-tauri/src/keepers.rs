@@ -190,6 +190,8 @@ pub(crate) struct KeeperSettingsView {
     enabled: bool,
     daily_calls: u32,
     sleep_after: u32,
+    /// `keepers.workspace`: keeper sessions live in the Keepers workspace.
+    workspace: bool,
     /// Who posts Slack replies: `keeper` (its own Slack tools) or `webhook`
     /// (clash, through `workflows.slack_webhook`) — `workflows.chat_transport`.
     slack_by: &'static str,
@@ -230,6 +232,7 @@ fn settings_view(state: &GuiState) -> KeeperSettingsView {
         enabled: k.enabled,
         daily_calls: k.daily_calls,
         sleep_after: k.sleep_after,
+        workspace: k.workspace,
         slack_by,
         slack_skill,
         slack_webhook_set: set(&w.slack_webhook),
@@ -249,19 +252,24 @@ fn checked_id(id: &str) -> Result<(), String> {
 
 /// Steps a run keeps on the phone (the newest).
 const PHONE_STEPS: usize = 6;
+/// Outcomes a keeper keeps on the phone (the newest).
+const PHONE_OUTCOMES: usize = 8;
 
 /// Reads every keeper's transcripts (cached per file), so it runs on the
 /// blocking pool.
 #[tauri::command]
 pub(crate) async fn list_keepers(state: State<'_, GuiState>) -> Result<Vec<KeeperView>, String> {
     let dirs = TranscriptDirs::from_config(&state.config.get());
-    tauri::async_runtime::spawn_blocking(move || views(&dirs))
+    let sessions = state.previous.lock().unwrap().clone();
+    tauri::async_runtime::spawn_blocking(move || views(&dirs, &sessions))
         .await
         .map_err(|e| e.to_string())
 }
 
-fn views(dirs: &TranscriptDirs) -> Vec<KeeperView> {
-    driver::list_views(&store::root(), dirs)
+/// `sessions` is the list the sidebar shows: it says how each keeper, and
+/// each session a keeper started, stands.
+fn views(dirs: &TranscriptDirs, sessions: &[Session]) -> Vec<KeeperView> {
+    driver::list_views(&store::root(), dirs, sessions)
 }
 
 /// The keepers as a paired phone lists them: what the desktop's cards show,
@@ -270,10 +278,12 @@ pub(crate) fn phone_keepers(app: &tauri::AppHandle) -> serde_json::Value {
     let state = app.state::<GuiState>();
     let settings = settings_view(&state);
     let dirs = TranscriptDirs::from_config(&state.config.get());
-    let views: Vec<serde_json::Value> = views(&dirs)
+    let sessions = state.previous.lock().unwrap().clone();
+    let views: Vec<serde_json::Value> = views(&dirs, &sessions)
         .into_iter()
         .map(|mut v| {
             v.calls.truncate(10);
+            v.outcomes.truncate(PHONE_OUTCOMES);
             let keep = v.runs.len().saturating_sub(3);
             v.runs.drain(..keep);
             for r in &mut v.runs {
@@ -499,6 +509,7 @@ pub(crate) fn set_keeper_settings(
     enabled: Option<bool>,
     daily_calls: Option<u32>,
     sleep_after: Option<u32>,
+    workspace: Option<bool>,
 ) -> Result<KeeperSettingsView, String> {
     let mut sets: Vec<(&str, serde_json::Value)> = Vec::new();
     if let Some(v) = enabled {
@@ -509,6 +520,9 @@ pub(crate) fn set_keeper_settings(
     }
     if let Some(v) = sleep_after {
         sets.push(("keepers.sleep_after", serde_json::Value::from(v)));
+    }
+    if let Some(v) = workspace {
+        sets.push(("keepers.workspace", serde_json::Value::Bool(v)));
     }
     if !sets.is_empty() {
         state.config.set_json(&sets).map_err(|e| e.to_string())?;

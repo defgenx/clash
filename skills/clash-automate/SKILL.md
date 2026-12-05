@@ -60,7 +60,13 @@ Every call names it, so write it as the keeper's standing orders, in markdown:
    (its notebook: a `notebook.md` beside the charter that it writes itself).
    A first run that only records a baseline is often right.
 4. **How it answers** — a few lines: what it did, what is waiting, what it
-   skipped and why; times in the human's zone.
+   skipped and why; times in the human's zone. Every call also asks it for a
+   **report** (`outbox/report/<call id>.json`: one result per PR, issue,
+   branch, file, message or session it acted on, each `ok`, `attention` or
+   `failed` with a one-line summary), which clash shows on the keeper's page,
+   its sidebar row and the inbox. Say in the charter what counts as a result
+   for this job and when one needs the human (`attention`), so the page reads
+   "reviewed 3 PRs · 1 needs you" rather than prose in a notebook.
 5. **I never** — the things it must not do (post, approve, merge, delete,
    message people), stated plainly.
 

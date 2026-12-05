@@ -143,13 +143,16 @@
   }
 
   /// The page's status line: `{ tone, text }`, tone one of loading | off |
-  /// running | failed | idle.
-  function insightsStatusLine(status, now) {
+  /// running | blocked | failed | idle. `sessions` is the session list: an
+  /// analyst held at a permission prompt is waiting for you, not analyzing.
+  function insightsStatusLine(status, now, sessions) {
     if (!status) return { tone: "loading", text: "Loading…" };
     if (!status.enabled) return { tone: "off", text: "Insights is off" };
     const next = status.nextRunAt ? `next ${untilWords(status.nextRunAt, now)}` : "runs only when you ask";
     if (status.running) {
       const at = status.running.startedAt;
+      const s = (sessions || []).find((x) => x && x.id === status.running.sessionId);
+      if (s && s.status === "Prompting") return { tone: "blocked", text: "The analysis waits for your answer — Open session" };
       return { tone: "running", text: at ? `Analyzing — started ${agoWords(at, now)}` : "Analyzing…" };
     }
     if (str(status.lastError)) {
@@ -160,6 +163,54 @@
       return { tone: "idle", text: `No analysis yet · ${status.nextRunAt ? `the first runs ${untilWords(status.nextRunAt, now)}` : "runs only when you ask"}` };
     }
     return { tone: "idle", text: `Last analysis ${agoWords(status.lastRunAt, now)} · ${next}` };
+  }
+
+  const DECIDED = { acted: "acted on", done: "done already", dismissed: "dismissed" };
+
+  /// The page's history: each past analysis and how it ended, and what
+  /// became of the suggestions you decided on — `{ runs, decided, tally }`,
+  /// newest first. `tally` counts the decisions by what they were.
+  function insightsHistory(status, now) {
+    const runs = ((status && status.runs) || [])
+      .filter((r) => r && r.status !== "running")
+      .map((r) => {
+        const n = Number(r.suggestions) || 0;
+        const failed = r.status === "failed";
+        const took = r.finishedAt > r.startedAt ? Math.max(1, Math.round((r.finishedAt - r.startedAt) / 60000)) : 0;
+        return {
+          runId: str(r.runId),
+          sessionId: str(r.sessionId),
+          tone: failed ? "failed" : "ok",
+          when: agoWords(r.startedAt, now),
+          text: failed
+            ? `failed: ${str(r.note) || "no reason recorded"}`
+            : `${n ? `${n} suggestion${n === 1 ? "" : "s"}` : "nothing worth suggesting"}${took ? ` · took ${took} min` : ""}${str(r.note) ? ` · ${str(r.note)}` : ""}`,
+        };
+      });
+    const tally = { acted: 0, done: 0, dismissed: 0 };
+    const decided = ((status && status.decided) || []).map((o) => {
+      const what = DECIDED[o.outcome] ? o.outcome : "dismissed";
+      tally[what] += 1;
+      const k = kindOf(o.kind);
+      return {
+        id: str(o.id),
+        title: str(o.title) || str(o.key),
+        kind: k ? k.label : "",
+        what,
+        label: DECIDED[what],
+        reason: str(o.reason),
+        when: agoWords(o.at, now),
+      };
+    });
+    return { runs, decided, tally };
+  }
+
+  /// "3 acted on, 2 dismissed"; "" when nothing was decided.
+  function tallyWords(tally) {
+    return ["acted", "done", "dismissed"]
+      .filter((k) => tally[k])
+      .map((k) => `${tally[k]} ${DECIDED[k]}`)
+      .join(", ");
   }
 
   /// The session of the run in flight, else of the latest run that has one.
@@ -424,6 +475,8 @@
     agoWords,
     untilWords,
     insightsStatusLine,
+    insightsHistory,
+    tallyWords,
     insightsRunSession,
     insightsSessionAction,
     draftProblem,

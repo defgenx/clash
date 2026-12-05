@@ -44,6 +44,8 @@ function sandboxFor(state) {
     openSession: () => {},
     openWorkflowTab: () => {},
     openInsightsTab: () => (sandbox.__insightsOpened = true),
+    openKeeperTab: (id, opts) => (sandbox.__keeperOpened = [id, opts]),
+    keeperInboxRows: () => sandbox.__keeperRows || [],
     wfItem: () => null,
     queueFollowUp: () => {},
     teamNeeds: () => ({}),

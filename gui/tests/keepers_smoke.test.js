@@ -84,8 +84,10 @@ function sandboxFor(views, calls) {
     openKeepersTab: () => {},
     openKeeperTab: () => {},
     openSession: (sid) => (sandbox.opened = sid),
+    openLink: (url) => (sandbox.link = url),
     statusClass: () => "",
     KEEPER_RUN_STEPS: 8,
+    KEEPER_FEED_RESULTS: 6,
     syncKeepersView: async () => {},
     wfAgo: () => "2 min ago",
     showContextMenu: (_x, _y, items) => (sandbox.menu = items),
@@ -117,10 +119,12 @@ function sandboxFor(views, calls) {
     "keeperHero",
     "keeperWiringEl",
     "keeperBusEdit",
-    "keeperStartedEl",
+    "paintKeeperStarted",
+    "paintKeeperHeadline",
+    "keeperResultEl",
     "keeperCliRow",
     "keeperTimelineEl",
-    "keeperCallsEl",
+    "paintKeeperFeed",
     "paintKeeperRun",
     "keeperFilesEl",
     "keeperProposalsEl",
@@ -205,7 +209,7 @@ test("a keeper's page renders its hero, wiring, timeline, calls, files and propo
   const root = stubEl();
   sb.renderKeeperTab(root, "ci");
   const t = texts(root);
-  for (const want of ["▶ Call…", "Open session", "Pause", "Edit…", "Remove…", "WAKES IT", "ITS WORK GOES", "NEXT 24 HOURS", "CALLS", "Charter", "Notebook", "SUGGESTED WORK", "Fix it", "＋ Add a wake", "you, when you call it", "replies in Slack ops", "Copy address"])
+  for (const want of ["▶ Call…", "Open session", "Pause", "Edit…", "Remove…", "WAKES IT", "ITS WORK GOES", "NEXT 24 HOURS", "CALLS AND WHAT THEY DID", "Charter", "Notebook", "SUGGESTED WORK", "Fix it", "＋ Add a wake", "you, when you call it", "replies in Slack ops", "Copy address"])
     assert.ok(t.includes(want), want);
   assert.ok(t.some((x) => x.startsWith("suggests work · 1 draft")));
   assert.ok(calls.some(([c, a]) => c === "read_keeper_file" && a.file === "charter.md"), "the charter is read inline");
@@ -329,6 +333,72 @@ test("the run panel follows a working keeper, then says how each run ended", () 
   const r2 = stubEl();
   fresh.renderKeeperTab(r2, "ci");
   assert.ok(texts(r2._runBox).some((x) => x.startsWith("No run yet.")));
+});
+
+test("a run's results show on the page, the feed, the tile and the sidebar, each one click from its PR or session", () => {
+  const now = Date.now();
+  const res = (over) => ({ kind: "pr", ref: "acme/api#1", url: "https://github.com/acme/api/pull/1", title: "Rate limit", did: "approved", outcome: "ok", summary: "", session: "", sessionId: "", sessionLine: "", links: [], ...over });
+  const results = [
+    res({}),
+    res({ ref: "acme/web#7", url: "https://github.com/acme/web/pull/7", title: "Drop cache", did: "started a review of", outcome: "attention", session: "Review web#7", sessionId: "rv7", sessionLine: "waiting for your answer" }),
+    res({ ref: "acme/infra#2", url: "", title: "Rotate certs", did: "tried", outcome: "failed", summary: "No checkout of acme/infra." }),
+  ];
+  const v = {
+    ...view,
+    keeper: { ...view.keeper, mayStart: true },
+    calls: [{ id: "c9", state: "sent", source: "schedule", reason: "every 30 min", text: "Sweep", at: now - 61000, sentAt: now - 60000 }],
+    runs: [{ callId: "c9", startedAt: now - 60000, endedAt: now - 30000, prompt: "[clash keeper call · schedule] Sweep", steps: [], skipped: 0, end: "finished", error: "", answer: "Done.", todos: [], files: [], started: [], tools: 3 }],
+    started: [{ sid: "rv7", name: "Review web#7", at: now - 40000 }],
+    outcomes: [{ callId: "c9", startedAt: now - 60000, at: now - 30000, status: "finished", woke: "every 30 min", summary: "Done.", results, reported: false, line: "approved acme/api#1 +2 more · 2 need you", attention: 1, failed: 1, working: 0 }],
+  };
+  const sb = sandboxFor([v], []);
+  sb.state.sessions = [{ id: "s1", keeper: "ci", status: "Waiting", is_running: true }, { id: "rv7", name: "Review web#7", started_by: "keeper:ci", status: "Prompting", is_running: true }];
+  const root = stubEl();
+  sb.renderKeeperTab(root, "ci");
+  let t = texts(root);
+  for (const want of ["WHAT IT DID · 3", "read from its commands", "acme/api#1", "Rate limit", "✓ done", "! needs you", "✗ failed", "No checkout of acme/infra.", "waiting for your answer", "2 need you", "CALLS AND WHAT THEY DID", "Needs you", "SESSIONS IT STARTED"])
+    assert.ok(t.some((x) => x.includes(want)), want);
+  const headline = texts(root._nowBox)[0];
+  assert.ok(headline.startsWith("approved acme/api#1 +2 more") && !/need you/.test(headline), "the headline says what the last run did, the count beside it");
+  assert.ok(t.some((x) => x.startsWith("for acme/web#7")), "a started session says what it is for");
+  // A PR chip opens the PR; a session chip opens the session.
+  descendants(root._runBox).find((e) => String(e.textContent || "").endsWith("acme/api#1")).onclick({ stopPropagation() {} });
+  assert.equal(sb.link, "https://github.com/acme/api/pull/1");
+  descendants(root._runBox).find((e) => e.textContent === "Review web#7").onclick({ stopPropagation() {} });
+  assert.equal(sb.opened, "rv7");
+  assert.ok(!descendants(root._runBox).some((e) => e.tagName === "BUTTON" && String(e.textContent || "").endsWith("acme/infra#2")), "a result with no URL is not a link");
+  // Needs you: the feed keeps only what waits for the human.
+  const feed = root._feedBox;
+  descendants(feed).find((e) => e.tagName === "BUTTON" && String(e.textContent || "").startsWith("Needs you")).onclick();
+  t = texts(feed);
+  const has = (ref) => t.some((x) => x.endsWith(ref));
+  assert.ok(has("acme/web#7") && has("acme/infra#2") && !has("acme/api#1"));
+  descendants(feed).find((e) => e.tagName === "BUTTON" && String(e.textContent || "").startsWith("All")).onclick();
+  // The tile and the sidebar row count them.
+  const tiles = stubEl();
+  sb.renderKeepersView(tiles);
+  assert.ok(texts(tiles).includes("2 need you"));
+  sb.renderKeepersList();
+  assert.ok(descendants(sb.$("keepers-list")).some((e) => (e.className || "") === "keeper-side-needs" && e.textContent === "2"));
+});
+
+test("a failed run offers to run the same call again", async () => {
+  const now = Date.now();
+  const calls = [];
+  const v = {
+    ...view,
+    calls: [{ id: "c3", state: "sent", source: "schedule", reason: "every 30 min", text: "Sweep the PRs", at: now - 3600000, sentAt: now - 3600000 }],
+    runs: [{ callId: "c3", startedAt: now - 3600000, endedAt: now - 3590000, prompt: "[clash keeper call · schedule] Sweep the PRs", steps: [], skipped: 0, end: "failed", error: "boom", answer: "", todos: [], files: [], started: [], tools: 0 }],
+  };
+  const sb = sandboxFor([v], calls);
+  const root = stubEl();
+  sb.renderKeeperTab(root, "ci");
+  const again = descendants(root._runBox).find((e) => e.textContent === "↻ Run again");
+  assert.ok(again, "the button");
+  await again.onclick();
+  const sent = calls.find(([c]) => c === "call_keeper");
+  assert.equal(sent[1].id, "ci");
+  assert.equal(sent[1].text, "Sweep the PRs");
 });
 
 test("a proposed keeper waits in the sidebar, opens its editor pre-filled, and is created only from there", async () => {

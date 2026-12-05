@@ -3,6 +3,7 @@
 //! `infrastructure::activity`. Contract: `docs/keepers.md` → *Following a
 //! keeper*.
 
+use crate::application::keeper_report::{self, Seen, MAX_OUTPUT};
 use crate::domain::activity::{Run, RunEnd, Step, Todo};
 use crate::domain::keeper::{Call, CallState};
 use serde_json::Value;
@@ -29,8 +30,11 @@ pub struct Roots<'a> {
 /// and OMP (`type: message`) transcripts both read; anything else is skipped.
 pub fn parse_runs<'a>(lines: impl IntoIterator<Item = &'a str>, roots: &Roots) -> Vec<Run> {
     let mut runs: Vec<Run> = Vec::new();
-    // Tool call id → (run index, step index), to mark a failed result.
-    let mut calls: Vec<(String, usize, usize)> = Vec::new();
+    // Tool call id → (run index, step index, index in `seen`), to mark a
+    // failed result and keep a command's output.
+    let mut calls: Vec<(String, usize, usize, Option<usize>)> = Vec::new();
+    // Per run: what its tool calls show (`keeper_report::extract`).
+    let mut seen: Vec<Vec<Seen>> = Vec::new();
     for line in lines {
         let Ok(v) = serde_json::from_str::<Value>(line) else {
             continue;
@@ -59,11 +63,10 @@ pub fn parse_runs<'a>(lines: impl IntoIterator<Item = &'a str>, roots: &Roots) -
                     for it in items {
                         if it.get("type").and_then(Value::as_str) == Some("tool_result") {
                             results = true;
-                            if it.get("is_error").and_then(Value::as_bool) == Some(true) {
-                                let id =
-                                    it.get("tool_use_id").and_then(Value::as_str).unwrap_or("");
-                                mark_failed(&mut runs, &calls, id);
-                            }
+                            let id = it.get("tool_use_id").and_then(Value::as_str).unwrap_or("");
+                            let failed = it.get("is_error").and_then(Value::as_bool) == Some(true);
+                            let output = it.get("content").map(text_of).unwrap_or_default();
+                            settle(&mut runs, &mut seen, &calls, id, failed, &output);
                         }
                     }
                 }
@@ -83,6 +86,7 @@ pub fn parse_runs<'a>(lines: impl IntoIterator<Item = &'a str>, roots: &Roots) -
                 if prompt.is_empty() || is_noise(&prompt) {
                     continue;
                 }
+                seen.push(Vec::new());
                 runs.push(Run {
                     started_at: at,
                     ended_at: at,
@@ -91,10 +95,9 @@ pub fn parse_runs<'a>(lines: impl IntoIterator<Item = &'a str>, roots: &Roots) -
                 });
             }
             "toolResult" => {
-                if msg.get("isError").and_then(Value::as_bool) == Some(true) {
-                    let id = msg.get("toolCallId").and_then(Value::as_str).unwrap_or("");
-                    mark_failed(&mut runs, &calls, id);
-                }
+                let id = msg.get("toolCallId").and_then(Value::as_str).unwrap_or("");
+                let failed = msg.get("isError").and_then(Value::as_bool) == Some(true);
+                settle(&mut runs, &mut seen, &calls, id, failed, &text_of(content));
                 touch(&mut runs, at);
             }
             "assistant" => {
@@ -148,8 +151,13 @@ pub fn parse_runs<'a>(lines: impl IntoIterator<Item = &'a str>, roots: &Roots) -
                             let step = describe(name, input, roots, at);
                             push_step(run, step);
                             let si = run.steps.len() - 1;
-                            calls.retain(|(_, r, _)| *r == ri);
-                            calls.push((id, ri, si));
+                            let shown = shows(name, input, roots);
+                            let at_seen = shown.filter(|_| seen[ri].len() < MAX_SEEN).map(|s| {
+                                seen[ri].push(s);
+                                seen[ri].len() - 1
+                            });
+                            calls.retain(|(_, r, _, _)| *r == ri);
+                            calls.push((id, ri, si, at_seen));
                         }
                         _ => {}
                     }
@@ -179,7 +187,40 @@ pub fn parse_runs<'a>(lines: impl IntoIterator<Item = &'a str>, roots: &Roots) -
             _ => {}
         }
     }
+    for (run, seen) in runs.iter_mut().zip(&seen) {
+        run.found = keeper_report::extract(seen);
+    }
     runs
+}
+
+/// Tool calls kept per run for [`keeper_report::extract`].
+const MAX_SEEN: usize = 300;
+
+/// What a tool call shows about the run's results: a shell command, or a
+/// start request written to the outbox.
+fn shows(name: &str, input: &Value, roots: &Roots) -> Option<Seen> {
+    let s = |k: &str| input.get(k).and_then(Value::as_str).unwrap_or("");
+    match name.to_ascii_lowercase().as_str() {
+        "bash" | "shell" | "exec" => Some(Seen::Command {
+            text: clip(s("command"), 4000),
+            failed: false,
+            output: String::new(),
+        }),
+        "write" | "create" => {
+            let p = if s("file_path").is_empty() {
+                s("path")
+            } else {
+                s("file_path")
+            };
+            let rel = short(p, roots);
+            let file = rel.strip_prefix("outbox/start/")?.strip_suffix(".json")?;
+            Some(Seen::Start {
+                file: file.to_string(),
+                json: clip(s("content"), 20_000),
+            })
+        }
+        _ => None,
+    }
 }
 
 /// The newest runs only, oldest first.
@@ -545,14 +586,44 @@ fn touch(runs: &mut [Run], at: i64) {
     }
 }
 
-fn mark_failed(runs: &mut [Run], calls: &[(String, usize, usize)], id: &str) {
+/// A tool call's result: a failure marks its step, and a command keeps its
+/// output — all of it for `gh` (titles are read from it), an error's start
+/// otherwise.
+fn settle(
+    runs: &mut [Run],
+    seen: &mut [Vec<Seen>],
+    calls: &[(String, usize, usize, Option<usize>)],
+    id: &str,
+    failed: bool,
+    result: &str,
+) {
     if id.is_empty() {
         return;
     }
-    if let Some((_, r, s)) = calls.iter().find(|(c, _, _)| c == id) {
+    let Some((_, r, s, at_seen)) = calls.iter().find(|(c, _, _, _)| c == id) else {
+        return;
+    };
+    if failed {
         if let Some(step) = runs.get_mut(*r).and_then(|run| run.steps.get_mut(*s)) {
             step.failed = true;
         }
+    }
+    let entry = at_seen.and_then(|i| seen.get_mut(*r).and_then(|v| v.get_mut(i)));
+    if let Some(Seen::Command {
+        text,
+        failed: f,
+        output,
+    }) = entry
+    {
+        *f = failed;
+        let keep = if text.contains("gh ") {
+            MAX_OUTPUT
+        } else if failed {
+            300
+        } else {
+            0
+        };
+        *output = result.chars().take(keep).collect();
     }
 }
 
@@ -749,6 +820,85 @@ mod tests {
         assert_eq!(r.tools, 4);
         assert_eq!(r.started_at, 1796414131000);
         assert_eq!(r.ended_at, 1796414152000);
+    }
+
+    #[test]
+    fn a_run_keeps_what_its_gh_commands_and_starts_show() {
+        // Claude Code's shapes: a tool result is a string or a list of text
+        // items, and an error carries `is_error`.
+        let out = |at: &str, id: &str, error: bool, content: Value| {
+            serde_json::json!({"type":"user","timestamp":at,"message":{"role":"user",
+                "content":[{"type":"tool_result","tool_use_id":id,"is_error":error,"content":content}]}})
+            .to_string()
+        };
+        let lines = vec![
+            user(
+                "2026-12-04T10:00:00Z",
+                "[clash keeper call · schedule · Fri 10:00]\nGo.",
+            ),
+            tool(
+                "2026-12-04T10:00:01Z",
+                "t1",
+                "Bash",
+                serde_json::json!({
+                "command":"gh search prs --review-requested=@me --json number,title,repository,url"}),
+            ),
+            out(
+                "2026-12-04T10:00:02Z",
+                "t1",
+                false,
+                serde_json::json!([{"type":"text","text":
+                "[{\"number\":412,\"title\":\"Rate-limit the export endpoint\",\"repository\":{\"nameWithOwner\":\"acme/api\"},\"url\":\"https://github.com/acme/api/pull/412\"}]"}]),
+            ),
+            tool(
+                "2026-12-04T10:00:03Z",
+                "t2",
+                "Write",
+                serde_json::json!({
+                "file_path": format!("{HOME}/outbox/start/api-412.json"),
+                "content":"{\"cwd\":\"/u/work\",\"name\":\"Review api#412\",\"skill\":\"clash-pr-review\",\"prompt\":\"https://github.com/acme/api/pull/412\"}"}),
+            ),
+            out("2026-12-04T10:00:04Z", "t2", false, serde_json::json!("ok")),
+            tool(
+                "2026-12-04T10:00:05Z",
+                "t3",
+                "Bash",
+                serde_json::json!({
+                "command":"gh pr comment 9 --repo acme/web --body hello"}),
+            ),
+            out(
+                "2026-12-04T10:00:06Z",
+                "t3",
+                true,
+                serde_json::json!("GraphQL: Resource not accessible\nmore"),
+            ),
+            say("2026-12-04T10:00:07Z", "Started one review.", "end_turn"),
+        ];
+        let runs = parse(&lines);
+        let found: Vec<String> = runs[0]
+            .found
+            .iter()
+            .map(|r| {
+                format!(
+                    "{} {} [{}] {}{}",
+                    r.did, r.reference, r.outcome, r.title, r.summary
+                )
+            })
+            .collect();
+        assert_eq!(
+            found,
+            [
+                "started a review of acme/api#412 [ok] Rate-limit the export endpoint",
+                "tried acme/web#9 [failed] comment failed: GraphQL: Resource not accessible",
+            ]
+        );
+        assert_eq!(
+            (
+                runs[0].found[0].session.as_str(),
+                runs[0].found[0].start.as_str()
+            ),
+            ("Review api#412", "api-412")
+        );
     }
 
     #[test]

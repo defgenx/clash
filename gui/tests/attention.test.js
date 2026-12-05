@@ -416,3 +416,34 @@ test("a keeper or the Insights analyst at its prompt waits on nobody; its approv
   assert.equal(rows({ id: "k", keeper: "ci", status: "Errored", is_running: false })[0].band, A.BAND.errored);
   assert.equal(rows({ id: "s", status: "Waiting", is_running: true })[0].band, A.BAND.waiting, "your own sessions still do");
 });
+
+test("a keeper's results that need you are one row; a result whose session has a row is told there", () => {
+  const A = require("../dist/attention.js");
+  const keepers = [
+    {
+      id: "rr",
+      name: "Review requests",
+      items: [
+        { text: "started a review of o/r#2 — waiting for your answer", failed: false, sessionId: "s2", about: "o/r#2", at: 50 },
+        { text: "tried o/r#3 — no checkout", failed: true, sessionId: "", about: "o/r#3", at: 40 },
+      ],
+    },
+  ];
+  const sessions = [{ id: "s2", name: "Review r#2", started_by: "keeper:rr", status: "Prompting", is_running: true }];
+  const rows = A.attentionRows({ sessions, workflows: [], keepers });
+  const keeper = rows.find((r) => r.kind === "keeper");
+  assert.deepEqual([keeper.key, keeper.keeperId, keeper.status, keeper.band, keeper.since], ["keeper:rr", "rr", "failed", A.BAND.errored, 40]);
+  assert.deepEqual(keeper.reasons, ["tried o/r#3 — no checkout"], "the blocked session is not told twice");
+  const session = rows.find((r) => r.kind === "session");
+  assert.ok(session.context.startsWith("Review requests started it for o/r#2"), session.context);
+  assert.deepEqual(A.rowActions(keeper), [], "its one action is opening the keeper");
+  // Every result is covered by a session row: no keeper row at all.
+  const only = A.attentionRows({ sessions, workflows: [], keepers: [{ ...keepers[0], items: [keepers[0].items[0]] }] });
+  assert.ok(!only.some((r) => r.kind === "keeper"));
+  // With no session listed, the keeper row carries both, and needs-you ranks as a decision.
+  const alone = A.attentionRows({ sessions: [], workflows: [], keepers: [{ ...keepers[0], items: [keepers[0].items[0]] }] });
+  assert.deepEqual([alone[0].status, alone[0].band], ["needs you", A.BAND.decision]);
+  // A changed result brings a snoozed row back.
+  const again = A.attentionRows({ sessions: [], workflows: [], keepers: [{ ...keepers[0], items: [{ ...keepers[0].items[1], text: "tried o/r#3 — still no checkout" }] }] });
+  assert.notEqual(A.rowSignature(keeper), A.rowSignature(again[0]));
+});

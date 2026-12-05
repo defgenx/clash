@@ -175,9 +175,12 @@ an expand/collapse caret. The GUI renders the same tree
 
 Reach the Keepers view with `:keepers` (also `:keeper`). Each row is a
 [keeper](keepers.md): its state, wakes, calls today, next scheduled wake and
-what it is doing now or how its last run went. `Enter` opens its details:
+what it is doing now or what its last run did (`reviewed 3 PRs · 1 needs
+you`). `Enter` opens its details:
 its autonomy and what it becomes on its agent, who may call it, whether it
-may tell or start sessions, its latest run (steps, plan, answer), its wakes
+may tell or start sessions, **what it did** (one line per PR, issue or
+session of its newest runs: `✓` done, `!` needs you, `✗` failed, `◐` in
+progress), its latest run (steps, plan, answer), its wakes
 and recent calls. Keepers and teams a session proposed are listed after
 the keepers (state *proposed*); `Enter` shows one read-only — create it in
 the desktop app.

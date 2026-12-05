@@ -204,7 +204,9 @@
   /// One run as the page shows it: how it stands, what asked for it, what it
   /// is doing or how it ended, its steps (the current one marked), its plan,
   /// its answer or its error. `calls` are the view's, to name what woke it.
-  function keeperRunView(run, row, calls, now) {
+  /// `outcome` is the run's entry of `view.outcomes` (keeperOutcomeOf): a
+  /// run that is over reads as what it achieved.
+  function keeperRunView(run, row, calls, now, outcome) {
     const status = keeperRunStatus(run, row);
     const look = RUN_LOOK[status] || RUN_LOOK.stopped;
     const call = (calls || []).find((c) => c.id === run.callId) || null;
@@ -218,7 +220,9 @@
       ? current
         ? `${current.doing} ${current.what}`.trim()
         : "Starting…"
-      : status === "finished"
+      : outcome && outcome.line
+        ? outcome.line
+        : status === "finished"
         ? plainLine(run.answer) || "Finished without a word"
         : status === "failed"
           ? run.error || "It could not go on"
@@ -250,13 +254,136 @@
       files: run.files || [],
       started: run.started || [],
       tools: run.tools || 0,
+      results: ((outcome && outcome.results) || []).map(resultView),
+      reported: !!(outcome && outcome.reported),
+      summary: (outcome && outcome.summary) || "",
     };
   }
 
   /// The run a call started, with its standing, for the calls feed.
   function keeperCallRun(view, row, callId, now) {
     const run = ((view && view.runs) || []).find((r) => r.callId === callId);
-    return run ? keeperRunView(run, row, view.calls, now) : null;
+    return run ? keeperRunView(run, row, view.calls, now, keeperOutcomeOf(view, run)) : null;
+  }
+
+  // ── What a run did (docs/keepers.md → What a run did) ───────────
+  //
+  // `view.outcomes` is built by the backend (application::keeper_report):
+  // per run, the things it acted on and how each went. Every string in it
+  // is plain text — never set as markup.
+
+  const RESULT_KINDS = { pr: "⌥", issue: "◇", branch: "⑂", file: "▤", message: "✉", session: "▸", note: "·" };
+  const RESULT_LOOK = {
+    ok: { glyph: "✓", label: "done" },
+    attention: { glyph: "!", label: "needs you" },
+    failed: { glyph: "✗", label: "failed" },
+    working: { glyph: "◐", label: "in progress" },
+  };
+
+  /// The outcome of `run`: the one its start time names.
+  function keeperOutcomeOf(view, run) {
+    if (!run) return null;
+    return ((view && view.outcomes) || []).find((o) => o.startedAt === run.startedAt) || null;
+  }
+
+  /// One result as a card shows it. The detail line is how its session
+  /// stands when it has one — that is the news — else the keeper's words.
+  function resultView(r) {
+    const look = RESULT_LOOK[r.outcome] || RESULT_LOOK.ok;
+    return {
+      kind: r.kind || "note",
+      kindGlyph: RESULT_KINDS[r.kind] || RESULT_KINDS.note,
+      ref: r.ref || "",
+      title: r.title || "",
+      url: /^https?:\/\//.test(r.url || "") ? r.url : "",
+      did: r.did || "",
+      outcome: RESULT_LOOK[r.outcome] ? r.outcome : "ok",
+      glyph: look.glyph,
+      badge: look.label,
+      summary: r.summary || "",
+      session: r.session || "",
+      sessionId: r.sessionId || "",
+      sessionLine: r.sessionLine || "",
+      links: (r.links || []).filter((l) => /^https?:\/\//.test(l.url || "")),
+    };
+  }
+
+  const needsYou = (r) => r.outcome === "attention" || r.outcome === "failed";
+  /// How long a result that needs you keeps saying so.
+  const NEEDS_MS = 24 * 3600 * 1000;
+
+  /// The results that need you now: per thing, only what its newest run
+  /// says (a PR that failed at 9 and was reviewed at 10 needs nothing).
+  function keeperNeeds(view, now) {
+    const seen = new Set();
+    const out = [];
+    for (const o of (view && view.outcomes) || []) {
+      for (const r of o.results || []) {
+        const key = `${r.kind}:${r.ref || r.title}`;
+        if (seen.has(key)) continue;
+        seen.add(key);
+        if (needsYou(r) && now - o.at < NEEDS_MS) out.push({ ...resultView(r), at: o.at, callId: o.callId });
+      }
+    }
+    return out;
+  }
+
+  /// A run's line without its "· 2 need you" part, for a place that shows
+  /// that count beside it.
+  function withoutNeeds(line) {
+    return String(line || "").replace(/ · \d+ needs? you/, "");
+  }
+
+  /// The calls feed's filter: every call, or only the runs with something
+  /// that needs you (and, inside them, only those results).
+  function keeperFeedView(view, row, now, filter) {
+    const rows = [];
+    for (const c of (view && view.calls) || []) {
+      const run = (view.runs || []).find((r) => r.callId === c.id) || null;
+      const outcome = run ? keeperOutcomeOf(view, run) : (view.outcomes || []).find((o) => o.callId === c.id && !o.startedAt) || null;
+      const results = ((outcome && outcome.results) || []).map(resultView);
+      rows.push({
+        id: c.id,
+        ...callLine(c, now),
+        run: run ? keeperRunView(run, row, view.calls, now, outcome) : null,
+        line: outcome ? outcome.line : "",
+        results,
+        needs: results.filter(needsYou).length,
+      });
+    }
+    const needing = rows.filter((r) => r.needs);
+    return {
+      filter: filter === "needs" && needing.length ? "needs" : "all",
+      rows: filter === "needs" && needing.length ? needing.map((r) => ({ ...r, results: r.results.filter(needsYou) })) : rows,
+      counts: { all: rows.length, needs: needing.reduce((n, r) => n + r.needs, 0) },
+    };
+  }
+
+  /// What each session the keeper started was for: session id → the newest
+  /// result naming it.
+  function keeperStartedFor(view) {
+    const out = {};
+    for (const o of (view && view.outcomes) || [])
+      for (const r of o.results || []) if (r.sessionId && !out[r.sessionId]) out[r.sessionId] = resultView(r);
+    return out;
+  }
+
+  /// The inbox's keeper rows: one per keeper with results that need you.
+  function keeperInboxRows(views, now) {
+    const out = [];
+    for (const v of views || []) {
+      const needs = keeperNeeds(v, now);
+      if (!needs.length) continue;
+      const text = (r) => `${`${r.did} ${r.ref || r.title}`.trim()}${r.sessionLine || r.summary ? ` — ${r.sessionLine || r.summary}` : ""}`;
+      out.push({
+        id: v.keeper.id,
+        name: v.keeper.name,
+        // `sessionId`: a result whose session has an inbox row of its own
+        // is told there (attention.js), with `about` as its context.
+        items: needs.map((r) => ({ text: text(r), failed: r.outcome === "failed", sessionId: r.sessionId, about: r.ref || r.title, at: r.at })),
+      });
+    }
+    return out;
   }
 
   /// The keeper's session row: the running one first, else any.
@@ -348,7 +475,8 @@
       propose: !!k.propose,
       calls: (view.calls || []).map((c) => ({ id: c.id, ...callLine(c, now) })),
       pending: (view.calls || []).filter((c) => c.state === "pending").length,
-      run: keeperLatestRun(view) ? keeperRunView(keeperLatestRun(view), row, view.calls, now) : null,
+      run: keeperLatestRun(view) ? keeperRunView(keeperLatestRun(view), row, view.calls, now, keeperOutcomeOf(view, keeperLatestRun(view))) : null,
+      needs: keeperNeeds(view, now),
     };
   }
 
@@ -707,15 +835,30 @@
     const card = keeperCard(view, sessions, settings, now);
     const bits = [];
     const run = card.run;
+    // What its last run achieved, when it has results to name; else how it ended.
+    const did = run && run.status !== "working" && run.results.length ? run.line : "";
+    const needs = card.needs.length;
     if (card.pending) bits.push(`${card.pending} waiting`);
     if (card.state.id === "blocked") bits.push("needs you");
     else if (card.state.id === "working" && run && run.status === "working") bits.push(run.line);
+    else if (did) bits.push(`${did} · ${ago(run.endedAt, now)}`);
     else if (run && ["finished", "failed", "stopped"].includes(card.state.id))
       bits.push(run.status === "failed" ? `failed: ${run.error}` : `${run.label.toLowerCase()} ${ago(run.endedAt, now)}`);
+    // Results of earlier runs still waiting for you.
+    if (needs && !/needs? you|failed/.test(bits.join(" "))) bits.push(`${needs} need${needs === 1 ? "s" : ""} you`);
     const nw = nextWake(view, now);
     if (nw && !bits.length) bits.push(`next ${nw}`);
     if (!bits.length && run && card.state.id === "asleep") bits.push(`last run ${run.label.toLowerCase()} ${ago(run.endedAt, now)}`);
-    return { id: card.id, name: card.name, state: card.state, orb: keeperOrb(card.state), sub: bits.join(" · ") || card.state.label, agent: card.agent, rowId: card.rowId };
+    return {
+      id: card.id,
+      name: card.name,
+      state: card.state,
+      orb: keeperOrb(card.state),
+      sub: bits.join(" · ") || card.state.label,
+      needs,
+      agent: card.agent,
+      rowId: card.rowId,
+    };
   }
 
   /// Sessions keeper `id` started (`started_by: keeper:<id>`), running first.
@@ -882,7 +1025,7 @@
         {
           on: { kind: "every", minutes: 30 },
           prompt:
-            "Find the pull requests waiting on my review: `gh search prs --review-requested=@me --state=open --json url,title,repository,isDraft` (skip drafts), plus any Slack message or thread asking me to review a PR if you have Slack tools. Skip every PR your notebook already lists. For each new one, measure it with `gh pr view <url> --json additions,deletions,changedFiles`: Depth deep when it is large (800 or more changed lines, or 25 or more files), standard otherwise. Start one session per PR: write outbox/start/<repo>-<number>.json as `{\"cwd\": \"<absolute path of that repository's checkout inside your working folder>\", \"name\": \"Review <repo>#<number>\", \"skill\": \"clash-pr-review\", \"prompt\": \"<url> Depth: <depth>. Interactive: yes. Post nothing to the PR until I confirm.\"}` — the skill field is what makes the session run the skill; never fold it into the prompt. Record each PR in your notebook so it is never started twice; when you cannot find its checkout, say so in one line instead. If nothing new is waiting, stay quiet.",
+            "Find the pull requests waiting on my review: `gh search prs --review-requested=@me --state=open --json url,title,repository,isDraft` (skip drafts), plus any Slack message or thread asking me to review a PR if you have Slack tools. Skip every PR your notebook already lists. For each new one, measure it with `gh pr view <url> --json additions,deletions,changedFiles`: Depth deep when it is large (800 or more changed lines, or 25 or more files), standard otherwise. Start one session per PR: write outbox/start/<repo>-<number>.json as `{\"cwd\": \"<absolute path of that repository's checkout inside your working folder>\", \"name\": \"Review <repo>#<number>\", \"skill\": \"clash-pr-review\", \"prompt\": \"<url> Depth: <depth>. Interactive: yes. Post nothing to the PR until I confirm.\"}` — the skill field is what makes the session run the skill; never fold it into the prompt. Record each PR in your notebook so it is never started twice. In your report, list one result per PR: `did` \"started a review of\" with `session` set to the session's name, or `outcome` \"failed\" with the reason when you cannot find its checkout. If nothing new is waiting, stay quiet and report an empty list.",
         },
       ],
     },
@@ -1084,6 +1227,13 @@
     keeperState,
     keeperLatestRun,
     keeperRunStatus,
+    keeperOutcomeOf,
+    resultView,
+    keeperNeeds,
+    keeperFeedView,
+    keeperStartedFor,
+    keeperInboxRows,
+    withoutNeeds,
     keeperRunView,
     keeperCallRun,
     runDuration,

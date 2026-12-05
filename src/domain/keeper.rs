@@ -335,4 +335,7 @@ pub struct KeeperView {
     /// What its latest prompts led to, oldest first, each with the call that
     /// started it (`application::activity`).
     pub runs: Vec<crate::domain::activity::Run>,
+    /// What those runs achieved, newest first
+    /// (`application::keeper_report`).
+    pub outcomes: Vec<crate::domain::activity::Outcome>,
 }

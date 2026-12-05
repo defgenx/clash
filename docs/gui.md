@@ -464,7 +464,10 @@ has waited:
 2. workflow agents that died mid-round;
 3. errored sessions;
 4. workflow items parked on a decision, or with a change round recorded and
-   not launched (never one a check run is working, nor a finished item);
+   not launched (never one a check run is working, nor a finished item); a
+   keeper whose results need you — one row per keeper, among the errors (3)
+   when one of them failed
+   ([keepers.md → What a run did](keepers.md#what-a-run-did));
 5. workflow items whose open PR fails CI;
 6. PRs with open review threads;
 7. sessions waiting for your next message (not a keeper or the Insights
@@ -541,22 +544,30 @@ Keepers live in the sidebar's **KEEPERS** section, beside WORKFLOWS: sessions
 with a charter that clash wakes on a schedule, on one of its own signals or
 when you call them, and stashes again once idle. Each row's orb says how the
 keeper stands (*finished* or *failed* once a run ends, never just idle) and
-its second line what it is doing right now, how its last run went, or what
-comes next; the badge counts keepers, or
+its second line what it is doing right now, what its last run did (`reviewed
+3 PRs · 1 needs you`), or what comes next, with a count of the results that
+wait for you; the badge counts keepers, or
 those waiting for you when any are, and a right-click offers call, open session, pause, edit and
 remove. **＋** makes a keeper (from blank or a starting point); **⊞** opens the
 overview, a tile per keeper. The on/off switch, the daily call limit and the
 idle sleep are in *Settings → Keepers*, which the overview's **Settings…**
 (**Turn on…** while keepers are off) opens.
 
-A keeper's page (its row or tile) shows the keeper and its actions, its
-**run panel** — what woke it and what it was asked, the step it is on and
+A keeper's page (its row or tile) shows the keeper and its actions with one
+line saying what it is doing or what its last run did (and **n need you**),
+its **run panel** — what woke it and what it was asked, **what it did** as
+one card per PR, issue or session (a chip that opens the PR, a badge *done /
+needs you / failed / in progress*, a line saying why, the session started
+for it one click away), the step it is on and
 every step so far (the current one pulsing, a failed one in red), its plan
-ticking off, then its answer or its error and what to do about it, and the
+ticking off, then its answer or its error and what to do about it (**↻ Run
+again** on a failed run), and the
 sessions it started — refreshed every 2 s while it works; its
 **wiring** (what wakes it → the keeper → where its work goes, each wake with a
-switch and an edit button), the next 24 hours as one lane per wake, its calls (each with how its run
-went; a click shows that run),
+switch and an edit button), the next 24 hours as one lane per wake, its calls (each with what its run
+did, one line per result; a click shows that run; **Needs you** filters to
+what waits for you), the sessions it started (what each is for and how it
+stands),
 its charter and notebook (edited in place) and the workflow items it
 proposed. A keeper with a webhook wake has **Copy address** / **Copy secret**
 / **Rotate**. The editor opens on one sentence saying what the keeper will do,
@@ -566,7 +577,9 @@ chosen agent: installed agents, the models clash knows for it, clash's
 and the [skills](keepers.md#skills) that agent has, a template's likely ones
 suggested first. Each wake says in one line when it fires.
 Keeper sessions are reached through their keeper, never listed under
-UNASSIGNED. A keeper or team a session **proposed** sits at the top of
+UNASSIGNED; they and the sessions keepers start live in a **Keepers**
+workspace of their own (`keepers.workspace`,
+[keepers.md → Using keepers](keepers.md#using-keepers)). A keeper or team a session **proposed** sits at the top of
 KEEPERS or TEAMS (and in the inbox): a click opens its editor pre-filled under
 a banner saying who proposed it and why, with the keeper's charter in a field
 of its own; **Create** makes it, **Decline…** drops it. From a workflow item, **◉ Keepers…** asks a keeper about the item
@@ -600,10 +613,17 @@ blank, or by **Adopt…** from a project's existing agent files.
 - **Start team…** picks the preset, the prompt (editable before it is sent)
   and the folder, and says what the team costs (about one session per role
   plus the lead). The lead opens like any session.
-- **The team tab** (a lead's row menu, or its Inspector card) shows the
-  teammates with their state (lead, working, idle, joined), the tasks by
+- **The team tab** (a lead's row menu, or its Inspector card) opens on one
+  sentence saying where the team stands (*Working: 2 of 3 teammates, 1 of 5
+  tasks done*, *One teammate waits for you*, *Stalled…*, *Finished…*), then
+  the teammates with their state (lead, working, idle, joined, **needs you**)
+  and what each is on (*Writing the PDF export · #3*, *next: #4 … (waits on
+  #2)*, *finished #1 …*), the tasks by
   state and the message timeline, refreshed every 2 s while open. What the
-  lead waits on you for is a note on top, and a row in the inbox.
+  lead waits on you for is a note on top, and a row in the inbox. **Stop
+  team…** stashes the lead after the guard's question.
+- **A running team's row** on the page says what it waits on you for and
+  offers **Answer in the terminal**, **Open team** and **Stop…**.
 - A lead's row and tab carry its live teammate count, and its Inspector has a
   **Team** card. Reloading, stashing, killing, taking over or closing a lead
   with live teammates asks first, because they do not come back.
@@ -624,7 +644,12 @@ The page shows the analysis's summary of how you work, its status with
 **Analyze now**, **Open session** (attaches to a running analysis's session,
 or reopens a finished one's to ask about it — never starts an analyst, and
 disabled while a terminal elsewhere holds the run) and, while one runs,
-**End run** (asks first, then stops it, recorded as *ended by you*), and a
+**End run** (asks first, then stops it, recorded as *ended by you*). An
+analysis held at a permission prompt says *waits for your answer*; a failed
+one says why in a note with **Try again** and **See what the agent did**,
+and turns the bulb red. Under the suggestions, **History** (folded) lists
+each past analysis — what it found or why it failed, with its session when
+it is still listed — and what you decided on each suggestion. Above it, a
 card per suggestion, grouped by confidence: what it
 is, why, how often it was seen, what it would save, and the examples behind
 it. Each card's main action does the thing: **Start planning** (a workflow

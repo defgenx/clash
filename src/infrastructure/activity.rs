@@ -69,6 +69,44 @@ pub fn keeper_runs(dirs: &TranscriptDirs, keeper: &Keeper, home: &str, calls: &[
     runs
 }
 
+/// The latest run of each session a keeper started, by session id — how a
+/// result's session went. A session whose transcript is gone has none.
+pub fn started_runs(
+    dirs: &TranscriptDirs,
+    keeper: &Keeper,
+    started: &[crate::domain::keeper::StartedSession],
+) -> std::collections::BTreeMap<String, Run> {
+    let mut out = std::collections::BTreeMap::new();
+    if started.is_empty() {
+        return out;
+    }
+    let reg = registry::load();
+    let user = dirs.user.to_string_lossy();
+    for st in started {
+        let ids = registry::session_aliases(&reg, &st.sid);
+        let entry = reg
+            .iter()
+            .find(|(k, e)| ids.contains(k) || ids.contains(&e.claude_session_id))
+            .map(|(_, e)| e);
+        // A team's lead is Claude Code whatever the keeper runs on.
+        let agent = entry.map_or(AgentKind::parse(&keeper.agent), |e| e.agent);
+        let cwd = entry.map_or("", |e| e.cwd.as_str());
+        let roots = Roots {
+            home: "",
+            cwd,
+            user: &user,
+        };
+        let latest = transcripts(dirs, agent, cwd, &ids)
+            .iter()
+            .flat_map(|p| parsed(p, &roots))
+            .max_by_key(|r| r.started_at);
+        if let Some(run) = latest {
+            out.insert(st.sid.clone(), run);
+        }
+    }
+    out
+}
+
 /// Every transcript file the ids have: Claude Code's under the cwd's project
 /// folder (else any project folder), OMP's by its file name.
 fn transcripts(dirs: &TranscriptDirs, agent: AgentKind, cwd: &str, ids: &[String]) -> Vec<PathBuf> {

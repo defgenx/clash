@@ -313,6 +313,7 @@ pub struct Keepers {
     pub enabled: bool,
     pub daily_calls: u32,
     pub sleep_after: u32,
+    pub workspace: bool,
 }
 
 impl Default for Keepers {
@@ -321,6 +322,7 @@ impl Default for Keepers {
             enabled: default_bool("keepers.enabled"),
             daily_calls: default_int("keepers.daily_calls") as u32,
             sleep_after: default_int("keepers.sleep_after") as u32,
+            workspace: default_bool("keepers.workspace"),
         }
     }
 }

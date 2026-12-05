@@ -5,7 +5,7 @@
 
 use std::path::{Path, PathBuf};
 
-use crate::application::keeper;
+use crate::application::{keeper, keeper_report};
 use crate::domain::keeper::{Call, Keeper, KeeperPrivate, KeeperState};
 use crate::infrastructure::config::Config;
 use crate::infrastructure::fs::atomic::write_atomic;
@@ -337,6 +337,73 @@ pub fn refuse_entry(root: &Path, id: &str, entry: &OutboxEntry, why: &str) {
     archive(root, id, entry, "failed");
 }
 
+/// Reports kept in `outbox/report/` (the newest).
+const KEEP_REPORTS: usize = 80;
+
+/// The keeper's reports, `outbox/report/<call id>.json`: call id → (when
+/// it last changed, its text). Larger than a report may be, or unreadable:
+/// left out.
+pub fn reports(root: &Path, id: &str) -> std::collections::BTreeMap<String, (i64, String)> {
+    let mut out = std::collections::BTreeMap::new();
+    let Ok(rd) = std::fs::read_dir(outbox(root, id).join("report")) else {
+        return out;
+    };
+    for e in rd.flatten() {
+        let path = e.path();
+        let Ok(meta) = std::fs::symlink_metadata(&path) else {
+            continue;
+        };
+        let json = path.extension().and_then(|x| x.to_str()) == Some("json");
+        if !meta.is_file() || !json || meta.len() > keeper_report::MAX_REPORT_BYTES {
+            continue;
+        }
+        let at = meta
+            .modified()
+            .ok()
+            .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+            .map_or(0, |t| t.as_millis() as i64);
+        let (Some(stem), Ok(text)) = (path.file_stem(), std::fs::read_to_string(&path)) else {
+            continue;
+        };
+        out.insert(stem.to_string_lossy().into_owned(), (at, text));
+    }
+    out
+}
+
+/// Drop all but the newest [`KEEP_REPORTS`] reports.
+pub fn prune_reports(root: &Path, id: &str) {
+    let Ok(rd) = std::fs::read_dir(outbox(root, id).join("report")) else {
+        return;
+    };
+    let mut files: Vec<(std::time::SystemTime, PathBuf)> = rd
+        .flatten()
+        .filter_map(|e| Some((e.metadata().ok()?.modified().ok()?, e.path())))
+        .collect();
+    if files.len() > KEEP_REPORTS {
+        files.sort();
+        for (_, p) in &files[..files.len() - KEEP_REPORTS] {
+            let _ = std::fs::remove_file(p);
+        }
+    }
+}
+
+/// Start requests clash refused and why: `outbox/start/<name>.refused.txt`.
+pub fn start_refusals(root: &Path, id: &str) -> std::collections::BTreeMap<String, String> {
+    let mut out = std::collections::BTreeMap::new();
+    let Ok(rd) = std::fs::read_dir(outbox(root, id).join("start")) else {
+        return out;
+    };
+    for e in rd.flatten() {
+        let name = e.file_name().to_string_lossy().into_owned();
+        if let Some(stem) = name.strip_suffix(".refused.txt") {
+            if let Ok(why) = std::fs::read_to_string(e.path()) {
+                out.insert(stem.to_string(), why);
+            }
+        }
+    }
+    out
+}
+
 /// Delete `*.refused.txt` notes in `dir` older than `ttl_ms`.
 pub fn expire_refusals(dir: &Path, now: i64, ttl_ms: i64) {
     let Ok(rd) = std::fs::read_dir(dir) else {
@@ -537,6 +604,37 @@ pub fn archive(root: &Path, id: &str, entry: &OutboxEntry, folder: &str) {
 mod tests {
     use super::*;
     use crate::domain::keeper::CallState;
+
+    #[test]
+    fn reports_and_start_refusals_are_read_from_the_outbox_and_bounded() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        assert!(reports(root, "ci").is_empty(), "no outbox yet");
+        let dir = outbox(root, "ci").join("report");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("c1.json"), r#"{"summary":"ok"}"#).unwrap();
+        std::fs::write(dir.join("notes.txt"), "not a report").unwrap();
+        let big = "x".repeat(keeper_report::MAX_REPORT_BYTES as usize + 1);
+        std::fs::write(dir.join("big.json"), big).unwrap();
+        let got = reports(root, "ci");
+        assert_eq!(got.keys().collect::<Vec<_>>(), ["c1"]);
+        assert_eq!(got["c1"].1, r#"{"summary":"ok"}"#);
+        assert!(got["c1"].0 > 0, "its time is the file's");
+
+        for i in 0..KEEP_REPORTS + 5 {
+            std::fs::write(dir.join(format!("n{i}.json")), "{}").unwrap();
+        }
+        prune_reports(root, "ci");
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), KEEP_REPORTS);
+
+        let start = outbox(root, "ci").join("start");
+        std::fs::create_dir_all(&start).unwrap();
+        std::fs::write(start.join("api-1.refused.txt"), "over today's limit").unwrap();
+        std::fs::write(start.join("api-2.json"), "{}").unwrap();
+        let refused = start_refusals(root, "ci");
+        assert_eq!(refused.len(), 1);
+        assert_eq!(refused["api-1"], "over today's limit");
+    }
 
     #[test]
     fn a_keeper_round_trips_with_its_files() {
