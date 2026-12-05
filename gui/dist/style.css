@@ -471,6 +471,7 @@ body.ws-dragging, body.ws-dragging * { cursor: grabbing !important; user-select:
   justify-content: center;
   background: none;
   border: none;
+  padding: 0;
   color: var(--fg-dim);
   cursor: pointer;
   width: 22px;

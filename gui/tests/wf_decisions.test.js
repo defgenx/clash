@@ -214,6 +214,17 @@ test("every button is styled, even one nobody gave a class", () => {
   assert.match(css, /:where\(button\[class="primary"\], button\[class="primary busy"\]\) \{[^}]*var\(--accent\)/);
 });
 
+test("a rule that sizes a classless button also sets its padding", () => {
+  // The baseline pads a classless button 4px 10px: a fixed width that keeps it squeezes the icon to nothing.
+  const css = fs.readFileSync(path.join(__dirname, "..", "dist", "style.css"), "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
+  const bad = [];
+  for (const [, sel, body] of css.matchAll(/([^{}]+)\{([^{}]*)\}/g)) {
+    const bare = sel.split(",").map((s) => s.trim()).filter((s) => !s.startsWith(":where") && /(^|[\s>+~])button(:[\w-]+(\([^)]*\))?)*$/.test(s));
+    if (bare.length && /(^|[;\s])(width|height)\s*:/.test(body) && !/(^|[;\s])padding\s*:/.test(body)) bad.push(sel.trim());
+  }
+  assert.deepEqual(bad, []);
+});
+
 test("a busy click gives a classless button back exactly as it was, even when it fails", async () => {
   const src = fs.readFileSync(path.join(__dirname, "..", "dist", "app.js"), "utf8");
   const fn = (name) => src.slice(src.indexOf(`function ${name}(`) - (name === "busyButton" ? 6 : 0)).split("\n}\n")[0] + "\n}";
