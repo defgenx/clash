@@ -124,7 +124,8 @@
   .r-badge:empty, .r-badge.zero { display: none; }
 
   /* Pull to refresh: the arrow follows the finger (.pulling: no easing), lights
-     up past the threshold (.ready), spins while polling, then eases away. */
+     up past the threshold (.ready), spins on from where the pull left it while
+     polling (whole turns: remote.js ptrEnd), then eases away. */
   .r-ptr {
     position: absolute; left: 50%; top: calc(48px + env(safe-area-inset-top)); z-index: 5; width: 34px; height: 34px; margin-left: -17px;
     border-radius: 50%; border: 1px solid var(--border); background: var(--bg-raised); color: var(--accent); box-shadow: var(--shadow-soft);
@@ -134,8 +135,8 @@
   }
   .r-ptr.pulling { transition: background 0.15s, color 0.15s; }
   .r-ptr.ready { background: var(--accent); color: var(--on-accent); border-color: var(--accent); }
-  .r-ptr.spin { --ptr-o: 1; --ptr-y: 12px; --ptr-r: 0deg; animation: r-spin 0.7s linear infinite; }
-  @keyframes r-spin { from { rotate: 0deg; } to { rotate: 360deg; } }
+  .r-ptr.spin { --ptr-o: 1; --ptr-y: 12px; animation: r-spin 0.7s linear infinite; }
+  @keyframes r-spin { from { rotate: var(--ptr-r, 0deg); } to { rotate: calc(var(--ptr-r, 0deg) + 360deg); } }
 
   /* ── Buttons: the desktop's button look, finger-sized ── */
   .r-btn {

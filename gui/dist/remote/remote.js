@@ -3135,9 +3135,14 @@
     ptr.style.setProperty("--ptr-y", `${-44 + Math.min(d, PTR_AT * 1.4) * 0.9}px`);
     ptr.style.setProperty("--ptr-r", `${k * 270}deg`);
   };
-  const ptrRelease = () => {
+  // One turn of `r-spin` (index.html): a spin stops on a whole turn, so it
+  // ends at the angle it started from and never jumps.
+  const PTR_TURN_MS = 700;
+  // `keepAngle`: the spin goes on from the pull's angle; it is cleared once
+  // the arrow has faded, or it would turn back on its way out.
+  const ptrRelease = (keepAngle) => {
     ptr.classList.remove("pulling", "ready");
-    for (const v of ["--ptr-o", "--ptr-y", "--ptr-r"]) ptr.style.removeProperty(v);
+    for (const v of keepAngle ? ["--ptr-o", "--ptr-y"] : ["--ptr-o", "--ptr-y", "--ptr-r"]) ptr.style.removeProperty(v);
   };
   viewEl.addEventListener(
     "touchstart",
@@ -3184,7 +3189,7 @@
     if (!pull) return;
     const fire = e.type === "touchend" && pull.d >= PTR_AT;
     pull = null;
-    ptrRelease();
+    ptrRelease(fire);
     if (!fire) return;
     refreshing = true;
     ptr.classList.add("spin");
@@ -3195,10 +3200,15 @@
     } catch (err) {
       console.warn("refresh failed", err);
     }
-    // Long enough to be seen: a local poll answers in a frame.
-    await sleep(Math.max(0, 550 - (performance.now() - t0)));
+    // At least one whole turn, so it is seen (a local poll answers in a
+    // frame), and only whole turns.
+    const turns = Math.max(1, Math.ceil((performance.now() - t0) / PTR_TURN_MS));
+    await sleep(Math.max(0, t0 + turns * PTR_TURN_MS - performance.now()));
     ptr.classList.remove("spin");
     refreshing = false;
+    setTimeout(() => {
+      if (!pull) ptr.style.removeProperty("--ptr-r");
+    }, 320);
   };
   viewEl.addEventListener("touchend", ptrEnd);
   viewEl.addEventListener("touchcancel", ptrEnd);
