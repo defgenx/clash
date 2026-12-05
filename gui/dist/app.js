@@ -27155,6 +27155,8 @@ function renderSsh(view) {
   put("set-ssh-path", view.pathSetting);
   $("set-ssh-path").placeholder = view.found && !view.pathSetting ? view.found : "found on PATH";
   $("ssh-found").textContent = view.found ? `Empty: the first ssh on PATH (${view.found}).` : "No ssh was found: name its binary.";
+  $("set-ssh-password").placeholder = view.passwordSet ? "•••••• (saved — type a new one to replace it)" : "none: your ssh keys";
+  $("set-ssh-password-forget").hidden = !view.passwordSet;
   $("set-ssh-on").checked = !!view.on;
   $("ssh-on-hint").textContent = view.on ? sshHeadline(view) : "clash keeps an ssh tunnel to it while the remote page is on, and reconnects when it drops.";
   const setup = view.setup === "manual" ? "manual" : "auto";
@@ -27346,6 +27348,19 @@ $("set-ssh-domain").addEventListener("change", async () => {
   await setSsh({ domain: $("set-ssh-domain").value });
   if (sshView && sshView.host && sshView.domain) sshCheck();
 });
+// Write-only: the backend says whether one is saved, never what it is.
+$("set-ssh-password").addEventListener("change", async () => {
+  const el = $("set-ssh-password");
+  const password = el.value;
+  el.value = "";
+  if (!password) return;
+  await setSsh({ password });
+  if (sshView && sshView.host) sshCheck();
+});
+$("set-ssh-password-forget").onclick = async () => {
+  if (!(await uiConfirm("Forget the server's password? clash then logs in with your ssh keys only.", "Forget it"))) return;
+  await setSsh({ password: "" });
+};
 $("set-ssh-email").addEventListener("change", () => setSsh({ email: $("set-ssh-email").value }));
 $("set-ssh-path").addEventListener("change", () => setSsh({ path: $("set-ssh-path").value }));
 $("set-ssh-port").addEventListener("change", () => {

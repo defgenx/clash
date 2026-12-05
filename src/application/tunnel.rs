@@ -251,19 +251,50 @@ pub fn ssh_upstream(listening: &SocketAddr) -> Result<String, String> {
     }
 }
 
-/// The arguments clash runs ssh with: no shell, no prompt (`BatchMode`), a
+/// How clash logs in to the server.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SshLogin {
+    /// The user's own keys and agent, never a prompt (`BatchMode`).
+    Key,
+    /// A password clash saved, which ssh asks [`SSH_ASKPASS_SCRIPT`] for;
+    /// keys are still tried first.
+    Password,
+}
+
+impl SshLogin {
+    /// The `-o` options that log in this way. `BatchMode` would refuse the
+    /// askpass helper, and one prompt makes a wrong password fail at once.
+    pub fn options(self) -> &'static [&'static str] {
+        match self {
+            SshLogin::Key => &["BatchMode=yes"],
+            SshLogin::Password => &["NumberOfPasswordPrompts=1"],
+        }
+    }
+}
+
+/// The `SSH_ASKPASS` helper: answers a password prompt (argument 1) with
+/// the saved password file, and refuses every other question — a host key
+/// to accept, a key's passphrase — as `BatchMode` would. A refusal matters:
+/// ssh asks a yes/no question again until it gets yes or no.
+pub const SSH_ASKPASS_SCRIPT: &str = r#"#!/bin/sh
+case "$1" in
+  *assword*) exec cat -- "$CLASH_SSH_PASSWORD_FILE" ;;
+esac
+exit 1
+"#;
+
+/// The arguments clash runs ssh with: no shell, `login`'s options, a
 /// forward that must succeed, keep-alives that notice a dead link in ~45 s,
 /// and `-v` because ssh says nothing when a forward comes up otherwise. The
 /// server side binds its loopback only, so `GatewayPorts` is not needed.
-pub fn ssh_args(host: &str, remote_port: u16, upstream: &str) -> Vec<String> {
+pub fn ssh_args(host: &str, remote_port: u16, upstream: &str, login: SshLogin) -> Vec<String> {
     let mut args: Vec<String> = ["-N", "-v", "-T"].iter().map(|s| s.to_string()).collect();
-    for opt in [
-        "BatchMode=yes",
+    for opt in login.options().iter().copied().chain([
         "ExitOnForwardFailure=yes",
         "ServerAliveInterval=15",
         "ServerAliveCountMax=3",
         "ConnectTimeout=10",
-    ] {
+    ]) {
         args.push("-o".into());
         args.push(opt.into());
     }
@@ -292,7 +323,12 @@ pub struct SshFailure {
 /// has been up before, so a failure a laptop meets while it changes networks
 /// (no DNS, the server still holding the port of the dropped session) is
 /// retried rather than final.
-pub fn classify_ssh_exit(stderr: &[String], host: &str, was_online: bool) -> SshFailure {
+pub fn classify_ssh_exit(
+    stderr: &[String],
+    host: &str,
+    was_online: bool,
+    login: SshLogin,
+) -> SshFailure {
     let said: Vec<&str> = stderr
         .iter()
         .map(|l| l.trim())
@@ -306,13 +342,18 @@ pub fn classify_ssh_exit(stderr: &[String], host: &str, was_online: bool) -> Ssh
     };
     let fail = |fatal: bool, message: String| SshFailure { fatal, message };
     if has("permission denied") || has("too many authentication failures") {
-        return fail(
-            true,
-            format!(
+        let message = match login {
+            SshLogin::Key => format!(
                 "the server refused your key: `ssh {host}` must log in without a password \
-                 (load the key with ssh-add, or name it as IdentityFile in ~/.ssh/config)"
+                 (load the key with ssh-add, name it as IdentityFile in ~/.ssh/config, \
+                 or save the server's password)"
             ),
-        );
+            SshLogin::Password => format!(
+                "the server refused the saved password for `{host}`: save the right one, \
+                 or check the server allows password logins"
+            ),
+        };
+        return fail(true, message);
     }
     if has("host key verification failed") || has("remote host identification has changed") {
         return fail(
@@ -414,7 +455,8 @@ pub fn public_answer(http_code: u32, body: &str) -> Result<(), String> {
 /// What the checks found, as far as each was run (`None` = not checked yet).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct SshChecks {
-    /// The server answered over ssh without a prompt; `Err` says why not.
+    /// The server let clash log in (keys, or the saved password); `Err`
+    /// says why not.
     pub server: Option<Result<(), String>>,
     /// The proxy on the server serves this domain to the tunnel's port.
     pub proxy: Option<bool>,
@@ -466,7 +508,7 @@ pub fn ssh_setup_steps(
             "server",
             "Server reachable over ssh",
             "done",
-            format!("`ssh {host}` logs in without a prompt."),
+            format!("`ssh {host}` logs in on its own."),
             None,
         ),
         Some(Err(e)) => step(
@@ -975,8 +1017,25 @@ mod tests {
     }
 
     #[test]
+    fn a_saved_password_lifts_batch_mode_for_one_prompt() {
+        let args = ssh_args("me@vps", 7878, "127.0.0.1:7878", SshLogin::Password);
+        assert!(!args.iter().any(|a| a.starts_with("BatchMode")), "{args:?}");
+        assert!(args
+            .windows(2)
+            .any(|w| w == ["-o", "NumberOfPasswordPrompts=1"]));
+        let denied = vec!["me@vps: Permission denied (publickey,password).".to_string()];
+        let f = classify_ssh_exit(&denied, "me@vps", false, SshLogin::Password);
+        assert!(
+            f.fatal && f.message.contains("refused the saved password"),
+            "{f:?}"
+        );
+        let f = classify_ssh_exit(&denied, "me@vps", false, SshLogin::Key);
+        assert!(f.message.contains("save the server's password"), "{f:?}");
+    }
+
+    #[test]
     fn the_ssh_command_line_never_prompts_and_binds_loopback() {
-        let args = ssh_args("me@vps", 7878, "127.0.0.1:7878");
+        let args = ssh_args("me@vps", 7878, "127.0.0.1:7878", SshLogin::Key);
         for opt in [
             "BatchMode=yes",
             "ExitOnForwardFailure=yes",
@@ -1025,12 +1084,12 @@ mod tests {
         let denied = lines(
             "debug1: Next authentication method: publickey\nme@vps: Permission denied (publickey).",
         );
-        let f = classify_ssh_exit(&denied, "me@vps", true);
+        let f = classify_ssh_exit(&denied, "me@vps", true, SshLogin::Key);
         assert!(f.fatal && f.message.contains("refused your key"), "{f:?}");
         let key = lines("Host key verification failed.");
-        assert!(classify_ssh_exit(&key, "vps", true).fatal);
+        assert!(classify_ssh_exit(&key, "vps", true, SshLogin::Key).fatal);
         let option = lines("command-line: line 0: Bad configuration option: nope");
-        assert!(classify_ssh_exit(&option, "vps", false).fatal);
+        assert!(classify_ssh_exit(&option, "vps", false, SshLogin::Key).fatal);
     }
 
     #[test]
@@ -1038,19 +1097,22 @@ mod tests {
         let dns = lines(
             "ssh: Could not resolve hostname vps: nodename nor servname provided, or not known",
         );
-        assert!(classify_ssh_exit(&dns, "vps", false).fatal, "a wrong name");
         assert!(
-            !classify_ssh_exit(&dns, "vps", true).fatal,
+            classify_ssh_exit(&dns, "vps", false, SshLogin::Key).fatal,
+            "a wrong name"
+        );
+        assert!(
+            !classify_ssh_exit(&dns, "vps", true, SshLogin::Key).fatal,
             "a laptop offline"
         );
         let port = lines("Warning: remote port forwarding failed for listen port 7878");
-        let first = classify_ssh_exit(&port, "vps", false);
+        let first = classify_ssh_exit(&port, "vps", false, SshLogin::Key);
         assert!(
             first.fatal && first.message.contains("another tunnel"),
             "{first:?}"
         );
         assert!(
-            !classify_ssh_exit(&port, "vps", true).fatal,
+            !classify_ssh_exit(&port, "vps", true, SshLogin::Key).fatal,
             "the dropped session's port"
         );
         for transient in [
@@ -1060,11 +1122,16 @@ mod tests {
             "client_loop: send disconnect: Broken pipe",
             "Connection to vps closed by remote host.",
         ] {
-            let f = classify_ssh_exit(&lines(transient), "vps", false);
+            let f = classify_ssh_exit(&lines(transient), "vps", false, SshLogin::Key);
             assert!(!f.fatal, "{transient}");
             assert_eq!(f.message, transient);
         }
-        let silent = classify_ssh_exit(&lines("debug1: Exit status -1"), "vps", false);
+        let silent = classify_ssh_exit(
+            &lines("debug1: Exit status -1"),
+            "vps",
+            false,
+            SshLogin::Key,
+        );
         assert_eq!(
             (silent.fatal, silent.message.as_str()),
             (false, "ssh exited")

@@ -928,9 +928,15 @@
                   <div class="conn-head"></div>
                   <div class="conn-body setting-sub">
                     <div class="conn-guide"></div>
-                    <label class="setting-row" data-key="remote.ssh_host"><span class="setting-label">Your server</span><span class="setting-hint">user@host, or a name from your ~/.ssh/config. clash uses your own ssh keys and stores none.</span>
+                    <label class="setting-row" data-key="remote.ssh_host"><span class="setting-label">Your server</span><span class="setting-hint">user@host, or a name from your ~/.ssh/config. clash uses your own ssh keys, or the password below.</span>
                       <input id="set-ssh-host" type="text" placeholder="me@203.0.113.7  or  vps" autocomplete="off" spellcheck="false" />
                     </label>
+                    <div class="setting-row"><span class="setting-label">Password</span><span class="setting-hint">Only for a server that has no key of yours. Kept on this computer, readable by you alone, never shown again.</span>
+                      <span class="input-with-btn">
+                        <input id="set-ssh-password" type="password" placeholder="none: your ssh keys" autocomplete="off" spellcheck="false" />
+                        <button id="set-ssh-password-forget" class="act-btn" type="button" hidden>Forget</button>
+                      </span>
+                    </div>
                     <div class="setting-row"><span class="setting-label">Your domain</span><span class="setting-hint">A name you own, pointed at the server. It becomes the address in the pairing QR code.</span>
                       <input id="set-ssh-domain" type="text" placeholder="clash.example.com" autocomplete="off" spellcheck="false" />
                     </div>

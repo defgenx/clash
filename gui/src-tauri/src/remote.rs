@@ -258,24 +258,9 @@ fn new_token() -> std::io::Result<String> {
     Ok(core::encode_token(&bytes))
 }
 
-/// Write `body` 0600 through a temp file and a rename, so a reader never sees
-/// half of it — these files hold tokens.
+/// Write `body` owner-only, whole or not at all: these files hold tokens.
 fn write_private(path: &Path, body: &[u8]) -> Result<(), String> {
-    use std::os::unix::fs::OpenOptionsExt;
-    if let Some(dir) = path.parent() {
-        std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
-    }
-    let tmp = path.with_extension("tmp");
-    let _ = std::fs::remove_file(&tmp);
-    let mut f = std::fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .mode(0o600)
-        .open(&tmp)
-        .map_err(|e| e.to_string())?;
-    f.write_all(body).map_err(|e| e.to_string())?;
-    f.sync_all().map_err(|e| e.to_string())?;
-    std::fs::rename(&tmp, path).map_err(|e| e.to_string())
+    clash::infrastructure::fs::atomic::write_atomic_private(path, body).map_err(|e| e.to_string())
 }
 
 /// The paired devices on disk. A first run with the old single token adopts

@@ -456,8 +456,17 @@ turned on). Two fields:
 
 - **Your server**: what you would type after `ssh` — `user@host`, or a name
   from your `~/.ssh/config`. clash uses your own keys and agent and stores
-  none; a server that asks for a password cannot hold the tunnel (it runs
-  with `BatchMode`), so set up a key first.
+  none of them.
+- **Password** (optional): for a server that has no key of yours. It is
+  saved owner-only (0600) in clash's data folder as `remote-ssh-password`,
+  never shown again (**Forget** removes it), and goes on no command line
+  and in no environment variable. ssh asks for it through `SSH_ASKPASS`
+  (`SSH_ASKPASS_REQUIRE=force`): a helper clash writes beside it,
+  `remote-ssh-askpass`, answers a password prompt with the file and refuses
+  every other question — a new host key to accept, a key's passphrase — so
+  those still fail as they do without a password. Keys are tried first; one
+  password prompt (`NumberOfPasswordPrompts=1`), so a wrong one fails at
+  once. Without a saved password ssh runs with `BatchMode` and never asks.
 - **Your domain**: a name you own, pointed at the server
   (`clash.example.com`). It is stored as `remote.public_url`
   (`https://<domain>`), so it is what the pairing QR code shows.

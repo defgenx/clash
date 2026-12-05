@@ -11,7 +11,9 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use crate::application::tunnel::{classify_ssh_exit, ssh_line_is_online};
+use crate::application::tunnel::{
+    classify_ssh_exit, ssh_line_is_online, SshLogin, SSH_ASKPASS_SCRIPT,
+};
 
 /// What the tunnel is doing, as it changes.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -48,6 +50,76 @@ pub fn find(configured: &str) -> Option<PathBuf> {
         .find(|p| executable(p))
 }
 
+/// The server password clash saved and the `SSH_ASKPASS` helper ssh asks
+/// for it, both owner-only in clash's data folder. The password goes on no
+/// command line and in no environment variable (only its file's path does).
+#[derive(Debug, Clone)]
+pub struct Credentials {
+    dir: PathBuf,
+}
+
+const PASSWORD_FILE: &str = "remote-ssh-password";
+const ASKPASS_FILE: &str = "remote-ssh-askpass";
+
+impl Credentials {
+    pub fn in_dir(dir: &Path) -> Self {
+        Credentials {
+            dir: dir.to_path_buf(),
+        }
+    }
+
+    fn password_file(&self) -> PathBuf {
+        self.dir.join(PASSWORD_FILE)
+    }
+
+    /// Password when one is saved, else the user's keys.
+    pub fn login(&self) -> SshLogin {
+        let saved = std::fs::metadata(self.password_file()).is_ok_and(|m| m.len() > 0);
+        if saved {
+            SshLogin::Password
+        } else {
+            SshLogin::Key
+        }
+    }
+
+    /// Save `password`; an empty one forgets it.
+    pub fn save(&self, password: &str) -> std::io::Result<()> {
+        let file = self.password_file();
+        if password.is_empty() {
+            return match std::fs::remove_file(&file) {
+                Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e),
+                _ => Ok(()),
+            };
+        }
+        crate::infrastructure::fs::atomic::write_atomic_private(&file, password.as_bytes())
+    }
+
+    /// Let `cmd` (an ssh) ask for the saved password. Nothing when none is
+    /// saved, so a key-only ssh stays exactly as it was.
+    fn apply(&self, cmd: &mut Command) -> std::io::Result<()> {
+        if self.login() != SshLogin::Password {
+            return Ok(());
+        }
+        use std::os::unix::fs::PermissionsExt;
+        let helper = self.dir.join(ASKPASS_FILE);
+        if std::fs::read_to_string(&helper).ok().as_deref() != Some(SSH_ASKPASS_SCRIPT) {
+            crate::infrastructure::fs::atomic::write_atomic_private(
+                &helper,
+                SSH_ASKPASS_SCRIPT.as_bytes(),
+            )?;
+            std::fs::set_permissions(&helper, std::fs::Permissions::from_mode(0o700))?;
+        }
+        cmd.env("SSH_ASKPASS", &helper)
+            .env("SSH_ASKPASS_REQUIRE", "force")
+            .env("CLASH_SSH_PASSWORD_FILE", self.password_file());
+        // ssh before 8.4 has no SSH_ASKPASS_REQUIRE and wants a DISPLAY.
+        if std::env::var_os("DISPLAY").is_none() {
+            cmd.env("DISPLAY", "clash");
+        }
+        Ok(())
+    }
+}
+
 /// A tunnel being kept up. Dropping it does not stop it: call `stop`.
 pub struct SshTunnel {
     stopping: Arc<AtomicBool>,
@@ -60,12 +132,14 @@ const KEPT_LINES: usize = 40;
 
 /// Keep `bin args…` running: start it, report when its forward is up, and
 /// start it again after `backoff(attempt)` when it ends on something that
-/// can pass. `host` only words the messages. `on_event` runs on the tunnel's
-/// thread; `on_pid` gets each ssh's pid as it starts.
+/// can pass. `host` only words the messages; `creds` answer a password
+/// prompt (`args` carry [`Credentials::login`]'s options). `on_event` runs
+/// on the tunnel's thread; `on_pid` gets each ssh's pid as it starts.
 pub fn run(
     bin: &Path,
     args: &[String],
     host: &str,
+    creds: &Credentials,
     backoff: impl Fn(u32) -> Duration + Send + 'static,
     on_event: impl Fn(SshEvent) + Send + 'static,
     on_pid: impl Fn(u32) + Send + 'static,
@@ -81,6 +155,7 @@ pub fn run(
         tunnel.done.clone(),
     );
     let (bin, args, host) = (bin.to_path_buf(), args.to_vec(), host.to_string());
+    let creds = creds.clone();
     std::thread::Builder::new()
         .name("ssh-tunnel".into())
         .spawn(move || {
@@ -88,12 +163,12 @@ pub fn run(
             let mut was_online = false;
             while !stopping.load(Ordering::SeqCst) {
                 on_event(SshEvent::Connecting);
-                let spawned = Command::new(&bin)
-                    .args(&args)
+                let mut cmd = Command::new(&bin);
+                cmd.args(&args)
                     .stdin(Stdio::null())
                     .stdout(Stdio::null())
-                    .stderr(Stdio::piped())
-                    .spawn();
+                    .stderr(Stdio::piped());
+                let spawned = creds.apply(&mut cmd).and_then(|()| cmd.spawn());
                 let mut child = match spawned {
                     Ok(c) => c,
                     Err(e) => {
@@ -138,7 +213,7 @@ pub fn run(
                 if stopping.load(Ordering::SeqCst) {
                     break;
                 }
-                let end = classify_ssh_exit(&said, &host, was_online);
+                let end = classify_ssh_exit(&said, &host, was_online, creds.login());
                 if end.fatal {
                     on_event(SshEvent::Failed(end.message));
                     break;
@@ -195,19 +270,29 @@ impl SshTunnel {
 
 const CHECK_TIMEOUT: Duration = Duration::from_secs(15);
 
-/// Ask the server one command over ssh, without ever prompting. Returns its
-/// stdout; an ssh that could not log in reads as [`classify_ssh_exit`] words it.
-pub fn ask_server(bin: &Path, host: &str, command: &str) -> Result<String, String> {
+/// Ask the server one command over ssh, never waiting on a person: keys,
+/// or the saved password. Returns its stdout; an ssh that could not log in
+/// reads as [`classify_ssh_exit`] words it.
+pub fn ask_server(
+    bin: &Path,
+    host: &str,
+    command: &str,
+    creds: &Credentials,
+) -> Result<String, String> {
+    let login = creds.login();
     let mut cmd = Command::new(bin);
-    cmd.args(["-T", "-o", "BatchMode=yes", "-o", "ConnectTimeout=8", "--"])
-        .arg(host)
-        .arg(command);
+    cmd.arg("-T");
+    for opt in login.options().iter().chain(&["ConnectTimeout=8"]) {
+        cmd.args(["-o", opt]);
+    }
+    cmd.arg("--").arg(host).arg(command);
+    creds.apply(&mut cmd).map_err(|e| e.to_string())?;
     let ran = crate::infrastructure::connections::run_bounded(cmd, CHECK_TIMEOUT)?;
     if ran.success {
         return Ok(ran.stdout);
     }
     let said: Vec<String> = ran.stderr.lines().map(str::to_string).collect();
-    Err(classify_ssh_exit(&said, host, false).message)
+    Err(classify_ssh_exit(&said, host, false, login).message)
 }
 
 /// The name `host` really connects to, per the user's ssh config (`ssh -G`
@@ -292,11 +377,16 @@ mod tests {
     }
 
     fn start(bin: &Path) -> (SshTunnel, mpsc::Receiver<SshEvent>) {
+        start_with(bin, &Credentials::in_dir(bin.parent().unwrap()))
+    }
+
+    fn start_with(bin: &Path, creds: &Credentials) -> (SshTunnel, mpsc::Receiver<SshEvent>) {
         let (tx, rx) = mpsc::channel();
         let t = run(
             bin,
             &["-N".to_string()],
             "vps",
+            creds,
             |_| Duration::from_millis(30),
             move |ev| {
                 let _ = tx.send(ev);
@@ -312,6 +402,40 @@ mod tests {
     }
 
     const UP: &str = "echo 'debug1: remote forward success for: listen 127.0.0.1:7878, connect 127.0.0.1:7878' >&2";
+
+    /// ssh gets the saved password from the helper for a password prompt,
+    /// and a refusal for anything else; forgetting it leaves ssh as it was.
+    #[test]
+    fn a_saved_password_answers_ssh_and_nothing_else() {
+        let dir = tempfile::tempdir().unwrap();
+        let creds = Credentials::in_dir(dir.path());
+        assert_eq!(creds.login(), SshLogin::Key);
+        creds.save("s3cret pass").unwrap();
+        assert_eq!(creds.login(), SshLogin::Password);
+        let file = dir.path().join(PASSWORD_FILE);
+        use std::os::unix::fs::PermissionsExt;
+        let mode = std::fs::metadata(&file).unwrap().permissions().mode();
+        assert_eq!(mode & 0o777, 0o600);
+        let seen = dir.path().join("seen");
+        let bin = fake_ssh(
+            dir.path(),
+            &format!(
+                "[ \"$SSH_ASKPASS_REQUIRE\" = force ] || exit 9\n\
+                 \"$SSH_ASKPASS\" \"me@vps's password: \" > '{s}'\n\
+                 if \"$SSH_ASKPASS\" 'Are you sure you want to continue connecting (yes/no)?'; then echo yes >> '{s}'; fi\n\
+                 {UP}\nexec sleep 30",
+                s = seen.display()
+            ),
+        );
+        let (t, rx) = start_with(&bin, &creds);
+        assert_eq!(next(&rx), SshEvent::Connecting);
+        assert_eq!(next(&rx), SshEvent::Online);
+        t.stop(Duration::from_secs(2));
+        assert_eq!(std::fs::read_to_string(&seen).unwrap(), "s3cret pass");
+        creds.save("").unwrap();
+        assert_eq!(creds.login(), SshLogin::Key);
+        assert!(!file.exists());
+    }
 
     #[test]
     fn a_tunnel_comes_up_and_stops_without_reconnecting() {

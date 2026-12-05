@@ -279,7 +279,8 @@ fn reconcile_ssh(
         stop();
         return set(app, off("missing", None));
     };
-    let args = core::ssh_args(&host, port, &upstream);
+    let creds = ssh_credentials();
+    let args = core::ssh_args(&host, port, &upstream, creds.login());
     // The domain rides the key: a new one is a new address to report.
     let key = (bin.clone(), args.clone(), domain.clone());
     {
@@ -305,6 +306,7 @@ fn reconcile_ssh(
         &bin,
         &args,
         &host,
+        &creds,
         |attempt| std::time::Duration::from_secs(core::ssh_backoff_secs(attempt)),
         move |ev| on_ssh_event(&app_ev, generation, &url, ev),
         |pid| {
@@ -477,6 +479,11 @@ pub(crate) fn retry_remote_tunnel(app: AppHandle) {
 
 // ── Your own server: settings, checks, setup ────────────────────────
 
+/// The server password clash saved, beside its other remote files.
+fn ssh_credentials() -> ssh::Credentials {
+    ssh::Credentials::in_dir(&crate::remote::data_dir())
+}
+
 /// What the checks last found, with the settings they ran against.
 static SSH_CHECKS: Mutex<Option<(String, core::SshChecks)>> = Mutex::new(None);
 
@@ -531,6 +538,8 @@ pub(crate) struct SshTunnelView {
     setup: String,
     path_setting: String,
     found: Option<String>,
+    /// A server password is saved (never what it is).
+    password_set: bool,
     steps: Vec<core::SetupStep>,
     /// The server's files and commands, once the domain is valid: what
     /// "Set up my server" runs, and what the manual steps show.
@@ -597,6 +606,7 @@ fn ssh_view(app: &AppHandle) -> SshTunnelView {
         setup: cfg.ssh_setup.clone(),
         path_setting: cfg.ssh_path.clone(),
         found: ssh::find(&cfg.ssh_path).map(|p| p.to_string_lossy().into_owned()),
+        password_set: ssh_credentials().login() == core::SshLogin::Password,
         steps,
         server,
         server_error,
@@ -621,6 +631,8 @@ pub(crate) struct SshPatch {
     email: Option<String>,
     setup: Option<String>,
     path: Option<String>,
+    /// The server's password, write-only: empty forgets it.
+    password: Option<String>,
 }
 
 #[tauri::command]
@@ -670,6 +682,16 @@ pub(crate) fn set_ssh_tunnel(
         patch.push(("remote.tunnel", Value::String(mode.into())));
     }
     state.config.set_json(&patch).map_err(|e| e.to_string())?;
+    if let Some(pw) = change.password {
+        ssh_credentials()
+            .save(&pw)
+            .map_err(|e| format!("could not save the password: {e}"))?;
+        // What the checks found and the tunnel's login were with the old one.
+        *SSH_CHECKS.lock().unwrap() = None;
+        if state.config.get().remote.tunnel == "ssh" {
+            apply(&app, crate::remote::listening(), true);
+        }
+    }
     crate::remote::apply(&app);
     Ok(ssh_view(&app))
 }
@@ -694,7 +716,7 @@ fn run_ssh_checks(cfg: &clash::infrastructure::config::Remote) -> core::SshCheck
         .as_deref()
         .and_then(|d| core::server_probe_command(d, cfg.ssh_remote_port).ok())
         .unwrap_or_else(|| "echo clash-probe".into());
-    match ssh::ask_server(&bin, &host, &probe) {
+    match ssh::ask_server(&bin, &host, &probe, &ssh_credentials()) {
         Ok(out) => {
             let (there, proxy) = core::parse_server_probe(&out);
             checks.server = Some(if there {
