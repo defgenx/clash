@@ -155,16 +155,21 @@ fn update_blocks<T>(change: impl FnOnce(&[guard::Offender]) -> (Vec<guard::Offen
     out
 }
 
-/// The connection's peer, put on every request by `serve`.
+/// The connection's peer and the local address it reached, put on every
+/// request by `serve`.
 #[derive(Clone, Copy)]
-struct Peer(SocketAddr);
+struct Peer(SocketAddr, Option<SocketAddr>);
 
 /// A pairing caller's marks: its address (a local proxy's `X-Forwarded-For`
 /// counts), the id its page keeps, and the MAC when this machine's ARP table
 /// knows the address — only for a device on this network.
-async fn pair_caller(peer: Option<SocketAddr>, headers: &HeaderMap, device: &str) -> guard::Caller {
+async fn pair_caller(peer: Option<Peer>, headers: &HeaderMap, device: &str) -> guard::Caller {
     let forwarded = headers.get("x-forwarded-for").and_then(|v| v.to_str().ok());
-    let ip = guard::caller_ip(peer.map(|p| p.ip()), forwarded);
+    let ip = guard::caller_ip(
+        peer.map(|p| p.0.ip()),
+        peer.and_then(|p| p.1).map(|l| l.ip()),
+        forwarded,
+    );
     let mac = match ip.parse::<std::net::IpAddr>() {
         Ok(std::net::IpAddr::V4(v4)) if v4.is_private() || v4.is_link_local() => {
             tokio::task::spawn_blocking(move || {
@@ -389,6 +394,32 @@ const MAX_CONNECTIONS: usize = 64;
 const HEADER_READ_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
 /// The largest request body any route accepts (`/input` is 16 KB of it).
 const MAX_BODY_BYTES: usize = 64 * 1024;
+/// A client that has not sent its whole body by then is answered 408: hyper's
+/// header timer stops once the head is in, so a body that never comes would
+/// hold a connection slot for good.
+const BODY_READ_TIMEOUT: std::time::Duration = if cfg!(test) {
+    std::time::Duration::from_millis(300)
+} else {
+    std::time::Duration::from_secs(10)
+};
+
+/// Read the body within [`BODY_READ_TIMEOUT`] (and [`MAX_BODY_BYTES`]) before
+/// any route sees the request.
+async fn body_in_time(req: axum::extract::Request, next: axum::middleware::Next) -> Response {
+    let (parts, body) = req.into_parts();
+    let read = axum::body::to_bytes(body, MAX_BODY_BYTES);
+    match tokio::time::timeout(BODY_READ_TIMEOUT, read).await {
+        Ok(Ok(bytes)) => {
+            next.run(axum::extract::Request::from_parts(
+                parts,
+                axum::body::Body::from(bytes),
+            ))
+            .await
+        }
+        Ok(Err(_)) => StatusCode::PAYLOAD_TOO_LARGE.into_response(),
+        Err(_) => StatusCode::REQUEST_TIMEOUT.into_response(),
+    }
+}
 
 /// Held screen watches at once, across every device.
 const MAX_WATCHES: usize = 16;
@@ -431,8 +462,9 @@ async fn serve(
             tracing::warn!("remote: {MAX_CONNECTIONS} connections open — refusing another");
             continue;
         };
+        let local = stream.local_addr().ok();
         let service = hyper_util::service::TowerToHyperService::new(
-            router.clone().layer(axum::Extension(Peer(peer))),
+            router.clone().layer(axum::Extension(Peer(peer, local))),
         );
         conns.spawn(async move {
             let _slot = slot;
@@ -611,7 +643,7 @@ fn gui_source(app: AppHandle) -> Source {
     let for_keeper = app.clone();
     let for_teams = app.clone();
     let for_team_start = app.clone();
-    Source {
+    let source = Source {
         teams: std::sync::Arc::new(move || {
             let app = for_teams.clone();
             Box::pin(async move {
@@ -794,6 +826,8 @@ fn gui_source(app: AppHandle) -> Source {
         actions: std::sync::Arc::new(move || {
             for_actions.state::<GuiState>().config.get().remote.actions
         }),
+        // A wild row is a process clash did not start: the desktop takes it
+        // over only after a confirm, so no device acts on it.
         known: std::sync::Arc::new(move |id| {
             for_known
                 .state::<GuiState>()
@@ -801,7 +835,7 @@ fn gui_source(app: AppHandle) -> Source {
                 .lock()
                 .unwrap()
                 .iter()
-                .any(|s| s.id == id)
+                .any(|s| s.id == id && s.source != clash::domain::entities::SessionSource::Wild)
         }),
         keys: std::sync::Arc::new(move |id, bytes| {
             let app = for_keys.clone();
@@ -868,7 +902,38 @@ fn gui_source(app: AppHandle) -> Source {
                 },
             })
         }),
-    }
+    };
+    detach_actions(source)
+}
+
+/// Runs an action on a task of its own: a device that gives up on a request
+/// drops its future, which must not cut a kill, a start or a workflow step
+/// off half-way.
+fn detached<A: Send + 'static, T: Send + 'static>(act: Act<A, T>) -> Act<A, T> {
+    std::sync::Arc::new(move |id, arg| {
+        let run = tauri::async_runtime::spawn(act(id, arg));
+        Box::pin(async move { run.await.map_err(|e| format!("the action stopped: {e}"))? })
+    })
+}
+
+/// Every action that changes something runs [`detached`]; reads (`watch`,
+/// `doc`) stay on the request, so a device that leaves stops them.
+fn detach_actions(mut s: Source) -> Source {
+    s.team_start = detached(s.team_start);
+    s.hook = detached(s.hook);
+    s.keeper = detached(s.keeper);
+    s.start = detached(s.start);
+    s.reload = detached(s.reload);
+    s.kill = detached(s.kill);
+    s.create = detached(s.create);
+    s.input = detached(s.input);
+    s.decide = detached(s.decide);
+    s.workflow = detached(s.workflow);
+    s.keys = detached(s.keys);
+    s.fit = detached(s.fit);
+    s.followup = detached(s.followup);
+    s.stash = detached(s.stash);
+    s
 }
 
 /// A step `wf::plan` accepted, through the desktop's own commands — the
@@ -1086,6 +1151,7 @@ fn router(source: Source) -> Router {
             post(api_stash).options(preflight),
         )
         .layer(axum::extract::DefaultBodyLimit::max(MAX_BODY_BYTES))
+        .layer(axum::middleware::from_fn(body_in_time))
         .with_state(source)
 }
 
@@ -1341,7 +1407,8 @@ struct PairBody {
 
 /// Pair a device with the code this machine shows. The one route without a
 /// token: a device has none yet. It answers only while a pairing window is
-/// open, and a wrong code is slowed down and counted (five close it).
+/// open; a wrong code, or one sent while none is open, is slowed down and
+/// counted against its caller (five wrong ones close the window).
 async fn api_pair(
     AxState(src): AxState<Source>,
     peer: Option<axum::Extension<Peer>>,
@@ -1349,7 +1416,7 @@ async fn api_pair(
     axum::Json(body): axum::Json<PairBody>,
 ) -> Response {
     // A blocked caller is refused before anything, and costs the window nothing.
-    let caller = pair_caller(peer.map(|p| p.0 .0), &headers, &body.device).await;
+    let caller = pair_caller(peer.map(|p| p.0), &headers, &body.device).await;
     let refused = update_blocks(|l| {
         let now = now_ms();
         let pruned = guard::prune(l, now);
@@ -1410,39 +1477,8 @@ async fn api_pair(
             )
         }
         core::PairAttempt::Wrong { left } => {
-            let kind = core::device_kind(
-                headers
-                    .get(header::USER_AGENT)
-                    .and_then(|v| v.to_str().ok())
-                    .unwrap_or(""),
-            );
-            let id = uuid::Uuid::now_v7().to_string();
-            let blocked =
-                update_blocks(|l| guard::record_failure(l, &caller, &kind, &id, now_ms()));
-            // Slow guessing down on top of the attempt count.
-            tokio::time::sleep(std::time::Duration::from_millis(600)).await;
-            if blocked {
-                tracing::warn!(
-                    "remote: blocked a device for an hour after {} wrong pairing codes ({})",
-                    guard::FAILS_TO_BLOCK,
-                    if caller.ip.is_empty() {
-                        "unknown address"
-                    } else {
-                        caller.ip.as_str()
-                    }
-                );
-                (src.pair_blocked)(if kind.is_empty() {
-                    "A device".into()
-                } else {
-                    kind
-                });
-                return cors(
-                    (
-                        StatusCode::TOO_MANY_REQUESTS,
-                        "too many wrong codes — this device is blocked for an hour; the Mac can unlock it (Settings → Remote access)",
-                    )
-                        .into_response(),
-                );
+            if let Some(blocked) = count_wrong_code(&src, &caller, &headers).await {
+                return blocked;
             }
             let msg = if left == 0 {
                 "wrong code — pairing is closed now; start it again on the Mac".to_string()
@@ -1451,14 +1487,64 @@ async fn api_pair(
             };
             cors((StatusCode::FORBIDDEN, msg).into_response())
         }
-        core::PairAttempt::Closed => cors(
-            (
-                StatusCode::GONE,
-                "no pairing is open: on the Mac, Settings → Remote access → Pair a new device",
+        core::PairAttempt::Closed => {
+            // Counted too: a caller polling for the next window is blocked
+            // before it opens, so it cannot spend the window's tries.
+            if let Some(blocked) = count_wrong_code(&src, &caller, &headers).await {
+                return blocked;
+            }
+            cors(
+                (
+                    StatusCode::GONE,
+                    "no pairing is open: on the Mac, Settings → Remote access → Pair a new device",
+                )
+                    .into_response(),
             )
-                .into_response(),
-        ),
+        }
     }
+}
+
+/// Count a code that did not pair against its caller, slowed down; the
+/// refusal when that blocks it.
+async fn count_wrong_code(
+    src: &Source,
+    caller: &guard::Caller,
+    headers: &HeaderMap,
+) -> Option<Response> {
+    let kind = core::device_kind(
+        headers
+            .get(header::USER_AGENT)
+            .and_then(|v| v.to_str().ok())
+            .unwrap_or(""),
+    );
+    let id = uuid::Uuid::now_v7().to_string();
+    let blocked = update_blocks(|l| guard::record_failure(l, caller, &kind, &id, now_ms()));
+    // Slow guessing down on top of the attempt count.
+    tokio::time::sleep(std::time::Duration::from_millis(600)).await;
+    if !blocked {
+        return None;
+    }
+    tracing::warn!(
+        "remote: blocked a device for an hour after {} wrong pairing codes ({})",
+        guard::FAILS_TO_BLOCK,
+        if caller.ip.is_empty() {
+            "unknown address"
+        } else {
+            caller.ip.as_str()
+        }
+    );
+    (src.pair_blocked)(if kind.is_empty() {
+        "A device".into()
+    } else {
+        kind
+    });
+    Some(cors(
+        (
+            StatusCode::TOO_MANY_REQUESTS,
+            "too many wrong codes — this device is blocked for an hour; the Mac can unlock it (Settings → Remote access)",
+        )
+            .into_response(),
+    ))
 }
 
 /// One session lifecycle action (start, reload, kill) on a listed session.
@@ -3179,6 +3265,26 @@ mod tests {
         *BLOCKS.lock().unwrap() = Some(Vec::new());
     }
 
+    /// A caller polling for the next window is blocked before it opens, so
+    /// the window keeps every try for the real device.
+    #[tokio::test]
+    async fn a_device_polling_a_closed_window_cannot_spend_the_next_one() {
+        let _one_window = PAIRING_TESTS.lock().await;
+        *BLOCKS.lock().unwrap() = Some(Vec::new());
+        let base = serve(test_actions(false)).await;
+        *PAIRING.lock().unwrap() = None;
+        let poll = r#"{"code":"111111","device":"dev-test-0002"}"#;
+        assert_eq!(raw(&base, "POST", "/api/pair", "", poll).await.0, 410);
+        assert_eq!(raw(&base, "POST", "/api/pair", "", poll).await.0, 410);
+        assert_eq!(raw(&base, "POST", "/api/pair", "", poll).await.0, 429);
+        *PAIRING.lock().unwrap() = Some(core::open_pairing(135_791, now_ms()));
+        assert_eq!(raw(&base, "POST", "/api/pair", "", poll).await.0, 429);
+        let left = PAIRING.lock().unwrap().as_ref().map(|w| w.attempts_left);
+        assert_eq!(left, Some(core::PAIR_ATTEMPTS));
+        *PAIRING.lock().unwrap() = None;
+        *BLOCKS.lock().unwrap() = Some(Vec::new());
+    }
+
     /// Pairing like a TV: no window, no pairing; a wrong code is refused; the
     /// code shown on this machine gets a working token, once.
     #[tokio::test]
@@ -3285,6 +3391,49 @@ mod tests {
         let mut out = vec![0u8; 12];
         let _ = s.read_exact(&mut out).await;
         assert_eq!(&out[9..12], b"413", "{}", String::from_utf8_lossy(&out));
+    }
+
+    /// A detached action finishes even when the request that started it is
+    /// dropped, as a device giving up drops it.
+    #[tokio::test]
+    async fn a_detached_action_outlives_its_request() {
+        use std::sync::atomic::{AtomicBool, Ordering};
+        let done = std::sync::Arc::new(AtomicBool::new(false));
+        let flag = done.clone();
+        let act: Act<(), ()> = std::sync::Arc::new(move |_, ()| {
+            let flag = flag.clone();
+            Box::pin(async move {
+                tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+                flag.store(true, Ordering::SeqCst);
+                Ok(())
+            })
+        });
+        let request = detached(act)("s".into(), ());
+        let gave_up = tokio::time::timeout(std::time::Duration::from_millis(10), request).await;
+        assert!(
+            gave_up.is_err(),
+            "the request was meant to be dropped first"
+        );
+        tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+        assert!(done.load(Ordering::SeqCst));
+    }
+
+    /// A body announced and never sent is answered 408 instead of holding a
+    /// connection slot for good.
+    #[tokio::test]
+    async fn a_body_that_never_comes_times_out() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let base = serve(test_actions(false)).await;
+        let addr = base.strip_prefix("http://").unwrap().to_string();
+        let mut s = tokio::net::TcpStream::connect(&addr).await.unwrap();
+        let head = format!(
+            "POST /api/pair HTTP/1.1\r\nHost: {addr}\r\nContent-Type: application/json\r\n\
+             Content-Length: 40\r\nConnection: close\r\n\r\n{{"
+        );
+        s.write_all(head.as_bytes()).await.unwrap();
+        let mut out = vec![0u8; 12];
+        s.read_exact(&mut out).await.unwrap();
+        assert_eq!(&out[9..12], b"408", "{}", String::from_utf8_lossy(&out));
     }
 
     /// Pair one device holding `token` (the device list is process-wide, so

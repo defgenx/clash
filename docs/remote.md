@@ -551,9 +551,11 @@ its address in **Public address**.
   page keeps for itself, and on this Mac's own network its MAC address
   (read from `arp`). Behind ngrok, the address is the last
   `X-Forwarded-For` entry, which ngrok appends. The header is trusted only
-  from a loopback connection. A blocked device is refused before its code
-  is tried, so it costs the window nothing, and the Mac shows a
-  notification. **Settings → Remote access → Wrong pairing codes** lists these
+  from a connection made by this Mac itself (loopback, or its own address).
+  A code sent while no window is open counts as a wrong one, so a device
+  polling for the next window is blocked before it opens and cannot spend
+  its tries. A blocked device is refused before its code is tried, so it
+  costs the window nothing, and the Mac shows a notification. **Settings → Remote access → Wrong pairing codes** lists these
   devices: **Unlock** lifts a block, **Block for good** keeps one out
   until it is unlocked. The list is kept in `~/.claude/clash/remote-blocks.json`
   (0600; at most 200 entries, and a block is never dropped to make room).

@@ -58,16 +58,20 @@ impl Offender {
     }
 }
 
-/// The caller's address. A connection from this machine is a tunnel or a
-/// proxy (ngrok runs here), so its `X-Forwarded-For` names the device — the
-/// *last* entry, the one the proxy appended; earlier ones are whatever the
-/// device sent. From anywhere else the header is the device's own claim and
-/// is ignored.
-pub fn caller_ip(peer: Option<IpAddr>, forwarded_for: Option<&str>) -> String {
+/// The caller's address. A connection from this machine — loopback, or the
+/// address the server listens on (ngrok forwards to a LAN bind as is) — is a
+/// tunnel or a proxy, so its `X-Forwarded-For` names the device: the *last*
+/// entry, the one the proxy appended; earlier ones are whatever the device
+/// sent. From anywhere else the header is the device's own claim and is ignored.
+pub fn caller_ip(
+    peer: Option<IpAddr>,
+    local: Option<IpAddr>,
+    forwarded_for: Option<&str>,
+) -> String {
     let Some(peer) = peer else {
         return String::new();
     };
-    if peer.is_loopback() {
+    if peer.is_loopback() || local == Some(peer) {
         if let Some(ip) = forwarded_for
             .and_then(|h| h.rsplit(',').next())
             .and_then(|s| s.trim().parse::<IpAddr>().ok())
@@ -348,17 +352,22 @@ mod tests {
         let lo: IpAddr = "127.0.0.1".parse().unwrap();
         let lan: IpAddr = "192.168.1.9".parse().unwrap();
         assert_eq!(
-            caller_ip(Some(lo), Some("6.6.6.6, 203.0.113.4")),
+            caller_ip(Some(lo), None, Some("6.6.6.6, 203.0.113.4")),
             "203.0.113.4"
         );
-        assert_eq!(caller_ip(Some(lo), None), "127.0.0.1");
-        assert_eq!(caller_ip(Some(lo), Some("garbage")), "127.0.0.1");
+        assert_eq!(caller_ip(Some(lo), None, None), "127.0.0.1");
+        assert_eq!(caller_ip(Some(lo), None, Some("garbage")), "127.0.0.1");
         assert_eq!(
-            caller_ip(Some(lan), Some("203.0.113.4")),
+            caller_ip(Some(lan), None, Some("203.0.113.4")),
             "192.168.1.9",
             "a device's own claim"
         );
-        assert_eq!(caller_ip(None, Some("203.0.113.4")), "");
+        assert_eq!(caller_ip(None, None, Some("203.0.113.4")), "");
+        // ngrok forwarding to a LAN bind connects from the server's own address.
+        assert_eq!(
+            caller_ip(Some(lan), Some(lan), Some("203.0.113.4")),
+            "203.0.113.4"
+        );
     }
 
     /// The own-server tunnel: `ssh -R` delivers every request from loopback,
@@ -366,20 +375,23 @@ mod tests {
     #[test]
     fn behind_the_ssh_tunnel_each_device_keeps_its_own_address() {
         let lo: IpAddr = "::1".parse().unwrap();
-        assert_eq!(caller_ip(Some(lo), Some("198.51.100.7")), "198.51.100.7");
         assert_eq!(
-            caller_ip(Some(lo), Some("198.51.100.8")),
+            caller_ip(Some(lo), None, Some("198.51.100.7")),
+            "198.51.100.7"
+        );
+        assert_eq!(
+            caller_ip(Some(lo), None, Some("198.51.100.8")),
             "198.51.100.8",
             "two devices are two callers"
         );
         // A header the device sent itself comes first, and is not believed.
         assert_eq!(
-            caller_ip(Some(lo), Some("127.0.0.1, 10.0.0.1, 198.51.100.7")),
+            caller_ip(Some(lo), None, Some("127.0.0.1, 10.0.0.1, 198.51.100.7")),
             "198.51.100.7"
         );
         // A proxy that forwards no address makes every device one caller:
         // three wrong codes then block them all, never none.
-        assert_eq!(caller_ip(Some(lo), None), "::1");
+        assert_eq!(caller_ip(Some(lo), None, None), "::1");
     }
 
     #[test]

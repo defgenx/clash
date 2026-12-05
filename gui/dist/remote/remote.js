@@ -60,9 +60,12 @@
     } catch (_) {}
   };
 
-  async function call(machine, path, body, timeoutMs = 4000) {
+  /// One request to `machine`; `signal` (optional) abandons it early.
+  async function call(machine, path, body, timeoutMs = 4000, signal) {
     const ctl = new AbortController();
     const timer = setTimeout(() => ctl.abort(), timeoutMs);
+    const give = () => ctl.abort();
+    if (signal) signal.aborted ? give() : signal.addEventListener("abort", give, { once: true });
     try {
       // ngrok's free tier answers a browser's request with a warning page
       // unless it carries this header.
@@ -81,9 +84,11 @@
       if (res.status === 204) return { ok: true, body: null };
       return { ok: true, body: await res.json() };
     } catch (e) {
+      if (signal && signal.aborted) return { error: "abandoned", abandoned: true };
       return { error: e && e.name === "AbortError" ? "timed out" : "no answer" };
     } finally {
       clearTimeout(timer);
+      if (signal) signal.removeEventListener("abort", give);
     }
   }
 
@@ -857,6 +862,10 @@
   let sessionError = "";
   let armed = null; // { id, at } — the key or choice waiting for its second tap
   let watchSeq = 0; // bumps to end the running screen watch
+  let watchCtl = null; // aborts the running watch's held request
+  // The session this page last started: unlisted for a few seconds, not gone.
+  let started = null;
+  const justStarted = (id) => !!started && started.id === id && Date.now() - started.at < 20000;
   let term = null; // { t, cols, rows, ansi, used }
   let stuck = true; // the screen is scrolled to its latest line
   // The terminal's zoom, kept per device: null fits the columns in use
@@ -969,11 +978,16 @@
     armed = null;
     stuck = true;
     watchSeq += 1;
-    watchScreen(watchSeq);
+    // A held watch is a slot on the machine and a connection here: let it go.
+    if (watchCtl) watchCtl.abort();
+    watchCtl = new AbortController();
+    watchScreen(watchSeq, watchCtl.signal);
   }
 
   function stopScreen() {
     watchSeq += 1;
+    if (watchCtl) watchCtl.abort();
+    watchCtl = null;
     dropTerminal();
   }
 
@@ -983,7 +997,7 @@
   /// machine answers as soon as it changes (or after a few seconds), so
   /// output appears as it comes. One loop per open session view; a stashed
   /// session has no screen, so it waits until it runs again.
-  async function watchScreen(seq) {
+  async function watchScreen(seq, signal) {
     while (seq === watchSeq && view.kind === "session") {
       const row = sessionRowOf(view.id);
       if (document.visibilityState !== "visible" || (row && !row.is_running)) {
@@ -994,8 +1008,8 @@
       if (!m) return;
       const id = view.id;
       const after = screen && screen.hash ? `?after=${screen.hash}&wait=12` : "";
-      const r = await call(m, sessionPath("screen") + after, undefined, 16000);
-      if (seq !== watchSeq || view.kind !== "session" || view.id !== id) return;
+      const r = await call(m, sessionPath("screen") + after, undefined, 16000, signal);
+      if (r.abandoned || seq !== watchSeq || view.kind !== "session" || view.id !== id) return;
       if (r.ok) {
         const before = screen && screen.prompt;
         screen = {
@@ -1011,7 +1025,8 @@
         sessionError = "";
       } else {
         screenOkAt = 0;
-        sessionError = actionError(r.status);
+        // A session this page just started is not listed yet: wait for it.
+        sessionError = r.status === 404 && justStarted(id) ? "" : actionError(r.status);
       }
       renderSession();
       if (!r.ok) await sleep(1500);
@@ -1196,7 +1211,7 @@
     const here = () => view.kind === "session" && view.id === id;
     if (typing() && !text.trim()) {
       buzz(12);
-      const r = await call(m, sessionPath("keys", id), { key: "enter" });
+      const r = await afterLive(() => call(m, sessionPath("keys", id), { key: "enter" }));
       if (here()) say(r.ok ? "Enter sent ✓" : notSent(r, false), r.ok ? "ok" : "bad");
       return;
     }
@@ -1204,7 +1219,7 @@
     sendingMessage = true;
     say(typing() ? "Sending…" : "Queuing…", "busy");
     const r = typing()
-      ? await call(m, sessionPath("input", id), { text, submit: true }, 10000)
+      ? await afterLive(() => call(m, sessionPath("input", id), { text, submit: true }, 10000))
       : await call(m, sessionPath("followup", id), { text: text.trim() }, 10000);
     sendingMessage = false;
     if (r.ok) {
@@ -1288,12 +1303,25 @@
     liveBuf = "";
     const m = current();
     if (!text || !m) return;
+    // A piece that fails drops the rest: text with a hole in it is worse.
+    let broke = false;
     for (const piece of liveChunks(text)) {
       liveChain = liveChain.then(async () => {
+        if (broke) return;
         const r = await call(m, sessionPath("input", id), { text: piece }, 10000);
-        if (!r.ok && view.kind === "session" && view.id === id) say(notSent(r, false), "bad");
+        if (r.ok) return;
+        broke = true;
+        if (view.kind === "session" && view.id === id) say(notSent(r, false), "bad");
       });
     }
+  }
+  /// `send` once everything typed live before it has gone, so a key or a
+  /// message never overtakes the text typed ahead of it.
+  function afterLive(send) {
+    flushLive();
+    const done = liveChain.then(send);
+    liveChain = done.catch(() => {});
+    return done;
   }
 
   /// The terminal, drawn by the desktop's xterm with the desktop's palette and
@@ -1512,7 +1540,7 @@
 
     if (screen && screen.view && screen.view.ansi) paintTerminal(screen.view);
     else if (!term) {
-      const wait = !row ? "That session is gone." : running ? (screen ? screenTail(screen.lines).join("\n") || "Empty screen." : "Loading the screen…") : "No screen: the session is not running.";
+      const wait = !row ? (justStarted(view.id) ? "Starting the session…" : "That session is gone.") : running ? (screen ? screenTail(screen.lines).join("\n") || "Empty screen." : "Loading the screen…") : "No screen: the session is not running.";
       if (parts.scale.textContent !== wait) parts.scale.replaceChildren(el("div", "r-term-wait", wait));
     }
 
@@ -1570,7 +1598,7 @@
     const m = current();
     if (!m) return;
     const sid = view.id;
-    const r = await call(m, sessionPath("keys", sid), { key: b.key });
+    const r = await afterLive(() => call(m, sessionPath("keys", sid), { key: b.key }));
     if (view.kind !== "session" || view.id !== sid) return;
     say(r.ok ? `${b.label} sent ✓` : notSent(r, false), r.ok ? "ok" : "bad");
   }
@@ -1806,6 +1834,7 @@
 
   /// A session this device just started: on the list, then open.
   async function openStarted(id) {
+    started = { id, at: Date.now() };
     buzz(15);
     await tick();
     tab = "sessions";
