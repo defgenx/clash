@@ -29,7 +29,7 @@
   --grad-accent: var(--accent);
   --grad-select: var(--bg-active);
   --grad-tab: var(--bg);
-  /* TUI status palette (src/infrastructure/tui/theme.rs) */
+  /* TUI status palette (src/adapters/tui/theme.rs) */
   --st-running: #82c396;
   --st-thinking: #91afd2;
   --st-waiting: #d2be78;
@@ -82,6 +82,9 @@
   --shadow-tip: 0 2px 10px rgba(0, 0, 0, 0.45);
 }
 :root.theme-light #settings-filter::-webkit-search-cancel-button { filter: none; }
+/* Native controls (an unchecked box, scrollbars, select popups) follow the theme. */
+:root { color-scheme: dark; }
+:root.theme-light { color-scheme: light; }
 
 
 html, body, #app {
@@ -138,7 +141,7 @@ html, body, #app {
   line-height: 1;
   transition: background-color 0.12s, color 0.12s;
 }
-.icon-btn svg { display: block; }
+.icon-btn svg { display: block; flex-shrink: 0; }
 .icon-btn:hover { color: var(--fg); background: var(--bg-hover); }
 .icon-btn.on { color: var(--accent); background: var(--bg-active); }
 .icon-btn.mini { width: 24px; height: 24px; font-size: 15px; }
@@ -180,8 +183,14 @@ html, body, #app {
   padding: 12px 12px 8px;
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 4px;
 }
+/* A narrow sidebar shrinks the logo, never a button. */
+#sidebar-header > .icon-btn,
+#sidebar-header > .badge { flex-shrink: 0; }
+#sidebar-header > .logo { min-width: 0; flex-shrink: 1; }
+/* Dock's column has no room for both: the logo stays readable. */
+body.layout-dock #sidebar-header > .badge { display: none; }
 
 .logo { height: 26px; width: auto; display: block; }
 /* The mark follows the theme: rings and name in a step under the text colour,
@@ -776,9 +785,12 @@ body.ws-dragging, body.ws-dragging * { cursor: grabbing !important; user-select:
 
 /* The header is a flex row. Push the button group to the right with an auto
    margin on the first button; any following buttons just sit beside it. */
-.section-label .icon-btn { margin-top: -6px; }
+.section-label .icon-btn { margin-top: -6px; min-width: 20px; }
 .section-label .icon-btn:first-of-type { margin-left: auto; }
-.section-label .icon-btn ~ .icon-btn { margin-left: 2px; }
+/* Dock's narrow column wraps the buttons rather than squeezing them; the
+   other layouts keep one row. */
+body.layout-dock .section-label .icon-btn { flex-shrink: 0; }
+body.layout-dock .section-label:has(.icon-btn) { flex-wrap: wrap; column-gap: 2px; }
 
 /* ── Main area ───────────────────────────────────── */
 #main { flex: 1; display: flex; flex-direction: column; min-width: 0; }
@@ -790,7 +802,7 @@ body.ws-dragging, body.ws-dragging * { cursor: grabbing !important; user-select:
   border-bottom: 1px solid var(--border);
   min-height: 34px;
 }
-#tabs { display: flex; flex: 1; overflow-x: auto; min-width: 0; }
+#tabs { display: flex; flex: 1; overflow-x: auto; min-width: 0; scroll-padding-right: 34px; }
 #topbar-actions { display: flex; gap: 4px; padding: 0 8px; }
 
 .tab {
@@ -804,7 +816,12 @@ body.ws-dragging, body.ws-dragging * { cursor: grabbing !important; user-select:
   border-right: 1px solid var(--border);
   white-space: nowrap;
   height: 34px;
+  /* Tabs give up room down to a readable label; past that the strip scrolls.
+     A lone tab in a narrow strip still leaves the sticky "+" its 34px. */
+  min-width: min(110px, calc(100% - 34px));
+  flex-shrink: 1;
 }
+.tab-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .tab.active { color: var(--fg); background: var(--grad-tab); }
 .tab .close { display: inline-flex; align-items: center; opacity: 0.5; }
 .tab .close:hover { opacity: 1; color: var(--red); }
@@ -1104,8 +1121,13 @@ body.pane-dragging, body.pane-dragging * { cursor: grabbing !important; user-sel
 .b-slot { flex: 1; min-height: 0; }
 .tab.new-tab {
   flex-shrink: 0;
+  min-width: 0;
   padding: 0 10px;
   color: var(--fg-dim);
+  /* Stays in view when the tabs overflow the strip. */
+  position: sticky;
+  right: 0;
+  background: var(--grad-topbar);
 }
 .tab.new-tab:hover { color: var(--fg); }
 
@@ -2807,7 +2829,7 @@ button.busy:disabled { opacity: 1; }
 .inbox-pill.hot { background: var(--red); color: var(--on-accent, #fff); }
 
 .inbox { padding: 14px 18px; max-width: 980px; display: flex; flex-direction: column; gap: 6px; outline: none; }
-.inbox-head .inbox-filters { margin-top: 10px; align-self: flex-start; }
+.inbox-head .inbox-filters { margin-top: 10px; align-self: flex-start; flex-wrap: wrap; max-width: 100%; }
 /* A section of the inbox: its name and count over its rows. */
 .inbox-group {
   margin: 10px 0 2px;
@@ -2831,6 +2853,8 @@ button.busy:disabled { opacity: 1; }
   border-radius: 6px;
   background: var(--bg-sidebar);
   cursor: pointer;
+  /* A narrow pane puts the buttons under the text, never the text to 0. */
+  flex-wrap: wrap;
 }
 .inbox-row:hover { background: var(--bg-hover); }
 /* Urgency, as a left edge: blocked work reads as red before any text is. */
@@ -2841,15 +2865,15 @@ button.busy:disabled { opacity: 1; }
 .inbox-row.band-3,
 .inbox-row.band-5 { border-left-color: var(--accent); }
 .inbox-row.band-6 { border-left-color: var(--st-waiting); }
-.inbox-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.inbox-main { flex: 1 1 220px; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
 .inbox-title {
   font-size: 13px;
-  display: flex;
-  align-items: center;
+  display: block;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
 }
+.inbox-title .unread-dot { display: inline-block; vertical-align: middle; }
 .inbox-sub { display: flex; align-items: baseline; gap: 8px; min-width: 0; }
 .inbox-sub .dim { font-size: 11px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .inbox-why { font-size: 11.5px; color: var(--fg); opacity: 0.85; }
@@ -3051,6 +3075,10 @@ button.busy:disabled { opacity: 1; }
   min-width: 0;
 }
 #files-header .icon-btn.mini { width: 20px; height: 20px; font-size: 11px; flex-shrink: 0; }
+/* Rail and Split: the panel switch takes a row of its own above the buttons. */
+body.panels-single #files-header { flex-wrap: wrap; row-gap: 4px; }
+body.panels-single #files-header .panel-switch { flex-basis: 100%; margin-right: 0; }
+body.panels-single #files-header .panel-switch button { flex: 1; }
 #files-filter {
   margin: 0 8px 6px;
   background: var(--bg);
@@ -3345,11 +3373,11 @@ body > [id^="dwf-mmd-"], body > [id^="iwf-mmd-"], body > [id^="wf-mmd-"] { posit
   border-radius: 2px;
   background: var(--grad-accent);
 }
-.settings-nav-icon { flex: none; display: inline-flex; width: 22px; justify-content: center; color: inherit; opacity: 0.85; }
+.settings-nav-icon { flex: none; display: inline-flex; width: 26px; justify-content: center; color: inherit; opacity: 0.85; }
 #settings-tabs button.on .settings-nav-icon { color: var(--accent); opacity: 1; }
 /* An agent page carries the agent's own badge where the others have an icon. */
 /* Sized to the icon column, so "OMP" sits where the others' icons do. */
-.settings-nav-icon .agent-badge { margin: 0; font-size: 7.5px; letter-spacing: 0.02em; padding: 0 2px; line-height: 12px; max-width: 22px; overflow: hidden; }
+.settings-nav-icon .agent-badge { margin: 0; font-size: 7.5px; letter-spacing: 0.02em; padding: 0 2px; line-height: 12px; }
 .settings-nav-label { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 /* A page whose feature is switched on says so in the nav. */
 .settings-nav-state {
@@ -4290,7 +4318,8 @@ body.layout-topbar #rail-settings { left: auto; right: 12px; top: 52px; bottom: 
 }
 .wf-bench .wf-review-strip { margin: 4px 16px 0; border-radius: 8px; }
 .wf-actions-folded .wf-actions-btns > button:not(.wf-more-btn) { display: none; }
-@media (max-width: 760px) {
+/* The tab's width, not the window's: a split pane is narrow in a wide window. */
+@container wfitem (max-width: 760px) {
   .wf-bench {
     grid-template-columns: minmax(0, 1fr);
     grid-template-rows: auto minmax(0, 1fr);
@@ -5996,6 +6025,11 @@ button.keeper-pill.btn:hover { border-color: var(--accent); color: var(--accent)
 }
 .keepers-empty { max-width: 680px; font-size: 13px; line-height: 1.55; color: var(--fg); }
 .keeper-how {
+  /* A stretched item of the column flex is sized before its final width in
+     WebKit, one text line short; an explicit width keeps the steps inside. */
+  width: 100%;
+  box-sizing: border-box;
+  flex-shrink: 0;
   display: flex;
   align-items: stretch;
   gap: 10px;
