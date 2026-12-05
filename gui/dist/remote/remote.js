@@ -3116,31 +3116,47 @@
     { passive: true }
   );
 
-  // Pull to refresh on the lists: past the threshold, poll at once. The move
-  // listener is not passive: at the top it cancels iOS's own bounce, which
-  // otherwise drags the list under the arrow.
+  // Pull to refresh on the lists: the list follows the finger and, past the
+  // threshold, polls at once. The move listener is not passive: at the top it
+  // cancels iOS's own bounce, which would move the list a second time.
   const ptr = $("r-ptr");
-  const PTR_AT = 64;
+  const pane = $("r-list-pane");
+  const PTR_AT = 64; // the pull that refreshes, in px the list moved
+  const PTR_HOLD = 52; // the gap held open while it refreshes
+  const PTR_MAX = 120;
   let pull = null;
   let refreshing = false;
+  let ptrRest = 0;
   const viewEl = $("r-view");
+  // Resistance, like a native list: the list lags the finger, more so past
+  // the threshold.
+  const ptrDistance = (dy) => {
+    const d = Math.max(0, dy) * 0.55;
+    return d <= PTR_AT ? d : Math.min(PTR_MAX, PTR_AT + (d - PTR_AT) * 0.45);
+  };
   const ptrShow = (d) => {
+    clearTimeout(ptrRest);
     const k = Math.min(1, d / PTR_AT);
-    ptr.classList.add("pulling");
-    ptr.classList.toggle("ready", d >= PTR_AT);
-    ptr.style.setProperty("--ptr-o", String(k));
-    ptr.style.setProperty("--ptr-y", `${-44 + Math.min(d, PTR_AT * 1.4) * 0.9}px`);
-    ptr.style.setProperty("--ptr-r", `${k * 270}deg`);
+    pane.classList.add("ptr-on", "pulling");
+    pane.classList.toggle("ready", d >= PTR_AT);
+    pane.style.setProperty("--ptr-d", `${d}px`);
+    pane.style.setProperty("--ptr-o", String(k));
+    pane.style.setProperty("--ptr-r", `${k * 270}deg`);
+  };
+  // The list slides back and the arrow fades at the angle it has; the angle
+  // and the list's transform go once that is over, or it would turn back.
+  const ptrHide = () => {
+    pane.classList.remove("pulling", "ready");
+    pane.style.removeProperty("--ptr-d");
+    pane.style.removeProperty("--ptr-o");
+    ptrRest = setTimeout(() => {
+      pane.classList.remove("ptr-on");
+      pane.style.removeProperty("--ptr-r");
+    }, 320);
   };
   // One turn of `r-spin` (index.html): a spin stops on a whole turn, so it
   // ends at the angle it started from and never jumps.
   const PTR_TURN_MS = 700;
-  // `keepAngle`: the spin goes on from the pull's angle; it is cleared once
-  // the arrow has faded, or it would turn back on its way out.
-  const ptrRelease = (keepAngle) => {
-    ptr.classList.remove("pulling", "ready");
-    for (const v of keepAngle ? ["--ptr-o", "--ptr-y"] : ["--ptr-o", "--ptr-y", "--ptr-r"]) ptr.style.removeProperty(v);
-  };
   viewEl.addEventListener(
     "touchstart",
     (e) => {
@@ -3168,13 +3184,12 @@
         pull.lock = true;
       }
       if (viewEl.scrollTop > 0 || (dy <= 0 && pull.d === 0)) {
-        if (pull.d > 0) ptrRelease();
+        if (pull.d > 0) ptrHide();
         pull = null;
         return;
       }
       if (e.cancelable) e.preventDefault();
-      // Resistance, so the arrow lags the finger like a native list's.
-      pull.d = Math.max(0, dy) * 0.55;
+      pull.d = ptrDistance(dy);
       if (pull.d >= PTR_AT && !pull.armed) buzz(6);
       pull.armed = pull.d >= PTR_AT;
       ptrShow(pull.d);
@@ -3186,9 +3201,14 @@
     if (!pull) return;
     const fire = e.type === "touchend" && pull.d >= PTR_AT;
     pull = null;
-    ptrRelease(fire);
-    if (!fire) return;
+    if (!fire) {
+      ptrHide();
+      return;
+    }
     refreshing = true;
+    pane.classList.remove("pulling", "ready");
+    pane.style.setProperty("--ptr-d", `${PTR_HOLD}px`);
+    pane.style.setProperty("--ptr-o", "1");
     ptr.classList.add("spin");
     const t0 = performance.now();
     docs.clear();
@@ -3203,9 +3223,7 @@
     await sleep(Math.max(0, t0 + turns * PTR_TURN_MS - performance.now()));
     ptr.classList.remove("spin");
     refreshing = false;
-    setTimeout(() => {
-      if (!pull) ptr.style.removeProperty("--ptr-r");
-    }, 320);
+    ptrHide();
   };
   viewEl.addEventListener("touchend", ptrEnd);
   viewEl.addEventListener("touchcancel", ptrEnd);

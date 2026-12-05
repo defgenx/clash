@@ -123,19 +123,25 @@
   .r-badge.hot { background: var(--red); }
   .r-badge:empty, .r-badge.zero { display: none; }
 
-  /* Pull to refresh: the arrow follows the finger (.pulling: no easing), lights
-     up past the threshold (.ready), spins on from where the pull left it while
-     polling (whole turns: remote.js ptrEnd), then eases away. */
+  /* Pull to refresh (remote.js ptrShow/ptrHide): the list follows the finger
+     and the arrow sits in the gap it opens, under the top bar (the pane clips
+     it); it lights up past the threshold (.ready), spins in a held gap while
+     polling (whole turns), then the list slides back. `.ptr-on` only while
+     the list is moved: no transform on the scroller at rest. Placed with
+     `translate`, which applies outside `rotate`: a rotated offset would orbit. */
+  #r-list-pane { position: relative; overflow: hidden; }
   .r-ptr {
-    position: absolute; left: 50%; top: calc(48px + env(safe-area-inset-top)); z-index: 5; width: 34px; height: 34px; margin-left: -17px;
+    position: absolute; left: 50%; top: 0; z-index: 1; width: 34px; height: 34px; margin-left: -17px;
     border-radius: 50%; border: 1px solid var(--border); background: var(--bg-raised); color: var(--accent); box-shadow: var(--shadow-soft);
     display: flex; align-items: center; justify-content: center; font-size: 17px; font-weight: 800;
-    opacity: var(--ptr-o, 0); transform: translateY(var(--ptr-y, -44px)); rotate: var(--ptr-r, 0deg); pointer-events: none;
-    transition: transform 0.28s var(--r-ease), opacity 0.28s var(--r-ease), rotate 0.28s var(--r-ease), background 0.15s, color 0.15s;
+    opacity: var(--ptr-o, 0); translate: 0 calc(var(--ptr-d, 0px) / 2 - 17px); rotate: var(--ptr-r, 0deg); pointer-events: none;
+    transition: translate 0.28s var(--r-ease), opacity 0.28s var(--r-ease), background 0.15s, color 0.15s;
   }
-  .r-ptr.pulling { transition: background 0.15s, color 0.15s; }
-  .r-ptr.ready { background: var(--accent); color: var(--on-accent); border-color: var(--accent); }
-  .r-ptr.spin { --ptr-o: 1; --ptr-y: 12px; animation: r-spin 0.7s linear infinite; }
+  #r-list-pane.ptr-on #r-view { transform: translateY(var(--ptr-d, 0px)); transition: transform 0.28s var(--r-ease); }
+  #r-list-pane.pulling #r-view { transition: none; }
+  #r-list-pane.pulling .r-ptr { transition: background 0.15s, color 0.15s; }
+  #r-list-pane.ready .r-ptr { background: var(--accent); color: var(--on-accent); border-color: var(--accent); }
+  .r-ptr.spin { animation: r-spin 0.7s linear infinite; }
   @keyframes r-spin { from { rotate: var(--ptr-r, 0deg); } to { rotate: calc(var(--ptr-r, 0deg) + 360deg); } }
 
   /* ── Buttons: the desktop's button look, finger-sized ── */
@@ -603,9 +609,8 @@
         <button id="r-machine" class="r-machine" type="button" aria-label="Machines"><span id="r-machine-ring" class="status-ring done"></span><span id="r-machine-name" class="r-machine-name">clash</span><span class="r-caret">▾</span></button>
       </header>
       <div id="r-conn" class="r-conn hidden" role="status" aria-live="polite"></div>
-      <div id="r-ptr" class="r-ptr" aria-hidden="true">↻</div>
       <div id="r-panes">
-        <section id="r-list-pane"><div id="r-view"></div></section>
+        <section id="r-list-pane"><div id="r-ptr" class="r-ptr" aria-hidden="true">↻</div><div id="r-view"></div></section>
         <section id="r-detail-pane"><div id="r-detail"></div><div id="r-dock" class="hidden"></div></section>
       </div>
     </main>
