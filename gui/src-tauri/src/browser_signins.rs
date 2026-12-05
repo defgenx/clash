@@ -12,6 +12,7 @@ use tauri::webview::cookie::{self, time::OffsetDateTime, Cookie, SameSite};
 
 /// The data store every browser tab shares. A named store persists on its
 /// own (macOS 14+), where the default store had stopped keeping cookies.
+#[cfg(target_os = "macos")]
 pub(crate) const STORE: [u8; 16] = *b"clash.browser.v1";
 
 /// Whether this launch already brought the sign-ins in.
