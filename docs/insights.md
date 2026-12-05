@@ -209,10 +209,10 @@ expanded when clash lists the suggestions.
 | Kind | Action | What happens |
 |---|---|---|
 | keeper | **Create keeper…** | the keeper editor opens filled in; saving it marks the suggestion done (keepers must be on) |
-| workflow | **Create item…** | the new-item dialog opens filled in |
+| workflow | **Start planning** | one click: the item is created in the folder it was drafted for (else the workflow workspace; with none set, you are asked where) and its planning agent starts at once, autonomously — the item opens, and the plan comes back to you at *plan review* |
 | skill | **Install skill…** | the `SKILL.md` is shown; installing writes `<agent skills folder>/<name>/SKILL.md` (Hermes: beside clash's `skills/clash/`) — refused when a skill of that name exists anywhere the agent reads, or is one of clash's |
 | instruction | **Add to CLAUDE.md…** | the text is shown with its target (`~/.claude/CLAUDE.md`, or the project's `CLAUDE.md`, the project an existing folder); confirming appends it after a blank line — the file is never rewritten, and text already in it is not added twice |
-| clash-feature | **Propose to clash…** | opens a GitHub issue form on clash's repository, filled in — you submit it; also *Copy* |
+| clash-feature | **Build it** | one click: a workflow item is created in your checkout of clash's repository and its planning agent starts at once, autonomously; its description is the problem, the proposal, why and what Insights saw. The plan comes back to you at *plan review*, then the item is implemented like any other. The checkout is found by its `origin` among the folders of your sessions and workflow items and the repositories in the workflow workspace (a worktree counts as its main checkout); when none is found you pick the folder, and one whose origin is not clash's is refused |
 
 Every card also has **Dismiss** (optionally with a reason, which the next
 run reads) and **Done already**. Both are outcomes; the suggestion is gone
@@ -252,6 +252,7 @@ emits `insights-changed` when a run starts or settles and after an outcome.
 | Command | Returns |
 |---|---|
 | `insights_status` | `{enabled, agent, running: null\|{runId, sessionId, startedAt}, lastRunAt, nextRunAt, lastError, featureRepo, runs}` — `runs` the last 10, each `{runId, status, startedAt, suggestions, sessionId}`; `lastError` the newest settled run's note when it failed; `featureRepo` clash's `owner/repo` |
+| `insights_clash_checkout` | `candidates` (folders) → the first main checkout whose origin is `featureRepo`, among them and the workflow workspace's repositories; `null` when none |
 | `insights_list` | `{runId, finishedAt, summary, dropped, suggestions}` — the newest finished run, and every run's open suggestions, each with its `identity` (`kind:key`) and `runId` |
 | `insights_run({cols, rows})` | `{runId, sessionId}` |
 | `insights_outcome({identity, outcome, reason?})` | records `dismissed`, `done` or `acted` |

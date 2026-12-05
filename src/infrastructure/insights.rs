@@ -701,9 +701,77 @@ pub fn add_instruction(
     Ok(path)
 }
 
+/// The checkouts among `dirs` and the repositories directly inside
+/// `workspace`: each folder's nearest ancestor holding a `.git`, a linked
+/// worktree resolved to its main checkout, each once, `dirs` first.
+pub fn checkout_roots(dirs: &[PathBuf], workspace: Option<&Path>) -> Vec<PathBuf> {
+    let mut all: Vec<PathBuf> = dirs.to_vec();
+    if let Some(ws) = workspace {
+        if let Ok(rd) = std::fs::read_dir(ws) {
+            let mut kids: Vec<PathBuf> = rd
+                .flatten()
+                .map(|e| e.path())
+                .filter(|p| p.is_dir())
+                .collect();
+            kids.sort();
+            all.extend(kids);
+        }
+    }
+    let mut out: Vec<PathBuf> = Vec::new();
+    for dir in &all {
+        let Some(top) = dir.ancestors().take(12).find(|d| d.join(".git").exists()) else {
+            continue;
+        };
+        let git = top.join(".git");
+        let root = if git.is_dir() {
+            top.to_path_buf()
+        } else {
+            std::fs::read_to_string(&git)
+                .ok()
+                .and_then(|t| ins::worktree_main(&t))
+                .unwrap_or_else(|| top.to_path_buf())
+        };
+        if !out.contains(&root) {
+            out.push(root);
+        }
+    }
+    out
+}
+
+/// The first of `roots` whose origin is clash's own repository.
+pub async fn clash_checkout(roots: Vec<PathBuf>) -> Option<PathBuf> {
+    for root in roots.into_iter().take(64) {
+        if let Some(origin) = crate::infrastructure::git::review::origin_repo_slug(&root).await {
+            if ins::is_clash_origin(&origin, crate::infrastructure::update::REPO) {
+                return Some(root);
+            }
+        }
+    }
+    None
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn checkout_roots_resolve_worktrees_and_subfolders_once() {
+        let tmp = tempfile::tempdir().unwrap();
+        let main = tmp.path().join("ws").join("clash");
+        std::fs::create_dir_all(main.join(".git")).unwrap();
+        std::fs::create_dir_all(main.join("gui")).unwrap();
+        let wt = tmp.path().join("clash-worktrees").join("feat");
+        std::fs::create_dir_all(&wt).unwrap();
+        std::fs::write(
+            wt.join(".git"),
+            format!("gitdir: {}/.git/worktrees/feat\n", main.display()),
+        )
+        .unwrap();
+        let other = tmp.path().join("ws").join("notes");
+        std::fs::create_dir_all(&other).unwrap();
+        let roots = checkout_roots(&[wt, main.join("gui")], Some(&tmp.path().join("ws")));
+        assert_eq!(roots, vec![main]);
+    }
 
     fn session(workflow: bool, keeper: Option<&str>) -> ClashSession {
         serde_json::from_value(serde_json::json!({

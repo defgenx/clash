@@ -33,10 +33,12 @@ const FUNCTIONS = [
   "insightsDismiss",
   "insightsAct",
   "insightsCreateKeeper",
-  "insightsCreateItem",
+  "insightsStartWorkflow",
+  "insightsBuildFeature",
+  "insightsClashCheckout",
+  "insightsStartItem",
   "insightsInstallSkill",
   "insightsAddInstruction",
-  "insightsProposeFeature",
 ];
 const HELPERS = ["keeperEl", "keeperDialog", "keeperField", "keeperSegmented", "skillFrontmatter", "syncInsightsSettingsUi", "setInsightsSettings"];
 
@@ -122,15 +124,15 @@ const HARNESS = [
   { agent: "hermes", label: "Hermes", installed: false },
 ];
 
-function sandboxFor({ status = STATUS, list = LIST, keepersOn = true, dialog = null, choice = null, sessions = [], confirm = true } = {}) {
+function sandboxFor({ status = STATUS, list = LIST, keepersOn = true, dialog = null, choice = null, sessions = [], confirm = true, checkout = "/src/clash", workspace = "/w" } = {}) {
   const win = {};
   vm.runInNewContext(MODEL, { window: win });
   const calls = [];
-  const seen = { claimed: [], keeperFlow: null, itemFlow: null, links: [], copies: [], toasts: [], timers: [], opened: [], alerts: [], settings: [] };
+  const seen = { claimed: [], keeperFlow: null, launches: [], tabs: [], toasts: [], timers: [], opened: [], alerts: [], settings: [], homePicks: 0 };
   const els = {};
   const sandbox = {
     ...win,
-    state: { open: new Map(), sessions, insightsStatus: null, insightsList: null, insightsSettings: { enabled: true, days: 14 }, keeperSettings: { enabled: keepersOn } },
+    state: { open: new Map(), sessions, settings: {}, homeDir: "/Users/me", insightsStatus: null, insightsList: null, insightsSettings: { enabled: true, days: 14 }, keeperSettings: { enabled: keepersOn } },
     insightsSeenRun: "",
     insightsLoading: null,
     insightsTimer: null,
@@ -157,8 +159,6 @@ function sandboxFor({ status = STATUS, list = LIST, keepersOn = true, dialog = n
     uiConfirm: async () => confirm,
     uiAlert: (m) => seen.alerts.push(m),
     flashToast: (m) => seen.toasts.push(m),
-    copyText: (text, kind) => seen.copies.push([text, kind]),
-    openLink: (url) => seen.links.push(url),
     openSettings: (tab) => seen.settings.push(tab),
     saveWorkspaces: () => {},
     syncInbox: () => {},
@@ -173,12 +173,19 @@ function sandboxFor({ status = STATUS, list = LIST, keepersOn = true, dialog = n
       build(sandbox.state.open.get(key).el);
     },
     editKeeperFlow: async (view, opts) => (seen.keeperFlow = { view, opts }),
-    newWorkflowFlow: async (opts) => (seen.itemFlow = opts),
+    wfRepoCandidates: () => new Map([["/src/clash/gui", "clash"]]),
+    repoBaseName: (p) => String(p).split("/").filter(Boolean).pop() || "",
+    pickWorkflowHome: async () => (seen.homePicks++, { project: "picked", repoPath: "" }),
+    refreshWorkflows: async () => {},
+    openWorkflowTab: (item) => seen.tabs.push(item.slug),
+    wfItem: () => null,
+    launchWfAgent: async (item, phase, root, branch, opts) => seen.launches.push({ slug: item.slug, phase, root, branch, opts }),
     setKeeperSettings: async (patch) => (sandbox.state.keeperSettings = { ...sandbox.state.keeperSettings, ...patch }),
     loadKeepers: async () => {},
     openKeepersTab: () => seen.opened.push("keepers"),
     keeperHarnessOptions: async () => HARNESS,
     pickDirectory: async () => "/w/app",
+    homeDir: "/Users/me",
     openSession: (sid, label, opts) => seen.opened.push([sid, label, opts]),
     claimSession: (sid, i) => seen.claimed.push([sid, i]),
     mainWorkspaceIndex: () => 0,
@@ -191,6 +198,9 @@ function sandboxFor({ status = STATUS, list = LIST, keepersOn = true, dialog = n
       if (cmd === "insights_run") return { runId: "r3", sessionId: "an-2" };
       if (cmd === "insights_install_skill") return `/Users/me/.claude/skills/${args.name}/SKILL.md`;
       if (cmd === "insights_add_instruction") return "/Users/me/.claude/CLAUDE.md";
+      if (cmd === "insights_clash_checkout") return checkout && (args.candidates.includes("/w/app") ? null : checkout);
+      if (cmd === "get_workflow_workspace") return workspace;
+      if (cmd === "create_workflow_item") return { project: args.project, slug: "new-item", meta: { title: args.title } };
       if (cmd === "set_insights_settings") return { enabled: true, days: 14, everyDays: 7, exclude: "", agent: "claude", ...args };
       if (cmd === "get_insights_settings") return { enabled: true, days: 14, everyDays: 7, exclude: "", agent: "claude" };
       return null;
@@ -232,11 +242,10 @@ test("the page shows the summary, the status line and one card per suggestion", 
     assert.ok(t.includes(want), want);
   assert.ok(t.some((x) => x.startsWith("Last analysis 3 days ago")), "the status line");
   assert.ok(t.some((x) => x.includes("1 unreadable suggestion left out")), "dropped entries are said");
-  for (const label of ["Create keeper…", "Create item…", "Install skill…", "Add to CLAUDE.md…", "Propose to clash…"])
+  for (const label of ["Create keeper…", "Start planning", "Install skill…", "Add to CLAUDE.md…", "Build it"])
     assert.ok(button(root, label), label);
   assert.equal(descendants(root).filter((e) => e.tagName === "BUTTON" && e.textContent === "Dismiss…").length, 5);
   assert.equal(descendants(root).filter((e) => e.tagName === "BUTTON" && e.textContent === "Done already").length, 5);
-  assert.ok(button(root, "Copy"), "the clash idea can be copied");
   assert.ok(t.includes("Clear patterns") && t.includes("Likely patterns") && t.includes("Weaker signals"), "grouped by confidence");
   const keeper = cardOf(root, "A keeper that bumps dependencies on Mondays");
   assert.ok(texts(keeper).includes("High confidence") && texts(keeper).includes("7 times on 2 days"));
@@ -339,12 +348,65 @@ test("with keepers off, a keeper suggestion asks first", async () => {
   assert.ok(on.seen.keeperFlow, "then the editor opens");
 });
 
-test("a workflow suggestion opens the new-item dialog filled in", async () => {
+test("Start planning creates the item where it was drafted and starts planning, no dialogs", async () => {
   const { sb, calls, seen } = await openPage();
   await sb.insightsAct(SUGGESTIONS[1]);
-  assert.deepEqual(JSON.parse(JSON.stringify(seen.itemFlow.prefill)), { title: "Fix the flaky login test", description: "It fails about one run in five.", repoPath: "/w/app" });
-  await seen.itemFlow.onCreated({ slug: "fix-the-flaky-login-test" });
+  const [, args] = calls.find(([c]) => c === "create_workflow_item");
+  assert.deepEqual({ ...args }, {
+    project: "app",
+    title: "Fix the flaky login test",
+    repoPath: "/w/app",
+    mode: "full",
+    plan: null,
+    planFile: null,
+    description: "It fails about one run in five.",
+  });
   assert.ok(calls.some(([c, a]) => c === "insights_outcome" && a.identity === "workflow:flaky-login" && a.outcome === "acted"));
+  assert.deepEqual(seen.tabs, ["new-item"], "the item opens");
+  const [launch] = seen.launches;
+  assert.equal(launch.phase, "plan");
+  assert.deepEqual({ ...launch.opts }, { agent: null, interactive: false, home: { name: "main" } }, "no agent picker, no opening question");
+  assert.ok(seen.toasts.some((m) => m.includes("is planning")));
+  assert.equal(seen.homePicks, 0);
+});
+
+test("a workflow draft with no folder goes to the workspace, else asks where", async () => {
+  const noRepo = { ...SUGGESTIONS[1], workflow: { title: "t", description: "" } };
+  const ws = await openPage();
+  await ws.sb.insightsAct(noRepo);
+  const [, args] = ws.calls.find(([c]) => c === "create_workflow_item");
+  assert.equal(args.project, "w");
+  assert.equal(args.repoPath, "");
+  const none = await openPage({ workspace: "" });
+  await none.sb.insightsAct(noRepo);
+  assert.equal(none.seen.homePicks, 1, "no workspace set: it asks");
+  assert.equal(none.calls.find(([c]) => c === "create_workflow_item")[1].project, "picked");
+});
+
+test("Build it starts a planned item in clash's own checkout, never an issue", async () => {
+  const { sb, calls, seen } = await openPage();
+  const card = cardOf(page(sb), "Stash every idle session at once");
+  await button(card, "Build it").onclick();
+  const [, look] = calls.find(([c]) => c === "insights_clash_checkout");
+  assert.deepEqual([...look.candidates], ["/src/clash/gui"], "the folders the GUI knows");
+  const [, args] = calls.find(([c]) => c === "create_workflow_item");
+  assert.equal(args.repoPath, "/src/clash");
+  assert.equal(args.project, "clash");
+  assert.equal(args.title, "Stash all idle sessions");
+  assert.ok(args.description.includes("## Proposal") && args.description.includes("A Stash idle button"));
+  assert.equal(seen.launches[0].phase, "plan");
+  assert.ok(calls.some(([c, a]) => c === "insights_outcome" && a.identity === "clash-feature:stash-all" && a.outcome === "acted"));
+  assert.ok(!calls.some(([c]) => c === "open_external"), "no GitHub issue");
+});
+
+test("Build it with no checkout found asks for the folder, and refuses a wrong one", async () => {
+  const declined = await openPage({ checkout: null, confirm: false });
+  await declined.sb.insightsAct(SUGGESTIONS[4]);
+  assert.ok(!declined.calls.some(([c]) => c === "create_workflow_item"), "cancelled: nothing is created");
+  const wrong = await openPage({ checkout: null });
+  await wrong.sb.insightsAct(SUGGESTIONS[4]);
+  assert.ok(wrong.seen.alerts.at(-1).includes("is not a checkout of clash-org/clash"));
+  assert.equal(wrong.seen.launches.length, 0);
 });
 
 test("a skill suggestion previews the SKILL.md and installs it for the chosen agent", async () => {
@@ -379,15 +441,6 @@ test("an instruction suggestion shows its target and appends on confirm", async 
   assert.ok(texts(second).includes("Pick the project whose CLAUDE.md gets the line"));
   await button(second, "Append").onclick();
   assert.equal(calls.filter(([c]) => c === "insights_add_instruction").length, 1, "nothing appended without a project");
-});
-
-test("a clash idea opens the filled-in issue form, and can be copied", async () => {
-  const { sb, seen } = await openPage();
-  const card = cardOf(page(sb), "Stash every idle session at once");
-  await button(card, "Propose to clash…").onclick();
-  assert.ok(seen.links[0].startsWith("https://github.com/clash-org/clash/issues/new?"));
-  button(card, "Copy").onclick();
-  assert.ok(seen.copies[0][0].includes("Stash all idle sessions"));
 });
 
 test("Dismiss records the reason; cancelling records nothing; Done already is one click", async () => {

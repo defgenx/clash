@@ -627,10 +627,11 @@ disabled while a terminal elsewhere holds the run) and, while one runs,
 **End run** (asks first, then stops it, recorded as *ended by you*), and a
 card per suggestion, grouped by confidence: what it
 is, why, how often it was seen, what it would save, and the examples behind
-it. Each card's main action prepares the thing and lets you finish it — the
-keeper editor or the new-item dialog filled in, a skill or a CLAUDE.md line
-shown before it is written, a clash idea as a filled-in GitHub issue (or
-**Copy**) — and nothing is created until you confirm. **Done already** and
+it. Each card's main action does the thing: **Start planning** (a workflow
+item) and **Build it** (an idea for clash, built in your clash checkout)
+create the item and start its planning agent in one click, so the plan comes
+back to you for review; a keeper opens in its editor filled in, and a skill
+or a CLAUDE.md line is shown before it is written. **Done already** and
 **Dismiss…** (with an optional reason the next analysis reads) retire a
 suggestion for good. A dot on the bulb and a row in the inbox mark an analysis
 whose suggestions you have not opened yet. Everything else — what is read,

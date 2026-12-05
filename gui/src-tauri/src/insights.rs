@@ -261,7 +261,7 @@ pub(crate) struct StatusView {
     last_run_at: Option<i64>,
     next_run_at: Option<i64>,
     last_error: Option<String>,
-    /// clash's `owner/repo`, where a `clash-feature` is proposed.
+    /// clash's `owner/repo`: an *Idea for clash* is built in its checkout.
     feature_repo: &'static str,
     /// The last 10, newest first.
     runs: Vec<RunView>,
@@ -409,6 +409,37 @@ pub(crate) async fn insights_outcome(
     .await?;
     changed(&app);
     Ok(())
+}
+
+/// clash's own checkout on this machine, where an *Idea for clash* is built:
+/// the first main checkout whose origin is clash's repository, among
+/// `candidates` (the folders the GUI knows) and the workflow workspace's
+/// repositories. None when there is none.
+#[tauri::command]
+pub(crate) async fn insights_clash_checkout(
+    state: State<'_, GuiState>,
+    candidates: Vec<String>,
+) -> Result<Option<String>, String> {
+    let ws = state
+        .config
+        .get()
+        .workflows
+        .workspace_dir
+        .trim()
+        .to_string();
+    let roots = blocking(move || {
+        let dirs: Vec<_> = candidates
+            .iter()
+            .map(|c| crate::expand_tilde(c.trim()))
+            .filter(|p| p.is_dir())
+            .collect();
+        let ws = (!ws.is_empty()).then(|| crate::expand_tilde(&ws));
+        Ok(store::checkout_roots(&dirs, ws.as_deref()))
+    })
+    .await?;
+    Ok(store::clash_checkout(roots)
+        .await
+        .map(|p| p.to_string_lossy().into_owned()))
 }
 
 /// Install a suggested skill; the path it was written to.

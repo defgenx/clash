@@ -1,6 +1,7 @@
 // Pure model of the Insights page: a card per suggestion, their order, the
-// status line, the GitHub issue a clash-feature suggestion opens, a keeper
-// draft as the keeper editor's input, and whether a draft is usable. No DOM:
+// status line, the workflow item a workflow or clash-feature suggestion
+// starts, a keeper draft as the keeper editor's input, and whether a draft is
+// usable. No DOM:
 // app.js renders it, gui/tests/insights.test.js exercises it. The contract is
 // docs/insights.md.
 (function () {
@@ -22,8 +23,8 @@
       draft: "workflow",
       label: "Workflow item",
       glyph: "⧉",
-      action: "Create item…",
-      does: "Opens the new-item dialog with the title and description filled in.",
+      action: "Start planning",
+      does: "Creates the workflow item and starts its planning agent now. The plan comes back to you for review before any code is written.",
     },
     {
       id: "skill",
@@ -46,8 +47,8 @@
       draft: "feature",
       label: "Idea for clash",
       glyph: "✦",
-      action: "Propose to clash…",
-      does: "Opens a GitHub issue on clash's repository, filled in. You review and submit it there.",
+      action: "Build it",
+      does: "Creates a workflow item in your clash checkout and starts its planning agent now. The plan comes back to you for review, then the agent implements it.",
     },
   ];
 
@@ -189,11 +190,9 @@
   // ── Drafts ────────────────────────────────────────────────────
 
   const SKILL_NAME = /^[a-z0-9][a-z0-9-]{0,63}$/;
-  const REPO = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
 
   /// Why a suggestion's action cannot be offered, or null when it can.
-  /// `ctx.featureRepo` is clash's `owner/repo` (from `insights_status`).
-  function draftProblem(s, ctx = {}) {
+  function draftProblem(s) {
     if (!s || !kindOf(s.kind)) return "clash does not know this kind of suggestion";
     const d = draftOf(s);
     if (!d) return "its draft is missing";
@@ -210,18 +209,17 @@
         if (d.scope === "project" && !str(d.project)) return "it names no project for the instruction";
         return null;
       default:
-        if (!(str(d.problem) || str(d.proposal))) return "its proposal is empty";
-        return REPO.test(str(ctx.featureRepo)) ? null : "clash's repository is not known";
+        return str(d.problem) || str(d.proposal) ? null : "its proposal is empty";
     }
   }
 
   // ── Cards and order ───────────────────────────────────────────
 
   /// One card: what the page draws for a suggestion.
-  function insightCard(s, ctx = {}) {
+  function insightCard(s) {
     const k = kindOf(s.kind) || { id: s.kind, label: s.kind, glyph: "•", action: "", does: "" };
     const ev = s.evidence || {};
-    const problem = draftProblem(s, ctx);
+    const problem = draftProblem(s);
     return {
       identity: s.identity || `${s.kind}:${s.key}`,
       kind: k.id,
@@ -237,7 +235,6 @@
       },
       confidence: confidenceOf(s.confidence),
       action: { label: k.action, does: k.does, problem },
-      copy: s.kind === "clash-feature" && !problem,
     };
   }
 
@@ -249,7 +246,7 @@
 
   /// The page's cards, grouped by confidence (empty groups left out), each
   /// group in kind order, then by title.
-  function insightsView(list, ctx = {}) {
+  function insightsView(list) {
     const all = ((list && list.suggestions) || []).filter((s) => s && typeof s === "object");
     const sorted = [...all].sort((a, b) => {
       const x = orderKey(a);
@@ -260,7 +257,7 @@
       id: c.id,
       label: c.group,
       hint: c.hint,
-      cards: sorted.filter((s) => confidenceOf(s.confidence) === c).map((s) => ({ s, card: insightCard(s, ctx) })),
+      cards: sorted.filter((s) => confidenceOf(s.confidence) === c).map((s) => ({ s, card: insightCard(s) })),
     })).filter((g) => g.cards.length);
     return { total: sorted.length, groups };
   }
@@ -272,12 +269,23 @@
     return count ? { runId: list.runId, count, finishedAt: list.finishedAt || 0 } : null;
   }
 
-  // ── clash-feature: the GitHub issue ───────────────────────────
+  // ── workflow and clash-feature: the item started ─────────────
 
-  /// The issue a clash-feature suggestion files: its title and markdown body.
-  /// The evidence examples stay out — they are your prompts, and the issue is
-  /// public.
-  function featureIssue(s) {
+  /// The item a workflow suggestion starts: `{ title, description, repoPath }`
+  /// (`repoPath` "" when the draft names none — the workspace then).
+  function workflowItemDraft(s) {
+    const d = draftOf(s) || {};
+    return {
+      title: (str(d.title) || str(s && s.title)).slice(0, 200),
+      description: str(d.description),
+      repoPath: str(d.repo_path) || str(d.repoPath),
+    };
+  }
+
+  /// The item an *Idea for clash* starts in clash's checkout: its title, and
+  /// a description the planning agent reads first — the problem, the
+  /// proposal, why Insights suggested it and what it saw.
+  function featureItemDraft(s) {
     const f = (s && s.feature) || {};
     const title = (str(f.title) || str(s && s.title)).slice(0, 200);
     const parts = [];
@@ -287,39 +295,10 @@
       .filter(Boolean)
       .join(" ");
     if (why) parts.push(`## Why\n\n${why}`);
-    parts.push("---\n_Drafted by clash Insights from how I use clash, and reviewed by me before posting._");
-    return { title, body: parts.join("\n\n") };
-  }
-
-  /// The whole proposal as one markdown document, for *Copy*.
-  function featureIssueText(s) {
-    const { title, body } = featureIssue(s);
-    return `# ${title}\n\n${body}`;
-  }
-
-  const URL_MAX = 8000;
-  const CUT = "\n\n_(Cut to fit the link — the full text is on the clipboard with Copy.)_";
-
-  /// `https://github.com/<repo>/issues/new?title=…&body=…`, the body cut so
-  /// the URL stays under 8 KB; null when the repository is unusable.
-  function featureIssueUrl(featureRepo, s) {
-    const repo = str(featureRepo);
-    if (!REPO.test(repo)) return null;
-    const { title, body } = featureIssue(s);
-    const make = (b) =>
-      `https://github.com/${repo}/issues/new?title=${encodeURIComponent(title)}&body=${encodeURIComponent(b)}`;
-    const full = make(body);
-    if (full.length < URL_MAX) return full;
-    // Cut by code point: a lone surrogate makes encodeURIComponent throw.
-    const chars = Array.from(body);
-    let lo = 0;
-    let hi = chars.length;
-    while (lo < hi) {
-      const mid = Math.ceil((lo + hi) / 2);
-      if (make(chars.slice(0, mid).join("") + CUT).length < URL_MAX) lo = mid;
-      else hi = mid - 1;
-    }
-    return make(chars.slice(0, lo).join("").trimEnd() + CUT);
+    const ex = (Array.isArray(s && s.evidence && s.evidence.examples) ? s.evidence.examples : []).map(str).filter(Boolean).slice(0, 3);
+    if (ex.length) parts.push(`## What it saw\n\n${ex.map((x) => `- ${x}`).join("\n")}`);
+    parts.push("_Suggested by clash Insights from how I use clash._");
+    return { title, description: parts.join("\n\n") };
   }
 
   // ── keeper: the editor's input ────────────────────────────────
@@ -451,9 +430,8 @@
     insightCard,
     insightsView,
     insightsNews,
-    featureIssue,
-    featureIssueText,
-    featureIssueUrl,
+    workflowItemDraft,
+    featureItemDraft,
     dayName,
     insightsKeeperView,
     instructionTarget,

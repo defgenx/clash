@@ -7837,43 +7837,22 @@ async function explainPrFlow() {
 }
 
 /// New-item flow: entry mode → repo/project → whatever that mode needs.
-/// `prefill` ({ title, description, repoPath }) fills its prompts in — an item
-/// drafted by Insights; `onCreated` is told about the item once it exists.
-async function newWorkflowFlow({ prefill = null, onCreated = null } = {}) {
+async function newWorkflowFlow() {
   await sidebarShow("workflows");
   const mode = await uiListChoice({
     message: "How does this workflow item start?",
-    // A review starts from a PR or branch, which a drafted item does not name.
-    items: WF_MODES.filter((m) => !prefill || m.value !== "review-only").map((m) => ({
-      label: m.label,
-      detail: m.detail,
-      value: m.value,
-    })),
+    items: WF_MODES.map((m) => ({ label: m.label, detail: m.detail, value: m.value })),
   });
   if (mode === null) return;
 
-  // A drafted item offers the repository it was drafted for first.
-  let repo = null;
-  if (prefill && prefill.repoPath) {
-    const rp = prefill.repoPath;
-    const pick = await uiListChoice({
-      message: "Where does this item's work happen?",
-      items: [
-        { label: `${repoBaseName(rp)} — the repository it was drafted for`, detail: rp, value: "drafted" },
-        { label: "Somewhere else…", detail: "the workspace, or another repository", value: "other" },
-      ],
-    });
-    if (pick === null) return;
-    if (pick === "drafted") repo = { project: wfRepoCandidates().get(rp) || repoBaseName(rp), repoPath: rp };
-  }
   // A review starts from one PR or branch, so it needs its repository.
-  if (!repo) repo = mode === "review-only" ? await pickWorkflowRepo() : await pickWorkflowHome();
+  const repo = mode === "review-only" ? await pickWorkflowRepo() : await pickWorkflowHome();
   if (!repo) return;
 
   // Review-only takes its title from the PR/branch, so it asks for neither.
   if (mode === "review-only") return newReviewWorkflow(repo);
 
-  const title = await uiPrompt("Workflow item — title", (prefill && prefill.title) || "");
+  const title = await uiPrompt("Workflow item — title");
   if (!title || !title.trim()) return;
 
   // The intent in the human's words — the planning agent's primary source
@@ -7883,7 +7862,7 @@ async function newWorkflowFlow({ prefill = null, onCreated = null } = {}) {
   if (mode !== "from-plan") {
     const d = await uiTextPrompt(
       "What is this about? Goal, scope, constraints — the planning agent reads this first (optional)",
-      (prefill && prefill.description) || "",
+      "",
       "Continue"
     );
     if (d === null) return;
@@ -7907,7 +7886,6 @@ async function newWorkflowFlow({ prefill = null, onCreated = null } = {}) {
       planFile: seed.planFile,
       description,
     });
-    if (onCreated) onCreated(item);
     await refreshWorkflows();
     openWorkflowTab(item);
   } catch (e) {
@@ -12450,7 +12428,7 @@ function renderInsights(el) {
         : "Reopen the agent that wrote these suggestions, to ask it about them";
   const days = state.insightsSettings && state.insightsSettings.days;
   const canOpen = act.kind === "attach" || act.kind === "resume";
-  const sig = JSON.stringify([on, running, status && status.lastRunAt, status && status.featureRepo, days, list, canOpen]);
+  const sig = JSON.stringify([on, running, status && status.lastRunAt, days, list, canOpen]);
   if (el._insightsSig === sig) return;
   el._insightsSig = sig;
   const body = shell.body;
@@ -12471,7 +12449,7 @@ function renderInsights(el) {
     body.appendChild(note);
   }
   if (list && (list.summary || "").trim()) body.appendChild(insightsSummaryEl(list));
-  const view = insightsView(list, { featureRepo: status.featureRepo });
+  const view = insightsView(list);
   if (!view.total) {
     body.appendChild(insightsEmptyEl(status, list));
     return;
@@ -12613,13 +12591,6 @@ function insightCardEl(s, card) {
   go.disabled = !!card.action.problem;
   go.onclick = () => busyButton(go, () => insightsAct(s));
   acts.appendChild(go);
-  if (card.copy) {
-    const copy = keeperEl("button", "act-btn", "Copy");
-    copy.type = "button";
-    copy.title = "Copy the whole proposal as markdown";
-    copy.onclick = () => copyText(featureIssueText(s), "the proposal");
-    acts.appendChild(copy);
-  }
   // The two that retire the card stay together, at the end, when the row wraps.
   const retire = keeperEl("span", "ins-acts-end");
   const done = keeperEl("button", "act-btn", "Done already");
@@ -12725,10 +12696,10 @@ async function insightsDismiss(s) {
 /// A card's primary action, by kind (docs/insights.md → Acting on a suggestion).
 function insightsAct(s) {
   if (s.kind === "keeper") return insightsCreateKeeper(s);
-  if (s.kind === "workflow") return insightsCreateItem(s);
+  if (s.kind === "workflow") return insightsStartWorkflow(s);
   if (s.kind === "skill") return insightsInstallSkill(s);
   if (s.kind === "instruction") return insightsAddInstruction(s);
-  if (s.kind === "clash-feature") return insightsProposeFeature(s);
+  if (s.kind === "clash-feature") return insightsBuildFeature(s);
 }
 
 /// The keeper editor, filled in; the suggestion is acted on once it is saved.
@@ -12751,12 +12722,77 @@ async function insightsCreateKeeper(s) {
   await editKeeperFlow(insightsKeeperView(s), { onSaved: () => insightsOutcome(s, "acted") });
 }
 
-function insightsCreateItem(s) {
-  const d = s.workflow || {};
-  return newWorkflowFlow({
-    prefill: { title: d.title || s.title || "", description: d.description || "", repoPath: d.repo_path || d.repoPath || "" },
-    onCreated: () => insightsOutcome(s, "acted"),
-  });
+/// *Start planning*: the item, where it was drafted for (else the
+/// workspace), and its planning agent — one click, no dialogs.
+async function insightsStartWorkflow(s) {
+  const home = ws();
+  const d = workflowItemDraft(s);
+  let repo = null;
+  if (d.repoPath) {
+    repo = { project: wfRepoCandidates().get(d.repoPath) || repoBaseName(d.repoPath), repoPath: d.repoPath };
+  } else {
+    const wsDir = await invoke("get_workflow_workspace").catch(() => "");
+    repo = wsDir ? { project: repoBaseName(wsDir), repoPath: "" } : await pickWorkflowHome();
+  }
+  if (!repo) return;
+  await insightsStartItem(s, { ...repo, title: d.title, description: d.description, home });
+}
+
+/// *Build it*: the item in clash's own checkout, and its planning agent.
+async function insightsBuildFeature(s) {
+  const home = ws();
+  const repo = await insightsClashCheckout();
+  if (!repo) return;
+  await insightsStartItem(s, { ...repo, ...featureItemDraft(s), home });
+}
+
+/// clash's checkout on this machine (`{ project, repoPath }`), found by its
+/// origin; asked for only when none is found. Null when cancelled.
+async function insightsClashCheckout() {
+  const known = wfRepoCandidates();
+  const found = await invoke("insights_clash_checkout", { candidates: [...known.keys()] }).catch(() => null);
+  if (found) return { project: known.get(found) || repoBaseName(found), repoPath: found };
+  const repo = (state.insightsStatus && state.insightsStatus.featureRepo) || "clash";
+  const ok = await uiConfirm(
+    `No checkout of ${repo} was found among your sessions, workflow items and workspace. Pick the folder where clash's source is checked out — the item is built there.`,
+    "Pick the folder…"
+  );
+  if (!ok) return null;
+  const dir = await pickDirectory(state.settings.defaultCwd || state.homeDir || "", "The folder where clash's source is checked out");
+  if (!dir) return null;
+  const mine = await invoke("insights_clash_checkout", { candidates: [dir] }).catch(() => null);
+  if (!mine) {
+    uiAlert(`${dir} is not a checkout of ${repo} (its origin is another repository, or it is not a git repository).`);
+    return null;
+  }
+  return { project: repoBaseName(mine), repoPath: mine };
+}
+
+/// Create the item, record the suggestion as acted on, open the item and
+/// start its planning agent at once — autonomous, so it does not stop to ask
+/// before writing the plan; the plan comes back for review. `home`: the
+/// workspace the click happened in.
+async function insightsStartItem(s, { project, repoPath, title, description, home }) {
+  let item;
+  try {
+    item = await invoke("create_workflow_item", {
+      project,
+      title,
+      repoPath,
+      mode: "full",
+      plan: null,
+      planFile: null,
+      description,
+    });
+  } catch (e) {
+    uiAlert(`Could not create the item: ${e}`);
+    return;
+  }
+  await insightsOutcome(s, "acted");
+  await refreshWorkflows();
+  openWorkflowTab(item);
+  await launchWfAgent(wfItem(item.project, item.slug) || item, "plan", null, null, { agent: null, interactive: false, home });
+  flashToast(`“${(item.meta && item.meta.title) || title}” is planning — its plan comes back to you for review`);
 }
 
 /// The SKILL.md, rendered and as source, and the agent it is installed for.
@@ -12870,14 +12906,6 @@ function insightsAddInstruction(s) {
         d.fail(`${e}`);
       }
     });
-}
-
-/// GitHub's new-issue form, filled in; you submit it there.
-function insightsProposeFeature(s) {
-  const url = featureIssueUrl(state.insightsStatus && state.insightsStatus.featureRepo, s);
-  if (!url) return uiAlert("clash's repository is not known here, so the issue form cannot be opened. Copy the proposal instead.");
-  openLink(url);
-  flashToast("The issue is filled in — review and submit it on GitHub, then mark this suggestion Done already");
 }
 
 // ── Machines ──────────────────────────────────────────────────────────

@@ -61,9 +61,10 @@ the terminal-native fallback, backed by the same core.
   the TUI (`:keepers`).
   [docs/keepers.md](docs/keepers.md)
 - **Insights** — clash reads how you worked over the last days, finds what you
-  keep repeating, and an agent suggests the keeper, workflow item, skill or
-  CLAUDE.md line that would do it for you, each with its evidence and a ready
-  draft; nothing is created without your click (`clash insights`).
+  keep repeating, and an agent suggests the keeper, workflow item, skill,
+  CLAUDE.md line or clash feature that would do it for you, each with its
+  evidence and a ready draft; one click starts it — a workflow item or a clash
+  feature starts planning at once (`clash insights`).
   [docs/insights.md](docs/insights.md)
 - **Agent teams** (experimental, opt-in) — team presets whose roles clash
   installs as `.claude/agents` files; start a Claude Code lead that spawns

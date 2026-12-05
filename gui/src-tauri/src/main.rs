@@ -3938,6 +3938,7 @@ fn main() {
             insights::insights_outcome,
             insights::insights_install_skill,
             insights::insights_add_instruction,
+            insights::insights_clash_checkout,
             insights::get_insights_settings,
             insights::set_insights_settings,
             teams::teams_settings,

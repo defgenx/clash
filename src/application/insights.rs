@@ -2758,9 +2758,39 @@ pub fn open_suggestions(
     out
 }
 
+/// The main checkout a linked worktree belongs to, from its `.git` file
+/// (`gitdir: <repo>/.git/worktrees/<name>`); None when it names no such path.
+/// A clash-feature item is created in the main checkout, never a worktree.
+pub fn worktree_main(dot_git: &str) -> Option<std::path::PathBuf> {
+    let gitdir = dot_git.trim().strip_prefix("gitdir:")?.trim();
+    let (repo, name) = gitdir.rsplit_once("/.git/worktrees/")?;
+    (!repo.is_empty() && !name.is_empty()).then(|| std::path::PathBuf::from(repo))
+}
+
+/// Whether a checkout's origin (`owner/repo`) is clash's own repository.
+pub fn is_clash_origin(origin: &str, clash_repo: &str) -> bool {
+    origin.trim().eq_ignore_ascii_case(clash_repo)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_worktree_names_its_main_checkout() {
+        assert_eq!(
+            worktree_main("gitdir: /src/clash/.git/worktrees/feat-x\n"),
+            Some(std::path::PathBuf::from("/src/clash"))
+        );
+        assert_eq!(worktree_main("gitdir: ../elsewhere"), None);
+        assert_eq!(worktree_main("not a gitdir"), None);
+    }
+
+    #[test]
+    fn clash_origin_ignores_case_and_spaces() {
+        assert!(is_clash_origin(" Owner/Clash\n", "owner/clash"));
+        assert!(!is_clash_origin("owner/clash-fork", "owner/clash"));
+    }
 
     fn t(s: &str) -> NaiveDateTime {
         NaiveDateTime::parse_from_str(s, "%Y-%m-%d %H:%M").unwrap()

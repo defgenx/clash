@@ -15,9 +15,8 @@ const {
   insightCard,
   insightsView,
   insightsNews,
-  featureIssue,
-  featureIssueText,
-  featureIssueUrl,
+  workflowItemDraft,
+  featureItemDraft,
   dayName,
   insightsKeeperView,
   instructionTarget,
@@ -28,7 +27,6 @@ const {
 
 const DAY = 86400000;
 const NOW = Date.UTC(2026, 11, 4, 9, 30);
-const REPO = "clash-org/clash";
 
 const sug = (kind, extra = {}) => ({
   identity: `${kind}:k-${kind}`,
@@ -56,8 +54,10 @@ test("every kind has a label, an action and one sentence saying what it does", (
     ["keeper", "workflow", "skill", "instruction", "clash-feature"]
   );
   for (const k of INSIGHT_KINDS) {
-    assert.ok(k.label && k.action.endsWith("…") && k.does.endsWith("."), k.id);
-    const card = insightCard(sug(k.id, DRAFTS[k.id]), { featureRepo: REPO });
+    assert.ok(k.label && k.action && k.does.endsWith("."), k.id);
+    // "…" means a dialog follows; the two that start an item act on the click.
+    assert.equal(k.action.endsWith("…"), !["workflow", "clash-feature"].includes(k.id), k.id);
+    const card = insightCard(sug(k.id, DRAFTS[k.id]));
     assert.equal(card.kindLabel, k.label);
     assert.equal(card.action.label, k.action);
     assert.equal(card.action.problem, null, `${k.id} drafts are usable`);
@@ -144,12 +144,10 @@ test("a draft is checked before its action is offered", () => {
   assert.match(draftProblem(sug("skill", { skill: { name: "ok", body: "" } })), /SKILL\.md/);
   assert.match(draftProblem(sug("instruction", { instruction: { text: "x", scope: "project" } })), /project/);
   assert.match(draftProblem(sug("instruction", { instruction: { text: "" } })), /empty/);
-  assert.match(draftProblem(sug("clash-feature", { feature: { title: "t" } }), { featureRepo: REPO }), /empty/);
-  assert.match(draftProblem(sug("clash-feature", DRAFTS["clash-feature"]), { featureRepo: "" }), /repository/);
-  assert.match(draftProblem(sug("clash-feature", DRAFTS["clash-feature"]), { featureRepo: "a b/c" }), /repository/);
+  assert.match(draftProblem(sug("clash-feature", { feature: { title: "t" } })), /empty/);
+  assert.equal(draftProblem(sug("clash-feature", DRAFTS["clash-feature"])), null);
   const card = insightCard(sug("skill", { skill: { name: "", body: "" } }));
   assert.ok(card.action.problem, "the card carries the reason");
-  assert.equal(card.copy, false);
 });
 
 test("cards are grouped by confidence, then ordered by kind and title", () => {
@@ -163,7 +161,7 @@ test("cards are grouped by confidence, then ordered by kind and title", () => {
       sug("instruction", { ...DRAFTS.instruction, confidence: "unsure" }),
     ],
   };
-  const v = insightsView(list, { featureRepo: REPO });
+  const v = insightsView(list);
   assert.equal(v.total, 6);
   assert.deepEqual(
     v.groups.map((g) => [g.id, g.cards.map((c) => c.card.title)]),
@@ -187,30 +185,24 @@ test("the inbox hears about a run's suggestions until its page is seen", () => {
   assert.equal(insightsNews(null, "", on), null);
 });
 
-test("a clash feature becomes a filled-in GitHub issue, examples left out", () => {
+test("a clash feature becomes an item the planning agent reads first", () => {
   const s = sug("clash-feature", DRAFTS["clash-feature"]);
-  const { title, body } = featureIssue(s);
+  const { title, description } = featureItemDraft(s);
   assert.equal(title, "Batch stash");
-  assert.match(body, /## Problem\n\nstashing one by one/);
-  assert.match(body, /## Proposal\n\na stash-all button/);
-  assert.match(body, /## Why\n\nbecause Seen 7 times on 2 days\./);
-  assert.doesNotMatch(body, /prompt-one|prompt-two/, "evidence examples are the user's prompts and stay private");
-  const url = featureIssueUrl(REPO, s);
-  assert.ok(url.startsWith(`https://github.com/${REPO}/issues/new?title=Batch%20stash&body=`));
-  assert.equal(decodeURIComponent(new URL(url).searchParams.get("body")), body);
-  assert.equal(featureIssueUrl("", s), null);
-  assert.equal(featureIssueText(s), `# Batch stash\n\n${body}`);
+  assert.match(description, /## Problem\n\nstashing one by one/);
+  assert.match(description, /## Proposal\n\na stash-all button/);
+  assert.match(description, /## Why\n\nbecause Seen 7 times on 2 days\./);
+  assert.match(description, /## What it saw\n\n- prompt-one\n- prompt-two/, "the examples stay local, so the planner gets them");
+  assert.equal(featureItemDraft(sug("clash-feature", { feature: { problem: "p" } })).title, "A clash-feature", "the suggestion's title stands in");
 });
 
-test("an issue URL stays under 8 KB, cut cleanly even through emoji", () => {
-  const long = "🦀 ünïcödé & spaces ".repeat(800);
-  const s = sug("clash-feature", { feature: { title: "Big", problem: long, proposal: long } });
-  const url = featureIssueUrl(REPO, s);
-  assert.ok(url.length < 8000, `${url.length}`);
-  const body = new URL(url).searchParams.get("body");
-  assert.match(body, /Cut to fit the link/);
-  assert.ok(url.length > 7000, "the cut keeps as much as fits");
-  assert.ok(featureIssueText(s).length > 20000, "Copy keeps the whole text");
+test("a workflow suggestion's item: title, description and the folder it was drafted for", () => {
+  assert.deepEqual(workflowItemDraft(sug("workflow", { workflow: { title: " T ", description: "d", repo_path: "/w/app" } })), {
+    title: "T",
+    description: "d",
+    repoPath: "/w/app",
+  });
+  assert.deepEqual(workflowItemDraft(sug("workflow", { workflow: {} })), { title: "A workflow", description: "", repoPath: "" });
 });
 
 test("days read as names or numbers", () => {

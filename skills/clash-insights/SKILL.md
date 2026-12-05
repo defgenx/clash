@@ -171,9 +171,11 @@ making.
 
 ### A clash feature
 
-`{"title", "problem", "proposal"}` — what clash would need to do, for the
-human to propose on clash's repository. Last resort (rule 3), and never for
-something clash already does. It already has, among others:
+`{"title", "problem", "proposal"}` — what clash would need to do. *Build it*
+creates a workflow item from it in the human's clash checkout and starts
+planning at once, so `problem` and `proposal` are the planning agent's brief:
+concrete enough to plan from. Last resort (rule 3), and never for something
+clash already does. It already has, among others:
 
 - review rounds that apply their own findings (the review composer's *apply
   the findings when the round finishes*), and `workflows.assist = autopilot`,
