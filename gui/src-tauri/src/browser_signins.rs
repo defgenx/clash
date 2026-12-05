@@ -46,7 +46,7 @@ fn record_import(at: i64) {
 }
 
 fn now() -> i64 {
-    clash::infrastructure::keepers::now_ms() / 1000
+    clash::infrastructure::clock::now_ms() / 1000
 }
 
 #[derive(Serialize)]

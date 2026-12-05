@@ -4,6 +4,7 @@ pub mod agent;
 pub mod app;
 pub mod browser_signins;
 pub mod clipboard;
+pub mod clock;
 pub mod config;
 /// What `application::connections` judges, and each connection's check.
 pub mod connections;
@@ -20,6 +21,7 @@ pub mod gh;
 pub mod git;
 pub mod git_log;
 pub mod hermes;
+pub mod home;
 pub mod hooks;
 pub mod ide;
 pub mod insights;

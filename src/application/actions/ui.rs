@@ -56,6 +56,8 @@ pub enum UiAction {
     /// Re-read `config.toml` now (`:reload`), instead of waiting for the
     /// watcher to notice.
     ReloadConfig,
+    /// Say where `config.toml` is (`:config`).
+    ShowConfigPath,
     /// The attached session exited.
     SessionExited {
         session_id: String,

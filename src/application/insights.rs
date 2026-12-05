@@ -2701,14 +2701,6 @@ pub fn valid_run_id(id: &str) -> bool {
         && id.chars().all(|c| c.is_ascii_digit() || c == '-')
 }
 
-/// `~` or `~/…` under `home`; any other path as it is.
-pub fn expand_tilde(path: &str, home: &str) -> String {
-    match path.strip_prefix('~') {
-        Some(rest) if rest.is_empty() || rest.starts_with('/') => format!("{home}{rest}"),
-        _ => path.to_string(),
-    }
-}
-
 impl Suggestion {
     /// The draft's folders as real paths: the digest says `~`, editors and
     /// writes need the home folder.
@@ -2719,7 +2711,7 @@ impl Suggestion {
             Draft::Instruction(i) => &mut i.project,
             Draft::Skill(_) | Draft::Feature(_) => return,
         };
-        *path = expand_tilde(path, home);
+        *path = crate::application::text::expand_tilde(path, home);
     }
 }
 
@@ -3620,10 +3612,6 @@ mod tests {
         assert_eq!(run_id(now, &[]), "20261204-0930");
         assert_eq!(run_id(now, &["20261204-0930".into()]), "20261204-0930-2");
         assert!(valid_run_id("20261204-0930") && valid_run_id("20261204-0930-2"));
-        assert_eq!(expand_tilde("~/w/app", "/h"), "/h/w/app");
-        assert_eq!(expand_tilde("~", "/h"), "/h");
-        assert_eq!(expand_tilde("~bob/x", "/h"), "~bob/x");
-        assert_eq!(expand_tilde("/abs", "/h"), "/abs");
         assert!(!valid_run_id("../x") && !valid_run_id("") && !valid_run_id("-20261204-0930"));
         assert_eq!(run_status(true, false, 0, 100_000), RunStatus::Finished);
         assert_eq!(run_status(false, true, 0, 100_000), RunStatus::Running);

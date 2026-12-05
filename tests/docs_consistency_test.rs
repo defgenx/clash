@@ -41,7 +41,7 @@ fn wild_session_prefix_documented_in_readme() {
 
 #[test]
 fn wild_session_prefix_documented_in_help_overlay() {
-    let help = read("src/infrastructure/tui/widgets/help_overlay.rs");
+    let help = read("src/adapters/tui/widgets/help_overlay.rs");
     assert!(
         help.contains("\\u{1f33f}") || help.contains('\u{1f33f}'),
         "help_overlay.rs must include the 🌿 wild-session legend entry. \
@@ -51,7 +51,7 @@ fn wild_session_prefix_documented_in_help_overlay() {
 
 #[test]
 fn wild_session_prefix_documented_in_tour() {
-    let tour = read("src/infrastructure/tui/widgets/tour.rs");
+    let tour = read("src/adapters/tui/widgets/tour.rs");
     assert!(
         tour.contains("\\u{1f33f}") || tour.contains('\u{1f33f}'),
         "tour.rs must include the 🌿 wild-session legend entry. \
@@ -157,11 +157,11 @@ fn agent_reviews_documented_everywhere_they_are_specified() {
 #[test]
 fn workflows_mentioned_in_tour_and_help() {
     assert!(
-        read("src/infrastructure/tui/widgets/tour.rs").contains("Workflows"),
+        read("src/adapters/tui/widgets/tour.rs").contains("Workflows"),
         "tour.rs must mention the Workflows feature so the three doc sources agree."
     );
     assert!(
-        read("src/infrastructure/tui/widgets/help_overlay.rs").contains("Workflows"),
+        read("src/adapters/tui/widgets/help_overlay.rs").contains("Workflows"),
         "help_overlay.rs must mention the Workflows feature so the three doc sources agree."
     );
 }

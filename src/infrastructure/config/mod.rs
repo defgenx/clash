@@ -618,11 +618,7 @@ impl Config {
         if raw.is_empty() {
             return None;
         }
-        Some(match raw.strip_prefix("~/") {
-            Some(rest) => dirs::home_dir().map_or_else(|| PathBuf::from(raw), |h| h.join(rest)),
-            None if raw == "~" => dirs::home_dir().unwrap_or_else(|| PathBuf::from(raw)),
-            None => PathBuf::from(raw),
-        })
+        Some(crate::infrastructure::home::expand(raw))
     }
 
     /// Hermes home: the configured override, else `$HERMES_HOME`, else `~/.hermes`.

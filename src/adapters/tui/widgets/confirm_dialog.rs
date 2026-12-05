@@ -5,7 +5,7 @@ use ratatui::widgets::{Block, Borders, Clear, Paragraph};
 use ratatui::Frame;
 
 use super::centered::centered_rect;
-use crate::infrastructure::tui::theme;
+use crate::adapters::tui::theme;
 
 /// Render a confirmation dialog (simple y/n).
 pub fn render_confirm_dialog(message: &str, frame: &mut Frame, area: Rect) {

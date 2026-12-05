@@ -5,6 +5,7 @@
 //! transitions) lives in `clash::application::workflow`. Nothing in here owns
 //! business rules beyond wiring.
 
+use clash::infrastructure::clock::now_ms;
 use std::collections::HashSet;
 use std::path::Path;
 
@@ -769,7 +770,7 @@ pub(crate) fn set_workflow_workspace(
             .reset_values(&["workflows.workspace_dir"])
             .map_err(|e| e.to_string())?;
     } else {
-        if !crate::expand_tilde(trimmed).is_dir() {
+        if !clash::infrastructure::home::expand(trimmed).is_dir() {
             return Err(format!("{trimmed} is not a folder"));
         }
         state
@@ -1046,13 +1047,6 @@ pub(crate) fn set_skills_update_mode(
 
 // ── Write path ──────────────────────────────────────────────────────────
 
-fn now_ms() -> i64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_millis() as i64)
-        .unwrap_or(0)
-}
-
 /// Record a status clash itself just wrote, so the watcher-triggered reload
 /// never notifies the user about their own click.
 fn seed_local(state: &GuiState, project: &str, slug: &str, status: WorkflowStatus) {
@@ -1116,7 +1110,7 @@ pub(crate) fn create_workflow_item(
             if ws.is_empty() {
                 return Err("no-workspace: choose the folder that holds your repositories".into());
             }
-            let dir = crate::expand_tilde(&ws);
+            let dir = clash::infrastructure::home::expand(&ws);
             if !dir.is_dir() {
                 return Err(format!("no-workspace: {} is not a folder", dir.display()));
             }
@@ -1154,7 +1148,7 @@ fn read_plan_seed(plan: Option<String>, plan_file: Option<String>) -> Result<Str
     else {
         return Ok(plan.unwrap_or_default());
     };
-    let path = crate::expand_tilde(&path);
+    let path = clash::infrastructure::home::expand(&path);
     std::fs::read_to_string(&path).map_err(|e| format!("Cannot read {}: {}", path.display(), e))
 }
 
@@ -1175,7 +1169,7 @@ pub(crate) async fn create_workflow_review(
     branch: Option<String>,
     title: Option<String>,
 ) -> Result<WorkflowItem, String> {
-    let repo = crate::expand_tilde(repo_path.trim());
+    let repo = clash::infrastructure::home::expand(repo_path.trim());
     if !repo.is_dir() {
         return Err(format!("Not a directory: {}", repo.display()));
     }
@@ -1299,7 +1293,7 @@ pub(crate) struct RepoOrigin {
 pub(crate) async fn repo_origin_slugs(paths: Vec<String>) -> Vec<RepoOrigin> {
     let mut out = Vec::new();
     for path in paths {
-        let dir = crate::expand_tilde(path.trim());
+        let dir = clash::infrastructure::home::expand(path.trim());
         if !dir.is_dir() {
             continue;
         }
@@ -1315,8 +1309,10 @@ pub(crate) async fn repo_origin_slugs(paths: Vec<String>) -> Vec<RepoOrigin> {
 pub(crate) async fn list_repo_branches(
     repo_path: String,
 ) -> Result<Vec<clash::infrastructure::git::review::LocalBranch>, String> {
-    clash::infrastructure::git::review::list_local_branches(&crate::expand_tilde(repo_path.trim()))
-        .await
+    clash::infrastructure::git::review::list_local_branches(&clash::infrastructure::home::expand(
+        repo_path.trim(),
+    ))
+    .await
 }
 
 /// Human-initiated status transition, validated against the transition

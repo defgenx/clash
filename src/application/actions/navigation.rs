@@ -1,4 +1,4 @@
-use crate::adapters::views::ViewKind;
+use crate::application::nav::ViewKind;
 
 #[derive(Debug, Clone)]
 pub enum NavAction {

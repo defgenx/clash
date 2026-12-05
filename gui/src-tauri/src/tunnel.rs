@@ -360,7 +360,7 @@ fn on_ssh_event(app: &AppHandle, generation: u64, url: &str, ev: SshEvent) {
                     url: None,
                     error: Some(why),
                     previous: None,
-                    retry_at: Some(clash::infrastructure::keepers::now_ms() + secs as i64 * 1000),
+                    retry_at: Some(clash::infrastructure::clock::now_ms() + secs as i64 * 1000),
                 }
             }
             SshEvent::Failed(why) => {
@@ -513,7 +513,7 @@ pub(crate) fn ssh_message(status: &TunnelStatus) -> String {
         "reconnecting" => {
             let secs = status
                 .retry_at
-                .map(|at| ((at - clash::infrastructure::keepers::now_ms()).max(0) + 999) / 1000)
+                .map(|at| ((at - clash::infrastructure::clock::now_ms()).max(0) + 999) / 1000)
                 .unwrap_or(0);
             match secs {
                 0 => format!("Reconnecting: {why}"),

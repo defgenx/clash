@@ -653,7 +653,7 @@ pub fn instruction_target(cfg: &Config, scope: &str, project: &str) -> Result<Pa
     match scope {
         "user" => Ok(cfg.claude_dir().join("CLAUDE.md")),
         "project" => {
-            let project = ins::expand_tilde(project, &home_dir());
+            let project = crate::application::text::expand_tilde(project, &home_dir());
             let dir = Path::new(&project);
             if dir.is_absolute() && dir.is_dir() {
                 Ok(dir.join("CLAUDE.md"))

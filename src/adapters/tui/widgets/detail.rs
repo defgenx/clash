@@ -6,9 +6,9 @@ use ratatui::widgets::{
 };
 use ratatui::Frame;
 
+use crate::adapters::tui::theme;
 use crate::adapters::views::DetailView;
 use crate::application::state::AppState;
-use crate::infrastructure::tui::theme;
 
 pub fn render_detail<V: DetailView>(state: &AppState, frame: &mut Frame, area: Rect) {
     let title = V::title(state);

@@ -19,6 +19,7 @@
 //! mutation goes through `write_atomic`; `project`/`slug` always pass
 //! `sanitize_component`, so nothing can escape the root.
 
+use crate::infrastructure::clock::now_ms;
 use std::path::{Path, PathBuf};
 
 use crate::domain::error::{DomainError, Result};
@@ -92,13 +93,6 @@ pub const HISTORY_DIR: &str = "history";
 /// Per-item plan revision store: `plan-history/index.json` + `NNNN.md`.
 pub const PLAN_HISTORY_DIR: &str = "plan-history";
 pub const PLAN_HISTORY_INDEX: &str = "index.json";
-
-fn now_ms() -> i64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_millis() as i64)
-        .unwrap_or(0)
-}
 
 fn parse_err(msg: impl Into<String>) -> DomainError {
     DomainError::Parse(msg.into())

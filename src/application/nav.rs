@@ -1,6 +1,66 @@
 //! Navigation stack with breadcrumb support.
 
-use crate::adapters::views::ViewKind;
+/// All view kinds in the application.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ViewKind {
+    Scratch,
+    Sessions,
+    SessionDetail,
+    Diff,
+    Subagents,
+    SubagentDetail,
+    Keepers,
+    KeeperDetail,
+    TeamDetail,
+}
+
+impl ViewKind {
+    pub fn label(&self) -> &'static str {
+        match self {
+            Self::Scratch => "Scratches",
+            Self::Sessions => "Sessions",
+            Self::SessionDetail => "Session",
+            Self::Diff => "Diff",
+            Self::Subagents => "Subagents",
+            Self::SubagentDetail => "Subagent",
+            Self::Keepers => "Keepers",
+            Self::KeeperDetail => "Keeper",
+            Self::TeamDetail => "Team",
+        }
+    }
+
+    /// Machine-readable key for serialization (used in UI state persistence).
+    pub fn key(&self) -> &'static str {
+        match self {
+            Self::Scratch => "scratch",
+            Self::Sessions => "sessions",
+            Self::SessionDetail => "session_detail",
+            Self::Diff => "diff",
+            Self::Subagents => "subagents",
+            Self::SubagentDetail => "subagent_detail",
+            Self::Keepers => "keepers",
+            Self::KeeperDetail => "keeper_detail",
+            // Not `team_detail`: older builds saved that key for a team name.
+            Self::TeamDetail => "session_team",
+        }
+    }
+
+    /// Parse from a serialized key string.
+    pub fn from_key(s: &str) -> Option<Self> {
+        match s {
+            "scratch" => Some(Self::Scratch),
+            "sessions" => Some(Self::Sessions),
+            "session_detail" => Some(Self::SessionDetail),
+            "diff" => Some(Self::Diff),
+            "subagents" => Some(Self::Subagents),
+            "subagent_detail" => Some(Self::SubagentDetail),
+            "keepers" => Some(Self::Keepers),
+            "keeper_detail" => Some(Self::KeeperDetail),
+            "session_team" => Some(Self::TeamDetail),
+            _ => None,
+        }
+    }
+}
 
 /// An entry in the navigation stack.
 #[derive(Debug, Clone)]

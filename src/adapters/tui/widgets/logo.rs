@@ -5,7 +5,7 @@ use ratatui::widgets::Paragraph;
 use ratatui::Frame;
 use tui_big_text::{BigText, PixelSize};
 
-use crate::infrastructure::tui::theme;
+use crate::adapters::tui::theme;
 
 const TAGLINE: &str = "your agents aren't gonna manage themselves";
 

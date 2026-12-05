@@ -2458,14 +2458,6 @@ mod tests {
         assert!(!ReviewTarget::Plan.requestable());
         assert!(!ReviewTarget::Diff.requestable());
         assert!(!ReviewTarget::Unknown.requestable());
-        // Every explicitly-requestable target has its own action button, so
-        // each one must also be a target the engine map knows.
-        for t in ReviewTarget::ALL.iter().filter(|t| t.requestable()) {
-            assert!(
-                !crate::application::workflow::review_engine_for(*t).is_empty(),
-                "{t} is requestable but has no engine"
-            );
-        }
     }
 
     #[test]

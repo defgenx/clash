@@ -4,6 +4,7 @@
 //! (token check, status, bind rules) are `clash::application::remote`; the
 //! design and the security model are `docs/remote.md`.
 
+use clash::infrastructure::clock::now_ms;
 use std::io::Read;
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
@@ -45,13 +46,6 @@ static WORKSPACES: Mutex<Option<serde_json::Value>> = Mutex::new(None);
 struct Running {
     addr: SocketAddr,
     stop: tokio::sync::oneshot::Sender<()>,
-}
-
-pub(crate) fn now_ms() -> i64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_millis() as i64)
-        .unwrap_or(0)
 }
 
 /// When a paired device last called the API (epoch ms; 0 = never).

@@ -3,9 +3,9 @@ use ratatui::style::Style;
 use ratatui::widgets::{Block, Borders, Cell, Row, Table};
 use ratatui::Frame;
 
+use crate::adapters::tui::theme;
 use crate::adapters::views::{ColumnSizing, TableView};
 use crate::application::state::AppState;
-use crate::infrastructure::tui::theme;
 
 /// Compute constraints for columns, measuring content for Flex columns.
 pub fn compute_constraints(

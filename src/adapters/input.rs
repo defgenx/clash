@@ -2,10 +2,10 @@
 
 use crossterm::event::{KeyCode, KeyEvent};
 
-use crate::adapters::views::ViewKind;
 use crate::application::actions::{
     Action, AgentAction, KeeperAction, KeeperFile, NavAction, ScratchAction, TableAction, UiAction,
 };
+use crate::application::nav::ViewKind;
 use crate::application::state::{visible_scratch_indices, AppState, InputMode};
 use crate::application::teams;
 use crate::domain::entities::ScratchNote;
@@ -731,162 +731,9 @@ fn handle_worktree(state: &AppState) -> Action {
     }
 }
 
-/// Parse a command string (from `:` mode).
-pub fn parse_command(cmd: &str) -> Action {
-    let cmd = cmd.trim();
-
-    // Handle "rename <name>" — rename the current session (resolved by reducer)
-    if cmd == "rename" || cmd.starts_with("rename ") {
-        let name = cmd.strip_prefix("rename").unwrap().trim();
-        if !name.is_empty() {
-            return Action::Agent(crate::application::actions::AgentAction::RenameSession {
-                session_id: String::new(), // Placeholder — reducer resolves from nav context
-                name: name.to_string(),
-            });
-        }
-        return Action::Ui(UiAction::Toast("Usage: rename <new name>".to_string()));
-    }
-
-    // Handle "new [--preset <name>] [path]" to spawn a session
-    if cmd == "new" || cmd.starts_with("new ") {
-        let rest = cmd.strip_prefix("new").unwrap().trim();
-        // Check for --preset flag
-        if let Some(after_flag) = rest.strip_prefix("--preset") {
-            let preset_name = after_flag.trim();
-            if preset_name.is_empty() {
-                return Action::Ui(UiAction::Toast("Usage: new --preset <name>".to_string()));
-            }
-            return Action::Agent(AgentAction::SpawnSessionFromPreset {
-                preset_name: preset_name.to_string(),
-            });
-        }
-        // `new --agent <claude|omp|hermes> <path>` picks the agent; bare `new <path>`
-        // takes the configured default.
-        let (agent, rest) = match rest.strip_prefix("--agent") {
-            Some(after) => {
-                let after = after.trim_start();
-                let (kind, path) = after.split_once(' ').unwrap_or((after, ""));
-                (
-                    Some(crate::domain::entities::AgentKind::parse(kind)),
-                    path.trim(),
-                )
-            }
-            None => (None, rest),
-        };
-        if rest.is_empty() {
-            // No path — prompt for it (or show preset picker)
-            return Action::Ui(UiAction::EnterNewSessionMode);
-        }
-        return Action::Agent(AgentAction::SpawnSession {
-            cwd: rest.to_string(),
-            name: None,
-            agent,
-        });
-    }
-
-    // Handle "presets" — list available presets
-    if cmd == "presets" {
-        return Action::Ui(UiAction::Toast("Use :new to see preset picker".to_string()));
-    }
-
-    // Handle "diff" — navigate to diff view (session resolved by reducer)
-    if cmd == "diff" {
-        return Action::Nav(NavAction::DrillIn {
-            view: ViewKind::Diff,
-            context: String::new(), // resolved from nav context
-        });
-    }
-
-    match cmd {
-        "scratch" | "notes" | "note" => Action::Nav(NavAction::NavigateTo(ViewKind::Scratch)),
-        "keepers" | "keeper" => Action::Nav(NavAction::NavigateTo(ViewKind::Keepers)),
-        "sessions" | "session" => Action::Nav(NavAction::NavigateTo(ViewKind::Sessions)),
-        "active" => Action::Ui(UiAction::SetSessionFilter(
-            crate::application::state::SessionFilter::Active,
-        )),
-        "all" => Action::Ui(UiAction::SetSessionFilter(
-            crate::application::state::SessionFilter::All,
-        )),
-        "external" | "wild" => Action::Ui(UiAction::SetSessionFilter(
-            crate::application::state::SessionFilter::External,
-        )),
-        "subagents" | "subagent" => Action::Nav(NavAction::NavigateTo(ViewKind::Subagents)),
-        "tour" | "guide" => Action::Ui(UiAction::StartTour),
-        "update" | "upgrade" => Action::Ui(UiAction::RequestUpdate),
-        "reload" | "reload-config" => Action::Ui(UiAction::ReloadConfig),
-        "config" => Action::Ui(UiAction::Toast(format!(
-            "Config: {} — edit it, then :reload",
-            crate::infrastructure::config::Config::config_path().display()
-        ))),
-        "quit" | "q" => Action::Ui(UiAction::Quit),
-        _ => Action::Ui(UiAction::Toast(format!("Unknown command: {}", cmd))),
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    /// `config.toml` is watched, so `:reload` is only ever a nudge — but it is
-    /// the documented escape hatch when a watcher is unavailable.
-    #[test]
-    fn test_parse_command_reload_config() {
-        for spelling in [":reload", ":reload-config"] {
-            let cmd = spelling.trim_start_matches(':');
-            match parse_command(cmd) {
-                Action::Ui(UiAction::ReloadConfig) => {}
-                other => panic!("{} should reload config, got {:?}", spelling, other),
-            }
-        }
-    }
-
-    #[test]
-    fn test_parse_command_config_shows_the_path() {
-        match parse_command("config") {
-            Action::Ui(UiAction::Toast(message)) => {
-                assert!(message.contains("config.toml"), "{}", message);
-                assert!(message.contains(":reload"), "{}", message);
-            }
-            other => panic!("Expected a toast with the path, got {:?}", other),
-        }
-    }
-
-    #[test]
-    fn test_parse_command_quit() {
-        match parse_command("q") {
-            Action::Ui(UiAction::Quit) => {}
-            _ => panic!("Expected Quit"),
-        }
-    }
-
-    #[test]
-    fn test_parse_command_unknown() {
-        match parse_command("foobar") {
-            Action::Ui(UiAction::Toast(_)) => {}
-            _ => panic!("Expected Toast for unknown command"),
-        }
-    }
-
-    #[test]
-    fn test_parse_command_rename() {
-        match parse_command("rename my-session") {
-            Action::Agent(AgentAction::RenameSession { session_id, name }) => {
-                assert!(session_id.is_empty()); // placeholder, resolved by reducer
-                assert_eq!(name, "my-session");
-            }
-            other => panic!("Expected RenameSession, got {:?}", other),
-        }
-    }
-
-    #[test]
-    fn test_parse_command_rename_no_arg() {
-        match parse_command("rename") {
-            Action::Ui(UiAction::Toast(msg)) => {
-                assert!(msg.contains("Usage"));
-            }
-            other => panic!("Expected Toast with usage hint, got {:?}", other),
-        }
-    }
 
     #[test]
     fn test_w_key_on_sessions_view() {
@@ -1125,7 +972,7 @@ mod tests {
         let mut state = AppState::new();
         state
             .nav
-            .push(crate::adapters::views::ViewKind::Subagents, None);
+            .push(crate::application::nav::ViewKind::Subagents, None);
         let key = KeyEvent::new(KeyCode::Char('e'), crossterm::event::KeyModifiers::NONE);
         match handle_key(key, &state) {
             Action::Ui(UiAction::Toast(msg)) => {
@@ -1167,7 +1014,7 @@ mod tests {
         let mut state = AppState::new();
         state
             .nav
-            .push(crate::adapters::views::ViewKind::Scratch, None);
+            .push(crate::application::nav::ViewKind::Scratch, None);
         let key = KeyEvent::new(KeyCode::Char('o'), crossterm::event::KeyModifiers::NONE);
         match handle_key(key, &state) {
             Action::Ui(UiAction::Toast(msg)) => {
@@ -1252,16 +1099,6 @@ mod tests {
                 );
             }
             other => panic!("Expected ShowConfirm, got {:?}", other),
-        }
-    }
-
-    #[test]
-    fn test_parse_command_scratch() {
-        for cmd in ["scratch", "notes", "note"] {
-            match parse_command(cmd) {
-                Action::Nav(NavAction::NavigateTo(ViewKind::Scratch)) => {}
-                other => panic!("Expected NavigateTo Scratch for '{}', got {:?}", cmd, other),
-            }
         }
     }
 
@@ -1509,7 +1346,7 @@ mod tests {
             Action::Table(TableAction::Next)
         ));
         assert!(matches!(
-            parse_command("keepers"),
+            crate::application::commands::parse_command("keepers"),
             Action::Nav(NavAction::NavigateTo(ViewKind::Keepers))
         ));
         // A proposal's row, after the keepers: Enter opens it, nothing acts on it.

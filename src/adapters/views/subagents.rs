@@ -2,10 +2,10 @@ use ratatui::style::{Modifier, Style};
 use ratatui::widgets::Cell;
 
 use crate::adapters::format::{self, or_dash, short_id, truncate};
+use crate::adapters::tui::theme;
 use crate::adapters::views::{ColumnDef, Keybinding, TableView};
 use crate::application::state::AppState;
 use crate::domain::entities::Subagent;
-use crate::infrastructure::tui::theme;
 
 pub struct SubagentsTable;
 

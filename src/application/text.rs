@@ -1,4 +1,4 @@
-//! Cutting text for display, on character boundaries.
+//! Text helpers: cutting for display on character boundaries, and `~` paths.
 
 /// `s` cut to at most `max_chars` characters, `suffix` included when cut.
 pub fn truncate(s: &str, max_chars: usize, suffix: &str) -> String {
@@ -8,6 +8,14 @@ pub fn truncate(s: &str, max_chars: usize, suffix: &str) -> String {
     let take = max_chars.saturating_sub(suffix.chars().count());
     let truncated: String = s.chars().take(take).collect();
     format!("{truncated}{suffix}")
+}
+
+/// `~` or `~/…` under `home`; any other path (`~bob/x` included) as it is.
+pub fn expand_tilde(path: &str, home: &str) -> String {
+    match path.strip_prefix('~') {
+        Some(rest) if rest.is_empty() || rest.starts_with('/') => format!("{home}{rest}"),
+        _ => path.to_string(),
+    }
 }
 
 #[cfg(test)]
@@ -21,5 +29,13 @@ mod tests {
         assert_eq!(truncate("héllo wörld", 8, "..."), "héllo...");
         assert_eq!(truncate("——————", 3, ""), "———");
         assert_eq!(truncate("abc", 1, "..."), "...");
+    }
+
+    #[test]
+    fn a_tilde_means_home_only_alone_or_before_a_slash() {
+        assert_eq!(expand_tilde("~/w/app", "/h"), "/h/w/app");
+        assert_eq!(expand_tilde("~", "/h"), "/h");
+        assert_eq!(expand_tilde("~bob/x", "/h"), "~bob/x");
+        assert_eq!(expand_tilde("/abs", "/h"), "/abs");
     }
 }

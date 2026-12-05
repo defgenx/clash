@@ -4,9 +4,9 @@ use std::collections::HashSet;
 
 use serde::{Deserialize, Serialize};
 
-use crate::adapters::views::ViewKind;
 use crate::application::actions::Action;
 use crate::application::nav::NavigationStack;
+use crate::application::nav::ViewKind;
 use crate::application::store::DataStore;
 use crate::domain::entities::{Preset, ScratchNote, Session, SessionSection};
 
@@ -204,6 +204,10 @@ pub struct PickerItem {
     pub value: String,
 }
 
+/// Marks a picker value naming a terminal editor: opened in a pane rather
+/// than spawned.
+pub const TERMINAL_VALUE_PREFIX: &str = "terminal:";
+
 /// What happens when a picker item is selected.
 #[derive(Debug, Clone)]
 pub enum PickerAction {
@@ -360,6 +364,10 @@ pub struct AppState {
     /// Default working directory for new sessions (where clash was started;
     /// set by the event loop).
     pub default_cwd: String,
+    /// Where `config.toml` is, for `:config` (set by the event loop).
+    pub config_path: String,
+    /// Steps in the guided tour (set by the event loop, which draws it).
+    pub tour_len: usize,
     /// Agent the new-session flow pre-fills (`general.default_agent`).
     pub default_agent: crate::domain::entities::AgentKind,
     /// Pending session creation state (replaces old cwd/worktree fields).
@@ -429,6 +437,8 @@ impl AppState {
             attached_session: None,
             expanded_sessions: HashSet::new(),
             default_cwd: String::new(),
+            config_path: String::new(),
+            tour_len: 0,
             default_agent: crate::domain::entities::AgentKind::default(),
             pending_session: None,
             tour_step: None,

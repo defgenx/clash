@@ -18,10 +18,6 @@ const STATE: &str = "state.json";
 
 // ── Clock ── local time is the keepers' (a "09:00" wake is the user's 9).
 
-pub fn now_ms() -> i64 {
-    chrono::Utc::now().timestamp_millis()
-}
-
 pub fn local(ms: i64) -> chrono::NaiveDateTime {
     use chrono::TimeZone;
     chrono::Local
@@ -687,6 +683,7 @@ pub fn archive(root: &Path, id: &str, entry: &OutboxEntry, folder: &str) {
 mod tests {
     use super::*;
     use crate::domain::keeper::CallState;
+    use crate::infrastructure::clock::now_ms;
 
     /// Writers at once (a poll, the tick, a command) each reload under the
     /// lock: none saves over another's call.

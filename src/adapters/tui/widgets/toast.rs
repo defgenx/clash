@@ -3,7 +3,7 @@ use ratatui::style::{Modifier, Style};
 use ratatui::text::Span;
 use ratatui::Frame;
 
-use crate::infrastructure::tui::theme;
+use crate::adapters::tui::theme;
 
 /// Toast text color — muted gold, matching STATUS_WAITING / COMMAND_COLOR.
 const TOAST_FG: ratatui::style::Color = ratatui::style::Color::Rgb(210, 190, 120);

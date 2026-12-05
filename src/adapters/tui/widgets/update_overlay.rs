@@ -4,8 +4,8 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, Borders, Clear, Paragraph};
 use ratatui::Frame;
 
+use crate::adapters::tui::theme;
 use crate::application::state::UpdatePhase;
-use crate::infrastructure::tui::theme;
 
 /// All phases in display order.
 const PHASE_LABELS: &[&str] = &["Checking", "Downloading", "Extracting", "Installing"];

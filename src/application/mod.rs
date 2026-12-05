@@ -2,6 +2,7 @@ pub mod actions;
 /// A session's runs from its transcript (docs/keepers.md → Following a keeper).
 pub mod activity;
 pub mod autonomy;
+pub mod commands;
 /// Everything clash talks to, as one list (Settings → Connections,
 /// `clash connections`). The check parsers serve the GUI's tests too.
 pub mod connections;

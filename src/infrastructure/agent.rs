@@ -474,11 +474,7 @@ pub fn with_keeper(
 /// name on `PATH`.
 pub fn bin_available(bin: &str) -> bool {
     if bin.contains('/') {
-        let path = match bin.strip_prefix("~/") {
-            Some(rest) => dirs::home_dir().unwrap_or_default().join(rest),
-            None => std::path::PathBuf::from(bin),
-        };
-        return path.is_file();
+        return crate::infrastructure::home::expand(bin).is_file();
     }
     std::env::var_os("PATH")
         .is_some_and(|path| std::env::split_paths(&path).any(|d| d.join(bin).is_file()))

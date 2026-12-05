@@ -6,8 +6,8 @@ use ratatui::widgets::{
 };
 use ratatui::Frame;
 
+use crate::adapters::tui::theme;
 use crate::application::state::{AppState, DiffLineKind};
-use crate::infrastructure::tui::theme;
 
 fn style_for_kind(kind: &DiffLineKind) -> Style {
     match kind {

@@ -487,7 +487,7 @@ fn propose(
     );
     p.by_session = sid;
     p.by = by;
-    p.at = infrastructure::keepers::now_ms();
+    p.at = infrastructure::clock::now_ms();
     let root = infrastructure::proposals::root();
     infrastructure::proposals::file(&root, p.clone()).unwrap_or_else(|e| {
         eprintln!("Not proposed: {e}");
@@ -510,7 +510,7 @@ async fn run_insights(action: InsightsCmd) -> Result<()> {
     use infrastructure::insights as store;
     let cfg = infrastructure::config::ConfigHandle::load().get();
     let root = store::root();
-    let now = infrastructure::keepers::now_ms;
+    let now = infrastructure::clock::now_ms;
     match action {
         InsightsCmd::Digest { days, json } => {
             let started = std::time::Instant::now();

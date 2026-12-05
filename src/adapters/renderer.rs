@@ -8,14 +8,15 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::Paragraph;
 use ratatui::Frame;
 
-use crate::adapters::views::*;
-use crate::application::state::{AppState, InputMode};
-use crate::infrastructure::tui::layout::FrameLayout;
-use crate::infrastructure::tui::theme;
-use crate::infrastructure::tui::widgets::{
+use crate::adapters::tui::layout::FrameLayout;
+use crate::adapters::tui::theme;
+use crate::adapters::tui::widgets::{
     busy_overlay, confirm_dialog, detail, diff_widget, help_overlay, input_bar, logo,
     picker_dialog, table, terminal, toast, update_overlay,
 };
+use crate::adapters::views::*;
+use crate::application::nav::ViewKind;
+use crate::application::state::{AppState, InputMode};
 
 /// Draw the clash UI.
 pub fn draw(
@@ -128,7 +129,7 @@ pub fn draw(
 
     // Overlays (drawn on top)
     if let Some(step) = state.tour_step {
-        crate::infrastructure::tui::widgets::tour::render_tour(step, frame, frame.area());
+        crate::adapters::tui::widgets::tour::render_tour(step, frame, frame.area());
     } else if state.show_help {
         draw_help(state, frame, frame.area());
     }
@@ -157,7 +158,7 @@ fn draw_header(state: &AppState, frame: &mut Frame, area: ratatui::layout::Rect)
     let now = chrono::Local::now().format("%H:%M").to_string();
 
     let filter_indicator: String =
-        if state.current_view() == crate::adapters::views::ViewKind::Sessions {
+        if state.current_view() == crate::application::nav::ViewKind::Sessions {
             let session_label = state.session_filter.label();
             use crate::application::state::SectionFilter;
             let section_label = match state.section_filter {

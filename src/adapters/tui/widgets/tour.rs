@@ -6,7 +6,7 @@ use ratatui::Frame;
 
 use super::centered::centered_rect;
 
-use crate::infrastructure::tui::theme;
+use crate::adapters::tui::theme;
 
 /// A single step in the guided tour.
 pub struct TourStep {

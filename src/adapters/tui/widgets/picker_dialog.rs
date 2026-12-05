@@ -5,8 +5,8 @@ use ratatui::widgets::{Block, Borders, Clear, Paragraph};
 use ratatui::Frame;
 
 use super::centered::centered_rect;
+use crate::adapters::tui::theme;
 use crate::application::state::PickerDialog;
-use crate::infrastructure::tui::theme;
 
 /// Render a picker dialog overlay.
 pub fn render_picker_dialog(picker: &PickerDialog, frame: &mut Frame, area: Rect) {

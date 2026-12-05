@@ -11,10 +11,10 @@ use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
-use crate::adapters::views::ViewKind;
 use crate::adapters::{input, renderer};
 use crate::application::actions::Action;
 use crate::application::effects::Effect;
+use crate::application::nav::ViewKind;
 use crate::application::reducer;
 use crate::application::state::{AppState, InputMode};
 use crate::domain::entities::{Session, SessionSection};
@@ -190,6 +190,10 @@ impl App {
         state.default_cwd = std::env::current_dir()
             .map(|p| p.to_string_lossy().to_string())
             .unwrap_or_default();
+        state.config_path = crate::infrastructure::config::Config::config_path()
+            .display()
+            .to_string();
+        state.tour_len = crate::adapters::tui::widgets::tour::TOUR_STEPS.len();
         state.debug_mode = debug;
         state.default_agent = settings.default_agent();
         // A config the user has broken must be visible, not a line in a log
@@ -1007,11 +1011,11 @@ impl App {
         let is_shutting_down = self.state.shutting_down.is_some();
         let session_view = matches!(
             self.state.current_view(),
-            crate::adapters::views::ViewKind::Sessions
-                | crate::adapters::views::ViewKind::SessionDetail
-                | crate::adapters::views::ViewKind::Subagents
-                | crate::adapters::views::ViewKind::SubagentDetail
-                | crate::adapters::views::ViewKind::Diff
+            crate::application::nav::ViewKind::Sessions
+                | crate::application::nav::ViewKind::SessionDetail
+                | crate::application::nav::ViewKind::Subagents
+                | crate::application::nav::ViewKind::SubagentDetail
+                | crate::application::nav::ViewKind::Diff
         );
         // The keeper engine rides this refresh, so it runs in every view
         // while keepers are on — slower outside the session views.
@@ -1428,7 +1432,7 @@ impl App {
     /// Auto-refresh conversation and subagents if viewing SessionDetail or SubagentDetail.
     /// Returns `true` if a refresh was performed (caller should redraw).
     fn auto_refresh_conversation(&mut self) -> bool {
-        use crate::adapters::views::ViewKind;
+        use crate::application::nav::ViewKind;
         match self.state.current_view() {
             ViewKind::SessionDetail => {
                 if let Some(session_id) = self.state.current_session().map(|s| s.to_string()) {

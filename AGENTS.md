@@ -29,8 +29,8 @@ CI runs `cargo fmt --check` and `cargo clippy` — pushes will fail if either ha
 Every change **must** keep documentation in sync:
 
 1. **README.md** — Update keybindings, commands, features, or behavior descriptions whenever they change.
-2. **Guided tour** (`src/infrastructure/tui/widgets/tour.rs`) — Every new user-facing command or keybinding must be added to the appropriate tour step.
-3. **Help overlay** (`src/infrastructure/tui/widgets/help_overlay.rs`) — Every new keybinding or command must appear in the `?` help screen (global, context, or commands section).
+2. **Guided tour** (`src/adapters/tui/widgets/tour.rs`) — Every new user-facing command or keybinding must be added to the appropriate tour step.
+3. **Help overlay** (`src/adapters/tui/widgets/help_overlay.rs`) — Every new keybinding or command must appear in the `?` help screen (global, context, or commands section).
 
 If a PR adds a keybinding but doesn't update all three, it is incomplete.
 
@@ -131,7 +131,7 @@ Scratches are an exception: the file on disk *is* the note (no structured JSON),
 - **No IO in the reducer.** Effects are the only way the reducer communicates with the outside world.
 - **Atomic writes everywhere.** Use `write_atomic()` for any file mutation to prevent corruption during concurrent access.
 - **Lenient serde on all domain types.** Never fail on unknown/missing fields — use defaults and capture extras.
-- **Each view is a trait impl.** `TableView` for list screens, `DetailView` for detail screens. Generic widgets in `tui/widgets/` render them.
+- **Each view is a trait impl.** `TableView` for list screens, `DetailView` for detail screens. Generic widgets in `adapters/tui/widgets/` render them.
 - **Nested action enums.** `Action::Scratch(ScratchAction::Move { .. })`, not flat variants. Each domain has its own sub-reducer.
 - **Tests alongside code.** Unit tests in `#[cfg(test)]` modules within each file. Integration tests in `tests/`.
 

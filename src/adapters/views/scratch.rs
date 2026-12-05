@@ -15,11 +15,11 @@ use ratatui::style::{Modifier, Style};
 use ratatui::widgets::{Block, Borders, Cell, Paragraph, Row, Table};
 use ratatui::Frame;
 
+use crate::adapters::tui::theme;
+use crate::adapters::tui::widgets::table::compute_constraints;
 use crate::adapters::views::{ColumnDef, Keybinding, TableView};
 use crate::application::state::{visible_scratch_indices, AppState};
 use crate::domain::entities::ScratchNote;
-use crate::infrastructure::tui::theme;
-use crate::infrastructure::tui::widgets::table::compute_constraints;
 
 pub struct ScratchTable;
 

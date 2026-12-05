@@ -4,10 +4,10 @@
 //! the in-memory state and returns a list of effects for the infrastructure
 //! to execute. It performs no IO, no async, no file access.
 
-use crate::adapters::input::parse_command;
-use crate::adapters::views::ViewKind;
 use crate::application::actions::*;
+use crate::application::commands::parse_command;
 use crate::application::effects::Effect;
+use crate::application::nav::ViewKind;
 use crate::application::state::{visible_scratch_indices, AppState, ConfirmDialog, InputMode};
 use crate::domain::entities::ScratchNote;
 
@@ -1046,14 +1046,20 @@ fn reduce_ui(state: &mut AppState, action: UiAction) -> Vec<Effect> {
             vec![Effect::PerformUpdate]
         }
         UiAction::ReloadConfig => vec![Effect::ReloadConfig],
+        UiAction::ShowConfigPath => {
+            state.toast = Some(format!(
+                "Config: {} — edit it, then :reload",
+                state.config_path
+            ));
+            vec![]
+        }
         UiAction::StartTour => {
             state.tour_step = Some(0);
             vec![]
         }
         UiAction::TourNext => {
             if let Some(step) = state.tour_step {
-                let total = crate::infrastructure::tui::widgets::tour::TOUR_STEPS.len();
-                if step + 1 < total {
+                if step + 1 < state.tour_len {
                     state.tour_step = Some(step + 1);
                 } else {
                     state.tour_step = None;
@@ -1839,8 +1845,9 @@ fn emit_picker_effect(
 ) -> Vec<Effect> {
     match action {
         crate::application::state::PickerAction::OpenInIde { project_dir } => {
-            let terminal_prefix = crate::infrastructure::ide::TERMINAL_VALUE_PREFIX;
-            let (command, terminal) = if let Some(cmd) = value.strip_prefix(terminal_prefix) {
+            let (command, terminal) = if let Some(cmd) =
+                value.strip_prefix(crate::application::state::TERMINAL_VALUE_PREFIX)
+            {
                 (cmd.to_string(), true)
             } else {
                 (value.to_string(), false)
@@ -2581,6 +2588,25 @@ mod tests {
         state.input = tui_input::Input::new("test".to_string());
         reduce(&mut state, Action::Ui(UiAction::SubmitInput(String::new())));
         assert_eq!(state.filter, "test");
+    }
+
+    #[test]
+    fn config_says_where_the_file_is_and_the_tour_ends_after_its_last_step() {
+        let mut state = test_state();
+        state.config_path = "/cfg/clash/config.toml".into();
+        reduce(&mut state, Action::Ui(UiAction::ShowConfigPath));
+        let toast = state.toast.clone().unwrap();
+        assert!(
+            toast.contains("/cfg/clash/config.toml") && toast.contains(":reload"),
+            "{toast}"
+        );
+
+        state.tour_len = 2;
+        reduce(&mut state, Action::Ui(UiAction::StartTour));
+        reduce(&mut state, Action::Ui(UiAction::TourNext));
+        assert_eq!(state.tour_step, Some(1));
+        reduce(&mut state, Action::Ui(UiAction::TourNext));
+        assert_eq!(state.tour_step, None);
     }
 
     #[test]

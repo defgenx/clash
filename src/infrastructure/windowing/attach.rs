@@ -12,7 +12,7 @@ use crate::adapters::format::short_id;
 use crate::infrastructure::daemon::client::DaemonClient;
 use crate::infrastructure::daemon::protocol;
 
-use crate::infrastructure::tui::widgets::spinner::{
+use crate::adapters::tui::widgets::spinner::{
     self as shimmer, CHAR_SPREAD, CYCLE_TICKS, SPINNER_FRAMES, TICKS_PER_FRAME,
 };
 

@@ -10,15 +10,7 @@ use clash::infrastructure::teams::{self as store, Detected, InstallReport, Liste
 use serde::Serialize;
 use tauri::State;
 
-use crate::GuiState;
-
-async fn blocking<T: Send + 'static>(
-    f: impl FnOnce() -> Result<T, String> + Send + 'static,
-) -> Result<T, String> {
-    tauri::async_runtime::spawn_blocking(f)
-        .await
-        .map_err(|e| e.to_string())?
-}
+use crate::{try_blocking, GuiState};
 
 fn claude_dir(state: &GuiState) -> PathBuf {
     state.config.get().claude_dir()
@@ -43,7 +35,7 @@ pub(crate) struct TeamsSettings {
 pub(crate) async fn teams_settings(state: State<'_, GuiState>) -> Result<TeamsSettings, String> {
     let enabled = state.config.get().teams.enabled;
     let dir = claude_dir(&state);
-    let detected = blocking(move || {
+    let detected = try_blocking(move || {
         let mut projects: Vec<String> = store::list(&store::root())
             .into_iter()
             .map(|p| p.project)
@@ -71,7 +63,7 @@ pub(crate) fn set_teams_enabled(state: State<'_, GuiState>, enabled: bool) -> Re
 #[tauri::command]
 pub(crate) async fn team_presets(state: State<'_, GuiState>) -> Result<Vec<Listed>, String> {
     let dir = claude_dir(&state);
-    blocking(move || Ok(store::listing(&store::root(), &dir))).await
+    try_blocking(move || Ok(store::listing(&store::root(), &dir))).await
 }
 
 #[tauri::command]
@@ -81,7 +73,7 @@ pub(crate) fn team_templates() -> Vec<TeamPreset> {
 
 #[tauri::command]
 pub(crate) async fn team_preset_save(preset: TeamPreset) -> Result<TeamPreset, String> {
-    blocking(move || store::save(&store::root(), &preset)).await
+    try_blocking(move || store::save(&store::root(), &preset)).await
 }
 
 /// Uninstall (edited role files stay) and remove the preset.
@@ -91,13 +83,13 @@ pub(crate) async fn team_preset_delete(
     id: String,
 ) -> Result<InstallReport, String> {
     let dir = claude_dir(&state);
-    blocking(move || store::delete(&store::root(), &dir, &id)).await
+    try_blocking(move || store::delete(&store::root(), &dir, &id)).await
 }
 
 /// A draft preset from `<project>/.claude/agents/*.md`; not saved.
 #[tauri::command]
 pub(crate) async fn team_adopt(project: String) -> Result<Adopted, String> {
-    blocking(move || store::adopt(Path::new(&project))).await
+    try_blocking(move || store::adopt(Path::new(&project))).await
 }
 
 /// `overwriteEdited`: absent writes nothing when a role file was edited and
@@ -109,7 +101,7 @@ pub(crate) async fn team_install(
     overwrite_edited: Option<bool>,
 ) -> Result<InstallReport, String> {
     let dir = claude_dir(&state);
-    blocking(move || {
+    try_blocking(move || {
         store::install(
             &store::root(),
             &dir,
@@ -128,7 +120,7 @@ pub(crate) async fn team_uninstall(
     id: String,
 ) -> Result<InstallReport, String> {
     let dir = claude_dir(&state);
-    blocking(move || store::uninstall(&store::root(), &dir, &preset(&id)?)).await
+    try_blocking(move || store::uninstall(&store::root(), &dir, &preset(&id)?)).await
 }
 
 #[derive(Serialize)]
@@ -158,7 +150,7 @@ pub(crate) async fn team_start(
     }
     let dir = claude_dir(&state);
     let ready = agents.clone();
-    let prepared = blocking(move || store::prepare(&ready, &dir, &id, cwd.as_deref())).await?;
+    let prepared = try_blocking(move || store::prepare(&ready, &dir, &id, cwd.as_deref())).await?;
     let first = prepared.prompt(prompt_id.as_deref(), text.as_deref())?;
     let session_id = uuid::Uuid::now_v7().to_string();
     let name = store::lead_name(&prepared.preset);
@@ -204,7 +196,7 @@ pub(crate) async fn team_live(
 ) -> Result<Option<TeamLive>, String> {
     let running = lead_running(&state, &session_id);
     let dir = claude_dir(&state);
-    blocking(move || Ok(store::live(&dir, &registry::load(), &session_id, running))).await
+    try_blocking(move || Ok(store::live(&dir, &registry::load(), &session_id, running))).await
 }
 
 #[derive(Serialize)]
@@ -222,7 +214,7 @@ pub(crate) async fn team_guard(
 ) -> Result<Guard, String> {
     let running = lead_running(&state, &session_id);
     let dir = claude_dir(&state);
-    blocking(move || {
+    try_blocking(move || {
         let configs = store::load_configs(&dir);
         let cfg = store::config_for(&configs, &registry::load(), &session_id);
         Ok(Guard {

@@ -6,9 +6,7 @@
 use crate::application::state::PickerItem;
 use crate::infrastructure::config::IdeEntry;
 
-/// Prefix for terminal editor values in the picker.
-/// The reducer parses this to decide whether to open in a pane or spawn directly.
-pub const TERMINAL_VALUE_PREFIX: &str = "terminal:";
+use crate::application::state::TERMINAL_VALUE_PREFIX;
 
 /// Hardcoded default IDE definitions.
 fn default_ides() -> Vec<IdeEntry> {

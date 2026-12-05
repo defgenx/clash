@@ -1,6 +1,6 @@
-use clash::adapters::views::ViewKind;
 use clash::application::actions::{Action, AgentAction, NavAction, TableAction, UiAction};
 use clash::application::effects::Effect;
+use clash::application::nav::ViewKind;
 use clash::application::reducer;
 use clash::application::state::{AppState, InputMode, PickerAction, PickerItem};
 

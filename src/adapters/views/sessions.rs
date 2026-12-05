@@ -4,11 +4,11 @@ use ratatui::widgets::{Block, Borders, Cell, Row, Table};
 use ratatui::Frame;
 
 use crate::adapters::format::{self, or_dash};
+use crate::adapters::tui::{theme, widgets::table::compute_constraints};
 use crate::adapters::views::{ColumnDef, Keybinding, TableView};
 use crate::application::state::AppState;
 use crate::application::store::DataStore;
 use crate::domain::entities::{Session, SessionSection, SessionStatus, Subagent};
-use crate::infrastructure::tui::{theme, widgets::table::compute_constraints};
 use ratatui::style::Modifier;
 
 pub struct SessionsTable;

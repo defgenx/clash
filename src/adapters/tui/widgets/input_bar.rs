@@ -4,8 +4,8 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::Paragraph;
 use ratatui::Frame;
 
+use crate::adapters::tui::theme;
 use crate::application::state::InputMode;
-use crate::infrastructure::tui::theme;
 
 pub fn render_input_bar(
     mode: &InputMode,

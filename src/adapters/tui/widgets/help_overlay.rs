@@ -5,8 +5,8 @@ use ratatui::widgets::{Block, Borders, Clear, Paragraph, Wrap};
 use ratatui::Frame;
 
 use super::centered::centered_rect;
+use crate::adapters::tui::theme;
 use crate::adapters::views::Keybinding;
-use crate::infrastructure::tui::theme;
 
 /// Render a scrollable help overlay in the center of the screen.
 pub fn render_help_overlay(

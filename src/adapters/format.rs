@@ -5,8 +5,8 @@
 
 use ratatui::style::Style;
 
+use crate::adapters::tui::theme;
 use crate::domain::entities::SessionStatus;
-use crate::infrastructure::tui::theme;
 
 // ── Status formatting ────────────────────────────────────────────
 

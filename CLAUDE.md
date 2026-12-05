@@ -35,8 +35,8 @@ Docker). A feature that cannot work on Linux must say so there, not fail silentl
 Every change **must** keep documentation in sync:
 
 1. **README.md and `docs/`** — The README is the short entry point (GUI first, TUI second); the reference lives in `docs/` (index: `docs/README.md`). Update keybindings and features in `docs/gui.md` / `docs/tui.md`, workflow behaviour in `docs/workflows-guide.md` (user side) and `docs/workflows.md` (agent contract), settings in `docs/config-file.md`, and the README only when a headline feature changes.
-2. **Guided tour** (`src/infrastructure/tui/widgets/tour.rs`) — Every new user-facing command or keybinding must be added to the appropriate tour step.
-3. **Help overlay** (`src/infrastructure/tui/widgets/help_overlay.rs`) — Every new keybinding or command must appear in the `?` help screen (global, context, or commands section).
+2. **Guided tour** (`src/adapters/tui/widgets/tour.rs`) — Every new user-facing command or keybinding must be added to the appropriate tour step.
+3. **Help overlay** (`src/adapters/tui/widgets/help_overlay.rs`) — Every new keybinding or command must appear in the `?` help screen (global, context, or commands section).
 
 If a PR adds a keybinding but doesn't update all three, it is incomplete.
 
@@ -55,8 +55,8 @@ Infrastructure → Adapters → Application → Domain
 |-------|------|---------|---------------|
 | **Domain** | `src/domain/` | Entities (`Session`, `Subagent`, `ConversationMessage`, `ScratchNote`, `Preset`) and the `DataRepository` port trait | Nothing |
 | **Application** | `src/application/` | `AppState`, `Action` enums, `Effect` enum, pure `reducer`, `NavigationStack` | Domain |
-| **Adapters** | `src/adapters/` | `input.rs` (KeyEvent→Action), `renderer.rs` (State→Frame), `views/` (TableView/DetailView impls) | Application, Domain |
-| **Infrastructure** | `src/infrastructure/` | `app.rs` (event loop), `fs/` (FsBackend, atomic writes, watcher), `tui/` (widgets, theme, layout), `windowing/` (pane/tab/window spawning, standalone attach client), `config/` (schema, layers, migrations, write path), `error.rs`, `event.rs` | All layers |
+| **Adapters** | `src/adapters/` | `input.rs` (KeyEvent→Action), `renderer.rs` (State→Frame), `views/` (TableView/DetailView impls), `tui/` (widgets, theme, layout) | Application, Domain |
+| **Infrastructure** | `src/infrastructure/` | `app.rs` (event loop), `fs/` (FsBackend, atomic writes, watcher), `tui/terminal_reset.rs`, `windowing/` (pane/tab/window spawning, standalone attach client), `config/` (schema, layers, migrations, write path), `error.rs`, `event.rs` | All layers |
 
 ### Key Files
 
@@ -159,7 +159,7 @@ Scratches are an exception: the file on disk *is* the note (no structured JSON),
 - **No IO in the reducer.** Effects are the only way the reducer communicates with the outside world.
 - **Atomic writes everywhere.** Use `write_atomic()` for any file mutation to prevent corruption during concurrent access.
 - **Lenient serde on all domain types.** Never fail on unknown/missing fields — use defaults and capture extras.
-- **Each view is a trait impl.** `TableView` for list screens, `DetailView` for detail screens. Generic widgets in `tui/widgets/` render them.
+- **Each view is a trait impl.** `TableView` for list screens, `DetailView` for detail screens. Generic widgets in `adapters/tui/widgets/` render them.
 - **Nested action enums.** `Action::Scratch(ScratchAction::Move { .. })`, not flat variants. Each domain has its own sub-reducer.
 - **Tests alongside code.** Unit tests in `#[cfg(test)]` modules within each file. Integration tests in `tests/`.
 

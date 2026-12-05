@@ -414,9 +414,10 @@ async fn list_sessions(
         }
         *prev_statuses = sessions.iter().map(|s| (s.id.clone(), s.status)).collect();
     }
-    state
-        .sessions_at
-        .store(remote::now_ms(), std::sync::atomic::Ordering::Relaxed);
+    state.sessions_at.store(
+        clash::infrastructure::clock::now_ms(),
+        std::sync::atomic::Ordering::Relaxed,
+    );
 
     Ok(sessions)
 }
@@ -1513,14 +1514,24 @@ async fn open_scratch_terminal_editor(
 }
 
 // ── Files panel ─────────────────────────────────────────────────
-// Thin wrappers over `infrastructure::explorer`, each on the blocking pool
-// (git and directory reads must not hold an async worker the daemon needs).
-
-async fn blocking<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static) -> Result<T, String> {
+/// `f` on the blocking pool: git, directory reads and subprocesses must not
+/// hold an async worker the in-process daemon needs.
+pub(crate) async fn blocking<T: Send + 'static>(
+    f: impl FnOnce() -> T + Send + 'static,
+) -> Result<T, String> {
     tokio::task::spawn_blocking(f)
         .await
         .map_err(|e| e.to_string())
 }
+
+/// [`blocking`] for work that can fail on its own.
+pub(crate) async fn try_blocking<T: Send + 'static>(
+    f: impl FnOnce() -> Result<T, String> + Send + 'static,
+) -> Result<T, String> {
+    blocking(f).await?
+}
+
+// Thin wrappers over `infrastructure::explorer`, each on the blocking pool.
 
 /// Children of each folder in `dirs` (paths relative to `root`), keyed by
 /// folder — one call refreshes every expanded folder of the tree. A folder
@@ -1879,7 +1890,7 @@ fn set_path_setting(
             .reset_values(&[key])
             .map_err(|e| e.to_string())?;
     } else {
-        let expanded = expand_tilde(trimmed);
+        let expanded = clash::infrastructure::home::expand(trimmed);
         std::fs::create_dir_all(&expanded)
             .map_err(|e| format!("Cannot use {}: {}", expanded.display(), e))?;
         state
@@ -2013,7 +2024,7 @@ fn set_agent_setting(
                 .to_string()
         }
         "general.omp_bin" | "general.hermes_bin" if value.contains('/') => {
-            let expanded = expand_tilde(value);
+            let expanded = clash::infrastructure::home::expand(value);
             if !expanded.is_file() {
                 return Err(format!("Not a file: {}", expanded.display()));
             }
@@ -2080,7 +2091,7 @@ fn set_claude_bin(state: State<'_, GuiState>, path: String) -> Result<String, St
     // An absolute path must exist — a typo here breaks every future spawn with
     // an opaque ENOENT deep in the daemon, so fail while the user is looking.
     if trimmed.contains('/') {
-        let expanded = expand_tilde(trimmed);
+        let expanded = clash::infrastructure::home::expand(trimmed);
         if !expanded.is_file() {
             return Err(format!("Not a file: {}", expanded.display()));
         }
@@ -2264,20 +2275,6 @@ fn macos_font_families() -> Vec<String> {
     out.sort_by_key(|f| f.to_lowercase());
     out.dedup();
     out
-}
-
-/// Expand a leading `~` to the user's home directory.
-fn expand_tilde(path: &str) -> PathBuf {
-    if let Some(rest) = path.strip_prefix("~/") {
-        if let Some(home) = dirs::home_dir() {
-            return home.join(rest);
-        }
-    } else if path == "~" {
-        if let Some(home) = dirs::home_dir() {
-            return home;
-        }
-    }
-    PathBuf::from(path)
 }
 
 /// Delete a scratch note by id (file name).

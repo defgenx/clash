@@ -2309,42 +2309,6 @@ mod tests {
         assert_eq!(review_job(&drift), "plan vs changes r2");
     }
 
-    /// Embedded skills are clash's own, so a name collision can't hijack a
-    /// third party's skill (or be hijacked by one).
-    #[test]
-    fn only_clash_owned_skills_are_embedded() {
-        for s in crate::infrastructure::skills::SKILLS {
-            assert!(
-                s.name.starts_with("clash-"),
-                "embedded skill {:?} is not clash-owned",
-                s.name
-            );
-        }
-    }
-
-    /// A review engine must name a skill clash actually installs — otherwise
-    /// the round dies on an unresolvable skill after a full session spawn.
-    #[test]
-    fn every_skill_engine_is_one_clash_installs() {
-        use crate::domain::workflow::ReviewTarget;
-        let installed: Vec<&str> = crate::infrastructure::skills::SKILLS
-            .iter()
-            .map(|s| s.name)
-            .collect();
-        // Every variant, not a hand-written subset: the list this used to
-        // carry had drifted from the enum (it was missing `ExplainPlan`), so
-        // a new target could ship with an engine clash never installs and the
-        // round would die after a full session spawn.
-        for &t in ReviewTarget::ALL {
-            let e = review_engine_for(t);
-            assert!(
-                installed.contains(&e),
-                "engine {:?} is not an embedded skill — add it to SKILLS",
-                e
-            );
-        }
-    }
-
     #[test]
     fn review_prompt_names_the_skill_for_the_target() {
         use crate::domain::workflow::{ReviewDepth, ReviewTarget, WorkflowReview};

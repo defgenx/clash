@@ -12,27 +12,19 @@ use clash::application::insights::{
     self as ins, OpenSuggestion, OutcomeKind, RunRecord, RunStatus,
 };
 use clash::domain::entities::AgentKind;
+use clash::infrastructure::clock::now_ms;
 use clash::infrastructure::config::Config;
 use clash::infrastructure::hooks;
 use clash::infrastructure::insights as store;
 use clash::infrastructure::keeper_driver::{COLS, ROWS};
-use clash::infrastructure::keepers::now_ms;
 use serde::Serialize;
 use tauri::{Emitter, Manager, State};
 
-use crate::GuiState;
+use crate::{try_blocking, GuiState};
 
 /// A few times a run at most: started, settled, an outcome recorded.
 fn changed(app: &tauri::AppHandle) {
     let _ = app.emit("insights-changed", ());
-}
-
-async fn blocking<T: Send + 'static>(
-    f: impl FnOnce() -> Result<T, String> + Send + 'static,
-) -> Result<T, String> {
-    tauri::async_runtime::spawn_blocking(f)
-        .await
-        .map_err(|e| e.to_string())?
 }
 
 // ── Runs ─────────────────────────────────────────────────────────────
@@ -84,13 +76,13 @@ async fn settle(app: &tauri::AppHandle, state: &GuiState) -> Result<(), String> 
     };
     let before = {
         let root = root.clone();
-        blocking(move || Ok(running(&store::load_state(&root)))).await?
+        try_blocking(move || Ok(running(&store::load_state(&root)))).await?
     };
     if before.is_empty() {
         return Ok(());
     }
     let alive = daemon_alive(state).await;
-    let after = blocking(move || {
+    let after = try_blocking(move || {
         let alive = |sid: &str| alive.as_ref().is_none_or(|a| a.contains(sid));
         store::refresh_runs(&root, &alive, now_ms())
             .map(|st| running(&st))
@@ -111,7 +103,7 @@ async fn start(state: &GuiState, cols: u16, rows: u16) -> Result<RunRecord, Stri
     let root = store::root();
     let run = {
         let (cfg, root) = (cfg.clone(), root.clone());
-        blocking(move || {
+        try_blocking(move || {
             if store::load_state(&root)
                 .runs
                 .iter()
@@ -153,8 +145,10 @@ async fn start(state: &GuiState, cols: u16, rows: u16) -> Result<RunRecord, Stri
         hooks::registry::unregister(&run.session_id);
         let id = run.id.clone();
         let note = why.clone();
-        blocking(move || store::fail_run(&root, &id, &note, now_ms()).map_err(|e| e.to_string()))
-            .await?;
+        try_blocking(move || {
+            store::fail_run(&root, &id, &note, now_ms()).map_err(|e| e.to_string())
+        })
+        .await?;
         return Err(why);
     }
     Ok(run)
@@ -203,7 +197,7 @@ pub(crate) fn tick(app: &tauri::AppHandle) {
             return;
         }
         let every = cfg.insights.every_days;
-        let due = blocking(move || {
+        let due = try_blocking(move || {
             let root = store::root();
             let st = store::load_state(&root);
             Ok(ins::auto_run_due(&st, every, now_ms()) && store::claim_owner(&root))
@@ -331,7 +325,7 @@ fn status_view(cfg: &Config, root: &Path, now: i64) -> StatusView {
 #[tauri::command]
 pub(crate) async fn insights_status(state: State<'_, GuiState>) -> Result<StatusView, String> {
     let cfg = state.config.get();
-    blocking(move || Ok(status_view(&cfg, &store::root(), now_ms()))).await
+    try_blocking(move || Ok(status_view(&cfg, &store::root(), now_ms()))).await
 }
 
 #[derive(Serialize)]
@@ -364,7 +358,7 @@ fn list_view(root: &Path) -> ListView {
 
 #[tauri::command]
 pub(crate) async fn insights_list() -> Result<ListView, String> {
-    blocking(|| Ok(list_view(&store::root()))).await
+    try_blocking(|| Ok(list_view(&store::root()))).await
 }
 
 #[derive(Serialize)]
@@ -401,7 +395,7 @@ pub(crate) async fn insights_end_run(
     state: State<'_, GuiState>,
     run_id: String,
 ) -> Result<(), String> {
-    let run = blocking(move || store::end_run(&store::root(), &run_id, now_ms())).await?;
+    let run = try_blocking(move || store::end_run(&store::root(), &run_id, now_ms())).await?;
     if run.pid == 0 || run.pid == std::process::id() {
         crate::stash_session(state, run.session_id.clone(), None).await?;
     } else {
@@ -420,7 +414,7 @@ pub(crate) async fn insights_outcome(
 ) -> Result<(), String> {
     let kind =
         OutcomeKind::parse(&outcome).ok_or_else(|| format!("Unknown outcome '{outcome}'"))?;
-    blocking(move || {
+    try_blocking(move || {
         let reason = reason.unwrap_or_default();
         store::record_outcome(&store::root(), &identity, kind, &reason, now_ms()).map(|_| ())
     })
@@ -445,13 +439,13 @@ pub(crate) async fn insights_clash_checkout(
         .workspace_dir
         .trim()
         .to_string();
-    let roots = blocking(move || {
+    let roots = try_blocking(move || {
         let dirs: Vec<_> = candidates
             .iter()
-            .map(|c| crate::expand_tilde(c.trim()))
+            .map(|c| clash::infrastructure::home::expand(c.trim()))
             .filter(|p| p.is_dir())
             .collect();
-        let ws = (!ws.is_empty()).then(|| crate::expand_tilde(&ws));
+        let ws = (!ws.is_empty()).then(|| clash::infrastructure::home::expand(&ws));
         Ok(store::checkout_roots(&dirs, ws.as_deref()))
     })
     .await?;
@@ -469,7 +463,7 @@ pub(crate) async fn insights_install_skill(
     body: String,
 ) -> Result<String, String> {
     let cfg = state.config.get();
-    blocking(move || {
+    try_blocking(move || {
         store::install_skill(&cfg, AgentKind::parse(&agent), &name, &body)
             .map(|p| p.to_string_lossy().into_owned())
     })
@@ -485,7 +479,7 @@ pub(crate) async fn insights_add_instruction(
     text: String,
 ) -> Result<String, String> {
     let cfg = state.config.get();
-    blocking(move || {
+    try_blocking(move || {
         store::add_instruction(&cfg, &scope, project.as_deref().unwrap_or(""), &text)
             .map(|p| p.to_string_lossy().into_owned())
     })

@@ -17,8 +17,8 @@ pub fn render_busy_overlay(message: &str, tick: usize, frame: &mut Frame, area: 
             if let Some(cell) = buf.cell_mut((x, y)) {
                 cell.set_style(
                     Style::default()
-                        .fg(crate::infrastructure::tui::theme::BUSY_FG)
-                        .bg(crate::infrastructure::tui::theme::BUSY_BG)
+                        .fg(crate::adapters::tui::theme::BUSY_FG)
+                        .bg(crate::adapters::tui::theme::BUSY_BG)
                         .remove_modifier(Modifier::BOLD | Modifier::ITALIC),
                 );
             }

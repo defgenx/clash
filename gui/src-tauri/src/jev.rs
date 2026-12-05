@@ -4,6 +4,7 @@
 //! read, so an unchanged item never calls the network again; a failure backs
 //! off for a few minutes rather than retrying on every refresh.
 
+use clash::infrastructure::clock::now_ms;
 use std::collections::HashMap;
 use std::path::Path;
 use std::sync::Mutex;
@@ -34,13 +35,6 @@ fn failed(key: &str) {
         .unwrap()
         .get_or_insert_with(HashMap::new)
         .insert(key.to_string(), Instant::now());
-}
-
-fn now_ms() -> i64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_millis() as i64)
-        .unwrap_or(0)
 }
 
 fn read(dir: &Path, file: &str) -> String {

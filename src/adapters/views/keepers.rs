@@ -4,10 +4,10 @@
 use ratatui::style::Style;
 use ratatui::widgets::Cell;
 
+use crate::adapters::tui::theme;
 use crate::adapters::views::{ColumnDef, Keybinding, TableView};
 use crate::application::keeper::KeeperRow;
 use crate::application::state::AppState;
-use crate::infrastructure::tui::theme;
 
 pub struct KeepersTable;
 
