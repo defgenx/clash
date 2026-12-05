@@ -35,6 +35,9 @@ pub fn parse_runs<'a>(lines: impl IntoIterator<Item = &'a str>, roots: &Roots) -
     let mut calls: Vec<(String, usize, usize, Option<usize>)> = Vec::new();
     // Per run: what its tool calls show (`keeper_report::extract`).
     let mut seen: Vec<Vec<Seen>> = Vec::new();
+    // A slash command (a skill run, or a built-in such as /clear): a run
+    // only once the agent answers it, since a built-in never is.
+    let mut command: Option<(String, i64)> = None;
     for line in lines {
         let Ok(v) = serde_json::from_str::<Value>(line) else {
             continue;
@@ -83,9 +86,14 @@ pub fn parse_runs<'a>(lines: impl IntoIterator<Item = &'a str>, roots: &Roots) -
                     continue;
                 }
                 let prompt = clean_prompt(&text);
+                if let Some(cmd) = slash_command(&prompt) {
+                    command = Some((cmd, at));
+                    continue;
+                }
                 if prompt.is_empty() || is_noise(&prompt) {
                     continue;
                 }
+                command = None;
                 seen.push(Vec::new());
                 runs.push(Run {
                     started_at: at,
@@ -101,6 +109,15 @@ pub fn parse_runs<'a>(lines: impl IntoIterator<Item = &'a str>, roots: &Roots) -
                 touch(&mut runs, at);
             }
             "assistant" => {
+                if let Some((prompt, started_at)) = command.take() {
+                    seen.push(Vec::new());
+                    runs.push(Run {
+                        started_at,
+                        ended_at: started_at,
+                        prompt: clip(&prompt, MAX_PROMPT),
+                        ..Default::default()
+                    });
+                }
                 let Some(ri) = runs.len().checked_sub(1) else {
                     continue;
                 };
@@ -661,6 +678,22 @@ fn interruption(text: &str) -> Option<RunEnd> {
 
 /// What Claude Code writes as a user line that nobody typed: slash-command
 /// echoes and their output.
+/// `/<name> <args>` for a recorded slash command, the way it was typed.
+fn slash_command(text: &str) -> Option<String> {
+    let tag = |t: &str| {
+        let open = format!("<{t}>");
+        let start = text.find(&open)? + open.len();
+        let end = text[start..].find(&format!("</{t}>"))? + start;
+        Some(text[start..end].trim().to_string())
+    };
+    if !text.starts_with("<command-") {
+        return None;
+    }
+    let name = tag("command-name")?;
+    let args = tag("command-args").unwrap_or_default();
+    Some(format!("{name} {args}").trim().to_string())
+}
+
 fn is_noise(text: &str) -> bool {
     [
         "<command-name>",
@@ -977,6 +1010,32 @@ mod tests {
         );
         assert_eq!(runs[0].end, RunEnd::Finished);
         assert_eq!(runs[1].end, RunEnd::Stopped);
+    }
+
+    /// A skill started as a slash command is a run once the agent answers it,
+    /// prompt as typed; a built-in nobody answers is not.
+    #[test]
+    fn a_slash_command_the_agent_answers_is_a_run() {
+        let cmd = "<command-message>clash-pr-review</command-message>\n<command-name>/clash-pr-review</command-name>\n<command-args>https://x/pull/7 Depth: standard.\n\n[started by keeper R]</command-args>";
+        let lines = vec![
+            user("2026-12-04T10:00:00Z", cmd),
+            serde_json::json!({"type":"user","isMeta":true,"timestamp":"2026-12-04T10:00:00Z","message":{"role":"user","content":"Base directory for this skill"}}).to_string(),
+            say("2026-12-04T10:00:05Z", "Posted the review.", "end_turn"),
+            user("2026-12-04T10:00:06Z", "<command-name>/clear</command-name>"),
+            user("2026-12-04T10:00:07Z", "next"),
+            say("2026-12-04T10:00:08Z", "ok", "end_turn"),
+        ];
+        let runs = parse(&lines);
+        assert_eq!(runs.len(), 2);
+        assert_eq!(
+            runs[0].prompt,
+            "/clash-pr-review https://x/pull/7 Depth: standard.\n\n[started by keeper R]"
+        );
+        assert_eq!(
+            (runs[0].end, runs[0].answer.as_str()),
+            (RunEnd::Finished, "Posted the review.")
+        );
+        assert_eq!(runs[1].prompt, "next");
     }
 
     #[test]
