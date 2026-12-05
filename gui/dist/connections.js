@@ -272,6 +272,7 @@
       setup: view.setup === "manual" ? "Show the steps" : "Set up my server…",
       retry: "Retry",
       "turn-on": "Turn it on",
+      password: "Enter password…",
     };
     return (view.steps || []).map((s) => ({
       ...s,
@@ -327,7 +328,28 @@
     if (failing) return failing.detail || failing.label;
     const todo = steps.find((s) => s.state !== "done");
     if (todo) return `Next: ${todo.label.charAt(0).toLowerCase()}${todo.label.slice(1)}.`;
-    return `Connected: https://${view.domain}`;
+    return `Connected: ${view.site || `https://${view.domain}`}`;
+  }
+
+  /// What "Set up my server" will do, said before it runs: the system the
+  /// script is written for, the ports, and what it asks first.
+  function sshSetupWords(view) {
+    const f = view.server || {};
+    const site = view.site || `https://${view.domain}`;
+    const https = f.httpsPort || 443;
+    const http = f.httpPort || 80;
+    const ports =
+      https !== 443
+        ? ` Port 443 is taken on the server, so Caddy serves the page on ${https} — the address becomes ${site}.`
+        : http !== 80
+          ? ` Port 80 is taken on the server, so Caddy uses ${http} for HTTP and gets its certificate over 443.`
+          : "";
+    return (
+      `Written for ${f.madeFor || "your server"}: clash sets up Linux servers only. ` +
+      `It writes to ${f.dir} and runs Caddy in Docker, serving ${site} to the tunnel.${ports} ` +
+      `It asks before installing Docker (only if it is missing) and before opening ports ${http} and ${https} in ufw or firewalld (only if one is on). ` +
+      "It runs in a terminal tab, where sudo can ask for your password. Running it again is safe."
+    );
   }
 
   const api = {
@@ -352,6 +374,7 @@
     sshManualBlocks,
     sshManualScript,
     sshHeadline,
+    sshSetupWords,
   };
 
   if (typeof module !== "undefined" && module.exports) module.exports = api;

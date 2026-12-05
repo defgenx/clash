@@ -12,7 +12,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use crate::application::tunnel::{
-    classify_ssh_exit, ssh_line_is_online, SshLogin, SSH_ASKPASS_SCRIPT,
+    classify_ssh_exit, ssh_line_is_online, SshFailure, SshLogin, SSH_ASKPASS_SCRIPT,
 };
 
 /// What the tunnel is doing, as it changes.
@@ -25,7 +25,8 @@ pub enum SshEvent {
     /// It dropped; ssh starts again in `secs`.
     Retrying { why: String, secs: u64 },
     /// It ended on something a retry cannot fix. Nothing runs any more.
-    Failed(String),
+    /// `password`: the server wants one (none was given, or it was wrong).
+    Failed { why: String, password: bool },
 }
 
 fn executable(p: &Path) -> bool {
@@ -50,57 +51,93 @@ pub fn find(configured: &str) -> Option<PathBuf> {
         .find(|p| executable(p))
 }
 
-/// The server password clash saved and the `SSH_ASKPASS` helper ssh asks
-/// for it, both owner-only in clash's data folder. The password goes on no
-/// command line and in no environment variable (only its file's path does).
+/// A password held in memory only: never written to disk, never on a
+/// command line or in an environment variable. Its bytes are wiped when it
+/// is dropped (best effort: copies the IPC layer made are out of reach).
+pub struct Secret(Vec<u8>);
+
+impl Secret {
+    pub fn new(password: String) -> Self {
+        Secret(password.into_bytes())
+    }
+}
+
+impl Drop for Secret {
+    fn drop(&mut self) {
+        for b in self.0.iter_mut() {
+            // SAFETY: a valid, aligned byte of our own buffer.
+            unsafe { std::ptr::write_volatile(b, 0) };
+        }
+    }
+}
+
+impl std::fmt::Debug for Secret {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Secret(…)")
+    }
+}
+
+/// How ssh logs in: the user's keys, or a password the user typed, which
+/// ssh gets from the `SSH_ASKPASS` helper through a one-shot named pipe in
+/// `dir` (owner-only). Nothing secret is ever written to a file.
 #[derive(Debug, Clone)]
 pub struct Credentials {
     dir: PathBuf,
+    password: Option<Arc<Secret>>,
 }
 
-const PASSWORD_FILE: &str = "remote-ssh-password";
+/// The askpass helper (not a secret), and the private folder of its pipes.
 const ASKPASS_FILE: &str = "remote-ssh-askpass";
+const PIPE_DIR: &str = "ssh-askpass";
+/// What an older clash saved; removed by [`remove_saved_password`].
+const LEGACY_PASSWORD_FILE: &str = "remote-ssh-password";
+
+/// How long a pipe waits for ssh to ask: past ssh's connect timeout.
+const PIPE_WAIT: Duration = Duration::from_secs(60);
+
+/// Remove the password file an older clash saved in `dir`.
+pub fn remove_saved_password(dir: &Path) {
+    match std::fs::remove_file(dir.join(LEGACY_PASSWORD_FILE)) {
+        Ok(()) => tracing::info!("remote: removed the ssh password an older clash saved"),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+        Err(e) => tracing::warn!("remote: could not remove the saved ssh password: {e}"),
+    }
+}
 
 impl Credentials {
-    pub fn in_dir(dir: &Path) -> Self {
+    /// The user's keys only.
+    pub fn keys(dir: &Path) -> Self {
         Credentials {
             dir: dir.to_path_buf(),
+            password: None,
         }
     }
 
-    fn password_file(&self) -> PathBuf {
-        self.dir.join(PASSWORD_FILE)
+    /// Keys first, then `password`.
+    pub fn with_password(dir: &Path, password: Arc<Secret>) -> Self {
+        Credentials {
+            dir: dir.to_path_buf(),
+            password: Some(password),
+        }
     }
 
-    /// Password when one is saved, else the user's keys.
     pub fn login(&self) -> SshLogin {
-        let saved = std::fs::metadata(self.password_file()).is_ok_and(|m| m.len() > 0);
-        if saved {
+        if self.password.is_some() {
             SshLogin::Password
         } else {
             SshLogin::Key
         }
     }
 
-    /// Save `password`; an empty one forgets it.
-    pub fn save(&self, password: &str) -> std::io::Result<()> {
-        let file = self.password_file();
-        if password.is_empty() {
-            return match std::fs::remove_file(&file) {
-                Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e),
-                _ => Ok(()),
-            };
-        }
-        crate::infrastructure::fs::atomic::write_atomic_private(&file, password.as_bytes())
-    }
-
-    /// Let `cmd` (an ssh) ask for the saved password. Nothing when none is
-    /// saved, so a key-only ssh stays exactly as it was.
-    fn apply(&self, cmd: &mut Command) -> std::io::Result<()> {
-        if self.login() != SshLogin::Password {
-            return Ok(());
-        }
-        use std::os::unix::fs::PermissionsExt;
+    /// The environment that lets one ssh ask for the password, and the pipe
+    /// that answers it once. `None` without a password, so a key-only ssh
+    /// stays exactly as it was. `require` is `SSH_ASKPASS_REQUIRE`: `force`
+    /// without a terminal, `prefer` in one.
+    pub fn askpass(&self, require: &str) -> std::io::Result<Option<Askpass>> {
+        let Some(secret) = &self.password else {
+            return Ok(None);
+        };
+        use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
         let helper = self.dir.join(ASKPASS_FILE);
         if std::fs::read_to_string(&helper).ok().as_deref() != Some(SSH_ASKPASS_SCRIPT) {
             crate::infrastructure::fs::atomic::write_atomic_private(
@@ -109,14 +146,103 @@ impl Credentials {
             )?;
             std::fs::set_permissions(&helper, std::fs::Permissions::from_mode(0o700))?;
         }
-        cmd.env("SSH_ASKPASS", &helper)
-            .env("SSH_ASKPASS_REQUIRE", "force")
-            .env("CLASH_SSH_PASSWORD_FILE", self.password_file());
+        let pipes = self.dir.join(PIPE_DIR);
+        std::fs::DirBuilder::new()
+            .recursive(true)
+            .mode(0o700)
+            .create(&pipes)?;
+        std::fs::set_permissions(&pipes, std::fs::Permissions::from_mode(0o700))?;
+        let pipe = pipes.join(uuid::Uuid::now_v7().simple().to_string());
+        nix::unistd::mkfifo(
+            &pipe,
+            nix::sys::stat::Mode::S_IRUSR | nix::sys::stat::Mode::S_IWUSR,
+        )
+        .map_err(std::io::Error::from)?;
+        let mut env = vec![
+            (
+                "SSH_ASKPASS".to_string(),
+                helper.to_string_lossy().into_owned(),
+            ),
+            ("SSH_ASKPASS_REQUIRE".to_string(), require.to_string()),
+            (
+                "CLASH_SSH_PASSWORD_PIPE".to_string(),
+                pipe.to_string_lossy().into_owned(),
+            ),
+        ];
         // ssh before 8.4 has no SSH_ASKPASS_REQUIRE and wants a DISPLAY.
         if std::env::var_os("DISPLAY").is_none() {
-            cmd.env("DISPLAY", "clash");
+            env.push(("DISPLAY".to_string(), "clash".to_string()));
         }
-        Ok(())
+        Ok(Some(Askpass {
+            env,
+            pipe: PipeServe::start(pipe, secret.clone()),
+        }))
+    }
+
+    fn apply(&self, cmd: &mut Command) -> std::io::Result<Option<PipeServe>> {
+        Ok(self.askpass("force")?.map(|a| {
+            cmd.envs(a.env);
+            a.pipe
+        }))
+    }
+}
+
+/// What an ssh needs to ask for the password: its environment, and the pipe
+/// serving it.
+pub struct Askpass {
+    pub env: Vec<(String, String)>,
+    pub pipe: PipeServe,
+}
+
+/// A named pipe that hands the password to the first reader, then goes.
+/// Dropping it, or a minute passing, removes it unread.
+pub struct PipeServe {
+    stop: Arc<AtomicBool>,
+}
+
+impl PipeServe {
+    fn start(path: PathBuf, secret: Arc<Secret>) -> Self {
+        let stop = Arc::new(AtomicBool::new(false));
+        let stopping = stop.clone();
+        std::thread::Builder::new()
+            .name("ssh-askpass".into())
+            .spawn(move || {
+                use std::io::Write;
+                use std::os::unix::fs::OpenOptionsExt;
+                let until = Instant::now() + PIPE_WAIT;
+                while !stopping.load(Ordering::SeqCst) && Instant::now() < until {
+                    // Non-blocking: ENXIO until a reader has the pipe open.
+                    let opened = std::fs::OpenOptions::new()
+                        .write(true)
+                        .custom_flags(libc::O_NONBLOCK)
+                        .open(&path);
+                    match opened {
+                        Ok(mut w) => {
+                            let _ = w.write_all(&secret.0);
+                            break;
+                        }
+                        Err(e) if e.raw_os_error() == Some(libc::ENXIO) => {
+                            std::thread::sleep(Duration::from_millis(20));
+                        }
+                        Err(_) => break,
+                    }
+                }
+                let _ = std::fs::remove_file(&path);
+            })
+            .ok();
+        PipeServe { stop }
+    }
+
+    /// Keep serving after this handle goes, until read or timed out: for an
+    /// ssh clash does not wait for (the setup terminal's).
+    pub fn detach(self) {
+        std::mem::forget(self);
+    }
+}
+
+impl Drop for PipeServe {
+    fn drop(&mut self) {
+        self.stop.store(true, Ordering::SeqCst);
     }
 }
 
@@ -168,14 +294,16 @@ pub fn run(
                     .stdin(Stdio::null())
                     .stdout(Stdio::null())
                     .stderr(Stdio::piped());
-                let spawned = creds.apply(&mut cmd).and_then(|()| cmd.spawn());
-                let mut child = match spawned {
+                let spawned = creds
+                    .apply(&mut cmd)
+                    .and_then(|pipe| cmd.spawn().map(|c| (c, pipe)));
+                let (mut child, mut pipe) = match spawned {
                     Ok(c) => c,
                     Err(e) => {
-                        on_event(SshEvent::Failed(format!(
-                            "could not start {}: {e}",
-                            bin.display()
-                        )));
+                        on_event(SshEvent::Failed {
+                            why: format!("could not start {}: {e}", bin.display()),
+                            password: false,
+                        });
                         break;
                     }
                 };
@@ -186,6 +314,8 @@ pub fn run(
                 if let Some(err) = stderr {
                     for line in BufReader::new(err).lines().map_while(Result::ok) {
                         if ssh_line_is_online(&line) {
+                            // Logged in: nothing will read the pipe now.
+                            pipe = None;
                             was_online = true;
                             attempt = 0;
                             on_event(SshEvent::Online);
@@ -210,12 +340,16 @@ pub fn run(
                     drop(held);
                     std::thread::sleep(Duration::from_millis(50));
                 }
+                drop(pipe);
                 if stopping.load(Ordering::SeqCst) {
                     break;
                 }
                 let end = classify_ssh_exit(&said, &host, was_online, creds.login());
                 if end.fatal {
-                    on_event(SshEvent::Failed(end.message));
+                    on_event(SshEvent::Failed {
+                        why: end.message,
+                        password: end.password,
+                    });
                     break;
                 }
                 let wait = backoff(attempt);
@@ -271,14 +405,14 @@ impl SshTunnel {
 const CHECK_TIMEOUT: Duration = Duration::from_secs(15);
 
 /// Ask the server one command over ssh, never waiting on a person: keys,
-/// or the saved password. Returns its stdout; an ssh that could not log in
-/// reads as [`classify_ssh_exit`] words it.
+/// or the password the user typed. Returns its stdout; an ssh that could
+/// not log in reads as [`classify_ssh_exit`] words it.
 pub fn ask_server(
     bin: &Path,
     host: &str,
     command: &str,
     creds: &Credentials,
-) -> Result<String, String> {
+) -> Result<String, SshFailure> {
     let login = creds.login();
     let mut cmd = Command::new(bin);
     cmd.arg("-T");
@@ -286,13 +420,18 @@ pub fn ask_server(
         cmd.args(["-o", opt]);
     }
     cmd.arg("--").arg(host).arg(command);
-    creds.apply(&mut cmd).map_err(|e| e.to_string())?;
-    let ran = crate::infrastructure::connections::run_bounded(cmd, CHECK_TIMEOUT)?;
+    let plain = |message: String| SshFailure {
+        fatal: true,
+        message,
+        password: false,
+    };
+    let _pipe = creds.apply(&mut cmd).map_err(|e| plain(e.to_string()))?;
+    let ran = crate::infrastructure::connections::run_bounded(cmd, CHECK_TIMEOUT).map_err(plain)?;
     if ran.success {
         return Ok(ran.stdout);
     }
     let said: Vec<String> = ran.stderr.lines().map(str::to_string).collect();
-    Err(classify_ssh_exit(&said, host, false, login).message)
+    Err(classify_ssh_exit(&said, host, false, login))
 }
 
 /// The name `host` really connects to, per the user's ssh config (`ssh -G`
@@ -377,7 +516,7 @@ mod tests {
     }
 
     fn start(bin: &Path) -> (SshTunnel, mpsc::Receiver<SshEvent>) {
-        start_with(bin, &Credentials::in_dir(bin.parent().unwrap()))
+        start_with(bin, &Credentials::keys(bin.parent().unwrap()))
     }
 
     fn start_with(bin: &Path, creds: &Credentials) -> (SshTunnel, mpsc::Receiver<SshEvent>) {
@@ -403,25 +542,25 @@ mod tests {
 
     const UP: &str = "echo 'debug1: remote forward success for: listen 127.0.0.1:7878, connect 127.0.0.1:7878' >&2";
 
-    /// ssh gets the saved password from the helper for a password prompt,
-    /// and a refusal for anything else; forgetting it leaves ssh as it was.
+    /// ssh gets the typed password from the helper, once, through a pipe
+    /// that leaves nothing behind; any other question is refused. No file
+    /// ever holds the password.
     #[test]
-    fn a_saved_password_answers_ssh_and_nothing_else() {
+    fn a_typed_password_answers_ssh_once_and_is_never_written() {
         let dir = tempfile::tempdir().unwrap();
-        let creds = Credentials::in_dir(dir.path());
-        assert_eq!(creds.login(), SshLogin::Key);
-        creds.save("s3cret pass").unwrap();
+        assert_eq!(Credentials::keys(dir.path()).login(), SshLogin::Key);
+        let secret = Arc::new(Secret::new("s3cret pass".into()));
+        let creds = Credentials::with_password(dir.path(), secret);
         assert_eq!(creds.login(), SshLogin::Password);
-        let file = dir.path().join(PASSWORD_FILE);
-        use std::os::unix::fs::PermissionsExt;
-        let mode = std::fs::metadata(&file).unwrap().permissions().mode();
-        assert_eq!(mode & 0o777, 0o600);
+        assert_eq!(format!("{creds:?}").matches("s3cret").count(), 0);
         let seen = dir.path().join("seen");
         let bin = fake_ssh(
             dir.path(),
             &format!(
                 "[ \"$SSH_ASKPASS_REQUIRE\" = force ] || exit 9\n\
+                 env | grep -q 's3cret' && exit 8\n\
                  \"$SSH_ASKPASS\" \"me@vps's password: \" > '{s}'\n\
+                 if \"$SSH_ASKPASS\" \"me@vps's password: \"; then echo twice >> '{s}'; fi\n\
                  if \"$SSH_ASKPASS\" 'Are you sure you want to continue connecting (yes/no)?'; then echo yes >> '{s}'; fi\n\
                  {UP}\nexec sleep 30",
                 s = seen.display()
@@ -432,9 +571,77 @@ mod tests {
         assert_eq!(next(&rx), SshEvent::Online);
         t.stop(Duration::from_secs(2));
         assert_eq!(std::fs::read_to_string(&seen).unwrap(), "s3cret pass");
-        creds.save("").unwrap();
-        assert_eq!(creds.login(), SshLogin::Key);
-        assert!(!file.exists());
+        // Nothing on disk holds it: only the helper script and an empty pipe folder.
+        let mut found = Vec::new();
+        // The fake ssh and what it wrote are the test's own.
+        for entry in walk(dir.path())
+            .into_iter()
+            .filter(|p| *p != seen && *p != bin)
+        {
+            if std::fs::read(&entry).is_ok_and(|b| b.windows(6).any(|w| w == b"s3cret")) {
+                found.push(entry);
+            }
+        }
+        assert!(found.is_empty(), "{found:?}");
+        assert_eq!(
+            std::fs::read_dir(dir.path().join(PIPE_DIR))
+                .unwrap()
+                .count(),
+            0
+        );
+    }
+
+    fn walk(dir: &Path) -> Vec<PathBuf> {
+        let mut out = Vec::new();
+        for e in std::fs::read_dir(dir).unwrap().flatten() {
+            let p = e.path();
+            if p.is_dir() {
+                out.extend(walk(&p));
+            } else if p.is_file() {
+                out.push(p);
+            }
+        }
+        out
+    }
+
+    /// An unread pipe goes when its ssh does; the password of an older
+    /// clash is removed.
+    #[test]
+    fn an_unread_pipe_is_removed_and_the_old_saved_password_too() {
+        let dir = tempfile::tempdir().unwrap();
+        let creds = Credentials::with_password(dir.path(), Arc::new(Secret::new("pw".into())));
+        let a = creds.askpass("force").unwrap().unwrap();
+        let pipe = a
+            .env
+            .iter()
+            .find(|(k, _)| k == "CLASH_SSH_PASSWORD_PIPE")
+            .map(|(_, v)| PathBuf::from(v))
+            .unwrap();
+        use std::os::unix::fs::{FileTypeExt, PermissionsExt};
+        let meta = std::fs::metadata(&pipe).unwrap();
+        assert!(meta.file_type().is_fifo());
+        assert_eq!(meta.permissions().mode() & 0o777, 0o600);
+        let dir_mode = std::fs::metadata(dir.path().join(PIPE_DIR))
+            .unwrap()
+            .permissions()
+            .mode();
+        assert_eq!(dir_mode & 0o777, 0o700);
+        drop(a);
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while pipe.exists() && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert!(!pipe.exists());
+        assert!(Credentials::keys(dir.path())
+            .askpass("force")
+            .unwrap()
+            .is_none());
+
+        let legacy = dir.path().join(LEGACY_PASSWORD_FILE);
+        std::fs::write(&legacy, "old").unwrap();
+        remove_saved_password(dir.path());
+        assert!(!legacy.exists());
+        remove_saved_password(dir.path());
     }
 
     #[test]
@@ -474,7 +681,9 @@ mod tests {
         );
         assert_eq!(next(&rx), SshEvent::Connecting);
         match next(&rx) {
-            SshEvent::Failed(why) => assert!(why.contains("refused your key"), "{why}"),
+            SshEvent::Failed { why, password } => {
+                assert!(why.contains("refused your key") && !password, "{why}")
+            }
             other => panic!("{other:?}"),
         }
         // Failed for good: the thread ended by itself.
@@ -508,7 +717,9 @@ mod tests {
     fn a_missing_binary_fails_at_once() {
         let (t, rx) = start(Path::new("/nonexistent/clash-test/ssh"));
         assert_eq!(next(&rx), SshEvent::Connecting);
-        assert!(matches!(next(&rx), SshEvent::Failed(m) if m.contains("could not start")));
+        assert!(
+            matches!(next(&rx), SshEvent::Failed { why, .. } if why.contains("could not start"))
+        );
         t.stop(Duration::from_millis(200));
         assert!(find("/nonexistent/clash-test/ssh").is_none());
     }

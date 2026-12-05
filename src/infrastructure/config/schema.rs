@@ -443,7 +443,8 @@ pub const PROPS: &[Prop] = &[
         Kind::Str,
         Val::Str(""),
         "The server `remote.tunnel = \"ssh\"` connects to: an ssh destination (`user@host`) \
-         or a `~/.ssh/config` alias. clash uses your ssh keys and config and stores none. \
+         or a `~/.ssh/config` alias. clash uses your ssh keys and config and stores none; \
+         a server that wants a password gets one asked in a dialog, held in memory only. \
          Empty: the ssh tunnel cannot start.",
     ),
     Prop::new(
@@ -460,9 +461,10 @@ pub const PROPS: &[Prop] = &[
         "remote.ssh_setup",
         Kind::Enum(&["auto", "manual"]),
         Val::Str("auto"),
-        "Who sets up the server side of the ssh tunnel. `auto`: \"Set up my server\" runs \
-         a script there over ssh (Caddy in Docker, in `~/clash-tunnel/`). `manual`: clash \
-         runs nothing on the server and shows the files and commands to copy.",
+        "Who sets up the server side of the ssh tunnel. `auto` (Linux servers only): \"Set \
+         up my server\" runs a script written for the server's distribution there over ssh \
+         (Caddy in Docker, in `~/clash-tunnel/`, on ports 80/443 or free ones beside them). \
+         `manual`: clash runs nothing on the server and shows the files and commands to copy.",
     ),
     Prop::new(
         "remote.ssh_email",

@@ -30,6 +30,8 @@ pub(crate) struct TunnelStatus {
     pub previous: Option<String>,
     /// When a dropped ssh tunnel starts again (epoch ms).
     pub retry_at: Option<i64>,
+    /// The own server refused for want of a password: the GUI asks for one.
+    pub needs_password: bool,
 }
 
 enum Proc {
@@ -60,6 +62,7 @@ static TUNNEL: Mutex<Tunnel> = Mutex::new(Tunnel {
         error: None,
         previous: None,
         retry_at: None,
+        needs_password: false,
     },
     generation: 0,
     swept: false,
@@ -120,6 +123,8 @@ pub(crate) fn detect(configured: &str) -> Option<(PathBuf, Option<String>)> {
 /// ngrok. `force` restarts it even when nothing changed (Settings' Retry).
 /// Returns at once; the work runs on a thread.
 pub(crate) fn apply(app: &AppHandle, listening: Option<SocketAddr>, force: bool) {
+    static LEGACY: std::sync::Once = std::sync::Once::new();
+    LEGACY.call_once(|| ssh::remove_saved_password(&crate::remote::data_dir()));
     let app = app.clone();
     std::thread::spawn(move || {
         let _one = RECONCILE.lock().unwrap();
@@ -146,6 +151,7 @@ fn off(state: &'static str, error: Option<String>) -> TunnelStatus {
         error,
         previous: None,
         retry_at: None,
+        needs_password: false,
     }
 }
 
@@ -279,10 +285,11 @@ fn reconcile_ssh(
         stop();
         return set(app, off("missing", None));
     };
-    let creds = ssh_credentials();
+    let creds = ssh_credentials(&host);
     let args = core::ssh_args(&host, port, &upstream, creds.login());
-    // The domain rides the key: a new one is a new address to report.
-    let key = (bin.clone(), args.clone(), domain.clone());
+    let url = core::site_url(&domain, core::https_port_of_public_url(&cfg.public_url));
+    // The address rides the key: a new one is a new address to report.
+    let key = (bin.clone(), args.clone(), url.clone());
     {
         let t = TUNNEL.lock().unwrap();
         let same = t.running.as_ref().is_some_and(|r| r.key == key);
@@ -301,14 +308,14 @@ fn reconcile_ssh(
         t.generation
     };
     let app_ev = app.clone();
-    let url = format!("https://{domain}");
+    let login = creds.login();
     let started = ssh::run(
         &bin,
         &args,
         &host,
         &creds,
         |attempt| std::time::Duration::from_secs(core::ssh_backoff_secs(attempt)),
-        move |ev| on_ssh_event(&app_ev, generation, &url, ev),
+        move |ev| on_ssh_event(&app_ev, generation, &url, login, ev),
         |pid| {
             let _ = std::fs::write(ssh_pid_file(), pid.to_string());
         },
@@ -333,7 +340,7 @@ fn reconcile_ssh(
     }
 }
 
-fn on_ssh_event(app: &AppHandle, generation: u64, url: &str, ev: SshEvent) {
+fn on_ssh_event(app: &AppHandle, generation: u64, url: &str, login: core::SshLogin, ev: SshEvent) {
     let next = {
         let mut t = TUNNEL.lock().unwrap();
         if t.generation != generation {
@@ -351,6 +358,7 @@ fn on_ssh_event(app: &AppHandle, generation: u64, url: &str, ev: SshEvent) {
                     error: None,
                     previous: None,
                     retry_at: None,
+                    needs_password: false,
                 }
             }
             SshEvent::Retrying { why, secs } => {
@@ -361,13 +369,21 @@ fn on_ssh_event(app: &AppHandle, generation: u64, url: &str, ev: SshEvent) {
                     error: Some(why),
                     previous: None,
                     retry_at: Some(clash::infrastructure::clock::now_ms() + secs as i64 * 1000),
+                    needs_password: false,
                 }
             }
-            SshEvent::Failed(why) => {
+            SshEvent::Failed { why, password } => {
                 tracing::warn!("remote: ssh tunnel stopped: {why}");
                 t.running = None;
                 let _ = std::fs::remove_file(ssh_pid_file());
-                off("error", Some(why))
+                // A refused password is not kept for the next try.
+                if password && login == core::SshLogin::Password {
+                    forget_password();
+                }
+                TunnelStatus {
+                    needs_password: password,
+                    ..off("error", Some(why))
+                }
             }
         }
     };
@@ -404,6 +420,7 @@ fn on_event(app: &AppHandle, generation: u64, ev: NgrokEvent) {
                     error: None,
                     previous,
                     retry_at: None,
+                    needs_password: false,
                 }
             }
             NgrokEvent::Reconnecting(why) => {
@@ -414,6 +431,7 @@ fn on_event(app: &AppHandle, generation: u64, ev: NgrokEvent) {
                     error: Some(why),
                     previous: t.status.previous.clone(),
                     retry_at: None,
+                    needs_password: false,
                 }
             }
             // Back after a drop: the tunnel keeps its address.
@@ -424,6 +442,7 @@ fn on_event(app: &AppHandle, generation: u64, ev: NgrokEvent) {
                     error: None,
                     previous: t.status.previous.clone(),
                     retry_at: None,
+                    needs_password: false,
                 }
             }
             NgrokEvent::Failed(why) => off("error", Some(why)),
@@ -479,19 +498,41 @@ pub(crate) fn retry_remote_tunnel(app: AppHandle) {
 
 // ── Your own server: settings, checks, setup ────────────────────────
 
-/// The server password clash saved, beside its other remote files.
-fn ssh_credentials() -> ssh::Credentials {
-    ssh::Credentials::in_dir(&crate::remote::data_dir())
+/// The password the user typed for a server, in memory only, with the host
+/// it is for: never written anywhere, gone when clash quits.
+static SSH_PASSWORD: Mutex<Option<(String, Arc<ssh::Secret>)>> = Mutex::new(None);
+
+fn forget_password() {
+    *SSH_PASSWORD.lock().unwrap() = None;
+}
+
+/// How ssh logs in to `host`: keys, then the password typed for it.
+fn ssh_credentials(host: &str) -> ssh::Credentials {
+    let dir = crate::remote::data_dir();
+    match SSH_PASSWORD.lock().unwrap().as_ref() {
+        Some((h, pw)) if h == host => ssh::Credentials::with_password(&dir, pw.clone()),
+        _ => ssh::Credentials::keys(&dir),
+    }
+}
+
+fn password_held(host: &str) -> bool {
+    SSH_PASSWORD
+        .lock()
+        .unwrap()
+        .as_ref()
+        .is_some_and(|(h, _)| h == host)
 }
 
 /// What the checks last found, with the settings they ran against.
 static SSH_CHECKS: Mutex<Option<(String, core::SshChecks)>> = Mutex::new(None);
 
+/// The domain, not the whole address: a check that moves the address to
+/// another port keeps what it found.
 fn checks_key(cfg: &clash::infrastructure::config::Remote) -> String {
     format!(
         "{}|{}|{}",
         cfg.ssh_host.trim(),
-        cfg.public_url.trim(),
+        core::domain_of_public_url(&cfg.public_url).unwrap_or_default(),
         cfg.ssh_remote_port
     )
 }
@@ -532,14 +573,21 @@ pub(crate) struct SshTunnelView {
     on: bool,
     host: String,
     domain: String,
+    /// The public address, with its port when the server's setup took
+    /// another than 443.
+    site: String,
     remote_port: u16,
     email: String,
     /// `auto` | `manual`.
     setup: String,
     path_setting: String,
     found: Option<String>,
-    /// A server password is saved (never what it is).
-    password_set: bool,
+    /// A password for this server is held in memory (never what it is).
+    password_held: bool,
+    /// The server wants a password clash does not hold: the GUI asks.
+    password_needed: bool,
+    /// The distributions the setup script is written for.
+    distros: &'static str,
     steps: Vec<core::SetupStep>,
     /// The server's files and commands, once the domain is valid: what
     /// "Set up my server" runs, and what the manual steps show.
@@ -555,19 +603,62 @@ struct ServerFiles {
     compose: &'static str,
     caddyfile: String,
     docker_run: &'static str,
-    script: String,
+    /// "Set up my server"'s script, written for the server's distribution;
+    /// `None` until a check said which (or when it is not Linux).
+    script: Option<String>,
+    script_error: Option<String>,
+    /// The system it is written for, in words.
+    made_for: Option<String>,
+    https_port: u16,
+    http_port: u16,
 }
 
 fn server_files(cfg: &clash::infrastructure::config::Remote) -> Result<ServerFiles, String> {
     let domain = core::domain_of_public_url(&cfg.public_url)
         .ok_or("Name your domain to see the server's files.")?;
     let email = core::ssh_email(&cfg.ssh_email)?;
+    let checks = ssh_checks(cfg);
+    let ports = match checks.ports.clone() {
+        Some(Ok(p)) => p,
+        // Both taken: the manual files still show the usual ports.
+        Some(Err(_)) | None => core::ServerPorts {
+            https: core::https_port_of_public_url(&cfg.public_url),
+            http: 80,
+        },
+    };
+    let (script, script_error) = match (&checks.os, &checks.ports) {
+        (_, Some(Err(e))) => (None, Some(e.clone())),
+        (Some(os), _) => {
+            match core::server_setup_script(
+                &domain,
+                cfg.ssh_remote_port,
+                email.as_deref(),
+                ports,
+                os,
+            ) {
+                Ok(s) => (Some(s), None),
+                Err(e) => (None, Some(e)),
+            }
+        }
+        (None, _) => (
+            None,
+            Some(
+                "Press “Check now” first: the setup script is written for your server's Linux \
+                 distribution."
+                    .into(),
+            ),
+        ),
+    };
     Ok(ServerFiles {
         dir: format!("~/{}", core::SERVER_DIR),
         compose: core::SERVER_COMPOSE,
-        caddyfile: core::server_caddyfile(&domain, cfg.ssh_remote_port, email.as_deref())?,
+        caddyfile: core::server_caddyfile(&domain, cfg.ssh_remote_port, email.as_deref(), ports)?,
         docker_run: core::SERVER_DOCKER_RUN,
-        script: core::server_setup_script(&domain, cfg.ssh_remote_port, email.as_deref())?,
+        script,
+        script_error,
+        made_for: checks.os.as_ref().map(core::server_os_words),
+        https_port: ports.https,
+        http_port: ports.http,
     })
 }
 
@@ -576,6 +667,7 @@ fn ssh_view(app: &AppHandle) -> SshTunnelView {
     let on = cfg.tunnel == "ssh";
     let live = status();
     let domain = core::domain_of_public_url(&cfg.public_url).unwrap_or_default();
+    let https_port = core::https_port_of_public_url(&cfg.public_url);
     let host = cfg.ssh_host.trim().to_string();
     // The tunnel follows the remote server: on, it still waits for the page.
     let (tunnel, message) = match (on, cfg.enabled) {
@@ -586,11 +678,14 @@ fn ssh_view(app: &AppHandle) -> SshTunnelView {
         ),
         (true, true) => (live.state, ssh_message(&live)),
     };
+    let checks = ssh_checks(&cfg);
+    let held = password_held(&host);
     let steps = core::ssh_setup_steps(
         &host,
         &domain,
+        https_port,
         cfg.ssh_setup == "manual",
-        &ssh_checks(&cfg),
+        &checks,
         (tunnel, message.as_str()),
     );
     let (server, server_error) = match server_files(&cfg) {
@@ -599,14 +694,23 @@ fn ssh_view(app: &AppHandle) -> SshTunnelView {
     };
     SshTunnelView {
         on,
-        host,
+        site: if domain.is_empty() {
+            String::new()
+        } else {
+            core::site_url(&domain, https_port)
+        },
+        host: host.clone(),
         domain,
         remote_port: cfg.ssh_remote_port,
         email: cfg.ssh_email.clone(),
         setup: cfg.ssh_setup.clone(),
         path_setting: cfg.ssh_path.clone(),
         found: ssh::find(&cfg.ssh_path).map(|p| p.to_string_lossy().into_owned()),
-        password_set: ssh_credentials().login() == core::SshLogin::Password,
+        password_held: held,
+        password_needed: !host.is_empty()
+            && !held
+            && ((on && cfg.enabled && live.needs_password) || checks.wants_password),
+        distros: core::SUPPORTED_DISTROS,
         steps,
         server,
         server_error,
@@ -624,14 +728,15 @@ pub(crate) fn ssh_tunnel_info(app: AppHandle) -> SshTunnelView {
 pub(crate) struct SshPatch {
     on: Option<bool>,
     host: Option<String>,
-    /// Written as `remote.public_url = https://<domain>`: the address the
-    /// pairing QR code shows.
+    /// Written as `remote.public_url = https://<domain>[:port]`: the address
+    /// the pairing QR code shows.
     domain: Option<String>,
     remote_port: Option<u32>,
     email: Option<String>,
     setup: Option<String>,
     path: Option<String>,
-    /// The server's password, write-only: empty forgets it.
+    /// The server's password, held in memory for this run of clash only and
+    /// never written anywhere; empty forgets it.
     password: Option<String>,
 }
 
@@ -642,6 +747,7 @@ pub(crate) fn set_ssh_tunnel(
     change: SshPatch,
 ) -> Result<SshTunnelView, String> {
     use serde_json::Value;
+    let before = state.config.get().remote;
     let mut patch: Vec<(&str, Value)> = Vec::new();
     if let Some(h) = change.host {
         let h = h.trim();
@@ -650,6 +756,10 @@ pub(crate) fn set_ssh_tunnel(
         } else {
             core::ssh_host(h)?
         };
+        // A password belongs to the server it was typed for.
+        if host != before.ssh_host.trim() {
+            forget_password();
+        }
         patch.push(("remote.ssh_host", Value::String(host)));
     }
     if let Some(d) = change.domain {
@@ -657,7 +767,8 @@ pub(crate) fn set_ssh_tunnel(
         let url = if d.is_empty() {
             String::new()
         } else {
-            format!("https://{}", core::ssh_domain(d)?)
+            let port = core::https_port_of_public_url(&before.public_url);
+            core::site_url(&core::ssh_domain(d)?, port)
         };
         patch.push(("remote.public_url", Value::String(url)));
     }
@@ -683,10 +794,10 @@ pub(crate) fn set_ssh_tunnel(
     }
     state.config.set_json(&patch).map_err(|e| e.to_string())?;
     if let Some(pw) = change.password {
-        ssh_credentials()
-            .save(&pw)
-            .map_err(|e| format!("could not save the password: {e}"))?;
-        // What the checks found and the tunnel's login were with the old one.
+        let host = state.config.get().remote.ssh_host.trim().to_string();
+        *SSH_PASSWORD.lock().unwrap() =
+            (!pw.is_empty() && !host.is_empty()).then(|| (host, Arc::new(ssh::Secret::new(pw))));
+        // What the checks found and the tunnel's login were without it.
         *SSH_CHECKS.lock().unwrap() = None;
         if state.config.get().remote.tunnel == "ssh" {
             apply(&app, crate::remote::listening(), true);
@@ -696,9 +807,10 @@ pub(crate) fn set_ssh_tunnel(
     Ok(ssh_view(&app))
 }
 
-/// Run the checklist's checks: the server over ssh (never a prompt), the
-/// domain's DNS against the server's address, and — once the tunnel is up —
-/// the public address. Blocking.
+/// Run the checklist's checks: the server over ssh (never a prompt: keys,
+/// or the password typed for it), what it runs and listens on, the domain's
+/// DNS against the server's address, and — once the tunnel is up — the
+/// public address. Blocking.
 fn run_ssh_checks(cfg: &clash::infrastructure::config::Remote) -> core::SshChecks {
     let mut checks = core::SshChecks::default();
     let Ok(host) = core::ssh_host(&cfg.ssh_host) else {
@@ -716,17 +828,24 @@ fn run_ssh_checks(cfg: &clash::infrastructure::config::Remote) -> core::SshCheck
         .as_deref()
         .and_then(|d| core::server_probe_command(d, cfg.ssh_remote_port).ok())
         .unwrap_or_else(|| "echo clash-probe".into());
-    match ssh::ask_server(&bin, &host, &probe, &ssh_credentials()) {
+    match ssh::ask_server(&bin, &host, &probe, &ssh_credentials(&host)) {
         Ok(out) => {
-            let (there, proxy) = core::parse_server_probe(&out);
-            checks.server = Some(if there {
+            let found = core::parse_server_probe(&out);
+            checks.server = Some(if found.there {
                 Ok(())
             } else {
                 Err("the server answered something unexpected: is a login shell there?".into())
             });
-            checks.proxy = domain.as_ref().map(|_| proxy);
+            if domain.is_some() {
+                checks.proxy = Some(found.proxy);
+                checks.ports = Some(core::choose_server_ports(&found, cfg.ssh_remote_port));
+                checks.os = Some(found.os);
+            }
         }
-        Err(e) => checks.server = Some(Err(e)),
+        Err(f) => {
+            checks.wants_password = f.password;
+            checks.server = Some(Err(f.message));
+        }
     }
     let Some(domain) = domain else { return checks };
     let server_name = ssh::config_hostname(&bin, &host)
@@ -737,29 +856,59 @@ fn run_ssh_checks(cfg: &clash::infrastructure::config::Remote) -> core::SshCheck
         &ssh::resolve(&server_name),
     ));
     if online_url().is_some() {
-        let (code, body) = ssh::fetch(&format!("https://{domain}/api/status"));
-        checks.public = Some(core::public_answer(code, &body));
+        let port = core::https_port_of_public_url(&cfg.public_url);
+        let (code, body) = ssh::fetch(&format!("{}/api/status", core::site_url(&domain, port)));
+        checks.public = Some(core::public_answer(code, &body, port));
     }
     checks
 }
 
-/// The Connections entry's Check: run the checks, then the view.
+/// Make the public address carry the port the server serves on.
+fn set_https_port(state: &GuiState, https_port: u16) -> Result<(), String> {
+    let cfg = state.config.get().remote;
+    let Some(domain) = core::domain_of_public_url(&cfg.public_url) else {
+        return Ok(());
+    };
+    if core::https_port_of_public_url(&cfg.public_url) == https_port {
+        return Ok(());
+    }
+    let url = core::site_url(&domain, https_port);
+    state
+        .config
+        .set_json(&[("remote.public_url", serde_json::Value::String(url))])
+        .map(|_| ())
+        .map_err(|e| e.to_string())
+}
+
+/// The Connections entry's Check: run the checks, then the view. A server
+/// clash already set up names its port, which the address follows.
 #[tauri::command]
 pub(crate) async fn check_ssh_tunnel(app: AppHandle) -> Result<SshTunnelView, String> {
-    let cfg = app.state::<GuiState>().config.get().remote;
+    let state = app.state::<GuiState>();
+    let cfg = state.config.get().remote;
     let key = checks_key(&cfg);
     let checks = tauri::async_runtime::spawn_blocking(move || run_ssh_checks(&cfg))
         .await
         .map_err(|e| e.to_string())?;
+    let serving = match (&checks.proxy, &checks.ports) {
+        (Some(true), Some(Ok(p))) => Some(p.https),
+        _ => None,
+    };
     *SSH_CHECKS.lock().unwrap() = Some((key, checks));
+    if let Some(port) = serving {
+        set_https_port(&state, port)?;
+        crate::remote::apply(&app);
+    }
     Ok(ssh_view(&app))
 }
 
-/// "Set up my server": a terminal tab that copies the shown script to the
-/// server and runs it there, with a tty so `sudo` can ask. Returns the
+/// "Set up my server": a terminal tab that sends the shown script to the
+/// server and runs it there, with a tty so `sudo` and the script can ask.
+/// A password typed into clash answers ssh's own prompt. Returns the
 /// terminal's session id.
 #[tauri::command]
 pub(crate) async fn ssh_tunnel_setup(
+    app: AppHandle,
     state: State<'_, GuiState>,
     cols: u16,
     rows: u16,
@@ -767,14 +916,25 @@ pub(crate) async fn ssh_tunnel_setup(
     let cfg = state.config.get().remote;
     let host = core::ssh_host(&cfg.ssh_host)?;
     let files = server_files(&cfg)?;
+    let script = files
+        .script
+        .ok_or_else(|| files.script_error.unwrap_or_default())?;
     let bin = ssh::find(&cfg.ssh_path).ok_or("ssh was not found")?;
     let dir = crate::remote::data_dir().join("tunnel-setup");
     std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
-    let (server, local) = (dir.join("server.sh"), dir.join("run.sh"));
-    let run =
-        core::setup_terminal_script(&bin.to_string_lossy(), &host, &server.to_string_lossy())?;
-    std::fs::write(&server, &files.script).map_err(|e| e.to_string())?;
+    let local = dir.join("run.sh");
+    let run = core::setup_terminal_script(&bin.to_string_lossy(), &host, &script)?;
     std::fs::write(&local, run).map_err(|e| e.to_string())?;
+    // The page will be served where the script puts it.
+    set_https_port(&state, files.https_port)?;
+    crate::remote::apply(&app);
+    let askpass = ssh_credentials(&host)
+        .askpass("force")
+        .map_err(|e| e.to_string())?;
+    let env: std::collections::HashMap<String, String> = askpass
+        .as_ref()
+        .map(|a| a.env.iter().cloned().collect())
+        .unwrap_or_default();
     let session_id = format!(
         "{}{}",
         clash::application::session_list::SHELL_TERMINAL_ID_PREFIX,
@@ -791,11 +951,15 @@ pub(crate) async fn ssh_tunnel_setup(
             Some("server setup".to_string()),
             cols,
             rows,
-            std::collections::HashMap::new(),
+            env,
             // sh and ssh keep the cooked terminal; ssh -t sets its own.
             false,
         )
         .await
         .map_err(|e| format!("Failed to open the setup terminal: {e}"))?;
+    // The terminal's ssh asks once, on its own time.
+    if let Some(a) = askpass {
+        a.pipe.detach();
+    }
     Ok(session_id)
 }

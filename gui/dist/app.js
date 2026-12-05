@@ -269,6 +269,7 @@ function uiDialog({
   multiline = false,
   browse = false,
   browseFilters = null,
+  secret = false,
 }) {
   return new Promise((resolve) => {
     const cancelValue = input !== null ? null : false;
@@ -290,8 +291,9 @@ function uiDialog({
       // A pasted plan is many lines: same dialog, textarea instead of input,
       // and Enter types a newline (⌘/Ctrl+Enter submits — see keydown below).
       field = document.createElement(multiline ? "textarea" : "input");
-      if (!multiline) field.type = "text";
+      if (!multiline) field.type = secret ? "password" : "text";
       else field.rows = 14;
+      if (secret) field.autocomplete = "off";
       field.value = input;
       field.placeholder = placeholder;
       field.spellcheck = false;
@@ -26503,6 +26505,8 @@ listen("remote-tunnel", () => {
     if (sshView && sshView.on && t && t.state === "done" && Date.now() - sshCheckedAt > 5000) sshCheck();
   });
 }).catch(() => {});
+// A tunnel that failed before this page listened still gets its password asked.
+refreshSsh();
 listen("remote-pair-blocked", (e) => {
   flashActionToast(`${e.payload || "A device"} was blocked for an hour after three wrong pairing codes`, [
     { label: "Review…", run: () => openSettings("remote") },
@@ -27081,12 +27085,14 @@ for (const [id, key] of [...SHARE_FIELDS, ...SHARE_SECRETS]) $(id).addEventListe
 // ── Your own server (remote.tunnel = ssh) ───────────────────────────
 
 const SSH_SETUP = [
-  { value: "auto", label: "Set it up for me", hint: "clash shows you a script, then runs it on the server in a terminal: Caddy in Docker, in ~/clash-tunnel. Docker must already be there." },
+  { value: "auto", label: "Set it up for me", hint: "Linux servers only. After “Check now”, clash writes a script for your server's distribution, shows it to you, then runs it in a terminal: Caddy in Docker, in ~/clash-tunnel, on ports 80 and 443 or free ones beside them. It asks before installing Docker or opening the firewall." },
   { value: "manual", label: "I'll set it up myself", hint: "clash runs nothing on the server: copy the files and commands below." },
 ];
 let sshView = null;
 let sshTick = null;
 let sshCheckedAt = 0;
+let sshAskedNeed = false;
+let sshAsking = false;
 
 function renderSsh(view) {
   if (!view) return;
@@ -27101,8 +27107,20 @@ function renderSsh(view) {
   put("set-ssh-path", view.pathSetting);
   $("set-ssh-path").placeholder = view.found && !view.pathSetting ? view.found : "found on PATH";
   $("ssh-found").textContent = view.found ? `Empty: the first ssh on PATH (${view.found}).` : "No ssh was found: name its binary.";
-  $("set-ssh-password").placeholder = view.passwordSet ? "•••••• (saved — type a new one to replace it)" : "none: your ssh keys";
-  $("set-ssh-password-forget").hidden = !view.passwordSet;
+  $("ssh-password-state").textContent = view.passwordHeld
+    ? "Held in memory until clash quits."
+    : view.host
+      ? "None: clash logs in with your ssh keys, and asks when the server wants a password."
+      : "None.";
+  $("set-ssh-password-forget").hidden = !view.passwordHeld;
+  $("set-ssh-password").disabled = !view.host;
+  $("ssh-distros").textContent = `Linux servers only: ${view.distros}.`;
+  // The server wants a password: ask once per need, so a Cancel stays one.
+  if (!view.passwordNeeded) sshAskedNeed = false;
+  else if (!sshAskedNeed) {
+    sshAskedNeed = true;
+    sshAskPassword().then((given) => given && sshCheck());
+  }
   $("set-ssh-on").checked = !!view.on;
   $("ssh-on-hint").textContent = view.on ? sshHeadline(view) : "clash keeps an ssh tunnel to it while the remote page is on, and reconnects when it drops.";
   const setup = view.setup === "manual" ? "manual" : "auto";
@@ -27132,8 +27150,8 @@ function renderSsh(view) {
   if (setup === "auto" && !sshSteps(view).some((s) => s.button && s.button.id === "setup")) {
     const run = keeperEl("button", "act-btn", "Set up my server again…");
     run.type = "button";
-    run.disabled = !view.host || !view.server;
-    run.title = view.serverError || "Shows the script first, then runs it on your server in a terminal tab";
+    run.disabled = !view.host || !(view.server && view.server.script);
+    run.title = view.serverError || (view.server && view.server.scriptError) || "Shows the script first, then runs it on your server in a terminal tab";
     run.onclick = () => sshSetupDialog();
     foot.appendChild(run);
   }
@@ -27180,6 +27198,29 @@ function renderSsh(view) {
 function refreshSsh() {
   return invoke("ssh_tunnel_info").then(renderSsh, () => {});
 }
+/// Ask for the server's password and hand it to the backend, which holds it
+/// in memory only. True once one was given.
+async function sshAskPassword() {
+  if (sshAsking || !sshView || !sshView.host) return false;
+  sshAsking = true;
+  try {
+    const password = await uiDialog({
+      message: `Password for ${sshView.host}`,
+      detail:
+        "Your own server wants a password for the remote page's tunnel. clash keeps it in memory until it quits, to reconnect when the link drops. It is never written to disk.",
+      input: "",
+      secret: true,
+      okLabel: "Connect",
+    });
+    if (!password) return false;
+    // A wrong one makes the server ask again, so the next need is asked too.
+    sshAskedNeed = false;
+    await setSsh({ password });
+    return true;
+  } finally {
+    sshAsking = false;
+  }
+}
 async function setSsh(patch) {
   try {
     renderSsh(await invoke("set_ssh_tunnel", { change: patch }));
@@ -27202,6 +27243,7 @@ async function sshCheck() {
 }
 async function sshStepAction(id) {
   if (id === "check") return sshCheck();
+  if (id === "password") return (await sshAskPassword()) && sshCheck();
   if (id === "retry") {
     await invoke("retry_remote_tunnel").catch((e) => uiAlert(`Remote: ${e}`));
     return refreshSsh();
@@ -27221,17 +27263,12 @@ async function sshStepAction(id) {
 function sshSetupDialog() {
   const view = sshView;
   if (!view || !view.server) return uiAlert(view && view.serverError ? view.serverError : "Name your server and your domain first.");
+  if (!view.server.script) return uiAlert(view.server.scriptError || "Press “Check now” first.");
   const backdrop = document.createElement("div");
   backdrop.className = "dialog-backdrop";
   const box = keeperEl("div", "dialog-box ssh-setup-box");
   box.appendChild(keeperEl("p", "", `This is what will run on ${view.host}`));
-  box.appendChild(
-    keeperEl(
-      "p",
-      "ssh-block-text",
-      `It writes only to ${view.server.dir} on the server and starts Caddy there in Docker, serving https://${view.domain} to the tunnel. It installs nothing: Docker must already be on the server, and ports 80 and 443 free. It runs in a terminal tab, so you can type your password if the server asks for one. Running it again is safe.`
-    )
-  );
+  box.appendChild(keeperEl("p", "ssh-block-text", sshSetupWords(view)));
   box.appendChild(keeperEl("pre", "ssh-block-code", view.server.script));
   const actions = keeperEl("div", "modal-actions");
   const cancel = keeperEl("button", "", "Cancel");
@@ -27294,17 +27331,12 @@ $("set-ssh-domain").addEventListener("change", async () => {
   await setSsh({ domain: $("set-ssh-domain").value });
   if (sshView && sshView.host && sshView.domain) sshCheck();
 });
-// Write-only: the backend says whether one is saved, never what it is.
-$("set-ssh-password").addEventListener("change", async () => {
-  const el = $("set-ssh-password");
-  const password = el.value;
-  el.value = "";
-  if (!password) return;
-  await setSsh({ password });
-  if (sshView && sshView.host) sshCheck();
-});
+// The backend says whether one is held, never what it is.
+$("set-ssh-password").onclick = async () => {
+  if (await sshAskPassword()) sshCheck();
+};
 $("set-ssh-password-forget").onclick = async () => {
-  if (!(await uiConfirm("Forget the server's password? clash then logs in with your ssh keys only.", "Forget it"))) return;
+  if (!(await uiConfirm("Forget the server's password? clash then logs in with your ssh keys, and asks again when the server wants one.", "Forget it"))) return;
   await setSsh({ password: "" });
 };
 $("set-ssh-email").addEventListener("change", () => setSsh({ email: $("set-ssh-email").value }));

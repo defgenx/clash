@@ -214,14 +214,39 @@ pub fn ssh_domain(raw: &str) -> Result<String, String> {
     }
 }
 
-/// The domain of `remote.public_url` when it is exactly `https://<domain>`,
-/// which is what the ssh tunnel's "Your domain" field writes.
-pub fn domain_of_public_url(url: &str) -> Option<String> {
+/// `remote.public_url` read as the ssh tunnel writes it, `https://<domain>`
+/// or `https://<domain>:<port>`: the domain and the HTTPS port (443 bare).
+fn public_site(url: &str) -> Option<(String, u16)> {
     let rest = url.trim().strip_prefix("https://")?;
     let rest = rest.strip_suffix('/').unwrap_or(rest);
-    (!rest.contains('/'))
-        .then(|| ssh_domain(rest).ok())
-        .flatten()
+    if rest.contains('/') {
+        return None;
+    }
+    let (host, port) = match rest.rsplit_once(':') {
+        Some((h, p)) => (h, p.parse::<u16>().ok().filter(|p| *p > 0)?),
+        None => (rest, 443),
+    };
+    Some((ssh_domain(host).ok()?, port))
+}
+
+/// The domain of `remote.public_url`, which the "Your domain" field writes.
+pub fn domain_of_public_url(url: &str) -> Option<String> {
+    public_site(url).map(|(d, _)| d)
+}
+
+/// The HTTPS port of `remote.public_url`: 443 unless the server's setup
+/// had to take another.
+pub fn https_port_of_public_url(url: &str) -> u16 {
+    public_site(url).map_or(443, |(_, p)| p)
+}
+
+/// The public address of `domain` served on `https_port`.
+pub fn site_url(domain: &str, https_port: u16) -> String {
+    if https_port == 443 {
+        format!("https://{domain}")
+    } else {
+        format!("https://{domain}:{https_port}")
+    }
 }
 
 /// A port the tunnel may open on the server: unprivileged.
@@ -256,8 +281,8 @@ pub fn ssh_upstream(listening: &SocketAddr) -> Result<String, String> {
 pub enum SshLogin {
     /// The user's own keys and agent, never a prompt (`BatchMode`).
     Key,
-    /// A password clash saved, which ssh asks [`SSH_ASKPASS_SCRIPT`] for;
-    /// keys are still tried first.
+    /// A password the user typed into clash, which ssh asks
+    /// [`SSH_ASKPASS_SCRIPT`] for; keys are still tried first.
     Password,
 }
 
@@ -272,13 +297,14 @@ impl SshLogin {
     }
 }
 
-/// The `SSH_ASKPASS` helper: answers a password prompt (argument 1) with
-/// the saved password file, and refuses every other question — a host key
-/// to accept, a key's passphrase — as `BatchMode` would. A refusal matters:
-/// ssh asks a yes/no question again until it gets yes or no.
+/// The `SSH_ASKPASS` helper: answers a password prompt (argument 1) from the
+/// named pipe clash writes the password into once, and refuses every other
+/// question — a host key to accept, a key's passphrase — as `BatchMode`
+/// would. A refusal matters: ssh asks a yes/no question again until it gets
+/// yes or no.
 pub const SSH_ASKPASS_SCRIPT: &str = r#"#!/bin/sh
 case "$1" in
-  *assword*) exec cat -- "$CLASH_SSH_PASSWORD_FILE" ;;
+  *assword*) [ -p "$CLASH_SSH_PASSWORD_PIPE" ] && exec cat -- "$CLASH_SSH_PASSWORD_PIPE" ;;
 esac
 exit 1
 "#;
@@ -317,6 +343,25 @@ pub struct SshFailure {
     /// Waits for a change or Retry; otherwise clash reconnects.
     pub fatal: bool,
     pub message: String,
+    /// The server would take a password (none was given, or it refused the
+    /// one given): clash asks the user for it.
+    pub password: bool,
+}
+
+/// The methods `Permission denied (publickey,password).` lists, lower-cased.
+fn denied_methods(said: &[&str]) -> Option<Vec<String>> {
+    said.iter().rev().find_map(|l| {
+        let lower = l.to_ascii_lowercase();
+        let at = lower.find("permission denied (")? + "permission denied (".len();
+        let end = lower[at..].find(')')? + at;
+        Some(
+            lower[at..end]
+                .split(',')
+                .map(|m| m.trim().to_string())
+                .filter(|m| !m.is_empty())
+                .collect(),
+        )
+    })
 }
 
 /// Read what ssh wrote on stderr before it exited. `was_online`: this tunnel
@@ -340,20 +385,50 @@ pub fn classify_ssh_exit(
                 .contains(&needle.to_ascii_lowercase())
         })
     };
-    let fail = |fatal: bool, message: String| SshFailure { fatal, message };
+    let fail = |fatal: bool, message: String| SshFailure {
+        fatal,
+        message,
+        password: false,
+    };
     if has("permission denied") || has("too many authentication failures") {
-        let message = match login {
-            SshLogin::Key => format!(
-                "the server refused your key: `ssh {host}` must log in without a password \
-                 (load the key with ssh-add, name it as IdentityFile in ~/.ssh/config, \
-                 or save the server's password)"
+        let methods = denied_methods(&said);
+        let takes_password = methods.as_ref().map(|m| {
+            m.iter()
+                .any(|m| m == "password" || m == "keyboard-interactive")
+        });
+        let (message, password) = match (login, takes_password) {
+            (SshLogin::Key, Some(true)) => (
+                format!(
+                    "`{host}` wants a password: enter it when clash asks (kept in memory only), \
+                     or let your key in — load it with ssh-add, or name it as IdentityFile in \
+                     ~/.ssh/config"
+                ),
+                true,
             ),
-            SshLogin::Password => format!(
-                "the server refused the saved password for `{host}`: save the right one, \
-                 or check the server allows password logins"
+            (SshLogin::Key, _) => (
+                format!(
+                    "the server refused your key: `ssh {host}` must log in without a password \
+                     (load the key with ssh-add, or name it as IdentityFile in ~/.ssh/config)"
+                ),
+                false,
+            ),
+            (SshLogin::Password, Some(false)) => (
+                format!(
+                    "`{host}` takes no password (it allows {}): it needs your ssh key",
+                    methods.unwrap_or_default().join(", ")
+                ),
+                false,
+            ),
+            (SshLogin::Password, _) => (
+                format!("the server refused the password for `{host}`: enter it again"),
+                true,
             ),
         };
-        return fail(true, message);
+        return SshFailure {
+            fatal: true,
+            message,
+            password,
+        };
     }
     if has("host key verification failed") || has("remote host identification has changed") {
         return fail(
@@ -436,10 +511,15 @@ pub fn ssh_config_hostname(ssh_g: &str) -> Option<String> {
 }
 
 /// The public address answered: is it this clash? An unauthenticated
-/// `/api/status` is refused with a 401 saying so.
-pub fn public_answer(http_code: u32, body: &str) -> Result<(), String> {
+/// `/api/status` is refused with a 401 saying so. `https_port`: where the
+/// server serves it, since a port other than 443 is often firewalled.
+pub fn public_answer(http_code: u32, body: &str, https_port: u16) -> Result<(), String> {
     match http_code {
         401 if body.contains("pairing token required") => Ok(()),
+        0 if https_port != 443 => Err(format!(
+            "no answer on port {https_port}: open it in the server's firewall (and in your \
+             cloud provider's, if it has one)"
+        )),
         0 => Err("no answer: the address does not respond over https".into()),
         502..=504 => Err(format!(
             "the server answers, but cannot reach this clash (HTTP {http_code}): the tunnel \
@@ -455,9 +535,17 @@ pub fn public_answer(http_code: u32, body: &str) -> Result<(), String> {
 /// What the checks found, as far as each was run (`None` = not checked yet).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct SshChecks {
-    /// The server let clash log in (keys, or the saved password); `Err`
-    /// says why not.
+    /// The server let clash log in (keys, or the password typed for it);
+    /// `Err` says why not.
     pub server: Option<Result<(), String>>,
+    /// It refused for want of a password: the step asks for one.
+    pub wants_password: bool,
+    /// The ports the setup serves on, from what the server listens on;
+    /// `Err` when none can work. `None`: not checked, so 443 and 80.
+    pub ports: Option<Result<ServerPorts, String>>,
+    /// The server's system, once it answered: the setup script is written
+    /// for it.
+    pub os: Option<ServerOs>,
     /// The proxy on the server serves this domain to the tunnel's port.
     pub proxy: Option<bool>,
     pub dns: Option<DnsVerdict>,
@@ -484,6 +572,7 @@ pub struct SetupStep {
 pub fn ssh_setup_steps(
     host: &str,
     domain: &str,
+    https_port: u16,
     manual: bool,
     checks: &SshChecks,
     tunnel: (&str, &str),
@@ -508,7 +597,10 @@ pub fn ssh_setup_steps(
             "server",
             "Server reachable over ssh",
             "done",
-            format!("`ssh {host}` logs in on its own."),
+            match &checks.os {
+                Some(os) => format!("`ssh {host}` logs in: {}.", server_os_words(os)),
+                None => format!("`ssh {host}` logs in."),
+            },
             None,
         ),
         Some(Err(e)) => step(
@@ -516,7 +608,11 @@ pub fn ssh_setup_steps(
             "Server reachable over ssh",
             "failing",
             e.clone(),
-            Some("check"),
+            Some(if checks.wants_password {
+                "password"
+            } else {
+                "check"
+            }),
         ),
         None => step(
             "server",
@@ -534,6 +630,8 @@ pub fn ssh_setup_steps(
         Some(Err(e)) if e.contains("not clash") => Some(false),
         _ => None,
     };
+    let site = site_url(domain, https_port);
+    let ports = checks.ports.clone().unwrap_or(Ok(ServerPorts::default()));
     let proxy = match if manual { from_outside } else { checks.proxy } {
         _ if domain.is_empty() => step(
             "proxy",
@@ -546,23 +644,30 @@ pub fn ssh_setup_steps(
             "proxy",
             "Server set up",
             "done",
-            format!("Its proxy serves {domain} to the tunnel."),
+            format!("Its proxy serves {site} to the tunnel."),
             None,
         ),
         Some(false) if manual => step(
             "proxy",
             "Server set up",
             "failing",
-            format!("Something else answers at https://{domain}: follow the steps below."),
+            format!("Something else answers at {site}: follow the steps below."),
             Some("check"),
         ),
-        Some(false) => step(
-            "proxy",
-            "Server set up",
-            "failing",
-            format!("Nothing on the server serves {domain} to the tunnel yet."),
-            Some("setup"),
-        ),
+        Some(false) => match (checks.os.as_ref().map(linux_family), ports) {
+            (Some(Err(e)), _) => step("proxy", "Server set up", "failing", e, None),
+            (_, Err(e)) => step("proxy", "Server set up", "failing", e, Some("check")),
+            (_, Ok(p)) => step(
+                "proxy",
+                "Server set up",
+                "failing",
+                format!(
+                    "Nothing on the server serves {domain} to the tunnel yet.{}",
+                    p.note()
+                ),
+                Some("setup"),
+            ),
+        },
         None if manual => step(
             "proxy",
             "Server set up",
@@ -656,7 +761,7 @@ pub fn ssh_setup_steps(
             "public",
             "Public address answers",
             "done",
-            format!("https://{domain} reaches this clash."),
+            format!("{site} reaches this clash."),
             None,
         ),
         Some(Err(e)) => step(
@@ -715,6 +820,246 @@ pub fn ssh_email(raw: &str) -> Result<Option<String>, String> {
     }
 }
 
+/// The ports Caddy takes on the server: HTTPS for the page, HTTP for the
+/// redirect and the certificate's HTTP challenge.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ServerPorts {
+    pub https: u16,
+    pub http: u16,
+}
+
+impl Default for ServerPorts {
+    fn default() -> Self {
+        ServerPorts {
+            https: 443,
+            http: 80,
+        }
+    }
+}
+
+impl ServerPorts {
+    /// What taking other ports means, for the checklist; empty on 443 + 80.
+    pub fn note(self) -> String {
+        if self.https != 443 {
+            format!(
+                " Port 443 is taken there, so the page will be served on {} (the address \
+                 carries the port).",
+                self.https
+            )
+        } else if self.http != 80 {
+            " Port 80 is taken there: Caddy gets its certificate over 443 instead.".into()
+        } else {
+            String::new()
+        }
+    }
+}
+
+/// Where Caddy goes when 443 / 80 are taken, in order.
+const HTTPS_PORTS: [u16; 4] = [443, 8443, 9443, 10443];
+const HTTP_PORTS: [u16; 4] = [80, 8080, 8880, 10080];
+
+/// The server's system, from the probe: `uname -s` and `/etc/os-release`.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ServerOs {
+    /// `Linux`, `Darwin`, `FreeBSD`…
+    pub kernel: String,
+    /// os-release `ID` (`ubuntu`), checked to `[a-z0-9._-]`; empty if unknown.
+    pub id: String,
+    /// os-release `ID_LIKE` (`debian`), the same characters.
+    pub like: Vec<String>,
+    /// os-release `PRETTY_NAME`, for display only: never in a script.
+    pub name: String,
+}
+
+/// The Linux distributions the setup script is written for: each installs
+/// Docker its own way.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LinuxFamily {
+    Debian,
+    Fedora,
+    Rhel,
+    Amazon,
+    Alpine,
+    Arch,
+    Suse,
+    /// Linux, but none of the above: Docker must already be there.
+    Other,
+}
+
+/// The distributions the setup script knows, for the settings' wording.
+pub const SUPPORTED_DISTROS: &str =
+    "Debian, Ubuntu, Fedora, RHEL, Rocky, Alma, Amazon Linux, Alpine, Arch, openSUSE";
+
+impl LinuxFamily {
+    pub fn label(self) -> &'static str {
+        match self {
+            LinuxFamily::Debian => "Debian / Ubuntu",
+            LinuxFamily::Fedora => "Fedora",
+            LinuxFamily::Rhel => "RHEL / Rocky / Alma / CentOS",
+            LinuxFamily::Amazon => "Amazon Linux",
+            LinuxFamily::Alpine => "Alpine",
+            LinuxFamily::Arch => "Arch",
+            LinuxFamily::Suse => "openSUSE / SLES",
+            LinuxFamily::Other => "Linux",
+        }
+    }
+
+    /// The command that installs Docker here, `$SUDO` in front of each step.
+    /// `id` picks Docker's repository on the RHEL family.
+    fn docker_install(self, id: &str) -> Option<String> {
+        Some(match self {
+            LinuxFamily::Debian => {
+                "$SUDO apt-get update && $SUDO apt-get install -y docker.io".to_string()
+            }
+            LinuxFamily::Fedora => "$SUDO dnf install -y moby-engine".to_string(),
+            LinuxFamily::Rhel => {
+                let repo = if id == "rhel" { "rhel" } else { "centos" };
+                format!(
+                    "$SUDO dnf install -y dnf-plugins-core && $SUDO dnf config-manager --add-repo \
+                     https://download.docker.com/linux/{repo}/docker-ce.repo && $SUDO dnf install \
+                     -y docker-ce docker-ce-cli containerd.io"
+                )
+            }
+            LinuxFamily::Amazon => {
+                "$SUDO dnf install -y docker || $SUDO yum install -y docker".to_string()
+            }
+            LinuxFamily::Alpine => "$SUDO apk add docker".to_string(),
+            LinuxFamily::Arch => "$SUDO pacman -Sy --noconfirm docker".to_string(),
+            LinuxFamily::Suse => "$SUDO zypper --non-interactive install docker".to_string(),
+            LinuxFamily::Other => return None,
+        })
+    }
+
+    /// Start Docker now and at boot: OpenRC on Alpine, systemd elsewhere.
+    fn docker_start(self) -> &'static str {
+        match self {
+            LinuxFamily::Alpine => {
+                "$SUDO rc-update add docker default && $SUDO rc-service docker start"
+            }
+            _ => "$SUDO systemctl enable --now docker",
+        }
+    }
+
+    /// SELinux labels a bind mount must carry for the container to read it.
+    fn mount_label(self) -> &'static str {
+        match self {
+            LinuxFamily::Fedora | LinuxFamily::Rhel => ",z",
+            _ => "",
+        }
+    }
+}
+
+/// The family the setup script is written for; `Err` for a server that is
+/// not Linux, which clash does not set up.
+pub fn linux_family(os: &ServerOs) -> Result<LinuxFamily, String> {
+    if os.kernel != "Linux" {
+        let what = if os.kernel.is_empty() {
+            "clash could not tell which system it runs".to_string()
+        } else {
+            format!("this one runs {}", os.kernel)
+        };
+        return Err(format!(
+            "clash sets up Linux servers only: {what}. Choose “I'll set it up myself” to \
+             follow the steps on it."
+        ));
+    }
+    let by = |id: &str| match id {
+        "debian" | "ubuntu" | "raspbian" | "linuxmint" | "pop" => Some(LinuxFamily::Debian),
+        "fedora" => Some(LinuxFamily::Fedora),
+        "rhel" | "centos" | "rocky" | "almalinux" | "ol" => Some(LinuxFamily::Rhel),
+        "amzn" => Some(LinuxFamily::Amazon),
+        "alpine" => Some(LinuxFamily::Alpine),
+        "arch" | "manjaro" | "endeavouros" => Some(LinuxFamily::Arch),
+        id if id.starts_with("opensuse") || id == "sles" || id == "suse" => Some(LinuxFamily::Suse),
+        _ => None,
+    };
+    // `ID` first: Rocky's `ID_LIKE` names fedora too.
+    Ok(by(&os.id)
+        .or_else(|| {
+            [
+                "rhel", "centos", "debian", "ubuntu", "fedora", "arch", "suse",
+            ]
+            .into_iter()
+            .find(|l| os.like.iter().any(|x| x == l))
+            .and_then(by)
+        })
+        .unwrap_or(LinuxFamily::Other))
+}
+
+/// What the setup is written for, in words: `Ubuntu 24.04 LTS (Debian /
+/// Ubuntu)`.
+pub fn server_os_words(os: &ServerOs) -> String {
+    match linux_family(os) {
+        Ok(f) if os.name.is_empty() => f.label().to_string(),
+        Ok(LinuxFamily::Other) => format!("{} (Linux)", os.name),
+        Ok(f) => format!("{} ({})", os.name, f.label()),
+        Err(_) if os.kernel.is_empty() => "an unknown system".into(),
+        Err(_) => os.kernel.clone(),
+    }
+}
+
+/// One os-release value: unquoted, plain, and short.
+fn os_word(raw: &str) -> String {
+    raw.trim().trim_matches(['"', '\'']).to_string()
+}
+
+fn os_id(raw: &str) -> String {
+    let id = os_word(raw).to_ascii_lowercase();
+    let ok = !id.is_empty()
+        && id.len() <= 32
+        && id
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-'));
+    if ok {
+        id
+    } else {
+        String::new()
+    }
+}
+
+/// What the probe found on the server.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ServerProbe {
+    /// A shell answered.
+    pub there: bool,
+    /// clash's Caddyfile serves this domain to the tunnel's port.
+    pub proxy: bool,
+    /// The ports clash's Caddyfile names, when there is one.
+    pub caddy: Option<ServerPorts>,
+    /// The TCP ports something listens on; `None`: neither `ss` nor
+    /// `netstat` is there to say.
+    pub listening: Option<Vec<u16>>,
+    pub os: ServerOs,
+}
+
+/// The ports the setup serves on. clash's own Caddy keeps the ones it
+/// holds; otherwise 443 and 80, or the next free ones. A certificate needs
+/// 80 or 443 (Let's Encrypt reaches no other), so both taken is an error.
+pub fn choose_server_ports(probe: &ServerProbe, tunnel_port: u16) -> Result<ServerPorts, String> {
+    let Some(held) = &probe.listening else {
+        return Ok(probe.caddy.unwrap_or_default());
+    };
+    if let Some(ours) = probe.caddy {
+        // Both listening: clash's Caddy is up on them. Otherwise it is not,
+        // and they are chosen again like a first setup's.
+        if held.contains(&ours.https) && held.contains(&ours.http) {
+            return Ok(ours);
+        }
+    }
+    let free = |p: &u16| *p != tunnel_port && !held.contains(p);
+    let https = HTTPS_PORTS.iter().copied().find(free);
+    let http = HTTP_PORTS.iter().copied().find(free);
+    match (https, http) {
+        (Some(https), Some(http)) if https == 443 || http == 80 => Ok(ServerPorts { https, http }),
+        _ => Err(
+            "Ports 80 and 443 are both in use on the server, and a certificate needs one of \
+             them: free one (often nginx or apache holds them), or choose “I'll set it up \
+             myself” and add your domain to the web server that holds them."
+                .into(),
+        ),
+    }
+}
+
 /// `docker-compose.yml`: Caddy on the host's network (the tunnel's port is on
 /// the server's loopback, which a bridged container cannot reach), with its
 /// certificates kept in `./data`.
@@ -734,90 +1079,258 @@ pub const SERVER_DOCKER_RUN: &str = "docker run -d --name clash-caddy --network 
      --restart unless-stopped -v $PWD/Caddyfile:/etc/caddy/Caddyfile:ro -v $PWD/data:/data \
      -v $PWD/config:/config caddy:2-alpine";
 
-/// The Caddyfile: the domain, proxied to the tunnel's port. Caddy gets the
-/// certificate itself and sets `X-Forwarded-For` to the caller's address.
-pub fn server_caddyfile(domain: &str, port: u16, email: Option<&str>) -> Result<String, String> {
+/// The Caddyfile: the domain, proxied to the tunnel's port, served on
+/// `ports`. Caddy gets the certificate itself — over the one challenge its
+/// ports allow — and sets `X-Forwarded-For` to the caller's address.
+pub fn server_caddyfile(
+    domain: &str,
+    port: u16,
+    email: Option<&str>,
+    ports: ServerPorts,
+) -> Result<String, String> {
     let domain = ssh_domain(domain)?;
     let port = ssh_remote_port(port.into())?;
-    let global = match ssh_email(email.unwrap_or(""))? {
-        Some(e) => format!("{{\n\temail {e}\n}}\n\n"),
-        None => String::new(),
+    let mut global = String::new();
+    if let Some(e) = ssh_email(email.unwrap_or(""))? {
+        global.push_str(&format!("\temail {e}\n"));
+    }
+    if ports.http != 80 {
+        global.push_str(&format!("\thttp_port {}\n", ports.http));
+    }
+    if ports.https != 443 {
+        global.push_str(&format!("\thttps_port {}\n", ports.https));
+    }
+    // Let's Encrypt calls on 80 (HTTP) and 443 (TLS-ALPN) only.
+    let challenge = match (ports.http == 80, ports.https == 443) {
+        (false, _) => Some("disable_http_challenge"),
+        (true, false) => Some("disable_tlsalpn_challenge"),
+        (true, true) => None,
+    };
+    if let Some(off) = challenge {
+        global.push_str(&format!("\tcert_issuer acme {{\n\t\t{off}\n\t}}\n"));
+    }
+    let global = if global.is_empty() {
+        global
+    } else {
+        format!("{{\n{global}}}\n\n")
     };
     Ok(format!(
         "{global}{domain} {{\n\treverse_proxy 127.0.0.1:{port}\n}}\n"
     ))
 }
 
-/// The script "Set up my server" runs there. It writes `~/clash-tunnel/` and
-/// nothing else, installs nothing, and can be run again. Every value in it
-/// went through its validator; the files ride quoted here-documents.
-pub fn server_setup_script(domain: &str, port: u16, email: Option<&str>) -> Result<String, String> {
-    let caddyfile = server_caddyfile(domain, port, email)?;
+/// The script "Set up my server" runs there, written for the server's
+/// distribution: Docker (installed with the user's OK when missing, by the
+/// distribution's own package manager), Caddy in it serving `ports`, and
+/// those ports opened in ufw or firewalld when one is on (asked too). It
+/// writes `~/clash-tunnel/` and nothing else of its own, and can be run
+/// again. Every value in it went through its validator, and nothing the
+/// server said reaches it but the os-release `ID` it checks again; the
+/// Caddyfile rides a quoted here-document.
+pub fn server_setup_script(
+    domain: &str,
+    port: u16,
+    email: Option<&str>,
+    ports: ServerPorts,
+    os: &ServerOs,
+) -> Result<String, String> {
+    let family = linux_family(os)?;
+    let caddyfile = server_caddyfile(domain, port, email, ports)?;
     let domain = ssh_domain(domain)?;
+    let site = site_url(&domain, ports.https);
+    let id = os_id(&os.id);
+    // Run elsewhere than where clash looked, it stops rather than guess.
+    let same_system = if id.is_empty() {
+        String::new()
+    } else {
+        format!(
+            "[ \"${{ID:-}}\" = \"{id}\" ] || die \"This script was written for {label} ({id}), but this server is ${{ID:-unknown}}. Press “Check now” in clash, then set it up again.\"\n",
+            label = family.label()
+        )
+    };
+    let install = match family.docker_install(&id) {
+        Some(cmd) => format!(
+            "  ask \"Docker is not installed. Install it now with: {shown}?\" || die \"Install Docker, then run this again.\"\n  {cmd}\n",
+            shown = cmd.replace("$SUDO ", "sudo ")
+        ),
+        None => "  die \"Docker is not installed. Install it for this distribution (https://docs.docker.com/engine/install/), then run this again.\"\n".to_string(),
+    };
+    let label = family.mount_label();
+    let cloud = if ports.https == 443 {
+        String::new()
+    } else {
+        format!(
+            "say \"if your provider has its own firewall (a security group), open {https}/tcp there too\"\n",
+            https = ports.https
+        )
+    };
     Ok(format!(
         r#"#!/bin/sh
-# clash: serve https://{domain} from this server with Caddy in Docker.
-# Writes ~/{dir}/ and nothing else. Safe to run again.
+# clash: serve {site} from this server with Caddy in Docker.
+# Written for {family} — Linux only. Writes ~/{dir}/; installs Docker and
+# opens ports {http} and {https} in the firewall only if you say yes. Safe to run again.
 set -eu
 say() {{ printf 'clash-setup: %s\n' "$*"; }}
 die() {{ say "$*"; exit 1; }}
+ask() {{ printf 'clash-setup: %s [y/N] ' "$1"; read -r yes; case "$yes" in y|Y|yes|Yes) return 0 ;; esac; return 1; }}
 
-command -v docker >/dev/null 2>&1 || die "Docker is not installed on this server. Install it (https://docs.docker.com/engine/install/), then run this again."
+[ "$(uname -s)" = Linux ] || die "This script is for Linux servers only."
+ID=""
+[ -r /etc/os-release ] && ID="$(sed -n 's/^ID=//p' /etc/os-release | tr -d '"' | head -n 1)"
+{same_system}SUDO=""
+[ "$(id -u)" = 0 ] || SUDO="sudo"
+
+if ! command -v docker >/dev/null 2>&1; then
+{install}fi
 DOCKER="docker"
 if ! docker info >/dev/null 2>&1; then
-  say "docker needs sudo here"
-  DOCKER="sudo docker"
+  DOCKER="$SUDO docker"
+  $DOCKER info >/dev/null 2>&1 || {{ {start} >/dev/null 2>&1 || true; }}
   $DOCKER info >/dev/null 2>&1 || die "Docker is installed but not running, or this user may not use it."
 fi
-$DOCKER compose version >/dev/null 2>&1 || die "The Docker compose plugin is missing. Install it (docker-compose-plugin), then run this again."
 
 DIR="$HOME/{dir}"
 mkdir -p "$DIR/data" "$DIR/config"
 cd "$DIR"
 
-if [ -z "$($DOCKER compose ps -q caddy 2>/dev/null || true)" ] && command -v ss >/dev/null 2>&1; then
-  for port in 80 443; do
-    held="$(ss -ltnpH "sport = :$port" 2>/dev/null | head -n 1 || true)"
-    [ -z "$held" ] || die "Port $port is already in use on this server: $held. Stop what holds it (often nginx or apache), then run this again."
+held() {{
+  if command -v ss >/dev/null 2>&1; then ss -ltnH "sport = :$1" 2>/dev/null | head -n 1
+  else netstat -ltn 2>/dev/null | awk -v p=":$1" '$4 ~ p"$"' | head -n 1; fi
+}}
+# clash's Caddy, or the one an older clash started with compose.
+OURS="$($DOCKER ps -q -f name='^clash-caddy$' -f name='^clash-tunnel-caddy-1$' 2>/dev/null || true)"
+if [ -z "$OURS" ]; then
+  for port in {http} {https}; do
+    busy="$(held "$port" || true)"
+    [ -z "$busy" ] || die "Port $port is in use on this server now: $busy. Press “Check now” in clash, which picks free ports, then set it up again."
   done
 fi
 
-cat > docker-compose.yml <<'CLASH_EOF'
-{compose}CLASH_EOF
 cat > Caddyfile <<'CLASH_EOF'
 {caddyfile}CLASH_EOF
 
-$DOCKER compose up -d
-tries=0
-until $DOCKER compose exec -T caddy caddy reload --config /etc/caddy/Caddyfile >/dev/null 2>&1; do
-  tries=$((tries + 1))
-  [ "$tries" -lt 15 ] || die "Caddy did not take the configuration. See: cd $DIR && $DOCKER compose logs caddy"
-  sleep 1
-done
-say "done: https://{domain} -> 127.0.0.1:{port}"
+if command -v ufw >/dev/null 2>&1 && $SUDO ufw status 2>/dev/null | grep -q "Status: active"; then
+  if ask "ufw is on. Open ports {http} and {https}/tcp for Caddy?"; then
+    $SUDO ufw allow {http}/tcp >/dev/null && $SUDO ufw allow {https}/tcp >/dev/null
+    say "ufw: opened {http} and {https}/tcp"
+  fi
+elif command -v firewall-cmd >/dev/null 2>&1 && $SUDO firewall-cmd --state >/dev/null 2>&1; then
+  if ask "firewalld is on. Open ports {http} and {https}/tcp for Caddy?"; then
+    $SUDO firewall-cmd --permanent --add-port={http}/tcp --add-port={https}/tcp >/dev/null
+    $SUDO firewall-cmd --reload >/dev/null
+    say "firewalld: opened {http} and {https}/tcp"
+  fi
+fi
+
+$DOCKER rm -f clash-caddy clash-tunnel-caddy-1 >/dev/null 2>&1 || true
+rm -f docker-compose.yml
+$DOCKER run -d --name clash-caddy --network host --restart unless-stopped \
+  -v "$DIR/Caddyfile:/etc/caddy/Caddyfile:ro{label}" -v "$DIR/data:/data{label_rw}" \
+  -v "$DIR/config:/config{label_rw}" caddy:2-alpine >/dev/null
+sleep 3
+[ -n "$($DOCKER ps -q -f name='^clash-caddy$')" ] || {{ $DOCKER logs --tail 20 clash-caddy 2>&1 || true; die "Caddy did not start: its log is above."; }}
+{cloud}say "done: {site} -> 127.0.0.1:{port}"
 "#,
+        family = family.label(),
         dir = SERVER_DIR,
-        compose = SERVER_COMPOSE,
+        http = ports.http,
+        https = ports.https,
+        start = family.docker_start(),
+        label_rw = if label.is_empty() { "" } else { ":z" },
     ))
 }
 
-/// The one command clash asks the server over ssh: is it there, and does its
-/// Caddyfile serve this domain to this port. Answers `clash-probe`, then
-/// `clash-proxy` when it does.
+/// The one command clash asks the server over ssh: is it there, which
+/// system it runs, does its Caddyfile serve this domain to this port, which
+/// ports that Caddyfile names, and what listens on the server. Run by `sh`
+/// whatever the login shell. Read by [`parse_server_probe`].
 pub fn server_probe_command(domain: &str, port: u16) -> Result<String, String> {
     let domain = ssh_domain(domain)?;
     let port = ssh_remote_port(port.into())?;
-    Ok(format!(
-        "echo clash-probe; f=\"$HOME/{SERVER_DIR}/Caddyfile\"; \
+    let script = format!(
+        "echo clash-probe; echo \"clash-kernel $(uname -s)\"; \
+         grep -E '^(ID|ID_LIKE|PRETTY_NAME)=' /etc/os-release 2>/dev/null | sed 's/^/clash-os /'; \
+         f=\"$HOME/{SERVER_DIR}/Caddyfile\"; \
          grep -qsF '{domain} {{' \"$f\" && grep -qsF 'reverse_proxy 127.0.0.1:{port}' \"$f\" \
-         && echo clash-proxy; true"
-    ))
+         && echo clash-proxy; \
+         [ -f \"$f\" ] && echo \"clash-caddy https=$(sed -n 's/^[[:space:]]*https_port[[:space:]]*//p' \"$f\" | head -n 1) \
+         http=$(sed -n 's/^[[:space:]]*http_port[[:space:]]*//p' \"$f\" | head -n 1)\"; \
+         if command -v ss >/dev/null 2>&1; then echo clash-listen-known; \
+         ss -ltn 2>/dev/null | awk '{{print \"clash-listen \" $4}}'; \
+         elif command -v netstat >/dev/null 2>&1; then echo clash-listen-known; \
+         netstat -ltn 2>/dev/null | awk '{{print \"clash-listen \" $4}}'; fi; true"
+    );
+    Ok(format!("sh -c {}", sh_quote(&script)))
 }
 
-/// What the probe's stdout says: (the server answered, its proxy is set up).
-pub fn parse_server_probe(stdout: &str) -> (bool, bool) {
-    let has = |word: &str| stdout.lines().any(|l| l.trim() == word);
-    (has("clash-probe"), has("clash-proxy"))
+/// What the probe's stdout says.
+pub fn parse_server_probe(stdout: &str) -> ServerProbe {
+    let lines: Vec<&str> = stdout.lines().map(str::trim).collect();
+    let has = |word: &str| lines.contains(&word);
+    let caddy = lines
+        .iter()
+        .find_map(|l| l.strip_prefix("clash-caddy "))
+        .map(|rest| {
+            let field = |key: &str, default: u16| {
+                rest.split_whitespace()
+                    .find_map(|kv| kv.strip_prefix(key))
+                    .and_then(|v| v.parse::<u16>().ok())
+                    .unwrap_or(default)
+            };
+            ServerPorts {
+                https: field("https=", 443),
+                http: field("http=", 80),
+            }
+        });
+    // `0.0.0.0:80`, `[::]:443`, `*:8080`: the port is after the last `:`.
+    let listening = has("clash-listen-known").then(|| {
+        let mut ports: Vec<u16> = lines
+            .iter()
+            .filter_map(|l| l.strip_prefix("clash-listen "))
+            .filter_map(|addr| addr.rsplit(':').next()?.parse().ok())
+            .collect();
+        ports.sort_unstable();
+        ports.dedup();
+        ports
+    });
+    let os_value = |key: &str| {
+        lines
+            .iter()
+            .filter_map(|l| l.strip_prefix("clash-os "))
+            .find_map(|l| l.strip_prefix(key)?.strip_prefix('='))
+            .unwrap_or("")
+    };
+    let os = ServerOs {
+        kernel: lines
+            .iter()
+            .find_map(|l| l.strip_prefix("clash-kernel "))
+            .map(|k| {
+                os_word(k)
+                    .chars()
+                    .filter(char::is_ascii_alphanumeric)
+                    .take(32)
+                    .collect()
+            })
+            .unwrap_or_default(),
+        id: os_id(os_value("ID")),
+        like: os_word(os_value("ID_LIKE"))
+            .split_whitespace()
+            .map(os_id)
+            .filter(|l| !l.is_empty())
+            .collect(),
+        name: os_word(os_value("PRETTY_NAME"))
+            .chars()
+            .filter(|c| !c.is_control())
+            .take(80)
+            .collect(),
+    };
+    ServerProbe {
+        there: has("clash-probe"),
+        proxy: has("clash-proxy"),
+        caddy,
+        listening,
+        os,
+    }
 }
 
 /// A path or word in single quotes for `sh`.
@@ -825,17 +1338,19 @@ fn sh_quote(text: &str) -> String {
     format!("'{}'", text.replace('\'', "'\\''"))
 }
 
-/// The local script the setup terminal runs: copy the server script over,
-/// run it with a terminal (so `sudo` can ask for a password), then wait for
-/// Enter so its last lines stay readable.
-pub fn setup_terminal_script(ssh: &str, host: &str, script_path: &str) -> Result<String, String> {
+/// The local script the setup terminal runs: one ssh that writes the server
+/// script there and runs it with a terminal (so `sudo` can ask for a
+/// password, and a password login is asked once), then waits for Enter so
+/// its last lines stay readable. The script rides base64 in the command.
+pub fn setup_terminal_script(ssh: &str, host: &str, script: &str) -> Result<String, String> {
+    use base64::Engine as _;
     let host = ssh_host(host)?;
-    let (ssh, script) = (sh_quote(ssh), sh_quote(script_path));
+    let ssh = sh_quote(ssh);
+    let b64 = base64::engine::general_purpose::STANDARD.encode(script);
     Ok(format!(
         "#!/bin/sh\n\
          echo \"Setting up {host} — the script is the one clash showed you.\"\n\
-         {ssh} -- {host} 'mkdir -p \"$HOME/{SERVER_DIR}\" && cat > \"$HOME/{SERVER_DIR}/setup.sh\"' < {script} \\\n  \
-         && {ssh} -t -- {host} 'sh \"$HOME/{SERVER_DIR}/setup.sh\"'\n\
+         {ssh} -t -- {host} 'mkdir -p \"$HOME/{SERVER_DIR}\" && printf %s {b64} | base64 -d > \"$HOME/{SERVER_DIR}/setup.sh\" && sh \"$HOME/{SERVER_DIR}/setup.sh\"'\n\
          echo\n\
          printf 'Press Enter to close this tab. '\n\
          read _\n"
@@ -1009,6 +1524,25 @@ mod tests {
             Some("clash.example.com")
         );
         assert_eq!(domain_of_public_url("https://clash.example.com/x"), None);
+        assert_eq!(
+            domain_of_public_url("https://clash.example.com:8443").as_deref(),
+            Some("clash.example.com")
+        );
+        assert_eq!(
+            https_port_of_public_url("https://clash.example.com:8443"),
+            8443
+        );
+        assert_eq!(https_port_of_public_url("https://clash.example.com"), 443);
+        assert_eq!(domain_of_public_url("https://clash.example.com:0"), None);
+        assert_eq!(domain_of_public_url("https://clash.example.com:x"), None);
+        assert_eq!(
+            site_url("clash.example.com", 443),
+            "https://clash.example.com"
+        );
+        assert_eq!(
+            site_url("clash.example.com", 8443),
+            "https://clash.example.com:8443"
+        );
         assert_eq!(domain_of_public_url("http://clash.example.com"), None);
         assert_eq!(domain_of_public_url(""), None);
         assert!(ssh_remote_port(7878).is_ok());
@@ -1017,20 +1551,47 @@ mod tests {
     }
 
     #[test]
-    fn a_saved_password_lifts_batch_mode_for_one_prompt() {
+    fn a_password_lifts_batch_mode_for_one_prompt() {
         let args = ssh_args("me@vps", 7878, "127.0.0.1:7878", SshLogin::Password);
         assert!(!args.iter().any(|a| a.starts_with("BatchMode")), "{args:?}");
         assert!(args
             .windows(2)
             .any(|w| w == ["-o", "NumberOfPasswordPrompts=1"]));
-        let denied = vec!["me@vps: Permission denied (publickey,password).".to_string()];
+    }
+
+    /// A refusal that lists a password method asks the user for one; a
+    /// key-only server never does.
+    #[test]
+    fn a_server_that_takes_a_password_gets_asked_for_one() {
+        let denied = lines("me@vps: Permission denied (publickey,password).");
+        let f = classify_ssh_exit(&denied, "me@vps", false, SshLogin::Key);
+        assert!(f.fatal && f.password, "{f:?}");
+        assert!(f.message.contains("wants a password"), "{f:?}");
         let f = classify_ssh_exit(&denied, "me@vps", false, SshLogin::Password);
+        assert!(f.fatal && f.password, "{f:?}");
+        assert!(f.message.contains("refused the password"), "{f:?}");
+        let kbd = lines("me@vps: Permission denied (publickey,keyboard-interactive).");
+        assert!(classify_ssh_exit(&kbd, "me@vps", false, SshLogin::Key).password);
+
+        let key_only = lines("me@vps: Permission denied (publickey).");
+        let f = classify_ssh_exit(&key_only, "me@vps", false, SshLogin::Key);
         assert!(
-            f.fatal && f.message.contains("refused the saved password"),
+            !f.password && f.message.contains("refused your key"),
             "{f:?}"
         );
-        let f = classify_ssh_exit(&denied, "me@vps", false, SshLogin::Key);
-        assert!(f.message.contains("save the server's password"), "{f:?}");
+        let f = classify_ssh_exit(&key_only, "me@vps", false, SshLogin::Password);
+        assert!(!f.password, "{f:?}");
+        assert!(
+            f.message
+                .contains("takes no password (it allows publickey)"),
+            "{f:?}"
+        );
+        // Nothing listed: a key login is not offered a password.
+        let many = lines("Received disconnect from 1.2.3.4: Too many authentication failures");
+        assert!(!classify_ssh_exit(&many, "vps", false, SshLogin::Key).password);
+        assert!(
+            !classify_ssh_exit(&lines("Connection refused"), "vps", false, SshLogin::Key).password
+        );
     }
 
     #[test]
@@ -1187,20 +1748,23 @@ mod tests {
 
     #[test]
     fn only_clashs_own_refusal_counts_as_an_answer() {
-        assert!(public_answer(401, "pairing token required").is_ok());
-        assert!(public_answer(401, "Unauthorized").is_err());
-        assert!(public_answer(200, "<html>welcome to nginx")
+        assert!(public_answer(401, "pairing token required", 443).is_ok());
+        assert!(public_answer(401, "Unauthorized", 443).is_err());
+        assert!(public_answer(200, "<html>welcome to nginx", 443)
             .unwrap_err()
             .contains("not clash"));
-        assert!(public_answer(502, "").unwrap_err().contains("tunnel"));
-        assert!(public_answer(0, "").unwrap_err().contains("no answer"));
+        assert!(public_answer(502, "", 443).unwrap_err().contains("tunnel"));
+        assert!(public_answer(0, "", 443).unwrap_err().contains("no answer"));
+        assert!(public_answer(0, "", 8443)
+            .unwrap_err()
+            .contains("no answer on port 8443: open it in the server's firewall"));
     }
 
     #[test]
     fn the_setup_checklist_ticks_itself_and_names_one_fix_per_step() {
         let states = |steps: &[SetupStep]| steps.iter().map(|s| s.state).collect::<Vec<_>>();
         let fixes = |steps: &[SetupStep]| steps.iter().map(|s| s.fix).collect::<Vec<_>>();
-        let fresh = ssh_setup_steps("", "", false, &SshChecks::default(), ("off", ""));
+        let fresh = ssh_setup_steps("", "", 443, false, &SshChecks::default(), ("off", ""));
         assert_eq!(
             fresh.iter().map(|s| s.id).collect::<Vec<_>>(),
             ["server", "proxy", "dns", "tunnel", "public"]
@@ -1213,8 +1777,9 @@ mod tests {
             proxy: Some(false),
             dns: Some(DnsVerdict::Mismatch("Point x at 1.2.3.4".into())),
             public: None,
+            ..SshChecks::default()
         };
-        let steps = ssh_setup_steps("vps", "clash.example.com", false, &mid, ("off", ""));
+        let steps = ssh_setup_steps("vps", "clash.example.com", 443, false, &mid, ("off", ""));
         assert_eq!(
             states(&steps),
             ["done", "failing", "failing", "todo", "todo"]
@@ -1230,14 +1795,23 @@ mod tests {
             proxy: Some(true),
             dns: Some(DnsVerdict::Match),
             public: Some(Ok(())),
+            ..SshChecks::default()
         };
-        let steps = ssh_setup_steps("vps", "clash.example.com", false, &done, ("online", ""));
+        let steps = ssh_setup_steps(
+            "vps",
+            "clash.example.com",
+            443,
+            false,
+            &done,
+            ("online", ""),
+        );
         assert_eq!(states(&steps), ["done"; 5]);
         assert!(steps.iter().all(|s| s.fix.is_none()));
 
         let dropped = ssh_setup_steps(
             "vps",
             "clash.example.com",
+            443,
             false,
             &done,
             ("reconnecting", "retrying in 8 s: Broken pipe"),
@@ -1253,15 +1827,16 @@ mod tests {
                 proxy: None,
                 dns: None,
                 public,
+                ..SshChecks::default()
             };
-            ssh_setup_steps("vps", "clash.example.com", true, &c, ("online", ""))[1].clone()
+            ssh_setup_steps("vps", "clash.example.com", 443, true, &c, ("online", ""))[1].clone()
         };
         assert_eq!((manual(None).state, manual(None).fix), ("todo", None));
         assert_eq!(manual(Some(Ok(()))).state, "done");
-        let other = manual(Some(public_answer(200, "nginx")));
+        let other = manual(Some(public_answer(200, "nginx", 443)));
         assert_eq!((other.state, other.fix), ("failing", Some("check")));
         assert_eq!(
-            manual(Some(public_answer(502, ""))).state,
+            manual(Some(public_answer(502, "", 443))).state,
             "todo",
             "may only be the tunnel"
         );
@@ -1270,25 +1845,162 @@ mod tests {
             server: Some(Err("the server refused your key".into())),
             ..SshChecks::default()
         };
-        let steps = ssh_setup_steps("vps", "clash.example.com", false, &unreachable, ("off", ""));
+        let steps = ssh_setup_steps(
+            "vps",
+            "clash.example.com",
+            443,
+            false,
+            &unreachable,
+            ("off", ""),
+        );
         assert_eq!(steps[0].state, "failing");
+        assert_eq!(steps[0].fix, Some("check"));
         assert_eq!(steps[1].fix, None, "the proxy waits for the server");
+
+        let password = SshChecks {
+            server: Some(Err("`vps` wants a password".into())),
+            wants_password: true,
+            ..SshChecks::default()
+        };
+        let steps = ssh_setup_steps(
+            "vps",
+            "clash.example.com",
+            443,
+            false,
+            &password,
+            ("off", ""),
+        );
+        assert_eq!(steps[0].fix, Some("password"));
+
+        // Another port: the checklist says so, and names the address with it.
+        let moved = SshChecks {
+            server: Some(Ok(())),
+            proxy: Some(false),
+            ports: Some(Ok(ServerPorts {
+                https: 8443,
+                http: 80,
+            })),
+            ..SshChecks::default()
+        };
+        let steps = ssh_setup_steps(
+            "vps",
+            "clash.example.com",
+            8443,
+            false,
+            &moved,
+            ("online", ""),
+        );
+        assert!(
+            steps[1].detail.contains("served on 8443"),
+            "{}",
+            steps[1].detail
+        );
+        assert_eq!(steps[1].fix, Some("setup"));
+        let blocked = SshChecks {
+            ports: Some(Err("Ports 80 and 443 are both in use".into())),
+            ..moved.clone()
+        };
+        let steps = ssh_setup_steps(
+            "vps",
+            "clash.example.com",
+            443,
+            false,
+            &blocked,
+            ("off", ""),
+        );
+        assert_eq!((steps[1].state, steps[1].fix), ("failing", Some("check")));
+        let up = SshChecks {
+            proxy: Some(true),
+            public: Some(Ok(())),
+            ..moved
+        };
+        let steps = ssh_setup_steps("vps", "clash.example.com", 8443, false, &up, ("online", ""));
+        assert_eq!(
+            steps[4].detail,
+            "https://clash.example.com:8443 reaches this clash."
+        );
+    }
+
+    #[test]
+    fn taken_ports_move_the_page_to_free_ones() {
+        let probe = |listening: Option<&[u16]>, caddy| ServerProbe {
+            there: true,
+            proxy: false,
+            caddy,
+            listening: listening.map(<[u16]>::to_vec),
+            os: ServerOs::default(),
+        };
+        let pick = |p: &ServerProbe| choose_server_ports(p, 7878);
+        let ok = |https, http| Ok(ServerPorts { https, http });
+        assert_eq!(pick(&probe(Some(&[22, 7878]), None)), ok(443, 80));
+        assert_eq!(pick(&probe(Some(&[22, 443]), None)), ok(8443, 80));
+        assert_eq!(pick(&probe(Some(&[80]), None)), ok(443, 8080));
+        assert_eq!(pick(&probe(Some(&[443, 8443]), None)), ok(9443, 80));
+        assert!(pick(&probe(Some(&[80, 443]), None))
+            .unwrap_err()
+            .contains("both in use"));
+        // The tunnel's own port is never offered to Caddy.
+        assert_eq!(
+            choose_server_ports(&probe(Some(&[443]), None), 8443),
+            ok(9443, 80)
+        );
+        // clash's Caddy up on its ports keeps them; down, they are chosen again.
+        let ours = Some(ServerPorts {
+            https: 8443,
+            http: 80,
+        });
+        assert_eq!(pick(&probe(Some(&[80, 443, 8443]), ours)), ok(8443, 80));
+        assert_eq!(pick(&probe(Some(&[22]), ours)), ok(443, 80));
+        // Nothing says what listens: what the Caddyfile names, else the defaults.
+        assert_eq!(pick(&probe(None, ours)), ok(8443, 80));
+        assert_eq!(pick(&probe(None, None)), ok(443, 80));
+        assert_eq!(ServerPorts::default().note(), "");
     }
 
     // ── the server side ─────────────────────────────────────────────
 
     #[test]
     fn the_caddyfile_proxies_the_domain_to_the_tunnel_port() {
+        let std = ServerPorts::default();
         assert_eq!(
-            server_caddyfile("Clash.Example.com", 7878, None).unwrap(),
+            server_caddyfile("Clash.Example.com", 7878, None, std).unwrap(),
             "clash.example.com {\n\treverse_proxy 127.0.0.1:7878\n}\n"
         );
-        let with = server_caddyfile("clash.example.com", 9000, Some("ops@example.com")).unwrap();
+        let with =
+            server_caddyfile("clash.example.com", 9000, Some("ops@example.com"), std).unwrap();
         assert!(
             with.starts_with("{\n\temail ops@example.com\n}\n\nclash.example.com {"),
             "{with}"
         );
         assert!(with.contains("reverse_proxy 127.0.0.1:9000"));
+        // 443 taken: HTTPS elsewhere, and only the HTTP challenge can work.
+        let moved = server_caddyfile(
+            "clash.example.com",
+            7878,
+            None,
+            ServerPorts {
+                https: 8443,
+                http: 80,
+            },
+        )
+        .unwrap();
+        assert_eq!(
+            moved,
+            "{\n\thttps_port 8443\n\tcert_issuer acme {\n\t\tdisable_tlsalpn_challenge\n\t}\n}\n\n\
+             clash.example.com {\n\treverse_proxy 127.0.0.1:7878\n}\n"
+        );
+        // 80 taken: HTTP elsewhere, and only the TLS-ALPN challenge can work.
+        let moved = server_caddyfile(
+            "clash.example.com",
+            7878,
+            Some("ops@example.com"),
+            ServerPorts {
+                https: 443,
+                http: 8080,
+            },
+        )
+        .unwrap();
+        assert!(moved.starts_with("{\n\temail ops@example.com\n\thttp_port 8080\n\tcert_issuer acme {\n\t\tdisable_http_challenge\n"), "{moved}");
         assert!(SERVER_COMPOSE.contains("image: caddy:2-alpine"));
         assert!(SERVER_COMPOSE.contains("network_mode: host"));
         assert!(SERVER_COMPOSE.contains("restart: unless-stopped"));
@@ -1327,34 +2039,67 @@ mod tests {
 
     #[test]
     fn the_setup_script_carries_only_validated_values() {
-        let script =
-            server_setup_script("clash.example.com", 7878, Some("ops@example.com")).unwrap();
+        let std = ServerPorts::default();
+        let ubuntu = os("Linux", "ubuntu", &["debian"], "Ubuntu 24.04 LTS");
+        let script = server_setup_script(
+            "clash.example.com",
+            7878,
+            Some("ops@example.com"),
+            std,
+            &ubuntu,
+        )
+        .unwrap();
         assert!(script.starts_with("#!/bin/sh\n"));
         assert!(script.contains("set -eu"));
-        assert!(script.contains(SERVER_COMPOSE));
+        assert!(script.contains("# Written for Debian / Ubuntu — Linux only."));
         assert!(script.contains("clash.example.com {\n\treverse_proxy 127.0.0.1:7878\n}\n"));
         assert!(script.contains("email ops@example.com"));
-        assert!(script.contains("$DOCKER compose up -d"));
-        assert!(script.contains("caddy reload --config /etc/caddy/Caddyfile"));
+        assert!(script.contains("$DOCKER run -d --name clash-caddy --network host"));
+        assert!(script.contains("-v \"$DIR/Caddyfile:/etc/caddy/Caddyfile:ro\""));
         assert!(script.contains("say \"done: https://clash.example.com -> 127.0.0.1:7878\""));
         assert!(script.contains(&format!("say() {{ printf '{} ", "clash-setup:")));
         assert!(SERVER_SETUP_DONE.starts_with("clash-setup:"));
-        // Docker is checked, never installed; nothing outside the folder.
-        assert!(script.contains("Docker is not installed"));
-        assert!(script.contains("compose plugin is missing"));
-        for never in ["apt", "dnf", "curl ", "/etc/"] {
-            let outside: Vec<&str> = script
-                .lines()
-                .filter(|l| l.contains(never) && !l.contains("/etc/caddy/Caddyfile"))
-                .collect();
-            assert!(outside.is_empty(), "{never}: {outside:?}");
-        }
-        assert!(script.contains("Port $port is already in use"));
-        // Both files ride quoted here-documents, closed where they should be.
-        assert_eq!(script.matches("<<'CLASH_EOF'").count(), 2);
-        assert_eq!(script.lines().filter(|l| *l == "CLASH_EOF").count(), 2);
+        // Linux only, and only the system clash looked at.
+        assert!(script.contains("[ \"$(uname -s)\" = Linux ] || die"));
+        assert!(script.contains("[ \"${ID:-}\" = \"ubuntu\" ] || die"));
+        // Docker comes from the distribution, and only with a yes.
+        assert!(script.contains(
+            "ask \"Docker is not installed. Install it now with: sudo apt-get update && sudo apt-get install -y docker.io?\""
+        ));
+        assert!(script.contains("  $SUDO apt-get update && $SUDO apt-get install -y docker.io\n"));
+        assert!(script.contains("$SUDO systemctl enable --now docker"));
+        // The firewall is opened only when on, and only with a yes.
+        assert!(script.contains("ask \"ufw is on. Open ports 80 and 443/tcp for Caddy?\""));
+        assert!(script.contains("--add-port=80/tcp --add-port=443/tcp"));
+        // A setup an older clash made with compose is replaced, not doubled.
+        assert!(script.contains("$DOCKER rm -f clash-caddy clash-tunnel-caddy-1"));
+        // Nothing the server said reaches the script but the checked ID.
+        assert!(!script.contains("Ubuntu 24.04"));
+        assert!(!script.contains("curl "));
+        assert!(script.contains("for port in 80 443; do"));
+        assert!(script.contains("Port $port is in use on this server now"));
+        assert!(!script.contains("security group"));
+        let moved = server_setup_script(
+            "clash.example.com",
+            7878,
+            None,
+            ServerPorts {
+                https: 8443,
+                http: 80,
+            },
+            &ubuntu,
+        )
+        .unwrap();
+        assert!(moved.contains("for port in 80 8443; do"));
+        assert!(moved.contains("https_port 8443"));
+        assert!(moved.contains("ufw allow 8443/tcp"));
+        assert!(moved.contains("open 8443/tcp there too"));
+        assert!(moved.contains("say \"done: https://clash.example.com:8443 -> 127.0.0.1:7878\""));
+        // The Caddyfile rides a quoted here-document, closed where it should be.
+        assert_eq!(script.matches("<<'CLASH_EOF'").count(), 1);
+        assert_eq!(script.lines().filter(|l| *l == "CLASH_EOF").count(), 1);
         // No email: no global block.
-        let bare = server_setup_script("clash.example.com", 7878, None).unwrap();
+        let bare = server_setup_script("clash.example.com", 7878, None, std, &ubuntu).unwrap();
         assert!(!bare.contains("email"));
         for (domain, port, email) in [
             ("clash.example.com; rm -rf ~", 7878, None),
@@ -1364,38 +2109,163 @@ mod tests {
             ("clash.example.com", 7878, Some("x@y.z\nCLASH_EOF")),
         ] {
             assert!(
-                server_setup_script(domain, port, email).is_err(),
+                server_setup_script(domain, port, email, std, &ubuntu).is_err(),
                 "{domain:?} {port} {email:?}"
             );
         }
     }
 
-    #[test]
-    fn the_probe_reads_only_what_the_setup_wrote() {
-        let cmd = server_probe_command("clash.example.com", 7878).unwrap();
-        assert!(cmd.contains("$HOME/clash-tunnel/Caddyfile"));
-        assert!(cmd.contains("'clash.example.com {'"));
-        assert!(cmd.contains("'reverse_proxy 127.0.0.1:7878'"));
-        assert!(server_probe_command("x'; id; '.example.com", 7878).is_err());
-        assert_eq!(
-            parse_server_probe("clash-probe\nclash-proxy\n"),
-            (true, true)
-        );
-        assert_eq!(parse_server_probe("Welcome!\nclash-probe\n"), (true, false));
-        assert_eq!(parse_server_probe("clash-proxy-ish\n"), (false, false));
+    fn os(kernel: &str, id: &str, like: &[&str], name: &str) -> ServerOs {
+        ServerOs {
+            kernel: kernel.into(),
+            id: id.into(),
+            like: like.iter().map(|l| l.to_string()).collect(),
+            name: name.into(),
+        }
     }
 
     #[test]
-    fn the_setup_terminal_copies_then_runs_with_a_tty() {
-        let sh =
-            setup_terminal_script("/usr/bin/ssh", "me@vps", "/tmp/Application Support/it's.sh")
-                .unwrap();
-        assert!(sh.contains("'/usr/bin/ssh' -- me@vps 'mkdir -p \"$HOME/clash-tunnel\" && cat > \"$HOME/clash-tunnel/setup.sh\"' < '/tmp/Application Support/it'\\''s.sh'"), "{sh}");
-        assert!(
-            sh.contains("'/usr/bin/ssh' -t -- me@vps 'sh \"$HOME/clash-tunnel/setup.sh\"'"),
-            "{sh}"
+    fn the_script_is_written_for_the_servers_linux_distribution() {
+        let family = |id: &str, like: &[&str]| linux_family(&os("Linux", id, like, "")).unwrap();
+        assert_eq!(family("ubuntu", &["debian"]), LinuxFamily::Debian);
+        assert_eq!(family("debian", &[]), LinuxFamily::Debian);
+        assert_eq!(family("fedora", &[]), LinuxFamily::Fedora);
+        // Rocky names fedora too: its ID wins.
+        assert_eq!(
+            family("rocky", &["rhel", "centos", "fedora"]),
+            LinuxFamily::Rhel
         );
+        assert_eq!(family("rhel", &["fedora"]), LinuxFamily::Rhel);
+        assert_eq!(
+            family("amzn", &["centos", "rhel", "fedora"]),
+            LinuxFamily::Amazon
+        );
+        assert_eq!(family("alpine", &[]), LinuxFamily::Alpine);
+        assert_eq!(family("manjaro", &["arch"]), LinuxFamily::Arch);
+        assert_eq!(
+            family("opensuse-tumbleweed", &["opensuse", "suse"]),
+            LinuxFamily::Suse
+        );
+        assert_eq!(family("zorin", &["ubuntu", "debian"]), LinuxFamily::Debian);
+        assert_eq!(family("nixos", &[]), LinuxFamily::Other);
+
+        // Not Linux: no script, and the reason says what to do instead.
+        for kernel in ["Darwin", "FreeBSD", ""] {
+            let e = linux_family(&os(kernel, "", &[], "")).unwrap_err();
+            assert!(
+                e.contains("Linux servers only") && e.contains("set it up myself"),
+                "{e}"
+            );
+            assert!(server_setup_script(
+                "clash.example.com",
+                7878,
+                None,
+                ServerPorts::default(),
+                &os(kernel, "", &[], "")
+            )
+            .is_err());
+        }
+
+        let script = |o: &ServerOs| {
+            server_setup_script("clash.example.com", 7878, None, ServerPorts::default(), o).unwrap()
+        };
+        let rocky = script(&os("Linux", "rocky", &["rhel"], "Rocky Linux 9.4"));
+        assert!(rocky.contains("download.docker.com/linux/centos/docker-ce.repo"));
+        assert!(
+            rocky.contains("Caddyfile:ro,z\"") && rocky.contains("/data:z\""),
+            "SELinux"
+        );
+        let rhel = script(&os("Linux", "rhel", &["fedora"], "RHEL 9"));
+        assert!(rhel.contains("download.docker.com/linux/rhel/docker-ce.repo"));
+        assert!(script(&os("Linux", "fedora", &[], "")).contains("dnf install -y moby-engine"));
+        let alpine = script(&os("Linux", "alpine", &[], ""));
+        assert!(alpine.contains("$SUDO apk add docker"));
+        assert!(alpine.contains("rc-update add docker default"));
+        assert!(!alpine.contains("systemctl"));
+        assert!(script(&os("Linux", "arch", &[], "")).contains("pacman -Sy --noconfirm docker"));
+        assert!(script(&os("Linux", "sles", &[], ""))
+            .contains("zypper --non-interactive install docker"));
+        // Unknown Linux: Docker must be there already.
+        let other = script(&os("Linux", "nixos", &[], "NixOS"));
+        assert!(other.contains("die \"Docker is not installed. Install it for this distribution"));
+        assert!(!other.contains("ask \"Docker"));
+        // No ID at all: nothing to check it against.
+        assert!(!script(&os("Linux", "", &[], "")).contains("${ID:-}\" ="));
+
+        assert_eq!(
+            server_os_words(&os("Linux", "ubuntu", &["debian"], "Ubuntu 24.04 LTS")),
+            "Ubuntu 24.04 LTS (Debian / Ubuntu)"
+        );
+        assert_eq!(
+            server_os_words(&os("Linux", "nixos", &[], "NixOS")),
+            "NixOS (Linux)"
+        );
+        assert_eq!(server_os_words(&os("Linux", "alpine", &[], "")), "Alpine");
+        assert_eq!(server_os_words(&os("FreeBSD", "", &[], "")), "FreeBSD");
+        assert!(SUPPORTED_DISTROS.contains("Ubuntu") && SUPPORTED_DISTROS.contains("Alpine"));
+    }
+
+    #[test]
+    fn the_probe_reads_only_what_the_setup_wrote() {
+        let cmd = server_probe_command("clash.example.com", 7878).unwrap();
+        assert!(
+            cmd.starts_with("sh -c '"),
+            "run by sh whatever the login shell: {cmd}"
+        );
+        assert!(cmd.contains("$HOME/clash-tunnel/Caddyfile"));
+        assert!(cmd.contains("clash.example.com {"));
+        assert!(cmd.contains("reverse_proxy 127.0.0.1:7878"));
+        assert!(cmd.contains("uname -s") && cmd.contains("/etc/os-release"));
+        assert!(server_probe_command("x'; id; '.example.com", 7878).is_err());
+        assert!(cmd.contains("https_port") && cmd.contains("ss -ltn"));
+        let p = parse_server_probe("clash-probe\nclash-proxy\n");
+        assert!(p.there && p.proxy);
+        assert_eq!((p.caddy, p.listening), (None, None));
+        let p = parse_server_probe("Welcome!\nclash-probe\n");
+        assert!(p.there && !p.proxy);
+        let p = parse_server_probe("clash-proxy-ish\n");
+        assert!(!p.there && !p.proxy);
+        let p = parse_server_probe(
+            "clash-probe\nclash-caddy https=8443 http=\nclash-listen-known\n\
+             clash-listen Local\nclash-listen 0.0.0.0:80\nclash-listen [::]:443\n\
+             clash-listen *:8443\nclash-listen 127.0.0.1:7878\nclash-listen [::]:80\n",
+        );
+        assert_eq!(
+            p.caddy,
+            Some(ServerPorts {
+                https: 8443,
+                http: 80
+            })
+        );
+        assert_eq!(p.listening, Some(vec![80, 443, 7878, 8443]));
+        assert_eq!(p.os, ServerOs::default());
+        let p = parse_server_probe(
+            "clash-probe\nclash-kernel Linux\nclash-os PRETTY_NAME=\"Ubuntu 24.04 LTS\"\n\
+             clash-os ID=ubuntu\nclash-os ID_LIKE=\"debian\"\n",
+        );
+        assert_eq!(p.os, os("Linux", "ubuntu", &["debian"], "Ubuntu 24.04 LTS"));
+        // What the server says is data: an odd ID is dropped, a name kept short.
+        let p = parse_server_probe(&format!(
+            "clash-kernel Linux\nclash-os ID=\"x; rm -rf ~\"\nclash-os ID_LIKE=\"a b$c\"\n\
+             clash-os PRETTY_NAME=\"{}\"\n",
+            "N".repeat(200)
+        ));
+        assert_eq!(
+            (p.os.id.as_str(), p.os.like.clone()),
+            ("", vec!["a".to_string()])
+        );
+        assert_eq!(p.os.name.len(), 80);
+    }
+
+    #[test]
+    fn the_setup_terminal_logs_in_once_with_a_tty() {
+        use base64::Engine as _;
+        let script = "#!/bin/sh\necho 'it''s' $HOME\n";
+        let sh = setup_terminal_script("/usr/bin/My Tools/ssh", "me@vps", script).unwrap();
+        let b64 = base64::engine::general_purpose::STANDARD.encode(script);
+        assert!(sh.contains(&format!("'/usr/bin/My Tools/ssh' -t -- me@vps 'mkdir -p \"$HOME/clash-tunnel\" && printf %s {b64} | base64 -d > \"$HOME/clash-tunnel/setup.sh\" && sh \"$HOME/clash-tunnel/setup.sh\"'")), "{sh}");
+        assert_eq!(sh.matches("ssh' ").count(), 1, "one login: {sh}");
         assert!(sh.contains("read _"));
-        assert!(setup_terminal_script("ssh", "-oProxyCommand=x", "/tmp/s.sh").is_err());
+        assert!(setup_terminal_script("ssh", "-oProxyCommand=x", script).is_err());
     }
 }

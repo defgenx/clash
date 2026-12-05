@@ -233,6 +233,28 @@ test("the server entry's one line is its first problem, else its next step", () 
   const todo = { ...SSH, steps: SSH.steps.filter((s) => s.state !== "failing") };
   assert.equal(C.sshHeadline(todo), "Next: server set up.");
   assert.equal(C.sshHeadline({ ...SSH, steps: [SSH.steps[0]] }), "Connected: https://clash.example.com");
+  // A server that serves on another port: the address carries it.
+  assert.equal(
+    C.sshHeadline({ ...SSH, site: "https://clash.example.com:8443", steps: [SSH.steps[0]] }),
+    "Connected: https://clash.example.com:8443"
+  );
+});
+
+test("a server that wants a password offers to enter one", () => {
+  const view = { ...SSH, steps: [{ id: "server", label: "Server reachable over ssh", state: "failing", detail: "`me@box` wants a password", fix: "password" }] };
+  assert.deepEqual(C.sshSteps(view)[0].button, { id: "password", label: "Enter password…" });
+});
+
+test("the setup says what the script is written for, its ports, and what it asks first", () => {
+  const view = { ...SSH, site: "https://clash.example.com", server: { ...SSH.server, madeFor: "Ubuntu 24.04 LTS (Debian / Ubuntu)", httpsPort: 443, httpPort: 80 } };
+  const words = C.sshSetupWords(view);
+  assert.match(words, /^Written for Ubuntu 24\.04 LTS \(Debian \/ Ubuntu\): clash sets up Linux servers only\./);
+  assert.match(words, /asks before installing Docker \(only if it is missing\) and before opening ports 80 and 443/);
+  assert.doesNotMatch(words, /taken/);
+  const moved = C.sshSetupWords({ ...view, site: "https://clash.example.com:8443", server: { ...view.server, httpsPort: 8443 } });
+  assert.match(moved, /Port 443 is taken on the server, so Caddy serves the page on 8443 — the address becomes https:\/\/clash\.example\.com:8443\./);
+  const noHttp = C.sshSetupWords({ ...view, server: { ...view.server, httpPort: 8080 } });
+  assert.match(noHttp, /Port 80 is taken on the server, so Caddy uses 8080 for HTTP/);
 });
 
 test("the page has a card for every connection the backend lists", () => {
@@ -263,9 +285,26 @@ test("a secret is only ever written, and a posting test asks first", () => {
   assert.match(APP, /async function testConnection\(id, send = false\)/);
 });
 
+test("the server's password is asked for, masked, and never kept by the page", () => {
+  // No field holds it: a button opens a masked dialog, the backend holds it in memory.
+  assert.doesNotMatch(HTML, /id="set-ssh-password" type="password"/);
+  assert.match(HTML, /<button id="set-ssh-password" class="act-btn" type="button">Enter password…<\/button>/);
+  assert.match(HTML, /never written to disk/);
+  const ask = APP.slice(APP.indexOf("async function sshAskPassword"), APP.indexOf("async function setSsh"));
+  assert.match(ask, /secret: true,/);
+  assert.match(ask, /await setSsh\(\{ password \}\);/);
+  assert.doesNotMatch(ask, /localStorage|save_gui_state|flushWorkspaces/);
+  assert.match(APP, /if \(!multiline\) field\.type = secret \? "password" : "text";/);
+  // Asked once per need: a Cancel is not asked again until the need comes back.
+  const render = APP.slice(APP.indexOf("function renderSsh"), APP.indexOf("function refreshSsh"));
+  assert.match(render, /if \(!view\.passwordNeeded\) sshAskedNeed = false;\s+else if \(!sshAskedNeed\) \{\s+sshAskedNeed = true;/);
+});
+
 test("the server setup shows its script before anything runs", () => {
   const dlg = APP.slice(APP.indexOf("function sshSetupDialog"), APP.indexOf("function sshWatchSetup"));
   assert.match(dlg, /This is what will run on \$\{view\.host\}/);
+  assert.match(dlg, /sshSetupWords\(view\)/);
+  assert.match(dlg, /if \(!view\.server\.script\) return uiAlert\(view\.server\.scriptError/);
   assert.ok(dlg.indexOf("view.server.script") < dlg.indexOf('invoke("ssh_tunnel_setup"'), "the script is on screen before the run");
   assert.match(dlg, /hideBrowserWebviews\(\);/);
   assert.match(dlg, /wireBackdropDismiss\(backdrop, done\)/);

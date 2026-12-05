@@ -91,9 +91,9 @@ tunnel = "off"             # off | ngrok (clash runs ngrok; its address wins ove
 ngrok_domain = ""          # override: a domain reserved on your account; empty = the address ngrok gives your account (its static domain)
 ngrok_authtoken = ""       # override, handed to ngrok as NGROK_AUTHTOKEN; empty = ngrok's own (ngrok.yml or NGROK_AUTHTOKEN)
 ngrok_path = ""            # the ngrok binary; empty = PATH, then /opt/homebrew/bin, /usr/local/bin
-ssh_host = ""              # tunnel = ssh: your server, as you would type it after `ssh` (user@host or a ~/.ssh/config name); clash stores no key
+ssh_host = ""              # tunnel = ssh: your server, as you would type it after `ssh` (user@host or a ~/.ssh/config name); clash stores no key, and asks for a password (kept in memory only) when the server wants one
 ssh_remote_port = 7878     # port the tunnel opens on the server's loopback, which its reverse proxy forwards to
-ssh_setup = "auto"         # auto: "Set up my server" runs a script there (Caddy in Docker, ~/clash-tunnel) | manual: clash runs nothing there and shows the steps
+ssh_setup = "auto"         # auto (Linux servers only): "Set up my server" runs a script written for its distribution (Caddy in Docker, ~/clash-tunnel, ports 80/443 or free ones beside them) | manual: clash runs nothing there and shows the steps
 ssh_email = ""             # email for certificate notices, written to the server's Caddyfile; empty = none given
 ssh_path = ""              # the ssh binary; empty = PATH, then /usr/bin
 

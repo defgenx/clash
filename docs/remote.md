@@ -457,20 +457,33 @@ turned on). Two fields:
 
 - **Your server**: what you would type after `ssh` — `user@host`, or a name
   from your `~/.ssh/config`. clash uses your own keys and agent and stores
-  none of them.
-- **Password** (optional): for a server that has no key of yours. It is
-  saved owner-only (0600) in clash's data folder as `remote-ssh-password`,
-  never shown again (**Forget** removes it), and goes on no command line
-  and in no environment variable. ssh asks for it through `SSH_ASKPASS`
-  (`SSH_ASKPASS_REQUIRE=force`): a helper clash writes beside it,
-  `remote-ssh-askpass`, answers a password prompt with the file and refuses
-  every other question — a new host key to accept, a key's passphrase — so
-  those still fail as they do without a password. Keys are tried first; one
-  password prompt (`NumberOfPasswordPrompts=1`), so a wrong one fails at
-  once. Without a saved password ssh runs with `BatchMode` and never asks.
+  none of them. *Set it up for me* needs a **Linux** server (below); the
+  tunnel itself works with any server running sshd.
+- **Password**: for a server that has no key of yours. clash never stores
+  it. ssh first tries your keys with `BatchMode`; when the server refuses
+  and its `Permission denied (…)` lists `password` or
+  `keyboard-interactive`, clash shows a dialog asking for it (from the
+  tunnel starting, from **Check now**, or from **Enter password…**). The
+  password is then held in clash's memory, for that server only, until
+  clash quits, so a dropped tunnel can reconnect without asking. It is
+  never written to disk, never put on a command line or in an environment
+  variable. A server that refuses it makes clash forget it and ask again;
+  changing *Your server* or **Forget** drops it. ssh reads it through
+  `SSH_ASKPASS` (`SSH_ASKPASS_REQUIRE=force`): a helper clash writes,
+  `remote-ssh-askpass` (no secret in it), reads a named pipe that clash
+  creates owner-only for that one ssh, in an owner-only folder
+  (`ssh-askpass/`). clash writes the password into the pipe once, when ssh
+  asks, and removes the pipe after that, when the ssh exits, or after a
+  minute. The data goes through the kernel and never reaches a disk. The
+  helper refuses every other question (a new host key to accept, a key's
+  passphrase), so those fail as they do without a password. Keys are still
+  tried first, and ssh asks for the password once
+  (`NumberOfPasswordPrompts=1`), so a wrong one fails at once. A password
+  an older clash saved (`remote-ssh-password`) is deleted at startup.
 - **Your domain**: a name you own, pointed at the server
   (`clash.example.com`). It is stored as `remote.public_url`
-  (`https://<domain>`), so it is what the pairing QR code shows.
+  (`https://<domain>`, or `https://<domain>:<port>` when the server's setup
+  had to serve on another port), so it is what the pairing QR code shows.
 
 While the remote page is on, clash runs
 `ssh -N -R 127.0.0.1:<remote port>:127.0.0.1:<bind port> <server>`: the
@@ -492,27 +505,79 @@ The card's checklist ticks by itself, in both setup modes:
    address it says exactly what to create, e.g. *Point clash.example.com at
    203.0.113.7 (an A record at your DNS provider)*.
 4. **Tunnel connected.**
-5. **Public address answers**: `https://<domain>/api/status` is this clash.
+5. **Public address answers**: `https://<domain>[:port]/api/status` is this
+   clash. On a port other than 443, no answer says to open that port in the
+   server's firewall and in the cloud provider's.
+
+**Check now** logs in once and runs one `sh -c` probe, whatever the login
+shell. The probe reports the system (`uname -s` and `/etc/os-release`),
+whether clash's Caddyfile serves the domain and which ports it names, and
+which TCP ports are listening (`ss`, else `netstat`). The checklist then
+names the system (*`me@vps` logs in: Ubuntu 24.04 LTS (Debian / Ubuntu)*).
 
 **The server's side** is a choice (`remote.ssh_setup`):
 
-- **Set it up for me** (`auto`). *Set up my server…* shows the script in
-  full first (*This is what will run on <server>*), then runs it over ssh in
-  a clash terminal tab, so the server can ask for a password. It writes only
-  `~/clash-tunnel/` — a `docker-compose.yml` running `caddy:2-alpine` with
-  `network_mode: host`, and a `Caddyfile`:
+- **Set it up for me** (`auto`), **Linux servers only**. The script is
+  written for the distribution the last **Check now** found, so the button
+  waits for a check. A server that is not Linux (macOS, FreeBSD…) gets
+  *clash sets up Linux servers only* on *Server set up* and is pointed at
+  the manual mode. *Set up my server…* shows the script in full first
+  (*This is what will run on <server>*), with what it is written for, the
+  ports, and what it asks. It then runs the script in a clash terminal tab
+  with a single ssh login that sends the script base64-encoded and runs it
+  with a tty. That one login is answered by the password clash holds, if
+  any, and `sudo` and the script's own questions can be answered in the
+  tab. The script:
 
-  ```
-  clash.example.com {
-      reverse_proxy 127.0.0.1:7878
-  }
-  ```
+  - stops unless it runs on Linux, and on the os-release `ID` clash saw;
+  - when Docker is missing, asks before installing it with the
+    distribution's own packages:
 
-  Caddy gets and renews the certificate itself. The script installs nothing:
-  Docker must already be on the server and ports 80 and 443 free. It can be
-  run again, and ends with `clash-setup: done`. *Email for certificate
-  notices* (`remote.ssh_email`, under Advanced, never prefilled) adds a
-  global `{ email … }` block; empty gives Let's Encrypt no address.
+    | Family | Install |
+    |---|---|
+    | Debian, Ubuntu (and their derivatives) | `apt-get install -y docker.io` |
+    | Fedora | `dnf install -y moby-engine` |
+    | RHEL, Rocky, Alma, CentOS, Oracle | Docker's `docker-ce` repository (`rhel` for RHEL, `centos` for the others) |
+    | Amazon Linux | `dnf install -y docker` (or `yum`) |
+    | Alpine | `apk add docker` (OpenRC) |
+    | Arch, Manjaro | `pacman -S docker` |
+    | openSUSE, SLES | `zypper install docker` |
+
+    Another Linux gets no install: Docker must already be there. Then it
+    starts Docker with systemd, or OpenRC on Alpine.
+  - refuses ports something else holds right now (*press Check now*);
+  - writes `~/clash-tunnel/Caddyfile`, for example:
+
+    ```
+    clash.example.com {
+        reverse_proxy 127.0.0.1:7878
+    }
+    ```
+
+  - when ufw or firewalld is on, asks before opening the two ports;
+  - runs `caddy:2-alpine` as the container `clash-caddy` (`docker run
+    --network host --restart unless-stopped`, mounts labelled `z` for
+    SELinux on Fedora and the RHEL family). It replaces the compose
+    container and `docker-compose.yml` that an older clash's setup made.
+
+  **Ports.** The check reads what listens on the server. Caddy takes 443
+  for HTTPS and 80 for HTTP when they are free. When something else holds
+  one of them (nginx, apache), it takes the next free one of 8443, 9443,
+  10443 (HTTPS) or 8080, 8880, 10080 (HTTP), and turns off the certificate
+  challenge that port would break: Let's Encrypt only calls on 80 (HTTP-01)
+  and 443 (TLS-ALPN-01). The Caddyfile then carries `https_port` /
+  `http_port` and `cert_issuer acme { disable_…_challenge }`. When 443 is
+  moved, the public address carries the port (`https://<domain>:8443`), and
+  clash writes it into `remote.public_url` at setup time and after every
+  check of a server it set up. When both 80 and 443 are taken, no
+  certificate can be issued: the step says so and points to the manual
+  mode, so you can add the domain to the web server that holds them. A
+  re-run keeps the ports clash's Caddy already holds.
+
+  Caddy gets and renews the certificate itself. The script can be run
+  again, and ends with `clash-setup: done`. *Email for certificate notices*
+  (`remote.ssh_email`, under Advanced, never prefilled) adds `email …` to
+  the global block; empty gives Let's Encrypt no address.
 - **I'll set it up myself** (`manual`). clash runs nothing on the server.
   The card shows the same files and commands with the values filled in, each
   with **Copy**, and **Copy all as a shell script**: make `~/clash-tunnel`,
