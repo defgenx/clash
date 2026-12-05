@@ -102,7 +102,6 @@ pub(crate) async fn list_workflow_items(
 
     // A dead agent session must not leave an item claiming "agent working"
     // forever: cross-reference against the last session list.
-    let live = live_session_ids(&state);
     let rows: Vec<(String, bool)> = state
         .previous
         .lock()
@@ -120,37 +119,7 @@ pub(crate) async fn list_workflow_items(
     };
     let now = now_ms();
     for item in &mut items {
-        let recorded = item
-            .meta
-            .session_id
-            .iter()
-            .chain(item.explainers.iter().map(|e| &e.session_id))
-            .chain(
-                item.run
-                    .iter()
-                    .flat_map(|b| b.passes.iter().map(|p| &p.session_id)),
-            )
-            .filter(|sid| !sid.is_empty())
-            .cloned()
-            .collect::<HashSet<_>>();
-        for sid in recorded {
-            if let Some((row, _)) = resolve(&sid).filter(|(row, _)| *row != sid) {
-                item.session_rows.insert(sid, row);
-            }
-        }
-        let row_of = |sid: &str| {
-            item.session_rows
-                .get(sid)
-                .cloned()
-                .unwrap_or(sid.to_string())
-        };
-        for e in &mut item.explainers {
-            let listed = clash::domain::workflow::ExplainerState {
-                session_id: row_of(&e.session_id),
-                ..e.clone()
-            };
-            e.running = explainer_running(&listed, &live, now);
-        }
+        clash::application::workflow::apply_session_facts(item, resolve, now);
         let (stacking, stack) = item_stack(&state, &item.meta);
         item.pr_stacking = stacking;
         item.team_missing = team_preset_missing(&item.meta.team);
@@ -158,17 +127,7 @@ pub(crate) async fn list_workflow_items(
             Ok(s) => item.pr_stack = s,
             Err(issue) => item.pr_stack_issue = Some(issue),
         }
-        let pr_refs: Vec<clash::application::waves::PrRef> = item
-            .meta
-            .pr
-            .iter()
-            .chain(item.meta.linked_prs.iter())
-            .filter(|p| !p.url.is_empty())
-            .map(|p| clash::application::waves::PrRef {
-                url: p.url.clone(),
-                head_ref: p.head_ref.clone(),
-            })
-            .collect();
+        let pr_refs = clash::application::waves::pr_refs(&item.meta);
         item.repos = item_repos_cached(&item.meta, &item.slug, Path::new(&item.path));
         item.waves = load_wave_plan(Path::new(&item.path)).map(|plan| {
             let mut board = clash::application::waves::wave_board(
@@ -176,7 +135,7 @@ pub(crate) async fn list_workflow_items(
                 &item.meta.waves,
                 item.meta.status,
                 &pr_refs,
-                &item.meta.branch,
+                &clash::application::workflow::item_branch(&item.meta, &item.slug),
             );
             let trackers = state.config.get().trackers();
             for w in &mut board.waves {
@@ -207,26 +166,6 @@ pub(crate) async fn list_workflow_items(
         }
         // From the cache only: the network is asked by `workflow_jev_advise`.
         item.jev = crate::jev::advice_for(&state, item);
-        // `Reviewing` is included so a dead reviewer surfaces the same "the
-        // agent is gone" affordance — without it a crashed round would leave
-        // the item gated with no visible way out.
-        if item.meta.status.is_working() {
-            // The launch grace is load-bearing, not a nicety: see
-            // `workflow::agent_alive`. A launch records its session id before
-            // the process exists, so the list has not caught up yet.
-            let sid = item.meta.session_id.as_deref();
-            let row = sid.and_then(resolve);
-            item.agent_alive = clash::application::workflow::agent_alive(
-                sid.is_some(),
-                row.as_ref().is_some_and(|(_, running)| *running),
-                clash::application::workflow::agent_launched_at(
-                    sid.unwrap_or_default(),
-                    item.meta.updated_at,
-                ),
-                now,
-            );
-            item.agent_resumable = !item.agent_alive && row.is_some();
-        }
     }
 
     let events = state.attention.lock().unwrap().observe(&items);
@@ -2151,22 +2090,6 @@ fn live_session_ids(state: &GuiState) -> HashSet<String> {
         .collect()
 }
 
-/// An explainer is in flight until its round entry lands, or its session is
-/// gone past the launch grace (then its button is simply offered again).
-fn explainer_running(
-    e: &clash::domain::workflow::ExplainerState,
-    live: &HashSet<String>,
-    now: i64,
-) -> bool {
-    !e.finished
-        && clash::application::workflow::agent_alive(
-            !e.session_id.is_empty(),
-            live.contains(&e.session_id),
-            e.started_at,
-            now,
-        )
-}
-
 // ── Agent launch ────────────────────────────────────────────────────────
 
 /// Marker prefix for "this item's agent is already starting". Machine-readable
@@ -2914,16 +2837,7 @@ fn wave_review_clause(
     let Some(Ok(plan)) = load_wave_plan(&item_dir) else {
         return String::new();
     };
-    let prs: Vec<clash::application::waves::PrRef> = meta
-        .pr
-        .iter()
-        .chain(meta.linked_prs.iter())
-        .filter(|p| !p.url.is_empty())
-        .map(|p| clash::application::waves::PrRef {
-            url: p.url.clone(),
-            head_ref: p.head_ref.clone(),
-        })
-        .collect();
+    let prs = clash::application::waves::pr_refs(meta);
     let branch = clash::application::workflow::item_branch(meta, slug);
     let owner = clash::application::waves::assign_prs(&plan, &prs, &branch);
     let by_wave = clash::application::waves::prs_by_wave(&owner, &prs);
@@ -3748,7 +3662,15 @@ async fn start_explainer(
         &[],
     )
     .iter()
-    .any(|e| e.target == target && e.node.is_empty() && explainer_running(e, &live, now_ms()));
+    .any(|e| {
+        e.target == target
+            && e.node.is_empty()
+            && clash::application::workflow::explainer_running(
+                e,
+                live.contains(&e.session_id),
+                now_ms(),
+            )
+    });
     if busy {
         return Err(format!(
             "{}{}#{} — this explanation is already being written",
@@ -4051,10 +3973,11 @@ pub(crate) async fn start_workflow_dive(
         &clash::application::workflow::all_agent_reviews(&report),
         &[(target, raw)],
     );
-    if states
-        .iter()
-        .any(|e| e.target == target && e.node == node && explainer_running(e, &live, now))
-    {
+    if states.iter().any(|e| {
+        e.target == target
+            && e.node == node
+            && clash::application::workflow::explainer_running(e, live.contains(&e.session_id), now)
+    }) {
         return Err(format!(
             "{}{}#{}#{} — this part is already being explained",
             ALREADY_LAUNCHING, key, target, node
@@ -4062,9 +3985,15 @@ pub(crate) async fn start_workflow_dive(
     }
     // The overview round itself may be writing the critical parts' levels.
     if target != ReviewTarget::Drift
-        && states
-            .iter()
-            .any(|e| e.target == target && e.node.is_empty() && explainer_running(e, &live, now))
+        && states.iter().any(|e| {
+            e.target == target
+                && e.node.is_empty()
+                && clash::application::workflow::explainer_running(
+                    e,
+                    live.contains(&e.session_id),
+                    now,
+                )
+        })
     {
         return Err(format!(
             "{}{}#{} — the overview is still being drawn; dive once it lands",

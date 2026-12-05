@@ -196,6 +196,19 @@ pub struct PrRef {
     pub head_ref: String,
 }
 
+/// The item's PRs as the wave matching sees them: primary first, then linked.
+pub fn pr_refs(meta: &crate::domain::workflow::WorkflowMeta) -> Vec<PrRef> {
+    meta.pr
+        .iter()
+        .chain(meta.linked_prs.iter())
+        .filter(|p| !p.url.is_empty())
+        .map(|p| PrRef {
+            url: p.url.clone(),
+            head_ref: p.head_ref.clone(),
+        })
+        .collect()
+}
+
 /// Does `text` name `key` as a whole ticket key? `TT-1536` is not in
 /// `feat/TT-15360-cache`: the next character must not extend the number.
 fn names_ticket(text: &str, key: &str) -> bool {

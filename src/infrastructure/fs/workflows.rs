@@ -290,7 +290,7 @@ fn build_item(root: &Path, project: &str, slug: &str) -> Result<WorkflowItem> {
         drift_report: explain_forms(&dir, DRIFT_FILE, DRIFT_HTML, DRIFT_FILE),
         open_annotations,
         history_iterations,
-        agent_alive: true, // cross-checked against live sessions by the GUI layer
+        agent_alive: true, // `application::workflow::apply_session_facts`
         agent_resumable: false,
         session_rows: Default::default(),
         last_agent_review,

@@ -1303,8 +1303,65 @@ pub fn listed_row<'a>(
         .max_by_key(|(_, running)| *running)
 }
 
+/// Pure: an explainer is in flight until its round entry lands, or until its
+/// session is gone past the launch grace.
+pub fn explainer_running(
+    e: &crate::domain::workflow::ExplainerState,
+    listed_running: bool,
+    now: i64,
+) -> bool {
+    !e.finished && agent_alive(!e.session_id.is_empty(), listed_running, e.started_at, now)
+}
+
+/// Pure: what the session list says about an item's agents — the row each
+/// recorded session is listed under now (`session_rows`), whether its
+/// explainers still run, and, while a working status claims an agent,
+/// whether that agent is alive or can be resumed. `resolve` maps a recorded
+/// id to its listed row and whether that row runs ([`listed_row`]).
+pub fn apply_session_facts(
+    item: &mut crate::domain::workflow::WorkflowItem,
+    resolve: impl Fn(&str) -> Option<(String, bool)>,
+    now: i64,
+) {
+    let recorded: std::collections::BTreeSet<String> = item
+        .meta
+        .session_id
+        .iter()
+        .chain(item.explainers.iter().map(|e| &e.session_id))
+        .chain(
+            item.run
+                .iter()
+                .flat_map(|b| b.passes.iter().map(|p| &p.session_id)),
+        )
+        .filter(|sid| !sid.is_empty())
+        .cloned()
+        .collect();
+    for sid in recorded {
+        if let Some((row, _)) = resolve(&sid).filter(|(row, _)| *row != sid) {
+            item.session_rows.insert(sid, row);
+        }
+    }
+    for e in &mut item.explainers {
+        let listed_running = resolve(&e.session_id).is_some_and(|(_, running)| running);
+        e.running = explainer_running(e, listed_running, now);
+    }
+    // `Reviewing` counts as working, so a dead reviewer gets the same "the
+    // agent is gone" affordance instead of a gated item with no way out.
+    if item.meta.status.is_working() {
+        let sid = item.meta.session_id.as_deref();
+        let row = sid.and_then(&resolve);
+        item.agent_alive = agent_alive(
+            sid.is_some(),
+            row.as_ref().is_some_and(|(_, running)| *running),
+            agent_launched_at(sid.unwrap_or_default(), item.meta.updated_at),
+            now,
+        );
+        item.agent_resumable = !item.agent_alive && row.is_some();
+    }
+}
+
 /// Pure: the listing view of an item's recorded explainers. `running` is
-/// left false — only the GUI layer knows which sessions are alive.
+/// left false — [`apply_session_facts`] sets it from the session list.
 ///
 /// `dives` is each target's tree as read off disk: a dive appends no round,
 /// so it is finished once its node's index lands (see
@@ -1927,6 +1984,55 @@ mod tests {
     use super::*;
     use crate::application::diff::parse_file_diffs;
     use crate::domain::workflow::AnnotationStatus;
+
+    /// An agent listed under another id is recorded under that row and alive;
+    /// one gone past the grace is dead, resumable only while still listed.
+    #[test]
+    fn session_facts_follow_the_listed_row() {
+        use crate::domain::workflow::{ExplainerState, WorkflowItem, WorkflowStatus};
+        let item_with = |sid: &str| {
+            let mut item = WorkflowItem::default();
+            item.meta.status = WorkflowStatus::Implementing;
+            item.meta.session_id = Some(sid.to_string());
+            item.explainers = vec![ExplainerState {
+                session_id: "ex".into(),
+                started_at: 0,
+                ..Default::default()
+            }];
+            item
+        };
+        let late = AGENT_LAUNCH_GRACE_MS * 10;
+        let mut item = item_with("old");
+        apply_session_facts(
+            &mut item,
+            |sid| match sid {
+                "old" => Some(("new".to_string(), true)),
+                "ex" => Some(("ex".to_string(), true)),
+                _ => None,
+            },
+            late,
+        );
+        assert_eq!(
+            item.session_rows.get("old").map(String::as_str),
+            Some("new")
+        );
+        assert!(!item.session_rows.contains_key("ex"));
+        assert!(item.agent_alive && !item.agent_resumable);
+        assert!(item.explainers[0].running);
+
+        let mut stopped = item_with("old");
+        apply_session_facts(
+            &mut stopped,
+            |sid| (sid == "old").then(|| ("old".to_string(), false)),
+            late,
+        );
+        assert!(!stopped.agent_alive && stopped.agent_resumable);
+        assert!(!stopped.explainers[0].running);
+
+        let mut gone = item_with("old");
+        apply_session_facts(&mut gone, |_| None, late);
+        assert!(!gone.agent_alive && !gone.agent_resumable);
+    }
 
     /// A CI flip is a change worth a meta write; the same health again is not,
     /// so polling a PR whose checks stand still never wakes the watcher.

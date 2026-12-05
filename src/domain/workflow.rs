@@ -888,7 +888,7 @@ pub struct ExplainerState {
     /// index was written after it launched.
     pub finished: bool,
     /// Not finished and its session is alive (or still within the launch
-    /// grace). Computed by the GUI layer against live sessions, like
+    /// grace). Set by `application::workflow::apply_session_facts`, like
     /// [`WorkflowItem::agent_alive`].
     pub running: bool,
 }
@@ -1982,7 +1982,7 @@ pub struct WorkflowItem {
     pub history_iterations: Vec<u32>,
     /// False when `meta.session_id` points at a session that is no longer
     /// alive while the item claims an agent is working (planning /
-    /// implementing). Computed by the GUI layer against live sessions.
+    /// implementing). Set by `application::workflow::apply_session_facts`.
     pub agent_alive: bool,
     /// The dead agent is still a listed (stopped) session, so opening it
     /// resumes its conversation instead of a relaunch starting over.
@@ -1990,7 +1990,8 @@ pub struct WorkflowItem {
     pub agent_resumable: bool,
     /// Recorded session id (agent, explainers, check-run passes) → the id its
     /// session is listed under now, for each one that moved: a `/clear`, a
-    /// resume fork or a restart re-keys the row. Computed by the GUI layer.
+    /// resume fork or a restart re-keys the row. Set by
+    /// `application::workflow::apply_session_facts`.
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub session_rows: std::collections::BTreeMap<String, String>,
     /// Latest *judging* round parsed from `agent-review.md`, when one exists
