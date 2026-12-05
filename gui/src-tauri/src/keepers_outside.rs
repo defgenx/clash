@@ -39,17 +39,22 @@ pub(crate) fn accept_hook(
         .iter()
         .find(|w| w.enabled && w.on == WakeOn::Webhook)
         .ok_or(NOT_FOUND)?;
-    let mut pv = store::load_private(&root, id);
-    if !ingress::verify(&pv.hook_secret, body, signature) {
-        return Err((401, "bad signature"));
-    }
-    if !ingress::accept_delivery(
-        &mut pv.deliveries,
-        ingress::delivery_key(delivery, signature),
-    ) {
-        return Err((409, "already delivered"));
-    }
-    let _ = store::save_private(&root, id, &pv);
+    // Checked and recorded under the keeper's lock, so a delivery sent twice
+    // at once is accepted once.
+    let accepted = store::update_private(&root, id, |pv| {
+        if !ingress::verify(&pv.hook_secret, body, signature) {
+            return Err((401, "bad signature"));
+        }
+        if !ingress::accept_delivery(
+            &mut pv.deliveries,
+            ingress::delivery_key(delivery, signature),
+        ) {
+            return Err((409, "already delivered"));
+        }
+        Ok(())
+    })
+    .map_err(|_| (500, "could not record the delivery"))?;
+    accepted?;
     raise(
         &root,
         &k,
@@ -108,13 +113,16 @@ pub(crate) fn copy_keeper_hook_secret(id: String, rotate: bool) -> Result<(), St
     }
     let root = store::root();
     store::load(&root, &id).ok_or("That keeper no longer exists")?;
-    let mut pv = store::load_private(&root, &id);
-    if pv.hook_secret.is_empty() || rotate {
-        pv.hook_secret = random_secret()?;
-        pv.deliveries.clear();
-        store::save_private(&root, &id, &pv).map_err(|e| e.to_string())?;
-    }
-    if clash::infrastructure::clipboard::copy(&pv.hook_secret) {
+    let fresh = random_secret()?;
+    let secret = store::update_private(&root, &id, |pv| {
+        if pv.hook_secret.is_empty() || rotate {
+            pv.hook_secret = fresh;
+            pv.deliveries.clear();
+        }
+        pv.hook_secret.clone()
+    })
+    .map_err(|e| e.to_string())?;
+    if clash::infrastructure::clipboard::copy(&secret) {
         Ok(())
     } else {
         Err("the clipboard is not available".into())
@@ -170,24 +178,27 @@ pub(crate) fn watch_item_with_keeper(
         return Err(format!("invalid keeper id '{id}'"));
     }
     let root = store::root();
-    let mut k = store::load(&root, &id).ok_or("That keeper no longer exists")?;
-    k.wakes
-        .retain(|w| !matches!(&w.on, WakeOn::Signal { item: i, .. } if *i == item));
-    for signal in signals {
-        if signal == SignalKind::SessionErrored || signal == SignalKind::Unknown {
-            continue;
+    let watched = store::update(&root, &id, |k| {
+        let mut next = k.clone();
+        next.wakes
+            .retain(|w| !matches!(&w.on, WakeOn::Signal { item: i, .. } if *i == item));
+        for signal in signals {
+            if signal == SignalKind::SessionErrored || signal == SignalKind::Unknown {
+                continue;
+            }
+            next.wakes.push(Wake {
+                on: WakeOn::Signal {
+                    signal,
+                    project: String::new(),
+                    item: item.clone(),
+                },
+                ..Default::default()
+            });
         }
-        k.wakes.push(Wake {
-            on: WakeOn::Signal {
-                signal,
-                project: String::new(),
-                item: item.clone(),
-            },
-            ..Default::default()
-        });
-    }
-    let k = rules::normalize(k)?;
-    store::save(&root, &k).map_err(|e| e.to_string())?;
+        rules::normalize(next).map(|n| *k = n)
+    })
+    .map_err(|e| e.to_string())?;
+    watched.ok_or("That keeper no longer exists")??;
     changed(&app);
     Ok(())
 }

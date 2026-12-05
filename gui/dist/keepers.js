@@ -260,12 +260,6 @@
     };
   }
 
-  /// The run a call started, with its standing, for the calls feed.
-  function keeperCallRun(view, row, callId, now) {
-    const run = ((view && view.runs) || []).find((r) => r.callId === callId);
-    return run ? keeperRunView(run, row, view.calls, now, keeperOutcomeOf(view, run)) : null;
-  }
-
   // ── What a run did (docs/keepers.md → What a run did) ───────────
   //
   // `view.outcomes` is built by the backend (application::keeper_report):
@@ -1235,7 +1229,6 @@
     keeperInboxRows,
     withoutNeeds,
     keeperRunView,
-    keeperCallRun,
     runDuration,
     keeperRow,
     keeperCard,

@@ -1554,6 +1554,20 @@ impl App {
                         },
                     );
                 }
+                Effect::RecallKeeperCall { id, call } => {
+                    let root = crate::infrastructure::keepers::root();
+                    let enabled = self.config.get().keepers.enabled;
+                    self.state.toast = Some(
+                        match crate::infrastructure::keeper_driver::recall(
+                            &root, &id, &call, enabled,
+                        ) {
+                            Ok(()) => {
+                                "Called again — delivered at its next idle prompt".to_string()
+                            }
+                            Err(e) => e,
+                        },
+                    );
+                }
                 Effect::CancelKeeperCall { id, call } => {
                     let root = crate::infrastructure::keepers::root();
                     self.state.toast = Some(

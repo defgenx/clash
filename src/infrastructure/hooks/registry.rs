@@ -408,10 +408,7 @@ pub fn registered_agent(
     registry: &HashMap<String, ClashSession>,
     session_id: &str,
 ) -> Option<AgentKind> {
-    registry
-        .iter()
-        .find(|(k, v)| entry_answers_to(k, v, session_id))
-        .map(|(_, v)| v.agent)
+    entry_for(registry, session_id).map(|(_, v)| v.agent)
 }
 
 /// The workflow item (`<project>/<slug>`) that launched `session_id`, under
@@ -420,10 +417,7 @@ pub fn registered_workflow_item(
     registry: &HashMap<String, ClashSession>,
     session_id: &str,
 ) -> Option<String> {
-    registry
-        .iter()
-        .find(|(k, v)| entry_answers_to(k, v, session_id))
-        .and_then(|(_, v)| v.workflow_item.clone())
+    entry_for(registry, session_id).and_then(|(_, v)| v.workflow_item.clone())
 }
 
 /// The keeper `session_id` is, under any of its ids.
@@ -431,10 +425,7 @@ pub fn registered_keeper(
     registry: &HashMap<String, ClashSession>,
     session_id: &str,
 ) -> Option<String> {
-    registry
-        .iter()
-        .find(|(k, v)| entry_answers_to(k, v, session_id))
-        .and_then(|(_, v)| v.keeper.clone())
+    entry_for(registry, session_id).and_then(|(_, v)| v.keeper.clone())
 }
 
 /// Who started `session_id` (`keeper:<id>`), under any of its ids.
@@ -442,10 +433,7 @@ pub fn registered_started_by(
     registry: &HashMap<String, ClashSession>,
     session_id: &str,
 ) -> Option<String> {
-    registry
-        .iter()
-        .find(|(k, v)| entry_answers_to(k, v, session_id))
-        .and_then(|(_, v)| v.started_by.clone())
+    entry_for(registry, session_id).and_then(|(_, v)| v.started_by.clone())
 }
 
 /// Mark the entry `session_id` registered as the lead of team preset `team`.
@@ -455,11 +443,7 @@ pub fn mark_team(session_id: &str, team: &str) {
     let Some(mut registry) = load_for_mutation("mark team") else {
         return;
     };
-    let Some(key) = registry
-        .iter()
-        .find(|(k, v)| entry_answers_to(k, v, session_id))
-        .map(|(k, _)| k.clone())
-    else {
+    let Some(key) = entry_for(&registry, session_id).map(|(k, _)| k.clone()) else {
         return;
     };
     if let Some(entry) = registry.get_mut(&key) {
@@ -473,10 +457,7 @@ pub fn registered_team(
     registry: &HashMap<String, ClashSession>,
     session_id: &str,
 ) -> Option<String> {
-    registry
-        .iter()
-        .find(|(k, v)| entry_answers_to(k, v, session_id))
-        .and_then(|(_, v)| v.team.clone())
+    entry_for(registry, session_id).and_then(|(_, v)| v.team.clone())
 }
 
 /// The registry entry answering to `session_id` under any of its ids (key,
@@ -496,9 +477,7 @@ pub fn registered_round_models(
     registry: &HashMap<String, ClashSession>,
     session_id: &str,
 ) -> RoundModels {
-    registry
-        .iter()
-        .find(|(k, v)| entry_answers_to(k, v, session_id))
+    entry_for(registry, session_id)
         .map(|(_, v)| RoundModels {
             lead: v.lead_model.clone(),
             subagent: v.subagent_model.clone(),
@@ -800,11 +779,7 @@ pub fn session_aliases(registry: &HashMap<String, ClashSession>, session_id: &st
 /// lives only in `previous_ids` — `find_entry` alone misses it.
 fn entry_key_for(registry: &HashMap<String, ClashSession>, session_id: &str) -> Option<String> {
     find_entry(registry, session_id)
-        .or_else(|| {
-            registry
-                .iter()
-                .find(|(k, v)| entry_answers_to(k, v, session_id))
-        })
+        .or_else(|| entry_for(registry, session_id))
         .map(|(k, _)| k.clone())
 }
 

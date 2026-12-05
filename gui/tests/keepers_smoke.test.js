@@ -401,9 +401,21 @@ test("a failed run offers to run the same call again", async () => {
   const again = descendants(root._runBox).find((e) => e.textContent === "↻ Run again");
   assert.ok(again, "the button");
   await again.onclick();
-  const sent = calls.find(([c]) => c === "call_keeper");
-  assert.equal(sent[1].id, "ci");
-  assert.equal(sent[1].text, "Sweep the PRs");
+  const sent = calls.find(([c]) => c === "recall_keeper_call");
+  assert.deepEqual({ ...sent[1] }, { id: "ci", call: "c3" });
+});
+
+test("a failed run of an empty call can be run again too", () => {
+  const now = Date.now();
+  const v = {
+    ...view,
+    calls: [{ id: "c4", state: "sent", source: "you", reason: "run now", text: "", at: now - 60000, sentAt: now - 60000 }],
+    runs: [{ callId: "c4", startedAt: now - 60000, endedAt: now - 50000, prompt: "[clash keeper call · you]", steps: [], skipped: 0, end: "failed", error: "boom", answer: "", todos: [], files: [], started: [], tools: 0 }],
+  };
+  const sb = sandboxFor([v], []);
+  const root = stubEl();
+  sb.renderKeeperTab(root, "ci");
+  assert.ok(descendants(root._runBox).some((e) => e.textContent === "↻ Run again"));
 });
 
 test("a proposed keeper waits in the sidebar, opens its editor pre-filled, and is created only from there", async () => {

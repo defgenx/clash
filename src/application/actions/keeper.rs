@@ -24,6 +24,8 @@ pub enum KeeperAction {
     SetPaused { id: String, paused: bool },
     /// Drop the call it would get next.
     CancelNext { id: String },
+    /// Raise the call of its latest run again, when that run failed or stopped.
+    RunAgain { id: String },
     /// Open its charter or notebook in the editor picker.
     OpenFile { id: String, file: KeeperFile },
     /// Attach to its session (resumed when it sleeps).

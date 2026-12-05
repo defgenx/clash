@@ -309,6 +309,9 @@ pub struct StartedSession {
 pub struct KeeperState {
     /// Per wake id: when it last fired (or was first seen), epoch millis.
     pub last_fired: BTreeMap<String, i64>,
+    /// Per wake id: the schedule `last_fired` counts for; a changed one
+    /// starts counting again.
+    pub schedule: BTreeMap<String, String>,
 }
 
 /// One keeper as a frontend lists it: the keeper, its folder, its latest

@@ -111,6 +111,7 @@ pub fn keeper_keys(list: bool) -> Vec<Keybinding> {
         Keybinding::new("a", "Attach to its session"),
         Keybinding::new("p", "Pause / resume its wakes"),
         Keybinding::new("x", "Cancel its next waiting call"),
+        Keybinding::new("r", "Run its failed or stopped call again"),
         Keybinding::new("e", "Edit its charter"),
         Keybinding::new("E", "Open its notebook"),
     ]);

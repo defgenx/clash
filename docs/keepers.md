@@ -62,7 +62,9 @@ wait for you (a click opens the keeper on them).
   card per PR, issue or session it acted on, with how each went — see
   [What a run did](#what-a-run-did) and
   [Following a keeper](#following-a-keeper). A failed or stopped run offers
-  **↻ Run again**, which calls it with the same request.
+  **↻ Run again**, which raises its call again as yours: the same wake,
+  reason and request, so a scheduled call keeps its prompt and skill, and an
+  empty call runs as its charter says again. Its reply comes to you.
 - **Wiring**: what wakes it on the left, where its work goes on the right.
   Each wake has its own switch and edit button; *＋ Add a wake* adds one. The
   outputs are its reply route, whether it may suggest work, and its notebook.
@@ -224,7 +226,7 @@ permission prompt.
 | Kind | Fires | Notes |
 |---|---|---|
 | At a time | `HH:MM`, local time, on the days ticked (all ticked = every day); the editor picks the hour and the minute (in fives) from a grid, and the days as Weekdays / Every day / Weekend or one by one | A time that passed more than 30 minutes ago (clash wasn't running, the Mac slept) is recorded as **missed**, not delivered: a 09:00 brief at 15:00 is noise. |
-| Every… | every N minutes (5–1440), counted from the last call | Catches up once, never in a burst. |
+| Every… | every N minutes (5–1440), counted from the last call in real time (a clock change does not stretch or shrink it) | Catches up once, never in a burst. |
 | When clash sees… | one of the signals below, on any project, one workflow project or one workflow item | The event's facts are appended to the wake's prompt. |
 | When a session… | another session finishes a turn, has a tool fail, asks for permission, ends or starts, optionally under a folder | See [Hook wakes](#hook-wakes). Claude Code sessions only. |
 | A webhook | a signed `POST` to its address | See [Webhook](#webhook). |
@@ -233,7 +235,9 @@ permission prompt.
 | Slack | every N minutes (10–240), it reads Slack itself with its own tools | See [Slack](#slack). |
 
 A newly added scheduled wake starts counting from the moment clash first sees
-it. It does not fire straight away.
+it. It does not fire straight away. The same holds for a wake switched back on
+and for one whose schedule you change: they count from then, so nothing stale
+fires (`application::keeper::align_clocks`).
 
 | Signal | When | Source |
 |---|---|---|
@@ -380,7 +384,9 @@ record, never the report's word), and its outcome then follows that session:
 `working` while it works (with the step it is on), `attention` when it waits
 at a permission prompt or was stopped, `failed` when it failed or errored
 (with the reason), and what the session itself did to the PR — *approved*,
-*requested changes on* — replaces *started a review of* once it has. A start
+*requested changes on* — replaces *started a review of* once it has. A
+session clash cannot follow (Hermes keeps no transcript) is done once it sits
+at its prompt. A start
 clash refused (`outbox/start/<name>.refused.txt`) is a `failed` result with
 clash's reason.
 
@@ -419,10 +425,13 @@ cache in `infrastructure::activity`). A run carries:
 - **its plan** (TodoWrite, or the Task tools), the **files it changed**, the
   **sessions it asked clash to start**, and **its answer** (its last words).
 
-Each delivered call is paired with the run it started (`match_calls`: the
-first run carrying clash's call header that begins no earlier than 30 s
-before the call was sent and before the next call was — a call whose agent
-never started claims nothing). A prompt you typed in its terminal is a run
+Each delivered call is paired with the run it started (`match_calls`). A
+prompt naming its call pairs by that id (the `outbox/report/<call id>.json`
+path every call asks for), however close two calls were. Otherwise it is the
+first unpaired run carrying clash's call header that begins no earlier than
+30 s before the call was sent and before the next call was; a call whose agent
+never started claims nothing. clash reads a transcript's last 2 MB. A run that
+began before that is still shown, under *(an earlier prompt)*. A prompt you typed in its terminal is a run
 of its own, woken by *you, in its terminal*.
 
 That is what makes a keeper followable without attaching to it:
@@ -651,7 +660,10 @@ keeper watch this" does it itself. The call goes into
 `<clash data>/keepers-inbox/<id>/`, outside the keeper's own folder, so no
 keeper can forge a caller. clash checks it against the keeper's **Who else
 may call it** (*Any session*, *Workflow agents*, *Other keepers*; you always
-can), and the command prints why it was refused, if it was. An accepted call
+can), and the command prints why it was refused, if it was. It also refuses
+up front a call the keeper would not take now: paused, or its day's calls used
+up. Calls you make from the desktop, the phone or the TUI are never held back
+by either. An accepted call
 is delivered like any other, its text a request weighed against the charter.
 The keeper's answer goes back into the calling session as a follow-up
 through the prompt queue (`[reply from keeper <name>] …`) — never onto a
@@ -736,6 +748,7 @@ the last run did (`reviewed 3 PRs · 1 needs you`).
 | `a` | Attach to its session |
 | `p` | Pause / resume its wakes |
 | `x` | Drop the call it would get next |
+| `r` | Run its latest call again when that run failed or stopped |
 | `e` / `E` | Open its charter / notebook in an editor |
 
 Some things the TUI does not do:
@@ -788,6 +801,7 @@ The charter is advice to the agent. These are rules clash itself enforces:
   An approval, a PR flip or a post is still your click.
 - **Tools follow its [autonomy](#autonomy)**, launched as the agent's own flag.
 - **Paused means paused** for its wakes. **Limits are per day** and recorded.
+  Neither holds back a call you make yourself.
 - **Outside calls are opt-in, admitted, and only calls.** Nothing outside
   reaches a keeper unless it has a wake for it. A webhook needs the secret's
   signature, GitHub needs a sender on its **from** list, a ticket needs its
@@ -810,7 +824,12 @@ The charter is advice to the agent. These are rules clash itself enforces:
   lists keepers but never wakes or delivers, so no call is sent twice.
 - **Removing a keeper's session** (✕) unregisters it like any session. The
   next wake starts a new conversation under a fresh id instead of resuming a
-  conversation nobody tracks.
+  conversation nobody tracks. So does changing its agent or its folder: the
+  old session is stashed, and the next call starts one for the new agent and
+  folder.
+- **One session per keeper.** While a keeper's conversation runs outside
+  this clash (resumed in a terminal, or in another clash), its calls wait.
+  clash does not start a second agent on the same conversation.
 
 ## Launching
 

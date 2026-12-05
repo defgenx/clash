@@ -31,6 +31,13 @@ pub fn local(ms: i64) -> chrono::NaiveDateTime {
         .unwrap_or_default()
 }
 
+pub fn moment(ms: i64) -> crate::application::keeper::Moment {
+    crate::application::keeper::Moment {
+        ms,
+        local: local(ms),
+    }
+}
+
 /// Local midnight of the day holding `ms`, epoch millis.
 pub fn day_start(ms: i64) -> i64 {
     use chrono::TimeZone;
@@ -229,19 +236,97 @@ pub fn load_private(root: &Path, id: &str) -> KeeperPrivate {
     read_json(&private_path(root, id))
 }
 
-/// Written 0600: it holds the webhook secret.
+/// Written owner-only from the first byte: it holds the webhook secret.
 pub fn save_private(root: &Path, id: &str, p: &KeeperPrivate) -> std::io::Result<()> {
     let path = private_path(root, id);
-    if let Some(dir) = path.parent() {
-        std::fs::create_dir_all(dir)?;
+    let body = serde_json::to_vec_pretty(p).map_err(std::io::Error::other)?;
+    if std::fs::read(&path).ok().as_deref() == Some(body.as_slice()) {
+        return Ok(());
     }
-    write_json(&path, p)?;
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600))?;
-    }
-    Ok(())
+    crate::infrastructure::fs::atomic::write_atomic_private(&path, &body)
+}
+
+// ── Updates ── every change to a keeper's files is a reload, an edit and a
+// save under its lock, so no writer (a poll, the tick, a command, another
+// clash) saves a copy over a change made since it read.
+
+/// Run `f` holding keeper `id`'s lock (`flock`, so it holds across threads
+/// and processes alike). Never held across an await, and `f` must not take
+/// it again (another `update*`): a second `flock` in one process waits on
+/// the first.
+fn locked<T>(root: &Path, id: &str, f: impl FnOnce() -> T) -> T {
+    let path = private_path(root, id).with_extension("lock");
+    let file = path
+        .parent()
+        .map_or(Ok(()), std::fs::create_dir_all)
+        .and_then(|()| {
+            std::fs::OpenOptions::new()
+                .create(true)
+                .truncate(false)
+                .write(true)
+                .open(&path)
+        });
+    let lock = file.ok().and_then(|f| {
+        nix::fcntl::Flock::lock(f, nix::fcntl::FlockArg::LockExclusive)
+            .map_err(|(_, e)| tracing::warn!("keeper {id}: no lock ({e}); writing anyway"))
+            .ok()
+    });
+    let out = f();
+    drop(lock);
+    out
+}
+
+/// Edit keeper `id`'s calls; saved only when `f` changed them.
+pub fn update_calls<T>(
+    root: &Path,
+    id: &str,
+    f: impl FnOnce(&mut Vec<Call>) -> T,
+) -> std::io::Result<T> {
+    locked(root, id, || {
+        let mut calls = load_calls(root, id);
+        let before = calls.clone();
+        let out = f(&mut calls);
+        if calls != before {
+            save_calls(root, id, &calls)?;
+        }
+        Ok(out)
+    })
+}
+
+/// Edit keeper `id`'s private state; saved only when `f` changed it.
+pub fn update_private<T>(
+    root: &Path,
+    id: &str,
+    f: impl FnOnce(&mut KeeperPrivate) -> T,
+) -> std::io::Result<T> {
+    locked(root, id, || {
+        let mut pv = load_private(root, id);
+        let before = pv.clone();
+        let out = f(&mut pv);
+        if pv != before {
+            save_private(root, id, &pv)?;
+        }
+        Ok(out)
+    })
+}
+
+/// Edit keeper `id` itself (`keeper.json`); `None` when it is gone.
+pub fn update<T>(
+    root: &Path,
+    id: &str,
+    f: impl FnOnce(&mut Keeper) -> T,
+) -> std::io::Result<Option<T>> {
+    locked(root, id, || {
+        let Some(mut k) = load(root, id) else {
+            return Ok(None);
+        };
+        let before = k.clone();
+        let out = f(&mut k);
+        if k != before {
+            save(root, &k)?;
+        }
+        Ok(Some(out))
+    })
 }
 
 // ── Outbox ── what the keeper wrote for clash to post or file.
@@ -604,6 +689,42 @@ pub fn archive(root: &Path, id: &str, entry: &OutboxEntry, folder: &str) {
 mod tests {
     use super::*;
     use crate::domain::keeper::CallState;
+
+    /// Writers at once (a poll, the tick, a command) each reload under the
+    /// lock: none saves over another's call.
+    #[test]
+    fn concurrent_updates_lose_no_call() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().join("keepers");
+        std::fs::create_dir_all(home(&root, "ci")).unwrap();
+        let threads: Vec<_> = (0..4)
+            .map(|t| {
+                let root = root.clone();
+                std::thread::spawn(move || {
+                    for n in 0..25 {
+                        update_calls(&root, "ci", |calls| {
+                            calls.push(Call {
+                                id: format!("{t}-{n}"),
+                                ..Default::default()
+                            })
+                        })
+                        .unwrap();
+                    }
+                })
+            })
+            .collect();
+        for t in threads {
+            t.join().unwrap();
+        }
+        assert_eq!(load_calls(&root, "ci").len(), 100);
+        update_private(&root, "ci", |pv| pv.tells.push(1)).unwrap();
+        use std::os::unix::fs::PermissionsExt;
+        let mode = std::fs::metadata(private_path(&root, "ci"))
+            .unwrap()
+            .permissions()
+            .mode();
+        assert_eq!(mode & 0o777, 0o600);
+    }
 
     #[test]
     fn reports_and_start_refusals_are_read_from_the_outbox_and_bounded() {

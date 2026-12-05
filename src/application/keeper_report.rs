@@ -940,6 +940,10 @@ fn follow(r: &mut RunResult, inp: &Inputs, after: i64, run_working: bool) {
                 }
             }
         }
+        // Without a transcript no run ever shows up: at its prompt is done.
+        (Some(Live::Idle), None) if !inp.followable => {
+            r.session_line = "at its prompt".into();
+        }
         (Some(_), None) => {
             worsen(r, "working");
             r.session_line = "starting".into();
@@ -1509,6 +1513,45 @@ mod tests {
             (got[1].started_at, got[1].line.as_str()),
             (0, "Nothing waiting.")
         );
+    }
+
+    #[test]
+    fn an_unfollowable_session_at_its_prompt_is_not_working() {
+        let runs = [run(
+            "c1",
+            1_000,
+            RunEnd::Finished,
+            vec![started_review("a", "Review a", "o/r#1")],
+        )];
+        let started = [StartedSession {
+            sid: "s-a".into(),
+            name: "Review a".into(),
+            at: 1_010,
+        }];
+        let calls = [Call {
+            id: "c1".into(),
+            ..Default::default()
+        }];
+        let outcome = |live: Live, followable: bool| {
+            let live = BTreeMap::from([("s-a".to_string(), live)]);
+            let got = outcomes(&Inputs {
+                keeper_name: "K",
+                runs: &runs,
+                calls: &calls,
+                running: true,
+                reports: &BTreeMap::new(),
+                started: &started,
+                refused: &BTreeMap::new(),
+                followed: &BTreeMap::new(),
+                live: &live,
+                followable,
+                now: 2_000,
+            });
+            got[0].results[0].outcome.clone()
+        };
+        assert_eq!(outcome(Live::Idle, false), "ok");
+        assert_eq!(outcome(Live::Idle, true), "working");
+        assert_eq!(outcome(Live::Working, false), "working");
     }
 
     #[test]

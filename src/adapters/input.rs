@@ -249,6 +249,9 @@ fn handle_keeper_key(key: KeyEvent, state: &AppState) -> Option<Action> {
         KeyCode::Char('x') => {
             id().map_or_else(none, |id| Action::Keeper(KeeperAction::CancelNext { id }))
         }
+        KeyCode::Char('r') => {
+            id().map_or_else(none, |id| Action::Keeper(KeeperAction::RunAgain { id }))
+        }
         KeyCode::Char('e') => id().map_or_else(none, |id| {
             Action::Keeper(KeeperAction::OpenFile {
                 id,

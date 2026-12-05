@@ -3950,6 +3950,7 @@ fn main() {
             keepers::set_keeper_paused,
             keepers::call_keeper,
             keepers::cancel_keeper_call,
+            keepers::recall_keeper_call,
             keepers::read_keeper_file,
             keepers::write_keeper_file,
             keepers::get_keeper_settings,

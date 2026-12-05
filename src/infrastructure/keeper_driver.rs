@@ -23,7 +23,7 @@ use crate::infrastructure::agent::{self, Agents, Launch};
 use crate::infrastructure::config::Config;
 use crate::infrastructure::hooks;
 use crate::infrastructure::hooks::registry::{self, ClashSession};
-use crate::infrastructure::keepers::{self as store, day_start, local, now_ms};
+use crate::infrastructure::keepers::{self as store, day_start, local, moment, now_ms};
 use crate::infrastructure::teams;
 
 /// Schedules are read at most this often (sessions refresh every few
@@ -85,18 +85,21 @@ pub trait KeeperHost {
 /// the reason) when the keeper is paused or out of calls for the day. A
 /// call nothing outside asked for replies where the keeper reports to.
 pub fn raise(root: &Path, k: &Keeper, mut call: Call, limit: u32) -> Call {
-    let mut calls = store::load_calls(root, &k.id);
-    call.id = uuid::Uuid::now_v7().to_string();
+    if call.id.is_empty() {
+        call.id = uuid::Uuid::now_v7().to_string();
+    }
     call.at = now_ms();
     if call.reply_to.is_empty() {
         call.reply_to = rules::report_label(&k.report);
     }
-    if let Err(why) = rules::admit(k, &calls, limit, day_start(call.at)) {
-        call.state = CallState::Skipped;
-        call.note = why;
-    }
-    rules::push_call(&mut calls, call.clone());
-    if let Err(e) = store::save_calls(root, &k.id, &calls) {
+    let saved = store::update_calls(root, &k.id, |calls| {
+        if let Err(why) = rules::admit(k, &call, calls, limit, day_start(call.at)) {
+            call.state = CallState::Skipped;
+            call.note = why;
+        }
+        rules::push_call(calls, call.clone());
+    });
+    if let Err(e) = saved {
         tracing::warn!("keeper {}: calls not saved: {}", k.id, e);
     }
     call
@@ -105,25 +108,24 @@ pub fn raise(root: &Path, k: &Keeper, mut call: Call, limit: u32) -> Call {
 /// Record a request that was refused before it became a call (a sender not
 /// on the list): never dropped silently.
 pub fn refuse(root: &Path, k: &Keeper, mut call: Call, why: &str) {
-    let mut calls = store::load_calls(root, &k.id);
     call.id = uuid::Uuid::now_v7().to_string();
     call.at = now_ms();
     call.state = CallState::Skipped;
     call.note = why.to_string();
-    rules::push_call(&mut calls, call);
-    let _ = store::save_calls(root, &k.id, &calls);
+    let _ = store::update_calls(root, &k.id, |calls| rules::push_call(calls, call));
 }
 
 fn settle(root: &Path, id: &str, call_id: &str, state: CallState, note: &str) {
-    let mut calls = store::load_calls(root, id);
-    if let Some(c) = calls.iter_mut().find(|c| c.id == call_id) {
-        c.state = state;
-        c.note = note.to_string();
-        if state == CallState::Sent {
-            c.sent_at = now_ms();
+    let saved = store::update_calls(root, id, |calls| {
+        if let Some(c) = calls.iter_mut().find(|c| c.id == call_id) {
+            c.state = state;
+            c.note = note.to_string();
+            if state == CallState::Sent {
+                c.sent_at = now_ms();
+            }
         }
-    }
-    if let Err(e) = store::save_calls(root, id, &calls) {
+    });
+    if let Err(e) = saved {
         tracing::warn!("keeper {}: calls not saved: {}", id, e);
     }
 }
@@ -153,45 +155,67 @@ pub fn call(root: &Path, id: &str, text: &str, enabled: bool) -> Result<(), Stri
         return Err("Keepers are off — turn them on in the Keepers view".into());
     }
     store::load(root, id).ok_or("That keeper no longer exists")?;
-    let mut calls = store::load_calls(root, id);
-    rules::push_call(
-        &mut calls,
-        Call {
+    let call = Call {
+        id: uuid::Uuid::now_v7().to_string(),
+        at: now_ms(),
+        source: "you".into(),
+        reason: if text.is_empty() {
+            rules::RUN_NOW.to_string()
+        } else {
+            String::new()
+        },
+        text: text.to_string(),
+        ..Default::default()
+    };
+    store::update_calls(root, id, |calls| rules::push_call(calls, call)).map_err(|e| e.to_string())
+}
+
+/// Raise `call_id` again as your call: same wake, reason and request, so a
+/// scheduled call keeps its prompt and skill. Its reply comes to you.
+pub fn recall(root: &Path, id: &str, call_id: &str, enabled: bool) -> Result<(), String> {
+    checked_id(id)?;
+    if !enabled {
+        return Err("Keepers are off — turn them on in the Keepers view".into());
+    }
+    store::load(root, id).ok_or("That keeper no longer exists")?;
+    store::update_calls(root, id, |calls| {
+        let old = calls.iter().find(|c| c.id == call_id)?;
+        let again = Call {
             id: uuid::Uuid::now_v7().to_string(),
             at: now_ms(),
+            wake: old.wake.clone(),
             source: "you".into(),
-            reason: if text.is_empty() {
-                rules::RUN_NOW.to_string()
-            } else {
-                String::new()
-            },
-            text: text.to_string(),
+            reason: old.reason.clone(),
+            text: old.text.clone(),
             ..Default::default()
-        },
-    );
-    store::save_calls(root, id, &calls).map_err(|e| e.to_string())
+        };
+        rules::push_call(calls, again);
+        Some(())
+    })
+    .map_err(|e| e.to_string())?
+    .ok_or_else(|| "That call is no longer listed".to_string())
 }
 
 pub fn set_paused(root: &Path, id: &str, paused: bool) -> Result<(), String> {
     checked_id(id)?;
-    let mut k = store::load(root, id).ok_or("That keeper no longer exists")?;
-    k.paused = paused;
-    store::save(root, &k).map_err(|e| e.to_string())
+    store::update(root, id, |k| k.paused = paused)
+        .map_err(|e| e.to_string())?
+        .ok_or_else(|| "That keeper no longer exists".to_string())
 }
 
 /// Drop a call still waiting for delivery.
 pub fn cancel_call(root: &Path, id: &str, call: &str) -> Result<(), String> {
     checked_id(id)?;
-    let mut calls = store::load_calls(root, id);
-    let Some(c) = calls
-        .iter_mut()
-        .find(|c| c.id == call && c.state == CallState::Pending)
-    else {
-        return Err("That call is no longer waiting".into());
-    };
-    c.state = CallState::Skipped;
-    c.note = "cancelled".into();
-    store::save_calls(root, id, &calls).map_err(|e| e.to_string())
+    let found = store::update_calls(root, id, |calls| {
+        let c = calls
+            .iter_mut()
+            .find(|c| c.id == call && c.state == CallState::Pending)?;
+        c.state = CallState::Skipped;
+        c.note = "cancelled".into();
+        Some(())
+    })
+    .map_err(|e| e.to_string())?;
+    found.ok_or_else(|| "That call is no longer waiting".to_string())
 }
 
 fn raise_for_signals(root: &Path, keepers: &[Keeper], events: &[SignalEvent], limit: u32) -> bool {
@@ -268,6 +292,16 @@ fn keeper_row<'a>(sessions: &'a [Session], id: &str) -> Option<&'a Session> {
         .iter()
         .filter(|s| s.keeper.as_deref() == Some(id))
         .find(|s| s.is_running && matches!(s.source, SessionSource::Daemon))
+}
+
+/// Whether keeper `id`'s session runs outside this clash's daemon: starting
+/// another would put two agents on one conversation.
+fn running_elsewhere(sessions: &[Session], id: &str) -> bool {
+    sessions.iter().any(|s| {
+        s.is_running
+            && s.keeper.as_deref() == Some(id)
+            && !matches!(s.source, SessionSource::Daemon)
+    })
 }
 
 /// Per-process bookkeeping, like the prompt queue.
@@ -384,6 +418,8 @@ impl KeeperDriver {
                             dirty = true;
                         }
                     }
+                    // Its session runs in another clash: the call waits for it.
+                    None if running_elsewhere(sessions, &k.id) => {}
                     None => {
                         let recently = self
                             .woken_at
@@ -485,10 +521,11 @@ impl KeeperDriver {
 fn run_schedule(root: &Path, k: &Keeper, now: i64, limit: u32) -> bool {
     let mut st = store::load_state(root, &k.id);
     let before = st.clone();
+    rules::align_clocks(&k.wakes, &mut st);
     let mut raised = false;
     for w in k.wakes.iter().filter(|w| w.enabled) {
-        let last = st.last_fired.get(&w.id).map(|t| local(*t));
-        match rules::wake_tick(&w.on, last, local(now)) {
+        let last = st.last_fired.get(&w.id).map(|t| moment(*t));
+        match rules::wake_tick(&w.on, last, moment(now)) {
             Tick::Wait => {}
             Tick::Seed => {
                 st.last_fired.insert(w.id.clone(), now);
@@ -500,7 +537,7 @@ fn run_schedule(root: &Path, k: &Keeper, now: i64, limit: u32) -> bool {
                         WakeOn::Slack { channels, from, .. } => {
                             let since = last.map_or_else(
                                 || "the last check".to_string(),
-                                |t| rules::when_label(t, local(now)),
+                                |t| rules::when_label(t.local, local(now)),
                             );
                             let text = rules::slack_check_text(
                                 &k.name, &k.id, channels, from, &since, &w.prompt,
@@ -527,24 +564,18 @@ fn run_schedule(root: &Path, k: &Keeper, now: i64, limit: u32) -> bool {
             Tick::Missed { due } => {
                 st.last_fired.insert(w.id.clone(), now);
                 if !k.paused {
-                    let mut calls = store::load_calls(root, &k.id);
-                    rules::push_call(
-                        &mut calls,
-                        Call {
-                            id: uuid::Uuid::now_v7().to_string(),
-                            at: now,
-                            wake: w.id.clone(),
-                            source: "schedule".into(),
-                            reason: rules::describe_wake(&w.on),
-                            state: CallState::Missed,
-                            note: format!(
-                                "due {} while clash was not running",
-                                due.format("%a %H:%M")
-                            ),
-                            ..Default::default()
-                        },
-                    );
-                    let _ = store::save_calls(root, &k.id, &calls);
+                    let missed = Call {
+                        id: uuid::Uuid::now_v7().to_string(),
+                        at: now,
+                        wake: w.id.clone(),
+                        source: "schedule".into(),
+                        reason: rules::describe_wake(&w.on),
+                        state: CallState::Missed,
+                        note: format!("due {} while clash was not running", due.format("%a %H:%M")),
+                        ..Default::default()
+                    };
+                    let _ =
+                        store::update_calls(root, &k.id, |calls| rules::push_call(calls, missed));
                     raised = true;
                 }
             }
@@ -601,16 +632,19 @@ async fn wake<H: KeeperHost>(
     let base = host.base_dir();
     let reg = registry::load();
     let known = !k.session_id.is_empty()
-        && registry::registered_keeper(&reg, &k.session_id).as_deref() == Some(k.id.as_str());
+        && registry::entry_for(&reg, &k.session_id)
+            .is_some_and(|(_, e)| rules::resumes(k, e.keeper.as_deref(), e.agent, &e.cwd));
     let (sid, launch) = if known {
         let sid = k.session_id.clone();
         let launch = host.relaunch(&reg, &sid, &k.cwd);
         (sid, launch)
     } else {
         let sid = uuid::Uuid::now_v7().to_string();
-        let mut saved = k.clone();
-        saved.session_id = sid.clone();
-        store::save(root, &saved).map_err(|e| e.to_string())?;
+        // Onto the keeper as it is now: a pause or an edit made during this
+        // tick is not undone by the copy the tick started with.
+        store::update(root, &k.id, |cur| cur.session_id = sid.clone())
+            .map_err(|e| e.to_string())?
+            .ok_or("That keeper no longer exists")?;
         registry::register_keeper(&sid, &k.name, &k.cwd, kind, &k.id);
         hooks::save_session_name(&base, &sid, &k.name, Some(&k.cwd));
         let launch = agent::with_keeper(kind, agents.fresh(kind, &sid, &k.cwd), k, root);
@@ -670,23 +704,31 @@ async fn post_one<H: KeeperHost>(
     root: &Path,
     entry: store::OutboxEntry,
 ) {
-    let mut calls = store::load_calls(root, &k.id);
-    let Some(i) = calls.iter().position(|c| c.id == entry.name) else {
+    let Some(call) = store::load_calls(root, &k.id)
+        .into_iter()
+        .find(|c| c.id == entry.name)
+    else {
         tracing::warn!("keeper {}: outbox/{}.md names no call", k.id, entry.name);
         store::archive(root, &k.id, &entry, "failed");
         return;
     };
-    if calls[i].replied.starts_with("posted") {
+    if call.replied.starts_with("posted") {
         store::archive(root, &k.id, &entry, "sent");
         return;
     }
-    if let rules::ReplyWay::Yourself { .. } = reply_way(root, cfg, k, &calls[i]) {
-        let c = &mut calls[i];
-        c.replied_at = now_ms();
-        c.replied = "posted by the keeper".into();
-        let _ = store::save_calls(root, &k.id, &calls);
-        store::archive(root, &k.id, &entry, "sent");
-        return;
+    // What happened goes onto the call as it is then, by id: never a copy
+    // held across the post, which would erase calls raised meanwhile.
+    let record = |replied: String, folder: &str| {
+        let _ = store::update_calls(root, &k.id, |calls| {
+            if let Some(c) = calls.iter_mut().find(|c| c.id == entry.name) {
+                c.replied_at = now_ms();
+                c.replied = replied;
+            }
+        });
+        store::archive(root, &k.id, &entry, folder);
+    };
+    if let rules::ReplyWay::Yourself { .. } = reply_way(root, cfg, k, &call) {
+        return record("posted by the keeper".into(), "sent");
     }
     let route = store::load_private(root, &k.id)
         .routes
@@ -698,43 +740,24 @@ async fn post_one<H: KeeperHost>(
         } else {
             host.queue_prompt(sid, &bus::reply_text(&k.name, &entry.text))
         };
-        let c = &mut calls[i];
-        c.replied_at = now_ms();
         let to = if name.is_empty() { sid } else { name };
-        let folder = match result {
-            Ok(()) => {
-                c.replied = format!("posted: queued into {to}");
-                "sent"
-            }
-            Err(e) => {
-                c.replied = format!("not posted: {e}");
-                "failed"
-            }
+        return match result {
+            Ok(()) => record(format!("posted: queued into {to}"), "sent"),
+            Err(e) => record(format!("not posted: {e}"), "failed"),
         };
-        let _ = store::save_calls(root, &k.id, &calls);
-        store::archive(root, &k.id, &entry, folder);
-        return;
     }
     let (cfg2, k2, text) = (cfg.clone(), k.clone(), entry.text.clone());
     let result = tokio::task::spawn_blocking(move || post_reply(&cfg2, &k2, route, &text))
         .await
         .map_err(|e| e.to_string())
         .and_then(|r| r);
-    let c = &mut calls[i];
-    c.replied_at = now_ms();
-    let folder = match result {
-        Ok(()) => {
-            c.replied = "posted".into();
-            "sent"
-        }
+    match result {
+        Ok(()) => record("posted".into(), "sent"),
         Err(e) => {
             tracing::warn!("keeper {}: reply not posted: {}", k.id, e);
-            c.replied = format!("not posted: {e}");
-            "failed"
+            record(format!("not posted: {e}"), "failed")
         }
-    };
-    let _ = store::save_calls(root, &k.id, &calls);
-    store::archive(root, &k.id, &entry, folder);
+    }
 }
 
 /// The repositories `k`'s GitHub wakes watch — the only ones a reply may
@@ -825,7 +848,7 @@ fn file_proposal<H: KeeperHost>(
     entry: store::OutboxEntry,
     now: i64,
 ) -> bool {
-    let mut pv = store::load_private(root, &k.id);
+    let pv = store::load_private(root, &k.id);
     let checked = (|| {
         if !k.propose {
             return Err("this keeper may not propose workflow items".to_string());
@@ -852,9 +875,10 @@ fn file_proposal<H: KeeperHost>(
     match outcome {
         Ok(key) => {
             tracing::info!("keeper {}: proposed workflow item {}", k.id, key);
-            pv.proposed.push(now);
-            pv.proposed.retain(|t| now - t < 7 * 86_400_000);
-            let _ = store::save_private(root, &k.id, &pv);
+            let _ = store::update_private(root, &k.id, |pv| {
+                pv.proposed.push(now);
+                pv.proposed.retain(|t| now - t < 7 * 86_400_000);
+            });
             store::archive(root, &k.id, &entry, "sent");
         }
         Err(e) => {
@@ -874,8 +898,6 @@ fn file_proposal<H: KeeperHost>(
 /// Blocking: one keeper's outside polls. Paused keepers poll too — their
 /// requests are recorded as skipped, and nothing old fires on resume.
 fn poll_keeper(root: &Path, k: &Keeper, cfg: &Config, now: i64) -> bool {
-    let mut pv = store::load_private(root, &k.id);
-    let before = pv.clone();
     let mut raised = false;
     let limit = cfg.keepers.daily_calls;
     for w in k.wakes.iter().filter(|w| w.enabled) {
@@ -883,22 +905,47 @@ fn poll_keeper(root: &Path, k: &Keeper, cfg: &Config, now: i64) -> bool {
             WakeOn::Github { repos, from } => {
                 for repo in repos {
                     for review in [false, true] {
-                        raised |= poll_github(root, k, w, repo, from, review, &mut pv, limit, now);
+                        raised |= poll_github(root, k, w, repo, from, review, limit, now);
                     }
                 }
             }
             WakeOn::Tracker { tracker, label } => {
-                raised |= poll_tracker(root, k, w, tracker, label, cfg, &mut pv, limit, now);
+                raised |= poll_tracker(root, k, w, tracker, label, cfg, limit, now);
             }
             _ => {}
         }
     }
-    if pv != before {
-        if let Err(e) = store::save_private(root, &k.id, &pv) {
-            tracing::warn!("keeper {}: private state not saved: {}", k.id, e);
-        }
-    }
     raised
+}
+
+/// Mark `key` polled at `now` and `ids` seen: the ones never seen before.
+/// Under the keeper's lock, so no other writer's change is lost and no
+/// request is raised twice.
+fn mark_seen(root: &Path, k: &Keeper, key: &str, ids: &[String], now: i64) -> Vec<String> {
+    let marked = store::update_private(root, &k.id, |pv| {
+        let first = !pv.polled.contains_key(key);
+        pv.polled.insert(key.to_string(), now);
+        ingress::fresh(pv.seen.entry(key.to_string()).or_default(), ids, first)
+    });
+    marked.unwrap_or_else(|e| {
+        tracing::warn!("keeper {}: private state not saved: {}", k.id, e);
+        Vec::new()
+    })
+}
+
+/// Raise `call` with the route its reply takes. The route is saved first: a
+/// call is delivered as soon as it is pending, and its prompt says where to
+/// reply.
+fn raise_routed(root: &Path, k: &Keeper, mut call: Call, route: Route, limit: u32) {
+    call.id = uuid::Uuid::now_v7().to_string();
+    let saved = store::update_private(root, &k.id, |pv| {
+        pv.routes.insert(call.id.clone(), route);
+        trim_routes(pv);
+    });
+    if let Err(e) = saved {
+        tracing::warn!("keeper {}: reply route not saved: {}", k.id, e);
+    }
+    raise(root, k, call, limit);
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -909,7 +956,6 @@ fn poll_github(
     repo: &str,
     from: &[String],
     review: bool,
-    pv: &mut KeeperPrivate,
     limit: u32,
     now: i64,
 ) -> bool {
@@ -918,8 +964,8 @@ fn poll_github(
         w.id,
         if review { "review" } else { "issue" }
     );
-    let first = !pv.polled.contains_key(&key);
-    let since = pv.polled.get(&key).copied().unwrap_or(now) - POLL_OVERLAP_MS;
+    let last = store::load_private(root, &k.id).polled.get(&key).copied();
+    let since = last.unwrap_or(now) - POLL_OVERLAP_MS;
     let path = format!(
         "repos/{repo}/{}/comments?since={}&sort=updated&direction=desc&per_page=100",
         if review { "pulls" } else { "issues" },
@@ -932,10 +978,9 @@ fn poll_github(
             return false;
         }
     };
-    pv.polled.insert(key.clone(), now);
     let asks = ingress::github_asks(&json, repo, &k.id, review);
     let ids: Vec<String> = asks.iter().map(|a| a.id.clone()).collect();
-    let new = ingress::fresh(pv.seen.entry(key).or_default(), &ids, first);
+    let new = mark_seen(root, k, &key, &ids, now);
     let home = dirs::home_dir().unwrap_or_default();
     let viewer = crate::infrastructure::gh::viewer_login(&home);
     let mut raised = false;
@@ -958,12 +1003,8 @@ fn poll_github(
             refuse(root, k, call, &format!("@{} may not call it", a.login));
             continue;
         }
-        let call = raise(root, k, call, limit);
-        if call.state == CallState::Pending {
-            pv.routes.insert(call.id, Route::Github { api: a.api });
-        }
+        raise_routed(root, k, call, Route::Github { api: a.api }, limit);
     }
-    trim_routes(pv);
     raised
 }
 
@@ -975,12 +1016,10 @@ fn poll_tracker(
     tracker: &str,
     label: &str,
     cfg: &Config,
-    pv: &mut KeeperPrivate,
     limit: u32,
     now: i64,
 ) -> bool {
     let key = format!("{}:{tracker}:{label}", w.id);
-    let first = !pv.polled.contains_key(&key);
     let issues = match tracker {
         "linear" => {
             crate::infrastructure::linear::search_label(&cfg.trackers.linear.api_key, label)
@@ -1002,36 +1041,27 @@ fn poll_tracker(
             return false;
         }
     };
-    pv.polled.insert(key.clone(), now);
     let ids: Vec<String> = issues.iter().map(|i| i.key.clone()).collect();
-    let new = ingress::fresh(pv.seen.entry(key).or_default(), &ids, first);
+    let new = mark_seen(root, k, &key, &ids, now);
     let name = if tracker == "jira" { "Jira" } else { "Linear" };
     let mut raised = false;
     for issue in issues.into_iter().filter(|i| new.contains(&i.key)) {
-        let call = raise(
-            root,
-            k,
-            Call {
-                wake: w.id.clone(),
-                source: tracker.to_string(),
-                reason: format!("{} labelled {label}", issue.key),
-                text: ingress::tracker_text(&w.prompt, tracker, label, &issue),
-                reply_to: format!("{name} {}", issue.key),
-                ..Default::default()
-            },
-            limit,
-        );
-        if call.state == CallState::Pending {
-            let route = if tracker == "jira" {
-                Route::Jira { key: issue.key }
-            } else {
-                Route::Linear { key: issue.key }
-            };
-            pv.routes.insert(call.id, route);
-        }
+        let call = Call {
+            wake: w.id.clone(),
+            source: tracker.to_string(),
+            reason: format!("{} labelled {label}", issue.key),
+            text: ingress::tracker_text(&w.prompt, tracker, label, &issue),
+            reply_to: format!("{name} {}", issue.key),
+            ..Default::default()
+        };
+        let route = if tracker == "jira" {
+            Route::Jira { key: issue.key }
+        } else {
+            Route::Linear { key: issue.key }
+        };
+        raise_routed(root, k, call, route, limit);
         raised = true;
     }
-    trim_routes(pv);
     raised
 }
 
@@ -1087,6 +1117,7 @@ pub fn cli_call(
     from: &str,
     session: &str,
     keeper: &str,
+    limit: u32,
 ) -> Result<String, String> {
     checked_id(id)?;
     let k = store::load(root, id)
@@ -1112,6 +1143,20 @@ pub fn cli_call(
     let req = bus::parse_inbox(&body)?;
     let caller = classify_caller(&req, root, &registry::load(), &[]);
     bus::check_caller(&k, &caller, req.hops).map_err(|why| format!("{} refuses: {why}", k.name))?;
+    // Said now: a call the tick would skip leaves its caller waiting for a
+    // reply that never comes. Yours always go through.
+    let probe = Call {
+        source: caller.source().into(),
+        ..Default::default()
+    };
+    rules::admit(
+        &k,
+        &probe,
+        &store::load_calls(root, id),
+        limit,
+        day_start(now_ms()),
+    )
+    .map_err(|why| format!("{} takes no call now: {why}", k.name))?;
     store::post_inbox(root, id, &req).map_err(|e| e.to_string())?;
     Ok(k.name)
 }
@@ -1199,13 +1244,11 @@ fn drain_inboxes(
             });
             match outcome {
                 Ok((req, caller)) => {
-                    let call = raise(root, k, bus::inbox_call(&req, &caller), limit);
-                    if call.state == CallState::Pending {
-                        if let Some(route) = caller.route() {
-                            let mut pv = store::load_private(root, &k.id);
-                            pv.routes.insert(call.id, route);
-                            trim_routes(&mut pv);
-                            let _ = store::save_private(root, &k.id, &pv);
+                    let call = bus::inbox_call(&req, &caller);
+                    match caller.route() {
+                        Some(route) => raise_routed(root, k, call, route, limit),
+                        None => {
+                            raise(root, k, call, limit);
                         }
                     }
                 }
@@ -1338,7 +1381,9 @@ fn tail_hooks(
 fn targets(sessions: &[Session]) -> Vec<bus::Target> {
     sessions
         .iter()
-        .filter(|s| s.is_running)
+        // Only this clash's own sessions: the prompt queue delivers to no
+        // other, so a tell elsewhere would read as sent and never arrive.
+        .filter(|s| s.is_running && matches!(s.source, SessionSource::Daemon))
         .map(|s| bus::Target {
             sid: s.id.clone(),
             name: s.name.clone().unwrap_or_default(),
@@ -1357,7 +1402,7 @@ fn tell_one<H: KeeperHost>(
     entry: store::OutboxEntry,
     now: i64,
 ) {
-    let mut pv = store::load_private(root, &k.id);
+    let pv = store::load_private(root, &k.id);
     let calls = store::load_calls(root, &k.id);
     let all = targets(sessions);
     let outcome = bus::parse_tell(&entry.text).and_then(|t| {
@@ -1373,9 +1418,10 @@ fn tell_one<H: KeeperHost>(
     match outcome {
         Ok(name) => {
             tracing::info!("keeper {}: told {}", k.id, name);
-            pv.tells.push(now);
-            pv.tells.retain(|t| now - t < 7 * 86_400_000);
-            let _ = store::save_private(root, &k.id, &pv);
+            let _ = store::update_private(root, &k.id, |pv| {
+                pv.tells.push(now);
+                pv.tells.retain(|t| now - t < 7 * 86_400_000);
+            });
             store::archive(root, &k.id, &entry, "sent");
         }
         Err(e) => {
@@ -1394,8 +1440,8 @@ async fn start_one<H: KeeperHost>(
     entry: store::OutboxEntry,
     now: i64,
 ) {
-    let mut pv = store::load_private(root, &k.id);
-    let checked = bus::may_start(k, &pv.starts, day_start(now))
+    let starts = store::load_private(root, &k.id).starts;
+    let checked = bus::may_start(k, &starts, day_start(now))
         .and_then(|()| bus::parse_start(&entry.text))
         .and_then(|req| {
             if Path::new(&req.cwd).is_dir() {
@@ -1417,14 +1463,17 @@ async fn start_one<H: KeeperHost>(
     match outcome {
         Ok((sid, name)) => {
             tracing::info!("keeper {}: started session {} ({})", k.id, name, sid);
-            pv.starts.push(now);
-            pv.starts.retain(|t| now - t < 7 * 86_400_000);
-            pv.started.push(domain_started(&sid, &name, now));
-            if pv.started.len() > bus::MAX_STARTED {
-                let extra = pv.started.len() - bus::MAX_STARTED;
-                pv.started.drain(..extra);
-            }
-            let _ = store::save_private(root, &k.id, &pv);
+            // Onto the state as it is after the start, not the copy read
+            // before it: a poll may have written meanwhile.
+            let _ = store::update_private(root, &k.id, |pv| {
+                pv.starts.push(now);
+                pv.starts.retain(|t| now - t < 7 * 86_400_000);
+                pv.started.push(domain_started(&sid, &name, now));
+                if pv.started.len() > bus::MAX_STARTED {
+                    let extra = pv.started.len() - bus::MAX_STARTED;
+                    pv.started.drain(..extra);
+                }
+            });
             store::archive(root, &k.id, &entry, "sent");
         }
         Err(e) => {
@@ -1522,30 +1571,19 @@ async fn start_team<H: KeeperHost>(
 
 // ── Listing ──────────────────────────────────────────────────────────
 
-/// Epoch ms of a local time (the earlier one across a DST fold).
-fn epoch_ms(t: chrono::NaiveDateTime) -> Option<i64> {
-    use chrono::TimeZone;
-    chrono::Local
-        .from_local_datetime(&t)
-        .earliest()
-        .map(|t| t.timestamp_millis())
-}
-
 /// When each wake fires next: as a label and in epoch ms.
 fn next_fires(
     k: &Keeper,
     last_fired: &BTreeMap<String, i64>,
     now: i64,
 ) -> (BTreeMap<String, String>, BTreeMap<String, i64>) {
-    let now = local(now);
+    let now = moment(now);
     let (mut labels, mut at) = (BTreeMap::new(), BTreeMap::new());
-    for w in &k.wakes {
-        let last = last_fired.get(&w.id).map(|t| local(*t));
+    for w in k.wakes.iter().filter(|w| w.enabled) {
+        let last = last_fired.get(&w.id).map(|t| moment(*t));
         if let Some(t) = rules::next_fire(&w.on, last, now) {
-            labels.insert(w.id.clone(), rules::when_label(t, now));
-            if let Some(ms) = epoch_ms(t) {
-                at.insert(w.id.clone(), ms);
-            }
+            labels.insert(w.id.clone(), rules::when_label(t.local, now.local));
+            at.insert(w.id.clone(), t.ms);
         }
     }
     (labels, at)
@@ -1802,6 +1840,43 @@ mod tests {
         assert!(!store::load(&root, "ci").unwrap().paused);
     }
 
+    #[test]
+    fn a_call_run_again_keeps_its_wake_and_request() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("keepers");
+        store::save(
+            &root,
+            &Keeper {
+                id: "ci".into(),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        let first = Call {
+            id: "c1".into(),
+            wake: "w-daily".into(),
+            source: "schedule".into(),
+            reason: "daily 09:00".into(),
+            state: CallState::Sent,
+            ..Default::default()
+        };
+        store::update_calls(&root, "ci", |calls| calls.push(first)).unwrap();
+        assert!(recall(&root, "ci", "c1", false).is_err());
+        assert!(recall(&root, "ci", "gone", true).is_err());
+        recall(&root, "ci", "c1", true).unwrap();
+        let again = store::load_calls(&root, "ci").pop().unwrap();
+        assert_ne!(again.id, "c1");
+        assert_eq!(
+            (
+                again.wake.as_str(),
+                again.source.as_str(),
+                again.reason.as_str(),
+                again.state
+            ),
+            ("w-daily", "you", "daily 09:00", CallState::Pending)
+        );
+    }
+
     /// A host that records what the engine asks of it.
     #[derive(Default)]
     struct FakeHost {
@@ -1873,9 +1948,29 @@ mod tests {
             id: id.into(),
             name: Some(name.into()),
             is_running: true,
+            source: SessionSource::Daemon,
             keeper: keeper.map(str::to_string),
             ..Default::default()
         }
+    }
+
+    #[test]
+    fn only_this_clashs_own_sessions_can_be_told() {
+        let mut wild = running("w1", "terminal claude", None);
+        wild.source = SessionSource::Wild;
+        let told = targets(&[running("s1", "api", None), wild]);
+        assert_eq!(told.len(), 1);
+        assert_eq!(told[0].sid, "s1");
+    }
+
+    #[test]
+    fn a_keeper_running_in_another_clash_is_not_started_twice() {
+        let ours = running("s1", "ci", Some("ci"));
+        let mut theirs = running("s2", "ci", Some("ci"));
+        theirs.source = SessionSource::Wild;
+        assert!(!running_elsewhere(std::slice::from_ref(&ours), "ci"));
+        assert!(running_elsewhere(&[theirs.clone()], "ci"));
+        assert!(!running_elsewhere(&[theirs], "other"));
     }
 
     fn post(root: &Path, id: &str, session: &str, keeper: &str, hops: u32) {
@@ -2192,13 +2287,16 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path().join("keepers");
         keeper(&root, vec![]);
-        assert!(cli_call(&root, "nope", "x", "", "", "").is_err());
-        assert!(cli_call(&root, "ci", "  ", "", "", "").is_err());
-        assert_eq!(cli_call(&root, "ci", "look", "", "", "").unwrap(), "CI");
+        assert!(cli_call(&root, "nope", "x", "", "", "", 20).is_err());
+        assert!(cli_call(&root, "ci", "  ", "", "", "", 20).is_err());
+        assert_eq!(cli_call(&root, "ci", "look", "", "", "", 20).unwrap(), "CI");
         // An id the registry does not know is still a session, and refused.
-        let err = cli_call(&root, "ci", "look", "", "unknown-session-id", "").unwrap_err();
+        let err = cli_call(&root, "ci", "look", "", "unknown-session-id", "", 20).unwrap_err();
         assert!(err.contains("refuses"), "{err}");
         assert_eq!(store::inbox_requests(&root, "ci").len(), 1);
+        // Paused: your own call still goes in.
+        set_paused(&root, "ci", true).unwrap();
+        assert_eq!(cli_call(&root, "ci", "look", "", "", "", 0).unwrap(), "CI");
         let listed = cli_list(&root);
         assert_eq!(listed.len(), 1);
         assert_eq!(listed[0].id, "ci");

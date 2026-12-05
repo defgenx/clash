@@ -375,12 +375,26 @@ pub(crate) fn keeper_cli_hint(id: Option<String>) -> serde_json::Value {
 /// agent (or the one it already had there).
 #[tauri::command]
 pub(crate) async fn save_keeper(app: tauri::AppHandle, keeper: Keeper) -> Result<Keeper, String> {
-    tokio::task::spawn_blocking(move || save_keeper_blocking(&app, keeper))
+    let for_save = app.clone();
+    let (k, left) = tokio::task::spawn_blocking(move || save_keeper_blocking(&for_save, keeper))
         .await
-        .map_err(|e| e.to_string())?
+        .map_err(|e| e.to_string())??;
+    // A new agent or folder starts a new session; the old one stops, so no
+    // call is pasted into it meanwhile.
+    if let Some(sid) = left {
+        if let Err(e) = crate::stash_session(app.state::<GuiState>(), sid, Some(true)).await {
+            tracing::warn!("keeper {}: could not stop its old session: {e}", k.id);
+        }
+    }
+    Ok(k)
 }
 
-fn save_keeper_blocking(app: &tauri::AppHandle, keeper: Keeper) -> Result<Keeper, String> {
+/// The saved keeper, and the session it left when its agent or folder
+/// changed.
+fn save_keeper_blocking(
+    app: &tauri::AppHandle,
+    keeper: Keeper,
+) -> Result<(Keeper, Option<String>), String> {
     let state = app.state::<GuiState>();
     let root = store::root();
     let mut k = rules::normalize(keeper)?;
@@ -404,20 +418,30 @@ fn save_keeper_blocking(app: &tauri::AppHandle, keeper: Keeper) -> Result<Keeper
             k.model, h.label
         ));
     }
-    match old {
-        None => {
-            k.id = store::new_id(&root, &k.name);
-            k.session_id = String::new();
-            k.created_at = now_ms();
-        }
-        Some(old) => {
-            k.session_id = old.session_id;
-            k.created_at = old.created_at;
-        }
+    let mut left = None;
+    if old.is_none() {
+        k.id = store::new_id(&root, &k.name);
+        k.session_id = String::new();
+        k.created_at = now_ms();
+        store::save(&root, &k).map_err(|e| e.to_string())?;
+    } else {
+        // Onto the keeper as it is now: a call may have recorded a new
+        // session since the editor opened.
+        store::update(&root, &k.id.clone(), |cur| {
+            k.created_at = cur.created_at;
+            if rules::same_session_home(&cur.agent, &cur.cwd, &k.agent, &k.cwd) {
+                k.session_id = cur.session_id.clone();
+            } else {
+                k.session_id = String::new();
+                left = Some(cur.session_id.clone()).filter(|s| !s.is_empty());
+            }
+            *cur = k.clone();
+        })
+        .map_err(|e| e.to_string())?
+        .ok_or("That keeper no longer exists")?;
     }
-    store::save(&root, &k).map_err(|e| e.to_string())?;
     changed(app);
-    Ok(k)
+    Ok((k, left))
 }
 
 /// Delete a keeper's folder. Its session, if any, is the caller's to kill
@@ -453,6 +477,24 @@ pub(crate) fn call_keeper(
         &store::root(),
         &id,
         &text,
+        state.config.get().keepers.enabled,
+    )?;
+    changed(&app);
+    Ok(())
+}
+
+/// Raise one of the keeper's calls again (`driver::recall`).
+#[tauri::command]
+pub(crate) fn recall_keeper_call(
+    app: tauri::AppHandle,
+    state: State<'_, GuiState>,
+    id: String,
+    call: String,
+) -> Result<(), String> {
+    driver::recall(
+        &store::root(),
+        &id,
+        &call,
         state.config.get().keepers.enabled,
     )?;
     changed(&app);

@@ -192,6 +192,7 @@ the desktop app.
 | `a` | Attach to its session |
 | `p` | Pause / resume its wakes |
 | `x` | Drop the call it would get next |
+| `r` | Run its latest call again when that run failed or stopped |
 | `e` / `E` | Open its charter / notebook in an editor |
 
 The TUI wakes keepers and delivers their calls when it is the clash that owns

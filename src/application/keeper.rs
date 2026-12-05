@@ -10,7 +10,9 @@ use chrono::{Datelike, Duration, NaiveDateTime, NaiveTime, Weekday};
 
 use crate::application::autonomy::{self, Autonomy};
 use crate::domain::entities::{AgentKind, Session, SessionStatus};
-use crate::domain::keeper::{Call, CallState, Keeper, Route, SignalKind, Wake, WakeOn};
+use crate::domain::keeper::{
+    Call, CallState, Keeper, KeeperState, Route, SignalKind, Wake, WakeOn,
+};
 use crate::domain::workflow::{DecisionStatus, WorkflowItem};
 
 /// Most wakes a keeper may have.
@@ -376,14 +378,6 @@ pub fn describe_wake(on: &WakeOn) -> String {
     }
 }
 
-/// Whether a wake is fired by something outside this machine.
-pub fn is_external(on: &WakeOn) -> bool {
-    matches!(
-        on,
-        WakeOn::Webhook | WakeOn::Github { .. } | WakeOn::Tracker { .. } | WakeOn::Slack { .. }
-    )
-}
-
 pub fn signal_label(kind: SignalKind) -> &'static str {
     match kind {
         SignalKind::Handback => "an agent hands an item back",
@@ -423,8 +417,27 @@ pub fn next_daily(at: &str, days: &[String], after: NaiveDateTime) -> Option<Nai
     })
 }
 
-/// `last` = when the wake last fired (or was seeded), local time.
-pub fn wake_tick(on: &WakeOn, last: Option<NaiveDateTime>, now: NaiveDateTime) -> Tick {
+/// A point in time, as an instant and as the local wall-clock time it reads.
+/// Intervals are counted on the instant (a DST change does not stretch or
+/// shrink one), daily times on the clock.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Moment {
+    pub ms: i64,
+    pub local: NaiveDateTime,
+}
+
+impl Moment {
+    /// `ms` milliseconds later, read on `self`'s clock.
+    fn plus_ms(self, ms: i64) -> Moment {
+        Moment {
+            ms: self.ms + ms,
+            local: self.local + Duration::milliseconds(ms),
+        }
+    }
+}
+
+/// `last` = when the wake last fired (or was seeded).
+pub fn wake_tick(on: &WakeOn, last: Option<Moment>, now: Moment) -> Tick {
     let Some(last) = last else {
         return match on {
             WakeOn::Every { .. } | WakeOn::Daily { .. } | WakeOn::Slack { .. } => Tick::Seed,
@@ -434,15 +447,15 @@ pub fn wake_tick(on: &WakeOn, last: Option<NaiveDateTime>, now: NaiveDateTime) -
     match on {
         WakeOn::Every { .. } | WakeOn::Slack { .. } => {
             let minutes = interval(on).unwrap_or(MAX_EVERY);
-            if now >= last + Duration::minutes(i64::from(minutes)) {
+            if now.ms >= last.ms + i64::from(minutes) * 60_000 {
                 Tick::Fire
             } else {
                 Tick::Wait
             }
         }
-        WakeOn::Daily { at, days } => match next_daily(at, days, last) {
-            Some(due) if due <= now => {
-                if now - due <= Duration::minutes(GRACE_MINUTES) {
+        WakeOn::Daily { at, days } => match next_daily(at, days, last.local) {
+            Some(due) if due <= now.local => {
+                if now.local - due <= Duration::minutes(GRACE_MINUTES) {
                     Tick::Fire
                 } else {
                     Tick::Missed { due }
@@ -454,17 +467,50 @@ pub fn wake_tick(on: &WakeOn, last: Option<NaiveDateTime>, now: NaiveDateTime) -
     }
 }
 
+/// Bring `st`'s clocks in line with `wakes`: a removed or disabled wake's
+/// clock goes (turned back on, it starts counting then), and one whose
+/// schedule changed starts over. A clock recorded before schedules were
+/// kept adopts the current one.
+pub fn align_clocks(wakes: &[Wake], st: &mut KeeperState) {
+    let live: Vec<&Wake> = wakes
+        .iter()
+        .filter(|w| {
+            w.enabled
+                && matches!(
+                    w.on,
+                    WakeOn::Every { .. } | WakeOn::Daily { .. } | WakeOn::Slack { .. }
+                )
+        })
+        .collect();
+    st.last_fired
+        .retain(|id, _| live.iter().any(|w| &w.id == id));
+    st.schedule.retain(|id, _| live.iter().any(|w| &w.id == id));
+    for w in live {
+        let key = serde_json::to_string(&w.on).unwrap_or_default();
+        match st.schedule.get(&w.id) {
+            Some(k) if *k == key => {}
+            Some(_) => {
+                st.last_fired.remove(&w.id);
+                st.schedule.insert(w.id.clone(), key);
+            }
+            None => {
+                st.schedule.insert(w.id.clone(), key);
+            }
+        }
+    }
+}
+
 /// When a scheduled wake fires next, counted from `last` (or `now` when it
 /// has never fired).
-pub fn next_fire(
-    on: &WakeOn,
-    last: Option<NaiveDateTime>,
-    now: NaiveDateTime,
-) -> Option<NaiveDateTime> {
+pub fn next_fire(on: &WakeOn, last: Option<Moment>, now: Moment) -> Option<Moment> {
     let last = last.unwrap_or(now);
     match on {
-        WakeOn::Daily { at, days } => next_daily(at, days, last),
-        _ => interval(on).map(|m| last + Duration::minutes(i64::from(m))),
+        WakeOn::Daily { at, days } => next_daily(at, days, last.local)
+            .map(|t| now.plus_ms((t - now.local).num_milliseconds())),
+        _ => interval(on).map(|m| {
+            let due = last.ms + i64::from(m) * 60_000;
+            now.plus_ms(due - now.ms)
+        }),
     }
 }
 
@@ -739,8 +785,18 @@ pub fn calls_today(calls: &[Call], day_start: i64) -> usize {
         .count()
 }
 
-/// Whether a new call may be delivered, or why it is skipped.
-pub fn admit(k: &Keeper, calls: &[Call], limit: u32, day_start: i64) -> Result<(), String> {
+/// Whether a new call may be delivered, or why it is skipped. Your own
+/// calls are neither held back by a pause nor by the day's limit.
+pub fn admit(
+    k: &Keeper,
+    call: &Call,
+    calls: &[Call],
+    limit: u32,
+    day_start: i64,
+) -> Result<(), String> {
+    if call.source == "you" {
+        return Ok(());
+    }
     if k.paused {
         return Err("paused".into());
     }
@@ -1126,6 +1182,20 @@ pub fn should_sleep(
 
 // ── Launch ───────────────────────────────────────────────────────────
 
+/// Two keeper settings run in the same session: the same agent CLI and
+/// the same folder. A resume keeps neither the old agent's flags nor finds
+/// the conversation from another folder's project, so a change starts anew.
+pub fn same_session_home(agent_a: &str, cwd_a: &str, agent_b: &str, cwd_b: &str) -> bool {
+    let dir = |d: &str| d.trim().trim_end_matches('/').to_string();
+    AgentKind::parse(agent_a) == AgentKind::parse(agent_b) && dir(cwd_a) == dir(cwd_b)
+}
+
+/// The keeper's recorded session is still the one to resume: registered as
+/// this keeper, on the agent and in the folder it is set to now.
+pub fn resumes(k: &Keeper, keeper: Option<&str>, agent: AgentKind, cwd: &str) -> bool {
+    keeper == Some(k.id.as_str()) && same_session_home(&k.agent, &k.cwd, agent.as_str(), cwd)
+}
+
 /// Flags a keeper's session is launched with, at its first wake and at every
 /// resume: the model, its autonomy in the agent CLI's own terms, and on
 /// Claude Code its home folder (so the charter and notebook are in reach
@@ -1330,6 +1400,57 @@ mod tests {
             .unwrap()
     }
 
+    /// `t` on a clock with no offset.
+    fn mo(t: NaiveDateTime) -> Moment {
+        Moment {
+            ms: t.and_utc().timestamp_millis(),
+            local: t,
+        }
+    }
+
+    #[test]
+    fn clocks_follow_the_wakes_as_they_are_edited() {
+        let wake = |id: &str, minutes: u32, enabled: bool| Wake {
+            id: id.into(),
+            on: WakeOn::Every { minutes },
+            enabled,
+            ..Default::default()
+        };
+        // Recorded before schedules were kept: adopted, not restarted.
+        let mut st = KeeperState {
+            last_fired: BTreeMap::from([("a".into(), 5), ("gone".into(), 6)]),
+            ..Default::default()
+        };
+        align_clocks(&[wake("a", 30, true)], &mut st);
+        assert_eq!(st.last_fired, BTreeMap::from([("a".into(), 5)]));
+        // The same schedule keeps its clock; a changed one starts over.
+        align_clocks(&[wake("a", 30, true)], &mut st);
+        assert_eq!(st.last_fired.get("a"), Some(&5));
+        align_clocks(&[wake("a", 60, true)], &mut st);
+        assert_eq!(st.last_fired.get("a"), None);
+        // Turned off, its clock goes, so turning it on fires nothing stale.
+        st.last_fired.insert("a".into(), 7);
+        align_clocks(&[wake("a", 60, false)], &mut st);
+        assert!(st.last_fired.is_empty() && st.schedule.is_empty());
+    }
+
+    #[test]
+    fn an_interval_is_counted_on_the_instant_not_the_clock() {
+        let on = WakeOn::Every { minutes: 30 };
+        let last = mo(at(7, 1, 50));
+        // The clock fell back an hour: 1:55 reads as 1:20 on the wall, yet
+        // thirty minutes have passed.
+        let now = Moment {
+            ms: last.ms + 35 * 60_000,
+            local: at(7, 1, 25),
+        };
+        assert_eq!(wake_tick(&on, Some(last), now), Tick::Fire);
+        assert_eq!(
+            next_fire(&on, Some(last), now).unwrap().ms,
+            last.ms + 30 * 60_000
+        );
+    }
+
     fn keeper(wakes: Vec<Wake>) -> Keeper {
         Keeper {
             name: " CI keeper ".into(),
@@ -1337,6 +1458,29 @@ mod tests {
             wakes,
             ..Default::default()
         }
+    }
+
+    #[test]
+    fn a_keeper_resumes_only_the_session_of_its_agent_and_folder() {
+        let k = Keeper {
+            id: "ci".into(),
+            agent: "claude".into(),
+            cwd: "/w".into(),
+            ..Default::default()
+        };
+        assert!(resumes(&k, Some("ci"), AgentKind::Claude, "/w/"));
+        assert!(!resumes(&k, Some("other"), AgentKind::Claude, "/w"));
+        assert!(!resumes(&k, None, AgentKind::Claude, "/w"));
+        assert!(
+            !resumes(&k, Some("ci"), AgentKind::Omp, "/w"),
+            "agent changed"
+        );
+        assert!(
+            !resumes(&k, Some("ci"), AgentKind::Claude, "/x"),
+            "folder changed"
+        );
+        assert!(same_session_home("claude", "/w", "claude", " /w/ "));
+        assert!(!same_session_home("claude", "/w", "omp", "/w"));
     }
 
     fn wake(on: WakeOn) -> Wake {
@@ -1451,11 +1595,17 @@ mod tests {
             at: "09:00".into(),
             days: vec![],
         };
-        assert_eq!(wake_tick(&on, None, at(7, 9, 10)), Tick::Seed);
-        assert_eq!(wake_tick(&on, Some(at(7, 8, 0)), at(7, 8, 59)), Tick::Wait);
-        assert_eq!(wake_tick(&on, Some(at(7, 8, 0)), at(7, 9, 29)), Tick::Fire);
+        assert_eq!(wake_tick(&on, None, mo(at(7, 9, 10))), Tick::Seed);
         assert_eq!(
-            wake_tick(&on, Some(at(7, 8, 0)), at(7, 15, 0)),
+            wake_tick(&on, Some(mo(at(7, 8, 0))), mo(at(7, 8, 59))),
+            Tick::Wait
+        );
+        assert_eq!(
+            wake_tick(&on, Some(mo(at(7, 8, 0))), mo(at(7, 9, 29))),
+            Tick::Fire
+        );
+        assert_eq!(
+            wake_tick(&on, Some(mo(at(7, 8, 0))), mo(at(7, 15, 0))),
             Tick::Missed { due: at(7, 9, 0) }
         );
     }
@@ -1466,28 +1616,38 @@ mod tests {
             at: "09:00".into(),
             days: vec![],
         };
-        let next = next_fire(&on, Some(at(7, 8, 0)), at(7, 8, 30)).unwrap();
+        let next = next_fire(&on, Some(mo(at(7, 8, 0))), mo(at(7, 8, 30)))
+            .unwrap()
+            .local;
         assert_eq!(when_label(next, at(7, 8, 30)), "09:00");
-        let next = next_fire(&on, Some(at(7, 9, 0)), at(7, 9, 30)).unwrap();
+        let next = next_fire(&on, Some(mo(at(7, 9, 0))), mo(at(7, 9, 30)))
+            .unwrap()
+            .local;
         assert_eq!(when_label(next, at(7, 9, 30)), "Tue 09:00");
         assert_eq!(
-            next_fire(&WakeOn::Every { minutes: 30 }, None, at(7, 9, 0)),
-            Some(at(7, 9, 30))
+            next_fire(&WakeOn::Every { minutes: 30 }, None, mo(at(7, 9, 0))),
+            Some(mo(at(7, 9, 30)))
         );
     }
 
     #[test]
     fn intervals_count_from_the_last_call() {
         let on = WakeOn::Every { minutes: 60 };
-        assert_eq!(wake_tick(&on, None, at(7, 9, 0)), Tick::Seed);
-        assert_eq!(wake_tick(&on, Some(at(7, 9, 0)), at(7, 9, 59)), Tick::Wait);
-        assert_eq!(wake_tick(&on, Some(at(7, 9, 0)), at(7, 13, 0)), Tick::Fire);
+        assert_eq!(wake_tick(&on, None, mo(at(7, 9, 0))), Tick::Seed);
+        assert_eq!(
+            wake_tick(&on, Some(mo(at(7, 9, 0))), mo(at(7, 9, 59))),
+            Tick::Wait
+        );
+        assert_eq!(
+            wake_tick(&on, Some(mo(at(7, 9, 0))), mo(at(7, 13, 0))),
+            Tick::Fire
+        );
         let sig = WakeOn::Signal {
             signal: SignalKind::Handback,
             project: String::new(),
             item: String::new(),
         };
-        assert_eq!(wake_tick(&sig, None, at(7, 9, 0)), Tick::Wait);
+        assert_eq!(wake_tick(&sig, None, mo(at(7, 9, 0))), Tick::Wait);
     }
 
     fn digest(failing: &[&str], unanswered: u64, open: &[&str]) -> ItemDigest {
@@ -1598,21 +1758,32 @@ mod tests {
         ];
         assert_eq!(calls_today(&calls, 50), 2);
         let k = keeper(vec![]);
-        assert!(admit(&k, &calls, 3, 50).is_ok());
-        assert!(admit(&k, &calls, 2, 50).is_err());
+        let wake = Call::default();
+        assert!(admit(&k, &wake, &calls, 3, 50).is_ok());
+        assert!(admit(&k, &wake, &calls, 2, 50).is_err());
         assert!(admit(
             &Keeper {
                 daily_calls: 5,
                 ..k.clone()
             },
+            &wake,
             &calls,
             2,
             50
         )
         .is_ok());
-        assert_eq!(
-            admit(&Keeper { paused: true, ..k }, &calls, 9, 50).unwrap_err(),
-            "paused"
+        let paused = Keeper {
+            paused: true,
+            ..k.clone()
+        };
+        assert_eq!(admit(&paused, &wake, &calls, 9, 50).unwrap_err(), "paused");
+        let yours = Call {
+            source: "you".into(),
+            ..Call::default()
+        };
+        assert!(
+            admit(&paused, &yours, &calls, 0, 50).is_ok(),
+            "yours always go"
         );
     }
 
@@ -1851,7 +2022,6 @@ mod tests {
                 from: vec!["ana".into()]
             }
         );
-        assert!(k.wakes.iter().all(|w| is_external(&w.on)));
         let bad = |on| normalize(keeper(vec![wake(on)])).is_err();
         assert!(bad(WakeOn::Github {
             repos: vec![],
@@ -2138,16 +2308,15 @@ mod tests {
             "checks Slack for mentions every 2 hours"
         );
         let t = |h, m| {
-            chrono::NaiveDate::from_ymd_opt(2026, 3, 2)
+            mo(chrono::NaiveDate::from_ymd_opt(2026, 3, 2)
                 .unwrap()
                 .and_hms_opt(h, m, 0)
-                .unwrap()
+                .unwrap())
         };
         assert_eq!(wake_tick(&on, None, t(9, 0)), Tick::Seed);
         assert_eq!(wake_tick(&on, Some(t(9, 0)), t(9, 29)), Tick::Wait);
         assert_eq!(wake_tick(&on, Some(t(9, 0)), t(9, 30)), Tick::Fire);
         assert_eq!(next_fire(&on, Some(t(9, 0)), t(9, 5)), Some(t(9, 30)));
-        assert!(is_external(&on));
 
         let text = slack_check_text(
             "CI",
@@ -2267,7 +2436,6 @@ mod tests {
             }
         );
         assert!(describe_wake(&k.wakes[0].on).contains("Claude Code sessions only"));
-        assert!(!is_external(&k.wakes[0].on));
         let call = Call {
             id: "c1".into(),
             source: "session".into(),

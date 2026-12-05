@@ -482,8 +482,6 @@ test("a run reads as what woke it, what it does now or how it ended", () => {
   assert.equal(k.keeperRunView({ ...finished, answer: "## Triaged **3** issues\n- a" }, row("Waiting"), calls, NOW).line, "Triaged 3 issues");
   const typed = k.keeperRunView({ ...finished, callId: "", prompt: "status?\nmore" }, row("Waiting"), calls, NOW);
   assert.deepEqual([typed.woke, typed.asked], ["you, in its terminal", "status?"]);
-  assert.equal(k.keeperCallRun(withRuns([failed, finished]), row("Waiting"), "c1", NOW).status, "failed");
-  assert.equal(k.keeperCallRun(withRuns([]), row("Waiting"), "c1", NOW), null);
   assert.deepEqual([k.runDuration(59000), k.runDuration(125000), k.runDuration(7500000)], ["59 s", "2 min", "2 h 5 min"]);
 });
 

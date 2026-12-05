@@ -363,6 +363,29 @@ fn reduce_keeper(state: &mut AppState, action: KeeperAction) -> Vec<Effect> {
                 }
             }
         }
+        KeeperAction::RunAgain { id } => {
+            let running = state
+                .store
+                .sessions
+                .iter()
+                .any(|s| s.is_running && s.keeper.as_deref() == Some(id.as_str()));
+            let call = find(state, &id).and_then(|k| {
+                let run = k.runs.last()?;
+                let status = crate::application::activity::run_status(run, running);
+                (matches!(status, "failed" | "stopped") && !run.call_id.is_empty())
+                    .then(|| run.call_id.clone())
+            });
+            match call {
+                Some(call) => vec![
+                    Effect::RecallKeeperCall { id, call },
+                    Effect::RefreshKeepers,
+                ],
+                None => {
+                    state.toast = Some("Its latest run neither failed nor stopped".to_string());
+                    vec![]
+                }
+            }
+        }
         KeeperAction::OpenFile { id, file } => match find(state, &id) {
             Some(k) => vec![Effect::DetectEditors {
                 path: format!("{}/{}", k.home, file.file_name()),
@@ -3965,6 +3988,30 @@ mod tests {
         assert!(matches!(
             effects.first(),
             Some(Effect::CancelKeeperCall { call, .. }) if call == "c2"
+        ));
+    }
+
+    #[test]
+    fn run_again_raises_the_call_of_a_failed_run_only() {
+        use crate::domain::activity::{Run, RunEnd};
+        let mut state = keeper_state();
+        let again = |state: &mut AppState| {
+            reduce(
+                state,
+                Action::Keeper(KeeperAction::RunAgain { id: "ci".into() }),
+            )
+        };
+        assert!(again(&mut state).is_empty(), "no run yet");
+        state.store.keepers[0].runs.push(Run {
+            call_id: "c1".into(),
+            end: RunEnd::Finished,
+            ..Default::default()
+        });
+        assert!(again(&mut state).is_empty(), "it finished");
+        state.store.keepers[0].runs[0].end = RunEnd::Failed;
+        assert!(matches!(
+            again(&mut state).first(),
+            Some(Effect::RecallKeeperCall { id, call }) if id == "ci" && call == "c1"
         ));
     }
 

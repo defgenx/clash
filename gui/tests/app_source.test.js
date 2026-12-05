@@ -1477,3 +1477,12 @@ test("every view tab the save keeps comes back at boot", () => {
     assert.ok(rebuild.includes(`"${p}"`), `${p}… has no rebuild`);
   }
 });
+
+test("the reload guard's mid-turn statuses are the core's", () => {
+  const rust = fs.readFileSync(path.join(__dirname, "../../src/domain/entities.rs"), "utf8");
+  const body = rust.match(/fn is_mid_turn\(&self\) -> bool \{([\s\S]*?)\n    \}/)[1];
+  const core = [...body.matchAll(/Self::(\w+)/g)].map((m) => m[1]).sort();
+  const js = APP.match(/const WORKING_STATUSES = new Set\(\[([^\]]*)\]\)/)[1];
+  const gui = [...js.matchAll(/"(\w+)"/g)].map((m) => m[1]).sort();
+  assert.deepEqual(gui, core);
+});

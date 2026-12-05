@@ -189,6 +189,11 @@ pub enum Effect {
         id: String,
         text: String,
     },
+    /// Raise one of a keeper's calls again as yours.
+    RecallKeeperCall {
+        id: String,
+        call: String,
+    },
     /// Drop a call still waiting for delivery.
     CancelKeeperCall {
         id: String,

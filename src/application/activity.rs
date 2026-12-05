@@ -7,6 +7,7 @@ use crate::application::keeper_report::{self, Seen, MAX_OUTPUT};
 use crate::domain::activity::{Run, RunEnd, Step, Todo};
 use crate::domain::keeper::{Call, CallState};
 use serde_json::Value;
+use std::collections::HashSet;
 
 /// Steps kept per run (the newest); older ones are counted in `skipped`.
 pub const MAX_STEPS: usize = 80;
@@ -25,6 +26,9 @@ pub struct Roots<'a> {
     pub cwd: &'a str,
     pub user: &'a str,
 }
+
+/// The prompt of a run whose start is before the lines read.
+const EARLIER_PROMPT: &str = "(an earlier prompt)";
 
 /// Every run in `lines`, oldest first. Claude Code (`type: user|assistant`)
 /// and OMP (`type: message`) transcripts both read; anything else is skipped.
@@ -118,9 +122,17 @@ pub fn parse_runs<'a>(lines: impl IntoIterator<Item = &'a str>, roots: &Roots) -
                         ..Default::default()
                     });
                 }
-                let Some(ri) = runs.len().checked_sub(1) else {
-                    continue;
-                };
+                if runs.is_empty() {
+                    // A tail read from inside a long run: its prompt is cut off.
+                    seen.push(Vec::new());
+                    runs.push(Run {
+                        started_at: at,
+                        ended_at: at,
+                        prompt: EARLIER_PROMPT.into(),
+                        ..Default::default()
+                    });
+                }
+                let ri = runs.len() - 1;
                 let run = &mut runs[ri];
                 run.ended_at = at.max(run.ended_at);
                 if v.get("isApiErrorMessage").and_then(Value::as_bool) == Some(true) {
@@ -252,18 +264,36 @@ pub fn newest(mut runs: Vec<Run>) -> Vec<Run> {
 /// keeper's prompt is its launch, a moment before the call is recorded.
 const CALL_SLACK_MS: i64 = 30_000;
 
-/// Pair each delivered call with the run it started: the first run (oldest
-/// first) carrying clash's call header that began no earlier than
-/// [`CALL_SLACK_MS`] before the call was sent and before the next call was —
-/// so a call whose agent never started claims nothing.
+/// The call id a keeper prompt names in its report path, if any.
+fn prompt_call_id(prompt: &str) -> Option<&str> {
+    let rest = &prompt[prompt.find("/outbox/report/")? + "/outbox/report/".len()..];
+    let id = &rest[..rest.find(".json")?];
+    (!id.is_empty() && !id.contains(char::is_whitespace)).then_some(id)
+}
+
+/// Pair each delivered call with the run it started. A prompt naming its
+/// call (the report path every call asks for) pairs by that id. Otherwise
+/// the first unpaired run (oldest first) carrying clash's call header that
+/// began no earlier than [`CALL_SLACK_MS`] before the call was sent and
+/// before the next call was, so a call whose agent never started claims nothing.
 pub fn match_calls(runs: &mut [Run], calls: &[Call]) {
+    let mut claimed: HashSet<String> = HashSet::new();
+    for run in runs.iter_mut() {
+        if let Some(id) = prompt_call_id(&run.prompt) {
+            if calls.iter().any(|c| c.id == id) {
+                run.call_id = id.to_string();
+                claimed.insert(run.call_id.clone());
+            }
+        }
+    }
     let mut sent: Vec<&Call> = calls
         .iter()
         .filter(|c| c.state == CallState::Sent && c.sent_at > 0)
+        .filter(|c| !claimed.contains(&c.id))
         .collect();
     sent.sort_by_key(|c| c.sent_at);
     let mut order: Vec<usize> = (0..runs.len())
-        .filter(|&i| runs[i].prompt.contains("[clash keeper call"))
+        .filter(|&i| runs[i].call_id.is_empty() && runs[i].prompt.contains("[clash keeper call"))
         .collect();
     order.sort_by_key(|&i| runs[i].started_at);
     let mut next = 0;
@@ -1200,6 +1230,45 @@ mod tests {
         match_calls(&mut runs, &calls);
         let ids: Vec<&str> = runs.iter().map(|r| r.call_id.as_str()).collect();
         assert_eq!(ids, ["c1", "", "c2", "c5"]);
+    }
+
+    #[test]
+    fn a_tail_starting_inside_a_run_still_shows_that_run() {
+        let lines = [
+            r#"{"type":"assistant","timestamp":"2026-12-04T10:00:05Z","message":{"role":"assistant","content":[{"type":"tool_use","id":"t1","name":"Bash","input":{"command":"gh pr list"}}]}}"#,
+        ];
+        let roots = Roots {
+            home: "/k",
+            cwd: "/w",
+            user: "/u",
+        };
+        let runs = parse_runs(lines, &roots);
+        assert_eq!(runs.len(), 1);
+        assert_eq!(runs[0].prompt, EARLIER_PROMPT);
+        assert_eq!(runs[0].end, RunEnd::Working);
+        assert_eq!(runs[0].steps.len(), 1);
+    }
+
+    #[test]
+    fn a_prompt_naming_its_call_pairs_by_id_however_close_the_calls() {
+        let call = |id: &str, sent_at: i64| Call {
+            id: id.into(),
+            sent_at,
+            state: CallState::Sent,
+            ..Default::default()
+        };
+        let run = |at: i64, id: &str| Run {
+            started_at: at,
+            prompt: format!(
+                "[clash keeper call · you] x\nReport: write /k/outbox/report/{id}.json — y"
+            ),
+            ..Default::default()
+        };
+        // Two calls ten seconds apart; the second's run started first.
+        let mut runs = vec![run(100_000, "b"), run(105_000, "a")];
+        match_calls(&mut runs, &[call("a", 100_000), call("b", 110_000)]);
+        let ids: Vec<&str> = runs.iter().map(|r| r.call_id.as_str()).collect();
+        assert_eq!(ids, ["b", "a"]);
     }
 
     #[test]

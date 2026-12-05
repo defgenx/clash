@@ -1555,7 +1555,8 @@ async function closeWorkspace(i = state.activeWs) {
 // A session is "actively working" when a turn is in flight — its newest
 // conversation id may not be persisted to disk yet, so restarting it would
 // lose the exchange. Reload deliberately skips these (see `reloadSession`).
-const WORKING_STATUSES = new Set(["Thinking", "Prompting", "Waiting", "Starting"]);
+// The same set as `SessionStatus::is_mid_turn` (src/domain/entities.rs).
+const WORKING_STATUSES = new Set(["Starting", "Running", "Thinking", "Waiting", "Prompting"]);
 function isActivelyWorking(s) {
   return WORKING_STATUSES.has(s.status);
 }
@@ -2697,6 +2698,7 @@ function renderTabs() {
     }
 
     const label = document.createElement("span");
+    label.className = "tab-label";
     label.textContent = entry.name;
     label.title = "Double-click to rename";
     label.ondblclick = (ev) => {
@@ -9017,13 +9019,13 @@ function paintKeeperRun(page, view) {
     head.appendChild(back);
   }
   const sid = (row && row.id) || k.sessionId;
-  if ((rv.status === "failed" || rv.status === "stopped") && rv.asked) {
+  if ((rv.status === "failed" || rv.status === "stopped") && rv.callId) {
     const again = keeperEl("button", "act-btn small", "↻ Run again");
     again.type = "button";
     again.title = "Call it again with the same request — delivered at its next prompt, waking it if it sleeps";
     again.onclick = () =>
       busyButton(again, () =>
-        invoke("call_keeper", { id: k.id, text: rv.asked }).then(
+        invoke("recall_keeper_call", { id: k.id, call: rv.callId }).then(
           () => {
             flashToast(`${k.name} called again`);
             page._runPick = null;

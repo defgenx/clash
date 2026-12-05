@@ -644,21 +644,30 @@ pub fn parse_viewer_login(json: &str) -> Option<String> {
 
 /// Who `gh` is authenticated as, for "is this thread waiting on me".
 ///
-/// Memoized for the life of the process: it is one more subprocess on a path
-/// that already polls several PRs, and the answer only changes if the user
-/// re-authenticates as somebody else — at which point a restart is the fix.
-/// A failure caches as `None` rather than retrying every poll.
+/// A login is kept for the life of the process: it only changes if the user
+/// re-authenticates as somebody else, and a restart fixes that. A failure is
+/// kept a minute only, so one network blip does not refuse every later
+/// `/keeper` comment of yours (those are seen once, never retried).
 pub fn viewer_login(dir: &Path) -> Option<String> {
-    static VIEWER: std::sync::OnceLock<Option<String>> = std::sync::OnceLock::new();
-    VIEWER
-        .get_or_init(|| {
-            let output = run(dir, &["api", "user"]).ok()?;
-            if !output.status.success() {
-                return None;
-            }
-            parse_viewer_login(&String::from_utf8_lossy(&output.stdout))
-        })
-        .clone()
+    use std::sync::Mutex;
+    use std::time::{Duration, Instant};
+    static VIEWER: Mutex<(Option<String>, Option<Instant>)> = Mutex::new((None, None));
+    let mut held = VIEWER.lock().unwrap_or_else(|e| e.into_inner());
+    if held.0.is_some() {
+        return held.0.clone();
+    }
+    if held
+        .1
+        .is_some_and(|at| at.elapsed() < Duration::from_secs(60))
+    {
+        return None;
+    }
+    let login = run(dir, &["api", "user"])
+        .ok()
+        .filter(|o| o.status.success())
+        .and_then(|o| parse_viewer_login(&String::from_utf8_lossy(&o.stdout)));
+    *held = (login.clone(), Some(Instant::now()));
+    login
 }
 
 /// `gh api <path>` (a GET), its body. For keeper polls: the caller builds

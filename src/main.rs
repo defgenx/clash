@@ -439,6 +439,7 @@ fn run_keeper(action: KeeperCmd) -> Result<()> {
         KeeperCmd::Call { id, text, from } => {
             let env = |k: &str| std::env::var(k).unwrap_or_default();
             let session = env("CLASH_SESSION_ID");
+            let cfg = infrastructure::config::ConfigHandle::load().get();
             let name = driver::cli_call(
                 &root,
                 &id,
@@ -446,12 +447,12 @@ fn run_keeper(action: KeeperCmd) -> Result<()> {
                 &from,
                 &session,
                 &env("CLASH_KEEPER_ID"),
+                cfg.keepers.daily_calls,
             )
             .unwrap_or_else(|e| {
                 eprintln!("{e}");
                 std::process::exit(1);
             });
-            let cfg = infrastructure::config::ConfigHandle::load().get();
             if !cfg.keepers.enabled {
                 println!("Called {name}, but keepers are off: it waits until they are on.");
             } else if session.is_empty() {
