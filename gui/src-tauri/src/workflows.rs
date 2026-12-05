@@ -300,8 +300,8 @@ pub(crate) async fn list_workflow_items(
                 let cfg = state.config.get();
                 if let Some(kind) = WebhookKind::parse(&cfg.workflows.notify_webhook) {
                     let url = match kind {
-                        WebhookKind::Slack => cfg.workflows.slack_webhook.clone(),
-                        WebhookKind::Discord => cfg.workflows.discord_webhook.clone(),
+                        WebhookKind::Slack => cfg.chat.slack.webhook.clone(),
+                        WebhookKind::Discord => cfg.chat.discord.webhook.clone(),
                     };
                     if !url.trim().is_empty() {
                         let pr_url = items
@@ -5138,57 +5138,60 @@ pub(crate) fn remove_workflow_linked_pr(
 
 // ── Share & export ──────────────────────────────────────────────────────
 
-/// The share/notify settings, as one row for the Settings panel.
+/// The tracker, chat and notify settings, as one row for Settings →
+/// Connections and the share dialog.
 #[derive(Clone, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct ShareSettings {
-    slack_webhook: String,
-    discord_webhook: String,
     notify_webhook: String,
-    /// Who posts each family of destination: `agent` | `clash`. The dialog
-    /// renders the choice rather than inferring one from what happens to be
-    /// filled in.
-    chat_transport: String,
-    /// Skill the `agent` transport routes through, when one is named.
-    chat_skill: String,
     /// `[trackers]`: `jira` | `linear` | `none`.
     primary_tracker: String,
     jira_site: String,
     jira_prefixes: String,
-    jira_transport: String,
+    /// How each tool is reached: `agent` | `clash`.
+    jira_via: String,
     jira_skill: String,
     jira_email: String,
-    /// Secrets never reach the frontend: the dialog only needs to know
-    /// whether the `clash` transport is usable, and a token that reaches the
-    /// webview is a token in a devtools inspector.
+    /// Secrets never reach the webview: only whether one is stored.
     jira_token_set: bool,
     linear_workspace: String,
     linear_prefixes: String,
-    linear_transport: String,
+    linear_via: String,
     linear_skill: String,
     linear_key_set: bool,
+    slack_via: String,
+    slack_skill: String,
+    /// A webhook URL is a credential: anyone holding it can post.
+    slack_webhook_set: bool,
+    discord_via: String,
+    discord_skill: String,
+    discord_webhook_set: bool,
 }
 
 fn share_settings(state: &GuiState) -> ShareSettings {
     let cfg = state.config.get();
+    let (j, l, c) = (&cfg.trackers.jira, &cfg.trackers.linear, &cfg.chat);
+    let t = |s: &str| s.trim().to_string();
     ShareSettings {
-        slack_webhook: cfg.workflows.slack_webhook.trim().to_string(),
-        discord_webhook: cfg.workflows.discord_webhook.trim().to_string(),
-        notify_webhook: cfg.workflows.notify_webhook.trim().to_string(),
-        chat_transport: cfg.workflows.chat_transport.trim().to_string(),
-        chat_skill: cfg.workflows.chat_skill.trim().to_string(),
-        primary_tracker: cfg.trackers.primary.trim().to_string(),
-        jira_site: cfg.trackers.jira.site.trim().to_string(),
-        jira_prefixes: cfg.trackers.jira.prefixes.trim().to_string(),
-        jira_transport: cfg.trackers.jira.transport.trim().to_string(),
-        jira_skill: cfg.trackers.jira.skill.trim().to_string(),
-        jira_email: cfg.trackers.jira.email.trim().to_string(),
-        jira_token_set: !cfg.trackers.jira.api_token.trim().is_empty(),
-        linear_workspace: cfg.trackers.linear.workspace.trim().to_string(),
-        linear_prefixes: cfg.trackers.linear.prefixes.trim().to_string(),
-        linear_transport: cfg.trackers.linear.transport.trim().to_string(),
-        linear_skill: cfg.trackers.linear.skill.trim().to_string(),
-        linear_key_set: !cfg.trackers.linear.api_key.trim().is_empty(),
+        notify_webhook: t(&cfg.workflows.notify_webhook),
+        primary_tracker: t(&cfg.trackers.primary),
+        jira_site: t(&j.site),
+        jira_prefixes: t(&j.prefixes),
+        jira_via: t(&j.via),
+        jira_skill: t(&j.skill),
+        jira_email: t(&j.email),
+        jira_token_set: !j.api_token.trim().is_empty(),
+        linear_workspace: t(&l.workspace),
+        linear_prefixes: t(&l.prefixes),
+        linear_via: t(&l.via),
+        linear_skill: t(&l.skill),
+        linear_key_set: !l.api_key.trim().is_empty(),
+        slack_via: t(&c.slack.via),
+        slack_skill: t(&c.slack.skill),
+        slack_webhook_set: !c.slack.webhook.trim().is_empty(),
+        discord_via: t(&c.discord.via),
+        discord_skill: t(&c.discord.skill),
+        discord_webhook_set: !c.discord.webhook.trim().is_empty(),
     }
 }
 
@@ -5197,35 +5200,38 @@ pub(crate) fn get_workflow_share_settings(state: State<'_, GuiState>) -> ShareSe
     share_settings(&state)
 }
 
-/// Patch the share/notify settings (the Settings panel's Workflows group).
-/// Every field is optional — `Some` sets, `None` leaves the current value —
-/// one command for the group, like `set_workflow_item_settings`. Values equal
-/// to the schema default are reset (the key leaves config.toml) rather than
-/// written out.
-// Tauri command parameters map 1:1 onto the frontend's named invoke args, so
-// grouping them into a struct would change the call shape — same reasoning as
-// `start_workflow_review_agent`.
-#[allow(clippy::too_many_arguments)]
-#[tauri::command]
-pub(crate) fn set_workflow_share_settings(
-    state: State<'_, GuiState>,
-    slack_webhook: Option<String>,
-    discord_webhook: Option<String>,
+/// What [`set_workflow_share_settings`] changes: a named field is set, an
+/// absent one keeps its value.
+#[derive(Default, serde::Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub(crate) struct SharePatch {
     notify_webhook: Option<String>,
-    chat_transport: Option<String>,
-    chat_skill: Option<String>,
     primary_tracker: Option<String>,
     jira_site: Option<String>,
     jira_prefixes: Option<String>,
-    jira_transport: Option<String>,
+    jira_via: Option<String>,
     jira_skill: Option<String>,
     jira_email: Option<String>,
     jira_api_token: Option<String>,
     linear_workspace: Option<String>,
     linear_prefixes: Option<String>,
-    linear_transport: Option<String>,
+    linear_via: Option<String>,
     linear_skill: Option<String>,
     linear_api_key: Option<String>,
+    slack_via: Option<String>,
+    slack_skill: Option<String>,
+    slack_webhook: Option<String>,
+    discord_via: Option<String>,
+    discord_skill: Option<String>,
+    discord_webhook: Option<String>,
+}
+
+/// Patch the tracker, chat and notify settings. A value equal to the schema
+/// default is reset (the key leaves config.toml) rather than written out.
+#[tauri::command]
+pub(crate) fn set_workflow_share_settings(
+    state: State<'_, GuiState>,
+    change: SharePatch,
 ) -> Result<ShareSettings, String> {
     use clash::application::trackers;
     let mut sets: Vec<(&str, serde_json::Value)> = Vec::new();
@@ -5236,25 +5242,25 @@ pub(crate) fn set_workflow_share_settings(
         if value.is_empty() {
             resets.push(key);
         } else if !clash::infrastructure::webhook::valid_url(&value) {
-            return Err(format!("Not an http(s) URL: {}", value));
+            return Err("Not an http(s) URL".to_string());
         } else {
             sets.push((key, serde_json::Value::String(value)));
         }
         Ok(())
     };
-    url_setting("workflows.slack_webhook", slack_webhook)?;
-    url_setting("workflows.discord_webhook", discord_webhook)?;
-    // A bare host is accepted and stored with its scheme: the clash transport
-    // posts to it, and the link template is read from it.
+    url_setting("chat.slack.webhook", change.slack_webhook)?;
+    url_setting("chat.discord.webhook", change.discord_webhook)?;
+    // A bare host is accepted and stored with its scheme: clash posts to it,
+    // and the link template is read from it.
     url_setting(
         "trackers.jira.site",
-        jira_site.map(|v| match v.trim() {
+        change.jira_site.map(|v| match v.trim() {
             "" => String::new(),
             t if t.contains("://") => t.to_string(),
             t => format!("https://{}", t),
         }),
     )?;
-    if let Some(ws) = linear_workspace {
+    if let Some(ws) = change.linear_workspace {
         let ws = ws.trim().to_string();
         if ws.is_empty() {
             resets.push("trackers.linear.workspace");
@@ -5276,9 +5282,9 @@ pub(crate) fn set_workflow_share_settings(
             sets.push((key, serde_json::Value::String(joined)));
         }
     };
-    prefix_setting("trackers.jira.prefixes", jira_prefixes);
-    prefix_setting("trackers.linear.prefixes", linear_prefixes);
-    if let Some(primary) = primary_tracker {
+    prefix_setting("trackers.jira.prefixes", change.jira_prefixes);
+    prefix_setting("trackers.linear.prefixes", change.linear_prefixes);
+    if let Some(primary) = change.primary_tracker {
         let primary = primary.trim().to_ascii_lowercase();
         match primary.as_str() {
             "jira" => resets.push("trackers.primary"),
@@ -5297,28 +5303,28 @@ pub(crate) fn set_workflow_share_settings(
             sets.push((key, serde_json::Value::String(value)));
         }
     };
-    text_setting("trackers.jira.email", jira_email);
-    text_setting("trackers.jira.api_token", jira_api_token);
-    text_setting("trackers.jira.skill", jira_skill);
-    text_setting("trackers.linear.api_key", linear_api_key);
-    text_setting("trackers.linear.skill", linear_skill);
-    text_setting("workflows.chat_skill", chat_skill);
-    let mut transport_setting = |key: &'static str, value: Option<String>| -> Result<(), String> {
+    text_setting("trackers.jira.email", change.jira_email);
+    text_setting("trackers.jira.api_token", change.jira_api_token);
+    text_setting("trackers.jira.skill", change.jira_skill);
+    text_setting("trackers.linear.api_key", change.linear_api_key);
+    text_setting("trackers.linear.skill", change.linear_skill);
+    text_setting("chat.slack.skill", change.slack_skill);
+    text_setting("chat.discord.skill", change.discord_skill);
+    let mut via_setting = |key: &'static str, value: Option<String>| -> Result<(), String> {
         let Some(value) = value else { return Ok(()) };
         let value = value.trim().to_ascii_lowercase();
         match value.as_str() {
-            // The default leaves config.toml rather than being written out —
-            // same rule as every other setting in this group.
             "agent" => resets.push(key),
             "clash" => sets.push((key, serde_json::Value::String(value))),
-            other => return Err(format!("Unknown transport '{}'", other)),
+            other => return Err(format!("Unknown value '{}': agent or clash", other)),
         }
         Ok(())
     };
-    transport_setting("trackers.jira.transport", jira_transport)?;
-    transport_setting("trackers.linear.transport", linear_transport)?;
-    transport_setting("workflows.chat_transport", chat_transport)?;
-    if let Some(notify) = notify_webhook {
+    via_setting("trackers.jira.via", change.jira_via)?;
+    via_setting("trackers.linear.via", change.linear_via)?;
+    via_setting("chat.slack.via", change.slack_via)?;
+    via_setting("chat.discord.via", change.discord_via)?;
+    if let Some(notify) = change.notify_webhook {
         let notify = notify.trim().to_ascii_lowercase();
         if !["off", "slack", "discord"].contains(&notify.as_str()) {
             return Err(format!("Unknown notify destination '{}'", notify));
@@ -5454,12 +5460,12 @@ pub(crate) async fn share_workflow_webhook(
     let kind = WebhookKind::parse(&kind).ok_or_else(|| format!("Unknown webhook '{}'", kind))?;
     let cfg = state.config.get();
     let url = match kind {
-        WebhookKind::Slack => cfg.workflows.slack_webhook.clone(),
-        WebhookKind::Discord => cfg.workflows.discord_webhook.clone(),
+        WebhookKind::Slack => cfg.chat.slack.webhook.clone(),
+        WebhookKind::Discord => cfg.chat.discord.webhook.clone(),
     };
     if url.trim().is_empty() {
         return Err(format!(
-            "no {} webhook configured — set it in Settings → Workflows",
+            "no {} webhook configured — set it in Settings → Connections",
             kind.as_str()
         ));
     }
@@ -5491,7 +5497,7 @@ pub(crate) async fn share_workflow_ticket(
             if base.is_empty() || email.trim().is_empty() || token.trim().is_empty() {
                 return Err(
                     "Jira is not configured — set the site, email and API token in Settings → \
-                     Trackers"
+                     Connections"
                         .to_string(),
                 );
             }
@@ -5505,7 +5511,8 @@ pub(crate) async fn share_workflow_ticket(
             let key = cfg.trackers.linear.api_key.clone();
             if key.trim().is_empty() {
                 return Err(
-                    "Linear is not configured — set the API key in Settings → Trackers".to_string(),
+                    "Linear is not configured — set the API key in Settings → Connections"
+                        .to_string(),
                 );
             }
             tauri::async_runtime::spawn_blocking(move || {

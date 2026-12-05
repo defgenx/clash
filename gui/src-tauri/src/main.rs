@@ -23,6 +23,7 @@ use clash::infrastructure::session_refresh;
 use tauri::{Emitter, Manager, State};
 
 mod browser_signins;
+mod connections;
 mod design_mode;
 mod insights;
 mod jev;
@@ -3842,7 +3843,13 @@ fn main() {
             jev::workflow_jev_advise,
             jev::get_jev_settings,
             jev::set_jev_settings,
-            jev::test_jev,
+            connections::connections_status,
+            connections::connection_test,
+            connections::connections_install_hooks,
+            tunnel::ssh_tunnel_info,
+            tunnel::set_ssh_tunnel,
+            tunnel::check_ssh_tunnel,
+            tunnel::ssh_tunnel_setup,
             list_sessions,
             resolve_session_ids,
             open_session,

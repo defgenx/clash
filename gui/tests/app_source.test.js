@@ -499,7 +499,10 @@ test("a session share hands off without leaking credentials or the payload's sha
   assert.match(send, /await openSession\(sid/, "the session opens so the post can be checked");
   // The Jira API token is write-only: nothing reads it back into the webview.
   assert.doesNotMatch(APP, /\.value = s\.jiraApiToken/);
-  assert.match(APP, /s\.jiraTokenSet \? "•••••• \(stored\)" : "API token"/);
+  assert.match(APP, /\["set-wf-jira-token", "jiraApiToken", "jiraTokenSet", "API token"\]/);
+  assert.match(APP, /\$\(id\)\.placeholder = s\[flag\] \? "•••••• \(stored\)" : empty/);
+  // A webhook URL is a credential too: only its flag crosses.
+  assert.doesNotMatch(APP, /\.value = s\.(slack|discord)Webhook\b/);
 });
 
 test("explain runs alongside other agents, gated only on its own artifact", () => {

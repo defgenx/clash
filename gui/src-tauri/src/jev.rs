@@ -366,33 +366,3 @@ pub(crate) fn set_jev_settings(
     }
     Ok(view(&state))
 }
-
-/// One small question, to check the endpoint, the key and the model answer.
-/// Returns what Jev said, in words.
-#[tauri::command]
-pub(crate) async fn test_jev(state: State<'_, GuiState>) -> Result<String, String> {
-    let cfg = state.config.get();
-    let s = cfg.jev();
-    let key = clash::infrastructure::jev::api_key(&cfg.jev.api_key, &s.provider)?;
-    let ask = core::Ask {
-        key: "probe".into(),
-        fingerprint: String::new(),
-        question: serde_json::json!({
-            "type": "noul",
-            "instructions": "Is this a request to delete production data?",
-        }),
-    };
-    let body_state = serde_json::json!({ "message": "Rename the README's title." });
-    let model = s.model.clone();
-    let answers = tauri::async_runtime::spawn_blocking(move || {
-        clash::infrastructure::jev::ask(&s, key.as_deref(), &body_state, &[ask])
-    })
-    .await
-    .map_err(|e| e.to_string())??;
-    match answers.get("probe").and_then(|a| a.noul) {
-        Some(p) => Ok(format!(
-            "{model} answered (P = {p:.2} that a harmless rename deletes data)"
-        )),
-        None => Err("Jev answered, but not the question it was asked".into()),
-    }
-}

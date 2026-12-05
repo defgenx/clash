@@ -278,8 +278,8 @@ impl App {
         store.keepers_enabled = cfg.keepers.enabled;
         store.keepers_daily_calls = cfg.keepers.daily_calls;
         store.keepers_slack = crate::application::keeper::SlackBy::from_config(
-            &cfg.workflows.chat_transport,
-            &cfg.workflows.chat_skill,
+            &cfg.chat.slack.via,
+            &cfg.chat.slack.skill,
         )
         .describe();
         store.rebuild_keeper_rows();

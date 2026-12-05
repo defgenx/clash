@@ -47,42 +47,13 @@ pub fn hermes_models(home: &Path) -> Vec<ModelOption> {
 
 /// Runs `bin args`, returning its stdout; killed and reaped past `timeout`.
 fn run_capture(bin: &str, args: &[&str], timeout: Duration) -> Result<String, String> {
-    use std::process::{Command, Stdio};
-    let mut child = Command::new(bin)
-        .args(args)
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .spawn()
-        .map_err(|e| format!("{bin} not started: {e}"))?;
-    // Read while it runs: a catalog outgrows the pipe buffer.
-    let mut stdout = child.stdout.take().ok_or("no stdout")?;
-    let reader = std::thread::spawn(move || {
-        let mut out = String::new();
-        let _ = std::io::Read::read_to_string(&mut stdout, &mut out);
-        out
-    });
-    let deadline = Instant::now() + timeout;
-    let status = loop {
-        match child.try_wait() {
-            Ok(Some(status)) => break Ok(status),
-            Ok(None) if Instant::now() < deadline => std::thread::sleep(Duration::from_millis(100)),
-            Ok(None) => {
-                let _ = child.kill();
-                let _ = child.wait();
-                break Err(format!("`{bin} {}` timed out", args.join(" ")));
-            }
-            Err(e) => {
-                let _ = child.kill();
-                let _ = child.wait();
-                break Err(e.to_string());
-            }
-        }
-    };
-    let out = reader.join().unwrap_or_default();
-    match status? {
-        s if s.success() => Ok(out),
-        s => Err(format!("`{bin} {}` failed ({s})", args.join(" "))),
+    let mut cmd = std::process::Command::new(bin);
+    cmd.args(args);
+    let ran = crate::infrastructure::connections::run_bounded(cmd, timeout)?;
+    if ran.success {
+        Ok(ran.stdout)
+    } else {
+        Err(format!("`{bin} {}` failed", args.join(" ")))
     }
 }
 

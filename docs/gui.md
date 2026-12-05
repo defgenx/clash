@@ -671,7 +671,7 @@ what it does, and every terminal setting applies live.
 
 | Group | Page | Settings |
 |---|---|---|
-| **clash** | **General** | how links open · check for updates in the background · terminal for the TUI launcher · guided tours (window, workflow item) |
+| **clash** | **General** | how links open · check for updates in the background · terminal for the TUI launcher · setup checklist · guided tours (window, workflow item) |
 | | **Appearance** | theme (13 palettes, below) · sidebar layout (Classic / Rail / Tabbed / Dock / Split / Topbar, [above](#layouts)) · stack views in both sidebars (Rail) · workflow item view (Workbench / Tabs, see [Reading an item](workflows-guide.md#reading-an-item)) |
 | | **Terminal** | text: font family (searchable picker), size, weight, bold weight, line height, letter spacing · cursor: style, unfocused style, bar width, blink · colours: minimum contrast, bold in bright colours · scrolling: scrollback, speed, smooth scroll · mouse and keyboard: copy on select, right-click selects word, ⌥ sends Esc (Meta), notice on bell |
 | | **Folders** | default session directory · workspace · scratches · workflow items |
@@ -680,13 +680,12 @@ what it does, and every terminal setting applies live.
 | | **Claude Code** | `claude` binary · workflow models: lead, subagents, review sizing, small review lead, large review subagents · experimental: agent teams ([Teams](#teams)) |
 | | **OMP** | OMP binary · lead model · subagent model |
 | | **Hermes** | Hermes binary (clash enables its status plugin at startup; a note with the `hermes plugins enable clash-status` command appears only if that failed or you disabled the plugin) · lead model (its subagents follow Hermes's own `delegation.model`) |
-| **Automation** | **Workflows** | workflow agent (ask / Claude Code / OMP / Hermes) · next-step assist (suggest / autopilot / off) · explanation detail · subagents (let the agent delegate to subagents / one agent; not agent teams) · PR skill · forge · PR stacking · skills you edited |
+| **Automation** | **Workflows** | workflow agent (ask / Claude Code / OMP / Hermes) · next-step assist (suggest / autopilot / off) · explanation detail · subagents (let the agent delegate to subagents / one agent; not agent teams) · PR stacking · skills you edited |
 | | **Keepers** | use keepers · calls a day · sleep when idle for · your keepers — [keepers.md](keepers.md) |
 | | **Teams** | whether agent teams are on · the team presets, with their install state — [teams.md](teams.md#settings) |
 | | **Insights** | use Insights · look back (3–60 days) · analyze automatically (every N days, or only when you ask) · folders left out · the agent that writes the suggestions — [insights.md](insights.md#settings) |
-| | **Decisions** | Jev: provider, endpoint, API key, model, confidence, what it may do, a connection test — [workflows.md](workflows.md#jev) |
-| **Connections** | **Trackers** | primary tracker · Jira (site, key prefixes, who posts: agent / clash, skill, email, API token) · Linear (workspace, key prefixes, who posts, skill, API key) |
-| | **Slack & Discord** | who posts (agent / clash) · chat skill · Slack and Discord webhooks |
+| | **Decisions** | Jev: on/off, model, confidence, what it may do (its endpoint and key are under Connections › Models) — [workflows.md](workflows.md#jev) |
+| **Connections** | **Connections** | everything clash talks to, each with its state, a Test and its settings — [below](#connections) |
 | | **Remote access** | serve the phone page · listen address with this Mac's addresses one click each · allow actions from paired devices (confirmed) · let them type (confirmed) · from anywhere: ngrok run by clash (confirmed; found binary and version, static domain, write-only authtoken, binary path, live status with Retry) · public address for a tunnel you run yourself · devices at most · pair a new device by 6-digit code · paired devices with rename / unlink / unlink all · wrong pairing codes: devices blocked for an hour after three, with unlock / block for good — [remote.md](remote.md) |
 
 **Search** (the box at the top, focused when the window opens) matches every row's
@@ -727,6 +726,58 @@ checks both lists match.
 The **font picker** lists the installed families, each previewed in its own
 face and tagged *mono* or *proportional*. *Monospace only* is on by default, and
 *Custom…* takes a full CSS font stack.
+
+### Connections
+
+**Settings → Connections** is the one place for everything outside clash: a
+card per tool, grouped as Agents, Code hosting, Tickets, Chat, Models, Reach
+this clash, and Agent hooks & tools.
+
+- **Each card says where it stands**: *Not set up*, *Set up* (nothing has
+  checked it), *Working* or *Needs attention*, with one sentence on what is
+  the case and one on what to do. A card that needs you opens by itself; the
+  line at the top counts them, and **Test all** runs every check that posts
+  nothing.
+- **Test is real and cheap.** GitHub: `gh auth status`. Jira and Linear by
+  clash itself: one read of your own account. Through the agent: whether
+  Claude Code has a matching MCP server and whether it connects
+  (`claude mcp list`, also the **Check** on *Claude Code's MCP servers*).
+  Jev: its probe. A Slack or Discord webhook has no read-only call, so *Test*
+  checks the URL's shape only and **Send a test message…** posts for real,
+  after asking.
+- **How a tool is reached is one choice**, the same words everywhere:
+  *Through the agent* (a session posts, with its own tools or a skill you
+  name; nothing to store) or *By clash itself* (an API key or a webhook;
+  works with nobody watching). It is set once per tool (`via` in
+  `config.toml`) and used by ↗ Share, keepers and announcements. Only the
+  fields of the chosen way show.
+- **Setup steps are on the card** until it works, with each command one
+  click from the clipboard.
+- **Advanced** folds the rest of a tool's options (key prefixes, binary
+  paths, ports). Every option is a `config.toml` key; search finds them all,
+  folded or not.
+- **Secrets are write-only**: a token, key or webhook field shows only that
+  one is stored.
+
+The same rows feed the hints elsewhere: the keeper editor lists the
+connections a keeper's wakes and answers need, the share dialog the ones its
+destinations rest on, each with its state and a button that opens its card.
+`clash connections` prints the list in a terminal.
+
+The pure model is `application::connections` (rows from facts) and
+`gui/dist/connections.js` (what the page shows); the checks are
+`infrastructure::connections`, each bounded by a timeout and run off the
+async workers.
+
+### First launch
+
+On a first launch — and after an update when something clash needs is
+missing — a **Set up clash** checklist comes before the guided tour: the
+agent, `gh` and the status hooks under *Needed*, the other agents, trackers,
+chat and the remote page under *Optional*, each with its state and one
+button (Test, Install, Set up…). It can be skipped, and reopened from
+Settings → General or the Connections page. Whether it was shown is the
+top-level `setup.seen` of `gui-state.json`, like the tours.
 
 ## Updates
 

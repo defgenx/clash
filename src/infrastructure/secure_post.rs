@@ -1,4 +1,4 @@
-//! One hardened HTTPS POST for the tracker clients (`jira`, `linear`).
+//! One hardened HTTPS call for the tracker clients (`jira`, `linear`).
 //!
 //! `curl` with stdin closed, a hard timeout and `--fail-with-body`, the
 //! `infrastructure::webhook` approach. The body and the credentials travel
@@ -43,23 +43,40 @@ pub fn post_json(
     config_file: &std::path::Path,
     label: &str,
 ) -> Result<String, String> {
-    let mut child = Command::new("curl")
-        .arg("-sS")
-        .arg("--max-time")
-        .arg(SEND_TIMEOUT.as_secs().to_string())
-        .arg("--fail-with-body")
-        .arg("-K")
-        .arg(config_file)
-        .arg("-X")
+    let mut cmd = curl(config_file);
+    cmd.arg("-X")
         .arg("POST")
         .arg("-H")
         .arg("Content-Type: application/json")
         .arg("--data")
         .arg(format!("@{}", body_file.display()))
-        .arg(url)
+        .arg(url);
+    finish(cmd, label, "POST")
+}
+
+/// GET `url` with the credentials in `config_file`. Returns the response body.
+pub fn get_json(url: &str, config_file: &std::path::Path, label: &str) -> Result<String, String> {
+    let mut cmd = curl(config_file);
+    cmd.arg("-H").arg("Accept: application/json").arg(url);
+    finish(cmd, label, "GET")
+}
+
+fn curl(config_file: &std::path::Path) -> Command {
+    let mut cmd = Command::new("curl");
+    cmd.arg("-sS")
+        .arg("--max-time")
+        .arg(SEND_TIMEOUT.as_secs().to_string())
+        .arg("--fail-with-body")
+        .arg("-K")
+        .arg(config_file)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
+        .stderr(Stdio::piped());
+    cmd
+}
+
+fn finish(mut cmd: Command, label: &str, verb: &str) -> Result<String, String> {
+    let mut child = cmd
         .spawn()
         .map_err(|e| format!("could not run curl: {}", e))?;
 
@@ -83,6 +100,6 @@ pub fn post_json(
             .chars()
             .take(300)
             .collect();
-        Err(format!("{} POST failed: {}", label, detail))
+        Err(format!("{} {} failed: {}", label, verb, detail))
     }
 }

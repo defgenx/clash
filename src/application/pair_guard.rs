@@ -361,6 +361,27 @@ mod tests {
         assert_eq!(caller_ip(None, Some("203.0.113.4")), "");
     }
 
+    /// The own-server tunnel: `ssh -R` delivers every request from loopback,
+    /// behind a proxy on the server that appends the address it saw.
+    #[test]
+    fn behind_the_ssh_tunnel_each_device_keeps_its_own_address() {
+        let lo: IpAddr = "::1".parse().unwrap();
+        assert_eq!(caller_ip(Some(lo), Some("198.51.100.7")), "198.51.100.7");
+        assert_eq!(
+            caller_ip(Some(lo), Some("198.51.100.8")),
+            "198.51.100.8",
+            "two devices are two callers"
+        );
+        // A header the device sent itself comes first, and is not believed.
+        assert_eq!(
+            caller_ip(Some(lo), Some("127.0.0.1, 10.0.0.1, 198.51.100.7")),
+            "198.51.100.7"
+        );
+        // A proxy that forwards no address makes every device one caller:
+        // three wrong codes then block them all, never none.
+        assert_eq!(caller_ip(Some(lo), None), "::1");
+    }
+
     #[test]
     fn page_ids_and_arp_answers_are_checked() {
         assert_eq!(clean_device_id(" 0f3a-9c21-77 "), "0f3a-9c21-77");

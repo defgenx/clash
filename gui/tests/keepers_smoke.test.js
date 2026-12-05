@@ -81,6 +81,8 @@ function sandboxFor(views, calls) {
     uiAlert: () => {},
     flashToast: () => {},
     copyText: () => {},
+    keeperConnNeeds: (wakes, report) => (sandbox.connNeeds = { wakes, report }, ["slack"]),
+    connHintsEl: (ids) => (sandbox.connHints = ids, null),
     openKeepersTab: () => {},
     openKeeperTab: () => {},
     openSession: (sid) => (sandbox.opened = sid),
@@ -256,6 +258,9 @@ test("the editor offers only the agent's choices and every kind of wake row", as
   assert.ok(t.some((x) => x.startsWith("Fires when someone comments")), "a wake kind explains itself");
   assert.ok(t.filter((x) => x === "Runs").length >= 7, "every wake has a skill picker");
   assert.ok(t.includes("Calls run the skill"), "the keeper's own calls can run a skill");
+  // The wakes say which connections they rest on, from the drafts being edited.
+  assert.ok(Array.isArray(sb.connNeeds.wakes), "the editor asks what its wakes need");
+  assert.deepEqual(sb.connHints, ["slack"]);
 });
 
 test("the editor says who may call a keeper and what it may do to sessions", async () => {

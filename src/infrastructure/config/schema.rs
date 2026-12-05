@@ -202,8 +202,10 @@ const THEMES: &[&str] = &[
 /// The current config schema version. Bumped whenever a key moves or changes
 /// meaning; [`super::migrate::migrate_document`] upgrades older documents in
 /// place. v1 was the flat, un-namespaced file (5 keys, no sections); v2 kept
-/// Jira under `[workflows]`, v3 moved it into `[trackers.jira]`.
-pub const SCHEMA_VERSION: i64 = 3;
+/// Jira under `[workflows]`, v3 moved it into `[trackers.jira]`; v4 gave Slack
+/// and Discord their own `[chat.*]` tables and named every "who reaches it"
+/// key `via`.
+pub const SCHEMA_VERSION: i64 = 4;
 
 /// Every configurable property, in the order `--defaults` emits them.
 pub const PROPS: &[Prop] = &[
@@ -398,18 +400,21 @@ pub const PROPS: &[Prop] = &[
         "remote.public_url",
         Kind::Str,
         Val::Str(""),
-        "The address devices reach this clash at when it is not `remote.bind` — a tunnel or \
-         reverse proxy in front of it (`tailscale serve`, ngrok): `https://host[/path]`. The \
-         pairing QR code and address show it. Empty uses the bind address. See docs/remote.md.",
+        "The address devices reach this clash at when it is not `remote.bind`: \
+         `https://host[/path]`, for a tunnel or reverse proxy in front of it (`tailscale \
+         serve`, your own server with `remote.tunnel = \"ssh\"`). The pairing QR code and \
+         address show it. Empty uses the bind address. See docs/remote.md.",
     ),
     Prop::new(
         "remote.tunnel",
-        Kind::Enum(&["off", "ngrok"]),
+        Kind::Enum(&["off", "ngrok", "ssh"]),
         Val::Str("off"),
-        "Reach this clash from anywhere: `ngrok` makes clash run ngrok itself while the remote \
-         server is on, and use its address for pairing (it wins over `remote.public_url`). \
-         The page is then public on the internet, behind the pairing code and device tokens. \
-         See docs/remote.md.",
+        "Reach this clash from anywhere, through a tunnel clash runs itself while the remote \
+         server is on. `ngrok` runs ngrok and pairs over its address (it wins over \
+         `remote.public_url`). `ssh` runs `ssh -R` to your own server (`remote.ssh_host`), \
+         where a reverse proxy serves `remote.public_url`. Either way the page is public on \
+         the internet, behind the pairing code and device tokens. `off` runs no tunnel. See \
+         docs/remote.md.",
     ),
     Prop::new(
         "remote.ngrok_domain",
@@ -432,6 +437,46 @@ pub const PROPS: &[Prop] = &[
         Kind::Str,
         Val::Str(""),
         "The ngrok binary. Empty finds it on PATH, then in /opt/homebrew/bin and /usr/local/bin.",
+    ),
+    Prop::new(
+        "remote.ssh_host",
+        Kind::Str,
+        Val::Str(""),
+        "The server `remote.tunnel = \"ssh\"` connects to: an ssh destination (`user@host`) \
+         or a `~/.ssh/config` alias. clash uses your ssh keys and config and stores none. \
+         Empty: the ssh tunnel cannot start.",
+    ),
+    Prop::new(
+        "remote.ssh_remote_port",
+        Kind::Int {
+            min: 1024,
+            max: 65535,
+        },
+        Val::Int(7878),
+        "The port the ssh tunnel opens on the server's loopback (`127.0.0.1:<port>`), which \
+         your reverse proxy forwards to.",
+    ),
+    Prop::new(
+        "remote.ssh_setup",
+        Kind::Enum(&["auto", "manual"]),
+        Val::Str("auto"),
+        "Who sets up the server side of the ssh tunnel. `auto`: \"Set up my server\" runs \
+         a script there over ssh (Caddy in Docker, in `~/clash-tunnel/`). `manual`: clash \
+         runs nothing on the server and shows the files and commands to copy.",
+    ),
+    Prop::new(
+        "remote.ssh_email",
+        Kind::Str,
+        Val::Str(""),
+        "Email for certificate notices, written into the server's Caddyfile by \"Set up my \
+         server\" and sent to Let's Encrypt from there. Empty: no address is given and \
+         expiry notices are not sent.",
+    ),
+    Prop::new(
+        "remote.ssh_path",
+        Kind::Str,
+        Val::Str(""),
+        "The ssh binary. Empty finds it on PATH, then in /usr/bin.",
     ),
     // ── [jev] ───────────────────────────────────────────────────────
     // TypeSafe's decision model in the workflows (application::jev). Off by
@@ -731,46 +776,13 @@ pub const PROPS: &[Prop] = &[
          ⚙ Settings tab. GitHub only.",
     ),
     Prop::new(
-        "workflows.slack_webhook",
-        Kind::Str,
-        Val::Str(""),
-        "Slack incoming-webhook URL used by workflow sharing and notifications. Empty disables \
-         the Slack destination. Nothing is ever sent without an explicit action or the \
-         notify_webhook opt-in.",
-    ),
-    Prop::new(
-        "workflows.discord_webhook",
-        Kind::Str,
-        Val::Str(""),
-        "Discord webhook URL used by workflow sharing and notifications. Empty disables the \
-         Discord destination. Nothing is ever sent without an explicit action or the \
-         notify_webhook opt-in.",
-    ),
-    Prop::new(
         "workflows.notify_webhook",
         Kind::Enum(&["off", "slack", "discord"]),
         Val::Str("off"),
         "Announce workflow items that park at a decision state (plan review, diff review, PR \
-         draft) on the configured webhook. Only agent-driven transitions post — never your own \
-         clicks.",
-    ),
-    Prop::new(
-        "workflows.chat_transport",
-        Kind::Enum(&["agent", "clash"]),
-        Val::Str("agent"),
-        "Who posts a share to Slack or Discord — same two values as `trackers.jira.transport`, with \
-         `chat_skill` and the webhook URLs as their respective settings. Decision \
-         notifications are not affected: they always use the webhook, because they fire \
-         without a human present and a notification you have to go read in a session is not a \
-         notification.",
-    ),
-    Prop::new(
-        "workflows.chat_skill",
-        Kind::Str,
-        Val::Str(""),
-        "Skill the `agent` chat transport routes through, for the Slack and Discord \
-         destinations. Same shape as `trackers.jira.skill`, including the fallback to the session's own \
-         tooling. Ignored when `chat_transport` is `clash`.",
+         draft) on that chat's webhook (`chat.slack.webhook` / `chat.discord.webhook`), \
+         whatever its `via`: nobody is there to run a session. Only agent-driven transitions \
+         post, never your own clicks. `off` announces nothing.",
     ),
     // ── [trackers] ──────────────────────────────────────────────────
     // Ticket systems: where the keys agents write link to, and where a share
@@ -799,36 +811,35 @@ pub const PROPS: &[Prop] = &[
          configured too. Keys with an unlisted prefix go to `trackers.primary`.",
     ),
     Prop::new(
-        "trackers.jira.transport",
+        "trackers.jira.via",
         Kind::Enum(&["agent", "clash"]),
         Val::Str("agent"),
-        "Who posts a share to Jira. `agent` (the default) launches a Claude Code session — \
-         through `trackers.jira.skill` when one is named, otherwise using whatever tooling that \
-         session has connected (an MCP server for Jira, say). `clash` posts the comment itself \
-         over HTTPS with the site, `trackers.jira.email` and `trackers.jira.api_token`. A \
-         choice, not a fallback: which system talks to your tracker is not inferred from \
-         whether a token happens to be filled in.",
+        "How Jira is reached, for everything that posts to it (a share, a keeper's reply). \
+         `agent`: a session posts, with `trackers.jira.skill` when one is named, else the \
+         Jira tools it has (an MCP server). `clash`: clash posts over HTTPS with the site, \
+         `trackers.jira.email` and `trackers.jira.api_token`. A choice, never a fallback.",
     ),
     Prop::new(
         "trackers.jira.skill",
         Kind::Str,
         Val::Str(""),
-        "Skill the `agent` Jira transport routes through. Empty means no skill is named and \
-         the session uses whatever tooling it has connected; a named skill that is not \
-         installed falls back to the same tooling. Ignored when the transport is `clash`.",
+        "Skill a session posts to Jira with (`via = agent`). Empty: the session's own Jira \
+         tools; a named skill that is not installed falls back to them too.",
     ),
     Prop::new(
         "trackers.jira.email",
         Kind::Str,
         Val::Str(""),
-        "Jira account email paired with the API token, for the `clash` transport.",
+        "Jira account email the API token belongs to (`via = clash`). Empty: clash cannot \
+         post to Jira itself.",
     ),
     Prop::new(
         "trackers.jira.api_token",
         Kind::Str,
         Val::Str(""),
-        "Jira API token (id.atlassian.com → Security → API tokens) for the `clash` transport. \
-         Stored in config.toml like the webhook URLs.",
+        "Jira API token (id.atlassian.com → Security → API tokens), for `via = clash`. \
+         Stored in config.toml (0600), never shown again. Empty: clash cannot post to Jira \
+         itself.",
     ),
     Prop::new(
         "trackers.linear.workspace",
@@ -846,26 +857,76 @@ pub const PROPS: &[Prop] = &[
          tracker is configured too. Keys with an unlisted prefix go to `trackers.primary`.",
     ),
     Prop::new(
-        "trackers.linear.transport",
+        "trackers.linear.via",
         Kind::Enum(&["agent", "clash"]),
         Val::Str("agent"),
-        "Who posts a share to Linear: `agent` (a Claude Code session, through \
-         `trackers.linear.skill` or the Linear tools it has connected) or `clash` (clash \
-         posts the comment through Linear's API with `trackers.linear.api_key`).",
+        "How Linear is reached. `agent`: a session posts, with `trackers.linear.skill` or \
+         the Linear tools it has. `clash`: clash posts through Linear's API with \
+         `trackers.linear.api_key`. A choice, never a fallback.",
     ),
     Prop::new(
         "trackers.linear.skill",
         Kind::Str,
         Val::Str(""),
-        "Skill the `agent` Linear transport routes through. Same shape as \
-         `trackers.jira.skill`. Ignored when the transport is `clash`.",
+        "Skill a session posts to Linear with (`via = agent`). Empty: the session's own \
+         Linear tools.",
     ),
     Prop::new(
         "trackers.linear.api_key",
         Kind::Str,
         Val::Str(""),
-        "Linear personal API key (Settings → Security & access → Personal API keys) for the \
-         `clash` transport. Stored in config.toml like the webhook URLs.",
+        "Linear personal API key (Settings → Security & access → Personal API keys), for \
+         `via = clash`. Stored in config.toml (0600), never shown again. Empty: clash cannot \
+         post to Linear itself.",
+    ),
+    // ── [chat] ──────────────────────────────────────────────────────
+    // Slack and Discord, one table each, the trackers' shape: `via` says who
+    // posts. Read by sharing, keepers and decision announcements alike.
+    Prop::new(
+        "chat.slack.via",
+        Kind::Enum(&["agent", "clash"]),
+        Val::Str("agent"),
+        "How Slack is reached, for a share and a keeper's replies. `agent`: a session \
+         posts, with `chat.slack.skill` or the Slack tools it has (an MCP server). `clash`: \
+         clash posts to `chat.slack.webhook`. A choice, never a fallback.",
+    ),
+    Prop::new(
+        "chat.slack.skill",
+        Kind::Str,
+        Val::Str(""),
+        "Skill a session posts to Slack with (`via = agent`). Empty: the session's own \
+         Slack tools.",
+    ),
+    Prop::new(
+        "chat.slack.webhook",
+        Kind::Str,
+        Val::Str(""),
+        "Slack incoming-webhook URL: where clash posts (`via = clash`) and where \
+         `workflows.notify_webhook = slack` announces. Empty: clash cannot post to Slack \
+         itself. Nothing is sent without a click or that opt-in.",
+    ),
+    Prop::new(
+        "chat.discord.via",
+        Kind::Enum(&["agent", "clash"]),
+        Val::Str("agent"),
+        "How Discord is reached, for a share. `agent`: a session posts, with \
+         `chat.discord.skill` or the Discord tools it has. `clash`: clash posts to \
+         `chat.discord.webhook`. A choice, never a fallback.",
+    ),
+    Prop::new(
+        "chat.discord.skill",
+        Kind::Str,
+        Val::Str(""),
+        "Skill a session posts to Discord with (`via = agent`). Empty: the session's own \
+         Discord tools.",
+    ),
+    Prop::new(
+        "chat.discord.webhook",
+        Kind::Str,
+        Val::Str(""),
+        "Discord webhook URL: where clash posts (`via = clash`) and where \
+         `workflows.notify_webhook = discord` announces. Empty: clash cannot post to \
+         Discord itself. Nothing is sent without a click or that opt-in.",
     ),
     // ── [appearance] — GUI-local ────────────────────────────────────
     Prop::new(

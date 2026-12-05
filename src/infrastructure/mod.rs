@@ -8,6 +8,8 @@ pub mod app;
 pub mod browser_signins;
 pub mod clipboard;
 pub mod config;
+/// What `application::connections` judges, and each connection's check.
+pub mod connections;
 pub mod daemon;
 pub mod detached;
 /// Terminal file drops are stored only by the GUI (lib crate) — same
@@ -81,6 +83,9 @@ pub mod session_refresh;
 #[allow(dead_code)]
 pub mod skill_catalog;
 pub mod skills;
+/// Same allowance as `ngrok`: the own-server tunnel is run by the GUI.
+#[allow(dead_code)]
+pub mod ssh_tunnel;
 /// Deleting presets and reading Claude Code's settings for the Settings row
 /// are the GUI's — same allowance as `gh`/`forge`.
 #[allow(dead_code)]

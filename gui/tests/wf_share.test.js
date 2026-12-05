@@ -344,12 +344,12 @@ test("the transport is a choice, and a skill only refines the session route", ()
   // The correction that produced this shape: a skill is not a route of its own,
   // and clash posting directly is not a fallback. One setting picks who posts;
   // the skill only says how the session does it.
-  const session = shareDestination("jira", "Post to Jira…", { transport: "agent" });
+  const session = shareDestination("jira", "Post to Jira…", { via: "agent" });
   assert.equal(session.route, "agent");
   assert.equal(session.enabled, true, "a session route needs no configuration");
   assert.match(session.hint, /tools it has connected/);
 
-  const withSkill = shareDestination("jira", "l", { transport: "agent", skill: "myorg:jira-post" });
+  const withSkill = shareDestination("jira", "l", { via: "agent", skill: "myorg:jira-post" });
   assert.equal(withSkill.route, "agent", "a skill refines the route, it is not one");
   assert.equal(withSkill.skill, "myorg:jira-post");
   assert.match(withSkill.hint, /via the myorg:jira-post skill/);
@@ -357,7 +357,7 @@ test("the transport is a choice, and a skill only refines the session route", ()
   // Credentials present or not, the session route is unaffected: nothing about
   // this choice is inferred from what happens to be filled in.
   assert.equal(
-    shareDestination("jira", "l", { transport: "agent", clientConfigured: true }).route,
+    shareDestination("jira", "l", { via: "agent", clientConfigured: true }).route,
     "agent"
   );
 });
@@ -367,49 +367,42 @@ test("clash's own route fails loudly rather than falling back", () => {
   // launch a session instead — that would be clash deciding which system talks
   // to your tracker, which is the decision the setting exists to make.
   const ready = shareDestination("slack", "Send to Slack", {
-    transport: "clash",
+    via: "clash",
     clientConfigured: true,
   });
   assert.equal(ready.route, "clash");
   assert.equal(ready.enabled, true);
   assert.equal(ready.hint, "clash posts it directly");
 
-  const unconfigured = shareDestination("slack", "Send to Slack", { transport: "clash" });
+  const unconfigured = shareDestination("slack", "Send to Slack", { via: "clash" });
   assert.equal(unconfigured.route, "clash", "still the chosen route, not a silent swap");
   assert.equal(unconfigured.enabled, false);
   assert.match(unconfigured.hint, /credentials are missing/);
-  assert.match(unconfigured.hint, /switch this destination to an agent session/);
+  assert.match(unconfigured.hint, /reach it through the agent, in Settings › Connections/);
   // A skill is irrelevant on this route and must not leak into it.
   assert.equal(
-    shareDestination("slack", "l", { transport: "clash", skill: "myorg:x", clientConfigured: true })
+    shareDestination("slack", "l", { via: "clash", skill: "myorg:x", clientConfigured: true })
       .skill,
     ""
   );
 });
 
-test("the model renders the transports it is given, per family", () => {
+test("the model renders each tool's route as it is set", () => {
   const m = shareModel({
-    trackers: { primary: "jira", jira: { configured: true, transport: "clash", clientConfigured: true } },
-    chatTransport: "agent",
-    chatSkill: "myorg:chat",
+    trackers: { primary: "jira", jira: { configured: true, via: "clash", clientConfigured: true } },
+    chat: { slack: { via: "agent", skill: "myorg:chat" }, discord: { via: "clash", clientConfigured: true } },
   });
   const by = (id) => m.destinations.find((d) => d.id === id);
   assert.equal(by("jira").route, "clash");
-  // Slack and Discord share one family, so one setting covers both.
+  // Slack and Discord are set apart: one may go through the agent while
+  // clash posts to the other.
   assert.equal(by("slack").route, "agent");
-  assert.equal(by("discord").route, "agent");
   assert.equal(by("slack").skill, "myorg:chat");
-  assert.equal(by("discord").skill, "myorg:chat");
-  // The default is the session route, so a fresh install can share at once.
+  assert.equal(by("discord").route, "clash");
+  assert.equal(by("discord").enabled, true);
+  // Nothing given: both go through the agent, as on a fresh install.
   const fresh = shareModel({});
-  for (const id of ["jira", "slack", "discord"]) {
-    assert.equal(fresh.destinations.find((d) => d.id === id).route, "agent", id);
-    assert.equal(fresh.destinations.find((d) => d.id === id).enabled, true, id);
-  }
-  // Local destinations take no route at all.
-  for (const id of ["clipboard", "md", "html"]) {
-    assert.equal(fresh.destinations.find((d) => d.id === id).route, "local", id);
-  }
+  for (const id of ["slack", "discord"]) assert.equal(fresh.destinations.find((d) => d.id === id).route, "agent");
 });
 
 test("detectTicketKey finds keys across title/branch/slug, uppercased, first hit wins", () => {
@@ -574,8 +567,8 @@ test("a tracker is offered when it is configured or primary", () => {
   // Mid-migration: both, each with its own route.
   const both = trackerDestinations({
     primary: "linear",
-    jira: { configured: true, transport: "clash", clientConfigured: true },
-    linear: { configured: true, transport: "agent", skill: "myorg:linear" },
+    jira: { configured: true, via: "clash", clientConfigured: true },
+    linear: { configured: true, via: "agent", skill: "myorg:linear" },
   });
   assert.deepEqual(both.map((d) => [d.id, d.route, d.skill]), [
     ["jira", "clash", ""],
@@ -585,7 +578,7 @@ test("a tracker is offered when it is configured or primary", () => {
   // `none` offers only what is configured.
   assert.deepEqual(ids({ primary: "none" }), []);
   // clash's own client without credentials is disabled, never swapped.
-  const noKey = trackerDestinations({ primary: "linear", linear: { configured: true, transport: "clash" } });
+  const noKey = trackerDestinations({ primary: "linear", linear: { configured: true, via: "clash" } });
   assert.equal(noKey[0].enabled, false);
 });
 

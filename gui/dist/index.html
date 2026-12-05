@@ -250,6 +250,9 @@
             <div class="settings-set">
               <div class="settings-group">Help</div>
               <div class="settings-card">
+                <div class="setting-row inline"><span class="setting-label">Setup checklist</span><span class="setting-hint">What clash needs to work, and whether each part does.</span>
+                  <span class="setting-actions"><button id="setup-checklist-btn" class="act-btn" type="button">Open…</button></span>
+                </div>
                 <div class="setting-row inline"><span class="setting-label">Guided tours</span><span class="setting-hint">A walk through the window, or through an open workflow item.</span>
                   <span class="setting-actions">
                     <button id="tour-guide-btn" class="act-btn" type="button">Window tour</button>
@@ -435,7 +438,7 @@
             <div class="settings-set">
               <div class="settings-group">In a channel</div>
               <div class="settings-card">
-                <label class="setting-row inline" data-key="workflows.notify_webhook"><span class="setting-label">Announce decisions</span><span class="setting-hint">Post when an agent parks a workflow item for your review.</span>
+                <label class="setting-row inline" data-key="workflows.notify_webhook"><span class="setting-label">Announce decisions</span><span class="setting-hint">Post when an agent parks an item for your review, through that webhook (Connections › Chat).</span>
                   <select id="set-wf-notify-webhook">
                     <option value="off">Off</option>
                     <option value="slack">Slack</option>
@@ -443,7 +446,7 @@
                   </select>
                 </label>
               </div>
-              <p class="settings-note">Always the webhook from <a class="settings-link" data-open="chat" href="#">Slack &amp; Discord</a>, never an agent session, and never for your own clicks.</p>
+              <p class="settings-note">Always the webhook from <a class="settings-link" data-open="chat.slack.webhook" href="#">Connections › Chat</a>, never an agent session, and never for your own clicks.</p>
             </div>
           </section>
           <section class="settings-tab" data-tab="sessions" data-label="Sessions" data-group="Agents" data-icon="rows" data-about="Defaults for the sessions and terminals you start, and the session list.">
@@ -602,17 +605,8 @@
             </div>
             <div class="settings-set">
               <div class="settings-group">Pull requests</div>
+              <p class="settings-note">Where pull requests live and the skill agents open them with are under <a class="settings-link" data-open="workflows.pr_skill" href="#">Connections › Code hosting</a>.</p>
               <div class="settings-card">
-                <label class="setting-row" data-key="workflows.pr_skill"><span class="setting-label">PR skill</span><span class="setting-hint">The skill agents open pull requests with. “none” uses gh directly.</span>
-                  <input id="set-wf-pr-skill" type="text" placeholder="myorg:github-pr" autocomplete="off" spellcheck="false" />
-                </label>
-                <label class="setting-row inline" data-key="workflows.forge"><span class="setting-label">Forge</span><span class="setting-hint">Where pull requests live. None hides every PR feature.</span>
-                  <select id="set-wf-forge">
-                    <option value="auto">Auto-detect</option>
-                    <option value="github">GitHub</option>
-                    <option value="none">None</option>
-                  </select>
-                </label>
                 <label class="setting-row inline" data-key="workflows.pr_stacking"><span class="setting-label">PR stacking</span><span class="setting-hint">GitHub only: order pull requests that build on each other.</span>
                   <select id="set-wf-pr-stacking">
                     <option value="off">Off</option>
@@ -696,19 +690,7 @@
             <div class="settings-set">
               <div class="settings-group">Jev</div>
               <div class="settings-card">
-                <label class="setting-check" data-key="jev.enabled"><span class="setting-label">Use Jev in workflows</span><span class="setting-hint">Sends excerpts of each item, under 24 KB, to the endpoint below.</span><input id="set-jev-enabled" type="checkbox" /></label>
-                <label class="setting-row inline" data-key="jev.provider"><span class="setting-label">Provider</span><span class="setting-hint">OpenRouter, or any endpoint speaking the same API.</span>
-                  <select id="set-jev-provider">
-                    <option value="openrouter">OpenRouter</option>
-                    <option value="custom">Custom endpoint</option>
-                  </select>
-                </label>
-                <label class="setting-row" id="set-jev-url-row" data-key="jev.base_url"><span class="setting-label">Endpoint URL</span><span class="setting-hint">Empty uses OpenRouter's. Required for a custom endpoint.</span>
-                  <input id="set-jev-base-url" type="text" placeholder="https://openrouter.ai/api/alpha/decisions" autocomplete="off" spellcheck="false" />
-                </label>
-                <label class="setting-row" data-key="jev.api_key"><span class="setting-label">API key</span><span class="setting-hint">Stored in config.toml and never shown again. Empty looks for one.</span>
-                  <input id="set-jev-key" type="password" placeholder="not set" autocomplete="off" spellcheck="false" />
-                </label>
+                <label class="setting-check" data-key="jev.enabled"><span class="setting-label">Use Jev in workflows</span><span class="setting-hint">Sends excerpts of each item, under 24 KB, to its endpoint.</span><input id="set-jev-enabled" type="checkbox" /></label>
                 <label class="setting-row" data-key="jev.model"><span class="setting-label">Model</span><span class="setting-hint">Pinned, because confidence levels differ per model.</span>
                   <input id="set-jev-model" type="text" placeholder="typesafe/jev-1.14" autocomplete="off" spellcheck="false" />
                 </label>
@@ -716,6 +698,7 @@
                   <input id="set-jev-threshold" type="number" min="0.5" max="0.99" step="0.01" />
                 </label>
               </div>
+              <p class="settings-note">Its API key and endpoint, and whether they answer, are under <a class="settings-link" data-open="jev.api_key" href="#">Connections › Models</a>.</p>
             </div>
             <div class="settings-set">
               <div class="settings-group">What Jev does</div>
@@ -724,17 +707,115 @@
                 <label class="setting-check" data-key="jev.apply_veto"><span class="setting-label">Hold back automatic applies</span><span class="setting-hint">When Jev judges a review round not worth a change round.</span><input id="set-jev-veto" type="checkbox" /></label>
                 <label class="setting-check" data-key="jev.decisions"><span class="setting-label">Suggest answers to open decisions</span><span class="setting-hint">Shown on the decision, used only when you take them.</span><input id="set-jev-decisions" type="checkbox" /></label>
                 <label class="setting-check" data-key="jev.review_depth"><span class="setting-label">Deeper reviews for risky changes</span><span class="setting-hint">Makes the suggested review deep when the change looks risky.</span><input id="set-jev-depth" type="checkbox" /></label>
-                <div class="setting-row inline"><span class="setting-label">Connection</span><span class="setting-hint setting-test-status" id="set-jev-status">Asks the endpoint one small question with these settings.</span>
-                  <span class="setting-actions"><button id="set-jev-test" class="act-btn" type="button">Test connection</button></span>
-                </div>
               </div>
             </div>
           </section>
-          <section class="settings-tab" data-tab="trackers" data-label="Trackers" data-group="Connections" data-icon="tag" data-about="Where your tickets live. Agents link every ticket key they write, and ↗ Share can post to a ticket.">
-            <div class="settings-set">
-              <div class="settings-group">Routing</div>
+          <section class="settings-tab" data-tab="connections" data-label="Connections" data-group="Connections" data-icon="link" data-about="Everything clash talks to: what is set up, whether it works, and what to do when it does not.">
+            <div class="conn-bar" id="conn-bar">
+              <span id="conn-headline" class="conn-headline" role="status"></span>
+              <span class="setting-actions">
+                <button id="conn-test-all" class="act-btn" type="button" title="Run every check that posts nothing">Test all</button>
+                <button id="conn-checklist" class="act-btn" type="button">Setup checklist…</button>
+              </span>
+            </div>
+            <div class="settings-set conn-set" data-conn-group="agents">
+              <div class="settings-group">Agents</div>
+              <p class="settings-note conn-about"></p>
+                <div class="settings-card conn" data-conn="claude">
+                  <div class="conn-head"></div>
+                  <div class="conn-body setting-sub">
+                    <div class="conn-guide"></div>
+                  </div>
+                </div>
+                <div class="settings-card conn" data-conn="omp">
+                  <div class="conn-head"></div>
+                  <div class="conn-body setting-sub">
+                    <div class="conn-guide"></div>
+                  </div>
+                </div>
+                <div class="settings-card conn" data-conn="hermes">
+                  <div class="conn-head"></div>
+                  <div class="conn-body setting-sub">
+                    <div class="conn-guide"></div>
+                  </div>
+                </div>
+            </div>
+            <div class="settings-set conn-set" data-conn-group="code">
+              <div class="settings-group">Code hosting</div>
+              <p class="settings-note conn-about"></p>
+                <div class="settings-card conn" data-conn="github">
+                  <div class="conn-head"></div>
+                  <div class="conn-body setting-sub">
+                    <div class="conn-guide"></div>
+                    <label class="setting-row" data-key="workflows.pr_skill"><span class="setting-label">PR skill</span><span class="setting-hint">The skill agents open pull requests with, so your house style rides along. “none”: plain gh. An item can name its own.</span>
+                      <input id="set-wf-pr-skill" type="text" placeholder="myorg:github-pr" autocomplete="off" spellcheck="false" />
+                    </label>
+                    <div class="conn-advanced setting-sub">
+                      <label class="setting-row inline" data-key="workflows.forge"><span class="setting-label">Forge</span><span class="setting-hint">Where pull requests live. Auto reads each repository's origin. None hides every PR feature.</span>
+                        <select id="set-wf-forge">
+                          <option value="auto">Auto-detect</option>
+                          <option value="github">GitHub</option>
+                          <option value="none">None</option>
+                        </select>
+                      </label>
+                    </div>
+                  </div>
+                </div>
+            </div>
+            <div class="settings-set conn-set" data-conn-group="tickets">
+              <div class="settings-group">Tickets</div>
+              <p class="settings-note conn-about"></p>
+                <div class="settings-card conn" data-conn="jira">
+                  <div class="conn-head"></div>
+                  <div class="conn-body setting-sub">
+                    <div class="conn-guide"></div>
+                    <div class="setting-row inline" data-key="trackers.jira.via"><span class="setting-label">How clash reaches Jira</span><span class="setting-hint conn-via-hint"></span>
+                      <span class="seg conn-via" data-via-for="jira" role="radiogroup" aria-label="How clash reaches Jira"></span>
+                    </div>
+                    <label class="setting-row" data-key="trackers.jira.site"><span class="setting-label">Site</span><span class="setting-hint">Keys link to site/browse/KEY. Empty: no Jira, nothing links or posts there.</span>
+                      <input id="set-wf-jira-url" type="text" placeholder="yourorg.atlassian.net" autocomplete="off" spellcheck="false" />
+                    </label>
+                    <label class="setting-row" data-via="jira:clash" data-key="trackers.jira.email"><span class="setting-label">Email</span><span class="setting-hint">The Jira account the API token belongs to.</span>
+                      <input id="set-wf-jira-email" type="text" placeholder="you@yourorg.com" autocomplete="off" spellcheck="false" />
+                    </label>
+                    <label class="setting-row" data-via="jira:clash" data-key="trackers.jira.api_token"><span class="setting-label">API token</span><span class="setting-hint">From id.atlassian.com → Security. Stored in config.toml, never shown again.</span>
+                      <input id="set-wf-jira-token" type="password" placeholder="API token" autocomplete="off" spellcheck="false" />
+                    </label>
+                    <div class="conn-advanced setting-sub">
+                      <label class="setting-row" data-key="trackers.jira.prefixes"><span class="setting-label">Key prefixes</span><span class="setting-hint">Project keys that belong to Jira, comma-separated. Empty: only the primary tracker's rule decides.</span>
+                        <input id="set-trk-jira-prefixes" type="text" placeholder="PS, OPS" autocomplete="off" spellcheck="false" />
+                      </label>
+                      <label class="setting-row" data-via="jira:agent" data-key="trackers.jira.skill"><span class="setting-label">Skill</span><span class="setting-hint">The skill the session posts with. Empty: its own Jira tools (an MCP server).</span>
+                        <input id="set-wf-jira-skill" type="text" placeholder="myorg:jira-post" autocomplete="off" spellcheck="false" />
+                      </label>
+                    </div>
+                  </div>
+                </div>
+                <div class="settings-card conn" data-conn="linear">
+                  <div class="conn-head"></div>
+                  <div class="conn-body setting-sub">
+                    <div class="conn-guide"></div>
+                    <div class="setting-row inline" data-key="trackers.linear.via"><span class="setting-label">How clash reaches Linear</span><span class="setting-hint conn-via-hint"></span>
+                      <span class="seg conn-via" data-via-for="linear" role="radiogroup" aria-label="How clash reaches Linear"></span>
+                    </div>
+                    <label class="setting-row" data-key="trackers.linear.workspace"><span class="setting-label">Workspace</span><span class="setting-hint">Its slug, or any linear.app link inside it. Empty: no Linear, nothing links or posts there.</span>
+                      <input id="set-trk-linear-workspace" type="text" placeholder="acme  or  https://linear.app/acme" autocomplete="off" spellcheck="false" />
+                    </label>
+                    <label class="setting-row" data-via="linear:clash" data-key="trackers.linear.api_key"><span class="setting-label">API key</span><span class="setting-hint">A personal API key from Linear's settings. Stored in config.toml, never shown again.</span>
+                      <input id="set-trk-linear-key" type="password" placeholder="lin_api_…" autocomplete="off" spellcheck="false" />
+                    </label>
+                    <div class="conn-advanced setting-sub">
+                      <label class="setting-row" data-key="trackers.linear.prefixes"><span class="setting-label">Key prefixes</span><span class="setting-hint">Team keys that belong to Linear, comma-separated. Empty: only the primary tracker's rule decides.</span>
+                        <input id="set-trk-linear-prefixes" type="text" placeholder="ENG, WEB" autocomplete="off" spellcheck="false" />
+                      </label>
+                      <label class="setting-row" data-via="linear:agent" data-key="trackers.linear.skill"><span class="setting-label">Skill</span><span class="setting-hint">The skill the session posts with. Empty: its own Linear tools (an MCP server).</span>
+                        <input id="set-trk-linear-skill" type="text" placeholder="myorg:linear-post" autocomplete="off" spellcheck="false" />
+                      </label>
+                    </div>
+                  </div>
+                </div>
               <div class="settings-card">
-                <label class="setting-row inline" data-key="trackers.primary"><span class="setting-label">Primary tracker</span><span class="setting-hint">Owns every key whose prefix no tracker lists.</span>
+                <label class="setting-row inline" data-key="trackers.primary"><span class="setting-label">Primary tracker</span><span class="setting-hint">Owns every key whose prefix no tracker lists. None: tickets are not linked.</span>
                   <select id="set-trk-primary">
                     <option value="jira">Jira</option>
                     <option value="linear">Linear</option>
@@ -742,80 +823,173 @@
                   </select>
                 </label>
               </div>
-              <p class="settings-note">Jira and Linear keys look alike (<code>PS-123</code>, <code>ENG-42</code>), so both can run side by side: list each tracker's prefixes below.</p>
             </div>
-            <div class="settings-set">
-              <div class="settings-group">Jira</div>
-              <div class="settings-card">
-                <label class="setting-row" data-key="trackers.jira.site"><span class="setting-label">Site</span><span class="setting-hint">Keys link to site/browse/KEY. Empty: no Jira.</span>
-                  <input id="set-wf-jira-url" type="text" placeholder="yourorg.atlassian.net" autocomplete="off" spellcheck="false" />
-                </label>
-                <label class="setting-row" data-key="trackers.jira.prefixes"><span class="setting-label">Key prefixes</span><span class="setting-hint">Project keys that belong to Jira, comma-separated.</span>
-                  <input id="set-trk-jira-prefixes" type="text" placeholder="PS, OPS" autocomplete="off" spellcheck="false" />
-                </label>
-                <label class="setting-row inline" data-key="trackers.jira.transport"><span class="setting-label">Posted by</span><span class="setting-hint">An agent session, or clash itself with the token below.</span>
-                  <select id="set-wf-jira-transport">
-                    <option value="agent">An agent session</option>
-                    <option value="clash">clash itself</option>
-                  </select>
-                </label>
-                <label class="setting-row" data-transport="jira:agent" data-key="trackers.jira.skill"><span class="setting-label">Skill</span><span class="setting-hint">The skill the session posts with. Empty uses its Jira tools.</span>
-                  <input id="set-wf-jira-skill" type="text" placeholder="myorg:jira-post" autocomplete="off" spellcheck="false" />
-                </label>
-                <label class="setting-row" data-transport="jira:clash" data-key="trackers.jira.email"><span class="setting-label">Email</span><span class="setting-hint">The Jira account the API token belongs to.</span>
-                  <input id="set-wf-jira-email" type="text" placeholder="you@yourorg.com" autocomplete="off" spellcheck="false" />
-                </label>
-                <label class="setting-row" data-transport="jira:clash" data-key="trackers.jira.api_token"><span class="setting-label">API token</span><span class="setting-hint">From id.atlassian.com → Security. Stored, never shown again.</span>
-                  <input id="set-wf-jira-token" type="password" placeholder="API token" autocomplete="off" spellcheck="false" />
-                </label>
-              </div>
+            <div class="settings-set conn-set" data-conn-group="chat">
+              <div class="settings-group">Chat</div>
+              <p class="settings-note conn-about"></p>
+                <div class="settings-card conn" data-conn="slack">
+                  <div class="conn-head"></div>
+                  <div class="conn-body setting-sub">
+                    <div class="conn-guide"></div>
+                    <div class="setting-row inline" data-key="chat.slack.via"><span class="setting-label">How clash reaches Slack</span><span class="setting-hint conn-via-hint"></span>
+                      <span class="seg conn-via" data-via-for="slack" role="radiogroup" aria-label="How clash reaches Slack"></span>
+                    </div>
+                    <label class="setting-row" data-via="slack:clash" data-key="chat.slack.webhook"><span class="setting-label">Webhook</span><span class="setting-hint">Anyone holding this URL can post, so it is stored and never shown again. Empty: clash cannot post to Slack itself.</span>
+                      <input id="set-slack-webhook" type="password" placeholder="https://hooks.slack.com/services/…" autocomplete="off" spellcheck="false" />
+                    </label>
+                    <div class="conn-advanced setting-sub">
+                      <label class="setting-row" data-via="slack:agent" data-key="chat.slack.skill"><span class="setting-label">Skill</span><span class="setting-hint">The skill the session posts with. Empty: its own Slack tools (an MCP server).</span>
+                        <input id="set-slack-skill" type="text" placeholder="myorg:slack-post" autocomplete="off" spellcheck="false" />
+                      </label>
+                    </div>
+                  </div>
+                </div>
+                <div class="settings-card conn" data-conn="discord">
+                  <div class="conn-head"></div>
+                  <div class="conn-body setting-sub">
+                    <div class="conn-guide"></div>
+                    <div class="setting-row inline" data-key="chat.discord.via"><span class="setting-label">How clash reaches Discord</span><span class="setting-hint conn-via-hint"></span>
+                      <span class="seg conn-via" data-via-for="discord" role="radiogroup" aria-label="How clash reaches Discord"></span>
+                    </div>
+                    <label class="setting-row" data-via="discord:clash" data-key="chat.discord.webhook"><span class="setting-label">Webhook</span><span class="setting-hint">Anyone holding this URL can post, so it is stored and never shown again. Empty: clash cannot post to Discord itself.</span>
+                      <input id="set-discord-webhook" type="password" placeholder="https://discord.com/api/webhooks/…" autocomplete="off" spellcheck="false" />
+                    </label>
+                    <div class="conn-advanced setting-sub">
+                      <label class="setting-row" data-via="discord:agent" data-key="chat.discord.skill"><span class="setting-label">Skill</span><span class="setting-hint">The skill the session posts with. Empty: its own Discord tools (an MCP server).</span>
+                        <input id="set-discord-skill" type="text" placeholder="myorg:discord-post" autocomplete="off" spellcheck="false" />
+                      </label>
+                    </div>
+                  </div>
+                </div>
             </div>
-            <div class="settings-set">
-              <div class="settings-group">Linear</div>
-              <div class="settings-card">
-                <label class="setting-row" data-key="trackers.linear.workspace"><span class="setting-label">Workspace</span><span class="setting-hint">Its slug, or any linear.app link inside it. Empty: no Linear.</span>
-                  <input id="set-trk-linear-workspace" type="text" placeholder="acme  or  https://linear.app/acme" autocomplete="off" spellcheck="false" />
-                </label>
-                <label class="setting-row" data-key="trackers.linear.prefixes"><span class="setting-label">Key prefixes</span><span class="setting-hint">Team keys that belong to Linear, comma-separated.</span>
-                  <input id="set-trk-linear-prefixes" type="text" placeholder="ENG, WEB" autocomplete="off" spellcheck="false" />
-                </label>
-                <label class="setting-row inline" data-key="trackers.linear.transport"><span class="setting-label">Posted by</span><span class="setting-hint">An agent session, or clash itself with the key below.</span>
-                  <select id="set-trk-linear-transport">
-                    <option value="agent">An agent session</option>
-                    <option value="clash">clash itself</option>
-                  </select>
-                </label>
-                <label class="setting-row" data-transport="linear:agent" data-key="trackers.linear.skill"><span class="setting-label">Skill</span><span class="setting-hint">The skill the session posts with. Empty uses its Linear tools.</span>
-                  <input id="set-trk-linear-skill" type="text" placeholder="myorg:linear-post" autocomplete="off" spellcheck="false" />
-                </label>
-                <label class="setting-row" data-transport="linear:clash" data-key="trackers.linear.api_key"><span class="setting-label">API key</span><span class="setting-hint">A personal API key from Linear's settings. Stored, never shown again.</span>
-                  <input id="set-trk-linear-key" type="password" placeholder="lin_api_…" autocomplete="off" spellcheck="false" />
-                </label>
-              </div>
+            <div class="settings-set conn-set" data-conn-group="models">
+              <div class="settings-group">Models</div>
+              <p class="settings-note conn-about"></p>
+                <div class="settings-card conn" data-conn="jev">
+                  <div class="conn-head"></div>
+                  <div class="conn-body setting-sub">
+                    <div class="conn-guide"></div>
+                    <label class="setting-row" data-key="jev.api_key"><span class="setting-label">API key</span><span class="setting-hint">Stored in config.toml and never shown again. Empty: clash looks for OPENROUTER_API_KEY, then the key Hermes or OMP holds.</span>
+                      <input id="set-jev-key" type="password" placeholder="not set" autocomplete="off" spellcheck="false" />
+                    </label>
+                    <div class="conn-advanced setting-sub">
+                      <label class="setting-row inline" data-key="jev.provider"><span class="setting-label">Provider</span><span class="setting-hint">OpenRouter, or any endpoint speaking the same API.</span>
+                        <select id="set-jev-provider">
+                          <option value="openrouter">OpenRouter</option>
+                          <option value="custom">Custom endpoint</option>
+                        </select>
+                      </label>
+                      <label class="setting-row" id="set-jev-url-row" data-key="jev.base_url"><span class="setting-label">Endpoint URL</span><span class="setting-hint">Empty: OpenRouter's. Required for a custom endpoint.</span>
+                        <input id="set-jev-base-url" type="text" placeholder="https://openrouter.ai/api/alpha/decisions" autocomplete="off" spellcheck="false" />
+                      </label>
+                    </div>
+                  </div>
+                </div>
             </div>
-          </section>
-          <section class="settings-tab" data-tab="chat" data-label="Slack &amp; Discord" data-group="Connections" data-icon="message" data-about="Where ↗ Share can send an item's document. Nothing is sent until you press a button.">
-            <div class="settings-set">
-              <div class="settings-group">Sharing</div>
-              <div class="settings-card">
-                <label class="setting-row inline" data-key="workflows.chat_transport"><span class="setting-label">Posted by</span><span class="setting-hint">An agent session, or clash itself over the webhooks below.</span>
-                  <select id="set-wf-chat-transport">
-                    <option value="agent">An agent session</option>
-                    <option value="clash">clash itself</option>
-                  </select>
-                </label>
-                <label class="setting-row" data-transport="chat:agent" data-key="workflows.chat_skill"><span class="setting-label">Chat skill</span><span class="setting-hint">The skill the session posts with. Empty uses its own tools.</span>
-                  <input id="set-wf-chat-skill" type="text" placeholder="myorg:slack-post" autocomplete="off" spellcheck="false" />
-                </label>
-                <label class="setting-row" data-transport="chat:clash" data-key="workflows.slack_webhook"><span class="setting-label">Slack webhook</span><span class="setting-hint">An incoming-webhook URL. Decision announcements use it too.</span>
-                  <input id="set-wf-slack-webhook" type="text" placeholder="https://hooks.slack.com/services/…" autocomplete="off" spellcheck="false" />
-                </label>
-                <label class="setting-row" data-transport="chat:clash" data-key="workflows.discord_webhook"><span class="setting-label">Discord webhook</span><span class="setting-hint">A webhook URL. Decision announcements use it too.</span>
-                  <input id="set-wf-discord-webhook" type="text" placeholder="https://discord.com/api/webhooks/…" autocomplete="off" spellcheck="false" />
-                </label>
-              </div>
-              <p class="settings-note">Announcing decisions is under <a class="settings-link" data-open="workflows.notify_webhook" href="#">Notifications</a>.</p>
+            <div class="settings-set conn-set" data-conn-group="reach">
+              <div class="settings-group">Reach this clash</div>
+              <p class="settings-note conn-about"></p>
+                <div class="settings-card conn" data-conn="remote">
+                  <div class="conn-head"></div>
+                  <div class="conn-body setting-sub">
+                    <div class="conn-guide"></div>
+                    <div class="conn-advanced setting-sub">
+                      <label class="setting-row" data-key="remote.public_url"><span class="setting-label">Public address</span><span class="setting-hint" id="remote-public-note">For a tunnel or proxy you run yourself. Empty: the address it listens on.</span>
+                        <input id="set-remote-public-url" type="text" placeholder="https://mac.tail1234.ts.net" autocomplete="off" spellcheck="false" />
+                      </label>
+                    </div>
+                  </div>
+                </div>
+                <div class="settings-card conn" data-conn="ngrok">
+                  <div class="conn-head"></div>
+                  <div class="conn-body setting-sub">
+                    <div class="conn-guide"></div>
+                    <label class="setting-check" data-key="remote.tunnel"><span class="setting-label">Reach this clash through ngrok</span><span class="setting-hint" id="remote-ngrok-found">clash starts ngrok with the remote page and puts its address in the pairing QR code.</span><input id="set-remote-tunnel" type="checkbox" /></label>
+                    <div class="setting-row inline remote-tunnel-state"><span class="setting-label">Tunnel</span><span class="setting-hint" id="remote-tunnel-status" role="status"></span>
+                      <span class="setting-actions"><button id="remote-tunnel-retry" class="act-btn" type="button" hidden>Retry</button></span>
+                    </div>
+                    <div id="remote-tunnel-fields" class="conn-advanced setting-sub">
+                      <label class="setting-row" data-key="remote.ngrok_domain"><span class="setting-label">Domain</span><span class="setting-hint">Another domain reserved on your ngrok account. Empty: ngrok's own.</span>
+                        <input id="set-remote-ngrok-domain" type="text" placeholder="ngrok's default for your account" autocomplete="off" spellcheck="false" />
+                      </label>
+                      <label class="setting-row" data-key="remote.ngrok_authtoken"><span class="setting-label">Authtoken</span><span class="setting-hint">For this clash only. Stored, never shown again. Empty: ngrok's own.</span>
+                        <input id="set-remote-ngrok-authtoken" type="password" autocomplete="off" spellcheck="false" />
+                      </label>
+                      <label class="setting-row" data-key="remote.ngrok_path"><span class="setting-label">ngrok binary</span><span class="setting-hint">Empty: the first ngrok on PATH, then Homebrew's.</span>
+                        <span class="input-with-btn">
+                          <input id="set-remote-ngrok-path" type="text" placeholder="found on PATH" autocomplete="off" spellcheck="false" />
+                          <button id="set-remote-ngrok-path-browse" class="icon-btn" title="Choose the ngrok program" type="button"></button>
+                        </span>
+                      </label>
+                    </div>
+                  </div>
+                </div>
+                <div class="settings-card conn" data-conn="ssh">
+                  <div class="conn-head"></div>
+                  <div class="conn-body setting-sub">
+                    <div class="conn-guide"></div>
+                    <label class="setting-row" data-key="remote.ssh_host"><span class="setting-label">Your server</span><span class="setting-hint">user@host, or a name from your ~/.ssh/config. clash uses your own ssh keys and stores none.</span>
+                      <input id="set-ssh-host" type="text" placeholder="me@203.0.113.7  or  vps" autocomplete="off" spellcheck="false" />
+                    </label>
+                    <div class="setting-row"><span class="setting-label">Your domain</span><span class="setting-hint">A name you own, pointed at the server. It becomes the address in the pairing QR code.</span>
+                      <input id="set-ssh-domain" type="text" placeholder="clash.example.com" autocomplete="off" spellcheck="false" />
+                    </div>
+                    <div class="setting-row inline" data-key="remote.ssh_setup"><span class="setting-label">The server's side</span><span class="setting-hint" id="ssh-setup-hint"></span>
+                      <span class="seg" id="set-ssh-setup" role="radiogroup" aria-label="Who sets up the server"></span>
+                    </div>
+                    <div id="ssh-steps" class="ssh-steps" role="status"></div>
+                    <div id="ssh-manual" class="ssh-manual" hidden></div>
+                    <div class="setting-check" id="ssh-on-row"><span class="setting-label">Reach this clash through your server</span><span class="setting-hint" id="ssh-on-hint">clash keeps an ssh tunnel to it while the remote page is on.</span><input id="set-ssh-on" type="checkbox" /></div>
+                    <div class="conn-advanced setting-sub">
+                      <label class="setting-row" data-key="remote.ssh_email"><span class="setting-label">Email for certificate notices</span><span class="setting-hint">Given to Let's Encrypt by the server's proxy. Empty: no notices are sent.</span>
+                        <input id="set-ssh-email" type="text" placeholder="none" autocomplete="off" spellcheck="false" />
+                      </label>
+                      <label class="setting-row inline" data-key="remote.ssh_remote_port"><span class="setting-label">Port on the server</span><span class="setting-hint">Where the tunnel arrives on the server's loopback, 1024 to 65535.</span>
+                        <input id="set-ssh-port" type="number" min="1024" max="65535" step="1" />
+                      </label>
+                      <label class="setting-row" data-key="remote.ssh_path"><span class="setting-label">ssh binary</span><span class="setting-hint" id="ssh-found">Empty: the first ssh on PATH.</span>
+                        <input id="set-ssh-path" type="text" placeholder="found on PATH" autocomplete="off" spellcheck="false" />
+                      </label>
+                    </div>
+                  </div>
+                </div>
             </div>
+            <div class="settings-set conn-set" data-conn-group="hooks">
+              <div class="settings-group">Agent hooks &amp; tools</div>
+              <p class="settings-note conn-about"></p>
+                <div class="settings-card conn" data-conn="claude-hooks">
+                  <div class="conn-head"></div>
+                  <div class="conn-body setting-sub">
+                    <div class="conn-guide"></div>
+                  </div>
+                </div>
+                <div class="settings-card conn" data-conn="omp-hooks">
+                  <div class="conn-head"></div>
+                  <div class="conn-body setting-sub">
+                    <div class="conn-guide"></div>
+                  </div>
+                </div>
+                <div class="settings-card conn" data-conn="hermes-plugin">
+                  <div class="conn-head"></div>
+                  <div class="conn-body setting-sub">
+                    <div class="conn-guide"></div>
+                  </div>
+                </div>
+                <div class="settings-card conn" data-conn="keeper-webhooks">
+                  <div class="conn-head"></div>
+                  <div class="conn-body setting-sub">
+                    <div class="conn-guide"></div>
+                  </div>
+                </div>
+                <div class="settings-card conn" data-conn="mcp">
+                  <div class="conn-head"></div>
+                  <div class="conn-body setting-sub">
+                    <div class="conn-guide"></div>
+                    <div id="conn-mcp" class="conn-chips"></div>
+                  </div>
+                </div>
+            </div>
+            <p class="settings-note">Every option here is a key of <code>config.toml</code> (<code>clash config --defaults</code> lists them), and <code>clash connections</code> prints this list in a terminal.</p>
           </section>
           <section class="settings-tab" data-tab="remote" data-label="Remote access" data-group="Connections" data-switch="set-remote-enabled" data-icon="phone" data-about="Let your phone, or another clash, see this one and, if you allow it, act on it. See docs/remote.md.">
             <div class="settings-set">
@@ -833,29 +1007,9 @@
             </div>
             <div class="settings-set">
               <div class="settings-group">From anywhere</div>
-              <p class="settings-note">Away from your Wi-Fi and tailnet, clash can run ngrok: the page is then on the public internet, reachable only with a pairing code and the paired devices' tokens. On a tailnet, prefer <code>tailscale serve</code>: it stays private.</p>
+              <p class="settings-note">Away from your Wi-Fi and tailnet, clash can run ngrok or a tunnel to a server of yours: the page is then on the public internet, reachable only with a pairing code and the paired devices' tokens. Both are set up under <a class="settings-link" data-open="remote.tunnel" href="#">Connections › Reach this clash</a>. On a tailnet, prefer <code>tailscale serve</code>: it stays private.</p>
               <div class="settings-card">
-                <label class="setting-check" data-key="remote.tunnel"><span class="setting-label">Reach this clash through ngrok</span><span class="setting-hint" id="remote-ngrok-found">clash starts ngrok with the server and puts its address in the QR code.</span><input id="set-remote-tunnel" type="checkbox" /></label>
-                <div id="remote-tunnel-fields" class="setting-sub">
-                  <label class="setting-row" data-key="remote.ngrok_domain"><span class="setting-label">Domain</span><span class="setting-hint">Another domain reserved on your ngrok account. Empty: ngrok's own.</span>
-                    <input id="set-remote-ngrok-domain" type="text" placeholder="ngrok's default for your account" autocomplete="off" spellcheck="false" />
-                  </label>
-                  <label class="setting-row" data-key="remote.ngrok_authtoken"><span class="setting-label">Authtoken</span><span class="setting-hint">For this clash only. Stored, never shown again. Empty: ngrok's own.</span>
-                    <input id="set-remote-ngrok-authtoken" type="password" autocomplete="off" spellcheck="false" />
-                  </label>
-                  <label class="setting-row" data-key="remote.ngrok_path"><span class="setting-label">ngrok binary</span><span class="setting-hint">Empty: the first ngrok on PATH, then Homebrew's.</span>
-                    <span class="input-with-btn">
-                      <input id="set-remote-ngrok-path" type="text" placeholder="found on PATH" autocomplete="off" spellcheck="false" />
-                      <button id="set-remote-ngrok-path-browse" class="icon-btn" title="Choose the ngrok program" type="button"></button>
-                    </span>
-                  </label>
-                  <div class="setting-row inline remote-tunnel-state"><span class="setting-label">Tunnel</span><span class="setting-hint" id="remote-tunnel-status" role="status"></span>
-                    <span class="setting-actions"><button id="remote-tunnel-retry" class="act-btn" type="button" hidden>Retry</button></span>
-                  </div>
-                </div>
-                <label class="setting-row" data-key="remote.public_url"><span class="setting-label">Public address</span><span class="setting-hint" id="remote-public-note">For a tunnel or proxy you run yourself. Leave empty otherwise.</span>
-                  <input id="set-remote-public-url" type="text" placeholder="https://mac.tail1234.ts.net" autocomplete="off" spellcheck="false" />
-                </label>
+                <div class="setting-status" id="remote-reach-status" role="status"></div>
               </div>
             </div>
             <div class="settings-set">
@@ -967,6 +1121,7 @@
   <script src="wf-outline.js"></script>
   <script src="settings-search.js"></script>
   <script src="teams.js"></script>
+  <script src="connections.js"></script>
   <script src="app.js"></script>
 </body>
 </html>

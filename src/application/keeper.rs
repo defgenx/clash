@@ -872,24 +872,23 @@ pub fn call_prompt(
     out
 }
 
-/// Who posts a keeper's Slack replies (`workflows.chat_transport`).
+/// Who posts a keeper's Slack replies (`chat.slack.via`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SlackBy {
     /// The keeper, with its own Slack tools, optionally through `skill`
-    /// (`workflows.chat_skill`).
+    /// (`chat.slack.skill`).
     Keeper { skill: String },
-    /// clash, through `workflows.slack_webhook`.
+    /// clash, through `chat.slack.webhook`.
     Webhook,
 }
 
 impl SlackBy {
-    pub fn from_config(transport: &str, skill: &str) -> Self {
-        if transport.trim() == "clash" {
-            Self::Webhook
-        } else {
-            Self::Keeper {
+    pub fn from_config(via: &str, skill: &str) -> Self {
+        match crate::application::connections::Reach::parse(via) {
+            crate::application::connections::Reach::Clash => Self::Webhook,
+            crate::application::connections::Reach::Agent => Self::Keeper {
                 skill: skill.trim().to_string(),
-            }
+            },
         }
     }
 

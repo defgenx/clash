@@ -545,10 +545,10 @@ only those people. clash reads no Slack, so it cannot enforce this — the
 editor says so. The same channels and senders rules are the human's to pick;
 everything else follows the existing Slack settings:
 
-- `workflows.chat_transport = agent` (the default): the keeper posts its
-  Slack replies itself, through `workflows.chat_skill` when one is named.
-- `workflows.chat_transport = clash`: a reply to the keeper's **Replies go
-  to** channel goes through the outbox to `workflows.slack_webhook` instead
+- `chat.slack.via = agent` (the default): the keeper posts its
+  Slack replies itself, through `chat.slack.skill` when one is named.
+- `chat.slack.via = clash`: a reply to the keeper's **Replies go
+  to** channel goes through the outbox to `chat.slack.webhook` instead
   (a webhook posts to its own channel). Answers to the messages a Slack check
   finds are always the keeper's own, in their threads.
 
@@ -572,13 +572,13 @@ posted, or why not. Where it goes:
   the watched repositories again when it is posted.
 - **Any other call** (a schedule, a signal, a webhook, you) goes to the
   keeper's **Answers go to**: a Slack channel, the chat webhook
-  (`workflows.slack_webhook`, else `workflows.discord_webhook`), or nowhere —
+  (`chat.slack.webhook`, else `chat.discord.webhook`), or nowhere —
   then the call carries no reply line. The editor offers only what is set up:
   the chat webhook once one is configured, a Slack channel by the route
-  `workflows.chat_transport` picks.
+  `chat.slack.via` picks.
 
 **Slack is the one exception**, because clash has no Slack client of its own:
-with `chat_transport = agent` the call says *post your answer yourself in
+with `chat.slack.via = agent` the call says *post your answer yourself in
 <channel>, with your own Slack tools*, and the keeper writes one line to its
 outbox saying where it posted — clash records that and posts nothing.
 
@@ -593,7 +593,7 @@ route:
   email. A call about nobody in particular, or whose person has no clear Slack
   match, is sent to you as a direct message instead, with the reason.
 
-Both need `chat_transport = agent`: clash's Slack webhook posts to one channel
+Both need `chat.slack.via = agent`: clash's Slack webhook posts to one channel
 and cannot send a direct message, so under `clash` the editor does not offer
 them and a keeper already set to one answers in its session.
 
@@ -786,7 +786,7 @@ The charter is advice to the agent. These are rules clash itself enforces:
 - **A keeper posts to GitHub, trackers and webhooks only through clash.**
   clash posts its outbox, only to where the call came from or to its
   configured report, and keeps those destinations where the keeper cannot
-  write. Slack replies are the keeper's own when `workflows.chat_transport`
+  write. Slack replies are the keeper's own when `chat.slack.via`
   is `agent`.
 - **Proposals are drafts**, at most 5 a day. A keeper never starts an item.
 - **Sessions reach a keeper only as allowed**: its **Who else may call it** setting, at
@@ -855,9 +855,12 @@ signal written by a newer clash reads as unknown and never fires.
 | `keepers.sleep_after` | `20` | Idle minutes before a keeper is stashed; 0 = never |
 | `keepers.workspace` | `true` | Desktop: keepers' sessions and the sessions they start live in a *Keepers* workspace |
 
-Slack follows `workflows.chat_transport`, `workflows.chat_skill` and
-`workflows.slack_webhook` (see [Slack](#slack)); keepers have no Slack
-settings of their own.
+Slack follows `chat.slack.via`, `chat.slack.skill` and
+`chat.slack.webhook` (see [Slack](#slack)), set in Settings → Connections;
+a keeper has no connection settings of its own. Its editor lists the
+connections its wakes and answers need (GitHub for a GitHub wake, the tracker
+for a label wake, the remote page for a webhook, Slack for a Slack wake or
+destination), each with its state and a button that opens its card.
 
 ## Code map
 

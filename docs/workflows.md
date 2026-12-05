@@ -1294,8 +1294,8 @@ module:
 
 The template is for ticket keys only: external documents keep their own URL.
 Config schema v3 moved the old `workflows.jira_*` keys into `[trackers.jira]`
-(`jira_base_url` → `site`; `email`, `api_token`, `transport`, `skill` keep
-their names), and v1.142.0's single `workflows.ticket_url` onto the trackers
+(`jira_base_url` → `site`; `email`, `api_token`, `skill` keep their names;
+`transport` became `via` in v4, `docs/configuration.md` → *Migrations*), and v1.142.0's single `workflows.ticket_url` onto the trackers
 (a `linear.app` URL → `trackers.linear.workspace`, a host or `…/browse/{key}`
 → `trackers.jira.site`, `none` → `trackers.primary = "none"`; any other
 template is dropped). The migration runs on load and on the next save.
@@ -1834,7 +1834,7 @@ presets leave `toc` off, because an anchor is dead text in a channel.
 
 The document can go to a
 clipboard, a `.md`/`.html` export, a Slack/Discord webhook configured in
-`config.toml` (`workflows.slack_webhook` / `workflows.discord_webhook`), or a
+`config.toml` (`chat.slack.webhook` / `chat.discord.webhook`), or a
 ticket as one comment — Jira (`trackers.jira.*`; the markdown is converted
 to Jira wiki markup) or Linear (`trackers.linear.*`; markdown through the
 GraphQL API, the issue resolved from its key first). The ticket key is
@@ -1912,12 +1912,12 @@ no `..`, extension forced. The page is pure functions in `gui/dist/wf-share.js`
 (`x-explain-plan-3--…`) so they never collide with the document's.
 
 Who posts each destination is a setting, not a fallback chain:
-`trackers.jira.transport` / `trackers.linear.transport` /
-`workflows.chat_transport` are `agent` (the
-default) or `clash`. On `agent` the document is written under
+`trackers.jira.via` / `trackers.linear.via` / `chat.slack.via` /
+`chat.discord.via` are `agent` (the default) or `clash` — one answer per
+tool, set in Settings → Connections and shared with keepers. On `agent` the document is written under
 `<clash data>/share/` and a Claude Code session is launched with the
 destination stated in the kickoff (`workflow_share::share_prompt`) — routed
-through `trackers.<tracker>.skill` / `workflows.chat_skill` when one is named,
+through `trackers.<tracker>.skill` / `chat.<tool>.skill` when one is named,
 otherwise using whatever tooling that session has connected (an MCP server for
 the destination, say), which is how a share reaches services clash has no
 client for. On `clash` the webhook/token transport above is used and nothing is

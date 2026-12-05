@@ -639,7 +639,7 @@
 
   /// Where replies to calls nothing outside asked go: only destinations
   /// that would work, the others shown disabled with the fix. Slack follows
-  /// `workflows.chat_transport` (`slackBy`): the keeper's own Slack tools,
+  /// `chat.slack.via` (`slackBy`): the keeper's own Slack tools,
   /// or clash's Slack webhook.
   function keeperReportChoices(settings, current) {
     const out = [{ id: "", label: "Nowhere — it answers in its session" }];
@@ -647,14 +647,14 @@
       id: "chat",
       label: "The chat webhook",
       disabled: !settings.chatWebhookSet,
-      title: settings.chatWebhookSet ? "workflows.notify_webhook" : "Set a chat webhook in Settings › Slack & Discord first",
+      title: settings.chatWebhookSet ? "The Slack webhook, else Discord's (Settings › Connections)" : "Set a Slack or Discord webhook in Settings › Connections first",
     });
     if (settings.slackBy === "webhook") {
       out.push({
         id: "slack:webhook",
         label: "Slack, through clash's webhook",
         disabled: !settings.slackWebhookSet,
-        title: settings.slackWebhookSet ? "workflows.slack_webhook" : "Set the Slack webhook in Settings › Slack & Discord first",
+        title: settings.slackWebhookSet ? "chat.slack.webhook" : "Set the Slack webhook in Settings › Connections first",
       });
     } else {
       out.push({ id: "slack:", label: "A Slack channel", title: `It posts there with its own Slack tools${settings.slackSkill ? `, through the ${settings.slackSkill} skill` : " (a Slack MCP or the browser)"}` });

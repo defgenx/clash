@@ -249,8 +249,16 @@ pub struct Remote {
     pub max_devices: u32,
     /// Where devices reach this clash through a tunnel or proxy; empty: the bind.
     pub public_url: String,
-    /// `off` | `ngrok`: a tunnel clash runs itself while the server is on.
+    /// `off` | `ngrok` | `ssh`: a tunnel clash runs itself while the server is on.
     pub tunnel: String,
+    /// The server the ssh tunnel connects to (a destination or an ssh alias).
+    pub ssh_host: String,
+    pub ssh_remote_port: u16,
+    /// `auto` | `manual`: who sets up the server side.
+    pub ssh_setup: String,
+    /// For Let's Encrypt's notices, in the server's Caddyfile; empty: none.
+    pub ssh_email: String,
+    pub ssh_path: String,
     pub ngrok_domain: String,
     pub ngrok_authtoken: String,
     pub ngrok_path: String,
@@ -266,6 +274,11 @@ impl Default for Remote {
             max_devices: default_int("remote.max_devices") as u32,
             public_url: default_str("remote.public_url"),
             tunnel: default_str("remote.tunnel"),
+            ssh_host: default_str("remote.ssh_host"),
+            ssh_remote_port: default_int("remote.ssh_remote_port") as u16,
+            ssh_setup: default_str("remote.ssh_setup"),
+            ssh_email: default_str("remote.ssh_email"),
+            ssh_path: default_str("remote.ssh_path"),
             ngrok_domain: default_str("remote.ngrok_domain"),
             ngrok_authtoken: default_str("remote.ngrok_authtoken"),
             ngrok_path: default_str("remote.ngrok_path"),
@@ -392,8 +405,8 @@ impl Default for Trackers {
 pub struct JiraTracker {
     pub site: String,
     pub prefixes: String,
-    /// `agent` | `clash` — who posts a share.
-    pub transport: String,
+    /// `agent` | `clash` — how it is reached (`application::connections`).
+    pub via: String,
     pub skill: String,
     pub email: String,
     pub api_token: String,
@@ -404,7 +417,7 @@ impl Default for JiraTracker {
         Self {
             site: default_str("trackers.jira.site"),
             prefixes: default_str("trackers.jira.prefixes"),
-            transport: default_str("trackers.jira.transport"),
+            via: default_str("trackers.jira.via"),
             skill: default_str("trackers.jira.skill"),
             email: default_str("trackers.jira.email"),
             api_token: default_str("trackers.jira.api_token"),
@@ -418,8 +431,8 @@ impl Default for JiraTracker {
 pub struct LinearTracker {
     pub workspace: String,
     pub prefixes: String,
-    /// `agent` | `clash` — who posts a share.
-    pub transport: String,
+    /// `agent` | `clash` — how it is reached (`application::connections`).
+    pub via: String,
     pub skill: String,
     pub api_key: String,
 }
@@ -429,9 +442,38 @@ impl Default for LinearTracker {
         Self {
             workspace: default_str("trackers.linear.workspace"),
             prefixes: default_str("trackers.linear.prefixes"),
-            transport: default_str("trackers.linear.transport"),
+            via: default_str("trackers.linear.via"),
             skill: default_str("trackers.linear.skill"),
             api_key: default_str("trackers.linear.api_key"),
+        }
+    }
+}
+
+/// `[chat]` — Slack and Discord.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Chat {
+    pub slack: ChatTool,
+    pub discord: ChatTool,
+}
+
+/// `[chat.slack]` / `[chat.discord]`. The defaults are the same for both.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ChatTool {
+    /// `agent` | `clash` — how it is reached (`application::connections`).
+    pub via: String,
+    pub skill: String,
+    /// The webhook clash posts to; empty: clash cannot post there itself.
+    pub webhook: String,
+}
+
+impl Default for ChatTool {
+    fn default() -> Self {
+        Self {
+            via: default_str("chat.slack.via"),
+            skill: default_str("chat.slack.skill"),
+            webhook: default_str("chat.slack.webhook"),
         }
     }
 }
@@ -475,20 +517,9 @@ pub struct Workflows {
     /// Order an item's PRs into a GitHub stack — see the
     /// `workflows.pr_stacking` row.
     pub pr_stacking: bool,
-    /// Slack incoming-webhook URL for sharing and notifications. Empty
-    /// disables the destination.
-    pub slack_webhook: String,
-    /// Discord webhook URL for sharing and notifications. Empty disables
-    /// the destination.
-    pub discord_webhook: String,
     /// Where decision-state transitions are announced: `off` | `slack` |
     /// `discord`.
     pub notify_webhook: String,
-    /// Who posts a share to Slack/Discord: `agent` (a Claude Code session) or
-    /// `clash` (the webhook). A choice, not a fallback.
-    pub chat_transport: String,
-    /// Skill the `agent` chat transport routes through.
-    pub chat_skill: String,
 }
 
 impl Default for Workflows {
@@ -510,11 +541,7 @@ impl Default for Workflows {
             workspace_dir: default_str("workflows.workspace_dir"),
             forge: default_str("workflows.forge"),
             pr_stacking: default_bool("workflows.pr_stacking"),
-            slack_webhook: default_str("workflows.slack_webhook"),
-            discord_webhook: default_str("workflows.discord_webhook"),
             notify_webhook: default_str("workflows.notify_webhook"),
-            chat_transport: default_str("workflows.chat_transport"),
-            chat_skill: default_str("workflows.chat_skill"),
         }
     }
 }
@@ -532,6 +559,7 @@ pub struct Config {
     pub remote: Remote,
     pub workflows: Workflows,
     pub trackers: Trackers,
+    pub chat: Chat,
     pub jev: Jev,
     pub keepers: Keepers,
     pub insights: Insights,
@@ -552,6 +580,7 @@ impl Default for Config {
             remote: Remote::default(),
             workflows: Workflows::default(),
             trackers: Trackers::default(),
+            chat: Chat::default(),
             jev: Jev::default(),
             keepers: Keepers::default(),
             insights: Insights::default(),

@@ -151,6 +151,12 @@ claude -p "say ok" --session-id "$id" \
 cat ~/.claude/clash/status/"$id"     # → {"status":"idle",...}
 ```
 
+In the GUI, Settings → Connections → *Agent hooks & tools* says the same
+without a terminal: *Claude Code status hooks* is *Working* once a session
+reported, *Needs attention* when the script or its settings file is missing
+(**Install** writes them again), and the OMP and Hermes rows say whether
+their extension and plugin are in place. `clash connections` prints it.
+
 No file means the hooks are not firing. To see which settings files Claude
 Code is actually loading — the check that found this bug — run any claude
 command with `--debug` and look for the `Watching for changes in setting

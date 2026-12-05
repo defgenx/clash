@@ -556,7 +556,7 @@ fn run_schedule(root: &Path, k: &Keeper, now: i64, limit: u32) -> bool {
 }
 
 fn slack_by(cfg: &Config) -> rules::SlackBy {
-    rules::SlackBy::from_config(&cfg.workflows.chat_transport, &cfg.workflows.chat_skill)
+    rules::SlackBy::from_config(&cfg.chat.slack.via, &cfg.chat.slack.skill)
 }
 
 /// Where `call`'s answer goes, from its route and the Slack setting.
@@ -758,9 +758,9 @@ fn post_reply(cfg: &Config, k: &Keeper, route: Option<Route>, text: &str) -> Res
     use crate::infrastructure::webhook::{self, WebhookKind};
     use crate::infrastructure::{gh, jira, linear};
     let slack = || {
-        let url = cfg.workflows.slack_webhook.trim();
+        let url = cfg.chat.slack.webhook.trim();
         if url.is_empty() {
-            return Err("no Slack webhook is configured (workflows.slack_webhook)".to_string());
+            return Err("no Slack webhook is configured (chat.slack.webhook)".to_string());
         }
         webhook::send(WebhookKind::Slack, url, &plain_reply(text, &k.name)).map(|_| ())
     };
@@ -790,11 +790,11 @@ fn post_reply(cfg: &Config, k: &Keeper, route: Option<Route>, text: &str) -> Res
         None => match k.report.split_once(':') {
             Some(("slack", _)) => slack(),
             _ if k.report == "chat" => {
-                let w = &cfg.workflows;
-                let (kind, url) = if !w.slack_webhook.trim().is_empty() {
-                    (WebhookKind::Slack, w.slack_webhook.clone())
-                } else if !w.discord_webhook.trim().is_empty() {
-                    (WebhookKind::Discord, w.discord_webhook.clone())
+                let c = &cfg.chat;
+                let (kind, url) = if !c.slack.webhook.trim().is_empty() {
+                    (WebhookKind::Slack, c.slack.webhook.clone())
+                } else if !c.discord.webhook.trim().is_empty() {
+                    (WebhookKind::Discord, c.discord.webhook.clone())
                 } else {
                     return Err("no chat webhook is configured".into());
                 };

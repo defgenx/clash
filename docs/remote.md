@@ -285,6 +285,8 @@ and skills, where its work goes, its recent calls, the sessions it started
 and **Open session** for its terminal. With actions on, a keeper can be called
 or paused from there (`docs/keepers.md` → *On the phone*).
 
+Each keeper tile shows its last run's one line and, when results of its runs are waiting for you, an **n need you** badge. The keeper's sheet lists **What it did**: one card per thing the run acted on, with its outcome (done, needs you, failed, in progress), the reason, the PR as a link that opens outside the page (https only), and the session started for it, which opens on the phone. The calls list has an **All / Needs you** filter. A keeper with results waiting for you also has a row in the Inbox, which opens the keeper on that filter. The phone reads all of this from `GET /api/keepers` (`outcomes`) through the desktop's own model (`gui/dist/keepers.js`); it adds no action.
+
 The Mac decides, not the page. Every action is one `op` checked against the
 item as the GUI last listed it (`application::remote_workflow::plan`), and a
 refusal comes back with its reason, which the phone shows as is. The work
@@ -376,8 +378,12 @@ so it answers whatever name the tunnel forwards under; the bind can stay on
   only — your devices, nobody else. Use that as the public address. The
   phone needs the Tailscale app connected; *Tailscale Funnel* would make it
   public, with the trade-offs below.
-- **ngrok, run by clash** — see below. Any other public tunnel works the
-  same way through **Public address**.
+- **ngrok, run by clash** — see below.
+- **Your own server, over ssh, run by clash** — see below.
+- Any other public tunnel works the same way through **Public address**.
+
+Both tunnels clash runs are set up under Settings → Connections → *Reach
+this clash*, where each shows whether it works.
 
 A public address stays safe to pair over: a token comes only from the 6-digit
 code on this screen (two minutes, five tries, once), and every other call
@@ -397,7 +403,7 @@ itself: it starts with the remote server, follows it to a new bind, and stops
 with it, with clash's quit, or when the setting goes off. Its `https://`
 address goes in the pairing QR code and address, ahead of
 `remote.public_url` (the Public address field is disabled meanwhile).
-Settings → Remote access → *From anywhere* says whether ngrok was found (and its
+Its card in Settings → Connections says whether ngrok was found (and its
 version) and what the tunnel is doing: starting, online at its address,
 reconnecting (ngrok retries a dropped session on its own), or stopped with
 the reason.
@@ -432,6 +438,85 @@ the reason.
 - **A crash.** clash records ngrok's pid in `~/.claude/clash/ngrok.pid`; the
   next start stops an ngrok left behind, only if it is still an ngrok
   orphaned by its clash.
+
+#### Your own server (SSH)
+
+With a server of your own (a small VPS) and a domain name, clash reaches it
+with nothing but `ssh`: **Settings → Connections → Reach this clash → Your
+own server** (`remote.tunnel = "ssh"`, off by default and confirmed when
+turned on). Two fields:
+
+- **Your server**: what you would type after `ssh` — `user@host`, or a name
+  from your `~/.ssh/config`. clash uses your own keys and agent and stores
+  none; a server that asks for a password cannot hold the tunnel (it runs
+  with `BatchMode`), so set up a key first.
+- **Your domain**: a name you own, pointed at the server
+  (`clash.example.com`). It is stored as `remote.public_url`
+  (`https://<domain>`), so it is what the pairing QR code shows.
+
+While the remote page is on, clash runs
+`ssh -N -R 127.0.0.1:<remote port>:127.0.0.1:<bind port> <server>`: the
+server's loopback port (`remote.ssh_remote_port`, 7878) leads back to this
+clash, and a reverse proxy on the server serves the domain over HTTPS to that
+port. The tunnel follows the remote server like ngrok's does (starts with it,
+moves with the bind, stops with it or with clash). A dropped connection is
+retried by itself, waiting 2, 4, 8… up to 60 seconds; a failure a retry
+cannot fix (the key refused, the host key changed, the port taken by
+something else, no ssh binary) stops and says what to do, until a setting
+changes or **Retry**. clash records ssh's pid in `ssh-tunnel.pid` and stops
+one a crash left behind.
+
+The card's checklist ticks by itself, in both setup modes:
+
+1. **Server reachable over ssh.**
+2. **Server set up.**
+3. **DNS points at the server**: until the domain resolves to the server's
+   address it says exactly what to create, e.g. *Point clash.example.com at
+   203.0.113.7 (an A record at your DNS provider)*.
+4. **Tunnel connected.**
+5. **Public address answers**: `https://<domain>/api/status` is this clash.
+
+**The server's side** is a choice (`remote.ssh_setup`):
+
+- **Set it up for me** (`auto`). *Set up my server…* shows the script in
+  full first (*This is what will run on <server>*), then runs it over ssh in
+  a clash terminal tab, so the server can ask for a password. It writes only
+  `~/clash-tunnel/` — a `docker-compose.yml` running `caddy:2-alpine` with
+  `network_mode: host`, and a `Caddyfile`:
+
+  ```
+  clash.example.com {
+      reverse_proxy 127.0.0.1:7878
+  }
+  ```
+
+  Caddy gets and renews the certificate itself. The script installs nothing:
+  Docker must already be on the server and ports 80 and 443 free. It can be
+  run again, and ends with `clash-setup: done`. *Email for certificate
+  notices* (`remote.ssh_email`, under Advanced, never prefilled) adds a
+  global `{ email … }` block; empty gives Let's Encrypt no address.
+- **I'll set it up myself** (`manual`). clash runs nothing on the server.
+  The card shows the same files and commands with the values filled in, each
+  with **Copy**, and **Copy all as a shell script**: make `~/clash-tunnel`,
+  write the two files, `docker compose up -d` — or, without compose:
+
+  ```sh
+  docker run -d --name clash-caddy --network host --restart unless-stopped -v $PWD/Caddyfile:/etc/caddy/Caddyfile:ro -v $PWD/data:/data -v $PWD/config:/config caddy:2-alpine
+  ```
+
+  then the DNS record. Any other reverse proxy works as well: it only has to
+  serve `https://<domain>` and forward to `127.0.0.1:<remote port>`. In this
+  mode *Server set up* is judged from outside, by the public address
+  answering.
+
+Behind the proxy every request reaches clash from loopback, so the wrong-code
+lockout reads the caller from the last `X-Forwarded-For` entry, which Caddy
+sets: each device keeps its own address. The public-address trade-offs above
+apply; keep `remote.control` off.
+
+No server? **Cloudflare Tunnel** (`cloudflared`) gives a domain you own a
+public address without one; clash does not run it — start it yourself and put
+its address in **Public address**.
 
 ## Security model
 
@@ -587,6 +672,13 @@ the GUI's own refresh.
 - `src/application/remote_workflow.rs`: the workflow ops a device may send
   (`parse_op`), what each does at each stage (`plan`, `device_passes`), and
   the documents it may read (`DEVICE_DOCS`).
+- `src/application/tunnel.rs`: both tunnels' pure halves — for ssh, the
+  arguments (`ssh_args`), why it ended and whether to retry
+  (`classify_ssh_exit`, `ssh_backoff_secs`), the DNS verdict, the checklist
+  (`ssh_setup_steps`) and the server's files and script
+  (`server_caddyfile`, `server_setup_script`). `infrastructure::ssh_tunnel`
+  runs and supervises ssh; `gui/src-tauri/src/tunnel.rs` follows the server
+  and holds the commands.
 - `src/application/pair_guard.rs`: the wrong-code lockout (`record_failure`,
   `refusal`, `unlock`, `ban`, `caller_ip`, `parse_arp_mac`).
 - `gui/dist/remote-wf.js`: the phone's workflow screens, pure (the list, the
@@ -612,5 +704,5 @@ the GUI's own refresh.
 - **"Not running" vs "asleep"**: an always-on helper (a launchd agent) that
   answers when clash is closed and offers ▶ Start clash.
 - **A native iOS app** with push notifications.
-- **A relay of clash's own** for reaching an instance without Tailscale or a
-  third-party tunnel.
+- **A relay of clash's own** for reaching an instance without Tailscale, a
+  third-party tunnel or a server of yours.

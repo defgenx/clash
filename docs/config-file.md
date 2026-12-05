@@ -49,7 +49,7 @@ clash puts in the terminals it starts.
 ## Settings
 
 ```toml
-schema_version = 2
+schema_version = 4
 
 [general]
 claude_bin = "claude"      # name on PATH, or an absolute path
@@ -87,10 +87,15 @@ actions = false            # let a paired device watch, answer, start, resume, s
 control = false            # also let it type freely into a session (any text and key); needs actions
 max_devices = 5            # most devices paired at once (1–50); a full list refuses a new pairing, lowering it unlinks nothing
 public_url = ""            # address devices open when a tunnel/proxy fronts clash (https://host[/path]); empty = the bind address
-tunnel = "off"             # "ngrok": clash runs ngrok while the server is on and pairs over its https address (wins over public_url)
+tunnel = "off"             # off | ngrok (clash runs ngrok; its address wins over public_url) | ssh (clash keeps an ssh tunnel to your own server, which serves public_url)
 ngrok_domain = ""          # override: a domain reserved on your account; empty = the address ngrok gives your account (its static domain)
 ngrok_authtoken = ""       # override, handed to ngrok as NGROK_AUTHTOKEN; empty = ngrok's own (ngrok.yml or NGROK_AUTHTOKEN)
 ngrok_path = ""            # the ngrok binary; empty = PATH, then /opt/homebrew/bin, /usr/local/bin
+ssh_host = ""              # tunnel = ssh: your server, as you would type it after `ssh` (user@host or a ~/.ssh/config name); clash stores no key
+ssh_remote_port = 7878     # port the tunnel opens on the server's loopback, which its reverse proxy forwards to
+ssh_setup = "auto"         # auto: "Set up my server" runs a script there (Caddy in Docker, ~/clash-tunnel) | manual: clash runs nothing there and shows the steps
+ssh_email = ""             # email for certificate notices, written to the server's Caddyfile; empty = none given
+ssh_path = ""              # the ssh binary; empty = PATH, then /usr/bin
 
 [teams]                    # Claude Code agent teams (docs/teams.md); off by default
 enabled = false            # your Claude Code sessions run with agent teams (never workflow, keeper or Insights ones); presets and Start team appear
@@ -112,11 +117,7 @@ workspace_dir = ""         # folder holding your repositories, where new items l
 pr_skill = "hivebrite-engineering:github-pr"  # skill the PR phase opens PRs with; "none" disables
 forge = "auto"             # code forge for PR features: auto | github | none
 pr_stacking = false        # treat an item's PRs as a GitHub stack (per-item override)
-slack_webhook = ""         # Slack incoming webhook for sharing + notifications
-discord_webhook = ""       # Discord webhook for sharing + notifications
-notify_webhook = "off"     # announce decision states: off | slack | discord
-chat_transport = "agent"   # who posts a share to Slack/Discord: agent | clash (the webhooks)
-chat_skill = ""            # skill the agent chat route goes through; empty = the session's own tooling
+notify_webhook = "off"     # announce decision states through chat.<tool>.webhook: off | slack | discord
 
 [jev]                      # Jev, TypeSafe's decision model, in workflows (docs/workflows.md → Jev); off by default
 enabled = false            # when on, item excerpts (stage, plan, latest round, hand-off, change; < 24 KB) go to the endpoint
@@ -149,17 +150,27 @@ primary = "jira"           # owner of keys no tracker lists: jira | linear | non
 [trackers.jira]
 site = ""                  # yourorg.atlassian.net — keys link to <site>/browse/<KEY>; empty = no Jira
 prefixes = ""              # keys owned by Jira when Linear is set too, e.g. "PS, OPS"
-transport = "agent"        # who posts a share: agent (a session) | clash (direct, with email + token)
-skill = ""                 # skill the agent route goes through; empty = the session's own tooling
-email = ""                 # Jira account email (clash transport)
-api_token = ""             # Jira API token (id.atlassian.com → Security)
+via = "agent"              # how Jira is reached: agent (a session, with its tools or the skill) | clash (itself, with email + token)
+skill = ""                 # skill a session posts with (via = agent); empty = the session's own Jira tools
+email = ""                 # Jira account email (via = clash)
+api_token = ""             # Jira API token (via = clash; id.atlassian.com → Security)
 
 [trackers.linear]
 workspace = ""             # slug or linear.app URL — keys link to linear.app/<slug>/issue/<KEY>
 prefixes = ""              # team keys owned by Linear, e.g. "ENG, WEB"
-transport = "agent"        # who posts a share: agent (a session) | clash (Linear API, with api_key)
-skill = ""                 # skill the agent route goes through; empty = the session's own tooling
-api_key = ""               # Linear personal API key (clash transport)
+via = "agent"              # how Linear is reached: agent (a session) | clash (itself, with api_key)
+skill = ""                 # skill a session posts with (via = agent); empty = the session's own Linear tools
+api_key = ""               # Linear personal API key (via = clash)
+
+[chat.slack]               # Slack, for shares, keepers' replies and decision announcements
+via = "agent"              # agent (a session, with its Slack tools or the skill) | clash (itself, to the webhook)
+skill = ""                 # skill a session posts with (via = agent); empty = the session's own Slack tools
+webhook = ""               # incoming-webhook URL (via = clash, and notify_webhook = slack); empty = clash cannot post to Slack
+
+[chat.discord]             # Discord, for shares and decision announcements
+via = "agent"
+skill = ""
+webhook = ""               # webhook URL (via = clash, and notify_webhook = discord)
 
 [[ides]]                   # extra editors offered when opening a project or note
 name = "VS Code"
@@ -172,6 +183,17 @@ What the workflow keys do is explained in the
 [Workflows guide](workflows-guide.md); the tracker and sharing keys in its
 [Ticket trackers and sharing](workflows-guide.md#ticket-trackers-and-sharing)
 section.
+
+Every outside tool says how it is reached with the same key, `via`: `agent`
+(a session posts, with its own tools — an MCP server — or the `skill` you
+name; clash stores nothing) or `clash` (clash posts itself, with the key or
+webhook beside it). It is set once per tool and read by sharing, keepers and
+announcements alike; the two are a choice, never a fallback for each other.
+In the GUI all of it is **Settings → Connections**, where each tool also
+shows whether it works and has a Test button
+([gui.md](gui.md#connections)); `clash connections` prints the same list in a
+terminal (`--test` runs the checks that post nothing, `--json` for scripts;
+it exits 1 when a connection is failing).
 
 The GUI's 20 xterm-rendering settings (font, cursor, scrollback, scroll, link
 handling) and its theme stay in the GUI's own store (`gui-state.json`) — the TUI

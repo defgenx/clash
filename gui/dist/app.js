@@ -131,6 +131,7 @@ async function spinButton(btn, work, minMs = 500) {
 // across fonts; these inherit color via currentColor and scale crisply.
 
 const ICONS = {
+  link: '<path d="M10 13a5 5 0 0 0 7.07 0l3-3a5 5 0 0 0-7.07-7.07l-1.5 1.5"/><path d="M14 11a5 5 0 0 0-7.07 0l-3 3a5 5 0 0 0 7.07 7.07l1.5-1.5"/>',
   radar:
     '<circle cx="12" cy="12" r="2"/><path d="M16.24 7.76a6 6 0 0 1 0 8.49"/><path d="M7.76 16.24a6 6 0 0 1 0-8.49"/><path d="M19.07 4.93a10 10 0 0 1 0 14.14"/><path d="M4.93 19.07a10 10 0 0 1 0-14.14"/>',
   target: '<circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="2"/><path d="M12 1v4M12 19v4M1 12h4M19 12h4"/>',
@@ -772,6 +773,8 @@ function workspacesJson() {
     sidebar: sidebarPersistState(),
     // First-run guided tour: shown once, rerunnable from Settings.
     tour: { seen: tourSeen, itemSeen: itemTourSeen },
+    // The first-launch setup checklist: shown once, reopened from Settings.
+    setup: { seen: setupSeen },
     // Inbox rows snoozed until they change or for an hour (attention.js).
     inbox: { snoozes: inboxSnoozes },
     // The Insights run whose suggestions were seen (its inbox row is gone).
@@ -906,6 +909,8 @@ let savedSidebar = null;
 let tourSeen = false;
 /// Whether the workflow item tour already ran once — same rules as `tourSeen`.
 let itemTourSeen = false;
+/// Whether the setup checklist was shown once — same rules as `tourSeen`.
+let setupSeen = false;
 
 function applyWorkspacesData(data, { migratable = false } = {}) {
   if (!data) return false;
@@ -915,6 +920,7 @@ function applyWorkspacesData(data, { migratable = false } = {}) {
   }
   if (data.tour && data.tour.seen) tourSeen = true;
   if (data.tour && data.tour.itemSeen) itemTourSeen = true;
+  if (data.setup && data.setup.seen) setupSeen = true;
   if (data.inbox) inboxSnoozes = normalizeSnoozes(data.inbox.snoozes);
   if (data.insights && typeof data.insights.seenRun === "string") insightsSeenRun = data.insights.seenRun;
   if (data.diffView) Object.assign(diffPrefs, DiffView.diffPrefsFrom(data.diffView));
@@ -9866,6 +9872,8 @@ async function editKeeperFlow(view, opts = {}) {
         )
       )
     );
+    const needs = connHintsEl(keeperConnNeeds(drafts, form.report), { backdrop: d.box.parentElement, repaint: paintWakes });
+    if (needs) wakesBox.appendChild(needs);
   };
   const addWake = keeperEl("button", "keeper-add-wake", "＋ Add a wake");
   addWake.type = "button";
@@ -9905,6 +9913,7 @@ async function editKeeperFlow(view, opts = {}) {
   reportSel.onchange = () => {
     form.report = reportSel.value;
     syncReport();
+    paintWakes();
   };
   keeperField(out, "Answers go to", reportRow, "for its scheduled calls, signals and your calls. A question asked on GitHub, a ticket or in Slack is always answered right there");
   const reportBox = keeperEl("div", "keeper-native");
@@ -10208,7 +10217,7 @@ function wakeEditor(d, remove, repaint, settings = {}, skills = {}) {
     const trackers = settings.trackers || [];
     const names = { linear: "Linear", jira: "Jira" };
     if (!trackers.length) {
-      line.appendChild(keeperEl("span", "keeper-error-inline", "No tracker is set up — Settings › Trackers"));
+      line.appendChild(keeperEl("span", "keeper-error-inline", "No tracker is set up — Settings › Connections"));
     } else {
       if (!trackers.includes(d.tracker)) d.tracker = trackers[0];
       sel(trackers.map((t) => [t, names[t] || t]), d.tracker, (v) => (d.tracker = v));
@@ -15970,22 +15979,22 @@ async function wfShareDialog(item) {
       explainDiff: forms("diff"),
       drift: forms("drift"),
     },
-    slackConfigured: !!settings.slackWebhook,
-    discordConfigured: !!settings.discordWebhook,
-    chatTransport: settings.chatTransport || "agent",
-    chatSkill: settings.chatSkill || "",
+    chat: {
+      slack: { via: settings.slackVia || "agent", skill: settings.slackSkill || "", clientConfigured: !!settings.slackWebhookSet },
+      discord: { via: settings.discordVia || "agent", skill: settings.discordSkill || "", clientConfigured: !!settings.discordWebhookSet },
+    },
     trackers: {
       primary: settings.primaryTracker || "jira",
       jira: {
         configured: !!settings.jiraSite,
         clientConfigured: !!(settings.jiraSite && settings.jiraEmail && settings.jiraTokenSet),
-        transport: settings.jiraTransport || "agent",
+        via: settings.jiraVia || "agent",
         skill: settings.jiraSkill || "",
       },
       linear: {
         configured: !!settings.linearWorkspace,
         clientConfigured: !!settings.linearKeySet,
-        transport: settings.linearTransport || "agent",
+        via: settings.linearVia || "agent",
         skill: settings.linearSkill || "",
       },
     },
@@ -16311,6 +16320,19 @@ async function wfShareDialog(item) {
     actions.appendChild(b);
   }
   box.appendChild(actions);
+  // What the outward destinations rest on, and whether each works. Coming
+  // back from Settings reopens the dialog, so its buttons follow the change.
+  const needs = connHintsEl(
+    model.destinations.filter((d) => d.route !== "local").map((d) => d.id),
+    {
+      backdrop,
+      repaint: () => {
+        done();
+        wfShareDialog(item);
+      },
+    }
+  );
+  if (needs) box.appendChild(needs);
 
   backdrop.appendChild(box);
   if (typeof hideBrowserWebviews === "function") hideBrowserWebviews();
@@ -21667,14 +21689,25 @@ async function renderWfSubView(body, root, item, ts) {
     const prInput = document.createElement("input");
     prInput.type = "text";
     prInput.spellcheck = false;
-    prInput.placeholder = "inherit global setting";
+    const prDefault = $("set-wf-pr-skill").value.trim();
+    prInput.placeholder = prDefault || "none";
     prInput.value = item.meta.prSkill || "";
     prInput.title =
-      "Per-item override of Settings › Workflows › PR skill. Empty inherits the global value; “none” disables the skill for this item.";
+      "The skill this item's agents open pull requests with. Empty follows Settings › Connections › GitHub; “none” uses plain gh for this item.";
+    const prNote = wfOverrideNote(prRow, {
+      value: () => prInput.value,
+      fallback: prDefault,
+      from: "Connections",
+      open: "workflows.pr_skill",
+      reset: () => {
+        prInput.value = "";
+        prInput.onchange();
+      },
+    });
     prInput.onchange = () =>
-      save({ prSkill: prInput.value.trim() }, () => (prInput.value = committed.prSkill));
+      save({ prSkill: prInput.value.trim() }, () => (prInput.value = committed.prSkill)).then(prNote.paint);
     prRow.appendChild(prInput);
-    agents.appendChild(prRow);
+    agents.append(prRow, prNote.el);
 
 
     const stackRow = document.createElement("label");
@@ -21682,7 +21715,7 @@ async function renderWfSubView(body, root, item, ts) {
     stackRow.appendChild(document.createTextNode("PR stacking "));
     const stackSel = document.createElement("select");
     for (const [v, l] of [
-      ["", "inherit global setting"],
+      ["", "follow the default"],
       ["on", "on — order the PRs into a stack"],
       ["off", "off"],
     ]) {
@@ -21692,12 +21725,22 @@ async function renderWfSubView(body, root, item, ts) {
       stackSel.appendChild(o);
     }
     stackSel.value = committed.prStacking;
+    const stackNote = wfOverrideNote(stackRow, {
+      value: () => stackSel.value,
+      fallback: $("set-wf-pr-stacking").value === "on" ? "on" : "off",
+      from: "Workflows",
+      open: "workflows.pr_stacking",
+      reset: () => {
+        stackSel.value = "";
+        stackSel.onchange();
+      },
+    });
     stackSel.onchange = () =>
-      save({ prStacking: stackSel.value }, () => (stackSel.value = committed.prStacking));
+      save({ prStacking: stackSel.value }, () => (stackSel.value = committed.prStacking)).then(stackNote.paint);
     stackSel.title =
-      "Per-item override of Settings › Workflows › PR stacking. On GitHub, PRs whose base branch is another's head are ordered base → tip: chips show the layer, PR actions default to the whole stack and reviews read each layer against its parent.";
+      "For this item only; empty follows Settings › Workflows › PR stacking. On GitHub, PRs whose base branch is another's head are ordered base → tip: chips show the layer, PR actions default to the whole stack and reviews read each layer against its parent.";
     stackRow.appendChild(stackSel);
-    agents.appendChild(stackRow);
+    agents.append(stackRow, stackNote.el);
     if (item.prStacking) {
       const stackHint = document.createElement("p");
       stackHint.className = "hint";
@@ -21823,11 +21866,25 @@ async function renderWfSubView(body, root, item, ts) {
       detectTicketKey(item.meta.title, item.meta.branch, item.slug) || "PROJ-123";
     jiraInput.value = item.meta.ticket || "";
     jiraInput.title =
-      "The ticket the share dialog's Post to Jira / Post to Linear pre-fills. Remembered automatically after a successful post; empty falls back to detecting one in the title/branch.";
+      "The ticket ↗ Share posts to. Remembered after a successful post; empty looks for a key in the title and the branch.";
+    // Which tracker the key goes to is decided once, in Connections: the
+    // item names a key, never a tracker, a token or who posts.
+    const route = keeperEl("div", "wf-override");
+    const paintRoute = () => {
+      route.replaceChildren(keeperEl("span", "", ticketRouteNote(jiraInput.value, jiraInput.placeholder === "PROJ-123" ? "" : jiraInput.placeholder, connShare || {})));
+      const key = jiraInput.value.trim() || (jiraInput.placeholder === "PROJ-123" ? "" : jiraInput.placeholder);
+      const open = keeperEl("button", "act-btn", "Trackers…");
+      open.type = "button";
+      open.title = "Sites, key prefixes and who posts: Settings › Connections › Tickets";
+      open.onclick = () => openConnection(ticketTracker(key, connShare || {}) || "jira");
+      route.appendChild(open);
+    };
+    paintRoute();
+    jiraInput.oninput = paintRoute;
     jiraInput.onchange = () =>
-      save({ ticket: jiraInput.value.trim() }, () => (jiraInput.value = committed.ticket));
+      save({ ticket: jiraInput.value.trim() }, () => (jiraInput.value = committed.ticket)).then(paintRoute);
     jiraRow.appendChild(jiraInput);
-    sharing.appendChild(jiraRow);
+    sharing.append(jiraRow, route);
     wrap.appendChild(sharing);
 
     const facts = document.createElement("fieldset");
@@ -25512,12 +25569,19 @@ function openSettings(target) {
   renderSettingsTabs();
   const hit = settingsTarget(target, settingsPages(), settingsKeyPages());
   showSettingsTab(hit ? hit.page : settingsTab);
+  refreshConnections();
+  // The own-server checklist ticks by itself: check when it is looked at.
+  refreshSsh().then(() => {
+    if (sshView && sshView.host && sshView.domain && Date.now() - sshCheckedAt > 60000) sshCheck();
+  });
   const row = hit && hit.key && document.querySelector(`#settings-pane [data-key="${hit.key}"]`);
   setTimeout(() => (row ? revealSettingRow(row) : $("settings-filter").focus()), 0);
 }
 
 /// Scroll a row into view, flash it, and put the keyboard on its control.
 function revealSettingRow(row) {
+  // A row folded inside a connection, or its Advanced part, unfolds first.
+  for (const fold of [row.closest(".conn"), row.closest(".conn-advanced")]) if (fold) fold.classList.add("open");
   row.scrollIntoView({ block: "center" });
   row.classList.remove("setting-flash");
   void row.offsetWidth; // restart the animation on a second link to the same row
@@ -25527,11 +25591,23 @@ function revealSettingRow(row) {
   if (control) control.focus({ preventScroll: true });
 }
 
+/// A dialog set aside while Settings shows one of its connections; it comes
+/// back, repainted, when Settings closes.
+let settingsParked = null;
 function closeSettings() {
   if (!settingsOpen()) return;
   $("settings-modal").classList.add("hidden");
   syncQuickSettings();
   fitAll(); // brings back the browser webviews hidden on open
+  if (settingsParked) {
+    const { backdrop, repaint } = settingsParked;
+    settingsParked = null;
+    if (backdrop.isConnected) {
+      hideBrowserWebviews();
+      backdrop.classList.remove("hidden");
+      refreshConnections().then(repaint);
+    }
+  }
 }
 $("settings-open-btn").onclick = () => openSettings();
 $("settings-close").onclick = closeSettings;
@@ -25571,7 +25647,10 @@ function filterSettings(query) {
       ))
         el.classList.toggle("filtered-out", q);
       for (const sub of set.querySelectorAll(".setting-sub"))
-        sub.classList.toggle("filtered-out", q && !sub.querySelector(":scope > :is(.setting-row, .setting-check):not(.filtered-out)"));
+        sub.classList.toggle("filtered-out", q && !sub.querySelector(":is(.setting-row, .setting-check):not(.filtered-out)"));
+      // A card left with no row (a connection none of whose settings match).
+      for (const card of set.querySelectorAll(".settings-card"))
+        card.classList.toggle("filtered-out", q && !card.querySelector(":is(.setting-row, .setting-check):not(.filtered-out)"));
       set.classList.toggle("filtered-out", q && !setHit);
       if (setHit) secHit = true;
     }
@@ -26167,6 +26246,8 @@ async function setJev(patch) {
   try {
     syncJevSettingsUi(await invoke("set_jev_settings", patch));
     rebuildOpenWorkflowTabs();
+    delete connLast.jev;
+    scheduleConnRefresh();
   } catch (e) {
     uiAlert(`Jev: ${e}`);
     invoke("get_jev_settings").then(syncJevSettingsUi).catch(() => {});
@@ -26197,19 +26278,6 @@ $("set-jev-threshold").addEventListener("change", () => {
   const t = Number($("set-jev-threshold").value);
   if (Number.isFinite(t)) setJev({ threshold: t });
 });
-$("set-jev-test").onclick = () =>
-  busyButton($("set-jev-test"), async () => {
-    const out = $("set-jev-status");
-    out.className = "setting-hint setting-test-status";
-    out.textContent = "asking…";
-    try {
-      out.textContent = `✓ ${await invoke("test_jev")}`;
-      out.classList.add("ok");
-    } catch (e) {
-      out.textContent = `✕ ${e}`;
-      out.classList.add("fail");
-    }
-  });
 invoke("get_jev_settings").then(syncJevSettingsUi).catch(() => {});
 
 /// `[insights]` (config.toml): Settings › Insights. The page and the inbox
@@ -26356,6 +26424,7 @@ function renderRemoteInfo(info) {
     ? `${paired} of ${info.maxDevices} devices are paired: unlink one, or raise “Devices at most”, to pair another.`
     : "Pair a phone, tablet or another clash: this Mac shows a 6-digit code for two minutes, and the device types it.";
   renderRemoteTunnel(info);
+  scheduleConnRefresh();
   const choices = $("remote-choices");
   choices.textContent = "";
   for (const c of info.choices || []) {
@@ -26417,12 +26486,22 @@ function renderRemoteTunnel(info) {
   $("remote-tunnel-status").textContent = remoteTunnelLine(info);
   const state = (t.status || {}).state;
   $("remote-tunnel-retry").hidden = !(on && info.listening && (state === "error" || state === "missing"));
-  // The tunnel's address wins over the typed one while it is on.
-  $("set-remote-public-url").disabled = on;
-  $("set-remote-public-url").closest(".setting-row").classList.toggle("setting-inactive", on);
+  // A tunnel clash runs owns the public address while it is on.
+  const ssh = t.mode === "ssh";
+  $("set-remote-public-url").disabled = on || ssh;
+  $("set-remote-public-url").closest(".setting-row").classList.toggle("setting-inactive", on || ssh);
   $("remote-public-note").textContent = on
     ? "Not used while ngrok runs: its address goes in the QR code."
-    : "For a tunnel or proxy you run yourself (tailscale serve, a reverse proxy) in front of the address above. Leave empty otherwise.";
+    : ssh
+      ? "Set by “Your own server” below: its domain."
+      : "For a tunnel or proxy you run yourself (tailscale serve, a reverse proxy) in front of the remote page. Empty: the address it listens on.";
+  $("remote-reach-status").textContent = on
+    ? `ngrok: ${remoteTunnelLine(info)}`
+    : ssh
+      ? `Your own server: ${state === "online" ? `connected at ${(t.status || {}).url}` : (t.status || {}).error || state || "off"}.`
+      : info.publicUrl
+        ? `Public address: ${info.publicUrl}`
+        : "No tunnel: the page is reachable on the address it listens on only.";
 }
 async function setRemote(patch) {
   try {
@@ -26466,7 +26545,15 @@ $("remote-tunnel-retry").onclick = async () => {
   }
 };
 // ngrok's state changes on its own (online, dropped, refused).
-listen("remote-tunnel", () => invoke("get_remote_info").then(renderRemoteInfo, () => {})).catch(() => {});
+listen("remote-tunnel", () => {
+  invoke("get_remote_info").then(renderRemoteInfo, () => {});
+  // The own-server tunnel came up or dropped: its checklist follows, and a
+  // tunnel that just connected has its public address checked.
+  refreshSsh().then(() => {
+    const t = ((sshView && sshView.steps) || []).find((s) => s.id === "tunnel");
+    if (sshView && sshView.on && t && t.state === "done" && Date.now() - sshCheckedAt > 5000) sshCheck();
+  });
+}).catch(() => {});
 listen("remote-pair-blocked", (e) => {
   flashActionToast(`${e.payload || "A device"} was blocked for an hour after three wrong pairing codes`, [
     { label: "Review…", run: () => openSettings("remote") },
@@ -26714,95 +26801,647 @@ $("set-wf-pr-stacking").addEventListener("change", async () => {
   await refreshWorkflows();
 });
 
-/// Share/notify webhooks live in config.toml (shared with the TUI). Each
-/// field patches its own key; the backend validates the URL / enum and echoes
-/// the effective values back. Nothing is ever posted without an explicit
-/// share action or the notify opt-in below.
-/// What an empty share setting shows: the select defaults, else blank.
-const SHARE_SETTING_DEFAULTS = {
-  notifyWebhook: "off",
-  primaryTracker: "jira",
-  jiraTransport: "agent",
-  linearTransport: "agent",
-  chatTransport: "agent",
-};
-function bindShareWebhookSetting(id, sendKey, readKey) {
-  $(id).addEventListener("change", async () => {
-    const el = $(id);
-    try {
-      const s = await invoke("set_workflow_share_settings", { [sendKey]: el.value });
-      el.value = s[readKey] || SHARE_SETTING_DEFAULTS[readKey] || "";
-    } catch (e) {
-      uiAlert(`Webhook setting: ${e}`);
-      try {
-        const s = await invoke("get_workflow_share_settings");
-        el.value = s[readKey] || SHARE_SETTING_DEFAULTS[readKey] || "";
-      } catch (_) {}
+// ── Connections ─────────────────────────────────────────────────────
+// Settings › Connections: every outside tool, its state, its check and its
+// settings. The model is connections.js; the rows and their states are the
+// backend's (`connections_status`). Design: docs/gui.md → Connections.
+
+/// The last list (`{ rows, mcp, mcpChecked }`): the page's, and every hint's
+/// elsewhere (keeper editor, share dialog, item settings).
+let connView = null;
+/// Trackers, chat and notify settings; secrets only as `*Set` flags.
+let connShare = null;
+const connTesting = new Set();
+/// The last check of each connection this window ran, shown under its row.
+const connLast = {};
+/// Repaints whatever shows connections besides the page (the checklist).
+let connOnChange = null;
+
+function connRow(id) {
+  return connView ? connView.rows.find((r) => r.id === id) : null;
+}
+
+async function refreshConnections() {
+  try {
+    connView = await invoke("connections_status");
+  } catch (_) {}
+  renderConnections();
+  return connView;
+}
+let connRefreshTimer = null;
+/// Coalesce the refreshes a burst of setting changes asks for.
+function scheduleConnRefresh() {
+  clearTimeout(connRefreshTimer);
+  connRefreshTimer = setTimeout(refreshConnections, 150);
+}
+
+/// A two-or-more-way choice as one row of buttons: the shape of every `via`
+/// control and of the server's auto/manual choice.
+function paintSeg(seg, options, value, onPick) {
+  seg.replaceChildren();
+  for (const o of options) {
+    const b = keeperEl("button", "seg-btn" + (o.value === value ? " on" : ""), o.label);
+    b.type = "button";
+    b.setAttribute("role", "radio");
+    b.setAttribute("aria-checked", o.value === value ? "true" : "false");
+    b.title = o.hint || "";
+    b.onclick = () => {
+      if (o.value !== value) onPick(o.value);
+    };
+    seg.appendChild(b);
+  }
+}
+
+/// Once: each section's line, and the Advanced fold of every connection.
+function initConnections() {
+  const page = document.querySelector('#settings-pane .settings-tab[data-tab="connections"]');
+  if (!page || page.dataset.built) return;
+  page.dataset.built = "1";
+  for (const set of page.querySelectorAll(".conn-set")) {
+    const g = CONN_GROUPS.find((x) => x.id === set.dataset.connGroup);
+    set.querySelector(".conn-about").textContent = g ? g.about : "";
+  }
+  for (const adv of page.querySelectorAll(".conn-advanced")) {
+    const t = keeperEl("button", "conn-adv-toggle");
+    t.type = "button";
+    t.innerHTML = `${svgIcon("chevron", 11)}<span>Advanced</span>`;
+    t.setAttribute("aria-expanded", "false");
+    t.onclick = () => t.setAttribute("aria-expanded", adv.classList.toggle("open") ? "true" : "false");
+    adv.before(t);
+  }
+}
+
+function renderConnections() {
+  if (connOnChange) connOnChange();
+  const page = document.querySelector('#settings-pane .settings-tab[data-tab="connections"]');
+  if (!page || !connView) return;
+  initConnections();
+  const head = connHeadline(connView.rows);
+  $("conn-headline").textContent = head.text;
+  $("conn-headline").classList.toggle("bad", head.failing > 0);
+  for (const el of page.querySelectorAll(".conn")) {
+    const row = connRow(el.dataset.conn);
+    el.classList.toggle("hidden", !row);
+    if (!row) continue;
+    if (!el.dataset.seen) {
+      el.dataset.seen = "1";
+      if (connOpenByDefault(row)) el.classList.add("open");
     }
+    paintConnHead(el, row);
+    paintConnGuide(el, row);
+  }
+  const chips = $("conn-mcp");
+  chips.replaceChildren();
+  for (const c of mcpChips(connView.mcp, connView.mcpChecked)) {
+    const chip = keeperEl("span", `conn-chip ${c.cls}`, c.name);
+    if (c.label) chip.appendChild(keeperEl("small", "", c.label));
+    chips.appendChild(chip);
+  }
+}
+
+/// A sentence from a row, with each `command` in it a click from the
+/// clipboard.
+function connText(tag, cls, text) {
+  const el = keeperEl(tag, cls);
+  for (const part of guideParts(text)) {
+    if (!part.code) {
+      el.appendChild(document.createTextNode(part.text));
+      continue;
+    }
+    const code = keeperEl("button", "conn-cmd", part.text);
+    code.type = "button";
+    code.title = "Copy";
+    code.onclick = () => copyText(part.text, "the command");
+    el.appendChild(code);
+  }
+  return el;
+}
+
+function paintConnHead(el, row) {
+  const testing = connTesting.has(row.id);
+  const pill = testing ? { label: "Testing…", cls: "busy" } : connPill(row.state);
+  const title = keeperEl("button", "conn-title");
+  title.type = "button";
+  title.setAttribute("aria-expanded", el.classList.contains("open") ? "true" : "false");
+  title.innerHTML = svgIcon("chevron", 12);
+  title.append(keeperEl("span", "conn-name", row.name), keeperEl("span", `conn-pill ${pill.cls}`, pill.label));
+  if (row.via) title.appendChild(keeperEl("span", "conn-via-tag", viaLabel(row.via)));
+  title.onclick = () => title.setAttribute("aria-expanded", el.classList.toggle("open") ? "true" : "false");
+  const actions = keeperEl("span", "conn-actions");
+  for (const a of connActions(row)) {
+    const b = keeperEl("button", "act-btn" + (a.primary ? " primary" : ""), a.label);
+    b.type = "button";
+    b.disabled = testing;
+    b.onclick = () => busyButton(b, () => runConnAction(row, a));
+    actions.appendChild(b);
+  }
+  const lines = [connText("p", "conn-summary", row.summary)];
+  if (row.fix) lines.push(connText("p", "conn-fix", row.fix));
+  // The row's own sentence is usually the check's answer already.
+  const last = connLast[row.id];
+  if (last && !testing && last.message !== row.summary) lines.push(connText("p", `conn-result ${last.ok ? "ok" : "bad"}`, `${last.ok ? "✓" : "✕"} Last test: ${last.message}`));
+  el.querySelector(".conn-head").replaceChildren(title, actions, ...lines);
+}
+
+/// The setup steps of a row that is not working yet. A command is a click
+/// away from the clipboard.
+function paintConnGuide(el, row) {
+  const box = el.querySelector(".conn-guide");
+  const steps = connGuide(row);
+  box.classList.toggle("hidden", !steps.length);
+  box.replaceChildren();
+  if (!steps.length) return;
+  box.appendChild(keeperEl("div", "conn-guide-title", row.state === "failing" ? "To fix it" : "To set it up"));
+  const ol = document.createElement("ol");
+  for (const step of steps) ol.appendChild(connText("li", "", step));
+  box.appendChild(ol);
+}
+
+async function runConnAction(row, action) {
+  if (action.id === "open") return openSettings(action.target);
+  if (action.id === "goto") return openConnection(action.target);
+  if (action.id === "install") {
+    try {
+      connView = await invoke("connections_install_hooks");
+      flashToast("Status hooks written");
+    } catch (e) {
+      uiAlert(`Install failed: ${e}`);
+    }
+    return renderConnections();
+  }
+  const send = action.id === "send";
+  if (send && !(await uiDialog({ message: sendConfirm(row), okLabel: "Post the message" }))) return;
+  await testConnection(row.id, send);
+}
+
+/// Run one connection's check and show its answer on the row. Nothing is
+/// posted unless `send`.
+async function testConnection(id, send = false) {
+  if (id === "ssh") return sshCheck();
+  connTesting.add(id);
+  renderConnections();
+  try {
+    const out = await invoke("connection_test", { id, send });
+    connView = out.view;
+    if (out.result) connLast[id] = out.result;
+  } catch (e) {
+    connLast[id] = { ok: false, message: String(e) };
+  } finally {
+    connTesting.delete(id);
+    renderConnections();
+  }
+}
+
+/// Every check that posts nothing, Claude Code's servers first: the agent
+/// routes read that answer.
+$("conn-test-all").onclick = () =>
+  busyButton($("conn-test-all"), async () => {
+    const rows = (connView ? connView.rows : []).filter((r) => r.testable && r.state !== "off");
+    const ids = [...rows.filter((r) => r.id === "mcp"), ...rows.filter((r) => r.id !== "mcp")].map((r) => r.id);
+    for (const id of ids) await testConnection(id);
+  });
+$("conn-checklist").onclick = () => openSetupChecklist();
+$("setup-checklist-btn").onclick = () => {
+  closeSettings();
+  openSetupChecklist();
+};
+
+/// The line under an item setting that overrides a global one: the default
+/// and where it is set, a mark when the item departs from it, and one click
+/// back. `value` reads the row's control.
+function wfOverrideNote(row, { value, fallback, from, open, reset }) {
+  const el = keeperEl("div", "wf-override");
+  const paint = () => {
+    const o = itemOverride({ value: value(), fallback, from });
+    row.classList.toggle("overridden", o.overridden);
+    const where = keeperEl("button", "act-btn", `${from}…`);
+    where.type = "button";
+    where.title = `Open the default in Settings › ${from}`;
+    where.onclick = () => openSettings(open);
+    el.replaceChildren(keeperEl("span", "", o.note));
+    if (o.overridden) {
+      const back = keeperEl("button", "act-btn", "Use the default");
+      back.type = "button";
+      back.onclick = reset;
+      el.append(keeperEl("span", "wf-override-badge", o.badge), back);
+    }
+    el.appendChild(where);
+  };
+  paint();
+  return { el, paint };
+}
+
+/// Open Settings on one connection, unfolded.
+function openConnection(id) {
+  openSettings("connections");
+  const el = document.querySelector(`#settings-pane .conn[data-conn="${id}"]`);
+  if (!el) return;
+  el.classList.add("open");
+  setTimeout(() => {
+    renderConnections();
+    el.scrollIntoView({ block: "center" });
+    el.classList.remove("setting-flash");
+    void el.offsetWidth;
+    el.classList.add("setting-flash");
+    el.addEventListener("animationend", () => el.classList.remove("setting-flash"), { once: true });
+  }, 0);
+}
+
+/// "What this needs" elsewhere: one line per connection with its state and
+/// a way to its entry. Null when nothing is needed. Settings sits under
+/// dialogs, so the dialog holding the hints (`backdrop`) steps aside while
+/// Settings is open and is repainted on the way back.
+function connHintsEl(ids, { backdrop, repaint }) {
+  const hints = ids.map((id) => connHint(connView ? connView.rows : [], id)).filter(Boolean);
+  if (!hints.length) return null;
+  const box = keeperEl("div", "conn-hints");
+  box.appendChild(keeperEl("div", "conn-hints-title", "Connections this needs"));
+  for (const h of hints) {
+    const line = keeperEl("div", "conn-hint");
+    line.append(keeperEl("span", `conn-pill ${h.cls}`, h.label), keeperEl("b", "", h.name), connText("span", "conn-hint-text", h.fix && h.state !== "working" ? `${h.text} ${h.fix}` : h.text));
+    const open = keeperEl("button", "act-btn", h.state === "off" ? "Set up…" : h.state === "failing" ? "Fix…" : "Open");
+    open.type = "button";
+    open.title = `Open ${h.name} in Settings › Connections`;
+    open.onclick = () => {
+      backdrop.classList.add("hidden");
+      settingsParked = { backdrop, repaint };
+      openConnection(h.id);
+    };
+    line.appendChild(open);
+    box.appendChild(line);
+  }
+  return box;
+}
+
+// Trackers, chat and the decision announcements: one patch command, each
+// field its own key.
+const SHARE_FIELDS = [
+  ["set-wf-jira-url", "jiraSite"],
+  ["set-trk-jira-prefixes", "jiraPrefixes"],
+  ["set-wf-jira-skill", "jiraSkill"],
+  ["set-wf-jira-email", "jiraEmail"],
+  ["set-trk-linear-workspace", "linearWorkspace"],
+  ["set-trk-linear-prefixes", "linearPrefixes"],
+  ["set-trk-linear-skill", "linearSkill"],
+  ["set-slack-skill", "slackSkill"],
+  ["set-discord-skill", "discordSkill"],
+  ["set-trk-primary", "primaryTracker"],
+  ["set-wf-notify-webhook", "notifyWebhook"],
+];
+/// Write-only fields: the backend says whether one is stored, never what.
+const SHARE_SECRETS = [
+  ["set-wf-jira-token", "jiraApiToken", "jiraTokenSet", "API token"],
+  ["set-trk-linear-key", "linearApiKey", "linearKeySet", "lin_api_…"],
+  ["set-slack-webhook", "slackWebhook", "slackWebhookSet", "https://hooks.slack.com/services/…"],
+  ["set-discord-webhook", "discordWebhook", "discordWebhookSet", "https://discord.com/api/webhooks/…"],
+];
+const SHARE_DEFAULTS = { notifyWebhook: "off", primaryTracker: "jira" };
+
+function syncShareSettingsUi(s) {
+  connShare = s;
+  for (const [id, key] of SHARE_FIELDS) if (document.activeElement !== $(id)) $(id).value = s[key] || SHARE_DEFAULTS[key] || "";
+  for (const [id, , flag, empty] of SHARE_SECRETS) {
+    $(id).value = "";
+    $(id).placeholder = s[flag] ? "•••••• (stored)" : empty;
+  }
+  for (const seg of document.querySelectorAll("#settings-pane .conn-via")) {
+    const tool = seg.dataset.viaFor;
+    const via = s[`${tool}Via`] === "clash" ? "clash" : "agent";
+    paintSeg(seg, VIA, via, (v) => setShare({ [`${tool}Via`]: v }));
+    seg.closest(".setting-row").querySelector(".conn-via-hint").textContent = VIA.find((v) => v.value === via).hint;
+  }
+  // Only the fields of the chosen way show: the other way's are not in play.
+  for (const row of document.querySelectorAll("#settings-pane [data-via]")) {
+    const [tool, via] = row.dataset.via.split(":");
+    row.classList.toggle("via-off", (s[`${tool}Via`] === "clash" ? "clash" : "agent") !== via);
+  }
+}
+async function setShare(patch) {
+  try {
+    syncShareSettingsUi(await invoke("set_workflow_share_settings", { change: patch }));
+  } catch (e) {
+    uiAlert(`${e}`);
+    invoke("get_workflow_share_settings").then(syncShareSettingsUi, () => {});
+  }
+  // A check answered for the old settings.
+  for (const id of ["jira", "linear", "slack", "discord"]) delete connLast[id];
+  refreshConnections();
+}
+for (const [id, key] of [...SHARE_FIELDS, ...SHARE_SECRETS]) $(id).addEventListener("change", () => setShare({ [key]: $(id).value }));
+
+// ── Your own server (remote.tunnel = ssh) ───────────────────────────
+
+const SSH_SETUP = [
+  { value: "auto", label: "Set it up for me", hint: "clash shows you a script, then runs it on the server in a terminal: Caddy in Docker, in ~/clash-tunnel. Docker must already be there." },
+  { value: "manual", label: "I'll set it up myself", hint: "clash runs nothing on the server: copy the files and commands below." },
+];
+let sshView = null;
+let sshTick = null;
+let sshCheckedAt = 0;
+
+function renderSsh(view) {
+  if (!view) return;
+  sshView = view;
+  const put = (id, v) => {
+    if (document.activeElement !== $(id)) $(id).value = v ?? "";
+  };
+  put("set-ssh-host", view.host);
+  put("set-ssh-domain", view.domain);
+  put("set-ssh-email", view.email);
+  put("set-ssh-port", view.remotePort);
+  put("set-ssh-path", view.pathSetting);
+  $("set-ssh-path").placeholder = view.found && !view.pathSetting ? view.found : "found on PATH";
+  $("ssh-found").textContent = view.found ? `Empty: the first ssh on PATH (${view.found}).` : "No ssh was found: name its binary.";
+  $("set-ssh-on").checked = !!view.on;
+  $("ssh-on-hint").textContent = view.on ? sshHeadline(view) : "clash keeps an ssh tunnel to it while the remote page is on, and reconnects when it drops.";
+  const setup = view.setup === "manual" ? "manual" : "auto";
+  paintSeg($("set-ssh-setup"), SSH_SETUP, setup, (v) => setSsh({ setup: v }));
+  $("ssh-setup-hint").textContent = SSH_SETUP.find((o) => o.value === setup).hint;
+
+  const steps = $("ssh-steps");
+  steps.replaceChildren();
+  for (const s of sshSteps(view)) {
+    const line = keeperEl("div", `ssh-step ${s.cls}`);
+    line.append(keeperEl("span", "ssh-step-mark", s.mark), keeperEl("b", "", s.label), keeperEl("span", "ssh-step-detail", s.detail));
+    if (s.button) {
+      const b = keeperEl("button", "act-btn", s.button.label);
+      b.type = "button";
+      b.onclick = () => busyButton(b, () => sshStepAction(s.button.id));
+      line.appendChild(b);
+    }
+    steps.appendChild(line);
+  }
+  const foot = keeperEl("div", "ssh-actions");
+  const check = keeperEl("button", "act-btn", "Check now");
+  check.type = "button";
+  check.disabled = !view.host;
+  check.onclick = () => busyButton(check, sshCheck);
+  foot.appendChild(check);
+  // Running it again is safe, so it stays offered once the step is done.
+  if (setup === "auto" && !sshSteps(view).some((s) => s.button && s.button.id === "setup")) {
+    const run = keeperEl("button", "act-btn", "Set up my server again…");
+    run.type = "button";
+    run.disabled = !view.host || !view.server;
+    run.title = view.serverError || "Shows the script first, then runs it on your server in a terminal tab";
+    run.onclick = () => sshSetupDialog();
+    foot.appendChild(run);
+  }
+  steps.appendChild(foot);
+
+  const manual = $("ssh-manual");
+  manual.hidden = setup !== "manual";
+  manual.replaceChildren();
+  if (setup === "manual") {
+    const blocks = sshManualBlocks(view);
+    if (!blocks.length) manual.appendChild(keeperEl("p", "settings-note", view.serverError || "Name your domain to see the steps."));
+    const codeBlock = (title, text, plain) => {
+      const b = keeperEl("div", "ssh-block");
+      const head = keeperEl("div", "ssh-block-head");
+      head.appendChild(keeperEl("span", "", title));
+      if (!plain) {
+        const copy = keeperEl("button", "act-btn", "Copy");
+        copy.type = "button";
+        copy.onclick = () => copyText(text, "it");
+        head.appendChild(copy);
+      }
+      b.append(head, keeperEl(plain ? "p" : "pre", plain ? "ssh-block-text" : "ssh-block-code", text));
+      return b;
+    };
+    for (const blk of blocks) {
+      manual.appendChild(codeBlock(blk.title, blk.text, blk.plain));
+      if (blk.alt) manual.appendChild(codeBlock(blk.alt.title, blk.alt.text, false));
+    }
+    if (blocks.length) {
+      const all = keeperEl("button", "act-btn", "Copy all as a shell script");
+      all.type = "button";
+      all.title = "Steps 1 to 4 as one script to paste on the server";
+      all.onclick = () => copyText(sshManualScript(view), "the script");
+      const foot2 = keeperEl("div", "ssh-actions");
+      foot2.appendChild(all);
+      manual.appendChild(foot2);
+    }
+  }
+  // "Reconnecting in N s" counts down while the page shows it.
+  clearTimeout(sshTick);
+  if (settingsOpen() && (view.steps || []).some((s) => s.id === "tunnel" && /^Reconnecting in/.test(s.detail))) sshTick = setTimeout(refreshSsh, 1000);
+}
+
+function refreshSsh() {
+  return invoke("ssh_tunnel_info").then(renderSsh, () => {});
+}
+async function setSsh(patch) {
+  try {
+    renderSsh(await invoke("set_ssh_tunnel", { change: patch }));
+  } catch (e) {
+    uiAlert(`Your own server: ${e}`);
+    await refreshSsh();
+  }
+  invoke("get_remote_info").then(renderRemoteInfo, () => {});
+}
+/// Run the checklist's checks: ssh to the server (never a prompt), its
+/// proxy, the domain's DNS and the public address.
+async function sshCheck() {
+  sshCheckedAt = Date.now();
+  try {
+    renderSsh(await invoke("check_ssh_tunnel"));
+  } catch (e) {
+    uiAlert(`Check failed: ${e}`);
+  }
+  scheduleConnRefresh();
+}
+async function sshStepAction(id) {
+  if (id === "check") return sshCheck();
+  if (id === "retry") {
+    await invoke("retry_remote_tunnel").catch((e) => uiAlert(`Remote: ${e}`));
+    return refreshSsh();
+  }
+  if (id === "setup") {
+    if (sshView.setup === "manual") return $("ssh-manual").scrollIntoView({ block: "nearest" });
+    return sshSetupDialog();
+  }
+  // turn-on: the switch below, or the remote page it waits for.
+  if (sshView.on) return openSettings("remote.enabled");
+  $("set-ssh-on").checked = true;
+  $("set-ssh-on").dispatchEvent(new Event("change"));
+}
+
+/// "Set up my server": the script in full, then a terminal tab that runs it
+/// over ssh (a tty, so sudo can ask). Nothing runs before the click.
+function sshSetupDialog() {
+  const view = sshView;
+  if (!view || !view.server) return uiAlert(view && view.serverError ? view.serverError : "Name your server and your domain first.");
+  const backdrop = document.createElement("div");
+  backdrop.className = "dialog-backdrop";
+  const box = keeperEl("div", "dialog-box ssh-setup-box");
+  box.appendChild(keeperEl("p", "", `This is what will run on ${view.host}`));
+  box.appendChild(
+    keeperEl(
+      "p",
+      "ssh-block-text",
+      `It writes only to ${view.server.dir} on the server and starts Caddy there in Docker, serving https://${view.domain} to the tunnel. It installs nothing: Docker must already be on the server, and ports 80 and 443 free. It runs in a terminal tab, so you can type your password if the server asks for one. Running it again is safe.`
+    )
+  );
+  box.appendChild(keeperEl("pre", "ssh-block-code", view.server.script));
+  const actions = keeperEl("div", "modal-actions");
+  const cancel = keeperEl("button", "", "Cancel");
+  const copy = keeperEl("button", "", "Copy the script");
+  const run = keeperEl("button", "primary", "Run it in a terminal");
+  actions.append(cancel, copy, run);
+  box.appendChild(actions);
+  backdrop.appendChild(box);
+  hideBrowserWebviews();
+  document.body.appendChild(backdrop);
+  const done = () => {
+    backdrop.remove();
+    fitAll();
+  };
+  cancel.onclick = done;
+  copy.onclick = () => copyText(view.server.script, "the script");
+  run.onclick = () =>
+    busyButton(run, async () => {
+      const home = ws();
+      try {
+        const sid = await invoke("ssh_tunnel_setup", { cols: 120, rows: 40 });
+        done();
+        closeSettings();
+        await openSession(sid, "server setup", { home });
+        sshWatchSetup();
+      } catch (e) {
+        uiAlert(`Could not start the setup: ${e}`);
+      }
+    });
+  wireBackdropDismiss(backdrop, done);
+  backdrop.addEventListener("keydown", (e) => {
+    e.stopPropagation();
+    if (e.key === "Escape") done();
+  });
+  setTimeout(() => run.focus(), 0);
+}
+/// After a setup was started: check the server until its proxy is there
+/// (five minutes at most), so the checklist ticks without a click.
+function sshWatchSetup() {
+  let left = 30;
+  const again = async () => {
+    try {
+      renderSsh(await invoke("check_ssh_tunnel"));
+    } catch (_) {}
+    const proxy = ((sshView && sshView.steps) || []).find((s) => s.id === "proxy");
+    if (proxy && proxy.state === "done") {
+      scheduleConnRefresh();
+      return flashToast("Your server is set up");
+    }
+    if (--left > 0) setTimeout(again, 10000);
+  };
+  setTimeout(again, 10000);
+}
+
+$("set-ssh-host").addEventListener("change", async () => {
+  await setSsh({ host: $("set-ssh-host").value });
+  if (sshView && sshView.host) sshCheck();
+});
+$("set-ssh-domain").addEventListener("change", async () => {
+  await setSsh({ domain: $("set-ssh-domain").value });
+  if (sshView && sshView.host && sshView.domain) sshCheck();
+});
+$("set-ssh-email").addEventListener("change", () => setSsh({ email: $("set-ssh-email").value }));
+$("set-ssh-path").addEventListener("change", () => setSsh({ path: $("set-ssh-path").value }));
+$("set-ssh-port").addEventListener("change", () => {
+  const n = Math.round(Number($("set-ssh-port").value));
+  if (Number.isFinite(n)) setSsh({ remotePort: n });
+  else renderSsh(sshView);
+});
+$("set-ssh-on").addEventListener("change", async () => {
+  const on = $("set-ssh-on").checked;
+  if (
+    on &&
+    !(await uiConfirm(
+      "Reach this clash from anywhere through your server? The page goes on the public internet at your domain: whoever finds it can try a pairing code while you show one here, and a paired device's token works from anywhere — unlink a device as soon as you lose it. Keep “Let paired devices type into sessions” off over a public address.",
+      "Use my server"
+    ))
+  ) {
+    $("set-ssh-on").checked = false;
+    return;
+  }
+  await setSsh({ on });
+  scheduleConnRefresh();
+});
+
+// ── First-launch checklist ──────────────────────────────────────────
+
+/// What clash needs to work, each line with its state and one way to fix
+/// it. Skippable; reopened from Settings › General and › Connections.
+function openSetupChecklist() {
+  setupSeen = true;
+  saveWorkspaces();
+  return new Promise((resolve) => {
+    const backdrop = document.createElement("div");
+    backdrop.className = "dialog-backdrop";
+    const box = keeperEl("div", "dialog-box setup-box");
+    backdrop.appendChild(box);
+    const done = () => {
+      connOnChange = null;
+      backdrop.remove();
+      fitAll();
+      resolve();
+    };
+    const lineEl = (l) => {
+      const line = keeperEl("div", "setup-line");
+      const testing = connTesting.has(l.id);
+      line.append(keeperEl("span", `conn-pill ${testing ? "busy" : l.pill.cls}`, testing ? "Testing…" : l.pill.label));
+      const text = keeperEl("div", "setup-line-text");
+      text.append(keeperEl("b", "", l.name), connText("span", "", l.summary));
+      if (l.fix && l.state !== "working") text.appendChild(connText("span", "setup-line-fix", l.fix));
+      line.appendChild(text);
+      if (l.action) {
+        const b = keeperEl("button", "act-btn", l.action.label);
+        b.type = "button";
+        b.onclick = () =>
+          busyButton(b, async () => {
+            if (l.action.id === "open" || l.action.id === "goto") done();
+            await runConnAction(connRow(l.id), l.action);
+          });
+        line.appendChild(b);
+      }
+      return line;
+    };
+    const paint = () => {
+      const m = setupChecklist(connView ? connView.rows : []);
+      box.replaceChildren();
+      box.appendChild(keeperEl("h3", "setup-title", "Set up clash"));
+      box.appendChild(keeperEl("p", `setup-headline ${m.ready ? "ok" : "bad"}`, connView ? m.headline : "Looking at what is installed…"));
+      box.appendChild(keeperEl("div", "setup-group", "Needed"));
+      for (const l of m.essentials) box.appendChild(lineEl(l));
+      if (m.optional.length) {
+        box.appendChild(keeperEl("div", "setup-group", "Optional: set up when you need them"));
+        for (const l of m.optional) box.appendChild(lineEl(l));
+      }
+      const actions = keeperEl("div", "modal-actions");
+      const all = keeperEl("button", "", "All connections…");
+      all.onclick = () => {
+        done();
+        openSettings("connections");
+      };
+      const ok = keeperEl("button", "primary", m.ready ? "Done" : "Skip for now");
+      ok.onclick = done;
+      actions.append(all, ok);
+      box.appendChild(actions);
+    };
+    connOnChange = paint;
+    hideBrowserWebviews();
+    document.body.appendChild(backdrop);
+    paint();
+    wireBackdropDismiss(backdrop, done);
+    backdrop.addEventListener("keydown", (e) => {
+      e.stopPropagation();
+      if (e.key === "Escape") done();
+    });
+    // gh's check is read-only and quick: run it without being asked.
+    refreshConnections().then(() => {
+      const gh = connRow("github");
+      if (gh && gh.state === "ready") testConnection("github");
+    });
   });
 }
-bindShareWebhookSetting("set-wf-slack-webhook", "slackWebhook", "slackWebhook");
-bindShareWebhookSetting("set-wf-discord-webhook", "discordWebhook", "discordWebhook");
-bindShareWebhookSetting("set-wf-notify-webhook", "notifyWebhook", "notifyWebhook");
-bindShareWebhookSetting("set-wf-jira-url", "jiraSite", "jiraSite");
-bindShareWebhookSetting("set-trk-primary", "primaryTracker", "primaryTracker");
-bindShareWebhookSetting("set-trk-jira-prefixes", "jiraPrefixes", "jiraPrefixes");
-bindShareWebhookSetting("set-trk-linear-workspace", "linearWorkspace", "linearWorkspace");
-bindShareWebhookSetting("set-trk-linear-prefixes", "linearPrefixes", "linearPrefixes");
-bindShareWebhookSetting("set-trk-linear-skill", "linearSkill", "linearSkill");
-bindShareWebhookSetting("set-trk-linear-transport", "linearTransport", "linearTransport");
-// Write-only like the Jira token below.
-$("set-trk-linear-key").addEventListener("change", async () => {
-  const el = $("set-trk-linear-key");
-  try {
-    const s = await invoke("set_workflow_share_settings", { linearApiKey: el.value });
-    el.value = "";
-    el.placeholder = s.linearKeySet ? "•••••• (stored)" : "lin_api_…";
-  } catch (e) {
-    uiAlert(`Linear API key: ${e}`);
-  }
-});
-bindShareWebhookSetting("set-wf-jira-email", "jiraEmail", "jiraEmail");
-// The token is write-only: the backend never sends it back, so the field
-// clears on save and the placeholder carries the only state worth showing.
-$("set-wf-jira-token").addEventListener("change", async () => {
-  const el = $("set-wf-jira-token");
-  try {
-    const s = await invoke("set_workflow_share_settings", { jiraApiToken: el.value });
-    el.value = "";
-    el.placeholder = s.jiraTokenSet ? "•••••• (stored)" : "API token";
-  } catch (e) {
-    uiAlert(`Jira token: ${e}`);
-  }
-});
-// Skill names go through the same patch command, but a skill name is not a
-// URL, so the backend's URL validator must not see it.
-bindShareWebhookSetting("set-wf-jira-skill", "jiraSkill", "jiraSkill");
-bindShareWebhookSetting("set-wf-chat-skill", "chatSkill", "chatSkill");
-bindShareWebhookSetting("set-wf-jira-transport", "jiraTransport", "jiraTransport");
-bindShareWebhookSetting("set-wf-chat-transport", "chatTransport", "chatTransport");
-
-/// Dim the rows the current transports don't use.
-///
-/// The complaint this group earned was that it was unreadable: a Jira token
-/// and a Jira skill sat side by side with nothing saying that only one of them
-/// was in play. Rows carry `data-transport="<family>:<value>"` and go inert
-/// when their family is set to the other value — still visible (so switching
-/// back is discoverable) but visibly not participating.
-function syncShareTransportRows() {
-  const chosen = {
-    jira: $("set-wf-jira-transport").value || "agent",
-    linear: $("set-trk-linear-transport").value || "agent",
-    chat: $("set-wf-chat-transport").value || "agent",
-  };
-  for (const row of document.querySelectorAll("[data-transport]")) {
-    const [family, value] = row.dataset.transport.split(":");
-    row.classList.toggle("setting-inactive", chosen[family] !== value);
-  }
-}
-$("set-wf-jira-transport").addEventListener("change", syncShareTransportRows);
-$("set-wf-chat-transport").addEventListener("change", syncShareTransportRows);
-$("set-trk-linear-transport").addEventListener("change", syncShareTransportRows);
 
 /// Startup policy for changed skills: ask (popup) or one of the silent modes.
 $("set-skills-update").addEventListener("change", async () => {
@@ -27276,32 +27915,9 @@ function restartSessionPoll() {
     // untouched skills are refreshed without asking either way.
     .then((m) => ($("set-skills-update").value = m === "untouched" ? "keep" : m || "ask"))
     .catch(() => {});
-  invoke("get_workflow_share_settings")
-    .then((s) => {
-      $("set-wf-slack-webhook").value = s.slackWebhook || "";
-      $("set-wf-discord-webhook").value = s.discordWebhook || "";
-      $("set-wf-notify-webhook").value = s.notifyWebhook || "off";
-      $("set-wf-jira-url").value = s.jiraSite || "";
-      $("set-trk-primary").value = s.primaryTracker || "jira";
-      $("set-trk-jira-prefixes").value = s.jiraPrefixes || "";
-      $("set-trk-linear-workspace").value = s.linearWorkspace || "";
-      $("set-trk-linear-prefixes").value = s.linearPrefixes || "";
-      $("set-trk-linear-skill").value = s.linearSkill || "";
-      $("set-trk-linear-transport").value = s.linearTransport || "agent";
-      $("set-trk-linear-key").value = "";
-      $("set-trk-linear-key").placeholder = s.linearKeySet ? "•••••• (stored)" : "lin_api_…";
-      $("set-wf-jira-email").value = s.jiraEmail || "";
-      $("set-wf-jira-skill").value = s.jiraSkill || "";
-      $("set-wf-chat-skill").value = s.chatSkill || "";
-      $("set-wf-jira-transport").value = s.jiraTransport || "agent";
-      $("set-wf-chat-transport").value = s.chatTransport || "agent";
-      syncShareTransportRows();
-      // The token itself never comes back — only whether one is stored. Show
-      // a placeholder for "set" rather than echoing a secret into the webview.
-      $("set-wf-jira-token").value = "";
-      $("set-wf-jira-token").placeholder = s.jiraTokenSet ? "•••••• (stored)" : "API token";
-    })
-    .catch(() => {});
+  invoke("get_workflow_share_settings").then(syncShareSettingsUi, () => {});
+  refreshSsh();
+  refreshConnections();
   // Everything clash itself wrote (missing skills, untouched ones a new
   // release changed, retired dirs) was already synced by the backend — no
   // question there, nothing of the user's is at stake. What can reach here is
@@ -27386,7 +28002,14 @@ function restartSessionPoll() {
   syncTeams();
   // First launch only: walk the window once the layout has settled. Skipping
   // or finishing persists the flag; Settings › General › Guided tours reruns.
-  if (!tourSeen) setTimeout(startGuiTour, 800);
+  // The setup checklist comes first, once: always on a first launch, and
+  // after an update only when something clash needs is missing.
+  setTimeout(async () => {
+    const first = !tourSeen;
+    await refreshConnections();
+    if (!setupSeen && (first || !setupChecklist(connView ? connView.rows : []).ready)) await openSetupChecklist();
+    if (first) startGuiTour();
+  }, 800);
   // One line in clash.log per launch saying the webview got all the way through
   // boot. Without it, a frontend that dies early is indistinguishable from a
   // backend problem: WKWebView has no visible console, so the only symptom is a

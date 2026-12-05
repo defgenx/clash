@@ -240,6 +240,39 @@ pub fn post_comment(
     result.map(|_| truncated)
 }
 
+/// The account the credentials belong to (`/rest/api/2/myself`), as Jira
+/// answered: the cheap read-only call a connection test makes. Blocking.
+pub fn myself(base_url: &str, email: &str, token: &str) -> Result<String, String> {
+    let base = base_url.trim().trim_end_matches('/');
+    if !crate::infrastructure::webhook::valid_url(base) {
+        return Err(format!("not an http(s) Jira URL: {:?}", base));
+    }
+    let (email, token) = (email.trim(), token.trim());
+    if email.is_empty() || token.is_empty() {
+        return Err("Jira email/API token not configured".to_string());
+    }
+    if [email, token]
+        .iter()
+        .any(|s| s.contains('"') || s.chars().any(|c| c.is_control()))
+    {
+        return Err("Jira credentials contain unsupported characters".to_string());
+    }
+    let tmp_auth = crate::infrastructure::secure_post::private_temp("jira", "curl");
+    let result = crate::infrastructure::secure_post::write_private(
+        &tmp_auth,
+        &format!("user = \"{}:{}\"\n", email, token),
+    )
+    .and_then(|_| {
+        crate::infrastructure::secure_post::get_json(
+            &format!("{base}/rest/api/2/myself"),
+            &tmp_auth,
+            "Jira",
+        )
+    });
+    let _ = std::fs::remove_file(&tmp_auth);
+    result
+}
+
 /// The issues carrying `label` (`keeper_ingress::jira_search_payload`), as
 /// Jira answered. Blocking.
 pub fn search_label(

@@ -2,6 +2,10 @@ pub mod actions;
 /// A session's runs from its transcript (docs/keepers.md → Following a keeper).
 pub mod activity;
 pub mod autonomy;
+/// Everything clash talks to, as one list (Settings → Connections,
+/// `clash connections`). The check parsers serve the GUI's tests too.
+#[allow(dead_code)]
+pub mod connections;
 /// Same allowance as `workflow`: the decision queue is driven by the GUI in v1.
 #[allow(dead_code)]
 pub mod decisions;

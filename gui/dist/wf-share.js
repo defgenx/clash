@@ -78,13 +78,10 @@
     // Which agent-written documents exist; an unwritten one is listed but
     // disabled, like a planless item's plan.
     has = {},
-    slackConfigured = false,
-    discordConfigured = false,
-    // Who posts each family of destination, and the skill the session route
-    // uses when one is named. Both come straight from Settings: this model
+    // `{ slack: {...}, discord: {...} }`, each `{ via, skill,
+    // clientConfigured }` as set in Settings › Connections: this model
     // renders the human's choice, it does not make one.
-    chatTransport = "agent",
-    chatSkill = "",
+    chat = {},
     // `{ primary, jira: {...}, linear: {...} }` — see `trackerDestinations`.
     trackers = {},
     preset = "packet",
@@ -107,16 +104,8 @@
         { id: "clipboard", label: "Copy markdown", enabled: true, route: "local" },
         { id: "md", label: "Save .md…", enabled: true, route: "local" },
         { id: "html", label: "Save .html…", enabled: true, route: "local" },
-        shareDestination("slack", "Send to Slack", {
-          transport: chatTransport,
-          skill: chatSkill,
-          clientConfigured: slackConfigured,
-        }),
-        shareDestination("discord", "Send to Discord", {
-          transport: chatTransport,
-          skill: chatSkill,
-          clientConfigured: discordConfigured,
-        }),
+        shareDestination("slack", "Send to Slack", chat.slack),
+        shareDestination("discord", "Send to Discord", chat.discord),
         ...trackerDestinations(trackers),
       ],
     };
@@ -125,7 +114,7 @@
   /// The ticket destinations: one per tracker that is configured (its site
   /// or workspace set) or is the primary one — so a fresh install still
   /// offers "Post to Jira…" through an agent session, as before trackers.
-  /// Each tracker is `{ configured, clientConfigured, transport, skill }`;
+  /// Each tracker is `{ configured, clientConfigured, via, skill }`;
   /// `primary` is `jira` | `linear` | `none`.
   function trackerDestinations({ primary = "jira", jira = {}, linear = {} } = {}) {
     const kinds = [
@@ -136,7 +125,7 @@
       .filter(([id, , t]) => t.configured || id === primary)
       .map(([id, label, t]) =>
         shareDestination(id, `Post to ${label}…`, {
-          transport: t.transport || "agent",
+          via: t.via || "agent",
           skill: t.skill || "",
           clientConfigured: !!t.clientConfigured,
         })
@@ -145,7 +134,7 @@
 
   /// One outward destination, with the route it will actually take.
   ///
-  /// **Two routes, and the human picks which** — `transport` is a setting, not
+  /// **Two routes, and the human picks which** — `via` is a setting, not
   /// something inferred from what happens to be filled in:
   ///
   /// - `agent` (the default) — a Claude Code session posts it: through the
@@ -162,8 +151,8 @@
   /// your tracker, which is exactly the decision the setting exists to make.
   /// The route is always on the label — a share leaving by a path you did not
   /// expect is worse than either path.
-  function shareDestination(id, label, { transport = "agent", skill = "", clientConfigured = false } = {}) {
-    const viaClash = transport === "clash";
+  function shareDestination(id, label, { via = "agent", skill = "", clientConfigured = false } = {}) {
+    const viaClash = via === "clash";
     const named = (skill || "").trim();
     if (viaClash) {
       return {
@@ -174,7 +163,7 @@
         enabled: clientConfigured,
         hint: clientConfigured
           ? "clash posts it directly"
-          : `clash posts this one directly, but its credentials are missing — fill them in, or switch this destination to an agent session in Settings › ${id === "slack" || id === "discord" ? "Slack & Discord" : "Trackers"}`,
+          : "clash posts this one itself, but its credentials are missing — fill them in, or reach it through the agent, in Settings › Connections",
       };
     }
     return {

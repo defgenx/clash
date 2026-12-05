@@ -54,6 +54,16 @@ enum Cmd {
         #[command(subcommand)]
         action: WorktreesCmd,
     },
+    /// Everything clash talks to, and whether each is set up
+    Connections {
+        /// Check each one for real (gh, the trackers, Claude Code's MCP
+        /// servers); a webhook is never posted to
+        #[arg(long)]
+        test: bool,
+        /// Print JSON
+        #[arg(long)]
+        json: bool,
+    },
     /// Keepers: list them, or hand one a job from this session
     Keeper {
         #[command(subcommand)]
@@ -255,6 +265,9 @@ async fn main() -> Result<()> {
         }) => {
             return run_worktrees_clean(yes, root);
         }
+        Some(Cmd::Connections { test, json }) => {
+            return run_connections(test, json);
+        }
         Some(Cmd::Keeper { action }) => {
             return run_keeper(action);
         }
@@ -372,6 +385,34 @@ fn restore_terminal() {
 
 /// `clash worktrees clean`: the same check and removal as the GUI's
 /// "Clean up worktrees…" (`infrastructure::worktree_cleanup`).
+/// `clash connections`: the Settings → Connections list as text. The remote
+/// page and its tunnel are the desktop app's, so they show as configured.
+fn run_connections(test: bool, json: bool) -> Result<()> {
+    use infrastructure::connections;
+    let cfg = infrastructure::config::ConfigHandle::load().get();
+    let live = connections::Live::default();
+    if test {
+        for c in connections::status(&cfg, &live) {
+            if c.testable && c.state != application::connections::State::Off {
+                connections::test(&cfg, c.id, false);
+            }
+        }
+    }
+    let rows = connections::status(&cfg, &live);
+    if json {
+        println!("{}", serde_json::to_string_pretty(&rows)?);
+    } else {
+        print!("{}", application::connections::render_text(&rows));
+    }
+    let failing = rows
+        .iter()
+        .any(|c| c.state == application::connections::State::Failing);
+    if failing {
+        std::process::exit(1);
+    }
+    Ok(())
+}
+
 fn run_keeper(action: KeeperCmd) -> Result<()> {
     use infrastructure::keeper_driver as driver;
     let root = infrastructure::keepers::root();

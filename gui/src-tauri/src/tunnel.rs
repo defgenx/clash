@@ -1,6 +1,7 @@
-//! The remote page's ngrok tunnel, run by clash while the server is on.
-//! `remote::apply` calls [`apply`] after every server change; the process is
-//! `infrastructure::ngrok`, the pure half `application::tunnel`. Design:
+//! The remote page's tunnel, run by clash while the server is on: ngrok, or
+//! `ssh -R` to the user's own server. `remote::apply` calls [`apply`] after
+//! every server change; the processes are `infrastructure::{ngrok,
+//! ssh_tunnel}`, the pure half `application::tunnel`. Design:
 //! `docs/remote.md` → *From anywhere*.
 
 use std::net::SocketAddr;
@@ -9,8 +10,9 @@ use std::sync::{Arc, Mutex};
 
 use clash::application::tunnel::{self as core, NgrokEvent};
 use clash::infrastructure::ngrok::{self, Ngrok};
+use clash::infrastructure::ssh_tunnel::{self as ssh, SshEvent, SshTunnel};
 use serde::Serialize;
-use tauri::{AppHandle, Emitter, Manager};
+use tauri::{AppHandle, Emitter, Manager, State};
 
 use crate::GuiState;
 
@@ -26,10 +28,17 @@ pub(crate) struct TunnelStatus {
     /// The address the tunnel had before, when this start gave another one:
     /// devices paired there must pair again.
     pub previous: Option<String>,
+    /// When a dropped ssh tunnel starts again (epoch ms).
+    pub retry_at: Option<i64>,
+}
+
+enum Proc {
+    Ngrok(Arc<Ngrok>),
+    Ssh(Arc<SshTunnel>),
 }
 
 struct Running {
-    ngrok: Arc<Ngrok>,
+    proc: Proc,
     /// What it was started with; a change restarts it.
     key: (PathBuf, Vec<String>, String),
 }
@@ -50,6 +59,7 @@ static TUNNEL: Mutex<Tunnel> = Mutex::new(Tunnel {
         url: None,
         error: None,
         previous: None,
+        retry_at: None,
     },
     generation: 0,
     swept: false,
@@ -63,6 +73,10 @@ const STOP_GRACE: std::time::Duration = std::time::Duration::from_secs(2);
 
 fn pid_file() -> PathBuf {
     crate::remote::data_dir().join("ngrok.pid")
+}
+
+fn ssh_pid_file() -> PathBuf {
+    crate::remote::data_dir().join("ssh-tunnel.pid")
 }
 
 /// The address ngrok last gave this clash: what an empty domain resolves to
@@ -131,16 +145,20 @@ fn off(state: &'static str, error: Option<String>) -> TunnelStatus {
         url: None,
         error,
         previous: None,
+        retry_at: None,
     }
 }
 
 fn reconcile(app: &AppHandle, listening: Option<SocketAddr>, force: bool) {
     let cfg = app.state::<GuiState>().config.get().remote;
-    let wanted = cfg.enabled && cfg.tunnel == "ngrok";
+    let wanted = cfg.enabled && matches!(cfg.tunnel.as_str(), "ngrok" | "ssh");
     let Some(listening) = listening.filter(|_| wanted) else {
         stop();
         return set(app, off("off", None));
     };
+    if cfg.tunnel == "ssh" {
+        return reconcile_ssh(app, &cfg, listening, force);
+    }
     let domain = match core::ngrok_domain(&cfg.ngrok_domain) {
         Ok(d) => d,
         Err(e) => {
@@ -180,13 +198,7 @@ fn reconcile(app: &AppHandle, listening: Option<SocketAddr>, force: bool) {
         }
     }
     stop();
-    {
-        let mut t = TUNNEL.lock().unwrap();
-        if !t.swept {
-            t.swept = true;
-            ngrok::stop_stale(&pid_file());
-        }
-    }
+    sweep_stale();
     remember(&key);
     set(app, off("starting", None));
     let generation = {
@@ -211,7 +223,7 @@ fn reconcile(app: &AppHandle, listening: Option<SocketAddr>, force: bool) {
                 core::ngrok_upstream(&listening)
             );
             TUNNEL.lock().unwrap().running = Some(Running {
-                ngrok: Arc::new(n),
+                proc: Proc::Ngrok(Arc::new(n)),
                 key,
             });
         }
@@ -226,6 +238,138 @@ fn reconcile(app: &AppHandle, listening: Option<SocketAddr>, force: bool) {
             );
         }
     }
+}
+
+/// Once per process: stop what a crashed clash left running.
+fn sweep_stale() {
+    let mut t = TUNNEL.lock().unwrap();
+    if !t.swept {
+        t.swept = true;
+        ngrok::stop_stale(&pid_file());
+        ssh::stop_stale(&ssh_pid_file());
+    }
+}
+
+/// Keep `ssh -R` up to the user's server. The server side (a proxy serving
+/// `remote.public_url`) is theirs; clash only holds the tunnel.
+fn reconcile_ssh(
+    app: &AppHandle,
+    cfg: &clash::infrastructure::config::Remote,
+    listening: SocketAddr,
+    force: bool,
+) {
+    let fail = |app: &AppHandle, state: &'static str, why: String| {
+        stop();
+        set(app, off(state, Some(why)));
+    };
+    let plan = (|| {
+        let host = core::ssh_host(&cfg.ssh_host)
+            .map_err(|_| "name your server (user@host or an ssh alias)".to_string())?;
+        let domain = core::domain_of_public_url(&cfg.public_url)
+            .ok_or("name your domain (clash.example.com)")?;
+        let port = core::ssh_remote_port(cfg.ssh_remote_port.into())?;
+        let upstream = core::ssh_upstream(&listening)?;
+        Ok::<_, String>((host, domain, port, upstream))
+    })();
+    let (host, domain, port, upstream) = match plan {
+        Ok(p) => p,
+        Err(e) => return fail(app, "error", e),
+    };
+    let Some(bin) = ssh::find(&cfg.ssh_path) else {
+        stop();
+        return set(app, off("missing", None));
+    };
+    let args = core::ssh_args(&host, port, &upstream);
+    // The domain rides the key: a new one is a new address to report.
+    let key = (bin.clone(), args.clone(), domain.clone());
+    {
+        let t = TUNNEL.lock().unwrap();
+        let same = t.running.as_ref().is_some_and(|r| r.key == key);
+        let failed = t.status.state == "error";
+        if !force && (same || (failed && t.running.is_none() && same_as_last(&key))) {
+            return;
+        }
+    }
+    stop();
+    sweep_stale();
+    remember(&key);
+    set(app, off("starting", None));
+    let generation = {
+        let mut t = TUNNEL.lock().unwrap();
+        t.generation += 1;
+        t.generation
+    };
+    let app_ev = app.clone();
+    let url = format!("https://{domain}");
+    let started = ssh::run(
+        &bin,
+        &args,
+        &host,
+        |attempt| std::time::Duration::from_secs(core::ssh_backoff_secs(attempt)),
+        move |ev| on_ssh_event(&app_ev, generation, &url, ev),
+        |pid| {
+            let _ = std::fs::write(ssh_pid_file(), pid.to_string());
+        },
+    );
+    match started {
+        Ok(tunnel) => {
+            tracing::info!("remote: started the ssh tunnel to {host} for {upstream}");
+            let mut t = TUNNEL.lock().unwrap();
+            // It may have failed for good before this line: keep no handle then.
+            if t.generation == generation && !tunnel.done() {
+                t.running = Some(Running {
+                    proc: Proc::Ssh(Arc::new(tunnel)),
+                    key,
+                });
+            }
+        }
+        Err(e) => fail(
+            app,
+            "error",
+            format!("could not start {}: {e}", bin.display()),
+        ),
+    }
+}
+
+fn on_ssh_event(app: &AppHandle, generation: u64, url: &str, ev: SshEvent) {
+    let next = {
+        let mut t = TUNNEL.lock().unwrap();
+        if t.generation != generation {
+            return;
+        }
+        match ev {
+            // A reconnect keeps saying why it reconnects until it is up.
+            SshEvent::Connecting if t.status.state == "reconnecting" => return,
+            SshEvent::Connecting => off("starting", None),
+            SshEvent::Online => {
+                tracing::info!("remote: ssh tunnel up, serving {url}");
+                TunnelStatus {
+                    state: "online",
+                    url: Some(url.to_string()),
+                    error: None,
+                    previous: None,
+                    retry_at: None,
+                }
+            }
+            SshEvent::Retrying { why, secs } => {
+                tracing::warn!("remote: ssh tunnel dropped, retrying in {secs}s: {why}");
+                TunnelStatus {
+                    state: "reconnecting",
+                    url: None,
+                    error: Some(why),
+                    previous: None,
+                    retry_at: Some(clash::infrastructure::keepers::now_ms() + secs as i64 * 1000),
+                }
+            }
+            SshEvent::Failed(why) => {
+                tracing::warn!("remote: ssh tunnel stopped: {why}");
+                t.running = None;
+                let _ = std::fs::remove_file(ssh_pid_file());
+                off("error", Some(why))
+            }
+        }
+    };
+    set(app, next);
 }
 
 /// The key of the last start, so a failed start is not retried by an
@@ -257,6 +401,7 @@ fn on_event(app: &AppHandle, generation: u64, ev: NgrokEvent) {
                     url: Some(url),
                     error: None,
                     previous,
+                    retry_at: None,
                 }
             }
             NgrokEvent::Reconnecting(why) => {
@@ -266,6 +411,7 @@ fn on_event(app: &AppHandle, generation: u64, ev: NgrokEvent) {
                     url,
                     error: Some(why),
                     previous: t.status.previous.clone(),
+                    retry_at: None,
                 }
             }
             // Back after a drop: the tunnel keeps its address.
@@ -275,14 +421,10 @@ fn on_event(app: &AppHandle, generation: u64, ev: NgrokEvent) {
                     url,
                     error: None,
                     previous: t.status.previous.clone(),
+                    retry_at: None,
                 }
             }
-            NgrokEvent::Failed(why) => TunnelStatus {
-                state: "error",
-                url: None,
-                error: Some(why),
-                previous: None,
-            },
+            NgrokEvent::Failed(why) => off("error", Some(why)),
             _ => return,
         }
     };
@@ -303,18 +445,26 @@ fn on_exit(app: &AppHandle, generation: u64, why: Option<String>) {
     set(app, off("error", Some(why)));
 }
 
-/// Stop ngrok, waiting for it to go. Bumps the generation first, so its exit
-/// does not read as a failure.
+/// Stop the tunnel, waiting for it to go. Bumps the generation first, so
+/// its exit does not read as a failure.
 pub(crate) fn stop() {
     let running = {
         let mut t = TUNNEL.lock().unwrap();
         t.generation += 1;
         t.running.take()
     };
-    if let Some(r) = running {
-        r.ngrok.stop(STOP_GRACE);
-        let _ = std::fs::remove_file(pid_file());
-        tracing::info!("remote: stopped ngrok");
+    match running.map(|r| r.proc) {
+        Some(Proc::Ngrok(n)) => {
+            n.stop(STOP_GRACE);
+            let _ = std::fs::remove_file(pid_file());
+            tracing::info!("remote: stopped ngrok");
+        }
+        Some(Proc::Ssh(t)) => {
+            t.stop(STOP_GRACE);
+            let _ = std::fs::remove_file(ssh_pid_file());
+            tracing::info!("remote: stopped the ssh tunnel");
+        }
+        None => {}
     }
 }
 
@@ -323,4 +473,307 @@ pub(crate) fn stop() {
 pub(crate) fn retry_remote_tunnel(app: AppHandle) {
     let listening = crate::remote::listening();
     apply(&app, listening, true);
+}
+
+// ── Your own server: settings, checks, setup ────────────────────────
+
+/// What the checks last found, with the settings they ran against.
+static SSH_CHECKS: Mutex<Option<(String, core::SshChecks)>> = Mutex::new(None);
+
+fn checks_key(cfg: &clash::infrastructure::config::Remote) -> String {
+    format!(
+        "{}|{}|{}",
+        cfg.ssh_host.trim(),
+        cfg.public_url.trim(),
+        cfg.ssh_remote_port
+    )
+}
+
+fn ssh_checks(cfg: &clash::infrastructure::config::Remote) -> core::SshChecks {
+    SSH_CHECKS
+        .lock()
+        .unwrap()
+        .as_ref()
+        .filter(|(key, _)| *key == checks_key(cfg))
+        .map(|(_, c)| c.clone())
+        .unwrap_or_default()
+}
+
+/// The tunnel's state in words, for the checklist and the Connections row.
+pub(crate) fn ssh_message(status: &TunnelStatus) -> String {
+    let why = status.error.clone().unwrap_or_default();
+    match status.state {
+        "reconnecting" => {
+            let secs = status
+                .retry_at
+                .map(|at| ((at - clash::infrastructure::keepers::now_ms()).max(0) + 999) / 1000)
+                .unwrap_or(0);
+            match secs {
+                0 => format!("Reconnecting: {why}"),
+                s => format!("Reconnecting in {s} s: {why}"),
+            }
+        }
+        "missing" => "ssh was not found: name its binary under Advanced.".into(),
+        _ => why,
+    }
+}
+
+/// The own-server tunnel as its Connections entry shows it.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct SshTunnelView {
+    on: bool,
+    host: String,
+    domain: String,
+    remote_port: u16,
+    email: String,
+    /// `auto` | `manual`.
+    setup: String,
+    path_setting: String,
+    found: Option<String>,
+    steps: Vec<core::SetupStep>,
+    /// The server's files and commands, once the domain is valid: what
+    /// "Set up my server" runs, and what the manual steps show.
+    server: Option<ServerFiles>,
+    /// Why they cannot be generated yet.
+    server_error: Option<String>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct ServerFiles {
+    dir: String,
+    compose: &'static str,
+    caddyfile: String,
+    docker_run: &'static str,
+    script: String,
+}
+
+fn server_files(cfg: &clash::infrastructure::config::Remote) -> Result<ServerFiles, String> {
+    let domain = core::domain_of_public_url(&cfg.public_url)
+        .ok_or("Name your domain to see the server's files.")?;
+    let email = core::ssh_email(&cfg.ssh_email)?;
+    Ok(ServerFiles {
+        dir: format!("~/{}", core::SERVER_DIR),
+        compose: core::SERVER_COMPOSE,
+        caddyfile: core::server_caddyfile(&domain, cfg.ssh_remote_port, email.as_deref())?,
+        docker_run: core::SERVER_DOCKER_RUN,
+        script: core::server_setup_script(&domain, cfg.ssh_remote_port, email.as_deref())?,
+    })
+}
+
+fn ssh_view(app: &AppHandle) -> SshTunnelView {
+    let cfg = app.state::<GuiState>().config.get().remote;
+    let on = cfg.tunnel == "ssh";
+    let live = status();
+    let domain = core::domain_of_public_url(&cfg.public_url).unwrap_or_default();
+    let host = cfg.ssh_host.trim().to_string();
+    // The tunnel follows the remote server: on, it still waits for the page.
+    let (tunnel, message) = match (on, cfg.enabled) {
+        (false, _) => ("off", String::new()),
+        (true, false) => (
+            "off",
+            "Waits for the remote page: turn on “Serve the remote page” in Remote access.".into(),
+        ),
+        (true, true) => (live.state, ssh_message(&live)),
+    };
+    let steps = core::ssh_setup_steps(
+        &host,
+        &domain,
+        cfg.ssh_setup == "manual",
+        &ssh_checks(&cfg),
+        (tunnel, message.as_str()),
+    );
+    let (server, server_error) = match server_files(&cfg) {
+        Ok(f) => (Some(f), None),
+        Err(e) => (None, Some(e)),
+    };
+    SshTunnelView {
+        on,
+        host,
+        domain,
+        remote_port: cfg.ssh_remote_port,
+        email: cfg.ssh_email.clone(),
+        setup: cfg.ssh_setup.clone(),
+        path_setting: cfg.ssh_path.clone(),
+        found: ssh::find(&cfg.ssh_path).map(|p| p.to_string_lossy().into_owned()),
+        steps,
+        server,
+        server_error,
+    }
+}
+
+#[tauri::command]
+pub(crate) fn ssh_tunnel_info(app: AppHandle) -> SshTunnelView {
+    ssh_view(&app)
+}
+
+/// The own-server settings a change names; the rest stay as they are.
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct SshPatch {
+    on: Option<bool>,
+    host: Option<String>,
+    /// Written as `remote.public_url = https://<domain>`: the address the
+    /// pairing QR code shows.
+    domain: Option<String>,
+    remote_port: Option<u32>,
+    email: Option<String>,
+    setup: Option<String>,
+    path: Option<String>,
+}
+
+#[tauri::command]
+pub(crate) fn set_ssh_tunnel(
+    app: AppHandle,
+    state: State<'_, GuiState>,
+    change: SshPatch,
+) -> Result<SshTunnelView, String> {
+    use serde_json::Value;
+    let mut patch: Vec<(&str, Value)> = Vec::new();
+    if let Some(h) = change.host {
+        let h = h.trim();
+        let host = if h.is_empty() {
+            String::new()
+        } else {
+            core::ssh_host(h)?
+        };
+        patch.push(("remote.ssh_host", Value::String(host)));
+    }
+    if let Some(d) = change.domain {
+        let d = d.trim();
+        let url = if d.is_empty() {
+            String::new()
+        } else {
+            format!("https://{}", core::ssh_domain(d)?)
+        };
+        patch.push(("remote.public_url", Value::String(url)));
+    }
+    if let Some(p) = change.remote_port {
+        patch.push((
+            "remote.ssh_remote_port",
+            Value::from(core::ssh_remote_port(p)?),
+        ));
+    }
+    if let Some(e) = change.email {
+        let email = core::ssh_email(&e)?.unwrap_or_default();
+        patch.push(("remote.ssh_email", Value::String(email)));
+    }
+    if let Some(s) = change.setup {
+        patch.push(("remote.ssh_setup", Value::String(s)));
+    }
+    if let Some(p) = change.path {
+        patch.push(("remote.ssh_path", Value::String(p.trim().to_string())));
+    }
+    if let Some(on) = change.on {
+        let mode = if on { "ssh" } else { "off" };
+        patch.push(("remote.tunnel", Value::String(mode.into())));
+    }
+    state.config.set_json(&patch).map_err(|e| e.to_string())?;
+    crate::remote::apply(&app);
+    Ok(ssh_view(&app))
+}
+
+/// Run the checklist's checks: the server over ssh (never a prompt), the
+/// domain's DNS against the server's address, and — once the tunnel is up —
+/// the public address. Blocking.
+fn run_ssh_checks(cfg: &clash::infrastructure::config::Remote) -> core::SshChecks {
+    let mut checks = core::SshChecks::default();
+    let Ok(host) = core::ssh_host(&cfg.ssh_host) else {
+        return checks;
+    };
+    let Some(bin) = ssh::find(&cfg.ssh_path) else {
+        checks.server = Some(Err(
+            "ssh was not found: name its binary under Advanced.".into()
+        ));
+        return checks;
+    };
+    let domain = core::domain_of_public_url(&cfg.public_url);
+    // Without a domain there is nothing to look for: `true` only logs in.
+    let probe = domain
+        .as_deref()
+        .and_then(|d| core::server_probe_command(d, cfg.ssh_remote_port).ok())
+        .unwrap_or_else(|| "echo clash-probe".into());
+    match ssh::ask_server(&bin, &host, &probe) {
+        Ok(out) => {
+            let (there, proxy) = core::parse_server_probe(&out);
+            checks.server = Some(if there {
+                Ok(())
+            } else {
+                Err("the server answered something unexpected: is a login shell there?".into())
+            });
+            checks.proxy = domain.as_ref().map(|_| proxy);
+        }
+        Err(e) => checks.server = Some(Err(e)),
+    }
+    let Some(domain) = domain else { return checks };
+    let server_name = ssh::config_hostname(&bin, &host)
+        .unwrap_or_else(|| host.rsplit('@').next().unwrap_or(&host).to_string());
+    checks.dns = Some(core::dns_verdict(
+        &domain,
+        &ssh::resolve(&domain),
+        &ssh::resolve(&server_name),
+    ));
+    if online_url().is_some() {
+        let (code, body) = ssh::fetch(&format!("https://{domain}/api/status"));
+        checks.public = Some(core::public_answer(code, &body));
+    }
+    checks
+}
+
+/// The Connections entry's Check: run the checks, then the view.
+#[tauri::command]
+pub(crate) async fn check_ssh_tunnel(app: AppHandle) -> Result<SshTunnelView, String> {
+    let cfg = app.state::<GuiState>().config.get().remote;
+    let key = checks_key(&cfg);
+    let checks = tauri::async_runtime::spawn_blocking(move || run_ssh_checks(&cfg))
+        .await
+        .map_err(|e| e.to_string())?;
+    *SSH_CHECKS.lock().unwrap() = Some((key, checks));
+    Ok(ssh_view(&app))
+}
+
+/// "Set up my server": a terminal tab that copies the shown script to the
+/// server and runs it there, with a tty so `sudo` can ask. Returns the
+/// terminal's session id.
+#[tauri::command]
+pub(crate) async fn ssh_tunnel_setup(
+    state: State<'_, GuiState>,
+    cols: u16,
+    rows: u16,
+) -> Result<String, String> {
+    let cfg = state.config.get().remote;
+    let host = core::ssh_host(&cfg.ssh_host)?;
+    let files = server_files(&cfg)?;
+    let bin = ssh::find(&cfg.ssh_path).ok_or("ssh was not found")?;
+    let dir = crate::remote::data_dir().join("tunnel-setup");
+    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    let (server, local) = (dir.join("server.sh"), dir.join("run.sh"));
+    let run =
+        core::setup_terminal_script(&bin.to_string_lossy(), &host, &server.to_string_lossy())?;
+    std::fs::write(&server, &files.script).map_err(|e| e.to_string())?;
+    std::fs::write(&local, run).map_err(|e| e.to_string())?;
+    let session_id = format!(
+        "{}{}",
+        clash::infrastructure::session_refresh::SHELL_TERMINAL_ID_PREFIX,
+        uuid::Uuid::now_v7()
+    );
+    let mut control = state.control.lock().await;
+    crate::ensure_connected(&mut control).await;
+    control
+        .create_session(
+            &session_id,
+            "/bin/sh",
+            &[local.to_string_lossy().into_owned()],
+            None,
+            Some("server setup".to_string()),
+            cols,
+            rows,
+            std::collections::HashMap::new(),
+            // sh and ssh keep the cooked terminal; ssh -t sets its own.
+            false,
+        )
+        .await
+        .map_err(|e| format!("Failed to open the setup terminal: {e}"))?;
+    Ok(session_id)
 }

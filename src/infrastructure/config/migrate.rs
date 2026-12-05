@@ -5,7 +5,9 @@
 //!
 //! 1. **Key moves between schema versions**: v1 → v2 namespaced the original
 //!    flat `config.toml` (`claude_bin`, `scratch_dir`, …) into sections; v2 →
-//!    v3 moved the Jira settings from `[workflows]` into `[trackers.jira]`.
+//!    v3 moved the Jira settings from `[workflows]` into `[trackers.jira]`;
+//!    v3 → v4 gave Slack and Discord their own `[chat.*]` tables and renamed
+//!    every `transport` to `via`.
 //!    Applied in memory on every load and written back the next time we save,
 //!    so an old binary reading the same file keeps working until then.
 //! 2. **The GUI settings blob → `config.toml`**: [`migrate_gui_blob`] is the
@@ -36,6 +38,23 @@ const V2_MOVES: &[(&str, &str)] = &[
     ("workflows.jira_api_token", "trackers.jira.api_token"),
     ("workflows.jira_transport", "trackers.jira.transport"),
     ("workflows.jira_skill", "trackers.jira.skill"),
+];
+
+/// v3 keys that moved in v4. One key may land on several: the single chat
+/// `transport`/`skill` pair became one per tool.
+const V3_MOVES: &[(&str, &[&str])] = &[
+    ("trackers.jira.transport", &["trackers.jira.via"]),
+    ("trackers.linear.transport", &["trackers.linear.via"]),
+    (
+        "workflows.chat_transport",
+        &["chat.slack.via", "chat.discord.via"],
+    ),
+    (
+        "workflows.chat_skill",
+        &["chat.slack.skill", "chat.discord.skill"],
+    ),
+    ("workflows.slack_webhook", &["chat.slack.webhook"]),
+    ("workflows.discord_webhook", &["chat.discord.webhook"]),
 ];
 
 /// v1.142.0's single `workflows.ticket_url` (a host or a `{key}` template),
@@ -124,6 +143,19 @@ pub fn migrate_table(table: &mut toml::Table) -> bool {
             }
         }
     }
+    if version < 4 {
+        for (old, targets) in V3_MOVES {
+            let Some(value) = take_path(table, old) else {
+                continue;
+            };
+            changed = true;
+            for new in *targets {
+                if layers::get_path(table, new).is_none() {
+                    layers::set_path(table, new, value.clone());
+                }
+            }
+        }
+    }
     table.insert(
         "schema_version".to_string(),
         toml::Value::Integer(SCHEMA_VERSION),
@@ -180,6 +212,19 @@ pub fn migrate_document(document: &mut toml_edit::DocumentMut) -> bool {
             if let Some((path, v)) = ticket_url_target(&raw) {
                 if doc::get(document, path).is_none() {
                     doc::set(document, path, v.into());
+                }
+            }
+        }
+    }
+    if version < 4 {
+        for (old, targets) in V3_MOVES {
+            let Some(value) = doc::get(document, old).and_then(|i| i.as_value()).cloned() else {
+                continue;
+            };
+            doc::remove(document, old);
+            for new in *targets {
+                if doc::get(document, new).is_none() {
+                    doc::set(document, new, value.clone());
                 }
             }
         }
@@ -436,7 +481,11 @@ mod tests {
         );
         assert_eq!(get("trackers.jira.email").as_deref(), Some("me@acme.com"));
         assert_eq!(get("trackers.jira.api_token").as_deref(), Some("t0k"));
-        assert_eq!(get("trackers.jira.transport").as_deref(), Some("clash"));
+        assert_eq!(
+            get("trackers.jira.via").as_deref(),
+            Some("clash"),
+            "moved in v3, renamed in v4"
+        );
         assert_eq!(get("workflows.jira_base_url"), None, "the old key is gone");
         assert_eq!(
             get("workflows.pr_skill").as_deref(),
@@ -445,6 +494,103 @@ mod tests {
         );
         assert_eq!(table_version(&table), SCHEMA_VERSION);
         assert!(!migrate_table(&mut table), "idempotent");
+    }
+
+    // ── v3 → v4 ─────────────────────────────────────────────────────
+
+    const V3_FILE: &str = r#"schema_version = 3
+# mine
+[workflows]
+slack_webhook = "https://hooks.slack.com/services/T/B/x"
+discord_webhook = "https://discord.com/api/webhooks/1/y"
+chat_transport = "clash"
+chat_skill = "org:post"
+notify_webhook = "slack"
+[trackers.jira]
+site = "https://acme.atlassian.net"
+transport = "clash"
+[trackers.linear]
+transport = "agent"
+future_key = 1
+"#;
+
+    #[test]
+    fn v3_chat_and_transport_keys_move_with_their_values() {
+        let mut table: toml::Table = toml::from_str(V3_FILE).unwrap();
+        assert!(migrate_table(&mut table));
+        let get = |p: &str| {
+            layers::get_path(&table, p)
+                .and_then(|v| v.as_str())
+                .map(str::to_string)
+        };
+        for (path, want) in [
+            (
+                "chat.slack.webhook",
+                "https://hooks.slack.com/services/T/B/x",
+            ),
+            (
+                "chat.discord.webhook",
+                "https://discord.com/api/webhooks/1/y",
+            ),
+            ("chat.slack.via", "clash"),
+            ("chat.discord.via", "clash"),
+            ("chat.slack.skill", "org:post"),
+            ("chat.discord.skill", "org:post"),
+            ("trackers.jira.via", "clash"),
+            ("trackers.linear.via", "agent"),
+            ("workflows.notify_webhook", "slack"),
+            ("trackers.jira.site", "https://acme.atlassian.net"),
+        ] {
+            assert_eq!(get(path).as_deref(), Some(want), "{path}");
+        }
+        for gone in [
+            "workflows.slack_webhook",
+            "workflows.discord_webhook",
+            "workflows.chat_transport",
+            "workflows.chat_skill",
+            "trackers.jira.transport",
+            "trackers.linear.transport",
+        ] {
+            assert_eq!(get(gone), None, "{gone}");
+        }
+        assert_eq!(table_version(&table), SCHEMA_VERSION);
+        assert!(!migrate_table(&mut table), "idempotent");
+        // The migrated file is clean: nothing in it is unknown but the key
+        // this version never knew.
+        let issues = schema::validate_table(&table);
+        let unknown: Vec<_> = issues.iter().map(|i| i.path.as_str()).collect();
+        assert_eq!(unknown, ["trackers.linear.future_key"], "{issues:?}");
+    }
+
+    #[test]
+    fn v3_document_migration_keeps_comments_and_unknown_keys() {
+        let mut document: toml_edit::DocumentMut = V3_FILE.parse().unwrap();
+        assert!(migrate_document(&mut document));
+        let out = document.to_string();
+        assert!(out.contains("# mine"), "{out}");
+        assert!(out.contains("future_key = 1"), "{out}");
+        assert!(!out.contains("chat_transport"), "{out}");
+        let table: toml::Table = toml::from_str(&out).unwrap();
+        let mut again: toml::Table = toml::from_str(V3_FILE).unwrap();
+        migrate_table(&mut again);
+        assert_eq!(table, again, "both migrations agree");
+        assert!(!migrate_document(&mut document), "idempotent");
+    }
+
+    #[test]
+    fn a_v4_value_wins_over_the_v3_key_it_replaces() {
+        let mut table: toml::Table = toml::from_str(
+            "schema_version = 3\n[workflows]\nchat_transport = \"clash\"\n[chat.slack]\nvia = \"agent\"\n",
+        )
+        .unwrap();
+        migrate_table(&mut table);
+        let via = |t: &str| {
+            layers::get_path(&table, &format!("chat.{t}.via"))
+                .and_then(|v| v.as_str())
+                .map(str::to_string)
+        };
+        assert_eq!(via("slack").as_deref(), Some("agent"));
+        assert_eq!(via("discord").as_deref(), Some("clash"));
     }
 
     #[test]

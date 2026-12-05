@@ -705,7 +705,7 @@ totals across their worktrees, branches and sessions. **✕** ends selecting.
   is settled only when your reply is its last word, so findings clash itself
   posted count until they get a decision) and says *all answered* when nothing
   is.
-- **PR skill** (*Settings → Workflows*, default
+- **PR skill** (*Settings → Connections → GitHub*, default
   `hivebrite-engineering:github-pr`, `none` disables, per-item override in ⚙
   Settings): agent-written PRs go through that skill, so they follow your org's
   titles, templates and ticket links.
@@ -800,14 +800,14 @@ show **⚠ stack unclear** with the reason and are treated as unstacked.
 ## Ticket trackers and sharing
 
 Everything about ticket systems (Jira, Linear) and chat destinations (Slack,
-Discord) is in this one section. The settings live in *Settings → Trackers* and
-*Settings → Slack & Discord*; the config keys are listed in
+Discord) is in this one section. The settings live in *Settings → Connections*, where each
+tool also shows whether it works; the config keys are listed in
 [config-file.md](config-file.md#settings).
 
 ### Trackers and ticket links
 
 clash knows two ticket systems, **Jira** and **Linear**, and can use both at
-once (handy mid-migration). Configure them in *Settings → Trackers*:
+once (handy mid-migration). Configure them in *Settings → Connections → Tickets*:
 
 - **Jira**: the site (`yourorg.atlassian.net`). Keys link to `…/browse/KEY`.
 - **Linear**: the workspace, as its slug (`acme`) or any `linear.app` URL. Keys
@@ -878,18 +878,38 @@ The preview **is** the payload. It can go to:
 
 ### Who posts
 
-Who posts a share is a per-destination setting (`trackers.jira.transport`,
-`trackers.linear.transport`, `workflows.chat_transport`):
+How each tool is reached is one setting per tool, `via`
+(`trackers.jira.via`, `trackers.linear.via`, `chat.slack.via`,
+`chat.discord.via`), set in *Settings → Connections* and used by sharing and
+keepers alike:
 
-- **An agent session** (the default) posts it through a skill you name
-  (`trackers.jira.skill`, `trackers.linear.skill`, `workflows.chat_skill`), or
-  else with whatever tooling that session has connected (a Jira or Linear MCP
-  server, say).
-- **clash itself** posts over HTTPS: the webhooks (`slack_webhook`,
-  `discord_webhook`), the Jira email and API token, or the Linear API key. Jira
-  receives the document as wiki markup; Linear as markdown.
+- **Through the agent** (the default): a session posts it through a skill
+  you name (`trackers.jira.skill`, `trackers.linear.skill`,
+  `chat.slack.skill`, `chat.discord.skill`), or else with whatever tooling
+  that session has connected (a Jira, Linear or Slack MCP server, say).
+- **By clash itself**: clash posts over HTTPS with the webhook
+  (`chat.slack.webhook`, `chat.discord.webhook`), the Jira email and API
+  token, or the Linear API key. Jira receives the document as wiki markup;
+  Linear as markdown.
 
 Neither route is a fallback for the other, and each button names its route.
+Under the buttons the share dialog lists the connections they rest on, each
+with its state and a button that opens its card.
+
+### What an item may override
+
+The connections are global: an item never carries a site, a token or who
+posts. Three things are the item's own, in its ⚙ Settings tab:
+
+- **PR skill**: empty follows *Connections → GitHub*; `none` uses plain `gh`
+  for this item.
+- **PR stacking**: empty follows *Settings → Workflows*.
+- **Ticket**: the key ↗ Share posts to. Which tracker it belongs to follows
+  its prefix, else the primary tracker — the row says which.
+
+An overridden row shows the default and where it comes from, is marked
+*Overridden for this item*, and has **Use the default**. Keepers, teams and
+Insights have no connection overrides.
 
 ### Decision notifications
 

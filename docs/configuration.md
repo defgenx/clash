@@ -228,6 +228,24 @@ against the same file until then. A key present in both shapes keeps its v2
 value. The move carries the key's decor, so a comment written above
 `claude_bin` follows it into `[general]` instead of being eaten.
 
+### v2 → v3 → v4
+
+Same rules as v1 → v2: applied in memory on every load, written back by the
+next save, a key present in both shapes keeps its new value, and comments
+follow their key.
+
+- **v3** moved `workflows.jira_*` into `[trackers.jira]` and
+  `workflows.ticket_url` onto the trackers (`docs/workflows.md` → *Ticket
+  trackers*).
+- **v4** gave every outside tool the same `via` key and its own table
+  (`V3_MOVES`): `trackers.jira.transport` → `trackers.jira.via`,
+  `trackers.linear.transport` → `trackers.linear.via`,
+  `workflows.slack_webhook` → `chat.slack.webhook`,
+  `workflows.discord_webhook` → `chat.discord.webhook`, and the single
+  `workflows.chat_transport` / `workflows.chat_skill` pair onto **both**
+  `chat.slack.*` and `chat.discord.*` (`via`, `skill`), since one answer
+  used to cover the two.
+
 ### The GUI settings blob
 
 `migrate_gui_blob` is the single Rust entry point for settings validation. It

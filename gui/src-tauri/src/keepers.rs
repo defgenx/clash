@@ -193,9 +193,9 @@ pub(crate) struct KeeperSettingsView {
     /// `keepers.workspace`: keeper sessions live in the Keepers workspace.
     workspace: bool,
     /// Who posts Slack replies: `keeper` (its own Slack tools) or `webhook`
-    /// (clash, through `workflows.slack_webhook`) — `workflows.chat_transport`.
+    /// (clash, through `chat.slack.webhook`) — `chat.slack.via`.
     slack_by: &'static str,
-    /// `workflows.chat_skill`: the skill a keeper posts through.
+    /// `chat.slack.skill`: the skill a keeper posts through.
     slack_skill: String,
     /// Whether each webhook is set — the URLs never leave the backend.
     slack_webhook_set: bool,
@@ -209,13 +209,12 @@ pub(crate) struct KeeperSettingsView {
 fn settings_view(state: &GuiState) -> KeeperSettingsView {
     let cfg = state.config.get();
     let k = cfg.keepers.clone();
-    let w = &cfg.workflows;
+    let c = &cfg.chat;
     let set = |s: &str| !s.trim().is_empty();
-    let (slack_by, slack_skill) =
-        match rules::SlackBy::from_config(&w.chat_transport, &w.chat_skill) {
-            rules::SlackBy::Keeper { skill } => ("keeper", skill),
-            rules::SlackBy::Webhook => ("webhook", String::new()),
-        };
+    let (slack_by, slack_skill) = match rules::SlackBy::from_config(&c.slack.via, &c.slack.skill) {
+        rules::SlackBy::Keeper { skill } => ("keeper", skill),
+        rules::SlackBy::Webhook => ("webhook", String::new()),
+    };
     let (linear, jira) = (&cfg.trackers.linear, &cfg.trackers.jira);
     let trackers = [
         ("linear", set(&linear.api_key)),
@@ -235,8 +234,8 @@ fn settings_view(state: &GuiState) -> KeeperSettingsView {
         workspace: k.workspace,
         slack_by,
         slack_skill,
-        slack_webhook_set: set(&w.slack_webhook),
-        chat_webhook_set: set(&w.slack_webhook) || set(&w.discord_webhook),
+        slack_webhook_set: set(&c.slack.webhook),
+        chat_webhook_set: set(&c.slack.webhook) || set(&c.discord.webhook),
         trackers,
         remote_on: cfg.remote.enabled,
     }
