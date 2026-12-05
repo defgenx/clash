@@ -619,7 +619,7 @@ async fn workspace_diff_text(
     slug: &str,
     item_dir: &Path,
 ) -> Result<String, String> {
-    let branch = item_branch(meta, slug);
+    let branch = clash::application::workflow::item_branch(meta, slug);
     let wave = |id: &String| clash::application::waves::wave_branch(&branch, id);
     let mut preferred: Vec<String> = meta.waves.scope.iter().rev().map(wave).collect();
     if let Some(Ok(plan)) = load_wave_plan(item_dir) {
@@ -684,7 +684,7 @@ pub(crate) async fn get_linked_pr_diff(
     if !meta.linked_prs.iter().any(|p| p.url == url) {
         return Err(format!("This item does not track the linked PR {}", url));
     }
-    let (repo, number) = clash::infrastructure::gh::parse_pr_url(&url)
+    let (repo, number) = clash::application::forge_url::parse_pr_url(&url)
         .ok_or_else(|| format!("Not a GitHub PR URL: {}", url))?;
     let dir = pr_dir(&meta)?;
     let forge = state.forge_for_dir(&dir);
@@ -1177,7 +1177,7 @@ pub(crate) async fn create_workflow_review(
             // its `owner/repo` and pass that to gh explicitly — dropping it and
             // resolving the bare number in `repo` would hit a different PR (or
             // none) whenever the link came from another repository.
-            let (selector, pr_repo) = match clash::infrastructure::gh::parse_pr_url(&selector) {
+            let (selector, pr_repo) = match clash::application::forge_url::parse_pr_url(&selector) {
                 Some((slug, number)) => (number.to_string(), Some(slug)),
                 None if selector.chars().all(|c| c.is_ascii_digit()) => (selector, None),
                 None => return Err(format!("Not a GitHub PR URL or number: {}", selector)),
@@ -2503,7 +2503,7 @@ pub(crate) async fn start_workflow_agent(
             clash::application::waves::executor_clause(
                 &plan,
                 &meta.waves,
-                &item_branch(&meta, &slug),
+                &clash::application::workflow::item_branch(&meta, &slug),
             )
         }
         Some(WaveLaunch::Unusable(issue)) => {
@@ -2831,15 +2831,6 @@ fn load_wave_plan(item_dir: &Path) -> Option<Result<clash::domain::workflow::Wav
     }
 }
 
-/// The item's branch: the recorded one, else its slug — a workspace item's
-/// agents create it in every repository the work changes.
-fn item_branch(meta: &clash::domain::workflow::WorkflowMeta, slug: &str) -> String {
-    match meta.branch.trim() {
-        "" => slug.to_string(),
-        b => b.to_string(),
-    }
-}
-
 /// The repositories a workspace item touches, found from its branch, its
 /// wave branches and its PRs. Empty for an item tied to one repository.
 fn item_repos(
@@ -2850,7 +2841,7 @@ fn item_repos(
     if !clash::infrastructure::workspace::is_workspace_home(&meta.repo_path) {
         return Vec::new();
     }
-    let branch = item_branch(meta, slug);
+    let branch = clash::application::workflow::item_branch(meta, slug);
     let mut branches = vec![branch.clone()];
     if let Some(Ok(plan)) = load_wave_plan(item_dir) {
         branches.extend(
@@ -2863,7 +2854,7 @@ fn item_repos(
         .pr
         .iter()
         .chain(meta.linked_prs.iter())
-        .filter_map(|p| clash::infrastructure::gh::parse_pr_url(&p.url).map(|(r, _)| r))
+        .filter_map(|p| clash::application::forge_url::parse_pr_url(&p.url).map(|(r, _)| r))
         .collect();
     clash::infrastructure::workspace::discover(
         Path::new(meta.repo_path.trim()),
@@ -2933,7 +2924,7 @@ fn wave_review_clause(
             head_ref: p.head_ref.clone(),
         })
         .collect();
-    let branch = item_branch(meta, slug);
+    let branch = clash::application::workflow::item_branch(meta, slug);
     let owner = clash::application::waves::assign_prs(&plan, &prs, &branch);
     let by_wave = clash::application::waves::prs_by_wave(&owner, &prs);
     if let Some(stem) = clash::application::explain_tree::tree_dir(target)
@@ -2964,7 +2955,7 @@ fn repos_clause(
     }
     clash::application::workspace::workspace_clause(
         meta.repo_path.trim(),
-        &item_branch(meta, slug),
+        &clash::application::workflow::item_branch(meta, slug),
         &item_repos(meta, slug, item_dir),
     )
 }
@@ -2995,7 +2986,7 @@ fn seal_repos(
             .filter(|w| !w.is_empty())
             .map(|w| clash::domain::workflow::RepoWorktree {
                 path: w.clone(),
-                branch: item_branch(meta, slug),
+                branch: clash::application::workflow::item_branch(meta, slug),
             })
             .collect(),
         path,
@@ -3016,7 +3007,7 @@ async fn wave_seals(
     use clash::infrastructure::git;
     let repos = seal_repos(meta, slug, item_dir);
     let workspace = clash::infrastructure::workspace::is_workspace_home(&meta.repo_path);
-    let item_br = item_branch(meta, slug);
+    let item_br = clash::application::workflow::item_branch(meta, slug);
     let mut out = Vec::new();
     for wave in &meta.waves.scope {
         let wave_br = clash::application::waves::wave_branch(&item_br, wave);
@@ -3642,7 +3633,7 @@ async fn measure_round(
             remote
                 .iter()
                 .map(|url| {
-                    let (repo, number) = clash::infrastructure::gh::parse_pr_url(url)?;
+                    let (repo, number) = clash::application::forge_url::parse_pr_url(url)?;
                     forge.change_diff(Path::new(&dir), number, Some(&repo)).ok()
                 })
                 .collect::<Option<Vec<String>>>()
@@ -4259,30 +4250,6 @@ fn forge_err(e: clash::domain::forge::ForgeError) -> String {
     }
 }
 
-/// A recorded PR's number, derived from the URL when the record is URL-only.
-///
-/// The agent contract says writing `pr.url` is enough — clash fills the rest.
-/// The only filler used to be the lazy 60s poll, so any command demanding a
-/// number inside that window failed with "refresh it first" against a URL
-/// that literally contains the number.
-fn recorded_pr_number(pr: &clash::domain::workflow::WorkflowPr) -> u64 {
-    // The URL wins: an agent that records a new PR rewrites the URL and may
-    // leave the old number, and the refresh would then restore the old PR.
-    match clash::infrastructure::gh::parse_pr_url(&pr.url) {
-        Some((_, n)) if n > 0 => n,
-        _ => pr.number,
-    }
-}
-
-/// The `owner/repo` a recorded PR's URL names, passed as `--repo` on every
-/// forge call about it: a bare number resolves against the directory's git
-/// remote, and an item whose directory is not a git repository has none, so
-/// the call fails. `None` for a URL clash cannot parse (GHE), which keeps the
-/// directory-resolved behaviour there.
-fn recorded_pr_repo(pr: &clash::domain::workflow::WorkflowPr) -> Option<String> {
-    clash::infrastructure::gh::parse_pr_url(&pr.url).map(|(repo, _)| repo)
-}
-
 /// The directory gh commands run in: the item's worktree, else its repo.
 fn pr_dir(meta: &clash::domain::workflow::WorkflowMeta) -> Result<String, String> {
     let dir = meta
@@ -4295,48 +4262,6 @@ fn pr_dir(meta: &clash::domain::workflow::WorkflowMeta) -> Result<String, String
     } else {
         Ok(dir)
     }
-}
-
-/// Fold a forge view into the meta's PR block. Returns true when anything
-/// (besides the check timestamp) actually changed — the caller only writes
-/// meta on change, so the 60s poll never churns the FS watcher.
-fn merge_pr_view(
-    meta: &mut clash::domain::workflow::WorkflowMeta,
-    view: &clash::domain::forge::ChangeView,
-) -> bool {
-    let pr = meta.pr.get_or_insert_with(Default::default);
-    let moved = pr.url != view.url;
-    if moved {
-        pr.url = view.url.clone();
-    }
-    fold_pr_view(pr, view) || moved
-}
-
-/// Fold a forge view into one PR record, primary or linked. True when
-/// anything besides the check timestamp changed. Health is reduced to states
-/// (never timestamps or durations), so a PR whose CI stands still compares
-/// equal poll after poll.
-fn fold_pr_view(
-    pr: &mut clash::domain::workflow::WorkflowPr,
-    view: &clash::domain::forge::ChangeView,
-) -> bool {
-    let state_str = view.state.as_str();
-    let changed = pr.number != view.number
-        || pr.draft != view.draft
-        || pr.state != state_str
-        || pr.head_ref != view.head_ref
-        || pr.base_ref != view.base_ref
-        || pr.health != view.health;
-    if changed {
-        pr.number = view.number;
-        pr.draft = view.draft;
-        pr.state = state_str.to_string();
-        pr.head_ref = view.head_ref.clone();
-        pr.base_ref = view.base_ref.clone();
-        pr.health = view.health.clone();
-        pr.last_checked_at = now_ms();
-    }
-    changed
 }
 
 /// The item's PR stack: whether stacking is on (item override over the
@@ -4373,11 +4298,7 @@ fn item_stack(
     {
         return (false, Ok(None));
     }
-    let inputs = pr_stack::stack_inputs(meta, |url| {
-        clash::infrastructure::gh::parse_pr_url(url)
-            .map(|(repo, _)| repo)
-            .unwrap_or_default()
-    });
+    let inputs = pr_stack::stack_inputs(meta);
     (
         true,
         pr_stack::order_stack(&inputs).map_err(|e| e.to_string()),
@@ -4406,11 +4327,11 @@ async fn item_stack_base_for(
         return None;
     }
     let repo_of = |url: &str| {
-        clash::infrastructure::gh::parse_pr_url(url)
-            .map(|(repo, _)| repo)
+        clash::application::forge_url::parse_link(url)
+            .map(|l| l.slug())
             .unwrap_or_default()
     };
-    let inputs = pr_stack::stack_inputs(meta, repo_of);
+    let inputs = pr_stack::stack_inputs(meta);
     let primary = meta
         .pr
         .as_ref()
@@ -4425,7 +4346,9 @@ async fn item_stack_base_for(
             .await
             .ok()
             .filter(|o| o.status.success())
-            .and_then(|o| pr_stack::remote_repo(&String::from_utf8_lossy(&o.stdout)))
+            .and_then(|o| {
+                clash::application::forge_url::remote_slug(&String::from_utf8_lossy(&o.stdout))
+            })
             .unwrap_or_default(),
     };
     Some(
@@ -4499,7 +4422,7 @@ pub(crate) async fn workflow_create_pr(
     .map_err(forge_err)?;
 
     let mut meta = reload_meta(&state, &project, &slug)?;
-    merge_pr_view(&mut meta, &view);
+    clash::application::workflow::merge_pr_view(&mut meta, &view, now_ms());
     if !meta.status.is_working() && meta.status.can_transition_to(WorkflowStatus::PrDraft) {
         meta.status = WorkflowStatus::PrDraft;
     }
@@ -4555,13 +4478,13 @@ pub(crate) async fn refresh_workflow_pr(
     // branch — a URL-only record must still be refreshable, it is the state
     // the agent contract deliberately produces.
     let primary_selector = primary.as_ref().map(|pr| {
-        let number = recorded_pr_number(pr);
+        let number = clash::application::workflow::recorded_pr_number(pr);
         let selector = if number > 0 {
             number.to_string()
         } else {
             meta.branch.clone()
         };
-        (selector, recorded_pr_repo(pr))
+        (selector, clash::application::workflow::recorded_pr_repo(pr))
     });
     // A linked PR lives in another repository, so every call about it is
     // scoped by the `owner/repo` its URL names; an unparseable URL is skipped
@@ -4571,7 +4494,7 @@ pub(crate) async fn refresh_workflow_pr(
         .iter()
         .enumerate()
         .filter_map(|(i, p)| {
-            clash::infrastructure::gh::parse_pr_url(&p.url).map(|(repo, n)| (i, repo, n))
+            clash::application::forge_url::parse_pr_url(&p.url).map(|(repo, n)| (i, repo, n))
         })
         .collect();
 
@@ -4661,7 +4584,7 @@ pub(crate) async fn refresh_workflow_pr(
         let asked = primary.as_ref().map_or("", |p| p.url.as_str());
         let now = meta.pr.as_ref().map_or("", |p| p.url.as_str());
         if asked == now {
-            changed |= merge_pr_view(&mut meta, &view);
+            changed |= clash::application::workflow::merge_pr_view(&mut meta, &view, now_ms());
             if let (Some(n), Some(pr)) = (unanswered, meta.pr.as_mut()) {
                 if pr.unanswered_comments != Some(n) {
                     pr.unanswered_comments = Some(n);
@@ -4678,7 +4601,7 @@ pub(crate) async fn refresh_workflow_pr(
         else {
             continue;
         };
-        changed |= fold_pr_view(pr, &view);
+        changed |= clash::application::workflow::fold_pr_view(pr, &view, now_ms());
         if let Some(n) = unanswered {
             if pr.unanswered_comments != Some(n) {
                 pr.unanswered_comments = Some(n);
@@ -4840,7 +4763,7 @@ fn plan_pr_jobs(
     let mut jobs = Vec::new();
     let mut unresolved = Vec::new();
     for t in targets {
-        let parsed = clash::infrastructure::gh::parse_pr_url(&t.url);
+        let parsed = clash::application::forge_url::parse_pr_url(&t.url);
         // The URL wins over the recorded number (see `recorded_pr_number`).
         let number = match parsed.as_ref() {
             Some((_, n)) if *n > 0 => *n,
@@ -4983,7 +4906,7 @@ pub(crate) async fn attach_workflow_pr(
     slug: String,
     url: String,
 ) -> Result<clash::domain::workflow::WorkflowMeta, String> {
-    let (_repo, number) = clash::infrastructure::gh::parse_pr_url(&url)
+    let (_repo, number) = clash::application::forge_url::parse_pr_url(&url)
         .ok_or_else(|| format!("Not a GitHub PR URL: {}", url))?;
     let mut meta = state
         .backend
@@ -5010,7 +4933,10 @@ pub(crate) async fn attach_workflow_pr(
     // Best-effort detail fill; ignored when the forge tool is unavailable.
     let dir = pr_dir(&meta)?;
     let selector = number.to_string();
-    let repo = meta.pr.as_ref().and_then(recorded_pr_repo);
+    let repo = meta
+        .pr
+        .as_ref()
+        .and_then(clash::application::workflow::recorded_pr_repo);
     let forge = state.forge_for_dir(&dir);
     if let Ok(Ok(view)) = tauri::async_runtime::spawn_blocking(move || {
         forge.view(Path::new(&dir), &selector, repo.as_deref())
@@ -5021,7 +4947,7 @@ pub(crate) async fn attach_workflow_pr(
         let mut fresh = reload_meta(&state, &project, &slug)?;
         // Only while the attached PR is still the item's primary.
         if fresh.pr.as_ref().is_some_and(|p| p.url == url.trim())
-            && merge_pr_view(&mut fresh, &view)
+            && clash::application::workflow::merge_pr_view(&mut fresh, &view, now_ms())
         {
             meta = fresh;
             state
@@ -5046,7 +4972,7 @@ pub(crate) async fn attach_workflow_linked_pr(
     url: String,
 ) -> Result<clash::domain::workflow::WorkflowMeta, String> {
     let url = url.trim().to_string();
-    let (repo, number) = clash::infrastructure::gh::parse_pr_url(&url)
+    let (repo, number) = clash::application::forge_url::parse_pr_url(&url)
         .ok_or_else(|| format!("Not a GitHub PR URL: {}", url))?;
     let mut meta = state
         .backend
@@ -5055,7 +4981,8 @@ pub(crate) async fn attach_workflow_linked_pr(
     // Identity is `owner/repo#number` (two URL spellings of one PR must not
     // create two rows) — refuse duplicates of the primary or of the list.
     let same = |u: &str| {
-        clash::infrastructure::gh::parse_pr_url(u).is_some_and(|(r, n)| r == repo && n == number)
+        clash::application::forge_url::parse_pr_url(u)
+            .is_some_and(|(r, n)| r == repo && n == number)
     };
     if meta.pr.as_ref().is_some_and(|p| same(&p.url)) {
         return Err("That PR is already this item's primary PR".to_string());
@@ -5087,7 +5014,7 @@ pub(crate) async fn attach_workflow_linked_pr(
         {
             meta = reload_meta(&state, &project, &slug)?;
             if let Some(pr) = meta.linked_prs.iter_mut().find(|p| p.url == url) {
-                fold_pr_view(pr, &view);
+                clash::application::workflow::fold_pr_view(pr, &view, now_ms());
                 state
                     .backend
                     .write_workflow_meta(&project, &slug, &meta)
@@ -6440,32 +6367,6 @@ mod tests {
         assert!(failed.is_empty());
         assert_eq!(jobs[0].2, 209);
         assert_eq!(jobs[0].3.as_deref(), Some("acme/tools"));
-    }
-
-    /// A CI flip is a change worth a meta write; the same health again is not,
-    /// so polling a PR whose checks stand still never wakes the watcher.
-    #[test]
-    fn pr_health_changes_are_folded_and_a_repeat_is_not_a_change() {
-        use clash::domain::forge::{ChangeHealth, ChangeState, ChangeView};
-        let mut pr = clash::domain::workflow::WorkflowPr::default();
-        let mut view = ChangeView {
-            url: "https://github.com/o/r/pull/1".into(),
-            number: 1,
-            state: ChangeState::Open,
-            health: ChangeHealth {
-                checks: "pending".into(),
-                mergeable: "yes".into(),
-                ..Default::default()
-            },
-            ..Default::default()
-        };
-        assert!(super::fold_pr_view(&mut pr, &view));
-        assert!(!super::fold_pr_view(&mut pr, &view));
-        view.health.checks = "fail".into();
-        view.health.failing = vec!["test".into()];
-        assert!(super::fold_pr_view(&mut pr, &view));
-        assert_eq!(pr.health.failing, vec!["test".to_string()]);
-        assert!(!super::fold_pr_view(&mut pr, &view));
     }
 
     /// Every round clash starts, or queues, records the phase it runs in.

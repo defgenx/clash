@@ -174,11 +174,7 @@ pub fn item_guards(workflows_root: &Path) -> Vec<(String, Option<String>, Vec<St
             .ok()
             .and_then(|raw| crate::application::waves::parse_wave_plan(&raw).ok())
             {
-                let base = if meta.branch.trim().is_empty() {
-                    slug
-                } else {
-                    meta.branch.clone()
-                };
+                let base = crate::application::workflow::item_branch(&meta, &slug);
                 for w in &plan.waves {
                     branches.push(crate::application::waves::wave_branch(&base, &w.id));
                 }

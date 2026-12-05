@@ -187,41 +187,25 @@ impl Target {
     }
 }
 
-/// `https://<host>/<owner>/<repo>/pull/<n>` (or `/issues/<n>`), anything
-/// after the number ignored.
+/// A PR or issue link with its scheme (`forge_url::parse_link`).
 fn forge_target(s: &str) -> Option<Target> {
-    let rest = s
-        .strip_prefix("https://")
-        .or_else(|| s.strip_prefix("http://"))?;
-    let mut parts = rest.split('/');
-    let host = parts.next()?;
-    let owner = parts.next()?;
-    let repo = parts.next()?;
-    let kind = match parts.next()? {
-        "pull" => "pr",
-        "issues" => "issue",
-        _ => return None,
+    use crate::application::forge_url::{parse_link, LinkKind};
+    let scheme = ["https://", "http://"]
+        .into_iter()
+        .find(|p| s.starts_with(p))?;
+    let l = parse_link(s)?;
+    let (kind, word) = match l.kind {
+        LinkKind::Pull => ("pr", "pull"),
+        LinkKind::Issue => ("issue", "issues"),
     };
-    let number: String = parts
-        .next()?
-        .chars()
-        .take_while(char::is_ascii_digit)
-        .collect();
-    let name = |x: &str| {
-        !x.is_empty()
-            && x.chars()
-                .all(|c| c.is_ascii_alphanumeric() || "-_.".contains(c))
-    };
-    if number.is_empty() || !name(owner) || !name(repo) || !name(host) {
-        return None;
-    }
-    let scheme = &s[..s.len() - rest.len()];
-    let word = if kind == "pr" { "pull" } else { "issues" };
     Some(Target {
         kind,
-        repo: format!("{owner}/{repo}"),
-        url: format!("{scheme}{host}/{owner}/{repo}/{word}/{number}"),
-        number,
+        repo: l.slug(),
+        url: format!(
+            "{scheme}{}/{}/{}/{word}/{}",
+            l.host, l.owner, l.repo, l.number
+        ),
+        number: l.number.to_string(),
     })
 }
 

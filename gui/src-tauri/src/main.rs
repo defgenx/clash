@@ -1336,7 +1336,8 @@ async fn get_repo_url(state: State<'_, GuiState>, session_id: String) -> Result<
         return Err("No origin remote".to_string());
     }
     let raw = String::from_utf8_lossy(&output.stdout).trim().to_string();
-    remote_to_web_url(&raw).ok_or_else(|| format!("Unsupported remote url: {}", raw))
+    clash::application::forge_url::web_url(&raw)
+        .ok_or_else(|| format!("Unsupported remote url: {}", raw))
 }
 
 /// Default branch of the session repo (from `origin/HEAD`) — the base of
@@ -1367,23 +1368,6 @@ pub(crate) async fn origin_default_branch(dir: &str) -> String {
         }
         _ => "main".to_string(),
     }
-}
-
-/// `git@host:owner/repo.git` / `ssh://git@host/owner/repo.git` /
-/// `https://host/owner/repo.git` → `https://host/owner/repo`.
-fn remote_to_web_url(raw: &str) -> Option<String> {
-    let raw = raw.strip_suffix(".git").unwrap_or(raw);
-    if let Some(rest) = raw.strip_prefix("https://").or(raw.strip_prefix("http://")) {
-        return Some(format!("https://{}", rest));
-    }
-    if let Some(rest) = raw.strip_prefix("ssh://") {
-        let rest = rest.split_once('@').map(|(_, r)| r).unwrap_or(rest);
-        return Some(format!("https://{}", rest));
-    }
-    if let Some((host, path)) = raw.split_once('@').and_then(|(_, r)| r.split_once(':')) {
-        return Some(format!("https://{}/{}", host, path));
-    }
-    None
 }
 
 /// All scratch notes (free-form text files), via the shared DataRepository.
@@ -4113,8 +4097,6 @@ fn shutdown_app(app: &tauri::AppHandle) {
 
 #[cfg(test)]
 mod tests {
-    use super::remote_to_web_url;
-
     /// The shutdown path's two load-bearing properties, pinned against the
     /// source because neither is reachable from a unit test (both need a live
     /// Tauri app) and both are silent until the app hangs.
@@ -4222,22 +4204,5 @@ mod tests {
             "sessions must be stashed BEFORE the new instance is spawned — it \
              resumes them, and a live PTY would be resumed twice"
         );
-    }
-
-    #[test]
-    fn remote_to_web_url_forms() {
-        assert_eq!(
-            remote_to_web_url("git@github.com:owner/repo.git").as_deref(),
-            Some("https://github.com/owner/repo")
-        );
-        assert_eq!(
-            remote_to_web_url("https://github.com/owner/repo.git").as_deref(),
-            Some("https://github.com/owner/repo")
-        );
-        assert_eq!(
-            remote_to_web_url("ssh://git@gitlab.com/owner/repo.git").as_deref(),
-            Some("https://gitlab.com/owner/repo")
-        );
-        assert_eq!(remote_to_web_url("/local/bare/repo.git"), None);
     }
 }

@@ -55,16 +55,7 @@ pub fn origin_slug(config: &str) -> Option<String> {
         let Some(url) = l.strip_prefix("url").map(str::trim_start) else {
             continue;
         };
-        let url = url.strip_prefix('=')?.trim();
-        let path = match url.split_once("://") {
-            Some((_, rest)) => rest.split_once('/')?.1,
-            None => url.split_once(':')?.1,
-        };
-        let path = path.trim_end_matches('/').trim_end_matches(".git");
-        let mut parts = path.rsplitn(3, '/');
-        let repo = parts.next()?;
-        let owner = parts.next()?;
-        return (!repo.is_empty() && !owner.is_empty()).then(|| format!("{owner}/{repo}"));
+        return crate::application::forge_url::remote_slug(url.strip_prefix('=')?);
     }
     None
 }

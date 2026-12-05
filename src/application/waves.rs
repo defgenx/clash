@@ -11,6 +11,8 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use crate::application::forge_url::pr_key;
+
 use crate::domain::workflow::{
     Wave, WaveBoard, WavePlan, WaveProgress, WaveState, WaveView, WorkflowStatus,
 };
@@ -215,26 +217,6 @@ pub fn wave_branch(item_branch: &str, id: &str) -> String {
     match item_branch.trim() {
         "" => id.trim().to_string(),
         b => format!("{b}-{}", id.trim()),
-    }
-}
-
-/// A PR URL reduced to `host/owner/repo/pull/<n>`, so a trailing slash, a
-/// `/files` tab or a case difference still names the same PR.
-fn pr_key(url: &str) -> String {
-    let u = url.trim().to_ascii_lowercase();
-    let u = u
-        .trim_start_matches("https://")
-        .trim_start_matches("http://")
-        .trim_start_matches("www.");
-    match u.find("/pull/") {
-        Some(i) => {
-            let n: String = u[i + 6..]
-                .chars()
-                .take_while(|c| c.is_ascii_digit())
-                .collect();
-            format!("{}/pull/{n}", &u[..i])
-        }
-        None => u.trim_end_matches('/').to_string(),
     }
 }
 

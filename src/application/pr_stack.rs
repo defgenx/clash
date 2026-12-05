@@ -7,6 +7,7 @@
 //! one chain is reported, never guessed. Full rules: `docs/workflows.md` →
 //! *PR stacks*.
 
+use crate::application::forge_url::{self, pr_label as label};
 use crate::domain::forge::ForgeKind;
 use crate::domain::workflow::{PrStack, StackLayer, WorkflowMeta};
 
@@ -54,15 +55,6 @@ pub enum StackError {
     Ambiguous { urls: Vec<String> },
 }
 
-/// `repo#42` from a PR URL; the URL itself when it is not one.
-fn label(url: &str) -> String {
-    let parts: Vec<&str> = url.trim_end_matches('/').split('/').collect();
-    match parts.iter().rposition(|p| *p == "pull") {
-        Some(i) if i >= 1 && i + 1 < parts.len() => format!("{}#{}", parts[i - 1], parts[i + 1]),
-        _ => url.to_string(),
-    }
-}
-
 fn labels(urls: &[String]) -> String {
     urls.iter().map(|u| label(u)).collect::<Vec<_>>().join(", ")
 }
@@ -81,16 +73,18 @@ pub fn stacking_enabled(item: &str, global: bool, forge: ForgeKind) -> bool {
 }
 
 /// Pure: the ordering's input from an item's meta — primary first, then the
-/// linked PRs. `repo_of` maps a PR URL to its `owner/repo` (the forge's URL
-/// parser; empty when unknown).
-pub fn stack_inputs(meta: &WorkflowMeta, repo_of: impl Fn(&str) -> String) -> Vec<StackPr> {
+/// linked PRs, each with the `owner/repo` its URL names (empty when it names
+/// none).
+pub fn stack_inputs(meta: &WorkflowMeta) -> Vec<StackPr> {
     meta.pr
         .iter()
         .chain(meta.linked_prs.iter())
         .filter(|p| !p.url.trim().is_empty())
         .map(|p| StackPr {
             url: p.url.clone(),
-            repo: repo_of(&p.url),
+            repo: forge_url::parse_link(&p.url)
+                .map(|l| l.slug())
+                .unwrap_or_default(),
             head: p.head_ref.clone(),
             base: p.base_ref.clone(),
             closed: p.state == "CLOSED",
@@ -286,21 +280,6 @@ pub fn item_stack_base(
     }
 }
 
-/// Pure: `owner/repo` of a git remote URL on any host (scp-like, `https://`,
-/// `ssh://`), the same identity PR URLs carry — GitHub Enterprise included.
-pub fn remote_repo(remote: &str) -> Option<String> {
-    let raw = remote.trim().trim_end_matches('/');
-    let raw = raw.strip_suffix(".git").unwrap_or(raw);
-    let rest = raw.split_once("://").map(|(_, r)| r).unwrap_or(raw);
-    let rest = rest.split_once('@').map(|(_, r)| r).unwrap_or(rest);
-    let (_host, path) = rest.split_once([':', '/'])?;
-    let parts: Vec<&str> = path.split('/').filter(|p| !p.is_empty()).collect();
-    match parts.as_slice() {
-        [.., owner, name] => Some(format!("{owner}/{name}")),
-        _ => None,
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -492,7 +471,7 @@ mod tests {
             ],
             ..Default::default()
         };
-        let inputs = stack_inputs(&meta, |_| API.to_string());
+        let inputs = stack_inputs(&meta);
         assert_eq!(inputs.len(), 3);
         assert!(inputs[0].url.ends_with("/2"));
         assert!(inputs[2].closed);
@@ -560,17 +539,5 @@ mod tests {
             item_stack_base(&lone, Some(&lone[0].url), API, "a").unwrap(),
             None
         );
-    }
-
-    #[test]
-    fn remote_repo_reads_any_host() {
-        let want = Some("acme/api".to_string());
-        assert_eq!(remote_repo("git@github.com:acme/api.git"), want);
-        assert_eq!(remote_repo("https://ghe.corp.example/acme/api"), want);
-        assert_eq!(
-            remote_repo("ssh://git@ghe.corp.example:22/acme/api.git"),
-            want
-        );
-        assert_eq!(remote_repo("nonsense"), None);
     }
 }

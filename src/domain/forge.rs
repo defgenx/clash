@@ -126,18 +126,6 @@ impl ChangeHealth {
     }
 }
 
-/// What a forge can do. UI affordances gate on these instead of letting a
-/// button fail at click time inside a tool that was never going to work.
-#[derive(Debug, Clone, Copy)]
-pub struct ForgeCaps {
-    /// Change requests (PRs/MRs) exist at all.
-    pub change_requests: bool,
-    /// Draft → ready lifecycle (GitHub/GitLab yes, Bitbucket no).
-    pub drafts: bool,
-    /// Line-level review comments that can be listed and answered.
-    pub review_comments: bool,
-}
-
 /// Forge errors, normalized from the tool-specific ones (`GhError` today).
 /// The GUI maps these to its degradation prefixes (`gh-unavailable:` …).
 #[derive(Debug, Clone, thiserror::Error)]
@@ -160,12 +148,6 @@ pub enum ForgeError {
 /// move into it.
 pub trait Forge: Send + Sync {
     fn kind(&self) -> ForgeKind;
-    fn caps(&self) -> ForgeCaps;
-
-    /// `owner/repo` and change number from a change-request URL of this
-    /// forge. `None` when the URL is not one of its change requests.
-    fn parse_change_url(&self, url: &str) -> Option<(String, u64)>;
-
     /// Look up one change request. `selector` is a number, branch or URL;
     /// empty means "the change request of the current branch". `repo` scopes
     /// the lookup to an explicit `owner/repo` when the selector came from a

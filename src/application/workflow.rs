@@ -1851,11 +1851,108 @@ pub fn plan_version_list(
     out
 }
 
+/// The item's branch: the recorded one, else its slug — a workspace item's
+/// agents create it in every repository the work changes.
+pub fn item_branch(meta: &crate::domain::workflow::WorkflowMeta, slug: &str) -> String {
+    match meta.branch.trim() {
+        "" => slug.to_string(),
+        b => b.to_string(),
+    }
+}
+
+/// A recorded PR's number, read from the URL first: the agent contract lets
+/// an agent record only `pr.url`, and a new URL may sit beside an old number.
+pub fn recorded_pr_number(pr: &crate::domain::workflow::WorkflowPr) -> u64 {
+    match crate::application::forge_url::parse_pr_url(&pr.url) {
+        Some((_, n)) if n > 0 => n,
+        _ => pr.number,
+    }
+}
+
+/// The `owner/repo` a recorded PR's URL names, passed as `--repo` on every
+/// forge call about it: a bare number resolves against the directory's git
+/// remote, and an item whose directory is not a git repository has none, so
+/// the call fails. `None` for a URL clash cannot parse (GHE), which keeps the
+/// directory-resolved behaviour there.
+pub fn recorded_pr_repo(pr: &crate::domain::workflow::WorkflowPr) -> Option<String> {
+    crate::application::forge_url::parse_pr_url(&pr.url).map(|(repo, _)| repo)
+}
+
+/// Fold a forge view into the meta's PR block. Returns true when anything
+/// (besides the check timestamp) actually changed — the caller only writes
+/// meta on change, so the 60s poll never churns the FS watcher.
+pub fn merge_pr_view(
+    meta: &mut crate::domain::workflow::WorkflowMeta,
+    view: &crate::domain::forge::ChangeView,
+    now: i64,
+) -> bool {
+    let pr = meta.pr.get_or_insert_with(Default::default);
+    let moved = pr.url != view.url;
+    if moved {
+        pr.url = view.url.clone();
+    }
+    fold_pr_view(pr, view, now) || moved
+}
+
+/// Fold a forge view into one PR record, primary or linked. True when
+/// anything besides the check timestamp changed. Health is reduced to states
+/// (never timestamps or durations), so a PR whose CI stands still compares
+/// equal poll after poll.
+pub fn fold_pr_view(
+    pr: &mut crate::domain::workflow::WorkflowPr,
+    view: &crate::domain::forge::ChangeView,
+    now: i64,
+) -> bool {
+    let state_str = view.state.as_str();
+    let changed = pr.number != view.number
+        || pr.draft != view.draft
+        || pr.state != state_str
+        || pr.head_ref != view.head_ref
+        || pr.base_ref != view.base_ref
+        || pr.health != view.health;
+    if changed {
+        pr.number = view.number;
+        pr.draft = view.draft;
+        pr.state = state_str.to_string();
+        pr.head_ref = view.head_ref.clone();
+        pr.base_ref = view.base_ref.clone();
+        pr.health = view.health.clone();
+        pr.last_checked_at = now;
+    }
+    changed
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::application::diff::parse_file_diffs;
     use crate::domain::workflow::AnnotationStatus;
+
+    /// A CI flip is a change worth a meta write; the same health again is not,
+    /// so polling a PR whose checks stand still never wakes the watcher.
+    #[test]
+    fn pr_health_changes_are_folded_and_a_repeat_is_not_a_change() {
+        use crate::domain::forge::{ChangeHealth, ChangeState, ChangeView};
+        let mut pr = crate::domain::workflow::WorkflowPr::default();
+        let mut view = ChangeView {
+            url: "https://github.com/o/r/pull/1".into(),
+            number: 1,
+            state: ChangeState::Open,
+            health: ChangeHealth {
+                checks: "pending".into(),
+                mergeable: "yes".into(),
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        assert!(super::fold_pr_view(&mut pr, &view, 1));
+        assert!(!super::fold_pr_view(&mut pr, &view, 1));
+        view.health.checks = "fail".into();
+        view.health.failing = vec!["test".into()];
+        assert!(super::fold_pr_view(&mut pr, &view, 1));
+        assert_eq!(pr.health.failing, vec!["test".to_string()]);
+        assert!(!super::fold_pr_view(&mut pr, &view, 1));
+    }
 
     /// A change round is a plan revision at exactly one stage. Everywhere
     /// else the artifact is code, and `revise` there let the *agent* decide

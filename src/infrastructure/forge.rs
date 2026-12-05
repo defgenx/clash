@@ -17,7 +17,8 @@
 use std::path::Path;
 use std::sync::Arc;
 
-use crate::domain::forge::{ChangeState, ChangeView, Forge, ForgeCaps, ForgeError, ForgeKind};
+use crate::application::forge_url::{kind_for_host, remote_host};
+use crate::domain::forge::{ChangeState, ChangeView, Forge, ForgeError, ForgeKind};
 use crate::infrastructure::gh::{self, GhError, GhPrView};
 
 /// GitHub via the `gh` CLI.
@@ -58,18 +59,6 @@ fn view_from_gh(v: GhPrView) -> ChangeView {
 impl Forge for GithubForge {
     fn kind(&self) -> ForgeKind {
         ForgeKind::GitHub
-    }
-
-    fn caps(&self) -> ForgeCaps {
-        ForgeCaps {
-            change_requests: true,
-            drafts: true,
-            review_comments: true,
-        }
-    }
-
-    fn parse_change_url(&self, url: &str) -> Option<(String, u64)> {
-        gh::parse_pr_url(url)
     }
 
     fn view(
@@ -141,18 +130,6 @@ impl Forge for NoForge {
         ForgeKind::None
     }
 
-    fn caps(&self) -> ForgeCaps {
-        ForgeCaps {
-            change_requests: false,
-            drafts: false,
-            review_comments: false,
-        }
-    }
-
-    fn parse_change_url(&self, _url: &str) -> Option<(String, u64)> {
-        None
-    }
-
     fn view(&self, _: &Path, _: &str, _: Option<&str>) -> Result<ChangeView, ForgeError> {
         Err(unsupported())
     }
@@ -191,47 +168,6 @@ impl Forge for NoForge {
 
 // ── Detection ───────────────────────────────────────────────────────────
 
-/// Pure: the host of a git remote URL, over the three spellings git accepts —
-/// `https://host/…`, `ssh://[user@]host[:port]/…`, and the scp-like
-/// `user@host:path`.
-pub fn remote_host(url: &str) -> Option<String> {
-    let url = url.trim();
-    if url.is_empty() {
-        return None;
-    }
-    if let Some(rest) = url
-        .strip_prefix("https://")
-        .or_else(|| url.strip_prefix("http://"))
-        .or_else(|| url.strip_prefix("ssh://"))
-        .or_else(|| url.strip_prefix("git://"))
-    {
-        let authority = rest.split('/').next()?;
-        let host = authority.rsplit('@').next()?;
-        let host = host.split(':').next()?;
-        return (!host.is_empty()).then(|| host.to_ascii_lowercase());
-    }
-    // scp-like: user@host:path (no scheme).
-    if let Some((authority, _path)) = url.split_once(':') {
-        let host = authority.rsplit('@').next()?;
-        if !host.is_empty() && !host.contains('/') {
-            return Some(host.to_ascii_lowercase());
-        }
-    }
-    None
-}
-
-/// Pure: the forge for a remote host. Unknown hosts map to GitHub — see the
-/// module docs for why (GHE setups worked before detection existed and must
-/// keep working); only hosts recognizably another forge map to `None`.
-pub fn kind_for_host(host: &str) -> ForgeKind {
-    let h = host.to_ascii_lowercase();
-    if h.contains("gitlab") || h.contains("bitbucket") {
-        ForgeKind::None
-    } else {
-        ForgeKind::GitHub
-    }
-}
-
 /// Detect the forge of a repository from its `origin` remote. Blocking (one
 /// local `git remote get-url` — no network); callers cache per directory. A
 /// repo with no origin degrades to GitHub, same rule as an unknown host.
@@ -254,64 +190,12 @@ mod tests {
     use super::*;
 
     #[test]
-    fn remote_host_covers_the_three_git_spellings() {
-        for (url, host) in [
-            ("https://github.com/acme/clash.git", "github.com"),
-            ("http://github.com/acme/clash", "github.com"),
-            ("git@github.com:acme/clash.git", "github.com"),
-            ("ssh://git@github.com/acme/clash.git", "github.com"),
-            (
-                "ssh://git@gitlab.example.com:2222/g/p.git",
-                "gitlab.example.com",
-            ),
-            ("git@gitlab.com:group/project.git", "gitlab.com"),
-            ("GIT@GitHub.COM:o/r.git", "github.com"), // normalized
-        ] {
-            assert_eq!(remote_host(url).as_deref(), Some(host), "{}", url);
-        }
-        assert_eq!(remote_host(""), None);
-        // A plain path (local remote) has no host.
-        assert_eq!(remote_host("/srv/git/repo.git"), None);
-    }
-
-    #[test]
-    fn host_mapping_is_conservative() {
-        assert_eq!(kind_for_host("github.com"), ForgeKind::GitHub);
-        // Recognizably another forge → None until it has an implementation.
-        assert_eq!(kind_for_host("gitlab.com"), ForgeKind::None);
-        assert_eq!(kind_for_host("gitlab.corp.example"), ForgeKind::None);
-        assert_eq!(kind_for_host("bitbucket.org"), ForgeKind::None);
-        // Unknown hosts keep the pre-port behavior (gh may be configured for
-        // a GitHub Enterprise host) — the config override handles the rest.
-        assert_eq!(kind_for_host("git.corp.example"), ForgeKind::GitHub);
-    }
-
-    #[test]
     fn no_forge_refuses_every_operation_and_offers_the_override() {
         let f = NoForge;
         assert_eq!(f.kind(), ForgeKind::None);
-        assert!(!f.caps().change_requests);
-        assert!(f
-            .parse_change_url("https://github.com/o/r/pull/1")
-            .is_none());
         let err = f.view(Path::new("."), "", None).unwrap_err();
         assert!(matches!(err, ForgeError::Unsupported(_)));
         assert!(err.to_string().contains("workflows.forge"), "{err}");
-    }
-
-    #[test]
-    fn github_forge_delegates_url_parsing_to_gh() {
-        let f = GithubForge;
-        assert_eq!(f.kind(), ForgeKind::GitHub);
-        assert!(f.caps().change_requests && f.caps().drafts && f.caps().review_comments);
-        assert_eq!(
-            f.parse_change_url("https://github.com/acme/clash/pull/42"),
-            Some(("acme/clash".to_string(), 42))
-        );
-        assert_eq!(
-            f.parse_change_url("https://gitlab.com/g/p/-/merge_requests/1"),
-            None
-        );
     }
 
     #[test]

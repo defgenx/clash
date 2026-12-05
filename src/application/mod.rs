@@ -12,6 +12,7 @@ pub mod diff;
 pub mod effects;
 pub mod explain_tree;
 pub mod explorer;
+pub mod forge_url;
 pub mod harness;
 pub mod ids;
 pub mod insights;
