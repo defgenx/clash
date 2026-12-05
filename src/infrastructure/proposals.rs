@@ -54,9 +54,9 @@ pub fn remove(root: &Path, id: &str) -> Result<(), String> {
     }
 }
 
-/// A uuid's characters only, so an id is never a path.
+/// A proposal's id names its file, so it must be a slug (a uuid is one).
 fn valid_id(id: &str) -> bool {
-    !id.is_empty() && id.len() <= 64 && id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')
+    crate::application::ids::valid_slug(id, 64)
 }
 
 #[cfg(test)]

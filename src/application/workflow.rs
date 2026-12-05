@@ -23,20 +23,7 @@ use crate::domain::workflow::{
 /// `view:workflow:<project>/<slug>` tab keys, where a `:` would break the
 /// tab-owner parsing.
 pub fn slugify(title: &str) -> String {
-    let mut out = String::with_capacity(title.len());
-    let mut last_dash = true; // suppress leading dashes
-    for c in title.chars() {
-        if c.is_ascii_alphanumeric() {
-            out.push(c.to_ascii_lowercase());
-            last_dash = false;
-        } else if !last_dash {
-            out.push('-');
-            last_dash = true;
-        }
-    }
-    while out.ends_with('-') {
-        out.pop();
-    }
+    let out = crate::application::ids::slugify(title, usize::MAX);
     if out.is_empty() {
         "item".to_string()
     } else {

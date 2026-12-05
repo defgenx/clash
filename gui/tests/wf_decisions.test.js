@@ -110,7 +110,6 @@ test("the browser build publishes what app.js reads, and app.js wires it", () =>
   vm.runInNewContext(src, { window: win });
   const app = fs.readFileSync(path.join(__dirname, "..", "dist", "app.js"), "utf8");
   for (const name of [
-    "DECISION_STAGES",
     "openDecisions",
     "decisionsModel",
     "decisionsTabLabel",

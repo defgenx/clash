@@ -114,7 +114,7 @@ pub fn team_draft(json: &str) -> Result<Proposal, String> {
     let mut p: TeamPreset =
         serde_json::from_value(v).map_err(|e| format!("not a team preset: {e}"))?;
     if p.id.trim().is_empty() {
-        p.id = teams::slugify(&p.name, 40);
+        p.id = crate::application::ids::slugify(&p.name, 40);
     }
     let p = teams::validated(&p)?;
     Ok(Proposal {

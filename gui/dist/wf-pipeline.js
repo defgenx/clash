@@ -10,6 +10,11 @@
 // implementing, reviewing) render as the node they do work FOR, with the loop
 // spelled out in the sublabel.
 (function () {
+  /// Parked on your decision: `WorkflowStatus::needs_attention`.
+  const WF_DECISION_STATUSES = ["plan-review", "diff-review", "pr-draft"];
+  /// Parked on you with something to review: `WorkflowStatus::
+  /// can_request_review`. Both sets are pinned to the Rust by a test.
+  const WF_PARKED_STATUSES = ["plan-review", "diff-review", "pr-draft", "pr-ready"];
   /// Main-line nodes for an entry mode. `review-only` has no plan phases and
   /// no PR ceremony of its own; `from-plan` starts at plan review.
   function wfPipelineNodes(mode) {
@@ -137,7 +142,7 @@
   /// nearest first: the stage the round hands back to, then the parked
   /// stages behind it. Mirrors `WorkflowStatus::stop_targets` (the authority).
   function wfStopTargets(status, mode, phase = "", returnStatus = null) {
-    const parked = ["plan-review", "diff-review", "pr-draft", "pr-ready"];
+    const parked = WF_PARKED_STATUSES;
     let anchor = {
       planning: "plan-review",
       implementing: phase === "revise" ? "plan-review" : "diff-review",
@@ -202,6 +207,8 @@
 
   const api = {
     wfPipelineNodes,
+    WF_DECISION_STATUSES,
+    WF_PARKED_STATUSES,
     wfPipelineAnchor,
     wfPipelineModel,
     wfRewindTargets,

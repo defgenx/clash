@@ -210,10 +210,7 @@ pub(crate) async fn list_workflow_items(
         // `Reviewing` is included so a dead reviewer surfaces the same "the
         // agent is gone" affordance — without it a crashed round would leave
         // the item gated with no visible way out.
-        if matches!(
-            item.meta.status,
-            WorkflowStatus::Planning | WorkflowStatus::Implementing | WorkflowStatus::Reviewing
-        ) {
+        if item.meta.status.is_working() {
             // The launch grace is load-bearing, not a nicety: see
             // `workflow::agent_alive`. A launch records its session id before
             // the process exists, so the list has not caught up yet.
@@ -1057,15 +1054,10 @@ fn seed_local(state: &GuiState, project: &str, slug: &str, status: WorkflowStatu
         .record_local_write(project, slug, status);
 }
 
-/// Annotation phase-lock (review A2): the agent owns `annotations.json`
-/// while it works; the GUI owns it during review phases. Enforced on every
-/// mutating annotation command — the frontend shows the same lock as a
-/// banner.
+/// Enforced on every mutating annotation command; the frontend shows the
+/// same lock as a banner.
 fn ensure_annotations_unlocked(meta: &clash::domain::workflow::WorkflowMeta) -> Result<(), String> {
-    if matches!(
-        meta.status,
-        WorkflowStatus::ChangesRequested | WorkflowStatus::Implementing | WorkflowStatus::Reviewing
-    ) {
+    if meta.status.annotations_locked() {
         Err("agent is working — annotations are locked until it finishes".to_string())
     } else {
         Ok(())

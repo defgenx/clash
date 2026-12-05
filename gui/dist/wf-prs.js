@@ -7,6 +7,7 @@
 // order?". The tab itself is in `app.js` (the `wf-timeline.js` precedent).
 (function () {
   "use strict";
+  const pipe = () => (typeof module !== "undefined" && module.exports ? require("./wf-pipeline.js") : window);
   const words = () => (typeof module !== "undefined" && module.exports ? require("./status-info.js") : window);
 
   /// "Wave 2 · API" — wf-waves.js's waveLabel when loaded (wf-waves.js reads
@@ -21,7 +22,6 @@
 
   // Mirrors WorkflowStatus::needs_attention — kept local so the module stays
   // loadable without app.js (node tests).
-  const PR_DECISION_STATUSES = ["plan-review", "diff-review", "pr-draft"];
 
   /// `owner/repo` out of a GitHub PR URL — any host, so GitHub Enterprise
   /// counts; "" when it isn't one.
@@ -157,7 +157,7 @@
         slug: item.slug,
         title: (item.meta && item.meta.title) || item.slug,
         status: (item.meta && item.meta.status) || "unknown",
-        needsDecision: PR_DECISION_STATUSES.includes(item.meta && item.meta.status),
+        needsDecision: pipe().WF_DECISION_STATUSES.includes(item.meta && item.meta.status),
         updatedAt: (item.meta && item.meta.updatedAt) || 0,
         unanswered: prs.reduce((n, p) => n + (p.unanswered || 0), 0),
         allSettled: open.length === 0,

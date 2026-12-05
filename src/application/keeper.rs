@@ -15,6 +15,20 @@ use crate::domain::keeper::{
 };
 use crate::domain::workflow::{DecisionStatus, WorkflowItem};
 
+/// A keeper's id names its folder: a slug, so it never escapes the root.
+pub fn valid_id(id: &str) -> bool {
+    crate::application::ids::valid_slug(id, 64)
+}
+
+/// [`valid_id`] as the error a command answers with.
+pub fn checked_id(id: &str) -> Result<(), String> {
+    if valid_id(id) {
+        Ok(())
+    } else {
+        Err(format!("invalid keeper id '{id}'"))
+    }
+}
+
 /// Most wakes a keeper may have.
 pub const MAX_WAKES: usize = 16;
 /// Longest prompt a wake or a call may carry, in characters.

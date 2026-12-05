@@ -242,14 +242,6 @@ fn settings_view(state: &GuiState) -> KeeperSettingsView {
     }
 }
 
-fn checked_id(id: &str) -> Result<(), String> {
-    if store::valid_id(id) {
-        Ok(())
-    } else {
-        Err(format!("invalid keeper id '{id}'"))
-    }
-}
-
 /// Steps a run keeps on the phone (the newest).
 const PHONE_STEPS: usize = 6;
 /// Outcomes a keeper keeps on the phone (the newest).
@@ -402,7 +394,7 @@ fn save_keeper_blocking(
     let old = if k.id.is_empty() {
         None
     } else {
-        checked_id(&k.id)?;
+        store::checked_id(&k.id)?;
         Some(store::load(&root, &k.id).ok_or("That keeper no longer exists")?)
     };
     let previous = old
@@ -449,7 +441,7 @@ fn save_keeper_blocking(
 /// first (the ordinary kill path, so it is unregistered like any other).
 #[tauri::command]
 pub(crate) fn remove_keeper(app: tauri::AppHandle, id: String) -> Result<(), String> {
-    checked_id(&id)?;
+    store::checked_id(&id)?;
     store::remove(&store::root(), &id).map_err(|e| e.to_string())?;
     changed(&app);
     Ok(())
@@ -518,7 +510,7 @@ const FILES: [&str; 2] = ["charter.md", "notebook.md"];
 
 #[tauri::command]
 pub(crate) fn read_keeper_file(id: String, file: String) -> Result<String, String> {
-    checked_id(&id)?;
+    store::checked_id(&id)?;
     if !FILES.contains(&file.as_str()) {
         return Err(format!("'{file}' is not a keeper file"));
     }
@@ -527,7 +519,7 @@ pub(crate) fn read_keeper_file(id: String, file: String) -> Result<String, Strin
 
 #[tauri::command]
 pub(crate) fn write_keeper_file(id: String, file: String, text: String) -> Result<(), String> {
-    checked_id(&id)?;
+    store::checked_id(&id)?;
     if !FILES.contains(&file.as_str()) {
         return Err(format!("'{file}' is not a keeper file"));
     }

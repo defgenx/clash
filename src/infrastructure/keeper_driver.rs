@@ -131,20 +131,12 @@ fn settle(root: &Path, id: &str, call_id: &str, state: CallState, note: &str) {
     }
 }
 
-fn checked_id(id: &str) -> Result<(), String> {
-    if store::valid_id(id) {
-        Ok(())
-    } else {
-        Err(format!("invalid keeper id '{id}'"))
-    }
-}
-
 /// Call a keeper yourself: delivered like any other call, at its next idle
 /// prompt, waking it first when it sleeps. Never held back by the day's
 /// limit or a pause.
 /// Your own call to keeper `id`. An empty `text` runs it as its charter says.
 pub fn call(root: &Path, id: &str, text: &str, enabled: bool) -> Result<(), String> {
-    checked_id(id)?;
+    store::checked_id(id)?;
     let text = text.trim();
     if text.chars().count() > rules::MAX_PROMPT {
         return Err(format!(
@@ -174,7 +166,7 @@ pub fn call(root: &Path, id: &str, text: &str, enabled: bool) -> Result<(), Stri
 /// Raise `call_id` again as your call: same wake, reason and request, so a
 /// scheduled call keeps its prompt and skill. Its reply comes to you.
 pub fn recall(root: &Path, id: &str, call_id: &str, enabled: bool) -> Result<(), String> {
-    checked_id(id)?;
+    store::checked_id(id)?;
     if !enabled {
         return Err("Keepers are off — turn them on in the Keepers view".into());
     }
@@ -198,7 +190,7 @@ pub fn recall(root: &Path, id: &str, call_id: &str, enabled: bool) -> Result<(),
 }
 
 pub fn set_paused(root: &Path, id: &str, paused: bool) -> Result<(), String> {
-    checked_id(id)?;
+    store::checked_id(id)?;
     store::update(root, id, |k| k.paused = paused)
         .map_err(|e| e.to_string())?
         .ok_or_else(|| "That keeper no longer exists".to_string())
@@ -206,7 +198,7 @@ pub fn set_paused(root: &Path, id: &str, paused: bool) -> Result<(), String> {
 
 /// Drop a call still waiting for delivery.
 pub fn cancel_call(root: &Path, id: &str, call: &str) -> Result<(), String> {
-    checked_id(id)?;
+    store::checked_id(id)?;
     let found = store::update_calls(root, id, |calls| {
         let c = calls
             .iter_mut()
@@ -1118,7 +1110,7 @@ pub fn cli_call(
     keeper: &str,
     limit: u32,
 ) -> Result<String, String> {
-    checked_id(id)?;
+    store::checked_id(id)?;
     let k = store::load(root, id)
         .ok_or_else(|| format!("no keeper '{id}' (see `clash keeper list`)"))?;
     let hops = if store::valid_id(keeper) {

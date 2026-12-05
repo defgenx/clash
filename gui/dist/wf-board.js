@@ -9,6 +9,7 @@
 // (`renderWorkflowBoard`).
 (function () {
   "use strict";
+  const pipe = () => (typeof module !== "undefined" && module.exports ? require("./wf-pipeline.js") : window);
   const words = () => (typeof module !== "undefined" && module.exports ? require("./status-info.js") : window);
 
   const node = typeof module !== "undefined" && module.exports;
@@ -32,7 +33,6 @@
 
   // WorkflowStatus::needs_attention — the inbox's list (attention.js). Not
   // `pr-ready`: that stage waits on reviewers and the merge, not on you.
-  const DECISION = ["plan-review", "diff-review", "pr-draft"];
   const WORKING = ["planning", "implementing", "reviewing"];
 
   const STAGE = {
@@ -63,7 +63,7 @@
     // A finished item asks nothing of you: its old PR threads are history.
     const finished = st === "done" || st === "abandoned";
     if (!finished && item.agentAlive === false && !item.agentResumable) needs.push("agent gone");
-    if (DECISION.includes(st) && !item.run) needs.push("your decision");
+    if (pipe().WF_DECISION_STATUSES.includes(st) && !item.run) needs.push("your decision");
     if (st === "changes-requested") needs.push("launch the fix round");
     if (!finished && unanswered) needs.push(`${unanswered} PR thread${unanswered === 1 ? "" : "s"}`);
     const w = dep("waveSummary") ? dep("waveSummary")(item) : null;

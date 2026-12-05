@@ -4,9 +4,9 @@
 // rules only so the page offers what will be accepted. Keep the two in sync.
 (function () {
   "use strict";
+  const pipe = () => (typeof module !== "undefined" && module.exports ? require("./wf-pipeline.js") : window);
 
   const FINISHED = ["done", "abandoned"];
-  const REVIEWABLE = ["plan-review", "diff-review", "pr-draft", "pr-ready"];
   const CLOSABLE = ["diff-review", "pr-draft", "pr-ready"];
   const LAUNCHABLE = ["plan", "revise", "implement"];
   /// Mirrors `remote_workflow::MAX_NOTE`.
@@ -126,7 +126,7 @@
         });
       }
     }
-    if (REVIEWABLE.includes(s)) {
+    if (pipe().WF_PARKED_STATUSES.includes(s)) {
       actions.push({ id: "request-changes", icon: "✎", label: "Request changes", tone: "", sheet: "compose" });
     }
     if (CLOSABLE.includes(s)) {

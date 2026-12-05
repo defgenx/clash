@@ -9,10 +9,8 @@
 // gui/tests/wf_decisions.test.js.
 (function () {
   "use strict";
+  const pipe = () => (typeof module !== "undefined" && module.exports ? require("./wf-pipeline.js") : window);
 
-  /// The stages parked on the human, where a decision can be answered before
-  /// the next round. Mirrors `WF_REVIEWABLE` in app.js.
-  const DECISION_STAGES = ["plan-review", "diff-review", "pr-draft", "pr-ready"];
 
   /// The answer that hands a decision back to the agent. The executor skill
   /// keys on its leading "You decide" (clash-workflow → Decisions), so the
@@ -156,7 +154,7 @@
   function decisionsReason(item) {
     const st = ((item && item.meta) || {}).status;
     const n = openDecisions(item).length;
-    if (!n || !DECISION_STAGES.includes(st)) return null;
+    if (!n || !pipe().WF_PARKED_STATUSES.includes(st)) return null;
     return `${n} decision${n === 1 ? "" : "s"} waiting`;
   }
 
@@ -173,7 +171,6 @@
   }
 
   const api = {
-    DECISION_STAGES,
     AGENT_DECIDES,
     isAgentDecision,
     unsentAnswersNote,

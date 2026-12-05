@@ -3,6 +3,7 @@
 //! decisions, Claude Code's runtime files, matching a team to its lead, the
 //! guard and the attention signal. Pure.
 
+use crate::application::ids::{slugify, valid_slug};
 use std::collections::{BTreeMap, BTreeSet};
 
 use serde::{Deserialize, Deserializer, Serialize};
@@ -116,16 +117,6 @@ fn split_csv(s: &str) -> Vec<String> {
         .filter(|t| !t.is_empty())
         .map(str::to_string)
         .collect()
-}
-
-/// `[a-z0-9-]`, 1..=`max` chars, not starting with `-` (Claude Code refuses an
-/// agent name that does).
-fn valid_slug(s: &str, max: usize) -> bool {
-    !s.is_empty()
-        && s.len() <= max
-        && !s.starts_with('-')
-        && s.bytes()
-            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
 }
 
 pub fn valid_id(id: &str) -> bool {
@@ -1014,20 +1005,6 @@ const DROPPED_FIELDS: &[&str] = &[
     "maxTurns",
     "initialPrompt",
 ];
-
-/// `[a-z0-9-]` from any text.
-pub fn slugify(s: &str, max: usize) -> String {
-    let mut out = String::new();
-    for c in s.to_ascii_lowercase().chars() {
-        if c.is_ascii_alphanumeric() {
-            out.push(c);
-        } else if !out.ends_with('-') && !out.is_empty() {
-            out.push('-');
-        }
-    }
-    let out: String = out.trim_matches('-').chars().take(max).collect();
-    out.trim_end_matches('-').to_string()
-}
 
 /// The longest `<x>-` every name starts with, when there are two or more.
 fn common_prefix(names: &[String]) -> Option<String> {
@@ -2580,8 +2557,6 @@ mod tests {
 
     #[test]
     fn slugs_and_prefixes() {
-        assert_eq!(slugify("My Repo!", 40), "my-repo");
-        assert_eq!(slugify("--x--", 40), "x");
         assert_eq!(
             common_prefix(&["a-b".into(), "a-c".into()]).as_deref(),
             Some("a-")

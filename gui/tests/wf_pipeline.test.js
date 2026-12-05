@@ -208,3 +208,18 @@ test("any stage can be picked, the suggested moves first", () => {
   assert.ok(!ro.some((s) => ["draft", "planning", "plan-review"].includes(s)));
   for (const s of wfAllMoveTargets("draft", "full")) assert.ok(wfStageBlurb(s), `${s} has a blurb`);
 });
+
+test("the shared status sets are the Rust predicates'", () => {
+  const fs = require("node:fs");
+  const path = require("node:path");
+  const P = require("../dist/wf-pipeline.js");
+  const rust = fs.readFileSync(path.join(__dirname, "..", "..", "src", "domain", "workflow.rs"), "utf8");
+  const statuses = (fn) => {
+    const body = rust.slice(rust.indexOf(`pub fn ${fn}(&self)`)).split("\n    }")[0];
+    return [...body.matchAll(/Self::([A-Za-z]+)/g)].map((m) =>
+      m[1].replace(/([a-z])([A-Z])/g, "$1-$2").toLowerCase()
+    );
+  };
+  assert.deepEqual(P.WF_DECISION_STATUSES, statuses("needs_attention"));
+  assert.deepEqual(P.WF_PARKED_STATUSES, statuses("can_request_review"));
+});

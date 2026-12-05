@@ -8,6 +8,7 @@
 // its own. Contract: docs/workflows.md → Waves.
 (function () {
   "use strict";
+  const pipe = () => (typeof module !== "undefined" && module.exports ? require("./wf-pipeline.js") : window);
   const words = () => (typeof module !== "undefined" && module.exports ? require("./status-info.js") : window);
 
   /// The item's usable board, or null (no waves.json, or one with an issue —
@@ -500,7 +501,7 @@
   function waveActions(item, w, prs) {
     const meta = (item && item.meta) || {};
     const st = meta.status;
-    const parked = ["plan-review", "diff-review", "pr-draft", "pr-ready"].includes(st);
+    const parked = pipe().WF_PARKED_STATUSES.includes(st);
     const codeStage = ["diff-review", "pr-draft", "pr-ready"].includes(st);
     const bar = waveBarState(item);
     const mine = wavePrs(w, prs).prs;

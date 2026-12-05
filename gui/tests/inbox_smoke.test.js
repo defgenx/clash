@@ -16,9 +16,11 @@ const { extractFunction, stubEl } = require("./extract-fn.js");
 
 const APP = fs.readFileSync(path.join(__dirname, "..", "dist", "app.js"), "utf8");
 const ATTENTION = fs.readFileSync(path.join(__dirname, "..", "dist", "attention.js"), "utf8");
+const PIPELINE = fs.readFileSync(path.join(__dirname, "..", "dist", "wf-pipeline.js"), "utf8");
 
 function sandboxFor(state) {
   const win = {};
+  vm.runInNewContext(PIPELINE, { window: win });
   vm.runInNewContext(ATTENTION, { window: win });
   const button = stubEl();
   const sandbox = {

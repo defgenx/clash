@@ -13,6 +13,7 @@ pub mod effects;
 pub mod explain_tree;
 pub mod explorer;
 pub mod harness;
+pub mod ids;
 pub mod insights;
 pub mod jev;
 pub mod keeper;

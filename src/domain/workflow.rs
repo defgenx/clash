@@ -155,6 +155,15 @@ impl WorkflowStatus {
         matches!(self, Self::Planning | Self::Implementing | Self::Reviewing)
     }
 
+    /// The agent owns `annotations.json` (it reads and answers the comments);
+    /// the human owns it at every other stage.
+    pub fn annotations_locked(&self) -> bool {
+        matches!(
+            self,
+            Self::ChangesRequested | Self::Implementing | Self::Reviewing
+        )
+    }
+
     /// The stages an item may be sent **back** to from here, nearest first.
     ///
     /// Going backwards is a normal move — a diff review that reveals the plan

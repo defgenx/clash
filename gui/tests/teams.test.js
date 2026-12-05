@@ -332,3 +332,10 @@ test("each teammate says what it is on, and the team says where it stands", () =
   assert.equal(T.teamHeadline(null, run).text, "");
   assert.match(RUST, /pub from: String,/, "NeedsYou names who asks: teammateNow reads it");
 });
+
+test("the editor's slug is the backend's (application::ids::slugify)", () => {
+  const rust = fs.readFileSync(path.join(__dirname, "..", "..", "src", "application", "ids.rs"), "utf8");
+  const cases = [...rust.matchAll(/assert_eq!\(slugify\("([^"]*)", (\d+)\), "([^"]*)"\);/g)];
+  assert.ok(cases.length >= 4, "the Rust cases were found");
+  for (const [, text, max, want] of cases) assert.equal(T.teamSlug(text, Number(max)), want, text);
+});

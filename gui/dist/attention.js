@@ -14,10 +14,10 @@
 // forgot about.
 (function () {
   "use strict";
+  const pipe = () => (typeof module !== "undefined" && module.exports ? require("./wf-pipeline.js") : window);
 
   // Mirrors WorkflowStatus::needs_attention — kept local so the module stays
   // loadable without app.js (node tests).
-  const WF_DECISION_STATUSES = ["plan-review", "diff-review", "pr-draft"];
 
   // Session statuses that cannot proceed without you: `SessionStatus::
   // needs_attention`, which the desktop notification uses, so the two never
@@ -125,7 +125,7 @@
       out.push({ band: BAND.stalled, text: "agent session is gone — relaunch or end the round" });
     }
     // Not while a check run works the item: its outcome is what you decide on.
-    if (WF_DECISION_STATUSES.includes(meta.status) && !(item && item.run)) {
+    if (pipe().WF_DECISION_STATUSES.includes(meta.status) && !(item && item.run)) {
       out.push({ band: BAND.decision, text: "parked on your decision" });
     }
     if (meta.status === "changes-requested") {

@@ -16,7 +16,7 @@ const { extractFunction } = require("./extract-fn.js");
 
 const dist = (f) => fs.readFileSync(path.join(__dirname, "..", "dist", f), "utf8");
 const APP = dist("app.js");
-const MODULES = ["wf-compose.js", "wf-plan.js", "wf-review.js", "wf-prs.js", "wf-pr-scope.js", "wf-checks.js"].map(
+const MODULES = ["wf-pipeline.js", "wf-compose.js", "wf-plan.js", "wf-review.js", "wf-prs.js", "wf-pr-scope.js", "wf-checks.js"].map(
   dist
 );
 

@@ -56,14 +56,7 @@ pub fn home(root: &Path, id: &str) -> PathBuf {
     root.join(id)
 }
 
-/// An id is a slug: it names a folder, so it can never escape the root.
-pub fn valid_id(id: &str) -> bool {
-    !id.is_empty()
-        && id.len() <= 64
-        && id
-            .chars()
-            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
-}
+pub use crate::application::keeper::{checked_id, valid_id};
 
 fn read_json<T: serde::de::DeserializeOwned + Default>(path: &Path) -> T {
     std::fs::read_to_string(path)

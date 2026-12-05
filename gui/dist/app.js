@@ -6997,7 +6997,7 @@ const wfKey = (project, slug) => `${project}/${slug}`;
 // Status metadata — mirrors WorkflowStatus in src/domain/workflow.rs (the
 // kebab-case strings are the shared vocabulary; keep both sites in sync).
 // Mirrors WorkflowStatus::needs_attention — the decision-needed states.
-const WF_DECISION = new Set(["plan-review", "diff-review", "pr-draft"]);
+const WF_DECISION = new Set(WF_DECISION_STATUSES);
 
 // Mirrors WorkflowMode::is_review_only / has_plan_phase. An absent mode (items
 // created before entry modes existed) is the full pipeline.
@@ -7007,7 +7007,7 @@ const wfHasPlanPhase = (item) => !wfIsReviewOnly(item);
 // Mirrors WorkflowStatus::can_request_review — the states holding an artifact
 // worth reviewing while parked on a human decision. Reviews are unbounded, so
 // this gates only *where* a round can start, never how many.
-const WF_REVIEWABLE = new Set(["plan-review", "diff-review", "pr-draft", "pr-ready"]);
+const WF_REVIEWABLE = new Set(WF_PARKED_STATUSES);
 const wfCanReview = (item) =>
   WF_REVIEWABLE.has(item.meta.status) && !!(item.meta.repoPath || "").trim();
 
@@ -18368,7 +18368,7 @@ function renderWfActions(bar, root, item) {
   // The agent's open questions, at every stage parked on you: answered here,
   // the answers ride into the next round. `decisions` makes it recommendable.
   const openDecisionCount = openDecisions(item).length;
-  if (openDecisionCount && DECISION_STAGES.includes(st)) {
+  if (openDecisionCount && WF_REVIEWABLE.has(st)) {
     add(
       `❓ Decisions (${openDecisionCount})`,
       "",
@@ -20217,7 +20217,7 @@ function wfPrStateChip(item, root, pr) {
 function wfWaveDecisionButtons(item, root) {
   const out = [];
   const bar = waveBarState(item);
-  const parked = ["plan-review", "diff-review", "pr-draft", "pr-ready"].includes(item.meta.status);
+  const parked = WF_PARKED_STATUSES.includes(item.meta.status);
   if (!bar || !parked) return out;
   const mk = (label, cls, fn, title) => {
     const b = document.createElement("button");
