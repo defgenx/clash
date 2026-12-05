@@ -416,9 +416,9 @@ impl PtySession {
         };
         let screen = parser.screen();
         let (rows, cols) = screen.size();
-        let start_row = rows.saturating_sub(n);
-        let mut text = String::new();
-        for row in start_row..rows {
+        let mut all = Vec::with_capacity(rows as usize);
+        for row in 0..rows {
+            let mut text = String::new();
             for col in 0..cols {
                 if let Some(cell) = screen.cell(row, col) {
                     let contents = cell.contents();
@@ -429,9 +429,9 @@ impl PtySession {
                     }
                 }
             }
-            text.push('\n');
+            all.push(text);
         }
-        text
+        bottom_rows(&all, n as usize)
     }
 
     /// Subscribe to output (each subscriber gets its own bounded receiver).
@@ -513,6 +513,21 @@ fn find_last_screen_clear(data: &[u8]) -> Option<usize> {
     })
 }
 
+/// The last `n` rows down to the last one with text: a dialog drawn above a
+/// blank bottom (Claude Code's folder-trust question) is still the bottom.
+fn bottom_rows(rows: &[String], n: usize) -> String {
+    let end = rows
+        .iter()
+        .rposition(|r| !r.trim().is_empty())
+        .map_or(0, |i| i + 1);
+    let mut text = String::new();
+    for row in &rows[end.saturating_sub(n)..end] {
+        text.push_str(row);
+        text.push('\n');
+    }
+    text
+}
+
 /// Analyze screen text to detect Claude Code's current state.
 ///
 /// Claude Code renders specific UI elements at different states:
@@ -585,6 +600,9 @@ fn has_approval_prompt(bottom: &str, last_lines: &[&str]) -> bool {
         "would you like",
         "press y",
         "press enter to",
+        "enter to confirm",
+        "do you trust",
+        "trust this folder",
         // Claude Code specific tool approval UI
         "run this",
         "execute",
@@ -1016,6 +1034,36 @@ mod tests {
             .unwrap()
             .as_secs();
         assert_eq!(detect_claude_status(screen, now), "running");
+    }
+
+    /// Claude Code's folder-trust question sits above a blank bottom and fires
+    /// no hook: it must still read as a question.
+    #[test]
+    fn a_trust_question_above_a_blank_bottom_is_prompting() {
+        let mut rows: Vec<String> = [
+            " Accessing workspace:",
+            " Quick safety check: Is this a project you created or one you trust?",
+            " Claude Code'll be able to read, edit, and run code here.",
+            " ❯ No, exit",
+            "   Yes, I trust this folder",
+            " Enter to confirm · Esc to cancel",
+        ]
+        .iter()
+        .map(|s| s.to_string())
+        .collect();
+        rows.extend(std::iter::repeat_n(" ".repeat(40), 20));
+        let bottom = bottom_rows(&rows, 10);
+        assert!(bottom.contains("Enter to confirm"), "{bottom}");
+        let now = SystemTime::now()
+            .duration_since(SystemTime::UNIX_EPOCH)
+            .unwrap()
+            .as_secs();
+        assert_eq!(detect_claude_status(&bottom, now - 60), "prompting");
+        assert_eq!(
+            bottom_rows(&rows[6..], 10),
+            "",
+            "an empty screen has no bottom"
+        );
     }
 
     #[test]
