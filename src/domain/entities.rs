@@ -170,6 +170,13 @@ impl SessionStatus {
         )
     }
 
+    /// The session cannot go on without you: blocked on a prompt, waiting at
+    /// its input, or errored. Entering one notifies; the GUI's inbox uses the
+    /// same set (`SESSION_ATTENTION` in gui/dist/attention.js).
+    pub fn needs_attention(&self) -> bool {
+        matches!(self, Self::Prompting | Self::Waiting | Self::Errored)
+    }
+
     /// Map this status to its high-level session section.
     pub fn section(&self) -> SessionSection {
         match self {
@@ -296,7 +303,21 @@ pub struct Session {
     pub wild_pid: Option<u32>,
 }
 
+/// The first `max` characters of an id (ids are UUIDs and hashes).
+pub fn short_id(id: &str, max: usize) -> &str {
+    id.char_indices().nth(max).map_or(id, |(i, _)| &id[..i])
+}
+
 impl Session {
+    /// What a session is called wherever it is named: its name, else the
+    /// first 8 characters of its id.
+    pub fn display_name(&self) -> &str {
+        match self.name.as_deref() {
+            Some(n) if !n.trim().is_empty() => n,
+            _ => short_id(&self.id, 8),
+        }
+    }
+
     /// Case-insensitive text filter match on key fields.
     pub fn matches_filter(&self, filter: &str) -> bool {
         let f = filter.to_lowercase();
@@ -477,6 +498,22 @@ pub struct SupersetConfig {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_session_is_named_by_its_name_else_its_short_id() {
+        let mut s = Session {
+            id: "abcdef1234567890".into(),
+            name: Some("my-session".into()),
+            ..Default::default()
+        };
+        assert_eq!(s.display_name(), "my-session");
+        s.name = Some("  ".into());
+        assert_eq!(s.display_name(), "abcdef12");
+        s.name = None;
+        assert_eq!(s.display_name(), "abcdef12");
+        assert_eq!(short_id("abc", 8), "abc");
+        assert_eq!(short_id("ééééééééé", 8), "éééééééé");
+    }
 
     #[test]
     fn test_session_matches_filter() {

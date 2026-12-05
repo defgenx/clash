@@ -523,7 +523,7 @@ pub async fn stop_elsewhere(run: &RunRecord) {
             return;
         }
     }
-    crate::infrastructure::app::terminate_claude_process(&run.session_id).await;
+    crate::infrastructure::session_ops::terminate_claude_process(&run.session_id).await;
 }
 
 /// Settle a run whose analyst never started, with why.

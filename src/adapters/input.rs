@@ -2,7 +2,6 @@
 
 use crossterm::event::{KeyCode, KeyEvent};
 
-use crate::adapters::format;
 use crate::adapters::views::ViewKind;
 use crate::application::actions::{
     Action, AgentAction, KeeperAction, KeeperFile, NavAction, ScratchAction, TableAction, UiAction,
@@ -493,7 +492,7 @@ fn handle_delete(state: &AppState) -> Action {
 
 /// Removing a lead ends its teammates; the question says so.
 fn drop_question(session: &crate::domain::entities::Session) -> String {
-    let display = format::session_display_name(session);
+    let display = session.display_name();
     teams::guard_question(teams::GuardAction::Kill, display, session.teammates)
         .unwrap_or_else(|| format!("Remove session '{}'?", display))
 }
@@ -556,11 +555,7 @@ fn handle_attach(state: &AppState) -> Action {
             ) {
                 return match session.takeover_pid() {
                     Ok(pid) => {
-                        let name = session
-                            .name
-                            .clone()
-                            .filter(|n| !n.trim().is_empty())
-                            .unwrap_or_else(|| format::short_id(&session.id, 8).to_string());
+                        let name = session.display_name().to_string();
                         let mut message = format!(
                             "Take over '{}' (PID {})? The outside claude is killed and its conversation resumes here.",
                             name, pid
@@ -651,7 +646,7 @@ fn handle_s_key(state: &AppState) -> Action {
                 let stash = Action::Agent(AgentAction::StashSession {
                     session_id: session.id.clone(),
                 });
-                let display = format::session_display_name(session);
+                let display = session.display_name();
                 match teams::guard_question(teams::GuardAction::Stash, display, session.teammates) {
                     Some(message) if session.is_running => Action::Ui(UiAction::ShowConfirm {
                         message,

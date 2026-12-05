@@ -34,6 +34,41 @@ use crate::infrastructure::hooks::registry::ClashSession;
 /// incoming list before it is removed from the displayed list.
 pub const MISSING_STREAK_THRESHOLD: u8 = 3;
 
+/// How long a killed session stays out of the list. A dying agent is still
+/// reported by the daemon (until /exit → SIGTERM → SIGKILL lands and the 5 s
+/// reaper sweeps) and by the wild scan (until its next tick), so the
+/// pipeline would re-admit it; once back in the displayed list as running,
+/// the daemon-hiccup preservation keeps it forever. 3 s /exit grace + 3 s
+/// SIGTERM grace + 5 s reaper + a scan tick ≈ 12 s. Time, not refresh
+/// cycles: the two frontends refresh at different rates.
+pub const KILL_GUARD_FOR: std::time::Duration = std::time::Duration::from_secs(20);
+
+/// The sessions just killed, kept out of the list for [`KILL_GUARD_FOR`].
+#[derive(Debug, Default)]
+pub struct KillGuard(HashMap<String, std::time::Instant>);
+
+impl KillGuard {
+    /// Keep `ids` (every alias of one session) out from `now` on.
+    pub fn guard(&mut self, ids: impl IntoIterator<Item = String>, now: std::time::Instant) {
+        for id in ids {
+            self.0.insert(id, now);
+        }
+    }
+
+    /// Drop the guarded rows from a freshly built list, forget the expired
+    /// guards, and return the ids still guarded, for [`merge_sessions`].
+    pub fn apply(
+        &mut self,
+        sessions: &mut Vec<Session>,
+        now: std::time::Instant,
+    ) -> HashSet<String> {
+        self.0
+            .retain(|_, at| now.duration_since(*at) < KILL_GUARD_FOR);
+        sessions.retain(|s| !self.0.contains_key(&s.id));
+        self.0.keys().cloned().collect()
+    }
+}
+
 /// How long a hook "idle" status file outranks a LIVE daemon PTY. Long
 /// enough to suppress the status flicker while a stash kill is in flight;
 /// short enough that a stale idle file (resume without a hook firing)
@@ -1490,6 +1525,34 @@ fn path_last_component(path: &str) -> &str {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_killed_session_stays_out_for_the_guard_time_whatever_the_cadence() {
+        let t0 = std::time::Instant::now();
+        let mut guard = KillGuard::default();
+        guard.guard(["a".to_string(), "a2".to_string()], t0);
+        let rows = || {
+            vec![
+                make_session("a", SessionStatus::Running, true),
+                make_session("a2", SessionStatus::Running, true),
+                make_session("b", SessionStatus::Running, true),
+            ]
+        };
+        // Many fast cycles do not wear the guard out.
+        for i in 0..50 {
+            let mut list = rows();
+            let held = guard.apply(&mut list, t0 + std::time::Duration::from_millis(200 * i));
+            assert_eq!(
+                list.iter().map(|s| s.id.as_str()).collect::<Vec<_>>(),
+                ["b"]
+            );
+            assert!(held.contains("a") && held.contains("a2"));
+        }
+        let mut list = rows();
+        let held = guard.apply(&mut list, t0 + KILL_GUARD_FOR);
+        assert_eq!(list.len(), 3);
+        assert!(held.is_empty());
+    }
 
     fn make_session(id: &str, status: SessionStatus, is_running: bool) -> Session {
         Session {

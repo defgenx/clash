@@ -23,6 +23,7 @@ use crate::infrastructure::daemon::client::DaemonClient;
 use crate::infrastructure::event::{Event, EventLoop};
 use crate::infrastructure::fs::backend::FsBackend;
 use crate::infrastructure::fs::watcher::FsWatcher;
+use crate::infrastructure::session_ops;
 use tokio::sync::mpsc;
 
 /// Main application coordinator.
@@ -46,10 +47,8 @@ pub struct App {
     /// been absent from the incoming list. Once the streak exceeds
     /// `MISSING_STREAK_THRESHOLD`, the session is removed.
     missing_streaks: HashMap<String, u8>,
-    /// Sessions that were intentionally dropped/killed. Keyed by session ID, value
-    /// is the age counter (incremented each refresh cycle). Prevents the merge from
-    /// re-adding a session that was just dropped but may still appear from the daemon.
-    recently_removed: HashMap<String, u8>,
+    /// Sessions just dropped or killed, kept out of the list while they die.
+    kill_guard: crate::infrastructure::session_refresh::KillGuard,
     /// Cached session registry — avoids re-reading sessions.json from disk every cycle.
     registry_cache: crate::infrastructure::hooks::registry::RegistryCache,
     /// Tick at which the transient spinner should auto-clear. Set by execute_effects()
@@ -188,6 +187,9 @@ impl App {
         let watcher = FsWatcher::new(&watch_paths, fs_tx, settings.debounce()).ok();
 
         let mut state = AppState::new();
+        state.default_cwd = std::env::current_dir()
+            .map(|p| p.to_string_lossy().to_string())
+            .unwrap_or_default();
         state.debug_mode = debug;
         state.default_agent = settings.default_agent();
         // A config the user has broken must be visible, not a line in a log
@@ -253,7 +255,7 @@ impl App {
             sessions_visual_state: ratatui::widgets::TableState::default(),
             needs_redraw: true,
             missing_streaks: HashMap::new(),
-            recently_removed: HashMap::new(),
+            kill_guard: Default::default(),
             registry_cache: crate::infrastructure::hooks::registry::RegistryCache::new(),
             pending_spinner_clear: None,
             wild_processes_rx,
@@ -1264,16 +1266,15 @@ impl App {
         input.externally_opened = self.state.externally_opened.clone();
 
         // Build complete session list (pure, no IO)
-        let new_sessions = session_refresh::build_session_list(&input);
+        let mut new_sessions = session_refresh::build_session_list(&input);
 
         // Merge incoming into existing list (in-place, streak-based removal)
-        let recently_removed_set: std::collections::HashSet<String> =
-            self.recently_removed.keys().cloned().collect();
+        let killed = self.kill_guard.apply(&mut new_sessions, Instant::now());
         session_refresh::merge_sessions(
             &mut self.state.store.sessions,
             new_sessions,
             &mut self.missing_streaks,
-            &recently_removed_set,
+            &killed,
         );
 
         // Auto-collapse sessions that transitioned from Active to Done/Fail
@@ -1386,13 +1387,6 @@ impl App {
         if session_refresh::sessions_changed(&previous_for_subagents, &self.state.store.sessions) {
             self.needs_redraw = true;
         }
-
-        // Tick recently_removed counters: increment all, remove expired
-        self.recently_removed
-            .values_mut()
-            .for_each(|v| *v = v.saturating_add(1));
-        self.recently_removed
-            .retain(|_, v| *v <= session_refresh::MISSING_STREAK_THRESHOLD);
 
         // Clean up externally_opened (uses App-owned state, stays here)
         if let Some(ref infos) = daemon_infos {
@@ -1710,23 +1704,9 @@ impl App {
                     self.registry_cache.invalidate();
                 }
                 Effect::UnregisterSession { session_id } => {
-                    // Guard every id this session answers to, not just the one
-                    // the row carried: a PTY spawned before a `/clear` still
-                    // answers to the pre-`/clear` id while the registry has
-                    // moved on, so guarding one id lets the merge re-add the
-                    // session under a sibling — as a brand-new row.
-                    let aliases = {
-                        let registry = crate::infrastructure::hooks::registry::load();
-                        crate::infrastructure::hooks::registry::session_aliases(
-                            &registry,
-                            &session_id,
-                        )
-                    };
+                    let aliases = session_ops::ids_to_guard(&session_id);
                     crate::infrastructure::hooks::registry::unregister(&session_id);
-                    // Prevent the merge from re-adding this session on the next cycle
-                    for id in aliases {
-                        self.recently_removed.insert(id, 0);
-                    }
+                    self.kill_guard.guard(aliases, Instant::now());
                 }
                 Effect::RenameSession { session_id, name } => {
                     crate::infrastructure::hooks::registry::rename(&session_id, &name);
@@ -1746,9 +1726,8 @@ impl App {
                 }
                 Effect::ClearSessionRegistry => {
                     // Mark all current sessions as recently removed before clearing
-                    for session in &self.state.store.sessions {
-                        self.recently_removed.insert(session.id.clone(), 0);
-                    }
+                    let ids = self.state.store.sessions.iter().map(|s| s.id.clone());
+                    self.kill_guard.guard(ids, Instant::now());
                     crate::infrastructure::hooks::registry::clear();
                 }
                 Effect::MarkSessionStarting { session_id } => {
@@ -2262,27 +2241,10 @@ impl App {
                     wild_pid,
                 } => {
                     let base_dir = self.backend.base_dir().to_path_buf();
-                    tokio::spawn(async move {
-                        // Wild/synthetic rows: signal the PID directly.
-                        // The session-id-keyed pgrep below would miss
-                        // synthetic `wild-pid-<pid>` rows entirely.
-                        if let Some(pid) = wild_pid {
-                            terminate_pid_if_safe(pid).await;
-                        }
-                        terminate_claude_process(&session_id).await;
-                        if let Some(wt) = worktree {
-                            kill_tmux_session(&wt).await;
-                            remove_git_worktree(&wt).await;
-                        }
-                        // Re-write "idle" after the process has died, so that
-                        // any Stop hook the dying Claude fires ("waiting") is
-                        // overwritten and the session doesn't get stuck in Waiting.
-                        crate::infrastructure::hooks::write_session_status(
-                            &base_dir,
-                            &session_id,
-                            "idle",
-                        );
-                    });
+                    let aliases = session_ops::ids_to_guard(&session_id);
+                    tokio::spawn(session_ops::finish_kill(
+                        base_dir, session_id, aliases, worktree, wild_pid, true,
+                    ));
                 }
                 Effect::TerminateAllProcesses => {
                     let base_dir = self.backend.base_dir().to_path_buf();
@@ -2295,18 +2257,15 @@ impl App {
                         .collect();
                     tokio::spawn(async move {
                         for (id, worktree, wild_pid) in sessions {
-                            if let Some(pid) = wild_pid {
-                                terminate_pid_if_safe(pid).await;
-                            }
-                            terminate_claude_process(&id).await;
-                            if let Some(wt) = worktree {
-                                kill_tmux_session(&wt).await;
-                            }
-                            // Re-write "idle" after process dies, so any Stop hook
-                            // the dying Claude fires ("waiting") is overwritten.
-                            crate::infrastructure::hooks::write_session_status(
-                                &base_dir, &id, "idle",
-                            );
+                            session_ops::finish_kill(
+                                base_dir.clone(),
+                                id,
+                                Vec::new(),
+                                worktree,
+                                wild_pid,
+                                false,
+                            )
+                            .await;
                         }
                     });
                 }
@@ -2541,140 +2500,6 @@ impl App {
             }
         }
         false
-    }
-}
-
-/// SIGTERM a wild claude PID, then SIGKILL after a 5s grace period if
-/// the process is still alive and its cmdline still names `claude` (PID
-/// reuse defense via [`process_scan::should_signal`]).
-///
-/// Used for wild/synthetic rows where the session-id-keyed pgrep can't
-/// find the process — a synthetic `wild-pid-<pid>` row carries only the
-/// PID, and bare `claude` invocations have no session id in argv to
-/// match against.
-pub async fn terminate_pid_if_safe(pid: u32) {
-    use crate::infrastructure::process_scan::{should_signal, LiveProcessProbe, SignalDecision};
-    let probe = LiveProcessProbe;
-    if !matches!(should_signal(pid, &probe), SignalDecision::Allow) {
-        tracing::info!(
-            "Refusing to signal PID {} — no longer claude or already exited",
-            pid
-        );
-        return;
-    }
-    tracing::info!("Sending SIGTERM to wild claude PID {}", pid);
-    let _ = tokio::process::Command::new("kill")
-        .args(["-TERM", &pid.to_string()])
-        .output()
-        .await;
-    tokio::time::sleep(std::time::Duration::from_secs(5)).await;
-    if matches!(should_signal(pid, &probe), SignalDecision::Allow) {
-        tracing::info!("SIGKILL escalation for wild claude PID {}", pid);
-        let _ = tokio::process::Command::new("kill")
-            .args(["-KILL", &pid.to_string()])
-            .output()
-            .await;
-    }
-}
-
-/// Gracefully stop external Claude Code processes for a session.
-pub async fn terminate_claude_process(session_id: &str) {
-    let output = tokio::process::Command::new("pgrep")
-        .args(["-f", &format!("(claude|omp|hermes).*{}", session_id)])
-        .output()
-        .await;
-
-    if let Ok(output) = output {
-        if output.status.success() {
-            let stdout = String::from_utf8_lossy(&output.stdout);
-            for line in stdout.lines() {
-                if let Ok(pid) = line.trim().parse::<u32>() {
-                    let our_pid = std::process::id();
-                    if pid == our_pid {
-                        continue;
-                    }
-                    tracing::info!(
-                        "Sending SIGTERM to Claude process PID {} for session {}",
-                        pid,
-                        session_id
-                    );
-                    let _ = tokio::process::Command::new("kill")
-                        .args(["-TERM", &pid.to_string()])
-                        .output()
-                        .await;
-                }
-            }
-
-            // Escalate to SIGKILL after 5 seconds
-            tokio::time::sleep(std::time::Duration::from_secs(5)).await;
-            for line in stdout.lines() {
-                if let Ok(pid) = line.trim().parse::<u32>() {
-                    let our_pid = std::process::id();
-                    if pid == our_pid {
-                        continue;
-                    }
-                    let _ = tokio::process::Command::new("kill")
-                        .args(["-KILL", &pid.to_string()])
-                        .output()
-                        .await;
-                }
-            }
-        }
-    }
-
-    let _ = tokio::process::Command::new("pkill")
-        .args([
-            "-TERM",
-            "-f",
-            &format!("(claude|omp|hermes).*{}", session_id),
-        ])
-        .output()
-        .await;
-}
-
-/// Remove a git worktree if the path is one (`.git` is a file, not a directory).
-pub async fn remove_git_worktree(worktree_path: &str) {
-    let git_file = std::path::Path::new(worktree_path).join(".git");
-    if !git_file.is_file() {
-        return; // not a worktree
-    }
-    let result = tokio::process::Command::new("git")
-        .args(["worktree", "remove", "--force", worktree_path])
-        .output()
-        .await;
-    match result {
-        Ok(output) if output.status.success() => {
-            tracing::info!("Removed git worktree '{}'", worktree_path);
-        }
-        Ok(output) => {
-            tracing::debug!(
-                "git worktree remove failed: {}",
-                String::from_utf8_lossy(&output.stderr)
-            );
-        }
-        Err(e) => {
-            tracing::debug!("Failed to run git worktree remove: {}", e);
-        }
-    }
-}
-
-/// Kill a tmux session by worktree name.
-pub async fn kill_tmux_session(worktree: &str) {
-    // Claude creates tmux sessions named after the worktree
-    let result = tokio::process::Command::new("tmux")
-        .args(["kill-session", "-t", worktree])
-        .output()
-        .await;
-    match result {
-        Ok(output) if output.status.success() => {
-            tracing::info!("Killed tmux session '{}'", worktree);
-        }
-        Ok(_) => {
-            tracing::debug!("No tmux session '{}' found", worktree);
-        }
-        Err(e) => {
-            tracing::debug!("tmux not available: {}", e);
-        }
     }
 }
 

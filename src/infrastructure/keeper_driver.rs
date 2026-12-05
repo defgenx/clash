@@ -14,7 +14,7 @@ use crate::application::keeper::{self as rules, ItemDigest, SignalEvent, Tick};
 use crate::application::keeper_bus as bus;
 use crate::application::keeper_ingress as ingress;
 use crate::application::keeper_report as report;
-use crate::domain::entities::{AgentKind, Session, SessionSource, SessionStatus};
+use crate::domain::entities::{short_id, AgentKind, Session, SessionSource, SessionStatus};
 use crate::domain::keeper::{
     Call, CallState, Keeper, KeeperPrivate, KeeperView, Route, Wake, WakeOn,
 };
@@ -1201,7 +1201,7 @@ fn classify_caller(
     let name = shown
         .or_else(|| entry.map(|e| e.name.clone()))
         .filter(|n| !n.is_empty())
-        .unwrap_or_else(|| req.session.chars().take(8).collect());
+        .unwrap_or_else(|| short_id(&req.session, 8).to_string());
     let keeper = entry
         .and_then(|e| e.keeper.clone())
         .or_else(|| (!req.keeper.is_empty()).then(|| req.keeper.clone()));
@@ -1277,7 +1277,7 @@ fn hook_session(
         .and_then(|s| s.name.clone())
         .or_else(|| entry.map(|(_, e)| e.name.clone()))
         .filter(|n| !n.is_empty())
-        .unwrap_or_else(|| sid.chars().take(8).collect());
+        .unwrap_or_else(|| short_id(sid, 8).to_string());
     let keeper = entry
         .and_then(|(_, e)| e.keeper.clone())
         .or_else(|| row.and_then(|s| s.keeper.clone()));

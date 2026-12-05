@@ -743,10 +743,7 @@ pub fn session_signals(
             kind: SignalKind::SessionErrored,
             project: String::new(),
             subject: s.id.clone(),
-            title: s
-                .name
-                .clone()
-                .unwrap_or_else(|| s.id.chars().take(8).collect()),
+            title: s.display_name().to_string(),
             detail: s.cwd.clone().unwrap_or_default(),
             path: String::new(),
         })

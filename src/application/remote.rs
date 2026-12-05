@@ -2,7 +2,7 @@
 //! told about this instance. The server is `gui/src-tauri/src/remote.rs`; the
 //! design and security model are `docs/remote.md`.
 
-use std::net::{Ipv4Addr, SocketAddr, ToSocketAddrs};
+use std::net::{Ipv4Addr, SocketAddr};
 
 use serde::Serialize;
 
@@ -47,22 +47,43 @@ pub fn bearer(header: Option<&str>) -> Option<&str> {
         .filter(|t| !t.is_empty())
 }
 
-/// Parse `remote.bind` (`host:port`; `localhost` allowed).
-pub fn parse_bind(bind: &str) -> Result<SocketAddr, String> {
+/// A parsed `remote.bind`: an address, or a host name to resolve when the
+/// server starts (resolving is IO, so it is the caller's).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Bind {
+    Addr(SocketAddr),
+    Host { host: String, port: u16 },
+}
+
+impl Bind {
+    pub fn port(&self) -> u16 {
+        match self {
+            Bind::Addr(a) => a.port(),
+            Bind::Host { port, .. } => *port,
+        }
+    }
+}
+
+/// Parse `remote.bind` (`host:port`; `localhost` is 127.0.0.1).
+pub fn parse_bind(bind: &str) -> Result<Bind, String> {
     let bind = bind.trim();
     if let Ok(addr) = bind.parse::<SocketAddr>() {
-        return Ok(addr);
+        return Ok(Bind::Addr(addr));
     }
-    match bind.rsplit_once(':') {
-        Some(("localhost", port)) => port
-            .parse::<u16>()
-            .map(|p| SocketAddr::from(([127, 0, 0, 1], p)))
-            .map_err(|_| format!("invalid port in `{bind}`")),
-        _ => bind
-            .to_socket_addrs()
-            .ok()
-            .and_then(|mut it| it.next())
-            .ok_or_else(|| format!("`{bind}` is not a host:port address")),
+    let Some((host, port)) = bind.rsplit_once(':') else {
+        return Err(format!("`{bind}` is not a host:port address"));
+    };
+    let port = port
+        .parse::<u16>()
+        .map_err(|_| format!("invalid port in `{bind}`"))?;
+    let name_char = |c: char| c.is_ascii_alphanumeric() || c == '-' || c == '.';
+    match host {
+        "localhost" => Ok(Bind::Addr(SocketAddr::from(([127, 0, 0, 1], port)))),
+        h if !h.is_empty() && h.chars().all(name_char) => Ok(Bind::Host {
+            host: h.to_string(),
+            port,
+        }),
+        _ => Err(format!("`{bind}` is not a host:port address")),
     }
 }
 
@@ -1412,15 +1433,29 @@ mod tests {
 
     #[test]
     fn binds_parse_and_say_whether_a_phone_can_reach_them() {
-        let lo = parse_bind("127.0.0.1:7878").unwrap();
+        let addr = |b: &str| match parse_bind(b).unwrap() {
+            Bind::Addr(a) => a,
+            other => panic!("{b} → {other:?}"),
+        };
+        let lo = addr("127.0.0.1:7878");
         assert!(is_loopback(&lo));
-        assert!(is_loopback(&parse_bind("localhost:7878").unwrap()));
-        let ts = parse_bind("100.64.1.2:7878").unwrap();
+        assert!(is_loopback(&addr("localhost:7878")));
+        let ts = addr("100.64.1.2:7878");
         assert!(!is_loopback(&ts));
         assert!(parse_bind("7878").is_err());
         assert!(parse_bind("localhost:http").is_err());
+        assert!(parse_bind(":80").is_err());
+        assert!(parse_bind("a b:80").is_err());
+        assert_eq!(
+            parse_bind("mac.local:7878"),
+            Ok(Bind::Host {
+                host: "mac.local".into(),
+                port: 7878
+            })
+        );
+        assert_eq!(parse_bind("mac.local:7878").unwrap().port(), 7878);
         assert_eq!(page_url(&ts, &[], "mac"), "http://100.64.1.2:7878/remote/");
-        let any = parse_bind("0.0.0.0:9").unwrap();
+        let any = addr("0.0.0.0:9");
         assert_eq!(
             page_url(&any, &[], "mac.local"),
             "http://mac.local:9/remote/"
@@ -1435,7 +1470,7 @@ mod tests {
             "http://192.168.1.5:9/remote/"
         );
         assert_eq!(
-            page_url(&parse_bind("[::1]:9").unwrap(), &[], "m"),
+            page_url(&addr("[::1]:9"), &[], "m"),
             "http://[::1]:9/remote/"
         );
     }

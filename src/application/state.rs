@@ -357,7 +357,8 @@ pub struct AppState {
     pub attached_session: Option<String>,
     /// Sessions with expanded subagent rows in the Sessions table.
     pub expanded_sessions: HashSet<String>,
-    /// Default working directory for new sessions (where clash was started).
+    /// Default working directory for new sessions (where clash was started;
+    /// set by the event loop).
     pub default_cwd: String,
     /// Agent the new-session flow pre-fills (`general.default_agent`).
     pub default_agent: crate::domain::entities::AgentKind,
@@ -427,9 +428,7 @@ impl AppState {
             section_filter: SectionFilter::default(),
             attached_session: None,
             expanded_sessions: HashSet::new(),
-            default_cwd: std::env::current_dir()
-                .map(|p| p.to_string_lossy().to_string())
-                .unwrap_or_default(),
+            default_cwd: String::new(),
             default_agent: crate::domain::entities::AgentKind::default(),
             pending_session: None,
             tour_step: None,

@@ -19,9 +19,9 @@
   // loadable without app.js (node tests).
   const WF_DECISION_STATUSES = ["plan-review", "diff-review", "pr-draft"];
 
-  // Session statuses that cannot proceed without you. Same set the backend
-  // notifies on (`list_sessions`), so the inbox and the desktop notification
-  // can never disagree about what "needs attention" means.
+  // Session statuses that cannot proceed without you: `SessionStatus::
+  // needs_attention`, which the desktop notification uses, so the two never
+  // disagree (pinned by a test).
   const SESSION_ATTENTION = ["Prompting", "Errored", "Waiting"];
 
   /// `wf-decisions.js`'s reason for an item's open decisions.

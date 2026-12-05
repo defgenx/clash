@@ -37,6 +37,7 @@ pub mod proposals;
 pub mod provider_keys;
 /// The tracker clients' shared POST (`jira`, `linear`); GUI-only like them.
 pub mod secure_post;
+pub mod session_ops;
 pub mod session_refresh;
 pub mod skill_catalog;
 pub mod skills;

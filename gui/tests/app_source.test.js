@@ -1478,6 +1478,15 @@ test("every view tab the save keeps comes back at boot", () => {
   }
 });
 
+test("the inbox's attention statuses are the core's", () => {
+  const rust = fs.readFileSync(path.join(__dirname, "../../src/domain/entities.rs"), "utf8");
+  const body = rust.match(/fn needs_attention\(&self\) -> bool \{([\s\S]*?)\n    \}/)[1];
+  const core = [...body.matchAll(/Self::(\w+)/g)].map((m) => m[1]).sort();
+  const src = fs.readFileSync(path.join(__dirname, "../dist/attention.js"), "utf8");
+  const js = src.match(/const SESSION_ATTENTION = \[([^\]]*)\]/)[1];
+  assert.deepEqual([...js.matchAll(/"(\w+)"/g)].map((m) => m[1]).sort(), core);
+});
+
 test("the reload guard's mid-turn statuses are the core's", () => {
   const rust = fs.readFileSync(path.join(__dirname, "../../src/domain/entities.rs"), "utf8");
   const body = rust.match(/fn is_mid_turn\(&self\) -> bool \{([\s\S]*?)\n    \}/)[1];

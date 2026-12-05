@@ -5,7 +5,7 @@
 
 use ratatui::style::Style;
 
-use crate::domain::entities::{Session, SessionStatus};
+use crate::domain::entities::SessionStatus;
 use crate::infrastructure::tui::theme;
 
 // ── Status formatting ────────────────────────────────────────────
@@ -91,22 +91,7 @@ pub fn status_style(status: SessionStatus) -> Style {
 
 pub use crate::application::text::truncate;
 
-/// Display name for a session: the human-readable name if set, or a truncated ID.
-pub fn session_display_name(session: &Session) -> &str {
-    session
-        .name
-        .as_deref()
-        .unwrap_or_else(|| short_id(&session.id, 8))
-}
-
-/// Shorten an ID to `max` characters. IDs are ASCII-safe (UUIDs, hashes).
-pub fn short_id(id: &str, max: usize) -> &str {
-    if id.len() > max {
-        &id[..max]
-    } else {
-        id
-    }
-}
+pub use crate::domain::entities::short_id;
 
 /// Return the value or "—" if empty.
 pub fn or_dash(s: &str) -> &str {
@@ -204,26 +189,6 @@ pub fn worktree_display(name: &str, project: Option<&str>) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn session_display_name_with_name() {
-        let session = Session {
-            id: "abcdef1234567890".to_string(),
-            name: Some("my-session".to_string()),
-            ..Default::default()
-        };
-        assert_eq!(session_display_name(&session), "my-session");
-    }
-
-    #[test]
-    fn session_display_name_without_name() {
-        let session = Session {
-            id: "abcdef1234567890".to_string(),
-            name: None,
-            ..Default::default()
-        };
-        assert_eq!(session_display_name(&session), "abcdef12");
-    }
 
     // ── parse_gitdir_content tests ──────────────────────────────
 

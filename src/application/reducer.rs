@@ -2586,6 +2586,7 @@ mod tests {
     #[test]
     fn test_new_session_two_step_flow() {
         let mut state = test_state();
+        state.default_cwd = "/work".into();
 
         // Step 1: Enter new session mode
         reduce(&mut state, Action::Ui(UiAction::EnterNewSessionMode));

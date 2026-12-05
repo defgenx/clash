@@ -335,7 +335,7 @@ fn apply_server(app: &AppHandle) {
         stop_running();
         return;
     }
-    let addr = match core::parse_bind(&cfg.bind) {
+    let addr = match core::parse_bind(&cfg.bind).and_then(resolve_bind) {
         Ok(a) => a,
         Err(e) => return fail(e),
     };
@@ -2042,6 +2042,19 @@ pub(crate) fn origin(app: &AppHandle) -> Option<String> {
             .trim_end_matches("/remote")
             .to_string(),
     )
+}
+
+/// The address a parsed bind listens on; a host name is looked up here.
+fn resolve_bind(bind: core::Bind) -> Result<SocketAddr, String> {
+    use std::net::ToSocketAddrs;
+    match bind {
+        core::Bind::Addr(a) => Ok(a),
+        core::Bind::Host { host, port } => (host.as_str(), port)
+            .to_socket_addrs()
+            .ok()
+            .and_then(|mut it| it.next())
+            .ok_or_else(|| format!("`{host}` does not resolve to an address")),
+    }
 }
 
 fn info(app: &AppHandle) -> RemoteInfo {

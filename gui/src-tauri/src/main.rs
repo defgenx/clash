@@ -78,16 +78,8 @@ struct GuiState {
     /// TUI runs). Read into `RefreshInput.wild_processes` on each refresh.
     wild_processes_rx:
         tokio::sync::watch::Receiver<Vec<clash::infrastructure::process_scan::WildProcess>>,
-    /// Sessions killed via the GUI, with a per-refresh age counter — the
-    /// GUI equivalent of the TUI's `recently_removed`. A dying claude
-    /// keeps being reported by the daemon (until /exit→SIGTERM→SIGKILL
-    /// lands and the 5s reaper sweeps) and by the wild scan (until its
-    /// next tick), so `build_session_list` would re-admit the row; worse,
-    /// once re-admitted into `previous` as running, the empty-daemon
-    /// "hiccup" preservation keeps it alive forever. Entries are filtered
-    /// out of `list_sessions` results and expire after
-    /// `RECENTLY_REMOVED_TTL` refresh cycles.
-    recently_removed: Mutex<HashMap<String, u8>>,
+    /// Sessions just killed, kept out of the list while they die.
+    kill_guard: Mutex<session_refresh::KillGuard>,
     /// Native desktop notifications on session attention (GUI setting,
     /// pushed by the frontend at boot and on toggle).
     notify_enabled: std::sync::atomic::AtomicBool,
@@ -221,12 +213,6 @@ impl GuiState {
     }
 }
 
-/// Refresh cycles a killed session stays filtered from `list_sessions`.
-/// Must outlive the worst-case dying window: 3s /exit grace + 3s SIGTERM
-/// grace + 5s daemon reaper + a wild-scan tick ≈ 12s. At the frontend's
-/// 2s poll cadence, 10 cycles ≈ 20s.
-const RECENTLY_REMOVED_TTL: u8 = 10;
-
 /// Fire a native desktop notification. Uses platform tools that work from a
 /// bare (unbundled) binary: `osascript` on macOS, `notify-send` on Linux.
 fn native_notify(title: &str, body: &str) {
@@ -316,19 +302,11 @@ async fn list_sessions(
     input.wild_processes = state.wild_processes_rx.borrow().clone();
     let mut sessions = session_refresh::build_session_list(&input);
 
-    // Drop freshly killed sessions the pipeline re-admitted (dying daemon
-    // process, stale wild-scan snapshot), and age out the guard entries.
-    let killed: std::collections::HashSet<String> = {
-        let mut removed = state.recently_removed.lock().unwrap();
-        if removed.is_empty() {
-            std::collections::HashSet::new()
-        } else {
-            sessions.retain(|s| !removed.contains_key(&s.id));
-            removed.values_mut().for_each(|v| *v = v.saturating_add(1));
-            removed.retain(|_, age| *age <= RECENTLY_REMOVED_TTL);
-            removed.keys().cloned().collect()
-        }
-    };
+    let killed = state
+        .kill_guard
+        .lock()
+        .unwrap()
+        .apply(&mut sessions, std::time::Instant::now());
 
     // Merge into the displayed list rather than replacing it — the same
     // stage the TUI runs. A session absent from one cycle keeps its row
@@ -383,11 +361,10 @@ async fn list_sessions(
                     "prompt-delivered",
                     PromptDelivered {
                         session_id: id.clone(),
-                        name: sessions
-                            .iter()
-                            .find(|s| s.id == id)
-                            .and_then(|s| s.name.clone())
-                            .unwrap_or_else(|| id.chars().take(8).collect()),
+                        name: sessions.iter().find(|s| s.id == id).map_or_else(
+                            || clash::domain::entities::short_id(&id, 8).to_string(),
+                            |s| s.display_name().to_string(),
+                        ),
                         text,
                         remaining,
                         error: outcome.err().map(|e| e.to_string()),
@@ -410,21 +387,11 @@ async fn list_sessions(
         .and_then(|w| w.is_focused().ok())
         .unwrap_or(false);
     {
-        use clash::domain::entities::SessionStatus;
-        let needs_attention = |s: &SessionStatus| {
-            matches!(
-                s,
-                SessionStatus::Prompting | SessionStatus::Waiting | SessionStatus::Errored
-            )
-        };
         let mut prev_statuses = state.prev_statuses.lock().unwrap();
         for s in &sessions {
             let was = prev_statuses.get(s.id.as_str());
-            if needs_attention(&s.status) && was.is_some_and(|w| !needs_attention(w)) {
-                let name = s
-                    .name
-                    .clone()
-                    .unwrap_or_else(|| s.id.chars().take(8).collect());
+            if s.status.needs_attention() && was.is_some_and(|w| !w.needs_attention()) {
+                let name = s.display_name().to_string();
                 let _ = app.emit(
                     "session-attention",
                     SessionAttention {
@@ -438,7 +405,7 @@ async fn list_sessions(
                         .load(std::sync::atomic::Ordering::Relaxed)
                 {
                     let what = match s.status {
-                        SessionStatus::Errored => "errored",
+                        clash::domain::entities::SessionStatus::Errored => "errored",
                         _ => "needs your input",
                     };
                     native_notify(&format!("clash · {}", name), what);
@@ -853,15 +820,7 @@ async fn stash_session(
 /// session would pop back into the list.
 #[tauri::command]
 async fn kill_session(state: State<'_, GuiState>, session_id: String) -> Result<(), String> {
-    // Every id this session answers to. The row the user clicked carries one
-    // of them, but the refresh pipeline can name the session by another (a
-    // PTY spawned before a `/clear` keeps the pre-`/clear` id while the
-    // registry has moved on), so a guard on the clicked id alone lets the
-    // session reappear under a sibling id — as a brand-new row.
-    let aliases = {
-        let registry = clash::infrastructure::hooks::registry::load();
-        clash::infrastructure::hooks::registry::session_aliases(&registry, &session_id)
-    };
+    let aliases = clash::infrastructure::session_ops::ids_to_guard(&session_id);
     let (worktree, wild_pid) = {
         let mut prev = state.previous.lock().unwrap();
         let s = prev.iter().find(|s| s.id == session_id);
@@ -875,12 +834,11 @@ async fn kill_session(state: State<'_, GuiState>, session_id: String) -> Result<
         prev.retain(|s| !aliases.contains(&s.id));
         extracted
     };
-    {
-        let mut removed = state.recently_removed.lock().unwrap();
-        for id in &aliases {
-            removed.insert(id.clone(), 0);
-        }
-    }
+    state
+        .kill_guard
+        .lock()
+        .unwrap()
+        .guard(aliases.clone(), std::time::Instant::now());
     {
         let mut attached = state.attached.lock().await;
         attached.remove(&session_id);
@@ -900,24 +858,9 @@ async fn kill_session(state: State<'_, GuiState>, session_id: String) -> Result<
     }
 
     let base_dir = state.backend.base_dir().to_path_buf();
-    tauri::async_runtime::spawn(async move {
-        use clash::infrastructure::app::{
-            kill_tmux_session, remove_git_worktree, terminate_claude_process, terminate_pid_if_safe,
-        };
-        if let Some(pid) = wild_pid {
-            terminate_pid_if_safe(pid).await;
-        }
-        terminate_claude_process(&session_id).await;
-        if let Some(wt) = worktree {
-            kill_tmux_session(&wt).await;
-            remove_git_worktree(&wt).await;
-        }
-        // After the process is dead, force idle so a dying Claude's Stop
-        // hook can't strand the row in Waiting.
-        for id in &aliases {
-            clash::infrastructure::hooks::write_session_status(&base_dir, id, "idle");
-        }
-    });
+    tauri::async_runtime::spawn(clash::infrastructure::session_ops::finish_kill(
+        base_dir, session_id, aliases, worktree, wild_pid, true,
+    ));
     Ok(())
 }
 
@@ -3662,7 +3605,7 @@ fn main() {
         stashed: std::sync::atomic::AtomicBool::new(false),
         attached: tokio::sync::Mutex::new(HashMap::new()),
         wild_processes_rx,
-        recently_removed: Mutex::new(HashMap::new()),
+        kill_guard: Default::default(),
         notify_enabled: std::sync::atomic::AtomicBool::new(true),
         watcher: Mutex::new(None),
         attention: Mutex::new(clash::application::workflow::AttentionLedger::default()),
