@@ -4141,4 +4141,16 @@ Tighten the API.\n\n\
         // And the flag follows the ordering, not the input.
         assert!(vs[2].current && !vs[0].current);
     }
+
+    // The same fixture as wf_compose.test.js's "round headings are read the
+    // way the backend reads them".
+    #[test]
+    fn round_headings_read_like_the_gui() {
+        let md = "## Review 2a — diff · deep\n\n## Review x — plan\n\n## Review 3: plan\n";
+        let got: Vec<(u32, String)> = all_agent_reviews(md)
+            .into_iter()
+            .map(|r| (r.round, r.target))
+            .collect();
+        assert_eq!(got, [(2, "diff".to_string()), (3, "plan".to_string())]);
+    }
 }

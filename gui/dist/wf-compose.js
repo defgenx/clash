@@ -218,7 +218,10 @@
     });
   }
 
-  const ROUND_HEADING = /^## Review\s+(\d+)\b\s*[—–:-]?\s*(.*)$/;
+  /// A round heading, read as `round_starts`/`parse_round` in
+  /// application::workflow do: the first word after `## Review ` is the
+  /// round, trailing letters dropped (`2a` is round 2).
+  const ROUND_HEADING = /^## Review +(\S+)\s*(.*)$/;
 
   function agentReviewRounds(md) {
     const out = [];
@@ -226,10 +229,11 @@
     const fenced = fencedLines(lines);
     for (let i = 0; i < lines.length; i++) {
       const m = fenced[i] ? null : ROUND_HEADING.exec(lines[i]);
-      if (!m) continue;
-      const heading = m[2].trim();
+      const num = m ? m[1].replace(/\D+$/, "") : "";
+      if (!/^\d+$/.test(num)) continue;
+      const heading = m[2].replace(/^[—–\-:]+/, "").trim();
       const target = (heading.split(/[·\s]+/)[0] || "").toLowerCase();
-      out.push({ index: out.length, round: Number(m[1]), target, heading });
+      out.push({ index: out.length, round: Number(num), target, heading });
     }
     return out;
   }

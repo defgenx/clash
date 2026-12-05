@@ -89,17 +89,7 @@ pub fn status_style(status: SessionStatus) -> Style {
 
 // ── String utilities ─────────────────────────────────────────────
 
-/// Truncate a string at a char boundary, appending a suffix if truncated.
-/// Safe for all UTF-8 strings.
-pub fn truncate(s: &str, max_chars: usize, suffix: &str) -> String {
-    let char_count = s.chars().count();
-    if char_count <= max_chars {
-        return s.to_string();
-    }
-    let take = max_chars.saturating_sub(suffix.chars().count());
-    let truncated: String = s.chars().take(take).collect();
-    format!("{}{}", truncated, suffix)
-}
+pub use crate::application::text::truncate;
 
 /// Display name for a session: the human-readable name if set, or a truncated ID.
 pub fn session_display_name(session: &Session) -> &str {

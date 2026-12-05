@@ -1232,13 +1232,7 @@ fn reduce_ui(state: &mut AppState, action: UiAction) -> Vec<Effect> {
                         .map(|(i, text)| {
                             let first = text.lines().next().unwrap_or("");
                             let extra = text.lines().count().saturating_sub(1);
-                            // Local truncation: `adapters::format::truncate` is
-                            // an outer layer, and the reducer never reaches out.
-                            let head = if first.chars().count() > 60 {
-                                format!("{}\u{2026}", first.chars().take(59).collect::<String>())
-                            } else {
-                                first.to_string()
-                            };
+                            let head = crate::application::text::truncate(first, 60, "\u{2026}");
                             crate::application::state::PickerItem {
                                 label: format!("{}. {}", i + 1, head),
                                 description: if extra > 0 {

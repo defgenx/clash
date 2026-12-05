@@ -195,12 +195,7 @@ fn take_text(obj: &mut serde_json::Map<String, Value>, key: &str) -> String {
 }
 
 fn clip(s: &str, max: usize) -> String {
-    let s = s.trim();
-    if s.chars().count() <= max {
-        s.to_string()
-    } else {
-        s.chars().take(max).collect()
-    }
+    crate::application::text::truncate(s.trim(), max, "")
 }
 
 #[cfg(test)]

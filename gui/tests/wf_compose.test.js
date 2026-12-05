@@ -612,3 +612,14 @@ test("the summary says what will be sent and what stays parked", () => {
   assert.equal(W.composerSummary({ changes: ["a"] }), "Sends 1 change");
   assert.equal(W.composerSummary({ included: 0, total: 2 }), "Sends 0 of 2 comments — 2 parked for a later round");
 });
+
+// The same headings, the same rounds, as `all_agent_reviews` in
+// application::workflow (its test `round_headings_read_like_the_gui` uses
+// this fixture).
+test("round headings are read the way the backend reads them", () => {
+  const md = ["## Review 2a — diff · deep", "", "## Review x — plan", "", "## Review 3: plan", ""].join("\n");
+  assert.deepEqual(
+    agentReviewRounds(md).map((r) => [r.round, r.target]),
+    [[2, "diff"], [3, "plan"]]
+  );
+});

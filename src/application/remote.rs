@@ -654,7 +654,7 @@ pub const MAX_STATE_WATCHES: usize = 16;
 
 /// `text` cut to `max` characters.
 fn clip(text: &str, max: usize) -> String {
-    text.chars().take(max).collect()
+    crate::application::text::truncate(text, max, "")
 }
 
 /// A team preset as a device lists it: what the start form shows, never the

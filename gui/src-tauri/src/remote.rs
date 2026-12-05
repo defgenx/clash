@@ -482,6 +482,7 @@ const STYLE_CSS: &str = include_str!("../../dist/style.css");
 const STATUS_JS: &str = include_str!("../../dist/status-info.js");
 const DECISIONS_JS: &str = include_str!("../../dist/wf-decisions.js");
 const PIPELINE_JS: &str = include_str!("../../dist/wf-pipeline.js");
+const PRS_JS: &str = include_str!("../../dist/wf-prs.js");
 const KEEPERS_JS: &str = include_str!("../../dist/keepers.js");
 const MARKED_JS: &str = include_str!("../../dist/vendor/marked.js");
 const PURIFY_JS: &str = include_str!("../../dist/vendor/purify.js");
@@ -1056,6 +1057,7 @@ fn router(source: Source) -> Router {
             get(|| async { page(PIPELINE_JS, JS) }),
         )
         .route("/remote/keepers.js", get(|| async { page(KEEPERS_JS, JS) }))
+        .route("/remote/wf-prs.js", get(|| async { page(PRS_JS, JS) }))
         .route("/remote/marked.js", get(|| async { page(MARKED_JS, JS) }))
         .route("/remote/purify.js", get(|| async { page(PURIFY_JS, JS) }))
         .route(

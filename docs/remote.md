@@ -13,8 +13,9 @@ The phone page is the desktop GUI laid out for a phone, not a page of its own:
 - **The same stylesheet and components.** It loads the desktop's `style.css`
   and builds the desktop's own markup: the sidebar's session rows and status
   sections, the WORKFLOWS rows, the inbox tab, the Machines cards and the
-  Decisions cards. The status vocabulary (`status-info.js`) and the decision
-  model (`wf-decisions.js`) are the desktop's modules, served as-is.
+  Decisions cards. The status vocabulary and relative times
+  (`status-info.js`), the decision model (`wf-decisions.js`) and the PR model
+  (`wf-prs.js`) are the desktop's modules, served as-is.
 - **Your Mac's theme, always.** Whenever the desktop applies a theme or
   changes the terminal font, it pushes its look (`set_remote_appearance`: the
   theme's CSS custom properties exactly as `applyTheme` set them, light or
@@ -634,7 +635,7 @@ its address in **Public address**.
 
 | Route | Auth | Answer |
 |---|---|---|
-| `GET /remote/` (+ `remote.js`, `remote-model.js`, `remote-wf.js`, `attention.js`, `status-info.js`, `wf-decisions.js`, `wf-pipeline.js`, `keepers.js`, `marked.js`, `purify.js`, `style.css`, `xterm.js`, `xterm.css`, `logo.svg`, `icon.png`, `manifest.webmanifest`) | none | the remote page, the desktop's own assets it uses, and what installs it as an app |
+| `GET /remote/` (+ `remote.js`, `remote-model.js`, `remote-wf.js`, `attention.js`, `status-info.js`, `wf-decisions.js`, `wf-pipeline.js`, `wf-prs.js`, `keepers.js`, `marked.js`, `purify.js`, `style.css`, `xterm.js`, `xterm.css`, `logo.svg`, `icon.png`, `manifest.webmanifest`) | none | the remote page, the desktop's own assets it uses, and what installs it as an app |
 | `POST /api/pair` | none — the code | `{ "code": "424242", "name": "iPhone", "device": "<page id>" }` → `{ token, name, host }`; a wrong code is 403 (`wrong code — N tries left`), no open window 410, a full device list 409 (`remote.max_devices`), a blocked device 429 (the third wrong code in a row included) |
 | `GET /api/appearance` | token | the look the desktop last pushed: `{ theme, light, vars, terminal }` (`{}` before the first) |
 | `GET /api/status` | token | `{ app: "clash", hostname, version, pid, startedAt, now, sessionsRunning, needsYou }` |
@@ -710,8 +711,8 @@ the GUI's own refresh.
   `nextNeedingYou`), the team start form (`teamCards`, `teamStartBody`,
   `teamCostLine`), and the phone's look helpers (`lookVars`, `termScale`,
   `sessionSections`).
-- `gui/dist/status-info.js`: the status vocabulary both the desktop and the
-  page use.
+- `gui/dist/status-info.js`: the status vocabulary and relative times
+  (`agoWords`) both the desktop and the page use.
 - `pushRemoteAppearance` in `gui/dist/app.js`: what the desktop pushes.
 - `gui/dist/remote/`: the remote page.
 - The *Machines* section of `gui/dist/app.js`: the desktop view.

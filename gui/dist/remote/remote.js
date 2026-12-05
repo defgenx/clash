@@ -2185,7 +2185,7 @@
       for (const pr of prs) {
         const row = el("div", "r-row r-tap");
         row.append(el("span", `wf-chip wf-pr-state-${pr.state}`, `#${pr.number} ${pr.state}`));
-        row.append(el("span", "r-row-main proj", prRepo(pr.url)));
+        row.append(el("span", "r-row-main proj", pr.repo));
         if (pr.checks) row.append(el("span", `wf-chip ${pr.checks === "fail" ? "wf-changes" : pr.checks === "pass" ? "wf-done" : ""}`, `CI ${pr.checks}`));
         if (pr.conflicts) row.append(el("span", "wf-chip wf-changes", "conflicts"));
         if (pr.behind) row.append(el("span", "wf-chip", "behind"));
@@ -2227,16 +2227,6 @@
     fact("Open comments", item.openAnnotations || 0);
     fact("Base", m.base);
     root.append(facts);
-  }
-
-  /// `owner/repo` of a PR URL, for its row.
-  function prRepo(url) {
-    try {
-      const p = new URL(url).pathname.split("/").filter(Boolean);
-      return p.length >= 2 ? `${p[0]}/${p[1]}` : url;
-    } catch (_) {
-      return "";
-    }
   }
 
   /// Open a link a peer handed over in the phone's browser — https only.

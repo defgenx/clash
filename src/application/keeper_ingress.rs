@@ -405,12 +405,7 @@ pub fn tracker_text(prompt: &str, tracker: &str, label: &str, issue: &TrackerIss
 // ── Replies ──────────────────────────────────────────────────────────
 
 fn cut(text: &str, max: usize) -> String {
-    if text.chars().count() <= max {
-        return text.to_string();
-    }
-    let mut out: String = text.chars().take(max.saturating_sub(16)).collect();
-    out.push_str("\n… (truncated)");
-    out
+    crate::application::text::truncate(text, max, "\n… (truncated)")
 }
 
 /// A reply as clash posts it on GitHub, Linear or Jira: the keeper's text,

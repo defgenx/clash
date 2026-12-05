@@ -240,28 +240,27 @@
   }
 
   const prNumber = (pr) => pr.number || Number(String(pr.url || "").split("/").pop()) || 0;
+  /// The desktop's PR model (wf-prs.js), which the phone page also loads.
+  const wfPrs = () => (typeof module !== "undefined" && module.exports ? require("./wf-prs.js") : window);
 
-  /// The item's PRs, primary first, each with its health reduced to chips.
+  /// The item's PRs as the desktop lists them (`itemPrs` in wf-prs.js),
+  /// each with its health reduced to chips.
   function itemPrs(item) {
-    const m = meta(item);
-    const all = [];
-    if (m.pr && m.pr.url) all.push({ ...m.pr, primary: true });
-    for (const pr of m.linkedPrs || []) if (pr && pr.url) all.push({ ...pr, primary: false });
-    return all.map((pr) => {
+    const P = wfPrs();
+    return P.itemPrs(meta(item), item.prStack).map((pr) => {
       const h = pr.health || {};
-      const merged = pr.state === "MERGED" || pr.state === "merged";
-      const closed = pr.state === "CLOSED" || pr.state === "closed";
       return {
         url: pr.url,
         number: prNumber(pr),
         primary: pr.primary,
-        state: merged ? "merged" : closed ? "closed" : pr.draft ? "draft" : "open",
+        repo: pr.repo,
+        state: P.prStateLabel(pr) || "open",
         checks: h.checks || "",
         failing: h.failing || [],
         conflicts: h.mergeable === "conflicts",
         behind: !!h.behind,
         review: h.review || "",
-        unanswered: pr.unansweredComments || 0,
+        unanswered: pr.unanswered || 0,
         error: (item.prErrors && item.prErrors[pr.url]) || "",
       };
     });

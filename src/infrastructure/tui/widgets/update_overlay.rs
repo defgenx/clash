@@ -114,7 +114,11 @@ pub fn render_update_overlay(phase: &UpdatePhase, tick: usize, frame: &mut Frame
                 .add_modifier(Modifier::BOLD),
         )),
         UpdatePhase::Failed { message } => Line::from(Span::styled(
-            truncate(message, inner.width as usize - 4),
+            crate::application::text::truncate(
+                message,
+                (inner.width as usize).saturating_sub(4),
+                "...",
+            ),
             Style::default().fg(theme::ERROR_COLOR),
         )),
         _ => Line::from(""),
@@ -237,16 +241,5 @@ fn centered_fixed(width: u16, height: u16, area: Rect) -> Rect {
         y,
         width: width.min(area.width),
         height: height.min(area.height),
-    }
-}
-
-/// Truncate a string to fit within `max_len` characters.
-fn truncate(s: &str, max_len: usize) -> String {
-    if s.len() <= max_len {
-        s.to_string()
-    } else if max_len > 3 {
-        format!("{}...", &s[..max_len - 3])
-    } else {
-        s[..max_len].to_string()
     }
 }

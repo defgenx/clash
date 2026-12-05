@@ -60,12 +60,7 @@ fn clean(s: &str, max: usize) -> String {
         .split_whitespace()
         .collect::<Vec<_>>()
         .join(" ");
-    if folded.chars().count() <= max {
-        return folded;
-    }
-    let mut out: String = folded.chars().take(max.saturating_sub(1)).collect();
-    out.push('…');
-    out
+    crate::application::text::truncate(&folded, max, "…")
 }
 
 fn web_url(s: &str) -> String {
