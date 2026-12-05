@@ -328,11 +328,8 @@ fn reduce_keeper(state: &mut AppState, action: KeeperAction) -> Vec<Effect> {
             .cloned()
     };
     match action {
+        // An empty call runs the keeper as its charter says.
         KeeperAction::Call { id, text } => {
-            if text.trim().is_empty() {
-                state.toast = Some("Say what you want the keeper to do".to_string());
-                return vec![];
-            }
             vec![Effect::CallKeeper { id, text }, Effect::RefreshKeepers]
         }
         KeeperAction::SetPaused { id, paused } => {
@@ -3952,7 +3949,10 @@ mod tests {
                 text: "  ".into(),
             }),
         );
-        assert!(empty.is_empty(), "an empty call records nothing");
+        assert!(
+            matches!(empty.first(), Some(Effect::CallKeeper { .. })),
+            "an empty call runs the keeper as its charter says"
+        );
     }
 
     #[test]

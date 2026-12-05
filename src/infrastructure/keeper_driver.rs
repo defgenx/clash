@@ -139,12 +139,10 @@ fn checked_id(id: &str) -> Result<(), String> {
 /// Call a keeper yourself: delivered like any other call, at its next idle
 /// prompt, waking it first when it sleeps. Never held back by the day's
 /// limit or a pause.
+/// Your own call to keeper `id`. An empty `text` runs it as its charter says.
 pub fn call(root: &Path, id: &str, text: &str, enabled: bool) -> Result<(), String> {
     checked_id(id)?;
     let text = text.trim();
-    if text.is_empty() {
-        return Err("Say what you want the keeper to do".into());
-    }
     if text.chars().count() > rules::MAX_PROMPT {
         return Err(format!(
             "A call is at most {} characters",
@@ -162,6 +160,11 @@ pub fn call(root: &Path, id: &str, text: &str, enabled: bool) -> Result<(), Stri
             id: uuid::Uuid::now_v7().to_string(),
             at: now_ms(),
             source: "you".into(),
+            reason: if text.is_empty() {
+                rules::RUN_NOW.to_string()
+            } else {
+                String::new()
+            },
             text: text.to_string(),
             ..Default::default()
         },
@@ -1778,16 +1781,23 @@ mod tests {
             ..Default::default()
         };
         store::save(&root, &k).unwrap();
-        assert!(call(&root, "ci", "  ", true).unwrap_err().contains("Say"));
         assert!(call(&root, "ci", "x", false).unwrap_err().contains("off"));
         assert!(call(&root, "../x", "x", true).is_err());
         call(&root, "ci", "look at the build", true).unwrap();
         let calls = store::load_calls(&root, "ci");
         assert_eq!(calls.len(), 1);
         assert_eq!(calls[0].state, CallState::Pending);
+        assert!(calls[0].reason.is_empty());
         cancel_call(&root, "ci", &calls[0].id).unwrap();
         assert_eq!(store::load_calls(&root, "ci")[0].note, "cancelled");
         assert!(cancel_call(&root, "ci", &calls[0].id).is_err());
+        // An empty call runs the keeper as its charter says.
+        call(&root, "ci", "  ", true).unwrap();
+        let blank = store::load_calls(&root, "ci").pop().unwrap();
+        assert_eq!(
+            (blank.text.as_str(), blank.reason.as_str()),
+            ("", rules::RUN_NOW)
+        );
         set_paused(&root, "ci", false).unwrap();
         assert!(!store::load(&root, "ci").unwrap().paused);
     }

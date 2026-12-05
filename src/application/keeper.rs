@@ -17,6 +17,8 @@ use crate::domain::workflow::{DecisionStatus, WorkflowItem};
 pub const MAX_WAKES: usize = 16;
 /// Longest prompt a wake or a call may carry, in characters.
 pub const MAX_PROMPT: usize = 4000;
+/// Why an empty call of yours woke the keeper (its `Woken:` line).
+pub const RUN_NOW: &str = "run now, as your charter says";
 /// How many calls `calls.json` keeps.
 pub const MAX_CALLS: usize = 200;
 /// A scheduled time is still honoured this late (clash was asleep or busy).

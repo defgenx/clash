@@ -53,8 +53,9 @@ wait for you (a click opens the keeper on them).
 - **The hero**: state, agent, autonomy and model, one line saying what it is
   doing or what its last run did, **n need you** when results wait for you
   (a click filters the calls to them), the folder it works in, and
-  the actions: **▶ Call…** (ask it something now; pause and the daily limit
-  don't apply), **Open session** (attach; resumes it if it sleeps), **Pause**
+  the actions: **▶ Call…** (ask it something now, or leave the text empty to
+  run it as its charter says — the phone and the TUI's `c` too; pause and the
+  daily limit don't apply), **Open session** (attach; resumes it if it sleeps), **Pause**
   (its wakes stop calling it; your own calls still go through), **Edit…** and
   **Remove…** (deletes the folder and kills the session).
 - **The run panel**: what it is doing now, or what its latest run did — one

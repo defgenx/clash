@@ -188,7 +188,7 @@ the desktop app.
 | Key | Action |
 |-----|--------|
 | `Enter` | Open the keeper's details |
-| `c` | Call it (the text is delivered at its next idle prompt) |
+| `c` | Call it (the text is delivered at its next idle prompt; empty runs it as its charter says) |
 | `a` | Attach to its session |
 | `p` | Pause / resume its wakes |
 | `x` | Drop the call it would get next |

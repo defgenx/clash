@@ -2682,11 +2682,10 @@
       sheetHead(host, `Call ${card.name}`, "Delivered at its next prompt, after your queued follow-ups — it wakes if it sleeps.");
       const ta = el("textarea", "r-ta");
       ta.maxLength = 4000;
-      ta.placeholder = "What should it look at?";
+      ta.placeholder = "What should it look at? Empty runs it as its charter says.";
       const err = el("p", "r-error hidden");
       const send = button("Call it", "r-btn primary wide", async () => {
         const text = ta.value.trim();
-        if (!text) return;
         send.disabled = true;
         const r = await call(current(), `/api/keepers/${encodeURIComponent(card.id)}/call`, { text });
         send.disabled = false;

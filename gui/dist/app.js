@@ -9366,11 +9366,11 @@ function keeperHookRow(card, settings) {
 }
 
 async function callKeeperFlow(card) {
-  const text = await uiTextPrompt(`Call ${card.name} — what should it do?`, "", "Call");
-  if (!text || !text.trim()) return;
+  const text = await uiTextPrompt(`Call ${card.name} — what should it do? Leave it empty to run it as its charter says.`, "", "Call");
+  if (text == null) return;
   try {
     await invoke("call_keeper", { id: card.id, text });
-    flashToast(`${card.name} will get it at its next prompt`);
+    flashToast(text.trim() ? `${card.name} will get it at its next prompt` : `${card.name} runs at its next prompt`);
     refreshSessions();
   } catch (e) {
     uiAlert(`${e}`);

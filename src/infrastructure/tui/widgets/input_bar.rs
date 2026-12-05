@@ -38,7 +38,7 @@ pub fn render_input_bar(
             Style::default().fg(theme::PROMPT_COLOR),
         ),
         InputMode::KeeperCall => (
-            "Call (delivered at its next idle prompt): ",
+            "Call (empty = run it as its charter says; delivered at its next idle prompt): ",
             Style::default().fg(theme::PROMPT_COLOR),
         ),
         _ => return,
