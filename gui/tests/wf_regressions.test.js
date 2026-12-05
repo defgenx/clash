@@ -5,7 +5,6 @@ const assert = require("node:assert/strict");
 const { workflowReasons } = require("../dist/attention.js");
 const { applyReviewNote } = require("../dist/wf-plan.js");
 const { agentReviewRounds, roundFindingsAt } = require("../dist/wf-compose.js");
-const { prRepo } = require("../dist/wf-prs.js");
 const { intralineRanges } = require("../dist/diff-view.js");
 const { passSpec } = require("../dist/wf-checks.js");
 
@@ -75,12 +74,6 @@ test("a heading quoted in a code fence neither ends nor starts a round", () => {
 test("round headings are read with any separator", () => {
   const rounds = agentReviewRounds("## Review 2 – diff · deep\n\n## Review  3: plan\n");
   assert.deepEqual(rounds.map((r) => [r.round, r.target]), [[2, "diff"], [3, "plan"]]);
-});
-
-test("a GitHub Enterprise PR keeps its repository name", () => {
-  assert.equal(prRepo("https://github.acme.com/org/api/pull/12"), "org/api");
-  assert.equal(prRepo("https://github.com/o/r/pull/3"), "o/r");
-  assert.equal(prRepo("https://gitlab.com/o/r/-/merge_requests/3"), "");
 });
 
 test("word marks never split an emoji in half", () => {

@@ -198,7 +198,7 @@
     const st = prScopeState(pr);
     if (st) bits.push(st);
     if (pr.unanswered) bits.push(`${pr.unanswered} unanswered`);
-    if (pr.stack && pr.stack.parent) bits.push(`on ${parentChip(pr.stack.parent)}`);
+    if (pr.stack && pr.stack.parent) bits.push(`on ${prScopeChip({ url: pr.stack.parent, label: pr.stack.parentLabel })}`);
     bits.push(pr.url);
     return bits.join(" · ");
   }
@@ -207,14 +207,7 @@
   /// loadable on its own (node tests) and the rows read the same either way.
   function prScopeChip(pr) {
     if (typeof prChipLabel === "function") return prChipLabel(pr);
-    const name = String(pr.repo || "").split("/")[1] || "";
-    return name ? `${name}#${pr.number || "?"}` : `#${pr.number || "?"}`;
-  }
-
-  function parentChip(url) {
-    const n = Number(String(url).split("/").pop()) || 0;
-    const m = /^https?:\/\/[^/]+\/[^/]+\/([^/]+)\/pull\//.exec(String(url));
-    return prScopeChip({ url, number: n, repo: m ? `_/${m[1]}` : "" });
+    return pr.label || `#${pr.number || Number(String(pr.url || "").split("/").pop()) || "?"}`;
   }
 
   function prScopeState(pr) {

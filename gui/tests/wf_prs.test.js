@@ -7,8 +7,8 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
 const vm = require("node:vm");
+const { prNames } = require("./pr-names.js");
 const {
-  prRepo,
   prChipLabel,
   prStateLabel,
   itemPrs,
@@ -18,22 +18,10 @@ const {
   prDashboardModel,
 } = require("../dist/wf-prs.js");
 
-test("prRepo extracts owner/repo from PR URLs only", () => {
-  assert.equal(prRepo("https://github.com/acme/clash/pull/42"), "acme/clash");
-  assert.equal(prRepo("https://github.com/acme/clash/pull/42/files"), "acme/clash");
-  assert.equal(prRepo("https://github.com/acme/clash/issues/42"), "");
-  assert.equal(prRepo("https://gitlab.com/g/p/-/merge_requests/1"), "");
-  assert.equal(prRepo(""), "");
-  assert.equal(prRepo(null), "");
-});
-
-test("chip labels name the repo for linked PRs and survive URL-only records", () => {
-  assert.equal(
-    prChipLabel({ url: "https://github.com/acme/front/pull/12", number: 12 }),
-    "front#12"
-  );
-  // URL-only (agent-written) record: the number comes from the URL.
-  assert.equal(prChipLabel({ url: "https://github.com/acme/front/pull/12", number: 0 }), "front#12");
+test("chip labels are the backend's name, else the number", () => {
+  assert.equal(prChipLabel({ url: "https://github.com/acme/front/pull/12", number: 12, label: "front#12" }), "front#12");
+  // Unnamed: the number, from the URL when the record has none.
+  assert.equal(prChipLabel({ url: "https://gitlab.com/g/p/-/merge_requests/3", number: 0 }), "#3");
   assert.equal(prChipLabel({ url: "", number: 7 }), "#7");
 });
 
@@ -53,10 +41,13 @@ test("itemPrs lists the primary first, skips empty records, maps the unanswered 
       { url: "", number: 0 }, // placeholder — never a PR
     ],
   };
-  const prs = itemPrs(meta);
+  const prs = itemPrs(meta, null, prNames(meta));
   assert.equal(prs.length, 2);
   assert.equal(prs[0].primary, true);
   assert.equal(prs[0].repo, "o/r");
+  assert.equal(prs[1].label, "front#12");
+  // Without names a PR is still listed, unnamed.
+  assert.equal(itemPrs(meta)[0].repo, "");
   assert.equal(prs[0].unanswered, 2);
   assert.equal(prs[1].primary, false);
   assert.equal(prs[1].unanswered, null); // never fetched ≠ zero
@@ -109,12 +100,12 @@ test("a stack is spliced in base to tip where its first layer sat", () => {
     pr: { url: u("api", 2) },
     linkedPrs: [{ url: u("web", 9) }, { url: u("api", 1) }],
   };
-  const prs = itemPrs(meta, { layers: [{ url: u("api", 1) }, { url: u("api", 2) }] });
+  const prs = itemPrs(meta, { layers: [{ url: u("api", 1) }, { url: u("api", 2) }] }, prNames(meta));
   assert.deepEqual(
     prs.map((p) => p.url.split("/").pop()),
     ["1", "2", "9"]
   );
-  assert.deepEqual(prs[1].stack, { pos: 2, of: 2, parent: u("api", 1) });
+  assert.deepEqual(prs[1].stack, { pos: 2, of: 2, parent: u("api", 1), parentLabel: "api#1" });
   assert.equal(prStackLabel(prs[1]), "2/2");
   assert.equal(prs[2].stack, null);
   assert.equal(prStackLabel(prs[2]), "");
@@ -157,7 +148,6 @@ test("browser branch publishes every global app.js reads", () => {
   vm.createContext(sandbox);
   vm.runInContext(src, sandbox);
   for (const name of [
-    "prRepo",
     "prChipLabel",
     "prStateLabel",
     "itemPrs",

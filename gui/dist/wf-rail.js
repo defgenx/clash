@@ -30,7 +30,7 @@
   /// already shows in full.
   function railModel(item, sessions, { subView = "", now = Date.now() } = {}) {
     if (!item || !item.meta) return { waves: null, prs: null, agents: [], decisions: null };
-    const prs = dep("itemPrs")(item.meta, item.prStack).map((p) => ({
+    const prs = dep("itemPrs")(item.meta, item.prStack, item.prNames).map((p) => ({
       ...p,
       error: (item.prErrors || {})[p.url] || "",
     }));

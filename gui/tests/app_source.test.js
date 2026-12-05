@@ -660,7 +660,7 @@ test("a review round's PR scope is a row in the composer, not a second dialog", 
   const composer = extractFunction(APP, "wfComposeReviewRound");
   assert.ok(composer.includes("model.prScope"), "the composer must render the scope group");
   assert.ok(
-    composer.includes("prs: itemPrs(item.meta, item.prStack)"),
+    composer.includes("prs: itemPrs(item.meta, item.prStack, item.prNames)"),
     "the model needs the item's PRs, in stack order"
   );
   assert.match(composer, /prUrls: isVerdict\(\)[\s\S]*: scope\s*\? scopeUrls\(\)/, "the launch payload must carry the picks");
@@ -947,7 +947,7 @@ test("a verdict needs an open PR and a built change, and has no local fallback",
   assert.match(gate, /\["draft", "plan-review"\]\.includes\(item\.meta\.status\)/);
   // It posts a verdict, so no open PR means no verdict — but no plan is fine:
   // review-only items are its most common customer.
-  assert.match(gate, /prActionCandidates\(itemPrs\(item\.meta\), "selfReview"\)\.length > 0/);
+  assert.match(gate, /prActionCandidates\(itemPrs\(item\.meta, null, item\.prNames\), "selfReview"\)\.length > 0/);
   assert.doesNotMatch(gate, /hasPlan/);
   assert.match(extractFunction(APP, "wfChecksCtx"), /canSelfReview: wfCanSelfReview\(item\),/);
   // The no-PR recovery must not offer a local verdict (or a local reply to a

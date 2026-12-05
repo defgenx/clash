@@ -10,12 +10,13 @@ const fs = require("node:fs");
 const path = require("node:path");
 const vm = require("node:vm");
 const { extractFunction, stubEl, descendants } = require("./extract-fn.js");
+const { named } = require("./pr-names.js");
 
 const dist = (f) => fs.readFileSync(path.join(__dirname, "..", "dist", f), "utf8");
 const APP = dist("app.js");
 const gh = (r, n) => `https://github.com/o/${r}/pull/${n}`;
 
-const ITEM = {
+const ITEM = named({
   project: "p",
   slug: "s",
   prCheckedAt: Date.now(),
@@ -27,7 +28,7 @@ const ITEM = {
   waves: {
     waves: [{ id: "w1", title: "Schema", state: "review", blockedBy: [], compatibleWith: [], prs: [gh("api", 1)] }],
   },
-};
+});
 
 function run(subView = "plan", sessions = []) {
   const box = {

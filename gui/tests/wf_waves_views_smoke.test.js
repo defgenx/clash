@@ -10,6 +10,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const vm = require("node:vm");
 const { extractFunction, stubEl, descendants } = require("./extract-fn.js");
+const { named } = require("./pr-names.js");
 
 const dist = (f) => fs.readFileSync(path.join(__dirname, "..", "dist", f), "utf8");
 const APP = dist("app.js");
@@ -41,7 +42,7 @@ const wave = (id, state, level, prs, extra = {}) => ({
   prs,
   ...extra,
 });
-const ITEM = {
+const ITEM = named({
   project: "p",
   slug: "s",
   prCheckedAt: Date.now() - 5 * 60000,
@@ -58,7 +59,7 @@ const ITEM = {
       wave("w3", "blocked", 2, []),
     ],
   },
-};
+});
 
 function sandbox() {
   const box = {

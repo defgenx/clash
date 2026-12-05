@@ -23,20 +23,12 @@
   // Mirrors WorkflowStatus::needs_attention — kept local so the module stays
   // loadable without app.js (node tests).
 
-  /// `owner/repo` out of a GitHub PR URL — any host, so GitHub Enterprise
-  /// counts; "" when it isn't one.
-  function prRepo(url) {
-    const m = /^https?:\/\/[^/]+\/([^/]+)\/([^/]+)\/pull\/\d+/.exec(String(url || ""));
-    return m ? `${m[1]}/${m[2]}` : "";
-  }
-
-  /// Short display name for a PR chip: `repo#42` (basename of the repo — the
-  /// owner is noise inside one org), falling back to the URL tail.
+  /// Short display name for a PR chip: `repo#42` (the item's `prNames`,
+  /// named by the backend — the owner is noise inside one org), else `#42`.
   function prChipLabel(pr) {
-    const repo = prRepo(pr.url);
-    const name = repo ? repo.split("/")[1] : "";
+    if (pr.label) return pr.label;
     const num = pr.number || Number(String(pr.url || "").split("/").pop()) || 0;
-    return name ? `${name}#${num || "?"}` : `#${num || "?"}`;
+    return `#${num || "?"}`;
   }
 
   /// Lifecycle label for a PR record: merged/closed win over draft (a merged
@@ -58,7 +50,9 @@
   /// layers are spliced in stack order where the first of them sat, and each
   /// carries `stack: { pos, of, parent }` — so every fan-out walks a stack
   /// parent before child. PRs outside it keep their place and `stack: null`.
-  function itemPrs(meta, prStack) {
+  /// `names` is the item's `prNames` (`application::workflow::pr_names`):
+  /// each PR's `repo` and `label`.
+  function itemPrs(meta, prStack, names) {
     const out = [];
     const push = (pr, primary) => {
       // One record per URL, whatever lists it twice: item-wide counts read these.
@@ -66,7 +60,8 @@
       out.push({
         url: pr.url,
         number: pr.number || 0,
-        repo: prRepo(pr.url),
+        repo: ((names || {})[pr.url] || {}).repo || "",
+        label: ((names || {})[pr.url] || {}).label || "",
         draft: !!pr.draft,
         state: pr.state || "",
         unanswered: typeof pr.unansweredComments === "number" ? pr.unansweredComments : null,
@@ -89,7 +84,12 @@
     if (layers.length < 2 || !layers.every((u) => prs.some((p) => p.url === u))) return prs;
     const layered = layers.map((url, i) => ({
       ...prs.find((p) => p.url === url),
-      stack: { pos: i + 1, of: layers.length, parent: i > 0 ? layers[i - 1] : null },
+      stack: {
+        pos: i + 1,
+        of: layers.length,
+        parent: i > 0 ? layers[i - 1] : null,
+        parentLabel: i > 0 ? prs.find((p) => p.url === layers[i - 1]).label || "" : "",
+      },
     }));
     const out = [];
     for (const p of prs) {
@@ -149,7 +149,7 @@
   function prDashboardModel(items) {
     const rows = [];
     for (const item of items || []) {
-      const prs = itemPrs(item.meta || {}, item.prStack);
+      const prs = itemPrs(item.meta || {}, item.prStack, item.prNames);
       if (!prs.length) continue;
       const open = prs.filter((p) => p.state !== "MERGED" && p.state !== "CLOSED");
       rows.push({
@@ -252,7 +252,7 @@
   /// Each row carries the last refresh's error for that PR, if any. Settled
   /// PRs sort after open ones inside a group, so what needs work reads first.
   function prBoard(item) {
-    const prs = itemPrs((item && item.meta) || {}, item && item.prStack).map((p) => ({
+    const prs = itemPrs((item && item.meta) || {}, item && item.prStack, item && item.prNames).map((p) => ({
       ...p,
       error: ((item && item.prErrors) || {})[p.url] || "",
     }));
@@ -289,7 +289,6 @@
   }
 
   const api = {
-    prRepo,
     prChipLabel,
     prStateLabel,
     itemPrs,

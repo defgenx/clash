@@ -317,6 +317,7 @@ fn build_item(root: &Path, project: &str, slug: &str) -> Result<WorkflowItem> {
         // The forge's answers live in the GUI process.
         pr_checked_at: 0,
         pr_errors: Default::default(),
+        pr_names: Default::default(),
         jev: Default::default(),
         team_missing: false,
         meta,

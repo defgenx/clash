@@ -112,6 +112,7 @@ test("a red build and a stale base come after PR threads, as change requests wit
   const red = {
     url: "https://github.com/acme/api/pull/7",
     number: 7,
+    label: "api#7",
     primary: true,
     state: "OPEN",
     headRef: "feat/x",

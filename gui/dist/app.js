@@ -7262,7 +7262,7 @@ function buildWorkflowRow(item) {
   if (wfIsReviewOnly(item)) bits.push("review");
   if (item.openAnnotations > 0) bits.push(`💬${item.openAnnotations}`);
   {
-    const prs = itemPrs(item.meta);
+    const prs = itemPrs(item.meta, null, item.prNames);
     if (prs.length > 1) bits.push(`PR×${prs.length}`);
     else if (prs.length) bits.push(prs[0].draft ? "PR·draft" : "PR");
   }
@@ -7358,7 +7358,7 @@ function workflowContextMenu(item, x, y) {
     { label: "Open", icon: "file", action: () => openWorkflowTab(item) },
     { label: "Rename…", icon: "pencil", action: () => renameWorkflowItem(item) },
   ];
-  const prs = itemPrs(item.meta);
+  const prs = itemPrs(item.meta, null, item.prNames);
   if (prs.length) {
     items.push({
       label: prs.length > 1 ? `Copy PR URLs (${prs.length})` : "Copy PR URL",
@@ -10008,10 +10008,7 @@ function keeperWorkflowScopes() {
 function keeperKnownRepos() {
   const out = new Set();
   for (const it of state.workflows || []) {
-    for (const pr of [it.meta.pr, ...(it.meta.linkedPrs || [])]) {
-      const m = /github\.com\/([^/]+\/[^/]+)\/pull\//.exec((pr && pr.url) || "");
-      if (m) out.add(m[1]);
-    }
+    for (const n of Object.values(it.prNames || {})) out.add(n.repo);
   }
   return [...out].sort();
 }
@@ -13784,7 +13781,7 @@ async function buildWorkflowView(el, project, slug) {
     const st = item.meta.status;
     if (
       (st === "pr-draft" || st === "pr-ready" || st === "diff-review") &&
-      itemPrs(item.meta).length
+      itemPrs(item.meta, null, item.prNames).length
     ) {
       invoke("refresh_workflow_pr", { project, slug, force: false }).catch(() => {});
     }
@@ -13802,7 +13799,7 @@ async function buildWorkflowView(el, project, slug) {
   if (!ts.subView || (ts.subView === "plan" && !wfHasPlanPhase(item)))
     ts.subView = wfHasPlanPhase(item) ? "plan" : "diff";
   if (ts.subView === "waves" && !hasWaves) ts.subView = wfHasPlanPhase(item) ? "plan" : "diff";
-  if (ts.subView === "prs" && itemPrs(item.meta).length < 2) ts.subView = "diff";
+  if (ts.subView === "prs" && itemPrs(item.meta, null, item.prNames).length < 2) ts.subView = "diff";
   // Same coercion for the agent-reviews tab, which only exists once a round has
   // run: a tab restored from a state where it did would otherwise render a doc
   // with no tab to leave it by.
@@ -13890,7 +13887,7 @@ async function buildWorkflowView(el, project, slug) {
   // handful the row stops being readable — ten chips with ten states — so a
   // bigger item shows its primary and one summary that opens the Pull
   // requests tab, where every PR has a row of its own.
-  const headPrs = itemPrs(item.meta, item.prStack);
+  const headPrs = itemPrs(item.meta, item.prStack, item.prNames);
   const manyPrs = headPrs.length > WF_HEAD_PR_LIMIT;
   if (manyPrs) {
     const sum = document.createElement("button");
@@ -14036,8 +14033,8 @@ async function buildWorkflowView(el, project, slug) {
       : []),
     // Several PRs get a list of their own: state, threads, stack, wave and
     // whether the last refresh reached them.
-    ...(itemPrs(item.meta).length > 1
-      ? [["prs", `Pull requests (${itemPrs(item.meta).length})`]]
+    ...(itemPrs(item.meta, null, item.prNames).length > 1
+      ? [["prs", `Pull requests (${itemPrs(item.meta, null, item.prNames).length})`]]
       : []),
     // "Review" and "Agent reviews" side by side told you nothing about which
     // was which. One holds your notes, the other the reviewer's findings.
@@ -14400,7 +14397,7 @@ function wfFoldItemZone(bar) {
 /// Resolves `{ all, urls }`, or null when the user cancelled or the action
 /// has nothing to act on.
 async function pickPrScope(item, action, opts = {}) {
-  const prs = itemPrs(item.meta, item.prStack);
+  const prs = itemPrs(item.meta, item.prStack, item.prNames);
   const model = prScopeModel(prs, action, opts);
   if (!model.candidates.length) {
     if (opts.quiet !== true) uiAlert(model.empty);
@@ -14439,7 +14436,7 @@ async function pickPrScope(item, action, opts = {}) {
 /// Title fragment naming a PR's stack layer and what it builds on.
 function wfPrStackHint(pr) {
   if (!pr.stack) return "";
-  const parent = pr.stack.parent ? `, on ${prChipLabel({ url: pr.stack.parent })}` : ", the stack's base";
+  const parent = pr.stack.parent ? `, on ${prChipLabel({ url: pr.stack.parent, label: pr.stack.parentLabel })}` : ", the stack's base";
   return ` · stack layer ${prStackLabel(pr)}${parent}`;
 }
 
@@ -14573,7 +14570,7 @@ function wfPrMenu(item, pr, root) {
 /// picker; the confirmation still runs, because that is what is being
 /// confirmed.
 async function wfMarkPrReady(item, root, { scope = null, confirmed = false } = {}) {
-  const prs = itemPrs(item.meta);
+  const prs = itemPrs(item.meta, null, item.prNames);
   const picked = scope || (await pickPrScope(item, "markReady"));
   if (!picked) return;
   const warn =
@@ -14646,7 +14643,7 @@ async function openWorkflowPr(item) {
 /// ellipsis, the convention the rest of the bar uses — that the click asks
 /// which of them rather than opening all.
 function wfOpenPrLabel(item) {
-  const prs = itemPrs(item.meta);
+  const prs = itemPrs(item.meta, null, item.prNames);
   return prs.length > 1 ? `Open PRs (${prs.length})${prScopeSuffix(prs, "open")}` : "Open PR";
 }
 
@@ -14948,7 +14945,7 @@ async function launchWfSelfReview(item, root, { scope = null } = {}) {
 /// has any (kept to the PRs a verdict can be posted on), else the scope
 /// rule's default — every open PR of the item.
 function wfVerdictUrls(item, ticked) {
-  const open = new Set(prActionCandidates(itemPrs(item.meta), "selfReview").map((p) => p.url));
+  const open = new Set(prActionCandidates(itemPrs(item.meta, null, item.prNames), "selfReview").map((p) => p.url));
   const picked = (ticked || []).filter((u) => open.has(u));
   return picked.length ? picked : wfDefaultPrUrls(item, "selfReview");
 }
@@ -14959,7 +14956,7 @@ function wfVerdictUrls(item, ticked) {
 function wfCanSelfReview(item) {
   if (!wfCanReview(item)) return false;
   if (["draft", "plan-review"].includes(item.meta.status)) return false;
-  return prActionCandidates(itemPrs(item.meta), "selfReview").length > 0;
+  return prActionCandidates(itemPrs(item.meta, null, item.prNames), "selfReview").length > 0;
 }
 
 /// Launch a respond round: the agent reads the PR's review comments, fixes
@@ -14972,7 +14969,7 @@ function wfCanSelfReview(item) {
 /// and one round answering all of them is one pass, not several. The picks
 /// ride the kickoff (`PR: <url>[, <url>]`) and `meta.review.prUrls`.
 async function launchWfReviewRespond(item, root, { scope = null } = {}) {
-  const prs = itemPrs(item.meta);
+  const prs = itemPrs(item.meta, null, item.prNames);
   const sel = scope || (await pickPrScope(item, "respond"));
   if (!sel || !sel.urls.length) return;
   const picked = prs.filter((p) => sel.urls.includes(p.url));
@@ -15280,7 +15277,7 @@ const wfRunAsked = new Set();
 
 /// The bar's own gates, as the check catalogue reads them.
 function wfChecksCtx(item) {
-  const prs = itemPrs(item.meta);
+  const prs = itemPrs(item.meta, null, item.prNames);
   const known = prs.filter((p) => p.unanswered != null);
   const planned = wfHasPlanPhase(item) && !!item.hasPlan;
   return {
@@ -15607,7 +15604,7 @@ function wfSoloChecks(item, root, ctx) {
 /// The PRs a pass reads by default — the same rule the scope dialog
 /// pre-ticks, so a run started from a chip promises what the dialog would.
 function wfDefaultPrUrls(item, action) {
-  const model = prScopeModel(itemPrs(item.meta, item.prStack), action);
+  const model = prScopeModel(itemPrs(item.meta, item.prStack, item.prNames), action);
   if (!model.candidates.length) return [];
   return model.needed ? model.rows.filter((r) => r.checked).map((r) => r.url) : model.only.urls;
 }
@@ -15626,7 +15623,7 @@ async function wfComposeChecks(item, { preselect = null } = {}) {
     available: new Set(),
     passes: new Set(availablePasses(ctx)),
     pending: pendingReviewRound(item),
-    prs: itemPrs(item.meta),
+    prs: itemPrs(item.meta, null, item.prNames),
     hasPlan: ctx.hasPlan,
     agentStatus: wfAgentStatus(item),
   });
@@ -15691,7 +15688,7 @@ async function wfComposeChecks(item, { preselect = null } = {}) {
       label.appendChild(badge);
       const detail = document.createElement("span");
       detail.className = "wf-review-opt-detail";
-      const prs = itemPrs(item.meta);
+      const prs = itemPrs(item.meta, null, item.prNames);
       detail.textContent = reasons[id]
         ? `Suggested — ${reasons[id]}`
         : id === "respond"
@@ -15748,8 +15745,8 @@ async function wfComposeChecks(item, { preselect = null } = {}) {
           const show = () => {
             const on = publish.value === "verdict";
             line.hidden = !on;
-            change.hidden = !on || itemPrs(item.meta).length < 2;
-            line.textContent = `PRs: ${prScopeSummary({ urls, all: false }, itemPrs(item.meta))}`;
+            change.hidden = !on || itemPrs(item.meta, null, item.prNames).length < 2;
+            line.textContent = `PRs: ${prScopeSummary({ urls, all: false }, itemPrs(item.meta, null, item.prNames))}`;
           };
           publish.addEventListener("change", show);
           show();
@@ -15773,10 +15770,10 @@ async function wfComposeChecks(item, { preselect = null } = {}) {
         let urls = wfDefaultPrUrls(item, action);
         const line = document.createElement("span");
         line.className = "wf-check-scope";
-        const show = () => (line.textContent = `PRs: ${prScopeSummary({ urls, all: false }, itemPrs(item.meta))}`);
+        const show = () => (line.textContent = `PRs: ${prScopeSummary({ urls, all: false }, itemPrs(item.meta, null, item.prNames))}`);
         show();
         opts.appendChild(line);
-        if (itemPrs(item.meta).length > 1) {
+        if (itemPrs(item.meta, null, item.prNames).length > 1) {
           const change = document.createElement("button");
           change.textContent = "Change…";
           change.onclick = async () => {
@@ -16403,7 +16400,7 @@ function wfComposeReviewRound(item, { prUrls = null, target = null, refresh = []
       // Which changes the round reads is a dimension of the round on a
       // multi-repo item, so it belongs in this dialog rather than in a second
       // one nobody would find.
-      prs: itemPrs(item.meta, item.prStack),
+      prs: itemPrs(item.meta, item.prStack, item.prNames),
       // A launch that already named its PRs (a per-PR menu, a re-open) opens
       // with those rows checked — the dialog still shows the choice, so the
       // scope of the round is never something the human has to remember
@@ -16411,7 +16408,7 @@ function wfComposeReviewRound(item, { prUrls = null, target = null, refresh = []
       prUrls:
         prUrls ||
         (own === "diff" || own === "drift"
-          ? prStackUrls(itemPrs(item.meta, item.prStack))
+          ? prStackUrls(itemPrs(item.meta, item.prStack, item.prNames))
           : null),
       interactionDefault: item.meta.interactionDefault || "",
       // Remember the last round's answer for this item: someone who wants the
@@ -16717,7 +16714,7 @@ function wfComposeReviewRound(item, { prUrls = null, target = null, refresh = []
 /// a whole new one.
 async function publishWfReview(item, { scope = null, confirmed = false } = {}) {
   const r = item.lastAgentReview;
-  const prs = itemPrs(item.meta);
+  const prs = itemPrs(item.meta, null, item.prNames);
   // Which PRs, then the confirmation — a multi-repo round is legitimately
   // posted to all of them or to the one repo it found something in, and
   // "posted to the PR" was never true of an item with three. A caller that
@@ -17210,7 +17207,7 @@ function wfSignOffDialog(model) {
         text.className = "wf-review-opt-text";
         const label = document.createElement("span");
         label.className = "wf-review-opt-label";
-        label.textContent = `Mark ${prChipLabel({ url: d.url })} ready for review`;
+        label.textContent = `Mark ${prChipLabel(d)} ready for review`;
         const detail = document.createElement("span");
         detail.className = "wf-review-opt-detail";
         detail.textContent = `${waveList(d.waves || [d.wave])} · a draft — reviewers are notified on GitHub`;
@@ -17268,7 +17265,7 @@ function wfSignOffDialog(model) {
 /// button: the waves stay signed off either way.
 async function wfApproveWaves(item, root, { next = true } = {}) {
   const home = ws();
-  const prs = itemPrs(item.meta, item.prStack).map((p) => ({ ...p, error: (item.prErrors || {})[p.url] || "" }));
+  const prs = itemPrs(item.meta, item.prStack, item.prNames).map((p) => ({ ...p, error: (item.prErrors || {})[p.url] || "" }));
   let seals = null;
   try {
     seals = await invoke("workflow_wave_seal_preview", { project: item.project, slug: item.slug });
@@ -18194,7 +18191,7 @@ function renderWfActions(bar, root, item) {
   // round must never cost a new one.
   const postRoundButton = () => {
     // Any PR will do: a linked-only item's reviewers are reviewers.
-    const prs = itemPrs(item.meta);
+    const prs = itemPrs(item.meta, null, item.prNames);
     if (!item.lastAgentReview || !prs.length) return;
     add(
       `↗ Post round ${item.lastAgentReview.round} to PR${prScopeSuffix(prs, "post")}`,
@@ -18276,12 +18273,12 @@ function renderWfActions(bar, root, item) {
   // linked ones exist). Offered wherever the item HAS PRs; gating it on
   // `meta.pr` stranded linked-only items with no way to open anything.
   const openPrsButton = (style = "") => {
-    if (!itemPrs(item.meta).length) return;
+    if (!itemPrs(item.meta, null, item.prNames).length) return;
     add(
       wfOpenPrLabel(item),
       style,
       () => openWorkflowPr(item),
-      itemPrs(item.meta).length > 1
+      itemPrs(item.meta, null, item.prNames).length > 1
         ? "Open this item's pull requests in the browser panel — the click asks which of them; all are pre-selected"
         : "Open this item's pull request in the browser panel",
       "step",
@@ -18637,7 +18634,7 @@ function renderWfActions(bar, root, item) {
     case "pr-draft": {
       applyReviewButton();
       waveButtons();
-      const prs = itemPrs(item.meta);
+      const prs = itemPrs(item.meta, null, item.prNames);
       // The primary is already ready-for-review while the item still says
       // draft — flipped on GitHub, or opened non-draft by a PR skill. The poll
       // moves the item within a minute; until then this stage's only forward
@@ -18889,7 +18886,7 @@ function wfRenderNextStep(bar, item) {
     available: new Set(buttons.map((b) => b.dataset.act)),
     passes: ctx.canReview ? new Set(availablePasses(ctx)) : null,
     pending: pendingReviewRound(item),
-    prs: itemPrs(item.meta),
+    prs: itemPrs(item.meta, null, item.prNames),
     hasPlan: ctx.hasPlan,
     agentStatus: wfAgentStatus(item),
   });
@@ -20469,7 +20466,7 @@ function wfWaveCard(item, root, w, prs, { full = false, onShow = null, onDetails
 /// front of you read as one story instead of three tabs.
 function renderWfWavesView(body, root, item) {
   body.innerHTML = "";
-  const prs = itemPrs(item.meta, item.prStack).map((p) => ({ ...p, error: (item.prErrors || {})[p.url] || "" }));
+  const prs = itemPrs(item.meta, item.prStack, item.prNames).map((p) => ({ ...p, error: (item.prErrors || {})[p.url] || "" }));
   const story = waveNarrative(item, prs);
   // All the waves as the steps they run in, or one at a time with the whole
   // of it unfolded — the tab remembers which, per item, across rebuilds.
@@ -21694,7 +21691,7 @@ async function renderWfSubView(body, root, item, ts) {
       const stackHint = document.createElement("p");
       stackHint.className = "hint";
       stackHint.textContent = item.prStack
-        ? `Stack: ${itemPrs(item.meta, item.prStack)
+        ? `Stack: ${itemPrs(item.meta, item.prStack, item.prNames)
             .filter((p) => p.stack)
             .map((p) => prChipLabel(p))
             .join(" → ")}`
@@ -21925,7 +21922,7 @@ function wfRepoStrip(item) {
 
 async function renderWfDiffView(body, root, item, ts) {
   const { project, slug } = item;
-  const linkedPrs = itemPrs(item.meta).filter((p) => !p.primary);
+  const linkedPrs = itemPrs(item.meta, null, item.prNames).filter((p) => !p.primary);
   // A restored tab can point at a PR that has since been unlinked.
   if (ts.diffSource && !linkedPrs.some((p) => p.url === ts.diffSource)) ts.diffSource = null;
   const linkedView = !!ts.diffSource;
@@ -23878,7 +23875,7 @@ setInterval(() => {
   for (const item of state.workflows) {
     const st = item.meta.status;
     if (st !== "pr-draft" && st !== "pr-ready" && st !== "diff-review") continue;
-    if (!itemPrs(item.meta).length) continue;
+    if (!itemPrs(item.meta, null, item.prNames).length) continue;
     const key = wfKey(item.project, item.slug);
     const visible =
       state.wfOpen ||

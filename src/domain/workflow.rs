@@ -1123,6 +1123,13 @@ pub struct WorkflowPr {
     pub extra: HashMap<String, serde_json::Value>,
 }
 
+/// How a PR is named: `owner/repo` and `repo#42`.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PrName {
+    pub repo: String,
+    pub label: String,
+}
+
 /// One layer of an item's PR stack: a PR whose base branch is the previous
 /// layer's head. Derived on listing, never stored.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -2062,6 +2069,10 @@ pub struct WorkflowItem {
     /// by the GUI layer.
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub pr_errors: std::collections::BTreeMap<String, String>,
+    /// Each PR's names, by URL (`application::workflow::pr_names`). Computed
+    /// by the GUI layer.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub pr_names: std::collections::BTreeMap<String, PrName>,
     /// What Jev advises on this item, from its cache (`jev.json`), when Jev
     /// is on and has answered for the item as it stands now. Computed by the
     /// GUI layer (`application::jev::advice`).

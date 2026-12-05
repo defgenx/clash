@@ -633,7 +633,7 @@
         if (!p.draft || settledPr(p)) continue;
         const had = drafts.find((d) => d.url === p.url);
         if (had) had.waves.push(w.id);
-        else drafts.push({ url: p.url, wave: w.id, waves: [w.id] });
+        else drafts.push({ url: p.url, label: p.label || "", wave: w.id, waves: [w.id] });
       }
     return {
       title: `Sign off ${names}?`,

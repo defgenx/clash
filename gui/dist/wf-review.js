@@ -267,9 +267,7 @@
   /// The repo-scoped chip name (`api#42`), with a local fallback so the module
   /// loads on its own in the node tests.
   function prScopeChipName(pr) {
-    return typeof prChipLabel === "function"
-      ? prChipLabel(pr)
-      : `${String(pr.repo || "").split("/")[1] || ""}#${pr.number || "?"}`;
+    return typeof prChipLabel === "function" ? prChipLabel(pr) : pr.label || `#${pr.number || "?"}`;
   }
 
   /// Composer row for one PR: the chip name, marked when it is the primary —

@@ -1768,7 +1768,7 @@ stored.
 
 When a stack exists:
 
-- **Order everywhere.** `itemPrs(meta, item.prStack)` splices the layers in
+- **Order everywhere.** `itemPrs(meta, item.prStack, item.prNames)` splices the layers in
   base → tip where the first of them sat and tags each `stack: {pos, of,
   parent}`; chips show `2/3`, and every scope selection follows that order, so
   fan-outs walk parent before child.

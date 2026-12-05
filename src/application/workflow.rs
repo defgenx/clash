@@ -1935,6 +1935,28 @@ pub fn recorded_pr_repo(pr: &crate::domain::workflow::WorkflowPr) -> Option<Stri
     crate::application::forge_url::parse_pr_url(&pr.url).map(|(repo, _)| repo)
 }
 
+/// The names of the item's PRs (primary and linked), by URL; a URL that is
+/// not a pull-request link has none.
+pub fn pr_names(
+    meta: &crate::domain::workflow::WorkflowMeta,
+) -> std::collections::BTreeMap<String, crate::domain::workflow::PrName> {
+    use crate::application::forge_url::{parse_link, pr_label, LinkKind};
+    meta.pr
+        .iter()
+        .chain(&meta.linked_prs)
+        .filter_map(|pr| {
+            let l = parse_link(&pr.url).filter(|l| l.kind == LinkKind::Pull)?;
+            Some((
+                pr.url.clone(),
+                crate::domain::workflow::PrName {
+                    repo: l.slug(),
+                    label: pr_label(&pr.url),
+                },
+            ))
+        })
+        .collect()
+}
+
 /// Fold a forge view into the meta's PR block. Returns true when anything
 /// (besides the check timestamp) actually changed — the caller only writes
 /// meta on change, so the 60s poll never churns the FS watcher.
@@ -4306,5 +4328,33 @@ Tighten the API.\n\n\
             .map(|r| (r.round, r.target))
             .collect();
         assert_eq!(got, [(2, "diff".to_string()), (3, "plan".to_string())]);
+    }
+
+    #[test]
+    fn pr_names_come_from_the_url() {
+        let pr = |url: &str| crate::domain::workflow::WorkflowPr {
+            url: url.into(),
+            ..Default::default()
+        };
+        let meta = crate::domain::workflow::WorkflowMeta {
+            pr: Some(pr("https://ghe.corp/org/api/pull/12")),
+            linked_prs: vec![
+                pr("https://github.com/org/web/pull/3/files"),
+                pr("https://gitlab.com/g/p/-/merge_requests/1"),
+            ],
+            ..Default::default()
+        };
+        let names = pr_names(&meta);
+        assert_eq!(names.len(), 2);
+        let api = &names["https://ghe.corp/org/api/pull/12"];
+        assert_eq!(
+            (api.repo.as_str(), api.label.as_str()),
+            ("org/api", "api#12")
+        );
+        let web = &names["https://github.com/org/web/pull/3/files"];
+        assert_eq!(
+            (web.repo.as_str(), web.label.as_str()),
+            ("org/web", "web#3")
+        );
     }
 }

@@ -56,7 +56,7 @@
   function boardCard(item, now = Date.now()) {
     const meta = item.meta || {};
     const st = meta.status;
-    const prs = dep("itemPrs")(meta, item.prStack);
+    const prs = dep("itemPrs")(meta, item.prStack, item.prNames);
     const settled = (p) => p.state === "MERGED" || p.state === "CLOSED";
     const unanswered = prs.reduce((n, p) => n + (p.unanswered > 0 ? p.unanswered : 0), 0);
     const needs = [];

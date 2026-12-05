@@ -127,6 +127,7 @@ pub(crate) async fn list_workflow_items(
             Ok(s) => item.pr_stack = s,
             Err(issue) => item.pr_stack_issue = Some(issue),
         }
+        item.pr_names = clash::application::workflow::pr_names(&item.meta);
         let pr_refs = clash::application::waves::pr_refs(&item.meta);
         item.repos = item_repos_cached(&item.meta, &item.slug, Path::new(&item.path));
         item.waves = load_wave_plan(Path::new(&item.path)).map(|plan| {
@@ -1207,6 +1208,8 @@ pub(crate) async fn create_workflow_review(
         })
         .map_err(e2s)?;
     seed_local(&state, &item.project, &item.slug, item.meta.status);
+    let mut item = item;
+    item.pr_names = clash::application::workflow::pr_names(&item.meta);
     Ok(item)
 }
 

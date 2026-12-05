@@ -247,7 +247,7 @@
   /// each with its health reduced to chips.
   function itemPrs(item) {
     const P = wfPrs();
-    return P.itemPrs(meta(item), item.prStack).map((pr) => {
+    return P.itemPrs(meta(item), item.prStack, item.prNames).map((pr) => {
       const h = pr.health || {};
       return {
         url: pr.url,

@@ -283,10 +283,10 @@ test("a sign-off says what it does before it does it", () => {
   assert.equal(m.effects[1], "Unlocks Wave 4 · w4 title.");
   assert.deepEqual(m.warnings, ["2 comments are still open on the diff.", "Wave 2: 1 PR not merged yet (1 draft)."]);
   // The one effect that leaves clash is offered, never assumed.
-  assert.deepEqual(m.drafts, [{ url: "u1", wave: "w2", waves: ["w2"] }]);
+  assert.deepEqual(m.drafts, [{ url: "u1", label: "", wave: "w2", waves: ["w2"] }]);
   // A PR shared by both waves of the round is offered once, naming both.
   it.waves.waves[2].prs = ["u1"];
-  assert.deepEqual(signOffModel(it, prs).drafts, [{ url: "u1", wave: "w2", waves: ["w2", "w3"] }]);
+  assert.deepEqual(signOffModel(it, prs).drafts, [{ url: "u1", label: "", wave: "w2", waves: ["w2", "w3"] }]);
   // The last waves hand over to the item's own approval.
   const last = { ...item(["done", "done", "done", "review"]), meta: { status: "diff-review" } };
   assert.match(signOffModel(last, []).effects[1], /last waves: the item's own approval comes next/);

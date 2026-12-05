@@ -11,13 +11,14 @@ const fs = require("node:fs");
 const path = require("node:path");
 const vm = require("node:vm");
 const { extractFunction, stubEl } = require("./extract-fn.js");
+const { named } = require("./pr-names.js");
 
 const APP = fs.readFileSync(path.join(__dirname, "..", "dist", "app.js"), "utf8");
 const SCOPE = fs.readFileSync(path.join(__dirname, "..", "dist", "wf-pr-scope.js"), "utf8");
 const PRS = fs.readFileSync(path.join(__dirname, "..", "dist", "wf-prs.js"), "utf8");
 const CHECKS = fs.readFileSync(path.join(__dirname, "..", "dist", "wf-checks.js"), "utf8");
 
-const ITEM = {
+const ITEM = named({
   project: "p",
   slug: "s",
   openAnnotations: 0,
@@ -31,7 +32,7 @@ const ITEM = {
       { url: "https://github.com/o/dto/pull/3", number: 3, state: "MERGED" },
     ],
   },
-};
+});
 
 /// A sandbox holding the real pure modules (wf-prs + wf-pr-scope publish onto
 /// the window/global) and stubs for everything app.js reaches for.

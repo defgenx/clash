@@ -28,9 +28,9 @@ const pr = (over = {}) => ({
 });
 
 const THREE = [
-  pr({ url: "https://github.com/o/api/pull/1", number: 1, repo: "o/api", primary: true, draft: true }),
-  pr({ url: "https://github.com/o/web/pull/2", number: 2, repo: "o/web", draft: true }),
-  pr({ url: "https://github.com/o/dto/pull/3", number: 3, repo: "o/dto", state: "MERGED" }),
+  pr({ url: "https://github.com/o/api/pull/1", number: 1, repo: "o/api", label: "api#1", primary: true, draft: true }),
+  pr({ url: "https://github.com/o/web/pull/2", number: 2, repo: "o/web", label: "web#2", draft: true }),
+  pr({ url: "https://github.com/o/dto/pull/3", number: 3, repo: "o/dto", label: "dto#3", state: "MERGED" }),
 ];
 
 test("mark-ready only ever offers PRs that are actually drafts", () => {
@@ -244,7 +244,7 @@ const STACKED = (() => {
     ],
   };
   const stack = { layers: [1, 2, 3].map((n) => ({ url: u("api", n) })) };
-  return itemPrs(meta, stack);
+  return itemPrs(meta, stack, require("./pr-names.js").prNames(meta));
 })();
 
 test("a stacked item's scope rows run base to tip", () => {
