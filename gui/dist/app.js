@@ -24961,7 +24961,7 @@ async function moveViewToSide(id, side) {
 const RAIL_VIEW_ACTIONS = {
   sessions: [
     { label: "New session…", icon: "plus", run: () => $("new-session-btn").click() },
-    { label: "Search sessions", icon: "search", hint: "/", run: () => sidebarShow("sessions").then(() => $("search").focus()) },
+    { label: "Search in all sessions", icon: "search", hint: "/", run: () => sidebarShow("sessions").then(() => $("search").focus()) },
     { label: "Stash all running", icon: "pause", run: () => $("stash-all-btn").click() },
   ],
   workflows: [
