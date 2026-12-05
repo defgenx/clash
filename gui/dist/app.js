@@ -10207,6 +10207,27 @@ function wakeEditor(d, remove, repaint, settings = {}, skills = {}) {
   } else if (d.kind === "github") {
     text(d.repos, "owner/repo, owner/other", (v) => (d.repos = v), "Comments saying /keeper <its id> on issues and PRs here wake it", keeperKnownRepos());
     text(d.from, "only you", (v) => (d.from = v), "GitHub logins who may call it (empty = only the account gh is signed in as)");
+  } else if (d.kind === "github-notifications") {
+    text(d.repos, "any repository", (v) => (d.repos = v), "Only notifications from these repositories (owner/repo); empty = any", keeperKnownRepos());
+    // The reasons, below the line: none picked is any.
+    const reasons = keeperEl("div", "keeper-schedule");
+    const paintReasons = () => {
+      reasons.innerHTML = "";
+      const seg = keeperEl("div", "keeper-seg multi keeper-reasons");
+      seg.title = "Only notifications for these reasons; none = any";
+      for (const r of notificationReasonChoices(d.reasons)) {
+        const b = keeperEl("button", "keeper-seg-btn" + (d.reasons.includes(r.id) ? " on" : ""), r.label);
+        b.type = "button";
+        b.onclick = () => {
+          d.reasons = d.reasons.includes(r.id) ? d.reasons.filter((x) => x !== r.id) : [...d.reasons, r.id];
+          paintReasons();
+        };
+        seg.appendChild(b);
+      }
+      reasons.appendChild(seg);
+    };
+    paintReasons();
+    schedule = { el: reasons };
   } else if (d.kind === "tracker") {
     const trackers = settings.trackers || [];
     const names = { linear: "Linear", jira: "Jira" };
@@ -10266,7 +10287,7 @@ function wakeEditor(d, remove, repaint, settings = {}, skills = {}) {
   row.appendChild(head);
   const kindInfo = KEEPER_KINDS.find((x) => x.id === d.kind);
   if (kindInfo && kindInfo.detail) row.appendChild(keeperEl("p", "hint keeper-wake-detail", kindInfo.detail));
-  if (schedule) row.append(schedule.panel, schedule.el);
+  if (schedule) row.append(...[schedule.panel, schedule.el].filter(Boolean));
   if (d.kind === "slack")
     row.appendChild(
       keeperEl(

@@ -113,6 +113,15 @@ pub enum WakeOn {
         #[serde(default)]
         from: Vec<String>,
     },
+    /// A new or updated thread in the gh user's GitHub notifications, for
+    /// one of `reasons` (`review_requested`, `mention`…; empty = any) in one
+    /// of `repos` (`owner/repo`; empty = any). Read only: nothing is marked read.
+    GithubNotifications {
+        #[serde(default)]
+        reasons: Vec<String>,
+        #[serde(default)]
+        repos: Vec<String>,
+    },
     /// A `tracker` (`linear` | `jira`) issue newly carrying `label`.
     Tracker {
         #[serde(default)]

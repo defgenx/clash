@@ -348,7 +348,7 @@
   // ── keeper: the editor's input ────────────────────────────────
 
   const KEEPER_DAY_NAMES = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"];
-  const WAKE_KINDS = ["daily", "every", "signal", "hook", "github", "tracker", "slack", "webhook"];
+  const WAKE_KINDS = ["daily", "every", "signal", "hook", "github", "github-notifications", "tracker", "slack", "webhook"];
   /// Safest first; an analyst's draft is capped at `auto`, never `full`.
   const AUTONOMY = ["look", "ask", "edits", "auto"];
 

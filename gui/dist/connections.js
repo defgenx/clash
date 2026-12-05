@@ -205,7 +205,7 @@
       if (id && !ids.includes(id)) ids.push(id);
     };
     for (const w of wakes || []) {
-      if (w.kind === "github") add("github");
+      if (w.kind === "github" || w.kind === "github-notifications") add("github");
       else if (w.kind === "tracker") add(w.tracker === "jira" ? "jira" : "linear");
       else if (w.kind === "slack") add("slack");
       else if (w.kind === "webhook") {

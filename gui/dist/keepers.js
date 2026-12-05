@@ -83,10 +83,37 @@
     { id: "signal", label: "When clash sees…", detail: "Fires when something changes on your workflow items, or a session errors. What happened is added to the call." },
     { id: "hook", label: "When a session…", detail: "Fires when another Claude Code session does this — at most once per session every 5 minutes." },
     { id: "github", label: "On a GitHub comment", outside: true, detail: "Fires when someone comments `/keeper <its id> …` on an issue or PR of these repositories. The answer is posted under that comment." },
+    { id: "github-notifications", label: "On a GitHub notification", outside: true, detail: "Reads your GitHub notifications through gh every minute and fires for each new or updated one of the reasons and repositories you pick. Nothing is marked read; the answer goes where its answers go." },
     { id: "tracker", label: "On a tracker label", outside: true, detail: "Fires when a ticket gets this label. The answer is posted on the ticket." },
     { id: "slack", label: "Check Slack every…", outside: true, detail: "Every so often it reads these channels with its own Slack tools and answers the messages meant for it, in their threads." },
     { id: "webhook", label: "On a webhook", outside: true, detail: "Fires when another service sends it a signed request. Its address and secret are on its page once saved." },
   ];
+
+  /// GitHub's notification reasons — mirrors `NOTIFICATION_REASONS` in
+  /// src/application/keeper_ingress.rs (a test reads it). `common` ones are
+  /// the editor's choices; a stored other one is shown too.
+  const KEEPER_NOTIFICATION_REASONS = [
+    { id: "review_requested", label: "Review requested", common: true },
+    { id: "mention", label: "Mentioned", common: true },
+    { id: "team_mention", label: "Team mentioned", common: true },
+    { id: "assign", label: "Assigned", common: true },
+    { id: "author", label: "Your threads", common: true },
+    { id: "ci_activity", label: "CI", common: true },
+    { id: "approval_requested", label: "Deploy approval" },
+    { id: "comment", label: "Commented" },
+    { id: "invitation", label: "Invitation" },
+    { id: "manual", label: "Subscribed" },
+    { id: "member_feature_requested", label: "Feature request" },
+    { id: "security_advisory_credit", label: "Advisory credit" },
+    { id: "security_alert", label: "Security alert" },
+    { id: "state_change", label: "State changed" },
+    { id: "subscribed", label: "Watching" },
+  ];
+
+  /// The reasons the editor offers for `picked`: the common ones, then any picked other.
+  function notificationReasonChoices(picked) {
+    return KEEPER_NOTIFICATION_REASONS.filter((r) => r.common || (picked || []).includes(r.id));
+  }
 
   const KEEPER_DAYS = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"];
   const WEEKDAYS = KEEPER_DAYS.slice(0, 5);
@@ -489,7 +516,8 @@
       signal: on.kind === "signal" ? on.signal : "handback",
       project: on.kind === "signal" ? on.project || "" : "",
       item: on.kind === "signal" ? on.item || "" : "",
-      repos: on.kind === "github" ? list(on.repos) : "",
+      repos: on.kind === "github" || on.kind === "github-notifications" ? list(on.repos) : "",
+      reasons: on.kind === "github-notifications" ? [...(on.reasons || [])] : ["review_requested", "mention"],
       from: on.kind === "github" || on.kind === "slack" ? list(on.from) : "",
       channels: on.kind === "slack" ? list(on.channels) : "",
       every: on.kind === "slack" && on.every ? on.every : 30,
@@ -526,6 +554,10 @@
         return ev ? `when a session ${ev.label}` : "on a session event";
       case "github":
         return "when asked on GitHub";
+      case "github-notifications": {
+        const names = (d.reasons || []).map((id) => (KEEPER_NOTIFICATION_REASONS.find((r) => r.id === id) || { label: id }).label.toLowerCase());
+        return names.length ? `on a GitHub notification (${names.join(", ")})` : "on any GitHub notification";
+      }
       case "tracker":
         return `when a ticket is labelled ${d.label || "…"}`;
       case "slack":
@@ -582,6 +614,12 @@
       const bad = repos.find((r) => !/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(r));
       if (bad) return { error: `'${bad}' is not owner/repo` };
       on = { kind: "github", repos, from: split(d.from) };
+    } else if (d.kind === "github-notifications") {
+      const repos = split(d.repos);
+      const bad = repos.find((r) => !/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(r));
+      if (bad) return { error: `'${bad}' is not owner/repo` };
+      const reasons = KEEPER_NOTIFICATION_REASONS.map((r) => r.id).filter((id) => (d.reasons || []).includes(id));
+      on = { kind: "github-notifications", reasons, repos };
     } else if (d.kind === "tracker") {
       const label = (d.label || "").trim();
       if (!label || label.includes('"')) return { error: "A tracker wake needs a label (no quotes)" };
@@ -744,7 +782,7 @@
     return m ? inWords(m.at, now) : "";
   }
 
-  const KIND_GLYPH = { daily: "⏰", every: "↻", signal: "◎", hook: "⚡", github: "⌥", tracker: "▣", slack: "#", webhook: "⇲" };
+  const KIND_GLYPH = { daily: "⏰", every: "↻", signal: "◎", hook: "⚡", github: "⌥", "github-notifications": "✉", tracker: "▣", slack: "#", webhook: "⇲" };
 
   /// The keeper's wiring: what wakes it, and where its work goes.
   function keeperWiring(view, settings, proposals) {
@@ -1202,6 +1240,8 @@
     startedByKeeper,
     KEEPER_DAYS,
     KEEPER_KINDS,
+    KEEPER_NOTIFICATION_REASONS,
+    notificationReasonChoices,
     ITEM_SIGNALS,
     keeperReportChoices,
     skillChoices,

@@ -145,6 +145,7 @@ review and create, and anything clash noted. Do not repeat the whole draft.
 | `daily` | `at` (`HH:MM`), `days` (`mon`…`sun`; empty = every day) | at that time |
 | `signal` | `signal`: `handback` · `ci-failing` · `new-threads` · `new-decisions` · `session-errored`; optional `project`, `item` | when clash sees it |
 | `github` | `repos` (`owner/repo`), `from` (logins; empty = the human) | a `/keeper <id>` comment there |
+| `github-notifications` | `reasons` (`review_requested`, `mention`, `assign`…; empty = any), `repos` (empty = any) | a new or updated thread in the human's GitHub notifications (read only) |
 | `tracker` | `tracker` (`linear` or `jira`), `label` | an issue newly carrying the label |
 | `slack` | `channels`, `from`, `every` (minutes) | it checks Slack with its own tools |
 | `hook` | `event` (`stop` · `tool-failed` · `permission` · `session-end` · `session-start`), `cwd`, `tool` | a Claude Code event in another session |

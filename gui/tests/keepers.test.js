@@ -110,9 +110,35 @@ test("outside wakes round-trip and refuse what the backend refuses", () => {
   // Every kind the editor offers is one the backend knows.
   const rust = fs.readFileSync(path.join(__dirname, "../../src/domain/keeper.rs"), "utf8");
   for (const kind of k.KEEPER_KINDS) {
-    const variant = kind.id.charAt(0).toUpperCase() + kind.id.slice(1);
+    const variant = kind.id
+      .split("-")
+      .map((w) => w.charAt(0).toUpperCase() + w.slice(1))
+      .join("");
     assert.ok(new RegExp(`^\\s+${variant}\\b`, "m").test(rust), kind.id);
   }
+});
+
+test("a notifications wake keeps its reasons and repositories", () => {
+  const d = k.wakeDraft({ on: { kind: "github-notifications", reasons: ["mention", "state_change"], repos: ["o/r"] } });
+  assert.equal(d.repos, "o/r");
+  assert.deepEqual(
+    k.notificationReasonChoices(d.reasons).map((r) => r.id).filter((id) => !k.KEEPER_NOTIFICATION_REASONS.find((r) => r.id === id).common),
+    ["state_change"]
+  );
+  assert.equal(k.draftWords(d), "on a GitHub notification (mentioned, state changed)");
+  assert.equal(k.draftWords({ ...d, reasons: [] }), "on any GitHub notification");
+  const out = k.wakeFromDraft({ ...d, reasons: ["state_change", "nope", "mention"], repos: "" });
+  assert.deepEqual(out.wake.on, { kind: "github-notifications", reasons: ["mention", "state_change"], repos: [] });
+  assert.ok(k.wakeFromDraft({ ...d, repos: "not a repo" }).error);
+  // A fresh draft of another kind starts on the common asks.
+  assert.deepEqual(k.wakeDraft({ on: { kind: "every", minutes: 30 } }).reasons, ["review_requested", "mention"]);
+});
+
+test("notification reasons match the Rust side", () => {
+  const src = fs.readFileSync(path.join(__dirname, "../../src/application/keeper_ingress.rs"), "utf8");
+  const block = src.slice(src.indexOf("pub const NOTIFICATION_REASONS"), src.indexOf("];", src.indexOf("pub const NOTIFICATION_REASONS")));
+  const rust = [...block.matchAll(/"([a-z_]+)"/g)].map((m) => m[1]).sort();
+  assert.deepEqual(k.KEEPER_NOTIFICATION_REASONS.map((r) => r.id).sort(), rust);
 });
 
 test("a call line says where its reply went", () => {

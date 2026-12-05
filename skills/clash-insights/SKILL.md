@@ -124,6 +124,9 @@ calls to, and stashes when idle. Its draft is `keeper.json`'s shape
   - `{"kind": "github", "repos": ["owner/repo"], "from": []}` — a
     `/keeper <id>` comment on an issue or PR (`from` = GitHub logins; empty =
     the human);
+  - `{"kind": "github-notifications", "reasons": ["review_requested"],
+    "repos": []}` — a new or updated thread in the human's GitHub
+    notifications (GitHub's `reason`s; both lists empty = any);
   - `{"kind": "tracker", "tracker": "linear", "label": "bot"}` — an issue
     (`linear` | `jira`) newly carrying a label;
   - `{"kind": "slack", "channels": [], "from": [], "every": 30}` — every N

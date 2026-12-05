@@ -472,14 +472,20 @@ impl KeeperDriver {
         true
     }
 
-    /// Start the GitHub and tracker polls when they are due and none is
+    /// Start the GitHub, notifications and tracker polls when they are due and none is
     /// running. They run on the blocking pool and report through `notify`.
     fn maybe_poll(&mut self, cfg: &Config, keepers: &[Keeper], now: i64) {
         let wanted: Vec<Keeper> = keepers
             .iter()
             .filter(|k| {
                 k.wakes.iter().any(|w| {
-                    w.enabled && matches!(w.on, WakeOn::Github { .. } | WakeOn::Tracker { .. })
+                    w.enabled
+                        && matches!(
+                            w.on,
+                            WakeOn::Github { .. }
+                                | WakeOn::GithubNotifications { .. }
+                                | WakeOn::Tracker { .. }
+                        )
                 })
             })
             .cloned()
@@ -900,6 +906,9 @@ fn poll_keeper(root: &Path, k: &Keeper, cfg: &Config, now: i64) -> bool {
                     }
                 }
             }
+            WakeOn::GithubNotifications { reasons, repos } => {
+                raised |= poll_notifications(root, k, w, reasons, repos, limit, now);
+            }
             WakeOn::Tracker { tracker, label } => {
                 raised |= poll_tracker(root, k, w, tracker, label, cfg, limit, now);
             }
@@ -995,6 +1004,49 @@ fn poll_github(
             continue;
         }
         raise_routed(root, k, call, Route::Github { api: a.api }, limit);
+    }
+    raised
+}
+
+/// Read-only: `all=true` keeps a thread you already read on GitHub, and
+/// nothing is marked read. A call has no route; it answers by the keeper's report.
+fn poll_notifications(
+    root: &Path,
+    k: &Keeper,
+    w: &Wake,
+    reasons: &[String],
+    repos: &[String],
+    limit: u32,
+    now: i64,
+) -> bool {
+    let key = format!("{}:notifications", w.id);
+    let last = store::load_private(root, &k.id).polled.get(&key).copied();
+    let since = last.unwrap_or(now) - POLL_OVERLAP_MS;
+    let path = format!(
+        "notifications?all=true&since={}&per_page=50",
+        ingress::iso_utc(since)
+    );
+    let json = match crate::infrastructure::gh::api_get(&path) {
+        Ok(j) => j,
+        Err(e) => {
+            tracing::warn!("keeper {}: polling notifications failed: {}", k.id, e);
+            return false;
+        }
+    };
+    let notices = ingress::github_notices(&json, reasons, repos);
+    let ids: Vec<String> = notices.iter().map(|n| n.id.clone()).collect();
+    let new = mark_seen(root, k, &key, &ids, now);
+    let mut raised = false;
+    for n in notices.into_iter().filter(|n| new.contains(&n.id)) {
+        let call = Call {
+            wake: w.id.clone(),
+            source: "github".into(),
+            reason: format!("{} in {}", n.reason.replace('_', " "), n.repo),
+            text: ingress::notice_text(&w.prompt, &n),
+            ..Default::default()
+        };
+        raise(root, k, call, limit);
+        raised = true;
     }
     raised
 }

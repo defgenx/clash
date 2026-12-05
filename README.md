@@ -53,7 +53,8 @@ the terminal-native fallback, backed by the same core.
   failing CI, new PR threads), on another session's hook events (a turn ends,
   a tool fails), when you or another session calls them
   (`clash keeper call`), or — opt-in — from a signed webhook, a `/keeper`
-  comment on GitHub, a labelled Linear/Jira ticket or a Slack check they run
+  comment on GitHub, your GitHub notifications, a labelled Linear/Jira ticket
+  or a Slack check they run
   with their own tools, replying where the question came from. Within limits
   you set they tell other sessions things, start sessions and propose draft
   workflow items — and approve nothing. Autonomy is clash's own scale, mapped

@@ -289,6 +289,121 @@ pub fn github_allowed(from: &[String], viewer: Option<&str>, login: &str) -> boo
     }
 }
 
+// ── GitHub notifications ─────────────────────────────────────────────
+
+/// The `reason`s GitHub gives a notification.
+pub const NOTIFICATION_REASONS: &[&str] = &[
+    "approval_requested",
+    "assign",
+    "author",
+    "ci_activity",
+    "comment",
+    "invitation",
+    "manual",
+    "member_feature_requested",
+    "mention",
+    "review_requested",
+    "security_advisory_credit",
+    "security_alert",
+    "state_change",
+    "subscribed",
+    "team_mention",
+];
+
+#[derive(Deserialize, Default)]
+#[serde(default)]
+struct GhSubject {
+    title: String,
+    url: String,
+    #[serde(rename = "type")]
+    kind: String,
+}
+
+#[derive(Deserialize, Default)]
+#[serde(default)]
+struct GhRepository {
+    full_name: String,
+    html_url: String,
+}
+
+#[derive(Deserialize, Default)]
+#[serde(default)]
+struct GhNotification {
+    id: String,
+    reason: String,
+    updated_at: String,
+    subject: GhSubject,
+    repository: GhRepository,
+}
+
+/// One thread of the GitHub notifications inbox.
+#[derive(Debug, Clone, PartialEq)]
+pub struct GhNotice {
+    /// `<thread id>@<updated_at>`: an update to a thread is a new notice.
+    pub id: String,
+    pub reason: String,
+    /// `owner/repo`.
+    pub repo: String,
+    pub title: String,
+    /// `PullRequest`, `Issue`, `Release`…
+    pub kind: String,
+    /// The thread's web page; the repository's for a subject with none.
+    pub url: String,
+}
+
+/// The web page of a notification subject: its API URL
+/// (`…/repos/o/r/pulls/12`) rebased onto the repository's page.
+fn subject_page(api: &str, repo_page: &str) -> String {
+    let repo_page = repo_page.trim_end_matches('/');
+    let tail = api.split_once("/repos/").map(|(_, t)| t).unwrap_or("");
+    let parts: Vec<&str> = tail.split('/').collect();
+    let num = |n: &str| !n.is_empty() && n.chars().all(|c| c.is_ascii_digit());
+    match parts.as_slice() {
+        [_, _, "pulls", n] if num(n) => format!("{repo_page}/pull/{n}"),
+        [_, _, "issues", n] if num(n) => format!("{repo_page}/issues/{n}"),
+        _ => repo_page.to_string(),
+    }
+}
+
+/// The notices of one page of `GET notifications` that match `reasons` and
+/// `repos` (empty = any), oldest first.
+pub fn github_notices(json: &str, reasons: &[String], repos: &[String]) -> Vec<GhNotice> {
+    let Ok(list) = serde_json::from_str::<Vec<GhNotification>>(json.trim()) else {
+        return Vec::new();
+    };
+    let wanted =
+        |xs: &[String], x: &str| xs.is_empty() || xs.iter().any(|w| w.eq_ignore_ascii_case(x));
+    let mut out: Vec<GhNotice> = list
+        .into_iter()
+        .filter(|n| !n.id.is_empty() && !n.repository.full_name.is_empty())
+        .filter(|n| wanted(reasons, &n.reason) && wanted(repos, &n.repository.full_name))
+        .map(|n| GhNotice {
+            id: format!("{}@{}", n.id, n.updated_at),
+            url: subject_page(&n.subject.url, &n.repository.html_url),
+            reason: n.reason,
+            repo: n.repository.full_name,
+            title: n.subject.title,
+            kind: n.subject.kind,
+        })
+        .collect();
+    out.reverse();
+    out
+}
+
+/// A notice as a call's request.
+pub fn notice_text(prompt: &str, n: &GhNotice) -> String {
+    let body = format!(
+        "{} — {}\n{} in {} (thread {})\n{}",
+        n.kind,
+        n.title,
+        n.reason.replace('_', " "),
+        n.repo,
+        n.id.split('@').next().unwrap_or_default(),
+        n.url
+    );
+    request_text(prompt, "from your GitHub notifications", &body)
+}
+
 // ── Trackers ─────────────────────────────────────────────────────────
 
 /// An issue carrying a keeper's label.
@@ -446,6 +561,37 @@ mod tests {
         assert!(accept_delivery(&mut d, k.clone()));
         assert!(!accept_delivery(&mut d, k));
         assert_eq!(delivery_key(None, "sha256=1"), "sig:sha256=1");
+    }
+
+    #[test]
+    fn notifications_become_notices() {
+        let json = r#"[
+          {"id":"2","reason":"mention","updated_at":"2026-12-05T10:00:00Z",
+           "subject":{"title":"Fix login","url":"https://api.github.com/repos/acme/api/issues/7","type":"Issue"},
+           "repository":{"full_name":"acme/api","html_url":"https://github.com/acme/api"}},
+          {"id":"1","reason":"review_requested","updated_at":"2026-12-05T09:00:00Z",
+           "subject":{"title":"Add cache","url":"https://ghe.corp/api/v3/repos/acme/web/pulls/12","type":"PullRequest"},
+           "repository":{"full_name":"acme/web","html_url":"https://ghe.corp/acme/web"}},
+          {"id":"3","reason":"subscribed","updated_at":"x",
+           "subject":{"title":"v2","url":"https://api.github.com/repos/acme/web/releases/9","type":"Release"},
+           "repository":{"full_name":"acme/web","html_url":"https://github.com/acme/web/"}},
+          {"id":"","reason":"mention","repository":{"full_name":"acme/api"}}
+        ]"#;
+        let all = github_notices(json, &[], &[]);
+        assert_eq!(all.len(), 3);
+        // Oldest first: GitHub lists newest first.
+        assert_eq!(all[0].url, "https://github.com/acme/web");
+        assert_eq!(all[1].id, "1@2026-12-05T09:00:00Z");
+        assert_eq!(all[1].url, "https://ghe.corp/acme/web/pull/12");
+        assert_eq!(all[2].url, "https://github.com/acme/api/issues/7");
+        let picked = github_notices(json, &["Review_Requested".into()], &[]);
+        assert_eq!(picked.len(), 1);
+        assert_eq!(picked[0].repo, "acme/web");
+        assert_eq!(github_notices(json, &[], &["ACME/api".into()]).len(), 1);
+        assert!(github_notices("not json", &[], &[]).is_empty());
+        let text = notice_text("Triage it.", &picked[0]);
+        assert!(text.contains("PullRequest — Add cache"));
+        assert!(text.contains("review requested in acme/web (thread 1)"));
     }
 
     #[test]

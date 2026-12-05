@@ -187,6 +187,20 @@ pub fn normalize(mut k: Keeper) -> Result<Keeper, String> {
                     return Err(format!("'{u}' is not a GitHub login"));
                 }
             }
+            WakeOn::GithubNotifications { reasons, repos } => {
+                *reasons = clean_list(reasons)
+                    .into_iter()
+                    .map(|r| r.to_ascii_lowercase())
+                    .collect();
+                let known = crate::application::keeper_ingress::NOTIFICATION_REASONS;
+                if let Some(r) = reasons.iter().find(|r| !known.contains(&r.as_str())) {
+                    return Err(format!("'{r}' is not a GitHub notification reason"));
+                }
+                *repos = clean_list(repos);
+                if let Some(r) = repos.iter().find(|r| !valid_repo(r)) {
+                    return Err(format!("'{r}' is not owner/repo"));
+                }
+            }
             WakeOn::Tracker { tracker, label } => {
                 *tracker = tracker.trim().to_ascii_lowercase();
                 if !matches!(tracker.as_str(), "linear" | "jira") {
@@ -371,6 +385,19 @@ pub fn describe_wake(on: &WakeOn) -> String {
         }
         WakeOn::Webhook => "on a signed webhook".into(),
         WakeOn::Github { repos, .. } => format!("on /keeper in {}", repos.join(", ")),
+        WakeOn::GithubNotifications { reasons, repos } => {
+            let what = if reasons.is_empty() {
+                "a GitHub notification".to_string()
+            } else {
+                let r: Vec<String> = reasons.iter().map(|r| r.replace('_', " ")).collect();
+                format!("a GitHub notification ({})", r.join(", "))
+            };
+            if repos.is_empty() {
+                format!("on {what}")
+            } else {
+                format!("on {what} in {}", repos.join(", "))
+            }
+        }
         WakeOn::Tracker { tracker, label } => {
             let t = if tracker == "jira" { "Jira" } else { "Linear" };
             format!("when a {t} issue gets the label {label}")
@@ -2041,6 +2068,34 @@ mod tests {
         assert!(bad(WakeOn::Github {
             repos: vec!["../x".into()],
             from: vec![]
+        }));
+        let n = normalize(keeper(vec![wake(WakeOn::GithubNotifications {
+            reasons: vec!["Review_Requested, mention".into()],
+            repos: vec!["o/r".into()],
+        })]))
+        .unwrap();
+        assert_eq!(
+            n.wakes[0].on,
+            WakeOn::GithubNotifications {
+                reasons: vec!["review_requested".into(), "mention".into()],
+                repos: vec!["o/r".into()],
+            }
+        );
+        assert_eq!(
+            describe_wake(&n.wakes[0].on),
+            "on a GitHub notification (review requested, mention) in o/r"
+        );
+        assert!(!bad(WakeOn::GithubNotifications {
+            reasons: vec![],
+            repos: vec![]
+        }));
+        assert!(bad(WakeOn::GithubNotifications {
+            reasons: vec!["starred".into()],
+            repos: vec![]
+        }));
+        assert!(bad(WakeOn::GithubNotifications {
+            reasons: vec![],
+            repos: vec!["nope".into()]
         }));
         assert!(bad(WakeOn::Tracker {
             tracker: "gitlab".into(),
