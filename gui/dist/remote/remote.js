@@ -2463,6 +2463,7 @@
     const nw = nextWake(v, now);
     facts.append(el("span", null, nw ? `next ${nw}` : card.wakes.some((w) => w.enabled) ? "waits for a signal" : "only when called"), el("span", "keeper-pill", autonomyLevel(v.keeper).label));
     tile.append(top);
+    if (card.about) tile.append(el("div", "keeper-tile-about", card.about));
     if (card.run) {
       const r = card.run;
       const doing = el("div", `keeper-tile-run ${r.status}`);
@@ -2564,7 +2565,9 @@
       line.append(el("span", `wf-chip ${card.state.cls}`, card.state.label), el("span", "agent-badge", (AGENT_BADGES[card.agent] || AGENT_BADGES.claude).short));
       const level = autonomyLevel(v.keeper);
       line.append(el("span", "keeper-pill", `${level.label}${v.keeper.model ? ` · ${v.keeper.model}` : ""}`));
-      main.append(line, el("div", "hint", level.detail), keeperMeterRemote(usage(v, st)));
+      main.append(line);
+      if (card.about) main.append(el("p", "keeper-hero-about", card.about));
+      main.append(el("div", "hint", level.detail), keeperMeterRemote(usage(v, st)));
       hero.append(main);
       if (card.needs.length) line.append(needsButton(card.needs.length, () => showNeeds()));
       page.append(hero);

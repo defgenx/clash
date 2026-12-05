@@ -1306,6 +1306,7 @@ mod tests {
                 id: "ci".into(),
                 ..Default::default()
             },
+            about: String::new(),
             home: String::new(),
             calls: vec![],
             calls_today: 0,

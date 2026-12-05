@@ -3940,6 +3940,7 @@ mod tests {
                 session_id: "s-old".into(),
                 ..Default::default()
             },
+            about: String::new(),
             home: "/data/keepers/ci".into(),
             // Newest first, as the store lists them.
             calls: vec![

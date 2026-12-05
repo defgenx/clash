@@ -194,7 +194,11 @@ impl DetailView for KeeperDetailView {
         };
         let k = &v.keeper;
         let row = state.store.keeper_rows.iter().find(|r| r.id == k.id);
-        let mut info = Section::new("Keeper")
+        let mut info = Section::new("Keeper");
+        if !v.about.is_empty() {
+            info = info.row("What it is for", &v.about);
+        }
+        info = info
             .row("Id", &k.id)
             .row("State", row.map(|r| r.state).unwrap_or(""))
             .row("Works in", &k.cwd)
@@ -301,5 +305,35 @@ impl DetailView for KeeperDetailView {
 
     fn context_keybindings() -> Vec<Keybinding> {
         keeper_keys(false)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::application::nav::ViewKind;
+    use crate::domain::keeper::Keeper;
+
+    #[test]
+    fn the_keeper_says_first_what_it_is_for() {
+        let mut state = AppState::new();
+        state.store.keepers = vec![KeeperView {
+            keeper: Keeper {
+                id: "ci".into(),
+                name: "CI".into(),
+                ..Default::default()
+            },
+            about: "Says why CI broke on my PRs".into(),
+            ..Default::default()
+        }];
+        state.nav.push(ViewKind::KeeperDetail, Some("ci".into()));
+        let info = &KeeperDetailView::sections(&state)[0];
+        assert_eq!(
+            info.rows[0],
+            (
+                "What it is for".to_string(),
+                "Says why CI broke on my PRs".to_string()
+            )
+        );
     }
 }

@@ -325,10 +325,12 @@ pub struct KeeperState {
 
 /// One keeper as a frontend lists it: the keeper, its folder, its latest
 /// calls and when its wakes fire next. A runtime view, never written.
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct KeeperView {
     pub keeper: Keeper,
+    /// What it is for: its `about`, else its charter's first line.
+    pub about: String,
     pub home: String,
     /// Newest first, at most 40.
     pub calls: Vec<Call>,

@@ -309,19 +309,14 @@ pub fn context(cfg: &Config, agent: AgentKind, state: &InsightsState) -> Context
     let keepers_root = store::root();
     let keepers = store::list(&keepers_root)
         .into_iter()
-        .map(|k| {
-            let charter =
-                std::fs::read_to_string(store::home(&keepers_root, &k.id).join("charter.md"))
-                    .unwrap_or_default();
-            KeeperBrief {
-                name: k.name.clone(),
-                about: crate::application::keeper_bus::about_line(&k, &charter),
-                wakes: k
-                    .wakes
-                    .iter()
-                    .map(|w| crate::application::keeper::describe_wake(&w.on))
-                    .collect(),
-            }
+        .map(|k| KeeperBrief {
+            name: k.name.clone(),
+            about: store::about(&keepers_root, &k),
+            wakes: k
+                .wakes
+                .iter()
+                .map(|w| crate::application::keeper::describe_wake(&w.on))
+                .collect(),
         })
         .collect();
     let skills = skills_folder(cfg, agent)

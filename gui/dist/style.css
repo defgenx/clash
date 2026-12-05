@@ -6091,6 +6091,10 @@ button.keeper-pill.btn:hover { border-color: var(--accent); color: var(--accent)
 .keeper-hero-main { flex: 1 1 320px; min-width: 0; display: flex; flex-direction: column; gap: 6px; }
 .keeper-hero-line { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .keeper-hero-name { margin: 0; font-size: 18px; font-weight: 650; }
+.keeper-hero-about { margin: 0; font-size: 13px; line-height: 1.45; color: var(--fg); overflow-wrap: anywhere; }
+.keeper-hero-about-add { align-self: flex-start; padding: 2px 8px; border: 1px dashed color-mix(in srgb, var(--fg-dim) 55%, var(--border)); border-radius: var(--r-sm); background: none; color: var(--fg-dim); font: inherit; font-size: 12px; cursor: pointer; }
+.keeper-hero-about-add:hover { color: var(--fg); border-color: var(--accent); }
+.keeper-tile-about { font-size: 12px; line-height: 1.4; color: var(--fg-dim); display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; }
 .keeper-hero-where { font-family: var(--mono, "SF Mono", Menlo, monospace); font-size: 11px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .keeper-section-head { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; font-size: 11px; letter-spacing: 0.06em; color: var(--fg-dim); margin-bottom: 8px; }
 .keeper-section-head > span:first-child { font-weight: 600; }

@@ -1135,16 +1135,12 @@ pub struct Listing {
 pub fn cli_list(root: &Path) -> Vec<Listing> {
     store::list(root)
         .into_iter()
-        .map(|k| {
-            let charter = std::fs::read_to_string(store::home(root, &k.id).join("charter.md"))
-                .unwrap_or_default();
-            Listing {
-                about: bus::about_line(&k, &charter),
-                id: k.id,
-                name: k.name,
-                accepts: k.accepts,
-                paused: k.paused,
-            }
+        .map(|k| Listing {
+            about: store::about(root, &k),
+            id: k.id,
+            name: k.name,
+            accepts: k.accepts,
+            paused: k.paused,
         })
         .collect()
 }
@@ -1693,6 +1689,7 @@ pub fn list_views(
                 now,
             });
             KeeperView {
+                about: store::about(root, &k),
                 runs,
                 outcomes,
                 started,

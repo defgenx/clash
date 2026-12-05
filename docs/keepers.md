@@ -44,14 +44,15 @@ keeper; **⊞** opens the overview.
 
 **The overview** holds the on/off switch, the daily call limit and the sleep
 delay (presets, not free numbers), a short *how it works* strip, and a tile
-per keeper: state, what it is doing now or what its last run did, next wake,
+per keeper: state, what it is for, what it is doing now or what its last run did, next wake,
 autonomy, today's calls against its limit, and **n need you** when results
 wait for you (a click opens the keeper on them).
 
 **A keeper's page** (click its row or tile) reads top to bottom:
 
-- **The hero**: state, agent, autonomy and model, one line saying what it is
-  doing or what its last run did, **n need you** when results wait for you
+- **The hero**: state, agent, autonomy and model, what it is for (or *Say
+  what it is for…*, which opens the editor on that line, when neither it nor
+  the charter says), one line saying what it is doing or what its last run did, **n need you** when results wait for you
   (a click filters the calls to them), the folder it works in, and
   the actions: **▶ Call…** (ask it something now, or leave the text empty to
   run it as its charter says — the phone and the TUI's `c` too; pause and the
@@ -118,6 +119,10 @@ work. Its sections:
 
 - **Who it is**: **Name**, **Works in** (the folder its session starts in)
   and **What it is for** (the line other sessions read before calling it).
+  That line is also what every view shows under the keeper's name — its
+  page, its tile, its sidebar tooltip, the TUI's details and the phone. Left
+  empty, the charter's first line of prose stands in for it, as in
+  `clash keeper list`.
 - **Agent**: the agent CLIs installed on this machine; one that is not
   installed is shown, disabled.
 - **Model**: the agent's own default, the models clash knows for that agent,
@@ -785,7 +790,7 @@ but does not wake them.
 
 The [remote page](remote.md) has a **Keepers** tab, its badge counting the
 keepers waiting for you. It lists them as the desktop's tiles: state orb, what it
-is doing or how its last run went, next wake, autonomy, today's calls against
+is for, what it is doing or how its last run went, next wake, autonomy, today's calls against
 the limit. A tap opens the keeper's page as a sheet — its run panel (kept
 current while the sheet is open), what wakes it (with each wake's next time
 and skill), where its work goes, its calls with how each run went, the

@@ -169,6 +169,17 @@ pub fn save_state(root: &Path, id: &str, state: &KeeperState) -> std::io::Result
     write_json(&home(root, id).join(STATE), state)
 }
 
+/// What a keeper is for, in a line (`keeper_bus::about_line`); the charter
+/// is read only when its `about` is empty.
+pub fn about(root: &Path, k: &Keeper) -> String {
+    let charter = if k.about.is_empty() {
+        std::fs::read_to_string(home(root, &k.id).join(CHARTER)).unwrap_or_default()
+    } else {
+        String::new()
+    };
+    crate::application::keeper_bus::about_line(k, &charter)
+}
+
 /// A short hash of `charter.md`, named in every call so the keeper notices
 /// an edit. Empty when there is no charter.
 pub fn charter_stamp(root: &Path, id: &str) -> String {
@@ -743,6 +754,26 @@ mod tests {
         let refused = start_refusals(root, "ci");
         assert_eq!(refused.len(), 1);
         assert_eq!(refused["api-1"], "over today's limit");
+    }
+
+    #[test]
+    fn what_a_keeper_is_for_is_its_line_else_its_charters() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        let mut k = Keeper {
+            id: "ci".into(),
+            name: "CI".into(),
+            ..Default::default()
+        };
+        save(root, &k).unwrap();
+        std::fs::write(
+            home(root, "ci").join(CHARTER),
+            "# CI\n\nWatches the build.\n",
+        )
+        .unwrap();
+        assert_eq!(about(root, &k), "Watches the build.");
+        k.about = "Says why CI broke".into();
+        assert_eq!(about(root, &k), "Says why CI broke");
     }
 
     #[test]

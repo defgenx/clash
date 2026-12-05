@@ -8134,7 +8134,7 @@ function renderKeepersList() {
   for (const l of lines) {
     const row = document.createElement("div");
     row.className = "keeper-side-row" + (state.activeTab === `view:keeper:${l.id}` ? " active" : "");
-    row.title = `${l.name} — ${l.state.label}`;
+    row.title = `${l.name} — ${l.state.label}${l.about ? `\n${l.about}` : ""}`;
     const orb = document.createElement("span");
     orb.className = `keeper-orb ${l.orb}`;
     row.appendChild(orb);
@@ -8365,6 +8365,11 @@ function keeperTile(view, card, settings, now) {
   agent.title = badge.title;
   top.appendChild(agent);
   tile.appendChild(top);
+  if (card.about) {
+    const about = keeperEl("div", "keeper-tile-about", card.about);
+    about.title = card.about;
+    tile.appendChild(about);
+  }
   if (card.run) {
     const r = card.run;
     const doing = keeperEl("div", `keeper-tile-run ${r.status}`);
@@ -8558,6 +8563,14 @@ function keeperHero(view, card, settings) {
   pill.onclick = () => editKeeperFlow(view, { focus: "harness" });
   line.appendChild(pill);
   main.appendChild(line);
+  if (card.about) main.appendChild(keeperEl("p", "keeper-hero-about", card.about));
+  else {
+    const say = keeperEl("button", "keeper-hero-about-add", "Say what it is for…");
+    say.type = "button";
+    say.title = "One line other sessions read before calling it, shown here and on its tile";
+    say.onclick = () => editKeeperFlow(view, { focus: "about" });
+    main.appendChild(say);
+  }
   // Painted on its own (paintKeeperHeadline).
   hero._now = keeperEl("div", "keeper-hero-now");
   main.appendChild(hero._now);
@@ -9963,7 +9976,7 @@ async function editKeeperFlow(view, opts = {}) {
         d.fail(`${e}`);
       }
     });
-  const focus = opts.focus === "harness" ? autoSlot.querySelector(".keeper-seg-btn.on") : opts.focus === "bus" ? accepts.querySelector("button") : name;
+  const focus = opts.focus === "harness" ? autoSlot.querySelector(".keeper-seg-btn.on") : opts.focus === "bus" ? accepts.querySelector("button") : opts.focus === "about" ? about : name;
   if (opts.focus === "bus") setTimeout(() => busWrap.scrollIntoView({ block: "start" }), 0);
   setTimeout(() => focus && focus.focus(), 0);
 }

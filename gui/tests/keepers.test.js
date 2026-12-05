@@ -29,6 +29,13 @@ test("a keeper's state reads its session and its calls", () => {
   assert.equal(k.keeperState(view(), row("Thinking"), true).id, "working");
 });
 
+test("a keeper says what it is for, on its card and its sidebar row", () => {
+  const v = { ...view({ about: "" }), about: "Says why CI broke on my PRs" };
+  assert.equal(k.keeperCard(v, [], { enabled: true }, 0).about, "Says why CI broke on my PRs");
+  assert.equal(k.keeperSidebarLine(v, [], { enabled: true }, 0).about, "Says why CI broke on my PRs");
+  assert.equal(k.keeperCard(view(), [], { enabled: true }, 0).about, "");
+});
+
 test("the running row wins over a stale one", () => {
   const rows = [{ id: "old", keeper: "ci", is_running: false }, { id: "new", keeper: "ci", is_running: true }, { id: "x" }];
   assert.equal(k.keeperRow(rows, "ci").id, "new");

@@ -534,6 +534,8 @@
     return {
       id: k.id,
       name: k.name,
+      // What it is for: its own line, else its charter's first (keeper_bus::about_line).
+      about: view.about || "",
       agent: k.agent || "claude",
       cwd: k.cwd,
       home: view.home,
@@ -941,6 +943,7 @@
     return {
       id: card.id,
       name: card.name,
+      about: card.about,
       state: card.state,
       orb: keeperOrb(card.state),
       sub: bits.join(" · ") || card.state.label,
