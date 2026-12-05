@@ -287,7 +287,9 @@ Every browser tab shares one **persistent** store (a named WebKit data store,
 `browser_signins::STORE`), so a site you sign in to in clash stays signed in
 across launches. *Settings → General → Sign-ins in clash's browser* can also
 bring in the sign-ins of **your default browser** — Chrome, Brave, Edge, Arc,
-Vivaldi or Chromium (Safari's and Firefox's are not readable):
+Vivaldi or Chromium (Safari's and Firefox's are not readable). Both are macOS
+only: elsewhere the setting is disabled and says so, and the store is the
+webview's default:
 
 - **Off** (default): only the sign-ins you make in clash.
 - **From my browser, at each launch**: the first browser tab of a launch opens

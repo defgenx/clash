@@ -24,6 +24,12 @@ cargo clippy               # Run linter
 
 CI runs `cargo fmt --check` and `cargo clippy` — pushes will fail if either has issues.
 
+clash ships for macOS **and Linux**, and CI runs on Linux, where everything behind
+`cfg(target_os = "macos")` compiles out — a constant or import used only there is
+dead code to Linux clippy, invisible on a Mac. Before pushing a change that touches
+platform code, run `scripts/linux-check.sh` (CI's checks in a Linux container via
+Docker). A feature that cannot work on Linux must say so there, not fail silently.
+
 ## Documentation Rules
 
 Every change **must** keep documentation in sync:

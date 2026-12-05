@@ -26079,7 +26079,10 @@ bindChoiceSetting("set-browser-signins", "browserSignins");
 async function syncBrowserSigninsUi() {
   try {
     const info = await invoke("browser_signins_info");
-    $("set-browser-signins-from").textContent = info.browser
+    $("set-browser-signins").disabled = !info.supported;
+    $("set-browser-signins-from").textContent = !info.supported
+      ? "Bringing in sign-ins works on macOS only."
+      : info.browser
       ? `From ${info.browser}, your default browser${info.lastImport ? ` · last brought in ${wfAgo(info.lastImport * 1000)}` : ""}.`
       : "Your default browser is not one clash can read sign-ins from (Chrome, Brave, Edge, Arc, Vivaldi or Chromium).";
     $("set-browser-signins-now").disabled = !info.browser;

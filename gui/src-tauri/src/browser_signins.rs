@@ -12,6 +12,8 @@ use tauri::webview::cookie::{self, time::OffsetDateTime, Cookie, SameSite};
 
 /// The data store every browser tab shares. A named store persists on its
 /// own (macOS 14+), where the default store had stopped keeping cookies.
+const SUPPORTED: bool = cfg!(target_os = "macos");
+
 #[cfg(target_os = "macos")]
 pub(crate) const STORE: [u8; 16] = *b"clash.browser.v1";
 
@@ -50,6 +52,8 @@ fn now() -> i64 {
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct SigninsInfo {
+    /// Reading a browser's sign-ins needs macOS (its Keychain and a named data store).
+    supported: bool,
     /// The default browser's name, when clash can read it.
     browser: Option<&'static str>,
     last_import: i64,
@@ -58,11 +62,16 @@ pub(crate) struct SigninsInfo {
 #[tauri::command]
 pub(crate) async fn browser_signins_info() -> SigninsInfo {
     tauri::async_runtime::spawn_blocking(|| SigninsInfo {
-        browser: signins::default_browser().map(|b| b.label),
+        supported: SUPPORTED,
+        browser: SUPPORTED
+            .then(signins::default_browser)
+            .flatten()
+            .map(|b| b.label),
         last_import: last_import(),
     })
     .await
     .unwrap_or(SigninsInfo {
+        supported: SUPPORTED,
         browser: None,
         last_import: 0,
     })
@@ -138,13 +147,16 @@ pub(crate) async fn import_into(wv: &tauri::Webview, full: bool) -> Result<Impor
 
 /// Whether the first tab of this launch should bring the sign-ins in first.
 pub(crate) fn due(auto: bool) -> bool {
-    auto && !IMPORTED.load(Ordering::SeqCst)
+    SUPPORTED && auto && !IMPORTED.load(Ordering::SeqCst)
 }
 
 /// *Import now*: everything, through an open browser tab — or a hidden
 /// one made for it when none is open (every tab shares the store).
 #[tauri::command]
 pub(crate) async fn browser_import_signins(app: tauri::AppHandle) -> Result<Imported, String> {
+    if !SUPPORTED {
+        return Err("bringing in sign-ins works on macOS only".into());
+    }
     if let Some(wv) = crate::any_browser_tab(&app) {
         return import_into(&wv, true).await;
     }
