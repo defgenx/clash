@@ -595,13 +595,154 @@ pub const MAX_WATCH_SECS: u64 = 15;
 /// A fingerprint of what a screen shows — its coloured cells (`ansi`) and its
 /// cursor — so a watching device is answered only when the screen changed.
 pub fn screen_hash(ansi: &str, cursor: (u16, u16), cursor_hidden: bool) -> String {
-    let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
     let tail = format!("{}:{}:{}", cursor.0, cursor.1, cursor_hidden);
-    for b in ansi.bytes().chain(tail.bytes()) {
-        hash ^= u64::from(b);
+    fnv_hex([ansi.as_bytes(), tail.as_bytes()])
+}
+
+/// FNV-1a over `parts`, as 16 hex digits: a watch's fingerprint.
+fn fnv_hex<'a>(parts: impl IntoIterator<Item = &'a [u8]>) -> String {
+    let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+    for b in parts.into_iter().flatten() {
+        hash ^= u64::from(*b);
         hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
     }
     format!("{hash:016x}")
+}
+
+/// A fingerprint of what `/api/state` serves, so a watching device is
+/// answered only when something it shows changed. `status` is left out: it
+/// carries the clock (`now`) and is derived from the lists anyway.
+pub fn state_hash(state: &serde_json::Value) -> String {
+    let mut parts: Vec<Vec<u8>> = Vec::new();
+    if let Some(map) = state.as_object() {
+        for (k, v) in map.iter().filter(|(k, _)| k.as_str() != "status") {
+            parts.push(k.as_bytes().to_vec());
+            parts.push(v.to_string().into_bytes());
+        }
+    }
+    fnv_hex(parts.iter().map(Vec::as_slice))
+}
+
+/// How often a held `/api/state` watch re-reads the caches it serves.
+pub const STATE_WATCH_TICK_MS: u64 = 300;
+
+/// The bytes `/input` writes: the text as typed, or — `submit` — the text as
+/// a message, sent the way a queued follow-up is (a bracketed paste, then
+/// Enter, control bytes stripped). `None` for a message with nothing in it.
+pub fn typed_input(text: &str, submit: bool) -> Option<Vec<u8>> {
+    use crate::application::prompt_queue;
+    if !submit {
+        return (!text.is_empty()).then(|| text.as_bytes().to_vec());
+    }
+    (!prompt_queue::sanitize(text).is_empty()).then(|| prompt_queue::pty_paste(text))
+}
+
+/// A device that called within this long is watching: the server keeps the
+/// lists it serves fresh while one is (`heartbeat_due`).
+pub const DEVICE_ACTIVE_MS: i64 = 45_000;
+
+/// Should the server rebuild a list a device reads? Only while a device is
+/// watching and only when the desktop's own refresh has gone quiet for
+/// `stale_ms` — a hidden or locked Mac's webview stops polling, and a phone
+/// would otherwise read the list as it was when the Mac was left.
+pub fn heartbeat_due(now: i64, device_at: i64, refreshed_at: i64, stale_ms: i64) -> bool {
+    device_at > 0 && now - device_at < DEVICE_ACTIVE_MS && now - refreshed_at >= stale_ms
+}
+
+/// Held `/api/state` watches at once, across every device.
+pub const MAX_STATE_WATCHES: usize = 16;
+
+/// `text` cut to `max` characters.
+fn clip(text: &str, max: usize) -> String {
+    text.chars().take(max).collect()
+}
+
+/// A team preset as a device lists it: what the start form shows, never the
+/// role bodies, gates or tool lists.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TeamCard {
+    pub id: String,
+    pub name: String,
+    pub about: String,
+    /// The start's default folder (may be empty).
+    pub project: String,
+    /// The teammates' role names; the lead is one session more.
+    pub roles: Vec<String>,
+    pub prompts: Vec<TeamCardPrompt>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct TeamCardPrompt {
+    pub id: String,
+    pub label: String,
+    pub text: String,
+}
+
+pub fn team_card(p: &crate::application::teams::TeamPreset) -> TeamCard {
+    TeamCard {
+        id: p.id.clone(),
+        name: if p.name.is_empty() {
+            p.id.clone()
+        } else {
+            p.name.clone()
+        },
+        about: clip(&p.about, 600),
+        project: p.project.clone(),
+        roles: p.roles.iter().map(|r| r.name.clone()).collect(),
+        prompts: p
+            .prompts
+            .iter()
+            .map(|x| TeamCardPrompt {
+                id: x.id.clone(),
+                label: if x.label.is_empty() {
+                    x.id.clone()
+                } else {
+                    x.label.clone()
+                },
+                text: x.text.clone(),
+            })
+            .collect(),
+    }
+}
+
+/// The longest prompt a device may hand a team's lead.
+pub const MAX_TEAM_PROMPT: usize = 8000;
+const MAX_FOLDER: usize = 1024;
+
+/// A team start a device asked for, checked: which of the preset's prompts,
+/// the text replacing it, and the folder (`None` = the preset's project).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TeamStart {
+    pub prompt_id: Option<String>,
+    pub text: Option<String>,
+    pub cwd: Option<String>,
+}
+
+/// Read a team start's fields. Blank ones are left out; the folder must be an
+/// absolute path, and nothing may be longer than its form field.
+pub fn team_start(
+    prompt_id: Option<&str>,
+    text: Option<&str>,
+    cwd: Option<&str>,
+) -> Result<TeamStart, String> {
+    let prompt_id = prompt_id.map(str::trim).filter(|s| !s.is_empty());
+    let text = text.filter(|t| !t.trim().is_empty());
+    let cwd = cwd.map(str::trim).filter(|s| !s.is_empty());
+    if prompt_id.is_some_and(|p| p.len() > 100) {
+        return Err("no such prompt".into());
+    }
+    if text.is_some_and(|t| t.chars().count() > MAX_TEAM_PROMPT) {
+        return Err(format!("a prompt of at most {MAX_TEAM_PROMPT} characters"));
+    }
+    if cwd.is_some_and(|c| !c.starts_with('/') || c.len() > MAX_FOLDER || c.contains('\0')) {
+        return Err("the folder must be an absolute path on that machine".into());
+    }
+    Ok(TeamStart {
+        prompt_id: prompt_id.map(str::to_string),
+        text: text.map(str::to_string),
+        cwd: cwd.map(str::to_string),
+    })
 }
 
 /// `?after=<hash>&wait=<secs>` of a screen watch: the hash the device shows
@@ -925,6 +1066,111 @@ mod device_tests {
         assert_ne!(a, screen_hash("abd", (1, 2), false));
         assert_ne!(a, screen_hash("abc", (1, 3), false));
         assert_ne!(a, screen_hash("abc", (1, 2), true));
+    }
+
+    #[test]
+    fn a_state_fingerprint_ignores_the_clock() {
+        let a = serde_json::json!({ "status": { "now": 1 }, "sessions": [{ "id": "a" }] });
+        let b = serde_json::json!({ "status": { "now": 2 }, "sessions": [{ "id": "a" }] });
+        let c = serde_json::json!({ "status": { "now": 2 }, "sessions": [{ "id": "b" }] });
+        assert_eq!(state_hash(&a), state_hash(&b));
+        assert_ne!(state_hash(&b), state_hash(&c));
+        assert_eq!(state_hash(&a).len(), 16);
+    }
+
+    #[test]
+    fn a_message_is_sent_as_a_paste_then_enter() {
+        assert_eq!(typed_input("ls", false), Some(b"ls".to_vec()));
+        assert_eq!(typed_input("", false), None);
+        assert_eq!(
+            typed_input(" fix it\nplease ", true),
+            Some(b"\x1b[200~fix it\nplease\x1b[201~\r".to_vec())
+        );
+        // An escape in the text never ends the paste early.
+        assert_eq!(
+            typed_input("a\x1b[201~b", true),
+            Some(b"\x1b[200~a[201~b\x1b[201~\r".to_vec())
+        );
+        assert_eq!(typed_input("  \x07 ", true), None);
+    }
+
+    #[test]
+    fn the_server_refreshes_only_for_a_watching_device() {
+        // Nobody has called: never.
+        assert!(!heartbeat_due(100_000, 0, 0, 2_500));
+        // A device called a moment ago and the list is stale: now.
+        assert!(heartbeat_due(100_000, 99_000, 97_000, 2_500));
+        // Fresh enough: not yet.
+        assert!(!heartbeat_due(100_000, 99_000, 98_000, 2_500));
+        // The device went quiet: the desktop's own refresh is enough.
+        assert!(!heartbeat_due(
+            100_000,
+            100_000 - DEVICE_ACTIVE_MS,
+            0,
+            2_500
+        ));
+    }
+
+    #[test]
+    fn a_team_card_carries_the_start_form_and_nothing_else() {
+        use crate::application::teams::{Role, TeamPreset, TeamPrompt};
+        let p = TeamPreset {
+            id: "review".into(),
+            about: "x".repeat(700),
+            project: "/code/app".into(),
+            roles: vec![
+                Role {
+                    name: "core".into(),
+                    instructions: "secret instructions".into(),
+                    ..Default::default()
+                },
+                Role {
+                    name: "docs".into(),
+                    ..Default::default()
+                },
+            ],
+            prompts: vec![TeamPrompt {
+                id: "p1".into(),
+                label: String::new(),
+                text: "Review the branch".into(),
+            }],
+            gate: [("core".to_string(), "cargo test".to_string())].into(),
+            ..Default::default()
+        };
+        let card = team_card(&p);
+        assert_eq!(card.name, "review", "an unnamed preset shows its id");
+        assert_eq!(card.roles, ["core", "docs"]);
+        assert_eq!(card.about.chars().count(), 600);
+        assert_eq!(card.prompts[0].label, "p1");
+        let json = serde_json::to_string(&card).unwrap();
+        assert!(
+            !json.contains("secret") && !json.contains("cargo test"),
+            "{json}"
+        );
+    }
+
+    #[test]
+    fn a_team_start_is_checked_before_anything_runs() {
+        let ok = team_start(Some(" p1 "), Some("  "), Some(" /code/app ")).unwrap();
+        assert_eq!(
+            ok,
+            TeamStart {
+                prompt_id: Some("p1".into()),
+                text: None,
+                cwd: Some("/code/app".into()),
+            }
+        );
+        assert_eq!(
+            team_start(None, Some("do it"), None)
+                .unwrap()
+                .text
+                .as_deref(),
+            Some("do it")
+        );
+        assert!(team_start(None, None, Some("code/app")).is_err());
+        assert!(team_start(None, None, Some("~/code")).is_err());
+        assert!(team_start(None, Some(&"x".repeat(MAX_TEAM_PROMPT + 1)), None).is_err());
+        assert!(team_start(Some(&"p".repeat(101)), None, None).is_err());
     }
 
     #[test]

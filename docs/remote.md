@@ -80,8 +80,40 @@ session. Switching on the phone never changes the desktop's own workspace.
 
 **Workflows** lists the open items, the ones parked on you first.
 
-Polls run every 5 s; the machine pill's dot is the connection (connected /
-reconnecting / lost).
+### Layout: a phone and a tablet
+
+The page is two panes: a **list** (the tab) and **what is open from it** (a
+session or a workflow item). On a phone the open pane slides over the list
+like a pushed screen; **‹** or a swipe from the left edge goes back, and the
+list keeps its scroll and its search. From 900 px (an iPad in either
+orientation, a desktop window) the tab bar becomes a rail on the left and the
+two panes sit side by side, so a tab changes the list and leaves the open
+session where it is; with nothing open the right pane says so.
+
+The whole page follows `window.visualViewport`: with the phone keyboard up
+it is exactly the part above the keyboard, so the composer sits on the
+keyboard and nothing is pushed off screen. Safe areas are padded, targets
+are at least 44 px, and `prefers-reduced-motion` turns the transitions off.
+A poll never moves what you are touching: a repaint waits while a finger is
+down or a list still glides, and each part of a view is rebuilt only when
+what it shows changed, so a search field keeps its focus.
+
+### Live status
+
+The lists are **streamed, not polled**: each `GET /api/state` names the
+state the page already shows (`?after=<hash>`) and the machine answers as
+soon as it differs (checked every 300 ms, held up to 12 s), so a status
+flips on the phone when it flips on the Mac. The machine keeps its own lists
+fresh while a device is listening: a heartbeat re-runs the desktop's session
+and workflow refresh while a paired device called in the last 45 s, so the
+phone is right even with the desktop window in the background. An older clash
+(no `hash` in its answer) is polled every 5 s instead.
+
+The machine pill's dot is the connection (connected / reconnecting / lost).
+While the machine does not answer, a line under the top bar says so on every
+screen, with how old what you see is (*Reconnecting to studio… Showing what
+it said 2 min ago.*). Coming back to the page, or back on a network, restarts
+every held request at once.
 
 ## Answering a session from your phone
 
@@ -89,34 +121,46 @@ Turn on **Settings → Remote access → Allow actions from paired devices**
 (`remote.actions`, off by default). Then, on the phone page, tap a session in
 the inbox or the Sessions tab:
 
+- **A status line**: the session's state, agent and branch, and **Live**
+  while the screen stream answers (*Connecting…* otherwise). **⋯** opens the
+  session's sheet: its folder, how the screen is shown, and its actions.
 - **Its screen, live**, drawn by the desktop's terminal (xterm) with your
-  terminal palette and font, filling the screen with its latest line at the
-  bottom. Each request names the screen the phone already shows and the Mac
-  answers as soon as it changes (checked every 150 ms, held up to 12 s), so
-  output appears as it comes. **Sized to be read**: the screen is fitted to
-  the columns actually in use, not the desktop's whole width. Claude Code's
-  prompt box and rules span every column and don't count, and the fit only
-  widens as more columns fill, so the text never changes size as output
-  streams. It never draws glyphs smaller than 7.5 px, nor more than 1.6×
-  the desktop's size. Anything past the phone's width pans sideways.
-  **Pinch** to zoom (from the whole grid, never below 4 px glyphs, up to 3×),
-  keeping what is under your fingers in place. **Double-tap** or press ⤢/⤡ to
-  switch between the fit and the desktop's size. The zoom is remembered on
-  this device; the page itself never zooms over the terminal.
-- **A dock at the bottom**, within thumb reach — and riding on top of the
-  phone keyboard while it is open:
+  terminal palette and font, filling the pane with its latest line at the
+  bottom — it stays there when the dock grows or the keyboard opens. Each
+  request names the screen the phone already shows and the Mac answers as
+  soon as it changes (checked every 60 ms, held up to 12 s), so output
+  appears as it comes. **Sized to be read**: the session is laid out for the
+  device ([Fit to the phone](#fit-to-the-phone)) and the text is fitted to
+  the columns actually in use. Claude Code's prompt box and rules span every
+  column and don't count, and the fit only widens as more columns fill, so
+  the text never changes size as output streams. It never draws glyphs
+  smaller than 7.5 px, nor more than 1.6× the desktop's size. **Pinch** to
+  zoom (from the whole grid, never below 4 px glyphs, up to 3×), keeping what
+  is under your fingers in place; **double-tap** switches between the fit and
+  the desktop's size. The zoom is remembered on this device; the page itself
+  never zooms over the terminal. The screen only shows: a tap on it never
+  raises the keyboard.
+- **The next one that needs you**: while another session is blocked on a
+  prompt, a line above the screen names it (*◆ api tests is asking · 1 more*)
+  and one tap opens it — no trip back to the list.
+- **A dock at the bottom**, within thumb reach, in the page's flow — it never
+  covers the screen, and it rides on the phone keyboard while that is open:
   - **The prompt on screen**, when there is one — a permission dialog, a
     numbered question — as a sheet of big buttons, one per option (`1 Yes`,
     `2 Yes, and don't ask again…`, `3 No…`), under the question. The phone
-    vibrates when a prompt appears.
+    vibrates when a prompt appears. With the keyboard up the sheet folds to
+    one row of numbered answers, so the screen and the composer keep the room.
   - **A key strip**: ↑ ↓ ⇧⇥ to move a selection, ⏎ Enter, Esc, ⌃C. A key
     keeps the keyboard up while you type, so Esc or an arrow never closes it.
-  - **✎ Follow-up**: a message queued exactly like the desktop's *Queue
-    follow-up…* — delivered when the session is next idle at its prompt, never
-    typed into a turn in flight.
-- **Stash** stops it and keeps it resumable.
+  - **The composer**: a native text box and a button. With typing off it
+    queues a **follow-up** exactly like the desktop's *Queue follow-up…* —
+    delivered when the session is next idle at its prompt, never typed into a
+    turn in flight — and says so.
+  - **What the last send became**, in one line above the composer: *Sending…*,
+    *Sent ✓*, or *Not sent —* and why. A message that did not go stays in the
+    box; the button is locked while one is in flight, so nothing is sent twice.
 
-Anything that answers, interrupts or stops (an option, Enter, Esc, ⌃C, Stash)
+Anything that answers, interrupts or stops (an option, Enter, Esc, ⌃C)
 takes **a second tap** within 3 seconds: the first one arms the button and says
 *Tap again*. Moving the selection goes at once.
 
@@ -126,24 +170,38 @@ With actions on, the phone runs sessions as the desktop does:
 
 - **▶ Start** on a stashed session resumes its latest conversation
   in its folder, through the same code as opening it on the desktop.
-- **⟳ Reload** restarts it on the newest agent binary (the desktop's ⟳).
+- **⟳ Reload** (in the ⋯ sheet) restarts it on the newest agent binary (the
+  desktop's ⟳), and **⏸ Stash** stops it and keeps it resumable. Where the
+  desktop asks first — a turn in flight on a reload, a lead whose teammates
+  would stop — the button takes a second tap and says why.
 - **✕ Remove** stops it and removes it from the list (a second tap).
 - **＋ New** (the last tab) starts one: a folder (the folders your sessions
   use are offered first, or type any folder on that machine), a name, and
   the agent (Claude Code, OMP or Hermes).
+- **＋ New → A team**, when [agent teams](teams.md) are on over there
+  (`teams.enabled`): pick a preset, see its roles, choose one of its first
+  prompts (or edit the text), a folder (the preset's project first), and
+  read what it costs — *3 teammates and the lead: each is a full Claude Code
+  session, so this costs about 4× one session* — before **▶ Start the team**.
+  It runs the desktop's own *Start a team* and opens the lead. Presets are
+  made on the desktop.
+
+Every start says it is starting, locks its button until the machine answers,
+and shows a refusal under the form.
 
 ### Typing into a session
 
 Turn on **Let paired devices type into sessions** too (`remote.control`, off
 by default, asks to confirm) and the phone is a keyboard on that session:
 
-- **Tap the terminal** (*⌨ Tap to type*) and type: every key goes straight to the session,
-  batched a few at a time and in order, as at the desktop's keyboard. That is
-  the only way to type into it — there is no separate text box that types
-  for you (the follow-up box queues; it never types into a turn).
-- **The key bar carries only what a phone keyboard lacks**: Esc, ⇥, ⇧⇥,
-  ↑ ↓ ← →, ⌃C, ⌃D, ⌃L — none of them waits for a second tap, since you are
-  typing anyway. ⏎ and ⌫ are the keyboard's own.
+- **The composer sends now**: type in the text box and press Send (or Enter;
+  Shift+Enter is a new line). The text goes to the session as one bracketed
+  paste followed by Enter (`{ text, submit: true }`), so dictation,
+  autocorrect and emoji arrive as you see them. An empty composer's button
+  is ⏎: it presses Enter.
+- **The key bar adds what a message can't say**: Esc, ↑ ↓, ⏎, ⇥, ⇧⇥, ← →, ⌫,
+  ⌃C, ⌃D, ⌃L — none of them waits for a second tap, and neither do a
+  prompt's answers.
 
 The desktop's Machines view does the same for a paired clash that allows it.
 
@@ -161,8 +219,9 @@ included — for the phone, at a readable size. A tablet gets its own width
 the same way.
 
 The desktop gets its size back as soon as you leave the session on the phone,
-put the page in the background, or tap **⇔** (which keeps the desktop's size
-for this device, remembered) — and whenever you use that terminal on the
+put the page in the background, or switch off **Lay it out for this device**
+in the session's ⋯ sheet (which keeps the desktop's size for this device,
+remembered) — and whenever you use that terminal on the
 desktop: a click into it or a key resizes it back first. Meanwhile the
 desktop's terminal shows the session laid out for the phone. clash keeps the
 desktop's last size per session to give back (`GuiState.desktop_size` /
@@ -475,11 +534,13 @@ the reason.
 | `POST /api/pair` | none — the code | `{ "code": "424242", "name": "iPhone", "device": "<page id>" }` → `{ token, name, host }`; a wrong code is 403 (`wrong code — N tries left`), no open window 410, a full device list 409 (`remote.max_devices`), a blocked device 429 (the third wrong code in a row included) |
 | `GET /api/appearance` | token | the look the desktop last pushed: `{ theme, light, vars, terminal }` (`{}` before the first) |
 | `GET /api/status` | token | `{ app: "clash", hostname, version, pid, startedAt, now, sessionsRunning, needsYou }` |
-| `GET /api/state` | token | `{ status, sessions, workflows, workspaces, allow }`: the lists the GUI last built, and its workspaces' names and owned session ids (`{ list, active }`, nothing else of gui-state.json) |
+| `GET /api/state` | token | `{ status, sessions, workflows, workspaces, allow, hash }`: the lists the GUI last built, its workspaces' names and owned session ids (`{ list, active }`, nothing else of gui-state.json), what this device may do (`allow: { actions, control, teams }`) and the state's fingerprint. With `?after=<hash>&wait=<s>` the answer is held until the state differs from that one, up to `wait` seconds (10 by default, 15 at most); past 16 held watches, 429 |
 | `GET /api/sessions/{id}/screen` | token + actions | `{ lines, prompt, view, hash }`: the visible rows; `{ question, choices: [{ key, label }] }` when a numbered prompt is on screen (else `null`); `view`, the screen with its colours (`{ ansi, cols, rows, cursor, cursor_hidden }`, `ansi` = base64 of bytes that redraw it); and `hash`, its fingerprint. With `?after=<hash>&wait=<s>` the answer is held until the screen differs from that one, up to `wait` seconds (10 by default, 15 at most); past 16 held watches, 429 |
 | `POST /api/sessions` | token + actions | `{ "cwd": "/path", "name": "…", "agent": "claude" }` → `{ id }`: a new session there; not a folder is 400 |
 | `POST /api/sessions/{id}/start` · `/reload` · `/kill` | token + actions | 204: start a stashed session (resume), restart it on the newest binary, stop and remove it (the route keeps its name) |
-| `POST /api/sessions/{id}/input` | token + actions + control | `{ "text": "ls\r" }` → 204: typed as is; empty or over 16 KB is 400, typing off is 403 |
+| `POST /api/sessions/{id}/input` | token + actions + control | `{ "text": "ls\r" }` → 204: typed as is; `{ "text": "…", "submit": true }` sends it as one bracketed paste followed by Enter (control bytes stripped); empty or over 16 KB is 400, typing off is 403 |
+| `GET /api/teams` | token | `{ enabled, presets: [{ id, name, about, project, roles, prompts: [{ id, label, text }] }] }`: the team presets, as a start form needs them (no role bodies, gates or tools); `presets` is empty while teams are off |
+| `POST /api/teams/{id}/start` | token + actions | `{ "promptId": "…", "text": "…", "cwd": "/path" }` (all optional; `text` replaces the prompt's own, `cwd` the preset's project) → `{ id }`, the lead's session; 400 with the reason for a prompt over 8000 characters, a folder that is not an absolute path, or whatever the desktop's *Start a team* refuses (no such preset, teams off, not a folder) |
 | `POST /api/sessions/{id}/keys` | token + actions | `{ "key": "1" }` → 204; an unknown key is 400 |
 | `POST /api/sessions/{id}/fit` | token + actions | `{ "cols": 47, "rows": 34 }` → 204: size the session for the phone (outside 30–300 × 8–200 is 400); `{ "release": true }` gives the desktop its size back |
 | `POST /api/sessions/{id}/followup` | token + actions | `{ "text": "…" }` → `{ queued }` |
@@ -509,8 +570,11 @@ the GUI's own refresh.
   check, bearer parsing, bind parsing, the pairing window and its codes
   (`open_pairing`, `try_code`), the address a device opens (`page_url`,
   `parse_origin`), the device and peer lists,
-  `InstanceStatus`, `needs_you`, the named keys `key_bytes`, and
-  `screen_prompt`, which finds a numbered prompt's options on a screen).
+  `InstanceStatus`, `needs_you`, the named keys `key_bytes`,
+  `screen_prompt`, which finds a numbered prompt's options on a screen, the
+  state fingerprint and heartbeat rule (`state_hash`, `heartbeat_due`), a
+  composer message's bytes (`typed_input`), and what a device may read of a
+  team preset and send to start one (`team_card`, `team_start`)).
 - The daemon's `Screen` request (`daemon/protocol.rs`, answered from the
   session's vt100 mirror): the screen as text, and as `ScreenView` (the same
   screen with its colours).
@@ -530,8 +594,11 @@ the GUI's own refresh.
   tested in `gui/tests/remote_wf.test.js` against the Rust rules.
 - `gui/dist/remote-model.js`: the client model shared by the Machines view and
   the remote page, including the session view's buttons and the second-tap
-  rule (`choiceButtons`, `KEY_BAR`, `tapButton`), and the phone's look
-  helpers (`lookVars`, `fitScale`, `sessionSections`).
+  rule (`choiceButtons`, `KEY_BAR`, `tapButton`), what the page says about
+  the connection and the next session asking (`connectionBanner`,
+  `nextNeedingYou`), the team start form (`teamCards`, `teamStartBody`,
+  `teamCostLine`), and the phone's look helpers (`lookVars`, `termScale`,
+  `sessionSections`).
 - `gui/dist/status-info.js`: the status vocabulary both the desktop and the
   page use.
 - `pushRemoteAppearance` in `gui/dist/app.js`: what the desktop pushes.

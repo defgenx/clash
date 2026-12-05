@@ -120,11 +120,8 @@
     polls.set(machine.url, recordPoll(polls.get(machine.url), result, Date.now()));
   }
 
-  async function pollSelected() {
-    const m = current();
-    if (!m) return;
-    const [r, look] = await Promise.all([call(m, "/api/state"), call(m, "/api/appearance")]);
-    if (look.ok) applyLook(look.body);
+  /// Fold one `/api/state` answer of machine `m` into what the page shows.
+  function applyState(m, r) {
     if (!r.ok) {
       polls.set(m.url, recordPoll(polls.get(m.url), r, Date.now()));
       return;
@@ -136,15 +133,65 @@
       workflows: Array.isArray(r.body.workflows) ? r.body.workflows : [],
       workspaces: r.body.workspaces || null,
       allow: r.body.allow || { actions: false, control: false },
+      hash: typeof r.body.hash === "string" && /^[0-9a-f]{1,32}$/.test(r.body.hash) ? r.body.hash : "",
       at: Date.now(),
     };
   }
 
+  async function pollSelected() {
+    const m = current();
+    if (!m) return;
+    const [r, look] = await Promise.all([call(m, "/api/state"), call(m, "/api/appearance")]);
+    if (look.ok) applyLook(look.body);
+    if (m.url === selected) applyState(m, r);
+  }
+
+  /// The selected machine's lists, live: each request names the state shown
+  /// and the machine answers as soon as it changes, so a status flips on the
+  /// phone when it flips on the Mac. One loop; `watchState()` restarts it.
+  let stateSeq = 0;
+  function watchState() {
+    stateSeq += 1;
+    stateLoop(stateSeq);
+  }
+  async function stateLoop(seq) {
+    while (seq === stateSeq) {
+      const m = current();
+      if (!m || document.visibilityState !== "visible") {
+        await sleep(1000);
+        continue;
+      }
+      const held = data && data.url === m.url && data.hash;
+      const r = await call(m, `/api/state${held ? `?after=${data.hash}&wait=12` : ""}`, undefined, held ? 16000 : 6000);
+      if (seq !== stateSeq) return;
+      if (m.url !== selected) continue;
+      const before = data && data.hash;
+      applyState(m, r);
+      if (!r.ok || !data || data.hash !== before || !held) render();
+      // An older clash answers at once and without a hash: poll it instead.
+      if (!r.ok) await sleep(2000);
+      else if (!data.hash) await sleep(REMOTE_POLL_MS);
+    }
+  }
+
+  /// The other machines' status and the selected one's look, every few
+  /// seconds; `tick()` is also the "refresh now" after an action.
   async function tick() {
     await Promise.all(machines.filter((m) => m.url !== selected).map(pollOne));
     await pollSelected();
-    if (view.kind === "keepers") await pollKeepers();
+    if (tab === "keepers") await pollKeepers();
     render();
+  }
+  async function lookTick() {
+    const m = current();
+    await Promise.all(machines.filter((x) => x.url !== selected).map(pollOne));
+    if (m) {
+      const look = await call(m, "/api/appearance");
+      if (look.ok && m.url === selected) applyLook(look.body);
+    }
+    if (tab === "keepers") await pollKeepers();
+    renderDrawer();
+    renderView(false);
   }
 
   // ── The Mac's look ──────────────────────────────────────────────────
@@ -163,7 +210,7 @@
     termLook = (look && look.terminal) || null;
     if (term) {
       dropTerminal();
-      if (view.kind === "session") renderView(true);
+      if (view.kind === "session") renderSession();
     }
   }
 
@@ -207,6 +254,7 @@
     if (s.git_branch) sub.append(el("span", "branch", s.git_branch));
     meta.append(sub);
     item.append(meta);
+    if (view.kind === "session" && view.id === s.id) item.classList.add("selected");
     item.onclick = () => open({ kind: "session", id: s.id });
     return item;
   }
@@ -235,23 +283,57 @@
   // ── Navigation ──────────────────────────────────────────────────────
 
   const isTab = (k) => ["inbox", "sessions", "workflows", "keepers", "new"].includes(k);
+  const isDeep = (v) => v.kind === "session" || v.kind === "item";
+  // A tablet (or a wide window): the list and what is open from it side by
+  // side (index.html), so a tab changes the list and leaves the open one.
+  const wideQuery = window.matchMedia("(min-width: 900px)");
+  const wide = () => wideQuery.matches;
+  const selectedKey = () => (view.kind === "session" ? `s:${view.id}` : view.kind === "item" ? `i:${view.key}` : "");
 
-  /// Go to a tab or open a session/item on top of the current tab.
+  /// Go to a tab, or open a session/item over (on a tablet: beside) it.
   function open(next) {
-    if (view.kind === "session" && (next.kind !== "session" || next.id !== view.id)) releaseFit();
-    if (isTab(next.kind)) tab = next.kind;
-    view = next;
     pairingAnother = false;
     document.body.classList.remove("drawer-open");
     closeSheet();
     buzz(5);
+    if (isTab(next.kind)) {
+      tab = next.kind;
+      if (tab === "keepers") pollKeepers().then(() => renderView(false));
+      if (wide() && isDeep(view)) {
+        renderView(false, true);
+        return;
+      }
+    }
+    go(next);
+  }
+
+  function go(next) {
+    if (view.kind === "session" && (next.kind !== "session" || next.id !== view.id)) releaseFit();
+    view = next;
+    // Another session's screen is never shown as this one's.
+    screen = null;
     renderView(true);
     if (next.kind === "session") startScreen();
     else stopScreen();
-    if (next.kind === "keepers") pollKeepers().then(() => renderView(false));
   }
 
-  const back = () => open(view.from || { kind: tab });
+  /// Look at another machine (or none): its inbox, from scratch.
+  function switchTo(url) {
+    selected = url;
+    data = null;
+    lookKey = "";
+    wsPick = null;
+    tab = "inbox";
+    pairingAnother = false;
+    document.body.classList.remove("drawer-open");
+    closeSheet();
+    go({ kind: "inbox" });
+    tick();
+    watchState();
+  }
+
+  /// Close what is open: back to where it was opened from.
+  const back = () => go(view.from || { kind: tab });
 
   // ── The whole page ──────────────────────────────────────────────────
 
@@ -291,9 +373,7 @@
         saveInstances(store, machines);
         polls.delete(v.url);
         if (selected === v.url) selected = machines.length ? machines[0].url : null;
-        data = null;
-        open({ kind: "inbox" });
-        tick();
+        switchTo(selected);
       });
       top.append(forget);
       card.append(top, el("div", "mx-detail", v.detail));
@@ -303,12 +383,7 @@
           document.body.classList.remove("drawer-open");
           return;
         }
-        selected = v.url;
-        data = null;
-        lookKey = "";
-        wsPick = null;
-        open({ kind: "inbox" });
-        tick();
+        switchTo(v.url);
       };
       box.append(card);
     }
@@ -335,6 +410,11 @@
     $("r-machine-ring").className = `status-ring ${ring}`;
     $("r-machine-name").textContent = v ? v.name : "No machine";
     $("r-machine").title = ind.text;
+    const banner = connectionBanner(ind, data && data.url === selected ? data.at : 0, Date.now());
+    const conn = $("r-conn");
+    if (conn.textContent !== banner) conn.textContent = banner;
+    conn.classList.toggle("hidden", !banner);
+    conn.classList.toggle("lost", ind.state === "lost");
 
     let title = { inbox: "Inbox", sessions: "Sessions", workflows: "Workflows", new: "New session", pairing: "Pair", keepers: "Keepers" }[view.kind] || "";
     if (view.kind === "session") {
@@ -345,13 +425,16 @@
       title = it ? (it.meta && it.meta.title) || it.slug : "Workflow item";
     }
     $("r-title").textContent = title;
-    const deep = view.kind === "session" || view.kind === "item";
-    $("r-back").classList.toggle("hidden", !deep && !(view.kind === "pairing" && pairingAnother));
+    const deep = isDeep(view);
+    // On a tablet the list stays beside what is open: Back only returns to
+    // the item a terminal was opened from.
+    $("r-back").classList.toggle("hidden", !(deep && (!wide() || view.from)) && !(view.kind === "pairing" && pairingAnother));
+    document.body.classList.toggle("r-deep", deep);
     document.body.classList.toggle("r-session", view.kind === "session");
     document.body.classList.toggle("r-onboard", view.kind === "pairing");
     document.body.classList.toggle("r-nomachine", !machines.length);
 
-    for (const b of document.querySelectorAll(".r-tab")) b.classList.toggle("on", b.dataset.tab === (deep ? tab : view.kind));
+    for (const b of document.querySelectorAll(".r-tab")) b.classList.toggle("on", b.dataset.tab === (view.kind === "pairing" ? "" : tab));
     const all = rows();
     // Hot while anything sits in the inbox's "Needs you now" section.
     const blocking = all.filter((r) => groupOf(r).id === "now").length;
@@ -379,13 +462,8 @@
 
   // ── The main area ───────────────────────────────────────────────────
 
-  let shellFor = ""; // which view the main area's DOM was built for
-
-  function viewId() {
-    if (view.kind === "session") return `s:${view.id}`;
-    if (view.kind === "item") return `i:${view.key}`;
-    return view.kind;
-  }
+  let listFor = ""; // which list the list pane's DOM was built for
+  let detailFor = null; // which session or item the detail pane's DOM was built for (null: not yet)
 
   // A finger on the view, or a glide still running: a poll's repaint waits,
   // since replacing what scrolls stops the glide and moves rows under it.
@@ -411,33 +489,70 @@
   // Relative times ("5m ago") are repainted once a minute, not every poll.
   const minute = () => Math.floor(Date.now() / 60000);
 
-  /// `now`: the user's own tap, painted at once even right after a scroll.
+  /// Paint both panes: the list (the tab, or pairing) and what is open from
+  /// it. `rebuild`: a navigation, so the open pane starts over. `now`: the
+  /// user's own tap, painted at once even right after a scroll.
   function renderView(rebuild, now) {
-    if (!pairedHere() && view.kind !== "pairing") view = { kind: "pairing" };
+    if (!pairedHere() && view.kind !== "pairing") {
+      releaseFit();
+      stopScreen();
+      view = { kind: "pairing" };
+    }
     if (pairedHere() && view.kind === "pairing" && !pairingAnother) view = { kind: tab };
     renderChrome();
-    const id = viewId();
-    const host = $("r-view");
-    if (!rebuild && !now && shellFor === id && view.kind !== "session" && view.kind !== "pairing" && interacting()) {
-      repaintWhenStill();
-      return;
+    const deep = isDeep(view);
+    const list = view.kind === "pairing" ? "pairing" : tab;
+    const listHost = $("r-view");
+    // A phone shows the list only when nothing is open over it.
+    if (!deep || wide()) {
+      if (listFor !== list || (rebuild && !deep)) {
+        listFor = list;
+        listHost.replaceChildren();
+        listHost._built = null;
+        listHost.scrollTop = 0;
+      }
+      if (!now && list !== "pairing" && interacting()) repaintWhenStill();
+      else if (list === "pairing") renderPairing(listHost);
+      else if (list === "inbox") renderInbox(listHost);
+      else if (list === "sessions") renderSessions(listHost);
+      else if (list === "workflows") renderWorkflows(listHost);
+      else if (list === "new") renderNew(listHost);
+      else if (list === "keepers") renderKeepers(listHost);
     }
-    if (rebuild || shellFor !== id) {
-      shellFor = id;
-      host.replaceChildren();
-      host._built = null;
-      host.scrollTop = 0;
+    const detailHost = $("r-detail");
+    const open = selectedKey();
+    if (detailFor !== open || (rebuild && deep)) {
+      detailFor = open;
+      parts = null;
+      detailHost.replaceChildren();
+      detailHost._built = null;
+      detailHost.scrollTop = 0;
+      $("r-dock").replaceChildren();
       $("r-dock").classList.add("hidden");
-      if (view.kind === "session") buildSession(host);
+      itemKey = "";
+      if (view.kind === "session") buildSession(detailHost);
+      else if (!deep) detailHost.append(nothingOpen());
     }
-    if (view.kind === "pairing") renderPairing(host);
-    else if (view.kind === "inbox") renderInbox(host);
-    else if (view.kind === "sessions") renderSessions(host);
-    else if (view.kind === "workflows") renderWorkflows(host);
-    else if (view.kind === "item") renderItem(host);
-    else if (view.kind === "new") renderNew(host);
-    else if (view.kind === "keepers") renderKeepers(host);
-    else renderSession();
+    if (view.kind === "item" && (now || !interacting())) renderItem(detailHost);
+    else if (view.kind === "item") repaintWhenStill();
+    else if (view.kind === "session") renderSession();
+    measureBottom();
+  }
+
+  /// The open pane of a tablet with nothing open.
+  function nothingOpen() {
+    const box = el("div", "r-detail-empty");
+    box.append(el("span", "r-empty-ico", "◎"), el("b", null, "Nothing open"), el("span", null, "Pick a session, an item or an inbox row — its screen, prompt and decisions open here."));
+    return box;
+  }
+
+  /// What sits at the bottom of the screen (the tab bar, the dock), so the
+  /// toast shows above it.
+  function measureBottom() {
+    const tabs = $("r-tabs").offsetHeight && !wide() ? $("r-tabs").offsetHeight : 0;
+    const dock = $("r-dock");
+    const d = !dock.classList.contains("hidden") && (wide() || isDeep(view)) ? dock.offsetHeight : 0;
+    document.documentElement.style.setProperty("--r-bottom", `${tabs + d}px`);
   }
 
   /// A view's root, built once per visit (kept across repaints so a search
@@ -482,7 +597,7 @@
     const all = rows();
     const v = inboxView(all, { ...inboxFilter, snoozes: {}, now: Date.now() });
     const running = data.sessions.filter((s) => s.is_running);
-    if (!changed(sh, "all", v, running.map((s) => s.status), minute())) return;
+    if (!changed(sh, "all", v, running.map((s) => s.status), minute(), selectedKey())) return;
     // The headline counts what its "Needs you now" section lists.
     const blocking = all.filter((r) => groupOf(r).id === "now").length;
     sh.hero.className = `r-hero${v.total ? "" : " calm"}`;
@@ -532,7 +647,8 @@
       label.append(el("span", "wf-seg-n", String(g.rows.length)));
       sh.body.append(label);
       for (const r of g.rows) {
-        const row = el("div", `inbox-row band-${r.band}`);
+        const key = r.kind === "session" ? `s:${r.sessionId}` : `i:${r.project}/${r.slug}`;
+        const row = el("div", `inbox-row band-${r.band}${key === selectedKey() ? " selected" : ""}`);
         const s = r.kind === "session" && data.sessions.find((x) => x.id === r.sessionId);
         const info = r.kind === "session" ? statusInfo(s || { status: r.status }) : wfStatusInfo(r.status);
         row.append(el("span", `${r.kind === "session" ? "status-ring" : "status-ring wf-ring"} ${info.cls}`));
@@ -575,7 +691,7 @@
     // ones no workspace owns (UNASSIGNED), as the sidebar there does.
     const ws = (data.workspaces && Array.isArray(data.workspaces.list) && data.workspaces.list) || [];
     const pick = wsPick == null ? Number(data.workspaces && data.workspaces.active) || 0 : wsPick;
-    if (!changed(sh, "all", ws, pick, sessionQuery, data.sessions, minute())) return;
+    if (!changed(sh, "all", ws, pick, sessionQuery, data.sessions, minute(), selectedKey())) return;
     sh.chips.replaceChildren();
     sh.chips.classList.toggle("hidden", ws.length < 2);
     if (ws.length > 1) {
@@ -629,7 +745,7 @@
   /// A card of the Workflows tab: the desktop's row, with where it stands.
   function wfCard(c) {
     const info = wfStatusInfo(c.status);
-    const card = el("div", `session-item wf-item r-wf-card${c.reasons.length ? " needs" : ""}${c.status === "done" ? " done" : ""}`);
+    const card = el("div", `session-item wf-item r-wf-card${c.reasons.length ? " needs" : ""}${c.status === "done" ? " done" : ""}${`i:${c.key}` === selectedKey() ? " selected" : ""}`);
     const top = el("div", "r-wf-top");
     top.append(el("span", `status-ring wf-ring ${info.cls}`), el("span", "session-name", c.title));
     if (c.live) top.append(el("span", "r-live-dot"));
@@ -679,7 +795,7 @@
     const counts = listOf("all").counts;
     const filter = wfFilter.filter || (counts.needs ? "needs" : "active");
     const model = listOf(filter);
-    if (!changed(sh, "all", filter, counts, model, minute())) return;
+    if (!changed(sh, "all", filter, counts, model, minute(), selectedKey())) return;
 
     sh.hero.className = `r-hero${counts.needs ? "" : " calm"}`;
     sh.hero.replaceChildren(
@@ -716,13 +832,15 @@
     }
   }
 
-  // ── A session: its terminal, the prompt, keys, a follow-up, stash ──────
+  // ── A session: its screen, the prompt on it, keys and a composer ───────
 
   let screen = null; // { lines, prompt, view, hash, at }
+  let screenOkAt = 0; // when the screen watch last answered
   let sessionError = "";
-  let armed = null; // { id, at } — the button waiting for its second tap
+  let armed = null; // { id, at } — the key or choice waiting for its second tap
   let watchSeq = 0; // bumps to end the running screen watch
-  let term = null; // { t, cols, rows, ansi }
+  let term = null; // { t, cols, rows, ansi, used }
+  let stuck = true; // the screen is scrolled to its latest line
   // The terminal's zoom, kept per device: null fits the columns in use
   // (remote-model.js termScale), a number is the last pinch.
   const ZOOM_KEY = "clash-remote-term-zoom";
@@ -736,10 +854,10 @@
       if (store) termZoom == null ? store.removeItem(ZOOM_KEY) : store.setItem(ZOOM_KEY, String(Math.round(termZoom * 1000) / 1000));
     } catch (_) {}
   }
-  let followOpen = false;
-  let termFocused = false;
+  const messages = new Map(); // session id → what its composer holds
 
-  const sessionPath = (what) => `/api/sessions/${encodeURIComponent(view.id)}/${what}`;
+  const sessionPath = (what, id = view.id) => `/api/sessions/${encodeURIComponent(id)}/${what}`;
+  const sessionRowOf = (id) => data && data.sessions.find((x) => x.id === id);
 
   // ── Fit to the phone (docs/remote.md → Fit to the phone) ──
   // While this device shows a session (and may act), the session is sized to
@@ -756,26 +874,27 @@
   })();
   let fitted = null; // { url, id, cols, rows }: what this device asked for
 
-  /// The columns and rows this screen shows at the desktop's terminal font.
+  /// The columns and rows the screen's box holds at the desktop's terminal
+  /// font. Not measured with the keyboard up: the box is shorter then, and
+  /// resizing the session on every keyboard toggle would redraw it each time.
   function phoneSize() {
-    if (!parts || !parts.box.isConnected) return null;
+    if (!parts || !parts.box.isConnected || document.body.classList.contains("r-keyboard")) return null;
     const size = (termLook && termLook.fontSize) || 13;
     const family = `${(termLook && termLook.fontFamily) || "SF Mono"}, Menlo, "SF Mono", ui-monospace, monospace`;
     const ctx = document.createElement("canvas").getContext("2d");
     ctx.font = `${size}px ${family}`;
     const cell = ctx.measureText("W".repeat(20)).width / 20 || size * 0.6;
     const line = size * 1.2 * ((termLook && termLook.lineHeight) || 1);
-    const dock = parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--r-dock-h")) || 0;
-    const top = parts.box.getBoundingClientRect().top;
     const cols = Math.floor((parts.box.clientWidth - 12) / cell);
-    const rows = Math.floor((window.innerHeight - top - dock - 36) / line);
+    const rows = Math.floor((parts.box.clientHeight - 12) / line);
+    if (cols <= 0 || rows <= 0) return null;
     return { cols: Math.max(30, Math.min(300, cols)), rows: Math.max(8, Math.min(200, rows)) };
   }
 
   /// Ask the machine for this screen's size, once per size.
   async function syncFit() {
     if (!fitOn || !actionsOn() || view.kind !== "session" || !parts) return;
-    const s = data && data.sessions.find((x) => x.id === view.id);
+    const s = sessionRowOf(view.id);
     if (!s || !s.is_running) return;
     const want = phoneSize();
     const m = current();
@@ -793,7 +912,7 @@
     const f = fitted;
     fitted = null;
     const m = machines.find((x) => x.url === f.url);
-    if (m) call(m, `/api/sessions/${encodeURIComponent(f.id)}/fit`, { release: true });
+    if (m) call(m, sessionPath("fit", f.id), { release: true });
   }
 
   function toggleFit() {
@@ -819,15 +938,18 @@
   });
 
   // May this device type freely into sessions (the machine's
-  // `remote.control`)? Then the terminal is a keyboard.
+  // `remote.control`)? Then the composer sends at once and every key goes
+  // on the first tap; otherwise it queues a follow-up.
   const typing = () => !!(data && data.allow && data.allow.control);
   const isArmed = (id) => armed && armed.id === id && Date.now() - armed.at < ARM_MS;
 
   function startScreen() {
     screen = null;
+    screenOkAt = 0;
     sessionError = "";
+    sendNote = null;
     armed = null;
-    followOpen = false;
+    stuck = true;
     watchSeq += 1;
     watchScreen(watchSeq);
   }
@@ -841,10 +963,12 @@
 
   /// The screen, live: each request names the screen already shown and the
   /// machine answers as soon as it changes (or after a few seconds), so
-  /// output appears as it comes. One loop per open session view.
+  /// output appears as it comes. One loop per open session view; a stashed
+  /// session has no screen, so it waits until it runs again.
   async function watchScreen(seq) {
     while (seq === watchSeq && view.kind === "session") {
-      if (document.visibilityState !== "visible") {
+      const row = sessionRowOf(view.id);
+      if (document.visibilityState !== "visible" || (row && !row.is_running)) {
         await sleep(800);
         continue;
       }
@@ -863,10 +987,12 @@
           hash: r.body.hash || "",
           at: Date.now(),
         };
+        screenOkAt = Date.now();
         // A prompt just appeared: say so in the hand.
         if (screen.prompt && !before) buzz([12, 60, 12]);
         sessionError = "";
       } else {
+        screenOkAt = 0;
         sessionError = actionError(r.status);
       }
       renderSession();
@@ -877,112 +1003,186 @@
   function dropTerminal() {
     if (term) term.t.dispose();
     term = null;
-    termFocused = false;
   }
 
   let parts = null; // the session view's DOM
 
   function buildSession(host) {
     dropTerminal();
-    const root = el("div", "r-enter");
-    const head = el("div", "r-shead");
+    const root = el("div", "r-sess");
+    const bar = el("div", "r-sbar");
     const ring = el("span", "status-ring");
-    const meta = el("div", "r-shead-meta");
-    const sub = el("div", "r-shead-sub");
-    meta.append(sub);
-    head.append(ring, meta);
-
-    // Running it, as on the desktop: start a stashed one, reload, stash, remove.
-    const acts = el("div", "r-acts");
-    const start = button("▶ Start", "r-btn sm primary", () => lifecycle("start"));
-    const reload = button("⟳ Reload", "r-btn sm", () => lifecycle("reload"));
-    const stash = button("⏸ Stash", "r-btn sm", () => stashNow());
-    const kill = button("✕ Remove", "r-btn sm danger", () => lifecycle("kill"));
-    acts.append(start, reload, stash, kill);
+    const meta = el("div", "r-sbar-meta");
+    const live = el("span", "r-live");
+    const liveText = el("span");
+    live.append(el("span", "r-live-dot"), liveText);
+    const more = button("⋯", "icon-btn", () => sessionSheet());
+    more.setAttribute("aria-label", "Session actions");
+    bar.append(ring, meta, live, more);
 
     const err = el("p", "r-error hidden");
     err.setAttribute("role", "alert");
+    const team = el("div", "team-note info hidden");
+    const teamText = el("span");
+    team.append(teamText);
+    // Another session is asking: one tap goes there, no trip to the list.
+    const next = button("", "r-next-up hidden", null);
+    const stashed = el("div", "r-stashed hidden");
+    stashed.append(el("span", null, "Not running. Starting it resumes its conversation where it stopped."), button("▶ Start", "r-btn primary", () => sessionAct("start")));
 
     const box = el("div", "r-term-box");
+    const scroll = el("div", "r-term-scroll");
     const pan = el("div", "r-term-pan");
     const fit = el("div", "r-term-fit");
     const scale = el("div", "r-term-scale");
     fit.append(scale);
     pan.append(fit);
-    const zoom = button("⤢", "icon-btn r-term-zoom", (e) => {
-      e.stopPropagation();
-      toggleZoom();
-    });
-    const fitBtn = button("⇔", "icon-btn r-term-fitbtn", (e) => {
-      e.stopPropagation();
-      toggleFit();
-    });
-    const tapType = el("div", "r-tap-type hidden", "⌨  Tap to type");
+    scroll.append(pan);
     const zoomTag = el("div", "r-zoom-tag");
-    box.append(pan, fitBtn, zoom, tapType, zoomTag);
-    // Typing goes into the terminal itself: tap it for the keyboard. A
-    // double tap switches between the fit and the desktop's size (and gives
-    // back the focus its first tap took).
+    box.append(scroll, zoomTag);
+    // A double tap switches between the fit and the desktop's size.
     let lastTap = 0;
-    let tapFocused = false;
-    box.onclick = () => {
+    box.addEventListener("click", () => {
       const now = performance.now();
       if (now - lastTap < 320) {
         lastTap = 0;
-        if (tapFocused && term && term.t.textarea) term.t.textarea.blur();
         toggleZoom();
-        return;
-      }
-      lastTap = now;
-      tapFocused = false;
-      if (!term || !typing()) return;
-      // Android's back key hides the keyboard but leaves the focus, so a
-      // focus() on a focused terminal opens nothing: drop it and take it again.
-      const hidden = termFocused && !document.body.classList.contains("r-keyboard");
-      if (termFocused && !hidden) return;
-      tapFocused = true;
-      if (hidden && term.t.textarea) term.t.textarea.blur();
-      term.t.focus();
-    };
+      } else lastTap = now;
+    });
+    scroll.addEventListener("scroll", () => (stuck = scroll.scrollTop + scroll.clientHeight >= scroll.scrollHeight - 4), { passive: true });
     wirePinch(box);
-    const foot = el("div", "r-term-foot");
-    const dot = el("span", "r-live-dot");
-    const age = el("span");
-    foot.append(dot, age);
-    const noteEl = el("p", "hint r-note");
-
-    const team = el("div", "team-note info hidden");
-    const teamText = el("span");
-    team.append(teamText);
-    root.append(head, acts, err, team, box, foot, noteEl);
+    // The box changes height with the dock, the keyboard and a rotation:
+    // the latest line stays the one in view.
+    if (window.ResizeObserver) new ResizeObserver(() => keepLatestInView()).observe(box);
+    root.append(bar, err, next, team, stashed, box);
     host.append(root);
 
-    // The dock: the prompt's answers, the keys and a follow-up, in reach.
+    // The dock: the prompt's answers, the keys, then the composer.
     const dock = $("r-dock");
     dock.replaceChildren();
     const sheet = el("section", "r-sheet r-pulse hidden");
     const question = el("div", "r-sheet-q");
     const choices = el("div", "wf-decision-options");
     sheet.append(question, choices);
-    const follow = el("div", "r-follow hidden");
-    const ta = el("textarea");
-    ta.placeholder = "Queued, then sent when the session is next idle at its prompt";
-    const frow = el("div", "r-follow-row");
-    const cancel = button("Cancel", "r-btn ghost", () => {
-      followOpen = false;
-      renderSession();
-    });
-    const send = button("Queue follow-up", "r-btn primary", () => sendFollowup(ta));
-    frow.append(cancel, send);
-    follow.append(ta, frow);
     const keys = el("div", "r-keys");
-    dock.append(sheet, keys, follow);
-    dock.classList.remove("hidden");
-    parts = { head, ring, meta, sub, acts, start, reload, stash, kill, err, team, teamText, box, pan, fit, fitBtn, scale, zoom, tapType, zoomTag, age, noteEl, dock, sheet, question, choices, follow, ta, keys };
+    const form = el("form", "r-compose");
+    const ta = el("textarea");
+    ta.rows = 1;
+    ta.setAttribute("enterkeyhint", "send");
+    ta.setAttribute("aria-label", "Message");
+    ta.value = messages.get(view.id) || "";
+    const send = keepFocus(button("", "r-btn primary", null));
+    send.type = "submit";
+    form.append(ta, send);
+    const hint = el("p", "hint r-compose-hint");
+    // What the last send became: sending, sent, or why it was not.
+    const note = el("p", "r-send-note hidden");
+    note.setAttribute("role", "status");
+    const id = view.id;
+    ta.oninput = () => {
+      if (ta.value) messages.set(id, ta.value);
+      else messages.delete(id);
+      sizeComposer();
+      paintComposer();
+    };
+    // Enter sends, as at Claude Code's own prompt; Shift+Enter is a new line.
+    ta.onkeydown = (e) => {
+      if (e.key === "Enter" && !e.shiftKey && !e.isComposing) {
+        e.preventDefault();
+        submitMessage();
+      }
+    };
+    form.onsubmit = (e) => {
+      e.preventDefault();
+      submitMessage();
+    };
+    dock.append(sheet, keys, note, form, hint);
+    parts = { root, ring, meta, live, liveText, more, err, team, teamText, stashed, next, note, box, scroll, pan, fit, scale, zoomTag, dock, sheet, question, choices, keys, form, ta, send, hint };
+    sizeComposer();
+  }
+
+  /// The composer grows with what it holds, up to five lines.
+  function sizeComposer() {
+    if (!parts) return;
+    const ta = parts.ta;
+    ta.style.height = "auto";
+    ta.style.height = `${Math.min(ta.scrollHeight + 2, 132)}px`;
+    measureBottom();
+  }
+
+  function paintComposer() {
+    if (!parts) return;
+    const text = parts.ta.value.trim();
+    if (typing()) {
+      parts.ta.placeholder = "Message — sent now";
+      parts.send.textContent = sendingMessage ? "…" : text ? "Send" : "⏎";
+      parts.send.title = text ? "Send it now, then Enter" : "Press Enter";
+      parts.send.disabled = sendingMessage;
+      parts.hint.textContent = "";
+    } else {
+      parts.ta.placeholder = "Follow-up — sent when it is next idle";
+      parts.send.textContent = sendingMessage ? "…" : "Queue";
+      parts.send.title = "Queue it: sent when the session is next idle at its prompt";
+      parts.send.disabled = sendingMessage || !text;
+      parts.hint.textContent = "Typing into sessions is off on that clash, so a message waits for the session to be idle.";
+    }
+    parts.hint.classList.toggle("hidden", !parts.hint.textContent);
+  }
+
+  /// What the composer holds, to the session: at once with typing on (a
+  /// paste, then Enter — an empty composer just presses Enter), else as a
+  /// follow-up queued until the session is idle.
+  let sendingMessage = false;
+  // What the last send became, said in the dock where the thumb is:
+  // { text, tone: "busy" | "ok" | "bad" }. An "ok" fades on its own.
+  let sendNote = null;
+  let sendNoteTimer = 0;
+  function say(text, tone) {
+    clearTimeout(sendNoteTimer);
+    sendNote = text ? { text, tone } : null;
+    if (tone === "ok") sendNoteTimer = setTimeout(() => say(""), 2200);
+    renderSession();
+  }
+  /// Why a send did not go, in words. The text typed is never dropped.
+  const notSent = (r, kept) => `Not sent — ${r.status === 400 ? r.message || "nothing to send." : r.status ? actionError(r.status) : `${r.error || "no answer"} from that clash.`}${kept ? " Your text is kept." : ""}`;
+
+  async function submitMessage() {
+    if (!parts || sendingMessage) return;
+    const m = current();
+    if (!m) return;
+    const id = view.id;
+    const text = parts.ta.value;
+    const here = () => view.kind === "session" && view.id === id;
+    if (typing() && !text.trim()) {
+      buzz(12);
+      const r = await call(m, sessionPath("keys", id), { key: "enter" });
+      if (here()) say(r.ok ? "Enter sent ✓" : notSent(r, false), r.ok ? "ok" : "bad");
+      return;
+    }
+    if (!text.trim()) return;
+    sendingMessage = true;
+    say(typing() ? "Sending…" : "Queuing…", "busy");
+    const r = typing()
+      ? await call(m, sessionPath("input", id), { text, submit: true }, 10000)
+      : await call(m, sessionPath("followup", id), { text: text.trim() }, 10000);
+    sendingMessage = false;
+    if (r.ok) {
+      messages.delete(id);
+      buzz(15);
+      if (parts && here()) parts.ta.value = "";
+    }
+    if (!here()) {
+      if (!r.ok) flash(notSent(r, true));
+      return;
+    }
+    sizeComposer();
+    if (!r.ok) say(notSent(r, true), "bad");
+    else say(typing() ? "Sent ✓" : `Queued ✓ ${r.body.queued} waiting — sent when the session is next idle`, "ok");
   }
 
   /// The terminal, drawn by the desktop's xterm with the desktop's palette and
-  /// font, then shrunk to the phone's width (or shown at the desktop's size).
+  /// font, then fitted to the phone's width (or shown at the desktop's size).
+  /// It only shows: typing goes through the composer.
   function paintTerminal(v) {
     if (!v || !v.ansi || !window.Terminal) return;
     const { cols, rows: rowsN } = termSize(v);
@@ -994,7 +1194,7 @@
       const t = new Terminal({
         cols,
         rows: rowsN,
-        disableStdin: !typing(),
+        disableStdin: true,
         cursorBlink: false,
         scrollback: 0,
         // The Mac's font first; a phone may not have it under that name.
@@ -1007,17 +1207,12 @@
       });
       parts.scale.replaceChildren();
       t.open(parts.scale);
-      // The phone's keyboard, straight into the session.
-      t.onData(typeIntoSession);
+      // xterm focuses its hidden textarea on a tap, which would raise the
+      // phone's keyboard over the screen for nothing.
       if (t.textarea) {
-        t.textarea.addEventListener("focus", () => {
-          termFocused = true;
-          renderSession();
-        });
-        t.textarea.addEventListener("blur", () => {
-          termFocused = false;
-          renderSession();
-        });
+        t.textarea.readOnly = true;
+        t.textarea.tabIndex = -1;
+        t.textarea.setAttribute("inputmode", "none");
       }
       parts.box.style.background = theme.background || "";
       term = { t, cols, rows: rowsN, ansi: "" };
@@ -1037,8 +1232,16 @@
     const [cr, cc] = v.cursor || [0, 0];
     term.t.write("\x1b[0m\x1b[H\x1b[2J");
     term.t.write(bytes);
-    term.t.write(`\x1b[${cr + 1};${cc + 1}H\x1b[?25${v.cursor_hidden ? "l" : "h"}`, fitTerminal);
+    term.t.write(`\x1b[${cr + 1};${cc + 1}H\x1b[?25${v.cursor_hidden ? "l" : "h"}`, () => {
+      fitTerminal();
+      keepLatestInView();
+    });
     syncFit();
+  }
+
+  /// The latest line stays in view unless the screen was scrolled up to read.
+  function keepLatestInView() {
+    if (parts && stuck) parts.scroll.scrollTop = parts.scroll.scrollHeight;
   }
 
   /// Scale the terminal: fitted to the columns in use, or to `zoom` (a pinch
@@ -1049,11 +1252,10 @@
     const cell = (fullWidth - 12) / term.cols;
     // The widest in use so far: the text must not change size as output streams.
     term.used = Math.max(term.used || 0, usedColumns(screen && screen.lines, term.cols));
-    const used = term.used;
     const k = termScale({
       boxWidth: parts.box.clientWidth,
       fullWidth,
-      usedWidth: used * cell + 12,
+      usedWidth: term.used * cell + 12,
       fontSize: term.t.options.fontSize,
       zoom: zoom !== undefined ? zoom : pinching ? termK : termZoom,
     });
@@ -1069,6 +1271,7 @@
     buzz(6);
     fitTerminal();
     if (parts) parts.pan.scrollLeft = 0;
+    keepLatestInView();
     showZoomTag();
     renderSession();
   }
@@ -1107,7 +1310,7 @@
         const r = parts.fit.getBoundingClientRect();
         const [mx, my] = mid(e.touches);
         parts.pan.scrollLeft += r.left + pinching.px * r.width - mx;
-        $("r-view").scrollTop += r.top + pinching.py * r.height - my;
+        parts.scroll.scrollTop += r.top + pinching.py * r.height - my;
         showZoomTag();
       },
       { passive: false }
@@ -1124,12 +1327,12 @@
     for (const g of ["gesturestart", "gesturechange"]) box.addEventListener(g, (e) => e.preventDefault());
   }
 
-  /// Keep a tap on the dock from taking focus off the terminal: the phone
-  /// keyboard stays up while you press Esc or an arrow.
+  /// Keep a tap on the dock from taking focus off the composer: the phone
+  /// keyboard stays up while you press Esc, an arrow or Send.
   function keepFocus(b) {
     b.addEventListener("mousedown", (e) => e.preventDefault());
     b.addEventListener("pointerdown", (e) => {
-      if (termFocused) e.preventDefault();
+      if (parts && document.activeElement === parts.ta) e.preventDefault();
     });
     return b;
   }
@@ -1137,55 +1340,65 @@
   function renderSession() {
     if (view.kind !== "session" || !parts) return;
     renderChrome();
-    const row = data && data.sessions.find((x) => x.id === view.id);
+    const row = sessionRowOf(view.id);
+    const may = actionsOn() && !!row && !row.wild_pid;
+    const running = !!(row && row.is_running);
     parts.ring.className = `status-ring ${row ? statusClass(row) : ""}`;
-    parts.sub.replaceChildren();
-    if (row) {
-      const st = statusInfo(row);
-      parts.sub.append(
-        el("span", "agent-badge", (AGENT_BADGES[row.agent] || AGENT_BADGES.claude).short),
-        el("span", `status-label ${st.cls}`, `${st.icon} ${st.label}`)
-      );
-      if (row.git_branch) parts.sub.append(el("span", "branch", row.git_branch));
-      if (row.project_path) parts.sub.append(el("span", "dim", String(row.project_path).split("/").pop()));
+    const metaKey = row ? JSON.stringify([row.agent, row.status, row.is_running, row.git_branch, row.project_path]) : "";
+    if (parts.metaKey !== metaKey) {
+      parts.metaKey = metaKey;
+      parts.meta.replaceChildren();
+      if (row) {
+        const st = statusInfo(row);
+        parts.meta.append(
+          el("span", `status-label ${st.cls}`, `${st.icon} ${st.label}`),
+          el("span", "agent-badge", (AGENT_BADGES[row.agent] || AGENT_BADGES.claude).short)
+        );
+        if (row.git_branch) parts.meta.append(el("span", "branch", row.git_branch));
+        if (row.project_path) parts.meta.append(el("span", "dim", String(row.project_path).split("/").pop()));
+      }
     }
+    // "Live" while the watch answers, whether or not the screen changed.
+    const fresh = running && screenOkAt && Date.now() - screenOkAt < 20000;
+    parts.live.classList.toggle("hidden", !running);
+    parts.live.classList.toggle("off", !fresh);
+    parts.liveText.textContent = fresh ? "Live" : "Connecting…";
+    parts.more.classList.toggle("hidden", !row);
 
-    // A running lead's team, read-only: how many teammates it has. Their
-    // tasks and messages are on the desktop's team tab.
-    const mates = row && row.is_running ? Number(row.teammates) || 0 : 0;
+    // A running lead's team: how many teammates it has. Their tasks and
+    // messages are on the desktop's team tab.
+    const mates = running ? Number(row.teammates) || 0 : 0;
     parts.team.classList.toggle("hidden", !mates);
     parts.teamText.textContent = mates ? `Leads a team of ${mates} teammate${mates === 1 ? "" : "s"}. Stopping or reloading it ends them.` : "";
-
+    const up = nextNeedingYou(data && data.sessions, view.id);
+    const upRow = up && sessionRowOf(up.id);
+    parts.next.classList.toggle("hidden", !upRow);
+    if (upRow) {
+      const label = `◆ ${displayName(upRow)} is asking${up.more ? ` · ${up.more} more` : ""}`;
+      if (parts.next.dataset.to !== up.id || parts.next.firstChild.textContent !== label) {
+        parts.next.dataset.to = up.id;
+        parts.next.replaceChildren(el("span", null, label), el("b", null, "Go ›"));
+        parts.next.onclick = () => open({ kind: "session", id: up.id });
+      }
+    }
+    parts.note.textContent = sendNote ? sendNote.text : "";
+    parts.note.className = `r-send-note ${sendNote ? sendNote.tone : "hidden"}`;
     parts.err.textContent = sessionError;
     parts.err.classList.toggle("hidden", !sessionError);
-
-    const may = !!(data && data.allow && data.allow.actions) && !!row && !row.wild_pid;
-    parts.acts.classList.toggle("hidden", !may);
-    parts.start.classList.toggle("hidden", !!(row && row.is_running));
-    parts.reload.classList.toggle("hidden", !(row && row.is_running));
-    parts.stash.classList.toggle("hidden", !(row && row.is_running));
-    parts.kill.textContent = isArmed("kill") ? "Tap again to remove" : "✕ Remove";
-    parts.fitBtn.classList.toggle("hidden", !actionsOn());
-    parts.fitBtn.classList.toggle("on", fitOn);
-    parts.fitBtn.title = fitOn ? "Laid out for this screen — tap for the desktop's size" : "The desktop's size — tap to lay it out for this screen";
-    parts.kill.classList.toggle("armed", !!isArmed("kill"));
-    parts.stash.textContent = isArmed("stash") ? "Tap again to stash" : "⏸ Stash";
-    parts.stash.classList.toggle("armed", !!isArmed("stash"));
+    parts.stashed.classList.toggle("hidden", !(row && !running && may));
+    // A session that is not running has no screen to show.
+    parts.box.classList.toggle("hidden", !!row && !running);
 
     if (screen && screen.view && screen.view.ansi) paintTerminal(screen.view);
-    // Typing can be turned on or off on the desktop while this screen is open.
-    if (term && term.t.options.disableStdin !== !typing()) term.t.options.disableStdin = !typing();
-    else if (!term) parts.scale.replaceChildren(el("p", "hint", screen ? screenTail(screen.lines).join("\n") || "Empty screen." : "Loading the screen…"));
-    parts.age.textContent = screen ? `Live · updated ${wfAgo(screen.at)}` : "Connecting…";
-    parts.zoom.textContent = termZoom == null ? "⤢" : "⤡";
-    parts.zoom.title = termZoom == null ? "The desktop's size (or pinch)" : "Fit the text in use";
-    parts.box.classList.toggle("typing", termFocused);
-    parts.tapType.classList.toggle("hidden", !(typing() && term && !termFocused));
+    else if (!term) {
+      const wait = !row ? "That session is gone." : running ? (screen ? screenTail(screen.lines).join("\n") || "Empty screen." : "Loading the screen…") : "No screen: the session is not running.";
+      if (parts.scale.textContent !== wait) parts.scale.replaceChildren(el("div", "r-term-wait", wait));
+    }
 
-    // The prompt on screen: its options as big buttons, in the dock. Both
-    // rows are rebuilt only when what they show changes (dockSignature).
+    // The prompt on screen: its options as big buttons. Both rows are
+    // rebuilt only when what they show changes (dockSignature).
     const armedNow = armed && Date.now() - armed.at < ARM_MS ? armed.id : null;
-    const choices = choiceButtons(screen && screen.prompt);
+    const choices = running ? choiceButtons(screen && screen.prompt) : [];
     parts.sheet.classList.toggle("hidden", !choices.length || !may);
     const question = (screen && screen.prompt && screen.prompt.question) || "Choose an option";
     const choiceSig = dockSignature(choices, { question, typing: typing(), armed: armedNow });
@@ -1202,34 +1415,24 @@
         })
       );
     }
-
-    parts.keys.classList.toggle("hidden", !may);
     const keys = keyBar(typing());
-    const keySig = dockSignature(keys, { typing: typing(), followOpen, armed: armedNow });
+    const keySig = dockSignature(keys, { typing: typing(), armed: armedNow });
     if (parts.keySig !== keySig) {
       parts.keySig = keySig;
-      const followKey = button("✎ Follow-up", `r-key r-key-follow${followOpen ? " armed" : ""}`, () => {
-        followOpen = !followOpen;
-        renderSession();
-        if (followOpen) parts.ta.focus();
-      });
       parts.keys.replaceChildren(
-        followKey,
         ...keys.map((k) => {
           const id = `key-${k.key}`;
-          return keepFocus(button(isArmed(id) ? `Tap again: ${k.label}` : k.label, `r-key${isArmed(id) ? " armed" : ""}`, () => press(k, id)));
+          const b = button(isArmed(id) ? `Tap again: ${k.label}` : k.label, `r-key${isArmed(id) ? " armed" : ""}`, () => press(k, id));
+          return keepFocus(b);
         })
       );
     }
-    parts.follow.classList.toggle("hidden", !followOpen || !may);
-    parts.dock.classList.toggle("hidden", !may);
-    measureDock();
-  }
-
-  function measureDock() {
-    const dock = $("r-dock");
-    const h = dock.classList.contains("hidden") ? 0 : dock.offsetHeight;
-    document.documentElement.style.setProperty("--r-dock-h", `${h}px`);
+    parts.keys.classList.toggle("hidden", !running);
+    parts.form.classList.toggle("hidden", !running);
+    paintComposer();
+    if (!running) parts.hint.classList.add("hidden");
+    parts.dock.classList.toggle("hidden", !may || !running);
+    measureBottom();
   }
 
   /// A tap on a key or choice: armed buttons send on the second tap.
@@ -1245,111 +1448,105 @@
     buzz(18);
     const m = current();
     if (!m) return;
-    const r = await call(m, sessionPath("keys"), { key: b.key });
-    sessionError = r.ok ? "" : actionError(r.status);
-    renderSession();
+    const sid = view.id;
+    const r = await call(m, sessionPath("keys", sid), { key: b.key });
+    if (view.kind !== "session" || view.id !== sid) return;
+    say(r.ok ? `${b.label} sent ✓` : notSent(r, false), r.ok ? "ok" : "bad");
   }
 
-  // What the terminal was typed, sent in small batches: keystrokes a moment
-  // apart go in one call, in order.
-  let typed = [];
-  let typedTimer = null;
-  let sending = Promise.resolve();
-  function typeIntoSession(text) {
-    if (!text || !typing()) return;
-    typed.push(text);
-    if (typedTimer) return;
-    typedTimer = setTimeout(() => {
-      typedTimer = null;
-      const batches = typedBatches(typed);
-      typed = [];
-      const m = current();
-      if (!m || view.kind !== "session") return;
-      const path = sessionPath("input");
-      // Chained, so batches never overtake one another.
-      sending = sending.then(async () => {
-        for (const text of batches) {
-          const r = await call(m, path, { text });
-          if (!r.ok) {
-            sessionError = actionError(r.status);
-            renderSession();
-            return;
-          }
-        }
-      });
-    }, 40);
+  /// How the screen is shown, as two switches that say what they do.
+  function displayChoices() {
+    const choice = (on, title, what, flip) => {
+      const row = el("label", `r-check${on ? " on" : ""}`);
+      const cb = el("input");
+      cb.type = "checkbox";
+      cb.checked = on;
+      cb.onchange = () => {
+        row.classList.toggle("on", cb.checked);
+        flip();
+      };
+      const text = el("span", "r-check-t");
+      text.append(el("b", null, title), el("span", "hint", what));
+      row.append(cb, text);
+      return row;
+    };
+    const out = [el("div", "section-label r-sheet-label", "SCREEN")];
+    if (actionsOn()) out.push(choice(fitOn, "Lay it out for this device", "The session redraws at this screen's width while you look at it. The desktop gets its size back when you leave.", toggleFit));
+    out.push(choice(termZoom == null, "Fit the text to the width", "Off: the desktop's text size, panned sideways. Pinch or double-tap the screen any time.", toggleZoom));
+    return out;
   }
 
-  /// Start, reload or kill the open session. Killing removes it from the
-  /// list, so it takes a second tap and goes back.
-  async function lifecycle(what) {
-    if (what === "kill") {
-      const step = tapButton({ confirm: true }, armed, "kill", Date.now());
-      armed = step.armed;
-      if (step.do === "arm") {
-        buzz(10);
-        renderSession();
-        setTimeout(renderSession, ARM_MS + 50);
+  /// A button that asks before it acts: the first tap arms it and shows
+  /// `again`, the second (within ARM_MS) runs.
+  function twoTap(label, cls, again, run) {
+    let armedAt = 0;
+    const b = button(label, cls, () => {
+      if (Date.now() - armedAt <= ARM_MS) return run();
+      armedAt = Date.now();
+      b.textContent = again;
+      b.classList.add("armed");
+      buzz(10);
+      setTimeout(() => {
+        b.textContent = label;
+        b.classList.remove("armed");
+      }, ARM_MS);
+    });
+    return b;
+  }
+
+  /// The session's sheet: where it runs, and start / reload / stash /
+  /// remove. What the desktop confirms (a turn in flight, a lead's
+  /// teammates) takes a second tap.
+  function sessionSheet() {
+    const id = view.id;
+    const row = sessionRowOf(id);
+    if (!row) return;
+    openSheet((host) => {
+      const st = statusInfo(row);
+      sheetHead(host, displayName(row), [st.label, row.git_branch, row.project_path].filter(Boolean).join(" · "));
+      if (!actionsOn() || row.wild_pid) {
+        host.append(el("p", "hint", row.wild_pid ? "This session runs outside clash: take it over from the desktop." : "Actions are off on that clash: turn on Settings › Remote access › Allow actions."));
         return;
       }
-    }
+      if (row.is_running) host.append(...displayChoices());
+      const list = el("div", "r-sheet-acts");
+      const run = (what) => () => {
+        closeSheet();
+        sessionAct(what, id);
+      };
+      const mates = row.is_running ? Number(row.teammates) || 0 : 0;
+      const guarded = (label, cls, what, extra) => {
+        const why = mates ? `its ${mates === 1 ? "teammate stops" : `${mates} teammates stop`} for good.` : extra;
+        return why ? twoTap(label, cls, `Tap again — ${why}`, run(what)) : button(label, cls, run(what));
+      };
+      if (row.is_running) {
+        const busy = ["Thinking", "Prompting", "Waiting", "Starting"].includes(row.status) ? "a turn in flight is cut short." : "";
+        list.append(guarded("⟳ Reload on the newest binary", "r-btn wide", "reload", busy), guarded("⏸ Stash — stop it, keep it resumable", "r-btn wide", "stash", ""));
+      } else list.append(button("▶ Start — it resumes its conversation", "r-btn wide primary", run("start")));
+      list.append(twoTap("✕ Remove", "r-btn wide danger", mates ? "Tap again — it and its team are removed" : "Tap again to remove it", run("kill")));
+      host.append(list);
+    });
+  }
+
+  /// Start, reload, stash or remove a session. Removing takes it off the
+  /// list, so the view goes back; the others stay on it.
+  async function sessionAct(what, id = view.id) {
     const m = current();
     if (!m) return;
-    flash(what === "start" ? "Starting…" : what === "reload" ? "Reloading on the newest binary…" : "Removing…");
-    const r = await call(m, sessionPath(what), {}, 20000);
+    flash({ start: "Starting…", reload: "Reloading on the newest binary…", stash: "Stashing…", kill: "Removing…" }[what]);
+    const r = await call(m, sessionPath(what, id), {}, 20000);
+    const here = view.kind === "session" && view.id === id;
     if (!r.ok) {
-      sessionError = actionError(r.status);
-      renderSession();
+      if (here) {
+        sessionError = actionError(r.status);
+        renderSession();
+      } else flash(actionError(r.status));
       return;
     }
-    if (what === "kill") {
-      flash("Removed");
-      back();
-    } else {
-      startScreen();
-      flash(what === "start" ? "Started — it resumes its conversation" : "Reloaded on the newest binary");
-      renderSession();
-    }
-    tick();
-  }
-
-  async function sendFollowup(ta) {
-    const text = ta.value.trim();
-    const m = current();
-    if (!text || !m) return;
-    const r = await call(m, sessionPath("followup"), { text });
-    if (r.ok) {
-      ta.value = "";
-      followOpen = false;
-      sessionError = "";
-      buzz(15);
-      flash(`Queued (${r.body.queued} waiting) — sent when the session is next idle`);
-    } else {
-      sessionError = actionError(r.status);
-    }
-    renderSession();
-  }
-
-  async function stashNow() {
-    const step = tapButton({ confirm: true }, armed, "stash", Date.now());
-    armed = step.armed;
-    if (step.do === "arm") {
-      buzz(10);
-      renderSession();
-      setTimeout(renderSession, ARM_MS + 50);
-      return;
-    }
-    const m = current();
-    if (!m) return;
-    const r = await call(m, sessionPath("stash"), {});
-    if (r.ok) {
-      flash("Stashed — it stays resumable");
-      back();
-      tick();
-    } else {
-      sessionError = actionError(r.status);
-      renderSession();
-    }
+    flash({ start: "Started — it resumes its conversation", reload: "Reloaded on the newest binary", stash: "Stashed — it stays resumable", kill: "Removed" }[what]);
+    if (here && what === "kill") back();
+    else if (here && what !== "stash") startScreen();
+    await tick();
   }
 
   // ── A new session: a folder of that machine, a name, an agent ──────────
@@ -1365,6 +1562,53 @@
     return [...count.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).map(([d]) => d);
   }
 
+  /// A folder of that machine: one its sessions use, or a typed path.
+  /// `first`: a folder to offer before the known ones (a preset's project).
+  function folderPicker(first) {
+    const folders = knownFolders();
+    if (first && !folders.includes(first)) folders.unshift(first);
+    const pick = el("select");
+    for (const d of folders) {
+      const o = el("option", null, d.replace(/^\/Users\/[^/]+/, "~"));
+      o.value = d;
+      pick.append(o);
+    }
+    const other = el("option", null, "Another folder…");
+    other.value = "";
+    pick.append(other);
+    if (first) pick.value = first;
+    const path = el("input");
+    path.type = "text";
+    path.placeholder = "/Users/you/code/project";
+    path.autocapitalize = "off";
+    path.autocomplete = "off";
+    path.spellcheck = false;
+    path.value = pick.value;
+    path.classList.toggle("hidden", folders.length > 0);
+    pick.onchange = () => {
+      path.value = pick.value;
+      path.classList.toggle("hidden", !!pick.value);
+      if (!pick.value) path.focus();
+    };
+    return { nodes: [pick, path], value: () => (path.value || pick.value || "").trim() };
+  }
+
+  /// Run a form's submit once: the button says it is busy, a second tap
+  /// does nothing, and a refusal shows under the form.
+  async function submitOnce(b, busy, err, run) {
+    if (b.disabled) return;
+    const label = b.textContent;
+    b.disabled = true;
+    b.textContent = busy;
+    err.classList.add("hidden");
+    const problem = await run();
+    b.disabled = false;
+    b.textContent = label;
+    if (!problem) return;
+    err.textContent = problem;
+    err.classList.remove("hidden");
+  }
+
   function renderNew(host) {
     if (host._built) return;
     if (!data || data.url !== selected) {
@@ -1372,77 +1616,173 @@
       return;
     }
     shell(host, (root) => {
-      const m = current();
-      if (!(data.allow && data.allow.actions)) {
+      if (!actionsOn()) {
         const empty = el("div", "r-empty");
         empty.append(el("span", "r-empty-ico", "🔒"), document.createTextNode("Actions are off on that clash: turn on Settings › Remote access › Allow actions."));
         root.append(empty);
         return;
       }
-      const form = el("form", "r-form");
-      const folders = knownFolders();
-      const pick = el("select");
-      for (const d of folders) {
-        const o = el("option", null, d.replace(/^\/Users\/[^/]+/, "~"));
-        o.value = d;
-        pick.append(o);
+      const session = newSessionForm();
+      if (!data.allow.teams) {
+        root.append(session);
+        return;
       }
-      const other = el("option", null, "Another folder…");
-      other.value = "";
-      pick.append(other);
-      const path = el("input");
-      path.type = "text";
-      path.placeholder = "/Users/you/code/project";
-      path.autocapitalize = "off";
-      path.spellcheck = false;
-      path.value = folders[0] || "";
-      path.classList.toggle("hidden", folders.length > 0);
-      pick.onchange = () => {
-        path.value = pick.value;
-        path.classList.toggle("hidden", !!pick.value);
-        if (!pick.value) path.focus();
-      };
-      const name = el("input");
-      name.type = "text";
-      name.placeholder = "Name (optional)";
-      let agent = "claude";
-      const agents = el("div", "r-agents");
-      const agentChips = [["claude", "Claude Code"], ["omp", "OMP"], ["hermes", "Hermes"]].map(([v, label]) => {
-        const c = button(label, `r-chip${v === agent ? " on" : ""}`, () => {
-          agent = v;
+      // Agent teams are on over there: a session alone, or a lead with its team.
+      const team = el("div", "r-form hidden");
+      const seg = el("div", "r-seg r-new-seg");
+      const kinds = [["session", "A session"], ["team", "A team"]].map(([k, label]) => {
+        const b = button(label, k === "session" ? "on" : "", () => {
           buzz(4);
-          for (const x of agentChips) x.classList.toggle("on", x.dataset.v === v);
+          for (const x of kinds) x.classList.toggle("on", x === b);
+          session.classList.toggle("hidden", k !== "session");
+          team.classList.toggle("hidden", k !== "team");
+          if (k === "team" && !team._asked) loadTeamForm(team);
         });
-        c.dataset.v = v;
-        return c;
+        return b;
       });
-      agents.append(...agentChips);
-      const err = el("p", "r-error hidden");
-      const go_ = button("▶ Start session", "r-btn primary wide", null);
-      go_.type = "submit";
-      go_.style.marginTop = "14px";
-      form.append(el("label", null, "FOLDER"), pick, path, el("label", null, "NAME"), name, el("label", null, "AGENT"), agents, err, go_);
-      form.onsubmit = async (e) => {
-        e.preventDefault();
-        const cwd = (path.value || pick.value || "").trim();
-        if (!cwd || !m) return;
-        go_.disabled = true;
-        go_.textContent = "Starting…";
-        const r = await call(m, "/api/sessions", { cwd, name: name.value.trim(), agent }, 20000);
-        go_.disabled = false;
-        go_.textContent = "▶ Start session";
-        if (!r.ok) {
-          err.textContent = r.status === 400 ? "That folder can't be used — is it a folder on that machine?" : actionError(r.status);
-          err.classList.remove("hidden");
-          return;
-        }
-        buzz(15);
-        await tick();
-        tab = "sessions";
-        open({ kind: "session", id: r.body.id });
-      };
-      root.append(form);
+      seg.append(...kinds);
+      root.append(seg, session, team);
     });
+  }
+
+  function newSessionForm() {
+    const form = el("form", "r-form");
+    const folder = folderPicker("");
+    const name = el("input");
+    name.type = "text";
+    name.placeholder = "Name (optional)";
+    name.maxLength = 120;
+    let agent = "claude";
+    const agents = el("div", "r-agents");
+    const agentChips = [["claude", "Claude Code"], ["omp", "OMP"], ["hermes", "Hermes"]].map(([v, label]) => {
+      const c = button(label, `r-chip${v === agent ? " on" : ""}`, () => {
+        agent = v;
+        buzz(4);
+        for (const x of agentChips) x.classList.toggle("on", x.dataset.v === v);
+      });
+      c.dataset.v = v;
+      return c;
+    });
+    agents.append(...agentChips);
+    const err = el("p", "r-error hidden");
+    const start = button("▶ Start session", "r-btn primary wide r-form-go", null);
+    start.type = "submit";
+    form.append(el("label", null, "FOLDER"), ...folder.nodes, el("label", null, "NAME"), name, el("label", null, "AGENT"), agents, err, start);
+    form.onsubmit = (e) => {
+      e.preventDefault();
+      const m = current();
+      const cwd = folder.value();
+      if (!cwd || !m) return;
+      submitOnce(start, "Starting…", err, async () => {
+        const r = await call(m, "/api/sessions", { cwd, name: name.value.trim(), agent }, 20000);
+        if (!r.ok) return r.status === 400 ? "That folder can't be used — is it a folder on that machine?" : actionError(r.status);
+        await openStarted(r.body.id);
+        return "";
+      });
+    };
+    return form;
+  }
+
+  /// A session this device just started: on the list, then open.
+  async function openStarted(id) {
+    buzz(15);
+    await tick();
+    tab = "sessions";
+    open({ kind: "session", id });
+  }
+
+  /// The team half of the New tab: that machine's presets, asked for when
+  /// the tab is first shown.
+  async function loadTeamForm(box) {
+    box._asked = true;
+    box.replaceChildren(loading());
+    const m = current();
+    const r = m ? await call(m, "/api/teams", undefined, 8000) : { error: "no machine" };
+    if (!r.ok) {
+      box._asked = false;
+      const retry = button("Try again", "r-btn sm", () => loadTeamForm(box));
+      box.replaceChildren(el("p", "r-error", `The team presets did not load. ${actionError(r.status)}`), retry);
+      return;
+    }
+    const { presets } = teamCards(r.body);
+    if (!presets.length) {
+      const empty = el("div", "r-empty");
+      empty.append(el("span", "r-empty-ico", "⚇"), document.createTextNode("No team preset on that machine yet. Presets are made on the desktop: ⚇ Teams › New team."));
+      box.replaceChildren(empty);
+      return;
+    }
+    buildTeamForm(box, presets);
+  }
+
+  function buildTeamForm(box, presets) {
+    const form = el("form", "r-form r-team-form");
+    const pick = el("select");
+    for (const p of presets) {
+      const o = el("option", null, p.name);
+      o.value = p.id;
+      pick.append(o);
+    }
+    const about = el("p", "hint r-team-about");
+    const roles = el("div", "team-roles");
+    const promptLabel = el("label", null, "FIRST PROMPT");
+    const prompts = el("div", "r-filters r-team-prompts");
+    const ta = el("textarea", "r-ta r-team-ta");
+    ta.placeholder = "What the lead is asked first (optional): it forms the team from this.";
+    ta.maxLength = 8000;
+    const folderLabel = el("label", null, "FOLDER");
+    const folderBox = el("div", "r-team-folder");
+    const cost = el("div", "team-note info");
+    const costText = el("span");
+    cost.append(costText);
+    const err = el("p", "r-error hidden");
+    const start = button("▶ Start the team", "r-btn primary wide r-form-go", null);
+    start.type = "submit";
+    let preset = presets[0];
+    let promptId = "";
+    let folder = null;
+    const usePrompt = (q) => {
+      promptId = q ? q.id : "";
+      ta.value = q ? q.text : "";
+      for (const c of prompts.children) c.classList.toggle("on", c.dataset.id === promptId);
+    };
+    const usePreset = () => {
+      preset = presets.find((p) => p.id === pick.value) || presets[0];
+      about.textContent = preset.about;
+      about.classList.toggle("hidden", !preset.about);
+      roles.replaceChildren(...preset.roles.map((r) => el("span", "team-role-chip team-c-none", r)));
+      prompts.replaceChildren(
+        ...preset.prompts.map((q) => {
+          const c = button(q.label, "r-chip", () => {
+            buzz(4);
+            usePrompt(q);
+          });
+          c.dataset.id = q.id;
+          return c;
+        })
+      );
+      prompts.classList.toggle("hidden", !preset.prompts.length);
+      usePrompt(preset.prompts[0] || null);
+      folder = folderPicker(preset.project);
+      folderBox.replaceChildren(...folder.nodes);
+      costText.textContent = teamCostLine(preset.roles.length);
+    };
+    pick.onchange = usePreset;
+    usePreset();
+    form.append(el("label", null, "TEAM"), pick, about, roles, promptLabel, prompts, ta, folderLabel, folderBox, cost, err, start);
+    form.onsubmit = (e) => {
+      e.preventDefault();
+      const m = current();
+      if (!m) return;
+      submitOnce(start, "Starting the lead…", err, async () => {
+        const body = teamStartBody(preset, { promptId, text: ta.value, cwd: folder.value() });
+        const r = await call(m, `/api/teams/${encodeURIComponent(preset.id)}/start`, body, 30000);
+        if (!r.ok) return r.status === 400 ? r.message || "That team can't be started." : actionError(r.status);
+        flash(`${preset.name}: the lead is starting its team`);
+        await openStarted(r.body.id);
+        return "";
+      });
+    };
+    box.replaceChildren(form);
   }
 
   // ── A workflow item: where it stands, and its decisions ────────────────
@@ -2505,15 +2845,10 @@
         }
         machines = addInstance(machines, { url, token: answer.token, name: answer.host || "" });
         saveInstances(store, machines);
-        selected = url;
         polls.delete(url);
-        data = null;
-        lookKey = "";
         buzz([15, 50, 30]);
         flash(`Paired with ${answer.host || url}`);
-        pairingAnother = false;
-        open({ kind: "inbox" });
-        tick();
+        switchTo(url);
       }
       setTimeout(() => input.focus(), 300);
       paint();
@@ -2558,7 +2893,7 @@
       const dx = t.clientX - swipe.x;
       const dy = Math.abs(t.clientY - swipe.y);
       if (swipe.edge && !swipe.open && dx > 60 && dy < 50) {
-        if (view.kind === "session" || view.kind === "item") back();
+        if (isDeep(view) && !wide()) back();
         else openDrawer();
       } else if (swipe.open && dx < -60 && dy < 50) closeDrawer();
       swipe = null;
@@ -2590,7 +2925,7 @@
     "touchstart",
     (e) => {
       touching = true;
-      const list = view.kind !== "session" && view.kind !== "pairing";
+      const list = view.kind !== "pairing";
       const t = e.touches[0];
       pull = !refreshing && list && e.touches.length === 1 && viewEl.scrollTop <= 0 ? { x: t.clientX, y: t.clientY, d: 0, armed: false, lock: false } : null;
     },
@@ -2649,11 +2984,16 @@
   };
   viewEl.addEventListener("touchend", ptrEnd);
   viewEl.addEventListener("touchcancel", ptrEnd);
+  // The open pane's documents scroll too: a poll's repaint waits for them.
+  const detailEl = $("r-detail");
+  detailEl.addEventListener("touchstart", () => (touching = true), { passive: true });
+  detailEl.addEventListener("scroll", () => (scrolledAt = performance.now()), { passive: true });
+  for (const t of ["touchend", "touchcancel"]) detailEl.addEventListener(t, (e) => (touching = e.touches.length > 0), { passive: true });
 
-  // The phone keyboard: the dock rides on top of it, the tab bar steps aside.
-  // Pinned to the visible viewport's bottom in the layout viewport's
-  // coordinates (where fixed elements live); `innerHeight` is not used — iOS
-  // and Android disagree on whether it shrinks with the keyboard.
+  // The phone keyboard: the app is the visible viewport (index.html #r-app),
+  // so with the keyboard up the dock and composer sit on it and the tab bar
+  // steps aside. `innerHeight` is not used — iOS and Android disagree on
+  // whether it shrinks with the keyboard.
   let vvTallest = 0;
   let vvWidth = 0;
   function trackKeyboard() {
@@ -2664,13 +3004,23 @@
       vvTallest = 0;
     }
     vvTallest = Math.max(vvTallest, vv.height);
-    // A pinch-zoom shrinks the visual viewport too; it is not a keyboard.
-    const open = vv.scale < 1.05 && vvTallest - vv.height > 120;
     const root = document.documentElement.style;
+    // A pinch-zoom shrinks the visual viewport too; it is not a keyboard,
+    // and the app keeps the layout's size under it.
+    const zoomed = vv.scale >= 1.05;
+    const open = !zoomed && vvTallest - vv.height > 120;
     root.setProperty("--r-vv-bottom", `${Math.round(vv.offsetTop + vv.height)}px`);
-    root.setProperty("--r-vv-h", `${Math.round(vv.height)}px`);
+    if (zoomed) {
+      root.removeProperty("--r-vv-top");
+      root.removeProperty("--r-vv-h");
+    } else {
+      root.setProperty("--r-vv-top", `${Math.round(vv.offsetTop)}px`);
+      root.setProperty("--r-vv-h", `${Math.round(vv.height)}px`);
+    }
+    const was = document.body.classList.contains("r-keyboard");
     document.body.classList.toggle("r-keyboard", open);
-    measureDock();
+    measureBottom();
+    if (was !== open) requestAnimationFrame(keepLatestInView);
   }
   if (window.visualViewport) {
     window.visualViewport.addEventListener("resize", trackKeyboard);
@@ -2679,15 +3029,27 @@
   }
   window.addEventListener("resize", () => {
     fitTerminal();
-    measureDock();
+    measureBottom();
   });
+  wideQuery.addEventListener("change", () => renderView(false, true));
 
   render();
   tick();
-  setInterval(tick, REMOTE_POLL_MS);
+  watchState();
+  setInterval(lookTick, REMOTE_POLL_MS);
+  /// Back in front, or back on a network: every held request may be dead,
+  /// so the lists and the open screen start over at once.
+  function resume() {
+    watchState();
+    lookTick();
+    if (view.kind === "session") startScreen();
+  }
   document.addEventListener("visibilitychange", () => {
     if (document.visibilityState !== "visible") return releaseFit();
-    tick();
-    if (view.kind === "session") startScreen();
+    resume();
+  });
+  window.addEventListener("online", resume);
+  window.addEventListener("pageshow", (e) => {
+    if (e.persisted) resume();
   });
 })();

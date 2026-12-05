@@ -144,6 +144,14 @@ struct GuiState {
     /// The workflow list the frontend was last given — what the phone
     /// remote's API serves, so a phone poll never rebuilds it (`remote.rs`).
     last_workflows: Mutex<Vec<clash::domain::workflow::WorkflowItem>>,
+    /// When `list_workflow_items` last rebuilt `last_workflows` (epoch ms).
+    workflows_at: std::sync::atomic::AtomicI64,
+    /// One session refresh at a time: the frontend's poll and the remote
+    /// heartbeat (`remote::spawn_heartbeat`) both run `list_sessions`, and
+    /// two interleaved runs could deliver one queued follow-up twice.
+    sessions_gate: tokio::sync::Mutex<()>,
+    /// When `list_sessions` last rebuilt `previous` (epoch ms).
+    sessions_at: std::sync::atomic::AtomicI64,
     /// The keeper engine (`clash::infrastructure::keeper_driver`), made on
     /// the first tick; a tick still running is skipped, not queued.
     keepers: tokio::sync::Mutex<Option<clash::infrastructure::keeper_driver::KeeperDriver>>,
@@ -278,6 +286,7 @@ async fn list_sessions(
     app: tauri::AppHandle,
     state: State<'_, GuiState>,
 ) -> Result<Vec<Session>, String> {
+    let _one_at_a_time = state.sessions_gate.lock().await;
     // The disk half reads hundreds of transcripts, status and name files; on
     // an async worker it would stall the in-process daemon's PTY traffic.
     let gather = app.clone();
@@ -437,6 +446,9 @@ async fn list_sessions(
         }
         *prev_statuses = sessions.iter().map(|s| (s.id.clone(), s.status)).collect();
     }
+    state
+        .sessions_at
+        .store(remote::now_ms(), std::sync::atomic::Ordering::Relaxed);
 
     Ok(sessions)
 }
@@ -3663,6 +3675,9 @@ fn main() {
         launching: Mutex::new(std::collections::HashSet::new()),
         done_cleaned: Mutex::new(std::collections::HashMap::new()),
         last_workflows: Mutex::new(Vec::new()),
+        workflows_at: std::sync::atomic::AtomicI64::new(0),
+        sessions_gate: tokio::sync::Mutex::new(()),
+        sessions_at: std::sync::atomic::AtomicI64::new(0),
         keepers: tokio::sync::Mutex::new(None),
         keeper_watch: Mutex::new(Default::default()),
     };
@@ -3743,6 +3758,7 @@ fn main() {
             // The phone remote (docs/remote.md): off unless `remote.enabled`.
             remote::mark_started();
             remote::apply(app.handle());
+            remote::spawn_heartbeat(app.handle().clone());
             // In-process PTY session manager — the GUI's backbone, identical
             // to the TUI's in-process daemon. Dies with the app. Per-instance
             // socket (daemon-<pid>.sock): TUI and GUI can run side by side,

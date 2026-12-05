@@ -334,6 +334,9 @@ pub(crate) async fn list_workflow_items(
     crate::keepers::observe_workflows(&app, &state, &items, &handbacks);
     sweep_done_worktrees(&app, &state, &items);
     *state.last_workflows.lock().unwrap() = items.clone();
+    state
+        .workflows_at
+        .store(now_ms(), std::sync::atomic::Ordering::Relaxed);
     Ok(items)
 }
 

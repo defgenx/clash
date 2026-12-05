@@ -47,11 +47,53 @@ struct Running {
     stop: tokio::sync::oneshot::Sender<()>,
 }
 
-fn now_ms() -> i64 {
+pub(crate) fn now_ms() -> i64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_millis() as i64)
         .unwrap_or(0)
+}
+
+/// When a paired device last called the API (epoch ms; 0 = never).
+static DEVICE_AT: std::sync::atomic::AtomicI64 = std::sync::atomic::AtomicI64::new(0);
+
+/// Lists older than this are rebuilt for a watching device.
+const SESSIONS_STALE_MS: i64 = 2_500;
+const WORKFLOWS_STALE_MS: i64 = 10_000;
+
+/// Keep what a watching device reads fresh. The lists are built by the
+/// desktop's own refresh, which a hidden, minimised or locked Mac's webview
+/// throttles to a crawl — exactly when a phone is used — so while a device
+/// calls, the server runs the same refresh itself once it has gone quiet
+/// (`core::heartbeat_due`). A device's request never runs it: a burst of
+/// polls costs no more than one refresh a tick.
+pub(crate) fn spawn_heartbeat(app: AppHandle) {
+    use std::sync::atomic::Ordering::Relaxed;
+    tauri::async_runtime::spawn(async move {
+        loop {
+            tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+            if listening().is_none() {
+                continue;
+            }
+            let device_at = DEVICE_AT.load(Relaxed);
+            let state = app.state::<GuiState>();
+            let now = now_ms();
+            let sessions_at = state.sessions_at.load(Relaxed);
+            if core::heartbeat_due(now, device_at, sessions_at, SESSIONS_STALE_MS) {
+                if let Err(e) = crate::list_sessions(app.clone(), app.state()).await {
+                    tracing::warn!("remote: session refresh failed: {e}");
+                }
+            }
+            let workflows_at = state.workflows_at.load(Relaxed);
+            if core::heartbeat_due(now, device_at, workflows_at, WORKFLOWS_STALE_MS) {
+                if let Err(e) =
+                    crate::workflows::list_workflow_items(app.clone(), app.state()).await
+                {
+                    tracing::warn!("remote: workflow refresh failed: {e}");
+                }
+            }
+        }
+    });
 }
 
 /// Record the process start; called once from `setup`.
@@ -356,6 +398,11 @@ fn watch_slots() -> &'static std::sync::Arc<tokio::sync::Semaphore> {
     SLOTS.get_or_init(|| std::sync::Arc::new(tokio::sync::Semaphore::new(MAX_WATCHES)))
 }
 
+fn state_watch_slots() -> &'static std::sync::Arc<tokio::sync::Semaphore> {
+    static SLOTS: OnceLock<std::sync::Arc<tokio::sync::Semaphore>> = OnceLock::new();
+    SLOTS.get_or_init(|| std::sync::Arc::new(tokio::sync::Semaphore::new(core::MAX_STATE_WATCHES)))
+}
+
 /// The accept loop. Not `axum::serve`: that one sets no hyper timer, so a
 /// client trickling its headers held a connection forever, and it caps nothing.
 /// Stopping drops the `JoinSet`, which aborts every open connection.
@@ -504,6 +551,10 @@ struct Source {
     keepers: std::sync::Arc<dyn Fn() -> serde_json::Value + Send + Sync>,
     /// Call or pause keeper `id`.
     keeper: Act<KeeperOp, ()>,
+    /// `{ enabled, presets }`: the team presets a device may start.
+    teams: std::sync::Arc<dyn Fn() -> Fut<serde_json::Value> + Send + Sync>,
+    /// Start preset `id`'s lead, as the desktop's Start team → its session id.
+    team_start: Act<core::TeamStart, String>,
 }
 
 /// What a device may do to a keeper.
@@ -512,6 +563,23 @@ enum KeeperOp {
     Call(String),
     Pause(bool),
 }
+
+/// The lead's session id out of the desktop command's answer (`sessionId`),
+/// read as the webview reads it.
+fn started_session_id(started: &impl serde::Serialize) -> Result<String, String> {
+    serde_json::to_value(started)
+        .ok()
+        .and_then(|v| {
+            v.get("sessionId")
+                .and_then(|id| id.as_str())
+                .map(str::to_string)
+        })
+        .ok_or_else(|| "the team started without a session id".to_string())
+}
+
+/// How often a held screen watch re-reads the session's screen: what a
+/// device types comes back this fast, on top of the network's round trip.
+const SCREEN_WATCH_TICK_MS: u64 = 60;
 
 /// The GUI's own caches: what the frontend was last given, never rebuilt here,
 /// so a poll cannot run the session merge or drain the prompt queue. Actions
@@ -541,7 +609,43 @@ fn gui_source(app: AppHandle) -> Source {
     let for_hook = app.clone();
     let for_keepers = app.clone();
     let for_keeper = app.clone();
+    let for_teams = app.clone();
+    let for_team_start = app.clone();
     Source {
+        teams: std::sync::Arc::new(move || {
+            let app = for_teams.clone();
+            Box::pin(async move {
+                let enabled = app.state::<GuiState>().config.get().teams.enabled;
+                let presets = if enabled {
+                    tauri::async_runtime::spawn_blocking(|| {
+                        use clash::infrastructure::teams as store;
+                        store::list(&store::root())
+                    })
+                    .await
+                    .unwrap_or_default()
+                } else {
+                    Vec::new()
+                };
+                let cards: Vec<core::TeamCard> = presets.iter().map(core::team_card).collect();
+                serde_json::json!({ "enabled": enabled, "presets": cards })
+            })
+        }),
+        team_start: std::sync::Arc::new(move |id, start: core::TeamStart| {
+            let app = for_team_start.clone();
+            Box::pin(async move {
+                crate::teams::team_start(
+                    app.state::<GuiState>(),
+                    id,
+                    start.prompt_id,
+                    start.text,
+                    start.cwd,
+                    120,
+                    40,
+                )
+                .await
+                .and_then(|started| started_session_id(&started))
+            })
+        }),
         hook: std::sync::Arc::new(move |id, (sig, delivery, body)| {
             let app = for_hook.clone();
             Box::pin(async move {
@@ -621,7 +725,8 @@ fn gui_source(app: AppHandle) -> Source {
                     {
                         return Ok((lines, view, hash));
                     }
-                    tokio::time::sleep(std::time::Duration::from_millis(150)).await;
+                    tokio::time::sleep(std::time::Duration::from_millis(SCREEN_WATCH_TICK_MS))
+                        .await;
                 }
             })
         }),
@@ -756,7 +861,11 @@ fn gui_source(app: AppHandle) -> Source {
                 "workflows": *state.last_workflows.lock().unwrap(),
                 "workspaces": WORKSPACES.lock().unwrap().clone(),
                 // What this device may do, so the page offers only that.
-                "allow": { "actions": remote.actions, "control": remote.actions && remote.control },
+                "allow": {
+                    "actions": remote.actions,
+                    "control": remote.actions && remote.control,
+                    "teams": remote.actions && state.config.get().teams.enabled,
+                },
             })
         }),
     }
@@ -963,6 +1072,11 @@ fn router(source: Source) -> Router {
             post(api_keeper_pause).options(preflight),
         )
         .route("/api/keepers/{id}/hook", post(api_keeper_hook))
+        .route("/api/teams", get(api_teams).options(preflight))
+        .route(
+            "/api/teams/{id}/start",
+            post(api_team_start).options(preflight),
+        )
         .route(
             "/api/sessions/{id}/followup",
             post(api_followup).options(preflight),
@@ -1046,6 +1160,7 @@ fn authorized(headers: &HeaderMap) -> bool {
             .and_then(|v| v.to_str().ok())
             .unwrap_or(""),
     );
+    DEVICE_AT.store(now_ms(), std::sync::atomic::Ordering::Relaxed);
     if core::touch_device(&mut held, i, &kind, now_ms()) {
         // Off the request: a slow disk must not slow every call. It saves the
         // list as it is when it runs, under the lock, never a copy taken
@@ -1088,12 +1203,39 @@ async fn api_status(AxState(src): AxState<Source>, headers: HeaderMap) -> Respon
 }
 
 /// What the phone page renders: this instance's status plus the session and
-/// workflow lists the GUI last built.
-async fn api_state(AxState(src): AxState<Source>, headers: HeaderMap) -> Response {
+/// workflow lists the GUI last built, with their fingerprint. With
+/// `?after=<hash>` the answer is held until they change (or `wait` seconds
+/// pass), so a device sees a status change as it happens.
+async fn api_state(
+    AxState(src): AxState<Source>,
+    axum::extract::RawQuery(query): axum::extract::RawQuery,
+    headers: HeaderMap,
+) -> Response {
     if !authorized(&headers) {
         return unauthorized();
     }
-    cors(axum::Json((src.state)()).into_response())
+    let (after, wait) = core::watch_query(query.as_deref().unwrap_or(""));
+    // A held watch keeps its connection: bounded, like the screen watches.
+    let _slot = if wait > 0 {
+        match state_watch_slots().clone().try_acquire_owned() {
+            Ok(slot) => Some(slot),
+            Err(_) => {
+                return cors((StatusCode::TOO_MANY_REQUESTS, "too many live lists").into_response())
+            }
+        }
+    } else {
+        None
+    };
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(wait);
+    loop {
+        let mut state = (src.state)();
+        let hash = core::state_hash(&state);
+        if after.as_deref() != Some(hash.as_str()) || std::time::Instant::now() >= deadline {
+            state["hash"] = serde_json::Value::String(hash);
+            return cors(axum::Json(state).into_response());
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(core::STATE_WATCH_TICK_MS)).await;
+    }
 }
 
 /// The desktop's look, as its frontend last pushed it (`{}` before the first).
@@ -1396,6 +1538,9 @@ async fn api_create(
 #[derive(serde::Deserialize)]
 struct InputBody {
     text: String,
+    /// Send the text as a message: a bracketed paste, then Enter.
+    #[serde(default)]
+    submit: bool,
 }
 
 /// Type text into the session, as at the desktop's keyboard. Needs
@@ -1418,10 +1563,13 @@ async fn api_input(
                 .into_response(),
         );
     }
-    if body.text.is_empty() || body.text.len() > core::MAX_INPUT_BYTES {
+    if body.text.len() > core::MAX_INPUT_BYTES {
         return cors((StatusCode::BAD_REQUEST, "1 byte to 16 KB at a time").into_response());
     }
-    match (src.input)(id, body.text.into_bytes()).await {
+    let Some(bytes) = core::typed_input(&body.text, body.submit) else {
+        return cors((StatusCode::BAD_REQUEST, "nothing to send").into_response());
+    };
+    match (src.input)(id, bytes).await {
         Ok(()) => cors(StatusCode::NO_CONTENT.into_response()),
         Err(e) => failed(e),
     }
@@ -1581,6 +1729,52 @@ async fn api_keeper_hook(
                 .unwrap_or(StatusCode::BAD_REQUEST);
             (code, why.to_string()).into_response()
         }
+    }
+}
+
+/// The team presets, for a paired device (`enabled: false` and none while
+/// teams are off).
+async fn api_teams(AxState(src): AxState<Source>, headers: HeaderMap) -> Response {
+    if !authorized(&headers) {
+        return unauthorized();
+    }
+    cors(axum::Json((src.teams)().await).into_response())
+}
+
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct TeamStartBody {
+    #[serde(default)]
+    prompt_id: Option<String>,
+    #[serde(default)]
+    text: Option<String>,
+    #[serde(default)]
+    cwd: Option<String>,
+}
+
+/// Start a team preset's lead, as the desktop's Start team.
+async fn api_team_start(
+    AxState(src): AxState<Source>,
+    AxPath(id): AxPath<String>,
+    headers: HeaderMap,
+    axum::Json(body): axum::Json<TeamStartBody>,
+) -> Response {
+    if let Some(r) = refuse(&src, &headers, Target::New) {
+        return r;
+    }
+    let start = core::team_start(
+        body.prompt_id.as_deref(),
+        body.text.as_deref(),
+        body.cwd.as_deref(),
+    );
+    let start = match start {
+        Ok(start) if id.len() <= 100 => start,
+        Ok(_) => return cors((StatusCode::BAD_REQUEST, "no such team preset").into_response()),
+        Err(e) => return cors((StatusCode::BAD_REQUEST, e).into_response()),
+    };
+    match (src.team_start)(id, start).await {
+        Ok(id) => cors(axum::Json(serde_json::json!({ "id": id })).into_response()),
+        Err(e) => cors((StatusCode::BAD_REQUEST, e).into_response()),
     }
 }
 
@@ -2592,6 +2786,21 @@ mod tests {
                 LOG.lock().unwrap().push(format!("keeper {id} {op:?}"));
                 Box::pin(async { Ok(()) })
             }),
+            teams: Arc::new(|| {
+                Box::pin(async {
+                    serde_json::json!({ "enabled": true, "presets": [{ "id": "review" }] })
+                })
+            }),
+            team_start: Arc::new(|id, start| {
+                LOG.lock().unwrap().push(format!("team {id} {start:?}"));
+                Box::pin(async move {
+                    if id == "review" {
+                        Ok("lead-1".to_string())
+                    } else {
+                        Err(format!("no team preset {id}"))
+                    }
+                })
+            }),
             create: Arc::new(|cwd, (name, _)| {
                 Box::pin(async move {
                     if cwd == "/nope" {
@@ -2858,6 +3067,76 @@ mod tests {
                 .0,
             401
         );
+    }
+
+    /// Team presets are read with the token; starting one is an action, with
+    /// what the device sends checked first.
+    #[tokio::test]
+    async fn a_device_starts_a_team_through_the_same_gate() {
+        let token = core::encode_token(&[7; core::TOKEN_BYTES]);
+        pair_for_tests(&token);
+        let off = serve(test_actions(false)).await;
+        let on = serve(test_actions(true)).await;
+        let json = |body: String| serde_json::from_str::<serde_json::Value>(&body).unwrap();
+
+        // The presets are read with the token alone; starting one is an action.
+        assert_eq!(raw(&off, "GET", "/api/teams", "", "").await.0, 401);
+        let (code, body) = raw(&off, "GET", "/api/teams", &token, "").await;
+        assert_eq!(
+            (code, json(body)["presets"][0]["id"] == "review"),
+            (200, true)
+        );
+        let start = "/api/teams/review/start";
+        let ask = r#"{"promptId":"p1","text":"ship it","cwd":"/code/app"}"#;
+        assert_eq!(raw(&off, "POST", start, &token, ask).await.0, 403);
+        assert_eq!(raw(&on, "POST", start, "", ask).await.0, 401);
+        let (code, body) = raw(&on, "POST", start, &token, ask).await;
+        assert_eq!((code, json(body)["id"] == "lead-1"), (200, true));
+        assert_eq!(raw(&on, "POST", start, &token, "{}").await.0, 200);
+        let (code, why) = raw(&on, "POST", start, &token, r#"{"cwd":"code"}"#).await;
+        assert_eq!(code, 400);
+        assert!(why.contains("absolute path"), "{why}");
+        let long = format!(r#"{{"text":"{}"}}"#, "x".repeat(core::MAX_TEAM_PROMPT + 1));
+        assert_eq!(raw(&on, "POST", start, &token, &long).await.0, 400);
+        let (code, why) = raw(&on, "POST", "/api/teams/nope/start", &token, "{}").await;
+        assert_eq!((code, why.as_str()), (400, "no team preset nope"));
+    }
+
+    #[test]
+    fn a_started_team_is_read_by_the_id_the_desktop_answers() {
+        let id = started_session_id(&serde_json::json!({ "sessionId": "lead-1" }));
+        assert_eq!(id.as_deref(), Ok("lead-1"));
+        assert!(started_session_id(&serde_json::json!({})).is_err());
+    }
+
+    /// `/api/state` carries its fingerprint, holds an answer the device
+    /// already shows, and holds only so many at once.
+    #[tokio::test]
+    async fn a_state_watch_is_held_until_it_changes_and_bounded() {
+        let token = core::encode_token(&[7; core::TOKEN_BYTES]);
+        pair_for_tests(&token);
+        let base = serve(test_actions(false)).await;
+        let (code, body) = raw(&base, "GET", "/api/state", &token, "").await;
+        assert_eq!(code, 200);
+        let state: serde_json::Value = serde_json::from_str(&body).unwrap();
+        let hash = state["hash"].as_str().unwrap().to_string();
+        assert_eq!(hash, core::state_hash(&serde_json::json!({})));
+        // Another fingerprint is answered at once; the same one is held.
+        let t0 = std::time::Instant::now();
+        let other = "/api/state?after=00ff&wait=5";
+        assert_eq!(raw(&base, "GET", other, &token, "").await.0, 200);
+        assert!(t0.elapsed() < std::time::Duration::from_secs(2));
+        let same = format!("/api/state?after={hash}&wait=1");
+        let t0 = std::time::Instant::now();
+        assert_eq!(raw(&base, "GET", &same, &token, "").await.0, 200);
+        assert!(t0.elapsed() >= std::time::Duration::from_millis(900));
+        // Every slot taken: a held watch is refused, a plain read is not.
+        let held: Vec<_> = (0..core::MAX_STATE_WATCHES)
+            .map(|_| state_watch_slots().clone().try_acquire_owned().unwrap())
+            .collect();
+        assert_eq!(raw(&base, "GET", &same, &token, "").await.0, 429);
+        assert_eq!(raw(&base, "GET", "/api/state", &token, "").await.0, 200);
+        drop(held);
     }
 
     /// Three wrong codes block the caller, even for the right code, until the
@@ -3282,6 +3561,7 @@ mod tests {
             "async fn api_status(",
             "async fn api_state(",
             "async fn api_appearance(",
+            "async fn api_teams(",
         ] {
             let body = http.split_once(handler).unwrap().1;
             let first = body.split_once('}').unwrap().0;
@@ -3295,6 +3575,9 @@ mod tests {
             "async fn api_stash(",
             "async fn api_decide(",
             "async fn api_workflow_action(",
+            "async fn api_team_start(",
+            "async fn api_input(",
+            "async fn api_start(",
         ] {
             let body = http.split_once(handler).unwrap().1;
             let first = body.split_once("if let Some(r) = refuse(").map(|(a, _)| a);

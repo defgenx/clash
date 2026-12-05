@@ -232,10 +232,28 @@
     return { state: "lost", text: `Lost ${view.name}` };
   }
 
+  /// The line under the top bar while the machine does not answer; empty
+  /// while it does. `shownAt`: when what is on screen was last answered.
+  function connectionBanner(ind, shownAt, now) {
+    if (!ind || ind.state === "connected" || ind.state === "none") return "";
+    const age = shownAt ? ` Showing what it said ${remoteAgo(now - shownAt)}.` : "";
+    if (ind.state === "reconnecting") return `${ind.text}${age}`;
+    return `${ind.text} — is it awake and on the network?${age} Retrying…`;
+  }
+
   // ── A session, from the phone (remote.actions) ──────────────────────
 
-  /// How often the session view re-reads the screen.
-  const SCREEN_POLL_MS = 1500;
+  /// The next session blocked on a prompt, after `currentId` in the list's
+  /// order (wrapping), so answering several needs no trip back to the list.
+  /// `more`: how many others wait besides it.
+  function nextNeedingYou(sessions, currentId) {
+    const list = Array.isArray(sessions) ? sessions : [];
+    const at = list.findIndex((s) => s && s.id === currentId);
+    const order = at < 0 ? list : [...list.slice(at + 1), ...list.slice(0, at)];
+    const waiting = order.filter((s) => s && s.id !== currentId && s.is_running && s.status === "Prompting" && !s.wild_pid);
+    return waiting.length ? { id: waiting[0].id, more: waiting.length - 1 } : null;
+  }
+
   /// How long a tap that needs a second one stays armed.
   const ARM_MS = 3000;
 
@@ -252,42 +270,26 @@
   ];
 
   /// The key bar of a session. With typing allowed (`remote.control`) the
-  /// device is a keyboard: every key goes at once, and the bar carries only
-  /// the keys a phone keyboard lacks (its own ⏎ and ⌫ type into the
-  /// terminal). Without it, the named keys only, and the ones that answer or
-  /// interrupt take a second tap.
+  /// device drives the terminal: every key goes at once, and the bar carries
+  /// the keys a message cannot type (the composer sends text, then Enter).
+  /// Without it, the named keys only, and the ones that answer or interrupt
+  /// take a second tap.
   function keyBar(control) {
     if (!control) return KEY_BAR;
     return [
       { key: "esc", label: "Esc" },
-      { key: "tab", label: "⇥" },
-      { key: "shift-tab", label: "⇧⇥" },
       { key: "up", label: "↑" },
       { key: "down", label: "↓" },
+      { key: "enter", label: "⏎" },
+      { key: "tab", label: "⇥" },
+      { key: "shift-tab", label: "⇧⇥" },
       { key: "left", label: "←" },
       { key: "right", label: "→" },
+      { key: "backspace", label: "⌫" },
       { key: "ctrl-c", label: "⌃C" },
       { key: "ctrl-d", label: "⌃D" },
       { key: "ctrl-l", label: "⌃L" },
     ].map((k) => ({ ...k, confirm: false }));
-  }
-
-  /// What typing in the terminal sends, batched: keystrokes typed within a
-  /// moment of each other go in one call, never more than the server takes.
-  function typedBatches(chunks, max = 16 * 1024) {
-    const out = [];
-    let cur = "";
-    for (const c of chunks) {
-      for (const ch of c) {
-        if (cur.length + ch.length > max) {
-          out.push(cur);
-          cur = "";
-        }
-        cur += ch;
-      }
-    }
-    if (cur) out.push(cur);
-    return out;
   }
 
   /// One big button per option of the prompt on screen; every one answers,
@@ -396,18 +398,67 @@
     return order.filter((k) => by[k].length).map((label) => ({ label, rows: by[label] }));
   }
 
+  // ── Starting a team (docs/remote.md) ────────────────────────────────
+  // This reads what another machine answered: untrusted, so
+  // every field is coerced and capped before the page builds a node from it.
+
+  const text = (v, max) => (typeof v === "string" ? v.slice(0, max) : "");
+
+  /// The team presets a machine offers (`GET /api/teams`).
+  function teamCards(body) {
+    const list = body && Array.isArray(body.presets) ? body.presets : [];
+    return {
+      enabled: !!(body && body.enabled),
+      presets: list
+        .filter((p) => p && typeof p.id === "string" && /^[A-Za-z0-9._-]{1,100}$/.test(p.id))
+        .slice(0, 50)
+        .map((p) => ({
+          id: p.id,
+          name: text(p.name, 120) || p.id,
+          about: text(p.about, 600),
+          project: text(p.project, 1024),
+          roles: (Array.isArray(p.roles) ? p.roles : []).map((r) => text(r, 80)).filter(Boolean).slice(0, 10),
+          prompts: (Array.isArray(p.prompts) ? p.prompts : [])
+            .filter((q) => q && typeof q.id === "string" && q.id)
+            .slice(0, 12)
+            .map((q) => ({ id: text(q.id, 100), label: text(q.label, 80) || text(q.id, 100), text: text(q.text, 8000) })),
+        })),
+    };
+  }
+
+  /// What a team costs, in the desktop dialog's words.
+  function teamCostLine(n) {
+    const mates = Math.max(0, Math.floor(Number(n) || 0));
+    return `${mates} teammate${mates === 1 ? "" : "s"} and the lead: each is a full Claude Code session, so this costs about ${mates + 1}× one session.`;
+  }
+
+  /// The body of `POST /api/teams/{id}/start`. The prompt's text is sent only
+  /// when it was edited: unedited, the machine uses its own copy.
+  function teamStartBody(preset, { promptId, text: typed, cwd } = {}) {
+    const body = {};
+    const prompt = ((preset && preset.prompts) || []).find((q) => q.id === promptId);
+    if (prompt) body.promptId = prompt.id;
+    const said = String(typed || "").trim();
+    if (said && (!prompt || said !== prompt.text.trim())) body.text = said;
+    const dir = String(cwd || "").trim();
+    if (dir) body.cwd = dir;
+    return body;
+  }
+
+
   const api = {
+    teamCards,
+    teamCostLine,
+    teamStartBody,
     lookVars,
     usedColumns,
     termScale,
     sessionSections,
-    SCREEN_POLL_MS,
     ARM_MS,
     KEY_BAR,
     choiceButtons,
     keyBar,
     dockSignature,
-    typedBatches,
     tapButton,
     actionError,
     screenTail,
@@ -430,6 +481,8 @@
     recordPoll,
     instanceView,
     connectionIndicator,
+    connectionBanner,
+    nextNeedingYou,
     remoteAgo,
     remoteDuration,
   };

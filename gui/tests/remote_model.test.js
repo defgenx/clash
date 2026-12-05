@@ -265,46 +265,54 @@ test("the phone page is the desktop's look: its stylesheet, tokens and component
   assert.match(app, /function applyTermOption[\s\S]*?pushRemoteAppearance\(\);/);
 });
 
-test("with typing allowed the key bar is a keyboard: the keys a phone lacks, none waits for a second tap", () => {
-  const { keyBar, typedBatches, KEY_BAR } = require("../dist/remote-model.js");
+test("with typing allowed the key bar drives the terminal: the keys a message cannot type, none waits for a second tap", () => {
+  const { keyBar, KEY_BAR } = require("../dist/remote-model.js");
   assert.equal(keyBar(false), KEY_BAR);
   const keys = keyBar(true);
   assert.ok(keys.every((k) => k.confirm === false));
-  for (const k of ["esc", "tab", "left", "right", "ctrl-d"]) assert.ok(keys.some((x) => x.key === k), k);
-  // The phone keyboard has its own: no duplicates on the bar.
-  for (const k of ["enter", "backspace"]) assert.ok(!keys.some((x) => x.key === k), k);
+  // The composer sends text, then Enter; Enter, Backspace and the arrows
+  // are keys of their own, for menus and for what a message cannot undo.
+  for (const k of ["esc", "enter", "backspace", "tab", "up", "down", "left", "right", "ctrl-c", "ctrl-d"]) assert.ok(keys.some((x) => x.key === k), k);
+  assert.equal(new Set(keys.map((k) => k.key)).size, keys.length, "no key twice");
   // Every key the bar offers is one the server knows.
   const rs = require("node:fs").readFileSync(require("node:path").join(__dirname, "..", "..", "src", "application", "remote.rs"), "utf8");
   for (const k of keys) assert.ok(rs.includes(`"${k.key}" => b`), `${k.key} is not a server key`);
-  assert.deepEqual(typedBatches(["l", "s", "\r"]), ["ls\r"]);
-  assert.deepEqual(typedBatches(["abcdef"], 4), ["abcd", "ef"]);
-  assert.deepEqual(typedBatches([]), []);
 });
 
 test("a dock row is rebuilt only when what it shows changes", () => {
   const keys = m.keyBar(true);
-  const base = { typing: true, followOpen: false, armed: null };
+  const base = { typing: true, armed: null };
   assert.equal(m.dockSignature(keys, base), m.dockSignature(m.keyBar(true), { ...base }), "a new screen alone: same row");
   assert.notEqual(m.dockSignature(keys, base), m.dockSignature(m.keyBar(false), { ...base, typing: false }), "typing mode");
-  assert.notEqual(m.dockSignature(keys, base), m.dockSignature(keys, { ...base, followOpen: true }), "the follow-up opened");
   assert.notEqual(m.dockSignature(keys, base), m.dockSignature(keys, { ...base, armed: "key-esc" }), "a button armed");
   const prompt = (q, label) => m.choiceButtons({ question: q, choices: [{ key: "1", label }] });
   assert.notEqual(m.dockSignature(prompt("Go?", "Yes"), { question: "Go?" }), m.dockSignature(prompt("Go?", "Yes, always"), { question: "Go?" }));
   assert.equal(m.dockSignature(null), m.dockSignature([]));
 });
 
-test("the session view keeps its buttons, its keyboard and its typing mode in step", () => {
+test("the session view keeps its buttons in step, and types through its composer, never the terminal", () => {
   const page = fs.readFileSync(path.join(__dirname, "..", "dist", "remote", "remote.js"), "utf8");
-  const render = page.slice(page.indexOf("function renderSession()"), page.indexOf("function measureDock()"));
+  const render = page.slice(page.indexOf("function renderSession()"), page.indexOf("async function press("));
   // Every rebuild of a dock row sits behind its signature.
   for (const [row, sig] of [["parts.keys.replaceChildren", "parts.keySig !== keySig"], ["parts.choices.replaceChildren", "parts.choiceSig !== choiceSig"]]) {
     assert.ok(render.includes(row), row);
     assert.ok(render.indexOf(sig) >= 0 && render.indexOf(sig) < render.indexOf(row), `${row} only when ${sig}`);
   }
-  assert.match(render, /disableStdin = !typing\(\)/, "typing turned on or off reaches the open terminal");
-  const tap = page.slice(page.indexOf("box.onclick = () => {"), page.indexOf("wirePinch(box);"));
-  assert.match(tap, /r-keyboard/, "a focused terminal with no keyboard up takes the focus again");
-  assert.match(tap, /textarea\.blur\(\)[\s\S]*term\.t\.focus\(\)/);
+  // xterm only shows: its hidden textarea would raise the keyboard and
+  // misread iOS's autocorrect and dictation.
+  const paint = page.slice(page.indexOf("function paintTerminal("), page.indexOf("function keepLatestInView("));
+  assert.match(paint, /disableStdin: true/);
+  assert.match(paint, /setAttribute\("inputmode", "none"\)/);
+  assert.doesNotMatch(paint, /onData/);
+  // The composer: a message with typing on, a follow-up without.
+  const submit = page.slice(page.indexOf("async function submitMessage("), page.indexOf("function paintTerminal("));
+  assert.match(submit, /sessionPath\("input", id\), \{ text, submit: true \}/);
+  assert.match(submit, /sessionPath\("followup", id\)/);
+  assert.match(submit, /\{ key: "enter" \}/, "an empty composer presses Enter");
+  // Enter sends — but never mid-composition (an IME, a dictation).
+  assert.match(page, /e\.key === "Enter" && !e\.shiftKey && !e\.isComposing/);
+  // Keys and Send keep the composer's focus, so the keyboard stays up.
+  assert.match(page, /const send = keepFocus\(/);
 });
 
 test("a phone that sized a session always gives the desktop its size back", () => {
@@ -313,11 +321,65 @@ test("a phone that sized a session always gives the desktop its size back", () =
   const page = fs.readFileSync(path.join(__dirname, "..", "dist", "remote", "remote.js"), "utf8");
   const app = fs.readFileSync(path.join(__dirname, "..", "dist", "app.js"), "utf8");
   // Leaving the session, or the page going to the background, releases it.
-  assert.match(page, /function open\(next\) \{\n    if \(view\.kind === "session" && \(next\.kind !== "session" \|\| next\.id !== view\.id\)\) releaseFit\(\);/);
+  assert.match(page, /function go\(next\) \{\n    if \(view\.kind === "session" && \(next\.kind !== "session" \|\| next\.id !== view\.id\)\) releaseFit\(\);/);
   assert.match(page, /if \(document\.visibilityState !== "visible"\) return releaseFit\(\);/);
   assert.match(page, /\{ release: true \}/);
   // It only ever asks while it may act, for a running session.
   assert.match(page, /if \(!fitOn \|\| !actionsOn\(\) \|\| view\.kind !== "session" \|\| !parts\) return;/);
   // The desktop takes it back when its terminal gets the focus.
   assert.match(app, /term\.textarea\.addEventListener\("focus", \(\) => invoke\("resize_session"/);
+});
+
+test("team presets from another machine are coerced before the page uses them", () => {
+  const got = m.teamCards({
+    enabled: 1,
+    presets: [
+      { id: "review", name: "Review", about: "x".repeat(900), project: "/code/app", roles: ["security", 7, "tests"], prompts: [{ id: "pr", label: "A PR", text: "Review PR" }, { label: "no id" }] },
+      { id: "../evil", name: "bad" },
+      "nope",
+      { id: "bare" },
+    ],
+  });
+  assert.equal(got.enabled, true);
+  assert.deepEqual(got.presets.map((p) => p.id), ["review", "bare"]);
+  assert.equal(got.presets[0].about.length, 600);
+  assert.deepEqual(got.presets[0].roles, ["security", "tests"]);
+  assert.deepEqual(got.presets[0].prompts, [{ id: "pr", label: "A PR", text: "Review PR" }]);
+  assert.deepEqual(got.presets[1], { id: "bare", name: "bare", about: "", project: "", roles: [], prompts: [] });
+  assert.deepEqual(m.teamCards(null), { enabled: false, presets: [] });
+});
+
+test("a team start says its cost and sends the prompt's text only when edited", () => {
+  assert.equal(m.teamCostLine(3), "3 teammates and the lead: each is a full Claude Code session, so this costs about 4× one session.");
+  assert.match(m.teamCostLine(1), /^1 teammate and the lead/);
+  const preset = { prompts: [{ id: "pr", label: "A PR", text: "Review PR" }] };
+  assert.deepEqual(m.teamStartBody(preset, { promptId: "pr", text: "Review PR ", cwd: " /code/app " }), { promptId: "pr", cwd: "/code/app" });
+  assert.deepEqual(m.teamStartBody(preset, { promptId: "pr", text: "Review PR 12" }), { promptId: "pr", text: "Review PR 12" });
+  assert.deepEqual(m.teamStartBody(preset, { promptId: "gone", text: "do this" }), { text: "do this" });
+  assert.deepEqual(m.teamStartBody(preset, {}), {});
+});
+
+test("the banner says when the machine stopped answering, and how old the screen is", () => {
+  const now = 1_000_000;
+  assert.equal(m.connectionBanner({ state: "connected", text: "x" }, now, now), "");
+  assert.equal(m.connectionBanner(null, 0, now), "");
+  assert.equal(
+    m.connectionBanner({ state: "reconnecting", text: "Reconnecting to studio…" }, now - 5000, now),
+    "Reconnecting to studio… Showing what it said just now."
+  );
+  assert.equal(
+    m.connectionBanner({ state: "lost", text: "Lost studio" }, now - 180000, now),
+    "Lost studio — is it awake and on the network? Showing what it said 3 min ago. Retrying…"
+  );
+  assert.equal(m.connectionBanner({ state: "lost", text: "Lost studio" }, 0, now), "Lost studio — is it awake and on the network? Retrying…");
+});
+
+test("the next session that needs you follows the open one, and wraps", () => {
+  const s = (id, status, extra = {}) => ({ id, status, is_running: true, ...extra });
+  const list = [s("a", "Prompting"), s("b", "Thinking"), s("c", "Prompting"), s("d", "Prompting", { wild_pid: 9 }), s("e", "Prompting", { is_running: false })];
+  assert.deepEqual(m.nextNeedingYou(list, "b"), { id: "c", more: 1 });
+  assert.deepEqual(m.nextNeedingYou(list, "c"), { id: "a", more: 0 });
+  assert.equal(m.nextNeedingYou(list.slice(1, 2), "b"), null);
+  assert.deepEqual(m.nextNeedingYou(list, "gone"), { id: "a", more: 1 });
+  assert.equal(m.nextNeedingYou(null, "a"), null);
 });
