@@ -19,7 +19,7 @@ pub fn parse_command(cmd: &str) -> Action {
         return Action::Ui(UiAction::Toast("Usage: rename <new name>".to_string()));
     }
 
-    // Handle "new [--preset <name>] [path]" to spawn a session
+    // Handle "new [--preset <name>] [--agent <kind>] [path] [--name <name>]"
     if cmd == "new" || cmd.starts_with("new ") {
         let rest = cmd.strip_prefix("new").unwrap().trim();
         // Check for --preset flag
@@ -45,13 +45,26 @@ pub fn parse_command(cmd: &str) -> Action {
             }
             None => (None, rest),
         };
+        // `--name` ends the path, so a path may hold spaces and a name too.
+        let (rest, name) = match rest.split_once("--name") {
+            Some((path, name)) if path.is_empty() || path.ends_with(' ') => {
+                let name = name.trim();
+                if name.is_empty() {
+                    return Action::Ui(UiAction::Toast(
+                        "Usage: new <path> --name <name>".to_string(),
+                    ));
+                }
+                (path.trim(), Some(name.to_string()))
+            }
+            _ => (rest, None),
+        };
         if rest.is_empty() {
             // No path — prompt for it (or show preset picker)
             return Action::Ui(UiAction::EnterNewSessionMode);
         }
         return Action::Agent(AgentAction::SpawnSession {
             cwd: rest.to_string(),
-            name: None,
+            name,
             agent,
         });
     }
@@ -142,6 +155,33 @@ mod tests {
             }
             other => panic!("Expected RenameSession, got {:?}", other),
         }
+    }
+
+    #[test]
+    fn test_parse_command_new_takes_a_name() {
+        let spawn = |cmd: &str| match parse_command(cmd) {
+            Action::Agent(AgentAction::SpawnSession { cwd, name, .. }) => (cwd, name),
+            other => panic!("{cmd}: {other:?}"),
+        };
+        assert_eq!(spawn("new /tmp/x"), ("/tmp/x".into(), None));
+        assert_eq!(
+            spawn("new /tmp/my dir --name API fix"),
+            ("/tmp/my dir".into(), Some("API fix".into()))
+        );
+        assert_eq!(
+            spawn("new --agent omp /tmp/x --name Bot"),
+            ("/tmp/x".into(), Some("Bot".into()))
+        );
+        // `--name` inside a path segment is part of the path.
+        assert_eq!(spawn("new /tmp/a--name"), ("/tmp/a--name".into(), None));
+        assert!(matches!(
+            parse_command("new /tmp/x --name "),
+            Action::Ui(UiAction::Toast(_))
+        ));
+        assert!(matches!(
+            parse_command("new --name Bot"),
+            Action::Ui(UiAction::EnterNewSessionMode)
+        ));
     }
 
     #[test]

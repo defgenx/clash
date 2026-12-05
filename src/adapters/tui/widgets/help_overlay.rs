@@ -64,6 +64,7 @@ pub fn render_help_overlay(
         (":scratch", "Navigate to Scratches"),
         (":keepers", "Navigate to Keepers"),
         (":new <path>", "New session in directory"),
+        (":new <path> --name N", "New session, named"),
         (":new --preset X", "New session from preset"),
         (":new --agent A <path>", "New claude/omp/hermes session"),
         (":diff", "View diff for session"),

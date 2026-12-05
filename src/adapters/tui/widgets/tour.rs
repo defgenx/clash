@@ -115,6 +115,7 @@ pub const TOUR_STEPS: &[TourStep] = &[
         ],
         keys: &[
             (":new <path>", "Create session in a specific directory"),
+            (":new <path> --name N", "Create it under a name"),
             (":new --agent omp <path>", "Create an OMP session there"),
             (":rename <name>", "Rename session (from detail view)"),
         ],

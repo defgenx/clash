@@ -208,6 +208,7 @@ them. Creating and editing keepers stays in the desktop app
 | `:scratch` / `:notes` | Navigate to Scratches view |
 | `:keepers` | Navigate to Keepers view |
 | `:new [path]` | Spawn a new session (default agent) |
+| `:new <path> --name <name>` | Spawn a new session under that name (`--name` ends the path, so either may hold spaces; combines with `--agent`) |
 | `:new --agent <claude\|omp\|hermes> <path>` | Spawn a new Claude Code, OMP or Hermes session (the path is required for the agent to stick) |
 | `:new --preset <name>` | Spawn session from a preset |
 | `:diff` | View git diff for current session |
