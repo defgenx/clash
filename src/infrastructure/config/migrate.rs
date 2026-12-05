@@ -167,7 +167,6 @@ pub fn migrate_table(table: &mut toml::Table) -> bool {
 /// back keeps the user's comments and key order.
 ///
 /// Only reached from the write path, which only the GUI exercises.
-#[allow(dead_code)]
 pub fn migrate_document(document: &mut toml_edit::DocumentMut) -> bool {
     let version = document
         .get("schema_version")
@@ -235,12 +234,7 @@ pub fn migrate_document(document: &mut toml_edit::DocumentMut) -> bool {
 
 // ── GUI settings blob ───────────────────────────────────────────────
 
-/// The outcome of migrating a GUI settings blob.
-///
-/// This half of the module is consumed only by the GUI's
-/// `config_migrate_gui_blob` command, so the binary's private-`mod` build sees
-/// it as dead.
-#[allow(dead_code)]
+/// The outcome of migrating a GUI settings blob (`config_migrate_gui_blob`).
 #[derive(Debug, Clone, Default)]
 pub struct GuiMigration {
     /// Shared settings, as (config path, value), ready to write to
@@ -260,7 +254,6 @@ pub struct GuiMigration {
 /// Pure: no IO, no globals. The caller decides what to do with the halves —
 /// the Tauri command writes `shared` into `config.toml` and hands `gui_local`
 /// plus `warnings` back to the frontend.
-#[allow(dead_code)] // GUI-only; see GuiMigration.
 pub fn migrate_gui_blob(blob: &Json) -> GuiMigration {
     let mut out = GuiMigration::default();
     let Some(map) = blob.as_object() else {
@@ -302,7 +295,6 @@ pub fn migrate_gui_blob(blob: &Json) -> GuiMigration {
 /// before validation (which would otherwise reset them to `classic`). `stack`
 /// became Rail's Stack option, so it also turns `railStack` on unless the blob
 /// already says. The frontend's `RETIRED_LAYOUTS` (layout.js) is the same list.
-#[allow(dead_code)] // GUI-only; see GuiMigration.
 fn retire_layouts(map: &JsonMap<String, Json>) -> JsonMap<String, Json> {
     let mut out = map.clone();
     let retired = match map.get("layout").and_then(Json::as_str) {
@@ -322,7 +314,6 @@ fn retire_layouts(map: &JsonMap<String, Json>) -> JsonMap<String, Json> {
 /// fires when `linkOpen` did not already land — otherwise a blob carrying both
 /// would regress to the older key. Losing this would silently reset every
 /// user who set the boolean and never touched the new dropdown (plan Finding 5).
-#[allow(dead_code)] // GUI-only; see GuiMigration.
 fn apply_legacy_fixups(map: &JsonMap<String, Json>, out: &mut GuiMigration) {
     let link_prop = schema::prop("browser.link_open").expect("link_open is in the schema");
     let link_key = link_prop.gui_key.expect("link_open has a gui key");
@@ -428,7 +419,6 @@ fn json_type(v: &Json) -> &'static str {
 }
 
 /// Convert a validated scalar back to JSON for the frontend.
-#[allow(dead_code)] // GUI-only; see GuiMigration.
 fn toml_to_json(v: &toml::Value) -> Json {
     match v {
         toml::Value::Boolean(b) => Json::Bool(*b),

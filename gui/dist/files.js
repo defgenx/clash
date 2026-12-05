@@ -4,6 +4,7 @@
 // precedent); the backend half is `explorer_*` over `infrastructure::explorer`.
 (function () {
   "use strict";
+  const words = () => (typeof module !== "undefined" && module.exports ? require("./status-info.js") : window);
 
   /// Depth-first rows of the tree: the root's children, and the children of
   /// every expanded folder whose listing is loaded. `children` maps a folder's
@@ -159,9 +160,7 @@
     return `${String(root).replace(/\/+$/, "")}/${rel}`;
   }
 
-  function escapeHtml(s) {
-    return String(s).replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");
-  }
+  const escapeHtml = (s) => words().escapeHtml(s);
 
   /// A finder result with its matched characters bolded (positions index
   /// characters, not UTF-16 units).

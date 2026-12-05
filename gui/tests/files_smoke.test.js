@@ -13,6 +13,7 @@ const { extractFunction, stubEl, descendants } = require("./extract-fn.js");
 const APP = fs.readFileSync(path.join(__dirname, "..", "dist", "app.js"), "utf8");
 const FILES = fs.readFileSync(path.join(__dirname, "..", "dist", "files.js"), "utf8");
 const FILE_EDIT = fs.readFileSync(path.join(__dirname, "..", "dist", "file-edit.js"), "utf8");
+const STATUS = fs.readFileSync(path.join(__dirname, "..", "dist", "status-info.js"), "utf8");
 
 const FUNCTIONS = [
   "sessionDir",
@@ -39,6 +40,7 @@ const FUNCTIONS = [
 
 function sandboxFor({ replies = {}, sessions = [] } = {}) {
   const win = {};
+  vm.runInNewContext(STATUS, { window: win });
   vm.runInNewContext(FILES, { window: win });
   vm.runInNewContext(FILE_EDIT, { window: win });
   const els = new Map();

@@ -437,8 +437,6 @@ pub fn registered_started_by(
 }
 
 /// Mark the entry `session_id` registered as the lead of team preset `team`.
-/// `dead_code` allowed: only the GUI's workflow launcher runs rounds as teams.
-#[allow(dead_code)]
 pub fn mark_team(session_id: &str, team: &str) {
     let Some(mut registry) = load_for_mutation("mark team") else {
         return;

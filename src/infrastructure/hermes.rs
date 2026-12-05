@@ -255,8 +255,7 @@ pub enum PluginState {
 }
 
 impl PluginState {
-    /// The GUI's spelling. `dead_code` allowed: only the `clash-gui` crate reads it.
-    #[allow(dead_code)]
+    /// The GUI's spelling.
     pub fn as_str(self) -> &'static str {
         match self {
             PluginState::On => "on",

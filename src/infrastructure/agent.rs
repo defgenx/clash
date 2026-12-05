@@ -504,8 +504,6 @@ pub fn claude_transcript_exists(projects: &Path, cwd: &str, session_id: &str) ->
 
 /// The working directory recorded in a Claude transcript: the first entry
 /// carrying a non-empty `cwd`.
-/// `dead_code` allowed: only the `clash-gui` crate reopens unregistered sessions.
-#[allow(dead_code)]
 pub fn transcript_cwd<'a>(lines: impl IntoIterator<Item = &'a str>) -> Option<String> {
     lines.into_iter().find_map(|l| {
         serde_json::from_str::<serde_json::Value>(l)
@@ -523,7 +521,6 @@ pub fn transcript_cwd<'a>(lines: impl IntoIterator<Item = &'a str>) -> Option<St
 ///
 /// Without it a resume runs with no cwd, Claude finds no transcript there and
 /// a fresh `--session-id` for an id already on disk fails "already in use".
-#[allow(dead_code)] // see `transcript_cwd`
 pub fn find_transcript_cwd(projects: &Path, session_id: &str) -> Option<String> {
     use std::io::BufRead;
     let name = format!("{session_id}.jsonl");

@@ -26,9 +26,6 @@ pub enum HunkLineKind {
 /// One content line of a hunk with its resolved line numbers.
 #[derive(Debug, Clone)]
 pub struct HunkLine {
-    /// `dead_code` allowed: read by workflow anchoring (lib crate) and the
-    /// GUI; the bin only uses the display view.
-    #[allow(dead_code)]
     pub kind: HunkLineKind,
     /// Line number in the old file (None for added lines).
     pub old_no: Option<u32>,
@@ -42,8 +39,6 @@ pub struct HunkLine {
 #[derive(Debug, Clone)]
 pub struct Hunk {
     /// The full `@@ -a,b +c,d @@ ctx` header line.
-    /// `dead_code` allowed: read by the GUI's workflow diff view (lib crate).
-    #[allow(dead_code)]
     pub header: String,
     pub lines: Vec<HunkLine>,
 }
@@ -253,17 +248,14 @@ pub fn parse_diff(text: &str) -> ParsedDiff {
     out
 }
 
-/// Structural view only — files → hunks → numbered lines.
-/// `dead_code` allowed: called by workflow anchoring and the GUI (lib crate);
-/// the bin's TUI uses `parse_diff_lines`.
-#[allow(dead_code)]
+/// Structural view only — files → hunks → numbered lines (the TUI uses
+/// `parse_diff_lines`).
 pub fn parse_file_diffs(text: &str) -> Vec<FileDiff> {
     parse_diff(text).files
 }
 
 /// The size of a change: changed lines (additions + deletions) and files.
-/// Untruncated, unlike the display view. `dead_code`: see `parse_file_diffs`.
-#[allow(dead_code)]
+/// Untruncated, unlike the display view.
 pub fn change_size(text: &str) -> (usize, usize) {
     let files = parse_file_diffs(text);
     let lines = files
@@ -363,10 +355,6 @@ pub fn extract_files(lines: &[DiffLine]) -> Vec<DiffFile> {
 /// paths into the headers and an exit-code-1-on-difference quirk into the
 /// caller. Documents are small; the O(n·m) LCS table is fine here — do not
 /// point this at source trees.
-///
-/// `dead_code` allowed: consumed by the GUI (lib crate) only, like the
-/// workflow port — the private-`mod` bin build never calls it.
-#[allow(dead_code)]
 pub fn unified_diff(old: &str, new: &str, old_label: &str, new_label: &str) -> String {
     const CTX: usize = 3;
     let a: Vec<&str> = old.lines().collect();
@@ -491,7 +479,6 @@ fn count_changes(lines: &[DiffLine], start: usize, end: usize) -> (usize, usize)
 /// can sit beside another's in a workspace item's combined diff. Only header
 /// lines are touched — inside a hunk, `--- x` is a removed line of content.
 /// GUI-only (workspace items), hence unused in the TUI binary.
-#[allow(dead_code)]
 pub fn prefix_diff_paths(diff: &str, prefix: &str) -> String {
     let p = prefix.trim_matches('/');
     let side = |path: &str, side: &str| match path.strip_prefix(side) {

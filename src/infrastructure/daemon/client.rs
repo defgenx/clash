@@ -252,7 +252,6 @@ impl DaemonClient {
     }
 
     /// The session's visible screen: text rows, and the coloured view.
-    #[allow(dead_code)] // GUI-only: the phone remote's screen route (gui/src-tauri/src/remote.rs).
     pub async fn screen(
         &mut self,
         session_id: &str,

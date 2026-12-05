@@ -17,15 +17,10 @@ pub enum DiffBase {
     /// working tree against `merge-base(origin/<base>, HEAD)`, so committed
     /// *and* uncommitted changes are included. Falls back to [`DiffBase::Head`]
     /// when the merge-base cannot be resolved (no remote-tracking ref).
-    /// `dead_code` allowed: constructed by the GUI's workflow diff commands
-    /// (lib crate); the TUI only diffs against HEAD.
-    #[allow(dead_code)]
     MergeBase(String),
 }
 
 /// Whether `dir` is inside a git work tree. `false` also when git is missing.
-/// `dead_code` allowed: only the GUI's workflow launcher calls it.
-#[allow(dead_code)]
 pub async fn is_repository(dir: &Path) -> bool {
     tokio::process::Command::new("git")
         .args(["rev-parse", "--is-inside-work-tree"])
@@ -56,10 +51,8 @@ pub struct DiffOptions {
     pub context: Option<u32>,
 }
 
-/// What a diff compares — the targets of the GUI's diff viewer. `dead_code`
-/// allowed: the TUI only diffs the working tree (`WorkTree`).
+/// What a diff compares — the targets of the GUI's diff viewer.
 #[derive(Debug, Clone, PartialEq, Eq)]
-#[allow(dead_code)]
 pub enum DiffTarget {
     /// The working tree against a revision (`git diff <rev>`); `HEAD` is
     /// "uncommitted changes".
@@ -190,8 +183,7 @@ pub async fn git_diff_target(
 }
 
 /// `git merge-base <rev> HEAD`, if resolvable — "since this branch left
-/// `rev`". `dead_code` allowed: only the GUI's diff viewer calls it.
-#[allow(dead_code)]
+/// `rev`".
 pub async fn merge_base_with(dir: &Path, rev: &str) -> Option<String> {
     if !valid_rev(rev) {
         return None;
@@ -207,9 +199,7 @@ pub async fn merge_base_with(dir: &Path, rev: &str) -> Option<String> {
 }
 
 /// The commit `HEAD` points at in `dir`, or `None` outside a repository (or
-/// before the first commit). GUI-only (wave start commits), hence the allow
-/// for the binary's build.
-#[allow(dead_code)]
+/// before the first commit).
 pub async fn head_sha(dir: &Path) -> Option<String> {
     let out = tokio::process::Command::new("git")
         .args(["rev-parse", "--verify", "--quiet", "HEAD"])
@@ -223,7 +213,6 @@ pub async fn head_sha(dir: &Path) -> Option<String> {
 
 /// How many paths `git status` reports in `dir` (uncommitted or untracked),
 /// or `None` when `dir` is not a checkout.
-#[allow(dead_code)]
 pub async fn dirty_count(dir: &Path) -> Option<usize> {
     let out = tokio::process::Command::new("git")
         .args(["status", "--porcelain"])
@@ -241,7 +230,6 @@ pub async fn dirty_count(dir: &Path) -> Option<usize> {
 
 /// Commits on local `branch` that no remote-tracking ref contains, or `None`
 /// when the branch does not exist.
-#[allow(dead_code)]
 pub async fn local_only_commits(repo: &Path, branch: &str) -> Option<u64> {
     if !valid_rev(branch) {
         return None;
@@ -260,7 +248,6 @@ pub async fn local_only_commits(repo: &Path, branch: &str) -> Option<u64> {
 }
 
 /// The commit local `branch` points at in `repo`, if it exists.
-#[allow(dead_code)]
 pub async fn branch_head(repo: &Path, branch: &str) -> Option<String> {
     if !valid_rev(branch) {
         return None;
@@ -282,7 +269,6 @@ pub async fn branch_head(repo: &Path, branch: &str) -> Option<String> {
 
 /// How many commits `to` has that `from` does not (`git rev-list --count
 /// from..to`), run in `dir`.
-#[allow(dead_code)]
 pub async fn commits_between(dir: &Path, from: &str, to: &str) -> Option<u64> {
     if !valid_rev(from) || !valid_rev(to) {
         return None;
@@ -297,7 +283,6 @@ pub async fn commits_between(dir: &Path, from: &str, to: &str) -> Option<u64> {
 
 /// `git worktree remove [--force] <path>` from `repo`. No prune: that would
 /// drop other items' records of worktrees whose folder is merely missing.
-#[allow(dead_code)]
 pub async fn worktree_remove(repo: &Path, path: &str, force: bool) -> Result<(), String> {
     let mut args = vec!["worktree", "remove"];
     if force {
@@ -310,7 +295,6 @@ pub async fn worktree_remove(repo: &Path, path: &str, force: bool) -> Result<(),
 
 /// Delete local `branch` (`git branch -D`): squash merges leave a merged
 /// branch that `-d` refuses.
-#[allow(dead_code)]
 pub async fn branch_delete(repo: &Path, branch: &str) -> Result<(), String> {
     if !valid_rev(branch) {
         return Err(format!("not a branch name: {branch}"));
@@ -550,12 +534,6 @@ pub async fn worktree_add(
 /// Branch & worktree plumbing for review-only workflow items: materializing a
 /// checkout of code that already exists elsewhere, and listing the branches to
 /// choose from.
-///
-/// `dead_code` allowed for the whole module — every item is consumed by the GUI
-/// crate through the lib, while the TUI bin (which declares these modules
-/// privately) calls none of them. Same reason as `WorkflowRepository` and
-/// `DiffBase::MergeBase`; a future TUI review view drops the attribute.
-#[allow(dead_code)]
 pub mod review {
     use std::path::Path;
 

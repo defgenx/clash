@@ -21,7 +21,6 @@ pub struct FsWatcher {
 /// convention of extracting the decision and keeping the IO wrapper thin.
 ///
 /// Reached through [`RoutedWatcher`], which only the GUI builds.
-#[allow(dead_code)]
 pub fn route_paths<'a, T: Clone>(
     roots: &'a [(T, PathBuf)],
     paths: &[PathBuf],
@@ -51,7 +50,6 @@ pub fn route_paths<'a, T: Clone>(
 /// outright for a file that has just been deleted.
 ///
 /// Both entries carry the same tag, so a duplicate match is harmless.
-#[allow(dead_code)] // Reached through RoutedWatcher, which only the GUI builds.
 fn with_canonical_roots<T: Clone>(roots: Vec<(T, PathBuf)>) -> Vec<(T, PathBuf)> {
     let mut out = Vec::with_capacity(roots.len() * 2);
     for (tag, path) in roots {
@@ -71,10 +69,7 @@ fn with_canonical_roots<T: Clone>(roots: Vec<(T, PathBuf)>) -> Vec<(T, PathBuf)>
 /// debounce) per directory: with four interested subsystems that meant four
 /// independent debounce windows to reason about, and adding config as a fifth
 /// would have compounded it. One watcher, one debounce, one routing step.
-///
-/// Consumed by the GUI (the TUI's single watcher already routes inline in its
-/// event loop), so the binary's private-`mod` build compiles it as dead.
-#[allow(dead_code)]
+/// The TUI's single watcher routes inline in its event loop.
 pub struct RoutedWatcher {
     _watcher: FsWatcher,
 }
@@ -89,7 +84,6 @@ impl RoutedWatcher {
     /// task: this is constructed from Tauri's `setup`, which runs on the main
     /// thread with no Tokio runtime entered, so a `tokio::spawn` here aborts the
     /// app at launch ("there is no reactor running").
-    #[allow(dead_code)] // GUI-only; see the type-level comment.
     pub fn new<T: Clone + Send + 'static>(
         roots: Vec<(T, PathBuf)>,
         event_tx: tokio::sync::mpsc::UnboundedSender<(T, Vec<PathBuf>)>,

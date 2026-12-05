@@ -247,13 +247,11 @@ fn raise_for_signals(root: &Path, keepers: &[Keeper], events: &[SignalEvent], li
 /// the last list. Kept up to date while keepers are off, so turning them on
 /// reports nothing stale.
 /// Workflows are the GUI's; the TUI never lists them.
-#[allow(dead_code)]
 #[derive(Default)]
 pub struct WorkflowWatch {
     items: Option<BTreeMap<String, ItemDigest>>,
 }
 
-#[allow(dead_code)]
 impl WorkflowWatch {
     /// Whether any call was raised.
     pub fn observe(

@@ -416,6 +416,19 @@ test("detectTicketKey finds keys across title/branch/slug, uppercased, first hit
   assert.equal(detectTicketKey("utf-8 handling"), "UTF-8");
 });
 
+test("every key detectTicketKey finds is one the backend accepts on send", () => {
+  // application::trackers::valid_ticket_key: a letter, then letters/digits,
+  // a dash, digits. Detection is stricter (two leading letters) on purpose.
+  const src = fs.readFileSync(path.join(__dirname, "../../src/application/trackers.rs"), "utf8");
+  assert.match(src, /pub fn valid_ticket_key\(s: &str\) -> bool \{[\s\S]*?is_ascii_alphabetic\(\)[\s\S]*?is_ascii_alphanumeric\(\)[\s\S]*?is_ascii_digit\(\)/);
+  const valid = (k) => /^[A-Za-z][A-Za-z0-9]*-\d+$/.test(k);
+  for (const t of ["PS-1", "ab2c-77 x", "feat/dop12-3-x", "x A1-22", "fix x1-5", "LIN-0042", "é-PS-3", "a_b-1"]) {
+    const k = detectTicketKey(t);
+    if (k) assert.ok(valid(k), `${t} → ${k}`);
+  }
+  assert.equal(detectTicketKey("x A1-22"), "", "a single leading letter is a version, not a project");
+});
+
 test("sectionsFromChecks normalizes to booleans over the full section list", () => {
   const s = sectionsFromChecks({ summary: 1, diff: undefined });
   assert.equal(s.summary, true);

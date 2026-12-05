@@ -101,7 +101,7 @@ fn list_or_csv<'de, D: Deserializer<'de>>(d: D) -> Result<Vec<String>, D::Error>
     enum Either {
         List(Vec<String>),
         Text(String),
-        Other(serde_json::Value),
+        Other(serde::de::IgnoredAny),
     }
     Ok(match Either::deserialize(d)? {
         Either::List(v) => v,

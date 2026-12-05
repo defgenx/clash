@@ -1182,10 +1182,6 @@ pub fn prop(path: &str) -> Option<&'static Prop> {
 }
 
 /// Look up a property by its legacy GUI settings-blob key.
-///
-/// Consumed by the GUI's settings commands, so the binary's private-`mod`
-/// build compiles it as dead.
-#[allow(dead_code)]
 pub fn prop_by_gui_key(key: &str) -> Option<&'static Prop> {
     PROPS.iter().find(|p| p.gui_key == Some(key))
 }

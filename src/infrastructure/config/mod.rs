@@ -36,9 +36,6 @@
 //! called independently at five sites, each holding its own owned copy, so
 //! nothing could observe a reload.
 
-/// Format-preserving document edits: the write path, which only the GUI
-/// exercises, so the binary's private-`mod` build sees it as dead.
-#[allow(dead_code)]
 pub mod doc;
 pub mod layers;
 pub mod lock;
@@ -670,7 +667,6 @@ impl Config {
     /// The subagent model is per harness: a Claude model id means nothing to
     /// the provider an omp session may be configured with, and vice versa.
     /// GUI-only, like `workflow_pr_skill`.
-    #[allow(dead_code)]
     pub fn workflow_delegation(
         &self,
         agent: crate::domain::entities::AgentKind,
@@ -687,7 +683,6 @@ impl Config {
 
     /// The settings a sized review round's models come from — see
     /// `application::review_size`. GUI-only, like `workflow_delegation`.
-    #[allow(dead_code)]
     pub fn review_sizing(&self) -> crate::application::review_size::SizingSettings<'_> {
         crate::application::review_size::SizingSettings {
             sizing: &self.workflows.review_sizing,
@@ -698,7 +693,6 @@ impl Config {
 
     /// Jev's settings, resolved (no secret: the key is read by the client).
     /// GUI-only, like `trackers`.
-    #[allow(dead_code)]
     pub fn jev(&self) -> crate::application::jev::JevSettings {
         let j = &self.jev;
         crate::application::jev::JevSettings {
@@ -716,7 +710,6 @@ impl Config {
 
     /// The configured ticket trackers, resolved (prefix routing, links).
     /// GUI-only, like `workflow_pr_skill`.
-    #[allow(dead_code)]
     pub fn trackers(&self) -> crate::application::trackers::TrackerSet {
         let t = &self.trackers;
         crate::application::trackers::TrackerSet::from_settings(
@@ -731,7 +724,6 @@ impl Config {
     }
 
     /// The kickoff's `Ticket links:` clause for every workflow agent launch.
-    #[allow(dead_code)]
     pub fn ticket_links_clause(&self) -> String {
         self.trackers().ticket_links().clause()
     }
@@ -740,9 +732,7 @@ impl Config {
     /// disabled — the kickoff prompt omits the field and the agent follows the
     /// repo's own conventions. The default is a real skill, so `none` is the
     /// explicit opt-out spelling (an empty value also reads as disabled for
-    /// hand-edited files). GUI-only in v1 (the TUI launches no workflow
-    /// agents), so the private-`mod` bin build sees it as dead.
-    #[allow(dead_code)]
+    /// hand-edited files).
     pub fn workflow_pr_skill(&self) -> Option<String> {
         let s = self.workflows.pr_skill.trim();
         (!s.is_empty() && !s.eq_ignore_ascii_case("none")).then(|| s.to_string())
@@ -789,10 +779,7 @@ impl ConfigError {
 
 /// Why a write did not happen.
 ///
-/// Only the GUI writes config (the TUI is read-only over `config.toml`), so the
-/// binary's private-`mod` compilation sees this as dead — same reason the `gh`
-/// module and the workflow port carry an `allow`.
-#[allow(dead_code)]
+/// Only the GUI writes config; the TUI is read-only over `config.toml`.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum ConfigWriteError {
     /// The file is unreadable, so writing would destroy it. This is the
@@ -1043,7 +1030,6 @@ impl ConfigHandle {
     /// survives (Finding 6 + Issue 5). Returns the paths that changed; an empty
     /// result means the file was not touched at all, which keeps a no-op save
     /// from waking the FS watcher.
-    #[allow(dead_code)] // GUI-only write path; see ConfigWriteError.
     pub fn set_values(
         &self,
         edits: &[(&str, toml::Value)],
@@ -1058,7 +1044,6 @@ impl ConfigHandle {
     /// type and every range check is applied in exactly one place. This is what
     /// keeps the GUI from needing its own validator (and from needing to speak
     /// TOML at all).
-    #[allow(dead_code)] // GUI-only write path; see ConfigWriteError.
     pub fn set_json(
         &self,
         edits: &[(&str, serde_json::Value)],
@@ -1085,7 +1070,6 @@ impl ConfigHandle {
     /// [`migrate::migrate_gui_blob`], so this is the only write path that skips
     /// re-coercion — and it exists so the GUI never has to construct a
     /// `toml::Value` itself.
-    #[allow(dead_code)] // GUI-only write path; see ConfigWriteError.
     pub fn apply_gui_migration(
         &self,
         migration: &migrate::GuiMigration,
@@ -1103,13 +1087,11 @@ impl ConfigHandle {
 
     /// Reset settings to their defaults by removing them from the user layer,
     /// so the value falls back through the remaining layers.
-    #[allow(dead_code)] // GUI-only write path; see ConfigWriteError.
     pub fn reset_values(&self, paths: &[&str]) -> Result<Vec<String>, ConfigWriteError> {
         self.edit(paths.iter().map(|p| (*p, None)).collect())
     }
 
     /// Shared write path. `None` means "remove this key".
-    #[allow(dead_code)] // GUI-only write path; see ConfigWriteError.
     fn edit(
         &self,
         edits: Vec<(&str, Option<toml::Value>)>,
@@ -1238,7 +1220,6 @@ impl std::fmt::Debug for ConfigHandle {
 
 /// Compare a `toml_edit` value with a `toml` one, so an unchanged setting can
 /// be skipped without rewriting the file.
-#[allow(dead_code)] // Reached only from the GUI-only write path.
 fn value_eq(left: &toml_edit::Value, right: &toml::Value) -> bool {
     match (left, right) {
         (toml_edit::Value::String(a), toml::Value::String(b)) => a.value() == b,

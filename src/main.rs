@@ -1,7 +1,4 @@
-mod adapters;
-mod application;
-mod domain;
-mod infrastructure;
+use clash::{application, domain, infrastructure};
 
 use clap::{Parser, Subcommand};
 use color_eyre::eyre::Result;
@@ -366,7 +363,7 @@ async fn shutdown_signal() {
 /// Kitty keyboard protocol, cursor shape) persist beyond detach and must be
 /// cleaned up here.
 fn restore_terminal() {
-    use crate::infrastructure::tui::terminal_reset::{FINAL_RESET, MODES_RESET};
+    use clash::infrastructure::tui::terminal_reset::{FINAL_RESET, MODES_RESET};
     use std::io::Write;
 
     // Reset mode toggles while still on the alternate screen. Covers both

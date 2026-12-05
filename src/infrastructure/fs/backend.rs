@@ -388,11 +388,8 @@ impl FsBackend {
         self.scratch_dir.lock().unwrap().clone()
     }
 
-    /// Change the scratch-notes directory at runtime (GUI Settings).
-    ///
-    /// `dead_code` is allowed because the only non-test caller is the sibling
-    /// `clash-gui` crate; the TUI sets the directory once via `with_scratch_dir`.
-    #[allow(dead_code)]
+    /// Change the scratch-notes directory at runtime (GUI Settings); the TUI
+    /// sets it once via `with_scratch_dir`.
     pub fn set_scratch_dir(&self, dir: PathBuf) {
         *self.scratch_dir.lock().unwrap() = dir;
     }
@@ -407,21 +404,12 @@ impl FsBackend {
     }
 
     /// Current workflow-items directory.
-    ///
-    /// `dead_code` is allowed temporarily: the workflow port impls (next
-    /// commit) become the in-crate callers; the GUI Settings panel is the
-    /// external one.
-    #[allow(dead_code)]
     pub fn workflows_dir(&self) -> PathBuf {
         self.workflows_dir.lock().unwrap().clone()
     }
 
-    /// Change the workflow-items directory at runtime (GUI Settings).
-    ///
-    /// `dead_code` is allowed because the only non-test caller is the sibling
-    /// `clash-gui` crate; the TUI sets the directory once via
-    /// `with_workflows_dir`.
-    #[allow(dead_code)]
+    /// Change the workflow-items directory at runtime (GUI Settings); the TUI
+    /// sets it once via `with_workflows_dir`.
     pub fn set_workflows_dir(&self, dir: PathBuf) {
         *self.workflows_dir.lock().unwrap() = dir;
     }

@@ -5044,16 +5044,6 @@ function kv(k, v, id = "") {
   }>${escapeHtml(v || "—")}</span></div>`;
 }
 
-// Quotes too: the result also lands inside attribute values.
-function escapeHtml(s) {
-  return String(s)
-    .replaceAll("&", "&amp;")
-    .replaceAll("<", "&lt;")
-    .replaceAll(">", "&gt;")
-    .replaceAll('"', "&quot;")
-    .replaceAll("'", "&#39;");
-}
-
 // Render markdown into an element. DOMPurify is load-bearing, not cosmetic:
 // there is no CSP and withGlobalTauri is on, so unsanitized agent-generated
 // markdown (plan.md!) could reach window.__TAURI__.core.invoke via an

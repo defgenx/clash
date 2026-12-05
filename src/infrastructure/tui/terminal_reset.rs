@@ -7,7 +7,7 @@
 /// Disable terminal modes that clash or an attached Claude session may have
 /// enabled. Safe to write while the alternate screen is still active —
 /// these are mode toggles, not visual resets.
-pub(crate) const MODES_RESET: &[u8] = concat!(
+pub const MODES_RESET: &[u8] = concat!(
     "\x1b[?1000l", // mouse button tracking
     "\x1b[?1002l", // cell-motion mouse
     "\x1b[?1003l", // all-motion mouse
@@ -21,7 +21,7 @@ pub(crate) const MODES_RESET: &[u8] = concat!(
 
 /// Final visual reset — meant for the main screen, after leaving the alt
 /// screen (TUI exit) or on standalone attach exit.
-pub(crate) const FINAL_RESET: &[u8] = concat!(
+pub const FINAL_RESET: &[u8] = concat!(
     "\x1b[?6l",      // origin mode off
     "\x1b[r",        // scroll region reset
     "\x1b[2J\x1b[H", // clear + cursor home

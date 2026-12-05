@@ -155,7 +155,6 @@ pub fn item_branches(meta: &crate::domain::workflow::WorkflowMeta, slug: String)
 /// Names match **exactly** — `items` lists every wave branch, so `fix` does
 /// not claim `fix-login` the way the cleanup verdict's prefix rule would.
 /// GUI-only (item removal), hence unused in the TUI binary.
-#[allow(dead_code)]
 pub fn owner_besides<'a>(
     items: &'a [(String, Option<String>, Vec<String>)],
     me: &str,
@@ -231,8 +230,6 @@ pub fn verdict(w: &Worktree, facts: Facts, guards: &Guards) -> Verdict {
 /// Pure: the branches to offer when an item's worktree folder is gone, most
 /// likely first, each with why it is offered: what git still records as
 /// checked out there, then each PR's head, then the item's own branch.
-// GUI-only (`workflow_worktree_restore_choices`): unused by the bin's private `mod`.
-#[allow(dead_code)]
 pub fn restore_choices(
     recorded: Option<&str>,
     meta: &crate::domain::workflow::WorkflowMeta,

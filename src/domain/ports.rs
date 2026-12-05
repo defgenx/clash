@@ -90,11 +90,7 @@ pub trait DataRepository: Send + Sync {
 /// through the port — these are clash-owned structured files the agent
 /// co-edits. Default impls keep mock backends valid.
 ///
-/// Kept separate from [`DataRepository`] so that trait stays minimal, and
-/// because in v1 only the GUI consumes workflows (via Tauri commands) — the
-/// TUI binary compiles this as dead code (hence the `allow`); a future TUI
-/// view plugs in with a single refresh effect.
-#[allow(dead_code)]
+/// Kept separate from [`DataRepository`] so that trait stays minimal.
 pub trait WorkflowRepository: Send + Sync {
     /// List every workflow item, sorted by project then slug. One malformed
     /// item is skipped, never failing the list.

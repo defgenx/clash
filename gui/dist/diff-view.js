@@ -128,9 +128,7 @@
     return marks;
   }
 
-  function escapeHtml(s) {
-    return String(s).replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");
-  }
+  const escapeHtml = (s) => words().escapeHtml(s);
 
   /// A line's text as HTML, its changed ranges wrapped in `<mark>`.
   function markedHtml(text, ranges) {

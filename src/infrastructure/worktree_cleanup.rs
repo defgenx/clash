@@ -224,8 +224,6 @@ pub fn scan(root: &Path, guards: &Guards, measure: bool) -> Vec<Candidate> {
 
 /// The worktrees at `(repo, path)` pairs (an item's own), with their
 /// verdicts. A pair git no longer lists is skipped: nothing to clean.
-/// `dead_code` allowed: only the `clash-gui` crate cleans up a done item.
-#[allow(dead_code)]
 pub fn scan_pairs(pairs: &[(String, String)], guards: &Guards) -> Vec<Candidate> {
     let mut out = Vec::new();
     for (repo, path) in pairs {

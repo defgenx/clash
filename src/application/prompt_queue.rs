@@ -129,11 +129,7 @@ impl PromptQueue {
     /// Every pending follow-up, keyed by session id. One call for the whole
     /// picture: the GUI paints a per-row count on every refresh tick and would
     /// otherwise ask once per session.
-    ///
-    /// GUI-only — the TUI reads counts straight off `AppState.prompt_queue` —
-    /// and the binary compiles this module through a private `mod`, so it
-    /// carries the same allowance as `application::workflow`.
-    #[allow(dead_code)]
+    /// The TUI reads counts straight off `AppState.prompt_queue`.
     pub fn snapshot(&self) -> std::collections::BTreeMap<String, Vec<String>> {
         self.by_session
             .iter()

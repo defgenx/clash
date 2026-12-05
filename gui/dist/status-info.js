@@ -1,5 +1,5 @@
-// Status vocabulary shared by the desktop GUI and the phone page
-// (gui/dist/remote/), so a session or an item reads the same on both.
+// Status vocabulary, relative times and HTML escaping shared by the desktop
+// GUI and the phone page (gui/dist/remote/), so both read the same.
 (function () {
   "use strict";
 
@@ -94,7 +94,18 @@
     return `${Math.floor(d / 365)} y ago`;
   }
 
-  const api = { statusInfo, statusClass, sectionOf, displayName, wfStatusInfo, agoWords, AGENT_BADGES };
+  /// Text made safe for HTML, in element content and in attribute values
+  /// alike. The one escaper of both pages.
+  function escapeHtml(s) {
+    return String(s)
+      .replaceAll("&", "&amp;")
+      .replaceAll("<", "&lt;")
+      .replaceAll(">", "&gt;")
+      .replaceAll('"', "&quot;")
+      .replaceAll("'", "&#39;");
+  }
+
+  const api = { statusInfo, statusClass, sectionOf, displayName, wfStatusInfo, agoWords, escapeHtml, AGENT_BADGES };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   else Object.assign(window, api);
 })();
