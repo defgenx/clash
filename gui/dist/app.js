@@ -8623,82 +8623,16 @@ function paintKeeperHeadline(page, card) {
   }
 }
 
-/// One thing a run acted on (keepers.js `resultView`): what was done to
-/// what, how it went, and the session started for it. `compact` is the
-/// calls feed's one-line form. Every field is text.
+/// One thing a run acted on, as keepers.js `keeperResultNode` draws it.
 function keeperResultEl(r, compact) {
-  const card = keeperEl("div", `keeper-result ${r.outcome}${compact ? " compact" : ""}`);
-  const badge = keeperEl("span", `keeper-result-badge ${r.outcome}`, compact ? r.glyph : `${r.glyph} ${r.badge}`);
-  badge.title = r.badge;
-  card.appendChild(badge);
-  const main = keeperEl("div", "keeper-result-main");
-  const head = keeperEl("div", "keeper-result-head");
-  if (r.did) head.appendChild(keeperEl("span", "keeper-result-did", r.did));
-  if (r.ref) {
-    const ref = keeperEl(r.url ? "button" : "span", "keeper-ref", `${r.kindGlyph} ${r.ref}`);
-    if (r.url) {
-      ref.type = "button";
-      ref.title = `Open ${r.url}`;
-      ref.onclick = (ev) => {
-        ev.stopPropagation();
-        openLink(r.url);
-      };
-    }
-    head.appendChild(ref);
-  }
-  if (r.title) {
-    const t = keeperEl("span", "keeper-result-title", r.title);
-    t.title = r.title;
-    head.appendChild(t);
-  }
-  main.appendChild(head);
   const live = r.sessionId ? (state.sessions || []).find((x) => x.id === r.sessionId) : null;
-  if (compact) {
-    const detail = r.sessionLine || r.summary;
-    if (detail) main.appendChild(keeperEl("span", "keeper-result-line why", detail)).title = detail;
-  } else {
-    // `why` marks the line that explains the badge: the session's, else its own.
-    if (r.summary) main.appendChild(keeperEl("div", "keeper-result-line" + (r.session ? "" : " why"), r.summary));
-    if (r.session) {
-      const row = keeperEl("div", "keeper-result-session");
-      row.appendChild(keeperEl("span", "status-ring " + (live ? statusClass(live) : "stashed")));
-      const open = keeperEl("button", "keeper-run-chip", r.session);
-      open.type = "button";
-      open.disabled = !r.sessionId;
-      open.title = r.sessionId ? (live ? "Open this session" : "Open this session (resumes it)") : "clash has not started this session";
-      if (r.sessionId)
-        open.onclick = (ev) => {
-          ev.stopPropagation();
-          openSession(r.sessionId, r.session);
-        };
-      row.appendChild(open);
-      if (r.sessionLine) row.appendChild(keeperEl("span", "keeper-result-line why", r.sessionLine)).title = r.sessionLine;
-      main.appendChild(row);
-    }
-    if (r.links.length) {
-      const links = keeperEl("div", "keeper-result-links");
-      for (const l of r.links) {
-        const a = keeperEl("button", "keeper-ref", l.label || "link");
-        a.type = "button";
-        a.title = `Open ${l.url}`;
-        a.onclick = () => openLink(l.url);
-        links.appendChild(a);
-      }
-      main.appendChild(links);
-    }
-  }
-  card.appendChild(main);
-  if (compact && r.sessionId) {
-    const open = keeperEl("button", "", "Open");
-    open.type = "button";
-    open.title = `Open the session ${r.session}`;
-    open.onclick = (ev) => {
-      ev.stopPropagation();
-      openSession(r.sessionId, r.session);
-    };
-    card.appendChild(open);
-  }
-  return card;
+  return keeperResultNode(keeperEl, r, {
+    compact,
+    ring: live ? statusClass(live) : "stashed",
+    openUrl: openLink,
+    openSession: r.sessionId ? () => openSession(r.sessionId, r.session) : null,
+    sessionTitle: r.sessionId ? (live ? "Open this session" : "Open this session (resumes it)") : "clash has not started this session",
+  });
 }
 
 /// Triggers → keeper → outputs, each chip live: toggle, edit, add.

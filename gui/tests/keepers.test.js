@@ -141,6 +141,46 @@ test("notification reasons match the Rust side", () => {
   assert.deepEqual(k.KEEPER_NOTIFICATION_REASONS.map((r) => r.id).sort(), rust);
 });
 
+test("a result card is drawn once for both pages", () => {
+  const { stubEl, descendants } = require("./extract-fn.js");
+  const el = (tag, cls, text) => {
+    const e = stubEl(tag);
+    if (cls) e.className = cls;
+    if (text !== undefined) e.textContent = text;
+    return e;
+  };
+  const r = k.resultView({
+    kind: "pr",
+    ref: "api#4",
+    url: "https://github.com/o/api/pull/4",
+    did: "opened",
+    outcome: "attention",
+    session: "Fix CI",
+    sessionId: "s9",
+    sessionLine: "waiting on you",
+    links: [{ label: "run", url: "https://ci/1" }, { label: "bad", url: "javascript:x" }],
+  });
+  const opened = [];
+  const full = k.keeperResultNode(el, r, { ring: "waiting", openUrl: (u) => opened.push(u), openSession: null, sessionTitle: "not here" });
+  const all = descendants(full);
+  const chip = all.find((x) => x.className === "keeper-run-chip");
+  assert.equal(chip.disabled, true);
+  assert.equal(chip.title, "not here");
+  const refs = all.filter((x) => x.className === "keeper-ref");
+  assert.deepEqual(refs.map((x) => x.textContent), [`${r.kindGlyph} api#4`, "run"]);
+  for (const x of refs) x.onclick({ stopPropagation() {} });
+  assert.deepEqual(opened, ["https://github.com/o/api/pull/4", "https://ci/1"]);
+  // The feed's one-line form: the session line, and an Open button when it can be opened.
+  let went = 0;
+  const compact = k.keeperResultNode(el, r, { compact: true, openUrl() {}, openSession: () => went++ });
+  assert.ok(compact.className.includes("compact"));
+  const open = compact.children[compact.children.length - 1];
+  assert.equal(open.textContent, "Open");
+  open.onclick({ stopPropagation() {} });
+  assert.equal(went, 1);
+  assert.ok(descendants(compact).some((x) => x.textContent === "waiting on you"));
+});
+
 test("a call line says where its reply went", () => {
   const sent = { id: "c", state: "sent", source: "github", from: "ana", reason: "/keeper on o/r#4", replyTo: "o/r#4", at: 1 };
   assert.equal(k.callLine(sent, 2).text, "GitHub from ana · /keeper on o/r#4");

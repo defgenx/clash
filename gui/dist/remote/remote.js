@@ -2396,38 +2396,17 @@
     return b;
   }
 
-  /// One thing a run acted on (keepers.js `resultView`), as the desktop's
-  /// card: what was done to what, how it went, and the session started for
-  /// it. Every field is set as text; links are https only (`openOutside`).
+  /// One thing a run acted on, as the desktop draws it (keepers.js
+  /// `keeperResultNode`); links leave through the https-only `openOutside`.
   function keeperResultEl(r) {
-    const card = el("div", `keeper-result ${r.outcome}`);
-    card.append(el("span", `keeper-result-badge ${r.outcome}`, `${r.glyph} ${r.badge}`));
-    const main = el("div", "keeper-result-main");
-    const head = el("div", "keeper-result-head");
-    if (r.did) head.append(el("span", "keeper-result-did", r.did));
-    if (r.ref) head.append(r.url ? button(`${r.kindGlyph} ${r.ref}`, "keeper-ref", () => openOutside(r.url)) : el("span", "keeper-ref", `${r.kindGlyph} ${r.ref}`));
-    main.append(head);
-    if (r.title) main.append(el("div", "keeper-result-title", r.title));
-    // `why` marks the line that explains the badge: the session's, else its own.
-    if (r.summary) main.append(el("div", `keeper-result-line${r.session ? "" : " why"}`, r.summary));
-    if (r.session) {
-      const live = r.sessionId && data ? data.sessions.find((x) => x.id === r.sessionId) : null;
-      const row = el("div", "keeper-result-session");
-      row.append(el("span", `status-ring ${live ? statusClass(live) : "stashed"}`));
-      const go = button(`${r.session} ›`, "keeper-run-chip", () => open({ kind: "session", id: r.sessionId, from: { kind: "keepers" } }));
+    const live = r.sessionId && data ? data.sessions.find((x) => x.id === r.sessionId) : null;
+    return keeperResultNode(el, r, {
+      ring: live ? statusClass(live) : "stashed",
+      openUrl: (url) => openOutside(url),
       // Only a session this machine lists can be opened from here.
-      go.disabled = !live;
-      row.append(go);
-      main.append(row);
-      if (r.sessionLine) main.append(el("div", "keeper-result-line why", r.sessionLine));
-    }
-    if (r.links.length) {
-      const links = el("div", "keeper-result-links");
-      for (const l of r.links) links.append(button(l.label || "link", "keeper-ref", () => openOutside(l.url)));
-      main.append(links);
-    }
-    card.append(main);
-    return card;
+      openSession: live ? () => open({ kind: "session", id: r.sessionId, from: { kind: "keepers" } }) : null,
+      sessionTitle: live ? "Open this session" : "This machine does not list it",
+    });
   }
 
   function renderKeepers(host) {

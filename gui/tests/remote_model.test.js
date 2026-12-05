@@ -429,9 +429,14 @@ test("the phone's Keepers tab shows what a run did through the desktop's model",
   for (const name of ["keeperInboxRows", "keeperNeeds", "keeperFeedView", "keeperOutcomeOf", "withoutNeeds"]) assert.ok(page.includes(`${name}(`), name);
   const card = page.slice(page.indexOf("function keeperResultEl"), page.indexOf("function renderKeepers"));
   assert.ok(card.length > 0);
-  // A result's text is set as text, and its links leave through the https-only opener.
-  assert.ok(!/innerHTML|insertAdjacentHTML|renderMd/.test(card), "a result is never markup");
-  assert.ok(!/window\.open|location/.test(card) && card.includes("openOutside(r.url)") && card.includes("openOutside(l.url)"));
+  // The card is the desktop's (keepers.js); its text is set as text, and its
+  // links leave through the https-only opener.
+  const model = fs.readFileSync(path.join(__dirname, "..", "dist", "keepers.js"), "utf8");
+  const node = model.slice(model.indexOf("function keeperResultNode"), model.indexOf("const needsYou"));
+  assert.ok(node.length > 0 && card.includes("keeperResultNode(el, r,"));
+  assert.ok(!/innerHTML|insertAdjacentHTML|renderMd/.test(card + node), "a result is never markup");
+  assert.ok(!/window\.open|location/.test(card) && card.includes("openUrl: (url) => openOutside(url)"));
+  assert.ok(node.includes("o.openUrl(r.url)") && node.includes("o.openUrl(l.url)"));
   // The inbox gets the keeper rows, and one opens its keeper on what needs you.
   assert.match(page, /attentionRows\(\{[^}]*keepers: keeperInboxRows\(/);
   assert.ok(page.includes('openKeeper(r.keeperId, "needs")'));

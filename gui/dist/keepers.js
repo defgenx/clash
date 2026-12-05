@@ -331,6 +331,68 @@
     };
   }
 
+  /// One result (`resultView`) as its card, for the desktop and the phone
+  /// alike. `el(tag, cls, text)` is the page's element factory; every field
+  /// is set as text. `o`: `compact` (the calls feed's one-line form),
+  /// `ring` (the session's status-ring class), `openUrl(url)`, and
+  /// `openSession` / `sessionTitle` (no `openSession`: it cannot be opened here).
+  function keeperResultNode(el, r, o) {
+    const btn = (cls, text, title, run) => {
+      const b = el("button", cls, text);
+      b.type = "button";
+      b.title = title;
+      b.onclick = (ev) => {
+        ev.stopPropagation();
+        run();
+      };
+      return b;
+    };
+    const card = el("div", `keeper-result ${r.outcome}${o.compact ? " compact" : ""}`);
+    const badge = el("span", `keeper-result-badge ${r.outcome}`, o.compact ? r.glyph : `${r.glyph} ${r.badge}`);
+    badge.title = r.badge;
+    card.appendChild(badge);
+    const main = el("div", "keeper-result-main");
+    const head = el("div", "keeper-result-head");
+    if (r.did) head.appendChild(el("span", "keeper-result-did", r.did));
+    if (r.ref)
+      head.appendChild(r.url ? btn("keeper-ref", `${r.kindGlyph} ${r.ref}`, `Open ${r.url}`, () => o.openUrl(r.url)) : el("span", "keeper-ref", `${r.kindGlyph} ${r.ref}`));
+    if (r.title) {
+      const t = el("span", "keeper-result-title", r.title);
+      t.title = r.title;
+      head.appendChild(t);
+    }
+    main.appendChild(head);
+    const line = (tag, cls, text) => {
+      const x = el(tag, cls, text);
+      x.title = text;
+      return x;
+    };
+    if (o.compact) {
+      const detail = r.sessionLine || r.summary;
+      if (detail) main.appendChild(line("span", "keeper-result-line why", detail));
+    } else {
+      // `why` marks the line that explains the badge: the session's, else its own.
+      if (r.summary) main.appendChild(el("div", "keeper-result-line" + (r.session ? "" : " why"), r.summary));
+      if (r.session) {
+        const row = el("div", "keeper-result-session");
+        row.appendChild(el("span", `status-ring ${o.ring || "stashed"}`));
+        const chip = btn("keeper-run-chip", r.session, o.sessionTitle || "", () => o.openSession && o.openSession());
+        chip.disabled = !o.openSession;
+        row.appendChild(chip);
+        if (r.sessionLine) row.appendChild(line("span", "keeper-result-line why", r.sessionLine));
+        main.appendChild(row);
+      }
+      if (r.links.length) {
+        const links = el("div", "keeper-result-links");
+        for (const l of r.links) links.appendChild(btn("keeper-ref", l.label || "link", `Open ${l.url}`, () => o.openUrl(l.url)));
+        main.appendChild(links);
+      }
+    }
+    card.appendChild(main);
+    if (o.compact && o.openSession) card.appendChild(btn("", "Open", `Open the session ${r.session}`, o.openSession));
+    return card;
+  }
+
   const needsYou = (r) => r.outcome === "attention" || r.outcome === "failed";
   /// How long a result that needs you keeps saying so.
   const NEEDS_MS = 24 * 3600 * 1000;
@@ -1241,6 +1303,7 @@
     KEEPER_DAYS,
     KEEPER_KINDS,
     KEEPER_NOTIFICATION_REASONS,
+    keeperResultNode,
     notificationReasonChoices,
     ITEM_SIGNALS,
     keeperReportChoices,
