@@ -38,7 +38,7 @@ function sandboxFor(state) {
     $: (id) => (id === "inbox-btn" ? button : stubEl()),
     svgIcon: () => "<svg/>",
     escapeHtml: (s) => String(s),
-    wfAgo: () => "2m ago",
+    agoWords: () => "2 min ago",
     statusInfo: () => ({ cls: "waiting", icon: "◉", label: "WAITING" }),
     wfStatusInfo: () => ({ cls: "wf-review", icon: "◆", label: "PLAN REVIEW" }),
     openSession: () => {},

@@ -9,6 +9,7 @@
 // (`renderWorkflowBoard`).
 (function () {
   "use strict";
+  const words = () => (typeof module !== "undefined" && module.exports ? require("./status-info.js") : window);
 
   const node = typeof module !== "undefined" && module.exports;
   const deps = node ? { ...require("./wf-prs.js"), ...require("./wf-waves.js") } : null;
@@ -48,17 +49,7 @@
     abandoned: "Abandoned",
   };
 
-  function ago(ms, now) {
-    if (!ms) return "";
-    const min = Math.max(0, Math.floor((now - ms) / 60000));
-    if (min < 1) return "just now";
-    if (min < 60) return `${min}m ago`;
-    const h = Math.floor(min / 60);
-    if (h < 24) return `${h}h ago`;
-    const d = Math.floor(h / 24);
-    if (d < 30) return `${d}d ago`;
-    return `${Math.floor(d / 30)}mo ago`;
-  }
+  const ago = (ms, now) => words().agoWords(ms, now);
 
   /// What one card says. `needs` is why it waits on you (most urgent first),
   /// empty when it does not.

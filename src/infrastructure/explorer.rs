@@ -14,7 +14,7 @@ use std::process::{Command, Stdio};
 
 use base64::Engine;
 
-use crate::application::explorer::{self, ExplorerEntry, FileMatch, GitSummary, PreviewKind};
+use crate::application::explorer::{self, ExplorerEntry, GitSummary, PreviewKind};
 
 /// Cap on the fuzzy finder's index. A checkout past this is searched only in
 /// its first `MAX_INDEXED_FILES` paths; the panel says so.
@@ -167,15 +167,6 @@ pub fn list_files(root: &Path) -> (Vec<String>, bool) {
         }
     }
     (files, false)
-}
-
-/// The finder: fuzzy-rank every indexed file under `root` against `query`.
-pub fn find_files(root: &Path, query: &str, limit: usize) -> (Vec<FileMatch>, bool) {
-    let (files, capped) = list_files(root);
-    (
-        explorer::rank_files(query, files.iter().map(String::as_str), limit),
-        capped,
-    )
 }
 
 /// What the preview tab renders. Text comes as text, images as base64 with
@@ -404,7 +395,7 @@ mod tests {
         let (files, capped) = list_files(&dir);
         assert!(!capped);
         assert_eq!(files, [".gitignore", "src/app.rs", "src/new.rs"]);
-        let (found, _) = find_files(&dir, "app", 10);
+        let found = explorer::rank_files("app", files.iter().map(String::as_str), 10);
         assert_eq!(found[0].rel, "src/app.rs");
         std::fs::remove_dir_all(&dir).unwrap();
     }

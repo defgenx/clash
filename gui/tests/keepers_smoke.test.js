@@ -39,6 +39,7 @@ const HARNESS = [
 
 function sandboxFor(views, calls) {
   const win = {};
+  vm.runInNewContext(fs.readFileSync(path.join(__dirname, "..", "dist", "status-info.js"), "utf8"), { window: win });
   vm.runInNewContext(MODEL, { window: win });
   const el = (tag) => {
     const e = stubEl(tag);
@@ -91,7 +92,7 @@ function sandboxFor(views, calls) {
     KEEPER_RUN_STEPS: 8,
     KEEPER_FEED_RESULTS: 6,
     syncKeepersView: async () => {},
-    wfAgo: () => "2 min ago",
+    agoWords: () => "2 min ago",
     showContextMenu: (_x, _y, items) => (sandbox.menu = items),
     loadTeams: async () => {},
     editTeamFlow: (preset, opts) => (sandbox.teamEditor = { preset, opts }),

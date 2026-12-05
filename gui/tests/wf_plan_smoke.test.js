@@ -40,6 +40,7 @@ const VERSIONS = [
 
 function sandboxFor({ versions = VERSIONS, diff = "@@ -1 +1 @@\n-old\n+new\n", plan = "# Plan" }) {
   const win = {};
+  vm.runInNewContext(fs.readFileSync(path.join(__dirname, "..", "dist", "status-info.js"), "utf8"), { window: win });
   vm.runInNewContext(WF_PLAN, { window: win });
   const calls = [];
   const sandbox = {

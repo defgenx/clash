@@ -3,6 +3,8 @@
 // app.js renders it, gui/tests/keepers.test.js exercises it. The rules are
 // the backend's (`application::keeper`); the contract is docs/keepers.md.
 (function () {
+  "use strict";
+  const words = () => (typeof module !== "undefined" && module.exports ? require("./status-info.js") : window);
   /// Mirrors `SignalKind` / `signal_label` in src/application/keeper.rs (a
   /// test reads that file to keep the two in step).
   const KEEPER_SIGNALS = [
@@ -386,14 +388,7 @@
     return mine.find((s) => s.is_running) || mine[0] || null;
   }
 
-  function ago(ms, now) {
-    if (!ms) return "";
-    const s = Math.max(0, Math.round((now - ms) / 1000));
-    if (s < 60) return "just now";
-    if (s < 3600) return `${Math.floor(s / 60)} min ago`;
-    if (s < 86400) return `${Math.floor(s / 3600)} h ago`;
-    return `${Math.floor(s / 86400)} d ago`;
-  }
+  const ago = (ms, now) => words().agoWords(ms, now);
 
   const CALL_STATES = {
     pending: { glyph: "⧖", label: "waiting to be delivered" },

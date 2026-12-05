@@ -127,7 +127,7 @@ fn human_size(bytes: u64) -> String {
     }
 }
 
-/// Format an epoch-millis timestamp as a short relative time (e.g. `5m ago`).
+/// Format an epoch-millis timestamp as a short relative time (e.g. `5 min ago`).
 /// Returns `—` when the timestamp is missing (0).
 fn relative_time(updated_at_ms: i64) -> String {
     if updated_at_ms <= 0 {
@@ -135,14 +135,8 @@ fn relative_time(updated_at_ms: i64) -> String {
     }
     let now = chrono::Utc::now().timestamp_millis();
     let secs = (now - updated_at_ms).max(0) / 1000;
-    if secs < 60 {
-        "just now".to_string()
-    } else if secs < 3600 {
-        format!("{}m ago", secs / 60)
-    } else if secs < 86_400 {
-        format!("{}h ago", secs / 3600)
-    } else if secs < 86_400 * 30 {
-        format!("{}d ago", secs / 86_400)
+    if secs < 86_400 * 30 {
+        crate::application::time_words::ago(secs)
     } else {
         chrono::DateTime::from_timestamp_millis(updated_at_ms)
             .map(|dt| {
@@ -231,6 +225,6 @@ mod tests {
     fn test_relative_time_recent() {
         let now = chrono::Utc::now().timestamp_millis();
         assert_eq!(relative_time(now), "just now");
-        assert_eq!(relative_time(now - 120_000), "2m ago");
+        assert_eq!(relative_time(now - 120_000), "2 min ago");
     }
 }

@@ -1195,14 +1195,6 @@ pub fn shared_props() -> impl Iterator<Item = &'static Prop> {
     PROPS.iter().filter(|p| p.scope == Scope::Shared)
 }
 
-/// Every property that stays in the GUI's own store.
-///
-/// Consumed by the GUI's settings commands (see `prop_by_gui_key`).
-#[allow(dead_code)]
-pub fn gui_local_props() -> impl Iterator<Item = &'static Prop> {
-    PROPS.iter().filter(|p| p.scope == Scope::GuiLocal)
-}
-
 // ── Validation ──────────────────────────────────────────────────────
 
 /// A problem found in a config document.
@@ -1727,7 +1719,7 @@ mod tests {
             assert_eq!(*got, p.default.to_toml(), "{}", p.path);
         }
         // GUI-local props never land in config.toml.
-        for p in gui_local_props() {
+        for p in PROPS.iter().filter(|p| p.scope == Scope::GuiLocal) {
             assert!(
                 super::super::layers::get_path(&table, p.path).is_none(),
                 "{} is GUI-local and must not be written to config.toml",

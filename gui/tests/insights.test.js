@@ -1,12 +1,12 @@
 // node --test gui/tests/ — the Insights page's pure model (gui/dist/insights.js).
 const { test } = require("node:test");
 const assert = require("node:assert/strict");
+const { agoWords } = require("../dist/status-info.js");
 
 const {
   INSIGHT_KINDS,
   evidenceLine,
   signalLabel,
-  agoWords,
   untilWords,
   insightsStatusLine,
   insightsHistory,
@@ -84,8 +84,8 @@ test("relative times read the way people say them", () => {
   assert.equal(agoWords(NOW - 20 * 1000, NOW), "just now");
   assert.equal(agoWords(NOW - 5 * 60000, NOW), "5 min ago");
   assert.equal(agoWords(NOW - 3 * 3600000, NOW), "3 h ago");
-  assert.equal(agoWords(NOW - DAY - 1000, NOW), "yesterday");
-  assert.equal(agoWords(NOW - 3 * DAY, NOW), "3 days ago");
+  assert.equal(agoWords(NOW - DAY - 1000, NOW), "1 d ago");
+  assert.equal(agoWords(NOW - 3 * DAY, NOW), "3 d ago");
   assert.equal(untilWords(NOW + 4 * DAY, NOW), "in 4 days");
   assert.equal(untilWords(NOW + DAY, NOW), "tomorrow");
   assert.equal(untilWords(NOW + 3 * 3600000, NOW), "in 3 h");
@@ -95,8 +95,8 @@ test("relative times read the way people say them", () => {
 
 test("the status line covers off, running, failed, never run and the usual case", () => {
   const base = { enabled: true, running: null, lastRunAt: NOW - 3 * DAY, nextRunAt: NOW + 4 * DAY, lastError: null, runs: [] };
-  assert.deepEqual(insightsStatusLine(base, NOW), { tone: "idle", text: "Last analysis 3 days ago · next in 4 days" });
-  assert.deepEqual(insightsStatusLine({ ...base, nextRunAt: null }, NOW).text, "Last analysis 3 days ago · runs only when you ask");
+  assert.deepEqual(insightsStatusLine(base, NOW), { tone: "idle", text: "Last analysis 3 d ago · next in 4 days" });
+  assert.deepEqual(insightsStatusLine({ ...base, nextRunAt: null }, NOW).text, "Last analysis 3 d ago · runs only when you ask");
   assert.equal(insightsStatusLine({ ...base, enabled: false }, NOW).tone, "off");
   assert.deepEqual(insightsStatusLine({ ...base, running: { runId: "r", sessionId: "s", startedAt: NOW - 120000 } }, NOW), {
     tone: "running",
@@ -104,7 +104,7 @@ test("the status line covers off, running, failed, never run and the usual case"
   });
   const failed = insightsStatusLine({ ...base, lastError: "the analyst wrote no suggestions.json" }, NOW);
   assert.equal(failed.tone, "failed");
-  assert.equal(failed.text, "The last analysis failed (3 days ago): the analyst wrote no suggestions.json");
+  assert.equal(failed.text, "The last analysis failed (3 d ago): the analyst wrote no suggestions.json");
   assert.equal(insightsStatusLine({ ...base, lastRunAt: null, nextRunAt: null }, NOW).text, "No analysis yet · runs only when you ask");
   assert.equal(insightsStatusLine({ ...base, lastRunAt: null, nextRunAt: NOW + DAY }, NOW).text, "No analysis yet · the first runs tomorrow");
   assert.equal(insightsStatusLine(null, NOW).tone, "loading");
@@ -305,9 +305,9 @@ test("the history says how each analysis ended and what became of the suggestion
   };
   const h = insightsHistory(status, NOW);
   assert.deepEqual(h.runs.map((r) => [r.runId, r.tone, r.text, r.when]), [
-    ["r3", "failed", "failed: the agent exited before writing suggestions.json", "yesterday"],
-    ["r2", "ok", "5 suggestions · took 4 min", "3 days ago"],
-    ["r1", "ok", "nothing worth suggesting", "9 days ago"],
+    ["r3", "failed", "failed: the agent exited before writing suggestions.json", "1 d ago"],
+    ["r2", "ok", "5 suggestions · took 4 min", "3 d ago"],
+    ["r1", "ok", "nothing worth suggesting", "9 d ago"],
   ]);
   assert.deepEqual(h.decided.map((d) => [d.title, d.kind, d.label, d.reason]), [
     ["Bump dependencies", "Keeper", "acted on", ""],

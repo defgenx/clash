@@ -88,7 +88,7 @@ function sandbox() {
   };
   box.window = box;
   vm.createContext(box);
-  for (const f of ["wf-prs.js", "wf-waves.js"]) vm.runInContext(dist(f), box);
+  for (const f of ["status-info.js", "wf-prs.js", "wf-waves.js"]) vm.runInContext(dist(f), box);
   for (const fn of ["wfPrHealthEl", "wfPrStateChip", "wfWaveDecisionButtons", "wfWaveCard", "wfStepTogether", "wfRenderWaveLive", "renderWfWavesView", "renderWfPrsView"])
     vm.runInContext(extractFunction(APP, fn), box);
   return box;

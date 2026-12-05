@@ -17,6 +17,7 @@
 // The view is app.js (the `wf-timeline.js` precedent).
 (function () {
   "use strict";
+  const words = () => (typeof module !== "undefined" && module.exports ? require("./status-info.js") : window);
 
   const node = typeof module !== "undefined" && module.exports;
   const deps = node ? require("./wf-compose.js") : null;
@@ -45,17 +46,9 @@
     return bits.join(" · ") + (why ? ` — ${why}` : "");
   }
 
-  /// Compact "how long ago" for a revision stamp. Its own function because the
-  /// captions are asserted in tests and "just now" must not drift with the
-  /// clock; `now` is injectable for exactly that reason.
-  function planWhen(savedAt, now) {
-    if (!savedAt) return "";
-    const s = Math.max(0, ((now || Date.now()) - savedAt) / 1000);
-    if (s < 90) return "just now";
-    if (s < 5400) return `${Math.round(s / 60)}m ago`;
-    if (s < 129600) return `${Math.round(s / 3600)}h ago`;
-    return `${Math.round(s / 86400)}d ago`;
-  }
+  /// How long ago a revision was saved; `now` is injectable so captions
+  /// asserted in tests do not drift with the clock.
+  const planWhen = (savedAt, now) => words().agoWords(savedAt, now || Date.now());
 
   /// Which revision to compare against by default: the one immediately before
   /// `n`. A revision against its predecessor is "what this change did", which

@@ -17,41 +17,6 @@ const JIRA_MAX_CHARS: usize = 32_000;
 /// Ticket keys have one shape across trackers; the rule lives with them.
 pub use crate::application::trackers::valid_ticket_key;
 
-/// Pure: the first Jira issue key found in `text` (`PROJ-123`, any case —
-/// branch names often carry `ps-1234`), uppercased to the canonical form.
-/// Used to pre-fill the share dialog's ticket prompt from the item's
-/// title/branch/slug.
-pub fn detect_ticket_key(text: &str) -> Option<String> {
-    let bytes: Vec<char> = text.chars().collect();
-    let mut i = 0;
-    while i < bytes.len() {
-        // Candidate start: a letter not preceded by a letter/digit.
-        if bytes[i].is_ascii_alphabetic() && (i == 0 || !bytes[i - 1].is_ascii_alphanumeric()) {
-            let mut j = i;
-            while j < bytes.len() && bytes[j].is_ascii_alphanumeric() {
-                j += 1;
-            }
-            // Project keys are at least two chars; a single letter before a
-            // dash is a version fragment (`v-2`), not a ticket.
-            if j - i >= 2 && j < bytes.len() && bytes[j] == '-' {
-                let mut k = j + 1;
-                while k < bytes.len() && bytes[k].is_ascii_digit() {
-                    k += 1;
-                }
-                let digits = k - (j + 1);
-                let end_ok = k == bytes.len() || !bytes[k].is_ascii_alphanumeric();
-                if digits > 0 && end_ok {
-                    return Some(bytes[i..k].iter().collect::<String>().to_ascii_uppercase());
-                }
-            }
-            i = j.max(i + 1);
-        } else {
-            i += 1;
-        }
-    }
-    None
-}
-
 /// Pure: a modest markdown → Jira wiki-markup conversion, good enough for the
 /// share document to read natively in a Jira comment (the REST v2 comment
 /// body takes wiki markup, not markdown). Line-based: headings, fences,
@@ -334,21 +299,6 @@ mod tests {
         assert!(!valid_ticket_key("2FA-12"));
         assert!(!valid_ticket_key("PS-12a"));
         assert!(!valid_ticket_key(""));
-    }
-
-    #[test]
-    fn ticket_detection_finds_keys_in_titles_and_branches() {
-        assert_eq!(
-            detect_ticket_key("Fix login PS-1234"),
-            Some("PS-1234".into())
-        );
-        assert_eq!(detect_ticket_key("fix/ps-987-login"), Some("PS-987".into()));
-        assert_eq!(detect_ticket_key("feature/DOP-1"), Some("DOP-1".into()));
-        assert_eq!(detect_ticket_key("no ticket here"), None);
-        // Single-letter fragments are not tickets; "utf-8"-style false
-        // positives are accepted — this only pre-fills an editable prompt.
-        assert_eq!(detect_ticket_key("v-2 of the api"), None);
-        assert_eq!(detect_ticket_key("utf-8 handling"), Some("UTF-8".into()));
     }
 
     #[test]

@@ -164,7 +164,7 @@ test("times are said the way people say them", () => {
   assert.equal(T.teamAgo("2026-12-04T11:59:40Z", now), "just now");
   assert.equal(T.teamAgo("2026-12-04T11:55:00Z", now), "5 min ago");
   assert.equal(T.teamAgo(now - 3 * 3600e3, now), "3 h ago");
-  assert.equal(T.teamAgo(now - 86400e3, now), "1 day ago");
+  assert.equal(T.teamAgo(now - 86400e3, now), "1 d ago");
   assert.equal(T.teamAgo("", now), "");
   assert.equal(T.teamAgo(0, now), "");
 });

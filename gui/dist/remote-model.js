@@ -10,6 +10,7 @@
 // (phone) and the *Machines* section of app.js (desktop).
 (function () {
   "use strict";
+  const words = () => (typeof module !== "undefined" && module.exports ? require("./status-info.js") : window);
 
   /// How often an instance is polled.
   const REMOTE_POLL_MS = 5000;
@@ -153,15 +154,7 @@
     return p;
   }
 
-  function remoteAgo(ms) {
-    const s = Math.max(0, Math.floor(ms / 1000));
-    if (s < 60) return "just now";
-    const min = Math.floor(s / 60);
-    if (min < 60) return `${min} min ago`;
-    const h = Math.floor(min / 60);
-    if (h < 24) return `${h} h ago`;
-    return `${Math.floor(h / 24)} d ago`;
-  }
+  const remoteAgo = (at, now) => words().agoWords(at, now);
 
   function remoteDuration(ms) {
     const min = Math.max(0, Math.floor(ms / 60000));
@@ -204,9 +197,9 @@
     const detail = {
       connected: local ? "this clash" : "clash is running",
       checking: "checking…",
-      reconnecting: `reconnecting… last answer ${remoteAgo(now - p.okAt)}`,
+      reconnecting: `reconnecting… last answer ${remoteAgo(p.okAt, now)}`,
       unreachable: p.okAt
-        ? `unreachable — last seen ${remoteAgo(now - p.okAt)}`
+        ? `unreachable — last seen ${remoteAgo(p.okAt, now)}`
         : "unreachable — never answered",
       unpaired: "not paired — this device was unlinked there: pair it again from that clash's Settings › Remote access",
     }[state];
@@ -236,7 +229,7 @@
   /// while it does. `shownAt`: when what is on screen was last answered.
   function connectionBanner(ind, shownAt, now) {
     if (!ind || ind.state === "connected" || ind.state === "none") return "";
-    const age = shownAt ? ` Showing what it said ${remoteAgo(now - shownAt)}.` : "";
+    const age = shownAt ? ` Showing what it said ${remoteAgo(shownAt, now)}.` : "";
     if (ind.state === "reconnecting") return `${ind.text}${age}`;
     return `${ind.text} — is it awake and on the network?${age} Retrying…`;
   }

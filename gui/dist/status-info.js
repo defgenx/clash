@@ -77,17 +77,24 @@
     hermes: { short: "HM", name: "Hermes", title: "Runs on Hermes Agent" },
   };
 
-  /// "just now" / "5m ago" / "3h ago" / "2d ago".
-  function wfAgo(ms) {
-    if (!ms) return "";
-    const s = Math.max(0, (Date.now() - ms) / 1000);
-    if (s < 90) return "just now";
-    if (s < 5400) return `${Math.round(s / 60)}m ago`;
-    if (s < 129600) return `${Math.round(s / 3600)}h ago`;
-    return `${Math.round(s / 86400)}d ago`;
+  /// How long ago `at` (epoch millis or an ISO stamp) was: "just now",
+  /// "5 min ago", "3 h ago", "2 d ago", "4 mo ago", "1 y ago"; "" when
+  /// unknown. The one relative time of both pages; the TUI's is
+  /// `application::time_words::ago` in the same words.
+  function agoWords(at, now = Date.now()) {
+    const t = typeof at === "number" ? at : Date.parse(at || "");
+    if (!Number.isFinite(t) || t <= 0) return "";
+    const s = Math.max(0, Math.floor((now - t) / 1000));
+    if (s < 60) return "just now";
+    if (s < 3600) return `${Math.floor(s / 60)} min ago`;
+    if (s < 86400) return `${Math.floor(s / 3600)} h ago`;
+    const d = Math.floor(s / 86400);
+    if (d < 30) return `${d} d ago`;
+    if (d < 365) return `${Math.floor(d / 30)} mo ago`;
+    return `${Math.floor(d / 365)} y ago`;
   }
 
-  const api = { statusInfo, statusClass, sectionOf, displayName, wfStatusInfo, wfAgo, AGENT_BADGES };
+  const api = { statusInfo, statusClass, sectionOf, displayName, wfStatusInfo, agoWords, AGENT_BADGES };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   else Object.assign(window, api);
 })();

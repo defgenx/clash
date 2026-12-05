@@ -676,7 +676,7 @@
         const sub = el("span", "inbox-sub");
         sub.append(el("span", `status-label ${info.cls}`, info.label), el("span", "dim", r.context || ""));
         main.append(sub, el("span", "inbox-why", r.reasons.join(" · ")));
-        row.append(main, el("span", "inbox-age dim", wfAgo(r.since)));
+        row.append(main, el("span", "inbox-age dim", agoWords(r.since)));
         row.onclick = () =>
           r.kind === "session"
             ? open({ kind: "session", id: r.sessionId })

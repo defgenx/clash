@@ -65,6 +65,7 @@ const LIVE = {
 
 function sandboxFor({ settings = { enabled: true, detected: [] }, presets = [{ ...PRESET, install: "outdated" }], sessions = [LEAD], live = LIVE, fail = {}, choice = true, path: picked = "/w/app" } = {}) {
   const win = {};
+  vm.runInNewContext(fs.readFileSync(path.join(__dirname, "..", "dist", "status-info.js"), "utf8"), { window: win });
   vm.runInNewContext(MODEL, { window: win });
   const calls = [];
   const seen = { toasts: [], alerts: [], settings: [], opened: [], choices: [], menus: [], timers: [], closed: 0 };

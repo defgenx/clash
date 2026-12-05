@@ -4,7 +4,7 @@
 //! (token check, status, bind rules) are `clash::application::remote`; the
 //! design and the security model are `docs/remote.md`.
 
-use std::io::{Read, Write};
+use std::io::Read;
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock};
@@ -2380,23 +2380,8 @@ fn load_peers() -> Vec<core::RemotePeer> {
 
 /// Written 0600 like the token: it holds other machines' tokens.
 fn save_peers(peers: &[core::RemotePeer]) -> Result<(), String> {
-    use std::os::unix::fs::OpenOptionsExt;
-    let path = peers_path();
-    if let Some(dir) = path.parent() {
-        std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
-    }
-    let tmp = path.with_extension("tmp");
-    let _ = std::fs::remove_file(&tmp);
     let body = serde_json::to_vec_pretty(peers).map_err(|e| e.to_string())?;
-    let mut f = std::fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .mode(0o600)
-        .open(&tmp)
-        .map_err(|e| e.to_string())?;
-    f.write_all(&body).map_err(|e| e.to_string())?;
-    f.sync_all().map_err(|e| e.to_string())?;
-    std::fs::rename(&tmp, &path).map_err(|e| e.to_string())
+    write_private(&peers_path(), &body)
 }
 
 /// A paired instance as the webview sees it: no token.

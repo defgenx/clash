@@ -2760,6 +2760,8 @@ function renderTabs() {
     showNewTabMenu(r.left, r.bottom + 4);
   };
   tabs.appendChild(plus);
+  // A strip that scrolls keeps the active tab in sight, clear of the sticky "+".
+  tabs.querySelector(".tab.active")?.scrollIntoView({ inline: "nearest", block: "nearest" });
   syncFilesRoot();
 }
 
@@ -9496,7 +9498,7 @@ function appendProposalRows(out, kind) {
     mark.innerHTML = svgIcon("bulb", 12);
     row.appendChild(mark);
     const text = keeperEl("span", "keeper-side-text");
-    text.append(keeperEl("span", "keeper-side-name", proposalName(p)), keeperEl("span", "keeper-side-sub", `proposed by ${p.by || "you"} · ${wfAgo(p.at)}`));
+    text.append(keeperEl("span", "keeper-side-name", proposalName(p)), keeperEl("span", "keeper-side-sub", `proposed by ${p.by || "you"} · ${agoWords(p.at)}`));
     row.appendChild(text);
     row.appendChild(keeperEl("span", "proposal-chip", "Review"));
     row.onclick = () => reviewProposal(p.id);
@@ -9519,7 +9521,7 @@ function proposalBanner(p, onDecline) {
   const head = keeperEl("div", "proposal-banner-head");
   const mark = keeperEl("span", "proposal-mark");
   mark.innerHTML = svgIcon("bulb", 14);
-  head.append(mark, keeperEl("b", "", `Proposed by ${p.by || "you"}`), keeperEl("span", "hint", wfAgo(p.at)));
+  head.append(mark, keeperEl("b", "", `Proposed by ${p.by || "you"}`), keeperEl("span", "hint", agoWords(p.at)));
   head.appendChild(keeperEl("span", "spacer"));
   const decline = keeperEl("button", "act-btn small", "Decline…");
   decline.type = "button";
@@ -10829,7 +10831,7 @@ function wfPrdSection(r) {
   head.innerHTML =
     `<span class="wf-card-stage st-${escapeHtml(r.status)}">${escapeHtml(c ? c.stage : r.status)}</span>` +
     `<span class="wf-prd-item-title">${escapeHtml(r.title)}</span>` +
-    `<span class="wf-prd-item-meta">${escapeHtml(r.project)}${r.updatedAt ? ` · ${escapeHtml(wfAgo(r.updatedAt))}` : ""}</span>` +
+    `<span class="wf-prd-item-meta">${escapeHtml(r.project)}${r.updatedAt ? ` · ${escapeHtml(agoWords(r.updatedAt))}` : ""}</span>` +
     (r.needsDecision && !r.allSettled ? `<span class="wf-prd-needs">your decision</span>` : "");
   head.title = "Open the item";
   head.onclick = () => item && openWorkflowTab(item);
@@ -11205,7 +11207,7 @@ function renderInbox(el) {
         `</span>` +
         `<span class="inbox-why">${escapeHtml(r.reasons.join(" · "))}</span>` +
         `</span>` +
-        `<span class="inbox-age dim">${escapeHtml(wfAgo(r.since))}</span>`;
+        `<span class="inbox-age dim">${escapeHtml(agoWords(r.since))}</span>`;
       for (const b of inboxRowButtons(r, shell.snoozed)) row.appendChild(b);
       row.title =
         r.kind === "session"
@@ -26085,7 +26087,7 @@ async function syncBrowserSigninsUi() {
     $("set-browser-signins-from").textContent = !info.supported
       ? "Bringing in sign-ins works on macOS only."
       : info.browser
-      ? `From ${info.browser}, your default browser${info.lastImport ? ` · last brought in ${wfAgo(info.lastImport * 1000)}` : ""}.`
+      ? `From ${info.browser}, your default browser${info.lastImport ? ` · last brought in ${agoWords(info.lastImport * 1000)}` : ""}.`
       : "Your default browser is not one clash can read sign-ins from (Chrome, Brave, Edge, Arc, Vivaldi or Chromium).";
     $("set-browser-signins-now").disabled = !info.browser;
   } catch (e) {
@@ -26622,8 +26624,8 @@ function renderRemoteDevices(devices) {
     sub.className = "remote-device-sub";
     sub.textContent = [
       d.kind,
-      d.createdAt ? `paired ${wfAgo(d.createdAt)}` : "",
-      d.lastSeenAt ? `last seen ${wfAgo(d.lastSeenAt)}` : "never seen",
+      d.createdAt ? `paired ${agoWords(d.createdAt)}` : "",
+      d.lastSeenAt ? `last seen ${agoWords(d.lastSeenAt)}` : "never seen",
     ]
       .filter(Boolean)
       .join(" · ");
@@ -26686,7 +26688,7 @@ function renderRemoteBlocked(rows) {
     }`;
     const sub = document.createElement("span");
     sub.className = "remote-device-sub";
-    sub.textContent = [r.ip, r.mac ? `MAC ${r.mac}` : "", r.lastFailureAt ? `last try ${wfAgo(r.lastFailureAt)}` : ""]
+    sub.textContent = [r.ip, r.mac ? `MAC ${r.mac}` : "", r.lastFailureAt ? `last try ${agoWords(r.lastFailureAt)}` : ""]
       .filter(Boolean)
       .join(" · ");
     meta.append(name, sub);

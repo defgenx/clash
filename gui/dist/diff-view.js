@@ -6,6 +6,7 @@
 // Loaded before app.js (plain script) and tested by gui/tests/diff_view.test.js.
 (function (global) {
   "use strict";
+  const words = () => (typeof module !== "undefined" && module.exports ? require("./status-info.js") : window);
 
   /// A parsed file's status, as git's own letters name it.
   function fileStatus(f) {
@@ -256,21 +257,8 @@
     return groups;
   }
 
-  /// "3 h ago" from epoch seconds.
-  function relTime(secs, nowMs = Date.now()) {
-    const d = Math.max(0, nowMs / 1000 - secs);
-    if (d < 60) return "just now";
-    const steps = [
-      [60, "min"],
-      [3600, "h"],
-      [86400, "d"],
-      [86400 * 30, "mo"],
-      [86400 * 365, "y"],
-    ];
-    let unit = steps[0];
-    for (const s of steps) if (d >= s[0]) unit = s;
-    return `${Math.floor(d / unit[0])} ${unit[1]} ago`;
-  }
+  /// "3 h ago" from git's epoch seconds.
+  const relTime = (secs, nowMs = Date.now()) => words().agoWords(secs * 1000, nowMs);
 
   const UNCOMMITTED = "0".repeat(40);
 

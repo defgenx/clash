@@ -11,18 +11,9 @@ use crate::infrastructure::tui::theme;
 
 pub struct KeepersTable;
 
-/// `5 min ago`, `3 h ago` — how long since `ms` (epoch millis).
+/// How long since `ms` (epoch millis), from the clock now.
 pub fn ago(ms: i64) -> String {
-    if ms <= 0 {
-        return String::new();
-    }
-    let s = ((chrono::Utc::now().timestamp_millis() - ms) / 1000).max(0);
-    match s {
-        0..=59 => "just now".to_string(),
-        60..=3599 => format!("{} min ago", s / 60),
-        3600..=86_399 => format!("{} h ago", s / 3600),
-        _ => format!("{} d ago", s / 86_400),
-    }
+    crate::application::time_words::ago_ms(ms, chrono::Utc::now().timestamp_millis())
 }
 
 fn texts(item: &KeeperRow) -> Vec<String> {

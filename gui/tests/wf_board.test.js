@@ -32,7 +32,7 @@ test("a card says its stage, its age and why it waits on you", () => {
     NOW
   );
   assert.equal(c.stage, "Code review");
-  assert.equal(c.ago, "1h ago");
+  assert.equal(c.ago, "1 h ago");
   assert.deepEqual(c.needs, ["your decision", "3 PR threads"]);
   assert.equal(c.comments, 2);
   assert.deepEqual(c.prs, { total: 1, open: 1, merged: 0, drafts: 0 });

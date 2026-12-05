@@ -71,6 +71,7 @@ pub mod store;
 /// install decisions are the GUI's commands.
 #[allow(dead_code)]
 pub mod teams;
+pub mod time_words;
 /// Same allowance as `workflow`: ticket trackers are used by the GUI's
 /// workflow and share commands in v1.
 #[allow(dead_code)]

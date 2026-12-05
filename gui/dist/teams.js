@@ -4,6 +4,7 @@
 // app.js.
 (function () {
   "use strict";
+  const words = () => (typeof module !== "undefined" && module.exports ? require("./status-info.js") : window);
 
   // The same lists are enforced by src/application/teams.rs (`problems`).
   const TEAM_MODELS = [
@@ -309,18 +310,7 @@
   }
 
   /// "2 min ago" from an ISO stamp or epoch millis; "" when unknown.
-  function teamAgo(at, now = Date.now()) {
-    const t = typeof at === "number" ? at : Date.parse(at || "");
-    if (!Number.isFinite(t) || t <= 0) return "";
-    const s = Math.max(0, Math.round((now - t) / 1000));
-    if (s < 45) return "just now";
-    const m = Math.round(s / 60);
-    if (m < 60) return `${m} min ago`;
-    const h = Math.round(m / 60);
-    if (h < 24) return `${h} h ago`;
-    const d = Math.round(h / 24);
-    return `${d} day${d === 1 ? "" : "s"} ago`;
-  }
+  const teamAgo = (at, now = Date.now()) => words().agoWords(at, now);
 
   // ── Guards ──────────────────────────────────────────────────────
 

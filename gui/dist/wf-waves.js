@@ -8,6 +8,7 @@
 // its own. Contract: docs/workflows.md → Waves.
 (function () {
   "use strict";
+  const words = () => (typeof module !== "undefined" && module.exports ? require("./status-info.js") : window);
 
   /// The item's usable board, or null (no waves.json, or one with an issue —
   /// `wavesIssue` says which).
@@ -353,15 +354,7 @@
     return Number.isFinite(t) ? t : 0;
   }
 
-  function agoText(ms) {
-    if (!(ms >= 0)) return "";
-    const min = Math.floor(ms / 60000);
-    if (min < 1) return "just now";
-    if (min < 60) return `${min} min ago`;
-    const h = Math.floor(min / 60);
-    if (h < 24) return `${h} h ago`;
-    return `${Math.floor(h / 24)} d ago`;
-  }
+
 
   /// The roadmap's live panel: the waves of the round in flight and what the
   /// agent on them is doing, or null when no wave is running. Waves that run
@@ -431,7 +424,7 @@
           ? "One round, one agent, one worktree — these waves touch different code, so they are built side by side."
           : "",
       line,
-      activity: last ? `last activity ${agoText(now - last)}` : "",
+      activity: last ? `last activity ${words().agoWords(last, now)}` : "",
       waves,
       agentId: agent ? agent.id : meta.sessionId || "",
       agentName: agent ? agent.name || agent.id : "",

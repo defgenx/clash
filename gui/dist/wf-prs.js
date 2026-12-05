@@ -7,6 +7,7 @@
 // order?". The tab itself is in `app.js` (the `wf-timeline.js` precedent).
 (function () {
   "use strict";
+  const words = () => (typeof module !== "undefined" && module.exports ? require("./status-info.js") : window);
 
   /// "Wave 2 · API" — wf-waves.js's waveLabel when loaded (wf-waves.js reads
   /// this module, so the lookup is lazy rather than a require cycle).
@@ -284,13 +285,7 @@
 
   /// "checked 3 min ago" / "not checked yet".
   function checkedAgo(at, now) {
-    if (!at) return "not checked yet";
-    const s = Math.max(0, Math.round(((now || Date.now()) - at) / 1000));
-    if (s < 60) return "checked just now";
-    const m = Math.round(s / 60);
-    if (m < 60) return `checked ${m} min ago`;
-    const h = Math.round(m / 60);
-    return `checked ${h} h ago`;
+    return at ? `checked ${words().agoWords(at, now || Date.now())}` : "not checked yet";
   }
 
   const api = {

@@ -127,6 +127,7 @@ const HARNESS = [
 
 function sandboxFor({ status = STATUS, list = LIST, keepersOn = true, dialog = null, choice = null, sessions = [], confirm = true, checkout = "/src/clash", workspace = "/w" } = {}) {
   const win = {};
+  vm.runInNewContext(fs.readFileSync(path.join(__dirname, "..", "dist", "status-info.js"), "utf8"), { window: win });
   vm.runInNewContext(MODEL, { window: win });
   const calls = [];
   const seen = { claimed: [], keeperFlow: null, launches: [], tabs: [], toasts: [], timers: [], opened: [], alerts: [], settings: [], homePicks: 0 };
@@ -241,7 +242,7 @@ test("the page shows the summary, the status line and one card per suggestion", 
   assert.ok(calls.some(([c]) => c === "insights_status") && calls.some(([c]) => c === "insights_list"));
   for (const want of ["Insights", "Open session", "Settings…", "Analyze now", "HOW YOU WORK", "You work across two repositories, mostly in the morning."])
     assert.ok(t.includes(want), want);
-  assert.ok(t.some((x) => x.startsWith("Last analysis 3 days ago")), "the status line");
+  assert.ok(t.some((x) => x.startsWith("Last analysis 3 d ago")), "the status line");
   assert.ok(t.some((x) => x.includes("1 unreadable suggestion left out")), "dropped entries are said");
   for (const label of ["Create keeper…", "Start planning", "Install skill…", "Add to CLAUDE.md…", "Build it"])
     assert.ok(button(root, label), label);

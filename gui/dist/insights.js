@@ -6,6 +6,7 @@
 // docs/insights.md.
 (function () {
   "use strict";
+  const words = () => (typeof module !== "undefined" && module.exports ? require("./status-info.js") : window);
 
   /// The five kinds, in the order cards are listed. `draft` names the field
   /// holding the kind's draft; `does` is the one sentence under the action.
@@ -122,15 +123,7 @@
     return SIGNALS[list] || "";
   }
 
-  /// "3 days ago", "yesterday", "5 min ago", "just now".
-  function agoWords(ms, now) {
-    const s = Math.max(0, Math.floor((now - ms) / 1000));
-    if (s < 60) return "just now";
-    if (s < 3600) return `${Math.floor(s / 60)} min ago`;
-    if (s < 86400) return `${Math.floor(s / 3600)} h ago`;
-    const d = Math.floor(s / 86400);
-    return d === 1 ? "yesterday" : `${d} days ago`;
-  }
+  const agoWords = (ms, now) => words().agoWords(ms, now);
 
   /// "in 4 days", "tomorrow", "in 3 h", "in 10 min", "due now".
   function untilWords(ms, now) {
@@ -472,7 +465,6 @@
     EVERY_CHOICES,
     evidenceLine,
     signalLabel,
-    agoWords,
     untilWords,
     insightsStatusLine,
     insightsHistory,

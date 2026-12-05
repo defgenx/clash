@@ -499,15 +499,6 @@ fn tool(
     }
 }
 
-fn ago(secs: u64) -> String {
-    match secs {
-        0..=89 => "just now".into(),
-        90..=5399 => format!("{} min ago", (secs + 30) / 60),
-        5400..=129_599 => format!("{} h ago", (secs + 1800) / 3600),
-        _ => format!("{} days ago", (secs + 43_200) / 86_400),
-    }
-}
-
 /// Every connection, in the order the page shows them.
 pub fn status(f: &Facts) -> Vec<Connection> {
     let mut out = Vec::new();
@@ -713,7 +704,10 @@ pub fn status(f: &Facts) -> Vec<Connection> {
         match h.last_event_secs {
             Some(s) => hooks.is(
                 State::Working,
-                format!("Installed. A session last reported {}.", ago(s)),
+                format!(
+                    "Installed. A session last reported {}.",
+                    crate::application::time_words::ago(i64::try_from(s).unwrap_or(i64::MAX))
+                ),
             ),
             None => hooks.is(
                 State::Ready,
@@ -1247,9 +1241,6 @@ mod tests {
         assert!(h.summary.contains("4 min ago"), "{}", h.summary);
         f.hooks.claude_installed = false;
         assert_eq!(get(&f, "claude-hooks").state, State::Failing);
-        assert_eq!(ago(10), "just now");
-        assert_eq!(ago(7200), "2 h ago");
-        assert_eq!(ago(3 * 86_400), "3 days ago");
 
         f.hooks.hermes_plugin = Some("disabled");
         assert_eq!(get(&f, "hermes-plugin").state, State::Off);

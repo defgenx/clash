@@ -60,7 +60,7 @@ test("a revision is labelled by number, and the newest also by role", () => {
 test("a revision's caption says when, why and how big", () => {
   assert.equal(
     planVersionCaption(versions[0], NOW),
-    "2h ago · 40 lines — the first plan"
+    "2 h ago · 40 lines — the first plan"
   );
   assert.equal(
     planVersionCaption(versions[2], NOW),
