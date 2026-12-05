@@ -1244,7 +1244,7 @@ pub fn workflow_session_name(
 // ── Agent liveness ──────────────────────────────────────────────────────
 
 /// How long a recorded agent session counts as alive on the strength of the
-/// launch alone. Mirrors `session_refresh::SPAWN_GRACE_SECS`, and for the same
+/// launch alone. Mirrors `session_list::SPAWN_GRACE_SECS`, and for the same
 /// reason: a launch records the session id *before* the process exists, and
 /// the session list it would be cross-checked against is rebuilt on its own
 /// schedule.

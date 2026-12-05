@@ -1204,7 +1204,7 @@ impl DataRepository for FsBackend {
             }
         }
 
-        // No sorting here — session_refresh::build_session_list() sorts after
+        // No sorting here — session_list::build_session_list() sorts after
         // all status overlays are applied.
         Ok(sessions)
     }

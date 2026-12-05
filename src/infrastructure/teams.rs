@@ -625,15 +625,6 @@ fn load_tasks(claude_dir: &Path, team: &str) -> Vec<t::Task> {
         .collect()
 }
 
-/// The team `session_id` leads, under any of its ids.
-pub fn config_for<'a>(
-    configs: &'a [t::TeamConfig],
-    registry: &HashMap<String, ClashSession>,
-    session_id: &str,
-) -> Option<&'a t::TeamConfig> {
-    t::team_for(configs, &registry::session_aliases(registry, session_id))
-}
-
 /// The live view of the team `session_id` leads; `None` when it leads none.
 pub fn live(
     claude_dir: &Path,
@@ -642,7 +633,7 @@ pub fn live(
     lead_running: bool,
 ) -> Option<t::TeamLive> {
     let configs = load_configs(claude_dir);
-    let cfg = config_for(&configs, registry, session_id)?;
+    let cfg = t::config_for(&configs, registry, session_id)?;
     Some(t::live(
         cfg,
         &load_inboxes(claude_dir, &cfg.name),

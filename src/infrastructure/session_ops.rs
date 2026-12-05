@@ -1,7 +1,7 @@
 //! Killing a session, once for both frontends: which ids to guard, and the
 //! clean-up after the daemon has been told (outside processes, tmux,
 //! worktree, the status file). The guard itself is
-//! `session_refresh::KillGuard`.
+//! `session_list::KillGuard`.
 
 use crate::infrastructure::hooks::{registry, write_session_status};
 

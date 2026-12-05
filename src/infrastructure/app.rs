@@ -48,7 +48,7 @@ pub struct App {
     /// `MISSING_STREAK_THRESHOLD`, the session is removed.
     missing_streaks: HashMap<String, u8>,
     /// Sessions just dropped or killed, kept out of the list while they die.
-    kill_guard: crate::infrastructure::session_refresh::KillGuard,
+    kill_guard: crate::application::session_list::KillGuard,
     /// Cached session registry — avoids re-reading sessions.json from disk every cycle.
     registry_cache: crate::infrastructure::hooks::registry::RegistryCache,
     /// Tick at which the transient spinner should auto-clear. Set by execute_effects()
@@ -1238,6 +1238,7 @@ impl App {
     /// Refresh sessions: gather input, build session list (pure), merge in-place.
     /// Preserves the selected session by ID across the refresh.
     async fn refresh_daemon_sessions(&mut self) {
+        use crate::application::session_list;
         use crate::infrastructure::session_refresh;
 
         // Save the selected session ID before refresh
@@ -1270,11 +1271,11 @@ impl App {
         input.externally_opened = self.state.externally_opened.clone();
 
         // Build complete session list (pure, no IO)
-        let mut new_sessions = session_refresh::build_session_list(&input);
+        let mut new_sessions = session_list::build_session_list(&input);
 
         // Merge incoming into existing list (in-place, streak-based removal)
         let killed = self.kill_guard.apply(&mut new_sessions, Instant::now());
-        session_refresh::merge_sessions(
+        session_list::merge_sessions(
             &mut self.state.store.sessions,
             new_sessions,
             &mut self.missing_streaks,
@@ -1388,7 +1389,10 @@ impl App {
         }
 
         // Only redraw if sessions actually changed (PartialEq comparison)
-        if session_refresh::sessions_changed(&previous_for_subagents, &self.state.store.sessions) {
+        if crate::application::session_list::sessions_changed(
+            &previous_for_subagents,
+            &self.state.store.sessions,
+        ) {
             self.needs_redraw = true;
         }
 

@@ -2,7 +2,7 @@
 //!
 //! Self-contained: the PTY session manager (`DaemonServer`) runs in-process,
 //! exactly like the TUI. The webview is just another frontend over the same
-//! core: session listing reuses `session_refresh`, terminal IO reuses the
+//! core: session listing reuses `session_refresh` + `session_list`, terminal IO reuses the
 //! daemon protocol (`DaemonClient` over the in-process Unix socket).
 
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
@@ -11,6 +11,7 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::Mutex;
 
+use clash::application::session_list;
 use clash::domain::entities::Session;
 use clash::domain::ports::WorkflowRepository;
 use clash::infrastructure::config::{Config, ConfigHandle};
@@ -79,7 +80,7 @@ struct GuiState {
     wild_processes_rx:
         tokio::sync::watch::Receiver<Vec<clash::infrastructure::process_scan::WildProcess>>,
     /// Sessions just killed, kept out of the list while they die.
-    kill_guard: Mutex<session_refresh::KillGuard>,
+    kill_guard: Mutex<session_list::KillGuard>,
     /// Native desktop notifications on session attention (GUI setting,
     /// pushed by the frontend at boot and on toggle).
     notify_enabled: std::sync::atomic::AtomicBool,
@@ -290,7 +291,7 @@ async fn list_sessions(
     .await
     .map_err(|e| format!("session scan failed: {e}"))?;
     let previous = state.previous.lock().unwrap().clone();
-    let mut input = session_refresh::RefreshInput {
+    let mut input = session_list::RefreshInput {
         previous_sessions: &previous,
         ..disk
     };
@@ -300,7 +301,7 @@ async fn list_sessions(
         input.daemon_infos = session_refresh::gather_daemon_input(&mut control).await;
     }
     input.wild_processes = state.wild_processes_rx.borrow().clone();
-    let mut sessions = session_refresh::build_session_list(&input);
+    let mut sessions = session_list::build_session_list(&input);
 
     let killed = state
         .kill_guard
@@ -316,7 +317,7 @@ async fn list_sessions(
     let sessions = {
         let mut displayed = state.previous.lock().unwrap();
         let mut streaks = state.missing_streaks.lock().unwrap();
-        session_refresh::merge_sessions(&mut displayed, sessions, &mut streaks, &killed);
+        session_list::merge_sessions(&mut displayed, sessions, &mut streaks, &killed);
         displayed.clone()
     };
 
@@ -455,7 +456,7 @@ fn resume_context(state: &GuiState, session_id: &str) -> (String, Option<String>
         registry,
         state.config.get().teams.enabled,
     );
-    if let Some(s) = session_refresh::build_session_list(&input)
+    if let Some(s) = session_list::build_session_list(&input)
         .iter()
         .find(|s| s.id == session_id)
     {
@@ -1052,7 +1053,7 @@ async fn create_terminal(
         .or_else(|| std::env::var("HOME").ok());
     let session_id = format!(
         "{}{}",
-        session_refresh::SHELL_TERMINAL_ID_PREFIX,
+        session_list::SHELL_TERMINAL_ID_PREFIX,
         uuid::Uuid::now_v7()
     );
     let name = std::path::Path::new(&shell)
@@ -1088,7 +1089,7 @@ async fn create_terminal(
 /// daemon kill is the whole job.
 #[tauri::command]
 async fn close_terminal(state: State<'_, GuiState>, session_id: String) -> Result<(), String> {
-    if !session_id.starts_with(session_refresh::SHELL_TERMINAL_ID_PREFIX) {
+    if !session_id.starts_with(session_list::SHELL_TERMINAL_ID_PREFIX) {
         return Err("Not a shell terminal".to_string());
     }
     state.attached.lock().await.remove(&session_id);
@@ -1470,7 +1471,7 @@ async fn open_scratch_terminal_editor(
 ) -> Result<String, String> {
     let session_id = format!(
         "{}{}",
-        session_refresh::SHELL_TERMINAL_ID_PREFIX,
+        session_list::SHELL_TERMINAL_ID_PREFIX,
         uuid::Uuid::now_v7()
     );
     // Run from the note's directory so relative writes/swap files land there.

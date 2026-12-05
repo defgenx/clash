@@ -148,23 +148,7 @@ pub struct ScreenView {
     pub cursor_hidden: bool,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct SessionInfo {
-    pub session_id: String,
-    pub pid: u32,
-    pub is_alive: bool,
-    pub attached_clients: usize,
-    pub created_at: u64,
-    /// Session status: "running", "waiting", "idle".
-    #[serde(default)]
-    pub status: String,
-    /// Working directory the session was spawned in.
-    #[serde(default)]
-    pub cwd: String,
-    /// Optional human-readable label for the session.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub name: Option<String>,
-}
+pub use crate::domain::entities::SessionInfo;
 
 // ── Helpers ──────────────────────────────────────────────────────
 

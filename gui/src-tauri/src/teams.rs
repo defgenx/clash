@@ -216,7 +216,7 @@ pub(crate) async fn team_guard(
     let dir = claude_dir(&state);
     try_blocking(move || {
         let configs = store::load_configs(&dir);
-        let cfg = store::config_for(&configs, &registry::load(), &session_id);
+        let cfg = clash::application::teams::config_for(&configs, &registry::load(), &session_id);
         Ok(Guard {
             active_teammates: t::live_teammates(cfg, running),
         })

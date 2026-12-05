@@ -1595,6 +1595,18 @@ pub fn team_for<'a>(configs: &'a [TeamConfig], aliases: &[String]) -> Option<&'a
         .max_by_key(|c| c.created_at)
 }
 
+/// The team `session_id` leads, under any of its ids.
+pub fn config_for<'a>(
+    configs: &'a [TeamConfig],
+    registry: &std::collections::HashMap<String, crate::domain::registry::ClashSession>,
+    session_id: &str,
+) -> Option<&'a TeamConfig> {
+    team_for(
+        configs,
+        &crate::application::registry::session_aliases(registry, session_id),
+    )
+}
+
 // ── Live view ────────────────────────────────────────────────────────
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize)]

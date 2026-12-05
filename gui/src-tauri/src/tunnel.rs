@@ -777,7 +777,7 @@ pub(crate) async fn ssh_tunnel_setup(
     std::fs::write(&local, run).map_err(|e| e.to_string())?;
     let session_id = format!(
         "{}{}",
-        clash::infrastructure::session_refresh::SHELL_TERMINAL_ID_PREFIX,
+        clash::application::session_list::SHELL_TERMINAL_ID_PREFIX,
         uuid::Uuid::now_v7()
     );
     let mut control = state.control.lock().await;

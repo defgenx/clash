@@ -261,7 +261,7 @@ camelCase.
 |---|---|
 | preset model, role rendering, spawn line, settings composition, runtime-file parsing, guard decisions (pure) | `src/application/teams.rs` |
 | preset store, install/manifest, runtime-file reads, gate, launch flags | `src/infrastructure/teams.rs`, `src/infrastructure/agent.rs` (`session`, `team_lead`) |
-| session `team` / `teammates` | `src/infrastructure/session_refresh.rs` |
+| session `team` / `teammates` | `src/application/session_list.rs` |
 | keeper team starts | `src/application/keeper_bus.rs`, `src/infrastructure/keeper_driver.rs` |
 | CLI | `src/main.rs` (`clash team`) |
 | TUI view and guards | `src/adapters/views/team_detail.rs`, `src/adapters/input.rs`, `src/application/reducer.rs` |

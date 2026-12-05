@@ -152,7 +152,7 @@ pub fn describe_hook(event: &str, cwd: &str, tool: &str) -> String {
 
 /// Whether a PTY session gets `CLASH_SESSION_ID`: every agent session, but
 /// not a shell terminal (a call typed there is yours). The prefix is also
-/// `session_refresh::SHELL_TERMINAL_ID_PREFIX`.
+/// `session_list::SHELL_TERMINAL_ID_PREFIX`.
 pub fn session_env_applies(session_id: &str) -> bool {
     !session_id.is_empty() && !session_id.starts_with("shellterm-")
 }

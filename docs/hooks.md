@@ -127,7 +127,7 @@ keep older ones. So anything that *finds* a session resolves through the
 lineage (`resolve_resume_id`), anything that *suppresses* one covers all of it
 (`session_aliases` → the kill guard, the idle status write, `unregister`), and
 the refresh pipeline collapses the ids to one row per entry (Phase 5.75 in
-`session_refresh.rs`). Each of those was a real bug: matching only the current
+`application/session_list.rs`). Each of those was a real bug: matching only the current
 ids let a deleted session come back under a sibling id, and listing them
 separately put a live session's second row under UNASSIGNED, owned by no
 workspace.
