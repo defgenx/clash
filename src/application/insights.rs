@@ -2947,13 +2947,17 @@ mod tests {
             ),
             keeper_bus::reply_text("CI", "done"),
             keeper_bus::tell_text("CI", "go"),
-            keeper_bus::start_prompt(AgentKind::Claude, "CI", &start("")),
-            keeper_bus::start_prompt(AgentKind::Claude, "CI", &start("clash-pr-review")),
-            keeper_bus::start_prompt(AgentKind::Omp, "CI", &start("clash-pr-review")),
+            keeper_bus::start_prompt(AgentKind::Claude, "CI", &start(""), false),
+            keeper_bus::start_prompt(AgentKind::Claude, "CI", &start("clash-pr-review"), false),
+            keeper_bus::start_prompt(AgentKind::Omp, "CI", &start("clash-pr-review"), false),
+            keeper_bus::start_prompt(AgentKind::Claude, "CI", &start(""), true),
+            keeper_bus::start_prompt(AgentKind::Claude, "CI", &start("clash-pr-review"), true),
+            keeper_bus::start_prompt(AgentKind::Omp, "CI", &start("clash-pr-review"), true),
             kickoff_prompt(AgentKind::Claude, "20261204-0930"),
             kickoff_prompt(AgentKind::Hermes, "20261204-0930"),
             teams::lead_prompt(&crew, "build the login page"),
-            keeper_bus::team_start_prompt("CI", &teams::lead_prompt(&crew, "fix it")),
+            keeper_bus::team_start_prompt("CI", &teams::lead_prompt(&crew, "fix it"), false),
+            keeper_bus::team_start_prompt("CI", &teams::lead_prompt(&crew, "fix it"), true),
         ];
         for g in &generated {
             // Claude Code records a `/skill` first line as a slash command

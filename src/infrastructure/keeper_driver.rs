@@ -1461,7 +1461,11 @@ async fn start_session<H: KeeperHost>(
     hooks::write_session_status(&base, sid, "starting");
     let mut launch = agents.fresh(kind, sid, &req.cwd);
     launch.args.extend(bus::start_flags(kind, k));
-    launch.args = agent::with_prompt(kind, launch.args, &bus::start_prompt(kind, &k.name, req));
+    launch.args = agent::with_prompt(
+        kind,
+        launch.args,
+        &bus::start_prompt(kind, &k.name, req, bus::works_unattended(k)),
+    );
     host.start(sid, launch, &req.cwd, name)
         .await
         .map_err(|e| format!("Failed to spawn session: {e}"))
@@ -1505,7 +1509,7 @@ async fn start_team<H: KeeperHost>(
     );
     hooks::save_session_name(&base, sid, name, Some(&req.cwd));
     hooks::write_session_status(&base, sid, "starting");
-    let first = bus::team_start_prompt(&k.name, &lead_prompt);
+    let first = bus::team_start_prompt(&k.name, &lead_prompt, bus::works_unattended(k));
     let mut launch = teams::lead_launch(&agents, sid, &prepared, &first);
     launch.args.extend(bus::team_start_flags(k));
     host.start(sid, launch, &req.cwd, name)

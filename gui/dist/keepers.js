@@ -20,7 +20,7 @@
     { id: "look", label: "Look only", short: "Look", detail: "Reads and reports; changes nothing without asking." },
     { id: "ask", label: "Ask first", short: "Ask", detail: "Stops before every change and waits for you — it shows in the Inbox." },
     { id: "edits", label: "Edit files", short: "Edits", detail: "Edits files on its own, asks before running commands." },
-    { id: "auto", label: "Auto", short: "Auto", detail: "Works on its own; the agent's safety checks block risky actions." },
+    { id: "auto", label: "Auto", short: "Auto", detail: "Works on its own and never asks you, nor do the sessions it starts; the agent's safety checks block risky actions." },
     { id: "full", label: "No checks", short: "Full", detail: "No checks at all. Only in a sandbox." },
   ];
 

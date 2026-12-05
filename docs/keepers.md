@@ -152,7 +152,7 @@ its nearest **safer** mode, and the editor says so.
 | **Look only** | reads and reports, changes nothing without asking | ≈ its default | ≈ `--approval-mode=always-ask` | ≈ its default |
 | **Ask first** | stops before every change | its default | `--approval-mode=always-ask` | its default |
 | **Edit files** | edits on its own, asks before commands | `--permission-mode acceptEdits` | `--approval-mode=write` | ≈ its default |
-| **Auto** | works on its own; the agent's safety checks block risky actions | `--permission-mode auto` | ≈ `--approval-mode=write` | ≈ its default |
+| **Auto** | works on its own and never asks you; the agent's safety checks block risky actions | `--permission-mode auto` | ≈ `--approval-mode=write` | ≈ its default |
 | **No checks** | nothing is checked — only in a sandbox | `--permission-mode bypassPermissions` | `--approval-mode=yolo` | `--yolo` |
 
 Look only is not Claude Code's plan mode: plan mode writes nothing at all, not
@@ -169,6 +169,14 @@ have no per-folder rule, so there a notebook write asks below Edit files.
 Claude Code reads the call as its **first** argument: `--add-dir` and
 `--allowedTools` take every bare argument after them, so a call placed last
 would be read as one more folder.
+
+At **Auto** and **No checks** a keeper also runs unattended: every call
+tells it nobody is watching, so it asks nothing and puts what needs you in
+its report as *attention*, and every session it starts is told the same, its
+skill run with `Interactive: no` (clash's skills then ask no opening
+question). A start request whose prompt says `Interactive: yes` keeps an
+interactive session. Unattended is not permission to post: a review the
+request says to keep local still posts nothing.
 
 The default is **Auto** on Claude Code and **Ask first** on the others, which
 have no auto mode. A keeper that must ask leaves its session at a prompt,
@@ -685,7 +693,8 @@ Two outputs, both off by default:
   `outbox/start/<name>.json` (`{"cwd": "<absolute folder>", "prompt",
   "name", "skill"}`) and clash starts a session with the keeper's agent and
   model, at the keeper's autonomy capped at **Auto** (*No checks* is never
-  inherited). Its first message begins `[started by keeper <name>]`. With a
+  inherited). Its first message begins `[started by keeper <name>]` (at Auto, followed
+  by the [unattended](#autonomy) line). With a
   `skill` (`clash-pr-review`, `plugin:name`), Claude Code instead gets
   `/<skill> <prompt>` as its first line and that marker last, so the skill
   runs as a command: a skill only named in a prompt is a request the agent may

@@ -672,8 +672,41 @@ pub fn team_start_flags(k: &Keeper) -> Vec<String> {
 }
 
 /// A started team lead's first input: who started it, then the lead prompt.
-pub fn team_start_prompt(keeper_name: &str, lead_prompt: &str) -> String {
-    format!("[started by keeper {keeper_name}]\n{lead_prompt}")
+pub fn team_start_prompt(keeper_name: &str, lead_prompt: &str, unattended: bool) -> String {
+    let note = unattended_note(unattended, lead_prompt);
+    format!("[started by keeper {keeper_name}]{note}\n{lead_prompt}")
+}
+
+/// Whether `k` and the sessions it starts work with nobody to answer them: a
+/// keeper at Auto or No checks. `docs/keepers.md` → Autonomy.
+pub fn works_unattended(k: &Keeper) -> bool {
+    started_autonomy(k) == Autonomy::Auto
+}
+
+/// What an unattended start is told.
+pub const UNATTENDED: &str = "Nobody is watching this session: ask nothing and wait for no \
+     answer. Work it through on your own, and end with what you did and anything left for a person.";
+
+/// The request's own `Interactive:` field, if it has one (`Some(true)` = it asks
+/// for a session that asks).
+fn interactive_field(prompt: &str) -> Option<bool> {
+    let lower = prompt.to_ascii_lowercase();
+    let at = lower.find("interactive:")?;
+    Some(
+        lower[at + "interactive:".len()..]
+            .trim_start()
+            .starts_with("yes"),
+    )
+}
+
+/// `UNATTENDED` on a line of its own, unless the start is attended or its
+/// request says `Interactive: yes`.
+fn unattended_note(unattended: bool, prompt: &str) -> String {
+    if unattended && interactive_field(prompt) != Some(true) {
+        format!("\n{UNATTENDED}")
+    } else {
+        String::new()
+    }
 }
 
 pub fn started_name(k: &Keeper, req: &StartRequest, file: &str) -> String {
@@ -687,12 +720,26 @@ pub fn started_name(k: &Keeper, req: &StartRequest, file: &str) -> String {
 /// The started session's first input. With a skill, Claude Code gets it as a
 /// slash command on the first line — a skill named only in prose may not run —
 /// and who started it last; other agents get the skill named in words.
-pub fn start_prompt(agent: AgentKind, keeper_name: &str, req: &StartRequest) -> String {
+pub fn start_prompt(
+    agent: AgentKind,
+    keeper_name: &str,
+    req: &StartRequest,
+    unattended: bool,
+) -> String {
     let by = format!("[started by keeper {keeper_name}]");
+    let note = unattended_note(unattended, &req.prompt);
+    // An unattended skill run answers clash skills' opening question up front.
+    let args = if unattended && interactive_field(&req.prompt).is_none() {
+        format!("{} Interactive: no.", req.prompt)
+            .trim_start()
+            .to_string()
+    } else {
+        req.prompt.clone()
+    };
     match (req.skill.as_str(), agent) {
-        ("", _) => format!("{by}\n{}", req.prompt),
-        (skill, AgentKind::Claude) => format!("/{skill} {}\n\n{by}", req.prompt),
-        (skill, _) => format!("{by}\nRun the {skill} skill first, with: {}", req.prompt),
+        ("", _) => format!("{by}{note}\n{}", req.prompt),
+        (skill, AgentKind::Claude) => format!("/{skill} {args}\n\n{by}{note}"),
+        (skill, _) => format!("{by}{note}\nRun the {skill} skill first, with: {args}"),
     }
 }
 
@@ -1166,7 +1213,7 @@ mod tests {
         let req = parse_start(r#"{"cwd":"/w/api","prompt":"fix it","name":""}"#).unwrap();
         assert_eq!(started_name(&k, &req, "fix"), "CI · fix");
         assert_eq!(
-            start_prompt(AgentKind::Claude, "CI", &req),
+            start_prompt(AgentKind::Claude, "CI", &req, false),
             "[started by keeper CI]\nfix it"
         );
     }
@@ -1179,18 +1226,64 @@ mod tests {
         .unwrap();
         assert_eq!(req.skill, "clash-pr-review");
         assert_eq!(
-            start_prompt(AgentKind::Claude, "Reviews", &req),
+            start_prompt(AgentKind::Claude, "Reviews", &req, false),
             "/clash-pr-review https://github.com/o/r/pull/7 Depth: deep.\n\n[started by keeper Reviews]"
         );
-        assert!(start_prompt(AgentKind::Omp, "Reviews", &req).starts_with(
-            "[started by keeper Reviews]\nRun the clash-pr-review skill first, with: https://"
-        ));
+        assert!(
+            start_prompt(AgentKind::Omp, "Reviews", &req, false).starts_with(
+                "[started by keeper Reviews]\nRun the clash-pr-review skill first, with: https://"
+            )
+        );
         let plugin = parse_start(r#"{"cwd":"/w","skill":"acme:review","prompt":"x"}"#).unwrap();
         assert_eq!(plugin.skill, "acme:review");
         for bad in ["rm -rf /", "a\nb", "x y"] {
             let json = serde_json::json!({ "cwd": "/w", "skill": bad, "prompt": "x" }).to_string();
             assert!(parse_start(&json).is_err(), "{bad:?}");
         }
+    }
+
+    #[test]
+    fn a_keeper_at_auto_starts_sessions_that_ask_nothing() {
+        let mut k = keeper();
+        for (level, alone) in [
+            ("look", false),
+            ("ask", false),
+            ("edits", false),
+            ("auto", true),
+            ("full", true),
+        ] {
+            k.autonomy = level.into();
+            assert_eq!(works_unattended(&k), alone, "{level}");
+        }
+        let req = |json: &str| parse_start(json).unwrap();
+        let plain = req(r#"{"cwd":"/w","prompt":"fix it"}"#);
+        assert_eq!(
+            start_prompt(AgentKind::Claude, "CI", &plain, true),
+            format!("[started by keeper CI]\n{UNATTENDED}\nfix it")
+        );
+        let review = req(
+            r#"{"cwd":"/w","skill":"clash-pr-review","prompt":"https://x/pull/7 Depth: standard."}"#,
+        );
+        assert_eq!(
+            start_prompt(AgentKind::Claude, "R", &review, true),
+            format!("/clash-pr-review https://x/pull/7 Depth: standard. Interactive: no.\n\n[started by keeper R]\n{UNATTENDED}")
+        );
+        assert!(start_prompt(AgentKind::Omp, "R", &review, true)
+            .ends_with("Depth: standard. Interactive: no."));
+        // A request that asks for an interactive session keeps it; one that already says `no` is not repeated.
+        let asks = req(r#"{"cwd":"/w","skill":"clash-pr-review","prompt":"u Interactive: yes."}"#);
+        assert_eq!(
+            start_prompt(AgentKind::Claude, "R", &asks, true),
+            "/clash-pr-review u Interactive: yes.\n\n[started by keeper R]"
+        );
+        let says_no =
+            req(r#"{"cwd":"/w","skill":"clash-pr-review","prompt":"u Interactive: no."}"#);
+        assert!(start_prompt(AgentKind::Claude, "R", &says_no, true)
+            .starts_with("/clash-pr-review u Interactive: no.\n\n"));
+        assert_eq!(
+            team_start_prompt("R", "Review u.", true),
+            format!("[started by keeper R]\n{UNATTENDED}\nReview u.")
+        );
     }
 
     #[test]
@@ -1213,7 +1306,7 @@ mod tests {
             autonomy::mapping(AgentKind::Claude, Autonomy::Auto).flags
         );
         assert_eq!(
-            team_start_prompt("CI", "Bug: x"),
+            team_start_prompt("CI", "Bug: x", false),
             "[started by keeper CI]\nBug: x"
         );
     }

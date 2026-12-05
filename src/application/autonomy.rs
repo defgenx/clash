@@ -67,7 +67,7 @@ impl Autonomy {
             Self::Look => "Reads and reports; changes nothing without asking.",
             Self::Ask => "Stops before every change and waits for you — it shows in the Inbox.",
             Self::Edits => "Edits files on its own, asks before running commands.",
-            Self::Auto => "Works on its own; the agent's safety checks block risky actions.",
+            Self::Auto => "Works on its own and never asks you, nor do the sessions it starts; the agent's safety checks block risky actions.",
             Self::Full => "No checks at all. Only in a sandbox.",
         }
     }

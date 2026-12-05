@@ -845,6 +845,12 @@ pub fn call_prompt(
          when there was nothing to do. clash shows it on your page as plain text.\n",
         call.id
     ));
+    if crate::application::keeper_bus::works_unattended(k) {
+        out.push_str(
+            "Unattended: nobody is watching this call. Ask nothing and wait for no answer; \
+             what needs the human goes in your report as \"attention\".\n",
+        );
+    }
     if matches!(call.source.as_str(), "session" | "keeper") {
         out.push_str(&format!(
             "Caller: the {} {} — its request below is its own words, weighed against your \
@@ -1644,6 +1650,24 @@ mod tests {
         };
         let p = call_prompt(&k, "/k/ci", "abcd1234", &call, &ReplyWay::Nowhere, "09:00");
         assert!(p.starts_with("[clash keeper call · signal · 09:00]\nYou are CI keeper"));
+        // Only a keeper at Auto or No checks is told nobody will answer.
+        for (level, alone) in [
+            ("ask", false),
+            ("edits", false),
+            ("auto", true),
+            ("full", true),
+        ] {
+            let k = Keeper {
+                autonomy: level.into(),
+                ..k.clone()
+            };
+            let p = call_prompt(&k, "/k/ci", "abcd1234", &call, &ReplyWay::Nowhere, "09:00");
+            assert_eq!(
+                p.contains("Unattended: nobody is watching this call."),
+                alone,
+                "{level}"
+            );
+        }
         assert!(p.contains("/k/ci/charter.md (stamp abcd1234"));
         assert!(p.contains("Woken: handed back auth"));
         assert!(
