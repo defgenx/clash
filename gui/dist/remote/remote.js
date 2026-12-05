@@ -1057,10 +1057,33 @@
     pan.append(fit);
     scroll.append(pan);
     const zoomTag = el("div", "r-zoom-tag");
-    box.append(scroll, zoomTag);
+    // With typing on, a tap types straight into the screen: the keyboard
+    // comes up on an input of the page's own, never xterm's.
+    const liveIn = el("textarea", "r-live-in");
+    for (const [k, v] of [
+      ["autocapitalize", "off"],
+      ["autocorrect", "off"],
+      ["autocomplete", "off"],
+      ["spellcheck", "false"],
+      ["enterkeyhint", "enter"],
+      ["aria-label", "Type into the session"],
+    ])
+      liveIn.setAttribute(k, v);
+    wireLiveTyping(liveIn);
+    // Focus stays until the click: a blur on press would hide the tag and
+    // the tap would land on the screen under it, focusing it again.
+    const liveTag = keepFocus(el("button", "r-live-tag hidden", "Typing live · Done"));
+    liveTag.type = "button";
+    liveTag.addEventListener("click", (e) => {
+      e.stopPropagation();
+      liveIn.blur();
+    });
+    box.append(scroll, zoomTag, liveIn, liveTag);
     // A double tap switches between the fit and the desktop's size.
     let lastTap = 0;
     box.addEventListener("click", () => {
+      // Focus inside the tap itself, or iOS keeps its keyboard down.
+      if (liveAllowed()) liveIn.focus({ preventScroll: true });
       const now = performance.now();
       if (now - lastTap < 320) {
         lastTap = 0;
@@ -1115,7 +1138,7 @@
       submitMessage();
     };
     dock.append(sheet, keys, note, form, hint);
-    parts = { root, ring, meta, live, liveText, more, err, team, teamText, stashed, next, note, box, scroll, pan, fit, scale, zoomTag, dock, sheet, question, choices, keys, form, ta, send, hint };
+    parts = { root, ring, meta, live, liveText, more, err, team, teamText, stashed, next, note, box, scroll, pan, fit, scale, zoomTag, liveIn, liveTag, dock, sheet, question, choices, keys, form, ta, send, hint };
     sizeComposer();
   }
 
@@ -1132,7 +1155,7 @@
     if (!parts) return;
     const text = parts.ta.value.trim();
     if (typing()) {
-      parts.ta.placeholder = "Message — sent now";
+      parts.ta.placeholder = "Message, or tap the screen to type";
       parts.send.textContent = sendingMessage ? "…" : text ? "Send" : "⏎";
       parts.send.title = text ? "Send it now, then Enter" : "Press Enter";
       parts.send.disabled = sendingMessage;
@@ -1198,9 +1221,84 @@
     else say(typing() ? "Sent ✓" : `Queued ✓ ${r.body.queued} waiting — sent when the session is next idle`, "ok");
   }
 
+  /// May a tap on the screen type into it now?
+  function liveAllowed() {
+    const row = view.kind === "session" && sessionRowOf(view.id);
+    return typing() && actionsOn() && !!row && !row.wild_pid && !!row.is_running;
+  }
+
+  /// The live input: each key and each piece of text goes to the session as
+  /// typed (`liveKey`/`liveInput`). Every edit is cancelled, so the field
+  /// keeps one space — a Backspace always has something to delete — and the
+  /// keyboard's autocorrect finds no word to rewrite.
+  function wireLiveTyping(input) {
+    const reset = () => {
+      input.value = " ";
+      input.setSelectionRange(1, 1);
+    };
+    reset();
+    input.addEventListener("focus", () => {
+      reset();
+      stuck = true;
+      keepLatestInView();
+      renderSession();
+    });
+    input.addEventListener("blur", () => renderSession());
+    input.addEventListener("keydown", (e) => {
+      const bytes = liveKey(e);
+      if (bytes == null) return;
+      e.preventDefault();
+      typeLive(bytes);
+    });
+    input.addEventListener("beforeinput", (e) => {
+      // A composition (an IME) cannot be cancelled: it is sent when it ends.
+      if (e.inputType === "insertCompositionText") return;
+      const data = e.data != null ? e.data : e.dataTransfer ? e.dataTransfer.getData("text/plain") : "";
+      e.preventDefault();
+      const bytes = liveInput(e.inputType, data);
+      if (bytes != null) typeLive(bytes);
+    });
+    input.addEventListener("compositionend", (e) => {
+      if (e.data) typeLive(e.data);
+      reset();
+    });
+    input.addEventListener("input", (e) => {
+      if (!e.isComposing) reset();
+    });
+  }
+
+  /// Keys typed live, sent in order: what is typed within 30 ms goes as one
+  /// call, and one call waits for the one before it.
+  let liveBuf = "";
+  let liveFor = "";
+  let liveTimer = 0;
+  let liveChain = Promise.resolve();
+  function typeLive(bytes) {
+    if (liveFor !== view.id) flushLive();
+    liveFor = view.id;
+    liveBuf += bytes;
+    stuck = true;
+    clearTimeout(liveTimer);
+    liveTimer = setTimeout(flushLive, 30);
+  }
+  function flushLive() {
+    clearTimeout(liveTimer);
+    const text = liveBuf;
+    const id = liveFor;
+    liveBuf = "";
+    const m = current();
+    if (!text || !m) return;
+    for (const piece of liveChunks(text)) {
+      liveChain = liveChain.then(async () => {
+        const r = await call(m, sessionPath("input", id), { text: piece }, 10000);
+        if (!r.ok && view.kind === "session" && view.id === id) say(notSent(r, false), "bad");
+      });
+    }
+  }
+
   /// The terminal, drawn by the desktop's xterm with the desktop's palette and
   /// font, then fitted to the phone's width (or shown at the desktop's size).
-  /// It only shows: typing goes through the composer.
+  /// xterm only shows: typing goes through the live input or the composer.
   function paintTerminal(v) {
     if (!v || !v.ansi || !window.Terminal) return;
     const { cols, rows: rowsN } = termSize(v);
@@ -1345,12 +1443,12 @@
     for (const g of ["gesturestart", "gesturechange"]) box.addEventListener(g, (e) => e.preventDefault());
   }
 
-  /// Keep a tap on the dock from taking focus off the composer: the phone
-  /// keyboard stays up while you press Esc, an arrow or Send.
+  /// Keep a tap on the dock from taking focus off the composer or the live
+  /// screen: the phone keyboard stays up while you press Esc, an arrow or Send.
   function keepFocus(b) {
     b.addEventListener("mousedown", (e) => e.preventDefault());
     b.addEventListener("pointerdown", (e) => {
-      if (parts && document.activeElement === parts.ta) e.preventDefault();
+      if (parts && (document.activeElement === parts.ta || document.activeElement === parts.liveIn)) e.preventDefault();
     });
     return b;
   }
@@ -1406,6 +1504,11 @@
     parts.stashed.classList.toggle("hidden", !(row && !running && may));
     // A session that is not running has no screen to show.
     parts.box.classList.toggle("hidden", !!row && !running);
+    const liveOk = liveAllowed();
+    if (!liveOk && document.activeElement === parts.liveIn) parts.liveIn.blur();
+    const liveOn = liveOk && document.activeElement === parts.liveIn;
+    parts.box.classList.toggle("live", liveOn);
+    parts.liveTag.classList.toggle("hidden", !liveOn);
 
     if (screen && screen.view && screen.view.ansi) paintTerminal(screen.view);
     else if (!term) {

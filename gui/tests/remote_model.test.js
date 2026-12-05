@@ -290,7 +290,7 @@ test("a dock row is rebuilt only when what it shows changes", () => {
   assert.equal(m.dockSignature(null), m.dockSignature([]));
 });
 
-test("the session view keeps its buttons in step, and types through its composer, never the terminal", () => {
+test("the session view keeps its buttons in step, and types through its own inputs, never xterm's", () => {
   const page = fs.readFileSync(path.join(__dirname, "..", "dist", "remote", "remote.js"), "utf8");
   const render = page.slice(page.indexOf("function renderSession()"), page.indexOf("async function press("));
   // Every rebuild of a dock row sits behind its signature.
@@ -313,6 +313,45 @@ test("the session view keeps its buttons in step, and types through its composer
   assert.match(page, /e\.key === "Enter" && !e\.shiftKey && !e\.isComposing/);
   // Keys and Send keep the composer's focus, so the keyboard stays up.
   assert.match(page, /const send = keepFocus\(/);
+  // A tap on the screen types into it, focused inside the tap (iOS raises
+  // its keyboard only then), and only where typing is allowed.
+  assert.match(page, /if \(liveAllowed\(\)\) liveIn\.focus\(\{ preventScroll: true \}\)/);
+  assert.match(page.slice(page.indexOf("function liveAllowed("), page.indexOf("function wireLiveTyping(")), /typing\(\) && actionsOn\(\)/);
+  // Live keys go raw (no submit), in order, in pieces /input accepts.
+  const flush = page.slice(page.indexOf("function flushLive("), page.indexOf("function paintTerminal("));
+  assert.match(flush, /liveChunks\(text\)/);
+  assert.match(flush, /sessionPath\("input", id\), \{ text: piece \}/);
+  assert.match(flush, /liveChain = liveChain\.then/);
+  // Every edit of the live input is cancelled: the keyboard has no word to autocorrect.
+  const wire = page.slice(page.indexOf("function wireLiveTyping("), page.indexOf("let liveBuf"));
+  assert.match(wire, /"beforeinput"[\s\S]*e\.preventDefault\(\)/);
+  const css = fs.readFileSync(path.join(__dirname, "..", "dist", "remote", "index.html"), "utf8");
+  assert.match(css, /\.r-live-in \{[^}]*font-size: 16px/, "under 16px iOS zooms the page on focus");
+});
+
+test("live typing: what a key and an input event type", () => {
+  assert.equal(m.liveKey({ key: "Enter" }), "\r");
+  assert.equal(m.liveKey({ key: "Escape" }), "\x1b");
+  assert.equal(m.liveKey({ key: "ArrowUp" }), "\x1b[A");
+  assert.equal(m.liveKey({ key: "Tab", shiftKey: true }), "\x1b[Z");
+  assert.equal(m.liveKey({ key: "c", ctrlKey: true }), "\x03");
+  assert.equal(m.liveKey({ key: "C", ctrlKey: true }), "\x03");
+  assert.equal(m.liveKey({ key: "a" }), null, "text is the input event's");
+  assert.equal(m.liveKey({ key: "Backspace" }), null, "a soft keyboard may send no key for it");
+  assert.equal(m.liveKey({ key: "Enter", isComposing: true }), null);
+  assert.equal(m.liveKey({ key: "v", metaKey: true }), null, "⌘V pastes");
+  assert.equal(m.liveInput("insertText", "é"), "é");
+  assert.equal(m.liveInput("insertText", ""), null);
+  assert.equal(m.liveInput("deleteContentBackward", null), "\x7f");
+  assert.equal(m.liveInput("deleteWordBackward", null), "\x17");
+  assert.equal(m.liveInput("insertLineBreak", null), "\r");
+  assert.equal(m.liveInput("insertFromPaste", "a\nb"), "\x1b[200~a\nb\x1b[201~", "a paste's newlines do not submit");
+  assert.equal(m.liveInput("insertFromPaste", "a\x1b[201~b"), "\x1b[200~ab\x1b[201~", "nor can it end the paste early");
+  assert.equal(m.liveInput("formatBold", null), null);
+  assert.deepEqual(m.liveChunks("abcde", 2), ["ab", "cd", "e"]);
+  assert.deepEqual(m.liveChunks("a😀b", 2), ["a", "😀", "b"], "a character is never split");
+  assert.deepEqual(m.liveChunks(""), []);
+  for (const piece of m.liveChunks("😀".repeat(9000))) assert.ok(Buffer.byteLength(piece) <= 16 * 1024);
 });
 
 test("a phone that sized a session always gives the desktop its size back", () => {

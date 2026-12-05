@@ -245,8 +245,20 @@
   .r-term-pan::-webkit-scrollbar { display: none; }
   .r-term-fit { overflow: hidden; }
   .r-term-scale { transform-origin: 0 0; padding: 6px; width: max-content; }
-  /* The screen only shows: typing is the composer's, never xterm's. */
+  /* xterm only shows: typing is the live input's or the composer's. */
   .r-term-scale .xterm-helper-textarea { display: none; }
+  /* The live input (remote.js wireLiveTyping): unseen, and 16px, or iOS
+     zooms the page when it takes focus. */
+  .r-live-in {
+    position: absolute; left: 0; bottom: 0; width: 1px; height: 1px; padding: 0; border: 0; opacity: 0;
+    font-size: 16px; resize: none; pointer-events: none; caret-color: transparent;
+  }
+  .r-term-box.live { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
+  .r-live-tag {
+    position: absolute; right: 8px; top: 8px; z-index: 3; padding: 6px 12px; border-radius: 999px;
+    border: 1px solid var(--accent); background: var(--bg-raised); color: var(--fg); font: inherit; font-size: 12.5px; font-weight: 600;
+  }
+  .r-live-tag.hidden { display: none; }
   .r-sbar .icon-btn.hidden { display: none; }
   .r-zoom-tag {
     position: absolute; left: 50%; top: 50%; z-index: 3; translate: -50% -50%; padding: 8px 14px; border-radius: 999px;

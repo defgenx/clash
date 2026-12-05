@@ -309,6 +309,81 @@
     return { do: "arm", armed: { id, at: now } };
   }
 
+  // Live typing on the screen (remote.js `wireLiveTyping`): the bytes a key
+  // or an input event stands for. Text arrives through `beforeinput`, so
+  // the keyboard's autocorrect and suggestions find no word to rewrite.
+  const LIVE_KEYS = {
+    Enter: "\r",
+    Escape: "\x1b",
+    Tab: "\t",
+    ArrowUp: "\x1b[A",
+    ArrowDown: "\x1b[B",
+    ArrowRight: "\x1b[C",
+    ArrowLeft: "\x1b[D",
+    Home: "\x1b[H",
+    End: "\x1b[F",
+    PageUp: "\x1b[5~",
+    PageDown: "\x1b[6~",
+  };
+
+  /// A keydown on the live screen: the bytes it types, or null when it is
+  /// text (left to `liveInput`) or nothing a terminal knows. Backspace is
+  /// `liveInput`'s too: a soft keyboard may send no key for it.
+  function liveKey(e) {
+    if (!e || e.isComposing || e.metaKey) return null;
+    if (e.ctrlKey && !e.altKey && typeof e.key === "string" && /^[a-z]$/i.test(e.key)) {
+      return String.fromCharCode(e.key.toLowerCase().charCodeAt(0) - 96);
+    }
+    if (e.key === "Tab" && e.shiftKey) return "\x1b[Z";
+    if (e.key === "Delete") return "\x1b[3~";
+    return LIVE_KEYS[e.key] || null;
+  }
+
+  /// A `beforeinput` on the live screen: the bytes it types, or null. A
+  /// paste goes as one bracketed paste, so its newlines do not submit, and
+  /// cannot end that paste early.
+  function liveInput(inputType, data) {
+    const text = typeof data === "string" ? data : "";
+    switch (inputType) {
+      case "insertText":
+      case "insertReplacementText":
+        return text || null;
+      case "insertFromPaste":
+      case "insertFromDrop":
+        return text ? `\x1b[200~${text.split("\x1b[201~").join("")}\x1b[201~` : null;
+      case "insertLineBreak":
+      case "insertParagraph":
+        return "\r";
+      case "deleteContentBackward":
+        return "\x7f";
+      case "deleteWordBackward":
+        return "\x17";
+      case "deleteSoftLineBackward":
+      case "deleteHardLineBackward":
+        return "\x15";
+      case "deleteContentForward":
+        return "\x1b[3~";
+      default:
+        return null;
+    }
+  }
+
+  /// `text` in pieces `/input` takes (16 KB a call), never splitting a
+  /// character: at most 5000 UTF-16 units, so at most 15 000 bytes.
+  function liveChunks(text, max = 5000) {
+    const out = [];
+    let cur = "";
+    for (const ch of Array.from(text || "")) {
+      if (cur.length + ch.length > max) {
+        out.push(cur);
+        cur = "";
+      }
+      cur += ch;
+    }
+    if (cur) out.push(cur);
+    return out;
+  }
+
   /// What a row of dock buttons (keys, or a prompt's choices) looks like.
   /// The phone rebuilds a row only when this changes: a screen update every
   /// 150 ms would otherwise replace the button under a finger mid-tap, and
@@ -460,6 +535,9 @@
     keyBar,
     dockSignature,
     tapButton,
+    liveKey,
+    liveInput,
+    liveChunks,
     actionError,
     screenTail,
     REMOTE_POLL_MS,

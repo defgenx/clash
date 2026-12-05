@@ -138,8 +138,8 @@ the inbox or the Sessions tab:
   zoom (from the whole grid, never below 4 px glyphs, up to 3×), keeping what
   is under your fingers in place; **double-tap** switches between the fit and
   the desktop's size. The zoom is remembered on this device; the page itself
-  never zooms over the terminal. The screen only shows: a tap on it never
-  raises the keyboard.
+  never zooms over the terminal. Without typing (below) a tap on the screen
+  never raises the keyboard; with it, a tap types straight into the session.
 - **The next one that needs you**: while another session is blocked on a
   prompt, a line above the screen names it (*◆ api tests is asking · 1 more*)
   and one tap opens it — no trip back to the list.
@@ -194,6 +194,14 @@ and shows a refusal under the form.
 Turn on **Let paired devices type into sessions** too (`remote.control`, off
 by default, asks to confirm) and the phone is a keyboard on that session:
 
+- **Tap the screen and type**: the keyboard comes up and every key goes to
+  the session as you press it — letters, ⌫, Return, and on a hardware
+  keyboard Esc, the arrows, Tab and ⌃ combinations — the way the desktop's
+  terminal does. The screen gets an accent frame and a *Typing live · Done*
+  tag; *Done* (or a tap anywhere else) puts the keyboard away. A paste goes
+  as one bracketed paste, so its newlines do not submit. The keyboard's
+  autocorrect and suggestions find nothing to rewrite (every edit is sent
+  and cancelled), so for dictation or a long message use the composer.
 - **The composer sends now**: type in the text box and press Send (or Enter;
   Shift+Enter is a new line). The text goes to the session as one bracketed
   paste followed by Enter (`{ text, submit: true }`), so dictation,
