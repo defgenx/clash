@@ -81,10 +81,19 @@ jobs:
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
           git add Cargo.toml gui/src-tauri/Cargo.toml Cargo.lock
-          git commit -m "chore(release): v${VERSION}"
+          # Already bumped when an earlier run pushed the commit but not its tag.
+          if git diff --cached --quiet; then
+            echo "Cargo.toml is already at $VERSION; tagging HEAD"
+          else
+            git commit -m "chore(release): v${VERSION}"
+            git push origin main
+          fi
           git tag -a "$TAG" -m "Release $TAG"
-          git push origin main
-          git push origin "$TAG"
+          for attempt in 1 2 3; do
+            git push origin "$TAG" && break
+            [ "$attempt" = 3 ] && exit 1
+            sleep $((attempt * 10))
+          done
 
   build:
     name: Build ${{ matrix.name }}

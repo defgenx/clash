@@ -34,8 +34,21 @@ pub struct Ran {
 
 /// Run `cmd` to its end, or kill and reap it past `timeout`. Both pipes are
 /// read while it runs, so a long answer cannot stall it.
+fn kill_group(child: &mut std::process::Child) {
+    if let Ok(pid) = i32::try_from(child.id()) {
+        let _ = nix::sys::signal::killpg(
+            nix::unistd::Pid::from_raw(pid),
+            nix::sys::signal::Signal::SIGKILL,
+        );
+    }
+    let _ = child.kill();
+    let _ = child.wait();
+}
+
 pub fn run_bounded(mut cmd: Command, timeout: Duration) -> Result<Ran, String> {
     let name = cmd.get_program().to_string_lossy().into_owned();
+    // Its own process group, so a timeout also kills the children that hold its pipes.
+    std::os::unix::process::CommandExt::process_group(&mut cmd, 0);
     let mut child = cmd
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
@@ -69,13 +82,11 @@ pub fn run_bounded(mut cmd: Command, timeout: Duration) -> Result<Ran, String> {
             Ok(Some(status)) => break Ok(status),
             Ok(None) if Instant::now() < deadline => std::thread::sleep(Duration::from_millis(50)),
             Ok(None) => {
-                let _ = child.kill();
-                let _ = child.wait();
+                kill_group(&mut child);
                 break Err(format!("{name} gave no answer in {} s", timeout.as_secs()));
             }
             Err(e) => {
-                let _ = child.kill();
-                let _ = child.wait();
+                kill_group(&mut child);
                 break Err(e.to_string());
             }
         }
@@ -463,7 +474,8 @@ mod tests {
         assert_eq!((ran.stdout.trim(), ran.stderr.trim()), ("out", "err"));
 
         let mut slow = Command::new("/bin/sh");
-        slow.args(["-c", "sleep 30"]);
+        // A child of the shell keeps the pipes open unless the whole group is killed.
+        slow.args(["-c", "sleep 30; true"]);
         let started = Instant::now();
         let err = run_bounded(slow, Duration::from_millis(200)).err().unwrap();
         assert!(err.contains("gave no answer"), "{err}");
