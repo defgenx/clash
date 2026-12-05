@@ -691,9 +691,10 @@ Two outputs, both off by default:
   runs as a command: a skill only named in a prompt is a request the agent may
   not follow. Other agents get the skill named first, in words. The session is
   recorded as `started_by: keeper:<id>` and listed under its keeper in the
-  sidebar (and on its page) instead of UNASSIGNED. The capped autonomy is a
-  first-spawn flag: a later resume of that session is an ordinary session
-  and runs in the agent's default mode. While `teams.enabled` is on, a
+  sidebar (and on its page) instead of UNASSIGNED. The capped autonomy and the
+  model are re-applied at every resume (a restart, a reload), since a resume
+  keeps none of the first launch's flags; a keeper since removed leaves its
+  sessions to resume in the agent's default mode. While `teams.enabled` is on, a
   request may name a [team preset](teams.md) instead (`"team": "<id>"`, no
   `skill`): clash starts that team's Claude Code lead in `cwd`, its optional
   `prompt` replacing the preset's first prompt, at the same capped autonomy

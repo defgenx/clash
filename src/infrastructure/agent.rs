@@ -389,7 +389,12 @@ impl Agents {
                 launch
             };
             let settings = crate::infrastructure::teams::relaunch_settings(&team);
-            self.team_lead(agent, launch, settings.as_deref())
+            let mut launch = self.team_lead(agent, launch, settings.as_deref());
+            let root = crate::infrastructure::keepers::root();
+            launch.args.extend(keeper_started_flags(
+                registry, session_id, agent, true, &root,
+            ));
+            launch
         } else if workflow {
             let round = registry::registered_round_models(registry, session_id);
             self.with_workflow_models(agent, launch, &round)
@@ -403,10 +408,41 @@ impl Agents {
             }
         } else if registry::registered_started_by(registry, session_id).is_some() {
             // Started by a keeper or by Insights: never teams.
+            let mut launch = launch;
+            let root = crate::infrastructure::keepers::root();
+            launch.args.extend(keeper_started_flags(
+                registry, session_id, agent, false, &root,
+            ));
             launch
         } else {
             self.with_teams(agent, launch)
         }
+    }
+}
+
+/// The flags a session a keeper started runs with (`keeper_bus::start_flags`,
+/// `team_start_flags` for a lead), re-applied at every resume: without them it
+/// comes back in the agent's default mode and asks before every tool. None when
+/// no keeper started it, or that keeper is gone.
+fn keeper_started_flags(
+    registry: &HashMap<String, ClashSession>,
+    session_id: &str,
+    agent: AgentKind,
+    team: bool,
+    root: &Path,
+) -> Vec<String> {
+    use crate::application::keeper_bus as bus;
+    let started_by = registry::registered_started_by(registry, session_id);
+    let Some(id) = started_by
+        .as_deref()
+        .and_then(|s| s.strip_prefix("keeper:"))
+    else {
+        return Vec::new();
+    };
+    match crate::infrastructure::keepers::load(root, id) {
+        Some(k) if team => bus::team_start_flags(&k),
+        Some(k) => bus::start_flags(agent, &k),
+        None => Vec::new(),
     }
 }
 
@@ -682,6 +718,57 @@ mod tests {
         assert!(launch.args.contains(&"--add-dir".to_string()));
         let args = with_prompt(AgentKind::Claude, launch.args, "[keeper ci] the call");
         assert_eq!(args[0], "[keeper ci] the call");
+    }
+
+    /// A session a keeper started resumes with its capped autonomy and model,
+    /// never in the agent's default mode; a lead gets the capped autonomy only.
+    #[test]
+    fn a_keeper_started_session_keeps_its_autonomy_when_resumed() {
+        let dir = tempfile::TempDir::new().unwrap();
+        let k = crate::domain::keeper::Keeper {
+            id: "rr".into(),
+            name: "Review requests".into(),
+            agent: "claude".into(),
+            autonomy: "full".into(),
+            model: "opus".into(),
+            ..Default::default()
+        };
+        crate::infrastructure::keepers::save(dir.path(), &k).unwrap();
+        let entry = |key: &str, started_by: &str, team: Option<&str>| ClashSession {
+            session_id: key.into(),
+            name: key.into(),
+            cwd: "/p".into(),
+            claude_session_id: key.into(),
+            created_at: String::new(),
+            source_branch: None,
+            previous_ids: Vec::new(),
+            agent: AgentKind::Claude,
+            workflow: false,
+            workflow_item: None,
+            keeper: None,
+            started_by: Some(started_by.into()),
+            team: team.map(str::to_string),
+            lead_model: None,
+            subagent_model: None,
+        };
+        let mut reg = HashMap::new();
+        reg.insert("s".to_string(), entry("s", "keeper:rr", None));
+        reg.insert("lead".to_string(), entry("lead", "keeper:rr", Some("t")));
+        reg.insert("gone".to_string(), entry("gone", "keeper:nobody", None));
+        reg.insert("ins".to_string(), entry("ins", "insights", None));
+        let flags =
+            |id: &str, team| keeper_started_flags(&reg, id, AgentKind::Claude, team, dir.path());
+        let auto = ["--permission-mode".to_string(), "auto".to_string()];
+        let s = flags("s", false);
+        assert!(s.windows(2).any(|w| w == auto), "{s:?}");
+        assert!(s.contains(&"opus".to_string()), "{s:?}");
+        let lead = flags("lead", true);
+        assert!(
+            lead.windows(2).any(|w| w == auto) && !lead.contains(&"opus".to_string()),
+            "{lead:?}"
+        );
+        assert!(flags("gone", false).is_empty());
+        assert!(flags("ins", false).is_empty());
     }
 
     /// Only your own sessions get agent teams, at the first spawn and on
