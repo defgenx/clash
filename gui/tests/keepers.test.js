@@ -436,11 +436,11 @@ test("the review-requests template may start its review sessions, and its prompt
   assert.deepEqual(t.wakes[1].on.apps, ["github", "linear"]);
   assert.ok(k.EVERY_PRESETS.includes(t.wakes[2].on.minutes));
   assert.equal(t.wakes[3].enabled, false, "the webhook ships off: it needs one set up on the repository");
-  for (const w of t.wakes) assert.ok(w.prompt.includes("Depth: <depth>"), `${w.on.kind} runs the same steps`);
-  const p = t.wakes[2].prompt;
-  for (const part of ["--review-requested=@me", '"skill": "clash-pr-review"', "Depth: <depth>", "Interactive: no", "Post a verdict", "APPROVE", "REQUEST CHANGES", "outbox/start/", '"cwd"', '"name"', '"prompt"']) assert.ok(p.includes(part), part);
-  // The skill rides its own field — clash makes it the session's first command; named in the prompt it may not run.
-  assert.ok(!/Use the clash-pr-review skill/.test(p), "the skill is not left to prose");
+  assert.ok(t.wakes[2].prompt.includes("--review-requested=@me"));
+  // The steps live once, in its charter; every wake runs them.
+  for (const part of ["running the `clash-pr-review` skill", "Depth: <depth>. Interactive: no.", "**Deep**", "you cannot tell", "notebook"]) assert.ok(t.job.includes(part), part);
+  // A skill named inside the session's prompt may not run: the start request's own field carries it.
+  assert.ok(!/Use the clash-pr-review skill/.test(t.job));
 });
 
 test("the editor's summary says when it wakes, what it runs and where answers go", () => {
@@ -463,11 +463,10 @@ test("templates run clash's skills where one does the job, and suggest the rest"
   const t = (id) => k.KEEPER_TEMPLATES.find((x) => x.id === id);
   assert.equal(t("reviewer").skill, "clash-pr-review");
   for (const id of ["review-requests", "answer-threads"]) {
-    const p = t(id).wakes[0].prompt;
-    assert.ok(p.includes('\\"skill\\": \\"clash-pr-review\\"') || p.includes('"skill": "clash-pr-review"'), id);
+    assert.ok(t(id).job.includes("running the `clash-pr-review` skill"), id);
     assert.ok(t(id).mayStart, `${id} starts the sessions that run it`);
   }
-  assert.ok(t("answer-threads").wakes[0].prompt.includes("Publish: respond-pr-comments"));
+  assert.ok(t("answer-threads").job.includes("Publish: respond-pr-comments"));
   const catalog = [
     { name: "clash-pr-review", source: "clash" },
     { name: "acme:jira-triage-bug", source: "plugin" },
@@ -653,13 +652,13 @@ test("keepers whose job is to post on a PR post it themselves", () => {
   for (const id of ["review-requests", "answer-threads"]) {
     assert.equal(t(id).mayReview, true, `${id} posts without waiting for you`);
     assert.equal(t(id).autonomy, "auto", `${id} never stops at a tool`);
-    assert.ok(t(id).wakes[0].prompt.includes("Interactive: no"), id);
+    assert.ok(t(id).job.includes("Interactive: no"), id);
   }
-  const answer = t("answer-threads").wakes[0].prompt;
+  const answer = t("answer-threads").job;
   assert.ok(!/until I confirm/.test(answer), "answers go on the PR, not into a draft");
-  assert.ok(/in its own thread/.test(answer));
+  assert.ok(/answers every thread in place/.test(answer));
   // Depth: judged from what the change does, deep when it cannot tell.
-  assert.ok(/when you cannot tell/.test(t("review-requests").wakes[0].prompt));
+  assert.ok(/you cannot tell/.test(t("review-requests").job));
   // Every other template posts no review.
   for (const x of k.KEEPER_TEMPLATES.filter((x) => !["review-requests", "answer-threads"].includes(x.id))) assert.ok(!x.mayReview, x.id);
   const rr = t("review-requests");
@@ -711,5 +710,23 @@ test("presets listen on their own: GitHub notifications and the apps on Slack, n
       assert.equal(out.wake.enabled, w.enabled !== false);
     }
   assert.equal(t("asked-of-me").autonomy, "look");
-  assert.ok(t("asked-of-me").wakes.every((w) => w.prompt.includes("Post nothing")));
+  assert.ok(t("asked-of-me").job.includes("Post nothing anywhere"));
+});
+
+test("presets stay easy to read: steps once in the charter, one short line per wake", () => {
+  const rust = fs.readFileSync(path.join(__dirname, "../../src/application/keeper.rs"), "utf8");
+  const max = Number(/pub const MAX_JOB_CHARS: usize = (\d+);/.exec(rust)[1]);
+  const ids = new Set();
+  for (const t of k.KEEPER_TEMPLATES) {
+    assert.ok(!ids.has(t.id), `${t.id} once`);
+    ids.add(t.id);
+    assert.ok(t.detail.length <= 260, `${t.id}'s card is short`);
+    if (!t.job) continue;
+    assert.ok(t.job.length <= max, `${t.id}'s steps fit`);
+    assert.ok(/^1\. /m.test(t.job), `${t.id}'s steps are numbered`);
+    assert.ok(!/outbox\/start|\{"cwd"/.test(t.job), `${t.id} leaves the start file's shape to the call`);
+    for (const w of t.wakes) assert.ok(w.prompt.length <= 120, `${t.id}: a wake says what happened, in one line: ${w.prompt}`);
+  }
+  // Two presets doing one job were folded together.
+  for (const gone of ["flaky", "stale-threads"]) assert.ok(!ids.has(gone), gone);
 });

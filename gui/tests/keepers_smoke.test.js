@@ -270,6 +270,24 @@ test("the editor offers only the agent's choices and every kind of wake row", as
   assert.deepEqual(sb.connHints, ["slack"]);
 });
 
+test("the editor shows how a keeper does its job, and saves it", async () => {
+  const calls = [];
+  const withJob = { ...view, keeper: { ...view.keeper, job: "1. Read the failing job.\n2. Say why." } };
+  const sb = sandboxFor([withJob], calls);
+  await sb.editKeeperFlow(withJob);
+  const dialog = sb.document.body.children[0];
+  assert.ok(texts(dialog).includes("How it does its job"));
+  const box = descendants(dialog).find((e) => (e.className || "").includes("keeper-job"));
+  assert.equal(box.value, "1. Read the failing job.\n2. Say why.");
+  box.value = "1. Say why.";
+  box.oninput();
+  const save = descendants(dialog).find((e) => e.textContent === "Save" && e.onclick);
+  await save.onclick();
+  const saved = calls.find(([c]) => c === "save_keeper");
+  assert.ok(saved, "it saves");
+  assert.equal(saved[1].keeper.job, "1. Say why.");
+});
+
 test("the editor says who may call a keeper and what it may do to sessions", async () => {
   const bus = { ...view, keeper: { ...view.keeper, accepts: ["sessions"], tell: "callers", mayStart: true, wakes: [{ id: "h", on: { kind: "hook", event: "tool-failed", cwd: "", tool: "Bash" }, prompt: "", enabled: true }] } };
   const sb = sandboxFor([bus], []);

@@ -71,6 +71,9 @@ fn parse_day(d: &str) -> Option<Weekday> {
 
 /// A keeper as it may be saved: trimmed, defaults filled, wake ids assigned,
 /// or the first reason it may not.
+/// The longest `job` a keeper keeps; a longer one belongs in its charter.
+pub const MAX_JOB_CHARS: usize = 4000;
+
 pub fn normalize(mut k: Keeper) -> Result<Keeper, String> {
     k.name = k.name.trim().to_string();
     if k.name.is_empty() {
@@ -94,6 +97,12 @@ pub fn normalize(mut k: Keeper) -> Result<Keeper, String> {
         .ok_or_else(|| format!("Unknown autonomy '{}'", k.autonomy.trim()))?
         .as_str()
         .to_string();
+    k.job = k.job.trim().replace("\r\n", "\n");
+    if k.job.chars().count() > MAX_JOB_CHARS {
+        return Err(format!(
+            "How it does its job is at most {MAX_JOB_CHARS} characters; put the rest in its charter"
+        ));
+    }
     k.model = k.model.trim().to_string();
     if k.model.chars().any(char::is_whitespace) {
         return Err("A model id contains no whitespace".into());
@@ -1374,10 +1383,18 @@ pub fn charter_template(k: &Keeper) -> String {
     } else {
         k.about.trim()
     };
+    let (job, first) = if k.job.trim().is_empty() {
+        (String::new(), "Do the job my call describes")
+    } else {
+        (
+            format!("## How I do it\n{}\n\n", k.job.trim()),
+            "Do what my call is about the way *How I do it* says",
+        )
+    };
     let mut out = format!(
-        "# {}\n\n{about}\n\n\
+        "# {}\n\n{about}\n\n{job}\
          ## On every call\n\
-         - Do the job my call describes, then say in a few lines what I found and what I did.\n\
+         - {first}, then say in a few lines what I found and what I did.\n\
          - Write the report the call asks for: one result per thing I acted on, marked \
          `attention` when the human has to do something and `failed` with the reason when it \
          went wrong.\n\n",
@@ -2072,6 +2089,32 @@ mod tests {
             false,
             false
         ));
+    }
+
+    #[test]
+    fn a_keepers_job_is_written_into_its_charter() {
+        let mut k = Keeper {
+            name: "CI".into(),
+            cwd: "/w".into(),
+            ..Default::default()
+        };
+        assert!(
+            !charter_template(&k).contains("## How I do it"),
+            "no job, no section"
+        );
+        k.job = "  1. Read the failing job.\r\n2. Say why.  ".into();
+        let k = normalize(k).unwrap();
+        assert_eq!(k.job, "1. Read the failing job.\n2. Say why.");
+        let c = charter_template(&k);
+        assert!(c.contains(
+            "\n\n## How I do it\n1. Read the failing job.\n2. Say why.\n\n## On every call\n"
+        ));
+        assert!(c.contains("- Do what my call is about the way *How I do it* says, then"));
+        let long = Keeper {
+            job: "x".repeat(MAX_JOB_CHARS + 1),
+            ..k
+        };
+        assert!(normalize(long).is_err());
     }
 
     #[test]

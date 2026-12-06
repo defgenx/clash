@@ -9489,6 +9489,7 @@ async function newKeeperFlow() {
       autonomy: t.autonomy || "",
       propose: !!t.propose,
       about: t.about || "",
+      job: t.job || "",
       accepts: t.accepts || [],
       tell: t.tell || "",
       mayStart: !!t.mayStart,
@@ -9658,6 +9659,7 @@ async function editKeeperFlow(view, opts = {}) {
     report: k.report || "",
     propose: !!k.propose,
     about: k.about || "",
+    job: k.job || "",
     accepts: [...(k.accepts || [])],
     tell: k.tell || "",
     mayStart: !!k.mayStart,
@@ -9715,6 +9717,14 @@ async function editKeeperFlow(view, opts = {}) {
     "other sessions read this line before calling it"
   );
   about.oninput = () => (form.about = about.value);
+  const job = keeperField(
+    who,
+    "How it does its job",
+    Object.assign(document.createElement("textarea"), { value: form.job, rows: 6, maxLength: 4000, placeholder: "1. Find …\n2. Check …\n3. Tell me …", spellcheck: true }),
+    "steps written into its charter, so each wake only says what happened; optional"
+  );
+  job.classList.add("keeper-job");
+  job.oninput = () => (form.job = job.value);
 
   const harnessSec = keeperSection(d.body, "How it runs", "which agent, which model, and how freely it may act");
   const agentSlot = keeperEl("div");
@@ -9979,7 +9989,7 @@ async function editKeeperFlow(view, opts = {}) {
       try {
         const saved = await invoke("save_keeper", {
           keeper: { ...k, name: form.name, cwd: form.cwd, agent: form.agent, model: form.model, autonomy: form.autonomy, dailyCalls: form.dailyCalls, report, propose: form.propose,
-            about: form.about, accepts: form.accepts, tell: form.tell, mayStart: form.mayStart, startsPerDay: form.mayStart ? form.startsPerDay || 3 : form.startsPerDay, mayReview: form.mayReview, skill: callSkill.skill, wakes },
+            about: form.about, job: form.job, accepts: form.accepts, tell: form.tell, mayStart: form.mayStart, startsPerDay: form.mayStart ? form.startsPerDay || 3 : form.startsPerDay, mayReview: form.mayReview, skill: callSkill.skill, wakes },
         });
         d.close();
         flashToast(k.id ? `${saved.name} saved` : `${saved.name} created — its charter says what it may do`);

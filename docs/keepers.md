@@ -88,36 +88,38 @@ workspace you open it in. Keepers themselves stay in the KEEPERS section,
 which is the same in every workspace.
 
 **＋ New keeper…** opens a picker of starting points, one card each with what
-wakes it and its autonomy: *Blank*, *Morning brief* (weekdays at 09:00), *CI
-watcher* (a workflow PR's checks fail, or GitHub notifies you that a run on one
-of your PRs failed), *Hand-back reader* (an agent hands an item back), *PR
-helper* (`/keeper` comments), *Ticket triage* (a tracker label, or a ticket the
-Linear or Jira app on Slack assigns you), *Reviewer on call* (sessions call it;
-its calls run `clash-pr-review`), *Unsticker* (a tool fails in a session),
-*Review requests* (a GitHub notification asking for your review, the GitHub or
-Linear app asking on Slack, and a sweep every 2 hours for what those missed;
-for each PR waiting on your review it starts one session running the
-`clash-pr-review` skill, named in the start request's `skill` — *May start
-sessions* on, 5 a day — it judges each PR's depth: deep at 300 changed lines or
-10 files, a `!` title or a risky area, standard otherwise; unattended, the session
-posts a verdict, APPROVE or REQUEST CHANGES, with line comments, after looping
-until a pass finds nothing new — *May post pull-request reviews* on, so nobody
-has to finish it), *Asked of me* (someone mentions or assigns you on GitHub, or
-the GitHub, Linear or Jira app pings you on Slack: who wants what, with a draft
-answer; Look only, posts nothing), *My PRs* (weekdays at 09:30), *Weekly
-recap* (Fridays at 16:00) and *Dependency PRs* (Mondays at 10:00: Dependabot
-and Renovate PRs, grouped ready / needs a look / failing), *Merged → shipped*
-(weekdays at 17:00: your PRs merged this week and whether a release carries
-them yet), *Flaky or real* (a workflow PR's checks fail: flaky on the base
-branch too, or caused by the change), *Stale review threads* (weekdays at
-10:00: threads on your PRs waiting on you for more than two days) and *Answer
-review threads* (a GitHub notification or the GitHub app on Slack saying
-someone reviewed or commented on a PR of yours, and a sweep on weekdays at
-10:30: for each PR of yours with threads waiting
-on you it starts a `clash-pr-review` session that answers every thread on the
-PR, in the thread — `Publish: respond-pr-comments`, unattended: it fixes what
-is right to fix, pushes, replies with the commit or its reasoning and resolves
-what it fixed; *May post pull-request reviews* on).
+wakes it and its autonomy:
+
+| Preset | Wakes on | Does |
+|---|---|---|
+| *Blank* | — | nothing until you call it |
+| *Morning brief* | weekdays at 09:00 | what needs you today |
+| *CI watcher* | a workflow PR's checks fail; GitHub notifies you of a CI run | flaky or real, the cause, the fix it would make |
+| *Hand-back reader* | an agent hands an item back | what to check before you decide |
+| *PR helper* | a `/keeper` comment | answers it on the PR or issue |
+| *Ticket triage* | a tracker label; the Linear or Jira app on Slack assigns you a ticket | where it lives in the code, a workflow item when it needs a change |
+| *Reviewer on call* | sessions call it | runs `clash-pr-review`, answers the caller |
+| *Unsticker* | a tool fails in a session | tells that session the fix |
+| *Review requests* | a GitHub notification asking for your review; the GitHub or Linear app on Slack; a sweep every 2 hours | starts one `clash-pr-review` session per PR, which posts its verdict itself |
+| *Asked of me* | a GitHub mention or assignment; the GitHub, Linear or Jira app on Slack | who wants what, with a draft answer; posts nothing |
+| *My PRs* | weekdays at 09:30 | your PRs that need you, threads waiting over two days flagged |
+| *Weekly recap* | Fridays at 16:00 | what you merged, reviewed and left open |
+| *Dependency PRs* | Mondays at 10:00 | Dependabot and Renovate PRs: ready, needs a look, failing |
+| *Merged → shipped* | weekdays at 17:00 | whether a release carries your merged PRs |
+| *Answer review threads* | a GitHub notification or the GitHub app on Slack about a review or comment on your PR; weekdays at 10:30 | starts one `clash-pr-review` session per PR, which answers every thread in place |
+
+A preset that does more than one line of work keeps its steps in **How it does
+its job**, written once into its charter (see [The charter](#the-charter)), and
+each of its wakes only says what happened (*GitHub asks for my review*).
+*Review requests* picks each PR's depth — deep at 300 changed lines or 10
+files, a `!` title, a risky area, or when it cannot tell — and starts the
+session with `<url> Depth: <depth>. Interactive: no.`; given only that,
+`clash-pr-review` posts a verdict (APPROVE or REQUEST CHANGES, with line
+comments) after looping until a pass finds nothing new. *May start sessions*
+(5 a day) and *May post pull-request reviews* are on, so nobody has to finish
+it. *Answer review threads* does the same with `Publish:
+respond-pr-comments`: it fixes what is right to fix, pushes, and replies with
+the commit or its reasoning.
 
 **Presets listen without anything installed.** Their outside wakes are the
 ones polled from this machine — GitHub notifications through `gh`, and Slack
@@ -269,7 +271,9 @@ keeper's own memory between calls.
 ### The charter
 
 clash writes the charter when the keeper is created, **from what the keeper is
-set up to do** (`keeper::charter_template`): its *about* line, then *I decide
+set up to do** (`keeper::charter_template`): its *about* line, then *How I do
+it* — the editor's **How it does its job** field (`job`, markdown steps, at most
+4000 characters; left out when empty) — then *I decide
 and act* — at Auto, that it decides on its own and puts only what truly needs
 a person in its report; with *May post pull-request reviews*, that it posts its
 reviews and verdicts itself; with *May start sessions*, *May message* or

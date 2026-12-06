@@ -1027,18 +1027,6 @@
   /// Starting points for "New keeper…": the charter is written from these
   /// settings (`keeper::charter_template`), the wakes from here; everything
   /// stays editable.
-  /// What Review requests does with each PR, whichever wake found it.
-  const REVIEW_REQUEST_STEPS =
-    "Skip every PR your notebook already lists. For each new one, decide its depth from what the change does, not its size alone: read `gh pr view <url> --json title,body,additions,deletions,changedFiles,files`, and `gh pr diff <url>` for the files whose names do not settle it. Choose Depth deep when it is large (300 or more changed lines, or 10 or more files), or has a `!` in its title, or touches a risky area (authentication or permissions, migrations or schemas, payments, deletion or data retention, concurrency, queues or events, a public or partner API contract, gateway or deploy configuration, secrets), or when you cannot tell; standard otherwise. Say in its report entry which signal decided it. Start one session per PR: write outbox/start/<repo>-<number>.json as `{\"cwd\": \"<absolute path of that repository's checkout inside your working folder>\", \"name\": \"Review <repo>#<number>\", \"skill\": \"clash-pr-review\", \"prompt\": \"<url> Depth: <depth>. Interactive: no. Post a verdict: one review with the findings as line comments, APPROVE when nothing blocks, REQUEST CHANGES when something does, COMMENT only when the review cannot honestly end in either; loop with fresh passes until a pass finds nothing new.\"}` — the skill field is what makes the session run the skill; never fold it into the prompt. Record each PR in your notebook so it is never started twice. In your report, list one result per PR: `did` \"started a review of\" with `session` set to the session's name, or `outcome` \"failed\" with the reason when you cannot find its checkout. If nothing new is waiting, stay quiet and report an empty list.";
-
-  /// What Answer threads does with each PR, whichever wake found it.
-  const ANSWER_THREAD_STEPS =
-    "Skip a PR your notebook lists with the same threads. For each, start one session: write outbox/start/<repo>-<number>.json as `{\"cwd\": \"<absolute path of that repository's checkout inside your working folder>\", \"name\": \"Answer <repo>#<number>\", \"skill\": \"clash-pr-review\", \"prompt\": \"<url> Publish: respond-pr-comments. Interactive: no. Answer every open thread on the PR now, in its own thread: fix what is right to fix (commit and push first, then reply with the commit), and answer the rest with your reasoning.\"}` — the skill field is what makes the session run the skill; never fold it into the prompt. Record each PR and its threads in your notebook so the same threads are never answered twice. In your report, list one result per PR: `did` \"started answering the threads of\" with `session` set to the session's name, or `outcome` \"failed\" with the reason when you cannot find its checkout. If nothing waits on me, stay quiet and report an empty list.";
-
-  /// What Asked of me does with each ask, whichever wake found it.
-  const ASKED_OF_ME_STEPS =
-    "Skip what your notebook already lists. For each new ask, open it (`gh issue view` / `gh pr view` with `--comments`, or the ticket with your tracker tools) and read the code or the thread it is about. Tell me, in two or three lines each: who, where (a link), what they want from me, and a draft answer I could post. Record each ask in your notebook. Post nothing anywhere. In your report, list one result per ask with `outcome` \"attention\" when it waits on me. If nothing new is there, stay quiet and report an empty list.";
-
   const KEEPER_TEMPLATES = [
     { id: "blank", name: "", label: "Blank", detail: "No wakes — call it yourself.", autonomy: null, wakes: [] },
     {
@@ -1058,22 +1046,15 @@
     },
     {
       id: "ci",
-      skillHints: ["\\bci\\b", "build", "pipeline"],
+      skillHints: ["\\bci\\b", "build", "pipeline", "flak"],
       name: "CI watcher",
       label: "CI watcher",
-      detail: "When a PR's checks fail (a workflow item's, or one of yours GitHub notifies you about): find the cause, propose a fix.",
+      detail: "A PR's checks fail (a workflow item's, or one of yours GitHub tells you about): flaky or real, the cause, the fix it would make. Pushes nothing.",
       autonomy: "look",
+      job: "1. Find the failing run: `gh pr checks <url>`, then `gh run view <id> --log-failed`.\n2. Flaky or real? Compare with the same workflow's recent runs on the base branch (`gh run list --branch <base> --workflow <name>`). Flaky: the same test fails on and off there. Real: it fails only here, or where the diff changed.\n3. If it is real, find the cause in the change and say what fix you would make.\n4. Answer in a few lines: the PR, flaky or real, why, the fix. Push nothing.\n\nA notification that is not a failed run on one of my open pull requests: stop, and report nothing.",
       wakes: [
-        {
-          on: { kind: "signal", signal: "ci-failing", project: "" },
-          prompt:
-            "A pull request's checks started failing. Find out why from its CI output and the change, and say what fix you would make. Do not push anything.",
-        },
-        {
-          on: { kind: "github-notifications", reasons: ["ci_activity"], repos: [] },
-          prompt:
-            "GitHub's notification about a CI run is in the request below. If it is not a failed run on one of my open pull requests, report nothing and stop. Otherwise find out why from its CI output and the change, and say what fix you would make. Do not push anything.",
-        },
+        { on: { kind: "signal", signal: "ci-failing", project: "" }, prompt: "A workflow item's pull request started failing its checks." },
+        { on: { kind: "github-notifications", reasons: ["ci_activity"], repos: [] }, prompt: "GitHub says a CI run finished (the notification is below)." },
       ],
     },
     {
@@ -1108,20 +1089,13 @@
       skillHints: ["triage", "analy[sz]e-ticket", "investigat"],
       name: "Triage",
       label: "Ticket triage",
-      detail: "A Linear issue labelled `keeper`, or a ticket the Linear or Jira app on Slack assigns you: investigate, answer (on the ticket, or to you), propose a workflow item.",
+      detail: "A Linear issue labelled `keeper`, or a ticket the Linear or Jira app on Slack assigns you: where it lives in the code, what it found, a workflow item when it needs a change.",
       autonomy: "look",
       propose: true,
+      job: "For each ticket:\n1. Skip it if your notebook lists it.\n2. Find where in the code it lives.\n3. Say what you found: on the ticket when the call says where to reply, otherwise to me.\n4. If it needs a change, propose a workflow item for it.\n5. Note the ticket in your notebook.",
       wakes: [
-        {
-          on: { kind: "tracker", tracker: "linear", label: "keeper" },
-          prompt:
-            "A ticket was handed to you. Find where in the code it lives, say what you found on the ticket, and if it needs a change, propose a workflow item for it.",
-        },
-        {
-          on: { kind: "slack", channels: [], from: [], apps: ["linear", "jira"], every: 30 },
-          prompt:
-            "Keep only the messages that assign me a ticket or ask me to look at one, and skip the tickets your notebook already lists. For each new one, find where in the code it lives and tell me what you found in a few lines — this answer goes to me, not the ticket. If it needs a change, propose a workflow item for it. Record each ticket in your notebook.",
-        },
+        { on: { kind: "tracker", tracker: "linear", label: "keeper" }, prompt: "A ticket was labelled for you." },
+        { on: { kind: "slack", channels: [], from: [], apps: ["linear", "jira"], every: 30 }, prompt: "Keep only the tickets assigned to me, or that someone asks me to look at." },
       ],
     },
     {
@@ -1155,48 +1129,31 @@
       id: "review-requests",
       name: "Review requests",
       label: "Review requests",
-      detail: "When GitHub asks for your review (its notifications, or the GitHub or Linear app on Slack; a sweep every 2 hours catches the rest) → it starts a clash-pr-review session that posts its verdict (approve or request changes) with line comments by itself; deep when the PR is large, touches a risky area, or it cannot tell. Nothing to install.",
+      detail: "Someone asks for your review (GitHub's notifications, or the GitHub or Linear app on Slack) → a clash-pr-review session reviews the PR and posts its verdict itself; deep when the change is large or risky. Nothing to install.",
       autonomy: "auto",
       mayStart: true,
       startsPerDay: 5,
       mayReview: true,
       about: "Finds pull requests waiting on my review and starts one review session for each.",
+      job: "For each pull request waiting on my review:\n1. Skip it if it is a draft, closed, or already in your notebook.\n2. Pick the depth. **Deep** when any of these holds, **standard** otherwise:\n   - 300 or more changed lines, or 10 or more files;\n   - a `!` in its title;\n   - a risky area: auth or permissions, migrations or schemas, payments, deleting or keeping data, concurrency, queues or events, a public or partner API, gateway or deploy config, secrets;\n   - you cannot tell.\n   Read `gh pr view <url> --json title,additions,deletions,changedFiles,files`, and `gh pr diff <url>` when the file names do not settle it.\n3. Start a session in that repository's checkout, named `Review <repo>#<number>`, running the `clash-pr-review` skill with the prompt `<url> Depth: <depth>. Interactive: no.` It posts the review and its verdict itself.\n4. Note the PR in your notebook, so it is never started twice.\n5. Report one result per PR: *started a review of* with the session's name and the depth's reason, or `failed` with the reason (no checkout found).\n\nA notification or message that is not about a pull request waiting on my review: stop, and report nothing.",
       wakes: [
-        {
-          on: { kind: "github-notifications", reasons: ["review_requested"], repos: [] },
-          prompt: "A GitHub notification asks for my review (it is in the request below). If it is not a pull request, report nothing and stop. Otherwise take only the PR from it, confirm everything else with gh, and handle that one PR. " + REVIEW_REQUEST_STEPS,
-        },
-        {
-          on: { kind: "slack", channels: [], from: [], apps: ["github", "linear"], every: 30 },
-          prompt: "Keep only the messages that ask for my review of a pull request (a review request, or a Linear issue whose linked PR waits on my review), and confirm each with `gh pr view <url> --json reviewRequests,state,isDraft` (skip closed and draft ones). Handle those PRs. " + REVIEW_REQUEST_STEPS,
-        },
-        {
-          on: { kind: "every", minutes: 120 },
-          prompt: "Sweep for what the other wakes missed: `gh search prs --review-requested=@me --state=open --json url,title,repository,isDraft` (skip drafts). Handle those PRs. " + REVIEW_REQUEST_STEPS,
-        },
-        {
-          on: { kind: "webhook" },
-          enabled: false,
-          prompt: "A GitHub webhook event is in the request below. If it is not a `pull_request` event with the action `review_requested` naming me as a requested reviewer, report nothing and stop. Otherwise take only the PR from it, confirm everything else with gh, and handle that one PR. " + REVIEW_REQUEST_STEPS,
-        },
+        { on: { kind: "github-notifications", reasons: ["review_requested"], repos: [] }, prompt: "GitHub asks for my review (the notification is below)." },
+        { on: { kind: "slack", channels: [], from: [], apps: ["github", "linear"], every: 30 }, prompt: "Keep only the messages asking for my review of a pull request." },
+        { on: { kind: "every", minutes: 120 }, prompt: "Sweep for what the other wakes missed: `gh search prs --review-requested=@me --state=open`." },
+        { on: { kind: "webhook" }, enabled: false, prompt: "A GitHub webhook event is below." },
       ],
     },
     {
       id: "asked-of-me",
       name: "Asked of me",
       label: "Asked of me",
-      detail: "When someone mentions or assigns you on GitHub, or the GitHub, Linear or Jira app pings you on Slack: who wants what, with a draft answer. Posts nothing.",
+      detail: "Someone mentions or assigns you on GitHub, or the GitHub, Linear or Jira app pings you on Slack: who wants what, with a draft answer. Posts nothing.",
       autonomy: "look",
       about: "Tells me who asked what of me on GitHub, Linear or Jira, with a draft answer, and posts nothing.",
+      job: "For each new mention, assignment or question for me:\n1. Skip it if your notebook lists it, or if it is a review request, a CI run or a bare status change.\n2. Open it (`gh issue view` or `gh pr view` with `--comments`, or the ticket with your tracker tools) and read what it is about.\n3. Tell me in two or three lines: who, where (a link), what they want, and a draft answer I could post.\n4. Note it in your notebook. Post nothing anywhere.\n5. Report one result per ask, `attention` when it waits on me.",
       wakes: [
-        {
-          on: { kind: "github-notifications", reasons: ["mention", "team_mention", "assign"], repos: [] },
-          prompt: "A GitHub notification is in the request below: someone mentioned or assigned me. " + ASKED_OF_ME_STEPS,
-        },
-        {
-          on: { kind: "slack", channels: [], from: [], apps: ["github", "linear", "jira"], every: 30 },
-          prompt: "Keep only the messages where someone mentions me, assigns me something or asks me for something (skip review requests, CI and bare status changes). " + ASKED_OF_ME_STEPS,
-        },
+        { on: { kind: "github-notifications", reasons: ["mention", "team_mention", "assign"], repos: [] }, prompt: "Someone mentioned or assigned me on GitHub (the notification is below)." },
+        { on: { kind: "slack", channels: [], from: [], apps: ["github", "linear", "jira"], every: 30 }, prompt: "Keep only the messages that ask something of me." },
       ],
     },
     {
@@ -1204,13 +1161,13 @@
       skillHints: ["my-prs", "pr-status"],
       name: "My PRs",
       label: "My PRs",
-      detail: "Weekdays at 09:30: your open PRs that need you — failing checks, unanswered threads, conflicts, ready to merge.",
+      detail: "Weekdays at 09:30: your open PRs that need you — failing checks, review threads waiting on you, conflicts, ready to merge.",
       autonomy: "look",
       wakes: [
         {
           on: { kind: "daily", at: "09:30", days: WEEKDAYS },
           prompt:
-            "List my open pull requests (`gh search prs --author=@me --state=open`). For each, check its checks, unanswered review threads, merge conflicts and approvals. Tell me, in order, which need me today and why — failing first, ready-to-merge last — one line each. Change nothing.",
+            "List my open pull requests (`gh search prs --author=@me --state=open`). For each: its checks, the review threads waiting on me (flag those older than two days), conflicts and approvals. Tell me which need me today and why, one line each, failing first and ready to merge last. Change nothing.",
         },
       ],
     },
@@ -1260,63 +1217,24 @@
       ],
     },
     {
-      id: "flaky",
-      skillHints: ["flak", "\\bci\\b"],
-      name: "Flaky or real",
-      label: "Flaky or real",
-      detail: "When a workflow PR's checks fail: is it flaky (fails on the base branch too) or caused by the change?",
-      autonomy: "look",
-      wakes: [
-        {
-          on: { kind: "signal", signal: "ci-failing", project: "" },
-          prompt:
-            "A pull request's checks started failing. Before anyone digs in, decide flaky or real: read the failing job (`gh run view <id> --log-failed`) and compare with the same workflow's recent runs on the base branch (`gh run list --branch <base> --workflow <name>`). Flaky = the same test fails on and off there; real = it fails only here or touches what the diff changed. Answer in a few lines with the evidence. Rerun nothing, push nothing.",
-        },
-      ],
-    },
-    {
-      id: "stale-threads",
-      name: "Stale threads",
-      label: "Stale review threads",
-      detail: "Weekdays at 10:00: review threads on your PRs waiting on you for more than two days.",
-      autonomy: "look",
-      wakes: [
-        {
-          on: { kind: "daily", at: "10:00", days: WEEKDAYS },
-          prompt:
-            "On my open pull requests (`gh search prs --author=@me --state=open`), find the review threads whose last comment is not mine and is more than two days old, and are not resolved (`gh pr view <url> --comments`, or the reviewThreads of `gh api graphql` when you may run it). One line each: PR, file, who, what they asked. Answer none of them.",
-        },
-      ],
-    },
-    {
       id: "answer-threads",
       name: "Answer threads",
       label: "Answer review threads",
-      detail: "When someone reviews or comments on a PR of yours (GitHub's notifications, or the GitHub app on Slack; a sweep on weekdays at 10:30 catches the rest) → it starts a clash-pr-review session that answers every thread on the PR, in the thread, fixing what is right to fix.",
+      detail: "Someone reviews or comments on a PR of yours (GitHub's notifications, or the GitHub app on Slack; a sweep on weekdays at 10:30) → a clash-pr-review session answers every thread in place, fixing what is right to fix.",
       autonomy: "auto",
       mayStart: true,
       startsPerDay: 5,
       mayReview: true,
       about: "Starts one clash-pr-review session per PR of mine with review threads waiting on me.",
+      job: "For each of my open pull requests with review threads waiting on me — the last comment is not mine and the thread is not resolved (`gh pr view <url> --comments`):\n1. Skip it if your notebook lists the same threads.\n2. Start a session in that repository's checkout, named `Answer <repo>#<number>`, running the `clash-pr-review` skill with the prompt `<url> Publish: respond-pr-comments. Interactive: no.` It answers every thread in place: it fixes what is right to fix (commit and push, then reply with the commit) and answers the rest with its reasoning.\n3. Note the PR and its threads in your notebook.\n4. Report one result per PR: *started answering the threads of* with the session's name, or `failed` with the reason.\n\nA notification or message that is not a review or comment by someone else on one of my open pull requests: stop, and report nothing.",
       wakes: [
-        {
-          on: { kind: "github-notifications", reasons: ["author", "comment"], repos: [] },
-          prompt: "A GitHub notification is in the request below. If it is not a new review or comment by someone else on one of my open pull requests, report nothing and stop. Otherwise take only the PR from it, confirm everything else with gh, and handle that one PR. " + ANSWER_THREAD_STEPS,
-        },
-        {
-          on: { kind: "slack", channels: [], from: [], apps: ["github"], every: 30 },
-          prompt: "Keep only the messages telling me someone reviewed or commented on one of my open pull requests, and confirm each with gh. Handle those PRs. " + ANSWER_THREAD_STEPS,
-        },
+        { on: { kind: "github-notifications", reasons: ["author", "comment"], repos: [] }, prompt: "GitHub says someone reviewed or commented on a pull request (the notification is below)." },
+        { on: { kind: "slack", channels: [], from: [], apps: ["github"], every: 30 }, prompt: "Keep only the messages saying someone reviewed or commented on one of my pull requests." },
         {
           on: { kind: "daily", at: "10:30", days: WEEKDAYS },
-          prompt:
-            "Find my open pull requests with review threads waiting on me — the last comment is not mine and the thread is not resolved (`gh search prs --author=@me --state=open`, then `gh pr view <url> --comments`)." + ANSWER_THREAD_STEPS,
+          prompt: "Sweep for what the other wakes missed: `gh search prs --author=@me --state=open`.",
         },
-        {
-          on: { kind: "webhook" },
-          enabled: false,
-          prompt: "A GitHub webhook event is in the request below. If it is not a review, a review comment or a comment by someone else on one of my open pull requests, report nothing and stop. Otherwise take only the PR from it, confirm everything else with gh, and handle that one PR. " + ANSWER_THREAD_STEPS,
-        },
+        { on: { kind: "webhook" }, enabled: false, prompt: "A GitHub webhook event is below." },
       ],
     },
   ];

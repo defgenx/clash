@@ -120,7 +120,8 @@ review and create, and anything clash noted. Do not repeat the whole draft.
 
 ### Keeper draft
 
-`keeper.json`'s fields plus `charter` and `why`:
+`keeper.json`'s fields plus `charter` and `why`. Put the steps in the
+charter and keep each wake's `prompt` to one line saying what happened:
 
 ```json
 {

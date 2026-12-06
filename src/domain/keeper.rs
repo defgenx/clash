@@ -43,6 +43,10 @@ pub struct Keeper {
     /// One line saying what it is for, shown to sessions that may call it;
     /// empty = the charter's first line of prose.
     pub about: String,
+    /// How it does its job: steps in markdown, written into its charter
+    /// (`docs/keepers.md` → *The charter*). Empty = its wakes' prompts say it all.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub job: String,
     /// Who may call it with `clash keeper call`, besides you and its own
     /// wakes: `sessions` (any clash session), `workflow` (workflow sessions),
     /// `keepers` (other keepers). Empty = nobody.

@@ -6567,6 +6567,7 @@ button.keeper-file-tab.active { border-color: var(--border); background: var(--b
 .keeper-field { display: flex; flex-direction: column; gap: 4px; font-size: 11px; color: var(--fg-dim); }
 .keeper-field-label { font-size: 11px; }
 .keeper-field-hint { font-size: 11px; line-height: 1.4; }
+.keeper-dialog textarea.keeper-job { width: 100%; min-height: 96px; resize: vertical; font-family: var(--mono, ui-monospace, monospace); font-size: 12px; line-height: 1.5; }
 .dialog-box .keeper-field input[type="text"] { margin-bottom: 0; }
 .keeper-model-pick { display: flex; flex-direction: column; gap: 4px; }
 .dialog-box .keeper-model-pick input[type="search"] { margin-bottom: 0; }
