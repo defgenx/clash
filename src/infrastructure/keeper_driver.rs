@@ -601,6 +601,7 @@ fn reply_way(root: &Path, cfg: &Config, k: &Keeper, call: &Call) -> rules::Reply
 
 fn prompt_for(root: &Path, cfg: &Config, k: &Keeper, call: &Call) -> String {
     let home = store::home(root, &k.id);
+    let teams = team_choices(cfg, k);
     rules::call_prompt(
         k,
         &home.to_string_lossy(),
@@ -608,7 +609,23 @@ fn prompt_for(root: &Path, cfg: &Config, k: &Keeper, call: &Call) -> String {
         call,
         &reply_way(root, cfg, k, call),
         &local(now_ms()).format("%a %H:%M").to_string(),
+        teams.as_deref(),
     )
+}
+
+/// The team presets `k` may start: every preset while agent teams are on
+/// and it may start sessions, `None` otherwise.
+fn team_choices(cfg: &Config, k: &Keeper) -> Option<Vec<bus::TeamChoice>> {
+    (cfg.teams.enabled && k.may_start).then(|| {
+        teams::list(&teams::root())
+            .into_iter()
+            .map(|p| bus::TeamChoice {
+                id: p.id,
+                about: p.about,
+                roles: p.roles.into_iter().map(|r| r.name).collect(),
+            })
+            .collect()
+    })
 }
 
 /// Start `k`'s session with `prompt` as its first input: resume its

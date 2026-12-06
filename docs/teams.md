@@ -184,8 +184,13 @@ move to…* — naming each lead's teammates; nothing stops until you confirm.
   prompt, and a team start runs no `skill`. It counts against `startsPerDay`
   like any start, is registered `started_by: keeper:<id>`, and the lead's
   prompt opens with `[started by keeper <name>]`. The keeper's autonomy maps
-  to the lead's permission flag; its model does not apply. A CI keeper can
-  hand a failing build to the Debug squad.
+  to the lead's permission flag; its model does not apply. Each call lists
+  the presets that exist (id, what it is for, roles) and tells the keeper to
+  start one only when its charter or the call asks for a team, never on its
+  own initiative; asked without a name, it picks the preset whose roles fit.
+  So *hand this failing build to the debug squad*, in a call or as a charter
+  line, is how a CI keeper gets one (`docs/keepers.md` → *Sessions and
+  keepers*).
 - **Workflows** — an implement round may run *as a team* on an item that
   opts in (`meta.team: <preset id>`, ⚙ Settings), while `teams.enabled` is
   on and the item runs on Claude Code; otherwise the round runs solo. The

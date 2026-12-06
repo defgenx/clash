@@ -774,9 +774,44 @@ pub fn count_since(stamps: &[i64], since: i64) -> usize {
     stamps.iter().filter(|t| **t >= since).count()
 }
 
+/// A team preset a keeper may start, as its calls list it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct TeamChoice {
+    pub id: String,
+    pub about: String,
+    pub roles: Vec<String>,
+}
+
+/// The team presets a keeper may start instead of one session — only when
+/// its charter or the call asks for a team: a team costs a session per role.
+fn teams_text(teams: &[TeamChoice]) -> String {
+    if teams.is_empty() {
+        return "Agent teams are on, but no team preset exists: start plain sessions.\n".into();
+    }
+    let mut out = String::from(
+        "Only when your charter or this call asks for a team: instead of one session you may \
+         start an agent team — a lead and its teammates, one session each — by naming a preset: \
+         \"team\": \"<id>\" (\"prompt\" optional, no skill). Never start one on your own \
+         initiative. Asked for a team without a name, pick the preset whose roles fit the job:\n",
+    );
+    for t in teams {
+        let about = if t.about.is_empty() {
+            String::new()
+        } else {
+            format!(" — {}", t.about)
+        };
+        out.push_str(&format!(
+            "- {}{about} (roles: {})\n",
+            t.id,
+            t.roles.join(", ")
+        ));
+    }
+    out
+}
+
 /// What `call_prompt` says about a keeper's own abilities over sessions;
 /// empty when it has none.
-pub fn abilities_text(k: &Keeper, home: &str) -> String {
+pub fn abilities_text(k: &Keeper, home: &str, teams: Option<&[TeamChoice]>) -> String {
     let mut out = String::new();
     let who = match k.tell.as_str() {
         "any" => Some("any session that is not a keeper"),
@@ -796,11 +831,12 @@ pub fn abilities_text(k: &Keeper, home: &str) -> String {
              ({{\"cwd\": \"<absolute folder>\", \"prompt\", \"name\", \"skill\"}}) and clash \
              starts it with your agent and model, never with more autonomy than auto. To have it \
              run a skill, name the skill in \"skill\" and put only its arguments in \"prompt\": \
-             a skill named inside the prompt may not run. With agent teams on, \
-             \"team\": \"<preset id>\" starts that team's lead instead (\"prompt\" optional, \
-             no skill).\n",
+             a skill named inside the prompt may not run.\n",
             starts_limit(k)
         ));
+        if let Some(teams) = teams {
+            out.push_str(&teams_text(teams));
+        }
     }
     if !out.is_empty() {
         out.push_str("A request clash refuses leaves <name>.refused.txt beside it saying why.\n");
@@ -1381,13 +1417,43 @@ mod tests {
     #[test]
     fn abilities_are_described_only_when_enabled() {
         let mut k = keeper();
-        assert_eq!(abilities_text(&k, "/h"), "");
+        assert_eq!(abilities_text(&k, "/h", None), "");
         k.tell = "callers".into();
-        let t = abilities_text(&k, "/h");
+        let t = abilities_text(&k, "/h", None);
         assert!(t.contains("/h/outbox/tell/<name>.json") && !t.contains("start/"));
         k.may_start = true;
         k.starts_per_day = 2;
-        let t = abilities_text(&k, "/h");
+        let t = abilities_text(&k, "/h", None);
         assert!(t.contains("at most 2 a day") && t.contains("refused.txt"));
+        assert!(!t.contains("team"), "teams are off: none is offered");
+    }
+
+    #[test]
+    fn a_keeper_that_may_start_sessions_is_told_the_teams_it_can_use() {
+        let teams = [
+            TeamChoice {
+                id: "review-board".into(),
+                about: "Reviewers for security, performance and tests.".into(),
+                roles: vec!["security".into(), "performance".into(), "tests".into()],
+            },
+            TeamChoice {
+                id: "spike".into(),
+                about: String::new(),
+                roles: vec!["explorer".into()],
+            },
+        ];
+        let mut k = keeper();
+        // Without the right to start sessions, a team is not its to start.
+        assert_eq!(abilities_text(&k, "/h", Some(&teams)), "");
+        k.may_start = true;
+        let t = abilities_text(&k, "/h", Some(&teams));
+        assert!(t.contains(
+            "- review-board — Reviewers for security, performance and tests. (roles: security, performance, tests)\n"
+        ));
+        assert!(t.contains("- spike (roles: explorer)\n"));
+        // Only when asked for.
+        assert!(t.contains("Never start one on your own initiative"));
+        let none = abilities_text(&k, "/h", Some(&[]));
+        assert!(none.contains("no team preset exists"));
     }
 }

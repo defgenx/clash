@@ -957,7 +957,8 @@ pub fn next_pending(calls: &[Call]) -> Option<&Call> {
 /// What the keeper is typed: one header line naming the call, where its
 /// charter and notebook are (with the charter's stamp, so an edit is
 /// noticed in a conversation that read the old one), what woke it, then
-/// what it is asked.
+/// what it is asked. `teams`: the team presets it may start; `None` while
+/// agent teams are off.
 pub fn call_prompt(
     k: &Keeper,
     home: &str,
@@ -965,6 +966,7 @@ pub fn call_prompt(
     call: &Call,
     way: &ReplyWay,
     when: &str,
+    teams: Option<&[crate::application::keeper_bus::TeamChoice]>,
 ) -> String {
     let skill = call_skill(k, call);
     // Claude Code runs a first line `/<skill> …` as that skill, the rest of
@@ -1042,7 +1044,9 @@ pub fn call_prompt(
             }
         ));
     }
-    out.push_str(&crate::application::keeper_bus::abilities_text(k, home));
+    out.push_str(&crate::application::keeper_bus::abilities_text(
+        k, home, teams,
+    ));
     if k.propose {
         out.push_str(&format!(
             "Work that needs code goes to a workflow item: write {home}/outbox/items/<name>.json \
@@ -2053,7 +2057,15 @@ mod tests {
             text: signal_text("Review what changed.", &ev),
             ..Default::default()
         };
-        let p = call_prompt(&k, "/k/ci", "abcd1234", &call, &ReplyWay::Nowhere, "09:00");
+        let p = call_prompt(
+            &k,
+            "/k/ci",
+            "abcd1234",
+            &call,
+            &ReplyWay::Nowhere,
+            "09:00",
+            None,
+        );
         assert!(p.starts_with("[clash keeper call · signal · 09:00]\nYou are CI keeper"));
         // Only a keeper at Auto or No checks is told nobody will answer.
         for (level, alone) in [
@@ -2066,7 +2078,15 @@ mod tests {
                 autonomy: level.into(),
                 ..k.clone()
             };
-            let p = call_prompt(&k, "/k/ci", "abcd1234", &call, &ReplyWay::Nowhere, "09:00");
+            let p = call_prompt(
+                &k,
+                "/k/ci",
+                "abcd1234",
+                &call,
+                &ReplyWay::Nowhere,
+                "09:00",
+                None,
+            );
             assert_eq!(
                 p.contains("Unattended: nobody is watching this call."),
                 alone,
@@ -2549,14 +2569,14 @@ mod tests {
             api: "repos/o/r/issues/4/comments".into(),
         };
         let way = reply_way(&call, Some(&route), "", &by);
-        let text = call_prompt(&k, "/k/ci", "1234", &call, &way, "Mon 09:00");
+        let text = call_prompt(&k, "/k/ci", "1234", &call, &way, "Mon 09:00", None);
         assert!(text.contains("/k/ci/outbox/c1.md — clash posts it to o/r#4"));
         assert!(text.contains("/k/ci/outbox/items/<name>.json"));
         let mine = ReplyWay::Yourself {
             to: "Slack channel ops".into(),
             skill: "slack-post".into(),
         };
-        let text = call_prompt(&k, "/k/ci", "1234", &call, &mine, "now");
+        let text = call_prompt(&k, "/k/ci", "1234", &call, &mine, "now", None);
         assert!(text.contains("post your answer yourself in Slack channel ops"));
         assert!(text.contains("through the slack-post skill"));
         assert!(text.contains("/k/ci/outbox/c1.md — clash records it and posts nothing"));
@@ -2567,6 +2587,7 @@ mod tests {
             &Call::default(),
             &ReplyWay::Nowhere,
             "now",
+            None,
         );
         assert!(!quiet.contains("Reply:"));
         assert_eq!(report_label("slack:C1"), "Slack C1");
@@ -2597,7 +2618,7 @@ mod tests {
         assert!(to.starts_with("a Slack direct message to the person this call is about"));
         assert!(to.contains("send it to me as a direct message instead"));
         assert_eq!(skill, "slack-post");
-        let text = call_prompt(&Keeper::default(), "/k", "1", &call, &way, "now");
+        let text = call_prompt(&Keeper::default(), "/k", "1", &call, &way, "now", None);
         assert!(text.contains("post your answer yourself in a Slack direct message to the person"));
         let me = reply_way(&call, None, "slack:@me", &own);
         assert!(
@@ -2634,19 +2655,19 @@ mod tests {
             text: "Depth: deep".into(),
             ..Default::default()
         };
-        let p = call_prompt(&k, "/k", "1", &woken, &ReplyWay::Nowhere, "now");
+        let p = call_prompt(&k, "/k", "1", &woken, &ReplyWay::Nowhere, "now", None);
         // Claude Code reads the first line as the skill's command.
         assert!(p.starts_with("/clash-pr-review\n[clash keeper call"), "{p}");
         assert!(p.contains("Skill: this call is a run of the clash-pr-review skill"));
         let yours = Call::default();
-        let p = call_prompt(&k, "/k", "1", &yours, &ReplyWay::Nowhere, "now");
+        let p = call_prompt(&k, "/k", "1", &yours, &ReplyWay::Nowhere, "now", None);
         assert!(p.starts_with("/acme:triage\n"));
         // Other agents have no such command: the line says it in words.
         let omp = Keeper {
             agent: "omp".into(),
             ..k.clone()
         };
-        let p = call_prompt(&omp, "/k", "1", &woken, &ReplyWay::Nowhere, "now");
+        let p = call_prompt(&omp, "/k", "1", &woken, &ReplyWay::Nowhere, "now", None);
         assert!(
             p.starts_with("[clash keeper call") && p.contains("run of the clash-pr-review skill")
         );
@@ -2926,7 +2947,7 @@ mod tests {
         };
         let way = reply_way(&call, Some(&route), "", &SlackBy::Webhook);
         assert_eq!(way, ReplyWay::Session { to: "api".into() });
-        let text = call_prompt(&k, "/k/ci", "1234", &call, &way, "now");
+        let text = call_prompt(&k, "/k/ci", "1234", &call, &way, "now", None);
         assert!(text.contains("/k/ci/outbox/c1.md — clash queues it into the session api"));
         assert!(text.contains("Caller: the session api"));
         assert!(text.contains("/k/ci/outbox/tell/<name>.json"));
@@ -2942,6 +2963,7 @@ mod tests {
             },
             &ReplyWay::Nowhere,
             "now",
+            None,
         );
         assert!(!plain.contains("Caller:") && !plain.contains("outbox/tell"));
     }

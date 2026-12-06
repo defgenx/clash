@@ -2925,7 +2925,15 @@ mod tests {
             ),
             workflow::discussion_prompt(&WorkflowMeta::default(), "s", "/w/p/s", &[], None, ""),
             workflow_share::share_prompt(None, "slack", "/tmp/x.md", "Auth", None),
-            keeper::call_prompt(&k, "/k", "abcd", &call, &keeper::ReplyWay::Nowhere, "09:00"),
+            keeper::call_prompt(
+                &k,
+                "/k",
+                "abcd",
+                &call,
+                &keeper::ReplyWay::Nowhere,
+                "09:00",
+                None,
+            ),
             keeper::call_prompt(
                 &Keeper {
                     skill: String::new(),
@@ -2936,6 +2944,7 @@ mod tests {
                 &call,
                 &keeper::ReplyWay::Nowhere,
                 "09:00",
+                None,
             ),
             keeper_bus::reply_text("CI", "done"),
             keeper_bus::tell_text("CI", "go"),

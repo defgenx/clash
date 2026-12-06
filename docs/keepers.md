@@ -7,7 +7,7 @@ failing, new review threads or decisions, a session erroring), when you
 call it, or — only if you give it such a wake — when something outside asks:
 a signed webhook, a `/keeper` comment on GitHub, a labelled Linear or Jira
 ticket, a message in Slack it checks for. Its answer goes back where the question came from.
-Once it has been idle for a while, clash stashes it again, so a
+A minute after its run is over, clash stashes it again, so a
 sleeping keeper costs nothing. The next call resumes the same conversation.
 
 A keeper is not a new kind of process. It is an ordinary session: it has a
@@ -23,6 +23,83 @@ keeper is the folder that says who it is, and the calls clash types into it.
 
 Keepers run in whichever clash drives them, the desktop app or the TUI (see
 [In the TUI](#in-the-tui)). You create and edit them in the desktop app.
+
+## Find your way
+
+**By what you want to do**
+
+| | Sections |
+|---|---|
+| Start | [Quick start](#quick-start) · [Using keepers](#using-keepers) (sidebar, overview, a keeper's page, presets, the editor) |
+| Set one up | [Autonomy](#autonomy) · [Reviews](#reviews) · [Agent and model](#agent-and-model) · [Charter and notebook](#charter-and-notebook) · [Wakes](#wakes) · [Skills](#skills) |
+| Know what it did | [Calls](#calls) · [What a run did](#what-a-run-did) · [Following a keeper](#following-a-keeper) · [Sleep](#sleep) |
+| Connect it | [From outside](#from-outside) (webhook, GitHub, notifications, trackers, Slack) · [Replies and the outbox](#replies-and-the-outbox) · [Keepers and workflows](#keepers-and-workflows) · [Sessions and keepers](#sessions-and-keepers) · [Proposed by a session](#proposed-by-a-session) |
+| Elsewhere | [In the TUI](#in-the-tui) · [On the phone](#on-the-phone) · [Command line](#command-line) |
+| Fix it | [When something does not happen](#when-something-does-not-happen) |
+| Look it up | [What clash enforces](#what-clash-enforces) · [Limits at a glance](#limits-at-a-glance) · [Files](#files) · [`keeper.json`](#keeperjson) · [Settings](#settings) · [Launching](#launching) · [Code map](#code-map) |
+
+**By question**
+
+| Question | Answer |
+|---|---|
+| What can wake a keeper? | [Wakes](#wakes); from outside clash, [From outside](#from-outside) |
+| How do I make it run a skill instead of a prompt? | [Skills](#skills) |
+| Where does its answer go? | [Replies and the outbox](#replies-and-the-outbox) |
+| How do I see what it did, and what needs me? | [What a run did](#what-a-run-did) |
+| How do I watch it work without opening its terminal? | [Following a keeper](#following-a-keeper) |
+| Why did it not wake, or why was a call skipped? | [When something does not happen](#when-something-does-not-happen) |
+| Why does it stop and wait for me? | [Autonomy](#autonomy) — it needs **Auto** to finish alone |
+| Can it approve, merge or post on its own? | [What clash enforces](#what-clash-enforces); reviews: [Reviews](#reviews) |
+| How does it review pull requests by itself? | [Reviews](#reviews), and the *Review requests* preset in [Using keepers](#using-keepers) |
+| How does it hear about GitHub without a webhook? | [GitHub notifications](#github-notifications) and [Slack](#slack) (*What the apps send you*) |
+| Can a session hand it work? Can it start sessions or a team? | [Sessions and keepers](#sessions-and-keepers) |
+| Can it create workflow items? | [Keepers and workflows](#keepers-and-workflows) |
+| When is it stashed, and what does that cost? | [Sleep](#sleep) |
+| How many calls, starts, proposals a day? | [Limits at a glance](#limits-at-a-glance) |
+| What is in its folder, and what may I edit? | [Files](#files), [`keeper.json`](#keeperjson), [The charter](#the-charter) |
+| Which setting does what? | [Settings](#settings) |
+| Can an agent create a keeper for me? | [Proposed by a session](#proposed-by-a-session) — it proposes, you create |
+| What works in the TUI and on the phone? | [In the TUI](#in-the-tui), [On the phone](#on-the-phone) |
+
+**Words**
+
+| Word | Means |
+|---|---|
+| **Keeper** | A session with a standing job: a folder (`keepers/<id>/`) holding who it is, and the calls clash types into it |
+| **Charter** | `charter.md`: who it is, how it does its job, what it may and may never do. Named in every call |
+| **Notebook** | `notebook.md`: its own memory between calls |
+| **Wake** | One thing that raises calls: a time, an interval, a clash signal, a session event, or something outside. A keeper has up to 16 |
+| **Signal** | Something clash itself notices: a hand-back, CI failing, new threads, new decisions, a session erroring |
+| **Call** | One request to the keeper, raised by a wake, by you, or by a session: a line in `calls.json`, `pending` → `sent` (or `skipped` / `missed`) |
+| **Run** | What a delivered call led to, read back from the keeper's transcript: steps, plan, files, answer, how it ended |
+| **Result** | One thing a run acted on (a PR, an issue, a session it started…) and how it went: `ok`, `attention`, `failed`, `working` |
+| **Outcome** | A run reduced to its results and one line (`reviewed 3 PRs · 1 needs you`) |
+| **Report** | `outbox/report/<call id>.json`: the keeper's own account of a run, merged with what its commands show |
+| **Needs you** | Results that are `attention` or `failed` and not yet a day old |
+| **Outbox** | The keeper's folder for what clash does on its behalf: replies, reports, proposed items, messages to sessions, sessions to start |
+| **Route** | Where clash posts a call's reply. Kept outside the keeper's folder |
+| **Autonomy** | How freely it works: Look only, Ask first, Edit files, Auto, No checks |
+| **Unattended** | At Auto and above: every call says nobody is watching, so it asks nothing |
+| **Stash / sleep** | Its session is stopped and kept resumable; the next call resumes the same conversation |
+| **Baseline** | The first time clash sees something (a poll, an item, a session): recorded, never a call |
+| **Hop** | One keeper passing a request to another; refused past 3 |
+| **Driver** | The one clash process that wakes keepers (the first to take the lock) |
+
+## Quick start
+
+1. **Turn keepers on**: Settings → Keepers → *Use keepers*.
+2. **＋** in the sidebar's KEEPERS section, pick a preset (*Morning brief* is
+   the gentlest: one call a weekday, it only reads).
+3. In the editor, set **Works in** to the folder holding the repositories it
+   looks at, check the sentence at the top says what you want, **Create**.
+4. On its page, **▶ Call…** with an empty text: it runs once, now, as its
+   charter says. Watch the run panel under **Activity**.
+5. Read what it did in **Calls and what they did**. Adjust its wakes and
+   outputs under **Setup**, its charter under **Charter & notebook**.
+
+A keeper that must finish a job alone (a review, a fix) needs **Auto**, and a
+reviewing one needs *May post pull-request reviews*. Everything outside clash
+it talks to is set once in Settings → Connections, not on the keeper.
 
 ## Using keepers
 
@@ -223,6 +300,8 @@ request says to keep local still posts nothing.
 The default is **Auto** on Claude Code and **Ask first** on the others, which
 have no auto mode. A keeper that must ask leaves its session at a prompt,
 shown as "waiting for you" on its row and in the inbox's blocked band.
+A `keeper.json` naming `permission` instead of `autonomy` is read too (`plan`
+→ Look only, `edits` → Edit files, anything else → Ask first).
 Whatever the level, a keeper approves no step of a clash workflow (see [What
 clash enforces](#what-clash-enforces)); a pull-request review is posted only
 with [*May post pull-request reviews*](#reviews).
@@ -251,8 +330,7 @@ that ran it (*run by the clash keeper **Review requests** for @you*).
 template decides each PR's depth from what the change does — size, a `!`
 title, a risky area in its files or diff, or not being able to tell — and
 names the signal in its report; a standard review that finds the change
-reaching into a risky area continues as deep and says so. Keepers written before this field read their
-old `permission` (`plan` → Look only, `edits` → Edit files, else Ask first).
+reaching into a risky area continues as deep and says so.
 
 ## Agent and model
 
@@ -377,16 +455,29 @@ names it anyway.
 ## Calls
 
 A call is one line in `calls.json`. It records when it was raised, by what
-(`schedule`, `signal` or `you`), why (`every hour`, `CI failing on Auth
-refactor`), what it asks, and a state:
+(its `source`, below), why (`every hour`, `CI failing on Auth refactor`), what
+it asks, and a state:
+
+| Source | Raised by |
+|---|---|
+| `schedule` | an *At a time* or *Every…* wake |
+| `signal` | a *When clash sees…* wake |
+| `hook` | a *When a session…* wake |
+| `you` | **▶ Call…**, **↻ Run again**, the TUI's `c`, the phone, or `clash keeper call` typed in a terminal of yours |
+| `session` / `keeper` | `clash keeper call` from a clash session or from another keeper |
+| `webhook` / `github` / `linear` / `jira` | that outside wake (`github` covers comments and notifications) |
+| `slack` | a Slack check |
+
 
 - `pending`: waiting to be delivered.
 - `sent`: typed into the keeper's terminal.
-- `skipped`: not delivered, for the reason in its note: paused, the day's
-  calls used up, the agent binary missing, cancelled.
+- `skipped`: not delivered, for the reason in its note — see [When something
+  does not happen](#when-something-does-not-happen) for each one.
 - `missed`: a scheduled time that passed while clash wasn't running.
 
-The newest 200 calls are kept, and a pending call is never dropped.
+The newest 200 calls are kept, and a pending call is never dropped. A call's
+text is at most 4000 characters. An empty call from you is sent as *run now,
+as your charter says*.
 
 Delivery reuses the follow-up queue's rules (`application::prompt_queue`):
 
@@ -512,6 +603,9 @@ cache in `infrastructure::activity`). A run carries:
 - **its plan** (TodoWrite, or the Task tools), the **files it changed**, the
   **sessions it asked clash to start**, and **its answer** (its last words).
 
+clash reads a keeper's newest 12 runs; an older call shows what it reported
+(its outcome) without its steps.
+
 Each delivered call is paired with the run it started (`match_calls`). A
 prompt naming its call pairs by that id (the `outbox/report/<call id>.json`
 path every call asks for), however close two calls were. Otherwise it is the
@@ -622,8 +716,8 @@ refused if keepers or `keepers.webhooks` are off, or the keeper has no enabled
 webhook wake (`404`),
 or if its delivery id — or, without one, its signature — was already seen
 (`409`). Otherwise the answer is `202`. Bodies are capped at 64 KB like every
-request the server takes. The reply goes where the keeper's **Answers go to** says
-setting, since a webhook has nowhere to answer.
+request the server takes. The reply goes where the keeper's **Answers go to**
+says, since a webhook has nowhere to answer.
 
 ### GitHub
 
@@ -686,7 +780,7 @@ everything else follows the existing Slack settings:
 
 - `chat.slack.via = agent` (the default): the keeper posts its
   Slack replies itself, through `chat.slack.skill` when one is named.
-- `chat.slack.via = clash`: a reply to the keeper's **Replies go
+- `chat.slack.via = clash`: a reply to the keeper's **Answers go
   to** channel goes through the outbox to `chat.slack.webhook` instead
   (a webhook posts to its own channel). Answers to the messages a Slack check
   finds are always the keeper's own, in their threads.
@@ -750,7 +844,7 @@ marker and comments from bots, so a keeper never answers itself.
   *This step* zone) asks a keeper about the item or makes it watch the item's
   hand-backs, CI, threads and decisions. Asking sends a call that names the
   item, its stage and its folder.
-- **Propose items.** A keeper with **May propose workflow items** is told it
+- **Propose items.** A keeper with **Can suggest work** (`propose`) is told it
   can file one by writing `outbox/items/<name>.json`:
 
   ```json
@@ -765,8 +859,9 @@ marker and comments from bots, so a keeper never answers itself.
 ## Sessions and keepers
 
 A keeper is not only a schedule. Other sessions can hand it work, what they
-do can wake it, and it can act on them — always within limits you set on its
-page under **Sessions**, and never approving a workflow step.
+do can wake it, and it can act on them — always within limits you set in its
+editor under **Working with other sessions**, and never approving a workflow
+step.
 
 ### Sessions call keepers
 
@@ -840,12 +935,21 @@ Two outputs, both off by default:
   sidebar (and on its page) instead of UNASSIGNED. The capped autonomy and the
   model are re-applied at every resume (a restart, a reload), since a resume
   keeps none of the first launch's flags; a keeper since removed leaves its
-  sessions to resume in the agent's default mode. While `teams.enabled` is on, a
-  request may name a [team preset](teams.md) instead (`"team": "<id>"`, no
-  `skill`): clash starts that team's Claude Code lead in `cwd`, its optional
-  `prompt` replacing the preset's first prompt, at the same capped autonomy
-  and on the roles' own models — counted like any start. A session a keeper
-  starts without naming a team never runs with agent teams.
+  sessions to resume in the agent's default mode.
+
+  **Teams, only when asked.** While `teams.enabled` is on, a request may name
+  a [team preset](teams.md) instead (`"team": "<id>"`, no `skill`): clash
+  starts that team's Claude Code lead in `cwd`, its optional `prompt`
+  replacing the preset's first prompt, at the same capped autonomy and on the
+  roles' own models — counted like any start. Every call lists the presets
+  that exist (id, what each is for, its roles) and tells the keeper to start
+  one **only when its charter or the call asks for a team**, never on its own
+  initiative — a team costs a session per role. Asked for a team without a
+  name, it picks the preset whose roles fit. So a team is something you ask
+  for: in the call (*review this with the review board*), or as a line in the
+  charter. With teams off, or without *May start sessions*, a call says
+  nothing about teams. A session a keeper starts without naming a team never
+  runs with agent teams.
 
 A request clash refuses leaves `<name>.refused.txt` beside it saying why
 (removed after a day). The page's wiring shows both, with today's counts.
@@ -946,7 +1050,7 @@ The charter is advice to the agent. These are rules clash itself enforces:
 - **Sessions reach a keeper only as allowed**: its **Who else may call it** setting, at
   most 3 hops between keepers, callers named from clash's registry, never
   from what the caller claims. A keeper types into a session only as **May
-  tell** allows, through the prompt queue, and starts at most its daily
+  message** allows, through the prompt queue, and starts at most its daily
   number of sessions, never freer than Auto.
 - **One clash drives keepers.** The first process to take the lock on
   `<clash data>/keepers/.owner` ticks, polls and listens. A second instance
@@ -1002,8 +1106,67 @@ the keeper can write its own folder, and these say where clash posts and who
 called.
 
 `<clash data>` is `~/.claude/clash`. The id is the folder name, a slug of the
-name, and never changes. `keeper.json` is read leniently: a wake kind or
-signal written by a newer clash reads as unknown and never fires.
+name, and never changes.
+
+What is yours to edit by hand: `charter.md` and `notebook.md` (the page edits
+them in place). `keeper.json` is written by the editor, which checks every
+value; a hand edit is read at the next refresh, and a value the rules refuse
+is refused at the next save. Leave the rest to clash.
+
+### `keeper.json`
+
+Read leniently: a missing field takes its default, and a wake kind or signal
+written by a newer clash reads as unknown and never fires.
+
+| Field | Default | Means |
+|---|---|---|
+| `id` | — | The folder name; never changes |
+| `name` | — | Shown everywhere |
+| `about` | charter's first line | One line saying what it is for (at most 200 characters) |
+| `job` | empty | *How it does its job*: markdown steps written into the charter (at most 4000 characters) |
+| `agent` | `claude` | `claude` \| `omp` \| `hermes` |
+| `cwd` | — | The folder its session starts in |
+| `model` | the agent's default | See [Agent and model](#agent-and-model) |
+| `autonomy` | `ask` | `look` \| `ask` \| `edits` \| `auto` \| `full` — see [Autonomy](#autonomy) |
+| `paused` | `false` | Its wakes raise nothing; your own calls still go through |
+| `dailyCalls` | `0` = `keepers.daily_calls` | Calls its wakes get a day |
+| `wakes` | `[]` | Up to 16, below |
+| `report` | empty = nowhere | *Answers go to*: `slack:<channel>`, `slack:@me`, `slack:@owner`, `chat` (the chat webhook) |
+| `skill` | empty | The skill calls no wake raised run (`name` or `plugin:name`) |
+| `propose` | `false` | *Can suggest work*: may file draft workflow items |
+| `accepts` | `[]` = nobody | *Who else may call it*: `sessions`, `workflow`, `keepers` |
+| `tell` | empty = none | *May message*: `callers` \| `any` |
+| `mayStart` | `false` | *May start sessions* |
+| `startsPerDay` | `0` = 3 | 1–20 |
+| `mayReview` | `false` | *May post pull-request reviews* (Claude Code) |
+| `sessionId` | — | clash-only: its session, minted on the first wake |
+| `createdAt` | — | clash-only, epoch millis |
+
+A wake is `{ "id", "on": { "kind": … }, "prompt", "skill", "enabled" }`
+(`prompt` at most 4000 characters; `enabled` defaults to true). Its `on`:
+
+```json
+{ "kind": "daily", "at": "09:00", "days": ["mon", "tue", "wed", "thu", "fri"] }
+{ "kind": "every", "minutes": 120 }
+{ "kind": "signal", "signal": "ci-failing", "project": "", "item": "app/auth-refactor" }
+{ "kind": "hook", "event": "tool-failed", "cwd": "/Users/me/work", "tool": "Bash" }
+{ "kind": "webhook" }
+{ "kind": "github", "repos": ["acme/api"], "from": ["teammate"] }
+{ "kind": "github-notifications", "reasons": ["review_requested"], "repos": [] }
+{ "kind": "tracker", "tracker": "linear", "label": "keeper" }
+{ "kind": "slack", "channels": ["team-ci"], "from": [], "apps": ["github", "linear"], "every": 30 }
+```
+
+| Kind | Values |
+|---|---|
+| `daily` | `at` `HH:MM` local; `days` of `mon`…`sun`, empty = every day |
+| `every` | `minutes` 5–1440 |
+| `signal` | `signal`: `handback` \| `ci-failing` \| `new-threads` \| `new-decisions` \| `session-errored`; `project` empty = any; `item` `<project>/<slug>` = that item only |
+| `hook` | `event`: `stop` \| `tool-failed` \| `permission` \| `session-end` \| `session-start`; `cwd` an absolute folder, empty = anywhere; `tool` only with `tool-failed` |
+| `github` | `repos` `owner/repo`; `from` GitHub logins, empty = only you |
+| `github-notifications` | `reasons` from GitHub's own (`review_requested`, `mention`, `team_mention`, `assign`, `author`, `comment`, `ci_activity`, `state_change`, `approval_requested`, `subscribed`, `manual`, `invitation`, `security_alert`…), empty = any; `repos` empty = any |
+| `tracker` | `tracker`: `linear` \| `jira`; `label` |
+| `slack` | `every` 10, 15, 30, 60, 120 or 240 (0 reads as 30); `channels` empty = anywhere it can search; `from` empty = anyone (not enforced by clash); `apps` of `github`, `linear`, `jira` |
 
 ## Settings
 
@@ -1024,6 +1187,131 @@ a keeper has no connection settings of its own. Its editor lists the
 connections its wakes and answers need (GitHub for a GitHub wake, the tracker
 for a label wake, the remote page for a webhook, Slack for a Slack wake or
 destination), each with its state and a button that opens its card.
+
+## Command line
+
+Three commands, usable from any terminal and by any agent session
+(`CLASH_BIN` names the clash that started the session):
+
+| Command | Does |
+|---|---|
+| `clash keeper list [--json]` | Every keeper: id, name, *(paused)*, what it is for |
+| `clash keeper call <id> <text…> [--from "<who>"]` | Raises a call. From a clash session the reply comes back into that session as a follow-up; from your own terminal the call is yours. Exits 1 with the reason when the keeper refuses it (not one it takes calls from, paused, the day's calls used up, past 3 hops). Says so when keepers are off: the call then waits |
+| `clash keeper propose <draft.json \| ->` | Files a proposal for you to review and create in the desktop app — see [Proposed by a session](#proposed-by-a-session) |
+
+Everything else — creating, editing, pausing, removing — is the desktop app
+(pause and call also in the TUI and on the phone). `clash connections
+[--test]` lists what keepers reach outside clash and whether each works.
+
+## When something does not happen
+
+Start with the call: every wake that fired left a line in **Calls and what
+they did**, and a call that was not delivered says why. No line at all means
+the wake itself did not fire.
+
+**Nothing wakes at all**
+
+- Keepers are off (`keepers.enabled`). The overview's pill says *Off*.
+- Another clash drives them. The first process to start owns the keepers; a
+  second one (a TUI beside the desktop app, a second window) lists them and
+  wakes nothing — see [What clash enforces](#what-clash-enforces).
+- The TUI is showing a session inline (`a`): keeper work waits until you
+  detach.
+- The keeper is paused: its wakes raise nothing, only your own calls go
+  through.
+
+**A wake did not fire**
+
+| Wake | Check |
+|---|---|
+| At a time, Every… | A wake just added, switched back on or rescheduled counts from that moment. A time that passed more than 30 minutes ago (clash closed, the Mac asleep) is recorded as `missed`, not delivered late |
+| When clash sees… | The first time clash sees an item or a session is a baseline. Workflow signals exist only while the desktop app drives keepers. `ci-failing` and `new-threads` follow the PR poll |
+| When a session… | Claude Code sessions only, never a keeper's own. At most once per session every 5 minutes; an event older than 10 minutes is ignored |
+| GitHub, notifications, tracker | The first poll is a baseline. Polls run every `keepers.poll_every` minutes. `gh` must be signed in, the tracker's credentials set (Settings → Connections, or `clash connections --test`). A `/keeper` comment from someone not in **from** is recorded as skipped; a notification whose reason or repository the wake does not list is ignored |
+| Webhook | `404`: keepers or `keepers.webhooks` are off, or the keeper has no enabled webhook wake. `401`: the signature does not match the secret. `409`: that delivery was already taken. No answer at all: the remote server is off or not reachable from the sender |
+| Slack | The call is raised on time, but the keeper reads Slack with its own tools: without a Slack MCP or Claude in Chrome in its session it finds nothing, and says so in its answer |
+
+**A call is `skipped`** — its note says why:
+
+| Note | Means |
+|---|---|
+| `paused` | The keeper was paused when a wake or a session called it |
+| `today's N calls are used up` | Its daily limit (*At most* in the editor, else `keepers.daily_calls`). Your own calls are never counted or held back |
+| `cancelled` | You dropped it (✕, or the TUI's `x`) |
+| `claude not found (…)` and the like | The agent's binary is not installed or not on the PATH clash sees |
+| `… is not a folder` | Its **Works in** folder is gone |
+| `not delivered: …` | Writing to its terminal failed |
+| a sender's name | An outside request from someone the wake does not accept |
+
+**A call stays *waiting to be delivered***
+
+- The keeper is still working on the previous call: calls go one at a time.
+- Its session waits on a tool approval (*waiting for you*): clash never types
+  into that. Answer it in its terminal, or raise its autonomy.
+- You have follow-ups queued for its session: they go first.
+- Its conversation is running outside this clash (resumed in a terminal):
+  its calls wait rather than start a second agent on it.
+
+**It was delivered, but…**
+
+| You see | Why |
+|---|---|
+| *no run seen for it* | The agent never started on it, the run is older than the newest 12 clash reads, or the keeper runs on Hermes, which keeps no transcript |
+| It stops and waits for you | Below **Auto** it asks before changes or commands — see [Autonomy](#autonomy) |
+| A review stops before posting | *May post pull-request reviews* is off (or the keeper is not on Claude Code) — see [Reviews](#reviews) |
+| *failed: You've hit your 5-hour limit* | The agent could not go on; **↻ Run again** raises the same call once it can |
+| Its reply was not posted | The call's row says why, and the file is in `outbox/failed/`. No *Answers go to* means there was nowhere to post. A direct message on Slack needs `chat.slack.via = agent` |
+| A session it asked for did not start | `outbox/start/<name>.refused.txt` says why: it may not start sessions, the day's starts are used up, the folder is not absolute, the team preset does not exist |
+| A session's `clash keeper call` was refused | The command prints why: the keeper takes no calls from sessions (**Who else may call it**), it is paused or out of calls, or the request passed through 3 keepers already |
+| The charter ignores a setting you changed | You edited the charter, so clash no longer rewrites it — see [The charter](#the-charter) |
+
+**Sleep**
+
+- *It is stashed right after it finishes*: that is `keepers.stash_when_done`.
+  Its next call resumes the same conversation.
+- *It never sleeps*: a terminal is open on it, a call or a follow-up is
+  waiting, or `keepers.sleep_after` is 0.
+
+**Where is its session?** Never under UNASSIGNED: **Open session** on its
+page or its row's menu, and in the *Keepers* workspace
+(`keepers.workspace`).
+
+When none of this explains it, `clash.log` (`~/Library/Application
+Support/clash/` on macOS) has a `keeper <id>: …` line for every wake that
+failed, every poll that failed and every stash.
+
+## Limits at a glance
+
+| What | Limit |
+|---|---|
+| Wakes per keeper | 16 |
+| A wake's prompt, a call's text | 4000 characters |
+| *How it does its job* | 4000 characters |
+| *What it is for* | 200 characters |
+| Calls a day from its wakes | `keepers.daily_calls` (24), or the keeper's own; your calls are not counted |
+| Calls kept | newest 200; a pending one is never dropped |
+| Every… | 5–1440 minutes |
+| Slack check | every 10, 15, 30, 60, 120 or 240 minutes |
+| A missed time | more than 30 minutes late |
+| GitHub and tracker polls | every `keepers.poll_every` minutes (5; 1–60) |
+| Hook wake | once per session per 5 minutes; events older than 10 minutes ignored |
+| What an outside request carries | 8 KB |
+| Webhook body | 64 KB |
+| A reply (`outbox/<call>.md`) | 256 KB; taken once unchanged for 2 seconds |
+| Replies kept | newest 50 sent, newest 50 failed |
+| A report | 64 KB, 40 results, 4 links a result; newest 80 kept |
+| Runs read | newest 12, from a transcript's last 2 MB; 80 steps a run |
+| Outcomes kept in a view | newest 30 |
+| A result needs you | for a day |
+| Sessions it may start | 1–20 a day (3), never freer than Auto |
+| Started sessions remembered | newest 100 |
+| A message to a session | 16 KB |
+| *Its callers* | sessions that called it in the last day |
+| Keeper-to-keeper | 3 hops |
+| Proposed workflow items | 5 a day |
+| Proposals waiting (keepers and teams) | 12 |
+| Stash | a minute after its run is over (`keepers.stash_when_done`), else after `keepers.sleep_after` idle minutes |
+| A page of calls or started sessions | `keepers.page_size` rows (20; 5–100) |
 
 ## Code map
 
