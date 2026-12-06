@@ -29,7 +29,7 @@ pub(crate) fn accept_hook(
     const NOT_FOUND: (u16, &str) = (404, "no such webhook");
     let state = app.state::<GuiState>();
     let cfg = state.config.get();
-    if !cfg.keepers.enabled || !store::valid_id(id) {
+    if !cfg.keepers.enabled || !cfg.keepers.webhooks || !store::valid_id(id) {
         return Err(NOT_FOUND);
     }
     let root = store::root();

@@ -585,6 +585,15 @@ pub const PROPS: &[Prop] = &[
          same conversation. 0 keeps keepers running.",
     ),
     Prop::new(
+        "keepers.webhooks",
+        Kind::Bool,
+        Val::Bool(false),
+        "Accept keeper webhooks: a signed POST to /api/keepers/<id>/hook on the remote server \
+         wakes a keeper that has a webhook wake. Off: that route refuses every request and the \
+         editor offers no webhook wake. The sender must reach the remote server, so it needs \
+         remote.enabled and a public address.",
+    ),
+    Prop::new(
         "keepers.workspace",
         Kind::Bool,
         Val::Bool(true),

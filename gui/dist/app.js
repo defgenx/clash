@@ -8442,6 +8442,7 @@ function syncKeeperSettingsUi() {
   if (!s) return;
   $("set-keepers-enabled").checked = !!s.enabled;
   $("set-keepers-workspace").checked = !!s.workspace;
+  $("set-keepers-webhooks").checked = !!s.webhooks;
   const fill = (sel, values, current, fmt) => {
     const all = values.includes(current) ? values : [...values, current].sort((a, b) => a - b);
     const sig = all.join(",");
@@ -8460,6 +8461,7 @@ function syncKeeperSettingsUi() {
 }
 $("set-keepers-enabled").addEventListener("change", () => setKeeperSettings({ enabled: $("set-keepers-enabled").checked }));
 $("set-keepers-workspace").addEventListener("change", () => setKeeperSettings({ workspace: $("set-keepers-workspace").checked }));
+$("set-keepers-webhooks").addEventListener("change", () => setKeeperSettings({ webhooks: $("set-keepers-webhooks").checked }));
 $("set-keepers-daily").addEventListener("change", () => setKeeperSettings({ dailyCalls: Number($("set-keepers-daily").value) }));
 $("set-keepers-sleep").addEventListener("change", () => setKeeperSettings({ sleepAfter: Number($("set-keepers-sleep").value) }));
 $("set-keepers-open").onclick = () => {
@@ -8528,7 +8530,7 @@ function renderKeeperTab(el, id) {
   el.appendChild(el._runBox);
   paintKeeperRun(el, view);
   el.appendChild(keeperWiringEl(view, card, settings, proposals));
-  if (card.hasWebhook) el.appendChild(keeperHookRow(card, settings));
+  if (card.hasWebhook && settings.webhooks) el.appendChild(keeperHookRow(card, settings));
   if ((view.keeper.accepts || []).length) el.appendChild(keeperCliRow(card));
   el.appendChild(keeperTimelineEl(view, now));
   const cols = keeperEl("div", "keeper-cols");
@@ -10051,7 +10053,8 @@ function wakeEditor(d, remove, repaint, settings = {}, skills = {}) {
   const row = keeperEl("div", "keeper-wake-edit");
   const line = keeperEl("div", "keeper-wake-line");
   const kind = document.createElement("select");
-  for (const k of KEEPER_KINDS) kind.add(new Option(k.label, k.id, false, k.id === d.kind));
+  // A webhook wake is offered only while keeper webhooks are on; a stored one stays listed.
+  for (const k of KEEPER_KINDS) if (k.id !== "webhook" || settings.webhooks || d.kind === "webhook") kind.add(new Option(k.label, k.id, false, k.id === d.kind));
   kind.onchange = () => {
     d.kind = kind.value;
     repaint();
@@ -10221,7 +10224,17 @@ function wakeEditor(d, remove, repaint, settings = {}, skills = {}) {
       "Only sessions working under this folder"
     );
   } else {
-    line.appendChild(keeperEl("span", "hint", settings.remoteOn ? "a signed POST to its address — on its page once saved" : "needs the remote page on (Settings › Remote access) to be reachable"));
+    line.appendChild(
+      keeperEl(
+        "span",
+        "hint",
+        !settings.webhooks
+          ? "never fires: keeper webhooks are off (Settings › Keepers)"
+          : settings.remoteOn
+            ? "a signed POST to its address — on its page once saved"
+            : "needs the remote page on (Settings › Remote access) to be reachable"
+      )
+    );
   }
   const on = keeperEl("label", "keeper-switch mini");
   on.title = "On / off";

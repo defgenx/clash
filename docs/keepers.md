@@ -283,7 +283,7 @@ permission prompt.
 | Every… | every N minutes (5–1440), counted from the last call in real time (a clock change does not stretch or shrink it) | Catches up once, never in a burst. |
 | When clash sees… | one of the signals below, on any project, one workflow project or one workflow item | The event's facts are appended to the wake's prompt. |
 | When a session… | another session finishes a turn, has a tool fail, asks for permission, ends or starts, optionally under a folder | See [Hook wakes](#hook-wakes). Claude Code sessions only. |
-| A webhook | a signed `POST` to its address | See [Webhook](#webhook). |
+| A webhook | a signed `POST` to its address, while `keepers.webhooks` is on | See [Webhook](#webhook). |
 | GitHub | a `/keeper <id> …` comment on a watched repository | See [GitHub](#github). |
 | A GitHub notification | a new or updated thread in your GitHub notifications, for the reasons and repositories picked | See [GitHub notifications](#github-notifications). |
 | A ticket | a Linear or Jira issue newly carrying a label | See [Linear and Jira](#linear-and-jira). |
@@ -561,9 +561,17 @@ comments, notifications and issues that were already there never fire.
 
 ### Webhook
 
+Webhooks are off unless you turn on `keepers.webhooks` (Settings → Keepers →
+**Accept keeper webhooks**). While it is off, the route refuses every request
+and the editor offers no webhook wake. A stored webhook wake stays listed and
+says it never fires. The other outside wakes need none of this: GitHub
+comments and notifications, tracker labels and Slack checks are polled from
+this machine and expose nothing.
+
 A keeper with a webhook wake has an address on the [remote
 server](remote.md), so `remote.enabled` must be on and the address must be
-reachable from the sender (`remote.public_url` or `remote.tunnel`):
+reachable from the sender (`remote.public_url` or `remote.tunnel`). The sender
+also has to be set up to call it, such as a repository webhook on GitHub:
 
 ```
 POST <remote origin>/api/keepers/<id>/hook
@@ -578,7 +586,8 @@ so a repository webhook can point straight at the address with the same
 secret.
 
 A request is refused unless its signature matches (`401`). It is also
-refused if keepers are off or the keeper has no enabled webhook wake (`404`),
+refused if keepers or `keepers.webhooks` are off, or the keeper has no enabled
+webhook wake (`404`),
 or if its delivery id — or, without one, its signature — was already seen
 (`409`). Otherwise the answer is `202`. Bodies are capped at 64 KB like every
 request the server takes. The reply goes where the keeper's **Answers go to** says
@@ -957,6 +966,7 @@ signal written by a newer clash reads as unknown and never fires.
 | `keepers.daily_calls` | `24` | Calls a keeper gets a day unless it has its own limit |
 | `keepers.sleep_after` | `20` | Idle minutes before a keeper is stashed; 0 = never |
 | `keepers.workspace` | `true` | Desktop: keepers' sessions and the sessions they start live in a *Keepers* workspace |
+| `keepers.webhooks` | `false` | Desktop: accept signed webhook requests on the remote server (see [Webhook](#webhook)) |
 
 Slack follows `chat.slack.via`, `chat.slack.skill` and
 `chat.slack.webhook` (see [Slack](#slack)), set in Settings → Connections;

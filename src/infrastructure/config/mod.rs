@@ -324,6 +324,7 @@ pub struct Keepers {
     pub daily_calls: u32,
     pub sleep_after: u32,
     pub workspace: bool,
+    pub webhooks: bool,
 }
 
 impl Default for Keepers {
@@ -333,6 +334,7 @@ impl Default for Keepers {
             daily_calls: default_int("keepers.daily_calls") as u32,
             sleep_after: default_int("keepers.sleep_after") as u32,
             workspace: default_bool("keepers.workspace"),
+            webhooks: default_bool("keepers.webhooks"),
         }
     }
 }

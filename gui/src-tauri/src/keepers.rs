@@ -205,6 +205,8 @@ pub(crate) struct KeeperSettingsView {
     trackers: Vec<String>,
     /// Whether the remote server is on (a webhook needs it).
     remote_on: bool,
+    /// `keepers.webhooks`: the webhook route answers at all.
+    webhooks: bool,
 }
 
 fn settings_view(state: &GuiState) -> KeeperSettingsView {
@@ -239,6 +241,7 @@ fn settings_view(state: &GuiState) -> KeeperSettingsView {
         chat_webhook_set: set(&c.slack.webhook) || set(&c.discord.webhook),
         trackers,
         remote_on: cfg.remote.enabled,
+        webhooks: k.webhooks,
     }
 }
 
@@ -544,6 +547,7 @@ pub(crate) fn set_keeper_settings(
     daily_calls: Option<u32>,
     sleep_after: Option<u32>,
     workspace: Option<bool>,
+    webhooks: Option<bool>,
 ) -> Result<KeeperSettingsView, String> {
     let mut sets: Vec<(&str, serde_json::Value)> = Vec::new();
     if let Some(v) = enabled {
@@ -557,6 +561,9 @@ pub(crate) fn set_keeper_settings(
     }
     if let Some(v) = workspace {
         sets.push(("keepers.workspace", serde_json::Value::Bool(v)));
+    }
+    if let Some(v) = webhooks {
+        sets.push(("keepers.webhooks", serde_json::Value::Bool(v)));
     }
     if !sets.is_empty() {
         state.config.set_json(&sets).map_err(|e| e.to_string())?;

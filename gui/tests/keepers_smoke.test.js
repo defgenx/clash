@@ -21,6 +21,7 @@ const SETTINGS = {
   chatWebhookSet: true,
   trackers: ["linear"],
   remoteOn: true,
+  webhooks: true,
 };
 const HARNESS = [
   {
@@ -37,13 +38,14 @@ const HARNESS = [
   { agent: "hermes", label: "Hermes", installed: false, defaultAutonomy: "ask", models: [], autonomy: [{ level: "ask", label: "Ask first", detail: "", native: "its default", exact: true }] },
 ];
 
-function sandboxFor(views, calls) {
+function sandboxFor(views, calls, settingsPatch = {}) {
+  const settings = { ...SETTINGS, ...settingsPatch };
   const win = {};
   vm.runInNewContext(fs.readFileSync(path.join(__dirname, "..", "dist", "status-info.js"), "utf8"), { window: win });
   vm.runInNewContext(MODEL, { window: win });
   const el = (tag) => {
     const e = stubEl(tag);
-    e.add = () => {};
+    e.add = (o) => (e.options = [...(e.options || []), o]);
     return e;
   };
   const sandbox = {
@@ -52,7 +54,7 @@ function sandboxFor(views, calls) {
       sessions: [{ id: "s1", keeper: "ci", status: "Waiting", is_running: true }],
       open: new Map(),
       keeperViews: views,
-      keeperSettings: SETTINGS,
+      keeperSettings: settings,
       workflows: [{ project: "keepers", slug: "fix", meta: { title: "Fix it", status: "draft", proposedBy: "keeper:ci" } }],
       keepersOpen: true,
       activeTab: null,
@@ -100,7 +102,7 @@ function sandboxFor(views, calls) {
     invoke: async (cmd, args) => {
       calls.push([cmd, args]);
       if (cmd === "list_keepers") return views;
-      if (cmd === "get_keeper_settings") return SETTINGS;
+      if (cmd === "get_keeper_settings") return settings;
       if (cmd === "keeper_harness_options") return HARNESS;
       if (cmd === "keeper_hook_info") return { url: "https://x/api/keepers/ci/hook", hasSecret: true };
       if (cmd === "read_keeper_file") return "# CI\n\nwatch CI";
@@ -216,6 +218,9 @@ test("a keeper's page renders its hero, wiring, timeline, calls, files and propo
     assert.ok(t.includes(want), want);
   assert.ok(t.some((x) => x.startsWith("suggests work · 1 draft")));
   assert.ok(calls.some(([c, a]) => c === "read_keeper_file" && a.file === "charter.md"), "the charter is read inline");
+  const off = stubEl();
+  sandboxFor([view], [], { webhooks: false }).renderKeeperTab(off, "ci");
+  assert.ok(!texts(off).includes("Copy address"), "no webhook address while keeper webhooks are off");
   const gone = stubEl();
   sb.renderKeeperTab(gone, "nope");
   assert.ok(texts(gone).includes("This keeper no longer exists."));
@@ -463,4 +468,17 @@ test("a proposed keeper waits in the sidebar, opens its editor pre-filled, and i
   await sb.declineProposal(proposal);
   assert.equal(calls.filter(([c]) => c === "remove_proposal").length, removals);
   await sb.reviewProposal("gone");
+});
+
+test("a webhook wake is offered only while keeper webhooks are on", () => {
+  const kinds = (settings, wake) => {
+    const sb = sandboxFor([view], []);
+    const row = sb.wakeEditor(sb.wakeDraft(wake), null, () => {}, settings);
+    const select = descendants(row).find((e) => e.options && e.options.some((o) => o.value === "daily"));
+    return select.options.map((o) => o.value);
+  };
+  const daily = { on: { kind: "daily", at: "09:00", days: [] }, prompt: "" };
+  assert.ok(!kinds({ webhooks: false }, daily).includes("webhook"));
+  assert.ok(kinds({ webhooks: true }, daily).includes("webhook"));
+  assert.ok(kinds({ webhooks: false }, { on: { kind: "webhook" }, prompt: "" }).includes("webhook"), "a stored webhook wake stays listed");
 });

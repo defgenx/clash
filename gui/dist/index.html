@@ -640,6 +640,7 @@
                   <select id="set-keepers-sleep"></select>
                 </label>
                 <label class="setting-check" data-key="keepers.workspace"><span class="setting-label">Keep their sessions in a Keepers workspace</span><span class="setting-hint">A keeper's session and the sessions it starts live in a workspace named Keepers, made when the first one appears. Off: they join the workspace you open them in. One you move stays where you put it.</span><input id="set-keepers-workspace" type="checkbox" /></label>
+                <label class="setting-check" data-key="keepers.webhooks"><span class="setting-label">Accept keeper webhooks</span><span class="setting-hint">Lets another service wake a keeper with a signed request to the remote page's public address. Off: that address refuses every request and no keeper can have a webhook wake. GitHub notifications, comments and Slack checks need none of it.</span><input id="set-keepers-webhooks" type="checkbox" /></label>
                 <div class="setting-row inline"><span class="setting-label">Your keepers</span><span class="setting-hint" id="set-keepers-count">Each keeper, its state and its calls today.</span>
                   <span class="setting-actions"><button id="set-keepers-open" class="act-btn" type="button">Open keepers</button></span>
                 </div>

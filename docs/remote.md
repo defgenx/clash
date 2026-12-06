@@ -612,7 +612,8 @@ its address in **Public address**.
   but `/api/pair` must send `Authorization: Bearer <token>`, compared against
   every device's in constant time. The page itself (HTML/JS) is public; it
   shows nothing without a token. The one other public route is a keeper's
-  webhook, which is answered only when its HMAC signature matches that
+  webhook. It refuses every request unless `keepers.webhooks` is on (off by
+  default), and then answers only when the HMAC signature matches that
   keeper's secret (`docs/keepers.md` → *Webhook*).
 - **Pairing by code, never by link.** A token is handed out only as the
   answer to `POST /api/pair` with the code shown on this machine's screen:
@@ -721,7 +722,7 @@ its address in **Public address**.
 | `GET /api/keepers` | token | `{ settings, keepers }`: the desktop's keeper list with each keeper's last 10 calls, folders left out |
 | `POST /api/keepers/{id}/call` | token + actions | `{ "text": "…" }` → 204: a call, as if typed on the desktop; empty, over 4000 characters, keepers off or an unknown keeper is 400 |
 | `POST /api/keepers/{id}/pause` | token + actions | `{ "paused": true }` → 204 |
-| `POST /api/keepers/{id}/hook` | none — the signature | a keeper's [webhook](keepers.md#webhook): 202, or 401 (bad signature), 404 (no such webhook), 409 (already delivered) |
+| `POST /api/keepers/{id}/hook` | none — the signature | a keeper's [webhook](keepers.md#webhook): 202, or 401 (bad signature), 404 (`keepers.webhooks` off, or no such webhook), 409 (already delivered) |
 
 Action routes answer 403 while `remote.actions` is off, 404 for a session or
 workflow item the GUI does not list, and 502 when the daemon refused (a
