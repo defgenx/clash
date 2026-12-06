@@ -33,7 +33,7 @@ the terminal-native fallback, backed by the same core.
 - **Two frontends, one core** — the desktop **GUI** (Tauri) and a
   keyboard-driven **TUI**, both backed by the same in-process PTY daemon;
   several instances can run side by side.
-- **Desktop workspace** — cmux-style workspaces, freely nested drag-to-split
+- **Desktop workspace** — workspaces, freely nested drag-to-split
   panes, GPU-rendered terminals, shell terminals, embedded browser tabs, 12
   themes, and a layout restored exactly on relaunch.
 - **Workflows** — plan → review → implement → diff review → (optional) PR, with

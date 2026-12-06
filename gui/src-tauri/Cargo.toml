@@ -2,7 +2,7 @@
 name = "clash-gui"
 version = "1.215.0"
 edition = "2021"
-description = "clash GUI — cmux-style desktop client (experimental)"
+description = "clash GUI — the desktop app for Claude Code sessions, workflows and keepers"
 
 [build-dependencies]
 tauri-build = { version = "2", features = [] }

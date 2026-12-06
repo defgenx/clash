@@ -1,4 +1,4 @@
-// clash GUI frontend — cmux-style sidebar + split terminal panes.
+// clash GUI frontend — sidebar + split terminal panes.
 // No build step: plain JS against the Tauri global API (withGlobalTauri).
 
 const { invoke } = window.__TAURI__.core;
@@ -8,7 +8,7 @@ const state = {
   sessions: [],
   query: "",
   open: new Map(), // session id -> { term, fitAddon, el, name }
-  // cmux-style workspaces: each owns its pane layout AND its sessions —
+  // Workspaces: each owns its pane layout AND its sessions —
   // the sidebar is scoped to the active workspace's sessions.
   workspaces: [{ name: "main", panes: [null], focused: 0, zoomed: false, sessions: [] }],
   activeWs: 0,
@@ -4089,8 +4089,7 @@ async function openSession(sid, label, opts = {}) {
     flashToast(`🔔 ${s ? displayName(s) : label || sid.slice(0, 8)}`);
   });
 
-  // URLs in terminal output are clickable — they open in the embedded
-  // browser panel (cmux-style).
+  // URLs in terminal output are clickable — they open through `openLink`.
   const URL_RE = /https?:\/\/[^\s"'`<>)\]]+/g;
   term.registerLinkProvider({
     provideLinks(y, cb) {
@@ -22823,7 +22822,7 @@ function base64ToBytes(b64) {
 }
 
 // PR sniffing: the newest GitHub PR URL seen in each session's output
-// (sidebar chip + tab context menu, cmux-style). A rolling tail buffers
+// (sidebar chip + tab context menu). A rolling tail buffers
 // URLs split across output chunks.
 const PR_RE = /https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/pull\/\d+/g;
 const prTails = new Map(); // session id -> recent output text
@@ -22886,7 +22885,7 @@ pumpPtyOutput();
 listen("session-attention", (event) => {
   const { session_id } = event.payload;
   // Badge unless the session is in a visible pane of the active workspace
-  // and the window is focused (cmux-style suppression).
+  // and the window is focused.
   const visible = ws().panes.includes(session_id) && document.hasFocus();
   if (!visible) {
     state.unread.add(session_id);
@@ -23585,7 +23584,7 @@ document.addEventListener("keydown", (e) => {
     else addPane();
     return;
   }
-  // Workspace shortcuts (cmux layout: ⌘N new, ⌘1-9 switch, ⌘⇧R rename, ⌘⇧W close)
+  // Workspace shortcuts: ⌘N new, ⌘1-9 switch, ⌘⇧R rename, ⌘⇧W close
   if (e.metaKey && !e.shiftKey && e.key === "n") {
     e.preventDefault();
     newWorkspace();

@@ -1,4 +1,4 @@
-/* cmux-style dark theme: vertical sidebar + terminal panes */
+/* clash's desktop: vertical sidebar + terminal panes */
 :root {
   /* Every colour here is overwritten at runtime by the picked theme
      (THEMES / applyTheme in app.js). These values are the built-in
@@ -230,7 +230,7 @@ body.layout-dock #sidebar-header > .badge { display: none; }
   padding: 1px 4px;
 }
 
-/* Workspace bar (cmux-style: each workspace owns its pane layout) */
+/* Workspace bar: each workspace owns its pane layout */
 #workspace-bar {
   display: flex;
   align-items: center;

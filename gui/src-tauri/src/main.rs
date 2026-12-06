@@ -1,4 +1,4 @@
-//! clash GUI — cmux-style desktop client (experimental).
+//! clash GUI — the desktop app for Claude Code sessions, workflows and keepers.
 //!
 //! Self-contained: the PTY session manager (`DaemonServer`) runs in-process,
 //! exactly like the TUI. The webview is just another frontend over the same
@@ -266,8 +266,8 @@ struct SessionAttention {
 /// (disk + registry + hooks + daemon, merged and sorted by section).
 ///
 /// Also detects attention transitions (→ Prompting/Waiting/Errored): fires a
-/// desktop notification when the window is unfocused — cmux-style suppression
-/// when you're already looking at the app — and always emits
+/// desktop notification when the window is unfocused — none while you're
+/// already looking at the app — and always emits
 /// `session-attention` so the sidebar can badge the row.
 #[tauri::command]
 async fn list_sessions(
@@ -624,8 +624,8 @@ async fn open_session(
                     if let Ok(bytes) =
                         base64::Engine::decode(&base64::engine::general_purpose::STANDARD, &data)
                     {
-                        // cmux-style in-band notifications: OSC 9 / OSC 777
-                        // escape sequences in the output trigger desktop alerts.
+                        // In-band notifications: OSC 9 / OSC 777 escape
+                        // sequences in the output trigger desktop alerts.
                         if let Some((title, body)) = parse_osc_notification(&bytes) {
                             native_notify(&title, &body);
                             let _ = app.emit(
@@ -2830,7 +2830,7 @@ fn relaunch_self() -> Result<(std::path::PathBuf, u32), String> {
 
 /// Parse a terminal notification escape sequence from raw PTY output.
 ///
-/// Supports the two formats cmux popularized for agent workflows:
+/// Supports the two formats agent tools emit:
 /// - OSC 777: `ESC]777;notify;<title>;<body>(BEL|ESC\)`
 /// - OSC 9:   `ESC]9;<message>(BEL|ESC\)`
 fn parse_osc_notification(bytes: &[u8]) -> Option<(String, String)> {
@@ -2866,8 +2866,8 @@ fn parse_osc_notification(bytes: &[u8]) -> Option<(String, String)> {
     None
 }
 
-/// Listening TCP ports of a session's process tree (cmux shows ports per
-/// workspace; we expose them per session, on demand from the details panel).
+/// Listening TCP ports of a session's process tree, on demand from the
+/// details panel.
 #[tauri::command]
 async fn get_session_ports(
     state: State<'_, GuiState>,
@@ -2969,7 +2969,7 @@ fn load_gui_state() -> Result<String, String> {
     }
 }
 
-// ── Embedded browser panel (cmux-style child webviews, one per tab) ─
+// ── Embedded browser panel (child webviews, one per tab) ─────────────
 
 const BROWSER_LABEL_PREFIX: &str = "embedded-browser";
 

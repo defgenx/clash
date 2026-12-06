@@ -110,7 +110,7 @@ migration, `retire_layouts` in `config/migrate.rs`).
 
 ### Workspaces
 
-Workspaces (cmux-style) each own a pane layout *and* their sessions.
+Workspaces each own a pane layout *and* their sessions.
 
 - `⌘N` creates one, `⌘1–9` switches, and `⌘⇧R` or a double-click on the chip
   renames it.

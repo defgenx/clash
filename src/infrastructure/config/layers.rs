@@ -150,8 +150,7 @@ fn merge_into(base: &mut toml::Table, overlay: &toml::Table) {
 ///
 /// A cloned repo can redirect *paths* (and, in later phases, declare actions
 /// and notification hooks) but never `claude_bin` or anything else affecting
-/// how clash launches processes — the same blast-radius limit cmux draws, with
-/// a sharper edge here because clash spawns binaries.
+/// how clash launches processes, because clash spawns binaries.
 ///
 /// Returns the filtered table plus a warning per rejected key, so the
 /// restriction is visible rather than a silent no-op.
