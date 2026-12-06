@@ -36,9 +36,6 @@ const WAKE_GRACE_MS: i64 = 30_000;
 /// A keeper's terminal size before anyone attaches.
 pub const COLS: u16 = 120;
 pub const ROWS: u16 = 40;
-/// Outside polls run at most this often (GitHub's and the trackers' rate
-/// limits are per hour; a keeper is not a chat).
-const POLL_EVERY_MS: i64 = 60_000;
 /// A poll asks for what changed since its last run, with this much overlap.
 const POLL_OVERLAP_MS: i64 = 10 * 60_000;
 
@@ -490,7 +487,8 @@ impl KeeperDriver {
             })
             .cloned()
             .collect();
-        if wanted.is_empty() || now - self.last_poll < POLL_EVERY_MS {
+        let every = i64::from(cfg.keepers.poll_every.max(1)) * 60_000;
+        if wanted.is_empty() || now - self.last_poll < every {
             return;
         }
         self.last_poll = now;
@@ -531,13 +529,18 @@ fn run_schedule(root: &Path, k: &Keeper, now: i64, limit: u32) -> bool {
                 st.last_fired.insert(w.id.clone(), now);
                 if !k.paused {
                     let (source, text) = match &w.on {
-                        WakeOn::Slack { channels, from, .. } => {
+                        WakeOn::Slack {
+                            channels,
+                            from,
+                            apps,
+                            ..
+                        } => {
                             let since = last.map_or_else(
                                 || "the last check".to_string(),
                                 |t| rules::when_label(t.local, local(now)),
                             );
                             let text = rules::slack_check_text(
-                                &k.name, &k.id, channels, from, &since, &w.prompt,
+                                &k.name, &k.id, channels, from, apps, &since, &w.prompt,
                             );
                             ("slack", text)
                         }

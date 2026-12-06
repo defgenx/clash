@@ -8454,7 +8454,8 @@ function syncKeeperSettingsUi() {
   };
   fill($("set-keepers-daily"), DAILY_LIMITS.filter(Boolean), s.dailyCalls, (n) => `${n} calls`);
   fill($("set-keepers-sleep"), SLEEP_PRESETS, s.sleepAfter, (m) => (m ? `${m} min` : "Never"));
-  for (const id of ["set-keepers-daily", "set-keepers-sleep"]) $(id).closest(".setting-row").classList.toggle("setting-inactive", !s.enabled);
+  fill($("set-keepers-poll"), POLL_PRESETS, s.pollEvery, (m) => (m === 1 ? "1 min" : `${m} min`));
+  for (const id of ["set-keepers-daily", "set-keepers-sleep", "set-keepers-poll"]) $(id).closest(".setting-row").classList.toggle("setting-inactive", !s.enabled);
   const n = (state.keeperViews || []).length;
   $("set-keepers-count").textContent = n ? `${n} keeper${n === 1 ? "" : "s"}, their state and their calls today.` : "None yet: the keepers page creates one from a template.";
   if (settingsOpen()) syncSettingsNavState();
@@ -8464,6 +8465,7 @@ $("set-keepers-workspace").addEventListener("change", () => setKeeperSettings({ 
 $("set-keepers-webhooks").addEventListener("change", () => setKeeperSettings({ webhooks: $("set-keepers-webhooks").checked }));
 $("set-keepers-daily").addEventListener("change", () => setKeeperSettings({ dailyCalls: Number($("set-keepers-daily").value) }));
 $("set-keepers-sleep").addEventListener("change", () => setKeeperSettings({ sleepAfter: Number($("set-keepers-sleep").value) }));
+$("set-keepers-poll").addEventListener("change", () => setKeeperSettings({ pollEvery: Number($("set-keepers-poll").value) }));
 $("set-keepers-open").onclick = () => {
   closeSettings();
   openKeepersTab();
@@ -9493,7 +9495,8 @@ async function newKeeperFlow() {
       startsPerDay: t.startsPerDay || 0,
       mayReview: !!t.mayReview,
       skill: t.skill || "",
-      wakes: t.wakes.map((w) => ({ ...w, enabled: true })),
+      // A preset may ship a wake switched off (a webhook nobody has set up yet).
+      wakes: t.wakes.map((w) => ({ ...w, enabled: w.enabled !== false })),
     },
   }, { skillHints: t.skillHints || [] });
 }
@@ -10198,10 +10201,30 @@ function wakeEditor(d, remove, repaint, settings = {}, skills = {}) {
       text(d.label, "label", (v) => (d.label = v), "An issue that newly carries this label wakes it; the reply goes on the issue");
     }
   } else if (d.kind === "slack") {
-    text(d.channels, "channels: team-ci, releases", (v) => (d.channels = v), "The channels it reads with its own Slack tools");
-    text(d.from, "anyone", (v) => (d.from = v), "Only messages from these people (names as Slack shows them); empty = anyone mentioning it");
     const values = SLACK_PRESETS.includes(Number(d.every)) ? SLACK_PRESETS : [...SLACK_PRESETS, Number(d.every)].sort((a, b) => a - b);
     sel(values.map((m) => [String(m), `every ${minutesLabel(m)}`]), String(d.every), (v) => (d.every = Number(v)));
+    text(d.channels, "channels: team-ci, releases", (v) => (d.channels = v), "Channels where it answers messages meant for it; empty = none when an app is picked below");
+    text(d.from, "anyone", (v) => (d.from = v), "Only messages from these people (names as Slack shows them); empty = anyone mentioning it");
+    // The apps, below the line: what they send you is read, never answered.
+    const apps = keeperEl("div", "keeper-schedule");
+    const paintApps = () => {
+      apps.innerHTML = "";
+      apps.appendChild(keeperEl("span", "hint", "Read what these apps send you:"));
+      const seg = keeperEl("div", "keeper-seg multi keeper-reasons");
+      seg.title = "Their direct messages to you and their mentions of you, read with its Slack tools and never answered";
+      for (const a of KEEPER_SLACK_APPS) {
+        const b = keeperEl("button", "keeper-seg-btn" + (d.apps.includes(a.id) ? " on" : ""), a.label);
+        b.type = "button";
+        b.onclick = () => {
+          d.apps = d.apps.includes(a.id) ? d.apps.filter((x) => x !== a.id) : [...d.apps, a.id];
+          paintApps();
+        };
+        seg.appendChild(b);
+      }
+      apps.appendChild(seg);
+    };
+    paintApps();
+    schedule = { el: apps };
   } else if (d.kind === "hook") {
     sel(KEEPER_HOOK_EVENTS.map((e) => [e.id, `a session ${e.label}`]), d.event, (v) => {
       d.event = v;
@@ -10262,9 +10285,11 @@ function wakeEditor(d, remove, repaint, settings = {}, skills = {}) {
       keeperEl(
         "p",
         "hint",
-        settings.slackBy === "webhook"
-          ? "It checks Slack with its own tools; its answers go through clash's Slack webhook."
-          : `It checks Slack and answers there with its own tools${settings.slackSkill ? ` (${settings.slackSkill})` : " (a Slack MCP or the browser)"}.`
+        !String(d.channels || "").trim()
+          ? "It reads Slack with its own tools (a Slack MCP or the browser) and answers nothing there; what it does comes from its charter and this prompt."
+          : settings.slackBy === "webhook"
+            ? "It checks Slack with its own tools; its answers go through clash's Slack webhook."
+            : `It checks Slack and answers there with its own tools${settings.slackSkill ? ` (${settings.slackSkill})` : " (a Slack MCP or the browser)"}.`
       )
     );
   if (d.kind === "hook")

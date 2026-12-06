@@ -585,6 +585,14 @@ pub const PROPS: &[Prop] = &[
          same conversation. 0 keeps keepers running.",
     ),
     Prop::new(
+        "keepers.poll_every",
+        Kind::Int { min: 1, max: 60 },
+        Val::Int(5),
+        "Minutes between the outside polls — GitHub comments, GitHub notifications and tracker \
+         labels — for every keeper that has such a wake. Each poll is one or two API calls per \
+         wake, counted against your GitHub or tracker account's hourly limit.",
+    ),
+    Prop::new(
         "keepers.webhooks",
         Kind::Bool,
         Val::Bool(false),

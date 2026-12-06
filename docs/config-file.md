@@ -136,6 +136,7 @@ enabled = false            # run keepers: wake them, deliver their calls, stash 
 daily_calls = 24           # calls a keeper's wakes get a day (1–500), unless the keeper sets its own
 workspace = true           # desktop: keeper sessions and the sessions keepers start live in a "Keepers" workspace
 sleep_after = 20           # idle minutes before a keeper is stashed (0–1440); 0 keeps it running
+poll_every = 5             # minutes between the GitHub-comment, GitHub-notification and tracker polls (1–60)
 webhooks = false           # desktop: accept signed keeper webhooks on the remote server; off = the route refuses every request
 
 [insights]                 # what you keep doing, and what would do it for you (docs/insights.md); off by default

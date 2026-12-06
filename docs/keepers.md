@@ -89,28 +89,44 @@ which is the same in every workspace.
 
 **＋ New keeper…** opens a picker of starting points, one card each with what
 wakes it and its autonomy: *Blank*, *Morning brief* (weekdays at 09:00), *CI
-watcher* (a workflow PR's checks fail), *Hand-back reader* (an agent hands an
-item back), *PR helper* (`/keeper` comments), *Ticket triage* (a tracker label),
-*Reviewer on call* (sessions call it; its calls run `clash-pr-review`),
-*Unsticker* (a tool fails in a session), *Review requests* (every 30 minutes;
+watcher* (a workflow PR's checks fail, or GitHub notifies you that a run on one
+of your PRs failed), *Hand-back reader* (an agent hands an item back), *PR
+helper* (`/keeper` comments), *Ticket triage* (a tracker label, or a ticket the
+Linear or Jira app on Slack assigns you), *Reviewer on call* (sessions call it;
+its calls run `clash-pr-review`), *Unsticker* (a tool fails in a session),
+*Review requests* (a GitHub notification asking for your review, the GitHub or
+Linear app asking on Slack, and a sweep every 2 hours for what those missed;
 for each PR waiting on your review it starts one session running the
 `clash-pr-review` skill, named in the start request's `skill` — *May start
 sessions* on, 5 a day — it judges each PR's depth: deep at 300 changed lines or
 10 files, a `!` title or a risky area, standard otherwise; unattended, the session
 posts a verdict, APPROVE or REQUEST CHANGES, with line comments, after looping
 until a pass finds nothing new — *May post pull-request reviews* on, so nobody
-has to finish it), *My PRs* (weekdays at 09:30), *Weekly
+has to finish it), *Asked of me* (someone mentions or assigns you on GitHub, or
+the GitHub, Linear or Jira app pings you on Slack: who wants what, with a draft
+answer; Look only, posts nothing), *My PRs* (weekdays at 09:30), *Weekly
 recap* (Fridays at 16:00) and *Dependency PRs* (Mondays at 10:00: Dependabot
 and Renovate PRs, grouped ready / needs a look / failing), *Merged → shipped*
 (weekdays at 17:00: your PRs merged this week and whether a release carries
 them yet), *Flaky or real* (a workflow PR's checks fail: flaky on the base
 branch too, or caused by the change), *Stale review threads* (weekdays at
 10:00: threads on your PRs waiting on you for more than two days) and *Answer
-review threads* (weekdays at 10:30: for each PR of yours with threads waiting
+review threads* (a GitHub notification or the GitHub app on Slack saying
+someone reviewed or commented on a PR of yours, and a sweep on weekdays at
+10:30: for each PR of yours with threads waiting
 on you it starts a `clash-pr-review` session that answers every thread on the
 PR, in the thread — `Publish: respond-pr-comments`, unattended: it fixes what
 is right to fix, pushes, replies with the commit or its reasoning and resolves
-what it fixed; *May post pull-request reviews* on). A template that does a job one of clash's skills does runs that
+what it fixed; *May post pull-request reviews* on).
+
+**Presets listen without anything installed.** Their outside wakes are the
+ones polled from this machine — GitHub notifications through `gh`, and Slack
+read with the keeper's own tools — so they work on a company repository nobody
+lets you add a webhook to. *Review requests* and *Answer review threads* also
+carry a webhook wake that ships **off**, for whoever has set one up on the
+repository (and turned on `keepers.webhooks`).
+
+A template that does a job one of clash's skills does runs that
 skill rather than describing the job in its prompt; the others name the kind
 of skill that would fit, and the editor suggests the ones this machine has
 (see [Skills](#skills)).
@@ -287,7 +303,7 @@ permission prompt.
 | GitHub | a `/keeper <id> …` comment on a watched repository | See [GitHub](#github). |
 | A GitHub notification | a new or updated thread in your GitHub notifications, for the reasons and repositories picked | See [GitHub notifications](#github-notifications). |
 | A ticket | a Linear or Jira issue newly carrying a label | See [Linear and Jira](#linear-and-jira). |
-| Slack | every N minutes (10–240), it reads Slack itself with its own tools | See [Slack](#slack). |
+| Slack | every N minutes (10–240), it reads Slack itself with its own tools: what the GitHub, Linear or Jira apps sent you, and messages meant for it | See [Slack](#slack). |
 
 A newly added scheduled wake starts counting from the moment clash first sees
 it. It does not fire straight away. The same holds for a wake switched back on
@@ -595,7 +611,8 @@ setting, since a webhook has nowhere to answer.
 
 ### GitHub
 
-Every minute clash reads the new issue, PR conversation and PR review
+Every `keepers.poll_every` minutes (5 by default, Settings → Keepers → *Check
+GitHub and trackers every*) clash reads the new issue, PR conversation and PR review
 comments of the repositories a GitHub wake lists (`owner/repo`, through
 `gh api` as you). A comment with a line starting `/keeper <id>` is a call,
 and the rest of that line plus what follows it is the request. The commenter
@@ -606,7 +623,7 @@ only posts to a repository the keeper watches.
 
 ### GitHub notifications
 
-Every minute clash reads your GitHub notifications (`gh api notifications`,
+At the same interval clash reads your GitHub notifications (`gh api notifications`,
 as the `gh` account, read ones included). A thread that is new or updated
 since the last poll is a call when its `reason` is one the wake picks
 (*Review requested*, *Mentioned*, *Assigned*…; none = any) and its
@@ -619,7 +636,7 @@ so the answer goes where the keeper's **Answers go to** says, like a webhook's.
 
 ### Linear and Jira
 
-A ticket wake names a tracker and a label. Every minute clash searches that
+A ticket wake names a tracker and a label. At the same interval clash searches that
 tracker (credentials from `[trackers.linear]` or `[trackers.jira]`, see
 [config-file.md](config-file.md)) for issues carrying the label, newest first.
 An issue that newly carries it is a call, and its title and description are
@@ -634,6 +651,17 @@ tools (the Slack MCP, or Claude in Chrome) for messages addressed to it (its
 name, or `/keeper <id>`) since the last check, in **channels** (names or ids)
 or, with none, anywhere it can search. It answers each message in its thread
 with the same tools, and says so in one line when nothing is new.
+
+**What the apps send you.** A Slack wake can also read what the **GitHub**,
+**Linear** or **Jira** Slack apps sent the account its Slack tools are signed
+in as: their direct messages, and the messages where they mention you. That is
+how a keeper hears about a review request, an assignment or a mention on a
+company repository without a webhook. These are notifications for you, not
+messages to the keeper: the call tells it never to answer them in Slack, to
+take only what each one points at (a pull request, an issue) and to confirm
+the rest with its own tools before acting. A wake with apps and no channels
+reads only the apps and answers nothing in Slack. Pick the apps in the editor;
+stored as `apps: ["github", "linear", "jira"]` (`keeper::SLACK_APPS`).
 
 The wake's **from** list is written into that call, so the keeper answers
 only those people. clash reads no Slack, so it cannot enforce this — the
@@ -966,6 +994,7 @@ signal written by a newer clash reads as unknown and never fires.
 | `keepers.daily_calls` | `24` | Calls a keeper gets a day unless it has its own limit |
 | `keepers.sleep_after` | `20` | Idle minutes before a keeper is stashed; 0 = never |
 | `keepers.workspace` | `true` | Desktop: keepers' sessions and the sessions they start live in a *Keepers* workspace |
+| `keepers.poll_every` | `5` | Minutes between the GitHub and tracker polls (1–60). Each is an API call or two per wake, against your account's hourly limit |
 | `keepers.webhooks` | `false` | Desktop: accept signed webhook requests on the remote server (see [Webhook](#webhook)) |
 
 Slack follows `chat.slack.via`, `chat.slack.skill` and

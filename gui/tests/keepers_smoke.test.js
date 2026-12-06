@@ -22,6 +22,7 @@ const SETTINGS = {
   trackers: ["linear"],
   remoteOn: true,
   webhooks: true,
+  pollEvery: 5,
 };
 const HARNESS = [
   {
@@ -481,4 +482,16 @@ test("a webhook wake is offered only while keeper webhooks are on", () => {
   assert.ok(!kinds({ webhooks: false }, daily).includes("webhook"));
   assert.ok(kinds({ webhooks: true }, daily).includes("webhook"));
   assert.ok(kinds({ webhooks: false }, { on: { kind: "webhook" }, prompt: "" }).includes("webhook"), "a stored webhook wake stays listed");
+});
+
+test("a Slack wake's editor offers the apps it can read, and toggles them", () => {
+  const sb = sandboxFor([view], []);
+  const d = sb.wakeDraft({ on: { kind: "slack", channels: [], from: [], apps: ["github"], every: 30 }, prompt: "" });
+  const row = sb.wakeEditor(d, null, () => {}, SETTINGS);
+  const t = texts(row);
+  for (const want of ["GitHub", "Linear", "Jira", "Read what these apps send you:"]) assert.ok(t.includes(want), want);
+  assert.ok(t.some((x) => /answers nothing there/.test(x)), "no channel: it answers nothing in Slack");
+  const linear = descendants(row).find((e) => e.textContent === "Linear" && e.onclick);
+  linear.onclick();
+  assert.equal(JSON.stringify(d.apps), JSON.stringify(["github", "linear"]));
 });

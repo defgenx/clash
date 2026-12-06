@@ -325,6 +325,7 @@ pub struct Keepers {
     pub sleep_after: u32,
     pub workspace: bool,
     pub webhooks: bool,
+    pub poll_every: u32,
 }
 
 impl Default for Keepers {
@@ -335,6 +336,7 @@ impl Default for Keepers {
             sleep_after: default_int("keepers.sleep_after") as u32,
             workspace: default_bool("keepers.workspace"),
             webhooks: default_bool("keepers.webhooks"),
+            poll_every: default_int("keepers.poll_every") as u32,
         }
     }
 }

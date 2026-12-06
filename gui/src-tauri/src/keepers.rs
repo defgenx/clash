@@ -207,6 +207,8 @@ pub(crate) struct KeeperSettingsView {
     remote_on: bool,
     /// `keepers.webhooks`: the webhook route answers at all.
     webhooks: bool,
+    /// `keepers.poll_every`: minutes between GitHub and tracker polls.
+    poll_every: u32,
 }
 
 fn settings_view(state: &GuiState) -> KeeperSettingsView {
@@ -242,6 +244,7 @@ fn settings_view(state: &GuiState) -> KeeperSettingsView {
         trackers,
         remote_on: cfg.remote.enabled,
         webhooks: k.webhooks,
+        poll_every: k.poll_every,
     }
 }
 
@@ -548,6 +551,7 @@ pub(crate) fn set_keeper_settings(
     sleep_after: Option<u32>,
     workspace: Option<bool>,
     webhooks: Option<bool>,
+    poll_every: Option<u32>,
 ) -> Result<KeeperSettingsView, String> {
     let mut sets: Vec<(&str, serde_json::Value)> = Vec::new();
     if let Some(v) = enabled {
@@ -561,6 +565,9 @@ pub(crate) fn set_keeper_settings(
     }
     if let Some(v) = workspace {
         sets.push(("keepers.workspace", serde_json::Value::Bool(v)));
+    }
+    if let Some(v) = poll_every {
+        sets.push(("keepers.poll_every", serde_json::Value::from(v)));
     }
     if let Some(v) = webhooks {
         sets.push(("keepers.webhooks", serde_json::Value::Bool(v)));

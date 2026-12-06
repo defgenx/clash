@@ -108,7 +108,7 @@ test("outside wakes round-trip and refuse what the backend refuses", () => {
   assert.ok(bad({ kind: "github", repos: "" }));
   assert.ok(bad({ kind: "github", repos: "not-a-repo" }));
   assert.ok(bad({ kind: "tracker", label: 'a"b' }));
-  assert.ok(bad({ kind: "slack", channels: "" }), "a Slack check names its channels");
+  assert.ok(bad({ kind: "slack", channels: "" }), "a Slack check names its channels or an app");
   assert.ok(bad({ kind: "slack", channels: "a b/c" }));
   assert.ok(bad({ kind: "slack", channels: "ops", every: 1 }));
   assert.equal(bad({ kind: "slack", channels: "#ops", from: "", every: 15 }), undefined);
@@ -430,8 +430,14 @@ test("the review-requests template may start its review sessions, and its prompt
   const t = k.KEEPER_TEMPLATES.find((x) => x.id === "review-requests");
   assert.equal(t.mayStart, true);
   assert.ok(k.STARTS_PRESETS.includes(t.startsPerDay));
-  assert.ok(k.EVERY_PRESETS.includes(t.wakes[0].on.minutes));
-  const p = t.wakes[0].prompt;
+  // It listens without anything installed: GitHub's notifications, the apps on Slack, and a sweep.
+  assert.deepEqual(t.wakes.map((w) => w.on.kind), ["github-notifications", "slack", "every", "webhook"]);
+  assert.deepEqual(t.wakes[0].on.reasons, ["review_requested"]);
+  assert.deepEqual(t.wakes[1].on.apps, ["github", "linear"]);
+  assert.ok(k.EVERY_PRESETS.includes(t.wakes[2].on.minutes));
+  assert.equal(t.wakes[3].enabled, false, "the webhook ships off: it needs one set up on the repository");
+  for (const w of t.wakes) assert.ok(w.prompt.includes("Depth: <depth>"), `${w.on.kind} runs the same steps`);
+  const p = t.wakes[2].prompt;
   for (const part of ["--review-requested=@me", '"skill": "clash-pr-review"', "Depth: <depth>", "Interactive: no", "Post a verdict", "APPROVE", "REQUEST CHANGES", "outbox/start/", '"cwd"', '"name"', '"prompt"']) assert.ok(p.includes(part), part);
   // The skill rides its own field — clash makes it the session's first command; named in the prompt it may not run.
   assert.ok(!/Use the clash-pr-review skill/.test(p), "the skill is not left to prose");
@@ -442,7 +448,7 @@ test("the editor's summary says when it wakes, what it runs and where answers go
   const rr = t("review-requests");
   assert.equal(
     k.keeperSentence({ name: rr.name, autonomy: "auto", report: "slack:@me", mayStart: true }, rr.wakes.map(k.wakeDraft), "Claude Code"),
-    "Review requests wakes every 30 minutes and when you call it, runs on Claude Code (Auto), and sends you its answers as a Slack DM; it may start sessions."
+    "Review requests wakes on a GitHub notification (review requested), when GitHub or Linear pings you on Slack, every 2 hours and when you call it, runs on Claude Code (Auto), and sends you its answers as a Slack DM; it may start sessions."
   );
   const rv = t("reviewer");
   assert.equal(
@@ -665,4 +671,45 @@ test("keepers whose job is to post on a PR post it themselves", () => {
   const out = k.keeperWiring({ keeper: { mayReview: true } }).outputs.find((o) => o.id === "review");
   assert.equal(out.on, true);
   assert.equal(k.keeperWiring({ keeper: {} }).outputs.find((o) => o.id === "review").on, false);
+});
+
+test("a Slack wake can read what the GitHub, Linear and Jira apps send you", () => {
+  const d = k.wakeDraft({ on: { kind: "slack", channels: [], from: [], apps: ["linear", "github"], every: 30 } });
+  assert.deepEqual(d.apps, ["linear", "github"]);
+  assert.equal(k.draftWords(d), "when GitHub or Linear pings you on Slack");
+  assert.equal(k.draftWords({ ...d, channels: "ops" }), "when GitHub or Linear pings you on Slack or when asked on Slack");
+  const out = k.wakeFromDraft({ ...d, apps: ["linear", "nope", "github"] });
+  assert.deepEqual(out.wake.on, { kind: "slack", channels: [], from: [], every: 30, apps: ["github", "linear"] });
+  assert.deepEqual(k.wakeFromDraft({ ...d, apps: [], channels: "ops" }).wake.on, { kind: "slack", channels: ["ops"], from: [], every: 30 }, "no apps, no field");
+  assert.ok(k.wakeFromDraft({ ...d, apps: [] }).error, "neither an app nor a channel");
+  assert.deepEqual(k.wakeDraft({ on: { kind: "every", minutes: 30 } }).apps, []);
+});
+
+test("Slack apps match the Rust side", () => {
+  const src = fs.readFileSync(path.join(__dirname, "../../src/application/keeper.rs"), "utf8");
+  const at = src.indexOf("pub const SLACK_APPS");
+  const block = src.slice(at, src.indexOf("];", at));
+  const rust = [...block.matchAll(/\("([a-z]+)", "([^"]+)"\)/g)].map((m) => [m[1], m[2]]);
+  assert.deepEqual(k.KEEPER_SLACK_APPS.map((a) => [a.id, a.label]), rust);
+});
+
+test("presets listen on their own: GitHub notifications and the apps on Slack, never an installed webhook", () => {
+  const t = (id) => k.KEEPER_TEMPLATES.find((x) => x.id === id);
+  const kinds = (id) => t(id).wakes.filter((w) => w.enabled !== false).map((w) => w.on.kind);
+  for (const id of ["review-requests", "answer-threads", "asked-of-me"]) {
+    assert.ok(kinds(id).includes("github-notifications"), id);
+    assert.ok(kinds(id).includes("slack"), id);
+  }
+  assert.ok(kinds("triage").includes("slack"));
+  assert.ok(kinds("ci").includes("github-notifications"));
+  for (const tpl of k.KEEPER_TEMPLATES)
+    for (const w of tpl.wakes) {
+      if (w.on.kind === "webhook") assert.equal(w.enabled, false, `${tpl.id}'s webhook ships off`);
+      if (w.on.kind === "github") continue; // its repositories are yours to name
+      const out = k.wakeFromDraft(k.wakeDraft(w));
+      assert.ok(out.wake, `${tpl.id}: ${out.error}`);
+      assert.equal(out.wake.enabled, w.enabled !== false);
+    }
+  assert.equal(t("asked-of-me").autonomy, "look");
+  assert.ok(t("asked-of-me").wakes.every((w) => w.prompt.includes("Post nothing")));
 });

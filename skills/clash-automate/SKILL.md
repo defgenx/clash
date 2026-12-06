@@ -158,9 +158,9 @@ review and create, and anything clash noted. Do not repeat the whole draft.
 | `github` | `repos` (`owner/repo`), `from` (logins; empty = the human) | a `/keeper <id>` comment there |
 | `github-notifications` | `reasons` (`review_requested`, `mention`, `assign`…; empty = any), `repos` (empty = any) | a new or updated thread in the human's GitHub notifications (read only) |
 | `tracker` | `tracker` (`linear` or `jira`), `label` | an issue newly carrying the label |
-| `slack` | `channels`, `from`, `every` (minutes) | it checks Slack with its own tools |
+| `slack` | `channels`, `from`, `every` (minutes), `apps` (`github`, `linear`, `jira`) | it checks Slack with its own tools: what those apps sent the human (read only, never answered), and messages for it in `channels` |
 | `hook` | `event` (`stop` · `tool-failed` · `permission` · `session-end` · `session-start`), `cwd`, `tool` | a Claude Code event in another session |
-| `webhook` | — | a signed request to clash's remote server; only while the human has turned on `keepers.webhooks`, and the sender must be set up to call it. Prefer a polled kind above |
+| `webhook` | — | a signed request to clash's remote server; only while the human has turned on `keepers.webhooks`, and the sender must be set up to call it. Prefer a polled kind above: `github-notifications` and a `slack` wake with `apps` hear review requests, mentions and assignments with nothing installed |
 
 A wake's `skill` (or the keeper's `skill`, for calls) runs that skill with the
 prompt as its request.

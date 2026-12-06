@@ -137,11 +137,15 @@ pub enum WakeOn {
     /// Slack tools, for messages addressed to it in `channels` (empty =
     /// mentions anywhere), answering only `from` (empty = anyone). clash
     /// reads no Slack: `from` lives in the prompt and is not enforced.
+    /// `apps` (`github` | `linear` | `jira`): it also reads what those Slack
+    /// apps sent the signed-in account, as notifications it never answers.
     Slack {
         #[serde(default)]
         channels: Vec<String>,
         #[serde(default)]
         from: Vec<String>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        apps: Vec<String>,
         /// Minutes; 0 reads as 30.
         #[serde(default)]
         every: u32,
