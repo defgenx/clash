@@ -44,6 +44,7 @@ test("the change-request composer opens without throwing", async () => {
     unsentAnswersNote: require("../dist/wf-decisions.js").unsentAnswersNote,
     ...pickPure(
       "annotationConfidence",
+      "findingGrade",
       "confidenceLabel",
       "confidenceTooltip",
       "draftOf",
@@ -81,12 +82,14 @@ test("the change-request composer opens without throwing", async () => {
   // one rather than stubbing it, so a rename there still fails here.
   vm.runInContext(extractFunction(APP, "wireBackdropDismiss"), sandbox);
   vm.runInContext(extractFunction(APP, "wfConfidenceBadge"), sandbox);
+  vm.runInContext(extractFunction(APP, "wfGradeBadge"), sandbox);
   vm.runInContext(`opened = ${src}`, sandbox);
 
   // The open path must not throw for any target / annotation mix — a
   // rejection here is the "button silently does nothing" bug.
   for (const [target, annotations] of [
     ["diff", [{ id: "a1", file: "f.rs", line: 3, body: "x", status: "open" }]],
+    ["diff", [{ id: "a2", file: "f.rs", line: 4, body: "FIX — timing leak", status: "open", author: "agent", confidence: "high" }]],
     [
       "diff",
       [{ id: "a2", file: "f.rs", line: 4, body: "y", status: "open", author: "agent", confidence: "low" }],

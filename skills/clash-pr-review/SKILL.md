@@ -159,7 +159,7 @@ so wait for answers; never time out and decide for them. Checkpoints come
    Follow up only on what their answers opened, and never ask what reading the
    code would settle. A dropped finding is written and posted nowhere; record
    it under `### Dismissed in triage` (workflow) so no later round re-raises
-   it. Free-text answers ("downgrade 2 to NIT", "merge 4 into 1") are
+   it. Free-text answers ("make 2 a TIDY", "merge 4 into 1") are
    instructions — apply them.
 2. **Fixes** — before any fix you are allowed to make, list exactly what you
    intend to change and ask. No edit before the yes.
@@ -211,7 +211,7 @@ Link every ticket you mention (`PS-12345`, `ENG-42`) wherever you write it — d
    that answered them. It is half of what you are reviewing; see "The PR's
    discussion".
 4. CI: `gh pr checks <n> --repo <o/r>`. A failing check caused by this change
-   is a `BLOCKER`; a failure clearly unrelated (an infrastructure flake, a
+   is a `FIX`; a failure clearly unrelated (an infrastructure flake, a
    check failing on the base branch too) is reported, not held against the
    change; pending checks are reported as pending.
 
@@ -373,21 +373,32 @@ Findings, not vibes. Every finding needs a **concrete failure**: the input,
 state, or sequence that makes it go wrong, or the invariant it breaks. If you
 cannot name one, it is not a finding — drop it or file it as a question.
 
-| Grade | Meaning |
-|---|---|
-| `BLOCKER` | Wrong, unsafe, or breaks an existing contract. Must change before this ships. |
-| `RISK` | Works today, fails under load / a specific input / a future change. Needs a decision. |
-| `GAP` | Missing test, missing doc, unhandled case. |
-| `NIT` | Style, naming, clarity. No behavior change. |
+Every finding is graded by **what the author has to do about it** — clash's
+scale, the same in every review round and on every PR:
+
+| Grade | Dot | What the author does | Means |
+|---|---|---|---|
+| `FIX` | 🔴 | fix it before this ships | Wrong, unsafe, or breaks an existing contract. |
+| `DECIDE` | 🟠 | make a call | Works today, fails under load / a specific input / a future change; someone must accept it or change it. |
+| `COVER` | 🔵 | add what is missing | A missing test, missing doc, unhandled case. |
+| `TIDY` | ⚪ | polish if they like | Style, naming, clarity. No behaviour change. |
+
+The word is the grade; the dot goes with it wherever a person reads it (PR
+footers, report headings). A `DECIDE` finding is not a clash decision (the
+`D<n>` entries of `decisions.json`): it is a finding like the others.
+
+Earlier runs graded `BLOCKER`/`RISK`/`GAP`/`NIT`: read those as
+`FIX`/`DECIDE`/`COVER`/`TIDY`, never write them, and never edit a posted
+comment to convert it.
 
 Rank findings most-severe first. A run that finds nothing says so plainly —
-inventing a `NIT` to look productive wastes the human's next round.
+inventing a `TIDY` to look productive wastes the human's next round.
 
 ### Confidence — on every finding
 
 Every finding also states how sure you are that it is real, graded by the
 **evidence you hold**, never by feel. It is orthogonal to the grade: a `low`
-confidence `BLOCKER` is the finding the human should dig into first, not the
+confidence `FIX` is the finding the human should dig into first, not the
 one to skip.
 
 | Confidence | The evidence |
@@ -404,8 +415,8 @@ Each carries a one-line **basis** naming that evidence ("traced every caller of
   attempt that fails against the exact path is what makes a finding `high`.
 - Never drop a finding for being `low`, and never inflate one to make it look
   actionable: report it, with what would raise it.
-- Confidence never changes the grade. "Probably a blocker" is a `BLOCKER` at
-  `medium` or `low`, not a `RISK`.
+- Confidence never changes the grade. "Probably needs a fix" is a `FIX` at
+  `medium` or `low`, not a `DECIDE`.
 
 One shape everywhere: in `agent-review.md`, the finding's last line is
 `**Confidence:** <level> — <basis>`; in `annotations.json`, the entry's
@@ -478,7 +489,7 @@ open-comment count and its *Request changes* until clash rewrites it.
   "side": "new",
   "line": 42,
   "lineContent": "<the exact source line, untrimmed>",
-  "body": "BLOCKER — token compared with `==`: not constant-time, so response timing leaks the prefix. Use a constant-time compare.",
+  "body": "FIX — token compared with `==`: not constant-time, so response timing leaks the prefix. Use a constant-time compare.",
   "confidence": "high",
   "confidenceBasis": "traced every caller of check_token (src/api.rs:120, src/ws.rs:44)",
   "status": "open",
@@ -489,7 +500,8 @@ open-comment count and its *Request changes* until clash rewrites it.
 ```
 
 Leave `lineContentHash` out — clash computes it and uses it to re-anchor the
-annotation when the diff drifts. Put the grade at the start of `body`;
+annotation when the diff drifts. Put the grade at the start of `body`
+(`FIX — …`, no dot: clash colours it);
 `confidence` (`high`|`medium`|`low`) and `confidenceBasis` are required and
 stay out of `body` (clash shows them as a badge).
 
@@ -662,7 +674,7 @@ Give each thread or substantive comment a **verified outcome** (in the ledger's
 | Verified outcome | Means | What it becomes |
 |---|---|---|
 | **fixed** | the code does what the fix claimed, and the concern no longer holds | nothing |
-| **not fixed** | the thread says fixed, or was resolved, but the code still has the problem (or the fix broke something else) | a finding, graded by the original concern — usually at least a `RISK`, since a reviewer already believes it is handled |
+| **not fixed** | the thread says fixed, or was resolved, but the code still has the problem (or the fix broke something else) | a finding, graded by the original concern — usually at least a `DECIDE`, since a reviewer already believes it is handled |
 | **still open** | nobody answered, or the answer did not settle it, and the concern holds | a finding at its own grade, credited to the reviewer who raised it |
 | **decided** | the author and reviewer settled it (intentional, out of scope, deferred) and the reasoning holds against the code | nothing — respected, not re-raised |
 | **decided, but wrong** | the reasoning that settled it is contradicted by the code (the "it can't be null" that can be) | a finding, stating the concrete failure and linking the thread |
@@ -685,7 +697,7 @@ Rules that keep this honest:
   are blocking items. An approval never claims to settle their review for them.
 - **Earlier automated reviews** carry the marker `<!-- clash-pr-review -->`;
   their line comments carry `<!-- clash-pr-review F<n> -->` (older runs: a
-  leading `🤖 **GRADE**`). Their findings are discussion items like any other:
+  leading `🤖 **GRADE**`, or the old grade words — read as above). Their findings are discussion items like any other:
   verify each, and never post the same line comment twice — one that still
   holds is listed in the summary, linked to its existing comment, instead.
 
@@ -730,8 +742,8 @@ watches that tree and its files are a contract. It holds:
 ## Findings
 | id | grade | confidence | where | failure | status | pass |
 |---|---|---|---|---|---|---|
-| F1 | BLOCKER | high — traced both callers | src/auth.rs:42 | `==` on tokens leaks timing | verified | 1 |
-| F2 | RISK | — | src/watch.rs:88 | … | dropped — debounced upstream (watch.rs:12) | 2 |
+| F1 | FIX | high — traced both callers | src/auth.rs:42 | `==` on tokens leaks timing | verified | 1 |
+| F2 | DECIDE | — | src/watch.rs:88 | … | dropped — debounced upstream (watch.rs:12) | 2 |
 
 ## Passes
 | pass | angle | new candidates | new verified | regraded |
@@ -783,11 +795,11 @@ watches that tree and its files are a contract. It holds:
 - every row of `## Discussion` has a verified outcome.
 
 **Hard cap:** `standard` 5 passes, `deep` 8. Reaching the cap while passes
-still verify new `BLOCKER` or `RISK` findings means the change is not
+still verify new `FIX` or `DECIDE` findings means the change is not
 converging — a change that keeps yielding real defects on every reading is not
 ready: a verdict requests changes with those findings as the blocking list, and
 any run says so in its report (never on the PR). Reaching the cap with only new
-`NIT`s is convergence.
+`TIDY`s is convergence.
 
 **Before posting**, re-read `headRefOid`. If the PR moved while you were
 reviewing, run one more pass over `git diff <old>..<new>` (or the compare API),
@@ -831,21 +843,21 @@ instead.
 Decide on what survived verification (and triage, in an interactive run):
 
 **REQUEST CHANGES** when any of these holds:
-- a `BLOCKER` is open;
-- a `RISK` that an input the code will really see can trigger — not a
+- a `FIX` is open;
+- a `DECIDE` that an input the code will really see can trigger — not a
   hypothetical, a scenario you can name;
 - a CI check fails because of this change;
 - the change does not do what its description (or, in a workflow, `plan.md`)
   says it does;
 - a fix the discussion claims — a thread marked fixed or resolved — is not
-  actually in the code, for a concern graded `BLOCKER` or `RISK`;
-- a reviewer's `BLOCKER`-grade concern is still open with no decision that
+  actually in the code, for a concern graded `FIX` or `DECIDE`;
+- a reviewer's `FIX`-grade concern is still open with no decision that
   holds;
 - the change's core behaviour has no test that would fail if it were reverted;
 - the loop hit its cap still finding real defects.
 
 **APPROVE** when none of the above holds and you can answer every question
-under *Own the verdict*. `GAP`s, `NIT`s and minor `RISK`s are posted as
+under *Own the verdict*. `COVER`s, `TIDY`s and minor `DECIDE`s are posted as
 non-blocking comments alongside an approval, and the summary says they are
 non-blocking.
 
@@ -858,8 +870,8 @@ non-blocking.
 Say which of the two it is and exactly what is uncovered or unanswered. This is
 a real third outcome, not a hedge.
 
-Judge by severity, never by count: one timing-attack `BLOCKER` requests
-changes; twenty `NIT`s do not. Only a `high` or `medium` confidence finding
+Judge by severity, never by count: one timing-attack `FIX` requests
+changes; twenty `TIDY`s do not. Only a `high` or `medium` confidence finding
 drives REQUEST CHANGES; a `low` one is either verified in another pass or
 posted as a non-blocking `question:` with what would confirm it.
 
@@ -881,12 +893,12 @@ because the account holder will be.
    deletion, concurrency, or a contract other services consume, the paths that
    matter must be read at the PR head with `high` confidence. If they are not,
    read them, or post `COMMENT` saying what you did not cover.
-3. **Is every open `RISK` acceptable for a reason you can state?** "It only
+3. **Is every open `DECIDE` acceptable for a reason you can state?** "It only
    fires under X, and X is guarded by Y (link)" is a reason. "It's probably
    fine" is not.
 4. **Does it do what the description says, and is it tested where it
    matters?** When no test would fail if the core behaviour were reverted, that
-   `GAP` blocks.
+   `COVER` blocks.
 
 An approval on a risky change says in its one line what you checked that
 matters ("Went through the migration's rollback and both writers of `balance`,
@@ -894,7 +906,7 @@ all good."). On a trivial change, a short plain sentence is enough.
 
 **Before requesting changes**, check every blocking item: it is a defect at
 `high` or `medium` confidence with a concrete failure — not a preference, not a
-`NIT`; it belongs to this PR (a pre-existing problem the change merely sits
+`TIDY`; it belongs to this PR (a pre-existing problem the change merely sits
 next to is a non-blocking comment or a follow-up ticket); the author can act on
 it — say what would make you approve; and you are not blocking twice for a
 point the author answered in a way that holds. Hold a few blocking points, not
@@ -962,8 +974,8 @@ nobody acts on.
   sentence. Never dropped for having no line to sit on.
 - **Prefix only what changes the reader's next move**
   ([Conventional Comments](https://conventionalcomments.org)): `blocking:` on
-  what must change before merge, `nit:` on what doesn't matter, `question:` on
-  what you are asking.
+  what must change before merge and `question:` on what you are asking. A
+  polish point needs no prefix: its `⚪ tidy` footer already says it is one.
 
 ### Every finding keeps its grade and its confidence
 
@@ -972,13 +984,14 @@ next run read, and they are **never** left out. Every posted line comment ends
 with one small footer line:
 
 ```markdown
-<sub>🤖 blocker · confidence high — traced both callers of `check_token`</sub> <!-- clash-pr-review F1 -->
+<sub>🤖 🔴 fix · confidence high — traced both callers of `check_token`</sub> <!-- clash-pr-review F1 -->
 ```
 
-The grade in lower case, the confidence, and its basis (for `medium` and `low`,
-what would raise it); the hidden marker with the finding's id is how later runs
-recognise their own comments. In a summary, every item that names a finding
-ends with `— <grade>, <level> confidence`.
+The grade's dot and the grade in lower case (`🔴 fix`, `🟠 decide`, `🔵 cover`,
+`⚪ tidy`), the confidence, and its basis (for `medium` and `low`, what would
+raise it); the hidden marker with the finding's id is how later runs recognise
+their own comments. In a summary, every item that names a finding ends with
+`— <dot> <grade>, <level> confidence`.
 
 ### The summary's shape follows the case
 
@@ -989,7 +1002,7 @@ say, and leave out every part that would be empty:
 |---|---|
 | Approve, nothing to change | One line. A short plain sentence on a trivial change ("Looks good to me."); on a risky one, what you checked that matters. Never "LGTM". |
 | Approve, minor things inline | One line: approving, the inline comments are small and none blocks. |
-| Request changes, one blocker | The blocker in a sentence or two with its link and what would make you approve, then "the rest is inline and minor" if there is a rest. |
+| Request changes, one fix | The fix in a sentence or two with its link and what would make you approve, then "the rest is inline and minor" if there is a rest. |
 | Request changes, several | One sentence, then a short numbered list of what must change, each one line with its link. |
 | A question only the author can answer (`COMMENT`) | Ask it directly, and say what each answer would mean. |
 | Couldn't review all of it (`COMMENT`) | What you covered, what you could not read and why. |
@@ -1022,7 +1035,7 @@ run:
 ```bash
 jq -e '
   ([.comments[].body | select(test("<!-- clash-pr-review F[0-9]+ -->") | not)] | length == 0)
-  and ([.comments[].body | select(test("🤖 (blocker|risk|gap|nit) · confidence (high|medium|low) — .+") | not)] | length == 0)
+  and ([.comments[].body | select(test("🤖 (🔴 fix|🟠 decide|🔵 cover|⚪ tidy) · confidence (high|medium|low) — .+") | not)] | length == 0)
   and (.body | startswith("<!-- clash-pr-review -->"))
   and (.body | test("<sub>🤖 Automated review by clash"))
   and ([.body, .comments[].body] | map(test("\\blgtm\\b"; "i")) | any | not)
@@ -1050,7 +1063,7 @@ gh api --method POST repos/<o>/<r>/pulls/<n>/reviews --input review.json
   "body": "<!-- clash-pr-review -->\n<summary>\n\n<sub>🤖 Automated review by clash …</sub>",
   "comments": [
     { "path": "src/auth.rs", "start_line": 40, "line": 42, "side": "RIGHT",
-      "body": "blocking: tokens are compared with `==`, which returns early on the first differing byte, so response time leaks how much of a guessed token is right. `subtle::ConstantTimeEq` is already a dependency (we use it in <permalink>).\n\n<sub>🤖 blocker · confidence high — traced both callers of `check_token`</sub> <!-- clash-pr-review F1 -->" }
+      "body": "blocking: tokens are compared with `==`, which returns early on the first differing byte, so response time leaks how much of a guessed token is right. `subtle::ConstantTimeEq` is already a dependency (we use it in <permalink>).\n\n<sub>🤖 🔴 fix · confidence high — traced both callers of `check_token`</sub> <!-- clash-pr-review F1 -->" }
   ]
 }
 ```
@@ -1179,11 +1192,11 @@ itself).
 reason: **Start the fix round now** or **Not yet**. **Autonomous: judge it
 yourself**, on what survived:
 
-- **Apply** when a blocker or a real risk is open — anything wrong, unsafe, or
+- **Apply** when a `FIX` or a real `DECIDE` is open — anything wrong, unsafe, or
   breaking under an input the code will actually see. A verdict that requests
   changes is applied when its blocking findings are code changes an executor
   can make.
-- **Do not apply** when everything open is a nit, or nothing is open; when a
+- **Do not apply** when everything open is a `TIDY`, or nothing is open; when a
   finding needs a decision an executor cannot make (two valid designs, a
   trade-off you cannot confirm) — it will pick; after an approval; or at
   `pr-ready`, where the branch is under human review and pushing mid-review is
@@ -1191,7 +1204,7 @@ yourself**, on what survived:
 - Judge by severity, never by count, and **weigh confidence**: when every
   material finding is `low`, answer `no` unless the reason says why applying
   anyway is right — the next step is to verify them, not to have an executor
-  "fix" something that may not be broken. A `medium` blocker can be applied;
+  "fix" something that may not be broken. A `medium` `FIX` can be applied;
   the apply note tells the executor to verify it first.
 
 ### Recommend the next step
@@ -1226,7 +1239,7 @@ It must agree with `**Apply:**`: `yes` ⇒ `apply`, unless you judge
 ```markdown
 ## Review <round> — <diff|self-review> · <depth> · <YYYY-MM-DD HH:MM>
 
-**Verdict:** <one line — ship it / N blockers / needs a decision on X; a verdict round leads with REQUEST CHANGES | APPROVE | COMMENT>
+**Verdict:** <one line — ship it / N to fix / needs a decision on X; a verdict round leads with REQUEST CHANGES | APPROVE | COMMENT>
 
 **Apply:** yes|no — <one line: why this is or is not worth a fix round>
 
@@ -1238,14 +1251,14 @@ It must agree with `**Apply:**`: `yes` ⇒ `apply`, unless you judge
 | 1 | breadth | 4 |
 | 2 | beyond the diff | 1 |
 
-### Blockers
+### 🔴 Fix
 1. `src/auth.rs:42` — token compared with `==`, so response timing leaks the
    prefix. Fails for any attacker who can time requests.
    **Confidence:** high — traced every caller of `check_token` (src/api.rs:120, src/ws.rs:44).
 
-### Risks
-### Gaps
-### Nits
+### 🟠 Decide
+### 🔵 Cover
+### ⚪ Tidy
 ### Outside the diff
 
 ### Prior discussion
@@ -1254,7 +1267,7 @@ It must agree with `**Apply:**`: `yes` ⇒ `apply`, unless you judge
   intentional — @bob).
 
 ### Dismissed in triage
-- `src/watch.rs:88` — RISK, debounce window — human: known and accepted.
+- `src/watch.rs:88` — DECIDE, debounce window — human: known and accepted.
 
 ### Fixed in this round
 - `src/lib.rs` — removed unused import (commit abc1234)

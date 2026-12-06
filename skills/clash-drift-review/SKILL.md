@@ -1,6 +1,6 @@
 ---
 name: clash-drift-review
-description: Run one drift round on a clash Workflow item — compare `plan.md` against the change that was actually built from it, inventory every divergence, and grade each one INTENDED / BENIGN / ISSUE so the human knows which drift matters. Writes an explanation-shaped document pair (drift.md + drift.html) plus line-anchored annotations for the issues, appends the round to agent-review.md with an `**Apply:**` call, optionally posts to the PR, and hands the item back where it came from. Triggers on "Use the clash-drift-review skill", "Target: drift" in a clash kickoff prompt, or a request to compare a plan with what was implemented / check a change for plan drift.
+description: Run one drift round on a clash Workflow item — compare `plan.md` against the change that was actually built from it, inventory every divergence, and grade each one FIX / DECIDE / AGREED / FINE so the human knows which drift matters. Writes an explanation-shaped document pair (drift.md + drift.html) plus line-anchored annotations for what must be fixed, appends the round to agent-review.md with an `**Apply:**` call, optionally posts to the PR, and hands the item back where it came from. Triggers on "Use the clash-drift-review skill", "Target: drift" in a clash kickoff prompt, or a request to compare a plan with what was implemented / check a change for plan drift.
 ---
 
 # clash-drift-review — one drift round per run
@@ -67,8 +67,8 @@ The kickoff prompt gives you:
 - **Decisions** — optional: ``Decisions: D3 (answered: "a) keep it"), D5
   (open); a new one takes D6.`` — the questions the executor asked the human
   (`decisions.json`). A divergence that follows an answered decision is
-  `INTENDED`, whatever `plan.md` still says; one that hinges on an open
-  decision is not an `ISSUE` yet — name the decision id in its entry.
+  `AGREED`, whatever `plan.md` still says; one that hinges on an open
+  decision is not a `FIX` yet — name the decision id in its entry.
 - **PR** — optional; one URL or several. Several is the cross-repo case and it
   is **one** change: a plan split across an API repo and the web repo that
   consumes it drifts *between* the repos as often as inside one, so read every
@@ -117,7 +117,7 @@ full file contract is in the clash repo at `docs/workflows.md`.
   1. **Interactive** (recommended) — you present the drift inventory and the
      human grades the arguable ones with you. Grading drift is where their
      knowledge is decisive: only they know whether a deviation was authorized
-     in conversation, and a wrong INTENDED is a finding that never gets raised.
+     in conversation, and a wrong AGREED is a finding that never gets raised.
   2. **Autonomous** — you grade everything alone and report.
 
 Blocking on a question is safe: the item is parked and clash always offers
@@ -139,7 +139,7 @@ drift between two *documents*, not between the plan and the code.
 4. `review.md` — every `## Iteration N` note. **Read this carefully: it is the
    authorization log.** A divergence the human asked for in a change request is
    not drift from the agreement, it is the agreement being updated. Treat a
-   deviation covered by a request-changes note as INTENDED and cite the
+   deviation covered by a request-changes note as AGREED and cite the
    iteration.
 5. `agent-review.md` — earlier rounds, including your own. Drift you already
    raised and the human dismissed must not come back as new; drift they said
@@ -204,7 +204,7 @@ The round runs in two batches:
    otherwise do it yourself.
 2. **Verify** — refute each candidate `MISSING`/`DIFFERENT`/`EXTRA`: yourself
    when one read settles it, otherwise through fresh verifiers batched per
-   file or area. Then you grade what survived `INTENDED`/`BENIGN`/`ISSUE`
+   file or area. Then you grade what survived `FIX`/`DECIDE`/`AGREED`/`FINE`
    yourself.
 
 <!-- clash:if claude -->
@@ -286,27 +286,34 @@ Each divergence you record has a **direction** and a **grade**.
 | `EXTRA` | The code has it; the plan never mentioned it. |
 | `DIFFERENT` | Both have it, by different means — another mechanism, another layer, another interface than the one authorized. |
 
-**Grade** — whether it matters. This is the answer the human launched the round
-for, so be decisive; hedging every entry makes the report worthless:
+**Grade** — what has to happen about it. This is the answer the human launched
+the round for, so be decisive; hedging every entry makes the report worthless.
+It is clash's scale, the one `clash-pr-review` grades code with:
 
-| Grade | Means | Remedy |
-|---|---|---|
-| `INTENDED` | The deviation is deliberate and justified — authorized in `review.md`, or a constraint discovered during implementation that makes the planned approach wrong. The code is right; **the plan is now stale.** | Amend the plan (see below), or accept. |
-| `BENIGN` | Real but consequence-free: a renamed helper, a different file for the same code, an extra test, a smaller refactor folded in. | None. |
-| `ISSUE` | The item does not deliver what was agreed, or delivers something nobody agreed to, and that has a consequence someone will meet. | Fix the code, or amend the plan — say which. |
+| Grade | Dot | Means | Remedy |
+|---|---|---|---|
+| `FIX` | 🔴 | The item does not deliver what was agreed, or delivers something nobody agreed to, with a consequence someone will meet — and the code is what must change. | Fix the code. |
+| `DECIDE` | 🟠 | The same kind of consequence, but the answer is the agreement's, not the code's: the plan should change, or only the human can say which side is right. | Amend the plan, or the human decides — say which. |
+| `AGREED` | 🟢 | The deviation is deliberate and justified — authorized in `review.md`, or a constraint discovered during implementation that makes the planned approach wrong. The code is right; **the plan is now stale.** | Amend the plan (see below), or accept. |
+| `FINE` | ⚪ | Real but consequence-free: a renamed helper, a different file for the same code, an extra test, a smaller refactor folded in. | None. |
+
+A `DECIDE` divergence is not a clash decision (the `D<n>` entries of
+`decisions.json`). Earlier rounds graded `ISSUE`/`INTENDED`/`BENIGN`: read an
+old `ISSUE` as `FIX` or `DECIDE` by its remedy, `INTENDED` as `AGREED` and
+`BENIGN` as `FINE`, and never write the old words.
 
 Three rules keep the grades honest:
 
 - **Grade on consequence, never on size.** A one-line deviation that changes an
-  interface other repos call is an ISSUE; a whole module implemented in a
-  different file than planned is BENIGN. "The plan said X and the code says Y"
+  interface other repos call is a `FIX`; a whole module implemented in a
+  different file than planned is `FINE`. "The plan said X and the code says Y"
   is not by itself a finding — the finding is what that costs.
-- **A missing test, migration or doc the plan promised is an ISSUE**, not a
-  nit. It is the part of a plan most reliably dropped under time pressure, it
+- **A missing test, migration or doc the plan promised is a `FIX`**, never
+  `FINE`. It is the part of a plan most reliably dropped under time pressure, it
   is invisible in a diff review (you cannot see what is not there), and this
   round is the only one that reads the promise.
 - **When you cannot tell whether a deviation was authorized, say so and grade
-  it ISSUE with the remedy "the human decides".** An unjustified INTENDED is
+  it `DECIDE` with the remedy "the human decides".** An unjustified `AGREED` is
   the one failure of this round that leaves no trace: it silently closes the
   question forever.
 
@@ -319,9 +326,9 @@ by evidence. Every divergence carries one, independent of its grade:
 | `medium` | One link not verified — the code is read but one caller or path was not traced, or the search for a missing piece was not exhaustive. |
 | `low` | Plausible, unverified — inferred from names or the diff stat. Reported anyway, with what would raise it. |
 
-Give it a one-line basis naming that evidence. An `INTENDED` grade needs
+Give it a one-line basis naming that evidence. An `AGREED` grade needs
 `high` confidence in the **authorization** (found in `review.md`, or the
-constraint is visible in the code); anything less is an `ISSUE` with the
+constraint is visible in the code); anything less is a `DECIDE` with the
 remedy "the human decides", per the rule above.
 
 **Scope.** You judge delivery against the plan — not code quality. A genuine
@@ -349,7 +356,7 @@ decision.
 
 ## Findings that become work — `annotations.json`
 
-Every ISSUE whose remedy is **in the code** gets a line-anchored annotation, so
+Every `FIX` gets a line-anchored annotation, so
 it enters the triage loop the human already uses and one *Request changes* turns
 the whole set into an executor round. Read the file, append, write it back
 whole — never overwrite entries you did not create.
@@ -366,7 +373,7 @@ count and its *Request changes* until clash rewrites it.
   "side": "new",
   "line": 88,
   "lineContent": "<the exact source line, untrimmed>",
-  "body": "DRIFT · MISSING · ISSUE — plan action 4 promised the env layer would override the project file; this merge stops at the project layer, so CLASH_* is silently ignored. Plan: `plan.md` §Layering.",
+  "body": "DRIFT · MISSING · FIX — plan action 4 promised the env layer would override the project file; this merge stops at the project layer, so CLASH_* is silently ignored. Plan: `plan.md` §Layering.",
   "confidence": "high",
   "confidenceBasis": "read merge() end to end; no env layer anywhere in config/",
   "status": "open",
@@ -419,7 +426,8 @@ verdict and the count; nobody reads a comparison to be kept in suspense.
 
 ## Verdict
 <Two or three sentences: does this deliver the plan? Then the tally —
-`N drifts: A intended · B benign · C issues`. If there are no issues, say
+`N drifts: A to fix · B to decide · C agreed · D fine`. If nothing is to fix
+or decide, say
 "the change delivers the plan" in those words; that is a result, and a report
 that buries it reads like a failure.>
 
@@ -432,29 +440,30 @@ shape of the drift without reading a word of the table below.
   numbers, same labels — so the two documents can be read side by side.
 - Badge every node in its label: `✓ as planned`, `≠ different`, `✗ missing`.
   Add `+ extra` nodes for what was built and never planned.
-- Style by grade, not by direction: the human is looking for the issues.
-  `classDef issue`, `classDef ok` and one `class` line each.
+- Style by grade, not by direction: the human is looking for what to fix.
+  `classDef fix`, `classDef decide`, `classDef ok` and one `class` line each.
 - `flowchart TD`, 5–14 nodes, valid mermaid — it must render.>
 
 ## Drift
-<One table, ordered issues first, then intended, then benign. Empty is a
+<One table, ordered `FIX` first, then `DECIDE`, `AGREED`, `FINE`. Empty is a
 legitimate and welcome outcome — write "No drift found." and keep the
 sections below.>
 
 | # | Direction | Grade | Confidence | Planned | Delivered | Consequence | Remedy |
 |---|---|---|---|---|---|---|---|
-| 1 | MISSING | ISSUE | high | action 4: env layer overrides the project file | merge stops at the project layer (`layers.rs:88`) | `CLASH_*` is silently ignored — the documented override does nothing | fix the code |
-| 2 | DIFFERENT | INTENDED | high | a new `Forge` trait method | reused `comment()` with a `repo` param | none; simpler, authorized in review.md iteration 3 | amend the plan |
-| 3 | EXTRA | BENIGN | medium | — | `wf-pr-scope.js` split out of `app.js` | none; the logic needed a test seam | none |
+| 1 | MISSING | FIX | high | action 4: env layer overrides the project file | merge stops at the project layer (`layers.rs:88`) | `CLASH_*` is silently ignored — the documented override does nothing | fix the code |
+| 2 | DIFFERENT | AGREED | high | a new `Forge` trait method | reused `comment()` with a `repo` param | none; simpler, authorized in review.md iteration 3 | amend the plan |
+| 3 | EXTRA | FINE | medium | — | `wf-pr-scope.js` split out of `app.js` | none; the logic needed a test seam | none |
 
-## The issues in detail
-<One block per ISSUE, in table order. Skip the section when there are none.>
+## What to fix or decide
+<One block per `FIX` and `DECIDE`, in table order. Skip the section when there
+are none.>
 
 ### 1. <One line: what is not delivered>
 - **The plan said**: quote or cite it — `plan.md` §section, or action N.
 - **The code does**: the file and symbol, and what it actually does.
 - **Who meets this**: the concrete consequence — which caller, which user,
-  which environment. An issue with no answer here is a BENIGN you mis-graded.
+  which environment. An entry with no answer here is a `FINE` you mis-graded.
 - **Remedy**: `fix the code` (and what the fix is), or `amend the plan` (and
   what the plan should now say), or `the human decides` (and what the two
   options are).
@@ -462,8 +471,8 @@ sections below.>
 - **Annotation**: `r<round>-<n>`, or why there is none.
 
 ## Plan amendments needed
-<Every entry whose remedy is "amend the plan" — the INTENDED drifts and any
-ISSUE the human should resolve by updating the agreement rather than the code.
+<Every entry whose remedy is "amend the plan" — the `AGREED` drifts and any
+`DECIDE` the human should resolve by updating the agreement rather than the code.
 One line each: what `plan.md` now says wrongly, and what it should say.
 
 This section exists because the plan is a living document that everything
@@ -489,7 +498,7 @@ widens your writable surface by those pages only.
 
 The document is read; **this one is looked at.** One screen that answers "did we
 build the plan?" in fifteen seconds: the spine as boxes, each badged with what
-happened to it, and the issues unmissable.
+happened to it, and what to fix unmissable.
 
 **Draw one map, not two.** Two graphs side by side — planned and actual — force
 the reader to diff them by eye, which is exactly the work this round was
@@ -498,13 +507,13 @@ launched to do for them. One map with every node badged is the whole point.
 **What it must contain**, in roughly this order:
 
 1. **The verdict line**, top, large: does this deliver the plan, and the tally
-   `N issues · N intended · N benign`.
+   `N to fix · N to decide · N agreed · N fine`.
 2. **The map** — the spine's nodes as boxes in dependency order, grouped by
    repository or layer when the change spans more than one. Badge each box:
    as planned / different / missing, plus `EXTRA` boxes for the unplanned. Make
-   the ISSUE boxes the loudest thing on the page — the eye should land on them
+   the `FIX` boxes the loudest thing on the page, `DECIDE` next — the eye should land on them
    first, before it reads anything.
-3. **The issues**, as a short list beside or under the map, each one line and
+3. **What to fix or decide**, as a short list beside or under the map, each one line and
    numbered to match `drift.md`.
 4. **A one-line legend** naming the visual convention. A diagram whose rules
    are guessed is a diagram misread.
@@ -526,8 +535,8 @@ launched to do for them. One map with every node badged is the whole point.
   background/foreground before your styles, so a page that sets no colours
   looks native in both light and dark. If you do set colours, set both — use
   `@media (prefers-color-scheme: dark)` — and never assume a white canvas.
-  One exception worth making explicitly: give the ISSUE badge a colour that
-  reads on both.
+  One exception worth making explicitly: give the `FIX` (red) and `DECIDE`
+  (orange) badges colours that read on both.
 - **A fragment is fine.** Write a full `<html>` document or just the body
   markup; clash wraps a fragment.
 - **Readable text.** No 9px labels, no more than ~20 boxes. If it does not fit
@@ -551,7 +560,7 @@ index, which you write after `drift.html`:
   "title": "Plan vs changes",
   "basis": { "iteration": 2, "head": "<git rev-parse HEAD>" },
   "nodes": [
-    { "id": "3", "title": "Retry wrapper", "summary": "DIFFERENT · ISSUE — one line",
+    { "id": "3", "title": "Retry wrapper", "summary": "DIFFERENT · FIX — one line",
       "critical": true, "why": "the plan's backoff cap is missing",
       "files": ["src/http/retry.rs:40"], "isNew": false, "leaf": false }
   ],
@@ -560,7 +569,7 @@ index, which you write after `drift.html`:
 ```
 
 One node per spine area, numbered as in `drift.md` and on the map. `critical`
-is `true` exactly for the areas holding an ISSUE, and `why` names it. `leaf:
+is `true` exactly for the areas holding a `FIX` or `DECIDE`, and `why` names it. `leaf:
 true` for an area with nothing to explain beyond its row (as planned, no
 divergence). The same shape as the explainer's index; see `clash-explain` →
 *The tree* for the full contract.
@@ -569,10 +578,11 @@ divergence). The same shape as the explainer's index; see `clash-explain` →
 
 - **`local`** — the drift stays in the item. Nothing leaves the machine.
 - **`pr-comments`** — also post this round to the PR as a review: the verdict,
-  the tally and the issues.
+  the tally and what to fix or decide.
   `gh pr review <n> --comment --body-file <file>` for the summary, and `gh api`
-  on `/repos/{owner}/{repo}/pulls/<n>/comments` for the line-anchored issues,
-  each starting `DRIFT · <direction> · <grade> [confidence: <level>] —` with
+  on `/repos/{owner}/{repo}/pulls/<n>/comments` for the line-anchored `FIX` entries,
+  each starting `DRIFT · <direction> · <dot> <grade> [confidence: <level>] —`
+  (`DRIFT · MISSING · 🔴 FIX [confidence: high] —`) with
   `Confidence basis: …` as its last line. Post **one** review per round. Never `--approve` and never
   `--request-changes` — approval is the human's call, not yours.
 
@@ -605,10 +615,10 @@ The kickoff's **`Auto-apply:`** field says what your answer does:
 **Interactive rounds: ask**, once, after grading, carrying your recommendation.
 **Autonomous rounds: judge it yourself:**
 
-- **Apply** when at least one ISSUE has the remedy `fix the code` and the fix
+- **Apply** when at least one `FIX` is open and the fix
   is unambiguous from the plan. Missing deliverables are the best case for
   applying: the plan already says what to build.
-- **Do not apply** when every remedy is `amend the plan`. This is the rule most
+- **Do not apply** when every entry is a `DECIDE` amending the plan. This is the rule most
   specific to this round, and getting it wrong wastes a whole session: an
   executor fix round **cannot write `plan.md`**, so it would read your findings,
   find nothing it is allowed to do, and either change the code you said was
@@ -617,11 +627,11 @@ The kickoff's **`Auto-apply:`** field says what your answer does:
 - **Do not apply** when a remedy is `the human decides` — two valid readings of
   the agreement, or a deviation only they can authorize. An executor cannot
   ask; it will pick.
-- **Do not apply** when every code-remedy issue is `low` confidence, unless
+- **Do not apply** when every `FIX` is `low` confidence, unless
   the reason says why applying anyway is right — verify them first.
 - **Do not apply** when the item is at `pr-ready`: the branch is published and
   under human review, so pushing new commits mid-review is their call.
-- When there are no issues, the answer is **no**, and that is a clean result.
+- When there is nothing to fix, the answer is **no**, and that is a clean result.
 
 ## Recommend the next step
 
@@ -629,7 +639,7 @@ Alongside the apply call, name the one step you would take next, from this
 fixed vocabulary — clash's "suggested next step" reads it, and an unknown or
 missing action is ignored, so never invent one:
 
-- `apply` — the code-remedy issues are worth a fix round now
+- `apply` — the `FIX` entries are worth a fix round now
 - `approve` — the change delivers the plan; the human can approve this stage
 - `plan-review` — the plan needs amending (the route above starts there)
 - `code-review` / `deep-review` — the change delivers the plan but deserves a
@@ -649,7 +659,7 @@ apply question, with your pick first.
 
 1. Write/overwrite **`drift.md`**, **`drift.html`** and **`drift.json`**. All
    three, every run.
-2. Append your ISSUE annotations to **`annotations.json`** (read-modify-write).
+2. Append your `FIX` annotations to **`annotations.json`** (read-modify-write).
 3. **Append** your round to `agent-review.md`. Never rewrite earlier rounds.
    Append it in one shell append (`cat >> agent-review.md <<'EOF'` … `EOF`),
    never by rewriting the file — an explainer may be running beside you and
@@ -658,23 +668,25 @@ apply question, with your pick first.
 ```markdown
 ## Review <round> — drift · <depth> · <YYYY-MM-DD HH:MM>
 
-**Verdict:** <one line — delivers the plan / N issues / needs a decision on X>
+**Verdict:** <one line — delivers the plan / N to fix / needs a decision on X>
 
 **Apply:** yes|no — <one line: why this is or is not worth a fix round>
 
 **Next:** apply|approve|plan-review|… — <one-line reason>
 
-### Issues
+### 🔴 Fix
 1. `src/config/layers.rs:88` — MISSING: plan action 4's env override is not
    implemented, so `CLASH_*` is silently ignored. Remedy: fix the code.
    **Confidence:** high — read `merge()` end to end; no env layer anywhere in `config/`.
 
-### Intended deviations
+### 🟠 Decide
+
+### 🟢 Agreed
 2. `Forge::comment` reused instead of a new trait method — authorized in
    review.md iteration 3. Remedy: amend the plan.
    **Confidence:** high — the authorization is review.md iteration 3's note.
 
-### Benign
+### ⚪ Fine
 3. `wf-pr-scope.js` split out of `app.js` — unplanned, no consequence.
    **Confidence:** medium — callers read in app.js; the dashboard's not traced.
 

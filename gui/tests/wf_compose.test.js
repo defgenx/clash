@@ -19,6 +19,7 @@ const {
   confidenceTally,
   confidenceLabel,
   confidenceTooltip,
+  findingGrade,
   canSubmitChangeRequest,
   draftKey,
   agentReviewRounds,
@@ -140,14 +141,14 @@ test("insert-findings takes the LAST round, minus the record-keeping tails", () 
     "",
     "**Verdict:** 2 blockers",
     "",
-    "### Blockers",
+    "### 🔴 Fix",
     "1. `src/a.rs:3` — old finding",
     "",
     "## Review 2 — diff · deep · 2026-08-05",
     "",
-    "**Verdict:** 1 blocker, 1 risk",
+    "**Verdict:** 1 to fix, 1 to decide",
     "",
-    "### Blockers",
+    "### 🔴 Fix",
     "1. `src/auth.rs:42` — timing leak",
     "",
     "### Dismissed in triage",
@@ -411,7 +412,7 @@ test("a self-review's records are not pasted as findings", () => {
     "**Verdict:** REQUEST CHANGES — one claimed fix is not in the code",
     "### Passes",
     "| 1 | breadth | 3 |",
-    "### Blockers",
+    "### 🔴 Fix",
     "1. `src/auth.rs:42` — still `==` (raised by @alice)",
     "### Prior discussion",
     "- 3 threads: 1 claimed fixed but not (→ finding 1)",
@@ -456,20 +457,20 @@ test("an annotation's confidence comes with its basis; a human comment has none"
 test("the composer's digest carries confidence exactly like annotation_digest_line", () => {
   // Same strings as the Rust test, so the preview is what review.md will hold.
   const md = annotationsMarkdown([
-    { file: "src/auth.rs", line: 42, body: " BLOCKER — timing leak \n" },
-    { file: "src/auth.rs", line: 42, body: "BLOCKER — timing leak", confidence: "low" },
+    { file: "src/auth.rs", line: 42, body: " FIX — timing leak \n" },
+    { file: "src/auth.rs", line: 42, body: "FIX — timing leak", confidence: "low" },
     {
       file: "src/auth.rs",
       line: 42,
-      body: "BLOCKER — timing leak",
+      body: "FIX — timing leak",
       confidence: "low",
       confidenceBasis: " inferred from naming, not traced ",
     },
   ]).split("\n");
   assert.deepEqual(md, [
-    "- `src/auth.rs:42` — BLOCKER — timing leak",
-    "- `src/auth.rs:42` — BLOCKER — timing leak [confidence: low]",
-    "- `src/auth.rs:42` — BLOCKER — timing leak [confidence: low — inferred from naming, not traced]",
+    "- `src/auth.rs:42` — FIX — timing leak",
+    "- `src/auth.rs:42` — FIX — timing leak [confidence: low]",
+    "- `src/auth.rs:42` — FIX — timing leak [confidence: low — inferred from naming, not traced]",
   ]);
 });
 
@@ -490,15 +491,15 @@ test("a **Confidence:** marker's text splits into level and basis", () => {
 const CONF_ROUND = [
   "## Review 2 — diff · deep · 2026-10-28 10:00",
   "",
-  "**Verdict:** 1 blocker",
+  "**Verdict:** 1 to fix",
   "",
-  "**Apply:** yes — the blocker is real",
+  "**Apply:** yes — the fix is real",
   "",
-  "### Blockers",
+  "### 🔴 Fix",
   "1. `src/auth.rs:42` — token compared with `==`.",
   "   **Confidence:** high — traced every caller of `check_token`.",
   "",
-  "### Risks",
+  "### 🟠 Decide",
   "2. `src/watch.rs:88` — debounce may drop the last event.",
   "   **Confidence:** low — inferred from the timer's name; would need a run to confirm.",
   "3. `src/lib.rs:3` — retry loop unbounded.",
@@ -622,4 +623,62 @@ test("round headings are read the way the backend reads them", () => {
     agentReviewRounds(md).map((r) => [r.round, r.target]),
     [[2, "diff"], [3, "plan"]]
   );
+});
+
+test("a drift round in clash's grades keeps only what to fix or decide", () => {
+  const md = [
+    "## Review 2 — drift · standard · 2026-12-06 10:00",
+    "",
+    "**Verdict:** 1 to fix",
+    "",
+    "### 🔴 Fix",
+    "1. `src/config/layers.rs:88` — MISSING: the env override is not implemented.",
+    "",
+    "### 🟠 Decide",
+    "2. the retry cap differs from the plan — the human decides.",
+    "",
+    "### 🟢 Agreed",
+    "3. reused `comment()` — authorized.",
+    "",
+    "### Fine",
+    "4. helper moved to its own file.",
+    "",
+  ].join("\n");
+  const f = latestAgentRoundFindings(md);
+  assert.match(f.text, /env override is not implemented/);
+  assert.match(f.text, /the human decides/);
+  for (const gone of ["Agreed", "authorized", "Fine", "helper moved"]) {
+    assert.ok(!f.text.includes(gone), `"${gone}" must not reach the executor`);
+  }
+});
+
+test("a finding's grade is read from the start of its body, old words included", () => {
+  const g = (b) => findingGrade(b);
+  assert.deepEqual(
+    { grade: g("FIX — timing leak").grade, text: g("FIX — timing leak").text, tags: g("FIX — timing leak").tags },
+    { grade: "fix", text: "timing leak", tags: [] }
+  );
+  const drift = g("DRIFT · MISSING · 🔴 FIX [confidence: high] — env layer gone");
+  assert.equal(drift.grade, "fix");
+  assert.deepEqual(drift.tags, ["drift", "missing"]);
+  assert.equal(drift.text, "env layer gone");
+  assert.equal(g("🟠 decide — retry window").grade, "decide");
+  assert.equal(g("COVER — no test for the nil case").label, "Cover");
+  assert.equal(g("TIDY — rename").dot, "⚪");
+  // Earlier rounds' words read as the grade that replaced them.
+  for (const [old, now] of [
+    ["BLOCKER", "fix"],
+    ["RISK", "decide"],
+    ["GAP", "cover"],
+    ["NIT", "tidy"],
+    ["DRIFT · EXTRA · ISSUE", "fix"],
+    ["INTENDED", "agreed"],
+    ["BENIGN", "fine"],
+  ]) {
+    assert.equal(g(`${old} — x`).grade, now, old);
+  }
+  // No grade, no badge: prose that merely starts with a word.
+  assert.equal(g("Fixed the typo in the header"), null);
+  assert.equal(g("Rename this — it shadows x"), null);
+  assert.equal(g(""), null);
 });

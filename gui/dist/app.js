@@ -17676,6 +17676,8 @@ function wfComposeChangeRequest({ item, target, annotations, onJump, prefill = "
       top.appendChild(tick);
       const who = annotationAuthor(a);
       top.appendChild(el("span", `wf-chip ${who === "agent" ? "wf-pr" : "wf-review"}`, who === "agent" ? "agent" : "you"));
+      const grade = wfGradeBadge(a);
+      if (grade) top.appendChild(grade);
       const conf = wfConfidenceBadge(annotationConfidence(a));
       if (conf) top.appendChild(conf);
       if (!on) top.appendChild(el("span", "wfc-parked", "parked"));
@@ -17706,7 +17708,7 @@ function wfComposeChangeRequest({ item, target, annotations, onJump, prefill = "
       });
       top.append(guideBtn, jump, del);
       card.appendChild(top);
-      const text = el("div", "wfc-anno-body", (a.body || "").trim() || "(no text)");
+      const text = el("div", "wfc-anno-body", (grade ? findingGrade(a.body).text : (a.body || "").trim()) || "(no text)");
       text.title = "Click to expand";
       text.onclick = () => text.classList.toggle("open");
       card.appendChild(text);
@@ -22277,6 +22279,18 @@ function wfConfidenceBadge(c) {
   return b;
 }
 
+/// An agent finding's grade (`findingGrade`) as a coloured badge, what it asks
+/// of the author as its tooltip. Null for a human comment or an ungraded body.
+function wfGradeBadge(ann) {
+  const g = ann && ann.author === "agent" ? findingGrade(ann.body) : null;
+  if (!g) return null;
+  const b = document.createElement("span");
+  b.className = `wf-grade ${g.grade}`;
+  b.textContent = [...g.tags, g.label].join(" · ");
+  b.title = `${g.label}: ${g.hint}`;
+  return b;
+}
+
 /// Badge every `**Confidence:** <level> — <basis>` line of a rendered round
 /// report: the level becomes a badge, the basis stays readable after it.
 function wfDecorateConfidence(root) {
@@ -22311,9 +22325,12 @@ function wfBuildThread(a, opts) {
     `<span class="dim">it.${ann.iteration || 1}</span>${moved}</div>`;
   const conf = wfConfidenceBadge(annotationConfidence(ann));
   if (conf) t.querySelector(".wf-ann-author").after(conf);
+  const grade = wfGradeBadge(ann);
+  if (grade) t.querySelector(".wf-ann-author").after(grade);
   const bodyEl = document.createElement("div");
   bodyEl.className = "wf-thread-body wf-md";
-  renderMarkdown(bodyEl, ann.body || "");
+  // The badge carries the grade; the body keeps only what follows it.
+  renderMarkdown(bodyEl, grade ? findingGrade(ann.body).text : ann.body || "");
   t.appendChild(bodyEl);
   for (const r of ann.replies || []) {
     const rep = document.createElement("div");

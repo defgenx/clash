@@ -459,13 +459,39 @@ record-keeping tails: `### Published`, `### Fixed in this round`,
 is the next round's prompt. Approving never applies findings — approval is
 "ship it as it stands".
 
+### Finding grades
+
+Every finding of `clash-pr-review` and `clash-drift-review` is graded by
+**what has to happen about it**, on clash's own scale, the same in every round
+and on every PR:
+
+| Grade | Dot | Code review | Drift |
+|---|---|---|---|
+| `FIX` | 🔴 | wrong, unsafe, or breaks a contract — fix before it ships | the item does not deliver what was agreed (or delivers what nobody agreed to) and the code must change |
+| `DECIDE` | 🟠 | works today, fails under a nameable condition — someone must make the call | the same consequence, but the plan should change or only the human can say which side is right |
+| `COVER` | 🔵 | a missing test, doc or unhandled case | — |
+| `TIDY` | ⚪ | style, naming, clarity; no behaviour change | — |
+| `AGREED` | 🟢 | — | a deliberate, authorized deviation; the code is right and the plan is stale |
+| `FINE` | ⚪ | — | real but consequence-free |
+
+The word opens an annotation's `body` (`FIX — …`; a drift entry
+`DRIFT · MISSING · FIX — …`), names the report's sections (`### 🔴 Fix`,
+`### 🟢 Agreed`, …) and goes in each PR line comment's footer with its dot
+(`🤖 🔴 fix · confidence high — …`). clash reads it back with the pure
+`findingGrade` (`gui/dist/wf-compose.js`) and shows a coloured badge on the
+agent's comments, the word left off the body. Rounds written before this scale
+used `BLOCKER`/`RISK`/`GAP`/`NIT` and `ISSUE`/`INTENDED`/`BENIGN`; both
+`findingGrade` and the skills read them as the grade that replaced them
+(`ISSUE` → `FIX`), and nothing writes them any more. A `DECIDE` finding is not
+a [decision](#decisions): it does not enter `decisions.json`.
+
 ### Finding confidence
 
 Every finding of every reviewer (`clash-plan-review`, `clash-pr-review`,
 `clash-drift-review`) carries a **confidence** — how sure
 the reviewer is that it is real — so the human knows which findings to
 believe and which to dig into. It is graded by evidence, and it is
-orthogonal to severity: a `low`-confidence blocker is the one to look at
+orthogonal to the grade: a `low`-confidence `FIX` is the one to look at
 first, not the one to skip.
 
 | Level | Evidence |
@@ -501,8 +527,8 @@ insert-findings picker's per-round tally); the apply note
 for annotations. Confidence weighs on `**Apply:**`: a round whose only
 material findings are `low` answers `no` unless its reason says why applying
 anyway is right, and `clash-pr-review` never requests changes on a `low`
-finding alone. A drift round's `INTENDED` grade needs `high` confidence in
-the authorization; anything less is an `ISSUE` for the human to decide.
+finding alone. A drift round's `AGREED` grade needs `high` confidence in
+the authorization; anything less is a `DECIDE` for the human.
 
 ### The review agent contract (clash-plan-review / clash-pr-review skills)
 
@@ -817,30 +843,33 @@ that:
 
 Each divergence carries a **direction** (`MISSING` — promised, not delivered;
 `EXTRA` — delivered, never planned; `DIFFERENT` — done by other means) and a
-**grade**, which is the answer the human wanted:
+**grade** from clash's scale (*Finding grades*), which is the answer the human
+wanted:
 
 | Grade | Means | Remedy |
 |---|---|---|
-| `INTENDED` | Deliberate and justified — authorized in a `review.md` iteration, or forced by something found during implementation. The code is right; the plan is now stale. | amend the plan |
-| `BENIGN` | Real but consequence-free. | none |
-| `ISSUE` | The item does not deliver what was agreed, or delivers what nobody agreed to, with a consequence someone will meet. | fix the code, or amend the plan |
+| 🔴 `FIX` | The item does not deliver what was agreed, or delivers what nobody agreed to, with a consequence someone will meet. | fix the code |
+| 🟠 `DECIDE` | The same kind of consequence, where the agreement is what must give, or only the human can say which side is right. | amend the plan, or the human decides |
+| 🟢 `AGREED` | Deliberate and justified — authorized in a `review.md` iteration, or forced by something found during implementation. The code is right; the plan is now stale. | amend the plan |
+| ⚪ `FINE` | Real but consequence-free. | none |
 
 Grading is on **consequence, never size**, and a plan-promised test, migration
-or doc that is absent is an ISSUE rather than a nit — it is the part of a plan
+or doc that is absent is a `FIX`, never `FINE` — it is the part of a plan
 most reliably dropped under pressure and the part a diff review cannot see,
 because you cannot review what is not there. `review.md` is read as the
 authorization log: a deviation the human asked for in a change request is not
 drift from the agreement, it is the agreement being updated.
 
 **The one remedy clash cannot apply for you is a plan amendment.** An executor
-fix round never writes `plan.md`, so a round whose issues all need the plan
+fix round never writes `plan.md`, so a round whose entries all need the plan
 changed must answer `**Apply:** no` (with `**Next:** plan-review`) — otherwise clash would spawn an agent that
 finds nothing it is allowed to do. Those entries go under
 `### Plan amendments needed` in the report and in a `## Plan amendments needed`
 section of `drift.md`, and the route is **↩ Move to… → plan-review**, then
 *Request changes*. Three places enforce the split so it cannot be applied by
 accident: the composer's auto-apply detail says it, `roundFindingsAt` omits
-that section (along with `### Intended deviations` and `### Benign` — pasting
+that section (along with `### Agreed` and `### Fine`, `### Intended
+deviations` and `### Benign` in older rounds — pasting
 divergences the round approved would ask an executor to undo them), and
 `pendingReviewRound` returns nothing for a `drift` round at `plan-review`, so
 "apply this to the code" is never offered on the stage where the plan is the
@@ -897,7 +926,7 @@ because its findings go to the human first. Here the post *is* the output, so:
   refuted against the code before it counts. The loop stops when a pass
   verifies nothing new, every hunk has been read (twice from different angles
   at `deep`), and the minimum ran (`standard` 2 / `deep` 3); the cap is 5 / 8,
-  and hitting it while still finding `BLOCKER`/`RISK`s means *request
+  and hitting it while still finding `FIX`/`DECIDE`s means *request
   changes*.
 - **The PR's discussion is an input, not background.** Every review thread
   (with its resolved/outdated state, via GraphQL), every review, the
@@ -912,12 +941,12 @@ because its findings go to the human first. Here the post *is* the output, so:
   `### Prior discussion` is the report's record of it and is left out of
   pasted findings.
 - **The post reads like a colleague's review, shaped to the case.** No fixed
-  template: a clean approval is one line, one blocker is a sentence with its
+  template: a clean approval is one line, one fix is a sentence with its
   link, several are a short numbered list, a question for the author is asked
   as one, and a re-review says what it re-checked. Line comments are one point
   each, anchored where the fix goes, phrased as a question when confidence is
   low, with head-pinned permalinks for the code they mean and Conventional
-  Comments prefixes (`blocking:`, `nit:`, `question:`) only where they change
+  Comments prefixes (`blocking:`, `question:`) only where they change
   the reader's next move. Every ticket, PR, commit or doc it names is a link
   (never a guessed URL), and it never writes "LGTM" — the pre-post check
   refuses one. No description of the change, no praise, no pass
@@ -936,15 +965,15 @@ because its findings go to the human first. Here the post *is* the output, so:
   thing the change can do once merged and must have read the code that
   prevents it at `high` confidence (auth, data and migrations, payments,
   deletion, concurrency, cross-service contracts), or it posts `COMMENT`
-  saying what it did not cover; every open `RISK` needs a stated reason to
+  saying what it did not cover; every open `DECIDE` needs a stated reason to
   accept it. A change request blocks only on verified defects this PR
   introduces, each with what would make it approvable. See *Own the verdict*
   in the skill.
 - **Three verdicts.** `APPROVE`, `REQUEST_CHANGES`, or `COMMENT` when neither
   is honest (part of the change could not be read, or what is open is a
   question only the author can answer).
-- **The decision rule**: request changes on an open `BLOCKER`, a `RISK` a real
-  input triggers, a claimed fix that is not in the code, a reviewer's blocker
+- **The decision rule**: request changes on an open `FIX`, a `DECIDE` a real
+  input triggers, a claimed fix that is not in the code, a reviewer's `FIX`-grade concern
   still open, CI failing because of the change, or a change that does not
   do what its description (or `plan.md`) says; approve otherwise, with the
   rest posted as non-blocking comments.

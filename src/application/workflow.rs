@@ -2942,11 +2942,11 @@ diff --git a/dup.rs b/dup.rs
 # Agent review\n\n\
 ## Review 1 — plan · deep · 2026-08-03 11:52\n\n\
 **Verdict:** ship it\n\n\
-### Blockers\n\nnone\n\n\
+### 🔴 Fix\n\nnone\n\n\
 ## Review 4 — diff · deep · 2026-08-04 17:27\n\n\
 **Verdict:** 2 blockers, both procedural fallout from round 3's decisions\n\
 not landing in the branch: the commit message still ships a MAJOR.\n\n\
-### Blockers\n\n1. `a.yml:99` — wrong\n\n\
+### 🔴 Fix\n\n1. `a.yml:99` — wrong\n\n\
 ### Published\n\n\
 - Publish mode was `respond-pr-comments`, but PR #571 has **zero review\n\
   comments** — nothing to answer, so nothing was posted.\n\
@@ -3115,24 +3115,24 @@ not landing in the branch: the commit message still ships a MAJOR.\n\n\
         let mut a = Annotation {
             file: "src/auth.rs".into(),
             line: 42,
-            body: " BLOCKER — timing leak \n".into(),
+            body: " FIX — timing leak \n".into(),
             ..Annotation::default()
         };
         // A human comment: unchanged shape.
         assert_eq!(
             annotation_digest_line(&a),
-            "- `src/auth.rs:42` — BLOCKER — timing leak"
+            "- `src/auth.rs:42` — FIX — timing leak"
         );
         a.confidence = Some(FindingConfidence::Low);
         assert_eq!(
             annotation_digest_line(&a),
-            "- `src/auth.rs:42` — BLOCKER — timing leak [confidence: low]"
+            "- `src/auth.rs:42` — FIX — timing leak [confidence: low]"
         );
         a.confidence_basis = " inferred from naming, not traced ".into();
         let line = annotation_digest_line(&a);
         assert_eq!(
             line,
-            "- `src/auth.rs:42` — BLOCKER — timing leak [confidence: low — inferred from naming, not traced]"
+            "- `src/auth.rs:42` — FIX — timing leak [confidence: low — inferred from naming, not traced]"
         );
         // Still one digest entry when parsed back.
         let md = format!("## Iteration 2 — x\n\n### Open annotations\n\n{line}\n");
@@ -3142,18 +3142,18 @@ not landing in the branch: the commit message still ships a MAJOR.\n\n\
         let mut unrated = Annotation {
             file: "src/auth.rs".into(),
             line: 42,
-            body: "BLOCKER — timing leak".into(),
+            body: "FIX — timing leak".into(),
             author: "agent".into(),
             ..Default::default()
         };
         assert_eq!(
             annotation_digest_line(&unrated),
-            "- `src/auth.rs:42` — BLOCKER — timing leak [confidence: unknown — the reviewer gave none]"
+            "- `src/auth.rs:42` — FIX — timing leak [confidence: unknown — the reviewer gave none]"
         );
         unrated.author = "user".into();
         assert_eq!(
             annotation_digest_line(&unrated),
-            "- `src/auth.rs:42` — BLOCKER — timing leak"
+            "- `src/auth.rs:42` — FIX — timing leak"
         );
     }
 

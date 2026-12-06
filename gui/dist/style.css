@@ -1793,6 +1793,26 @@ button.busy:disabled { opacity: 1; }
 .wf-conf.medium { color: var(--blue); border-color: var(--blue); }
 .wf-conf.low { color: var(--accent); border-color: var(--accent); }
 .wf-conf.unknown { color: var(--fg-dim); }
+/* A finding's grade — what the author must do. Filled, so it never reads as
+   the outlined confidence badge beside it. */
+.wf-grade {
+  --grade: var(--fg-dim);
+  flex: none;
+  border-radius: 8px;
+  padding: 0 7px;
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.4px;
+  text-transform: uppercase;
+  white-space: nowrap;
+  cursor: help;
+  color: var(--grade);
+  background: color-mix(in srgb, var(--grade) 16%, transparent);
+}
+.wf-grade.fix { --grade: var(--red); }
+.wf-grade.decide { --grade: var(--accent); }
+.wf-grade.cover { --grade: var(--blue); }
+.wf-grade.agreed { --grade: var(--green); }
 /* The ⚙ Settings tab is meta, not content — it hugs the right edge. */
 .wf-subtab-end { margin-left: auto; }
 

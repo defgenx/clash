@@ -115,7 +115,7 @@ test("the apply note carries the findings, not a pointer to them", () => {
 
 test("the apply note tells the executor to verify what the reviewer only inferred", () => {
   const text = [
-    "### Blockers",
+    "### 🔴 Fix",
     "1. `src/auth.rs:42` — token compared with `==`.",
     "   **Confidence:** high — traced every caller.",
     "2. `src/watch.rs:88` — debounce may drop the last event.",
@@ -498,12 +498,12 @@ test("a long round is applied by reference, with an index of its findings", () =
   const finding = (i) =>
     `${i}. \`internal/api/file${i}.go:${i}0\` (saturn#474, r7-${i}) — ${"a long explanation of the defect ".repeat(4)}\n` +
     `   **Confidence:** high — ${"read the code and the spec ".repeat(6)}`;
-  const text = `### Risks\n${[1, 2, 3, 4, 5, 6, 7, 8].map(finding).join("\n")}\n\n### Nits\n${finding(9)}`;
+  const text = `### 🟠 Decide\n${[1, 2, 3, 4, 5, 6, 7, 8].map(finding).join("\n")}\n\n### ⚪ Tidy\n${finding(9)}`;
   assert.ok(text.length > 3000);
   const note = applyReviewNote({ round: 7 }, { round: 7, text }, "diff");
   assert.match(note, /under `## Review 7 — diff` — read them there/);
-  assert.match(note, /### Risks\n1\. `internal\/api\/file1\.go:10`/);
-  assert.match(note, /### Nits\n9\./);
+  assert.match(note, /### 🟠 Decide\n1\. `internal\/api\/file1\.go:10`/);
+  assert.match(note, /### ⚪ Tidy\n9\./);
   assert.doesNotMatch(note, /Confidence:\*\* high — read the code/, "evidence stays in agent-review.md");
   assert.ok(note.length < text.length * 0.7, `${note.length} vs ${text.length}`);
   // A short round is still pasted whole: cheap, and the preview shows it all.

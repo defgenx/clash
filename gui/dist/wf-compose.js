@@ -142,6 +142,47 @@
       .join(" · ");
   }
 
+  /// clash's finding grades, most severe first — the scale every reviewer skill
+  /// writes (`clash-pr-review` → *What "review" means here*, `clash-drift-review`
+  /// → *Grade*). Contract: docs/workflows.md → Finding grades.
+  const GRADES = {
+    fix: { label: "Fix", dot: "🔴", hint: "fix it before this ships" },
+    decide: { label: "Decide", dot: "🟠", hint: "needs a call: accept it or change it" },
+    cover: { label: "Cover", dot: "🔵", hint: "add the missing test, doc or case" },
+    tidy: { label: "Tidy", dot: "⚪", hint: "polish, no behaviour change" },
+    agreed: { label: "Agreed", dot: "🟢", hint: "a deliberate deviation; the plan is stale" },
+    fine: { label: "Fine", dot: "⚪", hint: "a deviation with no consequence" },
+  };
+  /// Words earlier rounds wrote, read as the grade that replaced them.
+  const OLD_GRADES = {
+    blocker: "fix",
+    risk: "decide",
+    gap: "cover",
+    nit: "tidy",
+    issue: "fix",
+    intended: "agreed",
+    benign: "fine",
+  };
+
+  /// The grade an agent finding opens with — `FIX — …`, a drift entry's
+  /// `DRIFT · MISSING · FIX — …`, either with a dot — as `{ grade, label, dot,
+  /// hint, tags, text }`: `tags` are the words before it (`["drift",
+  /// "missing"]`), `text` the body after its dash. Null when it opens with none.
+  function findingGrade(body) {
+    const m = /^\s*((?:[A-Za-z]+\s*·\s*)*)(?:[🔴🟠🔵⚪🟢]\s*)?([A-Za-z]+)(?:\s*\[confidence:[^\]]*\])?\s*[—–:-]\s*([\s\S]*)$/u.exec(
+      String(body || "")
+    );
+    if (!m) return null;
+    const word = m[2].toLowerCase();
+    const grade = GRADES[word] ? word : OLD_GRADES[word];
+    if (!grade) return null;
+    const tags = m[1]
+      .split("·")
+      .map((t) => t.trim().toLowerCase())
+      .filter(Boolean);
+    return { grade, ...GRADES[grade], tags, text: m[3].trim() };
+  }
+
   /// Badge text and tooltip for a confidence, shared by every view that shows one.
   function confidenceLabel(level) {
     return level === "unknown" ? "confidence ?" : `${level} confidence`;
@@ -294,12 +335,15 @@
       "### Published",
       "### Fixed in this round",
       "### Dismissed in triage",
-      // A drift round's records. `Intended deviations` and `Benign` are
-      // divergences it graded as *fine* — pasting them into the note would
-      // ask an executor to undo the thing the round just approved. `Plan
-      // amendments needed` is work an executor may not do at all: it never
-      // writes plan.md, so the remedy there is ↩ Move to… plan-review,
-      // and the note would be an instruction with no legal action behind it.
+      // A drift round's records. `Agreed` and `Fine` (`Intended deviations`
+      // and `Benign` in older rounds) are divergences it graded as *fine* —
+      // pasting them into the note would ask an executor to undo the thing
+      // the round just approved. `Plan amendments needed` is work an executor
+      // may not do at all: it never writes plan.md, so the remedy there is
+      // ↩ Move to… plan-review, and the note would be an instruction with no
+      // legal action behind it.
+      "### Agreed",
+      "### Fine",
       "### Intended deviations",
       "### Benign",
       "### Plan amendments needed",
@@ -315,7 +359,8 @@
     const out = [];
     let skipping = false;
     for (const line of lines.slice(start + 1, end)) {
-      if (/^###? /.test(line)) skipping = OMIT.has(line.trim());
+      // A heading may carry its grade's dot (`### 🟢 Agreed`).
+      if (/^###? /.test(line)) skipping = OMIT.has(line.trim().replace(/^(###?)\s+[🔴🟠🔵⚪🟢]\s*/u, "$1 "));
       if (!skipping) out.push(line);
     }
     const text = out.join("\n").replace(/\n{3,}/g, "\n\n").trim();
@@ -462,6 +507,7 @@
     confidenceTally,
     confidenceLabel,
     confidenceTooltip,
+    findingGrade,
     canSubmitChangeRequest,
     draftKey,
     agentReviewRounds,

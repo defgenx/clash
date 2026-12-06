@@ -451,8 +451,11 @@ one, and plan issues come with lettered options. It asks before any trivial fix
 or PR post. An autonomous round decides alone and reports at the end. The
 executor phases start with the same question.
 
-Code findings arrive as **diff comments** graded `BLOCKER`/`RISK`/`GAP`/`NIT`,
-which you triage like your own. Every finding also carries a **confidence**
+Code findings arrive as **diff comments** graded by what they ask of you, with a
+coloured badge: 🔴 **Fix** (wrong or unsafe — fix before it ships), 🟠
+**Decide** (works today, fails under a condition — make the call), 🔵 **Cover**
+(a missing test, doc or case) and ⚪ **Tidy** (polish). You triage them like
+your own. Every finding also carries a **confidence**
 badge — `high` (verified in the code), `medium` (one link not traced) or `low`
 (plausible, unverified) — with the evidence in its tooltip, so you know which
 ones to believe and which to dig into first; applying a round tells the agent to
@@ -609,7 +612,7 @@ What a verdict round does:
   fix goes, a question when it is unsure, links to the code it means
   (permalinks, which GitHub shows as snippets) and to every ticket, PR or doc it
   mentions, never "LGTM", and a summary whose shape depends on the case (a
-  one-line approval, a single blocker, a list, a question for the author, a
+  one-line approval, a single fix, a list, a question for the author, a
   re-check after fixes).
 - Every finding still ends with a small 🤖 footer giving its grade and
   confidence, a check refuses to post a comment without one, and the summary
