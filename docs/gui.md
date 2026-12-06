@@ -542,13 +542,13 @@ It is safe to leave running:
 
 ## The WORKFLOWS header
 
-Three buttons: **⊞** opens the board, **⋯** a menu, **+** a new item. The
-menu holds *Pull requests* (the PR dashboard), *Explain a PR…*, *Select
-items…* (tick several to delete them) and *Refresh*. What belongs to no item
+Three buttons: **⊞** opens the board, **☑** turns on selection (tick several
+items to delete them), **+** a new item. The list refreshes itself on every
+change on disk. What belongs to no item
 is in Settings → **Tools**: *View skills* and *Clean up worktrees…*. The board and the PR dashboard are two views of the same items, so
 each carries a **Board | Pull requests** switch at the top that opens the
-other. In the Rail layouts the Workflows icon's right-click offers the same
-menu. Everything else is in [workflows-guide.md](workflows-guide.md).
+other; *Explain a PR…* is on the PR dashboard. In the Rail layouts the
+Workflows icon's right-click offers new item, board, pull requests and select. Everything else is in [workflows-guide.md](workflows-guide.md).
 
 ## Keepers
 

@@ -24079,29 +24079,16 @@ $("wf-board-btn").onclick = (e) => {
   openWorkflowBoardTab();
 };
 /// Everything else the WORKFLOWS header does, behind ⋯.
-function wfSectionMenu() {
-  return [
-    { label: "Pull requests", icon: "columns", action: openWorkflowPrDashboardTab },
-    { label: "Explain a PR…", action: explainPrFlow },
-    null,
-    {
-      label: state.wfSelecting ? "Stop selecting" : "Select items…",
-      action: () => {
-        if (state.wfSelecting) return wfEndSelection();
-        state.wfSelecting = true;
-        // Selecting is pointless on a collapsed list.
-        if (!state.wfOpen) sidebarShow("workflows");
-        renderWorkflows();
-      },
-    },
-    null,
-    { label: "Refresh", icon: "reload", action: () => (state.wfOpen ? refreshWorkflows() : sidebarShow("workflows")) },
-  ];
+function wfToggleSelection() {
+  if (state.wfSelecting) return wfEndSelection();
+  state.wfSelecting = true;
+  // Selecting is pointless on a collapsed list.
+  if (!state.wfOpen) sidebarShow("workflows");
+  renderWorkflows();
 }
-$("wf-more-btn").onclick = (e) => {
+$("wf-select-btn").onclick = (e) => {
   e.stopPropagation();
-  const r = e.currentTarget.getBoundingClientRect();
-  showContextMenu(r.left, r.bottom + 4, wfSectionMenu());
+  wfToggleSelection();
 };
 // Backend workflows watcher: refresh the sidebar list and rebuild any open
 // workflow tabs. The rebuild refetches only the active sub-view's data
@@ -25328,7 +25315,8 @@ const RAIL_VIEW_ACTIONS = {
   workflows: [
     { label: "New workflow item…", icon: "plus", run: () => $("new-wf-btn").click() },
     { label: "Board", icon: "columns", run: () => openWorkflowBoardTab() },
-    ...wfSectionMenu().filter(Boolean).map((it) => ({ label: it.label, icon: it.icon, run: it.action })),
+    { label: "Pull requests", icon: "columns", run: () => openWorkflowPrDashboardTab() },
+    { label: "Select items…", run: () => wfToggleSelection() },
   ],
   keepers: [
     { label: "New keeper…", icon: "plus", run: () => newKeeperFlow() },

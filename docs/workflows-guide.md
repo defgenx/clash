@@ -558,7 +558,7 @@ context.
 
 ### Explaining any PR
 
-**◫ Explain a PR…** (in the WORKFLOWS header's **⋯** menu, or on the PR dashboard)
+**◫ Explain a PR…** (on the PR dashboard)
 explains anyone's pull request. Paste the URL, and clash finds your local
 checkout of that repository, opens a review-only item for the PR and starts the
 explanation. A code review of the same PR, or a verdict on it, is then one
@@ -687,7 +687,7 @@ worktree (with how many uncommitted files it holds — they are lost), its
 local branch (with how many commits exist only there), and its agent
 sessions. The remote branch and the PRs are never touched.
 
-To delete several at once, *Select items…* in the WORKFLOWS header's **⋯** menu (or *Select…* in a
+To delete several at once, **☑** in the WORKFLOWS header (or *Select…* in a
 row's menu, or ⌘-click / ⇧-click a row) turns on selection: click rows to tick
 them, ⇧-click ticks a range, and the bar above the list picks **Done (n)**
 (every done or abandoned item), **All** or **None**. **🗑 Delete n…** (also on
@@ -761,8 +761,7 @@ all/none toggle):
 | **⇄ Answer PR threads…** | every PR with open threads |
 
 Every PR chip also has a right-click menu with that PR's actions. The **⇄ PR
-dashboard** (*Pull requests* in the WORKFLOWS header's **⋯** menu, or the
-**Board | Pull requests** switch at the top of the board) lists every PR of every item
+dashboard** (the **Board | Pull requests** switch at the top of the board) lists every PR of every item
 across projects: a header counts what is open, the drafts, the threads
 waiting on you and what merged; **Active** (items with a PR still open, the
 default), **Needs you** (an open PR with unanswered threads or a decision
