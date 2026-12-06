@@ -449,7 +449,7 @@ test("the review-requests template may start its review sessions, and its prompt
   assert.equal(t.wakes[3].enabled, false, "the webhook ships off: it needs one set up on the repository");
   assert.ok(t.wakes[2].prompt.includes("--review-requested=@me"));
   // The steps live once, in its charter; every wake runs them.
-  for (const part of ["running the `clash-pr-review` skill", "Depth: <depth>. Interactive: no.", "**Deep**", "you cannot tell", "notebook"]) assert.ok(t.job.includes(part), part);
+  for (const part of ["running the `clash-pr-review` skill", "Depth: <depth>. Interactive: no.", "**Deep**", "you cannot tell", "notebook", "at that commit", "Re-review:"]) assert.ok(t.job.includes(part), part);
   // A skill named inside the session's prompt may not run: the start request's own field carries it.
   assert.ok(!/Use the clash-pr-review skill/.test(t.job));
 });

@@ -667,7 +667,7 @@ This happens once per item each time it reaches done; on the first launch
 after updating, items already done have their leftover worktrees cleaned the
 same way.
 
-*Clean up worktrees…* in the WORKFLOWS header's **⋯** menu does the same across the
+*Clean up worktrees…* in Settings → Tools does the same across the
 whole workspace folder (`workflows.workspace_dir`; with none set it asks for
 the folder that holds your repositories once, and saves it as the workspace,
 like creating an item does). It lists every git worktree of every repository there — found
@@ -968,7 +968,7 @@ configured webhook. Your own clicks never post.
   skill you edited by hand; `general.skills_update` (*Settings → Workflows →
   Skills you edited*) pins the answer. Each agent CLI gets its own copy, written
   for its tools (Claude Code's `AskUserQuestion`, OMP's `ask`, Hermes's
-  `clarify`, and so on). *Skills* in the WORKFLOWS header's **⋯** menu lists every
+  `clarify`, and so on). *View skills* in Settings → Tools lists every
   installed skill once — clash's own first, under *Managed by clash* — with a
   chip per agent CLI (**CC** / **OMP** / **HM**: ✓ current, ✎ edited by hand,
   ⚠ outdated, — not installed). Opening one shows its name and description

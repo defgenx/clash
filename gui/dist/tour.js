@@ -94,7 +94,7 @@
           "A plan → review → implement → PR pipeline per work item, driven by agents and gated " +
           "by your decisions. An item opens as a Workbench: its documents grouped on the left, " +
           "the next step on top. ⊞ opens the board (Board | Pull requests); ⋯ holds the rest — " +
-          "explain a PR, select items, clean up worktrees, skills.",
+          "explain a PR, select items. Skills and worktree cleanup are in Settings → Tools.",
         rail:
           "A plan → review → implement → PR pipeline per work item, driven by agents and gated " +
           "by your decisions. It opens in the right sidebar from its rail icon, which counts the " +

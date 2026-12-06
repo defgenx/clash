@@ -8471,6 +8471,15 @@ $("set-keepers-daily").addEventListener("change", () => setKeeperSettings({ dail
 $("set-keepers-sleep").addEventListener("change", () => setKeeperSettings({ sleepAfter: Number($("set-keepers-sleep").value) }));
 $("set-keepers-keep").addEventListener("change", () => setKeeperSettings({ keepCalls: Number($("set-keepers-keep").value) }));
 $("set-keepers-page").addEventListener("change", () => setKeeperSettings({ pageSize: Number($("set-keepers-page").value) }));
+// Built-in actions that belong to no one item live in Settings → Tools.
+$("set-skills-open").onclick = () => {
+  closeSettings();
+  openSkillsTab();
+};
+$("set-worktrees-clean").onclick = () => {
+  closeSettings();
+  wfCleanWorktrees();
+};
 $("set-keepers-open").onclick = () => {
   closeSettings();
   openKeepersTab();
@@ -9323,10 +9332,10 @@ function keeperFilesEl(card) {
           const reset = keeperEl("button", "", "Rewrite from settings…");
           reset.title = "Replace it with the charter clash writes from this keeper's settings";
           reset.onclick = async () => {
-            if (!(await uiConfirm("Replace this charter with the one clash writes from the keeper's settings? Your edits are lost."))) return;
+            if (!(await uiConfirm("Replace this charter with the one clash writes from the keeper's settings? It holds only what the settings say — steps you wrote here are not carried over. Your text is kept beside it as charter.before-rewrite.md."))) return;
             try {
               await invoke("reset_keeper_charter", { id: card.id });
-              flashToast("Charter rewritten from its settings");
+              flashToast("Charter rewritten — your text is in charter.before-rewrite.md");
               show();
             } catch (e) {
               uiAlert(`${e}`);
@@ -24085,9 +24094,7 @@ function wfSectionMenu() {
         renderWorkflows();
       },
     },
-    { label: "Clean up worktrees…", action: wfCleanWorktrees },
     null,
-    { label: "Skills", icon: "zap", action: openSkillsTab },
     { label: "Refresh", icon: "reload", action: () => (state.wfOpen ? refreshWorkflows() : sidebarShow("workflows")) },
   ];
 }

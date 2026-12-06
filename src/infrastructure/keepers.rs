@@ -13,6 +13,7 @@ use crate::infrastructure::fs::atomic::write_atomic;
 const SPEC: &str = "keeper.json";
 const CHARTER: &str = "charter.md";
 const NOTEBOOK: &str = "notebook.md";
+const CHARTER_BACKUP: &str = "charter.before-rewrite.md";
 const CALLS: &str = "calls.json";
 const STATE: &str = "state.json";
 
@@ -110,12 +111,14 @@ pub fn charter_follows(root: &Path, k: &Keeper) -> bool {
     std::fs::read_to_string(home(root, &k.id).join(CHARTER)).is_ok_and(|t| clash_wrote(&t, k))
 }
 
-/// Write `k`'s charter again from its settings, over whatever is there.
+/// Write `k`'s charter again from its settings. What was there is kept
+/// beside it as `charter.before-rewrite.md`.
 pub fn reset_charter(root: &Path, k: &Keeper) -> std::io::Result<()> {
-    write_atomic(
-        &home(root, &k.id).join(CHARTER),
-        keeper::charter_template(k).as_bytes(),
-    )
+    let dir = home(root, &k.id);
+    if let Ok(old) = std::fs::read(dir.join(CHARTER)) {
+        write_atomic(&dir.join(CHARTER_BACKUP), &old)?;
+    }
+    write_atomic(&dir.join(CHARTER), keeper::charter_template(k).as_bytes())
 }
 
 /// Save `k` (already normalized), writing a charter and a notebook the
@@ -855,6 +858,11 @@ mod tests {
         assert!(!charter_follows(root, &k), "an edited one is yours");
         reset_charter(root, &k).unwrap();
         assert!(charter_follows(root, &k), "clash's own charter follows");
+        assert_eq!(
+            std::fs::read_to_string(home(root, &id).join(CHARTER_BACKUP)).unwrap(),
+            "mine",
+            "a rewrite keeps what it replaced"
+        );
         assert_eq!(list(root).len(), 1);
         assert_eq!(load(root, &id).unwrap().name, "CI keeper");
 

@@ -172,7 +172,9 @@ link to a run always open **Activity**.
   saves, Esc cancels). The charter says whether it still *follows its
   settings* or was *edited by you*; an edited one offers **Rewrite from
   settings…**, which replaces your text with what clash would write from the
-  keeper's settings (see [The charter](#the-charter)).
+  keeper's settings (see [The charter](#the-charter)) — only what the
+  settings say, so steps you wrote into the charter are not carried over; your
+  text is kept beside it as `charter.before-rewrite.md`.
 
 **The Keepers workspace.** A keeper's session and the sessions it starts live
 in a workspace of their own, named *Keepers*, made when the first one appears
@@ -222,7 +224,10 @@ session with `<url> Depth: <depth>. Interactive: no.`; given only that,
 `clash-pr-review` posts a verdict (APPROVE or REQUEST CHANGES, with line
 comments) after looping until a pass finds nothing new. *May start sessions*
 (5 a day) and *May post pull-request reviews* are on, so nobody has to finish
-it. *Answer review threads* does the same with `Publish:
+it. It notes each PR with the head commit it reviewed: the same commit is never
+reviewed twice, and a PR that got new commits is reviewed again only when your
+review is asked for again — that session is told what it reviewed before, so
+it checks the fixes and does not raise again what is fixed or settled. *Answer review threads* does the same with `Publish:
 respond-pr-comments`: it fixes what is right to fix, pushes, and replies with
 the commit or its reasoning.
 

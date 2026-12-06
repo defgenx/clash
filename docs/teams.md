@@ -35,7 +35,11 @@ roles and 20 prompts); a failed save names every field at fault.
 
 Templates: **Feature crew** (implementers by area + a reviewer), **Debug
 squad** (investigators testing competing hypotheses), **Review panel**
-(security, performance, tests). **Adopt** turns role files that already exist
+(correctness, security and performance, tests: its lead runs the
+`clash-pr-review` skill with them as its reviewers, picks the depth —
+deep at 300 changed lines or 10 files, a `!` title, a risky area, or when it
+cannot tell — passes until one finds nothing new, and posts the review itself
+with its verdict, APPROVE or REQUEST CHANGES). **Adopt** turns role files that already exist
 in a project's `.claude/agents/` into a draft preset — the id from the files'
 common name prefix, `owns` from a `## Your files` list in the body — and
 notes what it changed: a file without a `name` and `description` skipped,

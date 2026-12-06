@@ -1269,48 +1269,104 @@ pub fn templates() -> Vec<TeamPreset> {
         )],
         ..TeamPreset::default()
     };
-    let panelist = |name: &str, what: &str, color: &str| {
+    let panelist = |name: &str, model: &str, color: &str, what: &str, scope: &str, extra: &str| {
         read_only(role(
             name,
-            &format!("Reviews a change for {what}."),
-            "sonnet",
+            &format!("Reviews a pull request for {what}."),
+            model,
             color,
             &[],
             &format!(
-                "You review a change for {what} only. Read the diff, its discussion and the code \
-                 around it. Before you report, challenge the other reviewers' top findings. You \
-                 never edit a file and never post anything; send your findings, each with \
-                 `file:line`, to the lead."
+                "You review a pull request for **{what}** only: {scope}. The lead's task names \
+                 the PR, its worktree, its base commit, the depth and what earlier passes \
+                 already found: read the diff (`git -C <worktree> diff <base>...HEAD`), the PR's \
+                 discussion and the code around each change, not only the hunks; at depth \
+                 `deep`, also who calls what changed and what the existing tests assert. \
+                 {extra}Do not raise again what an earlier pass found or the discussion settled. \
+                 Before you report, challenge the other reviewers' top findings and drop any of \
+                 yours refuted with evidence. You never edit a file, never check anything out \
+                 and never post anything. Send the lead your findings, each with `file:line`, \
+                 what is wrong, why it matters, the fix you would make, and `Confidence: \
+                 high|medium|low — <what it rests on>`; or say that this pass found nothing new."
             ),
         ))
     };
     let review = TeamPreset {
         id: "review-panel".into(),
         name: "Review panel".into(),
-        about: "Security, performance and tests reviewers who challenge each other.".into(),
+        about: "Reviews one pull request with the clash-pr-review skill: correctness, security \
+                and performance, and tests reviewers who challenge each other; the lead picks \
+                the depth, verifies every finding and posts the review with its verdict."
+            .into(),
         roles: vec![
             panelist(
-                "security",
-                "security: auth, input handling, secrets, permissions",
-                "red",
+                "correctness",
+                "opus",
+                "purple",
+                "correctness",
+                "logic errors, edge cases, error handling, concurrency, API and data contracts, \
+                 and the repository's own conventions (its CLAUDE.md, AGENTS.md and docs)",
+                "",
             ),
             panelist(
-                "performance",
-                "performance: hot paths, queries, allocations, blocking calls",
-                "cyan",
+                "security",
+                "sonnet",
+                "red",
+                "security and performance",
+                "authentication and authorization, input handling, injection, secrets and \
+                 logging of personal data, permissions; hot paths, N+1 queries, missing \
+                 indexes, allocations, blocking calls",
+                "",
             ),
             panelist(
                 "tests",
-                "tests: whether they prove the change, edge cases, migrations and rollback",
+                "sonnet",
                 "green",
+                "tests",
+                "whether they prove the change, the edge cases they miss, migrations and their \
+                 rollback, and behaviour changes with no test",
+                "You may run the tests the change touches when that is quick and needs no \
+                 services; say when you could not. ",
             ),
         ],
         prompts: vec![prompt(
             "review",
             "Review a PR",
-            "Review <PR URL or branch>.\n\nWhen every reviewer has reported, write me one review \
-             draft: findings ordered by severity, each with `file:line`, every ticket and PR it \
-             mentions as a link. Nobody posts anything. Then shut the teammates down.",
+            "Review <PR URL> with the clash-pr-review skill: run `/clash-pr-review <PR URL> \
+             Interactive: no.` and follow it as the lead of this team. The skill is the method \
+             — reading the PR's whole discussion, the loop over its ledger, the grades and \
+             confidence, the verdict and the posting rules — and your teammates are its \
+             reviewers, in place of the subagents it would launch. You never review in their \
+             place, and you verify everything they send.\n\n\
+             1. Read the PR without spawning anyone: `gh pr view <url> --json \
+             title,body,author,baseRefName,headRefName,headRefOid,additions,deletions,\
+             changedFiles,files,isDraft`, and every review, review thread and comment it \
+             already has. A thread already settled is respected, not raised again; a fix \
+             someone claims is checked against the code.\n\
+             2. Pick the depth and say why. **Deep** when any of these holds, **standard** \
+             otherwise: 300 or more changed lines, or 10 or more files; a `!` in the title; a \
+             risky area (auth or permissions, migrations or schemas, payments, deleting or \
+             keeping data, concurrency, queues or events, a public or partner API, gateway or \
+             deploy config, secrets); or you cannot tell. A standard review that finds the \
+             change reaching into a risky area continues as deep.\n\
+             3. Check the PR's head out in a worktree beside this repository, never in this \
+             checkout: `git fetch origin pull/<n>/head`, then `git worktree add --detach <this \
+             folder>-worktrees/review-<n> FETCH_HEAD` (reuse it if it exists, after `git -C \
+             <it> checkout --detach FETCH_HEAD`). Note the merge base with the PR's base \
+             branch.\n\
+             4. Run the skill's loop with the team. Each pass: one task per teammate in the \
+             shared task list, naming the PR URL, the worktree, the base commit, the depth and \
+             what earlier passes found; wait for all three; verify every finding yourself \
+             against the code at the PR's head, drop the refuted ones, merge duplicates and \
+             record the rest in the ledger. Pass again until one finds nothing new, within the \
+             depth's minimum and cap.\n\
+             5. Post the review yourself, as the skill says: one GitHub review with a short \
+             line comment where each fix goes, and its verdict — APPROVE or REQUEST CHANGES \
+             (COMMENT, with the verdict stated, on a draft or on my own PR). Teammates never \
+             post.\n\
+             6. Tell me the verdict in one line, the depth and its reason, the passes it took \
+             and the findings by severity, every ticket and PR as a link. Then shut every \
+             teammate down and remove the worktree (`git worktree remove <it>`).",
         )],
         ..TeamPreset::default()
     };
@@ -2381,6 +2437,28 @@ mod tests {
             t.project = "/w/repo".into();
             assert!(validated(&t).is_ok(), "{}: {:?}", t.id, validated(&t));
             assert!(t.roles.len() >= 3 && t.roles.len() <= 5, "keep teams small");
+        }
+    }
+
+    #[test]
+    fn the_review_panel_runs_the_review_skill_and_posts_its_verdict() {
+        let all = templates();
+        let panel = all.iter().find(|t| t.id == "review-panel").unwrap();
+        let text = &panel.prompts[0].text;
+        for part in [
+            "/clash-pr-review <PR URL> Interactive: no.",
+            "**Deep**",
+            "you cannot tell",
+            "nothing new",
+            "APPROVE or REQUEST CHANGES",
+            "Post the review yourself",
+        ] {
+            assert!(text.contains(part), "{part}");
+        }
+        for r in &panel.roles {
+            assert!(r.instructions.contains("never post anything"), "{}", r.name);
+            assert!(r.instructions.contains("Confidence:"), "{}", r.name);
+            assert!(!r.tools.iter().any(|t| t == "Edit" || t == "Write"));
         }
     }
 

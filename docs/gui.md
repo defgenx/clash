@@ -544,8 +544,8 @@ It is safe to leave running:
 
 Three buttons: **⊞** opens the board, **⋯** a menu, **+** a new item. The
 menu holds *Pull requests* (the PR dashboard), *Explain a PR…*, *Select
-items…* (tick several to delete them), *Clean up worktrees…*, *Skills* and
-*Refresh*. The board and the PR dashboard are two views of the same items, so
+items…* (tick several to delete them) and *Refresh*. What belongs to no item
+is in Settings → **Tools**: *View skills* and *Clean up worktrees…*. The board and the PR dashboard are two views of the same items, so
 each carries a **Board | Pull requests** switch at the top that opens the
 other. In the Rail layouts the Workflows icon's right-click offers the same
 menu. Everything else is in [workflows-guide.md](workflows-guide.md).
@@ -579,7 +579,7 @@ for, how it stands, and the call that started it), both a page at a time
 (`keepers.page_size`). **Setup**: its **wiring** (what wakes it → the keeper
 → where its work goes, each wake with a switch and an edit button), the next
 24 hours as one lane per wake, and the workflow items it proposed.
-**Charter & notebook**: the two files side by side, edited in place, the charter saying whether it still follows the keeper's settings. A keeper with a webhook wake has **Copy address** / **Copy secret**
+**Charter & notebook**: the two files side by side, edited in place, the charter saying whether it still follows the keeper's settings (*Rewrite from settings…* keeps what it replaces as `charter.before-rewrite.md`). A keeper with a webhook wake has **Copy address** / **Copy secret**
 / **Rotate**. The editor opens on one sentence saying what the keeper will do,
 kept current as you change it, and offers only values that work for the
 chosen agent: installed agents, the models clash knows for it, clash's
