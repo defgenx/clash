@@ -1436,13 +1436,43 @@ const READ_ONLY_GH: &[&str] = &[
     "gh release view",
 ];
 
+/// Git reads the presets' steps run; `fetch` only updates remote refs.
+const READ_ONLY_GIT: &[&str] = &[
+    "git log",
+    "git diff",
+    "git show",
+    "git status",
+    "git blame",
+    "git grep",
+    "git ls-files",
+    "git rev-parse",
+    "git merge-base",
+    "git check-ignore",
+    "git tag --contains",
+    "git fetch",
+];
+
+/// The two `gh api` reads the presets need, spelled whole so neither can
+/// carry a field (a field makes `gh api` a POST): whether a tag has a
+/// commit, and a pull request's review threads.
+const READ_ONLY_GH_API: &[&str] = &[
+    "Bash(gh api repos/*/compare/* --jq .status)",
+    "Bash(gh api repos/*/pulls/*/comments --paginate)",
+];
+
 /// What a Claude Code keeper may do without asking at any level: write its
 /// own folder (notebook, outbox — `//` makes the rule's path absolute) and
-/// read GitHub.
+/// read GitHub and git.
 pub fn claude_keeper_allow(home: &str) -> Vec<String> {
     let home = home.trim_end_matches('/');
     let mut out = vec![format!("Edit(/{home}/**)")];
-    out.extend(READ_ONLY_GH.iter().map(|c| format!("Bash({c}:*)")));
+    out.extend(
+        READ_ONLY_GH
+            .iter()
+            .chain(READ_ONLY_GIT)
+            .map(|c| format!("Bash({c}:*)")),
+    );
+    out.extend(READ_ONLY_GH_API.iter().map(|r| r.to_string()));
     out
 }
 
@@ -1459,8 +1489,10 @@ pub const REVIEW_POSTS: &[&str] = &[
 ];
 
 /// What a keeper with `may_clean` runs without asking, as Claude Code allow
-/// rules: each tool's own cleaner and the commands that measure. No `rm`,
-/// and nothing that drops a Docker volume.
+/// rules: each tool's own cleaner and the commands that measure. No `rm`
+/// (build folders go through `git clean -X`, which deletes only what git
+/// ignores, one named folder a command), and nothing that drops a Docker
+/// volume.
 pub const CLEAN_COMMANDS: &[&str] = &[
     "Bash(df *)",
     "Bash(du *)",
@@ -1468,6 +1500,13 @@ pub const CLEAN_COMMANDS: &[&str] = &[
     "Bash(\"$CLASH_BIN\" worktrees clean*)",
     "Bash(git worktree list*)",
     "Bash(git worktree prune*)",
+    "Bash(git -C * clean -fdX -- target)",
+    "Bash(git -C * clean -fdX -- node_modules)",
+    "Bash(git -C * clean -fdX -- dist)",
+    "Bash(git -C * clean -fdX -- build)",
+    "Bash(git -C * clean -fdX -- .next)",
+    "Bash(git -C * clean -fdX -- .turbo)",
+    "Bash(git -C * clean -fdX -- coverage)",
     "Bash(cargo clean*)",
     "Bash(go clean *)",
     "Bash(npm cache clean*)",
@@ -2318,6 +2357,12 @@ mod tests {
         assert!(c.contains("delete anything my steps do not name"));
         let flags = launch_flags(AgentKind::Claude, &k, "/k/disk");
         assert!(flags.iter().any(|f| f == "Bash(cargo clean*)"));
+        // Build folders: only what git ignores, one named folder a command.
+        let cleans = |cmd: &str| CLEAN_COMMANDS.iter().any(|r| rule_matches(r, cmd));
+        assert!(cleans("git -C /w/app clean -fdX -- node_modules"));
+        assert!(!cleans("git -C /w/app clean -fdX -- ."));
+        assert!(!cleans("git -C /w/app clean -fdx -- node_modules"));
+        assert!(!cleans("git -C /w/app clean -fdX -- node_modules .env"));
         assert!(
             !CLEAN_COMMANDS
                 .iter()
@@ -2383,13 +2428,38 @@ mod tests {
         assert_eq!(allow[0], "Edit(//k/ci/**)", "an absolute rule needs `//`");
         assert!(allow[1..]
             .iter()
-            .all(|r| r.starts_with("Bash(gh ") && r.ends_with(":*)")));
-        assert!(
-            !allow
+            .all(|r| r.starts_with("Bash(gh ") || r.starts_with("Bash(git ")));
+        // `X:*` is Claude Code's prefix rule.
+        let allowed = |cmd: &str| {
+            allow[1..]
                 .iter()
-                .any(|r| r.contains("gh api") || r.contains("merge") || r.contains("comment")),
-            "nothing that writes"
-        );
+                .any(|r| rule_matches(&r.replace(":*)", "*)"), cmd))
+        };
+        // The presets' steps run these without a prompt.
+        for cmd in [
+            "gh search prs --author=@me --state=open",
+            "git log -5 --format=%h -- src",
+            "git tag --contains abc123",
+            "gh api repos/o/r/compare/v1.2.0...abc123 --jq .status",
+            "gh api repos/o/r/pulls/12/comments --paginate",
+        ] {
+            assert!(allowed(cmd), "{cmd}");
+        }
+        // Nothing that writes: a field makes `gh api` a POST, and no git
+        // command that moves a branch or the working copy.
+        for cmd in [
+            "gh api repos/o/r/pulls/12/comments -f body=hi",
+            "gh api repos/o/r/pulls/12/comments --paginate -f body=hi",
+            "gh pr merge 12",
+            "gh pr comment 12 --body hi",
+            "git push",
+            "git commit -m x",
+            "git checkout main",
+            "git reset --hard",
+            "git clean -fdx",
+        ] {
+            assert!(!allowed(cmd), "{cmd}");
+        }
         let full = Keeper {
             autonomy: "full".into(),
             ..Default::default()

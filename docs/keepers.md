@@ -200,7 +200,7 @@ which is the same in every workspace.
 | Preset | Wakes on | Does |
 |---|---|---|
 | *Morning brief* | weekdays at 09:00 | what needs you today across workflow items, your PRs and the reviews asked of you: at most eight lines, whoever is blocked first, each with how many days it has waited |
-| *CI watcher* | a workflow PR's checks fail; GitHub notifies you of a CI run | flaky, real or infrastructure, the cause, the fix it would make; keeps a list of flaky tests |
+| *CI watcher* | a workflow PR's checks fail; GitHub notifies you of a CI run; a session calls it | flaky, real or infrastructure, the cause, the fix it would make; keeps a list of flaky tests; a debugging team when the cause stays unclear |
 | *Hand-back reader* | an agent hands an item back | what was done, up to five things to check (riskiest first), the open questions, the next step it would take |
 | *PR helper* | a `/keeper` comment | answers it on the PR or issue from the thread and the code, with `path:line` references; changes no code |
 | *Ticket triage* | a tracker label; the Linear or Jira app on Slack assigns you a ticket | where it lives in the code, the likely cause, its size; a workflow item when it is small or medium, what to settle first when it is not |
@@ -224,6 +224,28 @@ quiet when the wake is not for it; the shape of the answer; and what goes in
 the report — one result per thing that needs you, none for what it only read.
 The presets that only read say what they leave alone (no push, no merge, no
 comment, no re-run).
+
+**What each preset is given.** A preset carries the rights its steps need and
+no other:
+
+| Right | Presets |
+|---|---|
+| Sessions and workflow agents may call it (`accepts`) | *CI watcher*, *Reviewer on call*, *Unsticker*, *Release disk space*; *Ticket triage* (sessions) |
+| May start sessions | *Review requests* (5 a day), *Answer review threads* (5), *CI watcher* (3, a debugging team only) |
+| May post pull-request reviews | *Review requests*, *Answer review threads* |
+| May message any session | *Unsticker* |
+| May propose workflow items | *Ticket triage* |
+| May delete files to free disk space | *Release disk space* |
+
+**Teams, when one fits.** Two presets ask for an [agent team](teams.md) in
+their steps, which is what lets a keeper start one (see [Starting
+sessions](#sessions-and-keepers)): *Review requests* starts your review team
+for a **deep** review — its lead runs `clash-pr-review` with its teammates as
+reviewers and posts the one review — and *CI watcher* starts your debugging
+team when a real failure's cause is still unclear after the log and the diff.
+Both only when agent teams are on and such a preset is installed (*Review
+panel*, *Debug squad*); otherwise the first starts a single session and the
+second says what it ruled out.
 
 Every preset runs at **Auto**. Its wakes fire with nobody watching, and below
 Auto the session stops at its first command and waits in the Inbox. Autonomy
@@ -320,7 +342,11 @@ On Claude Code, a keeper at any level but No checks may, without asking,
 write its own folder (`--allowedTools "Edit(//<keeper folder>/**)"` — the `//`
 makes the path absolute) and run read-only GitHub commands (`gh pr
 view|list|diff|checks|status`, `gh issue view|list`, `gh run view|list`, `gh
-search`, `gh repo view`, `gh release list|view`). Everything else follows its level. OMP and Hermes
+search`, `gh repo view`, `gh release list|view`, and two `gh api` reads
+spelled whole so neither can carry a field: a tag-to-commit `compare` and a
+pull request's review comments) and read-only git (`git log|diff|show|status|
+blame|grep|ls-files|rev-parse|merge-base|check-ignore|fetch`, `git tag
+--contains`) — everything the presets' steps run. Everything else follows its level. OMP and Hermes
 have no per-folder rule, so there a notebook write asks below Edit files.
 
 Claude Code reads the call as its **first** argument: `--add-dir` and
@@ -378,8 +404,10 @@ never deletes anything; with this on, the charter says it frees disk space by
 deleting what its steps name, and never anything else. On Claude Code the
 keeper is launched with allow rules for the tools' own cleaners
 (`keeper::CLEAN_COMMANDS`), so Auto mode never stops a clean-up halfway:
-`df`, `du`, `clash worktrees clean`, `git worktree list|prune`, `cargo
-clean`, `go clean`, the npm, pnpm and yarn cache cleaners, `brew cleanup`,
+`df`, `du`, `clash worktrees clean`, `git worktree list|prune`, `git -C
+<repo> clean -fdX -- <folder>` for exactly `target`, `node_modules`, `dist`,
+`build`, `.next`, `.turbo` and `coverage` (one folder a command; `-X` deletes
+only what git ignores), `cargo clean`, `go clean`, the npm, pnpm and yarn cache cleaners, `brew cleanup`,
 `docker system df` and the Docker container, image, builder and network
 prunes. No `rm`, and never a Docker volume: those still ask.
 

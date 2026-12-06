@@ -761,6 +761,32 @@ test("every preset says what it is for, how it works, what it remembers and what
   for (const part of ["stay quiet", "Known fixes", "It needs me"]) assert.ok(t("unsticker").job.includes(part), part);
 });
 
+test("a preset has the rights its steps use, and no other", () => {
+  const t = (id) => k.KEEPER_TEMPLATES.find((x) => x.id === id);
+  const having = (f) => k.KEEPER_TEMPLATES.filter(f).map((x) => x.id).sort();
+  assert.deepEqual(having((x) => x.mayStart), ["answer-threads", "ci", "review-requests"]);
+  assert.deepEqual(having((x) => (x.accepts || []).length), ["ci", "disk", "reviewer", "triage", "unsticker"]);
+  assert.deepEqual(having((x) => x.tell), ["unsticker"]);
+  assert.deepEqual(having((x) => x.propose), ["triage"]);
+  assert.deepEqual(having((x) => x.mayClean), ["disk"]);
+  for (const x of k.KEEPER_TEMPLATES) {
+    if (x.mayStart) assert.ok(k.STARTS_PRESETS.includes(x.startsPerDay), x.id);
+    // A preset others may call says what a call gets.
+    if ((x.accepts || []).length) assert.ok(/caller|call me/.test(x.job), `${x.id} says what a caller gets`);
+    // A team is started only where the steps ask for one, and only by a preset that may start sessions.
+    if (/team preset/.test(x.job || "")) assert.ok(x.mayStart && /when my calls list a team preset/.test(x.job), x.id);
+  }
+  assert.ok(t("review-requests").job.includes("`team`: its id, no `skill`"));
+  assert.ok(t("ci").job.includes("push nothing"), "the debugging team reports, it does not push");
+  // Review threads are read where they live; `gh pr view --comments` does not list them.
+  for (const id of ["my-prs", "answer-threads"]) assert.ok(t(id).job.includes("pulls/<number>/comments --paginate"), id);
+  // Every command the steps name runs unasked: the allow rules in keeper.rs cover it.
+  const rust = fs.readFileSync(path.join(__dirname, "../../src/application/keeper.rs"), "utf8");
+  for (const cmd of ["git log", "git diff", "git show", "git fetch", "git tag --contains", "gh release list", "gh search", "compare/* --jq .status", "pulls/*/comments --paginate", "clean -fdX -- node_modules"])
+    assert.ok(rust.includes(`"${cmd}`) || rust.includes(cmd + ')"'), cmd);
+  assert.ok(!/\brm -/.test(t("disk").job) && t("disk").job.includes("Never `rm`"));
+});
+
 test("a list is shown a page at a time, and says what to fetch", () => {
   const K = require("../dist/keepers.js");
   assert.deepEqual(K.pageWindow(132, 40, 0, 20), { page: 0, pages: 7, size: 20, from: 0, to: 20, total: 132, need: 0, label: "1–20 of 132" });
