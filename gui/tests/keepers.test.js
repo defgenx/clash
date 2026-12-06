@@ -742,6 +742,24 @@ test("presets stay easy to read: steps once in the charter, one short line per w
   for (const gone of ["flaky", "stale-threads"]) assert.ok(!ids.has(gone), gone);
 });
 
+test("every preset says what it is for, how it works, what it remembers and what it reports", () => {
+  for (const t of k.KEEPER_TEMPLATES.filter((x) => x.id !== "blank")) {
+    assert.ok(t.about && t.about.length <= 140, `${t.id} says what it is for in one line`);
+    assert.ok(/^1\. /m.test(t.job || ""), `${t.id} has steps`);
+    assert.ok(/notebook/.test(t.job) || t.id === "handback" || t.id === "pr-helper", `${t.id} remembers what it did`);
+    assert.ok(/^\d+\. Report /m.test(t.job), `${t.id} says what goes in its report`);
+    for (const w of t.wakes) assert.ok(!/^\d+\./m.test(w.prompt), `${t.id}: steps live in the charter, not in a wake`);
+  }
+  const t = (id) => k.KEEPER_TEMPLATES.find((x) => x.id === id);
+  // Look-only presets say what they leave alone.
+  for (const [id, words] of [["my-prs", "no merge"], ["deps", "Merge nothing"], ["shipped", "no release"], ["weekly", "Post it nowhere"], ["handback", "The decision is mine"], ["pr-helper", "change nothing"], ["ci", "Push nothing"]])
+    assert.ok(t(id).job.includes(words), `${id}: ${words}`);
+  // The on-call reviewer posts nothing: its findings go back to the caller.
+  assert.ok(t("reviewer").job.includes("Publish: local. Interactive: no."));
+  // The unsticker speaks only when it knows, and learns.
+  for (const part of ["stay quiet", "Known fixes", "It needs me"]) assert.ok(t("unsticker").job.includes(part), part);
+});
+
 test("a list is shown a page at a time, and says what to fetch", () => {
   const K = require("../dist/keepers.js");
   assert.deepEqual(K.pageWindow(132, 40, 0, 20), { page: 0, pages: 7, size: 20, from: 0, to: 20, total: 132, need: 0, label: "1–20 of 132" });

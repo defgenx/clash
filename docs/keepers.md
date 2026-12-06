@@ -199,25 +199,31 @@ which is the same in every workspace.
 
 | Preset | Wakes on | Does |
 |---|---|---|
-| *Morning brief* | weekdays at 09:00 | what needs you today |
-| *CI watcher* | a workflow PR's checks fail; GitHub notifies you of a CI run | flaky or real, the cause, the fix it would make |
-| *Hand-back reader* | an agent hands an item back | what to check before you decide |
-| *PR helper* | a `/keeper` comment | answers it on the PR or issue |
-| *Ticket triage* | a tracker label; the Linear or Jira app on Slack assigns you a ticket | where it lives in the code, a workflow item when it needs a change |
-| *Reviewer on call* | sessions call it | runs `clash-pr-review`, answers the caller |
-| *Unsticker* | a tool fails in a session | tells that session the fix |
+| *Morning brief* | weekdays at 09:00 | what needs you today across workflow items, your PRs and the reviews asked of you: at most eight lines, whoever is blocked first, each with how many days it has waited |
+| *CI watcher* | a workflow PR's checks fail; GitHub notifies you of a CI run | flaky, real or infrastructure, the cause, the fix it would make; keeps a list of flaky tests |
+| *Hand-back reader* | an agent hands an item back | what was done, up to five things to check (riskiest first), the open questions, the next step it would take |
+| *PR helper* | a `/keeper` comment | answers it on the PR or issue from the thread and the code, with `path:line` references; changes no code |
+| *Ticket triage* | a tracker label; the Linear or Jira app on Slack assigns you a ticket | where it lives in the code, the likely cause, its size; a workflow item when it is small or medium, what to settle first when it is not |
+| *Reviewer on call* | sessions call it | runs `clash-pr-review` with findings kept local, answers the caller; a second call checks its earlier findings first |
+| *Unsticker* | a tool fails in a session | reads what failed, tells that session the fix when it knows it and stays quiet when it does not; keeps the fixes that worked; what needs you (a login, a full disk) is reported, not worked around |
 | *Review requests* | a GitHub notification asking for your review; the GitHub or Linear app on Slack; a sweep every 2 hours | starts one `clash-pr-review` session per PR, which posts its verdict itself |
 | *Asked of me* | a GitHub mention or assignment; the GitHub, Linear or Jira app on Slack | who wants what, with a draft answer; posts nothing |
-| *My PRs* | weekdays at 09:30 | your PRs that need you, threads waiting over two days flagged |
-| *Weekly recap* | Fridays at 16:00 | what you merged, reviewed and left open |
-| *Dependency PRs* | Mondays at 10:00 | Dependabot and Renovate PRs: ready, needs a look, failing |
-| *Merged → shipped* | weekdays at 17:00 | whether a release carries your merged PRs |
+| *My PRs* | weekdays at 09:30 | your PRs sorted into failing, waiting on you (threads over two days flagged), ready to merge, waiting on others; what is new and what has not moved for three days |
+| *Weekly recap* | Fridays at 16:00 | Shipped, Reviewed, In progress, Next week — by repository, every PR linked, under 25 lines, posted nowhere |
+| *Dependency PRs* | Mondays at 10:00 | Dependabot and Renovate PRs: ready to merge, needs a look (what breaks and where your code uses it), failing, stale; security fixes first |
+| *Merged → shipped* | weekdays at 17:00 | whether a release (or a tag) carries each PR you merged this week; waiting ones first, flagged after three days |
 | *Answer review threads* | a GitHub notification or the GitHub app on Slack about a review or comment on your PR; weekdays at 10:30 | starts one `clash-pr-review` session per PR, which answers every thread in place |
 | *Release disk space* | Mondays at 09:30 | removes unused worktrees, stale build output, Docker leftovers and package caches under its folder, and reports what it freed — see [Freeing disk space](#freeing-disk-space) |
 
-A preset that does more than one line of work keeps its steps in **How it does
-its job**, written once into its charter (see [The charter](#the-charter)), and
-each of its wakes only says what happened (*GitHub asks for my review*).
+Every preset keeps its steps in **How it does its job**, written once into its
+charter (see [The charter](#the-charter)), and each of its wakes only says what
+happened (*GitHub asks for my review*, *It is morning: write today's brief*).
+The steps share four habits: a notebook rule, so nothing is reported or started
+twice and a daily list says what is new since yesterday; a rule for staying
+quiet when the wake is not for it; the shape of the answer; and what goes in
+the report — one result per thing that needs you, none for what it only read.
+The presets that only read say what they leave alone (no push, no merge, no
+comment, no re-run).
 *Review requests* picks each PR's depth — deep at 300 changed lines or 10
 files, a `!` title, a risky area, or when it cannot tell — and starts the
 session with `<url> Depth: <depth>. Interactive: no.`; given only that,
