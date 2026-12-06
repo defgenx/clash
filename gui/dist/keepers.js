@@ -304,7 +304,7 @@
       files: run.files || [],
       started: run.started || [],
       tools: run.tools || 0,
-      results: ((outcome && outcome.results) || []).map(resultView),
+      results: ((outcome && outcome.results) || []).map((r) => resultView(r, outcome.callId)),
       reported: !!(outcome && outcome.reported),
       summary: (outcome && outcome.summary) || "",
     };
@@ -332,8 +332,10 @@
 
   /// One result as a card shows it. The detail line is how its session
   /// stands when it has one — that is the news — else the keeper's words.
-  function resultView(r) {
-    const look = RESULT_LOOK[r.outcome] || RESULT_LOOK.ok;
+  /// `callId` names the call whose run it is (with `thing`, what marking
+  /// it handled records).
+  function resultView(r, callId) {
+    const look = r.settled ? { glyph: "✓", label: "handled" } : RESULT_LOOK[r.outcome] || RESULT_LOOK.ok;
     return {
       kind: r.kind || "note",
       kindGlyph: RESULT_KINDS[r.kind] || RESULT_KINDS.note,
@@ -349,14 +351,19 @@
       sessionId: r.sessionId || "",
       sessionLine: r.sessionLine || "",
       links: (r.links || []).filter((l) => /^https?:\/\//.test(l.url || "")),
+      settled: !!r.settled,
+      callId: callId || "",
+      thing: r.ref || r.title || "",
     };
   }
 
   /// One result (`resultView`) as its card, for the desktop and the phone
   /// alike. `el(tag, cls, text)` is the page's element factory; every field
   /// is set as text. `o`: `compact` (the calls feed's one-line form),
-  /// `ring` (the session's status-ring class), `openUrl(url)`, and
-  /// `openSession` / `sessionTitle` (no `openSession`: it cannot be opened here).
+  /// `ring` (the session's status-ring class), `openUrl(url)`,
+  /// `openSession` / `sessionTitle` (no `openSession`: it cannot be opened
+  /// here), and `answer` / `settle`: what a result that needs you offers
+  /// (tell the keeper what to do about it; mark it handled).
   function keeperResultNode(el, r, o) {
     const btn = (cls, text, title, run) => {
       const b = el("button", cls, text);
@@ -411,10 +418,21 @@
     }
     card.appendChild(main);
     if (o.compact && o.openSession) card.appendChild(btn("", "Open", `Open the session ${r.session}`, o.openSession));
+    if (needsYou(r) && r.callId) {
+      const acts = o.compact ? card : main.appendChild(el("div", "keeper-result-acts"));
+      if (o.answer) acts.appendChild(btn("primary", "Answer…", "Tell the keeper what to do about this", o.answer));
+      if (o.settle) acts.appendChild(btn("", "Done", "Mark it handled: it stops asking for you", o.settle));
+    }
     return card;
   }
 
   const needsYou = (r) => r.outcome === "attention" || r.outcome === "failed";
+
+  /// The call that answers a result: what it was about, then your words.
+  function keeperAnswerText(r, text) {
+    const about = `${r.did} ${r.thing}`.trim();
+    return `About what you reported (${about}${r.summary ? `: ${r.summary}` : ""}), my answer: ${String(text).trim()}`;
+  }
   /// How long a result that needs you keeps saying so.
   const NEEDS_MS = 24 * 3600 * 1000;
 
@@ -428,7 +446,7 @@
         const key = `${r.kind}:${r.ref || r.title}`;
         if (seen.has(key)) continue;
         seen.add(key);
-        if (needsYou(r) && now - o.at < NEEDS_MS) out.push({ ...resultView(r), at: o.at, callId: o.callId });
+        if (needsYou(r) && now - o.at < NEEDS_MS) out.push({ ...resultView(r, o.callId), at: o.at });
       }
     }
     return out;
@@ -447,7 +465,7 @@
     for (const c of (view && view.calls) || []) {
       const run = (view.runs || []).find((r) => r.callId === c.id) || null;
       const outcome = run ? keeperOutcomeOf(view, run) : (view.outcomes || []).find((o) => o.callId === c.id && !o.startedAt) || null;
-      const results = ((outcome && outcome.results) || []).map(resultView);
+      const results = ((outcome && outcome.results) || []).map((r) => resultView(r, c.id));
       const named = new Set(results.map((r) => r.sessionId).filter(Boolean));
       rows.push({
         id: c.id,
@@ -538,7 +556,7 @@
   function keeperStartedFor(view) {
     const out = {};
     for (const o of (view && view.outcomes) || [])
-      for (const r of o.results || []) if (r.sessionId && !out[r.sessionId]) out[r.sessionId] = resultView(r);
+      for (const r of o.results || []) if (r.sessionId && !out[r.sessionId]) out[r.sessionId] = resultView(r, o.callId);
     return out;
   }
 
@@ -1465,6 +1483,7 @@
     KEEPER_KINDS,
     KEEPER_NOTIFICATION_REASONS,
     keeperResultNode,
+    keeperAnswerText,
     notificationReasonChoices,
     ITEM_SIGNALS,
     keeperReportChoices,

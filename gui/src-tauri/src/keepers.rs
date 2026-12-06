@@ -539,6 +539,20 @@ pub(crate) fn cancel_keeper_call(
     Ok(())
 }
 
+/// Mark a result that needs you as handled.
+#[tauri::command]
+pub(crate) fn settle_keeper_result(
+    app: tauri::AppHandle,
+    id: String,
+    call: String,
+    kind: String,
+    thing: String,
+) -> Result<(), String> {
+    driver::settle_result(&store::root(), &id, &call, &kind, &thing)?;
+    changed(&app);
+    Ok(())
+}
+
 const FILES: [&str; 2] = ["charter.md", "notebook.md"];
 
 #[tauri::command]

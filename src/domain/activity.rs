@@ -106,6 +106,8 @@ pub struct RunResult {
     /// How that session stands, in a line; empty without one.
     pub session_line: String,
     pub links: Vec<Link>,
+    /// You marked it handled: it needed you, and no longer does.
+    pub settled: bool,
     /// The `outbox/start/<stem>.json` that asked for the session.
     #[serde(skip)]
     pub start: String,

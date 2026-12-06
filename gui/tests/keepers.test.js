@@ -192,6 +192,37 @@ test("a result card is drawn once for both pages", () => {
   assert.ok(descendants(compact).some((x) => x.textContent === "waiting on you"));
 });
 
+test("a result that needs you can be answered or marked handled", () => {
+  const { stubEl, descendants } = require("./extract-fn.js");
+  const el = (tag, cls, text) => {
+    const e = stubEl(tag);
+    if (cls) e.className = cls;
+    if (text !== undefined) e.textContent = text;
+    return e;
+  };
+  const raw = { kind: "note", ref: "review backlog", did: "queued", outcome: "attention", summary: "Say if you want a faster pace." };
+  const r = k.resultView(raw, "c1");
+  assert.deepEqual([r.callId, r.thing], ["c1", "review backlog"]);
+  const done = [];
+  const o = { openUrl() {}, openSession: null, answer: () => done.push("answer"), settle: () => done.push("settle") };
+  for (const compact of [false, true]) {
+    const labels = descendants(k.keeperResultNode(el, r, { ...o, compact })).filter((x) => x.tagName === "BUTTON" || x.tagName === "button");
+    assert.deepEqual(labels.map((x) => x.textContent), ["Answer…", "Done"]);
+    for (const b of labels) b.onclick({ stopPropagation() {} });
+  }
+  assert.deepEqual(done, ["answer", "settle", "answer", "settle"]);
+  assert.equal(k.keeperAnswerText(r, " skip bots \n"), "About what you reported (queued review backlog: Say if you want a faster pace.), my answer: skip bots");
+  // Handled, or fine all along: nothing to answer.
+  const handled = k.resultView({ ...raw, outcome: "ok", settled: true }, "c1");
+  assert.equal(handled.badge, "handled");
+  for (const x of [handled, k.resultView({ ...raw, outcome: "ok" }, "c1")])
+    assert.ok(!descendants(k.keeperResultNode(el, x, o)).some((b) => b.textContent === "Done"));
+  // The inbox stops listing it.
+  const view = (settled) => ({ keeper: { id: "k", name: "K" }, outcomes: [{ callId: "c1", at: 1000, results: [settled ? { ...raw, outcome: "ok", settled: true } : raw] }] });
+  assert.equal(k.keeperInboxRows([view(false)], 2000).length, 1);
+  assert.equal(k.keeperInboxRows([view(true)], 2000).length, 0);
+});
+
 test("a call line says where its reply went", () => {
   const sent = { id: "c", state: "sent", source: "github", from: "ana", reason: "/keeper on o/r#4", replyTo: "o/r#4", at: 1 };
   assert.equal(k.callLine(sent, 2).text, "GitHub from ana · /keeper on o/r#4");

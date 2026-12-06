@@ -15,6 +15,8 @@ use crate::domain::keeper::{Call, StartedSession};
 /// Results kept per run, and outcomes per keeper (the newest).
 pub const MAX_RESULTS: usize = 40;
 pub const MAX_OUTCOMES: usize = 30;
+/// How many handled results a keeper remembers.
+pub const MAX_SETTLED: usize = 200;
 /// A report larger than this is not read.
 pub const MAX_REPORT_BYTES: u64 = 64 * 1024;
 const MAX_LINKS: usize = 4;
@@ -835,6 +837,8 @@ pub struct Inputs<'a> {
     pub live: &'a BTreeMap<String, Live>,
     /// Whether the keeper's agent keeps a transcript clash can read.
     pub followable: bool,
+    /// Results the user marked handled ([`settle_key`]).
+    pub settled: &'a [String],
     pub now: i64,
 }
 
@@ -1042,6 +1046,30 @@ fn woke(call: Option<&Call>) -> String {
     }
 }
 
+/// What names one result of one call: `thing` is its reference, else its
+/// title.
+pub fn settle_key(call_id: &str, kind: &str, thing: &str) -> String {
+    format!("{call_id}|{kind}|{thing}")
+}
+
+/// A result the user marked handled no longer needs them.
+fn settle(results: &mut [RunResult], call_id: &str, settled: &[String]) {
+    for r in results {
+        if !matches!(r.outcome.as_str(), "attention" | "failed") {
+            continue;
+        }
+        let thing = if r.reference.is_empty() {
+            &r.title
+        } else {
+            &r.reference
+        };
+        if settled.contains(&settle_key(call_id, &r.kind, thing)) {
+            r.outcome = "ok".into();
+            r.settled = true;
+        }
+    }
+}
+
 fn finish(mut o: Outcome) -> Outcome {
     let count = |w: &str| o.results.iter().filter(|r| r.outcome == w).count();
     o.attention = count("attention");
@@ -1094,6 +1122,7 @@ pub fn outcomes(inp: &Inputs) -> Vec<Outcome> {
         for r in &mut results {
             follow(r, inp, run.started_at, status == "working");
         }
+        settle(&mut results, &run.call_id, inp.settled);
         let summary = match (report, status) {
             (Some(rep), _) if !rep.summary.is_empty() => rep.summary.clone(),
             (_, "finished") => plain_line(&run.answer),
@@ -1123,6 +1152,7 @@ pub fn outcomes(inp: &Inputs) -> Vec<Outcome> {
         for r in &mut results {
             follow(r, inp, 0, false);
         }
+        settle(&mut results, id, inp.settled);
         out.push(finish(Outcome {
             call_id: id.clone(),
             at: rep.at,
@@ -1377,6 +1407,7 @@ mod tests {
             followed: &followed,
             live: &live,
             followable: true,
+            settled: &[],
             now: 1_100_000,
         });
         let o = &got[0];
@@ -1478,6 +1509,7 @@ mod tests {
             followed: &BTreeMap::new(),
             live: &BTreeMap::new(),
             followable: true,
+            settled: &[],
             now: 100_000,
         });
         assert_eq!(got.len(), 2, "a report naming no call is nobody's");
@@ -1493,6 +1525,27 @@ mod tests {
             (got[1].started_at, got[1].line.as_str()),
             (0, "Nothing waiting.")
         );
+        // Marked handled, the same result needs nobody.
+        let got = outcomes(&Inputs {
+            keeper_name: "K",
+            runs: &runs,
+            calls: &calls,
+            running: false,
+            reports: &reports,
+            started: &[],
+            refused: &BTreeMap::new(),
+            followed: &BTreeMap::new(),
+            live: &BTreeMap::new(),
+            followable: true,
+            settled: &[
+                settle_key("c1", "pr", "o/r#1"),
+                settle_key("c0", "pr", "o/r#1"),
+            ],
+            now: 100_000,
+        });
+        let r = &got[0].results[0];
+        assert_eq!((r.outcome.as_str(), r.settled), ("ok", true));
+        assert_eq!(got[0].line, "reviewed o/r#1");
     }
 
     #[test]
@@ -1526,6 +1579,7 @@ mod tests {
                 followed: &BTreeMap::new(),
                 live: &live,
                 followable,
+                settled: &[],
                 now: 2_000,
             });
             got[0].results[0].outcome.clone()

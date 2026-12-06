@@ -208,6 +208,26 @@ pub fn cancel_call(root: &Path, id: &str, call: &str) -> Result<(), String> {
     found.ok_or_else(|| "That call is no longer waiting".to_string())
 }
 
+/// Mark a result that needs the user as handled. `thing` is its reference,
+/// else its title.
+pub fn settle_result(
+    root: &Path,
+    id: &str,
+    call: &str,
+    kind: &str,
+    thing: &str,
+) -> Result<(), String> {
+    store::checked_id(id)?;
+    let key = report::settle_key(call, kind, thing);
+    store::update_private(root, id, |pv| {
+        pv.settled.retain(|k| k != &key);
+        pv.settled.push(key);
+        let extra = pv.settled.len().saturating_sub(report::MAX_SETTLED);
+        pv.settled.drain(..extra);
+    })
+    .map_err(|e| e.to_string())
+}
+
 fn raise_for_signals(root: &Path, keepers: &[Keeper], events: &[SignalEvent], limit: u32) -> bool {
     let mut any = false;
     for ev in events {
@@ -1790,6 +1810,7 @@ fn view_of(
         followed: &crate::infrastructure::activity::started_runs(dirs, &k, &started),
         live,
         followable: AgentKind::parse(&k.agent) != AgentKind::Hermes,
+        settled: &pv.settled,
         now,
     });
     KeeperView {

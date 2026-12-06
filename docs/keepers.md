@@ -676,6 +676,16 @@ them; a result whose session already has an inbox row is told on that row
 (*Review requests started it for acme/web#77*), never twice. Snoozing the row
 lasts until its results change.
 
+**Every result that needs you can be dealt with where it is shown** (the run
+panel and the calls feed, in the desktop app). **Answer…** sends the keeper a
+call naming the result and carrying your words — the way to answer a
+question it reported, such as *say if you want a faster pace* — and marks the
+result handled. **Done** only marks it handled. A handled result reads
+*✓ handled*, counts for nobody (inbox, badges, the run's line, the TUI and the
+phone alike), and is remembered per call in the keeper's private file (the
+newest 200), so the keeper cannot mark its own results handled. A result with
+a session or an address still opens it.
+
 ## Following a keeper
 
 A call being *sent* only says it reached the keeper's terminal. What it led
@@ -1193,7 +1203,8 @@ The call travels as the agent's initial prompt (`agent::with_prompt`).
 
 <clash data>/keepers-private/<id>.json   # 0600, clash-only: webhook secret, reply
                                          # routes, poll baselines, proposal, delivery,
-                                         # tell and start logs, sessions it started
+                                         # tell and start logs, sessions it started,
+                                         # results you marked handled
 <clash data>/keepers-inbox/<id>/         # calls from sessions (`clash keeper call`)
 <clash data>/events/                     # hook events, only while `.on` exists
 ```

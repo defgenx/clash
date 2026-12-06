@@ -336,6 +336,9 @@ pub struct KeeperPrivate {
     pub starts: Vec<i64>,
     /// When it typed into another session, epoch millis.
     pub tells: Vec<i64>,
+    /// Results you marked handled (`keeper_report::settle_key`), newest
+    /// last, at most `keeper_report::MAX_SETTLED`.
+    pub settled: Vec<String>,
 }
 
 /// A session a keeper started (`outbox/start/*.json`).

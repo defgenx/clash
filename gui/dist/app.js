@@ -8702,10 +8702,12 @@ function paintKeeperHeadline(page, card) {
 }
 
 /// One thing a run acted on, as keepers.js `keeperResultNode` draws it.
-function keeperResultEl(r, compact) {
+function keeperResultEl(r, compact, keeperId) {
   const live = r.sessionId ? (state.sessions || []).find((x) => x.id === r.sessionId) : null;
   return keeperResultNode(keeperEl, r, {
     compact,
+    answer: () => answerKeeperResult(keeperId, r),
+    settle: () => settleKeeperResult(keeperId, r),
     ring: live ? statusClass(live) : "stashed",
     openUrl: openLink,
     openSession: r.sessionId ? () => openSession(r.sessionId, r.session) : null,
@@ -9010,7 +9012,7 @@ function paintKeeperFeed(page, live) {
     } else if (c.state === "sent" && card.agent !== "hermes") {
       body.appendChild(keeperEl("span", "keeper-call-run none", "no run seen for it"));
     }
-    for (const r of c.results.slice(0, KEEPER_FEED_RESULTS)) body.appendChild(keeperResultEl(r, true));
+    for (const r of c.results.slice(0, KEEPER_FEED_RESULTS)) body.appendChild(keeperResultEl(r, true, card.id));
     if (c.results.length > KEEPER_FEED_RESULTS)
       body.appendChild(keeperEl("span", "hint", `+${c.results.length - KEEPER_FEED_RESULTS} more — click to see this run`));
     for (const st of c.started) {
@@ -9152,7 +9154,7 @@ function paintKeeperRun(page, view) {
       sub.appendChild(from);
     }
     res.appendChild(sub);
-    for (const r of rv.results) res.appendChild(keeperResultEl(r, false));
+    for (const r of rv.results) res.appendChild(keeperResultEl(r, false, k.id));
     box.appendChild(res);
   }
 
@@ -9493,6 +9495,28 @@ async function callKeeperFlow(card) {
   try {
     await invoke("call_keeper", { id: card.id, text });
     flashToast(text.trim() ? `${card.name} will get it at its next prompt` : `${card.name} runs at its next prompt`);
+    refreshSessions();
+  } catch (e) {
+    uiAlert(`${e}`);
+  }
+}
+
+function settleKeeperResult(id, r) {
+  return invoke("settle_keeper_result", { id, call: r.callId, kind: r.kind, thing: r.thing }).then(syncKeepersView, (e) => uiAlert(`${e}`));
+}
+
+/// Answer a result that needs you: your words go to the keeper as a call
+/// naming the result, and the result is marked handled.
+async function answerKeeperResult(id, r) {
+  const view = keeperViewById(id);
+  if (!view) return;
+  const about = `${r.did} ${r.thing}`.trim();
+  const text = await uiTextPrompt(`${view.keeper.name} — ${about}${r.summary ? `\n${r.summary}` : ""}\n\nWhat should it do?`, "", "Send");
+  if (text == null || !text.trim()) return;
+  try {
+    await invoke("call_keeper", { id, text: keeperAnswerText(r, text) });
+    await settleKeeperResult(id, r);
+    flashToast(`${view.keeper.name} will get it at its next prompt`);
     refreshSessions();
   } catch (e) {
     uiAlert(`${e}`);
