@@ -730,3 +730,58 @@ test("presets stay easy to read: steps once in the charter, one short line per w
   // Two presets doing one job were folded together.
   for (const gone of ["flaky", "stale-threads"]) assert.ok(!ids.has(gone), gone);
 });
+
+test("a list is shown a page at a time, and says what to fetch", () => {
+  const K = require("../dist/keepers.js");
+  assert.deepEqual(K.pageWindow(132, 40, 0, 20), { page: 0, pages: 7, size: 20, from: 0, to: 20, total: 132, need: 0, label: "1–20 of 132" });
+  const third = K.pageWindow(132, 40, 2, 20);
+  assert.equal(third.label, "41–60 of 132");
+  assert.equal(third.need, 20);
+  // Past the end is the last page; one page has no label to page with.
+  assert.equal(K.pageWindow(132, 132, 99, 20).label, "121–132 of 132");
+  assert.equal(K.pageWindow(0, 0, 3, 20).page, 0);
+  assert.equal(K.pageWindow(7, 7, 0, 20).pages, 1);
+});
+
+test("older calls paged in stay behind the latest ones, with no hole", () => {
+  const K = require("../dist/keepers.js");
+  const call = (n) => ({ id: `c${n}`, state: "sent" });
+  const view = { calls: [call(5), call(4)], runs: [{ startedAt: 50, callId: "c5" }, { startedAt: 30, callId: "" }], outcomes: [] };
+  const page = { calls: [call(3), call(2)], runs: [{ startedAt: 30, callId: "c3" }, { startedAt: 50, callId: "" }], outcomes: [{ callId: "c3", startedAt: 30, line: "did it" }] };
+  const hist = K.addHistory(null, view, page);
+  assert.deepEqual(hist.calls.map((c) => c.id), ["c5", "c4", "c3", "c2"]);
+  // A newer call arrives and c4 leaves the latest window: it is still listed.
+  const later = { calls: [call(6), call(5)], runs: view.runs, outcomes: [] };
+  const merged = K.withHistory(later, hist);
+  assert.deepEqual(merged.calls.map((c) => c.id), ["c6", "c5", "c4", "c3", "c2"]);
+  assert.equal(merged.runs.find((r) => r.startedAt === 30).callId, "c3", "the paged run knows its call");
+  assert.equal(merged.runs.length, 2);
+  assert.equal(merged.outcomes[0].line, "did it");
+  assert.equal(K.withHistory(later, null), later);
+});
+
+test("a started session is linked to the call whose run started it", () => {
+  const K = require("../dist/keepers.js");
+  const view = {
+    keeper: { id: "k" },
+    calls: [{ id: "c2", state: "sent", source: "schedule", reason: "sweep" }, { id: "c1", state: "sent", source: "manual", text: "review 7" }],
+    runs: [{ callId: "c1", startedAt: 10, started: ["Review r#7"], steps: [] }],
+    outcomes: [],
+    started: [{ sid: "s1", name: "Review r#7", at: 11 }, { sid: "s2", name: "Other", at: 12, call: "c2" }, { sid: "s3", name: "Lost", at: 13, call: "gone" }],
+  };
+  assert.equal(K.startedCall(view, view.started[0], 0).id, "c1", "matched by the run's started names");
+  assert.equal(K.startedCall(view, view.started[0], 0).hasRun, true);
+  const recorded = K.startedCall(view, view.started[1], 0);
+  assert.equal(recorded.id, "c2");
+  assert.equal(recorded.hasRun, false);
+  assert.equal(K.startedCall(view, view.started[2], 0), null);
+  const feed = K.keeperFeedView(view, null, 0, "all");
+  assert.deepEqual(JSON.parse(JSON.stringify(feed.rows.map((r) => r.started.map((s) => s.sid)))), [["s2"], ["s1"]]);
+});
+
+test("the overview says when an idle keeper is stashed", () => {
+  const K = require("../dist/keepers.js");
+  assert.equal(K.keeperSleepWords({ sleepAfter: 20, stashWhenDone: true }), "stashed when its run is over");
+  assert.equal(K.keeperSleepWords({ sleepAfter: 20, stashWhenDone: false }), "stashed after 20 min idle");
+  assert.equal(K.keeperSleepWords({ sleepAfter: 0, stashWhenDone: true }), "never stashed");
+});

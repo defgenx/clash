@@ -636,12 +636,16 @@
                 <label class="setting-row inline" data-key="keepers.daily_calls"><span class="setting-label">Calls a day</span><span class="setting-hint">Per keeper, unless its own limit says otherwise.</span>
                   <select id="set-keepers-daily"></select>
                 </label>
-                <label class="setting-row inline" data-key="keepers.sleep_after"><span class="setting-label">Sleep when idle for</span><span class="setting-hint">An idle keeper is stashed after this long; a call resumes it.</span>
+                <label class="setting-check" data-key="keepers.stash_when_done"><span class="setting-label">Stash a keeper when its run is over</span><span class="setting-hint">A minute after it is back at its prompt with nothing left to deliver and no terminal open on it, its session is stashed; its next call resumes the same conversation. Off: it stays running for the idle time below.</span><input id="set-keepers-done" type="checkbox" /></label>
+                <label class="setting-row inline" data-key="keepers.sleep_after"><span class="setting-label">Sleep when idle for</span><span class="setting-hint">An idle keeper is stashed after this long when it is not stashed as soon as its run is over. Never keeps keepers running either way.</span>
                   <select id="set-keepers-sleep"></select>
                 </label>
                 <label class="setting-check" data-key="keepers.workspace"><span class="setting-label">Keep their sessions in a Keepers workspace</span><span class="setting-hint">A keeper's session and the sessions it starts live in a workspace named Keepers, made when the first one appears. Off: they join the workspace you open them in. One you move stays where you put it.</span><input id="set-keepers-workspace" type="checkbox" /></label>
                 <label class="setting-row inline" data-key="keepers.poll_every"><span class="setting-label">Check GitHub and trackers every</span><span class="setting-hint">How often clash polls GitHub comments, your GitHub notifications and tracker labels for the keepers that wake on them. Each poll is an API call or two per wake, counted against your account's hourly limit.</span>
                   <select id="set-keepers-poll"></select>
+                </label>
+                <label class="setting-row inline" data-key="keepers.page_size"><span class="setting-label">Rows per page on a keeper's page</span><span class="setting-hint">How many calls, and how many sessions it started, a keeper's page lists at a time. Older ones are a page further.</span>
+                  <select id="set-keepers-page"></select>
                 </label>
                 <label class="setting-check" data-key="keepers.webhooks"><span class="setting-label">Accept keeper webhooks</span><span class="setting-hint">Lets another service wake a keeper with a signed request to the remote page's public address. Off: that address refuses every request and no keeper can have a webhook wake. GitHub notifications, comments and Slack checks need none of it.</span><input id="set-keepers-webhooks" type="checkbox" /></label>
                 <div class="setting-row inline"><span class="setting-label">Your keepers</span><span class="setting-hint" id="set-keepers-count">Each keeper, its state and its calls today.</span>

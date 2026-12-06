@@ -1325,6 +1325,7 @@ mod tests {
                 sid: format!("s-{n}"),
                 name: format!("Review {n}"),
                 at: 1_010_000,
+                call: String::new(),
             })
             .collect();
         let mut followed = BTreeMap::new();
@@ -1506,6 +1507,7 @@ mod tests {
             sid: "s-a".into(),
             name: "Review a".into(),
             at: 1_010,
+            call: String::new(),
         }];
         let calls = [Call {
             id: "c1".into(),

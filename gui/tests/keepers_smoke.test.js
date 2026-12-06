@@ -15,6 +15,7 @@ const SETTINGS = {
   enabled: true,
   dailyCalls: 24,
   sleepAfter: 20,
+  pageSize: 20,
   slackBy: "keeper",
   slackSkill: "",
   slackWebhookSet: false,
@@ -94,6 +95,11 @@ function sandboxFor(views, calls, settingsPatch = {}) {
     statusClass: () => "",
     KEEPER_RUN_STEPS: 8,
     KEEPER_FEED_RESULTS: 6,
+    KEEPER_PAGE_TABS: [
+      { id: "activity", label: "Activity", title: "" },
+      { id: "setup", label: "Setup", title: "" },
+      { id: "files", label: "Charter & notebook", title: "" },
+    ],
     syncKeepersView: async () => {},
     agoWords: () => "2 min ago",
     showContextMenu: (_x, _y, items) => (sandbox.menu = items),
@@ -126,6 +132,13 @@ function sandboxFor(views, calls, settingsPatch = {}) {
     "keeperWiringEl",
     "keeperBusEdit",
     "paintKeeperStarted",
+    "keeperPageView",
+    "keeperPager",
+    "keeperFeedGo",
+    "keeperPickRun",
+    "keeperPageTab",
+    "keeperPageTabs",
+    "keeperShowActivity",
     "paintKeeperHeadline",
     "keeperResultEl",
     "keeperCliRow",
@@ -194,13 +207,13 @@ const view = {
 
 const texts = (root) => descendants(root).map((e) => e.textContent).filter(Boolean);
 
-test("the overview renders the switch, how keepers work and a tile per keeper", () => {
+test("the overview renders the switch and a tile per keeper", () => {
   const sb = sandboxFor([view], []);
   const root = stubEl();
   sb.renderKeepersView(root);
   const t = texts(root);
   assert.ok(t.includes("KEEPERS · 1"));
-  assert.ok(t.includes("Something wakes it") && t.includes("Its work goes somewhere"));
+  assert.ok(!t.includes("Something wakes it"), "how keepers work is for the empty page");
   assert.ok(t.includes("CI watcher") && t.includes("call due"));
   assert.ok(t.includes("Auto"), "the tile names its autonomy");
   assert.ok(t.includes("＋ New keeper…"));
@@ -213,14 +226,29 @@ test("a keeper's page renders its hero, wiring, timeline, calls, files and propo
   const calls = [];
   const sb = sandboxFor([view], calls);
   const root = stubEl();
+  // One tab at a time: Activity first, then Setup, then its files.
+  const tab = (label) => {
+    descendants(root).find((e) => e.tagName === "BUTTON" && e.textContent === label).onclick();
+    return texts(root);
+  };
+  const HERO = ["▶ Call…", "Open session", "Pause", "Edit…", "Remove…", "Activity", "Setup", "Charter & notebook"];
+  const SETUP = ["WAKES IT", "ITS WORK GOES", "NEXT 24 HOURS", "SUGGESTED WORK", "Fix it", "＋ Add a wake", "you, when you call it", "replies in Slack ops", "Copy address"];
   sb.renderKeeperTab(root, "ci");
-  const t = texts(root);
-  for (const want of ["▶ Call…", "Open session", "Pause", "Edit…", "Remove…", "WAKES IT", "ITS WORK GOES", "NEXT 24 HOURS", "CALLS AND WHAT THEY DID", "Charter", "Notebook", "SUGGESTED WORK", "Fix it", "＋ Add a wake", "you, when you call it", "replies in Slack ops", "Copy address"])
-    assert.ok(t.includes(want), want);
+  let t = texts(root);
+  for (const want of [...HERO, "CALLS AND WHAT THEY DID"]) assert.ok(t.includes(want), want);
+  for (const not of ["WAKES IT", "Notebook"]) assert.ok(!t.includes(not), `${not} is on another tab`);
+  t = tab("Setup");
+  for (const want of [...HERO, ...SETUP]) assert.ok(t.includes(want), want);
+  assert.ok(!t.includes("CALLS AND WHAT THEY DID"));
   assert.ok(t.some((x) => x.startsWith("suggests work · 1 draft")));
+  t = tab("Charter & notebook");
+  for (const want of [...HERO, "Charter", "Notebook"]) assert.ok(t.includes(want), want);
   assert.ok(calls.some(([c, a]) => c === "read_keeper_file" && a.file === "charter.md"), "the charter is read inline");
   const off = stubEl();
-  sandboxFor([view], [], { webhooks: false }).renderKeeperTab(off, "ci");
+  const offSb = sandboxFor([view], [], { webhooks: false });
+  offSb.state.keeperTab = "setup";
+  offSb.renderKeeperTab(off, "ci");
+  assert.ok(texts(off).includes("WAKES IT"));
   assert.ok(!texts(off).includes("Copy address"), "no webhook address while keeper webhooks are off");
   const gone = stubEl();
   sb.renderKeeperTab(gone, "nope");
@@ -240,6 +268,8 @@ test("an empty list explains what a keeper is", () => {
   const root = stubEl();
   sb.renderKeepersView(root);
   assert.ok(descendants(root).some((e) => /a session with a job/.test(e.innerHTML || "")));
+  const t = texts(root);
+  assert.ok(t.includes("Something wakes it") && t.includes("Its work goes somewhere"));
 });
 
 test("the editor offers only the agent's choices and every kind of wake row", async () => {

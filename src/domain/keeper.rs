@@ -307,7 +307,7 @@ pub struct KeeperPrivate {
     pub proposed: Vec<i64>,
     /// Webhook deliveries already accepted (replays are refused).
     pub deliveries: Vec<String>,
-    /// Sessions it started, newest last, at most 20.
+    /// Sessions it started, newest last, at most `keeper_bus::MAX_STARTED`.
     pub started: Vec<StartedSession>,
     /// When it started each session, epoch millis (the daily budget).
     pub starts: Vec<i64>,
@@ -322,6 +322,10 @@ pub struct StartedSession {
     pub sid: String,
     pub name: String,
     pub at: i64,
+    /// The call whose run asked for it; empty when unknown (the frontend
+    /// then matches the run's `started` names).
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub call: String,
 }
 
 /// `state.json` — clash-only bookkeeping per keeper.
@@ -344,8 +348,10 @@ pub struct KeeperView {
     /// What it is for: its `about`, else its charter's first line.
     pub about: String,
     pub home: String,
-    /// Newest first, at most 40.
+    /// Newest first: the latest 40, or the page asked for.
     pub calls: Vec<Call>,
+    /// Every call it keeps, for paging past `calls`.
+    pub calls_total: usize,
     pub calls_today: usize,
     /// `HH:MM` per scheduled wake id, local time.
     pub next: BTreeMap<String, String>,

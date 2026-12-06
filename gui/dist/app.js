@@ -8230,6 +8230,8 @@ function openKeeperTab(id, { filter } = {}) {
   const open = state.open.get(`view:keeper:${id}`);
   if (filter && open && view) {
     open.el._feedFilter = filter;
+    open.el._feedPage = 0;
+    keeperShowActivity(open.el, id);
     paintKeeperFeed(open.el, view);
     if (open.el._feedBox) open.el._feedBox.scrollIntoView({ block: "nearest" });
   }
@@ -8292,7 +8294,7 @@ function renderKeepersView(el) {
       "span",
       "keepers-head-facts",
       settings.enabled
-        ? `${settings.dailyCalls} calls a day · ${settings.sleepAfter ? `sleeps after ${settings.sleepAfter} min idle` : "never sleeps"}`
+        ? `${settings.dailyCalls} calls a day · ${keeperSleepWords(settings)}`
         : "Nothing is woken or delivered."
     )
   );
@@ -8307,9 +8309,8 @@ function renderKeepersView(el) {
   head.appendChild(add);
   el.appendChild(head);
 
-  el.appendChild(keepersHowItWorks(settings));
-
   if (!views.length) {
+    el.appendChild(keepersHowItWorks(settings));
     const empty = keeperEl("div", "keepers-empty");
     empty.innerHTML =
       "<p>A keeper is a session with a job: a charter that says what it is for, and a notebook it keeps between calls. " +
@@ -8429,7 +8430,7 @@ function keeperMeter(u) {
 
 async function setKeeperSettings(patch) {
   try {
-    await invoke("set_keeper_settings", patch);
+    await invoke("set_keeper_settings", { patch });
   } catch (e) {
     uiAlert(`Keepers: ${e}`);
   }
@@ -8443,6 +8444,7 @@ function syncKeeperSettingsUi() {
   $("set-keepers-enabled").checked = !!s.enabled;
   $("set-keepers-workspace").checked = !!s.workspace;
   $("set-keepers-webhooks").checked = !!s.webhooks;
+  $("set-keepers-done").checked = !!s.stashWhenDone;
   const fill = (sel, values, current, fmt) => {
     const all = values.includes(current) ? values : [...values, current].sort((a, b) => a - b);
     const sig = all.join(",");
@@ -8455,17 +8457,22 @@ function syncKeeperSettingsUi() {
   fill($("set-keepers-daily"), DAILY_LIMITS.filter(Boolean), s.dailyCalls, (n) => `${n} calls`);
   fill($("set-keepers-sleep"), SLEEP_PRESETS, s.sleepAfter, (m) => (m ? `${m} min` : "Never"));
   fill($("set-keepers-poll"), POLL_PRESETS, s.pollEvery, (m) => (m === 1 ? "1 min" : `${m} min`));
-  for (const id of ["set-keepers-daily", "set-keepers-sleep", "set-keepers-poll"]) $(id).closest(".setting-row").classList.toggle("setting-inactive", !s.enabled);
+  fill($("set-keepers-page"), PAGE_PRESETS, s.pageSize, (n) => `${n} rows`);
+  for (const id of ["set-keepers-daily", "set-keepers-sleep", "set-keepers-poll", "set-keepers-page"]) $(id).closest(".setting-row").classList.toggle("setting-inactive", !s.enabled);
   const n = (state.keeperViews || []).length;
   $("set-keepers-count").textContent = n ? `${n} keeper${n === 1 ? "" : "s"}, their state and their calls today.` : "None yet: the keepers page creates one from a template.";
+  // The idle delay only counts while keepers are not stashed when done.
+  $("set-keepers-sleep").closest(".setting-row").classList.toggle("setting-inactive", !s.enabled || (!!s.stashWhenDone && s.sleepAfter > 0));
   if (settingsOpen()) syncSettingsNavState();
 }
+$("set-keepers-done").addEventListener("change", () => setKeeperSettings({ stashWhenDone: $("set-keepers-done").checked }));
 $("set-keepers-enabled").addEventListener("change", () => setKeeperSettings({ enabled: $("set-keepers-enabled").checked }));
 $("set-keepers-workspace").addEventListener("change", () => setKeeperSettings({ workspace: $("set-keepers-workspace").checked }));
 $("set-keepers-webhooks").addEventListener("change", () => setKeeperSettings({ webhooks: $("set-keepers-webhooks").checked }));
 $("set-keepers-daily").addEventListener("change", () => setKeeperSettings({ dailyCalls: Number($("set-keepers-daily").value) }));
 $("set-keepers-sleep").addEventListener("change", () => setKeeperSettings({ sleepAfter: Number($("set-keepers-sleep").value) }));
 $("set-keepers-poll").addEventListener("change", () => setKeeperSettings({ pollEvery: Number($("set-keepers-poll").value) }));
+$("set-keepers-page").addEventListener("change", () => setKeeperSettings({ pageSize: Number($("set-keepers-page").value) }));
 $("set-keepers-open").onclick = () => {
   closeSettings();
   openKeepersTab();
@@ -8493,7 +8500,7 @@ function renderKeeperTab(el, id) {
     return;
   }
   if (!view) {
-    el.innerHTML = "";
+    el.replaceChildren();
     el.classList.add("keeper-page");
     el.appendChild(keeperEl("p", "hint", "This keeper no longer exists."));
     return;
@@ -8511,41 +8518,85 @@ function renderKeeperTab(el, id) {
     card.state,
     card.rowId,
     proposals.map((p) => [p.slug, p.meta.status]),
+    keeperPageTab(),
     Math.floor(now / 60000),
   ]);
   if (el._keeperSig === sig || keeperEditing(el)) {
     paintKeeperHeadline(el, card);
-    paintKeeperRun(el, view);
+    paintKeeperRun(el, keeperPageView(el, view));
     paintKeeperFeed(el, view);
     return;
   }
   el._keeperSig = sig;
   const scroll = el.scrollTop;
   el.classList.add("keeper-page");
-  el.innerHTML = "";
+  el.replaceChildren();
   const hero = keeperHero(view, card, settings);
   el._nowBox = hero._now;
   el.appendChild(hero);
   paintKeeperHeadline(el, card);
-  el._runBox = keeperEl("section", "keeper-run");
-  el._runBox._sig = null;
-  el.appendChild(el._runBox);
-  paintKeeperRun(el, view);
-  el.appendChild(keeperWiringEl(view, card, settings, proposals));
-  if (card.hasWebhook && settings.webhooks) el.appendChild(keeperHookRow(card, settings));
-  if ((view.keeper.accepts || []).length) el.appendChild(keeperCliRow(card));
-  el.appendChild(keeperTimelineEl(view, now));
-  const cols = keeperEl("div", "keeper-cols");
-  const feed = keeperEl("div", "keeper-col");
-  el._feedBox = keeperEl("div", "keeper-feed");
-  el._startedBox = keeperEl("div", "keeper-feed");
-  feed.append(el._feedBox, el._startedBox);
-  paintKeeperFeed(el, view);
-  cols.appendChild(feed);
-  cols.appendChild(keeperFilesEl(card));
-  el.appendChild(cols);
-  el.appendChild(keeperProposalsEl(view, proposals));
+  const tab = keeperPageTab();
+  el.appendChild(
+    keeperPageTabs(tab, (id) => {
+      state.keeperTab = id;
+      el._keeperSig = null;
+      renderKeeperTab(el, view.keeper.id);
+    })
+  );
+  // Only the open tab is built; the painters skip a box that is not there.
+  el._runBox = el._feedBox = el._startedBox = null;
+  if (tab === "setup") {
+    el.appendChild(keeperWiringEl(view, card, settings, proposals));
+    if (card.hasWebhook && settings.webhooks) el.appendChild(keeperHookRow(card, settings));
+    if ((view.keeper.accepts || []).length) el.appendChild(keeperCliRow(card));
+    el.appendChild(keeperTimelineEl(view, now));
+    el.appendChild(keeperProposalsEl(view, proposals));
+  } else if (tab === "files") {
+    el.appendChild(keeperFilesEl(card));
+  } else {
+    el._runBox = keeperEl("section", "keeper-run");
+    el.appendChild(el._runBox);
+    paintKeeperRun(el, keeperPageView(el, view));
+    const cols = keeperEl("div", "keeper-cols");
+    el._feedBox = keeperEl("div", "keeper-feed");
+    el._startedBox = keeperEl("div", "keeper-feed");
+    cols.append(el._feedBox, el._startedBox);
+    paintKeeperFeed(el, view);
+    el.appendChild(cols);
+  }
   el.scrollTop = scroll;
+}
+
+/// A keeper page's tabs: what it did, how it is set up, what it wrote.
+const KEEPER_PAGE_TABS = [
+  { id: "activity", label: "Activity", title: "What it is doing, its calls and what each one did, the sessions it started" },
+  { id: "setup", label: "Setup", title: "What wakes it, where its work goes, its next wakes, the work it suggested" },
+  { id: "files", label: "Charter & notebook", title: "What it is for, and the notes it keeps between calls" },
+];
+
+/// The tab every keeper page shows: the last one picked, Activity first.
+function keeperPageTab() {
+  return KEEPER_PAGE_TABS.some((t) => t.id === state.keeperTab) ? state.keeperTab : "activity";
+}
+
+function keeperPageTabs(current, pick) {
+  const bar = keeperEl("div", "keeper-tabs");
+  for (const t of KEEPER_PAGE_TABS) {
+    const b = keeperEl("button", "keeper-tab" + (t.id === current ? " on" : ""), t.label);
+    b.type = "button";
+    b.title = t.title;
+    b.onclick = () => pick(t.id);
+    bar.appendChild(b);
+  }
+  return bar;
+}
+
+/// Show a keeper page's Activity tab (the run panel and the calls feed).
+function keeperShowActivity(page, id) {
+  if (keeperPageTab() === "activity" && page._feedBox) return;
+  state.keeperTab = "activity";
+  page._keeperSig = null;
+  renderKeeperTab(page, id);
 }
 
 function keeperHero(view, card, settings) {
@@ -8634,6 +8685,8 @@ function paintKeeperHeadline(page, card) {
     b.title = "Show the results that need you";
     b.onclick = () => {
       page._feedFilter = "needs";
+      page._feedPage = 0;
+      keeperShowActivity(page, card.id);
       paintKeeperFeed(page, keeperViewById(card.id));
       page._feedBox.scrollIntoView({ block: "nearest", behavior: "smooth" });
     };
@@ -8739,7 +8792,11 @@ function keeperWiringEl(view, card, settings, proposals) {
       open.title = "Show its notebook";
       open.onclick = () => {
         const page = open.closest(".keeper-page");
-        const tab = page && page.querySelector('[data-file="notebook.md"]');
+        if (!page) return;
+        state.keeperTab = "files";
+        page._keeperSig = null;
+        renderKeeperTab(page, view.keeper.id);
+        const tab = page.querySelector('[data-file="notebook.md"]');
         if (tab) tab.click();
       };
       chip.appendChild(open);
@@ -8833,22 +8890,71 @@ function keeperTimelineEl(view, now) {
 /// How many results a call's row lists before *+n more*.
 const KEEPER_FEED_RESULTS = 6;
 
+/// A keeper's view with the older calls its page has fetched so far.
+function keeperPageView(page, view) {
+  return withHistory(view, page._history);
+}
+
+/// *Newer* · "21–40 of 132" · *Older* under a list; nothing for one page.
+function keeperPager(win, go) {
+  const bar = keeperEl("div", "keeper-pager");
+  if (win.pages < 2) return bar;
+  const btn = (label, title, to, off) => {
+    const b = keeperEl("button", "act-btn small", label);
+    b.type = "button";
+    b.title = title;
+    b.disabled = off;
+    b.onclick = () => busyButton(b, async () => go(to));
+    bar.appendChild(b);
+  };
+  btn("‹ Newer", "The page before this one", win.page - 1, win.page === 0);
+  bar.appendChild(keeperEl("span", "hint", win.label));
+  btn("Older ›", "The page after this one", win.page + 1, win.page >= win.pages - 1);
+  return bar;
+}
+
+/// Show page `to` of the calls, fetching the older calls it needs first.
+async function keeperFeedGo(page, id, to) {
+  const view = keeperViewById(id);
+  if (!view) return;
+  const size = (state.keeperSettings || {}).pageSize || 20;
+  const merged = keeperPageView(page, view);
+  const win = pageWindow(view.callsTotal || merged.calls.length, merged.calls.length, to, size);
+  const last = merged.calls[merged.calls.length - 1];
+  if (win.need && last) {
+    try {
+      const older = await invoke("keeper_calls_page", { id, before: last.id, limit: win.need });
+      if (older) page._history = addHistory(page._history, view, older);
+    } catch (e) {
+      flashToast(`${e}`);
+      return;
+    }
+  }
+  page._feedPage = win.page;
+  paintKeeperFeed(page, keeperViewById(id) || view);
+}
+
 /// The calls feed and the sessions it started, repainted on their own:
 /// each call with what its run achieved (keepers.js `keeperFeedView`), one
 /// line per thing it acted on; *Needs you* keeps only what is left for you.
-function paintKeeperFeed(page, view) {
+function paintKeeperFeed(page, live) {
   const box = page._feedBox;
-  if (!box || !view) return;
+  if (!box || !live) return;
+  const view = keeperPageView(page, live);
   const settings = state.keeperSettings || {};
   const now = Date.now();
   const card = keeperCard(view, state.sessions, settings, now);
   const row = keeperRow(state.sessions, card.id);
   const feed = keeperFeedView(view, row, now, page._feedFilter || "all");
-  const live = (view.started || []).map((st) => {
+  const rings = (view.started || []).map((st) => {
     const x = (state.sessions || []).find((y) => y.id === st.sid);
     return x ? statusClass(x) : "";
   });
-  const sig = JSON.stringify([feed, card.pending, card.today, live, view.started, view.startsToday, Math.floor(now / 60000)]);
+  // "Needs you" lists what is loaded; "all" counts every call on disk.
+  const total = feed.filter === "needs" ? feed.rows.length : Math.max(view.callsTotal || 0, feed.rows.length);
+  const win = pageWindow(total, feed.rows.length, page._feedPage || 0, settings.pageSize);
+  page._feedPage = win.page;
+  const sig = JSON.stringify([feed, win, page._startedPage || 0, card.pending, card.today, rings, view.started, view.startsToday, Math.floor(now / 60000)]);
   if (box._sig === sig) return;
   box._sig = sig;
   box.replaceChildren();
@@ -8857,14 +8963,15 @@ function paintKeeperFeed(page, view) {
   if (feed.counts.needs) {
     const seg = keeperEl("div", "keeper-feed-filter");
     for (const [id, label] of [
-      ["all", `All ${feed.counts.all}`],
+      ["all", `All ${Math.max(view.callsTotal || 0, feed.counts.all)}`],
       ["needs", `Needs you ${feed.counts.needs}`],
     ]) {
       const b = keeperEl("button", feed.filter === id ? "on" : "", label);
       b.type = "button";
       b.onclick = () => {
         page._feedFilter = id;
-        paintKeeperFeed(page, view);
+        page._feedPage = 0;
+        paintKeeperFeed(page, live);
       };
       seg.appendChild(b);
     }
@@ -8875,7 +8982,7 @@ function paintKeeperFeed(page, view) {
   box.appendChild(head);
   if (!feed.rows.length)
     box.appendChild(keeperEl("p", "hint", "No calls yet. Each call lands here with what its run did: the PRs, issues or sessions it acted on, and how each went."));
-  for (const c of feed.rows.slice(0, 30)) {
+  for (const c of feed.rows.slice(win.from, win.to)) {
     const line = keeperEl("div", `keeper-call ${c.state}`);
     line.title = c.title;
     line.appendChild(keeperEl("span", "keeper-call-glyph", c.glyph));
@@ -8889,9 +8996,7 @@ function paintKeeperFeed(page, view) {
       line.title = `${c.title}\nClick to see what this run did`;
       line.onclick = (ev) => {
         if (ev.target.closest("button")) return;
-        page._runPick = c.id;
-        paintKeeperRun(page, view);
-        page._runBox.scrollIntoView({ block: "nearest", behavior: "smooth" });
+        keeperPickRun(page, card.id, c.id);
       };
     } else if (c.line) {
       body.appendChild(keeperEl("span", "keeper-call-run finished", `✓ ${c.line}`));
@@ -8901,6 +9006,13 @@ function paintKeeperFeed(page, view) {
     for (const r of c.results.slice(0, KEEPER_FEED_RESULTS)) body.appendChild(keeperResultEl(r, true));
     if (c.results.length > KEEPER_FEED_RESULTS)
       body.appendChild(keeperEl("span", "hint", `+${c.results.length - KEEPER_FEED_RESULTS} more — click to see this run`));
+    for (const st of c.started) {
+      const b = keeperEl("button", "keeper-started-link", `started ${st.name || st.sid}`);
+      b.type = "button";
+      b.title = "Open the session this call started";
+      b.onclick = () => openSession(st.sid, st.name);
+      body.appendChild(b);
+    }
     line.appendChild(body);
     line.appendChild(keeperEl("span", "hint", c.when));
     if (c.cancellable) {
@@ -8912,7 +9024,17 @@ function paintKeeperFeed(page, view) {
     }
     box.appendChild(line);
   }
-  paintKeeperStarted(page._startedBox, view);
+  box.appendChild(keeperPager(win, (to) => keeperFeedGo(page, card.id, to)));
+  paintKeeperStarted(page, view);
+}
+
+/// Show the run of call `callId` in the run panel.
+function keeperPickRun(page, id, callId) {
+  const view = keeperViewById(id);
+  if (!view) return;
+  page._runPick = callId;
+  paintKeeperRun(page, keeperPageView(page, view));
+  page._runBox.scrollIntoView({ block: "nearest", behavior: "smooth" });
 }
 
 /// How many steps the run panel shows before *Show all*.
@@ -9100,9 +9222,13 @@ function paintKeeperRun(page, view) {
 
 /// The sessions this keeper started, newest first: what each was for (the
 /// PR its result names), how it stands, and a button to open it.
-function paintKeeperStarted(box, view) {
+function paintKeeperStarted(page, view) {
+  const box = page._startedBox;
   if (!box) return;
   const list = view.started || [];
+  const now = Date.now();
+  const win = pageWindow(list.length, list.length, page._startedPage || 0, (state.keeperSettings || {}).pageSize);
+  page._startedPage = win.page;
   box.replaceChildren();
   box.classList.toggle("hidden", !list.length && !view.keeper.mayStart);
   if (!list.length && !view.keeper.mayStart) return;
@@ -9112,7 +9238,7 @@ function paintKeeperStarted(box, view) {
   box.appendChild(head);
   if (!list.length) box.appendChild(keeperEl("p", "hint", "None yet. A session it asks clash to start appears here with what it is for and how it is going."));
   const what = keeperStartedFor(view);
-  for (const st of list.slice(0, 10)) {
+  for (const st of list.slice(win.from, win.to)) {
     const live = (state.sessions || []).find((s) => s.id === st.sid);
     const why = what[st.sid];
     const line = keeperEl("div", `keeper-call started ${why ? why.outcome : ""}`);
@@ -9127,6 +9253,15 @@ function paintKeeperStarted(box, view) {
     } else if (!live) {
       body.appendChild(keeperEl("span", "keeper-call-run none", "ended"));
     }
+    const from = startedCall(view, st, now);
+    if (from) {
+      const b = keeperEl("button", "keeper-started-link", `from ${from.text}`);
+      b.type = "button";
+      b.disabled = !from.hasRun;
+      b.title = from.hasRun ? "Show the run that started this session" : "The call that started this session; clash saw no run for it";
+      b.onclick = () => keeperPickRun(page, view.keeper.id, from.id);
+      body.appendChild(b);
+    }
     line.appendChild(body);
     line.appendChild(keeperEl("span", "hint", st.at ? new Date(st.at).toLocaleString([], { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" }) : ""));
     const open = keeperEl("button", "", "Open");
@@ -9135,6 +9270,12 @@ function paintKeeperStarted(box, view) {
     line.appendChild(open);
     box.appendChild(line);
   }
+  box.appendChild(
+    keeperPager(win, (to) => {
+      page._startedPage = to;
+      paintKeeperStarted(page, view);
+    })
+  );
 }
 
 /// Charter and notebook, read rendered, edited in place.
@@ -11567,9 +11708,8 @@ function buildTeamsShell(el) {
   const top = keeperEl("div", "ins-head-top");
   const pill = keeperEl("span", "keeper-pill hidden");
   const settings = teamButton("Settings…", "", "Agent teams, and where Claude Code's own settings already set them", () => openSettings("teams"));
-  const adopt = teamButton("Adopt…", "", "Make a preset from the role files a project already has (.claude/agents/)", () => adoptTeamFlow());
-  const add = teamButton("＋ New team…", "primary", "Start from a template, or from nothing", () => newTeamFlow());
-  top.append(keeperEl("h2", "", "Teams"), pill, keeperEl("span", "spacer"), settings, adopt, add);
+  const add = teamButton("＋ New team…", "primary", "Start from a template, from a project's own role files, or from nothing", () => newTeamFlow());
+  top.append(keeperEl("h2", "", "Teams"), pill, keeperEl("span", "spacer"), settings, add);
   const intro = keeperEl(
     "p",
     "ins-intro",
@@ -11578,7 +11718,7 @@ function buildTeamsShell(el) {
   head.append(top, intro);
   const body = keeperEl("div", "teams-body");
   el.append(head, body);
-  return { pill, adopt, add, intro, body };
+  return { pill, add, intro, body };
 }
 
 /// Running sessions that lead a team, or were started as one's lead.
@@ -11594,8 +11734,9 @@ function renderTeamsPage(el) {
   sh.pill.textContent = on ? "On" : "Off";
   sh.pill.className = `keeper-pill ${on ? "on" : "off"}${cfg ? "" : " hidden"}`;
   // Off, the state card's "Turn them on" is the page's one action.
-  for (const b of [sh.adopt, sh.add]) b.classList.toggle("hidden", !!cfg && !on);
-  sh.intro.classList.toggle("hidden", !!cfg && !on);
+  sh.add.classList.toggle("hidden", !!cfg && !on);
+  // What a team is, until there is one to look at.
+  sh.intro.classList.toggle("hidden", !!cfg && (!on || teamPresetList().length > 0));
   const leads = teamLeads().map((s) => [s.id, displayName(s), s.teammates, s.status, (teamLive.get(s.id) || {}).live]);
   const sig = JSON.stringify([cfg, state.teamPresets, state.teamTemplates, state.teamsError, leads]);
   if (sig === el._teamsSig) return;
@@ -11635,8 +11776,10 @@ function renderTeamsPage(el) {
     for (const r of rows) grid.appendChild(teamPresetCard(r));
     sec.appendChild(grid);
   }
-  const tpl = teamsSection(body, rows.length ? "Start from a template" : "No team presets yet", "");
-  if (!rows.length) tpl.appendChild(keeperEl("p", "teams-section-hint", "Pick a template to start from. Every part of it can be changed before it is saved."));
+  // With presets, templates are one click away under New team….
+  if (rows.length) return;
+  const tpl = teamsSection(body, "No team presets yet", "");
+  tpl.appendChild(keeperEl("p", "teams-section-hint", "Pick a template to start from. Every part of it can be changed before it is saved."));
   tpl.appendChild(teamTemplateGrid((pick) => startTeamDraft(pick)));
 }
 

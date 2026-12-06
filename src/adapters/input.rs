@@ -1309,6 +1309,7 @@ mod tests {
             about: String::new(),
             home: String::new(),
             calls: vec![],
+            calls_total: 0,
             calls_today: 0,
             next: Default::default(),
             next_at: Default::default(),

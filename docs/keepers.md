@@ -43,12 +43,14 @@ are listed under it, each saying in its tooltip what it was started for. **＋**
 keeper; **⊞** opens the overview.
 
 **The overview** holds the on/off switch, the daily call limit and the sleep
-delay (presets, not free numbers), a short *how it works* strip, and a tile
-per keeper: state, what it is for, what it is doing now or what its last run did, next wake,
+delay (presets, not free numbers) and a tile per keeper (a short *how it
+works* strip stands in until there is one): state, what it is for, what it is doing now or what its last run did, next wake,
 autonomy, today's calls against its limit, and **n need you** when results
 wait for you (a click opens the keeper on them).
 
-**A keeper's page** (click its row or tile) reads top to bottom:
+**A keeper's page** (click its row or tile) is the hero and three tabs. The
+tab you pick stays picked from one keeper to the next; **n need you** and a
+link to a run always open **Activity**.
 
 - **The hero**: state, agent, autonomy and model, what it is for (or *Say
   what it is for…*, which opens the editor on that line, when neither it nor
@@ -59,24 +61,34 @@ wait for you (a click opens the keeper on them).
   daily limit don't apply), **Open session** (attach; resumes it if it sleeps), **Pause**
   (its wakes stop calling it; your own calls still go through), **Edit…** and
   **Remove…** (deletes the folder and kills the session).
-- **The run panel**: what it is doing now, or what its latest run did — one
-  card per PR, issue or session it acted on, with how each went — see
-  [What a run did](#what-a-run-did) and
-  [Following a keeper](#following-a-keeper). A failed or stopped run offers
-  **↻ Run again**, which raises its call again as yours: the same wake,
-  reason and request, so a scheduled call keeps its prompt and skill, and an
-  empty call runs as its charter says again. Its reply comes to you.
-- **Wiring**: what wakes it on the left, where its work goes on the right.
-  Each wake has its own switch and edit button; *＋ Add a wake* adds one. The
-  outputs are its reply route, whether it may suggest work, and its notebook.
-- **Next 24 hours**: one lane per wake that fires on its own, one mark per
-  firing.
-- **Calls and what they did** (a ✕ on any still waiting to be delivered; a
-  delivered one says what its run did, one line per result, and a click shows
-  that run; **Needs you** keeps only the results waiting for you), the
-  **sessions it started** (what each was started for, how it stands now, and
-  **Open**), the **charter** and **notebook** (rendered; edit in place, ⌘↵
-  saves, Esc cancels), and the workflow items it proposed.
+- **Activity** — what it did:
+  - **The run panel**: what it is doing now, or what its latest run did — one
+    card per PR, issue or session it acted on, with how each went — see
+    [What a run did](#what-a-run-did) and
+    [Following a keeper](#following-a-keeper). A failed or stopped run offers
+    **↻ Run again**, which raises its call again as yours: the same wake,
+    reason and request, so a scheduled call keeps its prompt and skill, and an
+    empty call runs as its charter says again. Its reply comes to you.
+  - **Calls and what they did**: a ✕ on any still waiting to be delivered; a
+    delivered one says what its run did, one line per result, names the
+    sessions it started, and a click shows that run. **Needs you** keeps only
+    the results waiting for you.
+  - **Sessions it started**: what each was started for, how it stands now,
+    **Open**, and *from <call>* — the call whose run started it; a click
+    shows that run.
+
+  Both lists show `keepers.page_size` rows (20) with **‹ Newer** / **Older ›**
+  under them; older calls are read from disk a page at a time. A keeper keeps
+  its last 100 started sessions.
+- **Setup** — how it is wired:
+  - **Wiring**: what wakes it on the left, where its work goes on the right.
+    Each wake has its own switch and edit button; *＋ Add a wake* adds one. The
+    outputs are its reply route, whether it may suggest work, and its notebook.
+  - Its webhook address and its `clash keeper call` line, when it has them.
+  - **Next 24 hours**: one lane per wake that fires on its own, one mark per
+    firing.
+  - **Suggested work**: the workflow items it proposed.
+- **Charter & notebook**: both rendered; edit in place, ⌘↵ saves, Esc cancels.
 
 **The Keepers workspace.** A keeper's session and the sessions it starts live
 in a workspace of their own, named *Keepers*, made when the first one appears
@@ -897,8 +909,11 @@ the phone.
 
 A keeper is stashed (stopped and kept resumable, like *Stash*) when all of these hold:
 
-- it has sat idle at its prompt for `keepers.sleep_after` minutes (20 by
-  default; 0 never stashes);
+- its run is over: it has sat at its prompt for a minute
+  (`keepers.stash_when_done`, on by default — one idle reading is not proof,
+  a status can read idle for a moment mid-turn). With that off, it stays
+  running for `keepers.sleep_after` idle minutes instead (20 by default).
+  `sleep_after = 0` never stashes, whatever `stash_when_done` says;
 - nothing is waiting for it, neither calls nor follow-ups;
 - no terminal is attached to it, neither in the desktop app nor the TUI
   (attached or opened in a pane).
@@ -996,9 +1011,11 @@ signal written by a newer clash reads as unknown and never fires.
 |---|---|---|
 | `keepers.enabled` | `false` | Run keepers at all |
 | `keepers.daily_calls` | `24` | Calls a keeper gets a day unless it has its own limit |
-| `keepers.sleep_after` | `20` | Idle minutes before a keeper is stashed; 0 = never |
+| `keepers.stash_when_done` | `true` | Stash a keeper a minute after its run is over, instead of after `sleep_after` idle minutes |
+| `keepers.sleep_after` | `20` | Idle minutes before a keeper is stashed while `stash_when_done` is off; 0 = never, either way |
 | `keepers.workspace` | `true` | Desktop: keepers' sessions and the sessions they start live in a *Keepers* workspace |
 | `keepers.poll_every` | `5` | Minutes between the GitHub and tracker polls (1–60). Each is an API call or two per wake, against your account's hourly limit |
+| `keepers.page_size` | `20` | Desktop: rows a keeper's page lists at a time in its calls and the sessions it started (5–100) |
 | `keepers.webhooks` | `false` | Desktop: accept signed webhook requests on the remote server (see [Webhook](#webhook)) |
 
 Slack follows `chat.slack.via`, `chat.slack.skill` and

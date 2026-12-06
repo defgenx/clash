@@ -3852,6 +3852,7 @@ fn main() {
             keepers::keeper_harness_options,
             keepers::keeper_skills,
             keepers::keeper_cli_hint,
+            keepers::keeper_calls_page,
             keepers::remove_keeper,
             keepers::set_keeper_paused,
             keepers::call_keeper,

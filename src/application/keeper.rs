@@ -937,6 +937,15 @@ pub fn push_call(calls: &mut Vec<Call>, call: Call) {
     }
 }
 
+/// The call the keeper is working on: the one delivered last. A start or a
+/// tell found in its outbox came from that call's run.
+pub fn working_call(calls: &[Call]) -> Option<&Call> {
+    calls
+        .iter()
+        .filter(|c| c.state == CallState::Sent)
+        .max_by_key(|c| c.sent_at)
+}
+
 /// The oldest call still waiting for delivery.
 pub fn next_pending(calls: &[Call]) -> Option<&Call> {
     calls
@@ -1274,22 +1283,36 @@ pub fn signal_text(prompt: &str, ev: &SignalEvent) -> String {
 
 // ── Sleep ────────────────────────────────────────────────────────────
 
-/// A keeper's session is stashed after sitting idle `minutes` with nothing
+/// How long a keeper must sit at its prompt before its run counts as over.
+/// One idle sample is not proof: a status can read idle for a moment
+/// mid-turn.
+pub const DONE_SETTLE_MS: i64 = 60_000;
+
+/// How long a keeper sits idle before it is stashed: a moment after its run
+/// ends (`when_done`), else `minutes`. `None` = never (0 minutes).
+pub fn sleep_delay_ms(minutes: u32, when_done: bool) -> Option<i64> {
+    match (minutes, when_done) {
+        (0, _) => None,
+        (_, true) => Some(DONE_SETTLE_MS),
+        (m, false) => Some(i64::from(m) * 60_000),
+    }
+}
+
+/// A keeper's session is stashed after sitting idle `delay` ms with nothing
 /// left to deliver and nobody looking at its terminal; the next call resumes
-/// it. 0 minutes = never.
+/// it. No delay = never.
 pub fn should_sleep(
     status: SessionStatus,
     idle_since: Option<i64>,
     now: i64,
-    minutes: u32,
+    delay: Option<i64>,
     has_pending: bool,
     attached: bool,
 ) -> bool {
-    minutes > 0
-        && status == SessionStatus::Waiting
+    status == SessionStatus::Waiting
         && !has_pending
         && !attached
-        && idle_since.is_some_and(|t| now - t >= i64::from(minutes) * 60_000)
+        && delay.is_some_and(|d| idle_since.is_some_and(|t| now - t >= d))
 }
 
 // ── Launch ───────────────────────────────────────────────────────────
@@ -2067,7 +2090,7 @@ mod tests {
     fn an_idle_keeper_sleeps_only_when_nothing_holds_it() {
         let min = 60_000;
         let sleep = |status, pending, attached| {
-            should_sleep(status, Some(0), 20 * min, 20, pending, attached)
+            should_sleep(status, Some(0), 20 * min, Some(20 * min), pending, attached)
         };
         assert!(sleep(SessionStatus::Waiting, false, false));
         assert!(!sleep(SessionStatus::Thinking, false, false));
@@ -2077,7 +2100,7 @@ mod tests {
             SessionStatus::Waiting,
             Some(0),
             19 * min,
-            20,
+            Some(20 * min),
             false,
             false
         ));
@@ -2085,10 +2108,47 @@ mod tests {
             SessionStatus::Waiting,
             Some(0),
             99 * min,
-            0,
+            sleep_delay_ms(0, true),
             false,
             false
         ));
+        // Stashed when done: a minute at its prompt, whatever the idle setting.
+        assert_eq!(sleep_delay_ms(20, true), Some(DONE_SETTLE_MS));
+        assert_eq!(sleep_delay_ms(20, false), Some(20 * min));
+        assert!(should_sleep(
+            SessionStatus::Waiting,
+            Some(0),
+            DONE_SETTLE_MS,
+            sleep_delay_ms(20, true),
+            false,
+            false
+        ));
+        assert!(!should_sleep(
+            SessionStatus::Waiting,
+            Some(0),
+            DONE_SETTLE_MS - 1,
+            sleep_delay_ms(20, true),
+            false,
+            false
+        ));
+    }
+
+    #[test]
+    fn the_working_call_is_the_one_delivered_last() {
+        let call = |id: &str, state, sent_at| Call {
+            id: id.into(),
+            state,
+            sent_at,
+            ..Default::default()
+        };
+        let calls = [
+            call("a", CallState::Sent, 10),
+            call("b", CallState::Sent, 30),
+            call("c", CallState::Pending, 0),
+            call("d", CallState::Skipped, 40),
+        ];
+        assert_eq!(working_call(&calls).map(|c| c.id.as_str()), Some("b"));
+        assert!(working_call(&calls[2..]).is_none());
     }
 
     #[test]

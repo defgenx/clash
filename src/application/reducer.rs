@@ -3960,6 +3960,7 @@ mod tests {
                     ..Default::default()
                 },
             ],
+            calls_total: 3,
             calls_today: 1,
             next: Default::default(),
             next_at: Default::default(),

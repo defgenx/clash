@@ -204,14 +204,14 @@ test("loading, then a failure that offers Retry", async () => {
   assert.ok(button(root, "Retry"));
 });
 
-test("on, the page lists running leads, presets with their state, and templates", async () => {
+test("on, the page lists running leads and presets with their state; templates wait under New team", async () => {
   const { sb, calls, seen, els } = sandboxFor({ choice: "overwrite" });
   sb.openTeamsTab();
   await flush();
   const root = page(sb);
   const t = texts(root);
-  for (const want of ["Running", "crew lead", "Presets", "Feature crew", "Update available", "Start from a template", "Debug squad", "Blank team", "Adopt from a project"])
-    assert.ok(t.includes(want), want);
+  for (const want of ["Running", "crew lead", "Presets", "Feature crew", "Update available", "＋ New team…"]) assert.ok(t.includes(want), want);
+  for (const gone of ["Blank team", "Adopt from a project", "Adopt…"]) assert.ok(!t.includes(gone), `${gone} is under New team… once there are presets`);
   assert.ok(button(root, "Start team…") && button(root, "Edit…") && button(root, "Open team"));
   // The Settings › Teams list mirrors the presets.
   assert.ok(texts(els["set-teams-presets"]).includes("Feature crew"));

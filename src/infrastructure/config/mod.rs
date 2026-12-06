@@ -323,9 +323,11 @@ pub struct Keepers {
     pub enabled: bool,
     pub daily_calls: u32,
     pub sleep_after: u32,
+    pub stash_when_done: bool,
     pub workspace: bool,
     pub webhooks: bool,
     pub poll_every: u32,
+    pub page_size: u32,
 }
 
 impl Default for Keepers {
@@ -334,9 +336,11 @@ impl Default for Keepers {
             enabled: default_bool("keepers.enabled"),
             daily_calls: default_int("keepers.daily_calls") as u32,
             sleep_after: default_int("keepers.sleep_after") as u32,
+            stash_when_done: default_bool("keepers.stash_when_done"),
             workspace: default_bool("keepers.workspace"),
             webhooks: default_bool("keepers.webhooks"),
             poll_every: default_int("keepers.poll_every") as u32,
+            page_size: default_int("keepers.page_size") as u32,
         }
     }
 }

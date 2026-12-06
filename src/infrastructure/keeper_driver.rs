@@ -430,14 +430,14 @@ impl KeeperDriver {
             }
             dirty |= drain_outbox(host, cfg, k, &root, sessions, now).await;
             dirty |= self
-                .maybe_sleep(host, k, row, &calls, now, cfg.keepers.sleep_after)
+                .maybe_sleep(host, k, row, &calls, now, sleep_delay(cfg))
                 .await;
         }
         dirty
     }
 
-    /// Stash `k`'s session once it has sat idle long enough with nothing to
-    /// deliver and no terminal open on it (`rules::should_sleep`).
+    /// Stash `k`'s session once its run is over — idle for `delay` — with
+    /// nothing to deliver and no terminal open on it (`rules::should_sleep`).
     async fn maybe_sleep<H: KeeperHost>(
         &mut self,
         host: &mut H,
@@ -445,7 +445,7 @@ impl KeeperDriver {
         row: Option<&Session>,
         calls: &[Call],
         now: i64,
-        minutes: u32,
+        delay: Option<i64>,
     ) -> bool {
         let Some(row) = row else {
             self.idle_since.remove(&k.id);
@@ -459,7 +459,7 @@ impl KeeperDriver {
         };
         let pending = rules::next_pending(calls).is_some() || host.queued(&row.id) > 0;
         let attached = host.attached(&row.id).await;
-        if !rules::should_sleep(row.status, idle_since, now, minutes, pending, attached) {
+        if !rules::should_sleep(row.status, idle_since, now, delay, pending, attached) {
             return false;
         }
         host.kill(&row.id).await;
@@ -1507,10 +1507,12 @@ async fn start_one<H: KeeperHost>(
             tracing::info!("keeper {}: started session {} ({})", k.id, name, sid);
             // Onto the state as it is after the start, not the copy read
             // before it: a poll may have written meanwhile.
+            let calls = store::load_calls(root, &k.id);
+            let call = rules::working_call(&calls).map_or("", |c| c.id.as_str());
             let _ = store::update_private(root, &k.id, |pv| {
                 pv.starts.push(now);
                 pv.starts.retain(|t| now - t < 7 * 86_400_000);
-                pv.started.push(domain_started(&sid, &name, now));
+                pv.started.push(domain_started(&sid, &name, now, call));
                 if pv.started.len() > bus::MAX_STARTED {
                     let extra = pv.started.len() - bus::MAX_STARTED;
                     pv.started.drain(..extra);
@@ -1525,11 +1527,21 @@ async fn start_one<H: KeeperHost>(
     }
 }
 
-fn domain_started(sid: &str, name: &str, at: i64) -> crate::domain::keeper::StartedSession {
+fn sleep_delay(cfg: &Config) -> Option<i64> {
+    rules::sleep_delay_ms(cfg.keepers.sleep_after, cfg.keepers.stash_when_done)
+}
+
+fn domain_started(
+    sid: &str,
+    name: &str,
+    at: i64,
+    call: &str,
+) -> crate::domain::keeper::StartedSession {
     crate::domain::keeper::StartedSession {
         sid: sid.to_string(),
         name: name.to_string(),
         at,
+        call: call.to_string(),
     }
 }
 
@@ -1648,6 +1660,35 @@ fn liveness(sessions: &[Session]) -> BTreeMap<String, report::Live> {
         .collect()
 }
 
+/// Which of a keeper's calls a view carries, newest first.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum CallWindow<'a> {
+    /// The latest [`LATEST_CALLS`]: what every refresh sends.
+    Latest,
+    /// Up to `limit` calls older than the one with id `before`.
+    Before { before: &'a str, limit: usize },
+}
+
+/// Calls every refresh carries per keeper; older ones are paged in.
+pub const LATEST_CALLS: usize = 40;
+/// The most calls one page request returns.
+pub const MAX_PAGE: usize = 100;
+
+impl CallWindow<'_> {
+    /// `calls` newest first, cut to this window.
+    fn of(self, calls: Vec<Call>) -> Vec<Call> {
+        match self {
+            CallWindow::Latest => calls.into_iter().take(LATEST_CALLS).collect(),
+            CallWindow::Before { before, limit } => calls
+                .into_iter()
+                .skip_while(|c| c.id != before)
+                .skip(1)
+                .take(limit.min(MAX_PAGE))
+                .collect(),
+        }
+    }
+}
+
 /// Every keeper as a frontend lists it; `sessions` is the current session
 /// list, which says how the keepers and the sessions they started stand.
 pub fn list_views(
@@ -1659,65 +1700,124 @@ pub fn list_views(
     let live = liveness(sessions);
     store::list(root)
         .into_iter()
-        .map(|k| {
-            let mut calls = store::load_calls(root, &k.id);
-            let calls_today = rules::calls_today(&calls, day_start(now));
-            calls.reverse();
-            calls.truncate(40);
-            let last_fired = store::load_state(root, &k.id).last_fired;
-            let (next, next_at) = next_fires(&k, &last_fired, now);
-            let pv = store::load_private(root, &k.id);
-            let today = day_start(now);
-            let mut started = pv.started;
-            started.reverse();
-            let home = store::home(root, &k.id).to_string_lossy().into_owned();
-            let runs = crate::infrastructure::activity::keeper_runs(dirs, &k, &home, &calls);
-            let reports = store::reports(root, &k.id)
-                .into_iter()
-                .filter_map(|(id, (at, text))| Some((id, report::parse_report(&text, at)?)))
-                .collect();
-            let outcomes = report::outcomes(&report::Inputs {
-                keeper_name: &k.name,
-                runs: &runs,
-                calls: &calls,
-                running: sessions
-                    .iter()
-                    .any(|s| s.is_running && s.keeper.as_deref() == Some(k.id.as_str())),
-                reports: &reports,
-                started: &started,
-                refused: &store::start_refusals(root, &k.id),
-                followed: &crate::infrastructure::activity::started_runs(dirs, &k, &started),
-                live: &live,
-                followable: AgentKind::parse(&k.agent) != AgentKind::Hermes,
-                now,
-            });
-            KeeperView {
-                about: store::about(root, &k),
-                runs,
-                outcomes,
-                started,
-                starts_today: bus::count_since(&pv.starts, today),
-                tells_today: bus::count_since(&pv.tells, today),
-                home,
-                next,
-                next_at,
-                last_fired,
-                wakes: k
-                    .wakes
-                    .iter()
-                    .map(|w| rules::describe_wake(&w.on))
-                    .collect(),
-                calls,
-                calls_today,
-                keeper: k,
-            }
-        })
+        .map(|k| view_of(root, dirs, sessions, &live, k, now, CallWindow::Latest))
         .collect()
+}
+
+/// One keeper's view with an older page of its calls, their runs and what
+/// they did; `None` when the keeper is gone.
+pub fn calls_page(
+    root: &Path,
+    dirs: &crate::infrastructure::activity::TranscriptDirs,
+    sessions: &[Session],
+    id: &str,
+    before: &str,
+    limit: usize,
+) -> Option<KeeperView> {
+    let k = store::load(root, id)?;
+    let live = liveness(sessions);
+    let window = CallWindow::Before { before, limit };
+    Some(view_of(root, dirs, sessions, &live, k, now_ms(), window))
+}
+
+fn view_of(
+    root: &Path,
+    dirs: &crate::infrastructure::activity::TranscriptDirs,
+    sessions: &[Session],
+    live: &BTreeMap<String, report::Live>,
+    k: Keeper,
+    now: i64,
+    window: CallWindow<'_>,
+) -> KeeperView {
+    let mut calls = store::load_calls(root, &k.id);
+    let calls_today = rules::calls_today(&calls, day_start(now));
+    let calls_total = calls.len();
+    calls.reverse();
+    let calls = window.of(calls);
+    let last_fired = store::load_state(root, &k.id).last_fired;
+    let (next, next_at) = next_fires(&k, &last_fired, now);
+    let pv = store::load_private(root, &k.id);
+    let today = day_start(now);
+    let mut started = pv.started;
+    started.reverse();
+    let home = store::home(root, &k.id).to_string_lossy().into_owned();
+    let runs = crate::infrastructure::activity::keeper_runs(dirs, &k, &home, &calls);
+    let reports = store::reports(root, &k.id)
+        .into_iter()
+        .filter_map(|(id, (at, text))| Some((id, report::parse_report(&text, at)?)))
+        .collect();
+    let outcomes = report::outcomes(&report::Inputs {
+        keeper_name: &k.name,
+        runs: &runs,
+        calls: &calls,
+        running: sessions
+            .iter()
+            .any(|s| s.is_running && s.keeper.as_deref() == Some(k.id.as_str())),
+        reports: &reports,
+        started: &started,
+        refused: &store::start_refusals(root, &k.id),
+        followed: &crate::infrastructure::activity::started_runs(dirs, &k, &started),
+        live,
+        followable: AgentKind::parse(&k.agent) != AgentKind::Hermes,
+        now,
+    });
+    KeeperView {
+        about: store::about(root, &k),
+        runs,
+        outcomes,
+        started,
+        starts_today: bus::count_since(&pv.starts, today),
+        tells_today: bus::count_since(&pv.tells, today),
+        home,
+        next,
+        next_at,
+        last_fired,
+        wakes: k
+            .wakes
+            .iter()
+            .map(|w| rules::describe_wake(&w.on))
+            .collect(),
+        calls,
+        calls_total,
+        calls_today,
+        keeper: k,
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_call_window_is_the_latest_calls_or_the_page_after_one() {
+        let calls: Vec<Call> = (0..50)
+            .rev()
+            .map(|i| Call {
+                id: format!("c{i}"),
+                ..Default::default()
+            })
+            .collect();
+        let ids = |v: Vec<Call>| v.into_iter().map(|c| c.id).collect::<Vec<_>>();
+        let latest = ids(CallWindow::Latest.of(calls.clone()));
+        assert_eq!(latest.len(), LATEST_CALLS);
+        assert_eq!(latest[0], "c49");
+        let page = CallWindow::Before {
+            before: "c10",
+            limit: 3,
+        };
+        assert_eq!(ids(page.of(calls.clone())), ["c9", "c8", "c7"]);
+        // An unknown id pages nothing rather than starting over.
+        let lost = CallWindow::Before {
+            before: "gone",
+            limit: 3,
+        };
+        assert!(lost.of(calls.clone()).is_empty());
+        let all = CallWindow::Before {
+            before: "c49",
+            limit: 10_000,
+        };
+        assert_eq!(all.of(calls).len(), 49);
+    }
 
     #[test]
     fn replies_only_reach_watched_repositories() {

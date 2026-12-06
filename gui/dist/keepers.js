@@ -41,6 +41,14 @@
   const SLEEP_PRESETS = [0, 5, 10, 20, 30, 60, 120];
   /// `keepers.poll_every` choices, in minutes (1–60 in the schema).
   const POLL_PRESETS = [1, 2, 5, 10, 15, 30, 60];
+  /// When an idle keeper is stashed, in the overview's words.
+  function keeperSleepWords(settings) {
+    if (!settings.sleepAfter) return "never stashed";
+    return settings.stashWhenDone ? "stashed when its run is over" : `stashed after ${settings.sleepAfter} min idle`;
+  }
+
+  /// `keepers.page_size` choices (5–100 in the schema).
+  const PAGE_PRESETS = [10, 20, 50, 100];
 
   function minutesLabel(m) {
     if (!m) return "never";
@@ -437,12 +445,15 @@
       const run = (view.runs || []).find((r) => r.callId === c.id) || null;
       const outcome = run ? keeperOutcomeOf(view, run) : (view.outcomes || []).find((o) => o.callId === c.id && !o.startedAt) || null;
       const results = ((outcome && outcome.results) || []).map(resultView);
+      const named = new Set(results.map((r) => r.sessionId).filter(Boolean));
       rows.push({
         id: c.id,
         ...callLine(c, now),
         run: run ? keeperRunView(run, row, view.calls, now, outcome) : null,
         line: outcome ? outcome.line : "",
         results,
+        // Sessions this call started that no result names.
+        started: (view.started || []).filter((st) => startedCallId(view, st) === c.id && !named.has(st.sid)),
         needs: results.filter(needsYou).length,
       });
     }
@@ -451,6 +462,71 @@
       filter: filter === "needs" && needing.length ? "needs" : "all",
       rows: filter === "needs" && needing.length ? needing.map((r) => ({ ...r, results: r.results.filter(needsYou) })) : rows,
       counts: { all: rows.length, needs: needing.reduce((n, r) => n + r.needs, 0) },
+    };
+  }
+
+  /// The id of the call whose run started a session: recorded at the start,
+  /// else the run that names the session. "" when nothing says.
+  function startedCallId(view, st) {
+    if (st.call) return st.call;
+    const run = ((view && view.runs) || []).find((r) => r.callId && st.name && (r.started || []).includes(st.name));
+    return run ? run.callId : "";
+  }
+
+  /// The call that started a session, as its row links to it: the call's
+  /// id and its line. Null when the call is unknown or not loaded.
+  function startedCall(view, st, now) {
+    const id = startedCallId(view, st);
+    const call = id ? ((view && view.calls) || []).find((c) => c.id === id) : null;
+    return call ? { id, text: callLine(call, now).text, hasRun: ((view && view.runs) || []).some((r) => r.callId === id) } : null;
+  }
+
+  /// One page of a list `total` long of which `loaded` rows are here:
+  /// which rows to show, and how many older ones to fetch first (`need`).
+  function pageWindow(total, loaded, page, size) {
+    const per = Math.max(1, size || 20);
+    const pages = Math.max(1, Math.ceil(total / per));
+    const at = Math.min(Math.max(0, page || 0), pages - 1);
+    const from = at * per;
+    const to = Math.min(from + per, total);
+    return { page: at, pages, size: per, from, to, total, need: Math.max(0, to - loaded), label: total ? `${from + 1}–${to} of ${total}` : "" };
+  }
+
+  /// A keeper's view with the older calls paged in so far (`hist`: calls,
+  /// runs, outcomes) behind its latest ones. A call that left the latest
+  /// window stays, so the list never has a hole.
+  function withHistory(view, hist) {
+    if (!hist || !view) return view;
+    const fresh = (list, key) => {
+      const seen = new Set((list || []).map(key));
+      return (old) => !seen.has(key(old));
+    };
+    const calls = (view.calls || []).concat((hist.calls || []).filter(fresh(view.calls, (c) => c.id)));
+    // A paged run knows its call; the same run in the latest view may not.
+    const paged = new Map((hist.runs || []).filter((r) => r.callId).map((r) => [r.startedAt, r]));
+    const runs = (view.runs || []).map((r) => (!r.callId && paged.has(r.startedAt) ? paged.get(r.startedAt) : r));
+    const runKey = (r) => r.startedAt;
+    const outKey = (o) => `${o.callId || ""}|${o.startedAt || 0}`;
+    return {
+      ...view,
+      calls,
+      runs: runs.concat((hist.runs || []).filter(fresh(runs, runKey))),
+      outcomes: (view.outcomes || []).concat((hist.outcomes || []).filter(fresh(view.outcomes, outKey))),
+    };
+  }
+
+  /// `hist` after one more page (a `keeper_calls_page` answer) and the
+  /// latest view: only what belongs to a call is kept.
+  function addHistory(hist, view, page) {
+    const merged = withHistory(view, hist);
+    const calls = merged.calls.concat(((page && page.calls) || []).filter((c) => !merged.calls.some((x) => x.id === c.id)));
+    const ids = new Set(calls.map((c) => c.id));
+    const mine = (list) => (list || []).filter((x) => x.callId && ids.has(x.callId));
+    const uniq = (list, key) => [...new Map(list.map((x) => [key(x), x])).values()];
+    return {
+      calls,
+      runs: uniq(mine(hist && hist.runs).concat(mine(page && page.runs)), (r) => r.startedAt),
+      outcomes: uniq(mine(hist && hist.outcomes).concat(mine(page && page.outcomes)), (o) => `${o.callId}|${o.startedAt || 0}`),
     };
   }
 
@@ -1302,6 +1378,12 @@
     DAILY_LIMITS,
     SLEEP_PRESETS,
     POLL_PRESETS,
+    PAGE_PRESETS,
+    keeperSleepWords,
+    pageWindow,
+    withHistory,
+    addHistory,
+    startedCall,
     minutesLabel,
     autonomyOf,
     keeperOrb,

@@ -581,8 +581,17 @@ pub const PROPS: &[Prop] = &[
         "keepers.sleep_after",
         Kind::Int { min: 0, max: 1440 },
         Val::Int(20),
-        "Minutes an idle keeper stays running before it is stashed; its next call resumes the \
-         same conversation. 0 keeps keepers running.",
+        "Minutes an idle keeper stays running before it is stashed, when \
+         keepers.stash_when_done is off; its next call resumes the same conversation. 0 keeps \
+         keepers running, whatever stash_when_done says.",
+    ),
+    Prop::new(
+        "keepers.stash_when_done",
+        Kind::Bool,
+        Val::Bool(true),
+        "Stash a keeper as soon as its run is over — a minute at its prompt with nothing left \
+         to deliver and no terminal open on it — instead of after keepers.sleep_after idle \
+         minutes. Its next call resumes the same conversation.",
     ),
     Prop::new(
         "keepers.poll_every",
@@ -591,6 +600,13 @@ pub const PROPS: &[Prop] = &[
         "Minutes between the outside polls — GitHub comments, GitHub notifications and tracker \
          labels — for every keeper that has such a wake. Each poll is one or two API calls per \
          wake, counted against your GitHub or tracker account's hourly limit.",
+    ),
+    Prop::new(
+        "keepers.page_size",
+        Kind::Int { min: 5, max: 100 },
+        Val::Int(20),
+        "Rows a keeper's page shows at a time in its calls and in the sessions it started; the \
+         rest is one page further.",
     ),
     Prop::new(
         "keepers.webhooks",

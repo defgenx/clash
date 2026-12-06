@@ -557,21 +557,19 @@ idle sleep are in *Settings → Keepers*, which the overview's **Settings…**
 
 A keeper's page (its row or tile) shows the keeper and its actions with one
 line saying what it is doing or what its last run did (and **n need you**),
-its **run panel** — what woke it and what it was asked, **what it did** as
-one card per PR, issue or session (a chip that opens the PR, a badge *done /
-needs you / failed / in progress*, a line saying why, the session started
-for it one click away), the step it is on and
-every step so far (the current one pulsing, a failed one in red), its plan
-ticking off, then its answer or its error and what to do about it (**↻ Run
-again** on a failed run), and the
-sessions it started — refreshed every 2 s while it works; its
-**wiring** (what wakes it → the keeper → where its work goes, each wake with a
-switch and an edit button), the next 24 hours as one lane per wake, its calls (each with what its run
-did, one line per result; a click shows that run; **Needs you** filters to
-what waits for you), the sessions it started (what each is for and how it
-stands),
-its charter and notebook (edited in place) and the workflow items it
-proposed. A keeper with a webhook wake has **Copy address** / **Copy secret**
+then three tabs. **Activity**: its **run panel** — what woke it and what it
+was asked, **what it did** as one card per PR, issue or session (a chip that
+opens the PR, a badge *done / needs you / failed / in progress*, a line
+saying why, the session started for it one click away), the step it is on
+and every step so far, its plan ticking off, then its answer or its error
+(**↻ Run again** on a failed run), refreshed every 2 s while it works — its
+calls (each with what its run did; a click shows that run; **Needs you**
+filters to what waits for you) and the sessions it started (what each is
+for, how it stands, and the call that started it), both a page at a time
+(`keepers.page_size`). **Setup**: its **wiring** (what wakes it → the keeper
+→ where its work goes, each wake with a switch and an edit button), the next
+24 hours as one lane per wake, and the workflow items it proposed.
+**Charter & notebook**: both, edited in place. A keeper with a webhook wake has **Copy address** / **Copy secret**
 / **Rotate**. The editor opens on one sentence saying what the keeper will do,
 kept current as you change it, and offers only values that work for the
 chosen agent: installed agents, the models clash knows for it, clash's
@@ -605,8 +603,9 @@ new-tab menu's *Start team…*) lists the running teams, then one card per team
 preset: its
 roles as coloured chips, whether they are installed, **Start team…**,
 **Install roles** / **Update roles**, **Edit…** and a menu with *Duplicate…*,
-*Uninstall roles…* and *Delete preset…*. A preset starts from a template, from
-blank, or by **Adopt…** from a project's existing agent files.
+*Uninstall roles…* and *Delete preset…*. **＋ New team…** starts a preset
+from a template, from blank, or by adopting a project's existing agent files;
+with no preset yet, the page lists those starting points itself.
 
 - **The editor** holds the team (name, about), where its roles are installed
   (one project or every project), each role (colour, model, effort, what it

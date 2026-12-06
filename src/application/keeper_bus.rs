@@ -25,7 +25,7 @@ pub const MAX_STARTS_PER_DAY: u32 = 20;
 /// Longest text a keeper may type into another session, in bytes.
 pub const MAX_TELL_BYTES: usize = 16 * 1024;
 /// Sessions a keeper's record of started sessions keeps.
-pub const MAX_STARTED: usize = 20;
+pub const MAX_STARTED: usize = 100;
 /// A hook wake fires at most once per session in this window.
 pub const HOOK_DEBOUNCE_MS: i64 = 5 * 60_000;
 /// A hook event older than this is not acted on (clash was not running).

@@ -191,6 +191,8 @@ pub(crate) struct KeeperSettingsView {
     enabled: bool,
     daily_calls: u32,
     sleep_after: u32,
+    /// `keepers.stash_when_done`: stashed when its run is over.
+    stash_when_done: bool,
     /// `keepers.workspace`: keeper sessions live in the Keepers workspace.
     workspace: bool,
     /// Who posts Slack replies: `keeper` (its own Slack tools) or `webhook`
@@ -209,6 +211,8 @@ pub(crate) struct KeeperSettingsView {
     webhooks: bool,
     /// `keepers.poll_every`: minutes between GitHub and tracker polls.
     poll_every: u32,
+    /// `keepers.page_size`: rows per page on a keeper's page.
+    page_size: u32,
 }
 
 fn settings_view(state: &GuiState) -> KeeperSettingsView {
@@ -236,6 +240,7 @@ fn settings_view(state: &GuiState) -> KeeperSettingsView {
         enabled: k.enabled,
         daily_calls: k.daily_calls,
         sleep_after: k.sleep_after,
+        stash_when_done: k.stash_when_done,
         workspace: k.workspace,
         slack_by,
         slack_skill,
@@ -245,6 +250,7 @@ fn settings_view(state: &GuiState) -> KeeperSettingsView {
         remote_on: cfg.remote.enabled,
         webhooks: k.webhooks,
         poll_every: k.poll_every,
+        page_size: k.page_size,
     }
 }
 
@@ -262,6 +268,27 @@ pub(crate) async fn list_keepers(state: State<'_, GuiState>) -> Result<Vec<Keepe
     tauri::async_runtime::spawn_blocking(move || views(&dirs, &sessions))
         .await
         .map_err(|e| e.to_string())
+}
+
+/// One keeper's view carrying the `limit` calls older than call `before`,
+/// with their runs and outcomes: the next page of its feed.
+#[tauri::command]
+pub(crate) async fn keeper_calls_page(
+    state: State<'_, GuiState>,
+    id: String,
+    before: String,
+    limit: usize,
+) -> Result<Option<KeeperView>, String> {
+    if !store::valid_id(&id) {
+        return Err("no such keeper".into());
+    }
+    let dirs = TranscriptDirs::from_config(&state.config.get());
+    let sessions = state.previous.lock().unwrap().clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        driver::calls_page(&store::root(), &dirs, &sessions, &id, &before, limit)
+    })
+    .await
+    .map_err(|e| e.to_string())
 }
 
 /// `sessions` is the list the sidebar shows: it says how each keeper, and
@@ -542,36 +569,40 @@ pub(crate) fn get_keeper_settings(state: State<'_, GuiState>) -> KeeperSettingsV
     settings_view(&state)
 }
 
-/// Patch `[keepers]`; `None` leaves a value as it is.
-#[tauri::command]
-pub(crate) fn set_keeper_settings(
-    state: State<'_, GuiState>,
+/// A change to `[keepers]`: a field left out stays as it is.
+#[derive(serde::Deserialize, Default)]
+#[serde(rename_all = "camelCase", default)]
+pub(crate) struct KeeperSettingsPatch {
     enabled: Option<bool>,
     daily_calls: Option<u32>,
     sleep_after: Option<u32>,
+    stash_when_done: Option<bool>,
     workspace: Option<bool>,
     webhooks: Option<bool>,
     poll_every: Option<u32>,
+    page_size: Option<u32>,
+}
+
+#[tauri::command]
+pub(crate) fn set_keeper_settings(
+    state: State<'_, GuiState>,
+    patch: KeeperSettingsPatch,
 ) -> Result<KeeperSettingsView, String> {
-    let mut sets: Vec<(&str, serde_json::Value)> = Vec::new();
-    if let Some(v) = enabled {
-        sets.push(("keepers.enabled", serde_json::Value::Bool(v)));
-    }
-    if let Some(v) = daily_calls {
-        sets.push(("keepers.daily_calls", serde_json::Value::from(v)));
-    }
-    if let Some(v) = sleep_after {
-        sets.push(("keepers.sleep_after", serde_json::Value::from(v)));
-    }
-    if let Some(v) = workspace {
-        sets.push(("keepers.workspace", serde_json::Value::Bool(v)));
-    }
-    if let Some(v) = poll_every {
-        sets.push(("keepers.poll_every", serde_json::Value::from(v)));
-    }
-    if let Some(v) = webhooks {
-        sets.push(("keepers.webhooks", serde_json::Value::Bool(v)));
-    }
+    let flag = |v: Option<bool>| v.map(serde_json::Value::Bool);
+    let num = |v: Option<u32>| v.map(serde_json::Value::from);
+    let sets: Vec<(&str, serde_json::Value)> = [
+        ("keepers.enabled", flag(patch.enabled)),
+        ("keepers.daily_calls", num(patch.daily_calls)),
+        ("keepers.sleep_after", num(patch.sleep_after)),
+        ("keepers.stash_when_done", flag(patch.stash_when_done)),
+        ("keepers.workspace", flag(patch.workspace)),
+        ("keepers.webhooks", flag(patch.webhooks)),
+        ("keepers.poll_every", num(patch.poll_every)),
+        ("keepers.page_size", num(patch.page_size)),
+    ]
+    .into_iter()
+    .filter_map(|(key, v)| Some((key, v?)))
+    .collect();
     if !sets.is_empty() {
         state.config.set_json(&sets).map_err(|e| e.to_string())?;
     }
