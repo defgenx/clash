@@ -432,7 +432,7 @@ test("the review-requests template may start its review sessions, and its prompt
   assert.ok(k.STARTS_PRESETS.includes(t.startsPerDay));
   assert.ok(k.EVERY_PRESETS.includes(t.wakes[0].on.minutes));
   const p = t.wakes[0].prompt;
-  for (const part of ["--review-requested=@me", '"skill": "clash-pr-review"', "Depth: <depth>", "Interactive: yes", "outbox/start/", '"cwd"', '"name"', '"prompt"']) assert.ok(p.includes(part), part);
+  for (const part of ["--review-requested=@me", '"skill": "clash-pr-review"', "Depth: <depth>", "Interactive: no", "Post a verdict", "APPROVE", "REQUEST CHANGES", "outbox/start/", '"cwd"', '"name"', '"prompt"']) assert.ok(p.includes(part), part);
   // The skill rides its own field — clash makes it the session's first command; named in the prompt it may not run.
   assert.ok(!/Use the clash-pr-review skill/.test(p), "the skill is not left to prose");
 });

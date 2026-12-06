@@ -1108,7 +1108,7 @@
       id: "review-requests",
       name: "Review requests",
       label: "Review requests",
-      detail: "Every 30 min: a PR waits on your review → it starts a clash-pr-review session, deep when the PR is large.",
+      detail: "Every 30 min: a PR waits on your review → it starts a clash-pr-review session that posts its verdict (approve or request changes) with line comments; deep when the PR is large or touches a risky area.",
       autonomy: "auto",
       mayStart: true,
       startsPerDay: 5,
@@ -1117,7 +1117,7 @@
         {
           on: { kind: "every", minutes: 30 },
           prompt:
-            "Find the pull requests waiting on my review: `gh search prs --review-requested=@me --state=open --json url,title,repository,isDraft` (skip drafts), plus any Slack message or thread asking me to review a PR if you have Slack tools. Skip every PR your notebook already lists. For each new one, measure it with `gh pr view <url> --json additions,deletions,changedFiles`: Depth deep when it is large (800 or more changed lines, or 25 or more files), standard otherwise. Start one session per PR: write outbox/start/<repo>-<number>.json as `{\"cwd\": \"<absolute path of that repository's checkout inside your working folder>\", \"name\": \"Review <repo>#<number>\", \"skill\": \"clash-pr-review\", \"prompt\": \"<url> Depth: <depth>. Interactive: yes. Post nothing to the PR until I confirm.\"}` — the skill field is what makes the session run the skill; never fold it into the prompt. Record each PR in your notebook so it is never started twice. In your report, list one result per PR: `did` \"started a review of\" with `session` set to the session's name, or `outcome` \"failed\" with the reason when you cannot find its checkout. If nothing new is waiting, stay quiet and report an empty list.",
+            "Find the pull requests waiting on my review: `gh search prs --review-requested=@me --state=open --json url,title,repository,isDraft` (skip drafts), plus any Slack message or thread asking me to review a PR if you have Slack tools. Skip every PR your notebook already lists. For each new one, decide its depth: read `gh pr view <url> --json title,additions,deletions,changedFiles,files` and choose Depth deep when it is large (300 or more changed lines, or 10 or more files), or has a `!` in its title, or touches a risky area (authentication or permissions, migrations or schemas, payments, deletion or data retention, concurrency, queues or events, a public or partner API contract, gateway or deploy configuration, secrets); standard otherwise, and say which signal decided it. Start one session per PR: write outbox/start/<repo>-<number>.json as `{\"cwd\": \"<absolute path of that repository's checkout inside your working folder>\", \"name\": \"Review <repo>#<number>\", \"skill\": \"clash-pr-review\", \"prompt\": \"<url> Depth: <depth>. Interactive: no. Post a verdict: one review with the findings as line comments, APPROVE when nothing blocks, REQUEST CHANGES when something does, COMMENT only when the review cannot honestly end in either; loop with fresh passes until a pass finds nothing new.\"}` — the skill field is what makes the session run the skill; never fold it into the prompt. Record each PR in your notebook so it is never started twice. In your report, list one result per PR: `did` \"started a review of\" with `session` set to the session's name, or `outcome` \"failed\" with the reason when you cannot find its checkout. If nothing new is waiting, stay quiet and report an empty list.",
         },
       ],
     },
