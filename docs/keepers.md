@@ -224,6 +224,12 @@ quiet when the wake is not for it; the shape of the answer; and what goes in
 the report — one result per thing that needs you, none for what it only read.
 The presets that only read say what they leave alone (no push, no merge, no
 comment, no re-run).
+
+Every preset runs at **Auto**. Its wakes fire with nobody watching, and below
+Auto the session stops at its first command and waits in the Inbox. Autonomy
+says whether it asks, not what it may do: that is the charter's — a preset
+that only reads says so there, and only *Review requests* and *Answer review
+threads* may post a review. Lower it in the editor to approve each step.
 *Review requests* picks each PR's depth — deep at 300 changed lines or 10
 files, a `!` title, a risky area, or when it cannot tell — and starts the
 session with `<url> Depth: <depth>. Interactive: no.`; given only that,

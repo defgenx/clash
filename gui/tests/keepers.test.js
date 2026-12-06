@@ -352,7 +352,7 @@ test("the template picker has a card per template, glyph from its first wake", (
   assert.ok(k.assistedKeeperPrompt(" watch CI ").endsWith("What I want it to do: watch CI"));
   assert.ok(k.assistedKeeperPrompt("").includes("asking me what it should do"));
   assert.equal(by.morning.glyph, "⏰");
-  assert.equal(by.morning.autonomy, "Look only");
+  assert.equal(by.morning.autonomy, "Auto");
   assert.equal(by.unsticker.glyph, "⚡");
   for (const c of cards) assert.ok(c.label && c.detail, c.id);
 });
@@ -720,7 +720,8 @@ test("presets listen on their own: GitHub notifications and the apps on Slack, n
       assert.ok(out.wake, `${tpl.id}: ${out.error}`);
       assert.equal(out.wake.enabled, w.enabled !== false);
     }
-  assert.equal(t("asked-of-me").autonomy, "look");
+  // Nobody watches a wake: below Auto a preset would stop at its first command. Its charter is the limit.
+  for (const x of k.KEEPER_TEMPLATES.filter((x) => x.id !== "blank")) assert.equal(x.autonomy, "auto", x.id);
   assert.ok(t("asked-of-me").job.includes("Post nothing anywhere"));
 });
 

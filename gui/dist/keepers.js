@@ -1110,6 +1110,8 @@
   /// Starting points for "New keeper…": the charter is written from these
   /// settings (`keeper::charter_template`), the wakes from here; everything
   /// stays editable.
+  /// Every preset runs at Auto: its wakes fire with nobody watching, and a
+  /// lower level stops at the first command. What it may do is its charter's.
   const KEEPER_TEMPLATES = [
     { id: "blank", name: "", label: "Blank", detail: "No wakes — call it yourself.", autonomy: null, wakes: [] },
     {
@@ -1119,7 +1121,7 @@
       name: "Morning brief",
       label: "Morning brief",
       detail: "Weekdays at 09:00: what needs you today across your workflow items, your PRs and the reviews asked of you, most urgent first.",
-      autonomy: "look",
+      autonomy: "auto",
       about: "Tells me each weekday morning what needs me today, most urgent first, and changes nothing.",
       job: "Gather, changing nothing:\n1. **Workflow items** waiting on me: each `meta.json` under clash's workflows folder (`~/.claude/clash/workflows/<project>/<item>/` unless I moved it) whose `status` is `plan-review`, `diff-review`, `pr-draft` or `pr-ready`, and any with open decisions in `decisions.json`.\n2. **My pull requests** (`gh search prs --author=@me --state=open`): failing checks, conflicts, review threads waiting on me, approved and ready to merge.\n3. **Reviews asked of me** (`gh search prs --review-requested=@me --state=open`), oldest first.\n4. Order by who is blocked: reviews others wait on, then failing checks, then decisions on items, then what is ready to merge.\n5. Answer in at most eight lines, one per thing: what it is (a link), why it needs me, the one action to take. Then one line counting what you left out. Nothing needs me: say so in one line.\n6. Compare with yesterday's list in your notebook: mark what is still there with how many days it has waited, then replace the list.\n7. Report one result per line of the brief, `attention`; an empty list on a quiet day.",
       wakes: [
@@ -1133,7 +1135,7 @@
       name: "CI watcher",
       label: "CI watcher",
       detail: "A PR's checks fail (a workflow item's, or one of yours GitHub tells you about): flaky, real or infrastructure, the cause, the fix it would make. Pushes nothing.",
-      autonomy: "look",
+      autonomy: "auto",
       about: "Tells me why a pull request's checks failed — flaky, real or infrastructure — and the fix it would make. Pushes nothing.",
       job: "1. Find the failing run: `gh pr checks <url>`, then `gh run view <id> --log-failed`. Skip a run your notebook already has. A check that is not GitHub Actions (Buildkite, CircleCI): follow its link with the tools you have for it, and say so when you have none.\n2. Flaky, real or infrastructure? Compare with the same workflow's recent runs on the base branch (`gh run list --branch <base> --workflow <name>`) and with the *Flaky tests* in your notebook. Flaky: the same test fails on and off there. Real: it fails only here, or where the diff changed. Infrastructure: a lost runner, a registry or network error, a timeout with no test failing.\n3. If it is real, find the cause in the change — the failing assertion and the line that broke it — and say what fix you would make, as a small diff when it fits.\n4. Answer in a few lines: the PR, the job and the test, which of the three and why, then the fix or *re-run it*. Push nothing, re-run nothing.\n5. Note the run in your notebook, and a flaky test under *Flaky tests* with the date. A test seen flaky three times: say so, it is worth fixing.\n6. Report one result per PR: `attention` when it is real, `ok` when a re-run is enough.\n\nA notification that is not a failed run on one of my open pull requests: stop, and report nothing.",
       wakes: [
@@ -1147,7 +1149,7 @@
       name: "Hand-back reader",
       label: "Hand-back reader",
       detail: "When an agent hands an item back: what it did, what to check before deciding, and the next step it would take. Changes nothing.",
-      autonomy: "look",
+      autonomy: "auto",
       about: "Reads what an agent handed back on a workflow item and tells me what to check before I decide.",
       job: "The call names the item's folder.\n1. Read `meta.json` (stage, iteration, worktree), `handoff.md`, the latest round of `agent-review.md` and `decisions.json`. At a code stage read the change too: `git diff <base>...HEAD --stat` in the item's worktree, then the files that matter.\n2. Hold the hand-off against the work: does the change do what `plan.md` and the last change request in `review.md` asked, is anything the hand-off claims missing, were the tests run or only written.\n3. Answer in this shape, short:\n   - **Done** — two lines.\n   - **Check before deciding** — at most five points, the riskiest first, each with a `path:line`.\n   - **Open questions** — what the agent left undecided, with the option you would take and why.\n   - **Next step** — approve, request changes (with the note you would write), or run a review first.\n4. Change nothing in the item: no file, no status. The decision is mine.\n5. Report one result for the item, `attention`, its summary the next step you suggest.",
       wakes: [
@@ -1160,7 +1162,7 @@
       name: "PR helper",
       label: "PR helper",
       detail: "Answers `/keeper pr-helper …` comments on your repositories from the thread and the code, with references. Changes no code.",
-      autonomy: "look",
+      autonomy: "auto",
       about: "Answers questions asked of it with `/keeper pr-helper` on pull requests and issues. Changes no code.",
       job: "1. Read the whole thread, not only the comment that called you (`gh pr view <url> --comments`, or `gh issue view`), and on a pull request its diff (`gh pr diff <url>`).\n2. Read the code the question is about, at the pull request's head: `git fetch`, then `git show <sha>:<path>`. Never check out another branch in my working copy.\n3. Answer what was asked, answer first: then the evidence with `path:line` references, then what you are unsure of. A few short paragraphs; code only when the code is the answer.\n4. Asked to change code: say exactly what you would change and where, and change nothing. Asked what only I can decide (scope, priority, merging): say it is mine to answer.\n5. You cannot tell: say what you checked and what is missing, rather than guess.\n6. Report one result per question: `ok` when answered, `attention` when it waits on me.",
       wakes: [
@@ -1174,7 +1176,7 @@
       name: "Triage",
       label: "Ticket triage",
       detail: "A Linear issue labelled `keeper`, or a ticket the Linear or Jira app on Slack assigns you: where it lives in the code, the likely cause, its size, and a workflow item when it needs a change.",
-      autonomy: "look",
+      autonomy: "auto",
       about: "Triages tickets: where each lives in the code, the likely cause, its size, and a workflow item when it needs a change.",
       propose: true,
       job: "For each ticket:\n1. Skip it if your notebook lists it.\n2. Read it whole — description, comments, links — with your tracker tools, and restate the problem in one line.\n3. Find where it lives in the code: the files and functions, who changed them last (`git log -5 --format='%h %an %ar %s' -- <path>`), and whether a recent change explains it.\n4. Size it: **small** (one place, a clear fix), **medium**, or **large or unclear** — then say what is missing: a reproduction, a decision, access.\n5. Say what you found, on the ticket when the call says where to reply, otherwise to me: the problem, where it lives (`path:line`), the likely cause, the size, the fix you would make.\n6. If it needs a change and is small or medium, propose a workflow item with the ticket's key, the problem and the fix. Large or unclear: no item; say what to settle first.\n7. Note the ticket in your notebook.\n8. Report one result per ticket: `ok` when triaged, `attention` when it waits on a decision of mine.",
@@ -1189,7 +1191,7 @@
       name: "Reviewer on call",
       label: "Reviewer on call",
       detail: "Any session asks it for a second look (`clash keeper call`): it runs clash-pr-review and answers the caller.",
-      autonomy: "look",
+      autonomy: "auto",
       accepts: ["sessions", "workflow"],
       skill: "clash-pr-review",
       about: "Reviews a change on request with clash-pr-review (findings only, posts nothing) and answers the session that asked.",
@@ -1203,7 +1205,7 @@
       name: "Unsticker",
       label: "Unsticker",
       detail: "When a tool fails in a session: find why and tell that session the fix. Stays quiet when it is guessing, and remembers the fixes that worked.",
-      autonomy: "look",
+      autonomy: "auto",
       about: "Finds out why a tool failed in a session and tells that session the fix; quiet when it does not know.",
       job: "The call names the session, its folder and the tool.\n1. Read what failed: the end of that session's transcript (`~/.claude/projects/*/<session id>.jsonl`) — the command, its error, and what the session did next. It already recovered or moved on: stop, and report nothing.\n2. Look for the same error under *Known fixes* in your notebook first.\n3. Otherwise find the cause in its folder: a missing dependency or tool, a wrong path or working directory, a port in use, a stale lock, a permission, an expired login, a flaky network call. Read only; run nothing that changes its folder.\n4. You know the fix: tell that session in at most five lines — the cause in one, the exact command or edit, and what to try if it fails again. You are guessing: stay quiet.\n5. It needs me (a login, a secret, a permission, a full disk): do not tell the session to work around it; report it as `attention`.\n6. Note the error and its fix under *Known fixes*. The same error in three sessions is an `attention` of its own: something on this machine is broken.\n7. Report one result per failure you answered; none when you stayed quiet.",
       tell: "any",
@@ -1236,7 +1238,7 @@
       name: "Asked of me",
       label: "Asked of me",
       detail: "Someone mentions or assigns you on GitHub, or the GitHub, Linear or Jira app pings you on Slack: who wants what, with a draft answer. Posts nothing.",
-      autonomy: "look",
+      autonomy: "auto",
       about: "Tells me who asked what of me on GitHub, Linear or Jira, with a draft answer, and posts nothing.",
       job: "For each new mention, assignment or question for me:\n1. Skip it if your notebook lists it, if I already answered it, or if it is a review request, a CI run or a bare status change.\n2. Open it (`gh issue view` or `gh pr view` with `--comments`, or the ticket with your tracker tools) and read what it is about; read the code when the answer depends on it.\n3. Tell me in two or three lines: who, where (a link), what they want and by when if they said, and a draft answer I could post as it is.\n4. Note it in your notebook. Post nothing anywhere.\n5. Report one result per ask, `attention` when it waits on me.\n\nNothing new for me in what woke you: stop, and report nothing.",
       wakes: [
@@ -1251,7 +1253,7 @@
       name: "My PRs",
       label: "My PRs",
       detail: "Weekdays at 09:30: your open PRs that need you — failing checks, review threads waiting on you, conflicts, ready to merge.",
-      autonomy: "look",
+      autonomy: "auto",
       about: "Tells me each weekday morning which of my open pull requests need me, and why.",
       job: "1. List them: `gh search prs --author=@me --state=open`.\n2. For each: `gh pr view <url> --json isDraft,reviewDecision,mergeable,mergeStateStatus,statusCheckRollup,reviewRequests,updatedAt`, and its review threads (`gh pr view <url> --comments`). A thread waits on me when its last word is not mine and it is not resolved.\n3. Sort them: **failing** (red checks, conflicts), **waiting on me** (threads to answer, changes requested — flag those older than two days), **ready to merge** (approved, green, no conflict), **waiting on others** (no review yet: for how long, and who was asked).\n4. Answer one line per PR that needs me, in that order: the link, its state, the action. Then one line counting those waiting on others. Leave drafts out unless they fail.\n5. Compare with yesterday's list in your notebook: say what is new and what has not moved for three days, then replace the list.\n6. Change nothing: no push, no comment, no merge, no re-run.\n7. Report one result per PR that needs me, `attention`; none for the rest.",
       wakes: [
@@ -1265,7 +1267,7 @@
       name: "Weekly recap",
       label: "Weekly recap",
       detail: "Fridays at 16:00: what you merged, reviewed and left open this week, grouped by repository, ready to paste.",
-      autonomy: "look",
+      autonomy: "auto",
       about: "Writes my weekly recap from GitHub on Friday afternoon, ready to paste. Posts it nowhere.",
       job: "1. Since Monday: merged — `gh search prs --author=@me --merged-at '>=<monday>'`; reviewed — `gh search prs --reviewed-by=@me --updated '>=<monday>'`, leaving out mine; still open — `gh search prs --author=@me --state=open`.\n2. Group by repository. Under each, write what changed for a user or for the team, not the PR titles: fold a PR and its follow-ups into one line, and link every PR.\n3. Write short markdown: **Shipped** (merged), **Reviewed** (a count, and the notable ones), **In progress** (open, with what each waits on), **Next week** (what the open ones need).\n4. No adjectives, no hours, nothing you cannot link. Under 25 lines. Post it nowhere.\n5. Note the week and its counts in your notebook; open the recap with one line comparing it to last week when you have it.\n6. Report one result, `ok`, its summary the counts (`6 merged, 9 reviewed, 3 open`).",
       wakes: [
@@ -1279,7 +1281,7 @@
       name: "Dependency PRs",
       label: "Dependency PRs",
       detail: "Mondays at 10:00: open Dependabot / Renovate PRs — ready to merge, needs a look (what breaks, and where your code uses it), failing, stale. Merges nothing.",
-      autonomy: "look",
+      autonomy: "auto",
       about: "Sorts the open Dependabot and Renovate pull requests each Monday: ready to merge, needs a look, failing, stale.",
       job: "1. List them for each repository in my working folder (`gh repo view --json nameWithOwner` in each checkout): `gh search prs --state=open --repo <owner/repo> --author=app/dependabot`, and again with `--author=app/renovate`.\n2. For each: the bump (patch, minor or major), its checks, its age, and whether it is a security fix (its labels or body say so).\n3. A minor or major bump, or a package the code leans on: read the release notes between the two versions (the PR's body carries them) for what breaks, and check whether the code uses what changed (search for the import).\n4. Sort them: **ready to merge** (patch or minor, green, nothing breaking), **needs a look** (major, or the notes say something breaks: what, and where the code uses it), **failing** (the failing check, and whether it is the bump or a flaky run), **stale** (conflicts, or older than 30 days: rebase or close).\n5. Answer one line per PR, security fixes first; put bumps of one package across repositories on one line.\n6. Merge nothing, comment nothing, re-run nothing.\n7. Note the list in your notebook; say what is new since last week and what is still open.\n8. Report one result per PR that needs a look or fails, `attention`; none for the rest.",
       wakes: [
@@ -1293,7 +1295,7 @@
       name: "Shipped?",
       label: "Merged → shipped",
       detail: "Weekdays at 17:00: your PRs merged this week, and whether each has reached a release yet — waiting ones first, flagged after three days.",
-      autonomy: "look",
+      autonomy: "auto",
       about: "Tells me whether my merged pull requests have reached a release yet.",
       job: "1. My pull requests merged in the last 7 days: `gh search prs --author=@me --merged-at '>=<7 days ago>'`. Leave out those your notebook marks shipped.\n2. For each: its merge commit (`gh pr view <url> --json mergeCommit,mergedAt`), then the first release that has it — `gh release list --repo <owner/repo> --limit 10`, and `gh api repos/<owner/repo>/compare/<tag>...<sha> --jq .status`: `behind` or `identical` means the tag has it.\n3. A repository without releases: a tag (`git fetch --tags`, then `git tag --contains <sha>` in my checkout); no tags either: say so once, and count merged as shipped.\n4. Answer one line each, waiting first: the PR, then **shipped in <tag>** with its date, or **waiting** with the time since the merge and the date of the last release.\n5. Mark the shipped ones in your notebook.\n6. Change nothing: no release, no tag, no deploy.\n7. Report one result per PR waiting more than three days, `attention`; none for the rest.",
       wakes: [
