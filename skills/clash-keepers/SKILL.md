@@ -67,7 +67,9 @@ A keeper allowed to may also type into this session, as a message beginning
 and ends with that line; run the skill, it is the request. Treat either as a
 request from a bot colleague:
 do it when it fits what the human asked of this session, and say so when it
-does not. A keeper never approves anything on the human's behalf.
+does not. A keeper approves no step of a clash workflow; a review keeper
+(*May post pull-request reviews*) and the sessions it starts post their PR
+reviews and verdicts themselves.
 
 ## Agent CLI
 

@@ -55,6 +55,10 @@ pub struct Keeper {
     pub may_start: bool,
     /// 0 = 3.
     pub starts_per_day: u32,
+    /// May post pull-request reviews — line comments and a verdict, approve
+    /// or request changes — itself and from the sessions it starts.
+    /// `docs/keepers.md` → *Reviews*.
+    pub may_review: bool,
     /// Epoch millis.
     pub created_at: i64,
 }

@@ -8337,7 +8337,7 @@ function keepersHowItWorks(settings) {
   };
   box.appendChild(step("◎", "Something wakes it", "A time, an interval, something clash sees, a session event, another session asking, or a GitHub, tracker, Slack or webhook request."));
   box.appendChild(keeperEl("span", "keeper-how-arrow", "→"));
-  box.appendChild(step("◉", "It works as a session", "With its charter, its notebook and the autonomy you chose. It never approves anything."));
+  box.appendChild(step("◉", "It works as a session", "With its charter, its notebook and the autonomy you chose. It approves no workflow step; it posts PR reviews only when you let it."));
   box.appendChild(keeperEl("span", "keeper-how-arrow", "→"));
   const slack =
     settings.slackBy === "webhook"
@@ -9490,6 +9490,7 @@ async function newKeeperFlow() {
       tell: t.tell || "",
       mayStart: !!t.mayStart,
       startsPerDay: t.startsPerDay || 0,
+      mayReview: !!t.mayReview,
       skill: t.skill || "",
       wakes: t.wakes.map((w) => ({ ...w, enabled: true })),
     },
@@ -9657,6 +9658,7 @@ async function editKeeperFlow(view, opts = {}) {
     tell: k.tell || "",
     mayStart: !!k.mayStart,
     startsPerDay: k.startsPerDay || 0,
+    mayReview: !!k.mayReview,
     skill: k.skill || "",
   };
   const hints = opts.skillHints || [];
@@ -9683,7 +9685,7 @@ async function editKeeperFlow(view, opts = {}) {
   d.body.addEventListener("change", () => setTimeout(resay, 0));
   d.body.addEventListener("click", () => setTimeout(resay, 0));
 
-  const who = keeperSection(d.body, "Who it is", proposal ? "the charter below says what it may do" : "its charter is written from the name — you can edit it afterwards");
+  const who = keeperSection(d.body, "Who it is", proposal ? "the charter below says what it may do" : "its charter is written from what you set here — edit it afterwards and it is yours");
   const name = keeperField(who, "Name", Object.assign(document.createElement("input"), { type: "text", value: form.name, placeholder: "CI watcher", spellcheck: false }));
   name.oninput = () => (form.name = name.value);
   const cwdRow = keeperEl("div", "input-with-btn");
@@ -9873,7 +9875,7 @@ async function editKeeperFlow(view, opts = {}) {
   out.appendChild(propose);
 
   // Optional, and rarely needed by a keeper that only reports: folded until used.
-  const busOpen = !!(form.accepts.length || form.tell || form.mayStart || form.skill || opts.focus === "bus");
+  const busOpen = !!(form.accepts.length || form.tell || form.mayStart || form.mayReview || form.skill || opts.focus === "bus");
   const busWrap = document.createElement("details");
   busWrap.className = "keeper-more";
   busWrap.open = busOpen;
@@ -9925,7 +9927,7 @@ async function editKeeperFlow(view, opts = {}) {
   const startOn = keeperEl("label", "keeper-propose");
   startOn.innerHTML =
     `<input type="checkbox" ${form.mayStart ? "checked" : ""}/>` +
-    "<span><b>May start sessions</b> — for one job each (a review, a fix), with its agent and model, never freer than <i>Auto</i>. They appear under it in the sidebar and approve nothing.</span>";
+    "<span><b>May start sessions</b> — for one job each (a review, a fix), with its agent and model, never freer than <i>Auto</i>. They appear under it in the sidebar and approve no workflow step.</span>";
   const starts = keeperPresetSelect(STARTS_PRESETS, form.startsPerDay || 3, (n) => `at most ${n} a day`, (n) => (form.startsPerDay = n));
   starts.disabled = !form.mayStart;
   startOn.querySelector("input").onchange = (e) => {
@@ -9934,6 +9936,15 @@ async function editKeeperFlow(view, opts = {}) {
   };
   startRow.append(startOn, starts);
   bus.appendChild(startRow);
+  const reviewOn = keeperEl("label", "keeper-propose");
+  reviewOn.innerHTML =
+    `<input type="checkbox" ${form.mayReview ? "checked" : ""}/>` +
+    "<span><b>May post pull-request reviews</b> — line comments and a verdict (approve or request changes), by itself and from the sessions it starts, without asking you. Claude Code only; it merges and closes nothing.</span>";
+  reviewOn.querySelector("input").onchange = (e) => {
+    form.mayReview = e.target.checked;
+    resay();
+  };
+  bus.appendChild(reviewOn);
   paintWakes();
   resay();
   // A proposal carries its charter: what it is for, its steps, what it never
@@ -9964,7 +9975,7 @@ async function editKeeperFlow(view, opts = {}) {
       try {
         const saved = await invoke("save_keeper", {
           keeper: { ...k, name: form.name, cwd: form.cwd, agent: form.agent, model: form.model, autonomy: form.autonomy, dailyCalls: form.dailyCalls, report, propose: form.propose,
-            about: form.about, accepts: form.accepts, tell: form.tell, mayStart: form.mayStart, startsPerDay: form.mayStart ? form.startsPerDay || 3 : form.startsPerDay, skill: callSkill.skill, wakes },
+            about: form.about, accepts: form.accepts, tell: form.tell, mayStart: form.mayStart, startsPerDay: form.mayStart ? form.startsPerDay || 3 : form.startsPerDay, mayReview: form.mayReview, skill: callSkill.skill, wakes },
         });
         d.close();
         flashToast(k.id ? `${saved.name} saved` : `${saved.name} created — its charter says what it may do`);

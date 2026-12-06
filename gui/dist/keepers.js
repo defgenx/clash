@@ -652,6 +652,7 @@
     const extras = [];
     if (form.propose) extras.push("may suggest draft workflow items");
     if (form.mayStart) extras.push("may start sessions");
+    if (form.mayReview) extras.push("posts pull-request reviews itself");
     const name = String(form.name || "").trim() || "It";
     return `${name} wakes ${when}, runs on ${agentLabel || "its agent"}${level ? ` (${level.label})` : ""}, and ${answers}${extras.length ? `; it ${extras.join(" and ")}` : ""}.`;
   }
@@ -901,6 +902,12 @@
       text: k.mayStart ? `starts sessions · ${view.startsToday || 0}/${limit} today` : "starts no session",
       on: !!k.mayStart,
     });
+    outputs.push({
+      id: "review",
+      glyph: "✓",
+      text: k.mayReview ? "posts PR reviews · approves or requests changes" : "posts no PR review",
+      on: !!k.mayReview,
+    });
     outputs.push({ id: "notebook", glyph: "▤", text: "keeps notes in its notebook", on: true });
     return { triggers, outputs };
   }
@@ -1000,8 +1007,9 @@
     return { groups, suggested: suggested.map((x) => x.name), missing };
   }
 
-  /// Starting points for "New keeper…": a charter is written from the name,
-  /// the wakes from here; everything stays editable.
+  /// Starting points for "New keeper…": the charter is written from these
+  /// settings (`keeper::charter_template`), the wakes from here; everything
+  /// stays editable.
   const KEEPER_TEMPLATES = [
     { id: "blank", name: "", label: "Blank", detail: "No wakes — call it yourself.", autonomy: null, wakes: [] },
     {
@@ -1108,16 +1116,17 @@
       id: "review-requests",
       name: "Review requests",
       label: "Review requests",
-      detail: "Every 30 min: a PR waits on your review → it starts a clash-pr-review session that posts its verdict (approve or request changes) with line comments; deep when the PR is large or touches a risky area.",
+      detail: "Every 30 min: a PR waits on your review → it starts a clash-pr-review session that posts its verdict (approve or request changes) with line comments by itself; deep when the PR is large, touches a risky area, or it cannot tell.",
       autonomy: "auto",
       mayStart: true,
       startsPerDay: 5,
+      mayReview: true,
       about: "Finds pull requests waiting on my review and starts one review session for each.",
       wakes: [
         {
           on: { kind: "every", minutes: 30 },
           prompt:
-            "Find the pull requests waiting on my review: `gh search prs --review-requested=@me --state=open --json url,title,repository,isDraft` (skip drafts), plus any Slack message or thread asking me to review a PR if you have Slack tools. Skip every PR your notebook already lists. For each new one, decide its depth: read `gh pr view <url> --json title,additions,deletions,changedFiles,files` and choose Depth deep when it is large (300 or more changed lines, or 10 or more files), or has a `!` in its title, or touches a risky area (authentication or permissions, migrations or schemas, payments, deletion or data retention, concurrency, queues or events, a public or partner API contract, gateway or deploy configuration, secrets); standard otherwise, and say which signal decided it. Start one session per PR: write outbox/start/<repo>-<number>.json as `{\"cwd\": \"<absolute path of that repository's checkout inside your working folder>\", \"name\": \"Review <repo>#<number>\", \"skill\": \"clash-pr-review\", \"prompt\": \"<url> Depth: <depth>. Interactive: no. Post a verdict: one review with the findings as line comments, APPROVE when nothing blocks, REQUEST CHANGES when something does, COMMENT only when the review cannot honestly end in either; loop with fresh passes until a pass finds nothing new.\"}` — the skill field is what makes the session run the skill; never fold it into the prompt. Record each PR in your notebook so it is never started twice. In your report, list one result per PR: `did` \"started a review of\" with `session` set to the session's name, or `outcome` \"failed\" with the reason when you cannot find its checkout. If nothing new is waiting, stay quiet and report an empty list.",
+            "Find the pull requests waiting on my review: `gh search prs --review-requested=@me --state=open --json url,title,repository,isDraft` (skip drafts), plus any Slack message or thread asking me to review a PR if you have Slack tools. Skip every PR your notebook already lists. For each new one, decide its depth from what the change does, not its size alone: read `gh pr view <url> --json title,body,additions,deletions,changedFiles,files`, and `gh pr diff <url>` for the files whose names do not settle it. Choose Depth deep when it is large (300 or more changed lines, or 10 or more files), or has a `!` in its title, or touches a risky area (authentication or permissions, migrations or schemas, payments, deletion or data retention, concurrency, queues or events, a public or partner API contract, gateway or deploy configuration, secrets), or when you cannot tell; standard otherwise. Say in its report entry which signal decided it. Start one session per PR: write outbox/start/<repo>-<number>.json as `{\"cwd\": \"<absolute path of that repository's checkout inside your working folder>\", \"name\": \"Review <repo>#<number>\", \"skill\": \"clash-pr-review\", \"prompt\": \"<url> Depth: <depth>. Interactive: no. Post a verdict: one review with the findings as line comments, APPROVE when nothing blocks, REQUEST CHANGES when something does, COMMENT only when the review cannot honestly end in either; loop with fresh passes until a pass finds nothing new.\"}` — the skill field is what makes the session run the skill; never fold it into the prompt. Record each PR in your notebook so it is never started twice. In your report, list one result per PR: `did` \"started a review of\" with `session` set to the session's name, or `outcome` \"failed\" with the reason when you cannot find its checkout. If nothing new is waiting, stay quiet and report an empty list.",
         },
       ],
     },
@@ -1214,16 +1223,17 @@
       id: "answer-threads",
       name: "Answer threads",
       label: "Answer review threads",
-      detail: "Weekdays at 10:30: a PR of yours has review threads waiting on you → it starts a clash-pr-review session that drafts every answer, posting nothing until you confirm.",
+      detail: "Weekdays at 10:30: a PR of yours has review threads waiting on you → it starts a clash-pr-review session that answers every thread on the PR, in the thread, fixing what is right to fix.",
       autonomy: "auto",
       mayStart: true,
       startsPerDay: 5,
+      mayReview: true,
       about: "Starts one clash-pr-review session per PR of mine with review threads waiting on me.",
       wakes: [
         {
           on: { kind: "daily", at: "10:30", days: WEEKDAYS },
           prompt:
-            "Find my open pull requests with review threads waiting on me — the last comment is not mine and the thread is not resolved (`gh search prs --author=@me --state=open`, then `gh pr view <url> --comments`). Skip a PR your notebook lists with the same threads. For each, start one session: write outbox/start/<repo>-<number>.json as `{\"cwd\": \"<absolute path of that repository's checkout inside your working folder>\", \"name\": \"Answer <repo>#<number>\", \"skill\": \"clash-pr-review\", \"prompt\": \"<url> Publish: respond-pr-comments. Interactive: yes. Post nothing until I confirm.\"}` — the skill field is what makes the session run the skill. Record each PR and its threads in your notebook; when you cannot find its checkout, say so in one line instead. If nothing waits on me, stay quiet.",
+            "Find my open pull requests with review threads waiting on me — the last comment is not mine and the thread is not resolved (`gh search prs --author=@me --state=open`, then `gh pr view <url> --comments`). Skip a PR your notebook lists with the same threads. For each, start one session: write outbox/start/<repo>-<number>.json as `{\"cwd\": \"<absolute path of that repository's checkout inside your working folder>\", \"name\": \"Answer <repo>#<number>\", \"skill\": \"clash-pr-review\", \"prompt\": \"<url> Publish: respond-pr-comments. Interactive: no. Answer every open thread on the PR now, in its own thread: fix what is right to fix (commit and push first, then reply with the commit), and answer the rest with your reasoning.\"}` — the skill field is what makes the session run the skill; never fold it into the prompt. Record each PR and its threads in your notebook so the same threads are never answered twice. In your report, list one result per PR: `did` \"started answering the threads of\" with `session` set to the session's name, or `outcome` \"failed\" with the reason when you cannot find its checkout. If nothing waits on me, stay quiet and report an empty list.",
         },
       ],
     },

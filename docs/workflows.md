@@ -2095,7 +2095,7 @@ set from **◉ Keepers…** via `watch_item_with_keeper`) or be asked about one
 A keeper with `propose: true` may file draft items through its outbox;
 `create_workflow_item` makes them and `meta.proposedBy` (`keeper:<id>`,
 clash-only) records who did. A keeper never writes an item's files on its
-own authority and never approves. Contract: `docs/keepers.md` → *Keepers and
+own authority and never approves a stage. Contract: `docs/keepers.md` → *Keepers and
 workflows*.
 
 ## Discussions

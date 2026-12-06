@@ -1247,6 +1247,9 @@ pub fn launch_flags(agent: AgentKind, k: &Keeper, home: &str) -> Vec<String> {
         if level != Autonomy::Full {
             out.push("--allowedTools".into());
             out.extend(claude_keeper_allow(home));
+            if k.may_review {
+                out.extend(claude_review_allow());
+            }
         }
     }
     out
@@ -1279,7 +1282,93 @@ pub fn claude_keeper_allow(home: &str) -> Vec<String> {
     out
 }
 
-pub fn charter_template(name: &str) -> String {
+/// The commands `clash-pr-review` posts a review with (its *Post* section), as
+/// Claude Code allow rules: a keeper with `may_review` and the sessions it
+/// starts post without asking. Reviews and review comments only — no merge,
+/// no other write.
+pub const REVIEW_POSTS: &[&str] = &[
+    "Bash(gh api --method POST repos/*/pulls/*/reviews --input *)",
+    "Bash(gh api --method POST repos/*/pulls/*/comments*)",
+    "Bash(gh pr comment *)",
+    "Bash(gh api graphql -f query='mutation { resolveReviewThread*)",
+    "Bash(jq -e *)",
+];
+
+pub fn claude_review_allow() -> Vec<String> {
+    REVIEW_POSTS.iter().map(|r| r.to_string()).collect()
+}
+
+/// The charter clash writes for a new keeper, from what it is set up to do:
+/// what it decides and does on its own, what it may do, and only the limits
+/// clash itself holds. `docs/keepers.md` → *The charter*.
+pub fn charter_template(k: &Keeper) -> String {
+    let level = Autonomy::parse(&k.autonomy).unwrap_or(Autonomy::Ask);
+    let on_its_own = matches!(level, Autonomy::Auto | Autonomy::Full);
+    let about = if k.about.trim().is_empty() {
+        "What I keep watch over, and what I do when I am called."
+    } else {
+        k.about.trim()
+    };
+    let mut out = format!(
+        "# {}\n\n{about}\n\n\
+         ## On every call\n\
+         - Do the job my call describes, then say in a few lines what I found and what I did.\n\
+         - Write the report the call asks for: one result per thing I acted on, marked \
+         `attention` when the human has to do something and `failed` with the reason when it \
+         went wrong.\n\n",
+        k.name
+    );
+    let mut acts = Vec::new();
+    if on_its_own {
+        acts.push(
+            "I decide on my own: what my calls ask, I do, without waiting for anyone. Only \
+             what truly needs a person goes in my report as `attention`."
+                .to_string(),
+        );
+    }
+    if k.may_review {
+        acts.push(
+            "I review pull requests and post the review myself: line comments and a verdict — \
+             approve when nothing blocks, request changes when something does. I choose how \
+             deep each review goes from what the change touches."
+                .to_string(),
+        );
+    }
+    if k.may_start {
+        acts.push(format!(
+            "I start a session for a job that needs one of its own (a review, a fix), at most {} a day.",
+            crate::application::keeper_bus::starts_limit(k)
+        ));
+    }
+    if !k.tell.is_empty() {
+        acts.push("I message the sessions my settings let me reach.".to_string());
+    }
+    if k.propose {
+        acts.push("I propose workflow items for work that needs code.".to_string());
+    }
+    if !acts.is_empty() {
+        out.push_str("## I decide and act\n");
+        for a in acts {
+            out.push_str(&format!("- {a}\n"));
+        }
+        out.push('\n');
+    }
+    out.push_str(
+        "## I may\n\
+         - Read the code, pull requests, tickets and workflow items my calls point at.\n\
+         - Answer where each call says my answer goes.\n\n\
+         ## I never\n\
+         - Merge, close or delete anything, or approve a step of a clash workflow.\n",
+    );
+    if !k.may_review {
+        out.push_str("- Post a pull-request review.\n");
+    }
+    out
+}
+
+/// The charter clash wrote before it was written from the keeper's settings:
+/// one still untouched is rewritten (`infrastructure::keepers::save`).
+pub fn legacy_charter_template(name: &str) -> String {
     format!(
         "# {name}\n\n\
          What I keep watch over, and what I do when I am called.\n\n\
@@ -1921,6 +2010,42 @@ mod tests {
     }
 
     #[test]
+    fn a_charter_says_what_the_keeper_decides_on_its_own() {
+        let mut k = Keeper {
+            name: "Review requests".into(),
+            about: "Finds pull requests waiting on my review.".into(),
+            autonomy: "auto".into(),
+            may_start: true,
+            ..Default::default()
+        };
+        let c = charter_template(&k);
+        assert!(c.starts_with("# Review requests\n\nFinds pull requests waiting on my review.\n"));
+        assert!(c.contains("I decide on my own"));
+        assert!(c.contains("at most 3 a day"));
+        assert!(
+            c.contains("- Post a pull-request review."),
+            "a keeper that may not review says so"
+        );
+        assert!(
+            !c.contains("post anywhere"),
+            "no blanket ban on doing its job"
+        );
+        k.may_review = true;
+        let c = charter_template(&k);
+        assert!(c.contains("approve when nothing blocks, request changes when something does"));
+        assert!(!c.contains("- Post a pull-request review."));
+        assert!(
+            c.contains("Merge, close or delete anything"),
+            "clash's own limits stay"
+        );
+        k.autonomy = "look".into();
+        assert!(
+            !charter_template(&k).contains("I decide on my own"),
+            "a keeper that asks says nothing of deciding"
+        );
+    }
+
+    #[test]
     fn launch_flags_per_agent() {
         let k = Keeper {
             model: "claude-sonnet-5-5".into(),
@@ -1960,6 +2085,76 @@ mod tests {
         );
         assert!(launch_flags(AgentKind::Hermes, &Keeper::default(), "/k").is_empty());
         assert_eq!(launch_flags(AgentKind::Hermes, &full, "/k"), ["--yolo"]);
+        let reviewer = Keeper {
+            may_review: true,
+            ..k.clone()
+        };
+        let flags = launch_flags(AgentKind::Claude, &reviewer, "/k/ci");
+        assert!(REVIEW_POSTS.iter().all(|r| flags.contains(&r.to_string())));
+        assert!(!launch_flags(AgentKind::Claude, &k, "/k/ci")
+            .iter()
+            .any(|f| REVIEW_POSTS.contains(&f.as_str())));
+    }
+
+    /// A Claude Code Bash rule as a matcher: `*` is any text, spaces included.
+    fn rule_matches(rule: &str, cmd: &str) -> bool {
+        let pat = rule
+            .strip_prefix("Bash(")
+            .and_then(|r| r.strip_suffix(')'))
+            .unwrap();
+        let parts: Vec<&str> = pat.split('*').collect();
+        let mut rest = cmd;
+        for (i, p) in parts.iter().enumerate() {
+            if i == 0 {
+                let Some(r) = rest.strip_prefix(p) else {
+                    return false;
+                };
+                rest = r;
+            } else if i == parts.len() - 1 && !p.is_empty() {
+                return rest.ends_with(p);
+            } else {
+                let Some(at) = rest.find(p) else { return false };
+                rest = &rest[at + p.len()..];
+            }
+        }
+        true
+    }
+
+    #[test]
+    fn every_review_post_the_skill_makes_is_allowed() {
+        let skill = include_str!("../../skills/clash-pr-review/SKILL.md");
+        let posts: Vec<&str> = skill
+            .lines()
+            .map(|l| l.trim().trim_start_matches('`'))
+            .filter(|l| {
+                l.starts_with("gh api --method POST")
+                    || l.starts_with("gh pr comment")
+                    || l.starts_with("gh api graphql -f query='mutation")
+            })
+            .map(|l| l.split('`').next().unwrap_or(l))
+            .collect();
+        assert!(
+            posts.len() >= 4,
+            "the skill's posts were not found: {posts:?}"
+        );
+        for cmd in posts {
+            assert!(
+                REVIEW_POSTS.iter().any(|r| rule_matches(r, cmd)),
+                "a keeper that may review would be stopped at: {cmd}"
+            );
+        }
+        for not_a_review in [
+            "gh pr merge 1 --squash",
+            "gh api --method PUT repos/o/r/pulls/1/merge",
+            "gh api --method DELETE repos/o/r/pulls/1/reviews/2",
+            "gh pr close 1",
+            "gh api graphql -f query='mutation { mergePullRequest(input: {}) { clientMutationId } }'",
+        ] {
+            assert!(
+                !REVIEW_POSTS.iter().any(|r| rule_matches(r, not_a_review)),
+                "{not_a_review}"
+            );
+        }
     }
 
     #[test]

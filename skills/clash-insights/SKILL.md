@@ -143,8 +143,10 @@ calls to, and stashes when idle. Its draft is `keeper.json`'s shape
 - **Reply route** (`report`) — where its answers go: `""` (its page in
   clash), `"slack:<channel id>"`, `"slack:@me"`, `"slack:@owner"`, `"chat"`
   (the chat webhook).
-- A keeper never approves or merges anything; what it posts to GitHub or a
-  tracker goes through clash.
+- A keeper never merges anything or approves a workflow step; what it posts to
+  GitHub or a tracker goes through clash, except PR reviews from a keeper with
+  `mayReview` (and the sessions it starts), which post their verdicts
+  themselves.
 
 ### Workflow items
 

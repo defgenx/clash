@@ -85,6 +85,11 @@ pub fn keeper_draft(json: &str) -> Result<Proposal, String> {
     if k.wakes.is_empty() {
         notes.push("It has no wake: it works only when called.".into());
     }
+    if k.may_review {
+        notes.push(
+            "It may post pull-request reviews, approvals and change requests included.".into(),
+        );
+    }
     if k.may_start {
         notes.push(format!(
             "It may start sessions (at most {} a day).",

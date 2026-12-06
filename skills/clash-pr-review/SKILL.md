@@ -49,7 +49,7 @@ passes it takes, whether you may fix anything, and what leaves the machine:
 |---|---|---|---|---|
 | **local** | `Target: diff`, `Publish: local` | `standard`: one pass + verification · `deep`: the loop | trivial mechanical fixes | nothing |
 | **comments** | `Target: diff`, `Publish: pr-comments`; standalone "post comments, no verdict" | as `local` | trivial mechanical fixes | one review of line comments — never approve, never request changes |
-| **answer threads** | `Target: diff`, `Publish: respond-pr-comments` | the threads are the work | bounded fixes the threads ask for | a reply in every open thread |
+| **answer threads** | `Target: diff`, `Publish: respond-pr-comments`; standalone `Publish: respond-pr-comments` or "answer the threads" | the threads are the work | bounded fixes the threads ask for | a reply in every open thread |
 | **verdict** | `Target: self-review`; standalone (the default) | always the loop | **nothing** | one review per PR: APPROVE / REQUEST CHANGES / COMMENT |
 
 Why the verdict differs on all three: it is posted under a person's name and
@@ -60,7 +60,8 @@ one commit, so editing the code would make it about a commit nobody reviewed.
 number (a PR of the repository in your cwd), or nothing (the PR of the current
 branch: `gh pr view --json number,url`). The outcome is **verdict** unless the
 request says otherwise ("just comments", "don't post anything" → comments /
-local, where local means your final message is the review). There is no
+local, where local means your final message is the review; `Publish:
+respond-pr-comments` or "answer the threads" → answer threads). There is no
 workflow item: you write no files except the ledger, change no status, and
 your final chat message is the report. No PR at all for the current branch →
 review `git diff <default branch>...HEAD` as a **local** run.
@@ -436,6 +437,12 @@ described under "Post".
 
 A verdict run always loops; its `Depth` sets the loop's minimum and cap.
 Standalone, `Depth` defaults to `deep` for a verdict and `standard` otherwise.
+A standalone `standard` run whose first pass finds the change reaching into a
+risky area the request did not weigh — authentication or permissions,
+migrations or schemas, payments, deletion or data retention, concurrency,
+queues or events, a public or partner API contract, deploy configuration,
+secrets — continues as `deep` and says so in its report and summary: the depth
+follows what the change needs, never only what was asked.
 
 ## The change under review
 
@@ -1023,8 +1030,19 @@ starts with the hidden marker and ends with one disclosure line, in small text:
 <sub>🤖 Automated review by clash (`clash-pr-review`), launched by @<login> — <confirmed before posting | posted without confirmation>.</sub>
 ```
 
+When a clash keeper started the run, the disclosure names it: your input
+carries `[started by keeper <name>]`, or the run is the keeper's own call
+(`You are <name>, a clash keeper`). Then it reads:
+
+```markdown
+<sub>🤖 Automated review by clash (`clash-pr-review`), run by the clash keeper **<name>** for @<login> — posted without confirmation.</sub>
+```
+
 The disclosure is not optional: the account is a person's, and a reader must be
-able to tell this review was not written by them.
+able to tell this review was not written by them. A thread reply posted
+without confirmation (an unattended answer-threads run) ends with the same
+line, `Automated review` read `Automated answer`, and the keeper's name when
+one started the run.
 
 ### Check before posting — every time
 
@@ -1156,9 +1174,7 @@ thread.
 **Reply *in the thread*, with the replies endpoint:**
 
 ```
-gh api --method POST \
-  /repos/{owner}/{repo}/pulls/<n>/comments/<root_comment_id>/replies \
-  -f body="Fixed in abc1234 — <one line>."
+gh api --method POST repos/{owner}/{repo}/pulls/<n>/comments/<root_comment_id>/replies -f body="Fixed in abc1234 — <one line>."
 ```
 
 `<root_comment_id>` is the thread root's numeric id (`databaseId` in the
@@ -1166,7 +1182,15 @@ GraphQL query, or the `in_reply_to_id` of its replies in
 `gh api /repos/{o}/{r}/pulls/<n>/comments`). `gh pr comment` is **not** a
 reply: it posts a detached comment, so the thread still shows no answer and
 still counts as open. Replies are written in the voice of "Post" — short, plain,
-first person — and carry no footer.
+first person — and carry no grade footer (an unconfirmed reply still ends with
+the disclosure line, see "Post").
+
+Resolve a thread you fixed, once its reply is posted (`<thread id>` is the
+thread's GraphQL `id`):
+
+```
+gh api graphql -f query='mutation { resolveReviewThread(input: {threadId: "<thread id>"}) { thread { isResolved } } }'
+```
 
 Never resolve a thread you did not fix. Never argue: state your reasoning once
 and, if you disagree with something material, record it as a finding for the

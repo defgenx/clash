@@ -46,7 +46,12 @@ Ask what you do not know — in one round, with your recommendation for each:
   `slack:@me`, or `chat`.
 - **What it may do to other sessions**: be called by them (`accepts`), type
   into them (`tell`), start sessions for one job each (`mayStart`,
-  `startsPerDay`). Each is off unless the job needs it.
+  `startsPerDay`), post pull-request reviews — line comments and a verdict,
+  itself and from the sessions it starts (`mayReview`). Each is off unless the
+  job needs it. A job the keeper is meant to finish on its own (review PRs,
+  answer threads) needs Auto and the abilities to finish it; one where the
+  human acts (release monitoring, triage) runs at Auto too, so it is ready on
+  time, and its charter says it drafts and never acts.
 
 ### The charter is the keeper
 
@@ -67,8 +72,13 @@ Every call names it, so write it as the keeper's standing orders, in markdown:
    its sidebar row and the inbox. Say in the charter what counts as a result
    for this job and when one needs the human (`attention`), so the page reads
    "reviewed 3 PRs · 1 needs you" rather than prose in a notebook.
-5. **I never** — the things it must not do (post, approve, merge, delete,
-   message people), stated plainly.
+5. **I decide and act** — what it does on its own, without waiting for the
+   human: the decisions that are its job (a review keeper approves or requests
+   changes, a thread answerer replies and fixes). A keeper whose charter only
+   forbids does nothing useful.
+6. **I never** — only what it must not do *for this job* (a release monitor
+   never deploys or posts; a reviewer never merges), stated plainly. Never a
+   blanket "post nothing" on a keeper whose job is to post.
 
 Keep it short enough to read in a minute; a long charter is skimmed.
 
@@ -128,6 +138,7 @@ review and create, and anything clash noted. Do not repeat the whole draft.
   "tell": "",
   "mayStart": true,
   "startsPerDay": 4,
+  "mayReview": true,
   "propose": false,
   "skill": "",
   "dailyCalls": 0,

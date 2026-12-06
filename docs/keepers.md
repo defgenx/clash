@@ -19,7 +19,7 @@ keeper is the folder that says who it is, and the calls clash types into it.
 |---|---|---|---|
 | Started by | you | you, per phase | its wakes, or you |
 | Lives | until you stop it | one item, plan → done | as long as the keeper exists, asleep when idle |
-| Decides anything | — | you approve every stage | nothing: it reports, you act |
+| Decides anything | — | you approve every stage | what its charter and abilities give it: a review keeper posts its verdicts, a monitor drafts and you act |
 
 Keepers run in whichever clash drives them, the desktop app or the TUI (see
 [In the TUI](#in-the-tui)). You create and edit them in the desktop app.
@@ -98,7 +98,8 @@ for each PR waiting on your review it starts one session running the
 sessions* on, 5 a day — it judges each PR's depth: deep at 300 changed lines or
 10 files, a `!` title or a risky area, standard otherwise; unattended, the session
 posts a verdict, APPROVE or REQUEST CHANGES, with line comments, after looping
-until a pass finds nothing new), *My PRs* (weekdays at 09:30), *Weekly
+until a pass finds nothing new — *May post pull-request reviews* on, so nobody
+has to finish it), *My PRs* (weekdays at 09:30), *Weekly
 recap* (Fridays at 16:00) and *Dependency PRs* (Mondays at 10:00: Dependabot
 and Renovate PRs, grouped ready / needs a look / failing), *Merged → shipped*
 (weekdays at 17:00: your PRs merged this week and whether a release carries
@@ -106,9 +107,10 @@ them yet), *Flaky or real* (a workflow PR's checks fail: flaky on the base
 branch too, or caused by the change), *Stale review threads* (weekdays at
 10:00: threads on your PRs waiting on you for more than two days) and *Answer
 review threads* (weekdays at 10:30: for each PR of yours with threads waiting
-on you it starts a `clash-pr-review` session that drafts every answer —
-`Publish: respond-pr-comments`, interactive, posting nothing until you
-confirm). A template that does a job one of clash's skills does runs that
+on you it starts a `clash-pr-review` session that answers every thread on the
+PR, in the thread — `Publish: respond-pr-comments`, unattended: it fixes what
+is right to fix, pushes, replies with the commit or its reasoning and resolves
+what it fixed; *May post pull-request reviews* on). A template that does a job one of clash's skills does runs that
 skill rather than describing the job in its prompt; the others name the kind
 of skill that would fit, and the editor suggests the ones this machine has
 (see [Skills](#skills)).
@@ -191,8 +193,35 @@ request says to keep local still posts nothing.
 The default is **Auto** on Claude Code and **Ask first** on the others, which
 have no auto mode. A keeper that must ask leaves its session at a prompt,
 shown as "waiting for you" on its row and in the inbox's blocked band.
-Whatever the level, a keeper approves nothing in clash (see [What clash
-enforces](#what-clash-enforces)). Keepers written before this field read their
+Whatever the level, a keeper approves no step of a clash workflow (see [What
+clash enforces](#what-clash-enforces)); a pull-request review is posted only
+with [*May post pull-request reviews*](#reviews).
+
+A keeper meant to finish a job on its own needs **Auto**: at Ask first it
+stops at every tool and the job waits for you. That holds for a keeper whose
+charter keeps the decisions for you, too — a release monitor at Auto runs its
+skill on time and drafts what you then act on; its charter, not its level,
+says it never acts.
+
+### Reviews
+
+**May post pull-request reviews** (`mayReview`, off by default, Claude Code
+only) lets a keeper and the sessions it starts post their reviews without
+asking anyone: line comments, a verdict (APPROVE or REQUEST CHANGES), replies
+in review threads and resolving the threads they fixed. clash launches them with
+Claude Code allow rules for exactly the commands `clash-pr-review` posts with
+(`keeper::REVIEW_POSTS`; a test checks every posting command in the skill
+against them, and that a merge, a close or a delete matches none), so Auto
+mode's checks never stop a review halfway. Nothing else is allowed by it: no
+merge, no close, no other write. The calls tell the keeper it may decide and
+post, and its charter says so. The review's disclosure line names the keeper
+that ran it (*run by the clash keeper **Review requests** for @you*).
+
+**Depth is the keeper's call, and the review's.** The *Review requests*
+template decides each PR's depth from what the change does — size, a `!`
+title, a risky area in its files or diff, or not being able to tell — and
+names the signal in its report; a standard review that finds the change
+reaching into a risky area continues as deep and says so. Keepers written before this field read their
 old `permission` (`plan` → Look only, `edits` → Edit files, else Ask first).
 
 ## Agent and model
@@ -218,9 +247,27 @@ The editor groups them by provider under clash's presets, with a search.
 
 ## Charter and notebook
 
-`charter.md` is who the keeper is and what it may do. It is written from a
-template when the keeper is created, and is yours to edit. `notebook.md` is
-the keeper's own memory between calls.
+`charter.md` is who the keeper is and what it may do; `notebook.md` is the
+keeper's own memory between calls.
+
+### The charter
+
+clash writes the charter when the keeper is created, **from what the keeper is
+set up to do** (`keeper::charter_template`): its *about* line, then *I decide
+and act* — at Auto, that it decides on its own and puts only what truly needs
+a person in its report; with *May post pull-request reviews*, that it posts its
+reviews and verdicts itself; with *May start sessions*, *May message* or
+*Proposes*, those — then *I may* and *I never*, which holds only clash's own
+limits (no merge, close or delete, no workflow step approved, no PR review
+without the permission). A charter that only forbids would make a keeper
+useless, so a job the keeper is meant to finish is written as something it
+does.
+
+The charter is yours to edit, and once edited clash never writes it again.
+Until then it follows the keeper's settings: saving the keeper rewrites a
+charter that is still exactly what clash wrote, including the older generic
+one (*Push, merge, post anywhere … unless this charter says so*), which
+contradicted the review templates.
 
 Every call names both files and the charter's **stamp** (a short hash), so a
 keeper whose conversation read an older charter knows to read it again.
@@ -593,8 +640,10 @@ everything else follows the existing Slack settings:
 
 ## Replies and the outbox
 
-A keeper posts nothing to GitHub, Linear, Jira or a webhook itself. When a
-call has somewhere to reply to, the call's text says so:
+A keeper posts its answers to GitHub, Linear, Jira or a webhook through
+clash, never itself (its pull-request reviews are the exception, see
+[Reviews](#reviews)). When a call has somewhere to reply to, the call's text
+says so:
 
 ```
 Reply: write your answer, in markdown, to …/outbox/<call id>.md — clash posts it to <place>. Never post it yourself.
@@ -664,7 +713,7 @@ marker and comments from bots, so a keeper never answers itself.
 
 A keeper is not only a schedule. Other sessions can hand it work, what they
 do can wake it, and it can act on them — always within limits you set on its
-page under **Sessions**, and never approving anything.
+page under **Sessions**, and never approving a workflow step.
 
 ### Sessions call keepers
 
@@ -819,8 +868,10 @@ Its next call resumes the same conversation.
 
 The charter is advice to the agent. These are rules clash itself enforces:
 
-- **A keeper never approves.** It has no route into a workflow's decisions.
-  An approval, a PR flip or a post is still your click.
+- **A keeper never approves a workflow step.** It has no route into a
+  workflow's decisions: a stage approval or a PR flip is still your click.
+  On GitHub it posts reviews only with [May post pull-request reviews](#reviews),
+  and merges, closes or deletes nothing.
 - **Tools follow its [autonomy](#autonomy)**, launched as the agent's own flag.
 - **Paused means paused** for its wakes. **Limits are per day** and recorded.
   Neither holds back a call you make yourself.

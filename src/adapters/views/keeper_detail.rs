@@ -256,6 +256,10 @@ impl DetailView for KeeperDetailView {
             .row(
                 "May start",
                 &crate::application::keeper_bus::start_label(k, v.starts_today),
+            )
+            .row(
+                "Posts reviews",
+                crate::application::keeper_bus::review_label(k),
             );
         let mut wakes = Section::new("Wakes");
         if k.wakes.is_empty() {

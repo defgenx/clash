@@ -406,6 +406,7 @@
         accepts: list(d.accepts, ["sessions", "workflow", "keepers"]),
         tell: ["callers", "any"].includes(d.tell) ? d.tell : "",
         mayStart: d.mayStart === true,
+        mayReview: d.mayReview === true,
         startsPerDay: Number.isFinite(starts) ? Math.min(20, Math.max(0, starts)) : 0,
         skill: cleanSkillName(d.skill),
         wakes: (Array.isArray(d.wakes) ? d.wakes : []).map(draftWake).filter(Boolean),

@@ -657,18 +657,45 @@ pub fn started_autonomy(k: &Keeper) -> Autonomy {
     }
 }
 
-/// The flags a started session runs with: the keeper's model and its capped
-/// autonomy in the agent CLI's terms.
+/// The flags a started session runs with: the keeper's model, its capped
+/// autonomy in the agent CLI's terms and, on Claude Code, the review posts a
+/// keeper that may review hands on.
 pub fn start_flags(agent: AgentKind, k: &Keeper) -> Vec<String> {
     let mut out = crate::application::harness::model_args(agent, &k.model);
     out.extend(autonomy::mapping(agent, started_autonomy(k)).flags);
+    if agent == AgentKind::Claude {
+        out.extend(review_allow(k));
+    }
     out
 }
 
-/// A team lead's flags: the capped autonomy only — the roles carry their
-/// own models.
+/// A team lead's flags: the capped autonomy and the review posts — the roles
+/// carry their own models.
 pub fn team_start_flags(k: &Keeper) -> Vec<String> {
-    autonomy::mapping(AgentKind::Claude, started_autonomy(k)).flags
+    let mut out = autonomy::mapping(AgentKind::Claude, started_autonomy(k)).flags;
+    out.extend(review_allow(k));
+    out
+}
+
+/// `--allowedTools` and the review-posting rules, for a keeper that may
+/// review; nothing otherwise. Last on the line: the flag takes every bare
+/// argument after it.
+fn review_allow(k: &Keeper) -> Vec<String> {
+    if !k.may_review {
+        return Vec::new();
+    }
+    let mut out = vec!["--allowedTools".to_string()];
+    out.extend(crate::application::keeper::claude_review_allow());
+    out
+}
+
+/// Whether a keeper posts pull-request reviews, in words.
+pub fn review_label(k: &Keeper) -> &'static str {
+    if k.may_review {
+        "yes — line comments and a verdict, itself and from the sessions it starts"
+    } else {
+        "no"
+    }
 }
 
 /// A started team lead's first input: who started it, then the lead prompt.
@@ -777,6 +804,14 @@ pub fn abilities_text(k: &Keeper, home: &str) -> String {
     }
     if !out.is_empty() {
         out.push_str("A request clash refuses leaves <name>.refused.txt beside it saying why.\n");
+    }
+    if k.may_review {
+        out.push_str(
+            "You may post pull-request reviews yourself, with the clash-pr-review skill, and so \
+             may the sessions you start: line comments and a verdict — APPROVE when nothing \
+             blocks, REQUEST CHANGES when something does — and answers in review threads. \
+             Decide and post; never leave it for the human, and never merge or close.\n",
+        );
     }
     out
 }
@@ -1305,6 +1340,20 @@ mod tests {
             team_start_flags(&k),
             autonomy::mapping(AgentKind::Claude, Autonomy::Auto).flags
         );
+        k.may_review = true;
+        let flags = start_flags(AgentKind::Claude, &k);
+        let at = flags.iter().position(|f| f == "--allowedTools").unwrap();
+        assert_eq!(
+            flags[at + 1..],
+            crate::application::keeper::claude_review_allow()[..],
+            "last on the line"
+        );
+        assert!(team_start_flags(&k).contains(&"--allowedTools".to_string()));
+        assert!(
+            !start_flags(AgentKind::Omp, &k).contains(&"--allowedTools".to_string()),
+            "Claude Code's rule syntax only"
+        );
+        assert_eq!(review_label(&k).split(' ').next(), Some("yes"));
         assert_eq!(
             team_start_prompt("CI", "Bug: x", false),
             "[started by keeper CI]\nBug: x"

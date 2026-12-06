@@ -110,14 +110,22 @@ pub fn save(root: &Path, k: &Keeper) -> std::io::Result<()> {
     }
     let dir = home(root, &k.id);
     std::fs::create_dir_all(&dir)?;
-    for (file, body) in [
-        (CHARTER, keeper::charter_template(&k.name)),
-        (NOTEBOOK, keeper::notebook_template()),
-    ] {
-        let path = dir.join(file);
-        if !path.exists() {
-            write_atomic(&path, body.as_bytes())?;
-        }
+    // A charter is the user's once they edit it; one clash wrote and nobody
+    // touched follows the keeper's settings.
+    let before = load(root, &k.id);
+    let charter = dir.join(CHARTER);
+    let untouched = std::fs::read_to_string(&charter).is_ok_and(|text| {
+        text == keeper::legacy_charter_template(before.as_ref().map_or(&k.name, |b| &b.name))
+            || before
+                .as_ref()
+                .is_some_and(|b| text == keeper::charter_template(b))
+    });
+    if !charter.exists() || untouched {
+        write_atomic(&charter, keeper::charter_template(k).as_bytes())?;
+    }
+    let notebook = dir.join(NOTEBOOK);
+    if !notebook.exists() {
+        write_atomic(&notebook, keeper::notebook_template().as_bytes())?;
     }
     write_json(&dir.join(SPEC), k)
 }
@@ -723,6 +731,37 @@ mod tests {
             .permissions()
             .mode();
         assert_eq!(mode & 0o777, 0o600);
+    }
+
+    #[test]
+    fn a_charter_follows_the_keeper_until_someone_edits_it() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        let charter = || std::fs::read_to_string(home(root, "rr").join(CHARTER)).unwrap();
+        let mut k = Keeper {
+            id: "rr".into(),
+            name: "Review requests".into(),
+            autonomy: "auto".into(),
+            ..Default::default()
+        };
+        // A keeper from before charters followed its settings: rewritten.
+        std::fs::create_dir_all(home(root, "rr")).unwrap();
+        std::fs::write(
+            home(root, "rr").join(CHARTER),
+            keeper::legacy_charter_template(&k.name),
+        )
+        .unwrap();
+        save(root, &k).unwrap();
+        assert_eq!(charter(), keeper::charter_template(&k));
+        // A setting changes: the untouched charter follows it.
+        k.may_review = true;
+        save(root, &k).unwrap();
+        assert!(charter().contains("post the review myself"));
+        // Once edited, it is the user's.
+        std::fs::write(home(root, "rr").join(CHARTER), "# Mine\n").unwrap();
+        k.may_review = false;
+        save(root, &k).unwrap();
+        assert_eq!(charter(), "# Mine\n");
     }
 
     #[test]

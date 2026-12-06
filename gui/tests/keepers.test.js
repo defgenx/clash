@@ -641,3 +641,28 @@ test("the sidebar line and the tile say what the last run did and how many need 
   assert.ok(line.sub.startsWith("reviewed 2 PRs · 1 needs you"), line.sub);
   assert.equal(line.needs, 1);
 });
+
+test("keepers whose job is to post on a PR post it themselves", () => {
+  const t = (id) => k.KEEPER_TEMPLATES.find((x) => x.id === id);
+  for (const id of ["review-requests", "answer-threads"]) {
+    assert.equal(t(id).mayReview, true, `${id} posts without waiting for you`);
+    assert.equal(t(id).autonomy, "auto", `${id} never stops at a tool`);
+    assert.ok(t(id).wakes[0].prompt.includes("Interactive: no"), id);
+  }
+  const answer = t("answer-threads").wakes[0].prompt;
+  assert.ok(!/until I confirm/.test(answer), "answers go on the PR, not into a draft");
+  assert.ok(/in its own thread/.test(answer));
+  // Depth: judged from what the change does, deep when it cannot tell.
+  assert.ok(/when you cannot tell/.test(t("review-requests").wakes[0].prompt));
+  // Every other template posts no review.
+  for (const x of k.KEEPER_TEMPLATES.filter((x) => !["review-requests", "answer-threads"].includes(x.id))) assert.ok(!x.mayReview, x.id);
+  const rr = t("review-requests");
+  assert.ok(
+    k.keeperSentence({ name: rr.name, autonomy: "auto", mayStart: true, mayReview: true }, rr.wakes.map(k.wakeDraft), "Claude Code").endsWith(
+      "it may start sessions and posts pull-request reviews itself."
+    )
+  );
+  const out = k.keeperWiring({ keeper: { mayReview: true } }).outputs.find((o) => o.id === "review");
+  assert.equal(out.on, true);
+  assert.equal(k.keeperWiring({ keeper: {} }).outputs.find((o) => o.id === "review").on, false);
+});
