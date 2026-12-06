@@ -58,7 +58,8 @@ Keepers run in whichever clash drives them, the desktop app or the TUI (see
 | How many calls, starts, proposals a day? | [Limits at a glance](#limits-at-a-glance) |
 | What is in its folder, and what may I edit? | [Files](#files), [`keeper.json`](#keeperjson), [The charter](#the-charter) |
 | Which setting does what? | [Settings](#settings) |
-| Can an agent create a keeper for me? | [Proposed by a session](#proposed-by-a-session) — it proposes, you create |
+| Can an agent create a keeper for me? | **＋ New keeper… → Assisted**, or ask any session ([Proposed by a session](#proposed-by-a-session)) — it proposes, you create |
+| Can it free disk space? How much history does it keep? | [Freeing disk space](#freeing-disk-space); [Calls](#calls) |
 | What works in the TUI and on the phone? | [In the TUI](#in-the-tui), [On the phone](#on-the-phone) |
 
 **Words**
@@ -89,7 +90,8 @@ Keepers run in whichever clash drives them, the desktop app or the TUI (see
 
 1. **Turn keepers on**: Settings → Keepers → *Use keepers*.
 2. **＋** in the sidebar's KEEPERS section, pick a preset (*Morning brief* is
-   the gentlest: one call a weekday, it only reads).
+   the gentlest: one call a weekday, it only reads) — or **Assisted**, and say
+   what you want in a sentence.
 3. In the editor, set **Works in** to the folder holding the repositories it
    looks at, check the sentence at the top says what you want, **Create**.
 4. On its page, **▶ Call…** with an empty text: it runs once, now, as its
@@ -165,7 +167,12 @@ link to a run always open **Activity**.
   - **Next 24 hours**: one lane per wake that fires on its own, one mark per
     firing.
   - **Suggested work**: the workflow items it proposed.
-- **Charter & notebook**: both rendered; edit in place, ⌘↵ saves, Esc cancels.
+- **Charter & notebook**: the two files side by side, each rendered, with a
+  line saying what it is and who writes it. **Edit** opens it in place (⌘↵
+  saves, Esc cancels). The charter says whether it still *follows its
+  settings* or was *edited by you*; an edited one offers **Rewrite from
+  settings…**, which replaces your text with what clash would write from the
+  keeper's settings (see [The charter](#the-charter)).
 
 **The Keepers workspace.** A keeper's session and the sessions it starts live
 in a workspace of their own, named *Keepers*, made when the first one appears
@@ -176,12 +183,20 @@ workspace you rename *Keepers* is the one used. Off, such a session joins the
 workspace you open it in. Keepers themselves stay in the KEEPERS section,
 which is the same in every workspace.
 
-**＋ New keeper…** opens a picker of starting points, one card each with what
-wakes it and its autonomy:
+**＋ New keeper…** opens a picker with two ways in:
+
+- **Your own.** **Assisted**: type what you want in a sentence and press
+  *Design it with me* (⌘↵). A session opens in the `clash-automate` skill,
+  asks what it needs and proposes the keeper; the proposal comes back as a
+  filled-in editor, and nothing exists until you press Create (see
+  [Proposed by a session](#proposed-by-a-session)). **Manual**: an empty
+  editor.
+- **From a preset**, grouped (pull requests and CI, asked of you, clash's own
+  work, reports, this machine) with a search over names and descriptions. Each
+  card says what wakes it and its autonomy:
 
 | Preset | Wakes on | Does |
 |---|---|---|
-| *Blank* | — | nothing until you call it |
 | *Morning brief* | weekdays at 09:00 | what needs you today |
 | *CI watcher* | a workflow PR's checks fail; GitHub notifies you of a CI run | flaky or real, the cause, the fix it would make |
 | *Hand-back reader* | an agent hands an item back | what to check before you decide |
@@ -196,6 +211,7 @@ wakes it and its autonomy:
 | *Dependency PRs* | Mondays at 10:00 | Dependabot and Renovate PRs: ready, needs a look, failing |
 | *Merged → shipped* | weekdays at 17:00 | whether a release carries your merged PRs |
 | *Answer review threads* | a GitHub notification or the GitHub app on Slack about a review or comment on your PR; weekdays at 10:30 | starts one `clash-pr-review` session per PR, which answers every thread in place |
+| *Release disk space* | Mondays at 09:30 | removes unused worktrees, stale build output, Docker leftovers and package caches under its folder, and reports what it freed — see [Freeing disk space](#freeing-disk-space) |
 
 A preset that does more than one line of work keeps its steps in **How it does
 its job**, written once into its charter (see [The charter](#the-charter)), and
@@ -244,7 +260,10 @@ work. Its sections:
   becomes on the chosen agent, marks a level it can only approximate with ≈,
   and its default with ★.
 - **When it wakes**: its wakes (see below), each with a line saying when it
-  fires, the skill it runs and its prompt; and **At most**, the daily limit.
+  fires, the skill it runs and its prompt; **At most**, the daily limit; and
+  **Keeps**, how many calls it keeps (see [Calls](#calls)). A wake clash polls
+  for — GitHub comments, GitHub notifications, a ticket label — has its own
+  **looks every** (1–60 minutes, 5 by default).
   Every field is a picker where a value must be exact: days are chips,
   intervals are presets, signals, projects, items and trackers come from what
   clash knows.
@@ -252,8 +271,10 @@ work. Its sections:
   outbox](#replies-and-the-outbox) and [Keepers and
   workflows](#keepers-and-workflows).
 - **Working with other sessions**, folded unless used: who else may call it,
-  the skill those calls run, which sessions it may message and whether it may
-  start sessions (see [Sessions and keepers](#sessions-and-keepers)).
+  the skill those calls run, which sessions it may message, whether it may
+  start sessions (see [Sessions and keepers](#sessions-and-keepers)), post
+  pull-request reviews ([Reviews](#reviews)) and delete files to free disk
+  space ([Freeing disk space](#freeing-disk-space)).
 
 Keeper sessions are never listed under UNASSIGNED: you reach one through its
 keeper (**Open session**, or its row's menu). When a keeper finishes a turn, it
@@ -332,6 +353,26 @@ title, a risky area in its files or diff, or not being able to tell — and
 names the signal in its report; a standard review that finds the change
 reaching into a risky area continues as deep and says so.
 
+### Freeing disk space
+
+**May delete files to free disk space** (`mayClean`, off by default) is what
+the *Release disk space* preset runs on. Every other keeper's charter says it
+never deletes anything; with this on, the charter says it frees disk space by
+deleting what its steps name, and never anything else. On Claude Code the
+keeper is launched with allow rules for the tools' own cleaners
+(`keeper::CLEAN_COMMANDS`), so Auto mode never stops a clean-up halfway:
+`df`, `du`, `clash worktrees clean`, `git worktree list|prune`, `cargo
+clean`, `go clean`, the npm, pnpm and yarn cache cleaners, `brew cleanup`,
+`docker system df` and the Docker container, image, builder and network
+prunes. No `rm`, and never a Docker volume: those still ask.
+
+The preset's steps measure first and last (`df -h`), remove worktrees through
+`clash worktrees clean` only (clean, pushed, owned by no open item or running
+session — see [Worktree cleanup](workflows.md#worktree-cleanup)), clean build
+output only in repositories untouched for 14 days, and report what was freed
+and what was left alone. Set **Works in** to the folder holding your
+repositories; the steps are yours to edit under **How it does its job**.
+
 ## Agent and model
 
 `save_keeper` accepts only an agent clash knows and a model it offers for that
@@ -367,7 +408,8 @@ it* — the editor's **How it does its job** field (`job`, markdown steps, at mo
 and act* — at Auto, that it decides on its own and puts only what truly needs
 a person in its report; with *May post pull-request reviews*, that it posts its
 reviews and verdicts itself; with *May start sessions*, *May message* or
-*Proposes*, those — then *I may* and *I never*, which holds only clash's own
+*Proposes*, those; with *May delete files to free disk space*, that it deletes what its
+steps name — then *I may* and *I never*, which holds only clash's own
 limits (no merge, close or delete, no workflow step approved, no PR review
 without the permission). A charter that only forbids would make a keeper
 useless, so a job the keeper is meant to finish is written as something it
@@ -377,7 +419,9 @@ The charter is yours to edit, and once edited clash never writes it again.
 Until then it follows the keeper's settings: saving the keeper rewrites a
 charter that is still exactly what clash wrote, including the older generic
 one (*Push, merge, post anywhere … unless this charter says so*), which
-contradicted the review templates.
+contradicted the review templates. The **Charter & notebook** tab says which
+of the two a charter is, and **Rewrite from settings…** puts an edited one
+back under clash's hand.
 
 Every call names both files and the charter's **stamp** (a short hash), so a
 keeper whose conversation read an older charter knows to read it again.
@@ -475,7 +519,10 @@ it asks, and a state:
   does not happen](#when-something-does-not-happen) for each one.
 - `missed`: a scheduled time that passed while clash wasn't running.
 
-The newest 200 calls are kept, and a pending call is never dropped. A call's
+A keeper keeps its newest calls — `keepers.keep_calls` (200), or its own
+**Keeps** (`keepCalls`, 50–1000) — and the oldest settled ones go first; a
+pending call is never dropped. The report of a dropped call goes with it, so a
+keeper's history, and the paging over it, has an end. A call's
 text is at most 4000 characters. An empty call from you is sent as *run now,
 as your charter says*.
 
@@ -721,8 +768,9 @@ says, since a webhook has nowhere to answer.
 
 ### GitHub
 
-Every `keepers.poll_every` minutes (5 by default, Settings → Keepers → *Check
-GitHub and trackers every*) clash reads the new issue, PR conversation and PR review
+As often as the wake says (**looks every**, `every`: 1–60 minutes, 5 by
+default — each poll is an API call or two against your account's hourly
+limit) clash reads the new issue, PR conversation and PR review
 comments of the repositories a GitHub wake lists (`owner/repo`, through
 `gh api` as you). A comment with a line starting `/keeper <id>` is a call,
 and the rest of that line plus what follows it is the request. The commenter
@@ -733,7 +781,7 @@ only posts to a repository the keeper watches.
 
 ### GitHub notifications
 
-At the same interval clash reads your GitHub notifications (`gh api notifications`,
+At the wake's own interval (**looks every**) clash reads your GitHub notifications (`gh api notifications`,
 as the `gh` account, read ones included). A thread that is new or updated
 since the last poll is a call when its `reason` is one the wake picks
 (*Review requested*, *Mentioned*, *Assigned*…; none = any) and its
@@ -746,7 +794,8 @@ so the answer goes where the keeper's **Answers go to** says, like a webhook's.
 
 ### Linear and Jira
 
-A ticket wake names a tracker and a label. At the same interval clash searches that
+A ticket wake names a tracker and a label. At its own interval (**looks
+every**) clash searches that
 tracker (credentials from `[trackers.linear]` or `[trackers.jira]`, see
 [config-file.md](config-file.md)) for issues carrying the label, newest first.
 An issue that newly carries it is a call, and its title and description are
@@ -1031,7 +1080,8 @@ The charter is advice to the agent. These are rules clash itself enforces:
 - **A keeper never approves a workflow step.** It has no route into a
   workflow's decisions: a stage approval or a PR flip is still your click.
   On GitHub it posts reviews only with [May post pull-request reviews](#reviews),
-  and merges, closes or deletes nothing.
+  and merges, closes or deletes nothing. Files on disk are deleted only with
+  [May delete files to free disk space](#freeing-disk-space).
 - **Tools follow its [autonomy](#autonomy)**, launched as the agent's own flag.
 - **Paused means paused** for its wakes. **Limits are per day** and recorded.
   Neither holds back a call you make yourself.
@@ -1086,7 +1136,7 @@ The call travels as the agent's initial prompt (`agent::with_prompt`).
                   # propose, about, accepts, tell, mayStart, startsPerDay, wakes (each with its skill)
 ├── charter.md    # yours: who it is, what it may do
 ├── notebook.md   # its own memory between calls
-├── calls.json    # the last 200 calls
+├── calls.json    # the calls kept (keepers.keep_calls, or the keeper's own)
 ├── state.json    # clash-only: when each scheduled wake last fired
 └── outbox/       # its replies (<call id>.md), proposals (items/<name>.json),
     │             # tells (tell/<name>.json), starts (start/<name>.json) and
@@ -1130,6 +1180,7 @@ written by a newer clash reads as unknown and never fires.
 | `autonomy` | `ask` | `look` \| `ask` \| `edits` \| `auto` \| `full` — see [Autonomy](#autonomy) |
 | `paused` | `false` | Its wakes raise nothing; your own calls still go through |
 | `dailyCalls` | `0` = `keepers.daily_calls` | Calls its wakes get a day |
+| `keepCalls` | `0` = `keepers.keep_calls` | Calls it keeps (50–1000) |
 | `wakes` | `[]` | Up to 16, below |
 | `report` | empty = nowhere | *Answers go to*: `slack:<channel>`, `slack:@me`, `slack:@owner`, `chat` (the chat webhook) |
 | `skill` | empty | The skill calls no wake raised run (`name` or `plugin:name`) |
@@ -1139,6 +1190,7 @@ written by a newer clash reads as unknown and never fires.
 | `mayStart` | `false` | *May start sessions* |
 | `startsPerDay` | `0` = 3 | 1–20 |
 | `mayReview` | `false` | *May post pull-request reviews* (Claude Code) |
+| `mayClean` | `false` | *May delete files to free disk space* |
 | `sessionId` | — | clash-only: its session, minted on the first wake |
 | `createdAt` | — | clash-only, epoch millis |
 
@@ -1151,9 +1203,9 @@ A wake is `{ "id", "on": { "kind": … }, "prompt", "skill", "enabled" }`
 { "kind": "signal", "signal": "ci-failing", "project": "", "item": "app/auth-refactor" }
 { "kind": "hook", "event": "tool-failed", "cwd": "/Users/me/work", "tool": "Bash" }
 { "kind": "webhook" }
-{ "kind": "github", "repos": ["acme/api"], "from": ["teammate"] }
-{ "kind": "github-notifications", "reasons": ["review_requested"], "repos": [] }
-{ "kind": "tracker", "tracker": "linear", "label": "keeper" }
+{ "kind": "github", "repos": ["acme/api"], "from": ["teammate"], "every": 5 }
+{ "kind": "github-notifications", "reasons": ["review_requested"], "repos": [], "every": 5 }
+{ "kind": "tracker", "tracker": "linear", "label": "keeper", "every": 15 }
 { "kind": "slack", "channels": ["team-ci"], "from": [], "apps": ["github", "linear"], "every": 30 }
 ```
 
@@ -1163,9 +1215,9 @@ A wake is `{ "id", "on": { "kind": … }, "prompt", "skill", "enabled" }`
 | `every` | `minutes` 5–1440 |
 | `signal` | `signal`: `handback` \| `ci-failing` \| `new-threads` \| `new-decisions` \| `session-errored`; `project` empty = any; `item` `<project>/<slug>` = that item only |
 | `hook` | `event`: `stop` \| `tool-failed` \| `permission` \| `session-end` \| `session-start`; `cwd` an absolute folder, empty = anywhere; `tool` only with `tool-failed` |
-| `github` | `repos` `owner/repo`; `from` GitHub logins, empty = only you |
-| `github-notifications` | `reasons` from GitHub's own (`review_requested`, `mention`, `team_mention`, `assign`, `author`, `comment`, `ci_activity`, `state_change`, `approval_requested`, `subscribed`, `manual`, `invitation`, `security_alert`…), empty = any; `repos` empty = any |
-| `tracker` | `tracker`: `linear` \| `jira`; `label` |
+| `github` | `repos` `owner/repo`; `from` GitHub logins, empty = only you; `every` minutes between polls, 1–60 (0 reads as 5) |
+| `github-notifications` | `every` as for `github`; `reasons` from GitHub's own (`review_requested`, `mention`, `team_mention`, `assign`, `author`, `comment`, `ci_activity`, `state_change`, `approval_requested`, `subscribed`, `manual`, `invitation`, `security_alert`…), empty = any; `repos` empty = any |
+| `tracker` | `tracker`: `linear` \| `jira`; `label`; `every` as for `github` |
 | `slack` | `every` 10, 15, 30, 60, 120 or 240 (0 reads as 30); `channels` empty = anywhere it can search; `from` empty = anyone (not enforced by clash); `apps` of `github`, `linear`, `jira` |
 
 ## Settings
@@ -1177,7 +1229,7 @@ A wake is `{ "id", "on": { "kind": … }, "prompt", "skill", "enabled" }`
 | `keepers.stash_when_done` | `true` | Stash a keeper a minute after its run is over, instead of after `sleep_after` idle minutes |
 | `keepers.sleep_after` | `20` | Idle minutes before a keeper is stashed while `stash_when_done` is off; 0 = never, either way |
 | `keepers.workspace` | `true` | Desktop: keepers' sessions and the sessions they start live in a *Keepers* workspace |
-| `keepers.poll_every` | `5` | Minutes between the GitHub and tracker polls (1–60). Each is an API call or two per wake, against your account's hourly limit |
+| `keepers.keep_calls` | `200` | Calls a keeper keeps unless it has its own number (50–1000); older ones, and their reports, are dropped |
 | `keepers.page_size` | `20` | Desktop: rows a keeper's page lists at a time in its calls and the sessions it started (5–100) |
 | `keepers.webhooks` | `false` | Desktop: accept signed webhook requests on the remote server (see [Webhook](#webhook)) |
 
@@ -1227,7 +1279,7 @@ the wake itself did not fire.
 | At a time, Every… | A wake just added, switched back on or rescheduled counts from that moment. A time that passed more than 30 minutes ago (clash closed, the Mac asleep) is recorded as `missed`, not delivered late |
 | When clash sees… | The first time clash sees an item or a session is a baseline. Workflow signals exist only while the desktop app drives keepers. `ci-failing` and `new-threads` follow the PR poll |
 | When a session… | Claude Code sessions only, never a keeper's own. At most once per session every 5 minutes; an event older than 10 minutes is ignored |
-| GitHub, notifications, tracker | The first poll is a baseline. Polls run every `keepers.poll_every` minutes. `gh` must be signed in, the tracker's credentials set (Settings → Connections, or `clash connections --test`). A `/keeper` comment from someone not in **from** is recorded as skipped; a notification whose reason or repository the wake does not list is ignored |
+| GitHub, notifications, tracker | The first poll is a baseline. Each wake is polled at its own **looks every** (5 minutes unless changed). `gh` must be signed in, the tracker's credentials set (Settings → Connections, or `clash connections --test`). A `/keeper` comment from someone not in **from** is recorded as skipped; a notification whose reason or repository the wake does not list is ignored |
 | Webhook | `404`: keepers or `keepers.webhooks` are off, or the keeper has no enabled webhook wake. `401`: the signature does not match the secret. `409`: that delivery was already taken. No answer at all: the remote server is off or not reachable from the sender |
 | Slack | The call is raised on time, but the keeper reads Slack with its own tools: without a Slack MCP or Claude in Chrome in its session it finds nothing, and says so in its answer |
 
@@ -1289,11 +1341,11 @@ failed, every poll that failed and every stash.
 | *How it does its job* | 4000 characters |
 | *What it is for* | 200 characters |
 | Calls a day from its wakes | `keepers.daily_calls` (24), or the keeper's own; your calls are not counted |
-| Calls kept | newest 200; a pending one is never dropped |
+| Calls kept | `keepers.keep_calls` (200), or the keeper's own; 50–1000; a pending one is never dropped |
 | Every… | 5–1440 minutes |
 | Slack check | every 10, 15, 30, 60, 120 or 240 minutes |
 | A missed time | more than 30 minutes late |
-| GitHub and tracker polls | every `keepers.poll_every` minutes (5; 1–60) |
+| GitHub, notification and tracker polls | each wake's own `every` (5; 1–60 minutes) |
 | Hook wake | once per session per 5 minutes; events older than 10 minutes ignored |
 | What an outside request carries | 8 KB |
 | Webhook body | 64 KB |

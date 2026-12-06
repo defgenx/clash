@@ -90,6 +90,11 @@ pub fn keeper_draft(json: &str) -> Result<Proposal, String> {
             "It may post pull-request reviews, approvals and change requests included.".into(),
         );
     }
+    if k.may_clean {
+        notes.push(
+            "It may delete build output, caches, unused worktrees and Docker leftovers.".into(),
+        );
+    }
     if k.may_start {
         notes.push(format!(
             "It may start sessions (at most {} a day).",

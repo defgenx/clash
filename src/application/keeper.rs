@@ -36,7 +36,10 @@ pub const MAX_PROMPT: usize = 4000;
 /// Why an empty call of yours woke the keeper (its `Woken:` line).
 pub const RUN_NOW: &str = "run now, as your charter says";
 /// How many calls `calls.json` keeps.
-pub const MAX_CALLS: usize = 200;
+/// The fewest calls a keeper keeps.
+pub const MIN_KEEP_CALLS: usize = 50;
+/// The most calls `calls.json` ever holds, whatever `keepers.keep_calls` says.
+pub const MAX_CALLS: usize = 1000;
 /// A scheduled time is still honoured this late (clash was asleep or busy).
 pub const GRACE_MINUTES: i64 = 30;
 /// Shortest `every` interval.
@@ -81,6 +84,9 @@ pub fn normalize(mut k: Keeper) -> Result<Keeper, String> {
     }
     if k.name.chars().count() > 60 {
         return Err("A keeper's name is at most 60 characters".into());
+    }
+    if k.keep_calls > 0 {
+        k.keep_calls = k.keep_calls.clamp(MIN_KEEP_CALLS as u32, MAX_CALLS as u32);
     }
     k.cwd = k.cwd.trim().to_string();
     if k.cwd.is_empty() {
@@ -183,7 +189,8 @@ pub fn normalize(mut k: Keeper) -> Result<Keeper, String> {
                 }
             }
             WakeOn::Webhook => {}
-            WakeOn::Github { repos, from } => {
+            WakeOn::Github { repos, from, every } => {
+                *every = poll_minutes(*every);
                 *repos = clean_list(repos);
                 if repos.is_empty() {
                     return Err("A GitHub wake names at least one repository".into());
@@ -196,7 +203,12 @@ pub fn normalize(mut k: Keeper) -> Result<Keeper, String> {
                     return Err(format!("'{u}' is not a GitHub login"));
                 }
             }
-            WakeOn::GithubNotifications { reasons, repos } => {
+            WakeOn::GithubNotifications {
+                reasons,
+                repos,
+                every,
+            } => {
+                *every = poll_minutes(*every);
                 *reasons = clean_list(reasons)
                     .into_iter()
                     .map(|r| r.to_ascii_lowercase())
@@ -210,7 +222,12 @@ pub fn normalize(mut k: Keeper) -> Result<Keeper, String> {
                     return Err(format!("'{r}' is not owner/repo"));
                 }
             }
-            WakeOn::Tracker { tracker, label } => {
+            WakeOn::Tracker {
+                tracker,
+                label,
+                every,
+            } => {
+                *every = poll_minutes(*every);
                 *tracker = tracker.trim().to_ascii_lowercase();
                 if !matches!(tracker.as_str(), "linear" | "jira") {
                     return Err("A tracker wake is on Linear or Jira".into());
@@ -367,6 +384,41 @@ fn slack_app_names(apps: &[String]) -> String {
     format!("the {list} Slack {plural}")
 }
 
+/// Minutes between the polls of a GitHub or tracker wake that names none.
+pub const POLL_EVERY_DEFAULT: u32 = 5;
+/// The longest a polled wake waits between polls, in minutes.
+pub const MAX_POLL_EVERY: u32 = 60;
+
+/// A polled wake's interval as stored: 0 is the default, at most an hour.
+pub fn poll_minutes(m: u32) -> u32 {
+    if m == 0 {
+        POLL_EVERY_DEFAULT
+    } else {
+        m.min(MAX_POLL_EVERY)
+    }
+}
+
+/// Minutes between the polls of `on`, when it is a polled wake.
+pub fn poll_every(on: &WakeOn) -> Option<u32> {
+    match on {
+        WakeOn::Github { every, .. }
+        | WakeOn::GithubNotifications { every, .. }
+        | WakeOn::Tracker { every, .. } => Some(poll_minutes(*every)),
+        _ => None,
+    }
+}
+
+/// How many calls `k` keeps: its own number, else `shared`
+/// (`keepers.keep_calls`), never past [`MAX_CALLS`].
+pub fn keep_calls(k: &Keeper, shared: u32) -> usize {
+    let n = if k.keep_calls > 0 {
+        k.keep_calls
+    } else {
+        shared
+    };
+    (n as usize).clamp(MIN_KEEP_CALLS, MAX_CALLS)
+}
+
 /// `m` on the nearest of [`SLACK_EVERY`] (the shorter on a tie); 0 is the
 /// default.
 pub fn slack_every(m: u32) -> u32 {
@@ -430,7 +482,7 @@ pub fn describe_wake(on: &WakeOn) -> String {
         }
         WakeOn::Webhook => "on a signed webhook".into(),
         WakeOn::Github { repos, .. } => format!("on /keeper in {}", repos.join(", ")),
-        WakeOn::GithubNotifications { reasons, repos } => {
+        WakeOn::GithubNotifications { reasons, repos, .. } => {
             let what = if reasons.is_empty() {
                 "a GitHub notification".to_string()
             } else {
@@ -443,7 +495,7 @@ pub fn describe_wake(on: &WakeOn) -> String {
                 format!("on {what} in {}", repos.join(", "))
             }
         }
-        WakeOn::Tracker { tracker, label } => {
+        WakeOn::Tracker { tracker, label, .. } => {
             let t = if tracker == "jira" { "Jira" } else { "Linear" };
             format!("when a {t} issue gets the label {label}")
         }
@@ -923,18 +975,26 @@ pub fn admit(
     Ok(())
 }
 
-/// Append `call`, keeping at most [`MAX_CALLS`]: the oldest settled ones go
-/// first; a pending call is never dropped.
+/// Append `call`, keeping at most [`MAX_CALLS`]. The driver trims further,
+/// to `keepers.keep_calls`.
 pub fn push_call(calls: &mut Vec<Call>, call: Call) {
     calls.push(call);
-    while calls.len() > MAX_CALLS {
-        match calls.iter().position(|c| c.state != CallState::Pending) {
-            Some(i) => {
-                calls.remove(i);
-            }
-            None => break,
+    trim_calls(calls, MAX_CALLS);
+}
+
+/// Keep at most `keep` calls: the oldest settled ones go first; a pending
+/// call is never dropped. Whether anything went.
+pub fn trim_calls(calls: &mut Vec<Call>, keep: usize) -> bool {
+    let before = calls.len();
+    let mut over = before.saturating_sub(keep);
+    calls.retain(|c| {
+        if over > 0 && c.state != CallState::Pending {
+            over -= 1;
+            return false;
         }
-    }
+        true
+    });
+    calls.len() != before
 }
 
 /// The call the keeper is working on: the one delivered last. A start or a
@@ -1351,6 +1411,9 @@ pub fn launch_flags(agent: AgentKind, k: &Keeper, home: &str) -> Vec<String> {
             if k.may_review {
                 out.extend(claude_review_allow());
             }
+            if k.may_clean {
+                out.extend(CLEAN_COMMANDS.iter().map(|r| r.to_string()));
+            }
         }
     }
     out
@@ -1393,6 +1456,29 @@ pub const REVIEW_POSTS: &[&str] = &[
     "Bash(gh pr comment *)",
     "Bash(gh api graphql -f query='mutation { resolveReviewThread*)",
     "Bash(jq -e *)",
+];
+
+/// What a keeper with `may_clean` runs without asking, as Claude Code allow
+/// rules: each tool's own cleaner and the commands that measure. No `rm`,
+/// and nothing that drops a Docker volume.
+pub const CLEAN_COMMANDS: &[&str] = &[
+    "Bash(df *)",
+    "Bash(du *)",
+    "Bash(clash worktrees clean*)",
+    "Bash(\"$CLASH_BIN\" worktrees clean*)",
+    "Bash(git worktree list*)",
+    "Bash(git worktree prune*)",
+    "Bash(cargo clean*)",
+    "Bash(go clean *)",
+    "Bash(npm cache clean*)",
+    "Bash(pnpm store prune*)",
+    "Bash(yarn cache clean*)",
+    "Bash(brew cleanup*)",
+    "Bash(docker system df*)",
+    "Bash(docker container prune*)",
+    "Bash(docker image prune*)",
+    "Bash(docker builder prune*)",
+    "Bash(docker network prune*)",
 ];
 
 pub fn claude_review_allow() -> Vec<String> {
@@ -1443,6 +1529,14 @@ pub fn charter_template(k: &Keeper) -> String {
                 .to_string(),
         );
     }
+    if k.may_clean {
+        acts.push(
+            "I free disk space: I delete what my steps name — build output, caches, unused \
+             worktrees, Docker leftovers — and nothing else. Never source files, never \
+             anything with uncommitted or unpushed work, never a Docker volume."
+                .to_string(),
+        );
+    }
     if k.may_start {
         acts.push(format!(
             "I start a session for a job that needs one of its own (a review, a fix), at most {} a day.",
@@ -1466,9 +1560,14 @@ pub fn charter_template(k: &Keeper) -> String {
         "## I may\n\
          - Read the code, pull requests, tickets and workflow items my calls point at.\n\
          - Answer where each call says my answer goes.\n\n\
-         ## I never\n\
-         - Merge, close or delete anything, or approve a step of a clash workflow.\n",
+         ## I never\n",
     );
+    out.push_str(if k.may_clean {
+        "- Merge or close anything, delete anything my steps do not name, or approve a step \
+         of a clash workflow.\n"
+    } else {
+        "- Merge, close or delete anything, or approve a step of a clash workflow.\n"
+    });
     if !k.may_review {
         out.push_str("- Post a pull-request review.\n");
     }
@@ -2043,6 +2142,10 @@ mod tests {
         }
         assert_eq!(calls.len(), MAX_CALLS);
         assert_eq!(next_pending(&calls).map(|c| c.id.as_str()), Some("p"));
+        assert!(trim_calls(&mut calls, 3));
+        let ids: Vec<&str> = calls.iter().map(|c| c.id.as_str()).collect();
+        assert_eq!(ids, ["p", "1003", "1004"], "the pending one and the newest");
+        assert!(!trim_calls(&mut calls, 3));
     }
 
     #[test]
@@ -2195,6 +2298,32 @@ mod tests {
             ..k
         };
         assert!(normalize(long).is_err());
+    }
+
+    #[test]
+    fn a_keeper_that_may_clean_says_so_and_runs_the_cleaners_unasked() {
+        let mut k = Keeper {
+            name: "Disk".into(),
+            autonomy: "auto".into(),
+            ..Default::default()
+        };
+        let plain = charter_template(&k);
+        assert!(plain.contains("- Merge, close or delete anything,"));
+        assert!(!launch_flags(AgentKind::Claude, &k, "/k/disk")
+            .iter()
+            .any(|f| f.contains("cargo clean")));
+        k.may_clean = true;
+        let c = charter_template(&k);
+        assert!(c.contains("I free disk space") && c.contains("never a Docker volume"));
+        assert!(c.contains("delete anything my steps do not name"));
+        let flags = launch_flags(AgentKind::Claude, &k, "/k/disk");
+        assert!(flags.iter().any(|f| f == "Bash(cargo clean*)"));
+        assert!(
+            !CLEAN_COMMANDS
+                .iter()
+                .any(|r| r.contains("rm ") || r.contains("volume")),
+            "no rm and no volume in what runs unasked"
+        );
     }
 
     #[test]
@@ -2423,10 +2552,12 @@ mod tests {
             wake(WakeOn::Github {
                 repos: vec!["o/r, o/s".into()],
                 from: vec!["@ana".into()],
+                every: 90,
             }),
             wake(WakeOn::Tracker {
                 tracker: "Linear".into(),
                 label: " keeper ".into(),
+                every: 0,
             }),
             wake(WakeOn::Slack {
                 channels: vec!["#ops".into()],
@@ -2441,21 +2572,25 @@ mod tests {
             k.wakes[0].on,
             WakeOn::Github {
                 repos: vec!["o/r".into(), "o/s".into()],
-                from: vec!["ana".into()]
+                from: vec!["ana".into()],
+                every: MAX_POLL_EVERY,
             }
         );
         let bad = |on| normalize(keeper(vec![wake(on)])).is_err();
         assert!(bad(WakeOn::Github {
             repos: vec![],
-            from: vec![]
+            from: vec![],
+            every: 0,
         }));
         assert!(bad(WakeOn::Github {
             repos: vec!["../x".into()],
-            from: vec![]
+            from: vec![],
+            every: 0,
         }));
         let n = normalize(keeper(vec![wake(WakeOn::GithubNotifications {
             reasons: vec!["Review_Requested, mention".into()],
             repos: vec!["o/r".into()],
+            every: 0,
         })]))
         .unwrap();
         assert_eq!(
@@ -2463,6 +2598,7 @@ mod tests {
             WakeOn::GithubNotifications {
                 reasons: vec!["review_requested".into(), "mention".into()],
                 repos: vec!["o/r".into()],
+                every: POLL_EVERY_DEFAULT,
             }
         );
         assert_eq!(
@@ -2471,23 +2607,28 @@ mod tests {
         );
         assert!(!bad(WakeOn::GithubNotifications {
             reasons: vec![],
-            repos: vec![]
+            repos: vec![],
+            every: 0,
         }));
         assert!(bad(WakeOn::GithubNotifications {
             reasons: vec!["starred".into()],
-            repos: vec![]
+            repos: vec![],
+            every: 0,
         }));
         assert!(bad(WakeOn::GithubNotifications {
             reasons: vec![],
-            repos: vec!["nope".into()]
+            repos: vec!["nope".into()],
+            every: 0,
         }));
         assert!(bad(WakeOn::Tracker {
             tracker: "gitlab".into(),
-            label: "x".into()
+            label: "x".into(),
+            every: 0,
         }));
         assert!(bad(WakeOn::Tracker {
             tracker: "jira".into(),
-            label: "a\"b".into()
+            label: "a\"b".into(),
+            every: 0,
         }));
         assert_eq!(
             k.wakes[2].on,

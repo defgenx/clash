@@ -558,7 +558,7 @@ context.
 
 ### Explaining any PR
 
-**◫ Explain a PR…** (the ◫ button on the WORKFLOWS header, or the PR dashboard)
+**◫ Explain a PR…** (in the WORKFLOWS header's **⋯** menu, or on the PR dashboard)
 explains anyone's pull request. Paste the URL, and clash finds your local
 checkout of that repository, opens a review-only item for the PR and starts the
 explanation. A code review of the same PR, or a verdict on it, is then one
@@ -667,7 +667,7 @@ This happens once per item each time it reaches done; on the first launch
 after updating, items already done have their leftover worktrees cleaned the
 same way.
 
-**⌫** in the WORKFLOWS header (*Clean up worktrees…*) does the same across the
+*Clean up worktrees…* in the WORKFLOWS header's **⋯** menu does the same across the
 whole workspace folder (`workflows.workspace_dir`; with none set it asks for
 the folder that holds your repositories once, and saves it as the workspace,
 like creating an item does). It lists every git worktree of every repository there — found
@@ -687,7 +687,7 @@ worktree (with how many uncommitted files it holds — they are lost), its
 local branch (with how many commits exist only there), and its agent
 sessions. The remote branch and the PRs are never touched.
 
-To delete several at once, **☑** in the WORKFLOWS header (or *Select…* in a
+To delete several at once, *Select items…* in the WORKFLOWS header's **⋯** menu (or *Select…* in a
 row's menu, or ⌘-click / ⇧-click a row) turns on selection: click rows to tick
 them, ⇧-click ticks a range, and the bar above the list picks **Done (n)**
 (every done or abandoned item), **All** or **None**. **🗑 Delete n…** (also on
@@ -761,7 +761,8 @@ all/none toggle):
 | **⇄ Answer PR threads…** | every PR with open threads |
 
 Every PR chip also has a right-click menu with that PR's actions. The **⇄ PR
-dashboard** (button on the WORKFLOWS section) lists every PR of every item
+dashboard** (*Pull requests* in the WORKFLOWS header's **⋯** menu, or the
+**Board | Pull requests** switch at the top of the board) lists every PR of every item
 across projects: a header counts what is open, the drafts, the threads
 waiting on you and what merged; **Active** (items with a PR still open, the
 default), **Needs you** (an open PR with unanswered threads or a decision
@@ -967,7 +968,7 @@ configured webhook. Your own clicks never post.
   skill you edited by hand; `general.skills_update` (*Settings → Workflows →
   Skills you edited*) pins the answer. Each agent CLI gets its own copy, written
   for its tools (Claude Code's `AskUserQuestion`, OMP's `ask`, Hermes's
-  `clarify`, and so on). The ☰ button on the WORKFLOWS section lists every
+  `clarify`, and so on). *Skills* in the WORKFLOWS header's **⋯** menu lists every
   installed skill once — clash's own first, under *Managed by clash* — with a
   chip per agent CLI (**CC** / **OMP** / **HM**: ✓ current, ✎ edited by hand,
   ⚠ outdated, — not installed). Opening one shows its name and description

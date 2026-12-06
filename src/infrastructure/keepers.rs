@@ -99,6 +99,25 @@ pub fn load(root: &Path, id: &str) -> Option<Keeper> {
     Some(k)
 }
 
+/// Whether `text` is the charter clash writes for `k`, untouched.
+fn clash_wrote(text: &str, k: &Keeper) -> bool {
+    text == keeper::charter_template(k) || text == keeper::legacy_charter_template(&k.name)
+}
+
+/// Whether `k`'s charter still follows its settings: nobody edited it, so
+/// the next save rewrites it.
+pub fn charter_follows(root: &Path, k: &Keeper) -> bool {
+    std::fs::read_to_string(home(root, &k.id).join(CHARTER)).is_ok_and(|t| clash_wrote(&t, k))
+}
+
+/// Write `k`'s charter again from its settings, over whatever is there.
+pub fn reset_charter(root: &Path, k: &Keeper) -> std::io::Result<()> {
+    write_atomic(
+        &home(root, &k.id).join(CHARTER),
+        keeper::charter_template(k).as_bytes(),
+    )
+}
+
 /// Save `k` (already normalized), writing a charter and a notebook the
 /// first time.
 pub fn save(root: &Path, k: &Keeper) -> std::io::Result<()> {
@@ -114,12 +133,8 @@ pub fn save(root: &Path, k: &Keeper) -> std::io::Result<()> {
     // touched follows the keeper's settings.
     let before = load(root, &k.id);
     let charter = dir.join(CHARTER);
-    let untouched = std::fs::read_to_string(&charter).is_ok_and(|text| {
-        text == keeper::legacy_charter_template(before.as_ref().map_or(&k.name, |b| &b.name))
-            || before
-                .as_ref()
-                .is_some_and(|b| text == keeper::charter_template(b))
-    });
+    let untouched = std::fs::read_to_string(&charter)
+        .is_ok_and(|text| clash_wrote(&text, before.as_ref().unwrap_or(k)));
     if !charter.exists() || untouched {
         write_atomic(&charter, keeper::charter_template(k).as_bytes())?;
     }
@@ -428,9 +443,6 @@ pub fn refuse_entry(root: &Path, id: &str, entry: &OutboxEntry, why: &str) {
     archive(root, id, entry, "failed");
 }
 
-/// Reports kept in `outbox/report/` (the newest).
-const KEEP_REPORTS: usize = 80;
-
 /// The keeper's reports, `outbox/report/<call id>.json`: call id → (when
 /// it last changed, its text). Larger than a report may be, or unreadable:
 /// left out.
@@ -461,8 +473,8 @@ pub fn reports(root: &Path, id: &str) -> std::collections::BTreeMap<String, (i64
     out
 }
 
-/// Drop all but the newest [`KEEP_REPORTS`] reports.
-pub fn prune_reports(root: &Path, id: &str) {
+/// Drop all but the newest `keep` reports: one per call kept.
+pub fn prune_reports(root: &Path, id: &str, keep: usize) {
     let Ok(rd) = std::fs::read_dir(outbox(root, id).join("report")) else {
         return;
     };
@@ -470,9 +482,9 @@ pub fn prune_reports(root: &Path, id: &str) {
         .flatten()
         .filter_map(|e| Some((e.metadata().ok()?.modified().ok()?, e.path())))
         .collect();
-    if files.len() > KEEP_REPORTS {
+    if files.len() > keep {
         files.sort();
-        for (_, p) in &files[..files.len() - KEEP_REPORTS] {
+        for (_, p) in &files[..files.len() - keep] {
             let _ = std::fs::remove_file(p);
         }
     }
@@ -780,11 +792,11 @@ mod tests {
         assert_eq!(got["c1"].1, r#"{"summary":"ok"}"#);
         assert!(got["c1"].0 > 0, "its time is the file's");
 
-        for i in 0..KEEP_REPORTS + 5 {
+        for i in 0..55 {
             std::fs::write(dir.join(format!("n{i}.json")), "{}").unwrap();
         }
-        prune_reports(root, "ci");
-        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), KEEP_REPORTS);
+        prune_reports(root, "ci", 50);
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 50);
 
         let start = outbox(root, "ci").join("start");
         std::fs::create_dir_all(&start).unwrap();
@@ -839,6 +851,10 @@ mod tests {
             "mine"
         );
         assert_eq!(charter_stamp(root, &id).len(), 8);
+        let k = load(root, &id).unwrap();
+        assert!(!charter_follows(root, &k), "an edited one is yours");
+        reset_charter(root, &k).unwrap();
+        assert!(charter_follows(root, &k), "clash's own charter follows");
         assert_eq!(list(root).len(), 1);
         assert_eq!(load(root, &id).unwrap().name, "CI keeper");
 

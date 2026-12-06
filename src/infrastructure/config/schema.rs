@@ -594,12 +594,11 @@ pub const PROPS: &[Prop] = &[
          minutes. Its next call resumes the same conversation.",
     ),
     Prop::new(
-        "keepers.poll_every",
-        Kind::Int { min: 1, max: 60 },
-        Val::Int(5),
-        "Minutes between the outside polls — GitHub comments, GitHub notifications and tracker \
-         labels — for every keeper that has such a wake. Each poll is one or two API calls per \
-         wake, counted against your GitHub or tracker account's hourly limit.",
+        "keepers.keep_calls",
+        Kind::Int { min: 50, max: 1000 },
+        Val::Int(200),
+        "Calls kept per keeper, with what each one did. Older ones are dropped, oldest first; \
+         a call still waiting is never dropped.",
     ),
     Prop::new(
         "keepers.page_size",

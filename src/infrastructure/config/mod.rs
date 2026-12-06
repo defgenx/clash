@@ -326,8 +326,9 @@ pub struct Keepers {
     pub stash_when_done: bool,
     pub workspace: bool,
     pub webhooks: bool,
-    pub poll_every: u32,
     pub page_size: u32,
+    /// `keepers.keep_calls`: calls kept per keeper.
+    pub keep_calls: u32,
 }
 
 impl Default for Keepers {
@@ -339,8 +340,8 @@ impl Default for Keepers {
             stash_when_done: default_bool("keepers.stash_when_done"),
             workspace: default_bool("keepers.workspace"),
             webhooks: default_bool("keepers.webhooks"),
-            poll_every: default_int("keepers.poll_every") as u32,
             page_size: default_int("keepers.page_size") as u32,
+            keep_calls: default_int("keepers.keep_calls") as u32,
         }
     }
 }

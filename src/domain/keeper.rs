@@ -5,6 +5,14 @@ use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
+fn is_zero(n: &u32) -> bool {
+    *n == 0
+}
+
+fn is_false(b: &bool) -> bool {
+    !*b
+}
+
 /// `keeper.json` — who a keeper is and what wakes it.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
@@ -28,6 +36,9 @@ pub struct Keeper {
     pub paused: bool,
     /// Calls a day; 0 = the `keepers.daily_calls` setting.
     pub daily_calls: u32,
+    /// Calls kept in `calls.json`; 0 = the `keepers.keep_calls` setting.
+    #[serde(skip_serializing_if = "is_zero")]
+    pub keep_calls: u32,
     pub wakes: Vec<Wake>,
     /// Where replies to calls nothing outside asked go: empty = nowhere,
     /// `slack:<channel id>` = that Slack channel, `slack:@me` = a direct
@@ -63,6 +74,11 @@ pub struct Keeper {
     /// or request changes — itself and from the sessions it starts.
     /// `docs/keepers.md` → *Reviews*.
     pub may_review: bool,
+    /// May delete what its steps name to free disk space: build output,
+    /// caches, unused worktrees and Docker leftovers. `docs/keepers.md` →
+    /// *Freeing disk space*.
+    #[serde(skip_serializing_if = "is_false")]
+    pub may_clean: bool,
     /// Epoch millis.
     pub created_at: i64,
 }
@@ -115,11 +131,14 @@ pub enum WakeOn {
     Webhook,
     /// A comment saying `/keeper <id>` on an issue or PR of `repos`
     /// (`owner/repo`), by one of `from` (GitHub logins; empty = you).
+    /// Polled every `every` minutes (0 reads as 5), like the two below.
     Github {
         #[serde(default)]
         repos: Vec<String>,
         #[serde(default)]
         from: Vec<String>,
+        #[serde(default)]
+        every: u32,
     },
     /// A new or updated thread in the gh user's GitHub notifications, for
     /// one of `reasons` (`review_requested`, `mention`…; empty = any) in one
@@ -129,6 +148,8 @@ pub enum WakeOn {
         reasons: Vec<String>,
         #[serde(default)]
         repos: Vec<String>,
+        #[serde(default)]
+        every: u32,
     },
     /// A `tracker` (`linear` | `jira`) issue newly carrying `label`.
     Tracker {
@@ -136,6 +157,8 @@ pub enum WakeOn {
         tracker: String,
         #[serde(default)]
         label: String,
+        #[serde(default)]
+        every: u32,
     },
     /// Every `every` minutes the keeper checks Slack itself, with its own
     /// Slack tools, for messages addressed to it in `channels` (empty =

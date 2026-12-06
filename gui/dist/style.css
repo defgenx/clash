@@ -5715,7 +5715,6 @@ a.wf-wave-ticket.wf-chip:hover { --chip: var(--accent); }
 .wf-select-bar .mini-btn.danger { color: var(--red, #e5534b); }
 .wf-item .wf-pick { margin: 0 6px 0 2px; flex: none; align-self: center; }
 .wf-item.wf-picked { background: var(--bg-active); }
-#wf-select-btn.active { color: var(--accent); }
 
 /* Machines view — this clash and its paired instances (docs/remote.md). */
 .mx-head { padding: 16px 20px 6px; max-width: 760px; }
@@ -5974,7 +5973,7 @@ button.keeper-pill.btn:hover { border-color: var(--accent); color: var(--accent)
 .keeper-acts { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
 .keeper-acts button,
 .keeper-tile-acts button,
-.keeper-files button:not(.keeper-file-tab),
+.keeper-files button,
 .keeper-proposal button,
 .keeper-call > button:not(.icon-btn),
 .keeper-wire-add,
@@ -5993,7 +5992,7 @@ button.keeper-pill.btn:hover { border-color: var(--accent); color: var(--accent)
 }
 .keeper-acts button:hover,
 .keeper-tile-acts button:hover,
-.keeper-files button:not(.keeper-file-tab):hover,
+.keeper-files button:hover,
 .keeper-proposal button:hover,
 .keeper-call > button:not(.icon-btn):hover,
 .keeper-wire-add:hover,
@@ -6541,24 +6540,30 @@ button.keeper-needs-btn:hover { background: color-mix(in srgb, var(--st-promptin
 .keeper-hero-now.working .keeper-hero-now-text { color: var(--blue); }
 .keeper-hero-now.failed .keeper-hero-now-text { color: var(--red); }
 .keeper-call.started { align-items: center; }
-.keeper-file-tabs { display: flex; gap: 4px; }
-button.keeper-file-tab {
-  font-size: 11px;
-  letter-spacing: 0.06em;
-  padding: 3px 10px;
-  border-radius: 999px;
-  border: 1px solid transparent;
-  background: transparent;
-  color: var(--fg-dim);
-  cursor: pointer;
-  font-family: inherit;
-  font-weight: 600;
-}
-button.keeper-file-tab:hover { color: var(--fg); }
-button.keeper-file-tab.active { border-color: var(--border); background: var(--bg); color: var(--fg); }
 .keeper-file-body { display: flex; flex-direction: column; gap: 8px; }
 .keeper-file-body > button { align-self: flex-start; }
-.keeper-doc { max-height: 340px; overflow: auto; font-size: 12.5px; line-height: 1.5; }
+.keeper-doc { font-size: 12.5px; line-height: 1.5; }
+/* Charter and notebook: two documents side by side, stacked when narrow. */
+.keeper-files { display: grid; grid-template-columns: repeat(auto-fit, minmax(380px, 1fr)); gap: 12px; align-items: start; }
+.keeper-file { min-width: 0; padding: 12px 14px; border: 1px solid var(--border); border-radius: 8px; background: var(--bg-elev, var(--bg)); }
+.keeper-file-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; padding-bottom: 8px; margin-bottom: 10px; border-bottom: 1px solid var(--border); }
+.keeper-file-names { min-width: 0; }
+.keeper-file-names .keeper-explain { margin: 3px 0 0; }
+.keeper-file-title { display: flex; align-items: center; gap: 8px; font-size: 11px; font-weight: 600; letter-spacing: 0.06em; color: var(--fg-dim); }
+.keeper-file-chip { padding: 0 6px; border: 1px solid var(--border); border-radius: 8px; font-size: 10px; font-weight: 500; letter-spacing: 0; color: var(--fg-dim); }
+.keeper-file-chip.own { border-color: color-mix(in srgb, var(--accent) 55%, var(--border)); color: var(--accent); }
+.keeper-file-tools { display: flex; gap: 6px; flex: none; }
+/* The new-keeper picker's sections. */
+.keeper-picker-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; font-size: 11px; font-weight: 600; letter-spacing: 0.06em; color: var(--fg-dim); }
+.keeper-picker-head > span { white-space: nowrap; }
+.keeper-picker-head input.keeper-picker-search { flex: 0 1 220px; width: 220px; font-weight: 400; letter-spacing: 0; }
+.keeper-picker-list { display: flex; flex-direction: column; gap: 8px; }
+.keeper-picker-group { font-size: 11.5px; color: var(--fg-dim); margin-top: 2px; }
+button.keeper-tpl.on { border-color: var(--accent); }
+.keeper-assist { display: flex; flex-direction: column; gap: 8px; padding: 10px 11px; border: 1px solid var(--accent); border-radius: 7px; }
+.keeper-assist textarea { width: 100%; resize: vertical; font: inherit; }
+.keeper-assist-foot { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.keeper-assist-foot .hint { flex: 1; }
 .keeper-doc-edit { width: 100%; min-height: 260px; font-family: var(--mono, "SF Mono", Menlo, monospace); line-height: 1.45; resize: vertical; }
 .keeper-file-body .modal-actions { margin-top: 0; }
 .keeper-explain { font-size: 12px; color: var(--fg-dim); line-height: 1.5; margin-bottom: 8px; max-width: 760px; }
@@ -6675,7 +6680,7 @@ button.keeper-add-wake {
 }
 button.keeper-add-wake:hover { border-color: var(--accent); color: var(--accent); }
 /* The new-keeper template picker. */
-.dialog-box.keeper-dialog.keeper-picker { width: 620px; }
+.dialog-box.keeper-dialog.keeper-picker { width: 680px; }
 .keeper-picker-intro { font-size: 12px !important; color: var(--fg-dim); margin: -4px 0 0 !important; }
 .keeper-tpl-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
 button.keeper-tpl {

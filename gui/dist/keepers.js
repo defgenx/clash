@@ -39,8 +39,11 @@
   const SLACK_PRESETS = [10, 15, 30, 60, 120, 240];
   const DAILY_LIMITS = [0, 5, 10, 24, 50, 100];
   const SLEEP_PRESETS = [0, 5, 10, 20, 30, 60, 120];
-  /// `keepers.poll_every` choices, in minutes (1–60 in the schema).
+  /// How often a GitHub or tracker wake is polled, in minutes (1–60).
   const POLL_PRESETS = [1, 2, 5, 10, 15, 30, 60];
+  const POLLED_KINDS = ["github", "github-notifications", "tracker"];
+  /// Calls a keeper keeps; 0 = the shared `keepers.keep_calls` (50–1000).
+  const KEEP_PRESETS = [0, 50, 100, 200, 500, 1000];
   /// When an idle keeper is stashed, in the overview's words.
   function keeperSleepWords(settings) {
     if (!settings.sleepAfter) return "never stashed";
@@ -92,9 +95,9 @@
     { id: "every", label: "Every…", detail: "Fires again that long after its last call." },
     { id: "signal", label: "When clash sees…", detail: "Fires when something changes on your workflow items, or a session errors. What happened is added to the call." },
     { id: "hook", label: "When a session…", detail: "Fires when another Claude Code session does this — at most once per session every 5 minutes." },
-    { id: "github", label: "On a GitHub comment", outside: true, detail: "Fires when someone comments `/keeper <its id> …` on an issue or PR of these repositories. The answer is posted under that comment." },
-    { id: "github-notifications", label: "On a GitHub notification", outside: true, detail: "Reads your GitHub notifications through gh (every 5 minutes unless Settings › Keepers says otherwise) and fires for each new or updated one of the reasons and repositories you pick. Nothing is marked read; the answer goes where its answers go." },
-    { id: "tracker", label: "On a tracker label", outside: true, detail: "Fires when a ticket gets this label. The answer is posted on the ticket." },
+    { id: "github", label: "On a GitHub comment", outside: true, detail: "Fires when someone comments `/keeper <its id> …` on an issue or PR of these repositories — clash looks as often as you pick. The answer is posted under that comment." },
+    { id: "github-notifications", label: "On a GitHub notification", outside: true, detail: "Reads your GitHub notifications through gh, as often as you pick, and fires for each new or updated one of the reasons and repositories you pick. Nothing is marked read; the answer goes where its answers go." },
+    { id: "tracker", label: "On a tracker label", outside: true, detail: "Fires when a ticket gets this label — clash looks as often as you pick. The answer is posted on the ticket." },
     { id: "slack", label: "Check Slack every…", outside: true, detail: "Every so often it reads Slack with its own Slack tools: what the GitHub, Linear or Jira apps sent you (read only, never answered), and messages meant for it in these channels, answered in their threads." },
     { id: "webhook", label: "On a webhook", outside: true, detail: "Fires when another service sends it a signed request. Its address and secret are on its page once saved." },
   ];
@@ -672,6 +675,7 @@
       channels: on.kind === "slack" ? list(on.channels) : "",
       apps: on.kind === "slack" ? [...(on.apps || [])] : [],
       every: on.kind === "slack" && on.every ? on.every : 30,
+      poll: POLLED_KINDS.includes(on.kind) && on.every ? on.every : 5,
       tracker: on.kind === "tracker" ? on.tracker || "linear" : "linear",
       label: on.kind === "tracker" ? on.label || "" : "keeper",
       event: on.kind === "hook" ? on.event || "stop" : "stop",
@@ -744,6 +748,7 @@
     if (form.propose) extras.push("may suggest draft workflow items");
     if (form.mayStart) extras.push("may start sessions");
     if (form.mayReview) extras.push("posts pull-request reviews itself");
+    if (form.mayClean) extras.push("deletes what its steps name to free disk space");
     const name = String(form.name || "").trim() || "It";
     return `${name} wakes ${when}, runs on ${agentLabel || "its agent"}${level ? ` (${level.label})` : ""}, and ${answers}${extras.length ? `; it ${extras.join(" and ")}` : ""}.`;
   }
@@ -751,6 +756,7 @@
   /// A draft back into the wake the backend stores, or `{ error }`.
   function wakeFromDraft(d) {
     let on;
+    const poll = Math.min(60, Math.max(1, Math.round(Number(d.poll)) || 5));
     if (d.kind === "every") {
       const minutes = Number(d.minutes);
       if (!Number.isInteger(minutes) || minutes < 5 || minutes > 1440) return { error: "Pick an interval" };
@@ -769,17 +775,17 @@
       if (!repos.length) return { error: "Name at least one repository (owner/repo)" };
       const bad = repos.find((r) => !/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(r));
       if (bad) return { error: `'${bad}' is not owner/repo` };
-      on = { kind: "github", repos, from: split(d.from) };
+      on = { kind: "github", repos, from: split(d.from), every: poll };
     } else if (d.kind === "github-notifications") {
       const repos = split(d.repos);
       const bad = repos.find((r) => !/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(r));
       if (bad) return { error: `'${bad}' is not owner/repo` };
       const reasons = KEEPER_NOTIFICATION_REASONS.map((r) => r.id).filter((id) => (d.reasons || []).includes(id));
-      on = { kind: "github-notifications", reasons, repos };
+      on = { kind: "github-notifications", reasons, repos, every: poll };
     } else if (d.kind === "tracker") {
       const label = (d.label || "").trim();
       if (!label || label.includes('"')) return { error: "A tracker wake needs a label (no quotes)" };
-      on = { kind: "tracker", tracker: d.tracker === "jira" ? "jira" : "linear", label };
+      on = { kind: "tracker", tracker: d.tracker === "jira" ? "jira" : "linear", label, every: poll };
     } else if (d.kind === "slack") {
       const channels = split(d.channels);
       const apps = KEEPER_SLACK_APPS.map((a) => a.id).filter((id) => (d.apps || []).includes(id));
@@ -1001,6 +1007,7 @@
       text: k.mayReview ? "posts PR reviews · approves or requests changes" : "posts no PR review",
       on: !!k.mayReview,
     });
+    if (k.mayClean) outputs.push({ id: "clean", glyph: "⌫", text: "frees disk space · deletes what its steps name", on: true });
     outputs.push({ id: "notebook", glyph: "▤", text: "keeps notes in its notebook", on: true });
     return { triggers, outputs };
   }
@@ -1107,6 +1114,7 @@
     { id: "blank", name: "", label: "Blank", detail: "No wakes — call it yourself.", autonomy: null, wakes: [] },
     {
       id: "morning",
+      group: "reports",
       skillHints: ["brief", "digest", "standup", "morning"],
       name: "Morning brief",
       label: "Morning brief",
@@ -1122,6 +1130,7 @@
     },
     {
       id: "ci",
+      group: "prs",
       skillHints: ["\\bci\\b", "build", "pipeline", "flak"],
       name: "CI watcher",
       label: "CI watcher",
@@ -1135,6 +1144,7 @@
     },
     {
       id: "handback",
+      group: "clash",
       name: "Hand-back reader",
       label: "Hand-back reader",
       detail: "When an agent hands an item back: what to check before deciding.",
@@ -1149,6 +1159,7 @@
     },
     {
       id: "pr-helper",
+      group: "prs",
       name: "PR helper",
       label: "PR helper",
       detail: "Answers `/keeper pr-helper …` comments on your repositories.",
@@ -1162,6 +1173,7 @@
     },
     {
       id: "triage",
+      group: "asks",
       skillHints: ["triage", "analy[sz]e-ticket", "investigat"],
       name: "Triage",
       label: "Ticket triage",
@@ -1176,6 +1188,7 @@
     },
     {
       id: "reviewer",
+      group: "prs",
       name: "Reviewer on call",
       label: "Reviewer on call",
       detail: "Any session asks it for a second look (`clash keeper call`): it runs clash-pr-review and answers the caller.",
@@ -1187,6 +1200,7 @@
     },
     {
       id: "unsticker",
+      group: "clash",
       skillHints: ["debug"],
       name: "Unsticker",
       label: "Unsticker",
@@ -1203,6 +1217,7 @@
     },
     {
       id: "review-requests",
+      group: "prs",
       name: "Review requests",
       label: "Review requests",
       detail: "Someone asks for your review (GitHub's notifications, or the GitHub or Linear app on Slack) → a clash-pr-review session reviews the PR and posts its verdict itself; deep when the change is large or risky. Nothing to install.",
@@ -1221,6 +1236,7 @@
     },
     {
       id: "asked-of-me",
+      group: "asks",
       name: "Asked of me",
       label: "Asked of me",
       detail: "Someone mentions or assigns you on GitHub, or the GitHub, Linear or Jira app pings you on Slack: who wants what, with a draft answer. Posts nothing.",
@@ -1234,6 +1250,7 @@
     },
     {
       id: "my-prs",
+      group: "prs",
       skillHints: ["my-prs", "pr-status"],
       name: "My PRs",
       label: "My PRs",
@@ -1249,6 +1266,7 @@
     },
     {
       id: "weekly",
+      group: "reports",
       skillHints: ["recap", "weekly", "standup"],
       name: "Weekly recap",
       label: "Weekly recap",
@@ -1264,6 +1282,7 @@
     },
     {
       id: "deps",
+      group: "prs",
       skillHints: ["dependenc", "renovate", "dependabot", "upgrade", "bump"],
       name: "Dependency PRs",
       label: "Dependency PRs",
@@ -1279,6 +1298,7 @@
     },
     {
       id: "shipped",
+      group: "reports",
       skillHints: ["release", "ship"],
       name: "Shipped?",
       label: "Merged → shipped",
@@ -1294,6 +1314,7 @@
     },
     {
       id: "answer-threads",
+      group: "prs",
       name: "Answer threads",
       label: "Answer review threads",
       detail: "Someone reviews or comments on a PR of yours (GitHub's notifications, or the GitHub app on Slack; a sweep on weekdays at 10:30) → a clash-pr-review session answers every thread in place, fixing what is right to fix.",
@@ -1313,6 +1334,30 @@
         { on: { kind: "webhook" }, enabled: false, prompt: "A GitHub webhook event is below." },
       ],
     },
+    {
+      id: "disk",
+      group: "machine",
+      skillHints: ["disk", "clean", "prune", "space"],
+      name: "Release disk space",
+      label: "Release disk space",
+      detail: "Mondays at 09:30: removes worktrees nothing uses, build output of repositories you have not touched lately, and Docker leftovers — then says what it freed and what it kept.",
+      autonomy: "auto",
+      mayClean: true,
+      about: "Frees disk space under my working folder: unused worktrees, stale build output, Docker leftovers.",
+      job: "Measure first (`df -h .`), and again at the end.\n1. **Worktrees.** Run `\"$CLASH_BIN\" worktrees clean` to see what it would remove, then again with `--yes`. It removes only worktrees that are clean, pushed and owned by no open workflow item or running session. Then `git worktree prune` in each repository.\n2. **Build output.** In each repository not modified for 14 days (`git log -1 --format=%cr`, no uncommitted change): use the tool's own cleaner where there is one (`cargo clean`, `go clean -cache`); otherwise delete only these folders when git ignores them (`git check-ignore -q <dir>`): `target`, `node_modules`, `dist`, `build`, `.next`, `.turbo`, `coverage`. Skip a repository a session is running in.\n3. **Docker**, when it is running: `docker system df`, then `docker container prune -f`, `docker image prune -f`, `docker builder prune -f --filter until=168h`, `docker network prune -f`. Never a volume, never `--volumes`, never `-a` on images.\n4. **Package caches**, only below 10% free: `npm cache clean --force`, `pnpm store prune`, `brew cleanup`.\n5. Note in your notebook what you removed and the space before and after.\n6. Report one result per kind of thing removed with the space it freed, and as `attention` what is large but not yours to delete: Docker volumes, a worktree with uncommitted or unpushed work, anything over 5 GB you did not recognise (`du -sh`).\n\nNever delete source files, anything git tracks, anything outside my working folder, or anything with uncommitted or unpushed work.",
+      wakes: [
+        { on: { kind: "daily", at: "09:30", days: ["mon"] }, prompt: "Free disk space, as your charter says." },
+      ],
+    },
+  ];
+
+  /// The picker's sections, in order; a template names one as `group`.
+  const TEMPLATE_GROUPS = [
+    { id: "prs", label: "Pull requests and CI" },
+    { id: "asks", label: "Tickets and requests" },
+    { id: "clash", label: "Workflow items and sessions" },
+    { id: "reports", label: "Reports" },
+    { id: "machine", label: "This machine" },
   ];
 
   const PROVIDER_NAMES = { openrouter: "OpenRouter", anthropic: "Anthropic", openai: "OpenAI", "amazon-bedrock": "Amazon Bedrock", "bedrock-mantle": "Bedrock Mantle", google: "Google", nous: "Nous" };
@@ -1348,16 +1393,39 @@
   }
 
   /// The new-keeper picker's cards: one per template, its glyph from its first wake.
+  /// A card per preset; Blank is the picker's "Manual", not a card.
   function keeperTemplateCards() {
-    return KEEPER_TEMPLATES.map((t) => {
+    return KEEPER_TEMPLATES.filter((t) => t.id !== "blank").map((t) => {
       const kind = (t.wakes[0] && t.wakes[0].on && t.wakes[0].on.kind) || "";
       const level = KEEPER_AUTONOMY.find((a) => a.id === t.autonomy);
-      return { id: t.id, label: t.label, detail: t.detail, glyph: KIND_GLYPH[kind] || ((t.accepts || []).length ? "⇄" : "○"), autonomy: level ? level.label : "" };
+      return { id: t.id, group: t.group, label: t.label, detail: t.detail, glyph: KIND_GLYPH[kind] || ((t.accepts || []).length ? "⇄" : "○"), autonomy: level ? level.label : "" };
     });
+  }
+
+  /// The new-keeper picker: the presets holding every word of `query`, in
+  /// their sections; an empty section is left out.
+  function keeperTemplatePicker(query) {
+    const words = String(query || "").toLowerCase().split(/\s+/).filter(Boolean);
+    const cards = keeperTemplateCards().filter((c) => {
+      const hay = `${c.label} ${c.detail}`.toLowerCase();
+      return words.every((w) => hay.includes(w));
+    });
+    return TEMPLATE_GROUPS.map((g) => ({ ...g, cards: cards.filter((c) => c.group === g.id) })).filter((g) => g.cards.length);
+  }
+
+  /// What an assisted keeper's session is first told: the clash-automate
+  /// skill designs it with the human and proposes it.
+  function assistedKeeperPrompt(want) {
+    const what = String(want || "").trim();
+    return `Use the clash-automate skill to design a keeper with me and propose it with \`clash keeper propose\`.${what ? ` What I want it to do: ${what}` : " Start by asking me what it should do."}`;
   }
 
   const api = {
     keeperTemplateCards,
+    keeperTemplatePicker,
+    assistedKeeperPrompt,
+    TEMPLATE_GROUPS,
+    KEEP_PRESETS,
     keeperModelGroups,
     DAY_PRESETS,
     dayPresetOf,

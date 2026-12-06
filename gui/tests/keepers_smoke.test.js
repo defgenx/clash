@@ -236,13 +236,13 @@ test("a keeper's page renders its hero, wiring, timeline, calls, files and propo
   sb.renderKeeperTab(root, "ci");
   let t = texts(root);
   for (const want of [...HERO, "CALLS AND WHAT THEY DID"]) assert.ok(t.includes(want), want);
-  for (const not of ["WAKES IT", "Notebook"]) assert.ok(!t.includes(not), `${not} is on another tab`);
+  for (const not of ["WAKES IT", "NOTEBOOK"]) assert.ok(!t.includes(not), `${not} is on another tab`);
   t = tab("Setup");
   for (const want of [...HERO, ...SETUP]) assert.ok(t.includes(want), want);
   assert.ok(!t.includes("CALLS AND WHAT THEY DID"));
   assert.ok(t.some((x) => x.startsWith("suggests work · 1 draft")));
   t = tab("Charter & notebook");
-  for (const want of [...HERO, "Charter", "Notebook"]) assert.ok(t.includes(want), want);
+  for (const want of [...HERO, "CHARTER", "NOTEBOOK"]) assert.ok(t.includes(want), want);
   assert.ok(calls.some(([c, a]) => c === "read_keeper_file" && a.file === "charter.md"), "the charter is read inline");
   const off = stubEl();
   const offSb = sandboxFor([view], [], { webhooks: false });

@@ -97,13 +97,17 @@ test("templates are valid wakes once their blanks are filled", () => {
 
 test("outside wakes round-trip and refuse what the backend refuses", () => {
   for (const w of [
-    { id: "w1", on: { kind: "github", repos: ["o/r", "o/s"], from: ["ana"] }, prompt: "", enabled: true },
-    { id: "w2", on: { kind: "tracker", tracker: "jira", label: "keeper" }, prompt: "triage", enabled: true },
+    { id: "w1", on: { kind: "github", repos: ["o/r", "o/s"], from: ["ana"], every: 10 }, prompt: "", enabled: true },
+    { id: "w2", on: { kind: "tracker", tracker: "jira", label: "keeper", every: 5 }, prompt: "triage", enabled: true },
     { id: "w3", on: { kind: "slack", channels: ["team-ci"], from: ["ana"], every: 30 }, prompt: "", enabled: true },
     { id: "w4", on: { kind: "webhook" }, prompt: "", enabled: false },
     { id: "w5", on: { kind: "signal", signal: "ci-failing", project: "", item: "api/auth" }, prompt: "", enabled: true },
   ])
     assert.deepEqual(k.wakeFromDraft(k.wakeDraft(w)).wake, { skill: "", ...w });
+  // A polled wake that names no interval looks every 5 minutes, never past an hour.
+  const polled = (on, poll) => k.wakeFromDraft({ ...k.wakeDraft({ on }), ...(poll ? { poll } : {}) }).wake.on.every;
+  assert.equal(polled({ kind: "tracker", tracker: "linear", label: "x" }), 5);
+  assert.equal(polled({ kind: "github-notifications", reasons: [], repos: [] }, 600), 60);
   const bad = (d) => k.wakeFromDraft({ ...k.wakeDraft(null), ...d }).error;
   assert.ok(bad({ kind: "github", repos: "" }));
   assert.ok(bad({ kind: "github", repos: "not-a-repo" }));
@@ -135,7 +139,7 @@ test("a notifications wake keeps its reasons and repositories", () => {
   assert.equal(k.draftWords(d), "on a GitHub notification (mentioned, state changed)");
   assert.equal(k.draftWords({ ...d, reasons: [] }), "on any GitHub notification");
   const out = k.wakeFromDraft({ ...d, reasons: ["state_change", "nope", "mention"], repos: "" });
-  assert.deepEqual(out.wake.on, { kind: "github-notifications", reasons: ["mention", "state_change"], repos: [] });
+  assert.deepEqual(out.wake.on, { kind: "github-notifications", reasons: ["mention", "state_change"], repos: [], every: 5 });
   assert.ok(k.wakeFromDraft({ ...d, repos: "not a repo" }).error);
   // A fresh draft of another kind starts on the common asks.
   assert.deepEqual(k.wakeDraft({ on: { kind: "every", minutes: 30 } }).reasons, ["review_requested", "mention"]);
@@ -336,10 +340,17 @@ test("reply destinations are only the ones that would work", () => {
 
 test("the template picker has a card per template, glyph from its first wake", () => {
   const cards = k.keeperTemplateCards();
-  assert.equal(cards.length, k.KEEPER_TEMPLATES.length);
+  assert.equal(cards.length, k.KEEPER_TEMPLATES.length - 1, "Blank is the picker's Manual, not a card");
   const by = Object.fromEntries(cards.map((c) => [c.id, c]));
-  assert.equal(by.blank.glyph, "○");
-  assert.equal(by.blank.autonomy, "");
+  assert.equal(by.blank, undefined);
+  // Every preset sits in exactly one section of the picker.
+  const groups = k.keeperTemplatePicker("");
+  assert.deepEqual(groups.map((g) => g.id), k.TEMPLATE_GROUPS.map((g) => g.id));
+  assert.equal(groups.reduce((n, g) => n + g.cards.length, 0), cards.length);
+  assert.deepEqual(k.keeperTemplatePicker("disk docker").map((g) => g.cards.map((c) => c.id)), [["disk"]]);
+  assert.deepEqual(k.keeperTemplatePicker("no such preset"), []);
+  assert.ok(k.assistedKeeperPrompt(" watch CI ").endsWith("What I want it to do: watch CI"));
+  assert.ok(k.assistedKeeperPrompt("").includes("asking me what it should do"));
   assert.equal(by.morning.glyph, "⏰");
   assert.equal(by.morning.autonomy, "Look only");
   assert.equal(by.unsticker.glyph, "⚡");
@@ -362,7 +373,7 @@ test("the browser build publishes what app.js reads", () => {
   vm.runInNewContext(code, { window });
   const app = fs.readFileSync(path.join(__dirname, "../dist/app.js"), "utf8");
   // A rename here fails at click time, not at boot: pin every name app.js reads.
-  for (const name of ["keeperCard", "wakeDraft", "wakeFromDraft", "KEEPER_TEMPLATES", "KEEPER_SIGNALS", "KEEPER_AUTONOMY", "KEEPER_DAYS", "KEEPER_KINDS", "ITEM_SIGNALS", "EVERY_PRESETS", "SLACK_PRESETS", "DAILY_LIMITS", "SLEEP_PRESETS", "minutesLabel", "autonomyOf", "keeperOrb", "timelineLanes", "nextWake", "keeperWiring", "keeperProposals", "usage", "keeperSidebarLine", "keepersNeedingYouCount", "keeperReportChoices", "itemKeeperLines", "KEEPER_HOOK_EVENTS", "HOOK_TOOLS", "KEEPER_ACCEPTS", "KEEPER_TELL", "STARTS_PRESETS", "keeperStartedRows", "startedByKeeper", "keeperTemplateCards", "keeperModelGroups", "DAY_PRESETS", "dayPresetOf", "timeGrid", "withTime"]) {
+  for (const name of ["keeperCard", "wakeDraft", "wakeFromDraft", "KEEPER_TEMPLATES", "KEEPER_SIGNALS", "KEEPER_AUTONOMY", "KEEPER_DAYS", "KEEPER_KINDS", "ITEM_SIGNALS", "EVERY_PRESETS", "SLACK_PRESETS", "DAILY_LIMITS", "SLEEP_PRESETS", "minutesLabel", "autonomyOf", "keeperOrb", "timelineLanes", "nextWake", "keeperWiring", "keeperProposals", "usage", "keeperSidebarLine", "keepersNeedingYouCount", "keeperReportChoices", "itemKeeperLines", "KEEPER_HOOK_EVENTS", "HOOK_TOOLS", "KEEPER_ACCEPTS", "KEEPER_TELL", "STARTS_PRESETS", "keeperStartedRows", "startedByKeeper", "keeperTemplatePicker", "assistedKeeperPrompt", "KEEP_PRESETS", "POLL_PRESETS", "keeperModelGroups", "DAY_PRESETS", "dayPresetOf", "timeGrid", "withTime"]) {
     assert.ok(app.includes(name), `${name} is read by app.js`);
     assert.notEqual(window[name], undefined, `${name} is published`);
   }

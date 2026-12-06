@@ -300,7 +300,8 @@ pub struct KeeperDriver {
     /// Keeper id → when its session was last started.
     woken_at: HashMap<String, i64>,
     last_schedule: i64,
-    last_poll: i64,
+    /// `<keeper>/<wake>` → when that wake was last polled.
+    last_poll: HashMap<String, i64>,
     owner_logged: bool,
     notify: Notify,
 }
@@ -312,7 +313,7 @@ impl KeeperDriver {
             idle_since: HashMap::new(),
             woken_at: HashMap::new(),
             last_schedule: 0,
-            last_poll: 0,
+            last_poll: HashMap::new(),
             owner_logged: false,
             notify,
         }
@@ -380,7 +381,12 @@ impl KeeperDriver {
         }
 
         for k in &keepers {
-            let calls = store::load_calls(&root, &k.id);
+            let keep = rules::keep_calls(k, cfg.keepers.keep_calls);
+            let mut calls = store::load_calls(&root, &k.id);
+            if calls.len() > keep {
+                let _ = store::update_calls(&root, &k.id, |c| rules::trim_calls(c, keep));
+                rules::trim_calls(&mut calls, keep);
+            }
             let row = keeper_row(sessions, &k.id);
             if let Some(call) = rules::next_pending(&calls).cloned() {
                 match row {
@@ -471,37 +477,44 @@ impl KeeperDriver {
 
     /// Start the GitHub, notifications and tracker polls when they are due and none is
     /// running. They run on the blocking pool and report through `notify`.
+    /// Poll every outside wake whose own interval has passed.
     fn maybe_poll(&mut self, cfg: &Config, keepers: &[Keeper], now: i64) {
-        let wanted: Vec<Keeper> = keepers
-            .iter()
-            .filter(|k| {
-                k.wakes.iter().any(|w| {
-                    w.enabled
-                        && matches!(
-                            w.on,
-                            WakeOn::Github { .. }
-                                | WakeOn::GithubNotifications { .. }
-                                | WakeOn::Tracker { .. }
-                        )
-                })
-            })
-            .cloned()
-            .collect();
-        let every = i64::from(cfg.keepers.poll_every.max(1)) * 60_000;
-        if wanted.is_empty() || now - self.last_poll < every {
+        let key = |k: &Keeper, w: &Wake| format!("{}/{}", k.id, w.id);
+        let mut due: Vec<(Keeper, Vec<String>)> = Vec::new();
+        let mut live = Vec::new();
+        for k in keepers {
+            let mut ids = Vec::new();
+            for w in k.wakes.iter().filter(|w| w.enabled) {
+                let Some(every) = rules::poll_every(&w.on) else {
+                    continue;
+                };
+                let key = key(k, w);
+                let last = self.last_poll.get(&key).copied().unwrap_or(0);
+                if now - last >= i64::from(every) * 60_000 {
+                    ids.push(w.id.clone());
+                }
+                live.push(key);
+            }
+            if !ids.is_empty() {
+                due.push((k.clone(), ids));
+            }
+        }
+        self.last_poll.retain(|k, _| live.contains(k));
+        if due.is_empty() || POLLING.swap(true, Ordering::SeqCst) {
             return;
         }
-        self.last_poll = now;
-        if POLLING.swap(true, Ordering::SeqCst) {
-            return;
+        for (k, ids) in &due {
+            for id in ids {
+                self.last_poll.insert(format!("{}/{id}", k.id), now);
+            }
         }
         let cfg = cfg.clone();
         let notify = self.notify.clone();
         tokio::task::spawn_blocking(move || {
             let root = store::root();
             let mut any = false;
-            for k in &wanted {
-                any |= poll_keeper(&root, k, &cfg, now_ms());
+            for (k, ids) in &due {
+                any |= poll_keeper(&root, k, ids, &cfg, now_ms());
             }
             POLLING.store(false, Ordering::SeqCst);
             if any {
@@ -706,7 +719,7 @@ async fn drain_outbox<H: KeeperHost>(
         start_one(host, k, root, entry, now).await;
         any = true;
     }
-    store::prune_reports(root, &k.id);
+    store::prune_reports(root, &k.id, rules::keep_calls(k, cfg.keepers.keep_calls));
     let out = store::outbox(root, &k.id);
     for dir in ["items", "tell", "start"] {
         store::expire_refusals(&out.join(dir), now, bus::REFUSED_TTL_MS);
@@ -914,22 +927,23 @@ fn file_proposal<H: KeeperHost>(
 
 /// Blocking: one keeper's outside polls. Paused keepers poll too — their
 /// requests are recorded as skipped, and nothing old fires on resume.
-fn poll_keeper(root: &Path, k: &Keeper, cfg: &Config, now: i64) -> bool {
+/// Poll `k`'s wakes `due` (wake ids).
+fn poll_keeper(root: &Path, k: &Keeper, due: &[String], cfg: &Config, now: i64) -> bool {
     let mut raised = false;
     let limit = cfg.keepers.daily_calls;
-    for w in k.wakes.iter().filter(|w| w.enabled) {
+    for w in k.wakes.iter().filter(|w| w.enabled && due.contains(&w.id)) {
         match &w.on {
-            WakeOn::Github { repos, from } => {
+            WakeOn::Github { repos, from, .. } => {
                 for repo in repos {
                     for review in [false, true] {
                         raised |= poll_github(root, k, w, repo, from, review, limit, now);
                     }
                 }
             }
-            WakeOn::GithubNotifications { reasons, repos } => {
+            WakeOn::GithubNotifications { reasons, repos, .. } => {
                 raised |= poll_notifications(root, k, w, reasons, repos, limit, now);
             }
-            WakeOn::Tracker { tracker, label } => {
+            WakeOn::Tracker { tracker, label, .. } => {
                 raised |= poll_tracker(root, k, w, tracker, label, cfg, limit, now);
             }
             _ => {}
@@ -1844,6 +1858,7 @@ mod tests {
                 on: WakeOn::Github {
                     repos: vec!["o/r".into()],
                     from: vec![],
+                    every: 0,
                 },
                 ..Default::default()
             }],

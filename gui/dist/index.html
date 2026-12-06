@@ -68,13 +68,8 @@
       <div class="section-resizer hidden" id="wf-resizer" title="Drag to resize"></div>
       <div id="wf-section">
         <div class="section-label collapsible" id="wf-toggle">WORKFLOWS <span id="wf-caret">▸</span><span id="wf-badge" class="wf-badge hidden"></span>
-          <button id="wf-select-btn" class="icon-btn mini" title="Select items to delete several at once (or ⌘-click / ⇧-click a row)">☑</button>
-          <button id="wf-board-btn" class="icon-btn mini" title="Open workflow board">⊞</button>
-          <button id="wf-clean-btn" class="icon-btn mini" title="Clean up worktrees… — remove every git worktree in the workspace that is clean, pushed and unused (branches stay)">⌫</button>
-          <button id="wf-prs-btn" class="icon-btn mini" title="PR dashboard — every workflow item with a pull request, across all projects">⇄</button>
-          <button id="wf-explain-pr-btn" class="icon-btn mini" title="Explain a PR… — paste any pull request URL; clash checks it out and explains what it does">◫</button>
-          <button id="wf-skills-btn" class="icon-btn mini" title="Skills — view the agent skills clash ships"></button>
-          <button id="refresh-wf-btn" class="icon-btn mini" title="Refresh workflows"></button>
+          <button id="wf-board-btn" class="icon-btn mini" title="Board and pull requests — every item by stage, and its PRs">⊞</button>
+          <button id="wf-more-btn" class="icon-btn mini" title="More — pull requests, explain a PR, select items, clean up worktrees, skills, refresh">⋯</button>
           <button id="new-wf-btn" class="icon-btn mini" title="New workflow item">+</button>
         </div>
         <div id="wf-list" class="hidden"></div>
@@ -91,7 +86,7 @@
       <div id="teams-section" class="layout-off">
         <div class="section-label collapsible" id="teams-toggle">TEAMS <span id="teams-caret">▸</span><span id="teams-badge" class="wf-badge hidden"></span>
           <button id="teams-overview-btn" class="icon-btn mini" title="All teams — presets, templates and the agent teams switch">⊞</button>
-          <button id="new-team-btn" class="icon-btn mini" title="Start a team…">+</button>
+          <button id="new-team-btn" class="icon-btn mini" title="New team…">+</button>
         </div>
         <div id="teams-list" class="hidden"></div>
       </div>
@@ -641,8 +636,8 @@
                   <select id="set-keepers-sleep"></select>
                 </label>
                 <label class="setting-check" data-key="keepers.workspace"><span class="setting-label">Keep their sessions in a Keepers workspace</span><span class="setting-hint">A keeper's session and the sessions it starts live in a workspace named Keepers, made when the first one appears. Off: they join the workspace you open them in. One you move stays where you put it.</span><input id="set-keepers-workspace" type="checkbox" /></label>
-                <label class="setting-row inline" data-key="keepers.poll_every"><span class="setting-label">Check GitHub and trackers every</span><span class="setting-hint">How often clash polls GitHub comments, your GitHub notifications and tracker labels for the keepers that wake on them. Each poll is an API call or two per wake, counted against your account's hourly limit.</span>
-                  <select id="set-keepers-poll"></select>
+                <label class="setting-row inline" data-key="keepers.keep_calls"><span class="setting-label">Calls kept per keeper</span><span class="setting-hint">How far back a keeper's page goes: older calls, with what each did, are dropped, oldest first. A keeper can keep its own number (its editor, under When it wakes).</span>
+                  <select id="set-keepers-keep"></select>
                 </label>
                 <label class="setting-row inline" data-key="keepers.page_size"><span class="setting-label">Rows per page on a keeper's page</span><span class="setting-hint">How many calls, and how many sessions it started, a keeper's page lists at a time. Older ones are a page further.</span>
                   <select id="set-keepers-page"></select>

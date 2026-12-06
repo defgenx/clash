@@ -47,7 +47,9 @@ Ask what you do not know — in one round, with your recommendation for each:
 - **What it may do to other sessions**: be called by them (`accepts`), type
   into them (`tell`), start sessions for one job each (`mayStart`,
   `startsPerDay`), post pull-request reviews — line comments and a verdict,
-  itself and from the sessions it starts (`mayReview`). Each is off unless the
+  itself and from the sessions it starts (`mayReview`), delete files to free
+  disk space — build output, caches, unused worktrees, Docker leftovers named
+  in its steps (`mayClean`). Each is off unless the
   job needs it. A job the keeper is meant to finish on its own (review PRs,
   answer threads) needs Auto and the abilities to finish it; one where the
   human acts (release monitoring, triage) runs at Auto too, so it is ready on
@@ -140,9 +142,11 @@ charter and keep each wake's `prompt` to one line saying what happened:
   "mayStart": true,
   "startsPerDay": 4,
   "mayReview": true,
+  "mayClean": false,
   "propose": false,
   "skill": "",
   "dailyCalls": 0,
+  "keepCalls": 0,
   "charter": "# Review requests\n\nI start reviews of pull requests that ask for my own review…",
   "why": "You asked to stop missing review requests; this sweeps them every 30 minutes."
 }
@@ -156,9 +160,9 @@ charter and keep each wake's `prompt` to one line saying what happened:
 | `every` | `minutes` | every N minutes, counted from its last call |
 | `daily` | `at` (`HH:MM`), `days` (`mon`…`sun`; empty = every day) | at that time |
 | `signal` | `signal`: `handback` · `ci-failing` · `new-threads` · `new-decisions` · `session-errored`; optional `project`, `item` | when clash sees it |
-| `github` | `repos` (`owner/repo`), `from` (logins; empty = the human) | a `/keeper <id>` comment there |
-| `github-notifications` | `reasons` (`review_requested`, `mention`, `assign`…; empty = any), `repos` (empty = any) | a new or updated thread in the human's GitHub notifications (read only) |
-| `tracker` | `tracker` (`linear` or `jira`), `label` | an issue newly carrying the label |
+| `github` | `repos` (`owner/repo`), `from` (logins; empty = the human), `every` (minutes between polls, 1–60; 5 when left out) | a `/keeper <id>` comment there |
+| `github-notifications` | `reasons` (`review_requested`, `mention`, `assign`…; empty = any), `repos` (empty = any), `every` as for `github` | a new or updated thread in the human's GitHub notifications (read only) |
+| `tracker` | `tracker` (`linear` or `jira`), `label`, `every` as for `github` | an issue newly carrying the label |
 | `slack` | `channels`, `from`, `every` (minutes), `apps` (`github`, `linear`, `jira`) | it checks Slack with its own tools: what those apps sent the human (read only, never answered), and messages for it in `channels` |
 | `hook` | `event` (`stop` · `tool-failed` · `permission` · `session-end` · `session-start`), `cwd`, `tool` | a Claude Code event in another session |
 | `webhook` | — | a signed request to clash's remote server; only while the human has turned on `keepers.webhooks`, and the sender must be set up to call it. Prefer a polled kind above: `github-notifications` and a `slack` wake with `apps` hear review requests, mentions and assignments with nothing installed |

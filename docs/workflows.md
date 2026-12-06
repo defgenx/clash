@@ -1332,7 +1332,7 @@ template is dropped). The migration runs on load and on the next save.
 ### Worktree cleanup
 
 One check decides whether a git worktree can go, for three callers: an item
-reaching `done`, the ⌫ *Clean up worktrees…* action, and `clash worktrees
+reaching `done`, the *Clean up worktrees…* action (WORKFLOWS header → ⋯), and `clash worktrees
 clean`. The verdict is the pure `application::worktree_cleanup::verdict`; the
 IO (`infrastructure::worktree_cleanup`) asks git, waits for every child, and
 runs on the blocking pool in the GUI.
@@ -2538,7 +2538,7 @@ another harness's tools. Adding a token is one `TOKENS` row; adding a harness
 is an `AgentKind` variant, a column in `TOKENS` and its folder in the
 installers' callers.
 
-The ☰ Skills tab (`list_skills` / `get_skill`; model `gui/dist/skills-view.js`)
+The ☰ Skills tab (WORKFLOWS header → ⋯ → *Skills*; `list_skills` / `get_skill`; model `gui/dist/skills-view.js`)
 lists one row per skill name with a chip per installed harness — ✓ current,
 ✎ hand-edited, ⚠ outdated, — not installed — and its viewer switches between
 the harnesses' copies, lists the passages written for the selected harness

@@ -540,6 +540,16 @@ It is safe to leave running:
 - the queue is in memory for that clash instance;
 - every delivery is announced by a toast.
 
+## The WORKFLOWS header
+
+Three buttons: **⊞** opens the board, **⋯** a menu, **+** a new item. The
+menu holds *Pull requests* (the PR dashboard), *Explain a PR…*, *Select
+items…* (tick several to delete them), *Clean up worktrees…*, *Skills* and
+*Refresh*. The board and the PR dashboard are two views of the same items, so
+each carries a **Board | Pull requests** switch at the top that opens the
+other. In the Rail layouts the Workflows icon's right-click offers the same
+menu. Everything else is in [workflows-guide.md](workflows-guide.md).
+
 ## Keepers
 
 Keepers live in the sidebar's **KEEPERS** section, beside WORKFLOWS: sessions
@@ -550,7 +560,7 @@ its second line what it is doing right now, what its last run did (`reviewed
 3 PRs · 1 needs you`), or what comes next, with a count of the results that
 wait for you; the badge counts keepers, or
 those waiting for you when any are, and a right-click offers call, open session, pause, edit and
-remove. **＋** makes a keeper (from blank or a starting point); **⊞** opens the
+remove. **＋** makes a keeper (*Assisted*: say what you want and an agent designs it with you; *Manual*: an empty editor; or a preset); **⊞** opens the
 overview, a tile per keeper. The on/off switch, the daily call limit and the
 idle sleep are in *Settings → Keepers*, which the overview's **Settings…**
 (**Turn on…** while keepers are off) opens.
@@ -569,7 +579,7 @@ for, how it stands, and the call that started it), both a page at a time
 (`keepers.page_size`). **Setup**: its **wiring** (what wakes it → the keeper
 → where its work goes, each wake with a switch and an edit button), the next
 24 hours as one lane per wake, and the workflow items it proposed.
-**Charter & notebook**: both, edited in place. A keeper with a webhook wake has **Copy address** / **Copy secret**
+**Charter & notebook**: the two files side by side, edited in place, the charter saying whether it still follows the keeper's settings. A keeper with a webhook wake has **Copy address** / **Copy secret**
 / **Rotate**. The editor opens on one sentence saying what the keeper will do,
 kept current as you change it, and offers only values that work for the
 chosen agent: installed agents, the models clash knows for it, clash's
@@ -595,7 +605,7 @@ waits on you) with its teammates under it, then the presets with their roles'
 colours and an *Update* chip when their role files are behind. A team's row
 opens its team tab (right-click: the lead's terminal), a preset's row starts
 it (right-click: *Edit…*, *Install / Update roles*, *Delete preset…*), **+**
-starts a team and **⊞** opens the **⚇ Teams** page. The header's badge counts
+makes a new team preset and **⊞** opens the **⚇ Teams** page. The header's badge counts
 what waits on you, else the running teams; the rail's icon counts what waits.
 
 The **⚇ Teams** page (**⊞**, *Open Teams* in *Settings → Teams*, or the

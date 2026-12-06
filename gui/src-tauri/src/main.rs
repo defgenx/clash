@@ -3860,6 +3860,8 @@ fn main() {
             keepers::recall_keeper_call,
             keepers::read_keeper_file,
             keepers::write_keeper_file,
+            keepers::keeper_charter_follows,
+            keepers::reset_keeper_charter,
             keepers::get_keeper_settings,
             keepers::set_keeper_settings,
             insights::insights_status,

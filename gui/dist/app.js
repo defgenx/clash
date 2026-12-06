@@ -7081,8 +7081,6 @@ function renderWorkflows() {
   // A selection never outlives its items.
   const keys = new Set(state.workflows.map((w) => wfKey(w.project, w.slug)));
   for (const k of [...state.wfSelected]) if (!keys.has(k)) state.wfSelected.delete(k);
-  const selectBtn = $("wf-select-btn");
-  if (selectBtn) selectBtn.classList.toggle("active", state.wfSelecting);
   if (state.wfSelecting || state.wfSelected.size) list.appendChild(buildWfSelectBar());
   if (state.workflows.length === 0) {
     const empty = document.createElement("div");
@@ -8456,9 +8454,9 @@ function syncKeeperSettingsUi() {
   };
   fill($("set-keepers-daily"), DAILY_LIMITS.filter(Boolean), s.dailyCalls, (n) => `${n} calls`);
   fill($("set-keepers-sleep"), SLEEP_PRESETS, s.sleepAfter, (m) => (m ? `${m} min` : "Never"));
-  fill($("set-keepers-poll"), POLL_PRESETS, s.pollEvery, (m) => (m === 1 ? "1 min" : `${m} min`));
+  fill($("set-keepers-keep"), KEEP_PRESETS.filter(Boolean), s.keepCalls, (n) => `${n} calls`);
   fill($("set-keepers-page"), PAGE_PRESETS, s.pageSize, (n) => `${n} rows`);
-  for (const id of ["set-keepers-daily", "set-keepers-sleep", "set-keepers-poll", "set-keepers-page"]) $(id).closest(".setting-row").classList.toggle("setting-inactive", !s.enabled);
+  for (const id of ["set-keepers-daily", "set-keepers-sleep", "set-keepers-keep", "set-keepers-page"]) $(id).closest(".setting-row").classList.toggle("setting-inactive", !s.enabled);
   const n = (state.keeperViews || []).length;
   $("set-keepers-count").textContent = n ? `${n} keeper${n === 1 ? "" : "s"}, their state and their calls today.` : "None yet: the keepers page creates one from a template.";
   // The idle delay only counts while keepers are not stashed when done.
@@ -8471,7 +8469,7 @@ $("set-keepers-workspace").addEventListener("change", () => setKeeperSettings({ 
 $("set-keepers-webhooks").addEventListener("change", () => setKeeperSettings({ webhooks: $("set-keepers-webhooks").checked }));
 $("set-keepers-daily").addEventListener("change", () => setKeeperSettings({ dailyCalls: Number($("set-keepers-daily").value) }));
 $("set-keepers-sleep").addEventListener("change", () => setKeeperSettings({ sleepAfter: Number($("set-keepers-sleep").value) }));
-$("set-keepers-poll").addEventListener("change", () => setKeeperSettings({ pollEvery: Number($("set-keepers-poll").value) }));
+$("set-keepers-keep").addEventListener("change", () => setKeeperSettings({ keepCalls: Number($("set-keepers-keep").value) }));
 $("set-keepers-page").addEventListener("change", () => setKeeperSettings({ pageSize: Number($("set-keepers-page").value) }));
 $("set-keepers-open").onclick = () => {
   closeSettings();
@@ -9279,75 +9277,103 @@ function paintKeeperStarted(page, view) {
 }
 
 /// Charter and notebook, read rendered, edited in place.
+/// Charter and notebook, side by side: what each is and who writes it, the
+/// document, and its editor in place. The charter says whether it still
+/// follows the keeper's settings.
 function keeperFilesEl(card) {
   const box = keeperEl("div", "keeper-files");
-  const head = keeperEl("div", "keeper-section-head");
-  const tabs = keeperEl("div", "keeper-file-tabs");
-  const body = keeperEl("div", "keeper-file-body");
-  const files = [
-    ["charter.md", "Charter", "Who it is and what it may do — named in every call"],
-    ["notebook.md", "Notebook", "What it keeps between calls — it writes this itself"],
-  ];
-  let current = box._file || "charter.md";
-  const show = async (file) => {
-    current = file;
-    for (const b of tabs.children) b.classList.toggle("active", b.dataset.file === file);
-    body.innerHTML = "<p class='hint'>loading…</p>";
-    let text = "";
-    try {
-      text = await invoke("read_keeper_file", { id: card.id, file });
-    } catch (e) {
-      body.textContent = `${e}`;
-      return;
-    }
-    body.innerHTML = "";
-    const doc = keeperEl("div", "keeper-doc wf-md");
-    if (text.trim()) renderMarkdown(doc, text);
-    else doc.appendChild(keeperEl("p", "hint", file === "notebook.md" ? "Empty — it fills this in as it works." : "Empty."));
-    body.appendChild(doc);
-    const edit = keeperEl("button", "", "Edit");
-    edit.title = `${card.home}/${file}`;
-    edit.onclick = () => {
-      body.innerHTML = "";
-      const ta = document.createElement("textarea");
-      ta.className = "keeper-doc-edit";
-      ta.value = text;
-      ta.spellcheck = false;
-      body.appendChild(ta);
-      const row = keeperEl("div", "modal-actions");
-      const cancel = keeperEl("button", "", "Cancel");
-      cancel.onclick = () => show(file);
-      const save = keeperEl("button", "primary", "Save");
-      save.onclick = () =>
-        busyButton(save, async () => {
-          try {
-            await invoke("write_keeper_file", { id: card.id, file, text: ta.value });
-            flashToast(`${file === "charter.md" ? "Charter" : "Notebook"} saved`);
-            show(file);
-          } catch (e) {
-            uiAlert(`${e}`);
-          }
+  const doc = (file, title, caption) => {
+    const pane = keeperEl("section", "keeper-file");
+    const head = keeperEl("div", "keeper-file-head");
+    const names = keeperEl("div", "keeper-file-names");
+    const line = keeperEl("div", "keeper-file-title");
+    line.appendChild(keeperEl("span", "", title));
+    const chip = keeperEl("span", "keeper-file-chip hidden");
+    line.appendChild(chip);
+    names.append(line, keeperEl("p", "keeper-explain", caption));
+    const tools = keeperEl("div", "keeper-file-tools");
+    head.append(names, tools);
+    const body = keeperEl("div", "keeper-file-body");
+    pane.append(head, body);
+    const label = file === "charter.md" ? "Charter" : "Notebook";
+    const show = async () => {
+      tools.replaceChildren();
+      body.innerHTML = "<p class='hint'>loading…</p>";
+      let text = "";
+      try {
+        text = await invoke("read_keeper_file", { id: card.id, file });
+      } catch (e) {
+        body.textContent = `${e}`;
+        return;
+      }
+      body.replaceChildren();
+      const view = keeperEl("div", "keeper-doc wf-md");
+      if (text.trim()) renderMarkdown(view, text);
+      else view.appendChild(keeperEl("p", "hint", file === "notebook.md" ? "Empty — it fills this in as it works." : "Empty."));
+      body.appendChild(view);
+      if (file === "charter.md") {
+        const follows = await invoke("keeper_charter_follows", { id: card.id }).catch(() => null);
+        chip.classList.toggle("hidden", follows === null);
+        chip.classList.toggle("own", follows === false);
+        chip.textContent = follows ? "follows its settings" : "edited by you";
+        chip.title = follows
+          ? "clash wrote it from the keeper's settings and rewrites it when you save the keeper"
+          : "You edited it, so clash no longer rewrites it when the keeper's settings change";
+        if (follows === false) {
+          const reset = keeperEl("button", "", "Rewrite from settings…");
+          reset.title = "Replace it with the charter clash writes from this keeper's settings";
+          reset.onclick = async () => {
+            if (!(await uiConfirm("Replace this charter with the one clash writes from the keeper's settings? Your edits are lost."))) return;
+            try {
+              await invoke("reset_keeper_charter", { id: card.id });
+              flashToast("Charter rewritten from its settings");
+              show();
+            } catch (e) {
+              uiAlert(`${e}`);
+            }
+          };
+          tools.appendChild(reset);
+        }
+      }
+      const edit = keeperEl("button", "", "Edit");
+      edit.title = `${card.home}/${file}`;
+      edit.onclick = () => {
+        tools.replaceChildren();
+        body.replaceChildren();
+        const ta = document.createElement("textarea");
+        ta.className = "keeper-doc-edit";
+        ta.value = text;
+        ta.spellcheck = false;
+        const cancel = keeperEl("button", "", "Cancel");
+        cancel.onclick = show;
+        const save = keeperEl("button", "primary", "Save");
+        save.onclick = () =>
+          busyButton(save, async () => {
+            try {
+              await invoke("write_keeper_file", { id: card.id, file, text: ta.value });
+              flashToast(`${label} saved`);
+              show();
+            } catch (e) {
+              uiAlert(`${e}`);
+            }
+          });
+        ta.addEventListener("keydown", (e) => {
+          if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) save.click();
+          if (e.key === "Escape") cancel.click();
         });
-      ta.addEventListener("keydown", (e) => {
-        if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) save.click();
-        if (e.key === "Escape") cancel.click();
-      });
-      row.append(cancel, save);
-      body.appendChild(row);
-      ta.focus();
+        tools.append(cancel, save);
+        body.appendChild(ta);
+        ta.focus();
+      };
+      tools.appendChild(edit);
     };
-    body.appendChild(edit);
+    show();
+    return pane;
   };
-  for (const [file, label, title] of files) {
-    const b = keeperEl("button", "keeper-file-tab", label);
-    b.dataset.file = file;
-    b.title = title;
-    b.onclick = () => show(file);
-    tabs.appendChild(b);
-  }
-  head.appendChild(tabs);
-  box.append(head, body);
-  show(current);
+  box.append(
+    doc("charter.md", "CHARTER", "Who it is, how it does its job, what it may and never does. Every call names it; it reads it again when it changes."),
+    doc("notebook.md", "NOTEBOOK", "Its own memory between calls. It writes this itself — edit it to correct what it believes."),
+  );
   return box;
 }
 
@@ -9487,37 +9513,99 @@ async function keeperHarnessOptions() {
   return keeperHarness;
 }
 
-/// The new-keeper template picker: a card per template; resolves its id, or null.
+/// The new-keeper picker: start from nothing (by hand, or with an agent
+/// that designs it with you), or from a preset — searched, in sections.
+/// Resolves `{ template }`, `{ assisted: <what you typed> }`, or null.
 function pickKeeperTemplate() {
   return new Promise((resolve) => {
     const d = keeperDialog("New keeper", false);
     d.box.classList.add("keeper-picker");
     d.save.remove();
-    d.body.appendChild(keeperEl("p", "keeper-picker-intro", "Start from a template — every part of it can be changed in the next step."));
-    const grid = keeperEl("div", "keeper-tpl-grid");
     let done = false;
-    const finish = (id) => {
+    const finish = (pick) => {
       if (done) return;
       done = true;
       d.close();
-      resolve(id);
+      resolve(pick);
     };
-    for (const c of keeperTemplateCards()) {
+    const card = (glyph, name, detail, level, run) => {
       const b = keeperEl("button", "keeper-tpl");
       b.type = "button";
-      b.appendChild(keeperEl("span", "keeper-tpl-glyph", c.glyph));
+      b.appendChild(keeperEl("span", "keeper-tpl-glyph", glyph));
       const text = keeperEl("span", "keeper-tpl-text");
-      const head = keeperEl("span", "keeper-tpl-name", c.label);
-      if (c.autonomy) head.appendChild(keeperEl("span", "keeper-tpl-level", c.autonomy));
-      text.append(head, keeperEl("span", "keeper-tpl-detail", c.detail));
+      const head = keeperEl("span", "keeper-tpl-name", name);
+      if (level) head.appendChild(keeperEl("span", "keeper-tpl-level", level));
+      text.append(head, keeperEl("span", "keeper-tpl-detail", detail));
       b.appendChild(text);
-      b.onclick = () => finish(c.id);
-      grid.appendChild(b);
-    }
-    d.body.appendChild(grid);
+      b.onclick = run;
+      return b;
+    };
+
+    d.body.appendChild(keeperEl("div", "keeper-picker-head", "YOUR OWN"));
+    const own = keeperEl("div", "keeper-tpl-grid");
+    const assist = keeperEl("div", "keeper-assist hidden");
+    const want = Object.assign(document.createElement("textarea"), { rows: 3, spellcheck: false, placeholder: "What should it do? e.g. every Friday, list the PRs I opened this week that nobody reviewed" });
+    const go = keeperEl("button", "primary", "Design it with me");
+    go.type = "button";
+    go.onclick = () => finish({ assisted: want.value });
+    want.addEventListener("keydown", (e) => {
+      if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) go.click();
+    });
+    const foot = keeperEl("div", "keeper-assist-foot");
+    foot.append(keeperEl("span", "hint", "A session opens and asks what it needs. Its proposal comes back here as a filled-in editor; nothing exists until you press Create."), go);
+    assist.append(want, foot);
+    const assisted = card("✦", "Assisted", "Say what you want in a sentence: an agent designs the keeper with you — wakes, charter, limits — and proposes it.", "", () => {
+      assist.classList.toggle("hidden");
+      assisted.classList.toggle("on", !assist.classList.contains("hidden"));
+      if (!assist.classList.contains("hidden")) want.focus();
+    });
+    own.append(
+      assisted,
+      card("✎", "Manual", "An empty editor: you set what wakes it, how it runs and what its charter says.", "", () => finish({ template: "blank" })),
+    );
+    d.body.append(own, assist);
+
+    const head = keeperEl("div", "keeper-picker-head");
+    head.appendChild(keeperEl("span", "", "FROM A PRESET"));
+    const search = Object.assign(document.createElement("input"), { type: "search", placeholder: "Search presets…", spellcheck: false });
+    search.className = "keeper-picker-search";
+    head.appendChild(search);
+    d.body.appendChild(head);
+    const list = keeperEl("div", "keeper-picker-list");
+    const paint = () => {
+      list.replaceChildren();
+      const groups = keeperTemplatePicker(search.value);
+      if (!groups.length) list.appendChild(keeperEl("p", "hint", "No preset matches — Assisted builds one from your own words."));
+      for (const g of groups) {
+        list.appendChild(keeperEl("div", "keeper-picker-group", g.label));
+        const grid = keeperEl("div", "keeper-tpl-grid");
+        for (const c of g.cards) grid.appendChild(card(c.glyph, c.label, c.detail, c.autonomy, () => finish({ template: c.id })));
+        list.appendChild(grid);
+      }
+    };
+    search.oninput = paint;
+    paint();
+    d.body.appendChild(list);
     d.onClose(() => finish(null));
-    setTimeout(() => grid.firstChild && grid.firstChild.focus(), 0);
+    setTimeout(() => assisted.focus(), 0);
   });
+}
+
+/// Assisted: an ordinary session, first told to run the clash-automate skill
+/// on what you typed. Its proposal opens the editor (Proposed keepers).
+async function startAssistedKeeper(want) {
+  const home = ws();
+  const cur = state.sessions.find((x) => x.id === state.activeTab);
+  const cwd = state.settings.defaultCwd || (cur && (cur.cwd || cur.project_path)) || state.homeDir || "";
+  try {
+    const sid = await invoke("create_new_session", { name: "New keeper", cwd, cols: 120, rows: 40, agent: "claude" });
+    await invoke("queue_prompt", { sessionId: sid, text: assistedKeeperPrompt(want) });
+    await refreshSessions();
+    await openSession(sid, undefined, { home });
+    flashToast("Designing your keeper — its proposal will show under KEEPERS");
+  } catch (e) {
+    uiAlert(`${e}`);
+  }
 }
 
 // ── Proposed keepers and teams ──
@@ -9620,7 +9708,8 @@ function proposalBanner(p, onDecline) {
 async function newKeeperFlow() {
   const pick = await pickKeeperTemplate();
   if (!pick) return;
-  const t = KEEPER_TEMPLATES.find((x) => x.id === pick);
+  if (pick.assisted !== undefined) return startAssistedKeeper(pick.assisted);
+  const t = KEEPER_TEMPLATES.find((x) => x.id === pick.template);
   editKeeperFlow({
     keeper: {
       id: "",
@@ -9636,6 +9725,7 @@ async function newKeeperFlow() {
       mayStart: !!t.mayStart,
       startsPerDay: t.startsPerDay || 0,
       mayReview: !!t.mayReview,
+      mayClean: !!t.mayClean,
       skill: t.skill || "",
       // A preset may ship a wake switched off (a webhook nobody has set up yet).
       wakes: t.wakes.map((w) => ({ ...w, enabled: w.enabled !== false })),
@@ -9797,6 +9887,7 @@ async function editKeeperFlow(view, opts = {}) {
     model: k.model || "",
     autonomy: k.autonomy || k.permission || "",
     dailyCalls: k.dailyCalls || 0,
+    keepCalls: k.keepCalls || 0,
     report: k.report || "",
     propose: !!k.propose,
     about: k.about || "",
@@ -9806,6 +9897,7 @@ async function editKeeperFlow(view, opts = {}) {
     mayStart: !!k.mayStart,
     startsPerDay: k.startsPerDay || 0,
     mayReview: !!k.mayReview,
+    mayClean: !!k.mayClean,
     skill: k.skill || "",
   };
   const hints = opts.skillHints || [];
@@ -9984,6 +10076,8 @@ async function editKeeperFlow(view, opts = {}) {
   wakesSec.appendChild(addWake);
   const limit = keeperPresetSelect(DAILY_LIMITS, form.dailyCalls, (n) => (n ? `${n} a day` : `the shared limit (${settings.dailyCalls} a day)`), (n) => (form.dailyCalls = n));
   keeperField(wakesSec, "At most", limit, "a safety limit on its wakes: past it, a call is skipped and recorded. Calls you make yourself never count");
+  const keep = keeperPresetSelect(KEEP_PRESETS, form.keepCalls, (n) => (n ? `its last ${n} calls` : `the shared number (${settings.keepCalls} calls)`), (n) => (form.keepCalls = n));
+  keeperField(wakesSec, "Keeps", keep, "how far back its page goes: older calls, with what each did, are dropped. One that wakes every few minutes fills this within a day");
 
   const out = keeperSection(d.body, "Where its answers go", "");
   const reportSel = document.createElement("select");
@@ -10030,7 +10124,7 @@ async function editKeeperFlow(view, opts = {}) {
   out.appendChild(propose);
 
   // Optional, and rarely needed by a keeper that only reports: folded until used.
-  const busOpen = !!(form.accepts.length || form.tell || form.mayStart || form.mayReview || form.skill || opts.focus === "bus");
+  const busOpen = !!(form.accepts.length || form.tell || form.mayStart || form.mayReview || form.mayClean || form.skill || opts.focus === "bus");
   const busWrap = document.createElement("details");
   busWrap.className = "keeper-more";
   busWrap.open = busOpen;
@@ -10100,6 +10194,15 @@ async function editKeeperFlow(view, opts = {}) {
     resay();
   };
   bus.appendChild(reviewOn);
+  const cleanOn = keeperEl("label", "keeper-propose");
+  cleanOn.innerHTML =
+    `<input type="checkbox" ${form.mayClean ? "checked" : ""}/>` +
+    "<span><b>May delete files to free disk space</b> — what its steps name: build output, caches, unused worktrees, Docker leftovers. Its charter then says so, and on Claude Code the tools' own cleaners (cargo clean, docker … prune, clash worktrees clean) run without asking. Never a Docker volume.</span>";
+  cleanOn.querySelector("input").onchange = (e) => {
+    form.mayClean = e.target.checked;
+    resay();
+  };
+  bus.appendChild(cleanOn);
   paintWakes();
   resay();
   // A proposal carries its charter: what it is for, its steps, what it never
@@ -10129,8 +10232,8 @@ async function editKeeperFlow(view, opts = {}) {
       }
       try {
         const saved = await invoke("save_keeper", {
-          keeper: { ...k, name: form.name, cwd: form.cwd, agent: form.agent, model: form.model, autonomy: form.autonomy, dailyCalls: form.dailyCalls, report, propose: form.propose,
-            about: form.about, job: form.job, accepts: form.accepts, tell: form.tell, mayStart: form.mayStart, startsPerDay: form.mayStart ? form.startsPerDay || 3 : form.startsPerDay, mayReview: form.mayReview, skill: callSkill.skill, wakes },
+          keeper: { ...k, name: form.name, cwd: form.cwd, agent: form.agent, model: form.model, autonomy: form.autonomy, dailyCalls: form.dailyCalls, keepCalls: form.keepCalls, report, propose: form.propose,
+            about: form.about, job: form.job, accepts: form.accepts, tell: form.tell, mayStart: form.mayStart, startsPerDay: form.mayStart ? form.startsPerDay || 3 : form.startsPerDay, mayReview: form.mayReview, mayClean: form.mayClean, skill: callSkill.skill, wakes },
         });
         d.close();
         flashToast(k.id ? `${saved.name} saved` : `${saved.name} created — its charter says what it may do`);
@@ -10221,6 +10324,11 @@ function wakeEditor(d, remove, repaint, settings = {}, skills = {}) {
     s.onchange = () => onChange(s.value);
     line.appendChild(s);
     return s;
+  };
+  // How often a GitHub or tracker wake is polled.
+  const pollSel = () => {
+    const values = POLL_PRESETS.includes(Number(d.poll)) ? POLL_PRESETS : [...POLL_PRESETS, Number(d.poll)].sort((a, b) => a - b);
+    sel(values.map((m) => [String(m), `looks every ${m} min`]), String(d.poll), (v) => (d.poll = Number(v)), "How often clash asks GitHub or the tracker. Each look is an API call or two, counted against your account's hourly limit");
   };
   const text = (value, placeholder, onInput, title = "", list = null) => {
     const i = Object.assign(document.createElement("input"), { type: "text", value: value || "", placeholder, spellcheck: false, title });
@@ -10318,9 +10426,11 @@ function wakeEditor(d, remove, repaint, settings = {}, skills = {}) {
       }
     }
   } else if (d.kind === "github") {
+    pollSel();
     text(d.repos, "owner/repo, owner/other", (v) => (d.repos = v), "Comments saying /keeper <its id> on issues and PRs here wake it", keeperKnownRepos());
     text(d.from, "only you", (v) => (d.from = v), "GitHub logins who may call it (empty = only the account gh is signed in as)");
   } else if (d.kind === "github-notifications") {
+    pollSel();
     text(d.repos, "any repository", (v) => (d.repos = v), "Only notifications from these repositories (owner/repo); empty = any", keeperKnownRepos());
     // The reasons, below the line: none picked is any.
     const reasons = keeperEl("div", "keeper-schedule");
@@ -10349,6 +10459,7 @@ function wakeEditor(d, remove, repaint, settings = {}, skills = {}) {
     } else {
       if (!trackers.includes(d.tracker)) d.tracker = trackers[0];
       sel(trackers.map((t) => [t, names[t] || t]), d.tracker, (v) => (d.tracker = v));
+      pollSel();
       text(d.label, "label", (v) => (d.label = v), "An issue that newly carries this label wakes it; the reply goes on the issue");
     }
   } else if (d.kind === "slack") {
@@ -10641,6 +10752,24 @@ async function buildSkillsView(el, selectName) {
 const wfBoardFilter = { project: null, query: "", showDone: false };
 
 /// Kanban-style board over all workflow items (singleton tab).
+/// Board ⇄ Pull requests: the two views of the same items, one click apart.
+function wfBoardSwitch(current) {
+  const seg = document.createElement("div");
+  seg.className = "wf-seg wf-board-switch";
+  for (const [id, label, open] of [
+    ["board", "Board", openWorkflowBoardTab],
+    ["prs", "Pull requests", openWorkflowPrDashboardTab],
+  ]) {
+    const b = document.createElement("button");
+    b.type = "button";
+    b.textContent = label;
+    b.classList.toggle("on", id === current);
+    if (id !== current) b.onclick = () => open();
+    seg.appendChild(b);
+  }
+  return seg;
+}
+
 function openWorkflowBoardTab() {
   openViewTab("view:wfboard", "⧉ Workflows", async (el) => {
     el.classList.add("wf-board-wrap");
@@ -10682,7 +10811,7 @@ function renderWorkflowBoard(el) {
     add.className = "icon-btn wide";
     add.innerHTML = `${svgIcon("plus", 12)}<span>New item</span>`;
     add.onclick = () => $("new-wf-btn")?.click();
-    top.append(h, sum, search, add);
+    top.append(wfBoardSwitch("board"), h, sum, search, add);
     const projects = document.createElement("div");
     projects.className = "wf-board-projects";
     head.append(top, projects);
@@ -10898,7 +11027,7 @@ function renderWorkflowPrDashboard(el) {
     explain.textContent = "◫ Explain a PR…";
     explain.title = "Paste any pull request URL — clash checks it out and explains what it does";
     explain.onclick = () => explainPrFlow();
-    top.append(h, sum, search, explain);
+    top.append(wfBoardSwitch("prs"), h, sum, search, explain);
     const bar = document.createElement("div");
     bar.className = "wf-prd-bar";
     const views = document.createElement("div");
@@ -23356,7 +23485,7 @@ $("teams-overview-btn").onclick = (e) => {
 };
 $("new-team-btn").onclick = (e) => {
   e.stopPropagation();
-  (state.teamPresets || []).length ? startTeamFlow(null) : newTeamFlow();
+  newTeamFlow();
 };
 
 // SETTINGS section collapses like SCRATCHES; the choice persists. Collapsed
@@ -23918,14 +24047,6 @@ document.addEventListener("visibilitychange", () => {
 
 // Workflows sidebar section.
 $("wf-toggle").onclick = () => sidebarToggle("workflows");
-$("refresh-wf-btn").innerHTML = svgIcon("reload", 13);
-$("refresh-wf-btn").onclick = (e) => {
-  e.stopPropagation();
-  spinButton($("refresh-wf-btn"), async () => {
-    if (!state.wfOpen) await sidebarShow("workflows"); // opening already refreshes
-    else await refreshWorkflows();
-  });
-};
 $("inbox-btn").onclick = (e) => {
   e.stopPropagation();
   openInboxTab();
@@ -23944,36 +24065,36 @@ $("new-wf-btn").onclick = (e) => {
   e.stopPropagation();
   newWorkflowFlow();
 };
-$("wf-select-btn").onclick = (e) => {
-  e.stopPropagation();
-  if (state.wfSelecting) wfEndSelection();
-  else {
-    state.wfSelecting = true;
-    // Selecting is pointless on a collapsed list.
-    if (!state.wfOpen) sidebarShow("workflows");
-    renderWorkflows();
-  }
-};
-$("wf-clean-btn").onclick = (e) => {
-  e.stopPropagation();
-  wfCleanWorktrees();
-};
 $("wf-board-btn").onclick = (e) => {
   e.stopPropagation();
   openWorkflowBoardTab();
 };
-$("wf-prs-btn").onclick = (e) => {
+/// Everything else the WORKFLOWS header does, behind ⋯.
+function wfSectionMenu() {
+  return [
+    { label: "Pull requests", icon: "columns", action: openWorkflowPrDashboardTab },
+    { label: "Explain a PR…", action: explainPrFlow },
+    null,
+    {
+      label: state.wfSelecting ? "Stop selecting" : "Select items…",
+      action: () => {
+        if (state.wfSelecting) return wfEndSelection();
+        state.wfSelecting = true;
+        // Selecting is pointless on a collapsed list.
+        if (!state.wfOpen) sidebarShow("workflows");
+        renderWorkflows();
+      },
+    },
+    { label: "Clean up worktrees…", action: wfCleanWorktrees },
+    null,
+    { label: "Skills", icon: "zap", action: openSkillsTab },
+    { label: "Refresh", icon: "reload", action: () => (state.wfOpen ? refreshWorkflows() : sidebarShow("workflows")) },
+  ];
+}
+$("wf-more-btn").onclick = (e) => {
   e.stopPropagation();
-  openWorkflowPrDashboardTab();
-};
-$("wf-explain-pr-btn").onclick = (e) => {
-  e.stopPropagation();
-  explainPrFlow();
-};
-$("wf-skills-btn").innerHTML = svgIcon("zap", 13);
-$("wf-skills-btn").onclick = (e) => {
-  e.stopPropagation();
-  openSkillsTab();
+  const r = e.currentTarget.getBoundingClientRect();
+  showContextMenu(r.left, r.bottom + 4, wfSectionMenu());
 };
 // Backend workflows watcher: refresh the sidebar list and rebuild any open
 // workflow tabs. The rebuild refetches only the active sub-view's data
@@ -25199,14 +25320,16 @@ const RAIL_VIEW_ACTIONS = {
   ],
   workflows: [
     { label: "New workflow item…", icon: "plus", run: () => $("new-wf-btn").click() },
-    { label: "Board", icon: "columns", run: () => $("wf-board-btn").click() },
+    { label: "Board", icon: "columns", run: () => openWorkflowBoardTab() },
+    ...wfSectionMenu().filter(Boolean).map((it) => ({ label: it.label, icon: it.icon, run: it.action })),
   ],
   keepers: [
     { label: "New keeper…", icon: "plus", run: () => newKeeperFlow() },
     { label: "All keepers", icon: "radar", run: () => openKeepersTab() },
   ],
   teams: [
-    { label: "Start a team…", icon: "users", run: () => $("new-team-btn").click() },
+    { label: "New team…", icon: "plus", run: () => newTeamFlow() },
+    { label: "Start a team…", icon: "users", run: () => ((state.teamPresets || []).length ? startTeamFlow(null) : newTeamFlow()) },
     { label: "Teams page", icon: "columns", run: () => openTeamsTab() },
   ],
   scratches: [{ label: "New scratch…", icon: "plus", run: () => $("new-note-btn").click() }],

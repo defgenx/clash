@@ -209,8 +209,8 @@ pub(crate) struct KeeperSettingsView {
     remote_on: bool,
     /// `keepers.webhooks`: the webhook route answers at all.
     webhooks: bool,
-    /// `keepers.poll_every`: minutes between GitHub and tracker polls.
-    poll_every: u32,
+    /// `keepers.keep_calls`: calls kept per keeper that names no number.
+    keep_calls: u32,
     /// `keepers.page_size`: rows per page on a keeper's page.
     page_size: u32,
 }
@@ -249,7 +249,7 @@ fn settings_view(state: &GuiState) -> KeeperSettingsView {
         trackers,
         remote_on: cfg.remote.enabled,
         webhooks: k.webhooks,
-        poll_every: k.poll_every,
+        keep_calls: k.keep_calls,
         page_size: k.page_size,
     }
 }
@@ -550,6 +550,25 @@ pub(crate) fn read_keeper_file(id: String, file: String) -> Result<String, Strin
     Ok(std::fs::read_to_string(store::home(&store::root(), &id).join(&file)).unwrap_or_default())
 }
 
+/// Whether the charter is still the one clash writes from the keeper's
+/// settings (the next save rewrites it) or the user's own.
+#[tauri::command]
+pub(crate) fn keeper_charter_follows(id: String) -> Result<bool, String> {
+    store::checked_id(&id)?;
+    let root = store::root();
+    let k = store::load(&root, &id).ok_or("That keeper no longer exists")?;
+    Ok(store::charter_follows(&root, &k))
+}
+
+/// Replace the charter with the one clash writes from the keeper's settings.
+#[tauri::command]
+pub(crate) fn reset_keeper_charter(id: String) -> Result<(), String> {
+    store::checked_id(&id)?;
+    let root = store::root();
+    let k = store::load(&root, &id).ok_or("That keeper no longer exists")?;
+    store::reset_charter(&root, &k).map_err(|e| e.to_string())
+}
+
 #[tauri::command]
 pub(crate) fn write_keeper_file(id: String, file: String, text: String) -> Result<(), String> {
     store::checked_id(&id)?;
@@ -579,7 +598,7 @@ pub(crate) struct KeeperSettingsPatch {
     stash_when_done: Option<bool>,
     workspace: Option<bool>,
     webhooks: Option<bool>,
-    poll_every: Option<u32>,
+    keep_calls: Option<u32>,
     page_size: Option<u32>,
 }
 
@@ -597,7 +616,7 @@ pub(crate) fn set_keeper_settings(
         ("keepers.stash_when_done", flag(patch.stash_when_done)),
         ("keepers.workspace", flag(patch.workspace)),
         ("keepers.webhooks", flag(patch.webhooks)),
-        ("keepers.poll_every", num(patch.poll_every)),
+        ("keepers.keep_calls", num(patch.keep_calls)),
         ("keepers.page_size", num(patch.page_size)),
     ]
     .into_iter()
