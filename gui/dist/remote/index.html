@@ -463,13 +463,24 @@
   .r-keeper-page .keeper-wire-chip .hint { margin-left: auto; flex: none; }
   .r-keeper-acts { padding: 12px 0 0; }
   /* Result cards on a phone: the badge over the text, 44px targets. */
-  .r-keeper-page .keeper-result { flex-direction: column; gap: 6px; padding: 10px 12px; }
-  .r-keeper-page .keeper-result-head { flex-wrap: wrap; font-size: 13.5px; }
+  /* Stacked, the body takes the card's width (not its content's), and its
+     chips wrap instead of widening the sheet or cutting a PR's number. */
+  .r-keeper-page .keeper-result { flex-direction: column; align-items: stretch; gap: 6px; padding: 10px 12px; }
+  .r-keeper-page .keeper-result-head, .r-keeper-page .keeper-result-session { flex-wrap: wrap; }
+  .r-keeper-page .keeper-result-head { font-size: 13.5px; }
+  .r-keeper-page .keeper-result .keeper-ref, .r-keeper-page .keeper-result .keeper-run-chip { flex: 0 1 auto; min-width: 0; white-space: normal; overflow-wrap: anywhere; text-align: left; border-radius: 12px; }
+  .r-keeper-page .keeper-result-session .keeper-result-line { white-space: normal; }
+  /* A run on a phone: the request under what woke it, each step in full
+     (two lines at most) rather than cut to one. */
+  .r-keeper-page .keeper-run-asked { flex-direction: column; gap: 2px; }
+  .r-keeper-page .keeper-step { font-size: 13px; }
+  .r-keeper-page .keeper-step-text { white-space: normal; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow-wrap: anywhere; }
+  .r-keeper-page .keeper-todo { font-size: 13px; }
   .r-keeper-page .keeper-result-title { white-space: normal; font-size: 14px; }
   .r-keeper-page .keeper-result-line { font-size: 13px; line-height: 1.4; }
   .r-keeper-page .keeper-ref, .r-keeper-page .keeper-run-chip { font-size: 12.5px; padding: 6px 12px; max-width: 100%; }
   .r-keeper-page .keeper-run-chip:disabled { opacity: 0.55; }
-  .r-keeper-page .keeper-result-badge { font-size: 11.5px; padding: 2px 9px; }
+  .r-keeper-page .keeper-result-badge { align-self: flex-start; font-size: 11.5px; padding: 2px 9px; }
   .r-keeper-page .keeper-call { flex-wrap: wrap; }
   .r-call-results { flex: 0 0 100%; margin-top: 4px; }
   .r-keeper-page .keeper-feed-filter button { font-size: 13px; padding: 7px 14px; min-height: 34px; }
