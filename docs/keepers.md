@@ -95,8 +95,10 @@ item back), *PR helper* (`/keeper` comments), *Ticket triage* (a tracker label),
 *Unsticker* (a tool fails in a session), *Review requests* (every 30 minutes;
 for each PR waiting on your review it starts one session running the
 `clash-pr-review` skill, named in the start request's `skill` — *May start
-sessions* on, 5 a day — deep at 800 changed lines or 25 files, interactive,
-posting nothing until you confirm), *My PRs* (weekdays at 09:30), *Weekly
+sessions* on, 5 a day — it judges each PR's depth: deep at 300 changed lines or
+10 files, a `!` title or a risky area, standard otherwise; unattended, the session
+posts a verdict, APPROVE or REQUEST CHANGES, with line comments, after looping
+until a pass finds nothing new), *My PRs* (weekdays at 09:30), *Weekly
 recap* (Fridays at 16:00) and *Dependency PRs* (Mondays at 10:00: Dependabot
 and Renovate PRs, grouped ready / needs a look / failing), *Merged → shipped*
 (weekdays at 17:00: your PRs merged this week and whether a release carries
