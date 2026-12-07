@@ -640,7 +640,78 @@ pub fn live(
         load_tasks(claude_dir, &cfg.name),
         registry::registered_team(registry, session_id),
         lead_running,
+        &mate_activities(claude_dir, cfg, lead_running),
     ))
+}
+
+/// What each teammate of `cfg` is doing, by name. Claude Code keeps a
+/// teammate's own transcript under its lead's conversation
+/// (`projects/<project>/<lead session>/subagents/agent-*.jsonl`), its
+/// `.meta.json` naming the team and the teammate.
+fn mate_activities(
+    claude_dir: &Path,
+    cfg: &t::TeamConfig,
+    lead_running: bool,
+) -> BTreeMap<String, t::MateActivity> {
+    let mut out = BTreeMap::new();
+    if cfg.lead_session_id.is_empty() {
+        return out;
+    }
+    let Some(dir) = std::fs::read_dir(claude_dir.join("projects"))
+        .into_iter()
+        .flatten()
+        .flatten()
+        .map(|p| p.path().join(&cfg.lead_session_id).join("subagents"))
+        .find(|d| d.is_dir())
+    else {
+        return out;
+    };
+    let user = dirs::home_dir().unwrap_or_default();
+    let user = user.to_string_lossy();
+    for meta in std::fs::read_dir(&dir).into_iter().flatten().flatten() {
+        let path = meta.path();
+        let Some(stem) = path
+            .file_name()
+            .and_then(|n| n.to_str())
+            .and_then(|n| n.strip_suffix(".meta.json"))
+        else {
+            continue;
+        };
+        let Some(v) = std::fs::read_to_string(&path)
+            .ok()
+            .and_then(|raw| serde_json::from_str::<serde_json::Value>(&raw).ok())
+        else {
+            continue;
+        };
+        let field = |k: &str| v.get(k).and_then(|x| x.as_str()).unwrap_or("");
+        let name = field("name");
+        if field("teamName") != cfg.name || name.is_empty() {
+            continue;
+        }
+        let cwd = cfg
+            .members
+            .iter()
+            .find(|m| m.name == name)
+            .map_or("", |m| m.cwd.as_str());
+        let roots = crate::application::activity::Roots {
+            home: "",
+            cwd,
+            user: &user,
+        };
+        let runs =
+            crate::infrastructure::activity::agent_runs(&dir.join(format!("{stem}.jsonl")), &roots);
+        let Some(act) = t::mate_activity(&runs, lead_running) else {
+            continue;
+        };
+        // A name respawned keeps its newest transcript.
+        if out
+            .get(name)
+            .is_none_or(|a: &t::MateActivity| a.at <= act.at)
+        {
+            out.insert(name.to_string(), act);
+        }
+    }
+    out
 }
 
 // ── Claude Code's own settings (read-only) ───────────────────────────
@@ -682,6 +753,42 @@ pub fn detect_flags(claude_dir: &Path, projects: &[String]) -> Vec<Detected> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_teammates_activity_is_read_from_its_transcript_under_the_lead() {
+        let tmp = tempfile::tempdir().unwrap();
+        let sub = tmp.path().join("projects/-w/lead-1/subagents");
+        std::fs::create_dir_all(&sub).unwrap();
+        std::fs::write(
+            sub.join("agent-aps-1-x.meta.json"),
+            r#"{"name":"ps-1","teamName":"t","taskKind":"in_process_teammate"}"#,
+        )
+        .unwrap();
+        std::fs::write(
+            sub.join("agent-aps-1-x.jsonl"),
+            [
+                r#"{"type":"user","isSidechain":true,"timestamp":"2026-12-07T11:00:00Z","message":{"role":"user","content":"go"}}"#,
+                r#"{"type":"assistant","isSidechain":true,"timestamp":"2026-12-07T11:00:05Z","message":{"role":"assistant","stop_reason":"tool_use","content":[{"type":"tool_use","id":"x","name":"Bash","input":{"command":"ls","description":"List files"}}]}}"#,
+            ]
+            .join("\n"),
+        )
+        .unwrap();
+        // Another team's teammate in the same folder is not this team's.
+        std::fs::write(
+            sub.join("agent-b.meta.json"),
+            r#"{"name":"b","teamName":"other"}"#,
+        )
+        .unwrap();
+        let cfg = t::parse_config(
+            r#"{"name":"t","leadSessionId":"lead-1","members":[{"name":"team-lead"},{"name":"ps-1","cwd":"/w"}]}"#,
+        )
+        .unwrap();
+        let acts = mate_activities(tmp.path(), &cfg, true);
+        assert_eq!(acts.len(), 1);
+        assert!(acts["ps-1"].working);
+        assert!(!acts["ps-1"].doing.is_empty());
+        assert!(!mate_activities(tmp.path(), &cfg, false)["ps-1"].working);
+    }
 
     fn preset(project: &Path) -> TeamPreset {
         let mut p = t::templates().remove(0);

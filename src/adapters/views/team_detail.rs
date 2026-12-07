@@ -51,6 +51,9 @@ fn team_sections(live: &TeamLive) -> Vec<Section> {
         if !state.is_empty() {
             line.push_str(&format!(" · {state}"));
         }
+        if !m.doing.is_empty() {
+            line.push_str(&format!(" — {}", m.doing));
+        }
         members = members.row(&m.name, &line);
     }
     let mut tasks = Section::new("Tasks");
@@ -141,6 +144,7 @@ mod tests {
             vec![task],
             Some("crew".into()),
             true,
+            &Default::default(),
         );
         let s = team_sections(&live);
         let rows = |i: usize| s[i].rows.clone();

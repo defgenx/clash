@@ -629,7 +629,8 @@ with no preset yet, the page lists those starting points itself.
   tasks done*, *One teammate waits for you*, *Stalled…*, *Finished…*), then
   the teammates with their state (lead, working, idle, joined, **needs you**)
   and what each is on (*Writing the PDF export · #3*, *next: #4 … (waits on
-  #2)*, *finished #1 …*), the tasks by
+  #2)*, *finished #1 …*; with no task of its own, its transcript's current
+  step or *done: <its last answer>*), the tasks by
   state and the message timeline, refreshed every 2 s while open. What the
   lead waits on you for is a note on top, and a row in the inbox. **Stop
   team…** stashes the lead after the guard's question.

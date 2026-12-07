@@ -12789,7 +12789,8 @@ function teamMemberRow(m, live) {
   who.appendChild(line);
   row.append(keeperEl("i", "team-dot"), who, keeperEl("span", `team-badge ${now.tone === "warn" ? "needs" : st.id}`, now.tone === "warn" ? "Needs you" : st.label));
   const joined = teamAgo(m.joinedAt);
-  row.title = [type, joined ? `joined ${joined}` : ""].filter(Boolean).join(" · ");
+  const active = m.activeAt ? teamAgo(m.activeAt) : "";
+  row.title = [type, joined ? `joined ${joined}` : "", active ? `last active ${active}` : ""].filter(Boolean).join(" · ");
   return row;
 }
 

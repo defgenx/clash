@@ -318,6 +318,10 @@ test("each teammate says what it is on, and the team says where it stands", () =
   assert.deepEqual(now("d"), { text: "said: the cursor is ?after", tone: "dim" });
   assert.deepEqual(now("e"), { text: "", tone: "dim" });
   assert.deepEqual(now("team-lead"), { text: "2 of 4 tasks still open", tone: "dim" });
+  // No task of its own: its transcript says what it is on, or how it ended.
+  assert.deepEqual(T.teammateNow(m("f", { isActive: true, doing: "Searching EVALSHA" }), live), { text: "Searching EVALSHA", tone: "working" });
+  assert.deepEqual(T.teammateNow(m("f", { doing: "Verdict: fixed" }), live), { text: "done: Verdict: fixed", tone: "done" });
+  assert.deepEqual(now("a"), { text: "Writing T1 · #1", tone: "working" }, "a task in progress outranks the transcript");
   const asks = { ...live, needsYou: [{ kind: "plan", text: "a waits", from: "a" }, { kind: "idle", text: "all idle", from: "" }] };
   assert.deepEqual(T.teammateNow(asks.members[1], asks), { text: "waits for you to approve its plan", tone: "warn" });
 

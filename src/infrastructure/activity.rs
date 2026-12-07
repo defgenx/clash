@@ -55,7 +55,7 @@ pub fn keeper_runs(dirs: &TranscriptDirs, keeper: &Keeper, home: &str, calls: &[
     };
     let mut runs: Vec<Run> = Vec::new();
     for path in transcripts(dirs, agent, &keeper.cwd, &ids) {
-        for r in parsed(&path, &roots) {
+        for r in parsed(&path, &roots, false) {
             if !runs
                 .iter()
                 .any(|x| x.started_at == r.started_at && x.prompt == r.prompt)
@@ -98,7 +98,7 @@ pub fn started_runs(
         };
         let latest = transcripts(dirs, agent, cwd, &ids)
             .iter()
-            .flat_map(|p| parsed(p, &roots))
+            .flat_map(|p| parsed(p, &roots, false))
             .max_by_key(|r| r.started_at);
         if let Some(run) = latest {
             out.insert(st.sid.clone(), run);
@@ -138,7 +138,13 @@ fn claude_transcript(projects: &Path, cwd: &str, id: &str) -> Option<PathBuf> {
 }
 
 /// The runs of one file, parsed again only when its size or time moved.
-fn parsed(path: &Path, roots: &Roots) -> Vec<Run> {
+/// The runs of a subagent's or a teammate's own transcript at `path`.
+pub fn agent_runs(path: &Path, roots: &Roots) -> Vec<Run> {
+    parsed(path, roots, true)
+}
+
+/// `own`: the file is an agent's own transcript ([`rules::parse_agent_runs`]).
+fn parsed(path: &Path, roots: &Roots, own: bool) -> Vec<Run> {
     let meta = std::fs::metadata(path).ok();
     let key = (
         meta.as_ref().map_or(0, |m| m.len()),
@@ -152,7 +158,12 @@ fn parsed(path: &Path, roots: &Roots) -> Vec<Run> {
         }
     }
     let lines = omp::read_tail(path, TAIL_BYTES);
-    let runs = rules::parse_runs(lines.iter().map(String::as_str), roots);
+    let lines = lines.iter().map(String::as_str);
+    let runs = if own {
+        rules::parse_agent_runs(lines, roots)
+    } else {
+        rules::parse_runs(lines, roots)
+    };
     map.insert(path.to_path_buf(), (key.0, key.1, runs.clone()));
     runs
 }

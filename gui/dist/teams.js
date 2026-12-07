@@ -167,7 +167,8 @@
   // ── A running team ──────────────────────────────────────────────
 
   /// A member's state, as words, an id for its colour, and whether it is the
-  /// lead. Claude Code writes `isActive`; a file that does not say is "joined".
+  /// lead. `isActive` is the config's, else read from the teammate's own
+  /// transcript by the backend; with neither it is "joined".
   function teammateState(m) {
     if (m.lead) return { id: "lead", label: "Lead" };
     if (m.isActive === true) return { id: "working", label: "Working" };
@@ -234,6 +235,8 @@
     const mine = tasks.filter((t) => t.owner === m.name);
     const doing = mine.find((t) => t.status === "in_progress");
     if (doing) return { text: `${doing.activeForm || doing.subject || "working"} · #${doing.id}`, tone: "working" };
+    // Its transcript's last step (`doing`, from the backend).
+    if (m.isActive === true && m.doing) return { text: clipText(m.doing, 120), tone: "working" };
     const open = new Set(tasks.filter((t) => t.status !== "completed").map((t) => String(t.id)));
     const next = mine.find((t) => t.status === "pending");
     if (next) {
@@ -242,6 +245,7 @@
     }
     const done = mine.filter((t) => t.status === "completed");
     if (done.length) return { text: `finished ${name(done[done.length - 1])}${done.length > 1 ? ` and ${done.length - 1} more` : ""}`, tone: "done" };
+    if (m.doing) return { text: `done: ${clipText(m.doing, 110)}`, tone: "done" };
     const said = ((live && live.messages) || []).filter((x) => x.from === m.name && !x.event).pop();
     if (said) return { text: `said: ${clipText(said.summary || said.text, 90)}`, tone: "dim" };
     return { text: "", tone: "dim" };

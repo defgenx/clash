@@ -33,6 +33,16 @@ const EARLIER_PROMPT: &str = "(an earlier prompt)";
 /// Every run in `lines`, oldest first. Claude Code (`type: user|assistant`)
 /// and OMP (`type: message`) transcripts both read; anything else is skipped.
 pub fn parse_runs<'a>(lines: impl IntoIterator<Item = &'a str>, roots: &Roots) -> Vec<Run> {
+    parse(lines, roots, false)
+}
+
+/// [`parse_runs`] for a subagent's or a teammate's own transcript, whose
+/// every line is a sidechain of its parent's conversation.
+pub fn parse_agent_runs<'a>(lines: impl IntoIterator<Item = &'a str>, roots: &Roots) -> Vec<Run> {
+    parse(lines, roots, true)
+}
+
+fn parse<'a>(lines: impl IntoIterator<Item = &'a str>, roots: &Roots, own: bool) -> Vec<Run> {
     let mut runs: Vec<Run> = Vec::new();
     // Tool call id → (run index, step index, index in `seen`), to mark a
     // failed result and keep a command's output.
@@ -55,7 +65,7 @@ pub fn parse_runs<'a>(lines: impl IntoIterator<Item = &'a str>, roots: &Roots) -
             "message" => msg.get("role").and_then(Value::as_str).unwrap_or(""),
             _ => continue,
         };
-        if v.get("isSidechain").and_then(Value::as_bool) == Some(true) {
+        if !own && v.get("isSidechain").and_then(Value::as_bool) == Some(true) {
             continue;
         }
         let at = stamp(&v).or_else(|| stamp(msg)).unwrap_or(0);
@@ -730,6 +740,7 @@ fn is_noise(text: &str) -> bool {
         "<local-command",
         "<command-message>",
         "Caveat: The messages below",
+        "<system-reminder>",
     ]
     .iter()
     .any(|p| text.starts_with(p))

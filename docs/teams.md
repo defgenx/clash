@@ -142,6 +142,13 @@ Read-only, from Claude Code's own files:
   plan approval) are shown as events, not text.
 - `~/.claude/tasks/<team>/<id>.json` — `{ id, subject, owner, status,
   blocks, blockedBy }`.
+- Each teammate's own transcript,
+  `~/.claude/projects/<project>/<leadSessionId>/subagents/agent-*.jsonl`,
+  found by its `.meta.json` (`teamName`, `name`). Claude Code no longer
+  writes `isActive`, so when a member has none, its state comes from there:
+  the transcript's last run (`application::activity::parse_agent_runs` →
+  `teams::mate_activity`) is *working* while its turn is open and the lead
+  runs, else idle, and `doing` says its current step or its last answer.
 
 A team is matched to a session through `leadSessionId` against the
 session's whole lineage. Members a resume ended are marked `terminated` by
@@ -259,7 +266,7 @@ camelCase.
 | `team_adopt({ project })` | `{ preset, notes }` — a draft, not saved |
 | `team_install({ id, overwriteEdited? })` | the same report; absent `overwriteEdited` writes nothing when a file was edited and answers `needsDecision` |
 | `team_start({ id, promptId?, text?, cwd?, cols, rows })` | `{ sessionId }`; `text` replaces the prompt's text |
-| `team_live({ sessionId })` | `null`, or `{ team: { name, leadSessionId, createdAt, preset }, members: [{ name, agentType, model, color, lead, isActive, joinedAt, backendType }], tasks: [{ id, subject, description, activeForm, owner, status, blocks, blockedBy }], messages: [{ from, to, at, text, summary, read, event, color }], needsYou: [{ kind, text }], orphaned, gone }` |
+| `team_live({ sessionId })` | `null`, or `{ team: { name, leadSessionId, createdAt, preset }, members: [{ name, agentType, model, color, lead, isActive, joinedAt, backendType, doing, activeAt }], tasks: [{ id, subject, description, activeForm, owner, status, blocks, blockedBy }], messages: [{ from, to, at, text, summary, read, event, color }], needsYou: [{ kind, text }], orphaned, gone }` |
 | `team_guard({ sessionId })` | `{ activeTeammates }` |
 
 `set_workflow_item_settings` takes `team` (a preset id, `""` to clear).

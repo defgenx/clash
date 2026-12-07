@@ -1684,10 +1684,37 @@ pub struct MemberView {
     pub model: String,
     pub color: String,
     pub lead: bool,
-    /// `None` when the file does not say.
+    /// `None` when neither the file nor its transcript says.
     pub is_active: Option<bool>,
     pub joined_at: i64,
     pub backend_type: String,
+    /// What it is doing, or how its last turn ended; empty when unknown.
+    pub doing: String,
+    /// Its transcript's last line, epoch ms; 0 when unknown.
+    pub active_at: i64,
+}
+
+/// What a teammate is doing, read from its own transcript.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct MateActivity {
+    pub working: bool,
+    pub doing: String,
+    pub at: i64,
+}
+
+/// A teammate's activity from its runs (newest last); a teammate of a
+/// stopped lead works no more.
+pub fn mate_activity(
+    runs: &[crate::domain::activity::Run],
+    lead_running: bool,
+) -> Option<MateActivity> {
+    use crate::application::activity::{run_line, run_status};
+    let run = runs.last()?;
+    Some(MateActivity {
+        working: run_status(run, lead_running) == "working",
+        doing: run_line(run, lead_running),
+        at: run.ended_at,
+    })
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize)]
@@ -1791,15 +1818,26 @@ pub fn needs_you(
 }
 
 /// The live view of one team. `lead_running`: the lead's session is running
-/// in clash; without it the team folder is an orphan.
+/// in clash; without it the team folder is an orphan. `acts`: each
+/// teammate's activity by name ([`mate_activity`]), which decides whether it
+/// works when the config does not say (Claude Code stopped writing
+/// `isActive`).
 pub fn live(
     cfg: &TeamConfig,
     inboxes: &[(String, Vec<InboxMessage>)],
     mut tasks: Vec<Task>,
     preset: Option<String>,
     lead_running: bool,
+    acts: &BTreeMap<String, MateActivity>,
 ) -> TeamLive {
     sort_tasks(&mut tasks);
+    let mut cfg = cfg.clone();
+    for m in cfg.members.iter_mut() {
+        if m.is_active.is_none() {
+            m.is_active = acts.get(&m.name).map(|a| a.working);
+        }
+    }
+    let cfg = &cfg;
     let members = cfg
         .members
         .iter()
@@ -1813,6 +1851,11 @@ pub fn live(
             is_active: m.is_active,
             joined_at: m.joined_at,
             backend_type: m.backend_type.clone(),
+            doing: acts
+                .get(&m.name)
+                .map(|a| a.doing.clone())
+                .unwrap_or_default(),
+            active_at: acts.get(&m.name).map_or(0, |a| a.at),
         })
         .collect();
     let mut messages: Vec<MessageView> = inboxes
@@ -2567,7 +2610,15 @@ mod tests {
         let done = vec![parse_task(r#"{"id":"1","status":"completed"}"#).unwrap()];
         assert!(!needs_you(&cfg, &[], &done).iter().any(|x| x.kind == "idle"));
 
-        let view = live(&cfg, &inboxes, tasks.clone(), Some("clash".into()), true);
+        let none = BTreeMap::new();
+        let view = live(
+            &cfg,
+            &inboxes,
+            tasks.clone(),
+            Some("clash".into()),
+            true,
+            &none,
+        );
         assert_eq!(view.members.len(), 3);
         assert!(view.members[0].lead);
         assert_eq!(view.messages.len(), 4);
@@ -2583,8 +2634,55 @@ mod tests {
         assert!(gone_note(1).unwrap().contains("spawn a new one"));
         assert_eq!(gone_note(0), None);
         // A dead lead's folder: an orphan that waits on nobody.
-        let dead = live(&cfg, &inboxes, tasks, None, false);
+        let dead = live(&cfg, &inboxes, tasks, None, false, &none);
         assert!(dead.orphaned && dead.needs_you.is_empty());
+    }
+
+    #[test]
+    fn a_teammate_with_no_is_active_is_read_from_its_transcript() {
+        use crate::application::activity::{parse_agent_runs, Roots};
+        let cfg = parse_config(
+            r#"{"name":"t","leadAgentId":"team-lead@t","members":[
+                {"agentId":"team-lead@t","name":"team-lead","agentType":"team-lead"},
+                {"agentId":"a@t","name":"a"},
+                {"agentId":"b@t","name":"b"}]}"#,
+        )
+        .unwrap();
+        let roots = Roots::default();
+        let working = parse_agent_runs(
+            [
+                r#"{"type":"user","isSidechain":true,"timestamp":"2026-12-07T11:00:00Z","message":{"role":"user","content":"<teammate-message teammate_id=\"team-lead\">Assess it</teammate-message>"}}"#,
+                r#"{"type":"assistant","isSidechain":true,"timestamp":"2026-12-07T11:00:05Z","message":{"role":"assistant","stop_reason":"tool_use","content":[{"type":"tool_use","id":"x","name":"Grep","input":{"pattern":"EVALSHA"}}]}}"#,
+            ],
+            &roots,
+        );
+        let idle = parse_agent_runs(
+            [
+                r#"{"type":"user","isSidechain":true,"timestamp":"2026-12-07T11:00:00Z","message":{"role":"user","content":"go"}}"#,
+                r#"{"type":"assistant","isSidechain":true,"timestamp":"2026-12-07T11:01:00Z","message":{"role":"assistant","stop_reason":"end_turn","content":[{"type":"text","text":"**Verdict:** already fixed."}]}}"#,
+                r#"{"type":"user","isSidechain":true,"timestamp":"2026-12-07T11:01:01Z","message":{"role":"user","content":"<system-reminder>\nOther agents active</system-reminder>"}}"#,
+            ],
+            &roots,
+        );
+        let mut acts = BTreeMap::new();
+        acts.insert("a".to_string(), mate_activity(&working, true).unwrap());
+        acts.insert("b".to_string(), mate_activity(&idle, true).unwrap());
+        let tasks = vec![parse_task(r#"{"id":"1","status":"pending"}"#).unwrap()];
+        let view = live(&cfg, &[], tasks.clone(), None, true, &acts);
+        let a = &view.members[1];
+        assert_eq!(a.is_active, Some(true));
+        assert!(a.doing.contains("EVALSHA"), "{}", a.doing);
+        assert!(a.active_at > 0);
+        let b = &view.members[2];
+        assert_eq!(b.is_active, Some(false));
+        assert_eq!(b.doing, "Verdict: already fixed.");
+        assert!(view.needs_you.is_empty(), "one teammate still works");
+        // Both done with a task open: the lead waits on you.
+        acts.insert("a".to_string(), mate_activity(&idle, true).unwrap());
+        let view = live(&cfg, &[], tasks, None, true, &acts);
+        assert!(view.needs_you.iter().any(|n| n.kind == "idle"));
+        // A stopped lead's teammate works no more.
+        assert!(!mate_activity(&working, false).unwrap().working);
     }
 
     #[test]
