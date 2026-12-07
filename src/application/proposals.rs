@@ -97,12 +97,8 @@ pub fn keeper_draft(json: &str) -> Result<Proposal, String> {
     }
     if k.may_start {
         notes.push(format!(
-            "It may start sessions (at most {} a day).",
-            if k.starts_per_day > 0 {
-                k.starts_per_day
-            } else {
-                3
-            }
+            "It may start sessions ({}).",
+            crate::application::keeper_bus::starts_words(&k)
         ));
     }
     Ok(Proposal {

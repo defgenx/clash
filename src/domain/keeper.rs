@@ -16,6 +16,10 @@ fn is_false(b: &bool) -> bool {
 /// `Keeper::daily_calls` for a keeper whose wakes have no daily limit.
 pub const NO_CALL_LIMIT: u32 = u32::MAX;
 
+/// `Keeper::starts_per_day` for a keeper that may start any number of
+/// sessions a day.
+pub const NO_START_LIMIT: u32 = u32::MAX;
+
 /// `keeper.json` — who a keeper is and what wakes it.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
@@ -72,7 +76,7 @@ pub struct Keeper {
     pub tell: String,
     /// May start sessions (`outbox/start/*.json`), at most `starts_per_day`.
     pub may_start: bool,
-    /// 0 = 3.
+    /// 0 = 3, [`NO_START_LIMIT`] = no limit.
     pub starts_per_day: u32,
     /// May post pull-request reviews — line comments and a verdict, approve
     /// or request changes — itself and from the sessions it starts.

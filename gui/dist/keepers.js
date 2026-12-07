@@ -105,7 +105,14 @@
     { id: "callers", label: "Its callers", detail: "Sessions that called it in the last day." },
     { id: "any", label: "Any session", detail: "Any session that is not a keeper — never onto a pending approval." },
   ];
-  const STARTS_PRESETS = [1, 3, 5, 10, 20];
+  /// A keeper's `startsPerDay` for no limit (domain::keeper::NO_START_LIMIT).
+  const NO_START_LIMIT = 4294967295;
+  const STARTS_PRESETS = [1, 3, 5, 10, 20, NO_START_LIMIT];
+
+  /// A start limit in words, for its picker (keeper_bus::starts_words).
+  function startsLimitWords(n) {
+    return n === NO_START_LIMIT ? "no daily limit" : `at most ${n || 3} a day`;
+  }
 
   /// The editor's wake kinds, in its menu's order. `outside` = something
   /// beyond this machine fires it (docs/keepers.md → From outside).
@@ -1036,10 +1043,11 @@
       on: !!k.tell,
     });
     const limit = k.startsPerDay || 3;
+    const started = view.startsToday || 0;
     outputs.push({
       id: "start",
       glyph: "▶",
-      text: k.mayStart ? `starts sessions · ${view.startsToday || 0}/${limit} today` : "starts no session",
+      text: k.mayStart ? `starts sessions · ${limit === NO_START_LIMIT ? `${started} today · no limit` : `${started}/${limit} today`}` : "starts no session",
       on: !!k.mayStart,
     });
     outputs.push({
@@ -1267,7 +1275,7 @@
       detail: "Someone asks for your review (GitHub's notifications, the GitHub or Linear app on Slack, or a Slack DM naming the PR) → a clash-pr-review session reviews it and posts its verdict; deep (with your review team, if any) when large or risky.",
       autonomy: "auto",
       mayStart: true,
-      startsPerDay: 5,
+      startsPerDay: NO_START_LIMIT,
       mayReview: true,
       about: "Finds pull requests waiting on my review and starts one review session for each.",
       job: "For each pull request waiting on my review — GitHub asks me for it, or someone asks me for it in a Slack direct message naming that pull request (a link, or its repository and number), even when GitHub does not list me as a reviewer (never answer that message in Slack):\n1. Read its head commit (`gh pr view <url> --json isDraft,state,headRefOid,createdAt`). Skip it if it is a draft or closed, if it was opened more than 7 days ago (unless my call names that pull request or a Slack direct message asks me for it: older ones are asked for on purpose), or if your notebook already has it **at that commit**: nothing was pushed since your review, so there is nothing new to judge. A new commit on a PR you reviewed is a re-review, wanted only because my review is asked for again; say so in the session's prompt (step 3).\n2. Pick the depth. **Deep** when any of these holds, **standard** otherwise:\n   - 300 or more changed lines, or 10 or more files;\n   - a `!` in its title;\n   - a risky area: auth or permissions, migrations or schemas, payments, deleting or keeping data, concurrency, queues or events, a public or partner API, gateway or deploy config, secrets;\n   - you cannot tell.\n   Read `gh pr view <url> --json title,additions,deletions,changedFiles,files`, and `gh pr diff <url>` when the file names do not settle it.\n3. Start a session in that repository's checkout, named `Review <repo>#<number>`, running the `clash-pr-review` skill with the prompt `<url> Depth: <depth>. Interactive: no.` — for a re-review add `Re-review: you reviewed <old commit>; check what changed since and whether each earlier finding was fixed, and do not raise again what is fixed or settled.` It posts the review and its verdict itself, also on a pull request where GitHub does not list me as a reviewer. For a **deep** review, when my calls list a team preset made for reviewing pull requests: start that team instead (`team`: its id, no `skill`, the same prompt starting with `/clash-pr-review `) — its lead reviews with its teammates and posts the one review.\n4. Note the PR and its head commit in your notebook (replacing an older line for that PR), so the same commit is never reviewed twice.\n5. Report one result per PR: *started a review of* with the session's name and the depth's reason, or `failed` with the reason (no checkout found).\n\nA notification or message that is not about a pull request waiting on my review: stop, and report nothing.",
@@ -1356,7 +1364,7 @@
       detail: "Someone reviews or comments on a PR of yours (GitHub's notifications, or the GitHub app on Slack; a sweep on weekdays at 10:30) → a clash-pr-review session answers every thread in place, fixing what is right to fix.",
       autonomy: "auto",
       mayStart: true,
-      startsPerDay: 5,
+      startsPerDay: NO_START_LIMIT,
       mayReview: true,
       about: "Starts one clash-pr-review session per PR of mine with review threads waiting on me.",
       job: "For each of my open pull requests with review threads waiting on me — the last comment of the thread is not mine (`gh api repos/<owner>/<repo>/pulls/<number>/comments --paginate`: replies carry `in_reply_to_id`):\n1. Skip it if your notebook lists the same threads.\n2. Start a session in that repository's checkout, named `Answer <repo>#<number>`, running the `clash-pr-review` skill with the prompt `<url> Publish: respond-pr-comments. Interactive: no.` It answers every thread in place: it fixes what is right to fix (commit and push, then reply with the commit) and answers the rest with its reasoning.\n3. Note the PR and its threads in your notebook.\n4. Report one result per PR: *started answering the threads of* with the session's name, or `failed` with the reason.\n\nA notification or message that is not a review or comment by someone else on one of my open pull requests: stop, and report nothing.",
@@ -1474,6 +1482,8 @@
     KEEPER_ACCEPTS,
     KEEPER_TELL,
     STARTS_PRESETS,
+    NO_START_LIMIT,
+    startsLimitWords,
     KEEPER_TEMPLATES,
     KEEPER_SLACK_APPS,
     KEEPER_SIGNALS,

@@ -317,7 +317,11 @@ test("hook events and callers match the bus rules on the Rust side", () => {
   const accepts = /pub const ACCEPTS: \[&str; \d\] = \[([^\]]+)\]/.exec(bus)[1].match(/"([a-z]+)"/g).map((x) => x.slice(1, -1));
   assert.deepEqual(k.KEEPER_ACCEPTS.map((a) => a.id), accepts);
   assert.deepEqual(k.KEEPER_TELL.map((t) => t.id), ["", "callers", "any"]);
-  assert.ok(Math.max(...k.STARTS_PRESETS) <= Number(/MAX_STARTS_PER_DAY: u32 = (\d+)/.exec(bus)[1]));
+  assert.ok(Math.max(...k.STARTS_PRESETS.filter((n) => n !== k.NO_START_LIMIT)) <= Number(/MAX_STARTS_PER_DAY: u32 = (\d+)/.exec(bus)[1]));
+  const domain = fs.readFileSync(path.join(__dirname, "../../src/domain/keeper.rs"), "utf8");
+  assert.ok(/NO_START_LIMIT: u32 = u32::MAX/.test(domain) && k.NO_START_LIMIT === 2 ** 32 - 1);
+  assert.equal(k.startsLimitWords(k.NO_START_LIMIT), "no daily limit");
+  assert.equal(k.startsLimitWords(5), "at most 5 a day");
 });
 
 test("a hook wake round-trips and refuses what the backend refuses", () => {

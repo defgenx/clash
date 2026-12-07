@@ -193,7 +193,7 @@ move to…* — naming each lead's teammates; nothing stops until you confirm.
   `teams.enabled` is on: a `start/*.json` request names a preset
   (`"team": "<id>"`); its optional `prompt` replaces the preset's first
   prompt, and a team start runs no `skill`. It counts against `startsPerDay`
-  like any start, is registered `started_by: keeper:<id>`, and the lead's
+  (when it has a limit) like any start, is registered `started_by: keeper:<id>`, and the lead's
   prompt opens with `[started by keeper <name>]`. The keeper's autonomy maps
   to the lead's permission flag; its model does not apply. Each call lists
   the presets that exist (id, what it is for, roles) and tells the keeper to

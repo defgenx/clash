@@ -10211,7 +10211,7 @@ async function editKeeperFlow(view, opts = {}) {
   startOn.innerHTML =
     `<input type="checkbox" ${form.mayStart ? "checked" : ""}/>` +
     "<span><b>May start sessions</b> — for one job each (a review, a fix), with its agent and model, never freer than <i>Auto</i>. They appear under it in the sidebar and approve no workflow step.</span>";
-  const starts = keeperPresetSelect(STARTS_PRESETS, form.startsPerDay || 3, (n) => `at most ${n} a day`, (n) => (form.startsPerDay = n));
+  const starts = keeperPresetSelect(STARTS_PRESETS, form.startsPerDay || 3, startsLimitWords, (n) => (form.startsPerDay = n));
   starts.disabled = !form.mayStart;
   startOn.querySelector("input").onchange = (e) => {
     form.mayStart = e.target.checked;

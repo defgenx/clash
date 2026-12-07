@@ -11,7 +11,7 @@ use crate::application::autonomy::{self, Autonomy};
 use crate::application::keeper::{normalize_skill, MAX_PROMPT};
 use crate::application::prompt_queue;
 use crate::domain::entities::AgentKind;
-use crate::domain::keeper::{Call, CallState, Keeper, Route, WakeOn};
+use crate::domain::keeper::{Call, CallState, Keeper, Route, WakeOn, NO_START_LIMIT};
 
 /// A request that already passed through this many keepers is refused, so
 /// two keepers calling each other cannot loop.
@@ -20,7 +20,7 @@ pub const MAX_HOPS: u32 = 3;
 pub const ACCEPTS: [&str; 3] = ["sessions", "workflow", "keepers"];
 /// Sessions started a day when `starts_per_day` is 0.
 pub const DEFAULT_STARTS_PER_DAY: u32 = 3;
-/// Most `starts_per_day` may say.
+/// Most `starts_per_day` may say, short of [`NO_START_LIMIT`].
 pub const MAX_STARTS_PER_DAY: u32 = 20;
 /// Longest text a keeper may type into another session, in bytes.
 pub const MAX_TELL_BYTES: usize = 16 * 1024;
@@ -93,7 +93,7 @@ pub fn normalize_bus(k: &mut Keeper) -> Result<(), String> {
         other => return Err(format!("'{other}' is not who a keeper may tell")),
     }
     .to_string();
-    if k.starts_per_day > MAX_STARTS_PER_DAY {
+    if k.starts_per_day > MAX_STARTS_PER_DAY && k.starts_per_day != NO_START_LIMIT {
         return Err(format!(
             "A keeper starts at most {MAX_STARTS_PER_DAY} sessions a day"
         ));
@@ -201,7 +201,10 @@ pub fn tell_label(tell: &str) -> &'static str {
 /// Whether a keeper may start sessions, in words.
 pub fn start_label(k: &Keeper, today: usize) -> String {
     if k.may_start {
-        format!("yes — {today} of {} today, at most auto", starts_limit(k))
+        match starts_limit(k) {
+            Some(n) => format!("yes — {today} of {n} today, at most auto"),
+            None => format!("yes — {today} today, no limit, at most auto"),
+        }
     } else {
         "no".into()
     }
@@ -629,11 +632,20 @@ pub fn parse_start(json: &str) -> Result<StartRequest, String> {
     Ok(s)
 }
 
-pub fn starts_limit(k: &Keeper) -> u32 {
-    if k.starts_per_day == 0 {
-        DEFAULT_STARTS_PER_DAY
-    } else {
-        k.starts_per_day
+/// How many sessions `k` may start a day; `None` is no limit.
+pub fn starts_limit(k: &Keeper) -> Option<u32> {
+    match k.starts_per_day {
+        0 => Some(DEFAULT_STARTS_PER_DAY),
+        NO_START_LIMIT => None,
+        n => Some(n),
+    }
+}
+
+/// `starts_limit` in words: "at most 5 a day", "no daily limit".
+pub fn starts_words(k: &Keeper) -> String {
+    match starts_limit(k) {
+        Some(n) => format!("at most {n} a day"),
+        None => "no daily limit".into(),
     }
 }
 
@@ -642,11 +654,12 @@ pub fn may_start(k: &Keeper, starts: &[i64], day_start: i64) -> Result<(), Strin
     if !k.may_start {
         return Err("this keeper may not start sessions".into());
     }
-    let limit = starts_limit(k);
-    if starts.iter().filter(|t| **t >= day_start).count() >= limit as usize {
-        return Err(format!("today's {limit} session starts are used up"));
+    match starts_limit(k) {
+        Some(n) if starts.iter().filter(|t| **t >= day_start).count() >= n as usize => {
+            Err(format!("today's {n} session starts are used up"))
+        }
+        _ => Ok(()),
     }
-    Ok(())
 }
 
 /// A started session's autonomy: the keeper's own, never above `auto`.
@@ -827,12 +840,12 @@ pub fn abilities_text(k: &Keeper, home: &str, teams: Option<&[TeamChoice]>) -> S
     }
     if k.may_start {
         out.push_str(&format!(
-            "You may start a session (at most {} a day): write {home}/outbox/start/<name>.json \
+            "You may start a session ({}): write {home}/outbox/start/<name>.json \
              ({{\"cwd\": \"<absolute folder>\", \"prompt\", \"name\", \"skill\"}}) and clash \
              starts it with your agent and model, never with more autonomy than auto. To have it \
              run a skill, name the skill in \"skill\" and put only its arguments in \"prompt\": \
              a skill named inside the prompt may not run.\n",
-            starts_limit(k)
+            starts_words(k)
         ));
         if let Some(teams) = teams {
             out.push_str(&teams_text(teams));
@@ -1269,6 +1282,11 @@ mod tests {
         );
         k.starts_per_day = 1;
         assert!(may_start(&k, &[5], 0).is_err());
+        k.starts_per_day = NO_START_LIMIT;
+        assert!(may_start(&k, &[1; 500], 0).is_ok(), "no limit");
+        assert_eq!(starts_words(&k), "no daily limit");
+        assert!(normalize_bus(&mut k.clone()).is_ok());
+        k.starts_per_day = 1;
         k.autonomy = "full".into();
         assert_eq!(started_autonomy(&k), Autonomy::Auto);
         k.autonomy = "look".into();

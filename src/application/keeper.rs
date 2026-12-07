@@ -1587,8 +1587,8 @@ pub fn charter_template(k: &Keeper) -> String {
     }
     if k.may_start {
         acts.push(format!(
-            "I start a session for a job that needs one of its own (a review, a fix), at most {} a day.",
-            crate::application::keeper_bus::starts_limit(k)
+            "I start a session for a job that needs one of its own (a review, a fix), {}.",
+            crate::application::keeper_bus::starts_words(k)
         ));
     }
     if !k.tell.is_empty() {
