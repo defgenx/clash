@@ -736,10 +736,19 @@ fn run_team(action: TeamCmd) -> Result<()> {
 fn run_worktrees_clean(yes: bool, root: Option<std::path::PathBuf>) -> Result<()> {
     use infrastructure::worktree_cleanup as wc;
     let cfg = infrastructure::config::ConfigHandle::load().get();
-    let Some(root) = root.or_else(|| cfg.workspace_root()) else {
-        color_eyre::eyre::bail!(
-            "no workspace folder: set workflows.workspace_dir, or pass --root <dir>"
-        );
+    let root = match root {
+        Some(root) => root,
+        None => {
+            let Some(root) = cfg.workspace_root() else {
+                color_eyre::eyre::bail!(
+                    "no workspace folder: set workflows.workspace_dir, or pass --root <dir>"
+                );
+            };
+            if let Some(why) = infrastructure::workspace::workspace_refusal(&root) {
+                color_eyre::eyre::bail!("workflows.workspace_dir: {why} (or pass --root <dir>)");
+            }
+            root
+        }
     };
     let guards = wc::guards(&cfg.workflows_dir(), Vec::new());
     let cands = wc::scan(&root, &guards, true);

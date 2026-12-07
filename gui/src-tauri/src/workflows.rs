@@ -385,20 +385,27 @@ fn sweep_done_worktrees(app: &tauri::AppHandle, state: &GuiState, items: &[Workf
 /// it is checked again.
 const DONE_SWEEP_RETRY: std::time::Duration = std::time::Duration::from_secs(60);
 
-/// The folder "Clean up worktrees…" scans: the one given, else the workspace.
+/// The folder "Clean up worktrees…" scans: the one given, else the workspace,
+/// which must be a folder of repositories (`no-workspace:` otherwise, so the
+/// dialog asks for one).
 fn cleanup_root(state: &GuiState, root: Option<String>) -> Result<std::path::PathBuf, String> {
-    let root = root
+    if let Some(root) = root
         .map(|r| r.trim().to_string())
         .filter(|r| !r.is_empty())
         .map(std::path::PathBuf::from)
-        .or_else(|| state.config.get().workspace_root())
-        .ok_or_else(|| {
-            "no-workspace: no workspace folder is set (Settings → Workflows)".to_string()
-        })?;
-    if !root.is_dir() {
-        return Err(format!("Not a folder: {}", root.display()));
+    {
+        if !root.is_dir() {
+            return Err(format!("Not a folder: {}", root.display()));
+        }
+        return Ok(root);
     }
-    Ok(root)
+    let root = state.config.get().workspace_root().ok_or_else(|| {
+        "no-workspace: no workspace folder is set (Settings → Workflows)".to_string()
+    })?;
+    match clash::infrastructure::workspace::workspace_refusal(&root) {
+        Some(why) => Err(format!("no-workspace: {why}")),
+        None => Ok(root),
+    }
 }
 
 /// What "Clean up worktrees…" would do: every worktree of every repository
@@ -707,8 +714,9 @@ pub(crate) fn set_workflow_workspace(
             .reset_values(&["workflows.workspace_dir"])
             .map_err(|e| e.to_string())?;
     } else {
-        if !clash::infrastructure::home::expand(trimmed).is_dir() {
-            return Err(format!("{trimmed} is not a folder"));
+        let dir = clash::infrastructure::home::expand(trimmed);
+        if let Some(why) = clash::infrastructure::workspace::workspace_refusal(&dir) {
+            return Err(why);
         }
         state
             .config
@@ -1043,8 +1051,8 @@ pub(crate) fn create_workflow_item(
                 return Err("no-workspace: choose the folder that holds your repositories".into());
             }
             let dir = clash::infrastructure::home::expand(&ws);
-            if !dir.is_dir() {
-                return Err(format!("no-workspace: {} is not a folder", dir.display()));
+            if let Some(why) = clash::infrastructure::workspace::workspace_refusal(&dir) {
+                return Err(format!("no-workspace: {why}"));
             }
             dir.to_string_lossy().into_owned()
         }

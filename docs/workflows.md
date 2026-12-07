@@ -1337,6 +1337,11 @@ clean`. The verdict is the pure `application::worktree_cleanup::verdict`; the
 IO (`infrastructure::worktree_cleanup`) asks git, waits for every child, and
 runs on the blocking pool in the GUI.
 
+- **The root is the workspace** unless one is given (`--root`, or the folder
+  picked when none is set). A saved workspace that `workspace_refusal`
+  rejects — a repository checkout, a missing folder — is answered as no
+  workspace (`no-workspace: <why>`): the dialog says why and asks for the
+  folder, the CLI asks for `--root`.
 - **Worktrees come from git, never from folder names.** `repos_in(root)` takes
   the root and each child whose `.git` is a directory; each repository's `git
   worktree list --porcelain` (`parse_porcelain`) lists its worktrees wherever
@@ -1397,7 +1402,10 @@ runs on the blocking pool in the GUI.
 
 An item created in the **workspace** (`workflows.workspace_dir`, a folder that
 already holds your repositories — clash never creates it; Settings →
-Workflows → Workspace, or asked once at creation) is tied to no repository:
+Workflows → Workspace, or asked once at creation; a repository checkout is
+refused as the workspace, by `infrastructure::workspace::workspace_refusal`, since
+an item there would be tied to that repository and a worktree cleanup would
+see only its worktrees) is tied to no repository:
 the ticket and the plan decide which ones change. Its `repoPath` is that
 folder, so every agent of the item (executor, reviewers, discussion) starts
 there, and its kickoff carries `Repos:` instead of `Workspace: directory`

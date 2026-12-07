@@ -782,7 +782,8 @@ pub const PROPS: &[Prop] = &[
         Val::Str(""),
         "The folder holding your repositories, where new workflow items live: their agents \
          start there and the ticket and plan decide which repositories change. Nothing is \
-         created — it is a folder you already have. Empty asks when you create an item.",
+         created — it is a folder you already have, never a repository itself. Empty asks \
+         when you create an item.",
     ),
     Prop::new(
         "workflows.pr_skill",

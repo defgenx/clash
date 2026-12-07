@@ -7208,7 +7208,8 @@ async function wfCleanWorktrees(root = null) {
   } catch (e) {
     if (String(e).startsWith("no-workspace:") && root === null) {
       // The same folder new items live in, so it is asked once and saved,
-      // like `pickWorkflowHome` does.
+      // like `pickWorkflowHome` does. A saved one that is refused says why.
+      flashToast(String(e).replace(/^no-workspace:\s*/, ""));
       const dir = await pickDirectory(
         state.settings.defaultCwd || state.homeDir || "",
         "Choose the folder that holds your repositories",

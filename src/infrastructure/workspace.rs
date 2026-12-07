@@ -19,6 +19,27 @@ pub fn is_workspace_home(path: &str) -> bool {
     !path.trim().is_empty() && p.is_dir() && !p.join(".git").exists()
 }
 
+/// Why `dir` cannot be the workspace (`workflows.workspace_dir`), if it
+/// cannot: it is not a folder, or it is a repository checkout — an item
+/// there would be tied to that repository and a worktree cleanup would see
+/// only its worktrees.
+pub fn workspace_refusal(dir: &Path) -> Option<String> {
+    if !dir.is_dir() {
+        return Some(format!("{} is not a folder", dir.display()));
+    }
+    if !dir.join(".git").exists() {
+        return None;
+    }
+    let parent = dir
+        .parent()
+        .map(|p| format!(" — probably {}", p.display()))
+        .unwrap_or_default();
+    Some(format!(
+        "{} is a repository, not the folder that holds your repositories{parent}",
+        dir.display()
+    ))
+}
+
 /// The repositories under `workspace` the item touches. `branches` are the
 /// item's branch and its wave branches; `pr_repos` the `owner/repo` of its
 /// PRs (compared case-insensitively).
@@ -98,6 +119,25 @@ pub fn discover(workspace: &Path, branches: &[String], pr_repos: &[String]) -> V
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_repository_or_a_missing_folder_is_no_workspace() {
+        let ws = tempfile::TempDir::new().unwrap();
+        assert_eq!(workspace_refusal(ws.path()), None);
+        let repo = ws.path().join("api");
+        std::fs::create_dir_all(repo.join(".git")).unwrap();
+        let why = workspace_refusal(&repo).unwrap();
+        assert!(why.contains("is a repository"), "{why}");
+        assert!(why.contains(&ws.path().display().to_string()), "{why}");
+        // A worktree (its `.git` is a file) is a checkout too.
+        let wt = ws.path().join("wt");
+        std::fs::create_dir_all(&wt).unwrap();
+        std::fs::write(wt.join(".git"), "gitdir: /x\n").unwrap();
+        assert!(workspace_refusal(&wt).is_some());
+        assert!(workspace_refusal(&ws.path().join("gone"))
+            .unwrap()
+            .contains("is not a folder"));
+    }
 
     #[test]
     fn finds_the_checkouts_holding_the_items_branches_or_prs() {
