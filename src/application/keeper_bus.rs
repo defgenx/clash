@@ -9,19 +9,25 @@ use serde::{Deserialize, Serialize};
 
 use crate::application::autonomy::{self, Autonomy};
 use crate::application::keeper::{normalize_skill, MAX_PROMPT};
+use crate::application::keeper_report::Live;
 use crate::application::prompt_queue;
 use crate::domain::entities::AgentKind;
-use crate::domain::keeper::{Call, CallState, Keeper, Route, WakeOn, NO_START_LIMIT};
+use crate::domain::keeper::{
+    Call, CallState, Keeper, Route, StartedSession, WakeOn, NO_START_LIMIT,
+};
 
 /// A request that already passed through this many keepers is refused, so
 /// two keepers calling each other cannot loop.
 pub const MAX_HOPS: u32 = 3;
 /// What `Keeper::accepts` may hold.
 pub const ACCEPTS: [&str; 3] = ["sessions", "workflow", "keepers"];
-/// Sessions started a day when `starts_per_day` is 0.
-pub const DEFAULT_STARTS_PER_DAY: u32 = 3;
-/// Most `starts_per_day` may say, short of [`NO_START_LIMIT`].
-pub const MAX_STARTS_PER_DAY: u32 = 20;
+/// Started sessions at work at once when `parallel_starts` is 0.
+pub const DEFAULT_PARALLEL_STARTS: u32 = 3;
+/// Most `parallel_starts` may say, short of [`NO_START_LIMIT`].
+pub const MAX_PARALLEL_STARTS: u32 = 10;
+/// A started session holds its slot this long even before the session list
+/// shows it working: a spawn is listed a refresh after it happens.
+pub const STARTING_GRACE_MS: i64 = 60_000;
 /// Longest text a keeper may type into another session, in bytes.
 pub const MAX_TELL_BYTES: usize = 16 * 1024;
 /// Sessions a keeper's record of started sessions keeps.
@@ -93,9 +99,9 @@ pub fn normalize_bus(k: &mut Keeper) -> Result<(), String> {
         other => return Err(format!("'{other}' is not who a keeper may tell")),
     }
     .to_string();
-    if k.starts_per_day > MAX_STARTS_PER_DAY && k.starts_per_day != NO_START_LIMIT {
+    if k.parallel_starts > MAX_PARALLEL_STARTS && k.parallel_starts != NO_START_LIMIT {
         return Err(format!(
-            "A keeper starts at most {MAX_STARTS_PER_DAY} sessions a day"
+            "A keeper runs at most {MAX_PARALLEL_STARTS} started sessions at once"
         ));
     }
     Ok(())
@@ -198,16 +204,21 @@ pub fn tell_label(tell: &str) -> &'static str {
     }
 }
 
-/// Whether a keeper may start sessions, in words.
-pub fn start_label(k: &Keeper, today: usize) -> String {
-    if k.may_start {
-        match starts_limit(k) {
-            Some(n) => format!("yes — {today} of {n} today, at most auto"),
-            None => format!("yes — {today} today, no limit, at most auto"),
-        }
-    } else {
-        "no".into()
+/// Whether a keeper may start sessions, in words: how many of them work
+/// now and how many requests wait for a free slot.
+pub fn start_label(k: &Keeper, running: usize, waiting: usize) -> String {
+    if !k.may_start {
+        return "no".into();
     }
+    let waits = if waiting > 0 {
+        format!(", {waiting} waiting")
+    } else {
+        String::new()
+    };
+    format!(
+        "yes — {running} working{waits} ({}), at most auto",
+        starts_words(k)
+    )
 }
 
 // ── Calls from sessions ──────────────────────────────────────────────
@@ -632,34 +643,50 @@ pub fn parse_start(json: &str) -> Result<StartRequest, String> {
     Ok(s)
 }
 
-/// How many sessions `k` may start a day; `None` is no limit.
-pub fn starts_limit(k: &Keeper) -> Option<u32> {
-    match k.starts_per_day {
-        0 => Some(DEFAULT_STARTS_PER_DAY),
+/// How many of `k`'s started sessions may work at once; `None` is no limit.
+pub fn parallel_limit(k: &Keeper) -> Option<u32> {
+    match k.parallel_starts {
+        0 => Some(DEFAULT_PARALLEL_STARTS),
         NO_START_LIMIT => None,
         n => Some(n),
     }
 }
 
-/// `starts_limit` in words: "at most 5 a day", "no daily limit".
+/// `parallel_limit` in words: "at most 3 at once", "any number at once".
 pub fn starts_words(k: &Keeper) -> String {
-    match starts_limit(k) {
-        Some(n) => format!("at most {n} a day"),
-        None => "no daily limit".into(),
+    match parallel_limit(k) {
+        Some(1) => "one at a time".into(),
+        Some(n) => format!("at most {n} at once"),
+        None => "any number at once".into(),
     }
 }
 
-/// Whether `k` may start one more session today, or why not.
-pub fn may_start(k: &Keeper, starts: &[i64], day_start: i64) -> Result<(), String> {
-    if !k.may_start {
-        return Err("this keeper may not start sessions".into());
+/// Whether `k` may start sessions at all, or why not.
+pub fn may_start(k: &Keeper) -> Result<(), String> {
+    if k.may_start {
+        Ok(())
+    } else {
+        Err("this keeper may not start sessions".into())
     }
-    match starts_limit(k) {
-        Some(n) if starts.iter().filter(|t| **t >= day_start).count() >= n as usize => {
-            Err(format!("today's {n} session starts are used up"))
-        }
-        _ => Ok(()),
-    }
+}
+
+/// Whether one more of `k`'s sessions may start while `busy` of them work;
+/// a request that finds no slot waits in the outbox, never refused.
+pub fn has_slot(k: &Keeper, busy: usize) -> bool {
+    parallel_limit(k).is_none_or(|n| busy < n as usize)
+}
+
+/// How many sessions `k` started still hold a slot: working or held on a
+/// question (`live`), or started under [`STARTING_GRACE_MS`] ago. One at its
+/// prompt, errored or gone has finished.
+pub fn busy_starts(started: &[StartedSession], live: &BTreeMap<String, Live>, now: i64) -> usize {
+    started
+        .iter()
+        .filter(|s| {
+            now - s.at < STARTING_GRACE_MS
+                || matches!(live.get(&s.sid), Some(Live::Working | Live::Blocked))
+        })
+        .count()
 }
 
 /// A started session's autonomy: the keeper's own, never above `auto`.
@@ -840,7 +867,8 @@ pub fn abilities_text(k: &Keeper, home: &str, teams: Option<&[TeamChoice]>) -> S
     }
     if k.may_start {
         out.push_str(&format!(
-            "You may start a session ({}): write {home}/outbox/start/<name>.json \
+            "You may start sessions ({}; past that, a request waits in the outbox and starts when \
+             one of yours finishes — do not write it twice): write {home}/outbox/start/<name>.json \
              ({{\"cwd\": \"<absolute folder>\", \"prompt\", \"name\", \"skill\"}}) and clash \
              starts it with your agent and model, never with more autonomy than auto. To have it \
              run a skill, name the skill in \"skill\" and put only its arguments in \"prompt\": \
@@ -913,7 +941,7 @@ mod tests {
                 ..keeper()
             },
             Keeper {
-                starts_per_day: 21,
+                parallel_starts: 11,
                 ..keeper()
             },
         ] {
@@ -1270,23 +1298,44 @@ mod tests {
     }
 
     #[test]
-    fn starts_are_budgeted_and_never_full() {
+    fn starts_are_bounded_by_how_many_work_at_once_and_never_full() {
         let mut k = keeper();
-        assert!(may_start(&k, &[], 0).is_err(), "off by default");
+        assert!(may_start(&k).is_err(), "off by default");
         k.may_start = true;
-        assert!(may_start(&k, &[1, 2], 0).is_ok());
-        assert!(may_start(&k, &[1, 2, 3], 0).is_err());
-        assert!(
-            may_start(&k, &[1, 2, 3], 2).is_ok(),
-            "yesterday's do not count"
-        );
-        k.starts_per_day = 1;
-        assert!(may_start(&k, &[5], 0).is_err());
-        k.starts_per_day = NO_START_LIMIT;
-        assert!(may_start(&k, &[1; 500], 0).is_ok(), "no limit");
-        assert_eq!(starts_words(&k), "no daily limit");
+        assert!(may_start(&k).is_ok());
+        assert!(has_slot(&k, 2) && !has_slot(&k, 3), "3 at once by default");
+        k.parallel_starts = 1;
+        assert!(!has_slot(&k, 1));
+        assert_eq!(starts_words(&k), "one at a time");
+        k.parallel_starts = NO_START_LIMIT;
+        assert!(has_slot(&k, 500), "no limit");
+        assert_eq!(starts_words(&k), "any number at once");
         assert!(normalize_bus(&mut k.clone()).is_ok());
-        k.starts_per_day = 1;
+        // Working or held on a question holds a slot; at its prompt, errored
+        // or gone does not, unless it started under a minute ago.
+        let st = |sid: &str, at: i64| StartedSession {
+            sid: sid.into(),
+            at,
+            ..StartedSession::default()
+        };
+        let started = [
+            st("w", 0),
+            st("b", 0),
+            st("i", 0),
+            st("e", 0),
+            st("gone", 0),
+            st("new", 100_000),
+        ];
+        let live = BTreeMap::from([
+            ("w".to_string(), Live::Working),
+            ("b".to_string(), Live::Blocked),
+            ("i".to_string(), Live::Idle),
+            ("e".to_string(), Live::Errored),
+            ("new".to_string(), Live::Idle),
+        ]);
+        assert_eq!(busy_starts(&started, &live, 120_000), 3);
+        assert_eq!(busy_starts(&started, &live, 200_000), 2);
+        k.parallel_starts = 1;
         k.autonomy = "full".into();
         assert_eq!(started_autonomy(&k), Autonomy::Auto);
         k.autonomy = "look".into();
@@ -1427,9 +1476,16 @@ mod tests {
             "sessions that called it in the last day"
         );
         let mut k = keeper();
-        assert_eq!(start_label(&k, 0), "no");
+        assert_eq!(start_label(&k, 0, 0), "no");
         k.may_start = true;
-        assert_eq!(start_label(&k, 1), "yes — 1 of 3 today, at most auto");
+        assert_eq!(
+            start_label(&k, 1, 0),
+            "yes — 1 working (at most 3 at once), at most auto"
+        );
+        assert_eq!(
+            start_label(&k, 3, 2),
+            "yes — 3 working, 2 waiting (at most 3 at once), at most auto"
+        );
     }
 
     #[test]
@@ -1440,9 +1496,10 @@ mod tests {
         let t = abilities_text(&k, "/h", None);
         assert!(t.contains("/h/outbox/tell/<name>.json") && !t.contains("start/"));
         k.may_start = true;
-        k.starts_per_day = 2;
+        k.parallel_starts = 2;
         let t = abilities_text(&k, "/h", None);
-        assert!(t.contains("at most 2 a day") && t.contains("refused.txt"));
+        assert!(t.contains("at most 2 at once") && t.contains("waits in the outbox"));
+        assert!(t.contains("refused.txt"));
         assert!(!t.contains("team"), "teams are off: none is offered");
     }
 

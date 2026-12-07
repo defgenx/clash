@@ -391,7 +391,7 @@
   function insightsKeeperView(s) {
     const d = draftOf(s) || {};
     const list = (v, allowed) => (Array.isArray(v) ? v.filter((x) => allowed.includes(x)) : []);
-    const starts = Math.round(Number(d.startsPerDay));
+    const starts = Math.round(Number(d.parallelStarts));
     return {
       keeper: {
         id: "",
@@ -407,7 +407,7 @@
         tell: ["callers", "any"].includes(d.tell) ? d.tell : "",
         mayStart: d.mayStart === true,
         mayReview: d.mayReview === true,
-        startsPerDay: Number.isFinite(starts) ? Math.min(20, Math.max(0, starts)) : 0,
+        parallelStarts: Number.isFinite(starts) ? Math.min(10, Math.max(0, starts)) : 0,
         skill: cleanSkillName(d.skill),
         wakes: (Array.isArray(d.wakes) ? d.wakes : []).map(draftWake).filter(Boolean),
       },

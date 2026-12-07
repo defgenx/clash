@@ -231,7 +231,7 @@ no other:
 | Right | Presets |
 |---|---|
 | Sessions and workflow agents may call it (`accepts`) | *CI watcher*, *Reviewer on call*, *Unsticker*, *Release disk space*; *Ticket triage* (sessions) |
-| May start sessions | *Review requests* and *Answer review threads* (one per PR, no daily limit), *CI watcher* (3 a day, a debugging team only) |
+| May start sessions | *Review requests* and *Answer review threads* (one per PR, 3 at once), *CI watcher* (one at a time, a debugging team only) |
 | May post pull-request reviews | *Review requests*, *Answer review threads* |
 | May message any session | *Unsticker* |
 | May propose workflow items | *Ticket triage* |
@@ -257,7 +257,7 @@ files, a `!` title, a risky area, or when it cannot tell — and starts the
 session with `<url> Depth: <depth>. Interactive: no.`; given only that,
 `clash-pr-review` posts a verdict (APPROVE or REQUEST CHANGES, with line
 comments) after looping until a pass finds nothing new. *May start sessions*
-(no daily limit: one per PR) and *May post pull-request reviews* are on, so nobody has to finish
+(one per PR, 3 at once) and *May post pull-request reviews* are on, so nobody has to finish
 it. It leaves alone a PR opened more than 7 days ago (the sweep does not
 search further back) unless your call names it: call the keeper with the PR to
 have an older one reviewed. A colleague's Slack direct message asking you to
@@ -1034,8 +1034,8 @@ Two outputs, both off by default:
   while it waits on an approval. Only a running session it can see is
   reached. *Its callers* means sessions that called it in the last day; a
   keeper never tells itself or another keeper.
-- **May start sessions** (1–20 a day or no limit, 3 by default — a brake on a
-  keeper that goes wrong, not a quota for one that starts a session per PR): the keeper writes
+- **May start sessions** (at most 1–10 working at once or any number, 3 by
+  default): the keeper writes
   `outbox/start/<name>.json` (`{"cwd": "<absolute folder>", "prompt",
   "name", "skill"}`) and clash starts a session with the keeper's agent and
   model, at the keeper's autonomy capped at **Auto** (*No checks* is never
@@ -1065,8 +1065,17 @@ Two outputs, both off by default:
   nothing about teams. A session a keeper starts without naming a team never
   runs with agent teams.
 
+**How many at once.** The limit is on the keeper's started sessions that
+work at the same time, not on how many it starts: one holds its slot while it
+works or waits on a question, and for its first minute while it comes up; at
+its prompt, errored or gone, it has finished. A request that finds every slot
+taken is not refused: it stays in `outbox/start/` and starts when one frees,
+oldest first, so ten review requests at once become three reviews and seven
+waiting their turn.
+
 A request clash refuses leaves `<name>.refused.txt` beside it saying why
-(removed after a day). The page's wiring shows both, with today's counts.
+(removed after a day). The page's wiring shows both: tells with today's
+count, starts with how many work now and how many wait.
 
 ## In the TUI
 
@@ -1198,7 +1207,7 @@ The call travels as the agent's initial prompt (`agent::with_prompt`).
 ```
 <clash data>/keepers/<id>/
 ├── keeper.json   # name, agent, cwd, model, autonomy, sessionId, paused, dailyCalls, report, skill,
-                  # propose, about, accepts, tell, mayStart, startsPerDay, wakes (each with its skill)
+                  # propose, about, accepts, tell, mayStart, parallelStarts, wakes (each with its skill)
 ├── charter.md    # yours: who it is, what it may do
 ├── notebook.md   # its own memory between calls
 ├── calls.json    # the calls kept (keepers.keep_calls, or the keeper's own)
@@ -1254,7 +1263,7 @@ written by a newer clash reads as unknown and never fires.
 | `accepts` | `[]` = nobody | *Who else may call it*: `sessions`, `workflow`, `keepers` |
 | `tell` | empty = none | *May message*: `callers` \| `any` |
 | `mayStart` | `false` | *May start sessions* |
-| `startsPerDay` | `0` = 3 | 1–20; `4294967295` = no limit |
+| `parallelStarts` | `0` = 3 | 1–10 started sessions working at once; `4294967295` = no limit |
 | `mayReview` | `false` | *May post pull-request reviews* (Claude Code) |
 | `mayClean` | `false` | *May delete files to free disk space* |
 | `sessionId` | — | clash-only: its session, minted on the first wake |
@@ -1421,7 +1430,7 @@ failed, every poll that failed and every stash.
 | Runs read | newest 12, from a transcript's last 2 MB; 80 steps a run |
 | Outcomes kept in a view | newest 30 |
 | A result needs you | for a day |
-| Sessions it may start | 1–20 a day (3) or no limit, never freer than Auto |
+| Sessions it may start | 1–10 working at once (3) or no limit, the rest wait; never freer than Auto |
 | Started sessions remembered | newest 100 |
 | A message to a session | 16 KB |
 | *Its callers* | sessions that called it in the last day |

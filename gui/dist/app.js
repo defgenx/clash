@@ -8964,7 +8964,7 @@ function paintKeeperFeed(page, live) {
   const total = feed.filter === "needs" ? feed.rows.length : Math.max(view.callsTotal || 0, feed.rows.length);
   const win = pageWindow(total, feed.rows.length, page._feedPage || 0, settings.pageSize);
   page._feedPage = win.page;
-  const sig = JSON.stringify([feed, win, page._startedPage || 0, card.pending, card.today, rings, view.started, view.startsToday, Math.floor(now / 60000)]);
+  const sig = JSON.stringify([feed, win, page._startedPage || 0, card.pending, card.today, rings, view.started, view.startsRunning, view.startsWaiting, Math.floor(now / 60000)]);
   if (box._sig === sig) return;
   box._sig = sig;
   box.replaceChildren();
@@ -9244,7 +9244,7 @@ function paintKeeperStarted(page, view) {
   if (!list.length && !view.keeper.mayStart) return;
   const head = keeperEl("div", "keeper-section-head");
   head.appendChild(keeperEl("span", "", "SESSIONS IT STARTED"));
-  head.appendChild(keeperEl("span", "hint", `${view.startsToday || 0} today`));
+  head.appendChild(keeperEl("span", "hint", startsNow(view)));
   box.appendChild(head);
   if (!list.length) box.appendChild(keeperEl("p", "hint", "None yet. A session it asks clash to start appears here with what it is for and how it is going."));
   const what = keeperStartedFor(view);
@@ -9757,7 +9757,7 @@ async function newKeeperFlow() {
       accepts: t.accepts || [],
       tell: t.tell || "",
       mayStart: !!t.mayStart,
-      startsPerDay: t.startsPerDay || 0,
+      parallelStarts: t.parallelStarts || 0,
       mayReview: !!t.mayReview,
       mayClean: !!t.mayClean,
       skill: t.skill || "",
@@ -9929,7 +9929,7 @@ async function editKeeperFlow(view, opts = {}) {
     accepts: [...(k.accepts || [])],
     tell: k.tell || "",
     mayStart: !!k.mayStart,
-    startsPerDay: k.startsPerDay || 0,
+    parallelStarts: k.parallelStarts || 0,
     mayReview: !!k.mayReview,
     mayClean: !!k.mayClean,
     skill: k.skill || "",
@@ -10211,7 +10211,7 @@ async function editKeeperFlow(view, opts = {}) {
   startOn.innerHTML =
     `<input type="checkbox" ${form.mayStart ? "checked" : ""}/>` +
     "<span><b>May start sessions</b> — for one job each (a review, a fix), with its agent and model, never freer than <i>Auto</i>. They appear under it in the sidebar and approve no workflow step.</span>";
-  const starts = keeperPresetSelect(STARTS_PRESETS, form.startsPerDay || 3, startsLimitWords, (n) => (form.startsPerDay = n));
+  const starts = keeperPresetSelect(STARTS_PRESETS, form.parallelStarts || 3, startsLimitWords, (n) => (form.parallelStarts = n));
   starts.disabled = !form.mayStart;
   startOn.querySelector("input").onchange = (e) => {
     form.mayStart = e.target.checked;
@@ -10267,7 +10267,7 @@ async function editKeeperFlow(view, opts = {}) {
       try {
         const saved = await invoke("save_keeper", {
           keeper: { ...k, name: form.name, cwd: form.cwd, agent: form.agent, model: form.model, autonomy: form.autonomy, dailyCalls: form.dailyCalls, keepCalls: form.keepCalls, report, propose: form.propose,
-            about: form.about, job: form.job, accepts: form.accepts, tell: form.tell, mayStart: form.mayStart, startsPerDay: form.mayStart ? form.startsPerDay || 3 : form.startsPerDay, mayReview: form.mayReview, mayClean: form.mayClean, skill: callSkill.skill, wakes },
+            about: form.about, job: form.job, accepts: form.accepts, tell: form.tell, mayStart: form.mayStart, parallelStarts: form.mayStart ? form.parallelStarts || 3 : form.parallelStarts, mayReview: form.mayReview, mayClean: form.mayClean, skill: callSkill.skill, wakes },
         });
         d.close();
         flashToast(k.id ? `${saved.name} saved` : `${saved.name} created — its charter says what it may do`);

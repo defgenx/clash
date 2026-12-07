@@ -258,7 +258,7 @@ impl DetailView for KeeperDetailView {
             )
             .row(
                 "May start",
-                &crate::application::keeper_bus::start_label(k, v.starts_today),
+                &crate::application::keeper_bus::start_label(k, v.starts_running, v.starts_waiting),
             )
             .row(
                 "Posts reviews",

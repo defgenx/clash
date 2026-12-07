@@ -722,7 +722,9 @@ async fn drain_outbox<H: KeeperHost>(
     let replies = store::outbox_replies(root, &k.id, now);
     let items = store::outbox_items(root, &k.id, now);
     let tells = store::outbox_tells(root, &k.id, now);
-    let starts = store::outbox_starts(root, &k.id, now);
+    let mut starts = store::outbox_starts(root, &k.id, now);
+    // A request waiting for a free slot goes before a newer one.
+    starts.sort_by_key(|e| e.modified);
     let mut any = false;
     for entry in replies {
         post_one(host, cfg, k, root, entry).await;
@@ -735,9 +737,12 @@ async fn drain_outbox<H: KeeperHost>(
         tell_one(host, k, root, sessions, entry, now);
         any = true;
     }
-    for entry in starts {
-        start_one(host, k, root, entry, now).await;
-        any = true;
+    if !starts.is_empty() {
+        let started = store::load_private(root, &k.id).started;
+        let mut busy = bus::busy_starts(&started, &liveness(sessions), now);
+        for entry in starts {
+            any |= start_one(host, k, root, entry, &mut busy, now).await;
+        }
     }
     store::prune_reports(root, &k.id, rules::keep_calls(k, cfg.keepers.keep_calls));
     let out = store::outbox(root, &k.id);
@@ -1525,16 +1530,18 @@ fn tell_one<H: KeeperHost>(
 }
 
 /// Start the session a keeper's `outbox/start/*.json` asks for, or refuse
-/// it. Its agent and model are the keeper's, its autonomy at most `auto`.
+/// it; with `busy` sessions of its own working and no slot free, the request
+/// waits where it is. Its agent and model are the keeper's, its autonomy at
+/// most `auto`. Whether the request was handled.
 async fn start_one<H: KeeperHost>(
     host: &mut H,
     k: &Keeper,
     root: &Path,
     entry: store::OutboxEntry,
+    busy: &mut usize,
     now: i64,
-) {
-    let starts = store::load_private(root, &k.id).starts;
-    let checked = bus::may_start(k, &starts, day_start(now))
+) -> bool {
+    let checked = bus::may_start(k)
         .and_then(|()| bus::parse_start(&entry.text))
         .and_then(|req| {
             if Path::new(&req.cwd).is_dir() {
@@ -1543,6 +1550,9 @@ async fn start_one<H: KeeperHost>(
                 Err(format!("{} is not a folder", req.cwd))
             }
         });
+    if checked.is_ok() && !bus::has_slot(k, *busy) {
+        return false;
+    }
     let outcome = match checked {
         Ok(req) => {
             let sid = uuid::Uuid::now_v7().to_string();
@@ -1560,9 +1570,8 @@ async fn start_one<H: KeeperHost>(
             // before it: a poll may have written meanwhile.
             let calls = store::load_calls(root, &k.id);
             let call = rules::working_call(&calls).map_or("", |c| c.id.as_str());
+            *busy += 1;
             let _ = store::update_private(root, &k.id, |pv| {
-                pv.starts.push(now);
-                pv.starts.retain(|t| now - t < 7 * 86_400_000);
                 pv.started.push(domain_started(&sid, &name, now, call));
                 if pv.started.len() > bus::MAX_STARTED {
                     let extra = pv.started.len() - bus::MAX_STARTED;
@@ -1576,6 +1585,7 @@ async fn start_one<H: KeeperHost>(
             store::refuse_entry(root, &k.id, &entry, &e);
         }
     }
+    true
 }
 
 fn sleep_delay(cfg: &Config) -> Option<i64> {
@@ -1813,12 +1823,14 @@ fn view_of(
         settled: &pv.settled,
         now,
     });
+    let starts_running = bus::busy_starts(&started, live, now);
     KeeperView {
         about: store::about(root, &k),
         runs,
         outcomes,
         started,
-        starts_today: bus::count_since(&pv.starts, today),
+        starts_running,
+        starts_waiting: store::outbox_starts(root, &k.id, i64::MAX).len(),
         tells_today: bus::count_since(&pv.tells, today),
         home,
         next,
@@ -2394,6 +2406,47 @@ mod tests {
         assert!(std::fs::read_to_string(d.join("b.refused.txt"))
             .unwrap()
             .contains("not a folder"));
+    }
+
+    #[test]
+    fn a_start_waits_while_its_keepers_sessions_fill_every_slot() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("keepers");
+        let mut k = keeper(&root, vec![]);
+        k.may_start = true;
+        k.parallel_starts = 1;
+        let now = now_ms() + 5_000;
+        store::update_private(&root, "ci", |pv| {
+            pv.started
+                .push(domain_started("busy", "CI · a", now - 600_000, ""));
+        })
+        .unwrap();
+        let d = store::outbox(&root, "ci").join("start");
+        std::fs::create_dir_all(&d).unwrap();
+        std::fs::write(d.join("b.json"), r#"{"cwd":"/","prompt":"x"}"#).unwrap();
+        let working = Session {
+            status: SessionStatus::Thinking,
+            ..running("busy", "CI · a", None)
+        };
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        let mut host = FakeHost::default();
+        let handled = rt.block_on(drain_outbox(
+            &mut host,
+            &Config::default(),
+            &k,
+            &root,
+            std::slice::from_ref(&working),
+            now,
+        ));
+        assert!(
+            !handled && host.started.is_empty(),
+            "no slot: nothing started"
+        );
+        assert!(d.join("b.json").is_file(), "the request waits, not refused");
+        assert!(!d.join("b.refused.txt").exists());
+        let dirs = crate::infrastructure::activity::TranscriptDirs::default();
+        let v = &list_views(&root, &dirs, std::slice::from_ref(&working))[0];
+        assert_eq!((v.starts_running, v.starts_waiting), (1, 1));
     }
 
     #[test]

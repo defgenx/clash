@@ -217,7 +217,7 @@ mod tests {
         "sessionId": "s-1",
         "paused": true,
         "mayStart": true,
-        "startsPerDay": 4,
+        "parallelStarts": 4,
         "wakes": [{"on": {"kind": "every", "minutes": 30}, "prompt": "Run the sweep."}],
         "charter": "# Review requests\n\nI start reviews.\n",
         "why": "You asked for every review request to get a review session."
@@ -235,7 +235,7 @@ mod tests {
         );
         assert_eq!(k.autonomy, "auto");
         assert!(p.notes[0].contains("full autonomy"));
-        assert!(p.notes.iter().any(|n| n.contains("at most 4 a day")));
+        assert!(p.notes.iter().any(|n| n.contains("at most 4 at once")));
         assert_eq!(p.charter, "# Review requests\n\nI start reviews.");
         assert_eq!(k.wakes[0].id, "w1", "the keeper's own rules ran");
         assert_eq!(p.name(), "Review requests");

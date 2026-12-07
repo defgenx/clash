@@ -2398,7 +2398,7 @@ mod tests {
         let c = charter_template(&k);
         assert!(c.starts_with("# Review requests\n\nFinds pull requests waiting on my review.\n"));
         assert!(c.contains("I decide on my own"));
-        assert!(c.contains("at most 3 a day"));
+        assert!(c.contains("at most 3 at once"));
         assert!(
             c.contains("- Post a pull-request review."),
             "a keeper that may not review says so"

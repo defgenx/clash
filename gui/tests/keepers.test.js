@@ -317,11 +317,13 @@ test("hook events and callers match the bus rules on the Rust side", () => {
   const accepts = /pub const ACCEPTS: \[&str; \d\] = \[([^\]]+)\]/.exec(bus)[1].match(/"([a-z]+)"/g).map((x) => x.slice(1, -1));
   assert.deepEqual(k.KEEPER_ACCEPTS.map((a) => a.id), accepts);
   assert.deepEqual(k.KEEPER_TELL.map((t) => t.id), ["", "callers", "any"]);
-  assert.ok(Math.max(...k.STARTS_PRESETS.filter((n) => n !== k.NO_START_LIMIT)) <= Number(/MAX_STARTS_PER_DAY: u32 = (\d+)/.exec(bus)[1]));
+  assert.ok(Math.max(...k.STARTS_PRESETS.filter((n) => n !== k.NO_START_LIMIT)) <= Number(/MAX_PARALLEL_STARTS: u32 = (\d+)/.exec(bus)[1]));
   const domain = fs.readFileSync(path.join(__dirname, "../../src/domain/keeper.rs"), "utf8");
   assert.ok(/NO_START_LIMIT: u32 = u32::MAX/.test(domain) && k.NO_START_LIMIT === 2 ** 32 - 1);
-  assert.equal(k.startsLimitWords(k.NO_START_LIMIT), "no daily limit");
-  assert.equal(k.startsLimitWords(5), "at most 5 a day");
+  assert.equal(k.startsLimitWords(k.NO_START_LIMIT), "any number at once");
+  assert.equal(k.startsLimitWords(5), "at most 5 at once");
+  assert.equal(k.startsLimitWords(0), "at most 3 at once", "0 is the default");
+  assert.equal(k.startsLimitWords(1), "one at a time");
 });
 
 test("a hook wake round-trips and refuses what the backend refuses", () => {
@@ -334,15 +336,16 @@ test("a hook wake round-trips and refuses what the backend refuses", () => {
 });
 
 test("the wiring shows who may call it and what it may do to sessions", () => {
-  const v = view({ accepts: ["sessions", "keepers"], tell: "callers", mayStart: true, startsPerDay: 5 });
+  const v = view({ accepts: ["sessions", "keepers"], tell: "callers", mayStart: true, parallelStarts: 5 });
   v.tellsToday = 2;
-  v.startsToday = 1;
+  v.startsRunning = 1;
+  v.startsWaiting = 2;
   const w = k.keeperWiring(v, {}, []);
   const callers = w.triggers.find((t) => t.kind === "callers");
   assert.equal(callers.text, "calls from any session, other keepers");
   assert.ok(callers.bus && callers.fixed);
   assert.equal(w.outputs.find((o) => o.id === "tell").text, "tells its callers · 2 today");
-  assert.equal(w.outputs.find((o) => o.id === "start").text, "starts sessions · 1/5 today");
+  assert.equal(w.outputs.find((o) => o.id === "start").text, "starts sessions · 1 working, 2 waiting · at most 5 at once");
   const quiet = k.keeperWiring(view({}), {}, []);
   assert.equal(quiet.triggers.find((t) => t.kind === "callers"), undefined);
   assert.deepEqual(quiet.outputs.filter((o) => o.id === "tell" || o.id === "start").map((o) => o.on), [false, false]);
@@ -484,7 +487,7 @@ test("a day set reads as its named preset, or none when picked by hand", () => {
 test("the review-requests template may start its review sessions, and its prompt sizes the depth", () => {
   const t = k.KEEPER_TEMPLATES.find((x) => x.id === "review-requests");
   assert.equal(t.mayStart, true);
-  assert.ok(k.STARTS_PRESETS.includes(t.startsPerDay));
+  assert.ok(k.STARTS_PRESETS.includes(t.parallelStarts));
   // It listens without anything installed: GitHub's notifications, the apps on Slack, and a sweep.
   assert.deepEqual(t.wakes.map((w) => w.on.kind), ["github-notifications", "slack", "every", "webhook"]);
   assert.deepEqual(t.wakes[0].on.reasons, ["review_requested"]);
@@ -820,7 +823,7 @@ test("a preset has the rights its steps use, and no other", () => {
   assert.deepEqual(having((x) => x.propose), ["triage"]);
   assert.deepEqual(having((x) => x.mayClean), ["disk"]);
   for (const x of k.KEEPER_TEMPLATES) {
-    if (x.mayStart) assert.ok(k.STARTS_PRESETS.includes(x.startsPerDay), x.id);
+    if (x.mayStart) assert.ok(k.STARTS_PRESETS.includes(x.parallelStarts), x.id);
     // A preset others may call says what a call gets.
     if ((x.accepts || []).length) assert.ok(/caller|call me/.test(x.job), `${x.id} says what a caller gets`);
     // A team is started only where the steps ask for one, and only by a preset that may start sessions.

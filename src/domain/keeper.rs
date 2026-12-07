@@ -16,8 +16,8 @@ fn is_false(b: &bool) -> bool {
 /// `Keeper::daily_calls` for a keeper whose wakes have no daily limit.
 pub const NO_CALL_LIMIT: u32 = u32::MAX;
 
-/// `Keeper::starts_per_day` for a keeper that may start any number of
-/// sessions a day.
+/// `Keeper::parallel_starts` for a keeper whose started sessions may all
+/// work at once.
 pub const NO_START_LIMIT: u32 = u32::MAX;
 
 /// `keeper.json` — who a keeper is and what wakes it.
@@ -74,10 +74,11 @@ pub struct Keeper {
     /// none, `callers` = sessions that called it in the last day, `any` =
     /// any session that is not a keeper.
     pub tell: String,
-    /// May start sessions (`outbox/start/*.json`), at most `starts_per_day`.
+    /// May start sessions (`outbox/start/*.json`), at most `parallel_starts`
+    /// of them working at once.
     pub may_start: bool,
     /// 0 = 3, [`NO_START_LIMIT`] = no limit.
-    pub starts_per_day: u32,
+    pub parallel_starts: u32,
     /// May post pull-request reviews — line comments and a verdict, approve
     /// or request changes — itself and from the sessions it starts.
     /// `docs/keepers.md` → *Reviews*.
@@ -340,8 +341,6 @@ pub struct KeeperPrivate {
     pub deliveries: Vec<String>,
     /// Sessions it started, newest last, at most `keeper_bus::MAX_STARTED`.
     pub started: Vec<StartedSession>,
-    /// When it started each session, epoch millis (the daily budget).
-    pub starts: Vec<i64>,
     /// When it typed into another session, epoch millis.
     pub tells: Vec<i64>,
     /// Results you marked handled (`keeper_report::settle_key`), newest
@@ -396,7 +395,10 @@ pub struct KeeperView {
     pub wakes: Vec<String>,
     /// Sessions it started, newest first.
     pub started: Vec<StartedSession>,
-    pub starts_today: usize,
+    /// Started sessions holding a slot now (`keeper_bus::busy_starts`).
+    pub starts_running: usize,
+    /// Start requests waiting in its outbox for a free slot.
+    pub starts_waiting: usize,
     pub tells_today: usize,
     /// What its latest prompts led to, oldest first, each with the call that
     /// started it (`application::activity`).

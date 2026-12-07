@@ -369,6 +369,8 @@ pub struct OutboxEntry {
     pub name: String,
     pub path: PathBuf,
     pub text: String,
+    /// When it was last written, epoch millis.
+    pub modified: i64,
 }
 
 pub fn outbox(root: &Path, id: &str) -> PathBuf {
@@ -407,6 +409,7 @@ fn settled(dir: &Path, ext: &str, now: i64) -> Vec<OutboxEntry> {
                 name: path.file_stem()?.to_string_lossy().into_owned(),
                 text: String::from_utf8_lossy(&bytes).into_owned(),
                 path,
+                modified,
             })
         })
         .collect();

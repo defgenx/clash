@@ -105,13 +105,21 @@
     { id: "callers", label: "Its callers", detail: "Sessions that called it in the last day." },
     { id: "any", label: "Any session", detail: "Any session that is not a keeper — never onto a pending approval." },
   ];
-  /// A keeper's `startsPerDay` for no limit (domain::keeper::NO_START_LIMIT).
+  /// A keeper's `parallelStarts` for no limit (domain::keeper::NO_START_LIMIT).
   const NO_START_LIMIT = 4294967295;
-  const STARTS_PRESETS = [1, 3, 5, 10, 20, NO_START_LIMIT];
+  /// How many of its started sessions may work at once.
+  const STARTS_PRESETS = [1, 2, 3, 5, 10, NO_START_LIMIT];
 
   /// A start limit in words, for its picker (keeper_bus::starts_words).
   function startsLimitWords(n) {
-    return n === NO_START_LIMIT ? "no daily limit" : `at most ${n || 3} a day`;
+    if (n === NO_START_LIMIT) return "any number at once";
+    return (n || 3) === 1 ? "one at a time" : `at most ${n || 3} at once`;
+  }
+
+  /// Its started sessions at work now, and requests waiting for a slot.
+  function startsNow(view) {
+    const waiting = view.startsWaiting || 0;
+    return `${view.startsRunning || 0} working${waiting ? `, ${waiting} waiting` : ""}`;
   }
 
   /// The editor's wake kinds, in its menu's order. `outside` = something
@@ -1042,12 +1050,10 @@
       text: k.tell === "any" ? `tells any session · ${tells} today` : k.tell === "callers" ? `tells its callers · ${tells} today` : "tells no session",
       on: !!k.tell,
     });
-    const limit = k.startsPerDay || 3;
-    const started = view.startsToday || 0;
     outputs.push({
       id: "start",
       glyph: "▶",
-      text: k.mayStart ? `starts sessions · ${limit === NO_START_LIMIT ? `${started} today · no limit` : `${started}/${limit} today`}` : "starts no session",
+      text: k.mayStart ? `starts sessions · ${startsNow(view)} · ${startsLimitWords(k.parallelStarts)}` : "starts no session",
       on: !!k.mayStart,
     });
     outputs.push({
@@ -1187,7 +1193,7 @@
       autonomy: "auto",
       accepts: ["sessions", "workflow"],
       mayStart: true,
-      startsPerDay: 3,
+      parallelStarts: 1,
       about: "Tells me why a pull request's checks failed — flaky, real or infrastructure — and the fix it would make. Pushes nothing.",
       job: "1. Find the failing run: `gh pr checks <url>`, then `gh run view <id> --log-failed`. Skip a run your notebook already has. A check that is not GitHub Actions (Buildkite, CircleCI): follow its link with the tools you have for it, and say so when you have none.\n2. Flaky, real or infrastructure? Compare with the same workflow's recent runs on the base branch (`gh run list --branch <base> --workflow <name>`) and with the *Flaky tests* in your notebook. Flaky: the same test fails on and off there. Real: it fails only here, or where the diff changed. Infrastructure: a lost runner, a registry or network error, a timeout with no test failing.\n3. If it is real, find the cause in the change — the failing assertion and the line that broke it — and say what fix you would make, as a small diff when it fits.\n4. Real, and the cause is still unclear after the log and the diff: when my calls list a team preset made for debugging, start it in that repository's checkout, named `Debug <repo>#<number>` (`team`: its id), its prompt the failing job, the test, what you ruled out, and *find the cause and report it; push nothing*. No such team: say what you ruled out.\n5. Answer in a few lines: the PR, the job and the test, which of the three and why, then the fix or *re-run it*. Push nothing, re-run nothing.\n6. Note the run in your notebook, and a flaky test under *Flaky tests* with the date. A test seen flaky three times: say so, it is worth fixing.\n7. Report one result per PR: `attention` when it is real, `ok` when a re-run is enough; name the team's session when you started one.\n\nA session may call me with a pull request or a run: do the same for it, and answer the caller.\n\nA notification that is not a failed run on one of my open pull requests: stop, and report nothing.",
       wakes: [
@@ -1275,7 +1281,7 @@
       detail: "Someone asks for your review (GitHub's notifications, the GitHub or Linear app on Slack, or a Slack DM naming the PR) → a clash-pr-review session reviews it and posts its verdict; deep (with your review team, if any) when large or risky.",
       autonomy: "auto",
       mayStart: true,
-      startsPerDay: NO_START_LIMIT,
+      parallelStarts: 3,
       mayReview: true,
       about: "Finds pull requests waiting on my review and starts one review session for each.",
       job: "For each pull request waiting on my review — GitHub asks me for it, or someone asks me for it in a Slack direct message naming that pull request (a link, or its repository and number), even when GitHub does not list me as a reviewer (never answer that message in Slack):\n1. Read its head commit (`gh pr view <url> --json isDraft,state,headRefOid,createdAt`). Skip it if it is a draft or closed, if it was opened more than 7 days ago (unless my call names that pull request or a Slack direct message asks me for it: older ones are asked for on purpose), or if your notebook already has it **at that commit**: nothing was pushed since your review, so there is nothing new to judge. A new commit on a PR you reviewed is a re-review, wanted only because my review is asked for again; say so in the session's prompt (step 3).\n2. Pick the depth. **Deep** when any of these holds, **standard** otherwise:\n   - 300 or more changed lines, or 10 or more files;\n   - a `!` in its title;\n   - a risky area: auth or permissions, migrations or schemas, payments, deleting or keeping data, concurrency, queues or events, a public or partner API, gateway or deploy config, secrets;\n   - you cannot tell.\n   Read `gh pr view <url> --json title,additions,deletions,changedFiles,files`, and `gh pr diff <url>` when the file names do not settle it.\n3. Start a session in that repository's checkout, named `Review <repo>#<number>`, running the `clash-pr-review` skill with the prompt `<url> Depth: <depth>. Interactive: no.` — for a re-review add `Re-review: you reviewed <old commit>; check what changed since and whether each earlier finding was fixed, and do not raise again what is fixed or settled.` It posts the review and its verdict itself, also on a pull request where GitHub does not list me as a reviewer. For a **deep** review, when my calls list a team preset made for reviewing pull requests: start that team instead (`team`: its id, no `skill`, the same prompt starting with `/clash-pr-review `) — its lead reviews with its teammates and posts the one review.\n4. Note the PR and its head commit in your notebook (replacing an older line for that PR), so the same commit is never reviewed twice.\n5. Report one result per PR: *started a review of* with the session's name and the depth's reason, or `failed` with the reason (no checkout found).\n\nA notification or message that is not about a pull request waiting on my review: stop, and report nothing.",
@@ -1364,7 +1370,7 @@
       detail: "Someone reviews or comments on a PR of yours (GitHub's notifications, or the GitHub app on Slack; a sweep on weekdays at 10:30) → a clash-pr-review session answers every thread in place, fixing what is right to fix.",
       autonomy: "auto",
       mayStart: true,
-      startsPerDay: NO_START_LIMIT,
+      parallelStarts: 3,
       mayReview: true,
       about: "Starts one clash-pr-review session per PR of mine with review threads waiting on me.",
       job: "For each of my open pull requests with review threads waiting on me — the last comment of the thread is not mine (`gh api repos/<owner>/<repo>/pulls/<number>/comments --paginate`: replies carry `in_reply_to_id`):\n1. Skip it if your notebook lists the same threads.\n2. Start a session in that repository's checkout, named `Answer <repo>#<number>`, running the `clash-pr-review` skill with the prompt `<url> Publish: respond-pr-comments. Interactive: no.` It answers every thread in place: it fixes what is right to fix (commit and push, then reply with the commit) and answers the rest with its reasoning.\n3. Note the PR and its threads in your notebook.\n4. Report one result per PR: *started answering the threads of* with the session's name, or `failed` with the reason.\n\nA notification or message that is not a review or comment by someone else on one of my open pull requests: stop, and report nothing.",
@@ -1484,6 +1490,7 @@
     STARTS_PRESETS,
     NO_START_LIMIT,
     startsLimitWords,
+    startsNow,
     KEEPER_TEMPLATES,
     KEEPER_SLACK_APPS,
     KEEPER_SIGNALS,
