@@ -417,7 +417,7 @@ impl KeeperDriver {
                             row,
                         );
                         if ready && !busy {
-                            let text = prompt_for(&root, cfg, k, &call);
+                            let text = prompt_for(&root, cfg, k, &call, sessions, now);
                             let bytes = crate::application::prompt_queue::pty_paste(&text);
                             match host.send_input(&row.id, &bytes).await {
                                 Ok(()) => settle(&root, &k.id, &call.id, CallState::Sent, ""),
@@ -441,7 +441,7 @@ impl KeeperDriver {
                             .is_some_and(|t| now - t < WAKE_GRACE_MS);
                         if !recently {
                             self.woken_at.insert(k.id.clone(), now);
-                            let text = prompt_for(&root, cfg, k, &call);
+                            let text = prompt_for(&root, cfg, k, &call, sessions, now);
                             match wake(host, &root, k, &text).await {
                                 Ok(()) => settle(&root, &k.id, &call.id, CallState::Sent, ""),
                                 Err(e) => {
@@ -632,18 +632,44 @@ fn reply_way(root: &Path, cfg: &Config, k: &Keeper, call: &Call) -> rules::Reply
     rules::reply_way(call, pv.routes.get(&call.id), &k.report, &slack_by(cfg))
 }
 
-fn prompt_for(root: &Path, cfg: &Config, k: &Keeper, call: &Call) -> String {
+fn prompt_for(
+    root: &Path,
+    cfg: &Config,
+    k: &Keeper,
+    call: &Call,
+    sessions: &[Session],
+    now: i64,
+) -> String {
     let home = store::home(root, &k.id);
     let teams = team_choices(cfg, k);
+    let ctx = rules::CallContext {
+        teams: teams.as_deref(),
+        in_progress: in_progress(root, k, sessions, now),
+    };
     rules::call_prompt(
         k,
         &home.to_string_lossy(),
         &store::charter_stamp(root, &k.id),
         call,
         &reply_way(root, cfg, k, call),
-        &local(now_ms()).format("%a %H:%M").to_string(),
-        teams.as_deref(),
+        &local(now).format("%a %H:%M").to_string(),
+        &ctx,
     )
+}
+
+/// The work `k` already handed off, for its next call: its started sessions
+/// still working and its start requests still waiting for a slot.
+fn in_progress(root: &Path, k: &Keeper, sessions: &[Session], now: i64) -> Option<String> {
+    let started = store::load_private(root, &k.id).started;
+    let working = bus::working_starts(&started, &liveness(sessions), now);
+    let waiting: Vec<String> = store::outbox_starts(root, &k.id, i64::MAX)
+        .into_iter()
+        .filter_map(|e| {
+            let req = bus::parse_start(&e.text).ok()?;
+            Some(bus::started_name(k, &req, &e.name))
+        })
+        .collect();
+    bus::in_progress_text(&working, &waiting, now)
 }
 
 /// The team presets `k` may start: every preset while agent teams are on

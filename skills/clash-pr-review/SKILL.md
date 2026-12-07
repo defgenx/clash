@@ -814,6 +814,14 @@ re-verify every finding whose lines it touched, and post on the new commit. Do
 this at most twice; if it is still moving, post on the latest commit you fully
 read — `commit_id` pins the review to it.
 
+Then list the PR's reviews again (`gh api repos/<o>/<r>/pulls/<n>/reviews`). A
+review of yours carrying the `<!-- clash-pr-review -->` marker, on the commit
+you are about to post on, that was not there when you read the discussion means
+another run reviewed this commit meanwhile: post no second verdict. Post only
+the `FIX` findings that review does not raise, as one `COMMENT` review whose
+first line says it adds to that review; with none, post nothing. Your report
+says which it was.
+
 ## What you may fix
 
 **Verdict runs fix nothing.** Every other outcome may fix **trivial

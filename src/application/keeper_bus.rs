@@ -680,13 +680,65 @@ pub fn has_slot(k: &Keeper, busy: usize) -> bool {
 /// question (`live`), or started under [`STARTING_GRACE_MS`] ago. One at its
 /// prompt, errored or gone has finished.
 pub fn busy_starts(started: &[StartedSession], live: &BTreeMap<String, Live>, now: i64) -> usize {
+    working_starts(started, live, now).len()
+}
+
+/// The sessions [`busy_starts`] counts.
+pub fn working_starts<'a>(
+    started: &'a [StartedSession],
+    live: &BTreeMap<String, Live>,
+    now: i64,
+) -> Vec<&'a StartedSession> {
     started
         .iter()
         .filter(|s| {
             now - s.at < STARTING_GRACE_MS
                 || matches!(live.get(&s.sid), Some(Live::Working | Live::Blocked))
         })
-        .count()
+        .collect()
+}
+
+/// Names an in-progress line lists before "and N more".
+const IN_PROGRESS_NAMES: usize = 12;
+
+/// The call's line about work the keeper already handed off: its sessions
+/// still working and its start requests still waiting for a slot. `None`
+/// when there is none. A keeper that cannot see them does their job again.
+pub fn in_progress_text(
+    working: &[&StartedSession],
+    waiting: &[String],
+    now: i64,
+) -> Option<String> {
+    let mut items: Vec<String> = working
+        .iter()
+        .map(|s| {
+            let min = (now - s.at).max(0) / 60_000;
+            if min == 0 {
+                format!("{} (working, just started)", s.name)
+            } else {
+                format!("{} (working, started {min} min ago)", s.name)
+            }
+        })
+        .chain(
+            waiting
+                .iter()
+                .map(|n| format!("{n} (waiting for a free slot)")),
+        )
+        .collect();
+    if items.is_empty() {
+        return None;
+    }
+    let more = items.len().saturating_sub(IN_PROGRESS_NAMES);
+    items.truncate(IN_PROGRESS_NAMES);
+    let mut list = items.join("; ");
+    if more > 0 {
+        list.push_str(&format!("; and {more} more"));
+    }
+    Some(format!(
+        "In progress: {list}. Each does its own job and posts its own result. Do not do that job \
+         yourself or start another session for it, even when a call asks for it again: say in \
+         your report that it is still in progress.\n"
+    ))
 }
 
 /// A started session's autonomy: the keeper's own, never above `auto`.
@@ -1335,6 +1387,23 @@ mod tests {
         ]);
         assert_eq!(busy_starts(&started, &live, 120_000), 3);
         assert_eq!(busy_starts(&started, &live, 200_000), 2);
+        // A call lists the handed-off work, so the keeper never does it twice.
+        let named = |name: &str, at: i64| StartedSession {
+            name: name.into(),
+            at,
+            ..StartedSession::default()
+        };
+        let (a, b) = (named("Review r#1", 0), named("Review r#2", 400_000));
+        let line = in_progress_text(&[&a, &b], &["Review r#3".into()], 420_000).unwrap();
+        assert!(line.starts_with(
+            "In progress: Review r#1 (working, started 7 min ago); Review r#2 (working, just \
+             started); Review r#3 (waiting for a free slot). "
+        ));
+        assert!(line.contains("Do not do that job yourself or start another session for it"));
+        assert_eq!(in_progress_text(&[], &[], 0), None);
+        let many: Vec<String> = (0..15).map(|i| format!("s{i}")).collect();
+        let line = in_progress_text(&[], &many, 0).unwrap();
+        assert!(line.contains("s11 (waiting for a free slot); and 3 more."));
         k.parallel_starts = 1;
         k.autonomy = "full".into();
         assert_eq!(started_autonomy(&k), Autonomy::Auto);

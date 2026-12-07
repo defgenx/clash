@@ -266,7 +266,11 @@ list you as a reviewer and whatever the PR's age: the session posts its review
 and verdict all the same, and the keeper never answers the message. It notes each PR with the head commit it reviewed: the same commit is never
 reviewed twice, and a PR that got new commits is reviewed again only when your
 review is asked for again — that session is told what it reviewed before, so
-it checks the fixes and does not raise again what is fixed or settled. *Answer review threads* does the same with `Publish:
+it checks the fixes and does not raise again what is fixed or settled. While
+a PR's session still works, the keeper leaves the PR alone, even when it is
+asked again (an *Answer…* of "rerun" included): every call lists its sessions
+still working and its start requests still waiting, and the charter skips a
+PR listed there. *Answer review threads* does the same with `Publish:
 respond-pr-comments`: it fixes what is right to fix, pushes, and replies with
 the commit or its reasoning.
 
@@ -1072,6 +1076,14 @@ its prompt, errored or gone, it has finished. A request that finds every slot
 taken is not refused: it stays in `outbox/start/` and starts when one frees,
 oldest first, so ten review requests at once become three reviews and seven
 waiting their turn.
+
+**What is already in progress.** Right before its request, every call carries
+an *In progress* line naming the keeper's started sessions still working (and for how long) and its
+start requests still waiting for a slot, with the rule that it neither does
+their job itself nor starts another session for it, even when a call asks for
+it again: it says in its report that the work is in progress. Without it, a
+keeper asked again cannot tell the work is under way and does it a second time
+— two reviews of one commit.
 
 A request clash refuses leaves `<name>.refused.txt` beside it saying why
 (removed after a day). The page's wiring shows both: tells with today's

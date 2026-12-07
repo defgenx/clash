@@ -2932,7 +2932,7 @@ mod tests {
                 &call,
                 &keeper::ReplyWay::Nowhere,
                 "09:00",
-                None,
+                &keeper::CallContext::default(),
             ),
             keeper::call_prompt(
                 &Keeper {
@@ -2944,7 +2944,7 @@ mod tests {
                 &call,
                 &keeper::ReplyWay::Nowhere,
                 "09:00",
-                None,
+                &keeper::CallContext::default(),
             ),
             keeper_bus::reply_text("CI", "done"),
             keeper_bus::tell_text("CI", "go"),

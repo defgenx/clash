@@ -987,6 +987,11 @@ because its findings go to the human first. Here the post *is* the output, so:
 - **The size of the change sets the effort.** Small / medium / large (lines and
   files changed) picks the models at launch and scales the loop's fan-out and
   passes — see *Lead and subagents*.
+- **One verdict per commit.** Just before posting, the run lists the PR's
+  reviews again: one of yours with the marker on the same commit that was not
+  there when the run read the discussion means another run reviewed it
+  meanwhile, so this run posts no second verdict — only the `FIX` findings that
+  review lacks, as one `COMMENT` review saying it adds to it, or nothing.
 - **GitHub's two refusals are stated, not hidden.** A PR's author cannot
   approve or request changes on it — the usual case for an item's own PR — so
   the review goes out as `COMMENT` with the verdict stated first; a draft takes
