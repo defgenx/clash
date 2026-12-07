@@ -6489,7 +6489,13 @@ button.keeper-ref:hover { border-color: var(--accent); background: var(--bg-hove
 .keeper-result.compact .keeper-result-main { flex-direction: row; align-items: center; gap: 8px; }
 .keeper-result.compact .keeper-result-head { flex: 0 1 auto; max-width: 62%; font-size: 11.5px; }
 .keeper-result.compact .keeper-result-line { flex: 1 1 38%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.keeper-result.compact .keeper-result-head { overflow: hidden; }
+.keeper-result.compact .keeper-ref { flex: 0 1 auto; min-width: 48px; }
+.keeper-result.compact .keeper-result-title { flex: 0 100 auto; min-width: 6ch; }
 .keeper-result.compact > button { flex: none; font-size: 11px; padding: 1px 8px; }
+.keeper-result.compact.asks { flex-wrap: wrap; row-gap: 4px; padding-bottom: 5px; }
+.keeper-result.compact > .keeper-result-acts { flex: 0 0 100%; padding-left: 21px; }
+.keeper-result.compact > .keeper-result-acts > button { font-size: 11px; padding: 1px 8px; }
 /* All / Needs you. */
 .keeper-feed-filter { display: inline-flex; border: 1px solid var(--border); border-radius: 999px; overflow: hidden; letter-spacing: 0; }
 .keeper-feed-filter button { border: 0; border-radius: 0; background: transparent; color: var(--fg-dim); font-size: 11px; padding: 2px 10px; cursor: pointer; }

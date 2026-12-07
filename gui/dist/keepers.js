@@ -417,11 +417,14 @@
       }
     }
     card.appendChild(main);
-    if (o.compact && o.openSession) card.appendChild(btn("", "Open", `Open the session ${r.session}`, o.openSession));
-    if (needsYou(r) && r.callId) {
-      const acts = o.compact ? card : main.appendChild(el("div", "keeper-result-acts"));
+    // What it asks of you sits on a line of its own, under the result.
+    const acts = needsYou(r) && r.callId && (o.answer || o.settle) ? el("div", "keeper-result-acts") : null;
+    if (o.compact && o.openSession) (acts || card).appendChild(btn("", "Open", `Open the session ${r.session}`, o.openSession));
+    if (acts) {
       if (o.answer) acts.appendChild(btn("primary", "Answer…", "Tell the keeper what to do about this", o.answer));
       if (o.settle) acts.appendChild(btn("", "Done", "Mark it handled: it stops asking for you", o.settle));
+      (o.compact ? card : main).appendChild(acts);
+      if (o.compact) card.className += " asks";
     }
     return card;
   }
