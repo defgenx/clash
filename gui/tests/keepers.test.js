@@ -63,6 +63,15 @@ test("a card carries the limit, the wakes and the calls", () => {
   assert.equal(card.calls[1].note, "paused");
   assert.equal(card.calls[1].when, "1 min ago");
   assert.equal(k.keeperCard(view({ dailyCalls: 5 }), [], { dailyCalls: 24 }, 0).today, "2/5 calls today");
+  // No limit: on the keeper, or shared.
+  assert.equal(k.keeperCard(view({ dailyCalls: k.NO_CALL_LIMIT }), [], { dailyCalls: 24 }, 0).today, "2 calls today · no limit");
+  assert.equal(k.keeperCard(view({}), [], { dailyCalls: 0 }, 0).today, "2 calls today · no limit");
+  const free = k.usage({ keeper: { dailyCalls: k.NO_CALL_LIMIT }, callsToday: 900 }, { dailyCalls: 24 });
+  assert.deepEqual([free.limit, free.full, free.frac], [0, false, 0]);
+  assert.deepEqual(
+    k.DAILY_LIMITS.map((n) => k.dailyLimitWords(n, { dailyCalls: 0 })),
+    ["the shared limit (none)", "5 a day", "10 a day", "24 a day", "50 a day", "100 a day", "200 a day", "500 a day", "no limit"]
+  );
 });
 
 test("wake drafts round-trip and refuse what the backend refuses", () => {

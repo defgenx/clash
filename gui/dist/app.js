@@ -8292,7 +8292,7 @@ function renderKeepersView(el) {
       "span",
       "keepers-head-facts",
       settings.enabled
-        ? `${settings.dailyCalls} calls a day · ${keeperSleepWords(settings)}`
+        ? `${settings.dailyCalls ? `${settings.dailyCalls} calls a day` : "no daily call limit"} · ${keeperSleepWords(settings)}`
         : "Nothing is woken or delivered."
     )
   );
@@ -8452,7 +8452,7 @@ function syncKeeperSettingsUi() {
     }
     sel.value = String(current);
   };
-  fill($("set-keepers-daily"), DAILY_LIMITS.filter(Boolean), s.dailyCalls, (n) => `${n} calls`);
+  fill($("set-keepers-daily"), SHARED_DAILY_LIMITS, s.dailyCalls, (n) => (n ? `${n} calls` : "No limit"));
   fill($("set-keepers-sleep"), SLEEP_PRESETS, s.sleepAfter, (m) => (m ? `${m} min` : "Never"));
   fill($("set-keepers-keep"), KEEP_PRESETS.filter(Boolean), s.keepCalls, (n) => `${n} calls`);
   fill($("set-keepers-page"), PAGE_PRESETS, s.pageSize, (n) => `${n} rows`);
@@ -10107,7 +10107,7 @@ async function editKeeperFlow(view, opts = {}) {
     paintWakes();
   };
   wakesSec.appendChild(addWake);
-  const limit = keeperPresetSelect(DAILY_LIMITS, form.dailyCalls, (n) => (n ? `${n} a day` : `the shared limit (${settings.dailyCalls} a day)`), (n) => (form.dailyCalls = n));
+  const limit = keeperPresetSelect(DAILY_LIMITS, form.dailyCalls, (n) => dailyLimitWords(n, settings), (n) => (form.dailyCalls = n));
   keeperField(wakesSec, "At most", limit, "a safety limit on its wakes: past it, a call is skipped and recorded. Calls you make yourself never count");
   const keep = keeperPresetSelect(KEEP_PRESETS, form.keepCalls, (n) => (n ? `its last ${n} calls` : `the shared number (${settings.keepCalls} calls)`), (n) => (form.keepCalls = n));
   keeperField(wakesSec, "Keeps", keep, "how far back its page goes: older calls, with what each did, are dropped. One that wakes every few minutes fills this within a day");

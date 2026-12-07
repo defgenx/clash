@@ -13,6 +13,9 @@ fn is_false(b: &bool) -> bool {
     !*b
 }
 
+/// `Keeper::daily_calls` for a keeper whose wakes have no daily limit.
+pub const NO_CALL_LIMIT: u32 = u32::MAX;
+
 /// `keeper.json` — who a keeper is and what wakes it.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
@@ -34,7 +37,8 @@ pub struct Keeper {
     /// Its clash session id, minted on the first wake.
     pub session_id: String,
     pub paused: bool,
-    /// Calls a day; 0 = the `keepers.daily_calls` setting.
+    /// Calls a day; 0 = the `keepers.daily_calls` setting, [`NO_CALL_LIMIT`]
+    /// = no limit.
     pub daily_calls: u32,
     /// Calls kept in `calls.json`; 0 = the `keepers.keep_calls` setting.
     #[serde(skip_serializing_if = "is_zero")]

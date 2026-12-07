@@ -646,7 +646,7 @@
               <div class="settings-group">Keepers</div>
               <div class="settings-card">
                 <label class="setting-check" data-key="keepers.enabled"><span class="setting-label">Use keepers</span><span class="setting-hint">Off: nothing is woken or delivered. Keepers and their calls stay.</span><input id="set-keepers-enabled" type="checkbox" /></label>
-                <label class="setting-row inline" data-key="keepers.daily_calls"><span class="setting-label">Calls a day</span><span class="setting-hint">Per keeper, unless its own limit says otherwise.</span>
+                <label class="setting-row inline" data-key="keepers.daily_calls"><span class="setting-label">Calls a day</span><span class="setting-hint">Per keeper, unless its own limit says otherwise. Your own calls never count.</span>
                   <select id="set-keepers-daily"></select>
                 </label>
                 <label class="setting-check" data-key="keepers.stash_when_done"><span class="setting-label">Stash a keeper when its run is over</span><span class="setting-hint">A minute after it is back at its prompt with nothing left to deliver and no terminal open on it, its session is stashed; its next call resumes the same conversation. Off: it stays running for the idle time below.</span><input id="set-keepers-done" type="checkbox" /></label>

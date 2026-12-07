@@ -37,7 +37,27 @@
   /// to save a keeper that polls every minute.
   const EVERY_PRESETS = [10, 15, 30, 60, 120, 240, 480, 720, 1440];
   const SLACK_PRESETS = [10, 15, 30, 60, 120, 240];
-  const DAILY_LIMITS = [0, 5, 10, 24, 50, 100];
+  /// A keeper's `dailyCalls` for no limit (domain::keeper::NO_CALL_LIMIT).
+  const NO_CALL_LIMIT = 4294967295;
+  /// A keeper's own limit: 0 is the shared one.
+  const DAILY_LIMITS = [0, 5, 10, 24, 50, 100, 200, 500, NO_CALL_LIMIT];
+  /// The shared `keepers.daily_calls`: 0 is no limit.
+  const SHARED_DAILY_LIMITS = [5, 10, 24, 50, 100, 200, 500, 0];
+
+  /// How many calls a keeper's wakes get a day; 0 is no limit
+  /// (application::keeper::daily_limit).
+  function dailyLimit(k, settings) {
+    const n = (k && k.dailyCalls) || (settings && settings.dailyCalls) || 0;
+    return n === NO_CALL_LIMIT ? 0 : n;
+  }
+
+  /// A daily limit in words, for its pickers and the overview.
+  function dailyLimitWords(n, settings) {
+    if (n === NO_CALL_LIMIT) return "no limit";
+    if (n) return `${n} a day`;
+    const shared = (settings && settings.dailyCalls) || 0;
+    return `the shared limit (${shared ? `${shared} a day` : "none"})`;
+  }
   const SLEEP_PRESETS = [0, 5, 10, 20, 30, 60, 120];
   /// How often a GitHub or tracker wake is polled, in minutes (1–60).
   const POLL_PRESETS = [1, 2, 5, 10, 15, 30, 60];
@@ -640,7 +660,7 @@
   function keeperCard(view, sessions, settings, now) {
     const k = view.keeper;
     const row = keeperRow(sessions, k.id);
-    const limit = k.dailyCalls || settings.dailyCalls || 0;
+    const limit = dailyLimit(k, settings);
     return {
       id: k.id,
       name: k.name,
@@ -652,7 +672,7 @@
       paused: !!k.paused,
       state: keeperState(view, row, !!settings.enabled),
       rowId: row ? row.id : "",
-      today: `${view.callsToday || 0}/${limit} calls today`,
+      today: limit ? `${view.callsToday || 0}/${limit} calls today` : `${view.callsToday || 0} calls today · no limit`,
       wakes: (k.wakes || []).map((w, i) => ({
         id: w.id,
         kind: (w.on && w.on.kind) || "",
@@ -1042,7 +1062,7 @@
 
   /// Calls today against the limit, for the meter.
   function usage(view, settings) {
-    const limit = view.keeper.dailyCalls || settings.dailyCalls || 0;
+    const limit = dailyLimit(view.keeper, settings);
     const used = view.callsToday || 0;
     return { used, limit, frac: limit ? Math.min(1, used / limit) : 0, full: !!limit && used >= limit };
   }
@@ -1461,6 +1481,10 @@
     EVERY_PRESETS,
     SLACK_PRESETS,
     DAILY_LIMITS,
+    SHARED_DAILY_LIMITS,
+    NO_CALL_LIMIT,
+    dailyLimit,
+    dailyLimitWords,
     SLEEP_PRESETS,
     POLL_PRESETS,
     PAGE_PRESETS,

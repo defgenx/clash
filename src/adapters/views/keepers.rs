@@ -26,7 +26,10 @@ fn texts(item: &KeeperRow) -> Vec<String> {
         item.name.clone(),
         item.state.to_string(),
         item.wakes.clone(),
-        format!("{}/{}", item.calls_today, item.daily_limit),
+        match item.daily_limit {
+            Some(n) => format!("{}/{n}", item.calls_today),
+            None => format!("{}/∞", item.calls_today),
+        },
         if item.next.is_empty() {
             "—".to_string()
         } else {

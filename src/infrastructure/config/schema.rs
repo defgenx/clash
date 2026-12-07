@@ -572,10 +572,10 @@ pub const PROPS: &[Prop] = &[
     ),
     Prop::new(
         "keepers.daily_calls",
-        Kind::Int { min: 1, max: 500 },
+        Kind::Int { min: 0, max: 500 },
         Val::Int(24),
-        "How many calls a keeper gets a day unless its own limit says otherwise. Calls past it \
-         are recorded as skipped.",
+        "How many calls a keeper's wakes get a day unless its own limit says otherwise; 0 is \
+         no limit. Calls past it are recorded as skipped.",
     ),
     Prop::new(
         "keepers.sleep_after",

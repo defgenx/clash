@@ -187,7 +187,7 @@ pub fn keeper_row(p: &Proposal) -> keeper::KeeperRow {
             wakes
         },
         calls_today: 0,
-        daily_limit: 0,
+        daily_limit: None,
         next: String::new(),
         now: format!(
             "✦ by {} — create it in the desktop app",

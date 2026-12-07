@@ -223,7 +223,10 @@ impl DetailView for KeeperDetailView {
         if let Some(r) = row {
             info = info.row(
                 "Today",
-                &format!("{} of {} calls", r.calls_today, r.daily_limit),
+                &match r.daily_limit {
+                    Some(n) => format!("{} of {n} calls", r.calls_today),
+                    None => format!("{} calls, no limit", r.calls_today),
+                },
             );
         }
         if !k.report.is_empty() {

@@ -11,7 +11,7 @@ use chrono::{Datelike, Duration, NaiveDateTime, NaiveTime, Weekday};
 use crate::application::autonomy::{self, Autonomy};
 use crate::domain::entities::{AgentKind, Session, SessionStatus};
 use crate::domain::keeper::{
-    Call, CallState, Keeper, KeeperState, Route, SignalKind, Wake, WakeOn,
+    Call, CallState, Keeper, KeeperState, Route, SignalKind, Wake, WakeOn, NO_CALL_LIMIT,
 };
 use crate::domain::workflow::{DecisionStatus, WorkflowItem};
 
@@ -964,15 +964,24 @@ pub fn admit(
     if k.paused {
         return Err("paused".into());
     }
-    let limit = if k.daily_calls > 0 {
+    match daily_limit(k, limit) {
+        Some(n) if calls_today(calls, day_start) >= n as usize => {
+            Err(format!("today's {n} calls are used up"))
+        }
+        _ => Ok(()),
+    }
+}
+
+/// How many calls `k`'s wakes get a day, `setting` being
+/// `keepers.daily_calls`; `None` is no limit (0 there, or
+/// [`NO_CALL_LIMIT`] on the keeper).
+pub fn daily_limit(k: &Keeper, setting: u32) -> Option<u32> {
+    let n = if k.daily_calls > 0 {
         k.daily_calls
     } else {
-        limit
+        setting
     };
-    if calls_today(calls, day_start) >= limit as usize {
-        return Err(format!("today's {limit} calls are used up"));
-    }
-    Ok(())
+    (n != 0 && n != NO_CALL_LIMIT).then_some(n)
 }
 
 /// Append `call`, keeping at most [`MAX_CALLS`]. The driver trims further,
@@ -1646,7 +1655,8 @@ pub struct KeeperRow {
     /// Each wake in words, joined.
     pub wakes: String,
     pub calls_today: usize,
-    pub daily_limit: u32,
+    /// `None`: no limit.
+    pub daily_limit: Option<u32>,
     /// When its first scheduled wake fires next (`09:00`, `Mon 09:00`).
     pub next: String,
     /// What it is doing now, or how its latest run went
@@ -1711,11 +1721,7 @@ pub fn keeper_rows(
                     v.wakes.join(" · ")
                 },
                 calls_today: v.calls_today,
-                daily_limit: if k.daily_calls > 0 {
-                    k.daily_calls
-                } else {
-                    default_limit
-                },
+                daily_limit: daily_limit(k, default_limit),
                 next: k
                     .wakes
                     .iter()
@@ -2151,6 +2157,15 @@ mod tests {
             ..k.clone()
         };
         assert_eq!(admit(&paused, &wake, &calls, 9, 50).unwrap_err(), "paused");
+        // No limit: 0 in the setting, or NO_CALL_LIMIT on the keeper.
+        assert!(admit(&k, &wake, &calls, 0, 50).is_ok());
+        let free = Keeper {
+            daily_calls: NO_CALL_LIMIT,
+            ..k.clone()
+        };
+        assert!(admit(&free, &wake, &calls, 1, 50).is_ok());
+        assert_eq!(daily_limit(&free, 24), None);
+        assert_eq!(daily_limit(&k, 24), Some(24));
         let yours = Call {
             source: "you".into(),
             ..Call::default()

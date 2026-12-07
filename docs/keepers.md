@@ -301,7 +301,7 @@ work. Its sections:
   becomes on the chosen agent, marks a level it can only approximate with ≈,
   and its default with ★.
 - **When it wakes**: its wakes (see below), each with a line saying when it
-  fires, the skill it runs and its prompt; **At most**, the daily limit; and
+  fires, the skill it runs and its prompt; **At most**, the daily limit (the shared one, a number, or no limit); and
   **Keeps**, how many calls it keeps (see [Calls](#calls)). A wake clash polls
   for — GitHub comments, GitHub notifications, a ticket label — has its own
   **looks every** (1–60 minutes, 5 by default).
@@ -597,7 +597,11 @@ Woken: weekdays at 09:00
 
 The **daily limit** counts sent and pending calls since local midnight. A call
 raised past it is recorded as skipped. Calls you make yourself neither count
-toward it nor are held back by it.
+toward it nor are held back by it. **No limit** is a choice too: in Settings ›
+Keepers for every keeper (`keepers.daily_calls = 0`), or in a keeper's own
+*At most* for that one. Its meter then counts without a bar to fill, and the
+calls it raises are bounded only by its wakes (a poll every minute is up to
+1440 calls a day, each a run on your agent's account).
 
 ## What a run did
 
@@ -1237,7 +1241,7 @@ written by a newer clash reads as unknown and never fires.
 | `model` | the agent's default | See [Agent and model](#agent-and-model) |
 | `autonomy` | `ask` | `look` \| `ask` \| `edits` \| `auto` \| `full` — see [Autonomy](#autonomy) |
 | `paused` | `false` | Its wakes raise nothing; your own calls still go through |
-| `dailyCalls` | `0` = `keepers.daily_calls` | Calls its wakes get a day |
+| `dailyCalls` | `0` = `keepers.daily_calls` | Calls its wakes get a day; `4294967295` = no limit |
 | `keepCalls` | `0` = `keepers.keep_calls` | Calls it keeps (50–1000) |
 | `wakes` | `[]` | Up to 16, below |
 | `report` | empty = nowhere | *Answers go to*: `slack:<channel>`, `slack:@me`, `slack:@owner`, `chat` (the chat webhook) |
@@ -1283,7 +1287,7 @@ A wake is `{ "id", "on": { "kind": … }, "prompt", "skill", "enabled" }`
 | Key | Default | |
 |---|---|---|
 | `keepers.enabled` | `false` | Run keepers at all |
-| `keepers.daily_calls` | `24` | Calls a keeper gets a day unless it has its own limit |
+| `keepers.daily_calls` | `24` | Calls a keeper gets a day unless it has its own limit; 0 = no limit |
 | `keepers.stash_when_done` | `true` | Stash a keeper a minute after its run is over, instead of after `sleep_after` idle minutes |
 | `keepers.sleep_after` | `20` | Idle minutes before a keeper is stashed while `stash_when_done` is off; 0 = never, either way |
 | `keepers.workspace` | `true` | Desktop: keepers' sessions and the sessions they start live in a *Keepers* workspace |
@@ -1398,7 +1402,7 @@ failed, every poll that failed and every stash.
 | A wake's prompt, a call's text | 4000 characters |
 | *How it does its job* | 4000 characters |
 | *What it is for* | 200 characters |
-| Calls a day from its wakes | `keepers.daily_calls` (24), or the keeper's own; your calls are not counted |
+| Calls a day from its wakes | `keepers.daily_calls` (24, up to 500, 0 = no limit), or the keeper's own; your calls are not counted |
 | Calls kept | `keepers.keep_calls` (200), or the keeper's own; 50–1000; a pending one is never dropped |
 | Every… | 5–1440 minutes |
 | Slack check | every 10, 15, 30, 60, 120 or 240 minutes |
