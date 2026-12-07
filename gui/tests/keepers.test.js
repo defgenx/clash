@@ -491,6 +491,9 @@ test("the review-requests template may start its review sessions, and its prompt
   // Nothing older than a week is reviewed unasked: the sweep does not search further back, and the charter skips it.
   assert.ok(t.wakes[2].prompt.includes("--created='>=<date 7 days ago>"));
   assert.ok(t.job.includes("opened more than 7 days ago (unless my call names that pull request"));
+  // A colleague's Slack DM naming a PR is a review request even when GitHub does not list me; it is never answered in Slack.
+  assert.ok(t.job.includes("Slack direct message naming that pull request") && t.job.includes("where GitHub does not list me as a reviewer"));
+  assert.ok(t.wakes[1].prompt.includes("direct messages people sent me") && t.job.includes("never answer that message in Slack"));
   // The steps live once, in its charter; every wake runs them.
   for (const part of ["running the `clash-pr-review` skill", "Depth: <depth>. Interactive: no.", "**Deep**", "you cannot tell", "notebook", "at that commit", "Re-review:"]) assert.ok(t.job.includes(part), part);
   // A skill named inside the session's prompt may not run: the start request's own field carries it.

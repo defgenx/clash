@@ -206,7 +206,7 @@ which is the same in every workspace.
 | *Ticket triage* | a tracker label; the Linear or Jira app on Slack assigns you a ticket | where it lives in the code, the likely cause, its size; a workflow item when it is small or medium, what to settle first when it is not |
 | *Reviewer on call* | sessions call it | runs `clash-pr-review` with findings kept local, answers the caller; a second call checks its earlier findings first |
 | *Unsticker* | a tool fails in a session | reads what failed, tells that session the fix when it knows it and stays quiet when it does not; keeps the fixes that worked; what needs you (a login, a full disk) is reported, not worked around |
-| *Review requests* | a GitHub notification asking for your review; the GitHub or Linear app on Slack; a sweep every 2 hours | starts one `clash-pr-review` session per PR opened in the last 7 days, which posts its verdict itself |
+| *Review requests* | a GitHub notification asking for your review; the GitHub or Linear app on Slack; a Slack direct message asking you to review a PR it names; a sweep every 2 hours | starts one `clash-pr-review` session per PR opened in the last 7 days, which posts its verdict itself |
 | *Asked of me* | a GitHub mention or assignment; the GitHub, Linear or Jira app on Slack | who wants what, with a draft answer; posts nothing |
 | *My PRs* | weekdays at 09:30 | your PRs sorted into failing, waiting on you (threads over two days flagged), ready to merge, waiting on others; what is new and what has not moved for three days |
 | *Weekly recap* | Fridays at 16:00 | Shipped, Reviewed, In progress, Next week — by repository, every PR linked, under 25 lines, posted nowhere |
@@ -260,7 +260,10 @@ comments) after looping until a pass finds nothing new. *May start sessions*
 (5 a day) and *May post pull-request reviews* are on, so nobody has to finish
 it. It leaves alone a PR opened more than 7 days ago (the sweep does not
 search further back) unless your call names it: call the keeper with the PR to
-have an older one reviewed. It notes each PR with the head commit it reviewed: the same commit is never
+have an older one reviewed. A colleague's Slack direct message asking you to
+review a PR it names counts as a review request too, even when GitHub does not
+list you as a reviewer and whatever the PR's age: the session posts its review
+and verdict all the same, and the keeper never answers the message. It notes each PR with the head commit it reviewed: the same commit is never
 reviewed twice, and a PR that got new commits is reviewed again only when your
 review is asked for again — that session is told what it reviewed before, so
 it checks the fixes and does not raise again what is fixed or settled. *Answer review threads* does the same with `Publish:
