@@ -1549,7 +1549,7 @@ body.pane-dragging, body.pane-dragging * { cursor: grabbing !important; user-sel
 /* Timeline: one newest-first feed of change rounds, review rounds and the
    item's creation, drawn as cards on a left rail. */
 /* Wide enough for the plan diffs a round carries; a feed, so one column. */
-.wf-timeline { display: flex; flex-direction: column; gap: 10px; padding: 12px 16px 20px; max-width: 1280px; }
+.wf-timeline { display: flex; flex-direction: column; gap: 10px; padding: 12px 16px 20px; }
 .wf-tl-card {
   border: 1px solid var(--border);
   border-radius: 8px;
@@ -1843,7 +1843,7 @@ button.busy:disabled { opacity: 1; }
 .wf-md.wf-structure li { margin: 3px 0; }
 
 /* Per-item Settings tab: small grouped form + fact list. */
-.wf-settings { padding: 14px 18px; max-width: 640px; display: flex; flex-direction: column; gap: 12px; }
+.wf-settings { padding: 14px 18px; display: grid; grid-template-columns: repeat(auto-fill, minmax(420px, 1fr)); align-items: start; gap: 12px; }
 .wf-settings-group { border: 1px solid var(--border); border-radius: 6px; padding: 8px 12px 10px; }
 .wf-settings-group legend { font-size: 11px; color: var(--fg-dim); padding: 0 4px; }
 .wf-settings-row { display: block; font-size: 12px; padding: 2px 0; cursor: pointer; }
@@ -1973,7 +1973,6 @@ button.busy:disabled { opacity: 1; }
 /* Prose stays at a readable measure; tables, code and diagrams take the
    whole width — plans carry wide tables that a prose cap squeezed. */
 .wf-md { font-size: 13px; line-height: 1.55; max-width: none; }
-.wf-md > :where(p, ul, ol, h1, h2, h3, h4, h5, blockquote, hr) { max-width: 100ch; }
 .wf-md h1, .wf-md h2, .wf-md h3 { color: var(--fg); margin: 14px 0 6px; line-height: 1.25; }
 .wf-md h1 { font-size: 17px; }
 .wf-md h2 { font-size: 15px; border-bottom: 1px solid var(--border); padding-bottom: 3px; }
@@ -3009,7 +3008,7 @@ button.busy:disabled { opacity: 1; }
 }
 .inbox-pill.hot { background: var(--red); color: var(--on-accent, #fff); }
 
-.inbox { padding: 14px 18px; max-width: 980px; display: flex; flex-direction: column; gap: 6px; outline: none; }
+.inbox { padding: 14px 18px; display: flex; flex-direction: column; gap: 6px; outline: none; }
 .inbox-head .inbox-filters { margin-top: 10px; align-self: flex-start; flex-wrap: wrap; max-width: 100%; }
 /* A section of the inbox: its name and count over its rows. */
 .inbox-group {
@@ -3161,7 +3160,6 @@ button.busy:disabled { opacity: 1; }
   margin: 8px 16px 0;
   font-size: 11px;
   line-height: 1.45;
-  max-width: 78ch;
 }
 
 
@@ -4319,7 +4317,6 @@ body.layout-topbar #rail-settings { left: auto; right: 12px; top: 52px; bottom: 
   border: 1px solid var(--border);
   border-radius: 10px;
   background: var(--bg-raised);
-  max-width: 96ch;
 }
 .wf-dec-headline { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
 .wf-dec-title { font-size: 14px; font-weight: 600; }
@@ -4329,7 +4326,7 @@ body.layout-topbar #rail-settings { left: auto; right: 12px; top: 52px; bottom: 
 .wf-dec-explain { margin: 6px 0 0; font-size: 12px; line-height: 1.45; }
 .wf-dec-explain strong { color: var(--fg); font-weight: 600; }
 .wf-dec-head .wf-inline-actions { margin-top: 10px; }
-.wf-dec-tools { display: flex; align-items: center; gap: 10px; margin: 8px 16px; max-width: 96ch; }
+.wf-dec-tools { display: flex; align-items: center; gap: 10px; margin: 8px 16px; }
 .wf-dec-search {
   flex: 1;
   min-width: 0;
@@ -4343,7 +4340,7 @@ body.layout-topbar #rail-settings { left: auto; right: 12px; top: 52px; bottom: 
 }
 .wf-dec-empty { margin: 32px 16px; text-align: center; max-width: 70ch; }
 .wf-dec-empty-mark { font-size: 28px; opacity: 0.6; }
-.wf-decisions { margin: 6px 16px 16px; display: flex; flex-direction: column; gap: 10px; max-width: 96ch; }
+.wf-decisions { margin: 6px 16px 16px; display: grid; grid-template-columns: repeat(auto-fill, minmax(560px, 1fr)); align-items: start; gap: 10px; }
 .wf-decision {
   padding: 12px 14px;
   border: 1px solid var(--border);
@@ -5251,7 +5248,7 @@ button.wf-chip:hover, a.wf-chip:hover {
 .skills-content { padding: 20px 28px 32px; }
 .skills-head { border-bottom: 1px solid var(--border); padding-bottom: 14px; margin-bottom: 16px; }
 .skills-head h2 { display: flex; align-items: center; gap: 8px; font-size: 18px; margin: 0 0 6px; }
-.skills-head-desc { font-size: 13px; line-height: 1.5; color: var(--fg-dim); margin: 0 0 10px; max-width: 100ch; }
+.skills-head-desc { font-size: 13px; line-height: 1.5; color: var(--fg-dim); margin: 0 0 10px; }
 .skills-head .wf-doc-tools { justify-content: flex-start; gap: 10px; margin: 0; flex-wrap: wrap; }
 
 /* ── Review composer: the PRs a round reads, as tiles ── */
@@ -5492,7 +5489,7 @@ a.wf-wave-ticket.wf-chip:hover { --chip: var(--accent); }
 .wf-waves-how { margin: 0; font-size: 11.5px; color: var(--fg-dim); }
 .wf-waves-how > summary { cursor: pointer; width: max-content; }
 .wf-waves-how > summary:hover { color: var(--fg); }
-.wf-waves-how > p { margin: 6px 0 0; line-height: 1.5; max-width: 80ch; }
+.wf-waves-how > p { margin: 6px 0 0; line-height: 1.5; }
 /* A wave's header wraps instead of squeezing: the title keeps its line, the
    state, progress and Details fall in after it. */
 .wf-wave .wf-tl-head { flex-wrap: wrap; row-gap: 4px; }
@@ -5878,12 +5875,12 @@ a.wf-wave-ticket.wf-chip:hover { --chip: var(--accent); }
 .wf-item.wf-picked { background: var(--bg-active); }
 
 /* Machines view — this clash and its paired instances (docs/remote.md). */
-.mx-head { padding: 16px 20px 6px; max-width: 760px; }
+.mx-head { padding: 16px 20px 6px; }
 .mx-head h2 { margin: 0 0 4px; font-size: 16px; }
 .mx-pair { display: flex; gap: 8px; margin-top: 10px; }
 .mx-pair input { flex: 1; min-width: 0; }
 .mx-pair input.mx-pair-code { flex: 0 0 90px; }
-.mx-list { display: flex; flex-direction: column; gap: 8px; padding: 8px 20px 20px; max-width: 760px; }
+.mx-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(440px, 1fr)); align-items: start; gap: 8px; padding: 8px 20px 20px; }
 .mx-card { border: 1px solid var(--border); border-radius: 10px; padding: 10px 12px; background: var(--bg); }
 .mx-card.mx-local, .mx-card:first-child { border-color: color-mix(in srgb, var(--accent) 40%, var(--border)); }
 .mx-card[title] { cursor: pointer; }
@@ -5948,7 +5945,7 @@ a.wf-wave-ticket.wf-chip:hover { --chip: var(--accent); }
   background: var(--bg);
 }
 .mx-keys { display: flex; gap: 6px; flex-wrap: wrap; }
-.mx-follow { display: flex; gap: 6px; align-items: flex-start; margin-top: 10px; max-width: 760px; }
+.mx-follow { display: flex; gap: 6px; align-items: flex-start; margin-top: 10px; }
 .mx-follow textarea { flex: 1; min-height: 54px; }
 .mx-decisions { max-width: 620px; max-height: 80vh; overflow: auto; }
 .mx-decision { display: flex; flex-direction: column; gap: 5px; padding: 8px 0; border-top: 1px solid var(--border); }
@@ -6742,7 +6739,7 @@ button.keeper-tpl.on { border-color: var(--accent); }
 .keeper-assist-foot .hint { flex: 1; }
 .keeper-doc-edit { width: 100%; min-height: 260px; font-family: var(--mono, "SF Mono", Menlo, monospace); line-height: 1.45; resize: vertical; }
 .keeper-file-body .modal-actions { margin-top: 0; }
-.keeper-explain { font-size: 12px; color: var(--fg-dim); line-height: 1.5; margin-bottom: 8px; max-width: 760px; }
+.keeper-explain { font-size: 12px; color: var(--fg-dim); line-height: 1.5; margin-bottom: 8px; }
 .keeper-proposal { display: flex; align-items: center; gap: 10px; padding: 6px 0; border-top: 1px solid var(--border); font-size: 12px; }
 .keeper-proposal-title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .keeper-hook {
@@ -7007,7 +7004,6 @@ button.keeper-time-cell:focus-visible { outline: 1px solid var(--accent); outlin
    The page of suggestions (openInsightsTab). One colour per kind, set as
    --kind on the card, so the chip and the edge agree. */
 .view-wrap.insights-view { padding: 18px 24px 28px; }
-.ins-head, .ins-body { max-width: 1180px; }
 .ins-head { display: flex; flex-direction: column; gap: 8px; margin-bottom: 16px; }
 /* row-gap: a narrow tab wraps the buttons under the title. */
 .ins-head-top { display: flex; align-items: center; gap: 10px; row-gap: 10px; flex-wrap: wrap; }
@@ -7042,7 +7038,7 @@ button.keeper-time-cell:focus-visible { outline: 1px solid var(--accent); outlin
 .ins-history-row.dismissed .ins-history-glyph { color: var(--fg-dim); }
 .ins-history-text { flex: 1 1 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--fg); }
 .ins-history-what { flex: none; }
-.ins-intro { font-size: 12.5px; line-height: 1.5; color: var(--fg-dim); max-width: 820px; }
+.ins-intro { font-size: 12.5px; line-height: 1.5; color: var(--fg-dim); }
 .ins-body { display: flex; flex-direction: column; gap: 10px; }
 
 /* Scoped: .ins-card and .ins-summary are the Inspector's classes too. */
@@ -7056,13 +7052,13 @@ button.keeper-time-cell:focus-visible { outline: 1px solid var(--accent); outlin
   background: linear-gradient(120deg, color-mix(in srgb, var(--accent) 7%, var(--bg-sidebar)), var(--bg-sidebar));
 }
 .ins-summary-label { font-size: 10.5px; font-weight: 700; letter-spacing: 0.08em; color: var(--fg-dim); }
-.ins-summary-text { font-size: 13.5px; line-height: 1.55; color: var(--fg); max-width: 100ch; white-space: pre-line; }
+.ins-summary-text { font-size: 13.5px; line-height: 1.55; color: var(--fg); white-space: pre-line; }
 .ins-summary-facts { font-size: 11.5px; color: var(--fg-dim); }
 
 .ins-group { display: flex; align-items: baseline; gap: 10px; margin: 12px 0 0; }
 .ins-group b { font-size: 10.5px; font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase; color: var(--fg); }
 .ins-group span { font-size: 11.5px; color: var(--fg-dim); }
-.ins-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(340px, 1fr)); gap: 12px; }
+.ins-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(440px, 1fr)); gap: 12px; }
 
 .insights-view .ins-card {
   --kind: var(--accent);
@@ -7221,7 +7217,7 @@ button.keeper-time-cell:focus-visible { outline: 1px solid var(--accent); outlin
 .view-wrap.teams-view,
 .view-wrap.team-view { padding: 18px 24px 28px; container-type: inline-size; }
 .teams-body,
-.team-body { max-width: 1180px; display: flex; flex-direction: column; gap: 18px; }
+.team-body { display: flex; flex-direction: column; gap: 18px; }
 .teams-loading { font-size: 12px; color: var(--fg-dim); display: inline-flex; align-items: center; gap: 8px; margin: 6px 0; }
 .teams-loading::before {
   content: "";
