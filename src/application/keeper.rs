@@ -1023,6 +1023,14 @@ pub fn next_pending(calls: &[Call]) -> Option<&Call> {
         .min_by_key(|c| c.at)
 }
 
+/// Whether a call `wake` raised is still waiting for delivery. A scheduled
+/// wake does not raise another then: the waiting one covers the same ground.
+pub fn wake_waiting(calls: &[Call], wake: &str) -> bool {
+    calls
+        .iter()
+        .any(|c| c.state == CallState::Pending && c.wake == wake)
+}
+
 /// What the keeper is typed: one header line naming the call, where its
 /// charter and notebook are (with the charter's stamp, so an edit is
 /// noticed in a conversation that read the old one), what woke it, then
@@ -2211,6 +2219,19 @@ mod tests {
         let ids: Vec<&str> = calls.iter().map(|c| c.id.as_str()).collect();
         assert_eq!(ids, ["p", "1003", "1004"], "the pending one and the newest");
         assert!(!trim_calls(&mut calls, 3));
+    }
+
+    #[test]
+    fn a_wake_waits_while_its_last_call_is_undelivered() {
+        let call = |wake: &str, state| Call {
+            wake: wake.into(),
+            state,
+            ..Default::default()
+        };
+        let calls = vec![call("w1", CallState::Sent), call("w2", CallState::Pending)];
+        assert!(!wake_waiting(&calls, "w1"), "delivered already");
+        assert!(wake_waiting(&calls, "w2"));
+        assert!(!wake_waiting(&calls, "w3"));
     }
 
     #[test]

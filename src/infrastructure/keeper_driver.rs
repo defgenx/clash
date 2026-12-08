@@ -545,11 +545,13 @@ impl KeeperDriver {
 }
 
 /// Fire, miss or seed `k`'s scheduled wakes. Paused keepers advance their
-/// clocks without recording anything, so resuming one fires nothing stale.
+/// clocks without recording anything, so resuming one fires nothing stale;
+/// a wake whose last call is still undelivered advances without adding one.
 fn run_schedule(root: &Path, k: &Keeper, now: i64, limit: u32) -> bool {
     let mut st = store::load_state(root, &k.id);
     let before = st.clone();
     rules::align_clocks(&k.wakes, &mut st);
+    let calls = store::load_calls(root, &k.id);
     let mut raised = false;
     for w in k.wakes.iter().filter(|w| w.enabled) {
         let last = st.last_fired.get(&w.id).map(|t| moment(*t));
@@ -560,7 +562,7 @@ fn run_schedule(root: &Path, k: &Keeper, now: i64, limit: u32) -> bool {
             }
             Tick::Fire => {
                 st.last_fired.insert(w.id.clone(), now);
-                if !k.paused {
+                if !k.paused && !rules::wake_waiting(&calls, &w.id) {
                     let (source, text) = match &w.on {
                         WakeOn::Slack {
                             channels,
@@ -2000,6 +2002,33 @@ mod tests {
         k.paused = true;
         assert!(!run_schedule(root, &k, t0 + 130 * 60_000, 24));
         assert_eq!(store::load_calls(root, "ci").len(), 1);
+    }
+
+    #[test]
+    fn a_schedule_adds_no_call_while_its_last_one_waits() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let k = keeper(
+            root,
+            vec![Wake {
+                on: WakeOn::Every { minutes: 60 },
+                prompt: "look".into(),
+                ..Default::default()
+            }],
+        );
+        let t0 = now_ms();
+        run_schedule(root, &k, t0, 24);
+        assert!(run_schedule(root, &k, t0 + 61 * 60_000, 24));
+        run_schedule(root, &k, t0 + 122 * 60_000, 24);
+        assert_eq!(
+            store::load_calls(root, "ci").len(),
+            1,
+            "one waits, none added"
+        );
+        let id = store::load_calls(root, "ci")[0].id.clone();
+        settle(root, "ci", &id, CallState::Sent, "");
+        assert!(run_schedule(root, &k, t0 + 183 * 60_000, 24));
+        assert_eq!(store::load_calls(root, "ci").len(), 2);
     }
 
     #[test]

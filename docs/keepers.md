@@ -587,6 +587,11 @@ Delivery reuses the follow-up queue's rules (`application::prompt_queue`):
   keeper waiting on a tool approval is never typed into.
 - Your own queued follow-ups for that session go first.
 - Calls go one at a time.
+- A schedule or Slack check whose last call is still waiting adds no other:
+  a keeper slower than its schedule gets one call when it is free, not a
+  backlog of the same check. Requests (a review request, a `/keeper` comment,
+  a webhook, a session's call) are each their own call and always wait their
+  turn.
 - The text is a bracketed paste and one Enter, so a multi-line call stays one
   message.
 
