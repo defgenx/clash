@@ -731,19 +731,9 @@ function workspacesJson() {
   for (const [id, e] of state.open) {
     if (e.kind === "browser") {
       browserTabs.push({ id, url: e.url, name: e.name, renamed: !!e.renamed });
-    } else if (
-      id === "view:wfboard" ||
-      id === "view:wfprs" ||
-      id === "view:skills" ||
-      id === "view:keepers" ||
-      id === "view:insights" ||
-      id === "view:teams" ||
-      id.startsWith("view:team:") ||
-      id.startsWith("view:keeper:") ||
-      id.startsWith("view:workflow:")
-    ) {
-      // Workflow tabs are recreatable from their key alone (files on disk);
-      // persist the name + active sub-view so restore lands where we were.
+    } else if (TabOrder.restorableView(id)) {
+      // Rebuilt from the key at boot (restoreViewTab); the name and a workflow
+      // tab's sub-view are kept so the restore lands where we were.
       const ts = id.startsWith("view:workflow:")
         ? wfTabState.get(id.slice("view:workflow:".length))
         : null;
@@ -1069,10 +1059,24 @@ function persistSetting(key) {
   });
 }
 
-/// Restore sessions referenced by saved workspace panes. Running sessions
-/// re-attach immediately; stashed sessions reopen as deferred tabs that
-/// resume (claude --resume) only when first focused/clicked. Sessions that
-/// no longer exist on disk are cleared from their slots.
+/// Tabs being reopened behind the panes at boot: opening one shows it in no pane.
+const openingBehind = new Set();
+
+/// A saved view tab comes back when it is rebuilt from its key and, for one
+/// showing a session, that session still exists.
+function viewComesBack(id) {
+  if (!TabOrder.restorableView(id)) return false;
+  return !TabOrder.sessionView(id) || state.sessions.some((s) => s.id === tabSession(id));
+}
+
+function savedView(id) {
+  return pendingWorkflowTabs.find((t) => t && t.id === id);
+}
+
+/// Reopen the tabs of the last run: those in a pane into their pane, every
+/// other one behind the panes of its workspace. Running sessions re-attach;
+/// stashed ones reopen as deferred tabs that resume only when first
+/// focused/clicked. Sessions gone from disk are cleared from their slots.
 async function restoreWorkspaceSessions() {
   // A persisted id can be stale in two ways: `/clear` re-keyed the registry,
   // and `claude --resume` forks the conversation into a new transcript (healed
@@ -1110,23 +1114,10 @@ async function restoreWorkspaceSessions() {
       if (!sid) continue;
       if (isBrowserTab(sid)) continue; // restored separately
       if (sid.startsWith("view:")) {
-        // Workflow tabs are rebuilt from disk state; other view tabs
-        // (conversation / subagents / session diff) keep the historical
-        // drop-on-restart behavior.
-        if (
-          sid === "view:wfboard" ||
-          sid === "view:wfprs" ||
-          sid === "view:skills" ||
-          sid === "view:keepers" ||
-          sid === "view:insights" ||
-          sid === "view:teams" ||
-          (sid.startsWith("view:team:") && byId.has(sid.slice("view:team:".length))) ||
-          sid.startsWith("view:keeper:") ||
-          sid.startsWith("view:workflow:")
-        ) {
+        if (viewComesBack(sid)) {
           state.activeWs = wi;
           w.focused = pi;
-          restoreWorkflowTab(sid, pendingWorkflowTabs.find((t) => t && t.id === sid));
+          await restoreViewTab(sid, savedView(sid));
         } else {
           w.panes[pi] = null;
         }
@@ -1140,6 +1131,24 @@ async function restoreWorkspaceSessions() {
       state.activeWs = wi;
       w.focused = pi;
       await openSession(sid, null, { defer: !s.is_running });
+    }
+  }
+  // The tabs no pane showed come back too, behind the panes of their workspace.
+  const shown = new Set(state.workspaces.flatMap((w) => w.panes).filter(Boolean));
+  for (const id of TabOrder.backgroundTabs(pendingTabOrder, shown)) {
+    if (state.open.has(id) || isBrowserTab(id) || isShellTerm(id)) continue;
+    const wi = tabWorkspace(id);
+    const view = id.startsWith("view:");
+    if (wi < 0 || (view ? !viewComesBack(id) : !byId.has(id))) continue;
+    state.activeWs = wi;
+    openingBehind.add(id);
+    try {
+      if (view) await restoreViewTab(id, savedView(id));
+      else await openSession(id, null, { defer: !byId.get(id).is_running });
+    } catch (e) {
+      console.error(`restoring tab ${id} failed:`, e);
+    } finally {
+      openingBehind.delete(id);
     }
   }
   pendingWorkflowTabs = [];
@@ -3321,6 +3330,10 @@ function focusPaneDelta(delta) {
 }
 
 function assignToFocusedPane(sid) {
+  if (openingBehind.has(sid)) {
+    renderTabs();
+    return;
+  }
   const w = ws();
   // If already visible in a pane of this workspace, just focus that pane
   const existing = w.panes.indexOf(sid);
@@ -8373,7 +8386,9 @@ async function newWorkflowFlow() {
 
 /// Recreate a persisted workflow tab at boot (state.open entry + builder);
 /// the saved sub-view is restored so the relaunch lands where we were.
-function restoreWorkflowTab(key, saved) {
+/// Rebuild a saved view tab (`TabOrder.RESTORED_VIEWS`) from its key. Returns
+/// a promise when the rebuild waits on a load.
+function restoreViewTab(key, saved) {
   if (key === "view:wfboard") {
     openWorkflowBoardTab();
     return;
@@ -8392,8 +8407,7 @@ function restoreWorkflowTab(key, saved) {
   }
   if (key.startsWith("view:keeper:")) {
     const id = key.slice("view:keeper:".length);
-    loadKeepers().then(() => openKeeperTab(id));
-    return;
+    return loadKeepers().then(() => openKeeperTab(id));
   }
   if (key === "view:inbox") {
     openInboxTab();
@@ -8413,6 +8427,11 @@ function restoreWorkflowTab(key, saved) {
   }
   if (key === "view:machines") {
     openMachinesTab();
+    return;
+  }
+  if (key.startsWith("view:conv:") || key.startsWith("view:subs:")) {
+    const s = state.sessions.find((x) => x.id === tabSession(key));
+    if (s) (key.startsWith("view:conv:") ? openConversationTab : openSubagentsTab)(s);
     return;
   }
   const rest = key.slice("view:workflow:".length);

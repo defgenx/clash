@@ -1459,23 +1459,29 @@ test("design mode pastes a page's element as data, and never presses Enter", () 
 });
 
 test("every view tab the save keeps comes back at boot", () => {
-  // workspacesJson persists a view tab only when restoreWorkspaceSessions and
-  // restoreWorkflowTab can rebuild it; a tab missing from either is saved and
-  // then silently dropped on the next launch.
+  // One list (tab-order.js) decides what is saved and what is rebuilt; a tab
+  // listed there with no branch in restoreViewTab is saved and then dropped.
+  const T = require("../dist/tab-order.js");
   const saved = extractFunction(APP, "workspacesJson");
-  const restore = extractFunction(APP, "restoreWorkspaceSessions");
-  const rebuild = extractFunction(APP, "restoreWorkflowTab");
-  const ids = (src, v) => [...src.matchAll(new RegExp(`${v} === "(view:[\\w:]+)"`, "g"))].map((m) => m[1]);
-  const prefixes = (src, v) => [...src.matchAll(new RegExp(`${v}\\.startsWith\\("(view:[\\w:]+)"\\)`, "g"))].map((m) => m[1]);
-  assert.ok(ids(saved, "id").includes("view:insights"), "the parse finds the saved tabs");
-  for (const id of ids(saved, "id")) {
-    assert.ok(ids(restore, "sid").includes(id), `${id} is saved but not restored`);
-    assert.ok(rebuild.includes(`"${id}"`), `${id} has no rebuild`);
-  }
-  for (const p of prefixes(saved, "id")) {
-    assert.ok(prefixes(restore, "sid").includes(p), `${p}… is saved but not restored`);
+  assert.match(saved, /TabOrder\.restorableView\(id\)/);
+  const rebuild = extractFunction(APP, "restoreViewTab");
+  assert.ok(T.RESTORED_VIEWS.includes("view:insights"));
+  for (const id of T.RESTORED_VIEWS) assert.ok(rebuild.includes(`"${id}"`), `${id} has no rebuild`);
+  for (const p of T.RESTORED_VIEW_PREFIXES) {
+    if (p === "view:workflow:") continue; // the fall-through branch
     assert.ok(rebuild.includes(`"${p}"`), `${p}… has no rebuild`);
   }
+});
+
+test("a restart reopens every tab of a workspace, not only the ones in a pane", () => {
+  const restore = extractFunction(APP, "restoreWorkspaceSessions");
+  assert.match(restore, /TabOrder\.backgroundTabs\(pendingTabOrder, shown\)/);
+  assert.match(restore, /openingBehind\.add\(id\)/);
+  assert.match(restore, /finally \{\s*openingBehind\.delete\(id\)/, "a failed reopen must not leave its id behind");
+  assert.match(restore, /await restoreViewTab\(id, savedView\(id\)\)/, "a keeper tab's load is awaited inside the guard");
+  // Behind the panes: the tab joins the strip and takes no pane.
+  const assign = extractFunction(APP, "assignToFocusedPane");
+  assert.match(assign, /^function assignToFocusedPane\(sid\) \{\s*if \(openingBehind\.has\(sid\)\) \{\s*renderTabs\(\);\s*return;/);
 });
 
 test("the inbox's attention statuses are the core's", () => {

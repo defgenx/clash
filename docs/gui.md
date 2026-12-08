@@ -171,8 +171,14 @@ Panes nest freely, like iTerm.
 - Closing an agent tab **stashes** the session (stopped, conversation kept
   resumable); choose *Detach* in the tab menu to leave it running instead.
 
-On relaunch clash restores **where you were**: workspace, tabs, layout, focused
-pane and browser tabs. Stashed sessions resume the moment you click them.
+On relaunch clash restores **where you were**: workspace, layout, focused pane
+and **every tab** each workspace had open, in strip order. A tab that was in a
+pane comes back there; the others come back on the strip behind the panes.
+Running sessions re-attach, stashed ones resume the moment you click them.
+Shell terminals end with the app. Among view tabs, these come back: workflow
+items, keepers, teams, conversations and subagents (while their session
+exists), the board, PRs, inbox, Skills, Insights and Machines. File previews
+and diffs close (`TabOrder.RESTORED_VIEWS` in `gui/dist/tab-order.js`).
 
 The sidebar and details panel are drag-resizable. The WORKFLOWS / KEEPERS /
 TEAMS / SCRATCHES sections have a draggable divider and their own scrollbars.

@@ -3,7 +3,7 @@ const { test } = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
-const { dropBefore, moveKey, applyOrder } = require("../dist/tab-order.js");
+const { dropBefore, moveKey, applyOrder, restorableView, sessionView, backgroundTabs } = require("../dist/tab-order.js");
 
 const strip = [
   { id: "a", left: 0, width: 100 },
@@ -54,4 +54,24 @@ test("moveKey reorders objects by identity (the workspace list uses it)", () => 
   assert.deepEqual(moveKey([a, b, c], c, a), [c, a, b]);
   assert.deepEqual(moveKey([a, b, c], a, null), [b, c, a]);
   assert.equal(moveKey([a, b, c], a, b), null, "already in front of b");
+});
+
+test("the tabs no pane shows come back in strip order, each once", () => {
+  const shown = new Set(["s1", "view:workflow:p/a"]);
+  assert.deepEqual(
+    backgroundTabs(["s1", "s2", "view:keeper:ci", "s2", "view:workflow:p/a", "", null], shown),
+    ["s2", "view:keeper:ci"]
+  );
+  assert.deepEqual(backgroundTabs(undefined, shown), []);
+});
+
+test("a view tab comes back only when its key alone rebuilds it", () => {
+  for (const id of ["view:inbox", "view:machines", "view:workflow:p/a", "view:keeper:ci", "view:conv:s1", "view:subs:s1", "view:team:s1"]) {
+    assert.ok(restorableView(id), id);
+  }
+  for (const id of ["view:file:/a.rs", "view:diff:x", "view:history:/a", "view:peer:m", "s1", null]) {
+    assert.ok(!restorableView(id), String(id));
+  }
+  assert.ok(sessionView("view:conv:s1") && sessionView("view:team:s1"));
+  assert.ok(!sessionView("view:keeper:ci") && !sessionView("view:inbox"));
 });

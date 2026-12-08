@@ -35,7 +35,50 @@
     return [...first, ...keys.filter((k) => !placed.has(k))];
   }
 
-  const api = { dropBefore, moveKey, applyOrder };
+  /// View tabs rebuilt at boot from their key alone; every other view tab
+  /// (a file preview, a diff…) closes with the app. `restoreViewTab` in app.js
+  /// has a branch for each entry.
+  const RESTORED_VIEWS = [
+    "view:wfboard",
+    "view:wfprs",
+    "view:skills",
+    "view:keepers",
+    "view:insights",
+    "view:teams",
+    "view:inbox",
+    "view:machines",
+  ];
+  const RESTORED_VIEW_PREFIXES = ["view:workflow:", "view:keeper:", "view:team:", "view:conv:", "view:subs:"];
+  /// The prefixes whose tab shows one session: it comes back only with it.
+  const SESSION_VIEW_PREFIXES = ["view:team:", "view:conv:", "view:subs:"];
+
+  function restorableView(id) {
+    return (
+      typeof id === "string" &&
+      (RESTORED_VIEWS.includes(id) || RESTORED_VIEW_PREFIXES.some((p) => id.startsWith(p)))
+    );
+  }
+
+  function sessionView(id) {
+    return SESSION_VIEW_PREFIXES.some((p) => id.startsWith(p));
+  }
+
+  /// The tabs of the saved strip `saved` that no pane shows (`shown`), in
+  /// strip order: open at the last quit, they come back behind the panes.
+  function backgroundTabs(saved, shown) {
+    return [...new Set(saved || [])].filter((id) => typeof id === "string" && id && !shown.has(id));
+  }
+
+  const api = {
+    dropBefore,
+    moveKey,
+    applyOrder,
+    RESTORED_VIEWS,
+    RESTORED_VIEW_PREFIXES,
+    restorableView,
+    sessionView,
+    backgroundTabs,
+  };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   else global.TabOrder = api;
 })(typeof window !== "undefined" ? window : globalThis);
