@@ -32,6 +32,11 @@ pub fn memory_total() -> u64 {
     text.and_then(|t| pure::parse_mem_total(&t)).unwrap_or(0)
 }
 
+/// The machine's cores; 0 when unknown.
+pub fn cpus() -> u32 {
+    std::thread::available_parallelism().map_or(0, |n| n.get() as u32)
+}
+
 /// Stop `pid` with SIGTERM once a fresh snapshot shows it still runs in one
 /// of `terminals` (`pure::may_stop`).
 pub fn stop(pid: u32, terminals: &[pure::Terminal]) -> Result<(), String> {

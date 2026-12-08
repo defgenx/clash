@@ -426,7 +426,13 @@ async fn run_resources(json: bool) -> Result<()> {
         let infos = client.list_sessions().await.unwrap_or_default();
         let terminals: Vec<pure::Terminal> =
             infos.iter().map(|i| pure::terminal_from(i, None)).collect();
-        all.push((pid, pure::snapshot(&procs, &terminals, pid, total)));
+        all.push((
+            pid,
+            pure::Snapshot {
+                cpus: infrastructure::resources::cpus(),
+                ..pure::snapshot(&procs, &terminals, pid, total)
+            },
+        ));
     }
     if json {
         let list: Vec<_> = all

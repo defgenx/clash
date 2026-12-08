@@ -119,6 +119,10 @@ pub struct Snapshot {
     pub agents_bytes: u64,
     pub terminals_bytes: u64,
     pub groups: Vec<Group>,
+    /// Every process's CPU, summed (100 per busy core).
+    pub machine_cpu: f32,
+    /// The machine's cores; 0 when unknown. Set by the caller.
+    pub cpus: u32,
 }
 
 pub const PROCS_SHOWN: usize = 12;
@@ -293,6 +297,8 @@ pub fn snapshot(procs: &[Proc], terminals: &[Terminal], own: u32, total: u64) ->
         agents_bytes: agents,
         terminals_bytes: shells,
         groups,
+        machine_cpu: procs.iter().map(|p| p.cpu).sum(),
+        cpus: 0,
     }
 }
 
@@ -503,6 +509,8 @@ mod tests {
         let other = &s.groups[1];
         assert_eq!(other.label, "Other");
         assert!(other.rows[0].dead);
+        let all: f32 = procs.iter().map(|p| p.cpu).sum();
+        assert_eq!(s.machine_cpu, all, "the whole machine, Safari included");
     }
 
     #[test]

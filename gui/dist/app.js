@@ -191,6 +191,7 @@ const ICONS = {
   gear:
     '<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/>',
   download: '<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/>',
+  activity: '<polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/>',
   monitor: '<rect x="2" y="3" width="20" height="14" rx="2"/><line x1="8" y1="21" x2="16" y2="21"/><line x1="12" y1="17" x2="12" y2="21"/>',
   bulb: '<path d="M9 18h6"/><path d="M10 22h4"/><path d="M12 2a7 7 0 0 0-4 12.74V16a1 1 0 0 0 1 1h6a1 1 0 0 0 1-1v-1.26A7 7 0 0 0 12 2z"/>',
   inbox:
@@ -228,7 +229,7 @@ function applyStaticIcons() {
   }
   // The toolbar's place already says "every session"; the tooltip names it.
   $("stash-all-btn").innerHTML = svgIcon("pause", 13);
-  $("resources-btn").innerHTML = svgIcon("monitor", 13);
+  $("resources-btn").innerHTML = svgIcon("activity", 13);
   // Labeled launcher, not a bare glyph — it must read as "click to get
   // the TUI" next to the GUI badge, not as a mystery toolbar icon.
   $("tui-btn").innerHTML = `${svgIcon("terminal", 12)}<span>TUI</span>`;
@@ -1730,11 +1731,11 @@ function renderSidebar() {
   }
 
   const scoped = state.query ? visible.length : null;
-  const n = state.sessions.length;
-  $("session-count").textContent =
-    scoped !== null
-      ? `${scoped} match${scoped === 1 ? "" : "es"}`
-      : `${n} session${n === 1 ? "" : "s"}`;
+  const counts = sessionCounts(state.sessions);
+  const countEl = $("session-count");
+  countEl.textContent = scoped !== null ? `${scoped} match${scoped === 1 ? "" : "es"}` : counts.text;
+  countEl.title = scoped !== null ? "" : counts.title;
+  countEl.classList.toggle("has-active", scoped === null && counts.active > 0);
 }
 
 function sessionItem(s) {
@@ -5306,6 +5307,7 @@ function renderDetails() {
       stEl.textContent = `${st.icon} ${st.label}`;
     }
     paintDetailsTeam(s);
+    paintDetailsResources();
     return;
   }
   detailsShellFor = s.id;
@@ -5336,6 +5338,7 @@ function renderDetails() {
       <button id="d-ports" title="List the ports its processes listen on">⇆<span>Ports</span></button>
     </div>
     <section class="ins-card team-card hidden" id="d-team"></section>
+    <section class="ins-card res-card hidden" id="d-res"></section>
     <section class="ins-card">
       <h4>Summary</h4>
       <p class="ins-summary" id="d-kv-summary">${escapeHtml(s.summary || s.first_prompt || "—")}</p>
@@ -5358,6 +5361,7 @@ function renderDetails() {
     el.onclick = () => copyText(el.dataset.copy, el.dataset.what);
   }
   paintDetailsTeam(s);
+  paintDetailsResources();
   $("d-browser").onclick = () => showBrowserOpenPicker(s);
   $("d-diff").onclick = () => openDiffTab(s);
   $("d-conv").onclick = () => openConversationTab(s);
@@ -23077,6 +23081,118 @@ const RES_POLL_MS = 3000;
 /// The open dialog's state, or null.
 let resOpen = null;
 
+/// The one sampler behind every resources view — the topbar pulse, the
+/// dialog's Memory tab and the Inspector's card — so they all read the same
+/// snapshot: `snap`, its history (resources.js resRecord), the last error.
+const resLive = { snap: null, hist: null, error: null, timer: null, busy: false, subs: new Set() };
+
+/// Call `fn(resLive)` after every sample, sampling now; returns the unwatch.
+function resWatch(fn) {
+  resLive.subs.add(fn);
+  if (resLive.snap) fn(resLive);
+  resSample();
+  return () => resLive.subs.delete(fn);
+}
+
+/// Take a sample now, then every RES_POLL_MS while anything watches; a
+/// hidden window skips its turn.
+async function resSample() {
+  clearTimeout(resLive.timer);
+  if (!resLive.subs.size) return;
+  if (resLive.busy) return;
+  if (!document.hidden) {
+    resLive.busy = true;
+    try {
+      const snap = await invoke("resources_snapshot");
+      resLive.snap = snap;
+      resLive.hist = resRecord(resLive.hist, snap, Date.now());
+      resLive.error = null;
+    } catch (e) {
+      resLive.error = String(e);
+    }
+    resLive.busy = false;
+    for (const fn of [...resLive.subs]) {
+      try {
+        fn(resLive);
+      } catch (e) {
+        dlog(`resources view: ${e}`);
+      }
+    }
+  }
+  clearTimeout(resLive.timer);
+  if (resLive.subs.size) resLive.timer = setTimeout(resSample, RES_POLL_MS);
+}
+
+/// A ring gauge, `pct` full, `label` inside and `sub` under it.
+function resRingHtml(pct, label, sub, cls) {
+  const r = 27;
+  const c = 2 * Math.PI * r;
+  const off = c * (1 - Math.max(0, Math.min(100, pct)) / 100);
+  return (
+    `<div class="res-ring ${cls}"><svg viewBox="0 0 64 64" aria-hidden="true">` +
+    `<circle class="track" cx="32" cy="32" r="${r}"/>` +
+    `<circle class="fill" cx="32" cy="32" r="${r}" stroke-dasharray="${c.toFixed(2)}" stroke-dashoffset="${off.toFixed(2)}"/>` +
+    `</svg><b>${escapeHtml(label)}</b>${sub ? `<span>${escapeHtml(sub)}</span>` : ""}</div>`
+  );
+}
+
+/// A sparkline of `values`, an area under a line; `max` pins its scale.
+function resSparkHtml(values, { w = 120, h = 28, max = 0, cls = "" } = {}) {
+  const line = sparkPath(values, w, h, max);
+  if (!line) return `<svg class="res-spark ${cls} empty" viewBox="0 0 ${w} ${h}" preserveAspectRatio="none" aria-hidden="true"><path class="line" d="M0,${h - 1} L${w},${h - 1}"/></svg>`;
+  return (
+    `<svg class="res-spark ${cls}" viewBox="0 0 ${w} ${h}" preserveAspectRatio="none" aria-hidden="true">` +
+    `<path class="area" d="${sparkPath(values, w, h, max, true)}"/><path class="line" d="${line}"/></svg>`
+  );
+}
+
+/// The Inspector's Resources card: what the shown session's terminal holds
+/// now — CPU and memory gauges, their last two minutes, its heaviest
+/// processes. Hidden while clash runs nothing for it (stashed, finished).
+function paintDetailsResources() {
+  const box = $("d-res");
+  if (!box) return;
+  const v = resLive.snap ? sessionResView(resLive.snap, resLive.hist, state.detailsFor) : null;
+  box.classList.toggle("hidden", !v);
+  if (!v) return;
+  const gauge = (ring, of, spark) => `<div class="res-card-g">${ring}<div class="res-card-gt"><span class="res-dim">${escapeHtml(of)}</span>${spark}</div></div>`;
+  box.innerHTML =
+    `<div class="res-card-head"><h4>Resources</h4><span class="res-live" title="Measured every ${RES_POLL_MS / 1000} s">live</span><span class="spacer"></span><span class="res-dim">${escapeHtml(v.count)}</span></div>` +
+    `<div class="res-card-gauges">` +
+    gauge(resRingHtml(v.cpuRing, v.cpuText, "CPU", "cpu"), v.cpuOf, resSparkHtml(v.cpuSeries, { w: 120, h: 24, max: 100, cls: "cpu" })) +
+    gauge(resRingHtml(v.memRing, v.memText, "RAM", "mem"), v.memOf, resSparkHtml(v.memSeries, { w: 120, h: 24, cls: "mem" })) +
+    `</div><div class="res-card-procs">` +
+    v.procs
+      .map(
+        (p) =>
+          `<div class="res-card-proc" title="pid ${p.pid}"><span class="n">${escapeHtml(p.name)}</span>` +
+          `<span class="bar" style="--share:${p.share.toFixed(1)}%"></span><span class="v">${escapeHtml(p.size)}</span><span class="v dim">${escapeHtml(p.cpu)}</span></div>`
+      )
+      .join("") +
+    `</div>`;
+  const more = document.createElement("button");
+  more.className = "act-btn small";
+  more.textContent = "All resources…";
+  more.title = "Memory and CPU of every terminal, and disk space";
+  more.onclick = () => openResources("memory");
+  box.appendChild(more);
+}
+
+/// The topbar's pulse: clash's CPU and memory, live, a click from the dialog.
+function paintResPulse(live) {
+  const btn = $("resources-btn");
+  if (!btn || !live.snap) return;
+  const p = resPulse(live.snap);
+  const cpu = (live.hist ? live.hist.totals : []).map((t) => t.cpu);
+  btn.className = `res-pulse ${p.tone}`;
+  btn.title = `${p.title} — click for memory, CPU and disk space`;
+  btn.innerHTML =
+    `<span class="res-pulse-ic">${svgIcon("activity", 12)}</span>` +
+    resSparkHtml(cpu, { w: 34, h: 14, max: 10, cls: "res-pulse-spark" }) +
+    `<span class="res-pulse-num"><b>${escapeHtml(p.cpuText)}</b><i>CPU</i></span>` +
+    `<span class="res-pulse-num"><b>${escapeHtml(p.memText)}</b><i>RAM</i></span>`;
+}
+
 /// Open the dialog on `tab` (`memory` or `disk`), or switch the open one.
 function openResources(tab = "memory") {
   if (resOpen) return resShowTab(resOpen, tab);
@@ -23134,7 +23250,7 @@ function openResources(tab = "memory") {
 }
 
 function resClose(res) {
-  clearTimeout(res.timer);
+  if (res.unwatch) res.unwatch();
   document.removeEventListener("keydown", res.onKey, true);
   res.backdrop.remove();
   if (resOpen === res) resOpen = null;
@@ -23144,14 +23260,15 @@ function resClose(res) {
 function resShowTab(res, tab) {
   res.tab = tab;
   for (const b of res.tabs.children) b.classList.toggle("active", b.dataset.tab === tab);
-  clearTimeout(res.timer);
+  if (res.unwatch) res.unwatch();
+  res.unwatch = null;
   res.body.scrollTop = 0;
   if (tab === "disk") {
     paintResDisk(res);
     if (!res.scan && !res.scanning && !res.scanError) resScanDisk(res);
   } else {
     paintResMemory(res);
-    resPollMemory(res);
+    res.unwatch = resWatch(() => resOpen === res && res.tab === "memory" && paintResMemory(res));
   }
 }
 
@@ -23170,34 +23287,44 @@ function resButton(label, onclick, cls = "") {
   return b;
 }
 
-/// Re-read the snapshot every few seconds while the Memory tab is shown.
-async function resPollMemory(res) {
-  if (resOpen !== res || res.tab !== "memory") return;
-  const seq = ++res.seq;
-  try {
-    res.snap = await invoke("resources_snapshot");
-    res.error = null;
-  } catch (e) {
-    res.error = String(e);
-  }
-  if (resOpen !== res || res.tab !== "memory" || seq !== res.seq) return;
-  paintResMemory(res);
-  clearTimeout(res.timer);
-  res.timer = setTimeout(() => resPollMemory(res), RES_POLL_MS);
-}
-
 function paintResMemory(res) {
   const { body } = res;
   const top = body.scrollTop;
   body.replaceChildren();
-  if (!res.snap) {
-    body.appendChild(resNote(res.error ? `Could not read the processes: ${res.error}` : "Reading the processes…"));
+  if (!resLive.snap) {
+    body.appendChild(resNote(resLive.error ? `Could not read the processes: ${resLive.error}` : "Reading the processes…"));
   } else {
-    body.append(resMeterEl(res.snap), resTreeEl(res));
-    if (res.error) body.appendChild(resNote(`Not refreshed: ${res.error}`));
+    body.append(resHeroEl(resLive), resMeterEl(resLive.snap), resTreeEl(res));
+    if (resLive.error) body.appendChild(resNote(`Not refreshed: ${resLive.error}`));
   }
   body.scrollTop = top;
   res.foot.replaceChildren(resButton("Close", () => resClose(res)));
+}
+
+/// Two gauges — CPU of every core, memory of the machine's — and the last
+/// two minutes of each, the machine's own load drawn behind clash's.
+function resHeroEl(live) {
+  const p = resPulse(live.snap);
+  const totals = live.hist ? live.hist.totals : [];
+  const hero = document.createElement("div");
+  hero.className = `res-hero ${p.tone}`;
+  const card = (ring, title, line, spark) =>
+    `<div class="res-hero-card">${ring}<div class="res-hero-text"><span class="res-hero-title">${escapeHtml(title)}</span>` +
+    `<span class="res-dim">${escapeHtml(line)}</span>${spark}</div></div>`;
+  hero.innerHTML =
+    card(
+      resRingHtml(p.cpuPct, p.cpuText, "CPU", "cpu"),
+      "Processor",
+      `${p.cores ? `of ${p.cores} cores` : "of the machine"} · the machine at ${Math.round(p.machinePct)}%`,
+      `<div class="res-spark-stack">${resSparkHtml(totals.map((t) => t.machine), { w: 220, h: 34, max: 100, cls: "machine" })}${resSparkHtml(totals.map((t) => t.cpu), { w: 220, h: 34, max: 100, cls: "cpu" })}</div>`
+    ) +
+    card(
+      resRingHtml(p.memPct, p.memText, "RAM", "mem"),
+      "Memory",
+      live.snap.totalBytes ? `${Math.round(p.memPct)}% of ${resSize(live.snap.totalBytes)}` : "of the machine",
+      resSparkHtml(totals.map((t) => t.mem), { w: 220, h: 34, max: live.snap.totalBytes || 0, cls: "mem" })
+    );
+  return hero;
 }
 
 /// The memory bar and its legend.
@@ -23207,7 +23334,7 @@ function resMeterEl(snap) {
   wrap.className = "res-mem";
   const head = document.createElement("div");
   head.className = "res-mem-head";
-  head.innerHTML = `<span>Memory</span><span class="res-dim">${escapeHtml(bar.used)}</span>`;
+  head.innerHTML = `<span>Where the memory goes</span><span class="res-dim">${escapeHtml(bar.used)}</span>`;
   const legend = document.createElement("div");
   legend.className = "res-legend";
   const meter = document.createElement("div");
@@ -23235,7 +23362,10 @@ function resTreeEl(res) {
   const name = document.createElement("span");
   name.className = "res-name";
   name.textContent = "Name";
-  head.appendChild(name);
+  const trend = document.createElement("span");
+  trend.className = "res-trend";
+  trend.textContent = "Last 2 min";
+  head.append(name, trend);
   for (const [key, label] of [["cpu", "CPU"], ["mem", "Memory"]]) {
     const b = resButton(res.sort === key ? `↓ ${label}` : label, () => {
       res.sort = key;
@@ -23245,7 +23375,8 @@ function resTreeEl(res) {
     head.appendChild(b);
   }
   table.appendChild(head);
-  const groups = resourcesTree(res.snap, res.sort);
+  const groups = resourcesTree(resLive.snap, res.sort);
+  res.peak = Math.max(1, ...groups.flatMap((g) => g.rows.map((r) => r.bytes)));
   if (!groups.length) table.appendChild(resNote("No terminal is running in this clash."));
   for (const g of groups) table.appendChild(resGroupEl(res, g));
   return table;
@@ -23266,7 +23397,7 @@ function resGroupEl(res, g) {
   const name = document.createElement("span");
   name.className = "res-name";
   name.textContent = g.label;
-  line.append(caret, name, resNum(resCpu(g.cpu)), resNum(resSize(g.bytes)));
+  line.append(caret, name, resTrendEl(null), resNum(resCpu(g.cpu)), resNum(resSize(g.bytes)));
   box.appendChild(line);
   if (!folded) for (const r of g.rows) box.appendChild(resRowEl(res, r));
   return box;
@@ -23308,7 +23439,10 @@ function resRowEl(res, r) {
     b.title = a.title;
     acts.appendChild(b);
   }
-  line.append(caret, name, acts, resNum(r.dead ? "" : resCpu(r.cpu)), resNum(r.dead ? "" : resSize(r.bytes)));
+  const mem = resNum(r.dead ? "" : resSize(r.bytes));
+  mem.classList.add("res-bar");
+  mem.style.setProperty("--share", `${r.dead ? 0 : Math.round((r.bytes / (res.peak || 1)) * 100)}%`);
+  line.append(caret, name, acts, resTrendEl(r.dead ? null : (resLive.hist && resLive.hist.rows[r.id]) || []), resNum(r.dead ? "" : resCpu(r.cpu)), mem);
   box.appendChild(line);
   if (open) {
     for (const p of r.procs) box.appendChild(resProcEl(res, p));
@@ -23338,6 +23472,14 @@ function resProcEl(res, p) {
   return line;
 }
 
+/// A row's CPU over the last samples; `null` leaves the column blank.
+function resTrendEl(series) {
+  const el = document.createElement("span");
+  el.className = "res-trend";
+  if (series) el.innerHTML = resSparkHtml(series.map((x) => x.cpu), { w: 64, h: 18, max: 25, cls: "cpu" });
+  return el;
+}
+
 async function resRowAct(res, r, act) {
   if (act === "open") {
     resClose(res);
@@ -23352,7 +23494,7 @@ async function resRowAct(res, r, act) {
     dropTerminal(r.id);
     refreshSessions();
   }
-  resPollMemory(res);
+  resSample();
 }
 
 async function resStopProcess(res, p) {
@@ -23363,7 +23505,7 @@ async function resStopProcess(res, p) {
   } catch (e) {
     uiAlert(`Not stopped: ${e}`);
   }
-  resPollMemory(res);
+  resSample();
 }
 
 /// Measure what can be freed: the disk scan and the worktree preview.
@@ -23862,6 +24004,10 @@ $("ns-preset").addEventListener("change", () => {
 });
 
 $("resources-btn").onclick = () => openResources();
+resWatch((live) => {
+  paintResPulse(live);
+  if (state.detailsFor) paintDetailsResources();
+});
 $("stash-all-btn").onclick = async () => {
   const teams = teamBatchNote(state.sessions.filter((s) => s.is_running && s.source !== "Wild"));
   if (!(await uiConfirm(`Stash all running sessions?${teams ? ` ${teams}` : ""}`, "Stash all"))) return;

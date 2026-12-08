@@ -170,15 +170,17 @@
         classic:
           "ⓘ opens the focused session at a glance: status, agent, branch, where it runs " +
           "(click a path to copy it), and one-click conversation, subagents, diff, IDE and " +
-          "ports. It docks on the right and can stay open beside Files.",
+          "ports, plus the CPU and memory it uses, live. It docks on the right and can stay " +
+          "open beside Files.",
         rail:
           "ⓘ opens the focused session at a glance: status, agent, branch, where it runs " +
           "(click a path to copy it), and one-click conversation, subagents, diff, IDE and " +
-          "ports. It shares the right side with Files, one at a time.",
+          "ports, plus the CPU and memory it uses, live. It shares the right side with Files, " +
+          "one at a time.",
         topbar:
           "ⓘ opens the focused session at a glance: status, agent, branch, where it runs " +
           "(click a path to copy it), and one-click conversation, subagents, diff, IDE and " +
-          "ports — as a drawer over the terminals, like Files.",
+          "ports, plus the CPU and memory it uses, live — as a drawer over the terminals, like Files.",
       },
     },
     {
@@ -188,9 +190,9 @@
       body:
         "Sessions, terminals and browser tabs live up here. ⌘D splits the view into " +
         "panes, or drag a tab onto a pane: the highlighted half is where it splits. " +
-        "The buttons on the right are grouped: new tab, stash all, panes, then the " +
-        "Files and Inspector panels, lit while open. With agent teams on, new tab " +
-        "also starts a team from one of your presets.",
+        "On the right: new tab (with teams on, it starts a team too), a live pill of " +
+        "the CPU and memory clash uses (click it for where they go), stash all, " +
+        "panes, then the Files and Inspector panels, lit while open.",
     },
     {
       id: "terminal",

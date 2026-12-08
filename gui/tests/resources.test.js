@@ -86,3 +86,93 @@ test("a run says what it freed and what it could not", () => {
   assert.equal(r.failures, "Some could not be freed:\n\nDocker build cache: Docker is not running");
   assert.equal(R.spaceReport(null, { freed: [["cache:go", null]], failed: [] }, spots).failures, null);
 });
+
+const snap = (over = {}) => ({
+  totalBytes: 32 * GB,
+  clashBytes: 400 * MB,
+  agentsBytes: 2 * GB,
+  terminalsBytes: 100 * MB,
+  clashCpu: 20,
+  machineCpu: 300,
+  cpus: 10,
+  groups: [{ key: "app", name: "app", bytes: 2 * GB, cpu: 80, rows: [row("a", 2 * GB, 80, { procs: [{ pid: 1, name: "claude", bytes: GB, cpu: 60 }, { pid: 2, name: "node", bytes: GB, cpu: 20 }], more: 3 }), row("gone", 0, 0, { dead: true })] }],
+  ...over,
+});
+
+test("the pulse reads clash's share of every core and of the memory", () => {
+  const p = R.resPulse(snap());
+  assert.equal(p.cpu, 100);
+  assert.equal(p.cpuPct, 10);
+  assert.equal(p.machinePct, 30);
+  assert.equal(p.cpuText, "10%");
+  assert.equal(p.memText, "2.5 GB");
+  assert.equal(p.tone, "calm");
+  assert.match(p.title, /10% CPU of 10 cores, 2\.5 GB of 32\.0 GB memory · the machine: 30% CPU/);
+  assert.equal(R.resPulse(snap({ clashCpu: 0.5, groups: [] })).cpuText, "<1%");
+  assert.equal(R.resPulse(snap({ clashCpu: 400, groups: [] })).tone, "busy");
+  assert.equal(R.resPulse(snap({ totalBytes: 3 * GB })).tone, "hot");
+  // An answer without a core count reads one core and names none.
+  const one = R.resPulse(snap({ cpus: 0, groups: [], clashCpu: 50 }));
+  assert.equal(one.cpuPct, 50);
+  assert.doesNotMatch(one.title, /cores/);
+});
+
+test("the history keeps the last samples and only live terminals", () => {
+  let h = null;
+  for (let i = 0; i < 5; i++) h = R.resRecord(h, snap(), i, 3);
+  assert.deepEqual(h.totals.map((t) => t.at), [2, 3, 4]);
+  assert.equal(h.totals[0].cpu, 10);
+  assert.equal(h.totals[0].machine, 30);
+  assert.deepEqual(Object.keys(h.rows), ["a"]);
+  assert.equal(h.rows.a.length, 3);
+  // A terminal that went away loses its series.
+  h = R.resRecord(h, snap({ groups: [] }), 5, 3);
+  assert.deepEqual(h.rows, {});
+  assert.equal(R.RES_HISTORY, 40);
+});
+
+test("a sparkline is scaled to its peak or the given ceiling", () => {
+  assert.equal(R.sparkPath([1], 10, 10), "");
+  assert.equal(R.sparkPath([0, 2], 10, 10), "M0.0,9.0 L10.0,1.0");
+  assert.equal(R.sparkPath([0, 2], 10, 10, 4), "M0.0,9.0 L10.0,5.0");
+  assert.equal(R.sparkPath([0, 2], 10, 10, 0, true), "M0.0,9.0 L10.0,1.0 L10,10 L0,10 Z");
+  assert.equal(R.sparkPath([0, 0], 10, 10), "M0.0,9.0 L10.0,9.0");
+});
+
+test("a session's card shows its own share, heaviest processes first", () => {
+  const s = snap();
+  assert.equal(R.resRowOf(s, "a").name, "a");
+  assert.equal(R.resRowOf(s, "nope"), null);
+  assert.equal(R.resRowOf(null, "a"), null);
+  const h = R.resRecord(R.resRecord(null, s, 1), s, 2);
+  const v = R.sessionResView(s, h, "a");
+  assert.equal(v.cpuText, "80%");
+  assert.equal(v.memText, "2.0 GB");
+  assert.equal(v.cpuRing, 80);
+  assert.equal(v.memRing, 6.25);
+  assert.equal(v.memOf, "of 32.0 GB");
+  assert.equal(v.cpuOf, "of one core");
+  assert.equal(v.count, "5 processes");
+  assert.deepEqual(v.procs.map((p) => [p.name, p.share]), [["claude", 50], ["node", 50]]);
+  assert.deepEqual(v.cpuSeries, [80, 80]);
+  assert.deepEqual(v.memSeries, [2 * GB, 2 * GB]);
+  // Past one core the ring is full and the line says how many.
+  const busy = R.sessionResView(snap({ groups: [{ ...s.groups[0], rows: [row("a", GB, 250)] }] }), null, "a");
+  assert.equal(busy.cpuRing, 100);
+  assert.equal(busy.cpuOf, "2.5 cores");
+  assert.equal(busy.count, "1 process");
+  assert.deepEqual(busy.cpuSeries, []);
+  // Nothing for a session clash runs nothing for, or whose terminal died.
+  assert.equal(R.sessionResView(s, h, "gone"), null);
+  assert.equal(R.sessionResView(s, h, "nope"), null);
+});
+
+test("the footer counts the running sessions against all of them", () => {
+  const c = R.sessionCounts([{ is_running: true }, { is_running: false }, { is_running: true }]);
+  assert.equal(c.text, "2 active · 3 sessions");
+  assert.equal(c.active, 2);
+  assert.equal(c.all, 3);
+  assert.match(c.title, /2 running a process.*1 stashed or finished/);
+  assert.equal(R.sessionCounts([{ is_running: false }]).text, "0 active · 1 session");
+  assert.equal(R.sessionCounts(null).text, "0 active · 0 sessions");
+});

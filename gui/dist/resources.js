@@ -74,6 +74,105 @@
     return bits.join(" · ");
   }
 
+  // ── Live: the topbar pulse, history, a session's own share ────────
+
+  /// Samples kept per series: two minutes at the 3 s poll.
+  const RES_HISTORY = 40;
+
+  const sumCpu = (s) => (s.clashCpu || 0) + (s.groups || []).reduce((n, g) => n + (g.cpu || 0), 0);
+
+  /// What clash runs, now, as shares of the machine: CPU of all its cores
+  /// (a process's CPU is 100 per core it keeps busy), memory of its RAM,
+  /// and how loaded the machine is overall. `tone` is calm | busy | hot.
+  function resPulse(s) {
+    const bytes = (s.clashBytes || 0) + (s.agentsBytes || 0) + (s.terminalsBytes || 0);
+    const cores = s.cpus || 1;
+    const cpu = sumCpu(s);
+    const cpuPct = Math.min(100, cpu / cores);
+    const machinePct = Math.min(100, (s.machineCpu || 0) / cores);
+    const memPct = s.totalBytes ? Math.min(100, (bytes / s.totalBytes) * 100) : 0;
+    const level = Math.max(cpuPct, memPct);
+    const pct = (n) => (n > 0 && n < 1 ? "<1%" : `${Math.round(n)}%`);
+    return {
+      bytes,
+      cpu,
+      cpuPct,
+      machinePct,
+      memPct,
+      tone: level >= 75 ? "hot" : level >= 40 ? "busy" : "calm",
+      cpuText: pct(cpuPct),
+      memText: resSize(bytes),
+      cores: s.cpus || 0,
+      title:
+        `clash and what it runs: ${pct(cpuPct)} CPU${s.cpus ? ` of ${s.cpus} cores` : ""}, ` +
+        `${resSize(bytes)}${s.totalBytes ? ` of ${resSize(s.totalBytes)}` : ""} memory · the machine: ${pct(machinePct)} CPU`,
+    };
+  }
+
+  /// `hist` with `s` appended at `at`: the totals and one series per live
+  /// terminal, `max` samples each; a terminal gone from `s` is dropped.
+  function resRecord(hist, s, at, max = RES_HISTORY) {
+    const h = hist || { totals: [], rows: {} };
+    const p = resPulse(s);
+    const totals = [...h.totals, { at, cpu: p.cpuPct, mem: p.bytes, machine: p.machinePct }].slice(-max);
+    const rows = {};
+    for (const g of s.groups || [])
+      for (const r of g.rows) if (!r.dead) rows[r.id] = [...(h.rows[r.id] || []), { at, cpu: r.cpu, mem: r.bytes }].slice(-max);
+    return { totals, rows };
+  }
+
+  /// An SVG path drawing `values` across `w`×`h`, scaled to `max` (or their
+  /// own peak); `area` closes it along the bottom. Empty under two points.
+  function sparkPath(values, w, h, max = 0, area = false) {
+    if (!values || values.length < 2) return "";
+    const top = Math.max(max, ...values) || 1;
+    const step = w / (values.length - 1);
+    const pts = values.map((v, i) => `${(i * step).toFixed(1)},${(h - 1 - (Math.max(0, v) / top) * (h - 2)).toFixed(1)}`);
+    const line = `M${pts.join(" L")}`;
+    return area ? `${line} L${w},${h} L0,${h} Z` : line;
+  }
+
+  /// The terminal `id` runs in `s`, or null.
+  function resRowOf(s, id) {
+    for (const g of (s && s.groups) || []) for (const r of g.rows) if (r.id === id) return r;
+    return null;
+  }
+
+  /// A session's own share for its Inspector card: its CPU (100 per core,
+  /// the ring full at one core) and memory (of the machine's), its heaviest
+  /// processes and its recent series. Null when clash runs nothing for it.
+  function sessionResView(s, hist, id) {
+    const r = resRowOf(s, id);
+    if (!r || r.dead) return null;
+    const series = (hist && hist.rows[id]) || [];
+    const n = r.procs.length + r.more;
+    return {
+      cpuText: resCpu(r.cpu),
+      memText: resSize(r.bytes),
+      cpuRing: Math.min(100, r.cpu),
+      memRing: s.totalBytes ? Math.min(100, (r.bytes / s.totalBytes) * 100) : 0,
+      memOf: s.totalBytes ? `of ${resSize(s.totalBytes)}` : "",
+      cpuOf: r.cpu > 100 ? `${(r.cpu / 100).toFixed(1)} cores` : "of one core",
+      procs: r.procs.slice(0, 4).map((p) => ({ name: p.name, pid: p.pid, size: resSize(p.bytes), cpu: resCpu(p.cpu), share: r.bytes ? (p.bytes / r.bytes) * 100 : 0 })),
+      count: n === 1 ? "1 process" : `${n} processes`,
+      cpuSeries: series.map((x) => x.cpu),
+      memSeries: series.map((x) => x.mem),
+    };
+  }
+
+  /// The sidebar footer's count: sessions running a process (they hold CPU
+  /// and memory) against all of them.
+  function sessionCounts(sessions) {
+    const all = (sessions || []).length;
+    const active = (sessions || []).filter((s) => s.is_running).length;
+    return {
+      all,
+      active,
+      text: `${active} active · ${all} session${all === 1 ? "" : "s"}`,
+      title: `${active} running a process (holding CPU and memory), ${all - active} stashed or finished`,
+    };
+  }
+
   const SECTIONS = [
     { kind: "worktree", title: "Worktrees", hint: "Clean, pushed and used by nothing; branches stay." },
     { kind: "build", title: "Build output", hint: "Folders git ignores; rebuilt or reinstalled when next needed." },
@@ -165,6 +264,13 @@
   const api = {
     resSize,
     resCpu,
+    RES_HISTORY,
+    resPulse,
+    resRecord,
+    sparkPath,
+    resRowOf,
+    sessionResView,
+    sessionCounts,
     resourcesBar,
     resourcesTree,
     resourceRowActions,

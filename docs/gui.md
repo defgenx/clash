@@ -76,6 +76,9 @@ The **Inspector** shows the focused session as cards: status, agent,
 branch and Wild badge; quick actions (conversation, subagents, diff, open in IDE,
 browser, listening ports); the summary; where it runs, with the worktree and
 directory copied by a click; activity; and the session ID, also copyable.
+A session clash runs a terminal for also gets a **Resources** card: its CPU
+and memory as gauges with their last two minutes, and its heaviest processes
+(see [Resources](#resources-and-disk-space)).
 
 `⌘B` hides or brings back the sidebar (both sides in Split and Rail; Dock's panel); in Topbar
 it drops the panel down and puts it away.
@@ -187,6 +190,10 @@ elsewhere is described in [sessions.md](sessions.md).
     transcript can't say whether its process still lives.
   - Sessions whose conversation Claude Code has deleted (after ~30 days) stop
     being listed.
+  - The sidebar footer, beside the version, counts the sessions that are
+    **active** (running a process, so holding CPU and memory) against all of
+    them: `3 active · 9 sessions`. While a search filters the list it shows
+    the matches instead.
 - **New session** (`＋ New session`, `⌘T`):
   - pick a directory (prefilled from the default directory or the focused
     project, with a 📁 picker);
@@ -684,16 +691,27 @@ the digest, the files — is in [insights.md](insights.md).
 
 ## Resources and disk space
 
-**Resources** (the monitor icon in the top-right actions, or Settings → **Tools**
+**Resources** (the live pill in the top-right actions, or Settings → **Tools**
 → *Memory and CPU* or *Disk space*) is one dialog with two tabs. clash
 measures everything itself; nothing is sent anywhere.
 
-**Memory and CPU** shows a bar of the machine's memory split into clash itself,
-agent sessions and other terminals. Under it, every terminal of this clash is
-grouped by project, sortable by CPU or memory. A terminal counts everything
-it runs (its process and all their children). Expand a row to see its
-heaviest processes (the first 12, then *… and N more*). The figures refresh
-every 3 s while the tab is shown. A row offers what the session already
+The pill shows, live, what clash and everything it runs use: CPU as a share
+of all the machine's cores, memory, and a sparkline of the last two minutes.
+It turns amber past 40% of either and red past 75%; its tooltip adds the
+machine's own load.
+
+**Memory and CPU** opens on two gauges, Processor and Memory, each with its
+last two minutes (the machine's CPU drawn behind clash's). Under them, a bar
+of the machine's memory split into clash itself, agent sessions and other
+terminals, then every terminal of this clash grouped by project, sortable by
+CPU or memory, each with its own two-minute sparkline and its share of the
+memory. A process's CPU is 100% per core it keeps busy. A terminal counts
+everything it runs (its process and all their children). Expand a row to see
+its heaviest processes (the first 12, then *… and N more*).
+
+One sampler feeds the pill, this tab and the Inspector's Resources card: a
+snapshot every 3 s, skipped while the window is hidden, so all three always
+show the same figures. The history is kept in memory only. A row offers what the session already
 offers elsewhere: an agent can be **opened**, **stashed** (stopped and kept
 resumable, which frees its memory) or **reloaded**; a shell can be **closed**,
 or **opened** when it has a tab; a terminal whose process is gone can only be

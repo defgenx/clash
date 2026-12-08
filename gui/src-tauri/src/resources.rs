@@ -36,12 +36,15 @@ pub(crate) async fn resources_snapshot(
     let terms = terminals(&state).await;
     try_blocking(move || {
         let procs = resources::processes()?;
-        Ok(pure::snapshot(
-            &procs,
-            &terms,
-            std::process::id(),
-            resources::memory_total(),
-        ))
+        Ok(pure::Snapshot {
+            cpus: resources::cpus(),
+            ..pure::snapshot(
+                &procs,
+                &terms,
+                std::process::id(),
+                resources::memory_total(),
+            )
+        })
     })
     .await
 }
