@@ -677,6 +677,9 @@ can go are pre-ticked; the others are shown with their reason and cannot be
 ticked. Each is checked again at removal, so one that changed since the
 preview is kept. The same from a terminal: `clash worktrees clean` (dry run),
 `--yes` to remove, `--root <dir>` for another folder.
+The **Resources** dialog's *Disk space* tab lists the same worktrees beside
+build output, package caches and Docker leftovers
+([gui.md](gui.md#resources-and-disk-space)).
 
 ## Removing an item
 

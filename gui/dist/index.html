@@ -136,6 +136,7 @@
         <div id="topbar-actions">
           <button id="new-term-btn" class="icon-btn" title="New tab — terminal (⌘⇧T) or browser (⌘⇧B)"></button>
           <span class="tb-sep" aria-hidden="true"></span>
+          <button id="resources-btn" class="icon-btn" title="Memory, CPU and disk space" aria-label="Memory, CPU and disk space"></button>
           <button id="stash-all-btn" class="icon-btn" title="Stash all running sessions" aria-label="Stash all running sessions">⏸</button>
           <span class="tb-sep" aria-hidden="true"></span>
           <button id="split-btn" class="icon-btn" title="Add split pane (⌘D)">◫</button>
@@ -428,6 +429,17 @@
               <div class="settings-card">
                 <div class="setting-row inline"><span class="setting-label">Installed skills</span><span class="setting-hint">The skills clash installs for each agent CLI: which are current, edited or outdated, and what each says.</span>
                   <span class="setting-actions"><button id="set-skills-open" class="act-btn" type="button">View skills</button></span>
+                </div>
+              </div>
+            </div>
+            <div class="settings-set">
+              <div class="settings-group">Resources</div>
+              <div class="settings-card">
+                <div class="setting-row inline"><span class="setting-label">Memory and CPU</span><span class="setting-hint">What clash, each session and each terminal use, with every process they run. Stash a heavy session or stop a runaway process from there.</span>
+                  <span class="setting-actions"><button id="set-resources-open" class="act-btn" type="button">Show…</button></span>
+                </div>
+                <div class="setting-row inline"><span class="setting-label">Disk space</span><span class="setting-hint">Measures the worktrees, build output, package caches and Docker leftovers clash can free, and frees the ones you tick.</span>
+                  <span class="setting-actions"><button id="set-space-open" class="act-btn" type="button">Free disk space…</button></span>
                 </div>
               </div>
             </div>
@@ -1131,6 +1143,7 @@
   <script src="wf-board.js"></script>
   <script src="wf-agent.js"></script>
   <script src="wt-cleanup.js"></script>
+  <script src="resources.js"></script>
   <script src="skills-view.js"></script>
   <script src="keepers.js"></script>
   <script src="status-info.js"></script>

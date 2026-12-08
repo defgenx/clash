@@ -1,0 +1,179 @@
+// Pure model of the Resources dialog: the memory bar, the tree of projects,
+// terminals and processes, what each row offers, and the Disk space list with
+// what a pick frees. No DOM and no IO: app.js renders it (*Resources* section),
+// gui/tests/resources.test.js exercises it. What is safe to stop or free is
+// the backend's call (`application::resources`, `application::disk_space`).
+(function () {
+  /// "1.2 GB", "340 MB", "12 KB"; empty when unmeasured.
+  function resSize(b) {
+    if (b == null) return "";
+    if (b === 0) return "0 KB";
+    if (b >= 1 << 30) return `${(b / (1 << 30)).toFixed(1)} GB`;
+    if (b >= 1 << 20) return `${Math.round(b / (1 << 20))} MB`;
+    return `${Math.max(1, Math.ceil(b / 1024))} KB`;
+  }
+
+  /// "16%", or "<1%" for a process that uses some but not a whole percent.
+  function resCpu(c) {
+    if (!c) return "0%";
+    return c < 1 ? "<1%" : `${Math.round(c)}%`;
+  }
+
+  /// The bar over the tree: clash, agents and other terminals as shares of
+  /// the machine's memory (of their sum when it is unknown).
+  function resourcesBar(s) {
+    const parts = [
+      { key: "clash", label: "clash", bytes: s.clashBytes },
+      { key: "agents", label: "Agents", bytes: s.agentsBytes },
+      { key: "terminals", label: "Other terminals", bytes: s.terminalsBytes },
+    ];
+    const used = parts.reduce((n, p) => n + p.bytes, 0);
+    const of = s.totalBytes || used || 1;
+    return {
+      used: s.totalBytes ? `${resSize(used)} of ${resSize(s.totalBytes)}` : resSize(used),
+      parts: parts.map((p) => ({ ...p, size: resSize(p.bytes), pct: Math.min(100, (p.bytes / of) * 100) })),
+    };
+  }
+
+  /// The groups and their rows sorted by memory (`mem`) or CPU (`cpu`),
+  /// heaviest first; processes keep the backend's order (heaviest memory).
+  function resourcesTree(s, sort = "mem") {
+    const key = sort === "cpu" ? (x) => x.cpu : (x) => x.bytes;
+    const by = (a, b) => key(b) - key(a) || String(a.label || a.name).localeCompare(String(b.label || b.name));
+    return [...(s.groups || [])]
+      .map((g) => ({ ...g, rows: [...g.rows].sort(by) }))
+      .sort(by);
+  }
+
+  /// What a terminal row offers: an agent can be opened, stashed (stopped,
+  /// kept resumable) or reloaded; a shell closed, and shown when it has a
+  /// tab (`tabOpen`); a terminal whose child is gone only closed.
+  function resourceRowActions(row, tabOpen = false) {
+    if (row.dead) return [{ act: "close", label: "Close", title: "Its process is gone: close the terminal" }];
+    if (!row.agent) {
+      return [
+        ...(tabOpen ? [{ act: "open", label: "Open", title: "Show this terminal" }] : []),
+        { act: "close", label: "Close", title: "Close this terminal and everything it runs" },
+      ];
+    }
+    return [
+      { act: "open", label: "Open", title: "Show this session" },
+      { act: "stash", label: "Stash", title: "Stop it and free its memory; it stays resumable" },
+      { act: "reload", label: "Reload", title: "Restart it on the newest agent binary" },
+    ];
+  }
+
+  /// The one line under a row's name: what it belongs to and its state.
+  function resourceRowLine(row) {
+    const bits = [];
+    if (row.detail) bits.push(row.detail);
+    if (row.dead) bits.push("exited");
+    else if (!row.agent) bits.push("terminal");
+    const n = row.procs.length + row.more;
+    if (n > 1) bits.push(`${n} processes`);
+    return bits.join(" · ");
+  }
+
+  const SECTIONS = [
+    { kind: "worktree", title: "Worktrees", hint: "Clean, pushed and used by nothing; branches stay." },
+    { kind: "build", title: "Build output", hint: "Folders git ignores; rebuilt or reinstalled when next needed." },
+    { kind: "cache", title: "Package caches", hint: "Downloaded again when a project needs them." },
+    { kind: "docker", title: "Docker", hint: "Build cache, dangling images, stopped containers. Never volumes." },
+  ];
+
+  const WT = "worktree:";
+
+  /// Worktree candidates (`worktree_cleanup_preview`) as spots.
+  function worktreeSpots(preview) {
+    if (!preview) return [];
+    const root = String(preview.root || "").replace(/\/+$/, "");
+    return (preview.candidates || []).map((c) => ({
+      id: WT + c.path,
+      kind: "worktree",
+      label: root && c.path.startsWith(root + "/") ? c.path.slice(root.length + 1) : c.path,
+      path: c.path,
+      bytes: c.bytes,
+      upTo: false,
+      removable: c.removable,
+      reason: [c.branch || "detached", c.reason].filter(Boolean).join(" · "),
+    }));
+  }
+
+  /// "3.4 GB", or "1.2 GB, up to 4.0 GB" when a picked cleaner frees only part.
+  function spaceAmount(spots) {
+    const sure = spots.filter((s) => !s.upTo).reduce((n, s) => n + (s.bytes || 0), 0);
+    const most = spots.reduce((n, s) => n + (s.bytes || 0), 0);
+    if (most > sure) return sure ? `${resSize(sure)}, up to ${resSize(most)}` : `up to ${resSize(most)}`;
+    return resSize(most) || "0 KB";
+  }
+
+  /// The Disk space list: one section per kind, removable spots first and
+  /// heaviest first, those that must stay shown with why and never tickable;
+  /// and what the picked ones free.
+  function spaceModel(spots, picked) {
+    const sections = SECTIONS.map((s) => ({
+      ...s,
+      items: spots
+        .filter((x) => x.kind === s.kind)
+        .sort((a, b) => Number(b.removable) - Number(a.removable) || (b.bytes || 0) - (a.bytes || 0))
+        .map((x) => ({
+          ...x,
+          size: x.upTo && x.bytes != null ? `up to ${resSize(x.bytes)}` : resSize(x.bytes),
+          checked: x.removable && picked.has(x.id),
+        })),
+    })).filter((s) => s.items.length);
+    const chosen = spots.filter((x) => x.removable && picked.has(x.id));
+    const free = spots.filter((x) => x.removable);
+    return {
+      sections,
+      empty: spots.length ? null : "Nothing to free: no build output, caches or Docker leftovers were found.",
+      count: chosen.length,
+      amount: spaceAmount(chosen),
+      available: spaceAmount(free),
+    };
+  }
+
+  /// The picked ids split by who frees them: worktree paths for
+  /// `worktree_cleanup_run`, the rest for `disk_space_run`.
+  function spaceSplit(ids) {
+    return {
+      worktrees: ids.filter((i) => i.startsWith(WT)).map((i) => i.slice(WT.length)),
+      spots: ids.filter((i) => !i.startsWith(WT)),
+    };
+  }
+
+  /// What a run reports: one toast, and the failures spelled out (null when
+  /// none). `wt` is `worktree_cleanup_run`'s answer, `out` `disk_space_run`'s.
+  function spaceReport(wt, out, spots) {
+    const byId = new Map(spots.map((s) => [s.id, s]));
+    const wtFreed = (wt ? wt.removed : []).map((p) => byId.get(WT + p)?.bytes || 0);
+    const freed = [...wtFreed, ...(out ? out.freed : []).map(([, b]) => b || 0)].reduce((n, b) => n + b, 0);
+    const done = (wt ? wt.removed.length : 0) + (out ? out.freed.length : 0);
+    const failed = [
+      ...(wt ? wt.failed.map(([p, e]) => [byId.get(WT + p)?.label || p, e]) : []),
+      ...(wt ? wt.kept.map((p) => [byId.get(WT + p)?.label || p, "changed since the scan, kept"]) : []),
+      ...(out ? out.failed.map(([id, e]) => [byId.get(id)?.label || id, e]) : []),
+    ];
+    const bits = [`Freed ${resSize(freed) || "0 KB"} from ${done} ${done === 1 ? "place" : "places"}`];
+    if (failed.length) bits.push(`${failed.length} not freed`);
+    return {
+      toast: bits.join(" · "),
+      failures: failed.length ? "Some could not be freed:\n\n" + failed.map(([l, e]) => `${l}: ${e}`).join("\n") : null,
+    };
+  }
+
+  const api = {
+    resSize,
+    resCpu,
+    resourcesBar,
+    resourcesTree,
+    resourceRowActions,
+    resourceRowLine,
+    worktreeSpots,
+    spaceModel,
+    spaceSplit,
+    spaceReport,
+  };
+  if (typeof module !== "undefined" && module.exports) module.exports = api;
+  else Object.assign(window, api);
+})();

@@ -280,7 +280,7 @@ pub(crate) async fn list_workflow_items(
 
 /// Working directories of the sessions the last refresh saw running, for the
 /// cleanup's "a session works in it" guard.
-fn running_session_cwds(state: &GuiState) -> Vec<(String, String)> {
+pub(crate) fn running_session_cwds(state: &GuiState) -> Vec<(String, String)> {
     state
         .previous
         .lock()
@@ -388,7 +388,10 @@ const DONE_SWEEP_RETRY: std::time::Duration = std::time::Duration::from_secs(60)
 /// The folder "Clean up worktrees…" scans: the one given, else the workspace,
 /// which must be a folder of repositories (`no-workspace:` otherwise, so the
 /// dialog asks for one).
-fn cleanup_root(state: &GuiState, root: Option<String>) -> Result<std::path::PathBuf, String> {
+pub(crate) fn cleanup_root(
+    state: &GuiState,
+    root: Option<String>,
+) -> Result<std::path::PathBuf, String> {
     if let Some(root) = root
         .map(|r| r.trim().to_string())
         .filter(|r| !r.is_empty())

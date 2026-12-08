@@ -114,22 +114,26 @@ pub fn bytes(path: &Path) -> Option<u64> {
 /// sees (both frontends, and sessions started outside clash). Paths are
 /// [`resolved`], so they compare with git's spelling.
 pub fn guards(workflows_root: &Path, sessions: Vec<(String, String)>) -> Guards {
-    let mut g = Guards {
+    Guards {
         items: item_guards(workflows_root),
-        ..Guards::default()
-    };
+        sessions: running_agents(sessions),
+    }
+}
+
+/// `sessions` (name, folder) plus every live agent process the process scan
+/// sees, each folder [`resolved`].
+pub fn running_agents(sessions: Vec<(String, String)>) -> Vec<(String, String)> {
     let wild = crate::infrastructure::process_scan::gather_wild_processes(
         &crate::infrastructure::process_scan::default_fd_probe(),
     );
     let found = wild
         .into_iter()
         .filter_map(|p| p.cwd.map(|cwd| (format!("pid {}", p.pid), cwd)));
-    g.sessions = sessions
+    sessions
         .into_iter()
         .chain(found)
         .map(|(label, cwd)| (label, resolved(&cwd)))
-        .collect();
-    g
+        .collect()
 }
 
 /// The open items' half of [`guards`]: `(project/slug, recorded worktree,

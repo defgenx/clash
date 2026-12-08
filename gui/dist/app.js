@@ -228,6 +228,7 @@ function applyStaticIcons() {
   }
   // The toolbar's place already says "every session"; the tooltip names it.
   $("stash-all-btn").innerHTML = svgIcon("pause", 13);
+  $("resources-btn").innerHTML = svgIcon("monitor", 13);
   // Labeled launcher, not a bare glyph — it must read as "click to get
   // the TUI" next to the GUI badge, not as a mystery toolbar icon.
   $("tui-btn").innerHTML = `${svgIcon("terminal", 12)}<span>TUI</span>`;
@@ -1586,6 +1587,14 @@ function visibleSessions() {
   );
 }
 
+/// Stash one session (stop it, keep it resumable), after the team guard.
+async function stashSessionById(sid) {
+  if ((await teamGuard(state.sessions.find((x) => x.id === sid), "stash")) === false) return;
+  await invoke("stash_session", { sessionId: sid }).catch(console.error);
+  dropTerminal(sid);
+  refreshSessions();
+}
+
 // ── Sidebar ─────────────────────────────────────────────────────
 
 /// A small ✕ button for a section header that mass-kills `ids` after one
@@ -1966,12 +1975,7 @@ function sessionMenu(s, x, y) {
           {
             label: "Stash (stop, keep resumable)",
             icon: "pause",
-            action: async () => {
-              if ((await teamGuard(s, "stash")) === false) return;
-              await invoke("stash_session", { sessionId: s.id }).catch(console.error);
-              dropTerminal(s.id);
-              refreshSessions();
-            },
+            action: () => stashSessionById(s.id),
           },
         ]
       : []),
@@ -2607,12 +2611,7 @@ function tabContextMenu(ev, sid) {
     {
       label: "Stash (stop, keep resumable)",
       icon: "pause",
-      action: async () => {
-        if ((await teamGuard(state.sessions.find((x) => x.id === sid), "stash")) === false) return;
-        await invoke("stash_session", { sessionId: sid }).catch(console.error);
-        dropTerminal(sid);
-        refreshSessions();
-      },
+      action: () => stashSessionById(sid),
     },
     {
       label: "Remove session…",
@@ -8480,6 +8479,14 @@ $("set-skills-open").onclick = () => {
 $("set-worktrees-clean").onclick = () => {
   closeSettings();
   wfCleanWorktrees();
+};
+$("set-resources-open").onclick = () => {
+  closeSettings();
+  openResources("memory");
+};
+$("set-space-open").onclick = () => {
+  closeSettings();
+  openResources("disk");
 };
 $("set-keepers-open").onclick = () => {
   closeSettings();
@@ -22960,6 +22967,431 @@ async function wfThreadAction(container, kind, anchoredAnn, threadEl, opts) {
   }
 }
 
+// ── Resources ───────────────────────────────────────────────────
+// The Resources dialog (topbar, Settings → Tools): memory and CPU per
+// terminal with every process it runs, and the disk space clash can free.
+// Model in resources.js; what may be stopped or freed is the backend's call.
+// `docs/gui.md` → *Resources and disk space*.
+
+const RES_POLL_MS = 3000;
+/// The open dialog's state, or null.
+let resOpen = null;
+
+/// Open the dialog on `tab` (`memory` or `disk`), or switch the open one.
+function openResources(tab = "memory") {
+  if (resOpen) return resShowTab(resOpen, tab);
+  hideBrowserWebviews();
+  const backdrop = document.createElement("div");
+  backdrop.className = "dialog-backdrop";
+  const box = document.createElement("div");
+  box.className = "dialog-box res-dialog";
+  const tabs = document.createElement("div");
+  tabs.className = "res-tabs";
+  const body = document.createElement("div");
+  body.className = "res-body";
+  const foot = document.createElement("div");
+  foot.className = "modal-actions res-foot";
+  const res = {
+    tab: null,
+    sort: "mem",
+    folded: new Set(),
+    expanded: new Set(),
+    snap: null,
+    error: null,
+    timer: null,
+    seq: 0,
+    scan: null,
+    scanError: null,
+    scanning: false,
+    freeing: false,
+    picked: new Set(),
+    backdrop,
+    tabs,
+    body,
+    foot,
+  };
+  for (const [id, label] of [["memory", "Memory and CPU"], ["disk", "Disk space"]]) {
+    const b = document.createElement("button");
+    b.className = "wf-subtab";
+    b.dataset.tab = id;
+    b.textContent = label;
+    b.onclick = () => resShowTab(res, id);
+    tabs.appendChild(b);
+  }
+  box.append(tabs, body, foot);
+  backdrop.appendChild(box);
+  document.body.appendChild(backdrop);
+  wireBackdropDismiss(backdrop, () => resClose(res));
+  res.onKey = (e) => {
+    // Only when no other dialog sits above this one.
+    if (e.key !== "Escape" || [...document.querySelectorAll(".dialog-backdrop")].pop() !== backdrop) return;
+    e.stopPropagation();
+    resClose(res);
+  };
+  document.addEventListener("keydown", res.onKey, true);
+  resOpen = res;
+  resShowTab(res, tab);
+}
+
+function resClose(res) {
+  clearTimeout(res.timer);
+  document.removeEventListener("keydown", res.onKey, true);
+  res.backdrop.remove();
+  if (resOpen === res) resOpen = null;
+  fitAll();
+}
+
+function resShowTab(res, tab) {
+  res.tab = tab;
+  for (const b of res.tabs.children) b.classList.toggle("active", b.dataset.tab === tab);
+  clearTimeout(res.timer);
+  res.body.scrollTop = 0;
+  if (tab === "disk") {
+    paintResDisk(res);
+    if (!res.scan && !res.scanning && !res.scanError) resScanDisk(res);
+  } else {
+    paintResMemory(res);
+    resPollMemory(res);
+  }
+}
+
+function resNote(text) {
+  const p = document.createElement("p");
+  p.className = "res-note";
+  p.textContent = text;
+  return p;
+}
+
+function resButton(label, onclick, cls = "") {
+  const b = document.createElement("button");
+  if (cls) b.className = cls;
+  b.textContent = label;
+  b.onclick = onclick;
+  return b;
+}
+
+/// Re-read the snapshot every few seconds while the Memory tab is shown.
+async function resPollMemory(res) {
+  if (resOpen !== res || res.tab !== "memory") return;
+  const seq = ++res.seq;
+  try {
+    res.snap = await invoke("resources_snapshot");
+    res.error = null;
+  } catch (e) {
+    res.error = String(e);
+  }
+  if (resOpen !== res || res.tab !== "memory" || seq !== res.seq) return;
+  paintResMemory(res);
+  clearTimeout(res.timer);
+  res.timer = setTimeout(() => resPollMemory(res), RES_POLL_MS);
+}
+
+function paintResMemory(res) {
+  const { body } = res;
+  const top = body.scrollTop;
+  body.replaceChildren();
+  if (!res.snap) {
+    body.appendChild(resNote(res.error ? `Could not read the processes: ${res.error}` : "Reading the processes…"));
+  } else {
+    body.append(resMeterEl(res.snap), resTreeEl(res));
+    if (res.error) body.appendChild(resNote(`Not refreshed: ${res.error}`));
+  }
+  body.scrollTop = top;
+  res.foot.replaceChildren(resButton("Close", () => resClose(res)));
+}
+
+/// The memory bar and its legend.
+function resMeterEl(snap) {
+  const bar = resourcesBar(snap);
+  const wrap = document.createElement("div");
+  wrap.className = "res-mem";
+  const head = document.createElement("div");
+  head.className = "res-mem-head";
+  head.innerHTML = `<span>Memory</span><span class="res-dim">${escapeHtml(bar.used)}</span>`;
+  const legend = document.createElement("div");
+  legend.className = "res-legend";
+  const meter = document.createElement("div");
+  meter.className = "res-meter";
+  for (const p of bar.parts) {
+    const key = document.createElement("span");
+    key.className = "res-key";
+    key.innerHTML = `<i class="res-dot res-${p.key}"></i>${escapeHtml(p.label)} <b>${escapeHtml(p.size || "0 KB")}</b>`;
+    legend.appendChild(key);
+    const seg = document.createElement("span");
+    seg.className = `res-seg res-${p.key}`;
+    seg.style.width = `${p.pct}%`;
+    meter.appendChild(seg);
+  }
+  wrap.append(head, legend, meter);
+  return wrap;
+}
+
+/// The header with the two sort buttons, then one block per project.
+function resTreeEl(res) {
+  const table = document.createElement("div");
+  table.className = "res-table";
+  const head = document.createElement("div");
+  head.className = "res-line res-colhead";
+  const name = document.createElement("span");
+  name.className = "res-name";
+  name.textContent = "Name";
+  head.appendChild(name);
+  for (const [key, label] of [["cpu", "CPU"], ["mem", "Memory"]]) {
+    const b = resButton(res.sort === key ? `↓ ${label}` : label, () => {
+      res.sort = key;
+      paintResMemory(res);
+    }, `res-sort${res.sort === key ? " on" : ""}`);
+    b.title = `Sort by ${label.toLowerCase()}`;
+    head.appendChild(b);
+  }
+  table.appendChild(head);
+  const groups = resourcesTree(res.snap, res.sort);
+  if (!groups.length) table.appendChild(resNote("No terminal is running in this clash."));
+  for (const g of groups) table.appendChild(resGroupEl(res, g));
+  return table;
+}
+
+function resGroupEl(res, g) {
+  const box = document.createElement("div");
+  box.className = "res-group";
+  const folded = res.folded.has(g.label);
+  const line = document.createElement("div");
+  line.className = "res-line res-group-line";
+  const caret = resButton(folded ? "▸" : "▾", () => {
+    if (folded) res.folded.delete(g.label);
+    else res.folded.add(g.label);
+    paintResMemory(res);
+  }, "res-caret");
+  caret.title = folded ? "Show its terminals" : "Hide its terminals";
+  const name = document.createElement("span");
+  name.className = "res-name";
+  name.textContent = g.label;
+  line.append(caret, name, resNum(resCpu(g.cpu)), resNum(resSize(g.bytes)));
+  box.appendChild(line);
+  if (!folded) for (const r of g.rows) box.appendChild(resRowEl(res, r));
+  return box;
+}
+
+function resNum(text) {
+  const n = document.createElement("span");
+  n.className = "res-num";
+  n.textContent = text;
+  return n;
+}
+
+function resRowEl(res, r) {
+  const box = document.createElement("div");
+  box.className = "res-row";
+  const open = res.expanded.has(r.id);
+  const line = document.createElement("div");
+  line.className = "res-line res-row-line";
+  const caret = resButton(open ? "▾" : "▸", () => {
+    if (open) res.expanded.delete(r.id);
+    else res.expanded.add(r.id);
+    paintResMemory(res);
+  }, "res-caret");
+  caret.title = open ? "Hide its processes" : "Show its processes";
+  caret.disabled = !r.procs.length;
+  const name = document.createElement("span");
+  name.className = "res-name";
+  const session = state.sessions.find((s) => s.id === r.id);
+  const ring = r.dead ? "stashed" : session ? statusInfo(session).cls : "running";
+  const sub = resourceRowLine(r);
+  name.innerHTML =
+    `<span class="status-ring ${ring}"></span>` +
+    `<span class="res-label">${escapeHtml(r.name)}</span>` +
+    (sub ? `<span class="res-dim">${escapeHtml(sub)}</span>` : "");
+  const acts = document.createElement("span");
+  acts.className = "res-acts";
+  for (const a of resourceRowActions(r, state.open.has(r.id))) {
+    const b = resButton(a.label, () => busyButton(b, () => resRowAct(res, r, a.act)), "act-btn res-act");
+    b.title = a.title;
+    acts.appendChild(b);
+  }
+  line.append(caret, name, acts, resNum(r.dead ? "" : resCpu(r.cpu)), resNum(r.dead ? "" : resSize(r.bytes)));
+  box.appendChild(line);
+  if (open) {
+    for (const p of r.procs) box.appendChild(resProcEl(res, p));
+    if (r.more) {
+      const more = resNote(`… and ${r.more} more`);
+      more.classList.add("res-more");
+      box.appendChild(more);
+    }
+  }
+  return box;
+}
+
+function resProcEl(res, p) {
+  const line = document.createElement("div");
+  line.className = "res-line res-proc-line";
+  const name = document.createElement("span");
+  name.className = "res-name";
+  name.innerHTML = `<span class="res-label">${escapeHtml(p.name)}</span><span class="res-dim">pid ${p.pid}${p.root ? " · the session" : ""}</span>`;
+  const acts = document.createElement("span");
+  acts.className = "res-acts";
+  if (!p.root) {
+    const b = resButton("Stop", () => busyButton(b, () => resStopProcess(res, p)), "act-btn res-act");
+    b.title = "Stop this process (SIGTERM); the session keeps running";
+    acts.appendChild(b);
+  }
+  line.append(name, acts, resNum(resCpu(p.cpu)), resNum(resSize(p.bytes)));
+  return line;
+}
+
+async function resRowAct(res, r, act) {
+  if (act === "open") {
+    resClose(res);
+    return openSession(r.id);
+  }
+  if (act === "stash") await stashSessionById(r.id);
+  else if (act === "reload") await reloadSessionInteractive(state.sessions.find((s) => s.id === r.id));
+  else if (act === "close") {
+    const what = r.agent ? `session "${r.name}"` : `terminal "${r.name}"`;
+    if (!(await uiConfirm(`Close ${what}? Everything it runs stops.`, "Close"))) return;
+    await invoke("kill_session", { sessionId: r.id }).catch((e) => uiAlert(`Not closed: ${e}`));
+    dropTerminal(r.id);
+    refreshSessions();
+  }
+  resPollMemory(res);
+}
+
+async function resStopProcess(res, p) {
+  if (!(await uiConfirm(`Stop ${p.name} (pid ${p.pid})? It gets SIGTERM; the session it runs in keeps going.`, "Stop"))) return;
+  try {
+    await invoke("resources_stop_process", { pid: p.pid });
+    flashToast(`Stopped ${p.name}`);
+  } catch (e) {
+    uiAlert(`Not stopped: ${e}`);
+  }
+  resPollMemory(res);
+}
+
+/// Measure what can be freed: the disk scan and the worktree preview.
+async function resScanDisk(res) {
+  res.scanning = true;
+  res.scanError = null;
+  paintResDisk(res);
+  try {
+    const [scan, wt] = await Promise.all([
+      invoke("disk_space_scan", { root: null }),
+      invoke("worktree_cleanup_preview", { root: null }).catch(() => null),
+    ]);
+    res.scan = { root: scan.root, spots: [...worktreeSpots(wt), ...scan.spots] };
+    res.picked = new Set([...res.picked].filter((id) => res.scan.spots.some((s) => s.id === id && s.removable)));
+  } catch (e) {
+    res.scanError = String(e);
+  }
+  res.scanning = false;
+  if (resOpen === res) paintResDisk(res);
+}
+
+function paintResDisk(res) {
+  const { body, foot } = res;
+  if (res.tab !== "disk") return;
+  const top = body.scrollTop;
+  body.replaceChildren();
+  foot.replaceChildren(resButton("Close", () => resClose(res)));
+  if (res.scanning) {
+    body.appendChild(resNote("Measuring build folders, package caches and Docker… every repository in your workspace is read, so this can take a minute."));
+    return;
+  }
+  if (res.scanError) {
+    const noWorkspace = res.scanError.startsWith("no-workspace:");
+    body.appendChild(resNote(noWorkspace ? res.scanError.replace(/^no-workspace:\s*/, "") : `Could not measure: ${res.scanError}`));
+    foot.prepend(noWorkspace
+      ? resButton("Choose the workspace folder…", () => resPickWorkspace(res), "primary")
+      : resButton("Try again", () => resScanDisk(res), "primary"));
+    return;
+  }
+  if (!res.scan) return;
+  const m = spaceModel(res.scan.spots, res.picked);
+  const head = document.createElement("div");
+  head.className = "res-disk-head";
+  head.innerHTML = `<span>${escapeHtml(m.available)} can be freed</span><span class="res-dim">${escapeHtml(res.scan.root)}</span>`;
+  head.appendChild(resButton("Measure again", () => resScanDisk(res), "act-btn res-act"));
+  body.appendChild(head);
+  if (m.empty) body.appendChild(resNote(m.empty));
+  for (const sec of m.sections) body.appendChild(resSectionEl(res, sec));
+  body.scrollTop = top;
+  const free = resButton(m.count ? `Free ${m.amount}` : "Free", () => busyButton(free, () => resFreeDisk(res)), "primary");
+  free.disabled = !m.count || res.freeing;
+  foot.appendChild(free);
+}
+
+function resSectionEl(res, sec) {
+  const box = document.createElement("div");
+  box.className = "res-section";
+  const head = document.createElement("div");
+  head.className = "res-section-head";
+  head.innerHTML = `<b>${escapeHtml(sec.title)}</b><span class="res-dim">${escapeHtml(sec.hint)}</span>`;
+  const list = document.createElement("div");
+  list.className = "dialog-list check-list res-list";
+  for (const it of sec.items) {
+    const row = document.createElement("label");
+    row.className = `dialog-list-row${it.removable ? "" : " disabled"}`;
+    const cb = document.createElement("input");
+    cb.type = "checkbox";
+    cb.checked = it.checked;
+    cb.disabled = !it.removable;
+    cb.onchange = () => {
+      if (cb.checked) res.picked.add(it.id);
+      else res.picked.delete(it.id);
+      paintResDisk(res);
+    };
+    const text = document.createElement("div");
+    text.className = "dialog-list-text";
+    text.innerHTML =
+      `<div class="dialog-list-label">${escapeHtml(it.label)}</div>` +
+      `<div class="dialog-list-detail">${escapeHtml(it.reason)}</div>`;
+    const size = document.createElement("span");
+    size.className = "res-num";
+    size.textContent = it.size;
+    row.append(cb, text, size);
+    list.appendChild(row);
+  }
+  box.append(head, list);
+  return box;
+}
+
+async function resFreeDisk(res) {
+  const ids = [...res.picked];
+  const spots = res.scan.spots.filter((s) => ids.includes(s.id));
+  if (!spots.length) return;
+  const m = spaceModel(spots, new Set(ids));
+  const names = spots.slice(0, 8).map((s) => s.label).join(", ") + (spots.length > 8 ? `, and ${spots.length - 8} more` : "");
+  if (!(await uiConfirm(`Free ${m.amount}? This deletes ${names}. Build output and caches come back when next needed; a removed worktree does not.`, "Free"))) return;
+  res.freeing = true;
+  const { worktrees, spots: rest } = spaceSplit(ids);
+  let wt = null;
+  let out = null;
+  try {
+    if (worktrees.length) wt = await invoke("worktree_cleanup_run", { root: null, paths: worktrees });
+    if (rest.length) out = await invoke("disk_space_run", { root: null, ids: rest });
+  } catch (e) {
+    uiAlert(`Not freed: ${e}`);
+  }
+  res.freeing = false;
+  const report = spaceReport(wt, out, res.scan.spots);
+  flashToast(report.toast);
+  if (report.failures) uiAlert(report.failures);
+  res.picked.clear();
+  if (resOpen === res) resScanDisk(res);
+}
+
+/// The workspace folder, asked once and saved, as "Clean up worktrees…" does.
+async function resPickWorkspace(res) {
+  const dir = await pickDirectory(state.settings.defaultCwd || state.homeDir || "", "Choose the folder that holds your repositories");
+  if (!dir) return;
+  try {
+    const saved = await invoke("set_workflow_workspace", { dir });
+    const el = document.getElementById("set-wf-workspace");
+    if (el) el.value = saved;
+  } catch (e) {
+    return uiAlert(`Workspace: ${e}`);
+  }
+  resScanDisk(res);
+}
+
 // ── New session modal ───────────────────────────────────────────
 
 let nsPresets = [];
@@ -23329,6 +23761,7 @@ $("ns-preset").addEventListener("change", () => {
   if (p && p.worktree === true) $("ns-worktree").checked = true;
 });
 
+$("resources-btn").onclick = () => openResources();
 $("stash-all-btn").onclick = async () => {
   const teams = teamBatchNote(state.sessions.filter((s) => s.is_running && s.source !== "Wild"));
   if (!(await uiConfirm(`Stash all running sessions?${teams ? ` ${teams}` : ""}`, "Stash all"))) return;

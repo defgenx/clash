@@ -33,6 +33,7 @@ mod keepers_outside;
 mod proposals;
 mod pty_outbox;
 mod remote;
+mod resources;
 mod teams;
 mod tunnel;
 mod workflows;
@@ -3918,6 +3919,10 @@ fn main() {
             workflows::remove_workflow_item,
             workflows::worktree_cleanup_preview,
             workflows::worktree_cleanup_run,
+            resources::resources_snapshot,
+            resources::resources_stop_process,
+            resources::disk_space_scan,
+            resources::disk_space_run,
             workflows::start_workflow_agent,
             workflows::approve_workflow_waves,
             workflows::start_workflow_review_agent,

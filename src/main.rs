@@ -51,6 +51,22 @@ enum Cmd {
         #[command(subcommand)]
         action: WorktreesCmd,
     },
+    /// Memory and CPU of each running clash and the processes its terminals run
+    Resources {
+        /// Print JSON
+        #[arg(long)]
+        json: bool,
+    },
+    /// Disk space clash can free: build output, package caches, Docker
+    /// leftovers (worktrees: `clash worktrees clean`). Lists only.
+    Space {
+        /// Folder to scan (default: workflows.workspace_dir)
+        #[arg(long)]
+        root: Option<std::path::PathBuf>,
+        /// Print JSON
+        #[arg(long)]
+        json: bool,
+    },
     /// Everything clash talks to, and whether each is set up
     Connections {
         /// Check each one for real (gh, the trackers, Claude Code's MCP
@@ -262,6 +278,12 @@ async fn main() -> Result<()> {
         }) => {
             return run_worktrees_clean(yes, root);
         }
+        Some(Cmd::Resources { json }) => {
+            return run_resources(json).await;
+        }
+        Some(Cmd::Space { root, json }) => {
+            return run_space(root, json);
+        }
         Some(Cmd::Connections { test, json }) => {
             return run_connections(test, json);
         }
@@ -380,8 +402,63 @@ fn restore_terminal() {
     let _ = std::io::stdout().flush();
 }
 
-/// `clash worktrees clean`: the same check and removal as the GUI's
-/// "Clean up worktrees…" (`infrastructure::worktree_cleanup`).
+/// `clash resources`: for each running clash (found by its daemon socket),
+/// its own memory and CPU and every terminal's processes.
+async fn run_resources(json: bool) -> Result<()> {
+    use application::resources as pure;
+    use infrastructure::daemon::client::DaemonClient;
+    let procs = infrastructure::resources::processes().map_err(|e| color_eyre::eyre::eyre!(e))?;
+    let total = infrastructure::resources::memory_total();
+    let mut all = Vec::new();
+    for path in DaemonClient::discover_socket_paths() {
+        let Some(pid) = path.file_name().and_then(|n| n.to_str()).and_then(|n| {
+            n.strip_prefix("daemon-")?
+                .strip_suffix(".sock")?
+                .parse::<u32>()
+                .ok()
+        }) else {
+            continue;
+        };
+        let mut client = DaemonClient::new(path);
+        if client.connect().await.is_err() {
+            continue;
+        }
+        let infos = client.list_sessions().await.unwrap_or_default();
+        let terminals: Vec<pure::Terminal> =
+            infos.iter().map(|i| pure::terminal_from(i, None)).collect();
+        all.push((pid, pure::snapshot(&procs, &terminals, pid, total)));
+    }
+    if json {
+        let list: Vec<_> = all
+            .iter()
+            .map(|(pid, s)| serde_json::json!({ "pid": pid, "snapshot": s }))
+            .collect();
+        println!("{}", serde_json::to_string_pretty(&list)?);
+    } else if all.is_empty() {
+        println!("No clash is running.");
+    } else {
+        for (pid, s) in &all {
+            println!("clash pid {pid}");
+            print!("{}", pure::render_text(s));
+            println!();
+        }
+    }
+    Ok(())
+}
+
+/// `clash space`: what the GUI's Disk space tab lists, as text.
+fn run_space(root: Option<std::path::PathBuf>, json: bool) -> Result<()> {
+    let cfg = infrastructure::config::ConfigHandle::load().get();
+    let root = cleanup_root(&cfg, root)?;
+    let spots = infrastructure::disk_space::scan(&root, Vec::new());
+    if json {
+        println!("{}", serde_json::to_string_pretty(&spots)?);
+    } else {
+        print!("{}", application::disk_space::render_text(&spots));
+    }
+    Ok(())
+}
+
 /// `clash connections`: the Settings → Connections list as text. The remote
 /// page and its tunnel are the desktop app's, so they show as configured.
 fn run_connections(test: bool, json: bool) -> Result<()> {
@@ -733,30 +810,35 @@ fn run_team(action: TeamCmd) -> Result<()> {
     Ok(())
 }
 
+/// The folder a cleanup scans: `--root`, else `workflows.workspace_dir`.
+fn cleanup_root(
+    cfg: &infrastructure::config::Config,
+    root: Option<std::path::PathBuf>,
+) -> Result<std::path::PathBuf> {
+    if let Some(root) = root {
+        return Ok(root);
+    }
+    let Some(root) = cfg.workspace_root() else {
+        color_eyre::eyre::bail!(
+            "no workspace folder: set workflows.workspace_dir, or pass --root <dir>"
+        );
+    };
+    if let Some(why) = infrastructure::workspace::workspace_refusal(&root) {
+        color_eyre::eyre::bail!("workflows.workspace_dir: {why} (or pass --root <dir>)");
+    }
+    Ok(root)
+}
+
+/// `clash worktrees clean`: the same check and removal as the GUI's
+/// "Clean up worktrees…" (`infrastructure::worktree_cleanup`).
 fn run_worktrees_clean(yes: bool, root: Option<std::path::PathBuf>) -> Result<()> {
     use infrastructure::worktree_cleanup as wc;
     let cfg = infrastructure::config::ConfigHandle::load().get();
-    let root = match root {
-        Some(root) => root,
-        None => {
-            let Some(root) = cfg.workspace_root() else {
-                color_eyre::eyre::bail!(
-                    "no workspace folder: set workflows.workspace_dir, or pass --root <dir>"
-                );
-            };
-            if let Some(why) = infrastructure::workspace::workspace_refusal(&root) {
-                color_eyre::eyre::bail!("workflows.workspace_dir: {why} (or pass --root <dir>)");
-            }
-            root
-        }
-    };
+    let root = cleanup_root(&cfg, root)?;
     let guards = wc::guards(&cfg.workflows_dir(), Vec::new());
     let cands = wc::scan(&root, &guards, true);
-    let human = |b: Option<u64>| match b {
-        Some(b) if b >= 1 << 30 => format!("{:.1}G", b as f64 / (1u64 << 30) as f64),
-        Some(b) => format!("{}M", b >> 20),
-        None => "-".to_string(),
-    };
+    let human =
+        |b: Option<u64>| b.map_or_else(|| "-".to_string(), application::disk_space::human_bytes);
     let freed: u64 = cands
         .iter()
         .filter(|c| c.removable)

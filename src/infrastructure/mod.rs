@@ -10,6 +10,7 @@ pub mod config;
 pub mod connections;
 pub mod daemon;
 pub mod detached;
+pub mod disk_space;
 pub mod drops;
 pub mod env_path;
 pub mod error;
@@ -37,6 +38,7 @@ pub mod omp;
 pub mod process_scan;
 pub mod proposals;
 pub mod provider_keys;
+pub mod resources;
 /// The tracker clients' shared POST (`jira`, `linear`); GUI-only like them.
 pub mod secure_post;
 pub mod session_ops;

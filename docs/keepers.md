@@ -427,6 +427,9 @@ output only in repositories untouched for 14 days, and report what was freed
 and what was left alone. Set **Works in** to the folder holding your
 repositories; the steps are yours to edit under **How it does its job**.
 
+To do it by hand, once, the desktop app's **Resources → Disk space** tab frees
+the same kinds of spots ([gui.md](gui.md#resources-and-disk-space)).
+
 ## Agent and model
 
 `save_keeper` accepts only an agent clash knows and a model it offers for that

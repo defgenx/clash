@@ -164,6 +164,8 @@ clash --debug                      # Enable debug logging
 clash update                       # Update clash and clash-gui to the latest release
 clash config [--path|--defaults|--validate|--schema]   # Inspect configuration
 clash worktrees clean [--yes] [--root DIR]  # Remove worktrees that are clean, pushed and unused (dry run without --yes)
+clash resources [--json]           # Memory and CPU of each running clash and its terminals
+clash space [--root DIR] [--json]  # Disk space clash can free: build output, package caches, Docker
 clash attach <session-id>          # Attach to a session owned by a running clash (used by external panes)
 clash daemon                       # Run the session daemon standalone (normally in-process)
 clash --version

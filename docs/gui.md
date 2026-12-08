@@ -70,7 +70,7 @@ the same logic. Classic docks them side by side and lets both stay open; Rail
 and Split dock **one at a time**, with a *Files | Inspector* switch in the
 panel's header; Dock and Tabbed stack them like Classic; Topbar opens either as
 a **drawer** over the terminals, closing on Esc or a press outside. The top-right actions are grouped the same way in every layout:
-new tab · stash all · panes · panels (lit while open).
+new tab · [resources](#resources-and-disk-space) · stash all · panes · panels (lit while open).
 
 The **Inspector** shows the focused session as cards: status, agent,
 branch and Wild badge; quick actions (conversation, subagents, diff, open in IDE,
@@ -673,6 +673,53 @@ or a CLAUDE.md line is shown before it is written. **Done already** and
 suggestion for good. A dot on the bulb and a row in the inbox mark an analysis
 whose suggestions you have not opened yet. Everything else — what is read,
 the digest, the files — is in [insights.md](insights.md).
+
+## Resources and disk space
+
+**Resources** (the monitor icon in the top-right actions, or Settings → **Tools**
+→ *Memory and CPU* or *Disk space*) is one dialog with two tabs. clash
+measures everything itself; nothing is sent anywhere.
+
+**Memory and CPU** shows a bar of the machine's memory split into clash itself,
+agent sessions and other terminals. Under it, every terminal of this clash is
+grouped by project, sortable by CPU or memory. A terminal counts everything
+it runs (its process and all their children). Expand a row to see its
+heaviest processes (the first 12, then *… and N more*). The figures refresh
+every 3 s while the tab is shown. A row offers what the session already
+offers elsewhere: an agent can be **opened**, **stashed** (stopped and kept
+resumable, which frees its memory) or **reloaded**; a shell can be **closed**,
+or **opened** when it has a tab; a terminal whose process is gone can only be
+closed. A process *inside* a terminal (a dev server, a test runner) can be
+**stopped** with SIGTERM while the session keeps running. clash refuses to
+stop a terminal's own root process or anything outside its terminals, and
+checks the process again just before stopping it.
+
+**Disk space** measures what clash can free, in four sections:
+
+- **Worktrees**: the same verdict as *Clean up worktrees…*
+  ([workflows-guide.md](workflows-guide.md#worktrees-are-cleaned-up-when-an-item-is-done)).
+- **Build output**: `target`, `node_modules`, `dist`, `build`, `.next` and
+  similar, in each repository of the workspace folder, listed only when git
+  ignores them. A folder git tracks is source and is never listed. Removing
+  one runs `git clean -fdX` on it, so tracked files stay.
+- **Package caches**: npm, pnpm, Yarn, Homebrew and Go, each cleared by the
+  tool's own command.
+- **Docker**: the build cache, dangling images and stopped containers.
+  Volumes are never touched.
+
+Removable spots can be ticked, and the footer says what the ticked ones free.
+A spot a running session is working in is listed with its reason and can't
+be ticked. A cleaner that frees only part of what it holds (pnpm's store
+prune, Homebrew, Docker images) shows *up to* its size. **Free** asks first,
+checks each spot again, then reports what it freed and what it could not.
+With no workspace folder set, the tab asks for one.
+
+The same from a terminal:
+
+- `clash resources [--json]`: every running clash and its terminals;
+- `clash space [--root DIR] [--json]`: what the Disk space tab lists.
+  It only lists; freeing is done from the dialog, or with
+  `clash worktrees clean` for worktrees.
 
 ## Settings
 
