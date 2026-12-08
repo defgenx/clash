@@ -7,7 +7,6 @@ use std::collections::{HashMap, HashSet};
 use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
 
-use crate::application::autonomy::{self, Autonomy};
 use crate::application::insights::{
     self as ins, Context, Digest, Extract, InsightsState, ItemBrief, KeeperBrief, Note,
     OpenSuggestion, Outcome, OutcomeKind, RunRecord, RunStatus, SkillBrief, SuggestionKind,
@@ -387,17 +386,15 @@ fn pretty<T: serde::Serialize>(value: &T) -> std::io::Result<Vec<u8>> {
     serde_json::to_vec_pretty(value).map_err(std::io::Error::other)
 }
 
-/// The analyst's command line: a fresh session under the run's id, edits
-/// allowed (it writes `suggestions.json`), the kickoff as its prompt. The
-/// caller starts it in `root`, not the run folder: one folder to trust, and
-/// every run's files are inside it.
+/// The analyst's command line: a fresh session under the run's id, tools
+/// that never ask and `insights.model` ([`Agents::with_insights`]), the kickoff as
+/// its prompt. The caller starts it in `root`, not the run folder: one
+/// folder to trust, and every run's files are inside it.
 pub fn launch(cfg: &Config, root: &Path, run: &RunRecord) -> Launch {
     let agent = AgentKind::parse(&run.agent);
     let cwd = root.to_string_lossy();
-    let mut launch = Agents::from_config(cfg).fresh(agent, &run.session_id, &cwd);
-    launch
-        .args
-        .extend(autonomy::mapping(agent, Autonomy::Edits).flags);
+    let agents = Agents::from_config(cfg);
+    let mut launch = agents.with_insights(agent, agents.fresh(agent, &run.session_id, &cwd));
     launch.args = agent::with_prompt(agent, launch.args, &ins::kickoff_prompt(agent, &run.id));
     launch
 }

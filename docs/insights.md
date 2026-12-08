@@ -121,16 +121,29 @@ refuses an agent's write there even with edits allowed.
   earlier suggestion you dismissed or acted on (`key`, `kind`, `title`,
   outcome, reason).
 
-The analyst is a fresh session of `insights.agent` with autonomy `edits`
-(it writes a file). Its working directory is the insights root, not
-the run folder: Claude Code asks once whether to trust a new folder, so one
-stable folder asks once rather than every run, and `edits` covers
-`runs/<id>/suggestions.json` because it is inside. Its kickoff is
-`/clash-insights` as the first line on Claude Code, then the
+The analyst is a fresh session of `insights.agent` on `insights.model`
+(empty = the agent CLI's own default), and it **never asks you anything**:
+an automatic run has nobody watching, so it is started without any tool that
+could stop for an answer (`application::insights::analyst_flags`, re-applied
+on every resume by `Agents::with_insights`):
+
+| Agent CLI | Flags | What it leaves out |
+|---|---|---|
+| Claude Code | `--permission-mode dontAsk`, `--allowedTools "Read Glob Grep Edit(./runs/**) Skill TodoWrite"`, `--disallowedTools "AskUserQuestion Bash"` | everything not allowed is refused without a prompt — writes outside `runs/`, the shell, questions, subagents, the web. A `Write(…)` rule would match nothing: Claude Code checks file writes against `Edit(…)` rules |
+| OMP | `--tools=read,write,edit,grep,glob,todo`, `--approval-mode=write` | `bash`, `eval`, `ask`, `task` and the web tools are not loaded |
+| Hermes | `-t file,skills,todo` | the `terminal` and `clarify` toolsets are not loaded |
+
+The skill says the same: decide every judgement call itself, and treat a
+refused tool as a reason to work with what it can read, never to ask. Its
+working directory is the insights root, not the run folder: Claude Code asks
+once whether to trust a new folder — in an interactive session that one
+question cannot be skipped — so one stable folder asks once per machine
+rather than every run, and `runs/<id>/suggestions.json` is inside it. Its
+kickoff is `/clash-insights` as the first line on Claude Code, then the
 `[clash insights run]` marker, `Run directory: runs/<id>` (relative to the
 working directory) and a `Skill:` line naming the skill for every agent. It
 writes one file, `suggestions.json`, and nothing else, with its file tools
-only — no shell, since an automatic run has nobody to approve a command.
+only.
 
 The session is registered with `started_by: insights` and named
 `Insights · <date>`, so it is never a wild row and its conversation never
@@ -267,8 +280,8 @@ emits `insights-changed` when a run starts or settles and after an outcome.
 | `insights_install_skill({agent, name, body})` | the `SKILL.md` path |
 | `insights_add_instruction({scope, project?, text})` | the `CLAUDE.md` path |
 | `insights_end_run({runId})` | `null`; ends a running run (errors when it is not running) |
-| `get_insights_settings` | `{enabled, days, everyDays, exclude, agent}` |
-| `set_insights_settings({enabled?, days?, everyDays?, exclude?, agent?})` | the settings as saved; each argument optional, an absent one unchanged |
+| `get_insights_settings` | `{enabled, days, everyDays, exclude, agent, model}` |
+| `set_insights_settings({enabled?, days?, everyDays?, exclude?, agent?, model?})` | the settings as saved; each argument optional, an absent one unchanged |
 
 ## Settings
 
@@ -279,6 +292,7 @@ emits `insights-changed` when a run starts or settles and after an outcome.
 | `insights.every_days` | `7` | automatic runs every N days (0–90); `0` = only when asked |
 | `insights.exclude` | `""` | comma-separated path prefixes never read |
 | `insights.agent` | `claude` | the agent CLI that runs the analyst |
+| `insights.model` | `""` | the model it runs on (`--model`; Hermes `provider:model` → `--provider` + `--model`); empty = the agent CLI's default. Settings offers the agent's own list, and changing the agent clears a model the new one does not offer |
 
 ## Code map
 

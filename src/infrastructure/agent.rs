@@ -78,6 +78,8 @@ pub struct Agents {
     pub omp_overlay_path: PathBuf,
     /// `teams.enabled`: agent teams for the sessions they apply to.
     pub teams_enabled: bool,
+    /// `insights.model`, for the analyst's launch and every resume.
+    pub insights_model: String,
 }
 
 // ── Pure argv ────────────────────────────────────────────────────────
@@ -135,6 +137,7 @@ impl Agents {
                 .join("omp")
                 .join("workflow-models.yml"),
             teams_enabled: cfg.teams.enabled,
+            insights_model: cfg.insights.model.clone(),
         }
     }
 
@@ -308,6 +311,18 @@ impl Agents {
         })
     }
 
+    /// The Insights analyst's flags ([`crate::application::insights::analyst_flags`]):
+    /// at its first spawn and at every resume, which keeps none of them.
+    pub fn with_insights(&self, agent: AgentKind, mut launch: Launch) -> Launch {
+        launch
+            .args
+            .extend(crate::application::insights::analyst_flags(
+                agent,
+                &self.insights_model,
+            ));
+        launch
+    }
+
     /// [`Self::relaunch`] with the caller's own "does this Claude
     /// conversation have a transcript" check — the GUI also looks under the
     /// project dirs its last session list recorded.
@@ -406,8 +421,12 @@ impl Agents {
                 Some(k) => with_keeper(agent, launch, &k, &root),
                 None => launch,
             }
+        } else if registry::registered_started_by(registry, session_id).as_deref()
+            == Some("insights")
+        {
+            self.with_insights(agent, launch)
         } else if registry::registered_started_by(registry, session_id).is_some() {
-            // Started by a keeper or by Insights: never teams.
+            // Started by a keeper: never teams.
             let mut launch = launch;
             let root = crate::infrastructure::keepers::root();
             launch.args.extend(keeper_started_flags(
@@ -832,6 +851,15 @@ mod tests {
         for id in ["wf", "kp", "ins"] {
             assert!(!has_teams(&relaunch(id)), "{id} relaunched with teams");
         }
+        // The analyst comes back as unable to ask as it started.
+        let ins = relaunch("ins");
+        assert!(
+            ins.args
+                .windows(2)
+                .any(|w| w == ["--permission-mode", "dontAsk"]),
+            "{:?}",
+            ins.args
+        );
         let lead = relaunch("lead");
         assert!(has_teams(&lead) && lead.env.contains_key(teams::TODO_ENV));
     }
@@ -882,6 +910,7 @@ mod tests {
             workflow: w,
             omp_overlay_path: dir.join("clash").join("workflow-models.yml"),
             teams_enabled: false,
+            insights_model: String::new(),
         }
     }
 
@@ -1083,6 +1112,7 @@ mod tests {
             workflow: WorkflowModels::default(),
             omp_overlay_path: PathBuf::from("/nope/overlay.yml"),
             teams_enabled: false,
+            insights_model: String::new(),
         };
         let home = dirs::home_dir().unwrap();
         let cwd = home.join("some-project-that-does-not-exist");
@@ -1116,6 +1146,7 @@ mod tests {
             workflow: WorkflowModels::default(),
             omp_overlay_path: PathBuf::from("/nope/overlay.yml"),
             teams_enabled: false,
+            insights_model: String::new(),
         };
         let cwd = dir.path().join("proj");
         std::fs::create_dir_all(&cwd).unwrap();

@@ -660,6 +660,12 @@ pub const PROPS: &[Prop] = &[
         Val::Str("claude"),
         "Agent CLI that runs the analyst.",
     ),
+    Prop::new(
+        "insights.model",
+        Kind::Str,
+        Val::Str(""),
+        "Model the analyst runs on; empty uses the agent CLI's own default.",
+    ),
     // ── [teams] ─────────────────────────────────────────────────────
     // Claude Code agent teams (docs/teams.md). Off by default: experimental
     // in Claude Code, and every teammate is a full session.

@@ -147,6 +147,7 @@ days = 14                  # days of history the miner reads (3–60)
 every_days = 7             # a run on its own every N days while the GUI runs (0–90); 0 = only when asked
 exclude = ""               # comma-separated path prefixes never read, e.g. "~/work/secret, /private"
 agent = "claude"           # agent CLI the analyst runs on: claude | omp | hermes
+model = ""                 # model the analyst runs on; empty = the agent CLI's own default
 
 [trackers]                 # ticket systems: where keys link, where a share posts
 primary = "jira"           # owner of keys no tracker lists: jira | linear | none (no linking)

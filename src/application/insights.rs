@@ -467,6 +467,32 @@ pub fn kickoff_prompt(agent: AgentKind, run_id: &str) -> String {
     )
 }
 
+/// The analyst's launch flags: read anywhere, write only under `runs/`, and
+/// no tool that could ask — no shell, no questions, no approval prompt — so
+/// a run never waits for anybody. Then `model`, when one is set.
+pub fn analyst_flags(agent: AgentKind, model: &str) -> Vec<String> {
+    let tools: &[&str] = match agent {
+        // `dontAsk` refuses whatever is not allowed, without a prompt. File
+        // tools match `Edit(…)` rules only: a `Write(…)` rule is ignored.
+        AgentKind::Claude => &[
+            "--permission-mode",
+            "dontAsk",
+            "--allowedTools",
+            "Read Glob Grep Edit(./runs/**) Skill TodoWrite",
+            "--disallowedTools",
+            "AskUserQuestion Bash",
+        ],
+        AgentKind::Omp => &[
+            "--tools=read,write,edit,grep,glob,todo",
+            "--approval-mode=write",
+        ],
+        AgentKind::Hermes => &["-t", "file,skills,todo"],
+    };
+    let mut flags: Vec<String> = tools.iter().map(|f| f.to_string()).collect();
+    flags.extend(crate::application::harness::model_args(agent, model));
+    flags
+}
+
 /// The analyst session's name: `Insights · YYYY-MM-DD`, from the run id.
 pub fn session_name(run_id: &str) -> String {
     match (run_id.get(..4), run_id.get(4..6), run_id.get(6..8)) {
@@ -3673,6 +3699,56 @@ mod tests {
         assert!(p.starts_with(KICKOFF_MARK) && p.contains("clash-insights skill"));
         assert_eq!(session_name("20261204-0930-2"), "Insights · 2026-12-04");
         assert_eq!(session_name("../x"), "Insights");
+    }
+
+    /// The analyst runs with nobody watching: on every agent CLI it gets no
+    /// shell and no question tool, never a loose mode, and Claude Code's
+    /// writes stay under `runs/`.
+    #[test]
+    fn the_analyst_has_no_tool_that_asks() {
+        let claude = analyst_flags(AgentKind::Claude, "");
+        assert_eq!(&claude[..2], ["--permission-mode", "dontAsk"]);
+        let allowed = &claude[claude.iter().position(|f| f == "--allowedTools").unwrap() + 1];
+        assert!(
+            allowed.contains("Edit(./runs/**)") && !allowed.contains("Bash"),
+            "{allowed}"
+        );
+        let denied = &claude[claude
+            .iter()
+            .position(|f| f == "--disallowedTools")
+            .unwrap()
+            + 1];
+        assert!(
+            denied.contains("AskUserQuestion") && denied.contains("Bash"),
+            "{denied}"
+        );
+
+        let omp = analyst_flags(AgentKind::Omp, "");
+        let tools = omp.iter().find_map(|f| f.strip_prefix("--tools=")).unwrap();
+        for never in ["bash", "ask", "eval", "task"] {
+            assert!(!tools.split(',').any(|t| t == never), "{tools}");
+        }
+        let hermes = analyst_flags(AgentKind::Hermes, "");
+        assert_eq!(hermes, ["-t", "file,skills,todo"]);
+
+        for agent in [AgentKind::Claude, AgentKind::Omp, AgentKind::Hermes] {
+            let flags = analyst_flags(agent, "").join(" ");
+            assert!(
+                !flags.contains("yolo") && !flags.contains("bypassPermissions"),
+                "{flags}"
+            );
+            assert!(!flags.contains("--model"), "no model set: {flags}");
+        }
+        assert!(analyst_flags(AgentKind::Claude, "claude-haiku-5-5")
+            .ends_with(&["--model".to_string(), "claude-haiku-5-5".to_string()]));
+        assert!(
+            analyst_flags(AgentKind::Hermes, "openrouter:anthropic/x").ends_with(&[
+                "--provider".into(),
+                "openrouter".into(),
+                "--model".into(),
+                "anthropic/x".into()
+            ])
+        );
     }
 
     #[test]

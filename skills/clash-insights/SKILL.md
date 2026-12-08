@@ -15,8 +15,8 @@ they click it in clash.
 The kickoff names the `Run directory:` (`runs/<id>`), relative to your
 working directory. Read `digest.json` and `context.json` there and write
 `suggestions.json` there. Use your file tools only — no shell: the session
-may run with nobody watching, and a command waiting for approval would stall
-the run.
+runs with nobody watching, so clash starts it without a shell or a question
+tool, and with writes allowed under `runs/` only.
 
 ## The rules
 
@@ -41,8 +41,11 @@ the run.
 5. **At most 12, ranked by value** — time saved times how sure you are. Fewer
    strong ones beat many weak ones; an empty list is a fine answer when nothing
    is worth it.
-6. Ask the human nothing while you work. When the file is written, give a
-   3–5 line summary in the session and stop.
+6. **Ask the human nothing, ever** — not to confirm, not to choose, not at
+   the end. Decide every judgement call yourself and note it in the
+   suggestion's text. A tool refused is not a reason to stop or to ask: work
+   with what you can read, and leave out what you cannot back. When the file
+   is written, give a 3–5 line summary in the session and stop.
 
 ## Reading the digest
 

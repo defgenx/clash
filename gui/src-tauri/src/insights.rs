@@ -494,6 +494,7 @@ pub(crate) struct InsightsSettingsView {
     every_days: u32,
     exclude: String,
     agent: String,
+    model: String,
 }
 
 fn settings_view(state: &GuiState) -> InsightsSettingsView {
@@ -504,6 +505,7 @@ fn settings_view(state: &GuiState) -> InsightsSettingsView {
         every_days: i.every_days,
         exclude: i.exclude,
         agent: i.agent,
+        model: i.model,
     }
 }
 
@@ -513,7 +515,7 @@ pub(crate) fn get_insights_settings(state: State<'_, GuiState>) -> InsightsSetti
 }
 
 /// Patch `[insights]`; `None` leaves a value as it is. The schema checks
-/// ranges and the agent.
+/// ranges and the agent; a model is the agent CLI's to accept.
 #[tauri::command]
 pub(crate) fn set_insights_settings(
     state: State<'_, GuiState>,
@@ -522,6 +524,7 @@ pub(crate) fn set_insights_settings(
     every_days: Option<u32>,
     exclude: Option<String>,
     agent: Option<String>,
+    model: Option<String>,
 ) -> Result<InsightsSettingsView, String> {
     let mut sets: Vec<(&str, serde_json::Value)> = Vec::new();
     if let Some(v) = enabled {
@@ -541,6 +544,12 @@ pub(crate) fn set_insights_settings(
     }
     if let Some(v) = agent {
         sets.push(("insights.agent", serde_json::Value::String(v)));
+    }
+    if let Some(v) = model {
+        sets.push((
+            "insights.model",
+            serde_json::Value::String(v.trim().to_string()),
+        ));
     }
     if !sets.is_empty() {
         state.config.set_json(&sets).map_err(|e| e.to_string())?;

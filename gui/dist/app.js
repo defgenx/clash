@@ -27298,8 +27298,34 @@ function syncInsightsSettingsUi(cfg) {
   every.value = String(current);
   $("set-insights-exclude").value = Array.isArray(cfg.exclude) ? cfg.exclude.join(", ") : cfg.exclude || "";
   $("set-insights-agent").value = cfg.agent || "claude";
-  for (const id of ["set-insights-days", "set-insights-every", "set-insights-exclude", "set-insights-agent"])
+  fillInsightsModels(cfg);
+  for (const id of ["set-insights-days", "set-insights-every", "set-insights-exclude", "set-insights-agent", "set-insights-model"])
     $(id).closest(".setting-row").classList.toggle("setting-inactive", !cfg.enabled);
+}
+/// The models the chosen agent CLI offers (the keeper editor's list, by
+/// provider), the saved one kept even when no longer offered.
+async function fillInsightsModels(cfg) {
+  const sel = $("set-insights-model");
+  const paint = (models) => {
+    sel.replaceChildren();
+    for (const g of keeperModelGroups(models, cfg.model || "", "").groups) {
+      const parent = g.group ? document.createElement("optgroup") : sel;
+      if (g.group) {
+        parent.label = g.label;
+        sel.appendChild(parent);
+      }
+      for (const m of g.models) {
+        const opt = new Option(m.label, m.value, false, m.value === (cfg.model || ""));
+        opt.title = m.detail || "";
+        parent.appendChild(opt);
+      }
+    }
+    sel.value = cfg.model || "";
+  };
+  paint([{ value: "", label: "Default", detail: "the agent's own default model", group: "" }]);
+  const harness = await keeperHarnessOptions().catch(() => null);
+  const o = harness && harness.find((h) => h.agent === (cfg.agent || "claude"));
+  if (o && state.insightsSettings === cfg) paint(o.models);
 }
 async function setInsightsSettings(patch) {
   try {
@@ -27322,7 +27348,16 @@ $("set-insights-days").addEventListener("change", () => {
 });
 $("set-insights-every").addEventListener("change", () => setInsightsSettings({ everyDays: Number($("set-insights-every").value) }));
 $("set-insights-exclude").addEventListener("change", () => setInsightsSettings({ exclude: $("set-insights-exclude").value.trim() }));
-$("set-insights-agent").addEventListener("change", () => setInsightsSettings({ agent: $("set-insights-agent").value }));
+$("set-insights-agent").addEventListener("change", async () => {
+  // A model belongs to one agent CLI: keep it only where the new one offers it.
+  const agent = $("set-insights-agent").value;
+  const current = (state.insightsSettings && state.insightsSettings.model) || "";
+  const harness = current ? await keeperHarnessOptions().catch(() => null) : null;
+  const o = harness && harness.find((h) => h.agent === agent);
+  const keep = !current || (o && o.models.some((m) => m.value === current));
+  setInsightsSettings(keep ? { agent } : { agent, model: "" });
+});
+$("set-insights-model").addEventListener("change", () => setInsightsSettings({ model: $("set-insights-model").value }));
 invoke("get_insights_settings").then(syncInsightsSettingsUi).catch(() => {});
 
 /// Ask Jev about an open item when something it would read changed. The

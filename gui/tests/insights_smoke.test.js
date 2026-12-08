@@ -41,7 +41,7 @@ const FUNCTIONS = [
   "insightsInstallSkill",
   "insightsAddInstruction",
 ];
-const HELPERS = ["keeperEl", "keeperDialog", "keeperField", "keeperSegmented", "skillFrontmatter", "syncInsightsSettingsUi", "setInsightsSettings"];
+const HELPERS = ["keeperEl", "keeperDialog", "keeperField", "keeperSegmented", "skillFrontmatter", "syncInsightsSettingsUi", "fillInsightsModels", "setInsightsSettings"];
 
 const DAY = 86400000;
 const NOW = Date.now();
@@ -121,7 +121,16 @@ const SUGGESTIONS = [
 const LIST = { runId: "r2", finishedAt: NOW - 3 * DAY, summary: "You work across two repositories, mostly in the morning.", dropped: 1, suggestions: SUGGESTIONS };
 const HARNESS = [
   { agent: "claude", label: "Claude Code", installed: true },
-  { agent: "omp", label: "OMP", installed: true },
+  {
+    agent: "omp",
+    label: "OMP",
+    installed: true,
+    models: [
+      { value: "", label: "Default", detail: "", group: "" },
+      { value: "opus", label: "opus", detail: "OMP model alias", group: "" },
+      { value: "openrouter/glm-5", label: "GLM 5", detail: "", group: "openrouter" },
+    ],
+  },
   { agent: "hermes", label: "Hermes", installed: false },
 ];
 
@@ -129,6 +138,7 @@ function sandboxFor({ status = STATUS, list = LIST, keepersOn = true, dialog = n
   const win = {};
   vm.runInNewContext(fs.readFileSync(path.join(__dirname, "..", "dist", "status-info.js"), "utf8"), { window: win });
   vm.runInNewContext(MODEL, { window: win });
+  vm.runInNewContext(fs.readFileSync(path.join(__dirname, "..", "dist", "keepers.js"), "utf8"), { window: win });
   const calls = [];
   const seen = { claimed: [], keeperFlow: null, launches: [], tabs: [], toasts: [], timers: [], opened: [], alerts: [], settings: [], homePicks: 0 };
   const els = {};
@@ -477,6 +487,14 @@ test("Settings → Insights fills in, and a change reaches the page", async () =
   assert.ok(els["set-insights-every"].children.some((o) => o.textContent === "Every 10 days"), "a stored value off the presets is kept");
   assert.equal(els["set-insights-exclude"].value, "~/personal");
   assert.equal(els["set-insights-agent"].value, "omp");
+  // The model list is the chosen agent's, by provider, the saved one selected.
+  sb.state.insightsSettings = { enabled: true, agent: "omp", model: "opus" };
+  await sb.fillInsightsModels(sb.state.insightsSettings);
+  const model = els["set-insights-model"];
+  assert.equal(model.value, "opus");
+  assert.deepEqual(model.children.filter((c) => c.value !== undefined).map((c) => c.value), ["", "opus"]);
+  const group = model.children.find((c) => c.tagName === "OPTGROUP");
+  assert.ok(group && group.children.some((o) => o.value === "openrouter/glm-5"), "catalog models sit under their provider");
   await sb.setInsightsSettings({ everyDays: 0 });
   assert.ok(calls.some(([c, a]) => c === "set_insights_settings" && a.everyDays === 0));
   assert.ok(calls.some(([c]) => c === "insights_status"), "the page follows the change");

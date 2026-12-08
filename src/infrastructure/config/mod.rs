@@ -356,6 +356,7 @@ pub struct Insights {
     pub every_days: u32,
     pub exclude: String,
     pub agent: String,
+    pub model: String,
 }
 
 impl Default for Insights {
@@ -366,6 +367,7 @@ impl Default for Insights {
             every_days: default_int("insights.every_days") as u32,
             exclude: default_str("insights.exclude"),
             agent: default_str("insights.agent"),
+            model: default_str("insights.model"),
         }
     }
 }
