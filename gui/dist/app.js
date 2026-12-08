@@ -18070,7 +18070,45 @@ async function wfStartWaves(item, root, opts = {}) {
   const home = opts.home || ws();
   const picks = await wfPickWaves(item, opts);
   if (!picks) return;
-  await launchWfAgent(item, "implement", root, null, { waves: picks, home });
+  const agent = await pickWfAgent(item, "implement");
+  if (agent === null) return;
+  const it = await wfOfferTeam(item, agent, picks);
+  if (!it) return;
+  await launchWfAgent(it, "implement", root, null, { waves: picks, home, agent });
+}
+
+/// Items whose team offer was answered "One agent" in this run of the app.
+const wfTeamDeclined = new Set();
+
+/// Offer to run an implement round as a team where one pays (`teamOffer`);
+/// a team picked is saved as the item's `meta.team`. Resolves to the item to
+/// launch, or null when the question was dismissed.
+async function wfOfferTeam(item, agent, picks = []) {
+  const key = wfKey(item.project, item.slug);
+  if (wfTeamDeclined.has(key)) return item;
+  if (!state.teamPresets || !state.teamsSettings) await loadTeams();
+  const offer = teamOffer({
+    item,
+    presets: state.teamPresets || [],
+    enabled: teamsOn(),
+    agent: agent || item.meta.agent || "claude",
+    picks,
+  });
+  if (!offer) return item;
+  const pick = await uiChoice(offer);
+  if (pick === null) return null;
+  if (pick === "solo") {
+    wfTeamDeclined.add(key);
+    return item;
+  }
+  try {
+    await invoke("set_workflow_item_settings", { project: item.project, slug: item.slug, team: pick });
+  } catch (e) {
+    uiAlert(`Could not save the team: ${e}`);
+    return null;
+  }
+  await refreshWorkflows();
+  return wfItem(item.project, item.slug) || item;
 }
 
 /// An item's keepers (docs/keepers.md → Keepers and workflows): pick one,
@@ -19472,7 +19510,11 @@ function renderWfActions(bar, root, item) {
             choices: [{ label: "Launch agent", value: "go", primary: true }],
           });
           const fresh = wfItem(item.project, item.slug) || item;
-          if (go === "go") launchWfAgent(fresh, "implement", root);
+          if (go !== "go") return;
+          const agent = await pickWfAgent(fresh, "implement");
+          if (agent === null) return;
+          const it = await wfOfferTeam(fresh, agent);
+          if (it) launchWfAgent(it, "implement", root, null, { agent });
         },
         "Accept plan.md as written — the item moves to implementation (you choose whether to launch the agent right away)",
         "advance",

@@ -473,6 +473,43 @@
     };
   }
 
+  /// Whether to offer running an implement round as a team, and how: only
+  /// where one pays — two or more waves in this round (`picks`, which the
+  /// schedule already holds to disjoint areas) or an item spanning two or
+  /// more repositories — on Claude Code, while teams are on and the item
+  /// names none. Offers the presets with a role that can edit. Null: ask
+  /// nothing.
+  function teamOffer({ item = null, presets = [], enabled = false, agent = "claude", picks = [] } = {}) {
+    const meta = (item && item.meta) || {};
+    if (!enabled || agent !== "claude" || meta.team) return null;
+    const crews = (presets || []).filter((p) => (p.roles || []).some(teamRoleEdits));
+    if (!crews.length) return null;
+    const waves = (item && item.waves && item.waves.waves) || [];
+    const named = (id) => {
+      const w = waves.find((x) => x.id === id);
+      return w && w.title ? `${id} (${w.title})` : id;
+    };
+    const repos = ((item && item.repos) || []).length;
+    let why = "";
+    if ((picks || []).length >= 2) {
+      const list = picks.map(named);
+      why = `${list.slice(0, -1).join(", ")} and ${list[list.length - 1]} run in this round, in areas that do not overlap: teammates can build them side by side.`;
+    } else if (repos >= 2) {
+      why = `This item changes ${repos} repositories: a teammate per area can work them side by side.`;
+    } else return null;
+    return {
+      message: "Implement this round as a team?",
+      detail: `${why} The agent leads and verifies; a team round costs several times a solo one. Saved on the item (⚙ Settings › Implement rounds).`,
+      choices: [
+        ...crews.map((p, i) => {
+          const n = (p.roles || []).length;
+          return { label: `As the ${p.name || p.id} team · ${n} role${n === 1 ? "" : "s"}`, value: p.id, primary: i === 0 };
+        }),
+        { label: "One agent", value: "solo" },
+      ],
+    };
+  }
+
   // ── Settings ────────────────────────────────────────────────────
 
   /// The Agent teams row's warning: where Claude Code's own settings set the
@@ -563,6 +600,7 @@
     teamRoleEdits,
     reviewTeams,
     reviewTeamGroup,
+    teamOffer,
     teamsDetectedWarning,
   };
 

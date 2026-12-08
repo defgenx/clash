@@ -848,6 +848,7 @@ mod tests {
 
     fn preset(project: &Path) -> TeamPreset {
         let mut p = t::templates().remove(0);
+        p.scope = t::Scope::Project;
         p.project = project.to_string_lossy().into_owned();
         p
     }

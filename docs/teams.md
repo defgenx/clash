@@ -39,7 +39,12 @@ squad** (investigators testing competing hypotheses), **Review panel**
 `clash-pr-review` skill with them as its reviewers, picks the depth —
 deep at 300 changed lines or 10 files, a `!` title, a risky area, or when it
 cannot tell — passes until one finds nothing new, and posts the review itself
-with its verdict, APPROVE or REQUEST CHANGES). **Adopt** turns role files that already exist
+with its verdict, APPROVE or REQUEST CHANGES). Templates are `user` scope,
+so one preset serves every repository — a workflow round in any of them — and
+their `owns` are words, not paths: in a round, the lead turns them into paths
+from the plan, and assigns the files itself for an editing role that names
+none (the kickoff says `owns: none named — assign its files from the plan`).
+**Adopt** turns role files that already exist
 in a project's `.claude/agents/` into a draft preset — the id from the files'
 common name prefix, `owns` from a `## Your files` list in the body — and
 notes what it changed: a file without a `name` and `description` skipped,
@@ -233,7 +238,10 @@ move to…* — naming each lead's teammates; nothing stops until you confirm.
   item carries `teamMissing`, and its ⚙ Settings offer *Run solo* or another
   preset ([workflows.md](workflows.md) → *Implement rounds as a team*). Two
   honest limits: a relaunched round continues without its teammates, and the
-  round costs several times a solo one. A **code review or verdict** may run
+  round costs several times a solo one. clash *offers* a team when a plan is
+  approved or waves are started and one pays — two or more waves in the round,
+  or an item spanning two or more repositories (*clash offers a team where one
+  pays* there). A **code review or verdict** may run
   as a review team too, picked per round in its composer (*Who reviews?*):
   only presets whose roles are all read-only are offered, and a deep round
   defaults to the review panel ([workflows.md](workflows.md) → *Code reviews

@@ -624,7 +624,11 @@ as a Claude Code agent team, and `Delegation:` does not apply:
   before any work — no others.
 - **Split by what each owns.** Write the plan's work units as tasks in the
   shared task list, each inside one teammate's files; a unit crossing owners
-  becomes one task per owner, the later one blocked by the earlier.
+  becomes one task per owner, the later one blocked by the earlier. An
+  `owns` in words ("the UI code and its tests") is yours to turn into this
+  repository's paths, and `owns: none named — assign its files from the
+  plan` means you choose them; either way, name the paths in every task and
+  keep two teammates' files disjoint.
 - **You still own the item.** Teammates edit code in the worktree only — no
   git, no item-directory writes, no status change; say so in every task. You
   commit, write `handoff.md` and hand the item back.

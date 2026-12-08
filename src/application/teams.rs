@@ -487,10 +487,16 @@ pub fn kickoff_clause(p: &TeamPreset) -> String {
         .roles
         .iter()
         .map(|r| {
-            let owns = if r.owns.is_empty() {
-                "owns no files".to_string()
-            } else {
-                format!("owns: {}", r.owns.join("; "))
+            let owns: Vec<&str> = r
+                .owns
+                .iter()
+                .map(|o| owns_entry(o))
+                .filter(|o| !o.is_empty())
+                .collect();
+            let owns = match (owns.is_empty(), role_edits(r)) {
+                (false, _) => format!("owns: {}", owns.join("; ")),
+                (true, true) => "owns: none named — assign its files from the plan".to_string(),
+                (true, false) => "owns no files".to_string(),
             };
             format!(
                 "\"{}\" using the {} agent type ({owns})",
@@ -513,6 +519,16 @@ pub fn missing_team_clause(id: &str) -> String {
         " Team: none — this item names the team preset {id}, which no longer exists; \
          run this round solo."
     )
+}
+
+/// An `owns` entry minus a trailing "— name your paths here", which asks for
+/// paths rather than naming any.
+fn owns_entry(o: &str) -> &str {
+    o.trim()
+        .trim_end_matches("name your paths here")
+        .trim_end()
+        .trim_end_matches('—')
+        .trim()
 }
 
 /// Whether an implement round runs as a team: a Claude Code item that names a
@@ -1243,7 +1259,7 @@ pub fn templates() -> Vec<TeamPreset> {
                 "Implements the server and core side of a change.",
                 "sonnet",
                 "blue",
-                &["The server and core code, its tests and migrations — name your paths here"],
+                &["The server and core code, its tests and migrations"],
                 "You are **backend**, an implementer on this team. Work only on your files; if \
                  you need a change elsewhere, message its owner with the exact change. Run the \
                  tests your change touches before you mark a task complete, and report the \
@@ -1254,7 +1270,7 @@ pub fn templates() -> Vec<TeamPreset> {
                 "Implements the user-facing side of a change.",
                 "sonnet",
                 "green",
-                &["The UI code and its tests — name your paths here"],
+                &["The UI code and its tests"],
                 "You are **frontend**, an implementer on this team. Work only on your files; if \
                  you need an API that does not exist yet, ask backend for it and wait for its \
                  name and shape — never invent one. Report the files you changed and what still \
@@ -1280,6 +1296,7 @@ pub fn templates() -> Vec<TeamPreset> {
              When every task is complete, run the test suite once, give me a summary per area \
              and what the reviewer raised, then shut every teammate down.",
         )],
+        scope: Scope::User,
         ..TeamPreset::default()
     };
     let investigator = |name: &str, color: &str| {
@@ -1314,6 +1331,7 @@ pub fn templates() -> Vec<TeamPreset> {
              the ones ruled out and why, and the smallest fix with the test that would have \
              caught the bug. Then shut the teammates down.",
         )],
+        scope: Scope::User,
         ..TeamPreset::default()
     };
     let panelist = |name: &str, model: &str, color: &str, what: &str, scope: &str, extra: &str| {
@@ -1415,6 +1433,7 @@ pub fn templates() -> Vec<TeamPreset> {
              and the findings by severity, every ticket and PR as a link. Then shut every \
              teammate down and remove the worktree (`git worktree remove <it>`).",
         )],
+        scope: Scope::User,
         ..TeamPreset::default()
     };
     vec![feature, debug, review]
@@ -2414,6 +2433,16 @@ mod tests {
              \"core\" using the clash-core agent type (owns: `src/**`; `tests/**`), \"reviewer\" \
              using the clash-reviewer agent type (owns no files)."
         );
+        // An editing role with nothing named is the lead's to assign.
+        let mut open = preset();
+        open.roles[0].owns = vec!["The UI code — name your paths here".into()];
+        assert!(kickoff_clause(&open).contains("(owns: The UI code)"));
+        open.roles[0].owns.clear();
+        assert!(
+            kickoff_clause(&open).contains("(owns: none named — assign its files from the plan)")
+        );
+        assert!(kickoff_clause(&open)
+            .contains("\"reviewer\" using the clash-reviewer agent type (owns no files)"));
         assert!(workflow_round_is_team(true, true, "implement", "clash"));
         for (enabled, claude, phase, team) in [
             (false, true, "implement", "clash"),
@@ -2706,11 +2735,18 @@ mod tests {
             all.iter().map(|t| t.id.as_str()).collect::<Vec<_>>(),
             ["feature-crew", "debug-squad", "review-panel"]
         );
-        for mut t in all {
-            assert!(validated(&t).unwrap_err().contains("project:"));
-            t.project = "/w/repo".into();
+        for t in all {
+            // Every project, so a workflow round in any repository can use it.
+            assert_eq!(t.scope, Scope::User, "{}", t.id);
             assert!(validated(&t).is_ok(), "{}: {:?}", t.id, validated(&t));
             assert!(t.roles.len() >= 3 && t.roles.len() <= 5, "keep teams small");
+            for r in &t.roles {
+                assert!(
+                    r.owns.iter().all(|o| !o.contains("name your paths")),
+                    "{}",
+                    r.name
+                );
+            }
         }
     }
 

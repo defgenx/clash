@@ -2406,6 +2406,16 @@ result, never commit `.claude/agents/<id>-*.md`, and shut the team down
 before handing back. Teammates do not survive a relaunch, so the lead
 finishes a relaunched round alone.
 
+**clash offers a team where one pays.** Approving a plan (*Launch agent*) and
+starting waves pick the agent first and then, on Claude Code with teams on
+and no `meta.team`, ask *Implement this round as a team?* when the round
+covers two or more waves (the schedule already holds them to disjoint areas)
+or the item spans two or more repositories — offering every preset with a
+role that can edit, first one primary, and *One agent*. A team picked is
+saved as `meta.team`, so later implement rounds keep it; *One agent* is
+remembered for the rest of the app's run. Nothing is asked anywhere else (the
+pure `teamOffer` in `gui/dist/teams.js`).
+
 **A deleted preset never fails a launch.** When `meta.team` names a preset
 that no longer exists, the round runs solo and its kickoff says why
 (`Team: none — this item names the team preset <id>, which no longer exists;

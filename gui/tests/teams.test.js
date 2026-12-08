@@ -245,6 +245,31 @@ test("only read-only presets review, and a deep round defaults to the review pan
   assert.equal(T.reviewTeamGroup({ presets: [preset()], enabled: true }), null);
 });
 
+test("a team is offered only where it pays, with the presets that can edit", () => {
+  const ro = preset({ id: "review-panel", name: "Review panel", roles: [{ name: "tests", tools: ["Read"] }] });
+  const item = (over = {}) => ({
+    meta: { team: "" },
+    waves: { waves: [{ id: "w2", title: "API" }, { id: "w3", title: "" }] },
+    repos: [],
+    ...over,
+  });
+  const offer = T.teamOffer({ item: item(), presets: [ro, preset()], enabled: true, picks: ["w2", "w3"] });
+  assert.match(offer.detail, /^w2 \(API\) and w3 run in this round/);
+  assert.deepEqual(offer.choices.map((c) => c.value), ["feature-crew", "solo"]);
+  assert.equal(offer.choices[0].primary, true);
+  const multi = T.teamOffer({ item: item({ repos: [{}, {}, {}] }), presets: [preset()], enabled: true });
+  assert.match(multi.detail, /changes 3 repositories/);
+  // Nothing to gain, already decided, or no way to run one: no question.
+  for (const args of [
+    { item: item(), picks: ["w2"] },
+    { item: item({ meta: { team: "x" } }), picks: ["w2", "w3"] },
+    { item: item(), picks: ["w2", "w3"], agent: "omp" },
+    { item: item(), picks: ["w2", "w3"], enabled: false },
+    { item: item(), picks: ["w2", "w3"], presets: [ro] },
+  ])
+    assert.equal(T.teamOffer({ presets: [preset()], enabled: true, ...args }), null);
+});
+
 test("the switch's warning says where Claude Code's settings already set it", () => {
   assert.equal(T.teamsDetectedWarning([]), "");
   assert.equal(T.teamsDetectedWarning([{ where: "x", value: "1", meaning: "custom" }]), "x sets it to 1: custom.");
