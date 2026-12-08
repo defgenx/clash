@@ -47,7 +47,8 @@ Ask what you do not know — in one round, with your recommendation for each:
   `slack:@me`, or `chat`.
 - **What it may do to other sessions**: be called by them (`accepts`), type
   into them (`tell`), start sessions for one job each (`mayStart`,
-  `parallelStarts`: how many of them work at once), post pull-request reviews — line comments and a verdict,
+  `parallelStarts`: how many of them work at once; `startTeam`: a team preset
+  every such session runs as, only when each job needs several roles), post pull-request reviews — line comments and a verdict,
   itself and from the sessions it starts (`mayReview`), delete files to free
   disk space — build output, caches, unused worktrees, Docker leftovers named
   in its steps (`mayClean`). Each is off unless the

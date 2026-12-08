@@ -116,6 +116,9 @@ pub fn keeper_draft(json: &str) -> Result<Proposal, String> {
             "It may start sessions ({}).",
             crate::application::keeper_bus::starts_words(&k)
         ));
+        if !k.start_team.is_empty() {
+            notes.push(format!("They run as the {} team.", k.start_team));
+        }
     }
     Ok(Proposal {
         kind: "keeper".into(),

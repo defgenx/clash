@@ -1093,6 +1093,14 @@ Two outputs, both off by default:
   nothing about teams. A session a keeper starts without naming a team never
   runs with agent teams.
 
+  **Start them as a team.** The editor's pick under *May start sessions*
+  (shown while teams are on) makes a team the keeper's default: with
+  `startTeam: "<id>"` every call tells it to name that preset in each start
+  request unless the charter or the call asks for one plain session — your
+  standing ask, set once. A preset deleted since reads as *start plain
+  sessions*; with teams off the field is kept and ignored. Claude Code only,
+  since a team is.
+
 **How many at once.** The limit is on the keeper's started sessions that
 work at the same time, not on how many it starts: one holds its slot while it
 works or waits on a question, and for its first minute while it comes up; at
@@ -1267,7 +1275,7 @@ The call travels as the agent's initial prompt (`agent::with_prompt`).
 ```
 <clash data>/keepers/<id>/
 ├── keeper.json   # name, agent, cwd, model, autonomy, sessionId, paused, dailyCalls, report, skill,
-                  # propose, about, accepts, tell, mayStart, parallelStarts, wakes (each with its skill)
+                  # propose, about, accepts, tell, mayStart, parallelStarts, startTeam, wakes (each with its skill)
 ├── charter.md    # yours: who it is, what it may do
 ├── notebook.md   # its own memory between calls
 ├── calls.json    # the calls kept (keepers.keep_calls, or the keeper's own)
@@ -1324,6 +1332,7 @@ written by a newer clash reads as unknown and never fires.
 | `tell` | empty = none | *May message*: `callers` \| `any` |
 | `mayStart` | `false` | *May start sessions* |
 | `parallelStarts` | `0` = 3 | 1–10 started sessions working at once; `4294967295` = no limit |
+| `startTeam` | `""` | the team preset its started sessions run as (*start them as*); read only while `teams.enabled` is on |
 | `mayReview` | `false` | *May post pull-request reviews* (Claude Code) |
 | `mayClean` | `false` | *May delete files to free disk space* |
 | `sessionId` | — | clash-only: its session, minted on the first wake |

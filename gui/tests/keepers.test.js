@@ -346,6 +346,8 @@ test("the wiring shows who may call it and what it may do to sessions", () => {
   assert.ok(callers.bus && callers.fixed);
   assert.equal(w.outputs.find((o) => o.id === "tell").text, "tells its callers · 2 today");
   assert.equal(w.outputs.find((o) => o.id === "start").text, "starts sessions · 1 working, 2 waiting · at most 5 at once");
+  const team = k.keeperWiring(view({ mayStart: true, parallelStarts: 2, startTeam: "review-panel" }), {}, []);
+  assert.match(team.outputs.find((o) => o.id === "start").text, /^starts sessions as the review-panel team · /);
   const quiet = k.keeperWiring(view({}), {}, []);
   assert.equal(quiet.triggers.find((t) => t.kind === "callers"), undefined);
   assert.deepEqual(quiet.outputs.filter((o) => o.id === "tell" || o.id === "start").map((o) => o.on), [false, false]);
@@ -730,6 +732,11 @@ test("keepers whose job is to post on a PR post it themselves", () => {
   assert.ok(
     k.keeperSentence({ name: rr.name, autonomy: "auto", mayStart: true, mayReview: true }, rr.wakes.map(k.wakeDraft), "Claude Code").endsWith(
       "it may start sessions and posts pull-request reviews itself."
+    )
+  );
+  assert.ok(
+    k.keeperSentence({ name: rr.name, autonomy: "auto", mayStart: true, startTeam: "review-panel" }, [], "Claude Code").endsWith(
+      "it may start sessions as the review-panel team."
     )
   );
   const out = k.keeperWiring({ keeper: { mayReview: true } }).outputs.find((o) => o.id === "review");

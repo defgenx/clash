@@ -70,6 +70,7 @@ function sandboxFor(views, calls, settingsPatch = {}) {
     Option: function (label, value) {
       this.label = label;
       this.value = value;
+      (sandbox.optionLabels || (sandbox.optionLabels = [])).push(label);
     },
     AGENT_BADGES: { claude: { short: "CC", title: "Claude Code" } },
     svgIcon: () => "<svg/>",
@@ -104,6 +105,7 @@ function sandboxFor(views, calls, settingsPatch = {}) {
     agoWords: () => "2 min ago",
     showContextMenu: (_x, _y, items) => (sandbox.menu = items),
     loadTeams: async () => {},
+    teamsOn: () => !!sandbox.teamsEnabled,
     editTeamFlow: (preset, opts) => (sandbox.teamEditor = { preset, opts }),
     setTimeout: () => {},
     invoke: async (cmd, args) => {
@@ -122,6 +124,7 @@ function sandboxFor(views, calls, settingsPatch = {}) {
     "keeperEditing",
     "keeperEl",
     "keeperPresetSelect",
+    "keeperStartTeamSelect",
     "renderKeepersView",
     "keepersHowItWorks",
     "keeperTile",
@@ -332,6 +335,24 @@ test("the editor says who may call a keeper and what it may do to sessions", asy
   const on = multi.children.filter((e) => (e.className || "").includes(" on")).map((e) => e.textContent);
   assert.ok(on.includes("Any session") && !on.includes("Other keepers"), "the chips show who may call it");
   assert.ok(t.some((x) => x.startsWith("Claude Code sessions only")), "a hook wake says which sessions count");
+});
+
+test("with teams on, a keeper that may start sessions picks the team they run as", async () => {
+  const bus = { ...view, keeper: { ...view.keeper, mayStart: true, startTeam: "old-crew" } };
+  const sb = sandboxFor([bus], []);
+  sb.teamsEnabled = true;
+  sb.state.teamPresets = [{ id: "review-panel" }];
+  await sb.editKeeperFlow(bus);
+  const dialog = sb.document.body.children[0];
+  const sel = descendants(dialog).find((e) => e.tagName === "SELECT" && /Claude Code only/.test(e.title || ""));
+  assert.ok(sel, "the start-team pick");
+  const labels = sb.optionLabels;
+  assert.ok(labels.some((l) => /one session per job/.test(l)));
+  assert.ok(labels.some((l) => /as the review-panel team/.test(l)));
+  assert.ok(labels.some((l) => /old-crew team \(deleted\)/.test(l)), "a deleted preset stays visible");
+  const off = sandboxFor([bus], []);
+  await off.editKeeperFlow(bus);
+  assert.ok(!descendants(off.document.body.children[0]).some((e) => e.tagName === "SELECT" && /Claude Code only/.test(e.title || "")), "hidden while teams are off");
 });
 
 test("one wake edits in its own dialog", async () => {

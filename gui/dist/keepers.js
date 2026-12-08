@@ -795,7 +795,7 @@
               : "leaves its answers in its own session";
     const extras = [];
     if (form.propose) extras.push("may suggest draft workflow items");
-    if (form.mayStart) extras.push("may start sessions");
+    if (form.mayStart) extras.push(form.startTeam ? `may start sessions as the ${form.startTeam} team` : "may start sessions");
     if (form.mayReview) extras.push("posts pull-request reviews itself");
     if (form.mayClean) extras.push("deletes what its steps name to free disk space");
     const name = String(form.name || "").trim() || "It";
@@ -1046,7 +1046,7 @@
     outputs.push({
       id: "start",
       glyph: "▶",
-      text: k.mayStart ? `starts sessions · ${startsNow(view)} · ${startsLimitWords(k.parallelStarts)}` : "starts no session",
+      text: k.mayStart ? `starts sessions${k.startTeam ? ` as the ${k.startTeam} team` : ""} · ${startsNow(view)} · ${startsLimitWords(k.parallelStarts)}` : "starts no session",
       on: !!k.mayStart,
     });
     outputs.push({

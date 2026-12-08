@@ -79,6 +79,10 @@ pub struct Keeper {
     pub may_start: bool,
     /// 0 = 3, [`NO_START_LIMIT`] = no limit.
     pub parallel_starts: u32,
+    /// The team preset its started sessions run as; empty = one session each.
+    /// Read only while agent teams are on (`docs/keepers.md` → *Teams*).
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub start_team: String,
     /// May post pull-request reviews — line comments and a verdict, approve
     /// or request changes — itself and from the sessions it starts.
     /// `docs/keepers.md` → *Reviews*.

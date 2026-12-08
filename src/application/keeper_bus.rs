@@ -104,6 +104,10 @@ pub fn normalize_bus(k: &mut Keeper) -> Result<(), String> {
             "A keeper runs at most {MAX_PARALLEL_STARTS} started sessions at once"
         ));
     }
+    k.start_team = k.start_team.trim().to_ascii_lowercase();
+    if !k.start_team.is_empty() && !crate::application::teams::valid_id(&k.start_team) {
+        return Err(format!("'{}' is not a team preset id", k.start_team));
+    }
     Ok(())
 }
 
@@ -875,8 +879,26 @@ pub struct TeamChoice {
 }
 
 /// The team presets a keeper may start instead of one session — only when
-/// its charter or the call asks for a team: a team costs a session per role.
-fn teams_text(teams: &[TeamChoice]) -> String {
+/// its charter or the call asks for a team, or as the team it starts its
+/// sessions as (`start_team`): a team costs a session per role.
+fn teams_text(teams: &[TeamChoice], start_team: &str) -> String {
+    if !start_team.is_empty() {
+        return match teams.iter().find(|t| t.id == start_team) {
+            Some(t) => format!(
+                "Each session you start for a job runs as the {id} team (roles: {roles}): name \
+                 \"team\": \"{id}\" in every start request (\"prompt\" optional, no skill) unless \
+                 your charter or this call asks for one plain session. A team's lead stays up \
+                 until its teammates are done and its review or report is posted; clash never \
+                 stops it before.\n",
+                id = t.id,
+                roles = t.roles.join(", ")
+            ),
+            None => format!(
+                "Your sessions were to run as the {start_team} team, but no such preset exists \
+                 any more: start plain sessions.\n"
+            ),
+        };
+    }
     if teams.is_empty() {
         return "Agent teams are on, but no team preset exists: start plain sessions.\n".into();
     }
@@ -932,7 +954,7 @@ pub fn abilities_text(k: &Keeper, home: &str, teams: Option<&[TeamChoice]>) -> S
             starts_words(k)
         ));
         if let Some(teams) = teams {
-            out.push_str(&teams_text(teams));
+            out.push_str(&teams_text(teams, &k.start_team));
         }
     }
     if !out.is_empty() {
@@ -1605,5 +1627,37 @@ mod tests {
         assert!(t.contains("start one each time such a job comes"));
         let none = abilities_text(&k, "/h", Some(&[]));
         assert!(none.contains("no team preset exists"));
+    }
+
+    #[test]
+    fn a_keeper_with_a_start_team_starts_every_job_as_that_team() {
+        let teams = [TeamChoice {
+            id: "review-panel".into(),
+            about: String::new(),
+            roles: vec!["correctness".into(), "tests".into()],
+        }];
+        let mut k = keeper();
+        k.may_start = true;
+        k.start_team = "review-panel".into();
+        let t = abilities_text(&k, "/h", Some(&teams));
+        assert!(t.contains("runs as the review-panel team (roles: correctness, tests)"));
+        assert!(t.contains("\"team\": \"review-panel\" in every start request"));
+        assert!(!t.contains("Never start one on your own initiative"));
+        // A preset deleted since falls back to plain sessions.
+        k.start_team = "gone".into();
+        let t = abilities_text(&k, "/h", Some(&teams));
+        assert!(t.contains("no such preset exists any more: start plain sessions"));
+        // Teams off: no team is offered, the field is ignored.
+        assert!(!abilities_text(&k, "/h", None).contains("team"));
+    }
+
+    #[test]
+    fn a_start_team_is_a_preset_id() {
+        let mut k = keeper();
+        k.start_team = " Review-Panel ".into();
+        normalize_bus(&mut k).unwrap();
+        assert_eq!(k.start_team, "review-panel");
+        k.start_team = "../x".into();
+        assert!(normalize_bus(&mut k).is_err());
     }
 }

@@ -8744,6 +8744,28 @@ function keeperPresetSelect(values, current, fmt, onChange) {
   return sel;
 }
 
+/// The keeper editor's "start them as" pick: one session per job, or a team
+/// preset. Null while agent teams are off (a saved pick stays on the keeper).
+function keeperStartTeamSelect(form) {
+  if (!teamsOn()) return null;
+  const sel = document.createElement("select");
+  sel.title = "A team costs a session per role; Claude Code only";
+  const fill = () => {
+    const ids = (state.teamPresets || []).map((p) => p.id);
+    sel.innerHTML = "";
+    sel.add(new Option("one session per job", "", false, !form.startTeam));
+    for (const id of ids) sel.add(new Option(`as the ${id} team`, id, false, id === form.startTeam));
+    if (form.startTeam && !ids.includes(form.startTeam)) {
+      sel.add(new Option(`as the ${form.startTeam} team (deleted)`, form.startTeam, false, true));
+    }
+  };
+  fill();
+  if (!state.teamPresets) loadTeams().then(fill);
+  sel.disabled = !form.mayStart;
+  sel.onchange = () => (form.startTeam = sel.value);
+  return sel;
+}
+
 /// ⊞ All keepers: the switch, the shared limits, how keepers work, and a
 /// tile per keeper.
 function renderKeepersView(el) {
@@ -10272,6 +10294,7 @@ function newKeeperFromTemplate(id) {
       tell: t.tell || "",
       mayStart: !!t.mayStart,
       parallelStarts: t.parallelStarts || 0,
+      startTeam: t.startTeam || "",
       mayReview: !!t.mayReview,
       mayClean: !!t.mayClean,
       skill: t.skill || "",
@@ -10444,6 +10467,7 @@ async function editKeeperFlow(view, opts = {}) {
     tell: k.tell || "",
     mayStart: !!k.mayStart,
     parallelStarts: k.parallelStarts || 0,
+    startTeam: k.startTeam || "",
     mayReview: !!k.mayReview,
     mayClean: !!k.mayClean,
     skill: k.skill || "",
@@ -10727,11 +10751,14 @@ async function editKeeperFlow(view, opts = {}) {
     "<span><b>May start sessions</b> — for one job each (a review, a fix), with its agent and model, never freer than <i>Auto</i>. They appear under it in the sidebar and approve no workflow step.</span>";
   const starts = keeperPresetSelect(STARTS_PRESETS, form.parallelStarts || 3, startsLimitWords, (n) => (form.parallelStarts = n));
   starts.disabled = !form.mayStart;
+  const startTeam = keeperStartTeamSelect(form);
   startOn.querySelector("input").onchange = (e) => {
     form.mayStart = e.target.checked;
     starts.disabled = !form.mayStart;
+    if (startTeam) startTeam.disabled = !form.mayStart;
   };
   startRow.append(startOn, starts);
+  if (startTeam) startRow.appendChild(startTeam);
   bus.appendChild(startRow);
   const reviewOn = keeperEl("label", "keeper-propose");
   reviewOn.innerHTML =
@@ -10781,7 +10808,7 @@ async function editKeeperFlow(view, opts = {}) {
       try {
         const saved = await invoke("save_keeper", {
           keeper: { ...k, name: form.name, cwd: form.cwd, agent: form.agent, model: form.model, autonomy: form.autonomy, dailyCalls: form.dailyCalls, keepCalls: form.keepCalls, report, propose: form.propose,
-            about: form.about, job: form.job, accepts: form.accepts, tell: form.tell, mayStart: form.mayStart, parallelStarts: form.mayStart ? form.parallelStarts || 3 : form.parallelStarts, mayReview: form.mayReview, mayClean: form.mayClean, skill: callSkill.skill, wakes },
+            about: form.about, job: form.job, accepts: form.accepts, tell: form.tell, mayStart: form.mayStart, parallelStarts: form.mayStart ? form.parallelStarts || 3 : form.parallelStarts, startTeam: form.startTeam, mayReview: form.mayReview, mayClean: form.mayClean, skill: callSkill.skill, wakes },
         });
         d.close();
         flashToast(k.id ? `${saved.name} saved` : `${saved.name} created — its charter says what it may do`);
