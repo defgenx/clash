@@ -204,6 +204,9 @@ pub struct Spot {
     pub removable: bool,
     /// Why it stays, or what freeing it costs.
     pub reason: String,
+    /// When it last changed (epoch ms): the folder or one of its entries.
+    /// None where nothing on disk says (Docker).
+    pub touched: Option<u64>,
 }
 
 /// Build output smaller than this is not worth a row.
@@ -390,6 +393,7 @@ mod tests {
             up_to,
             removable,
             reason: "why".into(),
+            touched: None,
         };
         let spots = [
             spot("a/target", Some(2 << 30), true, false),

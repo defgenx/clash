@@ -10233,7 +10233,12 @@ async function newKeeperFlow() {
   const pick = await pickKeeperTemplate();
   if (!pick) return;
   if (pick.assisted !== undefined) return startAssistedKeeper(pick.assisted);
-  const t = KEEPER_TEMPLATES.find((x) => x.id === pick.template);
+  newKeeperFromTemplate(pick.template);
+}
+
+/// The keeper editor filled in from the preset `id` (`KEEPER_TEMPLATES`).
+function newKeeperFromTemplate(id) {
+  const t = KEEPER_TEMPLATES.find((x) => x.id === id);
   editKeeperFlow({
     keeper: {
       id: "",
@@ -23665,6 +23670,7 @@ function paintResPulse(live) {
     resSparkHtml(cpu, { w: 34, h: 14, max: 10, cls: "res-pulse-spark" }) +
     `<span class="res-pulse-num"><b>${escapeHtml(p.cpuText)}</b><i>CPU</i></span>` +
     `<span class="res-pulse-num"><b>${escapeHtml(p.memText)}</b><i>RAM</i></span>`;
+  paintResPulseScan();
 }
 
 /// Open the dialog on `tab` (`memory` or `disk`), or switch the open one.
@@ -23979,11 +23985,18 @@ async function resStopProcess(res, p) {
 }
 
 /// The disk scan, kept apart from the dialog: it runs on when the dialog is
-/// closed, and reopening shows its progress or its result.
+/// closed or sent to the background, can be paused and stopped, and
+/// reopening shows its progress or its result. `docs/gui.md` → *Resources
+/// and disk space*.
 const diskScan = {
   token: 0,
   scanning: false,
+  paused: false,
+  pausedMs: 0,
+  pausedAt: 0,
+  stopped: false,
   scan: null,
+  volume: null,
   error: null,
   steps: {},
   worktrees: false,
@@ -23992,11 +24005,20 @@ const diskScan = {
   clock: null,
   freeing: false,
   picked: new Set(),
+  query: "",
+  // The last row ticked by hand, where a shift-click range starts.
+  anchor: null,
 };
 
 /// Repaint the Disk space tab, when it is the one on screen.
 function resDiskRepaint() {
   if (resOpen && resOpen.tab === "disk") paintResDisk(resOpen);
+}
+
+/// The scan's state moved: the tab and the topbar's scan badge follow.
+function resDiskChanged() {
+  resDiskRepaint();
+  paintResPulseScan();
 }
 
 listen("disk-scan", (event) => {
@@ -24011,50 +24033,106 @@ listen("disk-scan", (event) => {
 async function resScanDisk() {
   if (diskScan.scanning) return resDiskRepaint();
   const token = ++diskScan.token;
-  Object.assign(diskScan, { scanning: true, error: null, steps: {}, worktrees: false, started: Date.now() });
+  Object.assign(diskScan, {
+    scanning: true,
+    paused: false,
+    pausedMs: 0,
+    pausedAt: 0,
+    stopped: false,
+    error: null,
+    steps: {},
+    worktrees: false,
+    started: Date.now(),
+  });
   // The elapsed time moves even while a step takes long.
-  diskScan.clock = setInterval(resDiskRepaint, 1000);
-  resDiskRepaint();
+  diskScan.clock = setInterval(() => diskScan.paused || resDiskRepaint(), 1000);
+  resDiskChanged();
   try {
     const [scan, wt] = await Promise.all([
       invoke("disk_space_scan", { root: null, token }),
       invoke("worktree_cleanup_preview", { root: null })
         .catch(() => null)
         .then((wt) => {
-          diskScan.worktrees = true;
+          if (diskScan.token === token) diskScan.worktrees = true;
           resDiskRepaint();
           return wt;
         }),
     ]);
     diskScan.scan = { root: scan.root, spots: [...worktreeSpots(wt), ...scan.spots] };
+    diskScan.volume = scan.volume || null;
+    diskScan.finished = Date.now();
     diskScan.picked = new Set([...diskScan.picked].filter((id) => diskScan.scan.spots.some((s) => s.id === id && s.removable)));
   } catch (e) {
-    diskScan.error = String(e);
+    if (String(e) === "stopped") diskScan.stopped = true;
+    else diskScan.error = String(e);
   }
   clearInterval(diskScan.clock);
-  diskScan.clock = null;
-  diskScan.scanning = false;
-  diskScan.finished = Date.now();
+  Object.assign(diskScan, { clock: null, scanning: false, paused: false, pausedAt: 0 });
+  paintResPulseScan();
   if (resOpen && resOpen.tab === "disk") return paintResDisk(resOpen);
+  if (diskScan.stopped) return;
   // Finished with the tab closed: say so, since nothing else shows it.
   flashToast(diskScan.error
     ? "Disk space: could not measure. Open Resources → Disk space for why."
     : `Disk space measured: ${spaceModel(diskScan.scan.spots, new Set()).available} can be freed.`);
 }
 
+/// Pause, resume or stop the scan in flight (`disk_space_scan_control`).
+async function resScanControl(action) {
+  if (!diskScan.scanning) return;
+  if (action === "pause" && !diskScan.paused) Object.assign(diskScan, { paused: true, pausedAt: Date.now() });
+  if (action === "resume" && diskScan.paused) {
+    diskScan.pausedMs += Date.now() - diskScan.pausedAt;
+    Object.assign(diskScan, { paused: false, pausedAt: 0 });
+  }
+  resDiskChanged();
+  try {
+    await invoke("disk_space_scan_control", { token: diskScan.token, action });
+  } catch (e) {
+    flashToast(`Disk scan: ${e}`);
+  }
+}
+
+/// Close the dialog and leave the scan running; it says when it is done.
+function resScanBackground() {
+  if (resOpen) resClose(resOpen);
+  flashToast("The disk scan goes on in the background — the ◷ on the topbar shows it.");
+}
+
+/// The topbar pulse's badge while a scan runs with the tab closed: a click
+/// on it opens the Disk space tab.
+function paintResPulseScan() {
+  const btn = $("resources-btn");
+  if (!btn) return;
+  btn.querySelector(".res-pulse-scan")?.remove();
+  if (!diskScan.scanning) return;
+  const b = document.createElement("span");
+  b.className = `res-pulse-scan${diskScan.paused ? " paused" : ""}`;
+  b.title = diskScan.paused ? "Disk scan paused — click to see it" : "Measuring disk space — click to see it";
+  b.innerHTML = diskScan.paused ? `${svgIcon("pause", 10)}<i>disk</i>` : `<span class="res-spin small" aria-hidden="true"></span><i>disk</i>`;
+  btn.appendChild(b);
+}
+
+function resIconButton(icon, label, onclick, cls = "") {
+  const b = resButton("", onclick, cls);
+  b.innerHTML = `${icon}<span>${escapeHtml(label)}</span>`;
+  return b;
+}
+
 /// The scan's progress: a spinner and the time spent, then one row per stage.
 function resScanProgressEl() {
   const p = scanProgress(diskScan.steps, {
     worktrees: diskScan.worktrees,
-    elapsedMs: Date.now() - (diskScan.started || Date.now()),
+    elapsedMs: scanElapsedMs(diskScan),
+    paused: diskScan.paused,
   });
   const box = document.createElement("div");
-  box.className = "res-scan";
+  box.className = `res-scan${p.paused ? " paused" : ""}`;
   const head = document.createElement("div");
   head.className = "res-scan-head";
   head.innerHTML =
-    `<span class="res-spin" aria-hidden="true"></span><b>Measuring what can be freed…</b>` +
-    `<span class="res-dim">${escapeHtml(p.elapsed)}</span>`;
+    (p.paused ? `<span class="res-scan-paused">${svgIcon("pause", 13)}</span>` : `<span class="res-spin" aria-hidden="true"></span>`) +
+    `<b>${escapeHtml(p.title)}</b><span class="res-dim">${escapeHtml(p.elapsed)}</span>`;
   box.appendChild(head);
   for (const r of p.rows) {
     const row = document.createElement("div");
@@ -24074,20 +24152,196 @@ function resScanProgressEl() {
     }
     box.appendChild(row);
   }
-  box.appendChild(resNote("Every repository in your workspace is read, so this can take a minute. You can close this window: the scan goes on, and the list is here when you come back."));
+  box.appendChild(resNote(p.paused
+    ? "Paused: the folder being measured is frozen where it was. Resume to go on, or stop to keep the last list."
+    : "Every repository in your workspace is read, so this can take a minute. Send it to the background and keep working: clash tells you when it is done."));
   return box;
+}
+
+/// The top of the list: what can be freed, the disk to scale (everything
+/// else, what clash can free, what is free), what clash can free by kind
+/// with the picked part solid, and the free space once the pick is freed.
+function resDiskHeroEl(res, m) {
+  const vol = spaceVolume(diskScan.volume, diskScan.scan.spots, diskScan.picked);
+  const box = document.createElement("div");
+  box.className = `res-vol ${vol ? vol.tone : ""}`;
+  const top = document.createElement("div");
+  top.className = "res-vol-top";
+  top.innerHTML =
+    `<div class="res-vol-big"><b>${escapeHtml(m.available)}</b><span>can be freed</span></div>` +
+    `<span class="res-dim">${escapeHtml(diskScan.scan.root)} · measured ${escapeHtml(agoWords(diskScan.finished))}</span>`;
+  top.appendChild(resButton("Measure again", () => resScanDisk(), "act-btn res-act"));
+  box.appendChild(top);
+  const bar = (label, aria, parts) => {
+    const row = document.createElement("div");
+    row.className = "res-vol-row";
+    const name = document.createElement("span");
+    name.className = "res-vol-name";
+    name.textContent = label;
+    const el = document.createElement("div");
+    el.className = "res-vol-bar";
+    el.setAttribute("role", "img");
+    el.setAttribute("aria-label", aria);
+    for (const [cls, pct, title, picked] of parts) {
+      const s = document.createElement("span");
+      s.className = cls;
+      s.style.width = `${pct}%`;
+      s.title = title;
+      if (picked !== undefined) {
+        const on = document.createElement("i");
+        on.style.width = pct ? `${Math.min(100, (picked / pct) * 100)}%` : "0";
+        s.appendChild(on);
+      }
+      el.appendChild(s);
+    }
+    row.append(name, el);
+    return row;
+  };
+  if (vol) {
+    box.appendChild(bar("This disk", `${vol.line}, ${vol.free} free`, [
+      ["other", vol.otherPct, "Used by everything else"],
+      ...vol.segments.map((g) => [`seg k-${g.kind}`, g.pct, `${g.title}: ${g.size} clash can free`, g.pickedPct]),
+      ["free", vol.freePct, `${vol.free} free`],
+    ]));
+  }
+  const kinds = spaceBreakdown(diskScan.scan.spots, diskScan.picked);
+  if (kinds.length) {
+    box.appendChild(bar("Can be freed", `What can be freed, by kind`, kinds.map((g) => [`seg k-${g.kind}`, g.pct, `${g.title}: ${g.size}`, g.pickedPct])));
+  }
+  const legend = document.createElement("div");
+  legend.className = "res-vol-legend";
+  legend.innerHTML =
+    kinds.map((g) => `<span><i class="k-${g.kind}"></i>${escapeHtml(g.title)} <b>${escapeHtml(g.size)}</b></span>`).join("") +
+    (vol ? `<span class="res-dim">${escapeHtml(vol.line)} · <b>${escapeHtml(vol.free)}</b> free</span>` : "");
+  box.appendChild(legend);
+  if (!vol) return box;
+  const after = document.createElement("div");
+  after.className = "res-vol-after";
+  after.innerHTML = vol.after
+    ? `Freeing the ${m.count} picked gives back <b>${escapeHtml(vol.gain)}</b>: <b>${escapeHtml(vol.after)}</b> free (${Math.round(vol.afterPct)}% of the disk, from ${Math.round(vol.freePct)}%).`
+    : vol.tone === "hot"
+      ? `Only ${Math.round(vol.freePct)}% of this disk is free. A pick below is a good place to start.`
+      : "Tick what to free, or use a pick below: the bars show what goes.";
+  box.appendChild(after);
+  return box;
+}
+
+/// The one-click picks and the filter.
+function resDiskToolsEl(res) {
+  const box = document.createElement("div");
+  box.className = "res-disk-tools";
+  const search = Object.assign(document.createElement("input"), {
+    type: "search",
+    placeholder: "Filter by name or folder…",
+    spellcheck: false,
+    value: diskScan.query,
+  });
+  search.className = "res-disk-search";
+  search.oninput = () => {
+    diskScan.query = search.value;
+    resDiskPaintList(res);
+  };
+  const picks = document.createElement("div");
+  picks.className = "res-picks";
+  box.append(search, picks);
+  res.dPicks = picks;
+  return box;
+}
+
+function resDiskPaintPicks(res) {
+  const picks = res.dPicks;
+  if (!picks) return;
+  picks.replaceChildren();
+  for (const q of spaceQuickPicks(diskScan.scan.spots, diskScan.picked)) {
+    const b = resButton("", () => resDiskPick(res, spaceToggle(diskScan.picked, q.ids)), `res-pick${q.on ? " on" : ""}`);
+    b.title = `${q.hint}. ${q.on ? "Click to untick them." : "Click to tick them."}`;
+    b.innerHTML = `${q.on ? "✓ " : ""}${escapeHtml(q.label)} <span>${escapeHtml(q.amount)}</span>`;
+    picks.appendChild(b);
+  }
+  if (diskScan.picked.size) picks.appendChild(resButton("Clear", () => resDiskPick(res, new Set()), "res-pick clear"));
+}
+
+/// The pick changed: everything that reads it repaints, the filter stays.
+function resDiskPick(res, next) {
+  diskScan.picked = next;
+  resDiskPaintPicked(res);
+}
+
+function resDiskPaintPicked(res) {
+  if (!res.dHero) return paintResDisk(res);
+  const m = spaceModel(diskScan.scan.spots, diskScan.picked);
+  const hero = resDiskHeroEl(res, m);
+  res.dHero.replaceWith(hero);
+  res.dHero = hero;
+  resDiskPaintPicks(res);
+  resDiskPaintList(res);
+  resDiskPaintFoot(res, m);
+}
+
+function resDiskPaintList(res) {
+  const list = res.dList;
+  if (!list) return;
+  const top = res.body.scrollTop;
+  const v = spaceView(diskScan.scan.spots, diskScan.picked, { query: diskScan.query });
+  list.replaceChildren();
+  if (v.empty) list.appendChild(resNote(v.empty));
+  const order = v.sections.flatMap((s) => s.ids);
+  for (const sec of v.sections) list.appendChild(resSectionEl(res, sec, order));
+  if (v.hidden && !v.empty) list.appendChild(resNote(`${v.hidden} more hidden by the filter.`));
+  res.body.scrollTop = top;
+}
+
+function resDiskPaintFoot(res, m) {
+  const { foot } = res;
+  foot.replaceChildren(resAutomateButton(), resButton("Close", () => resClose(res)));
+  const free = resButton(m.count ? `Free ${m.amount}` : "Free", () => busyButton(free, () => resFreeDisk()), "primary");
+  free.disabled = !m.count || diskScan.freeing;
+  foot.appendChild(free);
+}
+
+/// Freeing on a schedule: the keeper that does it, or the preset that makes one.
+function resAutomateButton() {
+  const k = (state.keeperViews || []).find((v) => v.keeper && v.keeper.mayClean);
+  if (k) {
+    const b = resButton(`◉ ${k.keeper.name}`, () => {
+      if (resOpen) resClose(resOpen);
+      openKeeperTab(k.keeper.id);
+    }, "res-foot-left");
+    b.title = "This keeper frees disk space on its schedule";
+    return b;
+  }
+  const b = resButton("Free this every week…", () => {
+    if (!(state.keeperSettings && state.keeperSettings.enabled)) {
+      flashToast("Turn keepers on first: the Release disk space keeper then does this on a schedule.");
+      return openSettings("keepers.enabled");
+    }
+    if (resOpen) resClose(resOpen);
+    newKeeperFromTemplate("disk");
+  }, "res-foot-left");
+  b.title = "A keeper that frees unused worktrees, stale build output and Docker leftovers on a schedule";
+  return b;
 }
 
 function paintResDisk(res) {
   const { body, foot } = res;
   if (res.tab !== "disk") return;
   const top = body.scrollTop;
+  res.dHero = res.dPicks = res.dList = null;
   body.replaceChildren();
-  foot.replaceChildren(resButton("Close", () => resClose(res)));
+  foot.replaceChildren();
   if (diskScan.scanning) {
     body.appendChild(resScanProgressEl());
+    foot.append(
+      resIconButton(svgIcon("clock", 13), "Run in background", () => resScanBackground(), "res-foot-left"),
+      diskScan.paused
+        ? resIconButton("▶", "Resume", () => resScanControl("resume"), "primary")
+        : resIconButton(svgIcon("pause", 13), "Pause", () => resScanControl("pause")),
+      resIconButton(svgIcon("square", 12), "Stop", () => resScanControl("stop")),
+      resButton("Close", () => resClose(res)),
+    );
     return;
   }
+  foot.appendChild(resButton("Close", () => resClose(res)));
   if (diskScan.error) {
     const noWorkspace = diskScan.error.startsWith("no-workspace:");
     body.appendChild(resNote(noWorkspace ? diskScan.error.replace(/^no-workspace:\s*/, "") : `Could not measure: ${diskScan.error}`));
@@ -24096,50 +24350,78 @@ function paintResDisk(res) {
       : resButton("Try again", () => resScanDisk(), "primary"));
     return;
   }
-  if (!diskScan.scan) return;
+  if (!diskScan.scan) {
+    if (diskScan.stopped) {
+      body.appendChild(resNote("The scan was stopped before it finished, so there is nothing to list yet."));
+      foot.prepend(resButton("Measure again", () => resScanDisk(), "primary"));
+    }
+    return;
+  }
   const m = spaceModel(diskScan.scan.spots, diskScan.picked);
-  const head = document.createElement("div");
-  head.className = "res-disk-head";
-  head.innerHTML =
-    `<span>${escapeHtml(m.available)} can be freed</span>` +
-    `<span class="res-dim">${escapeHtml(diskScan.scan.root)} · measured ${escapeHtml(agoWords(diskScan.finished))}</span>`;
-  head.appendChild(resButton("Measure again", () => resScanDisk(), "act-btn res-act"));
-  body.appendChild(head);
-  if (m.empty) body.appendChild(resNote(m.empty));
-  for (const sec of m.sections) body.appendChild(resSectionEl(res, sec));
+  res.dHero = resDiskHeroEl(res, m);
+  body.appendChild(res.dHero);
+  if (diskScan.stopped) body.appendChild(resNote(`The last scan was stopped: this list is the one measured ${agoWords(diskScan.finished)}.`));
+  const tips = spaceInsights(diskScan.scan.spots);
+  if (tips.length) {
+    const ul = document.createElement("ul");
+    ul.className = "res-insights";
+    for (const t of tips) ul.appendChild(Object.assign(document.createElement("li"), { textContent: t }));
+    body.appendChild(ul);
+  }
+  body.appendChild(resDiskToolsEl(res));
+  res.dList = document.createElement("div");
+  body.appendChild(res.dList);
+  resDiskPaintPicks(res);
+  resDiskPaintList(res);
+  resDiskPaintFoot(res, m);
   body.scrollTop = top;
-  const free = resButton(m.count ? `Free ${m.amount}` : "Free", () => busyButton(free, () => resFreeDisk()), "primary");
-  free.disabled = !m.count || diskScan.freeing;
-  foot.appendChild(free);
 }
 
-function resSectionEl(res, sec) {
+/// One section: a tick box for all of its tickable rows, then the rows,
+/// each with its share of the biggest spot and when it was last used. A
+/// shift-click ticks or unticks every row between it and the last one ticked.
+function resSectionEl(res, sec, order) {
   const box = document.createElement("div");
-  box.className = "res-section";
-  const head = document.createElement("div");
+  box.className = `res-section k-${sec.kind}`;
+  const head = document.createElement("label");
   head.className = "res-section-head";
-  head.innerHTML = `<b>${escapeHtml(sec.title)}</b><span class="res-dim">${escapeHtml(sec.hint)}</span>`;
+  const all = document.createElement("input");
+  all.type = "checkbox";
+  all.checked = sec.pick === "all";
+  all.indeterminate = sec.pick === "some";
+  all.disabled = !sec.ids.length;
+  all.title = sec.pick === "all" ? "Untick every row of this section" : "Tick every row of this section that can be freed";
+  all.onchange = () => resDiskPick(res, spaceToggle(diskScan.picked, sec.ids));
+  const title = document.createElement("span");
+  title.className = "res-section-title";
+  title.innerHTML =
+    `<i class="k-${sec.kind}"></i><b>${escapeHtml(sec.title)}</b><span class="res-num">${escapeHtml(sec.total)}</span>` +
+    `<span class="res-dim">${escapeHtml(sec.hint)}</span>`;
+  head.append(all, title);
   const list = document.createElement("div");
   list.className = "dialog-list check-list res-list";
   for (const it of sec.items) {
     const row = document.createElement("label");
-    row.className = `dialog-list-row${it.removable ? "" : " disabled"}`;
+    row.className = `dialog-list-row${it.removable ? "" : " disabled"}${it.checked ? " picked" : ""}`;
     const cb = document.createElement("input");
     cb.type = "checkbox";
     cb.checked = it.checked;
     cb.disabled = !it.removable;
-    cb.onchange = () => {
-      if (cb.checked) diskScan.picked.add(it.id);
-      else diskScan.picked.delete(it.id);
-      paintResDisk(res);
+    cb.onclick = (e) => {
+      const next = e.shiftKey && diskScan.anchor
+        ? spaceRange(diskScan.picked, order, diskScan.anchor, it.id, cb.checked)
+        : spaceToggle(diskScan.picked, [it.id]);
+      diskScan.anchor = it.id;
+      resDiskPick(res, next);
     };
     const text = document.createElement("div");
     text.className = "dialog-list-text";
     text.innerHTML =
-      `<div class="dialog-list-label">${escapeHtml(it.label)}</div>` +
-      `<div class="dialog-list-detail">${escapeHtml(it.reason)}</div>`;
+      `<div class="dialog-list-label">${escapeHtml(it.label)}${it.stale ? ` <span class="res-stale" title="Nothing wrote here for a month">stale</span>` : ""}</div>` +
+      `<div class="dialog-list-detail">${escapeHtml([it.reason, it.age].filter(Boolean).join(" · "))}</div>`;
     const size = document.createElement("span");
-    size.className = "res-num";
+    size.className = "res-num res-bar";
+    size.style.setProperty("--share", `${it.share}%`);
     size.textContent = it.size;
     row.append(cb, text, size);
     list.appendChild(row);
@@ -24556,7 +24838,7 @@ $("ns-preset").addEventListener("change", () => {
   if (p && p.worktree === true) $("ns-worktree").checked = true;
 });
 
-$("resources-btn").onclick = () => openResources();
+$("resources-btn").onclick = (e) => openResources(e.target.closest(".res-pulse-scan") ? "disk" : "memory");
 resWatch((live) => {
   paintResPulse(live);
   if (state.detailsFor) paintDetailsResources();

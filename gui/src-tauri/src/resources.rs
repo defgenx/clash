@@ -5,10 +5,11 @@
 //! disk space*.
 
 use clash::application::{disk_space::Spot, resources as pure};
+use clash::infrastructure::connections::RunControl;
 use clash::infrastructure::{disk_space, resources};
 use serde::Serialize;
 use std::collections::HashMap;
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use tauri::{Emitter, State};
 
@@ -65,6 +66,8 @@ pub(crate) async fn resources_stop_process(
 pub(crate) struct SpaceScan {
     root: String,
     spots: Vec<Spot>,
+    /// The disk the workspace is on, measured after the scan.
+    volume: Option<disk_space::Volume>,
 }
 
 #[derive(Clone, Serialize)]
@@ -74,9 +77,13 @@ struct ScanEvent {
     step: disk_space::ScanStep,
 }
 
+/// The scan running now, by its token: one at a time, as the dialog runs them.
+static SCAN: Mutex<Option<(u64, Arc<RunControl>)>> = Mutex::new(None);
+
 /// What clash can free: build output in the workspace, caches, Docker. Each
 /// step is announced as a `disk-scan` event under `token`, a stage's first
-/// and last always, the ones between at most every 100 ms.
+/// and last always, the ones between at most every 100 ms. Paused, resumed
+/// and stopped by `disk_space_scan_control`; a stopped scan answers `stopped`.
 #[tauri::command]
 pub(crate) async fn disk_space_scan(
     app: tauri::AppHandle,
@@ -86,7 +93,11 @@ pub(crate) async fn disk_space_scan(
 ) -> Result<SpaceScan, String> {
     let root = cleanup_root(&state, root)?;
     let sessions = running_session_cwds(&state);
-    try_blocking(move || {
+    let ctl = Arc::new(RunControl::default());
+    if let Some((_, old)) = SCAN.lock().unwrap().replace((token, ctl.clone())) {
+        old.stop();
+    }
+    let out = try_blocking(move || {
         let last = Mutex::new(None::<(&'static str, Instant)>);
         let progress = |step: disk_space::ScanStep| {
             let mut last = last.lock().unwrap();
@@ -100,11 +111,34 @@ pub(crate) async fn disk_space_scan(
             }
         };
         Ok(SpaceScan {
-            spots: disk_space::scan(&root, sessions, &progress),
+            spots: disk_space::scan(&root, sessions, &progress, &ctl)?,
+            volume: disk_space::volume(&root),
             root: root.to_string_lossy().into_owned(),
         })
     })
-    .await
+    .await;
+    let mut held = SCAN.lock().unwrap();
+    if held.as_ref().is_some_and(|(t, _)| *t == token) {
+        *held = None;
+    }
+    out
+}
+
+/// Pause, resume or stop the scan `token` names (`pause` | `resume` | `stop`).
+/// A scan already over is no error: there is nothing left to control.
+#[tauri::command]
+pub(crate) fn disk_space_scan_control(token: u64, action: String) -> Result<(), String> {
+    let held = SCAN.lock().unwrap();
+    let Some((_, ctl)) = held.as_ref().filter(|(t, _)| *t == token) else {
+        return Ok(());
+    };
+    match action.as_str() {
+        "pause" => ctl.pause(true),
+        "resume" => ctl.pause(false),
+        "stop" => ctl.stop(),
+        other => return Err(format!("unknown scan action: {other}")),
+    }
+    Ok(())
 }
 
 /// Free the picked spots, each re-checked first.

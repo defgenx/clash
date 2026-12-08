@@ -456,7 +456,13 @@ async fn run_resources(json: bool) -> Result<()> {
 fn run_space(root: Option<std::path::PathBuf>, json: bool) -> Result<()> {
     let cfg = infrastructure::config::ConfigHandle::load().get();
     let root = cleanup_root(&cfg, root)?;
-    let spots = infrastructure::disk_space::scan(&root, Vec::new(), &|_| {});
+    let spots = infrastructure::disk_space::scan(
+        &root,
+        Vec::new(),
+        &|_| {},
+        &infrastructure::connections::RunControl::default(),
+    )
+    .map_err(|e| color_eyre::eyre::eyre!(e))?;
     if json {
         println!("{}", serde_json::to_string_pretty(&spots)?);
     } else {

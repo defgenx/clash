@@ -206,7 +206,7 @@ test("the disk scan shows each stage as it runs, with its count and the time spe
 
 test("every stage the scan reports has a row", () => {
   const rust = require("node:fs").readFileSync(require("node:path").join(__dirname, "../../src/infrastructure/disk_space.rs"), "utf8");
-  const stages = new Set([...rust.matchAll(/step\(progress, "(\w+)"/g), ...rust.matchAll(/, "(\w+)", progress\)/g)].map((m) => m[1]));
+  const stages = new Set([...rust.matchAll(/step\(progress, "(\w+)"/g), ...rust.matchAll(/, "(\w+)", progress, ctl\)/g)].map((m) => m[1]));
   assert.ok(stages.has("repos") && stages.has("builds"));
   assert.deepEqual([...stages].sort(), R.SCAN_STAGES.map((s) => s.key).sort());
 });
@@ -229,4 +229,112 @@ test("the disk scan outlives the dialog: closing it neither stops nor forgets th
   assert.match(body("resShowTab"), /!diskScan\.scanning && \(!diskScan\.scan \|\| diskScan\.error\)/);
   // A scan that ends with the tab closed says so.
   assert.match(body("resScanDisk"), /flashToast\(/);
+});
+
+const DAY = 86400000;
+const NOW = Date.UTC(2026, 11, 8);
+
+test("the shown list carries each row's share, age and staleness, and each section's pick", () => {
+  const spots = [
+    spot("build:target:/w/a", "build", 4 * GB, { label: "a/target", touched: NOW - 60 * DAY }),
+    spot("build:target:/w/b", "build", 2 * GB, { label: "b/target", touched: NOW - 2 * DAY }),
+    spot("build:node_modules:/w/c", "build", GB, { label: "c/node_modules", removable: false }),
+    spot("cache:go", "cache", GB),
+  ];
+  const v = R.spaceView(spots, new Set(["build:target:/w/a"]), { now: NOW });
+  const build = v.sections[0];
+  assert.equal(build.pick, "some");
+  assert.deepEqual(build.ids, ["build:target:/w/a", "build:target:/w/b"], "only tickable rows");
+  assert.equal(build.items[0].share, 100);
+  assert.equal(build.items[1].share, 50);
+  assert.equal(build.items[0].stale, true);
+  assert.equal(build.items[1].stale, false);
+  assert.match(build.items[0].age, /^built 2 mo ago$/);
+  assert.equal(v.sections[1].items[0].age, "", "no date, no age");
+  const f = R.spaceView(spots, new Set(), { now: NOW, query: "TARGET" });
+  assert.deepEqual(f.sections.map((s) => s.items.length), [2]);
+  assert.equal(f.hidden, 2);
+  assert.equal(R.spaceView(spots, new Set(), { query: "zzz" }).empty, "Nothing matches “zzz”.");
+});
+
+test("quick picks cover everything, the stale, the biggest and each build folder kind, without repeats", () => {
+  const spots = [
+    ...[1, 2, 3, 4, 5, 6].map((n) => spot(`build:target:/w/r${n}`, "build", n * GB, { label: `r${n}/target`, touched: NOW - (n > 4 ? 90 : 1) * DAY })),
+    spot("build:node_modules:/w/r1", "build", GB, { label: "r1/node_modules" }),
+    spot("cache:go", "cache", 0),
+    spot("docker:images", "docker", GB, { removable: false }),
+  ];
+  const picks = R.spaceQuickPicks(spots, new Set(), NOW);
+  assert.deepEqual(picks.map((p) => p.key), ["all", "stale", "biggest", "dir:target"]);
+  assert.equal(picks[0].ids.length, 7, "nothing empty, nothing kept");
+  assert.deepEqual(picks[1].ids, ["build:target:/w/r5", "build:target:/w/r6"]);
+  assert.equal(picks[1].amount, "11.0 GB");
+  assert.equal(picks[2].ids[0], "build:target:/w/r6");
+  const on = R.spaceQuickPicks(spots, new Set(picks[1].ids), NOW);
+  assert.equal(on.find((p) => p.key === "stale").on, true);
+  // Two targets: the biggest five and every target are both everything, so neither is offered again.
+  assert.deepEqual(R.spaceQuickPicks(spots.slice(0, 2), new Set(), NOW).map((p) => p.key), ["all"]);
+});
+
+test("a toggle adds what is missing or takes all out; a range follows the list's order", () => {
+  const picked = new Set(["a"]);
+  assert.deepEqual([...R.spaceToggle(picked, ["a", "b"])], ["a", "b"]);
+  assert.deepEqual([...R.spaceToggle(new Set(["a", "b", "c"]), ["a", "b"])], ["c"]);
+  assert.deepEqual([...picked], ["a"], "never mutated");
+  const order = ["a", "b", "c", "d", "e"];
+  assert.deepEqual([...R.spaceRange(new Set(), order, "d", "b", true)].sort(), ["b", "c", "d"]);
+  assert.deepEqual([...R.spaceRange(new Set(order), order, "a", "c", false)], ["d", "e"]);
+  assert.deepEqual([...R.spaceRange(new Set(["x"]), order, "zz", "c", true)], ["x"], "an unknown anchor changes nothing");
+});
+
+test("the disk bar splits what is used, what clash can free (picked solid) and what is free", () => {
+  const spots = [spot("build:t", "build", 100 * GB), spot("cache:go", "cache", 50 * GB, { upTo: true }), spot("w", "worktree", 10 * GB, { removable: false })];
+  const vol = R.spaceVolume({ total: 1000 * GB, free: 50 * GB }, spots, new Set(["build:t"]));
+  assert.equal(vol.line, "950.0 GB used of 1000.0 GB");
+  assert.deepEqual(vol.segments.map((s) => [s.kind, s.pct, s.pickedPct]), [["build", 10, 10], ["cache", 5, 0]]);
+  assert.equal(vol.otherPct, 80);
+  assert.equal(vol.freePct, 5);
+  assert.equal(vol.tone, "hot");
+  assert.equal(vol.after, "150.0 GB");
+  assert.equal(vol.gain, "100.0 GB");
+  assert.equal(R.spaceVolume({ total: 1000 * GB, free: 500 * GB }, spots, new Set()).after, null);
+  assert.equal(R.spaceVolume(null, spots, new Set()), null);
+  // What clash can free never exceeds what is used.
+  const full = R.spaceVolume({ total: 120 * GB, free: 100 * GB }, spots, new Set());
+  assert.equal(full.segments.reduce((n, s) => n + s.pct, 0) + full.otherPct + full.freePct, 100);
+});
+
+test("the insights say where the space is, in at most three sentences", () => {
+  const spots = [
+    spot("a", "build", 40 * GB, { label: "a/target", touched: NOW - 90 * DAY }),
+    spot("b", "build", 30 * GB, { label: "b/target" }),
+    spot("c", "build", 2 * GB, { label: "c/node_modules" }),
+    spot("d", "cache", GB, { label: "Go" }),
+    spot("e", "cache", GB, { label: "npm" }),
+  ];
+  const tips = R.spaceInsights(spots, NOW);
+  assert.equal(tips.length, 3);
+  assert.match(tips[0], /^1 spot nothing touched in 30\+ days hold 40\.0 GB/);
+  assert.match(tips[1], /The 3 biggest — a\/target, b\/target, c\/node_modules — are 97%/);
+  assert.equal(tips[2], "target folders alone are 70.0 GB.");
+  assert.deepEqual(R.spaceInsights([], NOW), []);
+});
+
+test("a paused scan's clock stands still", () => {
+  assert.equal(R.scanElapsedMs({ started: 1000, pausedMs: 2000 }, 10_000), 7000);
+  assert.equal(R.scanElapsedMs({ started: 1000, pausedMs: 0, pausedAt: 4000 }, 10_000), 3000);
+  assert.equal(R.scanElapsedMs({}, 10_000), 0);
+  assert.equal(R.scanProgress({}, { paused: true }).title, "Paused");
+});
+
+test("the scan can be paused, stopped and sent to the background from the tab", () => {
+  const app = require("node:fs").readFileSync(require("node:path").join(__dirname, "../dist/app.js"), "utf8");
+  const rust = require("node:fs").readFileSync(require("node:path").join(__dirname, "../src-tauri/src/resources.rs"), "utf8");
+  for (const action of ["pause", "resume", "stop"]) {
+    assert.match(app, new RegExp(`resScanControl\\("${action}"\\)`), action);
+    assert.match(rust, new RegExp(`"${action}" =>`), `the backend knows ${action}`);
+  }
+  assert.match(app, /resScanBackground\(\)/);
+  // A stopped scan is no error: the last list stays.
+  assert.match(app, /String\(e\) === "stopped"/);
 });

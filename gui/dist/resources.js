@@ -232,6 +232,161 @@
     };
   }
 
+  const DAY = 86400000;
+  /// Build output or a cache nobody wrote to for this long is "stale".
+  const STALE_DAYS = 30;
+  const words = () => (typeof module !== "undefined" && module.exports ? require("./status-info.js") : window);
+
+  const isStale = (x, now) => x.touched != null && now - x.touched > STALE_DAYS * DAY;
+  const most = (xs) => xs.reduce((n, x) => n + (x.bytes || 0), 0);
+  /// The folder kind of a build spot: `target`, `node_modules`.
+  const folderOf = (x) => String(x.label || "").split("/").pop();
+
+  /// The Disk space list as shown: `spaceModel` plus, per row, its share of
+  /// the biggest spot, its age and whether it is stale; per section, which of
+  /// its tickable rows are picked (`all` | `some` | `none`) and their ids.
+  /// `query` keeps the rows whose label, path or reason holds it.
+  function spaceView(spots, picked, { now = Date.now(), query = "" } = {}) {
+    const q = query.trim().toLowerCase();
+    const shown = q ? spots.filter((x) => [x.label, x.path, x.reason].some((t) => String(t || "").toLowerCase().includes(q))) : spots;
+    const base = spaceModel(shown, picked);
+    const top = Math.max(1, ...spots.map((x) => x.bytes || 0));
+    const sections = base.sections.map((sec) => {
+      const ids = sec.items.filter((x) => x.removable).map((x) => x.id);
+      const on = ids.filter((id) => picked.has(id)).length;
+      const kind = spots.filter((x) => x.kind === sec.kind && x.removable);
+      return {
+        ...sec,
+        ids,
+        pick: !ids.length || !on ? "none" : on === ids.length ? "all" : "some",
+        total: spaceAmount(kind),
+        items: sec.items.map((x) => ({
+          ...x,
+          share: Math.round(((x.bytes || 0) / top) * 1000) / 10,
+          stale: isStale(x, now),
+          age: x.touched != null ? `${x.kind === "build" ? "built" : "used"} ${words().agoWords(x.touched, now)}` : "",
+        })),
+      };
+    });
+    const empty = base.empty && q ? `Nothing matches “${query.trim()}”.` : base.empty;
+    return { ...spaceModel(spots, picked), sections, empty, hidden: spots.length - shown.length };
+  }
+
+  /// One-click picks over the tickable spots, each with what it frees and
+  /// whether it is fully picked already: everything, the stale ones, the
+  /// biggest few, and each kind of build folder found in several
+  /// repositories. A pick that would pick the same as an earlier one is left
+  /// out.
+  function spaceQuickPicks(spots, picked, now = Date.now()) {
+    const free = spots.filter((x) => x.removable && (x.bytes || 0) > 0);
+    const out = [];
+    const seen = new Set();
+    const add = (key, label, xs, hint) => {
+      const ids = xs.map((x) => x.id);
+      const sig = [...ids].sort().join("\n");
+      if (!ids.length || seen.has(sig)) return;
+      seen.add(sig);
+      out.push({ key, label, hint, ids, amount: spaceAmount(xs), on: ids.every((id) => picked.has(id)) });
+    };
+    add("all", "Everything safe", free, "Every spot clash may free");
+    add("stale", `Untouched ${STALE_DAYS}+ days`, free.filter((x) => isStale(x, now)), "Projects and caches nothing wrote to for a month");
+    add("biggest", "The 5 biggest", [...free].sort((a, b) => (b.bytes || 0) - (a.bytes || 0)).slice(0, 5), "Where most of the space is");
+    const folders = new Map();
+    for (const x of free.filter((x) => x.kind === "build")) folders.set(folderOf(x), [...(folders.get(folderOf(x)) || []), x]);
+    [...folders]
+      .filter(([, xs]) => xs.length > 1)
+      .sort((a, b) => most(b[1]) - most(a[1]))
+      .forEach(([name, xs]) => add(`dir:${name}`, `Every ${name} (${xs.length})`, xs, `${name} in ${xs.length} repositories`));
+    return out;
+  }
+
+  /// `ids` added to the pick, or taken out when all of them are in it.
+  function spaceToggle(picked, ids) {
+    const next = new Set(picked);
+    const all = ids.length && ids.every((id) => next.has(id));
+    for (const id of ids) all ? next.delete(id) : next.add(id);
+    return next;
+  }
+
+  /// A shift-click: every id of `order` between `from` and `to` (inclusive),
+  /// set to `on`.
+  function spaceRange(picked, order, from, to, on) {
+    const [a, b] = [order.indexOf(from), order.indexOf(to)].sort((x, y) => x - y);
+    if (a < 0) return new Set(picked);
+    const next = new Set(picked);
+    for (const id of order.slice(a, b + 1)) on ? next.add(id) : next.delete(id);
+    return next;
+  }
+
+  /// The disk the workspace is on as a bar: what is used by everything else,
+  /// what clash can free per kind (and how much of it is picked), what is
+  /// free; and the free space once the pick is freed. Null without a volume.
+  function spaceVolume(volume, spots, picked) {
+    if (!volume || !volume.total) return null;
+    const { total, free } = volume;
+    const used = Math.max(0, total - free);
+    const pct = (b) => Math.round((b / total) * 1000) / 10;
+    let room = used;
+    const segments = SECTIONS.map((s) => {
+      const xs = spots.filter((x) => x.kind === s.kind && x.removable);
+      const bytes = Math.min(room, most(xs));
+      room -= bytes;
+      const on = Math.min(bytes, most(xs.filter((x) => picked.has(x.id))));
+      return { kind: s.kind, title: s.title, pct: pct(bytes), pickedPct: pct(on), size: resSize(bytes) };
+    }).filter((s) => s.pct > 0);
+    const chosen = spots.filter((x) => x.removable && picked.has(x.id));
+    const sure = chosen.filter((x) => !x.upTo).reduce((n, x) => n + (x.bytes || 0), 0);
+    const freePct = pct(free);
+    return {
+      line: `${resSize(used)} used of ${resSize(total)}`,
+      free: resSize(free),
+      freePct,
+      otherPct: pct(room),
+      segments,
+      tone: freePct < 10 ? "hot" : freePct < 20 ? "busy" : "",
+      after: chosen.length ? resSize(free + (sure || most(chosen))) : null,
+      gain: chosen.length ? spaceAmount(chosen) : null,
+      afterPct: chosen.length ? pct(free + (sure || most(chosen))) : null,
+    };
+  }
+
+  /// What clash can free as one bar, by kind: each kind's share of it and
+  /// how much of that kind is picked.
+  function spaceBreakdown(spots, picked) {
+    const free = spots.filter((x) => x.removable);
+    const all = most(free);
+    if (!all) return [];
+    const pct = (b) => Math.round((b / all) * 1000) / 10;
+    return SECTIONS.map((s) => {
+      const xs = free.filter((x) => x.kind === s.kind);
+      return { kind: s.kind, title: s.title, pct: pct(most(xs)), pickedPct: pct(most(xs.filter((x) => picked.has(x.id)))), size: resSize(most(xs)) };
+    }).filter((s) => s.pct > 0);
+  }
+
+  /// At most three sentences on where the space is, for the top of the list.
+  function spaceInsights(spots, now = Date.now()) {
+    const free = spots.filter((x) => x.removable && (x.bytes || 0) > 0);
+    const all = most(free);
+    if (!all) return [];
+    const out = [];
+    const stale = free.filter((x) => isStale(x, now));
+    if (stale.length) out.push(`${stale.length} ${stale.length === 1 ? "spot" : "spots"} nothing touched in ${STALE_DAYS}+ days hold ${resSize(most(stale))}: projects you are not working on.`);
+    const top = [...free].sort((a, b) => (b.bytes || 0) - (a.bytes || 0)).slice(0, 3);
+    const share = Math.round((most(top) / all) * 100);
+    if (free.length > 4 && share >= 50) out.push(`The ${top.length} biggest — ${top.map((x) => x.label).join(", ")} — are ${share}% of what can be freed.`);
+    const dirs = new Map();
+    for (const x of free.filter((x) => x.kind === "build")) dirs.set(folderOf(x), (dirs.get(folderOf(x)) || 0) + (x.bytes || 0));
+    const [dir, bytes] = [...dirs].sort((a, b) => b[1] - a[1])[0] || [];
+    if (dir && bytes / all >= 0.3 && dirs.size > 1) out.push(`${dir} folders alone are ${resSize(bytes)}.`);
+    return out.slice(0, 3);
+  }
+
+  /// Time the scan has been running, its pauses left out.
+  function scanElapsedMs({ started = 0, pausedMs = 0, pausedAt = 0 } = {}, now = Date.now()) {
+    if (!started) return 0;
+    return Math.max(0, now - started - pausedMs - (pausedAt ? now - pausedAt : 0));
+  }
+
   /// The picked ids split by who frees them: worktree paths for
   /// `worktree_cleanup_run`, the rest for `disk_space_run`.
   function spaceSplit(ids) {
@@ -275,8 +430,8 @@
   /// (`done`, `running` or `waiting`, with a detail and a percentage when the
   /// size is known), the worktree check, and the time spent. `steps` is the
   /// latest `disk-scan` event per stage; `worktrees` is true once that check
-  /// answered.
-  function scanProgress(steps, { worktrees = false, elapsedMs = 0 } = {}) {
+  /// answered; `paused` names the scan paused.
+  function scanProgress(steps, { worktrees = false, elapsedMs = 0, paused = false } = {}) {
     const at = SCAN_STAGES.reduce((n, s, i) => (steps[s.key] ? i : n), 0);
     const rows = SCAN_STAGES.map((s, i) => {
       const st = steps[s.key];
@@ -302,7 +457,12 @@
       pct: worktrees ? 100 : null,
     });
     const secs = Math.floor(elapsedMs / 1000);
-    return { rows, elapsed: secs < 60 ? `${secs} s` : `${Math.floor(secs / 60)} min ${secs % 60} s` };
+    return {
+      rows,
+      paused,
+      title: paused ? "Paused" : "Measuring what can be freed…",
+      elapsed: secs < 60 ? `${secs} s` : `${Math.floor(secs / 60)} min ${secs % 60} s`,
+    };
   }
 
   const api = {
@@ -323,6 +483,15 @@
     resourceRowLine,
     worktreeSpots,
     spaceModel,
+    spaceView,
+    spaceQuickPicks,
+    spaceToggle,
+    spaceRange,
+    spaceVolume,
+    spaceBreakdown,
+    spaceInsights,
+    scanElapsedMs,
+    STALE_DAYS,
     spaceSplit,
     spaceReport,
   };

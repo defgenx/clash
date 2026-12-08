@@ -8,6 +8,7 @@ use std::hash::{Hash, Hasher};
 use std::io::Read;
 use std::path::Path;
 use std::process::{Command, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
@@ -32,20 +33,67 @@ pub struct Ran {
     pub stderr: String,
 }
 
-/// Run `cmd` to its end, or kill and reap it past `timeout`. Both pipes are
-/// read while it runs, so a long answer cannot stall it.
-fn kill_group(child: &mut std::process::Child) {
-    if let Ok(pid) = i32::try_from(child.id()) {
-        let _ = nix::sys::signal::killpg(
-            nix::unistd::Pid::from_raw(pid),
-            nix::sys::signal::Signal::SIGKILL,
-        );
+/// What [`run_controlled`] answers for a run stopped through its control.
+pub const STOPPED: &str = "stopped";
+
+/// Pause and stop for a long job, set from another thread.
+#[derive(Debug, Default)]
+pub struct RunControl {
+    stop: AtomicBool,
+    pause: AtomicBool,
+}
+
+impl RunControl {
+    pub fn stop(&self) {
+        self.stop.store(true, Ordering::Relaxed);
     }
+
+    pub fn pause(&self, on: bool) {
+        self.pause.store(on, Ordering::Relaxed);
+    }
+
+    pub fn stopped(&self) -> bool {
+        self.stop.load(Ordering::Relaxed)
+    }
+
+    pub fn paused(&self) -> bool {
+        self.pause.load(Ordering::Relaxed)
+    }
+
+    /// Wait while paused; false once stopped.
+    pub fn proceed(&self) -> bool {
+        while self.paused() && !self.stopped() {
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        !self.stopped()
+    }
+}
+
+fn signal_group(child: &std::process::Child, signal: nix::sys::signal::Signal) {
+    if let Ok(pid) = i32::try_from(child.id()) {
+        let _ = nix::sys::signal::killpg(nix::unistd::Pid::from_raw(pid), signal);
+    }
+}
+
+fn kill_group(child: &mut std::process::Child) {
+    signal_group(child, nix::sys::signal::Signal::SIGKILL);
     let _ = child.kill();
     let _ = child.wait();
 }
 
-pub fn run_bounded(mut cmd: Command, timeout: Duration) -> Result<Ran, String> {
+/// Run `cmd` to its end, or kill and reap it past `timeout`. Both pipes are
+/// read while it runs, so a long answer cannot stall it.
+pub fn run_bounded(cmd: Command, timeout: Duration) -> Result<Ran, String> {
+    run_controlled(cmd, timeout, &RunControl::default())
+}
+
+/// [`run_bounded`] under `control`: a pause stops the process group (SIGSTOP)
+/// and its deadline until resumed, a stop kills it and answers [`STOPPED`].
+pub fn run_controlled(
+    mut cmd: Command,
+    timeout: Duration,
+    control: &RunControl,
+) -> Result<Ran, String> {
     let name = cmd.get_program().to_string_lossy().into_owned();
     // Its own process group, so a timeout also kills the children that hold its pipes.
     std::os::unix::process::CommandExt::process_group(&mut cmd, 0);
@@ -76,11 +124,30 @@ pub fn run_bounded(mut cmd: Command, timeout: Duration) -> Result<Ran, String> {
             .take()
             .map(|p| Box::new(p) as Box<dyn Read + Send>),
     );
-    let deadline = Instant::now() + timeout;
+    let mut deadline = Instant::now() + timeout;
+    let mut held: Option<Instant> = None;
     let status = loop {
+        if control.stopped() {
+            kill_group(&mut child);
+            break Err(STOPPED.to_string());
+        }
+        match (control.paused(), held) {
+            (true, None) => {
+                signal_group(&child, nix::sys::signal::Signal::SIGSTOP);
+                held = Some(Instant::now());
+            }
+            (false, Some(at)) => {
+                signal_group(&child, nix::sys::signal::Signal::SIGCONT);
+                deadline += at.elapsed();
+                held = None;
+            }
+            _ => {}
+        }
         match child.try_wait() {
             Ok(Some(status)) => break Ok(status),
-            Ok(None) if Instant::now() < deadline => std::thread::sleep(Duration::from_millis(50)),
+            Ok(None) if held.is_some() || Instant::now() < deadline => {
+                std::thread::sleep(Duration::from_millis(50))
+            }
             Ok(None) => {
                 kill_group(&mut child);
                 break Err(format!("{name} gave no answer in {} s", timeout.as_secs()));
@@ -486,6 +553,42 @@ mod tests {
             Duration::from_secs(1),
         );
         assert!(missing.err().unwrap().contains("not started"));
+    }
+
+    #[test]
+    fn a_controlled_process_pauses_without_timing_out_and_stops_at_once() {
+        // Paused past its deadline, then resumed: the paused time does not count.
+        let control = std::sync::Arc::new(RunControl::default());
+        control.pause(true);
+        let resume = {
+            let control = control.clone();
+            std::thread::spawn(move || {
+                std::thread::sleep(Duration::from_millis(600));
+                control.pause(false);
+            })
+        };
+        let mut cmd = Command::new("/bin/sh");
+        cmd.args(["-c", "sleep 0.2; echo done"]);
+        let ran = run_controlled(cmd, Duration::from_millis(500), &control).unwrap();
+        resume.join().unwrap();
+        assert_eq!(ran.stdout.trim(), "done");
+
+        let control = std::sync::Arc::new(RunControl::default());
+        let stop = {
+            let control = control.clone();
+            std::thread::spawn(move || {
+                std::thread::sleep(Duration::from_millis(200));
+                control.stop();
+            })
+        };
+        let mut slow = Command::new("/bin/sh");
+        slow.args(["-c", "sleep 30; true"]);
+        let started = Instant::now();
+        let err = run_controlled(slow, Duration::from_secs(60), &control).err();
+        stop.join().unwrap();
+        assert_eq!(err.as_deref(), Some(STOPPED));
+        assert!(started.elapsed() < Duration::from_secs(5));
+        assert!(!control.proceed(), "a stopped control never proceeds");
     }
 
     #[test]

@@ -100,8 +100,12 @@ pub fn bytes(path: &Path) -> Option<u64> {
         .stderr(Stdio::null())
         .output()
         .ok()?;
-    String::from_utf8_lossy(&out.stdout)
-        .split_whitespace()
+    du_bytes(&String::from_utf8_lossy(&out.stdout))
+}
+
+/// The bytes `du -sk` reports.
+pub fn du_bytes(out: &str) -> Option<u64> {
+    out.split_whitespace()
         .next()?
         .parse::<u64>()
         .ok()

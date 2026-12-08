@@ -2605,13 +2605,128 @@ button.sub-card.on { background: var(--bg-active); border-color: color-mix(in sr
 .res-acts { display: flex; gap: 4px; flex: none; opacity: 0; }
 .res-line:hover .res-acts, .res-acts:focus-within { opacity: 1; }
 .act-btn.res-act { height: 22px; padding: 0 8px; font-size: 11.5px; }
-.res-disk-head { display: flex; align-items: baseline; gap: 12px; font-size: 13px; font-weight: 600; margin-bottom: 10px; }
-.res-disk-head .res-dim { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 400; }
+/* Disk space (paintResDisk): the disk as one bar, the picks, the sections.
+   One colour per kind, shared by the bar, its legend and the section heads. */
+.k-worktree { --kind: var(--purple); }
+.k-build { --kind: var(--blue); }
+.k-cache { --kind: var(--green); }
+.k-docker { --kind: var(--st-waiting); }
+.res-vol {
+  --tone: var(--accent);
+  padding: 12px 14px;
+  margin-bottom: 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--r-md);
+  background: color-mix(in srgb, var(--fg) 3%, transparent);
+}
+.res-vol.busy { --tone: var(--st-waiting); }
+.res-vol.hot { --tone: var(--red); border-color: color-mix(in srgb, var(--red) 45%, var(--border)); }
+.res-vol-top { display: flex; align-items: center; gap: 12px; margin-bottom: 4px; }
+.res-vol-big { display: flex; align-items: baseline; gap: 7px; flex: none; }
+.res-vol-big b { font-size: 22px; font-weight: 700; letter-spacing: -0.01em; font-variant-numeric: tabular-nums; }
+.res-vol-big span { font-size: 12.5px; color: var(--fg-dim); }
+.res-vol-top .res-dim { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.res-vol-row { display: flex; align-items: center; gap: 10px; margin-top: 7px; }
+.res-vol-name { flex: none; width: 92px; font-size: 11.5px; color: var(--fg-dim); }
+.res-vol-bar { display: flex; flex: 1; height: 12px; border-radius: 6px; overflow: hidden; background: var(--bg-hover); }
+.res-vol-bar > span { position: relative; flex: none; min-width: 0; height: 100%; transition: width 0.3s; }
+.res-vol-bar > span + span { box-shadow: inset 1px 0 0 var(--bg-raised); }
+.res-vol-bar .other { background: color-mix(in srgb, var(--fg-dim) 38%, transparent); }
+/* What clash can free, striped; the picked part of it solid. */
+.res-vol-bar .seg {
+  background: repeating-linear-gradient(135deg, color-mix(in srgb, var(--kind) 45%, transparent) 0 4px, color-mix(in srgb, var(--kind) 22%, transparent) 4px 8px);
+}
+.res-vol-bar .seg > i { position: absolute; inset: 0 auto 0 0; background: var(--kind); transition: width 0.3s; }
+.res-vol-bar .free { flex: 1; background: transparent; }
+.res-vol-legend { display: flex; flex-wrap: wrap; gap: 4px 16px; margin: 8px 0 0 102px; font-size: 11.5px; color: var(--fg-dim); }
+.res-vol-legend b { color: var(--fg); font-weight: 600; font-variant-numeric: tabular-nums; }
+.res-vol-legend i { display: inline-block; width: 8px; height: 8px; margin-right: 5px; border-radius: 2px; background: var(--kind); vertical-align: 0; }
+.res-vol-legend .res-dim { margin-left: auto; }
+.res-vol-after { margin: 9px 0 0 102px; font-size: 12.5px; }
+.res-vol-after b { color: var(--tone); font-variant-numeric: tabular-nums; }
+.res-insights { margin: 0 0 12px; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 3px; font-size: 12px; color: var(--fg-dim); }
+.res-insights li { position: relative; padding-left: 14px; }
+.res-insights li::before { content: "›"; position: absolute; left: 3px; color: var(--accent); font-weight: 700; }
+.res-disk-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 12px; position: sticky; top: -12px; z-index: 1; padding: 8px 0; background: var(--bg-raised); }
+.res-disk-search {
+  flex: 0 1 220px;
+  height: 26px;
+  padding: 0 9px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--bg);
+  color: var(--fg);
+  font: inherit;
+  font-size: 12px;
+}
+.res-disk-search:focus { outline: none; border-color: var(--accent); }
+.res-picks { display: flex; flex-wrap: wrap; gap: 6px; flex: 1; min-width: 0; }
+.res-pick {
+  height: 26px;
+  padding: 0 10px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: transparent;
+  color: var(--fg);
+  font: inherit;
+  font-size: 11.5px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.res-pick span { color: var(--fg-dim); font-variant-numeric: tabular-nums; margin-left: 3px; }
+.res-pick:hover { background: var(--bg-hover); border-color: color-mix(in srgb, var(--accent) 50%, var(--border)); }
+.res-pick.on { background: color-mix(in srgb, var(--accent) 14%, transparent); border-color: var(--accent); }
+.res-pick.on span { color: var(--fg); }
+.res-pick.clear { color: var(--fg-dim); border-style: dashed; }
+.res-pick:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 .res-section { margin-bottom: 14px; }
-.res-section-head { display: flex; align-items: baseline; gap: 10px; font-size: 12.5px; }
+.res-section-head { display: flex; align-items: center; gap: 9px; font-size: 12.5px; cursor: pointer; padding: 0 10px; }
+.res-section-title { display: flex; align-items: baseline; gap: 8px; min-width: 0; flex: 1; }
+.res-section-title i { width: 8px; height: 8px; border-radius: 2px; background: var(--kind); flex: none; align-self: center; }
+.res-section-title .res-num { width: auto; color: var(--fg-dim); }
+.res-section-title .res-dim { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.res-list .dialog-list-row.picked { background: color-mix(in srgb, var(--accent) 7%, transparent); }
+/* Each row's share of the biggest spot: a thin gauge under its size. */
+.res-list .res-num.res-bar { padding-bottom: 5px; }
+.res-list .res-num.res-bar::after { top: auto; bottom: 0; height: 3px; transform: none; border-radius: 2px; background: color-mix(in srgb, var(--kind) 70%, transparent); }
+.res-stale {
+  display: inline-block;
+  margin-left: 6px;
+  padding: 0 6px;
+  border-radius: 999px;
+  font-size: 10px;
+  line-height: 16px;
+  color: var(--st-waiting);
+  background: color-mix(in srgb, var(--st-waiting) 14%, transparent);
+  vertical-align: 1px;
+}
+.res-foot { align-items: center; }
+.res-foot button { display: inline-flex; align-items: center; gap: 6px; }
+.res-foot .res-foot-left { margin-right: auto; }
+/* Paused: the spinners and sweeps stand still. */
+.res-scan.paused .res-scan-row.running { border-color: color-mix(in srgb, var(--st-waiting) 45%, var(--border)); background: color-mix(in srgb, var(--st-waiting) 6%, transparent); }
+.res-scan.paused .res-scan-row.running .res-scan-mark::before,
+.res-scan.paused .res-scan-bar > span { animation-play-state: paused; }
+.res-scan-paused { display: inline-flex; color: var(--st-waiting); }
+.res-spin.small { width: 9px; height: 9px; border-width: 1.5px; }
+/* The topbar pulse's badge while a disk scan runs with the dialog closed. */
+.res-pulse-scan {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin-left: 2px;
+  padding: 0 6px;
+  height: 16px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--accent) 16%, transparent);
+  color: var(--accent);
+}
+.res-pulse-scan i { font-style: normal; font-size: 9.5px; letter-spacing: 0.04em; }
+.res-pulse-scan.paused { color: var(--st-waiting); background: color-mix(in srgb, var(--st-waiting) 16%, transparent); }
+.res-pulse-scan:hover { background: color-mix(in srgb, var(--accent) 28%, transparent); }
 .dialog-list.res-list { max-height: none; margin-top: 6px; }
 .res-list .dialog-list-text { flex: 1; }
-.res-list .res-num { align-self: center; width: auto; min-width: 72px; white-space: nowrap; }
+.res-list .res-num { align-self: center; width: auto; min-width: 96px; white-space: nowrap; }
 .dialog-list-row + .dialog-list-row { border-top: 1px solid var(--border); }
 .dialog-list-label { font-size: 13px; }
 .dialog-list-detail {

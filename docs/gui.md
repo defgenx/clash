@@ -787,18 +787,58 @@ measured, the package caches, Docker and the worktree check. Each step is
 ticked when it is done and shows a bar while its size is known. The backend
 reports the steps as `disk-scan` events, at most every 100 ms per step.
 
-The scan runs in the background: closing the dialog does not stop it, and
-reopening the tab shows its progress, or its list once it is done, with when
-it was measured. A scan that finishes while the tab is closed says so in a
-toast, with what can be freed. *Measure again* starts a fresh one, and a scan
-that failed is tried again when the tab is reopened.
+The scan runs in the background. Its footer offers:
 
-Removable spots can be ticked, and the footer says what the ticked ones free.
-A spot a running session is working in is listed with its reason and can't
-be ticked. A cleaner that frees only part of what it holds (pnpm's store
-prune, Homebrew, Docker images) shows *up to* its size. **Free** asks first,
-checks each spot again, then reports what it freed and what it could not.
-With no workspace folder set, the tab asks for one.
+- **Run in background** closes the dialog and leaves the scan running; a small
+  *disk* badge on the topbar's resources pulse shows it, and a click on the
+  badge opens the tab again.
+- **Pause** freezes the scan where it is, the folder being measured included
+  (its `du` is stopped with SIGSTOP), and stops its clock; **Resume** goes on.
+- **Stop** ends it. The last full list stays, marked with when it was measured;
+  with none, the tab offers *Measure again*.
+
+Closing the dialog never stops a scan. A scan that finishes while the tab is
+closed says so in a toast, with what can be freed, and a scan that failed is
+tried again when the tab is reopened.
+
+The list opens on the disk itself:
+
+- the total that can be freed, the folder measured and when;
+- **This disk**, to scale: what everything else uses, what clash can free (by
+  kind, striped, the picked part solid) and what is free;
+- **Can be freed**, the same by kind at full width, so it reads on a full disk;
+- what freeing the pick gives back, and the free space after it. The box turns
+  amber under 20% free and red under 10%.
+
+Below it, up to three sentences on where the space is (spots nothing wrote to
+for 30 days, the share of the biggest few, a kind of build folder that
+dominates), then the picks. Each pick ticks its spots, or unticks them when all
+are ticked already, and says what it frees:
+
+- *Everything safe*: every spot that can be freed;
+- *Untouched 30+ days*: build output and caches nothing wrote to for a month
+  (each row says when it was last built or used, and such rows are marked
+  *stale*);
+- *The 5 biggest*;
+- *Every target*, *Every node_modules*…: one per kind of build folder found in
+  more than one repository.
+
+A pick that would tick the same spots as one before it is not offered. Each
+section's tick box ticks or unticks all of its rows, a shift-click ticks or
+unticks every row between it and the last one clicked, and the filter keeps the
+rows whose name, folder or reason matches. Each row's gauge is its share of the
+biggest spot.
+
+A spot a running session is working in is listed with its reason and can't be
+ticked. A cleaner that frees only part of what it holds (pnpm's store prune,
+Homebrew, Docker images) shows *up to* its size. **Free** asks first, checks
+each spot again, then reports what it freed and what it could not, and measures
+again. With no workspace folder set, the tab asks for one.
+
+The footer's left button is about doing this on a schedule. With a keeper that
+may clean (`mayClean`) it opens that keeper. Otherwise it is *Free this every
+week…*, which opens the keeper editor on the *Release disk space* preset (with
+keepers off, it opens that setting first).
 
 The same from a terminal:
 

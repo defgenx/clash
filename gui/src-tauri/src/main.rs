@@ -3973,6 +3973,7 @@ fn main() {
             resources::resources_snapshot,
             resources::resources_stop_process,
             resources::disk_space_scan,
+            resources::disk_space_scan_control,
             resources::disk_space_run,
             workflows::start_workflow_agent,
             workflows::approve_workflow_waves,
