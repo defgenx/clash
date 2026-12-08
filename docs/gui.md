@@ -579,6 +579,9 @@ for, how it stands, and the call that started it), both a page at a time
 (`keepers.page_size`). **Setup**: its **wiring** (what wakes it → the keeper
 → where its work goes, each wake with a switch and an edit button), the next
 24 hours as one lane per wake, and the workflow items it proposed.
+The page fills its tab; on a wide one (1500px and more) Activity puts the
+calls and started sessions in a column beside the run panel, and Setup puts
+the next 24 hours beside the proposed items.
 **Charter & notebook**: the two files side by side, edited in place, the charter saying whether it still follows the keeper's settings (*Rewrite from settings…* keeps what it replaces as `charter.before-rewrite.md`). A keeper with a webhook wake has **Copy address** / **Copy secret**
 / **Rotate**. The editor opens on one sentence saying what the keeper will do,
 kept current as you change it, and offers only values that work for the

@@ -6169,7 +6169,7 @@ button.keeper-pill.btn:hover { border-color: var(--accent); color: var(--accent)
 .keeper-pending { font-size: 11px; color: var(--accent); }
 
 /* A keeper's page */
-.keeper-page { display: flex; flex-direction: column; gap: 16px; max-width: 1100px; container: keeperpage / inline-size; }
+.keeper-page { display: flex; flex-direction: column; gap: 16px; container: keeperpage / inline-size; }
 .keeper-hero {
   display: flex;
   align-items: center;
@@ -6310,6 +6310,13 @@ button.keeper-tab.on { color: var(--fg); border-bottom-color: var(--accent); }
 .keeper-cols:has(> .hidden) { grid-template-columns: 1fr; }
 .keeper-cols { display: grid; grid-template-columns: minmax(300px, 1.5fr) minmax(280px, 1fr); gap: 16px; align-items: start; }
 @container keeperpage (max-width: 760px) { .keeper-cols { grid-template-columns: 1fr; } }
+.keeper-activity,
+.keeper-setup-more { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
+@container keeperpage (min-width: 1500px) {
+  .keeper-activity { display: grid; grid-template-columns: minmax(0, 1.7fr) minmax(400px, 1fr); align-items: start; }
+  .keeper-activity > .keeper-cols { grid-template-columns: 1fr; }
+  .keeper-setup-more { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); align-items: start; }
+}
 .keeper-feed,
 .keeper-files,
 .keeper-proposals { padding: 12px 14px; border: 1px solid var(--border); border-radius: var(--r-md); background: var(--bg-sidebar); min-width: 0; }

@@ -8564,20 +8564,25 @@ function renderKeeperTab(el, id) {
     el.appendChild(keeperWiringEl(view, card, settings, proposals));
     if (card.hasWebhook && settings.webhooks) el.appendChild(keeperHookRow(card, settings));
     if ((view.keeper.accepts || []).length) el.appendChild(keeperCliRow(card));
-    el.appendChild(keeperTimelineEl(view, now));
-    el.appendChild(keeperProposalsEl(view, proposals));
+    // Side by side on a wide page (style.css, `keeperpage` queries).
+    const more = keeperEl("div", "keeper-setup-more");
+    more.append(keeperTimelineEl(view, now), keeperProposalsEl(view, proposals));
+    el.appendChild(more);
   } else if (tab === "files") {
     el.appendChild(keeperFilesEl(card));
   } else {
+    // The run beside its calls on a wide page, above them otherwise.
+    const activity = keeperEl("div", "keeper-activity");
     el._runBox = keeperEl("section", "keeper-run");
-    el.appendChild(el._runBox);
+    activity.appendChild(el._runBox);
     paintKeeperRun(el, keeperPageView(el, view));
     const cols = keeperEl("div", "keeper-cols");
     el._feedBox = keeperEl("div", "keeper-feed");
     el._startedBox = keeperEl("div", "keeper-feed");
     cols.append(el._feedBox, el._startedBox);
     paintKeeperFeed(el, view);
-    el.appendChild(cols);
+    activity.appendChild(cols);
+    el.appendChild(activity);
   }
   el.scrollTop = scroll;
 }
