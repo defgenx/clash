@@ -836,9 +836,16 @@ biggest spot.
 
 A spot a running session is working in is listed with its reason and can't be
 ticked. A cleaner that frees only part of what it holds (pnpm's store prune,
-Homebrew, Docker images) shows *up to* its size. **Free** asks first, checks
-each spot again, then reports what it freed and what it could not, and measures
-again. With no workspace folder set, the tab asks for one.
+Homebrew, Docker images) shows *up to* its size. **Free** asks first, then
+shows its progress in the tab: one row per place (✓ freed and how much, the one
+being deleted, ✕ and why when it was kept or failed), a bar by bytes, the count,
+what is freed so far and the time spent, plus a *free* badge on the topbar's
+pulse while the dialog is closed. Places go one at a time, each checked again
+just before it is deleted (picked worktrees go together, in one check).
+**Run in background** closes the dialog and lets it go on; **Stop after this
+one** finishes the place being deleted and leaves the rest as they were. Then
+it reports what it freed and what it could not, and measures again. With no
+workspace folder set, the tab asks for one.
 
 The footer's left button is about doing this on a schedule. With a keeper that
 may clean (`mayClean`) it opens that keeper. Otherwise it is *Free this every

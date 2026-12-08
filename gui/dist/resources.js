@@ -405,7 +405,7 @@
     const done = (wt ? wt.removed.length : 0) + (out ? out.freed.length : 0);
     const failed = [
       ...(wt ? wt.failed.map(([p, e]) => [byId.get(WT + p)?.label || p, e]) : []),
-      ...(wt ? wt.kept.map((p) => [byId.get(WT + p)?.label || p, "changed since the scan, kept"]) : []),
+      ...(wt ? wt.kept.map(([p, why]) => [byId.get(WT + p)?.label || p, why || "changed since the scan, kept"]) : []),
       ...(out ? out.failed.map(([id, e]) => [byId.get(id)?.label || id, e]) : []),
     ];
     const bits = [`Freed ${resSize(freed) || "0 KB"} from ${done} ${done === 1 ? "place" : "places"}`];
@@ -465,8 +465,68 @@
     };
   }
 
+  /// A free run of `spots`, one place at a time so the tab can say where it
+  /// is: each item `waiting` → `running` → `done` | `failed` | `kept`.
+  function freeJob(spots, now = Date.now()) {
+    return {
+      started: now,
+      stopping: false,
+      items: spots.map((s) => ({ id: s.id, label: s.label, bytes: s.bytes || 0, state: "waiting", freed: 0, note: "" })),
+    };
+  }
+
+  /// `item`'s line in `worktree_cleanup_run`'s answer (`wt`, worktree items)
+  /// or `disk_space_run`'s (`out`), folded onto it; an answer that does not
+  /// name it leaves it failed rather than freed.
+  function freeSettle(item, wt, out) {
+    const wtPath = item.id.startsWith(WT) ? item.id.slice(WT.length) : null;
+    const key = wtPath ?? item.id;
+    const pair = (xs) => (xs || []).find(([k]) => k === key);
+    const failed = pair(wtPath ? wt && wt.failed : out && out.failed);
+    const kept = wtPath && pair(wt && wt.kept);
+    const freed = wtPath ? wt && wt.removed.includes(wtPath) : pair(out && out.freed);
+    if (failed) Object.assign(item, { state: "failed", note: failed[1] });
+    else if (kept) Object.assign(item, { state: "kept", note: kept[1] || "changed since the scan, kept" });
+    // An unmeasurable clean (`null`) frees an unknown amount: 0, as the toast counts it.
+    else if (freed) Object.assign(item, { state: "done", freed: wtPath ? item.bytes : freed[1] || 0 });
+    else Object.assign(item, { state: "failed", note: "no answer for it" });
+    return item;
+  }
+
+  /// What the Disk space tab shows while it frees: the amount, how far it
+  /// is (by bytes, so one big folder is not one step of ten), the time spent
+  /// and a row per place.
+  function freeProgress(job, now = Date.now()) {
+    const total = job.items.reduce((n, i) => n + i.bytes, 0);
+    const over = job.items.filter((i) => i.state !== "waiting" && i.state !== "running");
+    const doneBytes = over.reduce((n, i) => n + i.bytes, 0);
+    const freed = job.items.reduce((n, i) => n + (i.freed || 0), 0);
+    const secs = Math.floor(Math.max(0, now - job.started) / 1000);
+    const rows = job.items.map((i) => ({
+      id: i.id,
+      label: i.label,
+      state: i.state === "waiting" || i.state === "running" ? i.state : i.state === "done" ? "done" : "failed",
+      detail:
+        i.state === "running" ? (i.bytes ? `deleting ${resSize(i.bytes)}…` : "deleting…")
+        : i.state === "done" ? (i.freed ? `freed ${resSize(i.freed)}` : "done")
+        : i.state === "waiting" ? (job.stopping ? "skipped" : i.bytes ? resSize(i.bytes) : "")
+        : i.note,
+    }));
+    return {
+      title: job.stopping ? "Stopping after this one…" : `Freeing ${resSize(total) || "space"}…`,
+      count: `${over.length} of ${job.items.length}`,
+      freed: freed ? `${resSize(freed)} freed so far` : "",
+      pct: total ? Math.min(100, Math.round((doneBytes / total) * 100)) : Math.round((over.length / Math.max(1, job.items.length)) * 100),
+      elapsed: secs < 60 ? `${secs} s` : `${Math.floor(secs / 60)} min ${secs % 60} s`,
+      rows,
+    };
+  }
+
   const api = {
     SCAN_STAGES,
+    freeJob,
+    freeSettle,
+    freeProgress,
     scanProgress,
     resSize,
     resCpu,

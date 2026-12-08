@@ -2465,6 +2465,11 @@ button.sub-card.on { background: var(--bg-active); border-color: color-mix(in sr
 /* A size not known yet: a band sweeping across instead of a fill. */
 .res-scan-bar.busy > span { position: absolute; width: 30%; animation: res-sweep 1.2s ease-in-out infinite; }
 @keyframes res-sweep { from { left: -30%; } to { left: 100%; } }
+.res-free-bar { grid-column: auto; height: 6px; margin: -4px 0 8px; }
+.res-free .res-scan-row { grid-template-columns: 18px minmax(0, 1.4fr) minmax(0, 1fr); }
+.res-free .res-scan-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.res-free .res-scan-detail { text-align: right; }
+.res-scan-row.failed .res-scan-mark, .res-scan-row.failed .res-scan-detail { color: var(--red); }
 .res-mem { margin-bottom: 14px; }
 .res-mem-head { display: flex; justify-content: space-between; align-items: baseline; font-size: 13px; font-weight: 600; margin-bottom: 6px; }
 .res-legend { display: flex; flex-wrap: wrap; gap: 6px 18px; font-size: 12px; color: var(--fg-dim); margin-bottom: 7px; }

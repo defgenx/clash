@@ -24133,7 +24133,9 @@ const diskScan = {
   started: 0,
   finished: 0,
   clock: null,
-  freeing: false,
+  // The free run in flight (`freeJob`), with its own one-second clock.
+  free: null,
+  freeClock: null,
   picked: new Set(),
   query: "",
   // The last row ticked by hand, where a shift-click range starts.
@@ -24235,8 +24237,14 @@ function paintResPulseScan() {
   const btn = $("resources-btn");
   if (!btn) return;
   btn.querySelector(".res-pulse-scan")?.remove();
-  if (!diskScan.scanning) return;
+  if (!diskScan.scanning && !diskScan.free) return;
   const b = document.createElement("span");
+  if (diskScan.free) {
+    b.className = "res-pulse-scan";
+    b.title = "Freeing disk space — click to see it";
+    b.innerHTML = `<span class="res-spin small" aria-hidden="true"></span><i>free</i>`;
+    return btn.appendChild(b);
+  }
   b.className = `res-pulse-scan${diskScan.paused ? " paused" : ""}`;
   b.title = diskScan.paused ? "Disk scan paused — click to see it" : "Measuring disk space — click to see it";
   b.innerHTML = diskScan.paused ? `${svgIcon("pause", 10)}<i>disk</i>` : `<span class="res-spin small" aria-hidden="true"></span><i>disk</i>`;
@@ -24285,6 +24293,37 @@ function resScanProgressEl() {
   box.appendChild(resNote(p.paused
     ? "Paused: the folder being measured is frozen where it was. Resume to go on, or stop to keep the last list."
     : "Every repository in your workspace is read, so this can take a minute. Send it to the background and keep working: clash tells you when it is done."));
+  return box;
+}
+
+/// The free run's progress: the amount, a bar by bytes, the time spent, then
+/// one row per place, the one being deleted marked like a scan stage.
+function resFreeProgressEl() {
+  const p = freeProgress(diskScan.free);
+  const box = document.createElement("div");
+  box.className = "res-scan res-free";
+  const head = document.createElement("div");
+  head.className = "res-scan-head";
+  head.innerHTML =
+    `<span class="res-spin" aria-hidden="true"></span><b>${escapeHtml(p.title)}</b>` +
+    `<span class="res-dim">${escapeHtml([p.count, p.freed, p.elapsed].filter(Boolean).join(" · "))}</span>`;
+  const bar = document.createElement("div");
+  bar.className = "res-scan-bar res-free-bar";
+  const fill = document.createElement("span");
+  fill.style.width = `${p.pct}%`;
+  bar.appendChild(fill);
+  box.append(head, bar);
+  for (const r of p.rows) {
+    const row = document.createElement("div");
+    row.className = `res-scan-row ${r.state}`;
+    const mark = r.state === "done" ? "✓" : r.state === "failed" ? "✕" : r.state === "running" ? "" : "·";
+    row.innerHTML =
+      `<span class="res-scan-mark">${mark}</span>` +
+      `<span class="res-scan-label">${escapeHtml(r.label)}</span>` +
+      `<span class="res-scan-detail" title="${escapeHtml(r.detail)}">${escapeHtml(r.detail)}</span>`;
+    box.appendChild(row);
+  }
+  box.appendChild(resNote("Each place is checked again just before it is deleted, so anything a session started using since the scan is kept. Send this to the background and keep working: clash tells you when it is done."));
   return box;
 }
 
@@ -24425,7 +24464,7 @@ function resDiskPaintFoot(res, m) {
   const { foot } = res;
   foot.replaceChildren(resAutomateButton(), resButton("Close", () => resClose(res)));
   const free = resButton(m.count ? `Free ${m.amount}` : "Free", () => busyButton(free, () => resFreeDisk()), "primary");
-  free.disabled = !m.count || diskScan.freeing;
+  free.disabled = !m.count || !!diskScan.free;
   foot.appendChild(free);
 }
 
@@ -24459,6 +24498,21 @@ function paintResDisk(res) {
   res.dHero = res.dPicks = res.dList = null;
   body.replaceChildren();
   foot.replaceChildren();
+  if (diskScan.free) {
+    body.appendChild(resFreeProgressEl());
+    const stop = resIconButton(svgIcon("square", 12), diskScan.free.stopping ? "Stopping…" : "Stop after this one", () => {
+      diskScan.free.stopping = true;
+      resDiskRepaint();
+    });
+    stop.disabled = diskScan.free.stopping;
+    foot.append(
+      resIconButton(svgIcon("clock", 13), "Run in background", () => resFreeBackground(), "res-foot-left"),
+      stop,
+      resButton("Close", () => resClose(res)),
+    );
+    body.scrollTop = top;
+    return;
+  }
   if (diskScan.scanning) {
     body.appendChild(resScanProgressEl());
     foot.append(
@@ -24561,28 +24615,56 @@ function resSectionEl(res, sec, order) {
 }
 
 async function resFreeDisk() {
+  if (diskScan.free) return resDiskRepaint();
   const ids = [...diskScan.picked];
   const spots = diskScan.scan.spots.filter((s) => ids.includes(s.id));
   if (!spots.length) return;
   const m = spaceModel(spots, new Set(ids));
   const names = spots.slice(0, 8).map((s) => s.label).join(", ") + (spots.length > 8 ? `, and ${spots.length - 8} more` : "");
   if (!(await uiConfirm(`Free ${m.amount}? This deletes ${names}. Build output and caches come back when next needed; a removed worktree does not.`, "Free"))) return;
-  diskScan.freeing = true;
-  const { worktrees, spots: rest } = spaceSplit(ids);
-  let wt = null;
-  let out = null;
-  try {
-    if (worktrees.length) wt = await invoke("worktree_cleanup_run", { root: null, paths: worktrees });
-    if (rest.length) out = await invoke("disk_space_run", { root: null, ids: rest });
-  } catch (e) {
-    uiAlert(`Not freed: ${e}`);
+  const job = freeJob(spots);
+  diskScan.free = job;
+  diskScan.freeClock = setInterval(resDiskRepaint, 1000);
+  resDiskChanged();
+  const wt = { removed: [], kept: [], failed: [] };
+  const out = { freed: [], failed: [] };
+  const merge = (into, from) => Object.keys(into).forEach((k) => into[k].push(...(from[k] || [])));
+  // Worktrees go in one call (each call re-lists every worktree of the
+  // workspace); everything else one place at a time, so its row can say so.
+  const trees = job.items.filter((i) => spaceSplit([i.id]).worktrees.length);
+  const batches = [...(trees.length ? [trees] : []), ...job.items.filter((i) => !trees.includes(i)).map((i) => [i])];
+  for (const batch of batches) {
+    if (job.stopping) break;
+    for (const i of batch) i.state = "running";
+    resDiskRepaint();
+    const { worktrees, spots: rest } = spaceSplit(batch.map((i) => i.id));
+    try {
+      const w = worktrees.length ? await invoke("worktree_cleanup_run", { root: null, paths: worktrees }) : null;
+      const o = rest.length ? await invoke("disk_space_run", { root: null, ids: rest }) : null;
+      if (w) merge(wt, w);
+      if (o) merge(out, o);
+      for (const i of batch) freeSettle(i, w, o);
+    } catch (e) {
+      for (const i of batch) Object.assign(i, { state: "failed", note: `${e}` });
+      out.failed.push(...rest.map((id) => [id, `${e}`]));
+      wt.failed.push(...worktrees.map((p) => [p, `${e}`]));
+    }
+    resDiskRepaint();
   }
-  diskScan.freeing = false;
+  clearInterval(diskScan.freeClock);
+  diskScan.freeClock = null;
+  diskScan.free = null;
   const report = spaceReport(wt, out, diskScan.scan.spots);
-  flashToast(report.toast);
+  const skipped = job.items.filter((i) => i.state === "waiting").length;
+  flashToast(skipped ? `${report.toast} · stopped, ${skipped} left as they were` : report.toast);
   if (report.failures) uiAlert(report.failures);
   diskScan.picked.clear();
   resScanDisk();
+}
+
+function resFreeBackground() {
+  if (resOpen) resClose(resOpen);
+  flashToast("Freeing goes on in the background — the ◷ on the topbar shows it.");
 }
 
 /// The workspace folder, asked once and saved, as "Clean up worktrees…" does.

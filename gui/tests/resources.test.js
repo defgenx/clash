@@ -85,6 +85,62 @@ test("a run says what it freed and what it could not", () => {
   assert.equal(r.toast, "Freed 1.5 GB from 2 places · 1 not freed");
   assert.equal(r.failures, "Some could not be freed:\n\nDocker build cache: Docker is not running");
   assert.equal(R.spaceReport(null, { freed: [["cache:go", null]], failed: [] }, spots).failures, null);
+  // A kept worktree says why it was kept.
+  const kept = R.spaceReport({ removed: [], kept: [["/w/a", "a session works in it"]], failed: [] }, null, spots);
+  assert.equal(kept.failures, "Some could not be freed:\n\na: a session works in it");
+});
+
+test("freeing shows where it is: a row per place, a bar by bytes, and the time spent", () => {
+  const spots = [
+    spot("worktree:/w/a", "worktree", 3 * GB, { label: "a" }),
+    spot("build:target:/w/b", "build", GB, { label: "b/target" }),
+    spot("cache:go", "cache", 0, { label: "Go build cache" }),
+  ];
+  const job = R.freeJob(spots, 1000);
+  let p = R.freeProgress(job, 1000);
+  assert.equal(p.title, "Freeing 4.0 GB…");
+  assert.equal(p.count, "0 of 3");
+  assert.equal(p.pct, 0);
+  assert.deepEqual(p.rows.map((r) => [r.state, r.detail]), [["waiting", "3.0 GB"], ["waiting", "1.0 GB"], ["waiting", ""]]);
+  // The worktree batch: removed, freeing what the scan measured.
+  job.items[0].state = "running";
+  assert.equal(R.freeProgress(job, 1000).rows[0].detail, "deleting 3.0 GB…");
+  R.freeSettle(job.items[0], { removed: ["/w/a"], kept: [], failed: [] }, null);
+  // One build folder at a time: the clean's own measure wins.
+  R.freeSettle(job.items[1], null, { freed: [["build:target:/w/b", 512 * MB]], failed: [] });
+  p = R.freeProgress(job, 73_000);
+  assert.equal(p.count, "2 of 3");
+  assert.equal(p.pct, 100, "by bytes: the last place measured nothing");
+  assert.equal(p.freed, "3.5 GB freed so far");
+  assert.equal(p.elapsed, "1 min 12 s");
+  assert.deepEqual(p.rows.map((r) => r.detail).slice(0, 2), ["freed 3.0 GB", "freed 512 MB"]);
+  // A failure says why; an unmeasurable clean says done.
+  const fail = R.freeSettle({ ...job.items[2] }, null, { freed: [], failed: [["cache:go", "go is not installed"]] });
+  assert.deepEqual([fail.state, fail.note], ["failed", "go is not installed"]);
+  const unknown = R.freeSettle({ ...job.items[2] }, null, { freed: [["cache:go", null]], failed: [] });
+  assert.deepEqual([unknown.state, unknown.freed], ["done", 0]);
+  assert.equal(R.freeSettle({ ...job.items[2] }, null, { freed: [], failed: [] }).state, "failed", "no answer is not freed");
+  const kept = R.freeSettle({ ...job.items[0] }, { removed: [], kept: [["/w/a", "changed since the scan"]], failed: [] }, null);
+  assert.deepEqual([kept.state, R.freeProgress({ ...job, items: [kept] }).rows[0].state], ["kept", "failed"]);
+  // Stopping skips what has not started.
+  job.stopping = true;
+  p = R.freeProgress(job);
+  assert.equal(p.title, "Stopping after this one…");
+  assert.equal(p.rows[2].detail, "skipped");
+});
+
+test("freeing shows its loader in the tab and on the topbar, and outlives the dialog", () => {
+  const app = require("node:fs").readFileSync(require("node:path").join(__dirname, "../dist/app.js"), "utf8");
+  const body = (name) => {
+    const at = app.indexOf(`function ${name}(`);
+    assert.ok(at >= 0, name);
+    return app.slice(at, app.indexOf("\n}\n", at));
+  };
+  assert.match(body("paintResDisk"), /if \(diskScan\.free\) \{\s+body\.appendChild\(resFreeProgressEl\(\)\)/);
+  assert.match(body("paintResPulseScan"), /diskScan\.free/);
+  assert.match(body("resFreeDisk"), /diskScan\.free = job;[\s\S]*resDiskChanged\(\)[\s\S]*for \(const batch of batches\)/);
+  assert.match(body("resFreeDisk"), /clearInterval\(diskScan\.freeClock\)/);
+  assert.doesNotMatch(body("resClose"), /diskScan/);
 });
 
 const snap = (over = {}) => ({
