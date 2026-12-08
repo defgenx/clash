@@ -108,14 +108,14 @@
   /// step under way. `step_line` in src/application/activity.rs.
   function stepLine(step, current) {
     if (!step) return "";
-    if (String(step.what || "").startsWith("`") && step.detail) return step.detail;
+    if (step.kind !== "say" && String(step.what || "").startsWith("`") && step.detail) return step.detail;
     return `${current ? step.doing : step.done} ${step.what || ""}`.trim();
   }
 
   /// What goes beside [`stepLine`]: the command itself when the line is its
-  /// description, else the step's detail.
+  /// description, else the step's detail — never a text's whole body.
   function stepAside(step) {
-    if (!step) return "";
+    if (!step || step.kind === "say") return "";
     if (String(step.what || "").startsWith("`") && step.detail) return step.what;
     return step.detail || "";
   }

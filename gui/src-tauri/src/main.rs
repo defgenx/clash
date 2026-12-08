@@ -2254,22 +2254,6 @@ fn delete_scratch_note(state: State<'_, GuiState>, id: String) -> Result<(), Str
         .map_err(|e| e.to_string())
 }
 
-/// Conversation message DTO (ConversationMessage has no Serialize derive).
-#[derive(Clone, serde::Serialize)]
-struct MessageDto {
-    role: String,
-    text: String,
-}
-
-fn to_message_dtos(msgs: Vec<clash::domain::entities::ConversationMessage>) -> Vec<MessageDto> {
-    msgs.into_iter()
-        .map(|m| MessageDto {
-            role: m.role,
-            text: m.text,
-        })
-        .collect()
-}
-
 /// Project-dir candidates for a session's transcripts. Daemon-only sessions
 /// (spawned this launch, not yet merged with a disk scan) carry the cwd's
 /// last component in `project` instead of the real encoded directory — fall
@@ -2295,68 +2279,136 @@ fn project_dir_candidates(state: &GuiState, project: &str, session_id: &str) -> 
     candidates
 }
 
-/// Conversation transcript of a session (same parser as the TUI detail view).
-#[tauri::command]
-fn get_conversation(
-    state: State<'_, GuiState>,
-    project: String,
-    session_id: String,
-) -> Result<Vec<MessageDto>, String> {
-    use clash::domain::ports::DataRepository;
-    let mut messages = Vec::new();
-    for proj in project_dir_candidates(&state, &project, &session_id) {
-        messages = state
-            .backend
-            .load_conversation(&proj, &session_id)
-            .map_err(|e| e.to_string())?;
-        if !messages.is_empty() {
-            break;
-        }
-    }
-    Ok(to_message_dtos(messages))
+/// Where a session's transcript paths are shortened from: its folder and
+/// your home.
+fn session_roots(state: &GuiState, session_id: &str) -> (String, String) {
+    let prev = state.previous.lock().unwrap();
+    let cwd = prev
+        .iter()
+        .find(|s| s.id == session_id)
+        .map(|s| s.cwd.clone().unwrap_or_else(|| s.project_path.clone()))
+        .unwrap_or_default();
+    let user = dirs::home_dir()
+        .map(|h| h.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    (cwd, user)
 }
 
-/// Subagents of a session.
+/// The newest `count` turns of a session's conversation, or of one of its
+/// subagents (`agent_id`); `null` when its `stamp` is still `stamp`. A
+/// session with no transcript file (Hermes) is read from its messages.
 #[tauri::command]
-fn get_subagents(
-    state: State<'_, GuiState>,
+async fn get_session_turns(
+    app: tauri::AppHandle,
     project: String,
     session_id: String,
-) -> Result<Vec<clash::domain::entities::Subagent>, String> {
+    agent_id: Option<String>,
+    count: usize,
+    stamp: Option<String>,
+) -> Result<Option<clash::domain::activity::Transcript>, String> {
+    use clash::application::activity::{self as rules, Roots};
     use clash::domain::ports::DataRepository;
-    let mut subagents = Vec::new();
-    for proj in project_dir_candidates(&state, &project, &session_id) {
-        subagents = state
-            .backend
-            .load_subagents(&proj, &session_id)
-            .map_err(|e| e.to_string())?;
-        if !subagents.is_empty() {
-            break;
+    use clash::infrastructure::activity as io;
+    try_blocking(move || {
+        let state = app.state::<GuiState>();
+        let candidates = project_dir_candidates(&state, &project, &session_id);
+        let (cwd, user) = session_roots(&state, &session_id);
+        let roots = Roots {
+            home: "",
+            cwd: &cwd,
+            user: &user,
+        };
+        let file = candidates
+            .iter()
+            .find_map(|proj| match agent_id.as_deref() {
+                Some(agent) => Some(state.backend.subagent_file(proj, &session_id, agent))
+                    .filter(|f| f.is_file()),
+                None => state.backend.transcript_file(proj, &session_id),
+            });
+        if let Some(file) = file {
+            if stamp.as_deref() == Some(io::file_stamp(&file).as_str()) {
+                return Ok(None);
+            }
+            return Ok(Some(io::transcript(
+                &file,
+                &roots,
+                agent_id.is_some(),
+                count,
+            )));
         }
-    }
-    Ok(subagents)
+        if agent_id.is_some() {
+            return Err("this subagent's transcript is gone".into());
+        }
+        let mut messages = Vec::new();
+        for proj in &candidates {
+            messages = state
+                .backend
+                .load_conversation(proj, &session_id)
+                .map_err(|e| e.to_string())?;
+            if !messages.is_empty() {
+                break;
+            }
+        }
+        let pairs: Vec<(String, String)> = messages.into_iter().map(|m| (m.role, m.text)).collect();
+        let now = format!(
+            "m{}:{}",
+            pairs.len(),
+            pairs.last().map_or(0, |(_, t)| t.len())
+        );
+        if stamp.as_deref() == Some(now.as_str()) {
+            return Ok(None);
+        }
+        let (turns, total) = rules::newest_turns(rules::turns_from_messages(&pairs), count);
+        Ok(Some(clash::domain::activity::Transcript {
+            turns,
+            total,
+            truncated: false,
+            stamp: now,
+        }))
+    })
+    .await
 }
 
-/// Conversation transcript of a subagent.
+/// A session's subagents, each as a card: what it was asked, how it stands,
+/// what it did. Newest first.
 #[tauri::command]
-fn get_subagent_conversation(
-    state: State<'_, GuiState>,
+async fn get_subagent_cards(
+    app: tauri::AppHandle,
     project: String,
     session_id: String,
-    agent_id: String,
-) -> Result<Vec<MessageDto>, String> {
+) -> Result<Vec<clash::domain::activity::AgentSummary>, String> {
+    use clash::application::activity::Roots;
     use clash::domain::ports::DataRepository;
-    let mut messages = Vec::new();
-    for proj in project_dir_candidates(&state, &project, &session_id) {
-        messages = state
-            .backend
-            .load_subagent_conversation(&proj, &session_id, &agent_id)
-            .map_err(|e| e.to_string())?;
-        if !messages.is_empty() {
-            break;
+    try_blocking(move || {
+        let state = app.state::<GuiState>();
+        for proj in project_dir_candidates(&state, &project, &session_id) {
+            let subs = state
+                .backend
+                .load_subagents(&proj, &session_id)
+                .map_err(|e| e.to_string())?;
+            if subs.is_empty() {
+                continue;
+            }
+            let (cwd, user) = session_roots(&state, &session_id);
+            let roots = Roots {
+                home: "",
+                cwd: &cwd,
+                user: &user,
+            };
+            let files: Vec<_> = subs
+                .into_iter()
+                .map(|sub| {
+                    let file = state.backend.subagent_file(&proj, &session_id, &sub.id);
+                    (sub, file)
+                })
+                .collect();
+            let mut cards = clash::infrastructure::activity::agent_summaries(&files, &roots);
+            cards.sort_by(|a, b| b.started_at.cmp(&a.started_at).then(a.id.cmp(&b.id)));
+            return Ok(cards);
         }
-    }
-    Ok(to_message_dtos(messages))
+        Ok(Vec::new())
+    })
+    .await
 }
 
 /// Session presets for a project directory (global + project + superset,
@@ -3786,9 +3838,8 @@ fn main() {
             get_repo_url,
             get_default_branch,
             get_home_dir,
-            get_conversation,
-            get_subagents,
-            get_subagent_conversation,
+            get_session_turns,
+            get_subagent_cards,
             list_scratch_notes,
             create_scratch_note,
             create_scratch_dir,

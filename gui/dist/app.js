@@ -4229,65 +4229,541 @@ function openViewTab(key, name, build) {
   build(el);
 }
 
+// ── Conversation view ───────────────────────────────────────────
+// A session's conversation (🗨) and its subagents (⛭), opened from the
+// Inspector. Turns come from `get_session_turns` (the run model keepers use,
+// read whole), subagent cards from `get_subagent_cards`; the pure half is
+// gui/dist/conversation.js. Behaviour: docs/gui.md → *Conversation and subagents*.
+
 function openConversationTab(s) {
-  openViewTab(`view:conv:${s.id}`, `🗨 ${displayName(s)}`, async (el) => {
-    el.innerHTML = "<h4>CONVERSATION</h4><p class='hint'>loading…</p>";
-    try {
-      const msgs = await invoke("get_conversation", {
-        project: s.project,
-        sessionId: s.id,
-      });
-      el.innerHTML = "<h4>CONVERSATION</h4>";
-      renderChat(el, msgs);
-    } catch (e) {
-      el.innerHTML = `<h4>CONVERSATION</h4><p class='hint'>failed: ${escapeHtml(e)}</p>`;
-    }
+  const key = `view:conv:${s.id}`;
+  openViewTab(key, `🗨 ${displayName(s)}`, (el) => {
+    if (el._convStop) el._convStop();
+    el.className = "view-wrap conv-host";
+    const ctl = mountConversation(el, {
+      tabKey: key,
+      project: s.project,
+      sessionId: s.id,
+      agentId: null,
+      title: displayName(s),
+      kind: "Conversation",
+      live: () => !!(state.sessions || []).find((x) => x.id === s.id && x.is_running),
+      openSession: () => openSession(s.id),
+      openSubagent: (id) => openSubagentsTab(s, id),
+    });
+    el._convStop = () => ctl.stop();
   });
 }
 
-function openSubagentsTab(s) {
-  openViewTab(`view:subs:${s.id}`, `⛭ ${displayName(s)}`, (el) => buildSubagentsList(el, s));
+function openSubagentsTab(s, pick = null) {
+  const key = `view:subs:${s.id}`;
+  openViewTab(key, `⛭ ${displayName(s)}`, (el) => buildSubagentsView(el, s, key, pick));
 }
 
-async function buildSubagentsList(el, s) {
-  el.innerHTML = "<h4>SUBAGENTS</h4><p class='hint'>loading…</p>";
-  try {
-    const subs = await invoke("get_subagents", {
-      project: s.project,
-      sessionId: s.id,
-    });
-    el.innerHTML = `<h4>SUBAGENTS (${subs.length})</h4>`;
-    if (!subs.length) {
-      el.innerHTML += "<p class='hint'>no subagents — they appear when this session spawns Task agents</p>";
-      return;
+/// One conversation in `box`: a header (figures, search, steps, follow), an
+/// outline of its turns, and the turns. Reads again every CONV_POLL_MS while
+/// its tab is open and on screen, and repaints only the turns that changed.
+function mountConversation(box, src) {
+  const ctl = {
+    src,
+    count: CONV_PAGE,
+    data: null,
+    cards: [],
+    cardsAsked: false,
+    query: "",
+    openAll: false,
+    toggled: new Map(),
+    unfolded: new Set(),
+    follow: true,
+    cardEls: new Map(),
+    loading: false,
+    stopped: false,
+    timer: null,
+  };
+  box.replaceChildren();
+  const root = keeperEl("div", "conv");
+  const head = keeperEl("div", "conv-head");
+  const top = keeperEl("div", "conv-head-top");
+  top.appendChild(keeperEl("span", "conv-kind", src.kind));
+  const title = keeperEl("h2", "conv-title", src.title);
+  title.title = src.title;
+  top.appendChild(title);
+  ctl.badge = keeperEl("span", "conv-live hidden", "◐ Working");
+  top.appendChild(ctl.badge);
+  top.appendChild(keeperEl("span", "spacer"));
+  if (src.openSession) {
+    const open = keeperEl("button", "act-btn small", "Open session");
+    open.type = "button";
+    open.title = "Attach to its terminal (resumes it if it sleeps)";
+    open.onclick = src.openSession;
+    top.appendChild(open);
+  }
+  head.appendChild(top);
+  ctl.stats = keeperEl("div", "conv-stats");
+  head.appendChild(ctl.stats);
+  const bar = keeperEl("div", "conv-bar");
+  const search = Object.assign(document.createElement("input"), { type: "search", placeholder: "Search this conversation…", spellcheck: false });
+  search.className = "conv-search";
+  search.oninput = () => {
+    ctl.query = search.value;
+    convApplySearch(ctl);
+  };
+  search.onkeydown = (e) => {
+    if (e.key === "Enter") convNextMatch(ctl, e.shiftKey ? -1 : 1);
+  };
+  bar.appendChild(search);
+  ctl.hits = keeperEl("span", "conv-hits");
+  bar.appendChild(ctl.hits);
+  bar.appendChild(keeperEl("span", "spacer"));
+  ctl.allBtn = keeperEl("button", "act-btn small", "Expand all steps");
+  ctl.allBtn.type = "button";
+  ctl.allBtn.onclick = () => {
+    ctl.openAll = !ctl.openAll;
+    ctl.toggled.clear();
+    convPaint(ctl);
+  };
+  bar.appendChild(ctl.allBtn);
+  ctl.followBtn = keeperEl("button", "act-btn small conv-follow", "Follow");
+  ctl.followBtn.type = "button";
+  ctl.followBtn.title = "Keep the newest turn in view as it grows";
+  ctl.followBtn.onclick = () => {
+    ctl.follow = !ctl.follow;
+    convSyncFollow(ctl);
+    if (ctl.follow) ctl.main.scrollTop = ctl.main.scrollHeight;
+  };
+  bar.appendChild(ctl.followBtn);
+  head.appendChild(bar);
+  root.appendChild(head);
+
+  const body = keeperEl("div", "conv-body");
+  ctl.outline = keeperEl("nav", "conv-outline");
+  body.appendChild(ctl.outline);
+  ctl.main = keeperEl("div", "conv-main");
+  ctl.earlier = keeperEl("div", "conv-earlier");
+  ctl.turns = keeperEl("div", "conv-turns");
+  ctl.main.append(ctl.earlier, ctl.turns);
+  body.appendChild(ctl.main);
+  root.appendChild(body);
+  box.appendChild(root);
+  ctl.main.addEventListener("scroll", () => {
+    const near = ctl.main.scrollHeight - ctl.main.scrollTop - ctl.main.clientHeight < 80;
+    if (ctl.follow !== near && !ctl.programmatic) {
+      ctl.follow = near;
+      convSyncFollow(ctl);
     }
-    for (const sub of subs) {
-      const row = document.createElement("div");
-      row.className = "row-item";
-      row.innerHTML = `<span class="list-icon">${svgIcon("zap", 12)}</span><span>${escapeHtml(
-        sub.agent_type || sub.id
-      )}</span><span class="dim">${escapeHtml(sub.summary || "")}</span>`;
-      row.onclick = async () => {
-        el.innerHTML = `<div class="row-item back">← all subagents</div><h4>SUBAGENT · ${escapeHtml(
-          sub.agent_type || sub.id
-        )}</h4>`;
-        el.querySelector(".back").onclick = () => buildSubagentsList(el, s);
-        try {
-          const msgs = await invoke("get_subagent_conversation", {
-            project: s.project,
-            sessionId: s.id,
-            agentId: sub.id,
-          });
-          renderChat(el, msgs);
-        } catch (e) {
-          el.innerHTML += `<p class='hint'>failed: ${escapeHtml(e)}</p>`;
-        }
-      };
-      el.appendChild(row);
+    convMarkActive(ctl);
+  });
+  ctl.turns.appendChild(keeperEl("p", "hint conv-empty", "Loading…"));
+  convSyncFollow(ctl);
+
+  ctl.stop = () => {
+    ctl.stopped = true;
+    clearInterval(ctl.timer);
+  };
+  ctl.reload = (fresh) => convLoad(ctl, fresh);
+  ctl.timer = setInterval(() => {
+    if (src.tabKey && !state.open.has(src.tabKey)) return ctl.stop();
+    if (!box.isConnected || document.hidden) return;
+    convLoad(ctl, false);
+  }, CONV_POLL_MS);
+  convLoad(ctl, true);
+  return ctl;
+}
+
+/// Read the turns again; `fresh` asks even when nothing changed.
+async function convLoad(ctl, fresh) {
+  if (ctl.loading || ctl.stopped) return;
+  ctl.loading = true;
+  try {
+    const t = await invoke("get_session_turns", {
+      project: ctl.src.project,
+      sessionId: ctl.src.sessionId,
+      agentId: ctl.src.agentId,
+      count: ctl.count,
+      stamp: fresh || !ctl.data ? null : ctl.data.stamp,
+    });
+    if (ctl.stopped) return;
+    if (t) {
+      ctl.data = t;
+      const wantsCards = ctl.src.openSubagent && t.turns.some((r) => (r.steps || []).some((st) => st.done === "Asked a subagent to"));
+      if (wantsCards) {
+        ctl.cards = subagentList(await invoke("get_subagent_cards", { project: ctl.src.project, sessionId: ctl.src.sessionId }).catch(() => []));
+      }
+      convPaint(ctl);
+    } else if (ctl.data) {
+      convPaintStats(ctl);
     }
   } catch (e) {
-    el.innerHTML = `<h4>SUBAGENTS</h4><p class='hint'>failed: ${escapeHtml(e)}</p>`;
+    if (!ctl.data) {
+      ctl.turns.replaceChildren(keeperEl("p", "hint conv-empty", `Could not read it: ${e}`));
+    }
+  } finally {
+    ctl.loading = false;
   }
+}
+
+function convSyncFollow(ctl) {
+  ctl.followBtn.classList.toggle("on", ctl.follow);
+  ctl.followBtn.textContent = ctl.follow ? "● Following" : "Follow";
+}
+
+function convPaintStats(ctl) {
+  const live = ctl.src.live();
+  const st = convStats(ctl.data, live);
+  ctl.badge.classList.toggle("hidden", !st.working);
+  const chip = (text, cls = "") => keeperEl("span", `conv-stat ${cls}`.trim(), text);
+  const chips = [chip(`${st.total} turn${st.total === 1 ? "" : "s"}`)];
+  if (st.tools) chips.push(chip(`${st.tools} tool call${st.tools === 1 ? "" : "s"}`));
+  if (st.files) chips.push(chip(`${st.files} file${st.files === 1 ? "" : "s"} changed`));
+  if (st.failed) chips.push(chip(`${st.failed} failed step${st.failed === 1 ? "" : "s"}`, "bad"));
+  if (st.span) chips.push(chip(`over ${st.span}`));
+  if (st.earlier) chips.push(chip(`showing the last ${st.shown}`, "dim"));
+  ctl.stats.replaceChildren(...chips);
+  return st;
+}
+
+/// Paint every turn, reusing a card whose turn did not change, and keep the
+/// reader where they were — at the bottom when following.
+function convPaint(ctl) {
+  const data = ctl.data;
+  const live = ctl.src.live();
+  const st = convPaintStats(ctl);
+  ctl.allBtn.textContent = ctl.openAll ? "Collapse all steps" : "Expand all steps";
+  const first = st.total - st.shown + 1;
+  const now = Date.now();
+  const views = data.turns.map((run, i) => {
+    const v = turnView(run, first + i, { live: live && i === data.turns.length - 1, now });
+    for (const b of v.blocks) if (b.kind === "tools") for (const s of b.steps) s.sub = (subagentFor(ctl.cards, s) || {}).id || "";
+    v.run = run;
+    return v;
+  });
+
+  ctl.earlier.replaceChildren();
+  if (st.earlier) {
+    const more = keeperEl("button", "act-btn small", `Show ${Math.min(CONV_PAGE, st.earlier)} earlier turn${Math.min(CONV_PAGE, st.earlier) === 1 ? "" : "s"}`);
+    more.type = "button";
+    more.onclick = () => {
+      ctl.count += CONV_PAGE;
+      const keep = ctl.main.scrollHeight - ctl.main.scrollTop;
+      ctl.follow = false;
+      convSyncFollow(ctl);
+      convLoad(ctl, true).then(() => {
+        ctl.main.scrollTop = ctl.main.scrollHeight - keep;
+      });
+    };
+    ctl.earlier.appendChild(more);
+    ctl.earlier.appendChild(keeperEl("span", "hint", `${st.earlier} before these`));
+  } else if (st.truncated) {
+    ctl.earlier.appendChild(keeperEl("span", "hint", "This conversation is long: the turns before these are not read."));
+  }
+
+  const was = ctl.main.scrollTop;
+  const keys = new Set();
+  const cards = [];
+  for (const v of views) {
+    keys.add(v.key);
+    const sig = JSON.stringify([v.blocks, v.status, v.prompt, v.todos, v.files, v.error, v.took, v.clock, ctl.openAll, [...ctl.toggled].filter(([k]) => k.startsWith(`${v.key}#`)), ctl.unfolded.has(v.key)]);
+    const had = ctl.cardEls.get(v.key);
+    if (had && had.sig === sig) {
+      had.view = v;
+      cards.push(had.el);
+      continue;
+    }
+    const el = convTurnEl(ctl, v);
+    ctl.cardEls.set(v.key, { sig, el, view: v });
+    cards.push(el);
+  }
+  for (const k of [...ctl.cardEls.keys()]) if (!keys.has(k)) ctl.cardEls.delete(k);
+  if (!views.length) {
+    ctl.turns.replaceChildren(keeperEl("p", "hint conv-empty", ctl.src.agentId ? "This subagent has no turn yet." : "No conversation yet: it appears once the session gets its first message."));
+  } else {
+    ctl.turns.replaceChildren(...cards);
+  }
+  ctl.views = views;
+  convPaintOutline(ctl);
+  convApplySearch(ctl);
+  ctl.programmatic = true;
+  ctl.main.scrollTop = ctl.follow ? ctl.main.scrollHeight : was;
+  requestAnimationFrame(() => {
+    ctl.programmatic = false;
+    convMarkActive(ctl);
+  });
+}
+
+/// One turn's card: its prompt, then what the agent wrote and did, then its
+/// plan, its files and how it ended.
+function convTurnEl(ctl, v) {
+  const card = keeperEl("article", `conv-turn ${v.status}`);
+  card.dataset.key = v.key;
+  const head = keeperEl("header", "conv-turn-head");
+  head.appendChild(keeperEl("span", "conv-turn-n", `#${v.number}`));
+  head.appendChild(keeperEl("span", `keeper-run-badge ${v.status}`, `${v.glyph} ${v.label}`));
+  const when = keeperEl("span", "conv-turn-when", [v.clock, v.when].filter(Boolean).join(" · "));
+  if (v.run.startedAt) when.title = new Date(v.run.startedAt).toLocaleString();
+  head.appendChild(when);
+  if (v.took) head.appendChild(keeperEl("span", "conv-turn-when", `took ${v.took}`));
+  head.appendChild(keeperEl("span", "spacer"));
+  if (v.tools) head.appendChild(keeperEl("span", "conv-turn-when", `${v.tools} tool call${v.tools === 1 ? "" : "s"}`));
+  card.appendChild(head);
+
+  const prompt = keeperEl("div", `conv-prompt${v.earlier ? " earlier" : ""}${v.command ? " command" : ""}`);
+  prompt.appendChild(keeperEl("span", "conv-who", v.earlier ? "" : ctl.src.agentId ? "Its task" : "You"));
+  const text = keeperEl("div", "conv-prompt-text", v.earlier ? "This turn began before what clash reads." : v.prompt);
+  prompt.appendChild(text);
+  if (v.foldPrompt && !ctl.unfolded.has(v.key)) {
+    prompt.classList.add("folded");
+    const more = keeperEl("button", "conv-unfold", "Show all");
+    more.type = "button";
+    more.onclick = () => {
+      ctl.unfolded.add(v.key);
+      convPaint(ctl);
+    };
+    prompt.appendChild(more);
+  }
+  card.appendChild(prompt);
+
+  if (v.skipped) card.appendChild(keeperEl("p", "hint conv-skipped", `${v.skipped} earlier step${v.skipped === 1 ? "" : "s"} of this turn are not kept.`));
+  v.blocks.forEach((b, bi) => {
+    if (b.kind === "say") {
+      const say = keeperEl("div", `conv-say wf-md${b.final ? " final" : ""}`);
+      renderMarkdown(say, b.text);
+      card.appendChild(say);
+    } else if (b.kind === "ask") {
+      const ask = keeperEl("div", `conv-ask${b.current ? " current" : ""}`);
+      ask.appendChild(keeperEl("span", "conv-ask-k", b.current ? "Asking you" : "Asked you"));
+      ask.appendChild(keeperEl("span", "", b.text));
+      card.appendChild(ask);
+    } else {
+      card.appendChild(convToolsEl(ctl, v, b, bi));
+    }
+  });
+  if (v.status === "working" && !v.blocks.length) card.appendChild(keeperEl("p", "hint conv-skipped", "Reading the prompt…"));
+
+  if (v.todos.length || v.files.length || v.started.length) {
+    const foot = keeperEl("div", "conv-turn-foot");
+    if (v.todos.length) {
+      const plan = keeperEl("div", "conv-fact");
+      plan.appendChild(keeperEl("span", "conv-fact-k", "Plan"));
+      const ul = keeperEl("ul", "keeper-plan");
+      for (const t of v.todos) ul.appendChild(keeperEl("li", `keeper-todo ${t.state}`, t.text));
+      plan.appendChild(ul);
+      foot.appendChild(plan);
+    }
+    if (v.files.length) {
+      const files = keeperEl("div", "conv-fact");
+      files.appendChild(keeperEl("span", "conv-fact-k", `Files changed · ${v.files.length}`));
+      const chips = keeperEl("div", "conv-chips");
+      for (const f of v.files) chips.appendChild(keeperEl("span", "keeper-run-chip file", f));
+      files.appendChild(chips);
+      foot.appendChild(files);
+    }
+    if (v.started.length) {
+      const started = keeperEl("div", "conv-fact");
+      started.appendChild(keeperEl("span", "conv-fact-k", "Sessions it asked for"));
+      const chips = keeperEl("div", "conv-chips");
+      for (const n of v.started) chips.appendChild(keeperEl("span", "keeper-run-chip", n));
+      started.appendChild(chips);
+      foot.appendChild(started);
+    }
+    card.appendChild(foot);
+  }
+  if (v.error) card.appendChild(keeperEl("div", "keeper-run-error", v.error));
+  else if (v.status === "stopped") card.appendChild(keeperEl("div", "keeper-run-error stopped", "Stopped before it finished — the session ended or was interrupted."));
+  return card;
+}
+
+/// A group of tool calls, folded to its summary line unless it is the one
+/// under way, or the reader opened it.
+function convToolsEl(ctl, v, b, bi) {
+  const key = `${v.key}#${bi}`;
+  const det = document.createElement("details");
+  det.className = `conv-tools${b.failed ? " has-failed" : ""}${b.current ? " current" : ""}`;
+  det.open = ctl.toggled.has(key) ? ctl.toggled.get(key) : ctl.openAll || b.current;
+  const sum = document.createElement("summary");
+  sum.appendChild(keeperEl("span", "conv-tools-line", b.summary || `${b.steps.length} step${b.steps.length === 1 ? "" : "s"}`));
+  if (b.failed) sum.appendChild(keeperEl("span", "conv-tools-bad", `${b.failed} failed`));
+  if (b.current) sum.appendChild(keeperEl("span", "keeper-run-spin"));
+  det.appendChild(sum);
+  det.addEventListener("toggle", () => ctl.toggled.set(key, det.open));
+  const list = keeperEl("ol", "keeper-steps conv-steps");
+  for (const s of b.steps) {
+    const li = keeperEl("li", `keeper-step tool${s.current ? " current" : ""}${s.failed ? " failed" : ""}`);
+    li.appendChild(keeperEl("span", "keeper-step-dot"));
+    const body = keeperEl("span", "conv-step-body");
+    body.appendChild(keeperEl("span", "conv-step-text", s.text));
+    if (s.aside) body.appendChild(keeperEl("code", "conv-step-aside", s.aside));
+    li.appendChild(body);
+    if (s.sub) {
+      const open = keeperEl("button", "act-btn small", "Open subagent");
+      open.type = "button";
+      open.onclick = (e) => {
+        e.preventDefault();
+        ctl.src.openSubagent(s.sub);
+      };
+      li.appendChild(open);
+    }
+    li.appendChild(keeperEl("span", "keeper-step-at", s.offset));
+    list.appendChild(li);
+  }
+  det.appendChild(list);
+  return det;
+}
+
+function convPaintOutline(ctl) {
+  const rows = convOutline(ctl.views || []);
+  ctl.outline.replaceChildren(keeperEl("div", "conv-outline-head", `TURNS · ${(ctl.data && ctl.data.total) || 0}`));
+  for (const r of rows) {
+    const b = keeperEl("button", `conv-outline-row ${r.status}`);
+    b.type = "button";
+    b.dataset.key = r.key;
+    b.title = r.label;
+    b.appendChild(keeperEl("span", "conv-outline-n", `${r.number}`));
+    b.appendChild(keeperEl("span", "conv-outline-label", r.label));
+    b.appendChild(keeperEl("span", "conv-outline-glyph", r.glyph));
+    b.onclick = () => convJump(ctl, r.key);
+    ctl.outline.appendChild(b);
+  }
+}
+
+function convJump(ctl, key) {
+  const hit = ctl.cardEls.get(key);
+  if (!hit) return;
+  ctl.follow = false;
+  convSyncFollow(ctl);
+  ctl.main.scrollTop = hit.el.offsetTop - ctl.main.offsetTop - 8;
+}
+
+/// Light the outline row of the first turn in view.
+function convMarkActive(ctl) {
+  const top = ctl.main.scrollTop + 12;
+  let active = null;
+  for (const { el, view } of ctl.cardEls.values()) {
+    if (el.classList.contains("hidden")) continue;
+    if (el.offsetTop - ctl.main.offsetTop + el.offsetHeight > top) {
+      if (!active || el.offsetTop < active.el.offsetTop) active = { el, view };
+    }
+  }
+  for (const row of ctl.outline.querySelectorAll(".conv-outline-row")) row.classList.toggle("active", !!active && row.dataset.key === active.view.key);
+}
+
+/// Hide the turns that do not hold every word searched for.
+function convApplySearch(ctl) {
+  const q = ctl.query.trim();
+  let shown = 0;
+  for (const { el, view } of ctl.cardEls.values()) {
+    const hit = turnMatches(view.run, q);
+    el.classList.toggle("hidden", !hit);
+    if (hit) shown++;
+  }
+  for (const row of ctl.outline.querySelectorAll(".conv-outline-row")) {
+    const hit = ctl.cardEls.get(row.dataset.key);
+    row.classList.toggle("hidden", !!hit && hit.el.classList.contains("hidden"));
+  }
+  ctl.hits.textContent = q ? `${shown} of ${ctl.cardEls.size} turn${ctl.cardEls.size === 1 ? "" : "s"}` : "";
+}
+
+/// Enter in the search: the next matching turn (Shift: the previous one).
+function convNextMatch(ctl, dir) {
+  const hits = [...ctl.cardEls.values()].filter((c) => !c.el.classList.contains("hidden"));
+  if (!hits.length) return;
+  const top = ctl.main.scrollTop + ctl.main.offsetTop + 9;
+  const order = dir > 0 ? hits : hits.slice().reverse();
+  const next = order.find((c) => (dir > 0 ? c.el.offsetTop > top : c.el.offsetTop < top - 10)) || order[0];
+  convJump(ctl, next.view.key);
+}
+
+/// The Subagents tab: every subagent as a card, the one picked read in full
+/// beside them with the conversation's own reader.
+function buildSubagentsView(el, s, key, pick) {
+  if (el._convStop) el._convStop();
+  el.className = "view-wrap conv-host";
+  el.replaceChildren();
+  const view = { cards: [], sig: "", pick, detail: null, timer: null };
+  const root = keeperEl("div", "subs");
+  const head = keeperEl("div", "conv-head");
+  const top = keeperEl("div", "conv-head-top");
+  top.appendChild(keeperEl("span", "conv-kind", "Subagents"));
+  const title = keeperEl("h2", "conv-title", displayName(s));
+  top.appendChild(title);
+  view.count = keeperEl("span", "conv-hits");
+  top.appendChild(view.count);
+  head.appendChild(top);
+  root.appendChild(head);
+  const body = keeperEl("div", "subs-body");
+  view.list = keeperEl("div", "subs-list");
+  view.list.appendChild(keeperEl("p", "hint conv-empty", "Loading…"));
+  view.pane = keeperEl("div", "subs-detail");
+  body.append(view.list, view.pane);
+  root.appendChild(body);
+  el.appendChild(root);
+
+  const select = (id) => {
+    if (view.detail && view.pick === id) return;
+    view.pick = id;
+    if (view.detail) view.detail.stop();
+    const card = view.cards.find((c) => c.id === id);
+    if (!card) return;
+    view.detail = mountConversation(view.pane, {
+      tabKey: key,
+      project: s.project,
+      sessionId: s.id,
+      agentId: id,
+      title: card.title,
+      kind: [card.type || "Subagent", card.model].filter(Boolean).join(" · "),
+      live: () => (view.cards.find((c) => c.id === id) || {}).state === "working",
+    });
+    paintList();
+  };
+  const paintList = () => {
+    const counts = subagentCounts(view.cards);
+    view.count.textContent = counts.line;
+    view.list.replaceChildren();
+    if (!view.cards.length) {
+      view.list.appendChild(keeperEl("p", "hint conv-empty", "No subagents: they appear when this session hands work to an agent (the Task / Agent tool)."));
+      view.pane.replaceChildren();
+      return;
+    }
+    for (const c of view.cards) {
+      const b = keeperEl("button", `sub-card ${c.state}${c.id === view.pick ? " on" : ""}`);
+      b.type = "button";
+      const row = keeperEl("span", "sub-card-top");
+      row.appendChild(keeperEl("span", `keeper-run-badge ${c.state}`, `${c.glyph} ${c.label}`));
+      if (c.type) row.appendChild(keeperEl("span", "sub-card-chip", c.type));
+      if (c.model) row.appendChild(keeperEl("span", "sub-card-chip", c.model));
+      row.appendChild(keeperEl("span", "spacer"));
+      row.appendChild(keeperEl("span", "conv-turn-when", c.when));
+      b.appendChild(row);
+      b.appendChild(keeperEl("span", "sub-card-title", c.title));
+      if (c.line) b.appendChild(keeperEl("span", "sub-card-line", c.line));
+      const facts = [c.tools ? `${c.tools} tool call${c.tools === 1 ? "" : "s"}` : "", c.files ? `${c.files} file${c.files === 1 ? "" : "s"} changed` : "", c.took ? `took ${c.took}` : ""].filter(Boolean);
+      if (facts.length) b.appendChild(keeperEl("span", "sub-card-facts", facts.join(" · ")));
+      b.title = c.task;
+      b.onclick = () => select(c.id);
+      view.list.appendChild(b);
+    }
+  };
+  const load = async () => {
+    try {
+      const cards = subagentList(await invoke("get_subagent_cards", { project: s.project, sessionId: s.id }));
+      const sig = JSON.stringify(cards.map((c) => ({ ...c, when: "" })));
+      if (sig === view.sig) return;
+      view.sig = sig;
+      view.cards = cards;
+      paintList();
+      if (!view.detail && cards.length) select(cards.some((c) => c.id === view.pick) ? view.pick : cards[0].id);
+    } catch (e) {
+      if (!view.cards.length) view.list.replaceChildren(keeperEl("p", "hint conv-empty", `Could not read them: ${e}`));
+    }
+  };
+  view.timer = setInterval(() => {
+    if (!state.open.has(key)) return el._convStop();
+    if (el.isConnected && !document.hidden) load();
+  }, CONV_POLL_MS);
+  el._convStop = () => {
+    clearInterval(view.timer);
+    if (view.detail) view.detail.stop();
+  };
+  load();
 }
 
 // ── Diff viewer ─────────────────────────────────────────────────
@@ -5390,27 +5866,6 @@ function renderDetails() {
       out.innerHTML = `<section class='ins-card'><h4>Listening ports</h4><p class='hint'>failed: ${escapeHtml(e)}</p></section>`;
     }
   };
-}
-
-function renderChat(out, msgs) {
-  if (!msgs.length) {
-    out.innerHTML += "<p class='hint'>empty conversation</p>";
-    return;
-  }
-  const chat = document.createElement("div");
-  chat.className = "chat";
-  for (const m of msgs) {
-    const div = document.createElement("div");
-    div.className = `msg ${m.role === "user" ? "user" : "assistant"}`;
-    const who = document.createElement("span");
-    who.className = "who";
-    who.textContent = m.role.toUpperCase();
-    div.appendChild(who);
-    div.appendChild(document.createTextNode(m.text));
-    chat.appendChild(div);
-  }
-  out.appendChild(chat);
-  chat.scrollTop = chat.scrollHeight;
 }
 
 /// "Open in browser" tool — pick what to show in the embedded browser

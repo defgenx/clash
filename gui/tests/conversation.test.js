@@ -1,0 +1,125 @@
+const test = require("node:test");
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const path = require("node:path");
+const C = require("../dist/conversation.js");
+
+const T0 = new Date(2026, 11, 4, 14, 5).getTime();
+const step = (o) => ({ at: T0 + 1000, kind: "tool", doing: "", done: "", what: "", detail: "", failed: false, ...o });
+const read = (f) => step({ doing: "Reading", done: "Read", what: f });
+const ran = (cmd, about = "") => step({ doing: "Running", done: "Ran", what: `\`${cmd}\``, detail: about });
+const said = (text) => step({ kind: "say", doing: "Writing", done: "Said", what: text.split("\n")[0], detail: text });
+
+const RUN = {
+  startedAt: T0,
+  endedAt: T0 + 125000,
+  prompt: "Fix the flaky login test",
+  steps: [
+    read("src/login.rs"),
+    read("tests/login.rs"),
+    ran("cargo test", "Run the tests"),
+    said("Found it: a race.\nI will fix the lock."),
+    step({ doing: "Editing", done: "Edited", what: "src/login.rs", failed: true }),
+    step({ doing: "Asking a subagent to", done: "Asked a subagent to", what: "Check other tests", id: "toolu_7" }),
+    step({ doing: "Updating", done: "Updated", what: "its plan" }),
+    said("Done. **All green.**"),
+  ],
+  end: "finished",
+  answer: "Done. **All green.**",
+  tools: 6,
+  files: ["src/login.rs"],
+  todos: [{ text: "Fix", state: "done" }],
+};
+
+test("a turn reads as texts, questions and the tool calls between them", () => {
+  const v = C.turnView(RUN, 3, { now: T0 + 200000 });
+  assert.equal(v.status, "finished");
+  assert.equal(v.number, 3);
+  assert.equal(v.clock, "14:05");
+  assert.equal(v.took, "2 min");
+  assert.deepEqual(v.blocks.map((b) => b.kind), ["tools", "say", "tools", "say"]);
+  assert.equal(v.blocks[0].summary, "Read 2 files · ran 1 command");
+  assert.equal(v.blocks[0].steps[2].text, "Run the tests", "a command by what it is for");
+  assert.equal(v.blocks[0].steps[2].aside, "cargo test", "shown as code, without its backticks");
+  assert.equal(v.blocks[0].steps[1].aside, "", "a read has nothing beside it");
+  assert.equal(v.blocks[1].text, "Found it: a race.\nI will fix the lock.", "a text is kept whole");
+  assert.ok(!v.blocks[1].final);
+  assert.equal(v.blocks[2].summary, "Changed 1 file · started 1 subagent · updated its plan");
+  assert.equal(v.blocks[2].failed, 1);
+  assert.ok(v.blocks[2].steps[1].agent && v.blocks[2].steps[1].id === "toolu_7");
+  assert.ok(v.blocks[3].final, "the last text of a finished turn is its answer");
+  assert.ok(!v.blocks.some((b) => "raw" in b));
+});
+
+test("a working turn marks its current step, and stops when its agent is gone", () => {
+  const working = { ...RUN, end: "working", steps: RUN.steps.slice(0, 3) };
+  const live = C.turnView(working, 1, { live: true, now: T0 + 60000 });
+  assert.equal(live.status, "working");
+  assert.equal(live.when, "for 1 min");
+  assert.ok(live.blocks[0].current && live.blocks[0].steps[2].current);
+  assert.equal(live.blocks[0].steps[2].text, "Run the tests");
+  assert.equal(C.turnView(working, 1, { live: false }).status, "stopped");
+  const failed = C.turnView({ ...RUN, end: "failed", error: "" }, 1);
+  assert.equal(failed.error, "It could not go on");
+});
+
+test("an answer outliving its kept steps is still shown, and long prompts fold", () => {
+  const v = C.turnView({ startedAt: T0, endedAt: T0, prompt: "x\n".repeat(20), steps: [], end: "finished", answer: "Here." }, 1);
+  assert.deepEqual(v.blocks, [{ kind: "say", text: "Here.", at: T0, final: true }]);
+  assert.ok(v.foldPrompt);
+  assert.ok(C.turnView({ ...RUN, prompt: "/clash-insights go" }, 1).command);
+  assert.ok(C.turnView({ ...RUN, prompt: C.EARLIER_PROMPT }, 1).earlier);
+});
+
+test("the header counts tools, files and failures over the turns read", () => {
+  const s = C.convStats({ turns: [RUN, { ...RUN, startedAt: T0 + 300000, endedAt: T0 + 360000, files: ["a", "src/login.rs"] }], total: 40, truncated: true }, false);
+  assert.deepEqual(
+    { total: s.total, shown: s.shown, earlier: s.earlier, truncated: s.truncated, tools: s.tools, files: s.files, failed: s.failed, span: s.span, working: s.working },
+    { total: 40, shown: 2, earlier: 38, truncated: true, tools: 12, files: 2, failed: 2, span: "6 min", working: false }
+  );
+  assert.equal(C.convStats({ turns: [] }).total, 0);
+});
+
+test("the outline names each turn by its prompt's first line", () => {
+  const views = [C.turnView(RUN, 1), C.turnView({ ...RUN, prompt: "" }, 2)];
+  const o = C.convOutline(views);
+  assert.deepEqual(o.map((r) => [r.number, r.label, r.status]), [
+    [1, "Fix the flaky login test", "finished"],
+    [2, "(empty prompt)", "finished"],
+  ]);
+});
+
+test("search finds every word in a prompt, a text or a step", () => {
+  assert.ok(C.turnMatches(RUN, "flaky"));
+  assert.ok(C.turnMatches(RUN, "race lock"));
+  assert.ok(C.turnMatches(RUN, "CARGO"));
+  assert.ok(!C.turnMatches(RUN, "race nowhere"));
+  assert.ok(C.turnMatches(RUN, "  "));
+});
+
+test("subagents: working first, then newest, each linked to the call that started it", () => {
+  const cards = [
+    { id: "a", description: "Old one", state: "finished", startedAt: T0, endedAt: T0 + 30000, toolUseId: "toolu_1" },
+    { id: "b", description: "", task: "Look at the API\nmore", agentType: "Explore", state: "working", startedAt: T0 + 1000, endedAt: T0 + 1000 },
+    { id: "c", description: "Check other tests", state: "finished", startedAt: T0 + 5000, endedAt: T0 + 9000, toolUseId: "toolu_7" },
+    { id: "d", state: "weird", startedAt: 0 },
+  ];
+  const list = C.subagentList(cards, T0 + 61000);
+  assert.deepEqual(list.map((c) => c.id), ["b", "c", "a", "d"]);
+  assert.equal(list[0].title, "Look at the API");
+  assert.equal(list[0].when, "for 1 min");
+  assert.equal(list[3].state, "finished");
+  assert.equal(list[3].title, "d");
+  const v = C.turnView(RUN, 1);
+  const agentStep = v.blocks[2].steps[1];
+  assert.equal(C.subagentFor(list, agentStep).id, "c");
+  assert.equal(C.subagentFor(list, { ...agentStep, id: "" }).id, "c", "by description when the id is unknown");
+  assert.equal(C.subagentFor(list, v.blocks[0].steps[0]), null);
+  assert.equal(C.subagentCounts(list).line, "4 subagents · 1 working");
+  assert.equal(C.subagentCounts([]).line, "0 subagents");
+});
+
+test("the earlier-prompt marker matches the Rust parser's", () => {
+  const rust = fs.readFileSync(path.join(__dirname, "..", "..", "src", "application", "activity.rs"), "utf8");
+  assert.ok(rust.includes(`const EARLIER_PROMPT: &str = "${C.EARLIER_PROMPT}";`));
+});

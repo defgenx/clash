@@ -3,8 +3,9 @@
 //! because both frontends list keepers every few seconds.
 
 use crate::application::activity::{self as rules, Roots};
-use crate::domain::activity::Run;
+use crate::domain::activity::{AgentSummary, Run, Transcript};
 use crate::domain::entities::AgentKind;
+use crate::domain::entities::Subagent;
 use crate::domain::keeper::{Call, Keeper};
 use crate::infrastructure::config::Config;
 use crate::infrastructure::fs::backend::encode_project_dir;
@@ -137,12 +138,78 @@ fn claude_transcript(projects: &Path, cwd: &str, id: &str) -> Option<PathBuf> {
         .find(|p| p.is_file())
 }
 
-/// The runs of one file, parsed again only when its size or time moved.
+/// How much of a transcript the Conversation view reads: the newest turns
+/// of even a long session; past it, `truncated` says earlier ones are left out.
+const TRANSCRIPT_BYTES: u64 = 8 * 1024 * 1024;
+
+type CachedTranscript = (String, Vec<Run>);
+static TRANSCRIPTS: Mutex<Option<HashMap<(PathBuf, bool), CachedTranscript>>> = Mutex::new(None);
+
+/// What changes whenever the file does: its size and time.
+pub fn file_stamp(path: &Path) -> String {
+    let meta = std::fs::metadata(path).ok();
+    let len = meta.as_ref().map_or(0, |m| m.len());
+    let at = meta
+        .and_then(|m| m.modified().ok())
+        .and_then(|t| t.duration_since(SystemTime::UNIX_EPOCH).ok())
+        .map_or(0, |d| d.as_millis());
+    format!("{len}:{at}")
+}
+
+/// The newest `count` turns of the conversation at `path`, read whole
+/// ([`rules::parse_transcript`]; `own`: a subagent's own file), parsed again
+/// only when the file changed.
+pub fn transcript(path: &Path, roots: &Roots, own: bool, count: usize) -> Transcript {
+    let stamp = file_stamp(path);
+    let len = std::fs::metadata(path).map_or(0, |m| m.len());
+    let mut cache = TRANSCRIPTS.lock().unwrap_or_else(|e| e.into_inner());
+    let map = cache.get_or_insert_with(HashMap::new);
+    let key = (path.to_path_buf(), own);
+    let runs = match map.get(&key) {
+        Some((at, runs)) if *at == stamp => runs.clone(),
+        _ => {
+            let lines = omp::read_tail(path, TRANSCRIPT_BYTES);
+            let runs = rules::parse_transcript(lines.iter().map(String::as_str), roots, own);
+            map.insert(key, (stamp.clone(), runs.clone()));
+            runs
+        }
+    };
+    let (turns, total) = rules::newest_turns(runs, count);
+    Transcript {
+        turns,
+        total,
+        truncated: len > TRANSCRIPT_BYTES,
+        stamp,
+    }
+}
+
+/// Each subagent's card, from its transcript and the `.meta.json` beside it.
+pub fn agent_summaries(subs: &[(Subagent, PathBuf)], roots: &Roots) -> Vec<AgentSummary> {
+    subs.iter()
+        .map(|(sub, file)| {
+            let meta = std::fs::read_to_string(file.with_extension("meta.json"))
+                .ok()
+                .and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok())
+                .unwrap_or_default();
+            let runs = parsed(file, roots, true);
+            let mut a = rules::agent_summary(&sub.id, &meta, &runs, sub.is_running);
+            if a.agent_type.is_empty() {
+                a.agent_type = sub.agent_type.clone();
+            }
+            if a.description.is_empty() {
+                a.description = sub.summary.clone();
+            }
+            a
+        })
+        .collect()
+}
+
 /// The runs of a subagent's or a teammate's own transcript at `path`.
 pub fn agent_runs(path: &Path, roots: &Roots) -> Vec<Run> {
     parsed(path, roots, true)
 }
 
+/// The runs of one file, parsed again only when its size or time moved.
 /// `own`: the file is an agent's own transcript ([`rules::parse_agent_runs`]).
 fn parsed(path: &Path, roots: &Roots, own: bool) -> Vec<Run> {
     let meta = std::fs::metadata(path).ok();
@@ -171,6 +238,58 @@ fn parsed(path: &Path, roots: &Roots, own: bool) -> Vec<Run> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_transcript_lists_its_newest_turns_and_follows_the_file() {
+        let tmp = tempfile::tempdir().unwrap();
+        let file = tmp.path().join("s.jsonl");
+        let turn = |n: u32| {
+            format!(
+                "{}\n{}\n",
+                serde_json::json!({"type":"user","timestamp":format!("2026-12-04T10:0{n}:00Z"),"message":{"role":"user","content":format!("ask {n}")}}),
+                serde_json::json!({"type":"assistant","timestamp":format!("2026-12-04T10:0{n}:05Z"),"message":{"role":"assistant","stop_reason":"end_turn","content":[{"type":"text","text":format!("answer {n}")}]}}),
+            )
+        };
+        std::fs::write(&file, turn(1) + &turn(2) + &turn(3)).unwrap();
+        let roots = Roots::default();
+        let t = transcript(&file, &roots, false, 2);
+        assert_eq!((t.total, t.truncated), (3, false));
+        assert_eq!(
+            t.turns
+                .iter()
+                .map(|r| r.prompt.as_str())
+                .collect::<Vec<_>>(),
+            ["ask 2", "ask 3"]
+        );
+        assert_eq!(t.stamp, file_stamp(&file));
+        std::fs::write(&file, turn(1) + &turn(2) + &turn(3) + &turn(4)).unwrap();
+        let t2 = transcript(&file, &roots, false, 10);
+        assert_ne!(t2.stamp, t.stamp);
+        assert_eq!(t2.total, 4, "a change is read again");
+        assert_eq!(t2.turns[3].answer, "answer 4");
+
+        // A subagent's card reads the meta beside its transcript.
+        let sub_file = tmp.path().join("agent-1.jsonl");
+        std::fs::write(&sub_file, turn(5)).unwrap();
+        std::fs::write(
+            tmp.path().join("agent-1.meta.json"),
+            r#"{"agentType":"Explore","description":"Look around","toolUseId":"toolu_9"}"#,
+        )
+        .unwrap();
+        let sub = Subagent {
+            id: "agent-1".into(),
+            ..Default::default()
+        };
+        let cards = agent_summaries(&[(sub, sub_file)], &roots);
+        assert_eq!(
+            (
+                cards[0].agent_type.as_str(),
+                cards[0].tool_use_id.as_str(),
+                cards[0].task.as_str()
+            ),
+            ("Explore", "toolu_9", "ask 5")
+        );
+    }
 
     #[test]
     fn a_keepers_runs_come_from_its_transcript_and_pair_with_its_calls() {

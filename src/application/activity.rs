@@ -4,7 +4,7 @@
 //! keeper*.
 
 use crate::application::keeper_report::{self, Seen, MAX_OUTPUT};
-use crate::domain::activity::{Run, RunEnd, Step, Todo};
+use crate::domain::activity::{AgentSummary, Run, RunEnd, Step, Todo};
 use crate::domain::keeper::{Call, CallState};
 use serde_json::Value;
 use std::collections::HashSet;
@@ -17,6 +17,37 @@ const MAX_ANSWER: usize = 4000;
 const MAX_PROMPT: usize = 1200;
 const MAX_WHAT: usize = 160;
 const MAX_FILES: usize = 30;
+
+/// How much of a transcript a parse keeps.
+#[derive(Debug, Clone, Copy)]
+struct Caps {
+    steps: usize,
+    prompt: usize,
+    answer: usize,
+    /// Each text the agent wrote, whole, in its step's `detail`; 0 keeps the
+    /// first line only.
+    said: usize,
+    /// Tool call ids on steps.
+    ids: bool,
+}
+
+/// A keeper's or a teammate's runs: enough to follow it.
+const RUN_CAPS: Caps = Caps {
+    steps: MAX_STEPS,
+    prompt: MAX_PROMPT,
+    answer: MAX_ANSWER,
+    said: 0,
+    ids: false,
+};
+
+/// A conversation read in full: every word it wrote, the steps of a long turn.
+const TRANSCRIPT_CAPS: Caps = Caps {
+    steps: 400,
+    prompt: 12_000,
+    answer: 20_000,
+    said: 12_000,
+    ids: true,
+};
 
 /// Where paths are shortened from: the keeper's folder, the folder it works
 /// in, and the user's home (`~`).
@@ -33,16 +64,32 @@ const EARLIER_PROMPT: &str = "(an earlier prompt)";
 /// Every run in `lines`, oldest first. Claude Code (`type: user|assistant`)
 /// and OMP (`type: message`) transcripts both read; anything else is skipped.
 pub fn parse_runs<'a>(lines: impl IntoIterator<Item = &'a str>, roots: &Roots) -> Vec<Run> {
-    parse(lines, roots, false)
+    parse(lines, roots, false, RUN_CAPS)
 }
 
 /// [`parse_runs`] for a subagent's or a teammate's own transcript, whose
 /// every line is a sidechain of its parent's conversation.
 pub fn parse_agent_runs<'a>(lines: impl IntoIterator<Item = &'a str>, roots: &Roots) -> Vec<Run> {
-    parse(lines, roots, true)
+    parse(lines, roots, true, RUN_CAPS)
 }
 
-fn parse<'a>(lines: impl IntoIterator<Item = &'a str>, roots: &Roots, own: bool) -> Vec<Run> {
+/// [`parse_runs`] (`own`: [`parse_agent_runs`]) for reading the whole
+/// conversation: what the agent wrote kept whole in each `say` step's
+/// `detail`, tool call ids kept, and far larger limits.
+pub fn parse_transcript<'a>(
+    lines: impl IntoIterator<Item = &'a str>,
+    roots: &Roots,
+    own: bool,
+) -> Vec<Run> {
+    parse(lines, roots, own, TRANSCRIPT_CAPS)
+}
+
+fn parse<'a>(
+    lines: impl IntoIterator<Item = &'a str>,
+    roots: &Roots,
+    own: bool,
+    caps: Caps,
+) -> Vec<Run> {
     let mut runs: Vec<Run> = Vec::new();
     // Tool call id → (run index, step index, index in `seen`), to mark a
     // failed result and keep a command's output.
@@ -112,7 +159,7 @@ fn parse<'a>(lines: impl IntoIterator<Item = &'a str>, roots: &Roots, own: bool)
                 runs.push(Run {
                     started_at: at,
                     ended_at: at,
-                    prompt: clip(&prompt, MAX_PROMPT),
+                    prompt: clip(&prompt, caps.prompt),
                     ..Default::default()
                 });
             }
@@ -128,7 +175,7 @@ fn parse<'a>(lines: impl IntoIterator<Item = &'a str>, roots: &Roots, own: bool)
                     runs.push(Run {
                         started_at,
                         ended_at: started_at,
-                        prompt: clip(&prompt, MAX_PROMPT),
+                        prompt: clip(&prompt, caps.prompt),
                         ..Default::default()
                     });
                 }
@@ -161,7 +208,12 @@ fn parse<'a>(lines: impl IntoIterator<Item = &'a str>, roots: &Roots, own: bool)
                             if t.is_empty() {
                                 continue;
                             }
-                            run.answer = clip(t, MAX_ANSWER);
+                            run.answer = clip(t, caps.answer);
+                            let detail = if caps.said > 0 {
+                                clip(t, caps.said)
+                            } else {
+                                String::new()
+                            };
                             push_step(
                                 run,
                                 Step {
@@ -170,8 +222,10 @@ fn parse<'a>(lines: impl IntoIterator<Item = &'a str>, roots: &Roots, own: bool)
                                     doing: "Writing".into(),
                                     done: "Said".into(),
                                     what: clip(&first_line(t), MAX_WHAT),
+                                    detail,
                                     ..Default::default()
                                 },
+                                caps.steps,
                             );
                         }
                         "tool_use" | "toolCall" => {
@@ -187,8 +241,11 @@ fn parse<'a>(lines: impl IntoIterator<Item = &'a str>, roots: &Roots, own: bool)
                                 .to_string();
                             run.tools += 1;
                             track(run, name, input, roots);
-                            let step = describe(name, input, roots, at);
-                            push_step(run, step);
+                            let mut step = describe(name, input, roots, at);
+                            if caps.ids {
+                                step.id = id.clone();
+                            }
+                            push_step(run, step, caps.steps);
                             let si = run.steps.len() - 1;
                             let shown = shows(name, input, roots);
                             let at_seen = shown.filter(|_| seen[ri].len() < MAX_SEEN).map(|s| {
@@ -352,12 +409,111 @@ pub fn run_line(run: &Run, session_running: bool) -> String {
     }
 }
 
+// ── Conversations ───────────────────────────────────────────────
+
+/// The newest `count` turns of `turns`, and how many there were.
+pub fn newest_turns(mut turns: Vec<Run>, count: usize) -> (Vec<Run>, usize) {
+    let total = turns.len();
+    turns.drain(..total.saturating_sub(count.max(1)));
+    (turns, total)
+}
+
+/// Turns from a transcript clash reads only as messages (Hermes's store):
+/// each of your messages starts one, and what the agent wrote follows it.
+pub fn turns_from_messages(messages: &[(String, String)]) -> Vec<Run> {
+    let caps = TRANSCRIPT_CAPS;
+    let mut turns: Vec<Run> = Vec::new();
+    for (role, text) in messages {
+        let text = text.trim();
+        if text.is_empty() {
+            continue;
+        }
+        if role == "user" {
+            turns.push(Run {
+                prompt: clip(text, caps.prompt),
+                end: RunEnd::Finished,
+                ..Default::default()
+            });
+            continue;
+        }
+        if turns.is_empty() {
+            turns.push(Run {
+                prompt: EARLIER_PROMPT.into(),
+                end: RunEnd::Finished,
+                ..Default::default()
+            });
+        }
+        let run = turns.last_mut().expect("pushed above");
+        run.answer = clip(text, caps.answer);
+        push_step(
+            run,
+            Step {
+                kind: "say".into(),
+                doing: "Writing".into(),
+                done: "Said".into(),
+                what: clip(&first_line(text), MAX_WHAT),
+                detail: clip(text, caps.said),
+                ..Default::default()
+            },
+            caps.steps,
+        );
+    }
+    turns
+}
+
+/// A subagent in one card: its `.meta.json` (`agentType`, `description`,
+/// `toolUseId`, `model`, `finished`) and the runs of its own transcript.
+/// `running`: its transcript says it is still at work.
+pub fn agent_summary(id: &str, meta: &Value, runs: &[Run], running: bool) -> AgentSummary {
+    let m = |k: &str| {
+        meta.get(k)
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_string()
+    };
+    let first = runs.first();
+    let last = runs.last();
+    let finished = meta.get("finished").and_then(Value::as_bool) == Some(true);
+    let state = match last {
+        Some(r) if finished && r.end == RunEnd::Working => "finished",
+        Some(r) => run_status(r, running),
+        None if running => "working",
+        None => "finished",
+    };
+    let mut files: Vec<&str> = runs
+        .iter()
+        .flat_map(|r| r.files.iter().map(String::as_str))
+        .collect();
+    files.sort_unstable();
+    files.dedup();
+    let line = match (state, last) {
+        (_, None) => String::new(),
+        ("finished", Some(r)) if r.answer.is_empty() => String::new(),
+        (_, Some(r)) => run_line(r, state == "working"),
+    };
+    AgentSummary {
+        id: id.to_string(),
+        agent_type: m("agentType"),
+        description: m("description"),
+        tool_use_id: m("toolUseId"),
+        model: m("model"),
+        started_at: first.map_or(0, |r| r.started_at),
+        ended_at: last.map_or(0, |r| r.ended_at),
+        state: state.to_string(),
+        task: first.map(|r| r.prompt.clone()).unwrap_or_default(),
+        line,
+        tools: runs.iter().map(|r| r.tools).sum(),
+        files: files.len(),
+        turns: runs.len(),
+    }
+}
+
 // ── Steps in words ──────────────────────────────────────────────
 
 /// A step in one line: a command by what the agent said it is for, when it
 /// said so, else its verb and object. `stepLine` in `gui/dist/keepers.js`.
 pub fn step_line(step: &Step, current: bool) -> String {
-    if step.what.starts_with('`') && !step.detail.is_empty() {
+    if step.kind != "say" && step.what.starts_with('`') && !step.detail.is_empty() {
         return step.detail.clone();
     }
     let verb = if current { &step.doing } else { &step.done };
@@ -392,6 +548,7 @@ fn describe(name: &str, input: &Value, roots: &Roots, at: i64) -> Step {
         what: clip(&what, MAX_WHAT),
         detail: clip(&detail, 400),
         failed: false,
+        id: String::new(),
     };
     let lower = name.to_ascii_lowercase();
     match lower.as_str() {
@@ -557,6 +714,7 @@ fn write_step(path: &str, input: &Value, roots: &Roots, at: i64) -> Step {
         what: clip(&what, MAX_WHAT),
         detail: String::new(),
         failed: false,
+        id: String::new(),
     }
 }
 
@@ -639,9 +797,9 @@ fn todo_state(s: &str) -> String {
 
 // ── Helpers ─────────────────────────────────────────────────────
 
-fn push_step(run: &mut Run, step: Step) {
+fn push_step(run: &mut Run, step: Step, max: usize) {
     run.steps.push(step);
-    if run.steps.len() > MAX_STEPS {
+    if run.steps.len() > max {
         run.steps.remove(0);
         run.skipped += 1;
     }
@@ -850,6 +1008,121 @@ mod tests {
         serde_json::json!({"type":"assistant","timestamp":at,"message":{"role":"assistant","stop_reason":stop,
             "content":[{"type":"text","text":text}]}})
         .to_string()
+    }
+
+    /// A conversation keeps every word the agent wrote and each tool call's
+    /// id; a keeper's runs keep neither.
+    #[test]
+    fn a_transcript_keeps_whole_texts_and_call_ids() {
+        let long = format!("`cargo test` passes.\n{}", "more ".repeat(300));
+        let lines = vec![
+            user("2026-12-04T10:00:00Z", "fix it"),
+            tool(
+                "2026-12-04T10:00:01Z",
+                "toolu_1",
+                "Task",
+                serde_json::json!({"description":"Find the bug","prompt":"look"}),
+            ),
+            result("2026-12-04T10:00:09Z", "toolu_1", false),
+            say("2026-12-04T10:00:10Z", &long, "end_turn"),
+        ];
+        let runs = parse_transcript(lines.iter().map(String::as_str), &roots(), false);
+        let say_step = runs[0].steps.last().unwrap();
+        assert_eq!(say_step.detail, long.trim());
+        assert_eq!(runs[0].steps[0].id, "toolu_1");
+        assert_eq!(
+            step_line(say_step, false),
+            "Said `cargo test` passes.",
+            "a text that opens with code is not swapped for its whole body"
+        );
+        let kept = parse(&lines);
+        assert!(kept[0].steps.iter().all(|s| s.id.is_empty()));
+        assert!(kept[0].steps.last().unwrap().detail.is_empty());
+    }
+
+    #[test]
+    fn newest_turns_keep_the_end() {
+        let runs: Vec<Run> = (0..5)
+            .map(|i| Run {
+                started_at: i,
+                ..Default::default()
+            })
+            .collect();
+        let (kept, total) = newest_turns(runs.clone(), 2);
+        assert_eq!(
+            (kept.iter().map(|r| r.started_at).collect::<Vec<_>>(), total),
+            (vec![3, 4], 5)
+        );
+        assert_eq!(newest_turns(runs, 50).0.len(), 5);
+    }
+
+    #[test]
+    fn messages_become_turns() {
+        let m = |r: &str, t: &str| (r.to_string(), t.to_string());
+        let turns = turns_from_messages(&[
+            m("assistant", "Hello."),
+            m("user", "list files"),
+            m("assistant", "Here:\n- a"),
+            m("assistant", ""),
+            m("user", "thanks"),
+        ]);
+        assert_eq!(turns.len(), 3);
+        assert_eq!(turns[0].prompt, EARLIER_PROMPT);
+        assert_eq!(
+            (turns[1].prompt.as_str(), turns[1].answer.as_str()),
+            ("list files", "Here:\n- a")
+        );
+        assert_eq!(turns[1].steps[0].detail, "Here:\n- a");
+        assert!(turns[2].steps.is_empty() && turns[2].end == RunEnd::Finished);
+    }
+
+    #[test]
+    fn a_subagent_card_reads_its_meta_and_runs() {
+        let lines = [
+            user("2026-12-04T10:00:00Z", "Find the bug in auth"),
+            tool(
+                "2026-12-04T10:00:01Z",
+                "a",
+                "Edit",
+                serde_json::json!({"file_path":"/u/work/src/a.rs"}),
+            ),
+            result("2026-12-04T10:00:02Z", "a", false),
+            say("2026-12-04T10:00:05Z", "Found it: a typo.", "end_turn"),
+        ];
+        let runs = parse_transcript(lines.iter().map(String::as_str), &roots(), true);
+        let meta = serde_json::json!({"agentType":"Explore","description":"Find the bug","toolUseId":"toolu_1","model":"haiku","finished":true});
+        let a = agent_summary("agent-1", &meta, &runs, false);
+        assert_eq!(
+            (
+                a.agent_type.as_str(),
+                a.description.as_str(),
+                a.tool_use_id.as_str()
+            ),
+            ("Explore", "Find the bug", "toolu_1")
+        );
+        assert_eq!(
+            (a.state.as_str(), a.task.as_str(), a.line.as_str()),
+            ("finished", "Find the bug in auth", "Found it: a typo.")
+        );
+        assert_eq!((a.tools, a.files, a.turns), (1, 1, 1));
+        assert!(a.ended_at > a.started_at);
+
+        let working = parse_transcript(lines[..2].iter().map(String::as_str), &roots(), true);
+        let w = agent_summary("agent-1", &serde_json::json!({}), &working, true);
+        assert_eq!(
+            (w.state.as_str(), w.line.as_str()),
+            ("working", "Editing src/a.rs")
+        );
+        assert_eq!(
+            agent_summary("agent-1", &serde_json::json!({}), &working, false).state,
+            "stopped"
+        );
+        let finished = agent_summary("x", &serde_json::json!({"finished": true}), &working, false);
+        assert_eq!(finished.state, "finished", "its meta says it finished");
+        assert_eq!(
+            agent_summary("x", &serde_json::json!({}), &[], true).state,
+            "working"
+        );
     }
 
     #[test]

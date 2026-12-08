@@ -73,7 +73,7 @@ a **drawer** over the terminals, closing on Esc or a press outside. The top-righ
 new tab · [resources](#resources-and-disk-space) · stash all · panes · panels (lit while open).
 
 The **Inspector** shows the focused session as cards: status, agent,
-branch and Wild badge; quick actions (conversation, subagents, diff, open in IDE,
+branch and Wild badge; quick actions ([conversation, subagents](#conversation-and-subagents), diff, open in IDE,
 browser, listening ports); the summary; where it runs, with the worktree and
 directory copied by a click; activity; and the session ID, also copyable.
 A session clash runs a terminal for also gets a **Resources** card: its CPU
@@ -395,6 +395,47 @@ explorer docked to the right of the panes.
   *Open in editor…* (the scratch editor picker), copy the absolute or relative path or the name,
   reveal in Finder, and for folders *New terminal here* and *Show as root*.
   Dragging a row into a terminal types its path.
+
+## Conversation and subagents
+
+The Inspector's 🗨 **Conversation** and ⛭ **Subagents** buttons open a session's
+transcript as a tab, read the same way a keeper's runs are read
+(`application::activity::parse_transcript`), but whole: every text the agent
+wrote, every question it asked and every tool call.
+
+- **Turns.** One card per prompt, numbered in the whole conversation, with its
+  time, how long it took and how it ended (working, finished, failed,
+  stopped). Inside a card, the agent's texts are rendered as markdown. The tool
+  calls between two texts are one folded line, such as *Read 3 files · ran 2
+  commands*, and open to each call, with commands shown as code. The last text
+  of a finished turn is marked as its answer. Long prompts open folded, and a
+  slash command shows as a command.
+- **Header.** How many turns there are, the tool calls, the files changed, the
+  failures and the time span. *Expand all steps* opens every group.
+  **Follow** keeps the newest turn in view as it grows; scrolling up stops
+  following and scrolling back to the end starts again.
+- **Outline.** One row per turn, the prompt's first line. It lights the turn
+  on screen and jumps to the one you click. It is hidden below 820 px of tab
+  width.
+- **Search.** A turn stays only if it holds every word, in its prompt, a
+  text or a step. Enter goes to the next match and ⇧Enter to the previous one.
+- **Paging.** The newest 30 turns come first, and *Show earlier turns* adds 30
+  more each time. A transcript past 8 MB is read from its end, and a line
+  above the first turn says the older turns are not read.
+- **Live.** An open tab reads the transcript again every 2.5 s while it is on
+  screen. The backend answers nothing when the file has not changed
+  (`get_session_turns` takes the stamp the tab holds), so a quiet session
+  costs no repaint, and only the cards that changed are rebuilt. Closing
+  the tab stops it.
+- **Subagents.** A call that started a subagent links to it (by the call's id,
+  which the subagent's `.meta.json` records as `toolUseId`). The Subagents tab
+  lists them, working first and then newest, with their type, model, task,
+  last line, tool calls and duration (`get_subagent_cards`). The one you pick
+  is read in full beside the list, with the same turn view. Below 900 px the
+  list stacks above it.
+
+Hermes keeps no transcript file, so its conversation is built from its
+messages: one turn per prompt, with no tool calls.
 
 ## Diff viewer
 

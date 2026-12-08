@@ -33,6 +33,10 @@ pub struct Step {
     pub what: String,
     pub detail: String,
     pub failed: bool,
+    /// The tool call's id, kept for a conversation only (a subagent's
+    /// `.meta.json` names the call that started it).
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub id: String,
 }
 
 /// An entry of the plan it keeps (TodoWrite, or the Task tools).
@@ -138,4 +142,43 @@ pub struct Outcome {
     pub attention: usize,
     pub failed: usize,
     pub working: usize,
+}
+
+/// A session's conversation, turn by turn, as the Conversation view reads it
+/// (`application::activity::parse_transcript`).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Transcript {
+    /// The newest turns asked for, oldest first.
+    pub turns: Vec<Run>,
+    /// Every turn read.
+    pub total: usize,
+    /// The file is longer than what is read: earlier turns are not listed.
+    pub truncated: bool,
+    /// Changes whenever the transcript does.
+    pub stamp: String,
+}
+
+/// One subagent as the Subagents view lists it: what it was asked, how it
+/// stands, what it did (`application::activity::agent_summary`).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AgentSummary {
+    pub id: String,
+    pub agent_type: String,
+    pub description: String,
+    /// The parent's tool call that started it; empty when unknown.
+    pub tool_use_id: String,
+    pub model: String,
+    pub started_at: i64,
+    pub ended_at: i64,
+    /// `working` | `finished` | `failed` | `stopped`
+    pub state: String,
+    /// Its first prompt: the task it was given.
+    pub task: String,
+    /// What it is doing, or how it ended, in a line.
+    pub line: String,
+    pub tools: usize,
+    pub files: usize,
+    pub turns: usize,
 }

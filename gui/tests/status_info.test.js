@@ -34,6 +34,10 @@ test("a command reads as what the agent said it is for, the command beside it", 
   assert.equal(stepLine(grep, false), 'Searched for "x"');
   assert.equal(stepAside(grep), "src");
   assert.equal(stepLine(null), "");
+  // A text that opens with code keeps its own line, and its body is no aside.
+  const said = { kind: "say", doing: "Writing", done: "Said", what: "`x` passes.", detail: "`x` passes.\nAll of it." };
+  assert.equal(stepLine(said, false), "Said `x` passes.");
+  assert.equal(stepAside(said), "");
   // The Rust side says the same: step_line in application/activity.rs.
   const rust = fs.readFileSync(path.join(__dirname, "..", "..", "src", "application", "activity.rs"), "utf8");
   assert.match(rust, /pub fn step_line\(step: &Step, current: bool\)/);

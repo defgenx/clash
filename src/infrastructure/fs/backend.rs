@@ -374,6 +374,34 @@ impl FsBackend {
         crate::infrastructure::omp::find_session_file(self.omp_dir.as_deref()?, session_id)
     }
 
+    /// The transcript file of a session (OMP's, else Claude Code's under
+    /// `project`), when it has one. Hermes keeps none.
+    pub fn transcript_file(&self, project: &str, session_id: &str) -> Option<PathBuf> {
+        if let Some(file) = self.omp_session_file(session_id) {
+            return Some(file);
+        }
+        let path = self
+            .base_dir
+            .join("projects")
+            .join(project)
+            .join(format!("{session_id}.jsonl"));
+        path.is_file().then_some(path)
+    }
+
+    /// A subagent's transcript, and its `.meta.json` beside it.
+    pub fn subagent_file(&self, project: &str, session_id: &str, agent_id: &str) -> PathBuf {
+        match self.omp_session_file(session_id) {
+            Some(file) => file.with_extension("").join(format!("{agent_id}.jsonl")),
+            None => self
+                .base_dir
+                .join("projects")
+                .join(project)
+                .join(session_id)
+                .join("subagents")
+                .join(format!("{agent_id}.jsonl")),
+        }
+    }
+
     /// Builder: override the scratch directory from config. `None` keeps the
     /// default established in `new`.
     pub fn with_scratch_dir(self, dir: Option<PathBuf>) -> Self {
@@ -1355,17 +1383,10 @@ impl DataRepository for FsBackend {
         session_id: &str,
         agent_id: &str,
     ) -> Result<Vec<crate::domain::entities::ConversationMessage>> {
-        if let Some(file) = self.omp_session_file(session_id) {
-            let sub = file.with_extension("").join(format!("{agent_id}.jsonl"));
-            return Ok(Self::parse_omp_conversation(&sub));
+        let path = self.subagent_file(project, session_id, agent_id);
+        if self.omp_session_file(session_id).is_some() {
+            return Ok(Self::parse_omp_conversation(&path));
         }
-        let path = self
-            .base_dir
-            .join("projects")
-            .join(project)
-            .join(session_id)
-            .join("subagents")
-            .join(format!("{}.jsonl", agent_id));
         Self::parse_conversation(&path)
     }
 }
