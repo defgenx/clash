@@ -787,6 +787,12 @@ measured, the package caches, Docker and the worktree check. Each step is
 ticked when it is done and shows a bar while its size is known. The backend
 reports the steps as `disk-scan` events, at most every 100 ms per step.
 
+The scan runs in the background: closing the dialog does not stop it, and
+reopening the tab shows its progress, or its list once it is done, with when
+it was measured. A scan that finishes while the tab is closed says so in a
+toast, with what can be freed. *Measure again* starts a fresh one, and a scan
+that failed is tried again when the tab is reopened.
+
 Removable spots can be ticked, and the footer says what the ticked ones free.
 A spot a running session is working in is listed with its reason and can't
 be ticked. A cleaner that frees only part of what it holds (pnpm's store

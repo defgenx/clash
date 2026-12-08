@@ -23690,11 +23690,6 @@ function openResources(tab = "memory") {
     error: null,
     timer: null,
     seq: 0,
-    scan: null,
-    scanError: null,
-    scanning: false,
-    freeing: false,
-    picked: new Set(),
     backdrop,
     tabs,
     body,
@@ -23725,7 +23720,6 @@ function openResources(tab = "memory") {
 
 function resClose(res) {
   if (res.unwatch) res.unwatch();
-  clearInterval(res.scanClock);
   document.removeEventListener("keydown", res.onKey, true);
   res.backdrop.remove();
   if (resOpen === res) resOpen = null;
@@ -23740,7 +23734,8 @@ function resShowTab(res, tab) {
   res.body.scrollTop = 0;
   if (tab === "disk") {
     paintResDisk(res);
-    if (!res.scan && !res.scanning && !res.scanError) resScanDisk(res);
+    // A scan still running is shown, not restarted; a failed one is tried again.
+    if (!diskScan.scanning && (!diskScan.scan || diskScan.error)) resScanDisk();
   } else {
     paintResMemory(res);
     res.unwatch = resWatch(() => resOpen === res && res.tab === "memory" && paintResMemory(res));
@@ -23983,61 +23978,75 @@ async function resStopProcess(res, p) {
   resSample();
 }
 
-/// The scan in flight: its token, and the dialog its `disk-scan` steps paint.
-let resDiskScan = null;
-let resDiskScans = 0;
+/// The disk scan, kept apart from the dialog: it runs on when the dialog is
+/// closed, and reopening shows its progress or its result.
+const diskScan = {
+  token: 0,
+  scanning: false,
+  scan: null,
+  error: null,
+  steps: {},
+  worktrees: false,
+  started: 0,
+  finished: 0,
+  clock: null,
+  freeing: false,
+  picked: new Set(),
+};
+
+/// Repaint the Disk space tab, when it is the one on screen.
+function resDiskRepaint() {
+  if (resOpen && resOpen.tab === "disk") paintResDisk(resOpen);
+}
 
 listen("disk-scan", (event) => {
   const p = event.payload;
-  const run = resDiskScan;
-  if (!run || run.token !== p.token) return;
-  run.res.scanSteps[p.stage] = p;
-  if (resOpen === run.res) paintResDisk(run.res);
+  if (!diskScan.scanning || diskScan.token !== p.token) return;
+  diskScan.steps[p.stage] = p;
+  resDiskRepaint();
 }).catch((e) => console.error("disk-scan listen failed:", e));
 
 /// Measure what can be freed: the disk scan and the worktree preview, each
-/// step shown as it happens (`scanProgress`).
-async function resScanDisk(res) {
-  const token = ++resDiskScans;
-  resDiskScan = { token, res };
-  res.scanning = true;
-  res.scanError = null;
-  res.scanSteps = {};
-  res.scanWorktrees = false;
-  res.scanStarted = Date.now();
-  clearInterval(res.scanClock);
+/// step shown as it happens (`scanProgress`). One scan at a time.
+async function resScanDisk() {
+  if (diskScan.scanning) return resDiskRepaint();
+  const token = ++diskScan.token;
+  Object.assign(diskScan, { scanning: true, error: null, steps: {}, worktrees: false, started: Date.now() });
   // The elapsed time moves even while a step takes long.
-  res.scanClock = setInterval(() => {
-    if (resOpen === res && res.scanning) paintResDisk(res);
-  }, 1000);
-  paintResDisk(res);
+  diskScan.clock = setInterval(resDiskRepaint, 1000);
+  resDiskRepaint();
   try {
     const [scan, wt] = await Promise.all([
       invoke("disk_space_scan", { root: null, token }),
       invoke("worktree_cleanup_preview", { root: null })
         .catch(() => null)
         .then((wt) => {
-          res.scanWorktrees = true;
-          if (resOpen === res && res.scanning) paintResDisk(res);
+          diskScan.worktrees = true;
+          resDiskRepaint();
           return wt;
         }),
     ]);
-    res.scan = { root: scan.root, spots: [...worktreeSpots(wt), ...scan.spots] };
-    res.picked = new Set([...res.picked].filter((id) => res.scan.spots.some((s) => s.id === id && s.removable)));
+    diskScan.scan = { root: scan.root, spots: [...worktreeSpots(wt), ...scan.spots] };
+    diskScan.picked = new Set([...diskScan.picked].filter((id) => diskScan.scan.spots.some((s) => s.id === id && s.removable)));
   } catch (e) {
-    res.scanError = String(e);
+    diskScan.error = String(e);
   }
-  if (resDiskScan && resDiskScan.token === token) resDiskScan = null;
-  clearInterval(res.scanClock);
-  res.scanning = false;
-  if (resOpen === res) paintResDisk(res);
+  clearInterval(diskScan.clock);
+  diskScan.clock = null;
+  diskScan.scanning = false;
+  diskScan.finished = Date.now();
+  if (resOpen && resOpen.tab === "disk") return paintResDisk(resOpen);
+  // Finished with the tab closed: say so, since nothing else shows it.
+  flashToast(diskScan.error
+    ? "Disk space: could not measure. Open Resources → Disk space for why."
+    : `Disk space measured: ${spaceModel(diskScan.scan.spots, new Set()).available} can be freed.`);
 }
 
 /// The scan's progress: a spinner and the time spent, then one row per stage.
-function resScanProgressEl(res) {
-  const p = scanProgress(res.scanSteps || {}, {
-    worktrees: res.scanWorktrees,
-    elapsedMs: Date.now() - (res.scanStarted || Date.now()),
+function resScanProgressEl() {
+  const p = scanProgress(diskScan.steps, {
+    worktrees: diskScan.worktrees,
+    elapsedMs: Date.now() - (diskScan.started || Date.now()),
   });
   const box = document.createElement("div");
   box.className = "res-scan";
@@ -24065,7 +24074,7 @@ function resScanProgressEl(res) {
     }
     box.appendChild(row);
   }
-  box.appendChild(resNote("Every repository in your workspace is read, so this can take a minute. The list appears when it is done."));
+  box.appendChild(resNote("Every repository in your workspace is read, so this can take a minute. You can close this window: the scan goes on, and the list is here when you come back."));
   return box;
 }
 
@@ -24075,30 +24084,32 @@ function paintResDisk(res) {
   const top = body.scrollTop;
   body.replaceChildren();
   foot.replaceChildren(resButton("Close", () => resClose(res)));
-  if (res.scanning) {
-    body.appendChild(resScanProgressEl(res));
+  if (diskScan.scanning) {
+    body.appendChild(resScanProgressEl());
     return;
   }
-  if (res.scanError) {
-    const noWorkspace = res.scanError.startsWith("no-workspace:");
-    body.appendChild(resNote(noWorkspace ? res.scanError.replace(/^no-workspace:\s*/, "") : `Could not measure: ${res.scanError}`));
+  if (diskScan.error) {
+    const noWorkspace = diskScan.error.startsWith("no-workspace:");
+    body.appendChild(resNote(noWorkspace ? diskScan.error.replace(/^no-workspace:\s*/, "") : `Could not measure: ${diskScan.error}`));
     foot.prepend(noWorkspace
-      ? resButton("Choose the workspace folder…", () => resPickWorkspace(res), "primary")
-      : resButton("Try again", () => resScanDisk(res), "primary"));
+      ? resButton("Choose the workspace folder…", () => resPickWorkspace(), "primary")
+      : resButton("Try again", () => resScanDisk(), "primary"));
     return;
   }
-  if (!res.scan) return;
-  const m = spaceModel(res.scan.spots, res.picked);
+  if (!diskScan.scan) return;
+  const m = spaceModel(diskScan.scan.spots, diskScan.picked);
   const head = document.createElement("div");
   head.className = "res-disk-head";
-  head.innerHTML = `<span>${escapeHtml(m.available)} can be freed</span><span class="res-dim">${escapeHtml(res.scan.root)}</span>`;
-  head.appendChild(resButton("Measure again", () => resScanDisk(res), "act-btn res-act"));
+  head.innerHTML =
+    `<span>${escapeHtml(m.available)} can be freed</span>` +
+    `<span class="res-dim">${escapeHtml(diskScan.scan.root)} · measured ${escapeHtml(agoWords(diskScan.finished))}</span>`;
+  head.appendChild(resButton("Measure again", () => resScanDisk(), "act-btn res-act"));
   body.appendChild(head);
   if (m.empty) body.appendChild(resNote(m.empty));
   for (const sec of m.sections) body.appendChild(resSectionEl(res, sec));
   body.scrollTop = top;
-  const free = resButton(m.count ? `Free ${m.amount}` : "Free", () => busyButton(free, () => resFreeDisk(res)), "primary");
-  free.disabled = !m.count || res.freeing;
+  const free = resButton(m.count ? `Free ${m.amount}` : "Free", () => busyButton(free, () => resFreeDisk()), "primary");
+  free.disabled = !m.count || diskScan.freeing;
   foot.appendChild(free);
 }
 
@@ -24118,8 +24129,8 @@ function resSectionEl(res, sec) {
     cb.checked = it.checked;
     cb.disabled = !it.removable;
     cb.onchange = () => {
-      if (cb.checked) res.picked.add(it.id);
-      else res.picked.delete(it.id);
+      if (cb.checked) diskScan.picked.add(it.id);
+      else diskScan.picked.delete(it.id);
       paintResDisk(res);
     };
     const text = document.createElement("div");
@@ -24137,14 +24148,14 @@ function resSectionEl(res, sec) {
   return box;
 }
 
-async function resFreeDisk(res) {
-  const ids = [...res.picked];
-  const spots = res.scan.spots.filter((s) => ids.includes(s.id));
+async function resFreeDisk() {
+  const ids = [...diskScan.picked];
+  const spots = diskScan.scan.spots.filter((s) => ids.includes(s.id));
   if (!spots.length) return;
   const m = spaceModel(spots, new Set(ids));
   const names = spots.slice(0, 8).map((s) => s.label).join(", ") + (spots.length > 8 ? `, and ${spots.length - 8} more` : "");
   if (!(await uiConfirm(`Free ${m.amount}? This deletes ${names}. Build output and caches come back when next needed; a removed worktree does not.`, "Free"))) return;
-  res.freeing = true;
+  diskScan.freeing = true;
   const { worktrees, spots: rest } = spaceSplit(ids);
   let wt = null;
   let out = null;
@@ -24154,16 +24165,16 @@ async function resFreeDisk(res) {
   } catch (e) {
     uiAlert(`Not freed: ${e}`);
   }
-  res.freeing = false;
-  const report = spaceReport(wt, out, res.scan.spots);
+  diskScan.freeing = false;
+  const report = spaceReport(wt, out, diskScan.scan.spots);
   flashToast(report.toast);
   if (report.failures) uiAlert(report.failures);
-  res.picked.clear();
-  if (resOpen === res) resScanDisk(res);
+  diskScan.picked.clear();
+  resScanDisk();
 }
 
 /// The workspace folder, asked once and saved, as "Clean up worktrees…" does.
-async function resPickWorkspace(res) {
+async function resPickWorkspace() {
   const dir = await pickDirectory(state.settings.defaultCwd || state.homeDir || "", "Choose the folder that holds your repositories");
   if (!dir) return;
   try {
@@ -24173,7 +24184,7 @@ async function resPickWorkspace(res) {
   } catch (e) {
     return uiAlert(`Workspace: ${e}`);
   }
-  resScanDisk(res);
+  resScanDisk();
 }
 
 // ── New session modal ───────────────────────────────────────────

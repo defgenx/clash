@@ -210,3 +210,23 @@ test("every stage the scan reports has a row", () => {
   assert.ok(stages.has("repos") && stages.has("builds"));
   assert.deepEqual([...stages].sort(), R.SCAN_STAGES.map((s) => s.key).sort());
 });
+
+test("the disk scan outlives the dialog: closing it neither stops nor forgets the scan", () => {
+  const app = require("node:fs").readFileSync(require("node:path").join(__dirname, "../dist/app.js"), "utf8");
+  const body = (name) => {
+    const at = app.indexOf(`function ${name}(`);
+    assert.ok(at >= 0, name);
+    return app.slice(at, app.indexOf("\n}\n", at));
+  };
+  // The scan's state is module-level, never on the dialog's `res`.
+  assert.match(app, /^const diskScan = \{/m);
+  assert.doesNotMatch(body("openResources"), /scan|picked|freeing/);
+  assert.doesNotMatch(app, /\bres\.(scan\w*|picked|freeing)\b/);
+  // Closing the dialog leaves the scan and its clock running.
+  assert.doesNotMatch(body("resClose"), /clearInterval|diskScan/);
+  // Reopening shows a scan in flight instead of starting another.
+  assert.match(body("resScanDisk"), /if \(diskScan\.scanning\) return/);
+  assert.match(body("resShowTab"), /!diskScan\.scanning && \(!diskScan\.scan \|\| diskScan\.error\)/);
+  // A scan that ends with the tab closed says so.
+  assert.match(body("resScanDisk"), /flashToast\(/);
+});
