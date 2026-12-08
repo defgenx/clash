@@ -233,8 +233,11 @@ move to…* — naming each lead's teammates; nothing stops until you confirm.
   item carries `teamMissing`, and its ⚙ Settings offer *Run solo* or another
   preset ([workflows.md](workflows.md) → *Implement rounds as a team*). Two
   honest limits: a relaunched round continues without its teammates, and the
-  round costs several times a solo one. Plan, review and explain rounds never
-  run as teams.
+  round costs several times a solo one. A **code review or verdict** may run
+  as a review team too, picked per round in its composer (*Who reviews?*):
+  only presets whose roles are all read-only are offered, and a deep round
+  defaults to the review panel ([workflows.md](workflows.md) → *Code reviews
+  as a team*). Plan, drift and explain rounds never run as teams.
 
 ## Settings
 

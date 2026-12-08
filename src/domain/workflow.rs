@@ -817,6 +817,10 @@ pub struct WorkflowReview {
     /// sizing is off, the target judges no diff, or measuring failed.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub size: Option<ReviewSize>,
+    /// The team preset this round's reviewer leads (`docs/teams.md`), when
+    /// it runs as a team. Empty = one reviewer.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub team: String,
     /// Changed lines (additions + deletions) and files behind `size`.
     #[serde(default, skip_serializing_if = "is_zero")]
     pub size_lines: usize,
@@ -945,6 +949,9 @@ pub struct RunPass {
     /// setting at launch.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub detail: Option<ExplainDetail>,
+    /// A code review's team preset; empty = one reviewer.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub team: String,
     #[serde(default)]
     pub state: PassState,
     /// The round number it runs as — known once it is running.

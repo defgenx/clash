@@ -424,6 +424,55 @@
     return out;
   }
 
+  /// Tools that change files; mirrors `EDIT_TOOLS` in `application/teams.rs`.
+  const EDIT_TOOLS = ["Edit", "Write", "MultiEdit", "NotebookEdit"];
+
+  /// Whether a role can change files: no `tools` list means every tool.
+  function teamRoleEdits(role) {
+    const r = role || {};
+    const denied = new Set(r.disallowedTools || []);
+    const tools = r.tools || [];
+    const pool = tools.length ? tools.filter((t) => EDIT_TOOLS.includes(t)) : EDIT_TOOLS;
+    return pool.some((t) => !denied.has(t));
+  }
+
+  /// The presets that may review: every role read-only, since a reviewer
+  /// never edits what it reviews (the backend refuses the others).
+  function reviewTeams(presets) {
+    return (presets || []).filter((p) => (p.roles || []).length && !(p.roles || []).some(teamRoleEdits));
+  }
+
+  /// The code-review composer's "Who reviews?" group, or null when there is
+  /// nothing to choose (teams off, another agent CLI, no read-only preset).
+  /// `defaultFor(depth)`: a deep round runs as the first review team (the
+  /// review panel when there is one), a standard one alone.
+  function reviewTeamGroup({ presets = [], enabled = false, claude = true } = {}) {
+    if (!enabled || !claude) return null;
+    const teams = reviewTeams(presets);
+    if (!teams.length) return null;
+    const first = (teams.find((p) => p.id === "review-panel") || teams[0]).id;
+    const choices = [
+      {
+        value: "",
+        label: "One reviewer",
+        detail: "The round's agent reviews, with subagents when the change is large.",
+      },
+      ...teams.map((p) => {
+        const names = (p.roles || []).map((r) => r.name).join(", ");
+        return {
+          value: p.id,
+          label: `The ${p.name || p.id} team`,
+          detail: `${names} review in parallel and challenge each other; the agent leads, verifies every finding and writes the report. Several times the tokens of one reviewer.`,
+        };
+      }),
+    ];
+    return {
+      legend: "Who reviews?",
+      choices,
+      defaultFor: (depth) => (depth === "deep" ? first : ""),
+    };
+  }
+
   // ── Settings ────────────────────────────────────────────────────
 
   /// The Agent teams row's warning: where Claude Code's own settings set the
@@ -511,6 +560,9 @@
     teamBatchNote,
     teamStopNote,
     teamWorkflowChoices,
+    teamRoleEdits,
+    reviewTeams,
+    reviewTeamGroup,
     teamsDetectedWarning,
   };
 

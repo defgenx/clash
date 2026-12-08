@@ -40,6 +40,9 @@ pub struct PassSpec {
     /// An explainer's detail; absent = the setting at launch.
     #[serde(default)]
     pub detail: Option<crate::domain::workflow::ExplainDetail>,
+    /// A code review run as a team: the preset's id; empty = one reviewer.
+    #[serde(default)]
+    pub team: String,
 }
 
 /// Everything about a new run that is not its passes.
@@ -116,6 +119,7 @@ pub fn start_batch(
             pr_urls: spec.pr_urls,
             focus: spec.focus.trim().to_string(),
             detail: spec.detail,
+            team: spec.team.trim().to_ascii_lowercase(),
             ..Default::default()
         });
     }

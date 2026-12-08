@@ -148,6 +148,8 @@
           publish: opts.publish || "local",
           prUrls: urls,
           focus: "",
+          // A code review run as a team (`teams.reviewTeamGroup`).
+          ...(own === "diff" && opts.team ? { team: opts.team } : {}),
         };
       case "drift":
         // What the composer asked: depth, the PRs compared, and whether the
@@ -177,6 +179,7 @@
           publish: "pr-comments",
           prUrls: urls,
           focus: "",
+          ...(opts.team ? { team: opts.team } : {}),
         };
       default:
         return null;

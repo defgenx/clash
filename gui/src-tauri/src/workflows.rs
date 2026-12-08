@@ -2194,7 +2194,8 @@ struct ItemSessionSpawn<'a> {
     /// A sized review round's models (`review_size::models_for_round`);
     /// default = the workflow pins. Recorded on the registry entry.
     round: clash::application::review_size::RoundModels,
-    /// An implement round run as a team: the agent is its lead.
+    /// A round run as a team (an implement round, a code review or a
+    /// verdict): the agent is its lead.
     team: Option<&'a clash::infrastructure::teams::Prepared>,
 }
 
@@ -3169,6 +3170,7 @@ pub(crate) async fn start_workflow_review_agent(
     focus: Option<String>,
     detail: Option<clash::domain::workflow::ExplainDetail>,
     agent: Option<String>,
+    team: Option<String>,
     cols: u16,
     rows: u16,
 ) -> Result<String, String> {
@@ -3187,6 +3189,7 @@ pub(crate) async fn start_workflow_review_agent(
             focus,
             detail,
             agent,
+            team,
             cols,
             rows,
         },
@@ -3209,6 +3212,8 @@ pub(crate) struct ReviewLaunch {
     /// An explainer's detail; `None` = the `workflows.explain_detail` setting.
     pub detail: Option<clash::domain::workflow::ExplainDetail>,
     pub agent: Option<String>,
+    /// A code review's team preset; `None`/empty = one reviewer.
+    pub team: Option<String>,
     pub cols: u16,
     pub rows: u16,
 }
@@ -3230,6 +3235,7 @@ pub(crate) async fn launch_review(
         focus,
         detail,
         agent,
+        team,
         cols,
         rows,
     } = launch;
@@ -3378,7 +3384,7 @@ pub(crate) async fn launch_review(
         measured.map(|(size, _, _)| size),
         &cfg.review_sizing(),
     );
-    let review = WorkflowReview {
+    let mut review = WorkflowReview {
         target,
         depth,
         publish,
@@ -3406,6 +3412,48 @@ pub(crate) async fn launch_review(
     let mode = meta.mode;
     let ticket_links = cfg.ticket_links_clause();
     let session_id = uuid::Uuid::now_v7().to_string();
+
+    // A code review or verdict run as a team: the reviewer leads the preset's
+    // read-only roles, installed where it works; a deleted preset runs the
+    // round alone (docs/teams.md). Before anything is written.
+    let team_id = team
+        .map(|t| t.trim().to_ascii_lowercase())
+        .unwrap_or_default();
+    let wants_team = clash::application::teams::review_round_is_team(
+        cfg.teams.enabled,
+        agent_kind == clash::domain::entities::AgentKind::Claude,
+        target,
+        &team_id,
+    );
+    let team_missing = wants_team && team_preset_missing(&team_id);
+    let team = if wants_team && !team_missing {
+        let agents = state.agents();
+        let claude_dir = cfg.claude_dir();
+        let (id, dir) = (team_id.clone(), cwd.clone());
+        let prepared = tauri::async_runtime::spawn_blocking(move || {
+            let root = clash::infrastructure::teams::root();
+            if let Some(why) = clash::infrastructure::teams::load(&root, &id)
+                .as_ref()
+                .and_then(clash::application::teams::review_team_problem)
+            {
+                return Err(why);
+            }
+            clash::infrastructure::teams::prepare_round(&agents, &claude_dir, &id, &dir)
+        })
+        .await
+        .map_err(|e| e.to_string())
+        .and_then(|r| r)
+        .map_err(|e| format!("team {team_id}: {e}"))?;
+        review.team = prepared.preset.id.clone();
+        Some(prepared)
+    } else {
+        None
+    };
+    let team_clause = match &team {
+        Some(t) => clash::application::teams::kickoff_clause(&t.preset),
+        None if team_missing => clash::application::teams::missing_team_clause(&team_id),
+        None => String::new(),
+    };
 
     // Persist the round BEFORE spawning — same crash-safety ordering as
     // `start_workflow_agent`. A parked-but-never-spawned round is unwedged by
@@ -3477,7 +3525,7 @@ pub(crate) async fn launch_review(
             cols,
             rows,
             round: round_models.clone(),
-            team: None,
+            team: team.as_ref(),
         },
         |item_dir| {
             clash::application::workflow::build_review_prompt(
@@ -3489,6 +3537,7 @@ pub(crate) async fn launch_review(
             ) + &waves_clause
                 + &repos_clause
                 + &decisions_clause
+                + &team_clause
                 + &ticket_links
         },
     )
@@ -6013,6 +6062,7 @@ async fn run_step(
                     focus: Some(pass.focus.clone()),
                     detail: pass.detail,
                     agent: Some(batch.agent.clone()).filter(|a| !a.is_empty()),
+                    team: Some(pass.team.clone()).filter(|t| !t.is_empty()),
                     cols,
                     rows,
                 },

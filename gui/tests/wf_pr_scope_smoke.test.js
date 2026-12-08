@@ -275,8 +275,12 @@ test("the review composer opens with a scope group and pre-selects the pick", as
     wfHasPr: () => true,
     wireBackdropDismiss: () => {},
     renderMarkdown: () => {},
+    // A read-only preset, so the composer builds its "Who reviews?" group.
+    teamsOn: () => true,
+    state: { teamPresets: [{ id: "review-panel", name: "Review panel", roles: [{ name: "tests", tools: ["Read"] }] }] },
   });
   vm.runInContext(REVIEW, box);
+  vm.runInContext(fs.readFileSync(path.join(__dirname, "..", "dist", "teams.js"), "utf8"), box);
   // The real agent group, so a dangling reference in it fails here too.
   vm.runInContext(fs.readFileSync(path.join(__dirname, "..", "dist", "wf-agent.js"), "utf8"), box);
   vm.runInContext(`wfAgentSettings = async () => ({ workflowAgent: "ask" })`, box);

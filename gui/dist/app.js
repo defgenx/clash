@@ -15884,6 +15884,8 @@ async function launchWfReview(item, root, opts = {}) {
   // change they describe are worse than one.
   const refresh =
     opts.target === "drift" ? staleExplanations(item, (t) => canExplain(item, t)) : [];
+  // The composer offers the review teams, so it needs the presets.
+  if (!state.teamPresets || !state.teamsSettings) await loadTeams();
   const picked = await wfComposeReviewRound(item, { ...opts, refresh });
   if (!picked) return;
   // A one-pass check run (plus any explanation refresh ticked alongside), so
@@ -15893,7 +15895,7 @@ async function launchWfReview(item, root, opts = {}) {
   // "verdict" }) — the catalogue turns it into the verdict round.
   const id = opts.target === "drift" ? "drift" : "review";
   const passes = [
-    passSpec(id, { depth: picked.depth, publish: picked.publish, prUrls: picked.prUrls }, ctx),
+    passSpec(id, { depth: picked.depth, publish: picked.publish, prUrls: picked.prUrls, team: picked.team }, ctx),
     ...(picked.refresh || []).map((t) => passSpec(t, {}, ctx)),
   ];
   await wfStartRun(item, passes, {
@@ -17545,6 +17547,34 @@ function wfComposeReviewRound(item, { prUrls = null, target = null, refresh = []
     const agentGroup = wfAgentGroup(item);
     body.appendChild(agentGroup.fs);
     const depthGroup = model.depth ? buildGroup(model.depth, "wf-review-depth") : null;
+    // A code review or verdict may run as a read-only team (docs/teams.md):
+    // a deep round defaults to it, and the default follows the depth until
+    // the group is touched. Claude Code only, so it hides for other agents.
+    const teamModel =
+      own === "diff" || own === "self-review"
+        ? reviewTeamGroup({ presets: state.teamPresets || [], enabled: teamsOn() })
+        : null;
+    const teamGroup = teamModel
+      ? buildGroup(
+          { ...teamModel, default: teamModel.defaultFor(model.depth ? model.depth.default : "standard") },
+          "wf-review-team"
+        )
+      : null;
+    const isClaude = () => (agentGroup.value() || "claude") === "claude";
+    if (teamGroup) {
+      let touched = false;
+      teamGroup.addEventListener("change", () => (touched = true));
+      const syncTeam = () => (teamGroup.hidden = !isClaude());
+      agentGroup.fs.addEventListener("change", syncTeam);
+      wfAgentSettings().then(syncTeam, () => {});
+      if (depthGroup)
+        depthGroup.addEventListener("change", () => {
+          if (touched) return;
+          const want = teamModel.defaultFor(picked(depthGroup, "standard"));
+          const el = teamGroup.querySelector(`input[value="${want}"]`);
+          if (el) el.checked = true;
+        });
+    }
     const publishGroup = model.publish ? buildGroup(model.publish, "wf-review-publish") : null;
     const interactionGroup = buildGroup(model.interaction, "wf-review-interaction");
     const picked = (fs, fallback) => {
@@ -17651,6 +17681,7 @@ function wfComposeReviewRound(item, { prUrls = null, target = null, refresh = []
         interactive: interactiveParam(picked(interactionGroup, "ask")),
         autoApply: applyBox.checked,
         agent: agentGroup.value(),
+        team: teamGroup && !teamGroup.hidden && isClaude() ? picked(teamGroup, "") : "",
         // Empty = the item's own diff (no PR scope); URLs pin the round to
         // those PRs, however many. A verdict is always about PRs: the ticked
         // ones, else every open PR of the item.
@@ -22713,7 +22744,7 @@ async function renderWfSubView(body, root, item, ts) {
       const teamHint = document.createElement("p");
       teamHint.className = "hint";
       teamHint.textContent = teamsOn()
-        ? "Claude Code only. A relaunched round continues without its teammates, and a team round costs several times a solo one. Plan, review and explain rounds always run solo."
+        ? "Claude Code only. A relaunched round continues without its teammates, and a team round costs several times a solo one. Plan and explain rounds run solo; a code review picks its own team when you launch it."
         : "Agent teams are off (Settings › Claude Code), so rounds run solo whatever this says.";
       agents.appendChild(teamHint);
     }

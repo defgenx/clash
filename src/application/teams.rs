@@ -480,8 +480,8 @@ pub fn lead_prompt(p: &TeamPreset, text: &str) -> String {
     format!("{}\n\n{}", text.trim(), spawn_line(p))
 }
 
-/// The kickoff's `Team:` field for an implement round run as a team: the
-/// roles to spawn and what each owns.
+/// The kickoff's `Team:` field for a round run as a team (an implement round,
+/// a code review or a verdict): the roles to spawn and what each owns.
 pub fn kickoff_clause(p: &TeamPreset) -> String {
     let roles: Vec<String> = p
         .roles
@@ -515,11 +515,56 @@ pub fn missing_team_clause(id: &str) -> String {
     )
 }
 
-/// Whether a workflow round runs as a team: implement rounds of a Claude Code
-/// item that names a preset, while teams are on. Plan, review and explain
-/// rounds never do.
+/// Whether an implement round runs as a team: a Claude Code item that names a
+/// preset, while teams are on. Code reviews are `review_round_is_team`; plan
+/// and explain rounds never do.
 pub fn workflow_round_is_team(enabled: bool, claude: bool, phase: &str, team: &str) -> bool {
     enabled && claude && phase == "implement" && !team.trim().is_empty()
+}
+
+/// Whether a review round runs as a team: a code review or a verdict on a
+/// Claude Code item, with a preset picked at launch, while teams are on.
+pub fn review_round_is_team(
+    enabled: bool,
+    claude: bool,
+    target: crate::domain::workflow::ReviewTarget,
+    team: &str,
+) -> bool {
+    use crate::domain::workflow::ReviewTarget as T;
+    enabled && claude && matches!(target, T::Diff | T::SelfReview) && !team.trim().is_empty()
+}
+
+/// Tools that change files. Mirrored by `EDIT_TOOLS` in `gui/dist/teams.js`.
+pub const EDIT_TOOLS: &[&str] = &["Edit", "Write", "MultiEdit", "NotebookEdit"];
+
+/// Whether a role can change files: no `tools` list means every tool.
+pub fn role_edits(r: &Role) -> bool {
+    let allowed = |t: &str| !r.disallowed_tools.iter().any(|d| d == t);
+    if r.tools.is_empty() {
+        return EDIT_TOOLS.iter().any(|t| allowed(t));
+    }
+    r.tools
+        .iter()
+        .any(|t| EDIT_TOOLS.contains(&t.as_str()) && allowed(t))
+}
+
+/// Why a preset cannot review: a reviewer never edits what it reviews, so
+/// every role must be read-only. `None` when it can.
+pub fn review_team_problem(p: &TeamPreset) -> Option<String> {
+    let editors: Vec<&str> = p
+        .roles
+        .iter()
+        .filter(|r| role_edits(r))
+        .map(|r| r.name.as_str())
+        .collect();
+    (!editors.is_empty()).then(|| {
+        format!(
+            "the {} team cannot review: {} can edit files, and a reviewer never edits what it \
+             reviews",
+            team_label(p),
+            editors.join(", ")
+        )
+    })
 }
 
 // ── A gated lead's settings ──────────────────────────────────────────
@@ -2325,6 +2370,39 @@ mod tests {
         assert!(prompt_text(&none, None, None)
             .unwrap()
             .contains("clash team"));
+    }
+
+    #[test]
+    fn code_reviews_and_verdicts_run_as_a_team_only_with_a_read_only_preset() {
+        use crate::domain::workflow::ReviewTarget as T;
+        assert!(review_round_is_team(true, true, T::Diff, "review-panel"));
+        assert!(review_round_is_team(
+            true,
+            true,
+            T::SelfReview,
+            "review-panel"
+        ));
+        for (enabled, claude, target, team) in [
+            (false, true, T::Diff, "review-panel"),
+            (true, false, T::Diff, "review-panel"),
+            (true, true, T::Plan, "review-panel"),
+            (true, true, T::Drift, "review-panel"),
+            (true, true, T::ExplainDiff, "review-panel"),
+            (true, true, T::Diff, " "),
+        ] {
+            assert!(!review_round_is_team(enabled, claude, target, team));
+        }
+        let all = templates();
+        let by = |id: &str| all.iter().find(|t| t.id == id).unwrap();
+        assert_eq!(review_team_problem(by("review-panel")), None);
+        assert_eq!(review_team_problem(by("debug-squad")), None);
+        let crew = review_team_problem(by("feature-crew")).unwrap();
+        assert!(crew.contains("backend, frontend"), "{crew}");
+        let mut r = by("review-panel").roles[0].clone();
+        r.tools = Vec::new();
+        assert!(role_edits(&r), "no tools list is every tool");
+        r.disallowed_tools = EDIT_TOOLS.iter().map(|t| t.to_string()).collect();
+        assert!(!role_edits(&r));
     }
 
     #[test]

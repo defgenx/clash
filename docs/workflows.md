@@ -2414,6 +2414,29 @@ carries `teamMissing: true` (computed at list time), and its ⚙ Settings say
 so and offer *Run solo* (clears `meta.team`) or another preset.
 Full model: `docs/teams.md`.
 
+### Code reviews as a team
+
+A code review or a verdict round may run as a **review team**, chosen per
+round: the composer's *Who reviews?* group (shown while `teams.enabled` is on
+and the round runs on Claude Code) lists *One reviewer* and every preset whose
+roles are all read-only — a reviewer never edits what it reviews, so a preset
+with a role that can edit is never offered, and `launch_review` refuses one
+by name (the pure `teams::review_team_problem`; `teams.reviewTeams` mirrors it
+in the composer). A deep round defaults to the review panel (else the first
+review team) and a standard one to one reviewer, until the group is touched.
+The pick rides the pass (`PassSpec.team` → `RunPass.team`, so a check run
+resumes it), is recorded as `meta.review.team` once the round really runs as
+one (the pure `review_round_is_team`: `diff`/`self-review`, Claude Code, teams
+on), and is launched exactly like an implement round's team — the roles
+installed where the reviewer works (`teams::prepare_round`, before the round's
+meta write), the reviewer as the lead (`Agents::team_lead`), and the same
+`Team:` field, or `Team: none — …` for a preset deleted since. The
+`clash-pr-review` skill's *Running as a team lead* section is the agent side:
+the teammates are the round's reviewers in place of its subagents, one task
+per teammate each pass, and the lead verifies every finding and owns the
+ledger, the report, every post and the status. Plan, drift and explain rounds
+run solo.
+
 ### Sized review rounds
 
 A code review (`diff`, and its verdict rounds, `self-review`) picks its models

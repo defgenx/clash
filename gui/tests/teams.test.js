@@ -225,6 +225,26 @@ test("a workflow item runs solo or as one of the presets, and a lost preset stay
   assert.equal(T.teamWorkflowChoices([], "").length, 1);
 });
 
+test("only read-only presets review, and a deep round defaults to the review panel", () => {
+  const ro = (name) => ({ name, tools: ["Read", "Grep", "Glob", "Bash"] });
+  const panel = preset({ id: "review-panel", name: "Review panel", roles: [ro("correctness"), ro("tests")] });
+  const squad = preset({ id: "debug-squad", name: "Debug squad", roles: [ro("h1")] });
+  // feature-crew's roles have no tools list, which is every tool.
+  assert.deepEqual(T.reviewTeams([preset(), squad, panel]).map((p) => p.id), ["debug-squad", "review-panel"]);
+  assert.ok(T.teamRoleEdits({ tools: ["Read", "Edit"] }));
+  assert.ok(!T.teamRoleEdits({ disallowedTools: ["Edit", "Write", "MultiEdit", "NotebookEdit"] }));
+  for (const t of ["Edit", "Write", "MultiEdit", "NotebookEdit"]) assert.ok(RUST.includes(`"${t}"`), t);
+
+  const g = T.reviewTeamGroup({ presets: [preset(), squad, panel], enabled: true });
+  assert.deepEqual(g.choices.map((c) => c.value), ["", "debug-squad", "review-panel"]);
+  assert.equal(g.defaultFor("deep"), "review-panel");
+  assert.equal(g.defaultFor("standard"), "");
+  assert.equal(T.reviewTeamGroup({ presets: [squad], enabled: true }).defaultFor("deep"), "debug-squad");
+  assert.equal(T.reviewTeamGroup({ presets: [panel], enabled: false }), null);
+  assert.equal(T.reviewTeamGroup({ presets: [panel], enabled: true, claude: false }), null);
+  assert.equal(T.reviewTeamGroup({ presets: [preset()], enabled: true }), null);
+});
+
 test("the switch's warning says where Claude Code's settings already set it", () => {
   assert.equal(T.teamsDetectedWarning([]), "");
   assert.equal(T.teamsDetectedWarning([{ where: "x", value: "1", meaning: "custom" }]), "x sets it to 1: custom.");

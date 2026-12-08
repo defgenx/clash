@@ -1189,4 +1189,23 @@ mod tests {
             );
         }
     }
+
+    #[test]
+    fn the_skills_a_team_round_runs_tell_claude_code_how_to_lead_one() {
+        for name in ["clash-workflow", "clash-pr-review"] {
+            let skill = SKILLS.iter().find(|s| s.name == name).unwrap();
+            let claude = skill.render(AgentKind::Claude);
+            assert!(
+                claude.contains("## Running as a team lead — `Team:`"),
+                "{name}"
+            );
+            assert!(claude.contains("`Team: none —"), "{name}");
+            for kind in [AgentKind::Omp, AgentKind::Hermes] {
+                assert!(
+                    !skill.render(kind).contains("Running as a team lead"),
+                    "{name}"
+                );
+            }
+        }
+    }
 }

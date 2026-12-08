@@ -116,6 +116,10 @@ gives:
 - **Size** — optional; `small|medium|large (<N> lines, <F> files)`. See "Size".
 - **Delegation** — `team` (also what an absent field means) or `solo`,
   optionally naming the subagent model: `team (subagents on <model>)`.
+<!-- clash:if claude -->
+- **Team** — optional; the round runs as a Claude Code agent team. See
+  "Running as a team lead".
+<!-- clash:end -->
 
 The round is a self-returning side trip: the human launches it, reads what you
 found, and launches another. Rounds are **unbounded** — round 7 is as
@@ -367,6 +371,38 @@ How to delegate (the `delegate_task` tool):
 - **Report the split.** Your final message says how you sized the run, how the
   work was divided (or why it was not), and what verification dropped or
   changed.
+
+<!-- clash:if claude -->
+## Running as a team lead — `Team:`
+
+A code review or verdict round the human launched with a review team names it
+in its kickoff (`Team: <id> — you are its lead; spawn these teammates…`). The
+round runs as a Claude Code agent team, and `Delegation:` does not apply:
+
+- **Spawn exactly the teammates named**, with those names and agent types,
+  before the first pass — no others. They are this round's reviewers, in
+  place of the subagents "Lead and subagents" would launch; you never review
+  in their place.
+- **Each pass is one task per teammate** in the shared task list, naming the
+  change (the worktree and its base, or the PRs), the depth, the pass's angle
+  and the ledger's findings verbatim under "already found — do not report
+  these again". Wait for every teammate, then verify each finding yourself
+  against the code, as under *Verify*, before it reaches the ledger.
+- **You still own the round.** Teammates read and report; they never edit a
+  file, run git that writes, post, or touch the item directory — say so in
+  every task. The ledger, the report, annotations, posts and the status are
+  yours.
+- **The role files are clash's.** `.claude/agents/<team>-*.md` were installed
+  for this round and are kept out of commits by `.git/info/exclude`.
+- **Shut the team down** before you hand the item back. Teammates do not
+  survive a relaunch: after one, finish the round yourself.
+- **Report the split**: the teammates, the passes they took, and what
+  verification dropped.
+
+`Team: none — … no longer exists; run this round solo.` means the preset was
+deleted: run the round on your own (`Delegation:` applies) and say so in the
+report.
+<!-- clash:end -->
 
 ## What "review" means here
 
