@@ -25,6 +25,8 @@ pub const MAX_ROLES: usize = 10;
 pub const MAX_PROMPTS: usize = 20;
 /// Messages kept in a live view, newest last.
 pub const MAX_MESSAGES: usize = 200;
+/// A teammate's latest steps a live view carries.
+pub const MATE_STEPS: usize = 12;
 
 pub const MODEL_ALIASES: &[&str] = &["sonnet", "opus", "haiku", "fable", "inherit"];
 pub const EFFORTS: &[&str] = &["low", "medium", "high", "xhigh", "max"];
@@ -1523,7 +1525,15 @@ pub fn describe(p: &Protocol) -> (String, String) {
                     }
                 ));
             }
-            ("idle", with(t, p.s("summary")))
+            let said = match p.s("summary") {
+                s if s.is_empty() => crate::application::text::truncate(
+                    &crate::application::activity::plain_line(&p.s("result")),
+                    240,
+                    "…",
+                ),
+                s => s,
+            };
+            ("idle", with(t, said))
         }
         "task_assignment" => (
             "task-assigned",
@@ -1692,6 +1702,12 @@ pub struct MemberView {
     pub doing: String,
     /// Its transcript's last line, epoch ms; 0 when unknown.
     pub active_at: i64,
+    /// What the lead gave it to do, in a line; empty when unknown.
+    pub task: String,
+    /// Its latest run, the last [`MATE_STEPS`] steps kept.
+    pub run: Option<crate::domain::activity::Run>,
+    /// Tool calls over every run its transcript shows.
+    pub steps: usize,
 }
 
 /// What a teammate is doing, read from its own transcript.
@@ -1700,21 +1716,144 @@ pub struct MateActivity {
     pub working: bool,
     pub doing: String,
     pub at: i64,
+    pub task: String,
+    pub run: Option<crate::domain::activity::Run>,
+    pub steps: usize,
 }
 
 /// A teammate's activity from its runs (newest last); a teammate of a
-/// stopped lead works no more.
+/// stopped lead works no more. `task`: its spawn's description.
 pub fn mate_activity(
     runs: &[crate::domain::activity::Run],
     lead_running: bool,
+    task: &str,
 ) -> Option<MateActivity> {
     use crate::application::activity::{run_line, run_status};
-    let run = runs.last()?;
+    let mut run = runs.last()?.clone();
+    if let Some(h) = heard_in(&run.prompt).into_iter().next() {
+        run.prompt = h.body;
+    }
+    let drop = run.steps.len().saturating_sub(MATE_STEPS);
+    run.steps.drain(..drop);
+    run.skipped += drop;
     Some(MateActivity {
-        working: run_status(run, lead_running) == "working",
-        doing: run_line(run, lead_running),
+        working: run_status(&run, lead_running) == "working",
+        doing: run_line(&run, lead_running),
         at: run.ended_at,
+        task: task.to_string(),
+        run: Some(run),
+        steps: runs.iter().map(|r| r.tools).sum(),
     })
+}
+
+/// One `<teammate-message>` block: how Claude Code hands an in-process
+/// teammate (and its lead) a message, inside the receiver's transcript.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Heard {
+    pub from: String,
+    pub color: String,
+    pub summary: String,
+    pub body: String,
+}
+
+/// The `<teammate-message>` blocks in `text`, in order; a block cut short
+/// keeps what is there.
+pub fn heard_in(text: &str) -> Vec<Heard> {
+    const OPEN: &str = "<teammate-message";
+    const CLOSE: &str = "</teammate-message>";
+    let mut out = Vec::new();
+    let mut rest = text;
+    while let Some(i) = rest.find(OPEN) {
+        rest = &rest[i + OPEN.len()..];
+        let mut quoted = false;
+        let Some(end) = rest.char_indices().find_map(|(j, c)| match c {
+            '"' => {
+                quoted = !quoted;
+                None
+            }
+            '>' if !quoted => Some(j),
+            _ => None,
+        }) else {
+            break;
+        };
+        let attrs = &rest[..end];
+        rest = &rest[end + 1..];
+        let stop = rest.find(CLOSE).unwrap_or(rest.len());
+        let attr = |key: &str| {
+            let pat = format!(" {key}=\"");
+            attrs.find(&pat).map_or(String::new(), |k| {
+                let v = &attrs[k + pat.len()..];
+                v[..v.find('"').unwrap_or(v.len())].to_string()
+            })
+        };
+        out.push(Heard {
+            from: attr("teammate_id"),
+            color: attr("color"),
+            summary: attr("summary"),
+            body: rest[..stop].trim().to_string(),
+        });
+        rest = &rest[stop..];
+    }
+    out
+}
+
+/// The messages `to` received, read from its transcript `lines`.
+pub fn heard_messages<'a>(lines: impl IntoIterator<Item = &'a str>, to: &str) -> Vec<MessageView> {
+    use serde_json::Value;
+    let mut out = Vec::new();
+    for line in lines {
+        if !line.contains("<teammate-message") {
+            continue;
+        }
+        let Ok(v) = serde_json::from_str::<Value>(line) else {
+            continue;
+        };
+        if v.get("type").and_then(Value::as_str) != Some("user") {
+            continue;
+        }
+        let at = v.get("timestamp").and_then(Value::as_str).unwrap_or("");
+        let texts: Vec<&str> = match v.pointer("/message/content") {
+            Some(Value::String(t)) => vec![t.as_str()],
+            Some(Value::Array(items)) => items
+                .iter()
+                .filter(|it| it.get("type").and_then(Value::as_str) == Some("text"))
+                .filter_map(|it| it.get("text").and_then(Value::as_str))
+                .collect(),
+            _ => Vec::new(),
+        };
+        for h in texts.into_iter().flat_map(heard_in) {
+            out.push(message_view(
+                &h.from, to, at, &h.body, &h.summary, true, &h.color,
+            ));
+        }
+    }
+    out
+}
+
+/// A message as the views show it: a protocol message as its event.
+fn message_view(
+    from: &str,
+    to: &str,
+    at: &str,
+    raw: &str,
+    summary: &str,
+    read: bool,
+    color: &str,
+) -> MessageView {
+    let (event, text) = match parse_protocol(raw) {
+        Some(p) => describe(&p),
+        None => (String::new(), raw.to_string()),
+    };
+    MessageView {
+        from: from.to_string(),
+        to: to.to_string(),
+        at: at.to_string(),
+        text,
+        summary: summary.to_string(),
+        read,
+        event,
+        color: color.to_string(),
+    }
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize)]
@@ -1821,7 +1960,8 @@ pub fn needs_you(
 /// in clash; without it the team folder is an orphan. `acts`: each
 /// teammate's activity by name ([`mate_activity`]), which decides whether it
 /// works when the config does not say (Claude Code stopped writing
-/// `isActive`).
+/// `isActive`). `heard`: the messages its transcripts show
+/// ([`heard_messages`]), the only record of an in-process team's.
 pub fn live(
     cfg: &TeamConfig,
     inboxes: &[(String, Vec<InboxMessage>)],
@@ -1829,6 +1969,7 @@ pub fn live(
     preset: Option<String>,
     lead_running: bool,
     acts: &BTreeMap<String, MateActivity>,
+    heard: &[MessageView],
 ) -> TeamLive {
     sort_tasks(&mut tasks);
     let mut cfg = cfg.clone();
@@ -1856,29 +1997,41 @@ pub fn live(
                 .map(|a| a.doing.clone())
                 .unwrap_or_default(),
             active_at: acts.get(&m.name).map_or(0, |a| a.at),
+            task: acts
+                .get(&m.name)
+                .map(|a| a.task.clone())
+                .unwrap_or_default(),
+            run: acts.get(&m.name).and_then(|a| a.run.clone()),
+            steps: acts.get(&m.name).map_or(0, |a| a.steps),
         })
         .collect();
     let mut messages: Vec<MessageView> = inboxes
         .iter()
         .flat_map(|(to, msgs)| {
             msgs.iter().map(move |m| {
-                let (event, text) = match parse_protocol(&m.text) {
-                    Some(p) => describe(&p),
-                    None => (String::new(), m.text.clone()),
-                };
-                MessageView {
-                    from: m.from.clone(),
-                    to: to.clone(),
-                    at: m.timestamp.clone(),
-                    text,
-                    summary: m.summary.clone(),
-                    read: m.read,
-                    event,
-                    color: m.color.clone(),
-                }
+                message_view(
+                    &m.from,
+                    to,
+                    &m.timestamp,
+                    &m.text,
+                    &m.summary,
+                    m.read,
+                    &m.color,
+                )
             })
         })
         .collect();
+    // A message both files and a transcript hold is listed once.
+    let known: BTreeSet<(String, String, String)> = messages
+        .iter()
+        .map(|m| (m.from.clone(), m.to.clone(), m.text.clone()))
+        .collect();
+    messages.extend(
+        heard
+            .iter()
+            .filter(|m| !known.contains(&(m.from.clone(), m.to.clone(), m.text.clone())))
+            .cloned(),
+    );
     messages.sort_by(|a, b| a.at.cmp(&b.at));
     if messages.len() > MAX_MESSAGES {
         messages.drain(..messages.len() - MAX_MESSAGES);
@@ -2618,6 +2771,7 @@ mod tests {
             Some("clash".into()),
             true,
             &none,
+            &[],
         );
         assert_eq!(view.members.len(), 3);
         assert!(view.members[0].lead);
@@ -2634,7 +2788,7 @@ mod tests {
         assert!(gone_note(1).unwrap().contains("spawn a new one"));
         assert_eq!(gone_note(0), None);
         // A dead lead's folder: an orphan that waits on nobody.
-        let dead = live(&cfg, &inboxes, tasks, None, false, &none);
+        let dead = live(&cfg, &inboxes, tasks, None, false, &none, &[]);
         assert!(dead.orphaned && dead.needs_you.is_empty());
     }
 
@@ -2665,10 +2819,10 @@ mod tests {
             &roots,
         );
         let mut acts = BTreeMap::new();
-        acts.insert("a".to_string(), mate_activity(&working, true).unwrap());
-        acts.insert("b".to_string(), mate_activity(&idle, true).unwrap());
+        acts.insert("a".to_string(), mate_activity(&working, true, "").unwrap());
+        acts.insert("b".to_string(), mate_activity(&idle, true, "").unwrap());
         let tasks = vec![parse_task(r#"{"id":"1","status":"pending"}"#).unwrap()];
-        let view = live(&cfg, &[], tasks.clone(), None, true, &acts);
+        let view = live(&cfg, &[], tasks.clone(), None, true, &acts, &[]);
         let a = &view.members[1];
         assert_eq!(a.is_active, Some(true));
         assert!(a.doing.contains("EVALSHA"), "{}", a.doing);
@@ -2678,11 +2832,86 @@ mod tests {
         assert_eq!(b.doing, "Verdict: already fixed.");
         assert!(view.needs_you.is_empty(), "one teammate still works");
         // Both done with a task open: the lead waits on you.
-        acts.insert("a".to_string(), mate_activity(&idle, true).unwrap());
-        let view = live(&cfg, &[], tasks, None, true, &acts);
+        acts.insert("a".to_string(), mate_activity(&idle, true, "").unwrap());
+        let view = live(&cfg, &[], tasks, None, true, &acts, &[]);
         assert!(view.needs_you.iter().any(|n| n.kind == "idle"));
         // A stopped lead's teammate works no more.
-        assert!(!mate_activity(&working, false).unwrap().working);
+        assert!(!mate_activity(&working, false, "").unwrap().working);
+    }
+
+    #[test]
+    fn an_in_process_teams_messages_are_read_from_its_transcripts() {
+        let blocks = heard_in(
+            "Another Claude session sent a message:\n<teammate-message teammate_id=\"tests\" color=\"green\" summary=\"a > b\">\nFindings\n</teammate-message>\n<teammate-message teammate_id=\"tests\">cut sh",
+        );
+        assert_eq!(blocks.len(), 2);
+        assert_eq!(
+            (
+                blocks[0].from.as_str(),
+                blocks[0].color.as_str(),
+                blocks[0].summary.as_str(),
+                blocks[0].body.as_str()
+            ),
+            ("tests", "green", "a > b", "Findings"),
+            "a `>` inside an attribute does not end the tag"
+        );
+        assert_eq!(blocks[1].body, "cut sh", "a block cut short keeps its text");
+        let lines = [
+            r#"{"type":"user","timestamp":"2026-12-07T14:30:07Z","message":{"role":"user","content":"<teammate-message teammate_id=\"tests\" color=\"green\">\n{\"type\":\"idle_notification\",\"from\":\"tests\",\"result\":\"**Nothing** holds.\\nMore\"}\n</teammate-message>"}}"#,
+            r#"{"type":"user","timestamp":"2026-12-07T14:31:19Z","message":{"role":"user","content":[{"type":"text","text":"<teammate-message teammate_id=\"correctness\" summary=\"Findings\">No defect.</teammate-message>"}]}}"#,
+            r#"{"type":"assistant","timestamp":"2026-12-07T14:32:00Z","message":{"role":"assistant","content":[{"type":"text","text":"<teammate-message teammate_id=\"x\">quoted</teammate-message>"}]}}"#,
+        ];
+        let heard = heard_messages(lines, LEAD_NAME);
+        assert_eq!(heard.len(), 2, "only what the transcript's owner received");
+        assert_eq!(heard[0].event, "idle");
+        assert_eq!(
+            heard[0].text, "tests is idle: Nothing holds.",
+            "an idle with no summary says its result"
+        );
+        assert_eq!(
+            (
+                heard[1].from.as_str(),
+                heard[1].to.as_str(),
+                heard[1].summary.as_str(),
+                heard[1].text.as_str()
+            ),
+            ("correctness", LEAD_NAME, "Findings", "No defect.")
+        );
+        // A message both an inbox and a transcript hold is listed once.
+        let cfg = parse_config(CONFIG).unwrap();
+        let inbox = parse_inbox(
+            r#"[{"from":"correctness","text":"No defect.","timestamp":"2026-12-07T14:31:19Z"}]"#,
+        );
+        let view = live(
+            &cfg,
+            &[(LEAD_NAME.into(), inbox)],
+            Vec::new(),
+            None,
+            true,
+            &BTreeMap::new(),
+            &heard,
+        );
+        assert_eq!(view.messages.len(), 2);
+    }
+
+    #[test]
+    fn a_teammates_card_carries_its_task_its_latest_steps_and_its_total() {
+        use crate::application::activity::{parse_agent_runs, Roots};
+        let mut lines = vec![
+            r#"{"type":"user","isSidechain":true,"timestamp":"2026-12-07T11:00:00Z","message":{"role":"user","content":"<teammate-message teammate_id=\"team-lead\" summary=\"Review it\">Review PR 1</teammate-message>"}}"#.to_string(),
+        ];
+        for i in 0..15 {
+            lines.push(format!(r#"{{"type":"assistant","isSidechain":true,"timestamp":"2026-12-07T11:00:{i:02}Z","message":{{"role":"assistant","stop_reason":"tool_use","content":[{{"type":"tool_use","id":"t{i}","name":"Bash","input":{{"command":"git grep x{i}","description":"Find x{i}"}}}}]}}}}"#));
+        }
+        let runs = parse_agent_runs(lines.iter().map(String::as_str), &Roots::default());
+        let act = mate_activity(&runs, true, "Correctness review").unwrap();
+        let run = act.run.as_ref().unwrap();
+        assert_eq!(run.prompt, "Review PR 1", "the message wrapper is gone");
+        assert_eq!(run.steps.len(), MATE_STEPS);
+        assert_eq!(run.skipped, 15 - MATE_STEPS);
+        assert_eq!(act.steps, 15);
+        assert_eq!(act.doing, "Find x14", "a command reads as what it is for");
+        assert_eq!(act.task, "Correctness review");
     }
 
     #[test]

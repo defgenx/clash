@@ -94,6 +94,32 @@
     return `${Math.floor(d / 365)} y ago`;
   }
 
+  /// `21 s`, `4 min`, `2 h 5 min`.
+  function runDuration(ms) {
+    const s = Math.max(0, Math.round(ms / 1000));
+    if (s < 60) return `${s} s`;
+    const m = Math.round(s / 60);
+    if (m < 60) return `${m} min`;
+    return `${Math.floor(m / 60)} h${m % 60 ? ` ${m % 60} min` : ""}`;
+  }
+
+  /// A transcript step in one line: a command by what the agent said it is
+  /// for, when it said so, else its verb and object. `current`: it is the
+  /// step under way. `step_line` in src/application/activity.rs.
+  function stepLine(step, current) {
+    if (!step) return "";
+    if (String(step.what || "").startsWith("`") && step.detail) return step.detail;
+    return `${current ? step.doing : step.done} ${step.what || ""}`.trim();
+  }
+
+  /// What goes beside [`stepLine`]: the command itself when the line is its
+  /// description, else the step's detail.
+  function stepAside(step) {
+    if (!step) return "";
+    if (String(step.what || "").startsWith("`") && step.detail) return step.what;
+    return step.detail || "";
+  }
+
   /// Text made safe for HTML, in element content and in attribute values
   /// alike. The one escaper of both pages.
   function escapeHtml(s) {
@@ -105,7 +131,7 @@
       .replaceAll("'", "&#39;");
   }
 
-  const api = { statusInfo, statusClass, sectionOf, displayName, wfStatusInfo, agoWords, escapeHtml, AGENT_BADGES };
+  const api = { statusInfo, statusClass, sectionOf, displayName, wfStatusInfo, agoWords, runDuration, stepLine, stepAside, escapeHtml, AGENT_BADGES };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   else Object.assign(window, api);
 })();

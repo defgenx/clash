@@ -633,8 +633,13 @@ with no preset yet, the page lists those starting points itself.
   the teammates with their state (lead, working, idle, joined, **needs you**)
   and what each is on (*Writing the PDF export · #3*, *next: #4 … (waits on
   #2)*, *finished #1 …*; with no task of its own, its transcript's current
-  step or *done: <its last answer>*), the tasks by
-  state and the message timeline, refreshed every 2 s while open. What the
+  step or *done: <its last answer>*), each with the assignment the lead gave
+  it, its step count and for how long it has worked. A click on a teammate
+  opens its card: what it was last asked, its latest steps (the current one
+  marked, each command under what it is for) and its answer. Then the tasks
+  by state — an in-process team keeps none, so its teammates' cards take the
+  width — and the message timeline (an in-process team's is read from the
+  transcripts), refreshed every 2 s while open. What the
   lead waits on you for is a note on top, and a row in the inbox. **Stop
   team…** stashes the lead after the guard's question.
 - **A running team's row** on the page says what it waits on you for and

@@ -262,14 +262,7 @@
     stopped: { glyph: "■", label: "Stopped" },
   };
 
-  /// `21 s`, `4 min`, `2 h 5 min`.
-  function runDuration(ms) {
-    const s = Math.max(0, Math.round(ms / 1000));
-    if (s < 60) return `${s} s`;
-    const m = Math.round(s / 60);
-    if (m < 60) return `${m} min`;
-    return `${Math.floor(m / 60)} h${m % 60 ? ` ${m % 60} min` : ""}`;
-  }
+  const runDuration = (ms) => words().runDuration(ms);
 
   const firstLine = (t) => String(t || "").trim().split("\n")[0].trim();
   /// An answer's first line as plain words: no emphasis, heading or list
@@ -303,7 +296,7 @@
     const took = run.endedAt > run.startedAt ? runDuration(run.endedAt - run.startedAt) : "";
     const line = working
       ? current
-        ? `${current.doing} ${current.what}`.trim()
+        ? words().stepLine(current, true)
         : "Starting…"
       : outcome && outcome.line
         ? outcome.line
@@ -326,7 +319,7 @@
       current,
       steps: steps.map((st, i) => ({
         ...st,
-        text: `${working && i === steps.length - 1 ? st.doing : st.done} ${st.what}`.trim(),
+        text: words().stepLine(st, working && i === steps.length - 1),
         current: working && i === steps.length - 1,
         offset: run.startedAt && st.at ? `+${runDuration(st.at - run.startedAt)}` : "",
       })),
@@ -1551,7 +1544,6 @@
     keeperInboxRows,
     withoutNeeds,
     keeperRunView,
-    runDuration,
     keeperRow,
     keeperCard,
     callLine,

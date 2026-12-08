@@ -376,7 +376,7 @@ test("the run panel follows a working keeper, then says how each run ended", () 
   sb.renderKeeperTab(root, "ci");
   const panel = root._runBox;
   let t = texts(panel);
-  for (const want of ["◐ Working", "Now", "Woken by you", "Sweep now", "Running `gh pr list`", "List PRs", "Read charter.md", "ITS PLAN · 1 of 2 done", "Sessions it started", "none so far", "Watch its terminal"])
+  for (const want of ["◐ Working", "Now", "Woken by you", "Sweep now", "List PRs", "`gh pr list`", "Read charter.md", "ITS PLAN · 1 of 2 done", "Sessions it started", "none so far", "Watch its terminal"])
     assert.ok(t.includes(want), want);
   assert.ok(texts(root).some((x) => x.startsWith("✗ Failed · You've hit")), "the feed says how the failed call's run ended");
   // Picking the failed call shows its run, and Latest run comes back.

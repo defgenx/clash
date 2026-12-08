@@ -148,7 +148,21 @@ Read-only, from Claude Code's own files:
   writes `isActive`, so when a member has none, its state comes from there:
   the transcript's last run (`application::activity::parse_agent_runs` →
   `teams::mate_activity`) is *working* while its turn is open and the lead
-  runs, else idle, and `doing` says its current step or its last answer.
+  runs, else idle, and `doing` says its current step (a command by the
+  description the agent gave it) or its last answer. The same transcript
+  gives the member its `task` (the `.meta.json` `description` the lead
+  spawned it with), `steps` (its tool calls over every run read) and `run`
+  (its latest run, the last 12 steps, the prompt without its
+  `<teammate-message>` wrapper).
+- The messages an **in-process** team sends each other: such a team writes
+  no inbox files, and Claude Code hands every message to its receiver as a
+  `<teammate-message teammate_id=… color=… summary=…>` block in the
+  receiver's transcript — the teammates' own and the lead's
+  (`projects/<project>/<leadSessionId>.jsonl`). `teams::heard_messages`
+  reads them from each transcript's last 2 MB (cached until the file
+  changes); protocol bodies become events like an inbox's (an idle with no
+  summary says its `result`). A message both an inbox and a transcript hold
+  is listed once.
 
 A team is matched to a session through `leadSessionId` against the
 session's whole lineage. Members a resume ended are marked `terminated` by
@@ -164,8 +178,10 @@ shows a **Team** card in the lead's Inspector and a team tab — one sentence
 saying where the team stands (`teamHeadline`), each teammate with what it is
 on (`teammateNow`: its task in progress, its next one and what blocks it,
 what it finished, or that it waits for you — `needsYou[].from` names who
-asks), the
-tasks and the message timeline, and **Stop team…** (a stash, through the
+asks) and, a click away, its card (`teammateCard`: what it was last asked,
+its latest steps with the current one marked, its answer), the
+tasks (left out for a team that keeps no task list and whose teammates
+carry their assignments) and the message timeline, and **Stop team…** (a stash, through the
 guard) — polled every 2 s while visible (every 15 s for
 the other running leads, which feeds the section and the inbox); a lead's
 session row carries a teammate count. In the TUI, `t` on a session
@@ -266,7 +282,7 @@ camelCase.
 | `team_adopt({ project })` | `{ preset, notes }` — a draft, not saved |
 | `team_install({ id, overwriteEdited? })` | the same report; absent `overwriteEdited` writes nothing when a file was edited and answers `needsDecision` |
 | `team_start({ id, promptId?, text?, cwd?, cols, rows })` | `{ sessionId }`; `text` replaces the prompt's text |
-| `team_live({ sessionId })` | `null`, or `{ team: { name, leadSessionId, createdAt, preset }, members: [{ name, agentType, model, color, lead, isActive, joinedAt, backendType, doing, activeAt }], tasks: [{ id, subject, description, activeForm, owner, status, blocks, blockedBy }], messages: [{ from, to, at, text, summary, read, event, color }], needsYou: [{ kind, text }], orphaned, gone }` |
+| `team_live({ sessionId })` | `null`, or `{ team: { name, leadSessionId, createdAt, preset }, members: [{ name, agentType, model, color, lead, isActive, joinedAt, backendType, doing, activeAt, task, steps, run }], tasks: [{ id, subject, description, activeForm, owner, status, blocks, blockedBy }], messages: [{ from, to, at, text, summary, read, event, color }], needsYou: [{ kind, text }], orphaned, gone }` |
 | `team_guard({ sessionId })` | `{ activeTeammates }` |
 
 `set_workflow_item_settings` takes `team` (a preset id, `""` to clear).

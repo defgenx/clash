@@ -48,7 +48,9 @@ const LIVE = {
   members: [
     { name: "team-lead", agentType: "team-lead", model: "", color: "", lead: true, isActive: true, joinedAt: 0, backendType: "" },
     { name: "backend", agentType: "feature-crew-backend", model: "sonnet", color: "blue", lead: false, isActive: true, joinedAt: Date.now() - 500000, backendType: "in-process" },
-    { name: "reviewer", agentType: "feature-crew-reviewer", model: "", color: "purple", lead: false, isActive: false, joinedAt: 0, backendType: "in-process" },
+    { name: "reviewer", agentType: "feature-crew-reviewer", model: "", color: "purple", lead: false, isActive: false, joinedAt: 0, backendType: "in-process",
+      task: "Review the API", steps: 9,
+      run: { startedAt: Date.now() - 300000, endedAt: Date.now() - 60000, prompt: "Review it", steps: [{ at: Date.now() - 200000, doing: "Running", done: "Ran", what: "`ls`", detail: "List files" }], skipped: 0, end: "finished", answer: "**Fine.**", tools: 1 } },
   ],
   tasks: [
     { id: "1", subject: "API", description: "", activeForm: "", owner: "backend", status: "completed", blocks: ["2"], blockedBy: [] },
@@ -74,6 +76,7 @@ function sandboxFor({ settings = { enabled: true, detected: [] }, presets = [{ .
   const sandbox = {
     ...win,
     console: { error: () => {} },
+    renderMarkdown: (el, md) => (el.textContent = md),
     Date,
     JSON,
     Promise,
@@ -354,6 +357,14 @@ test("a team tab shows teammates with their state, the tasks and the messages", 
   assert.ok(t.includes("finished #1 API"), "what backend last did");
   assert.ok(t.includes("waits for you to approve its plan") && t.includes("Needs you"), "who waits for you");
   assert.ok(t.includes("2 of 3 tasks still open"), "the lead's line is what is left");
+  // A teammate whose transcript was read opens on its card, and stays open.
+  for (const want of ["Review the API", "9 steps · 1 min ago", "Review it", "List files", "ls", "**Fine.**"]) assert.ok(t.includes(want), want);
+  const card = () => descendants(page(sb, "view:team:s1")).find((e) => (e.className || "").startsWith("team-mate ") && texts(e).includes("reviewer"));
+  card().children[0].onclick();
+  assert.ok(card().classList.contains("open"));
+  button(card(), "Show all").onclick();
+  sb.renderTeamTab(page(sb, "view:team:s1"), "s1");
+  assert.ok(card().classList.contains("open"), "a repaint keeps it open");
 });
 
 test("Stop team asks with the guard, stashes the lead and says how to get it back", async () => {

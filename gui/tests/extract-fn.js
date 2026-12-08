@@ -33,14 +33,26 @@ function stubEl(tag = "div") {
   const target = { tagName: tag.toUpperCase(), children: [] };
   return new Proxy(target, {
     get(t, p, self) {
-      if (p === "classList")
+      if (p === "classList") {
+        const list = () => String(t.className || "").split(/\s+/).filter(Boolean);
+        const set = (cs) => (t.className = cs.join(" "));
+        const has = (c) => list().includes(c);
         return {
-          add(c) {
-            t.className = `${t.className || ""} ${c}`.trim();
+          add(...cs) {
+            set([...list(), ...cs.filter((c) => !has(c))]);
           },
-          remove() {},
-          toggle() {},
+          remove(...cs) {
+            set(list().filter((c) => !cs.includes(c)));
+          },
+          toggle(c, force) {
+            const on = force === undefined ? !has(c) : !!force;
+            if (on && !has(c)) set([...list(), c]);
+            if (!on) set(list().filter((x) => x !== c));
+            return on;
+          },
+          contains: has,
         };
+      }
       if (p === "style" || p === "dataset" || p === "attrs") return t[p] || (t[p] = {});
       // Recorded rather than no-oped: `sandbox`, `role` and `aria-selected`
       // are load-bearing (an iframe that gains `allow-scripts` stops being

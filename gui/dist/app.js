@@ -9145,7 +9145,7 @@ function paintKeeperRun(page, view) {
     nowEl.appendChild(keeperEl("span", "keeper-run-spin"));
     const t = keeperEl("div", "keeper-run-now-text");
     t.appendChild(keeperEl("b", "", rv.line));
-    if (rv.current && rv.current.detail) t.appendChild(keeperEl("span", "hint", rv.current.detail));
+    if (stepAside(rv.current)) t.appendChild(keeperEl("span", "hint", stepAside(rv.current)));
     nowEl.appendChild(t);
     box.appendChild(nowEl);
   } else if (rv.status === "failed") {
@@ -9191,7 +9191,7 @@ function paintKeeperRun(page, view) {
     const li = keeperEl("li", `keeper-step ${st.kind}${st.current ? " current" : ""}${st.failed ? " failed" : ""}`);
     li.appendChild(keeperEl("span", "keeper-step-dot"));
     const text = keeperEl("span", "keeper-step-text", st.text);
-    text.title = [st.text, st.detail, st.failed ? "This step failed" : ""].filter(Boolean).join("\n");
+    text.title = [st.text, stepAside(st), st.failed ? "This step failed" : ""].filter(Boolean).join("\n");
     li.appendChild(text);
     li.appendChild(keeperEl("span", "keeper-step-at", st.offset));
     list.appendChild(li);
@@ -12684,7 +12684,7 @@ function buildTeamTabShell(el, sid) {
   head.appendChild(now);
   const body = keeperEl("div", "team-body");
   el.append(head, body);
-  return { ring, title, preset, live, open, stop, now, body, showAll: false };
+  return { ring, title, preset, live, open, stop, now, body, showAll: false, openMates: new Set(), openAsked: new Set() };
 }
 
 function renderTeamTab(el, sid) {
@@ -12747,20 +12747,30 @@ function renderTeamTab(el, sid) {
   };
   stat(sum.teammates, sum.teammates === 1 ? "teammate" : "teammates");
   stat(sum.working, "working", sum.working ? "working" : "");
-  stat(sum.tasks ? `${sum.done}/${sum.tasks}` : "—", "tasks done", sum.tasks && sum.done === sum.tasks ? "done" : "");
+  // An in-process team keeps no task list: its messages are the measure.
+  const listed = (live.tasks || []).length > 0;
+  if (listed) stat(`${sum.done}/${sum.tasks}`, "tasks done", sum.done === sum.tasks ? "done" : "");
+  else stat((live.messages || []).length, "messages");
+  const steps = live.members.reduce((n, m) => n + (m.steps || 0), 0);
+  if (steps) stat(steps, "steps");
   const started = teamAgo(live.team.createdAt);
   stat(started || "—", "started");
   body.appendChild(stats);
 
-  const cols = keeperEl("div", "team-cols");
+  const assigned = live.members.some((m) => m.task || m.run);
+  const cols = keeperEl("div", `team-cols${!listed && assigned ? " solo" : ""}`);
   const mates = teamsSection(cols, "Teammates", "");
-  for (const m of live.members) mates.appendChild(teamMemberRow(m, live));
-  const tasks = teamsSection(cols, "Tasks", (live.tasks || []).length ? `${(live.tasks || []).length}` : "");
-  const groups = teamTaskGroups(live.tasks);
-  if (!groups.length) tasks.appendChild(keeperEl("p", "hint", "No tasks yet — the lead writes them to the shared list as it splits the work."));
-  for (const g of groups) {
-    tasks.appendChild(keeperEl("div", "team-task-group", `${g.label} · ${g.tasks.length}`));
-    for (const t of g.tasks) tasks.appendChild(teamTaskRow(t));
+  const grid = keeperEl("div", "team-mates");
+  for (const m of live.members) grid.appendChild(teamMateBlock(m, live, sh));
+  mates.appendChild(grid);
+  if (listed || !assigned) {
+    const tasks = teamsSection(cols, "Tasks", listed ? `${live.tasks.length}` : "");
+    const groups = teamTaskGroups(live.tasks);
+    if (!groups.length) tasks.appendChild(keeperEl("p", "hint", "No tasks yet — the lead writes them to the shared list as it splits the work."));
+    for (const g of groups) {
+      tasks.appendChild(keeperEl("div", "team-task-group", `${g.label} · ${g.tasks.length}`));
+      for (const t of g.tasks) tasks.appendChild(teamTaskRow(t));
+    }
   }
   body.appendChild(cols);
 
@@ -12788,22 +12798,106 @@ function teamNote(n, sid) {
   return box;
 }
 
-function teamMemberRow(m, live) {
+/// `meta`: a line beside its badge (the team tab's steps and time).
+function teamMemberRow(m, live, meta = "") {
   const st = teammateState(m);
   const row = keeperEl("div", `team-member ${teamColorClass(m.color)}`);
   const who = keeperEl("div", "team-member-who");
   const now = teammateNow(m, live);
   const type = [m.agentType, m.model].filter(Boolean).join(" · ");
   who.appendChild(keeperEl("span", "team-member-name", m.name));
+  if (m.task) who.appendChild(keeperEl("span", "team-member-task", m.task));
   // What it is on; its agent type moves to the tooltip.
   const line = keeperEl("span", now.text ? `team-member-now ${now.tone}` : "team-member-type", now.text || type);
   line.title = now.text || type;
   who.appendChild(line);
-  row.append(keeperEl("i", "team-dot"), who, keeperEl("span", `team-badge ${now.tone === "warn" ? "needs" : st.id}`, now.tone === "warn" ? "Needs you" : st.label));
+  row.append(keeperEl("i", "team-dot"), who);
+  if (meta) row.appendChild(keeperEl("span", "team-member-meta", meta));
+  row.append(keeperEl("span", `team-badge ${now.tone === "warn" ? "needs" : st.id}`, now.tone === "warn" ? "Needs you" : st.label));
   const joined = teamAgo(m.joinedAt);
   const active = m.activeAt ? teamAgo(m.activeAt) : "";
   row.title = [type, joined ? `joined ${joined}` : "", active ? `last active ${active}` : ""].filter(Boolean).join(" · ");
   return row;
+}
+
+const TEAM_STEP_MARKS = { current: "", failed: "✗", done: "✓" };
+
+/// A teammate on the team tab: its row, and under it — a click away — what
+/// it was asked, its latest steps and its answer (teams.js teammateCard).
+/// `sh.openMates` keeps which are open across repaints.
+function teamMateBlock(m, live, sh) {
+  const card = teammateCard(m);
+  if (!card) {
+    const plain = keeperEl("div", `team-mate ${teamColorClass(m.color)}${m.lead ? " lead" : ""}`);
+    plain.appendChild(teamMemberRow(m, live));
+    return plain;
+  }
+  const meta = [card.tools ? `${card.tools} step${card.tools === 1 ? "" : "s"}` : "", card.when].filter(Boolean).join(" · ");
+  const row = teamMemberRow(m, live, meta);
+  const box = keeperEl("div", `team-mate ${teamColorClass(m.color)} ${card.status}${sh.openMates.has(m.name) ? " open" : ""}`);
+  row.appendChild(keeperEl("span", "team-mate-chev", "›"));
+  row.tabIndex = 0;
+  row.setAttribute("role", "button");
+  const toggle = () => {
+    const open = box.classList.toggle("open");
+    if (open) sh.openMates.add(m.name);
+    else sh.openMates.delete(m.name);
+    row.setAttribute("aria-expanded", String(open));
+  };
+  row.setAttribute("aria-expanded", String(sh.openMates.has(m.name)));
+  row.onclick = toggle;
+  row.onkeydown = (e) => {
+    if (e.key === "Enter" || e.key === " ") {
+      e.preventDefault();
+      toggle();
+    }
+  };
+  const more = keeperEl("div", "team-mate-more");
+  const runs = (text) => {
+    const p = keeperEl("p", "team-mate-text");
+    for (const r of teamTextRuns(text)) p.appendChild(r.code ? keeperEl("code", "", r.text) : document.createTextNode(r.text));
+    return p;
+  };
+  if (card.asked) {
+    const asked = runs(card.asked);
+    asked.classList.add("asked");
+    asked.classList.toggle("open", sh.openAsked.has(m.name));
+    asked.title = "Click to show all of it";
+    asked.onclick = () => {
+      if (asked.classList.toggle("open")) sh.openAsked.add(m.name);
+      else sh.openAsked.delete(m.name);
+    };
+    more.append(keeperEl("div", "team-mate-k", "Asked"), asked);
+  }
+  if (card.steps.length) {
+    more.appendChild(keeperEl("div", "team-mate-k", card.earlier ? `Latest steps · ${card.earlier} earlier` : "Steps"));
+    const list = keeperEl("ol", "team-mate-steps");
+    for (const st of card.steps) {
+      const li = keeperEl("li", st.current ? "current" : st.failed ? "failed" : "");
+      const mark = keeperEl("span", "team-step-mark", st.current ? TEAM_STEP_MARKS.current : st.failed ? TEAM_STEP_MARKS.failed : TEAM_STEP_MARKS.done);
+      const text = keeperEl("span", "team-step-text", st.text);
+      text.title = [st.text, st.aside].filter(Boolean).join("\n");
+      li.append(mark, text, keeperEl("span", "team-step-at", st.offset));
+      if (st.aside) li.appendChild(keeperEl("code", "team-step-aside", st.aside.replace(/^`|`$/g, "")));
+      list.appendChild(li);
+    }
+    more.appendChild(list);
+  }
+  if (card.answer) {
+    const ans = keeperEl("div", `team-mate-answer wf-md${sh.openAsked.has(`${m.name}:answer`) ? " open" : ""}`);
+    renderMarkdown(ans, card.answer);
+    const all = keeperEl("button", "act-btn small team-mate-all", sh.openAsked.has(`${m.name}:answer`) ? "Show less" : "Show all");
+    all.onclick = () => {
+      const open = ans.classList.toggle("open");
+      if (open) sh.openAsked.add(`${m.name}:answer`);
+      else sh.openAsked.delete(`${m.name}:answer`);
+      all.textContent = open ? "Show less" : "Show all";
+    };
+    more.append(keeperEl("div", "team-mate-k", "Answer"), ans, all);
+  }
+  if (card.error) more.append(keeperEl("div", "team-mate-k", "Stopped by"), runs(card.error));
+  box.append(row, more);
+  return box;
 }
 
 /// **Stop team…**: stash the lead after the guard's question; its
@@ -12851,6 +12945,7 @@ function teamTimelineRow(e) {
   head.append(keeperEl("span", "spacer"), at);
   row.appendChild(head);
   const text = e.kind === "event" ? e.summary || e.text : e.text || e.summary;
+  if (e.kind === "message" && e.summary && e.text) row.appendChild(keeperEl("div", "team-msg-summary", e.summary));
   if (text) {
     const p = keeperEl("p", "team-msg-text");
     for (const r of teamTextRuns(text)) p.appendChild(r.code ? keeperEl("code", "", r.text) : document.createTextNode(r.text));

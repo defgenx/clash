@@ -4,6 +4,8 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
+use std::sync::Mutex;
+use std::time::SystemTime;
 
 use serde::Serialize;
 
@@ -634,28 +636,32 @@ pub fn live(
 ) -> Option<t::TeamLive> {
     let configs = load_configs(claude_dir);
     let cfg = t::config_for(&configs, registry, session_id)?;
+    let (acts, heard) = mate_activities(claude_dir, cfg, lead_running);
     Some(t::live(
         cfg,
         &load_inboxes(claude_dir, &cfg.name),
         load_tasks(claude_dir, &cfg.name),
         registry::registered_team(registry, session_id),
         lead_running,
-        &mate_activities(claude_dir, cfg, lead_running),
+        &acts,
+        &heard,
     ))
 }
 
-/// What each teammate of `cfg` is doing, by name. Claude Code keeps a
-/// teammate's own transcript under its lead's conversation
+/// What each teammate of `cfg` is doing, by name, and the messages the
+/// team's transcripts show. Claude Code keeps a teammate's own transcript
+/// under its lead's conversation
 /// (`projects/<project>/<lead session>/subagents/agent-*.jsonl`), its
-/// `.meta.json` naming the team and the teammate.
+/// `.meta.json` naming the team, the teammate and its task.
 fn mate_activities(
     claude_dir: &Path,
     cfg: &t::TeamConfig,
     lead_running: bool,
-) -> BTreeMap<String, t::MateActivity> {
+) -> (BTreeMap<String, t::MateActivity>, Vec<t::MessageView>) {
     let mut out = BTreeMap::new();
+    let mut heard = Vec::new();
     if cfg.lead_session_id.is_empty() {
-        return out;
+        return (out, heard);
     }
     let Some(dir) = std::fs::read_dir(claude_dir.join("projects"))
         .into_iter()
@@ -664,8 +670,12 @@ fn mate_activities(
         .map(|p| p.path().join(&cfg.lead_session_id).join("subagents"))
         .find(|d| d.is_dir())
     else {
-        return out;
+        return (out, heard);
     };
+    if let Some(project) = dir.parent().and_then(Path::parent) {
+        let lead = project.join(format!("{}.jsonl", cfg.lead_session_id));
+        heard.extend(heard_messages(&lead, t::LEAD_NAME));
+    }
     let user = dirs::home_dir().unwrap_or_default();
     let user = user.to_string_lossy();
     for meta in std::fs::read_dir(&dir).into_iter().flatten().flatten() {
@@ -698,9 +708,10 @@ fn mate_activities(
             cwd,
             user: &user,
         };
-        let runs =
-            crate::infrastructure::activity::agent_runs(&dir.join(format!("{stem}.jsonl")), &roots);
-        let Some(act) = t::mate_activity(&runs, lead_running) else {
+        let transcript = dir.join(format!("{stem}.jsonl"));
+        heard.extend(heard_messages(&transcript, name));
+        let runs = crate::infrastructure::activity::agent_runs(&transcript, &roots);
+        let Some(act) = t::mate_activity(&runs, lead_running, field("description")) else {
             continue;
         };
         // A name respawned keeps its newest transcript.
@@ -711,7 +722,37 @@ fn mate_activities(
             out.insert(name.to_string(), act);
         }
     }
-    out
+    (out, heard)
+}
+
+/// How much of a transcript's end is read for its messages.
+const HEARD_TAIL_BYTES: u64 = 2 * 1024 * 1024;
+
+type HeardCache = HashMap<PathBuf, (u64, Option<SystemTime>, Vec<t::MessageView>)>;
+static HEARD: Mutex<Option<HeardCache>> = Mutex::new(None);
+
+/// The messages `to` received, from its transcript at `path`; read again
+/// only when the file's size or time moved.
+fn heard_messages(path: &Path, to: &str) -> Vec<t::MessageView> {
+    let meta = std::fs::metadata(path).ok();
+    let key = (
+        meta.as_ref().map_or(0, |m| m.len()),
+        meta.and_then(|m| m.modified().ok()),
+    );
+    if key.0 == 0 {
+        return Vec::new();
+    }
+    let mut cache = HEARD.lock().unwrap_or_else(|e| e.into_inner());
+    let map = cache.get_or_insert_with(HashMap::new);
+    if let Some((len, at, msgs)) = map.get(path) {
+        if (*len, *at) == key {
+            return msgs.clone();
+        }
+    }
+    let lines = crate::infrastructure::omp::read_tail(path, HEARD_TAIL_BYTES);
+    let msgs = t::heard_messages(lines.iter().map(String::as_str), to);
+    map.insert(path.to_path_buf(), (key.0, key.1, msgs.clone()));
+    msgs
 }
 
 // ── Claude Code's own settings (read-only) ───────────────────────────
@@ -761,16 +802,22 @@ mod tests {
         std::fs::create_dir_all(&sub).unwrap();
         std::fs::write(
             sub.join("agent-aps-1-x.meta.json"),
-            r#"{"name":"ps-1","teamName":"t","taskKind":"in_process_teammate"}"#,
+            r#"{"name":"ps-1","teamName":"t","taskKind":"in_process_teammate","description":"Check the API"}"#,
         )
         .unwrap();
         std::fs::write(
             sub.join("agent-aps-1-x.jsonl"),
             [
-                r#"{"type":"user","isSidechain":true,"timestamp":"2026-12-07T11:00:00Z","message":{"role":"user","content":"go"}}"#,
+                r#"{"type":"user","isSidechain":true,"timestamp":"2026-12-07T11:00:00Z","message":{"role":"user","content":"<teammate-message teammate_id=\"team-lead\" summary=\"Check it\">go</teammate-message>"}}"#,
                 r#"{"type":"assistant","isSidechain":true,"timestamp":"2026-12-07T11:00:05Z","message":{"role":"assistant","stop_reason":"tool_use","content":[{"type":"tool_use","id":"x","name":"Bash","input":{"command":"ls","description":"List files"}}]}}"#,
             ]
             .join("\n"),
+        )
+        .unwrap();
+        // The lead's own transcript, beside its folder, holds what it heard.
+        std::fs::write(
+            tmp.path().join("projects/-w/lead-1.jsonl"),
+            r#"{"type":"user","timestamp":"2026-12-07T11:01:00Z","message":{"role":"user","content":"<teammate-message teammate_id=\"ps-1\">done</teammate-message>"}}"#,
         )
         .unwrap();
         // Another team's teammate in the same folder is not this team's.
@@ -783,11 +830,20 @@ mod tests {
             r#"{"name":"t","leadSessionId":"lead-1","members":[{"name":"team-lead"},{"name":"ps-1","cwd":"/w"}]}"#,
         )
         .unwrap();
-        let acts = mate_activities(tmp.path(), &cfg, true);
+        let (acts, heard) = mate_activities(tmp.path(), &cfg, true);
         assert_eq!(acts.len(), 1);
         assert!(acts["ps-1"].working);
-        assert!(!acts["ps-1"].doing.is_empty());
-        assert!(!mate_activities(tmp.path(), &cfg, false)["ps-1"].working);
+        assert_eq!(acts["ps-1"].doing, "List files");
+        assert_eq!(acts["ps-1"].task, "Check the API");
+        let pairs: Vec<(&str, &str, &str)> = heard
+            .iter()
+            .map(|m| (m.from.as_str(), m.to.as_str(), m.text.as_str()))
+            .collect();
+        assert_eq!(
+            pairs,
+            [("ps-1", "team-lead", "done"), ("team-lead", "ps-1", "go")]
+        );
+        assert!(!mate_activities(tmp.path(), &cfg, false).0["ps-1"].working);
     }
 
     fn preset(project: &Path) -> TeamPreset {

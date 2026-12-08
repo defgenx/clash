@@ -145,6 +145,7 @@ mod tests {
             Some("crew".into()),
             true,
             &Default::default(),
+            &[],
         );
         let s = team_sections(&live);
         let rows = |i: usize| s[i].rows.clone();

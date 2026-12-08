@@ -344,7 +344,7 @@ pub fn run_line(run: &Run, session_running: bool) -> String {
         "working" => run
             .steps
             .last()
-            .map(|s| format!("{} {}", s.doing, s.what).trim().to_string())
+            .map(|s| step_line(s, true))
             .unwrap_or_else(|| "Starting".into()),
         "finished" => plain_line(&run.answer),
         "failed" => run.error.clone(),
@@ -353,6 +353,16 @@ pub fn run_line(run: &Run, session_running: bool) -> String {
 }
 
 // ── Steps in words ──────────────────────────────────────────────
+
+/// A step in one line: a command by what the agent said it is for, when it
+/// said so, else its verb and object. `stepLine` in `gui/dist/keepers.js`.
+pub fn step_line(step: &Step, current: bool) -> String {
+    if step.what.starts_with('`') && !step.detail.is_empty() {
+        return step.detail.clone();
+    }
+    let verb = if current { &step.doing } else { &step.done };
+    format!("{verb} {}", step.what).trim().to_string()
+}
 
 /// A tool call as a sentence: Claude Code's tools by name, OMP's in lower
 /// case, MCP tools by server and tool; anything else by its name.
@@ -840,6 +850,36 @@ mod tests {
         serde_json::json!({"type":"assistant","timestamp":at,"message":{"role":"assistant","stop_reason":stop,
             "content":[{"type":"text","text":text}]}})
         .to_string()
+    }
+
+    #[test]
+    fn a_command_reads_as_what_it_is_for() {
+        let cmd = Step {
+            doing: "Running".into(),
+            done: "Ran".into(),
+            what: "`gh pr list`".into(),
+            detail: "Find PRs".into(),
+            ..Default::default()
+        };
+        assert_eq!(step_line(&cmd, true), "Find PRs");
+        let bare = Step {
+            detail: String::new(),
+            ..cmd.clone()
+        };
+        assert_eq!(step_line(&bare, true), "Running `gh pr list`");
+        assert_eq!(step_line(&bare, false), "Ran `gh pr list`");
+        let grep = Step {
+            doing: "Searching for".into(),
+            done: "Searched for".into(),
+            what: "\"x\"".into(),
+            detail: "src".into(),
+            ..Default::default()
+        };
+        assert_eq!(
+            step_line(&grep, false),
+            "Searched for \"x\"",
+            "another tool's detail is no line"
+        );
     }
 
     #[test]

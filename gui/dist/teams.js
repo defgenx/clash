@@ -251,6 +251,40 @@
     return { text: "", tone: "dim" };
   }
 
+  const EARLIER_PROMPT = "(an earlier prompt)";
+
+  /// A teammate's card under its row, from its own transcript's latest run
+  /// (`run`, the backend's last steps): how it stands, for how long, what it
+  /// was asked, its latest steps (the current one marked) and its answer.
+  /// Null for the lead, or when the transcript says nothing.
+  function teammateCard(m, now = Date.now()) {
+    const run = m && !m.lead ? m.run : null;
+    if (!run) return null;
+    const status = run.end === "working" ? (m.isActive === false ? "stopped" : "working") : run.end || "stopped";
+    const working = status === "working";
+    const dur = words().runDuration;
+    const steps = run.steps || [];
+    return {
+      status,
+      when: working ? (run.startedAt ? `for ${dur(now - run.startedAt)}` : "") : words().agoWords(run.endedAt, now),
+      tools: m.steps || run.tools || 0,
+      asked: run.prompt && run.prompt !== EARLIER_PROMPT ? run.prompt : "",
+      steps: steps.map((st, i) => {
+        const current = working && i === steps.length - 1;
+        return {
+          text: words().stepLine(st, current),
+          aside: words().stepAside(st),
+          current,
+          failed: !!st.failed,
+          offset: run.startedAt && st.at ? `+${dur(st.at - run.startedAt)}` : "",
+        };
+      }),
+      earlier: run.skipped || 0,
+      answer: status === "finished" ? run.answer || "" : "",
+      error: status === "failed" ? run.error || "" : "",
+    };
+  }
+
   /// The running team in one sentence: what it waits on you for first,
   /// else whether it is working, finished or stalled.
   function teamHeadline(live, session) {
@@ -261,6 +295,8 @@
     if (session && !session.is_running) return { text: `Stopped with ${sum.done} of ${sum.tasks} tasks done`, tone: "dim" };
     if (sum.tasks && sum.done === sum.tasks)
       return { text: sum.working ? "Every task is done; teammates are wrapping up" : "Finished: every task is done and every teammate is idle", tone: "done" };
+    if (!sum.working && !sum.tasks && (live.members || []).some((m) => !m.lead && m.run && m.run.end === "finished"))
+      return { text: "Every teammate has answered; the lead takes it from here", tone: "done" };
     if (!sum.working) return { text: sum.tasks ? "Stalled: tasks are open and nobody is working — ask the lead to move it on" : "Idle: no tasks yet", tone: sum.tasks ? "warn" : "dim" };
     return { text: `Working: ${sum.working} of ${sum.teammates} teammate${sum.teammates === 1 ? "" : "s"}${sum.tasks ? `, ${sum.done} of ${sum.tasks} tasks done` : ""}`, tone: "working" };
   }
@@ -468,6 +504,7 @@
     teamResumeNotice,
     teamCardNotes,
     teammateNow,
+    teammateCard,
     teamHeadline,
     teamGoneNote,
     teamTextRuns,

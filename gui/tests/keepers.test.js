@@ -624,7 +624,8 @@ test("a run reads as what woke it, what it does now or how it ended", () => {
   assert.equal(k.keeperRunView({ ...finished, answer: "## Triaged **3** issues\n- a" }, row("Waiting"), calls, NOW).line, "Triaged 3 issues");
   const typed = k.keeperRunView({ ...finished, callId: "", prompt: "status?\nmore" }, row("Waiting"), calls, NOW);
   assert.deepEqual([typed.woke, typed.asked], ["you, in its terminal", "status?"]);
-  assert.deepEqual([k.runDuration(59000), k.runDuration(125000), k.runDuration(7500000)], ["59 s", "2 min", "2 h 5 min"]);
+  const { runDuration } = require("../dist/status-info.js");
+  assert.deepEqual([runDuration(59000), runDuration(125000), runDuration(7500000)], ["59 s", "2 min", "2 h 5 min"]);
 });
 
 test("the sidebar says what a keeper is doing, or how its last run went", () => {

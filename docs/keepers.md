@@ -720,7 +720,9 @@ cache in `infrastructure::activity`). A run carries:
   (interrupted, or working when its session ended);
 - **its steps in words**, the newest 80: `Read charter.md`, ``Ran `gh search
   prs …` ``, `Edited src/billing/invoice.rs`, `Asked a subagent to …`, a
-  failed tool call marked as failed. Writes are named by where they land:
+  failed tool call marked as failed. A command the agent described reads as
+  its description (*Find open PRs*), the command beside it (`step_line` /
+  `stepLine`). Writes are named by where they land:
   `outbox/start/*.json` is *Asked clash to start* the session it names,
   `outbox/<call>.md` *Wrote its reply*, `notebook.md` *Updated its notebook*;
 - **its plan** (TodoWrite, or the Task tools), the **files it changed**, the

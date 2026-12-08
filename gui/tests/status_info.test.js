@@ -3,7 +3,7 @@ const { test } = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
-const { escapeHtml } = require("../dist/status-info.js");
+const { escapeHtml, stepLine, stepAside } = require("../dist/status-info.js");
 
 test("escapeHtml is safe in element content and in attribute values", () => {
   assert.equal(escapeHtml(`<a href="x" title='y'>&</a>`), "&lt;a href=&quot;x&quot; title=&#39;y&#39;&gt;&amp;&lt;/a&gt;");
@@ -20,4 +20,21 @@ test("no page module carries an HTML escaper of its own", () => {
     const src = fs.readFileSync(path.join(dist, f), "utf8");
     assert.doesNotMatch(src, /function escapeHtml\s*\(/, `${f} defines escapeHtml; use status-info.js's`);
   }
+});
+
+test("a command reads as what the agent said it is for, the command beside it", () => {
+  const cmd = { doing: "Running", done: "Ran", what: "`gh pr list`", detail: "List PRs" };
+  assert.equal(stepLine(cmd, true), "List PRs");
+  assert.equal(stepAside(cmd), "`gh pr list`");
+  const bare = { ...cmd, detail: "" };
+  assert.equal(stepLine(bare, true), "Running `gh pr list`");
+  assert.equal(stepLine(bare, false), "Ran `gh pr list`");
+  assert.equal(stepAside(bare), "");
+  const grep = { doing: "Searching for", done: "Searched for", what: '"x"', detail: "src" };
+  assert.equal(stepLine(grep, false), 'Searched for "x"');
+  assert.equal(stepAside(grep), "src");
+  assert.equal(stepLine(null), "");
+  // The Rust side says the same: step_line in application/activity.rs.
+  const rust = fs.readFileSync(path.join(__dirname, "..", "..", "src", "application", "activity.rs"), "utf8");
+  assert.match(rust, /pub fn step_line\(step: &Step, current: bool\)/);
 });

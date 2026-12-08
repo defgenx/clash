@@ -343,3 +343,50 @@ test("the editor's slug is the backend's (application::ids::slugify)", () => {
   assert.ok(cases.length >= 4, "the Rust cases were found");
   for (const [, text, max, want] of cases) assert.equal(T.teamSlug(text, Number(max)), want, text);
 });
+
+test("a teammate's card: its standing, its latest steps, what it was asked and its answer", () => {
+  const now = Date.parse("2026-12-08T15:00:00Z");
+  const run = {
+    startedAt: now - 240000,
+    endedAt: now - 60000,
+    prompt: "Review PR 1",
+    steps: [
+      { at: now - 230000, doing: "Running", done: "Ran", what: "`git grep x`", detail: "Find x" },
+      { at: now - 200000, doing: "Reading", done: "Read", what: "a.rb", detail: "", failed: true },
+    ],
+    skipped: 3,
+    end: "working",
+    answer: "",
+    tools: 5,
+  };
+  const working = T.teammateCard({ name: "c", isActive: true, steps: 84, run }, now);
+  assert.equal(working.status, "working");
+  assert.equal(working.when, "for 4 min");
+  assert.equal(working.tools, 84, "every run's steps, not only the latest's");
+  assert.equal(working.asked, "Review PR 1");
+  assert.equal(working.earlier, 3);
+  assert.deepEqual(
+    working.steps.map((s) => [s.text, s.aside, s.current, s.failed, s.offset]),
+    [
+      ["Find x", "`git grep x`", false, false, "+10 s"],
+      ["Reading a.rb", "", true, true, "+40 s"],
+    ]
+  );
+  const done = T.teammateCard({ name: "c", isActive: false, run: { ...run, end: "finished", answer: "All good", prompt: "(an earlier prompt)" } }, now);
+  assert.equal(done.status, "finished");
+  assert.equal(done.when, "1 min ago");
+  assert.equal(done.answer, "All good");
+  assert.equal(done.asked, "", "a prompt before the lines read is not shown");
+  assert.equal(done.steps[1].current, false);
+  assert.equal(T.teammateCard({ name: "c", isActive: false, run }, now).status, "stopped", "a working run nobody works on stopped");
+  assert.equal(T.teammateCard({ name: "team-lead", lead: true, run }, now), null);
+  assert.equal(T.teammateCard({ name: "c" }, now), null);
+});
+
+test("an in-process team with no task list reads as answered once every teammate is", () => {
+  const mate = (end) => ({ name: "a", lead: false, isActive: false, run: { end } });
+  const live = { team: {}, members: [{ name: "team-lead", lead: true }, mate("finished")], tasks: [], messages: [], needsYou: [] };
+  assert.deepEqual(T.teamHeadline(live, { is_running: true }), { text: "Every teammate has answered; the lead takes it from here", tone: "done" });
+  const fresh = { ...live, members: [live.members[0], { name: "a", lead: false, isActive: false }] };
+  assert.equal(T.teamHeadline(fresh, { is_running: true }).text, "Idle: no tasks yet");
+});

@@ -2516,7 +2516,7 @@
       const now = el("div", "keeper-run-now");
       const t = el("div", "keeper-run-now-text");
       t.append(el("b", null, rv.line));
-      if (rv.current && rv.current.detail) t.append(el("span", "hint", rv.current.detail));
+      if (stepAside(rv.current)) t.append(el("span", "hint", stepAside(rv.current)));
       now.append(el("span", "keeper-run-spin"), t);
       box.append(now);
     } else if (rv.status === "failed") {
