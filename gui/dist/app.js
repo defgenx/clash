@@ -23725,6 +23725,7 @@ function openResources(tab = "memory") {
 
 function resClose(res) {
   if (res.unwatch) res.unwatch();
+  clearInterval(res.scanClock);
   document.removeEventListener("keydown", res.onKey, true);
   res.backdrop.remove();
   if (resOpen === res) resOpen = null;
@@ -23982,23 +23983,90 @@ async function resStopProcess(res, p) {
   resSample();
 }
 
-/// Measure what can be freed: the disk scan and the worktree preview.
+/// The scan in flight: its token, and the dialog its `disk-scan` steps paint.
+let resDiskScan = null;
+let resDiskScans = 0;
+
+listen("disk-scan", (event) => {
+  const p = event.payload;
+  const run = resDiskScan;
+  if (!run || run.token !== p.token) return;
+  run.res.scanSteps[p.stage] = p;
+  if (resOpen === run.res) paintResDisk(run.res);
+}).catch((e) => console.error("disk-scan listen failed:", e));
+
+/// Measure what can be freed: the disk scan and the worktree preview, each
+/// step shown as it happens (`scanProgress`).
 async function resScanDisk(res) {
+  const token = ++resDiskScans;
+  resDiskScan = { token, res };
   res.scanning = true;
   res.scanError = null;
+  res.scanSteps = {};
+  res.scanWorktrees = false;
+  res.scanStarted = Date.now();
+  clearInterval(res.scanClock);
+  // The elapsed time moves even while a step takes long.
+  res.scanClock = setInterval(() => {
+    if (resOpen === res && res.scanning) paintResDisk(res);
+  }, 1000);
   paintResDisk(res);
   try {
     const [scan, wt] = await Promise.all([
-      invoke("disk_space_scan", { root: null }),
-      invoke("worktree_cleanup_preview", { root: null }).catch(() => null),
+      invoke("disk_space_scan", { root: null, token }),
+      invoke("worktree_cleanup_preview", { root: null })
+        .catch(() => null)
+        .then((wt) => {
+          res.scanWorktrees = true;
+          if (resOpen === res && res.scanning) paintResDisk(res);
+          return wt;
+        }),
     ]);
     res.scan = { root: scan.root, spots: [...worktreeSpots(wt), ...scan.spots] };
     res.picked = new Set([...res.picked].filter((id) => res.scan.spots.some((s) => s.id === id && s.removable)));
   } catch (e) {
     res.scanError = String(e);
   }
+  if (resDiskScan && resDiskScan.token === token) resDiskScan = null;
+  clearInterval(res.scanClock);
   res.scanning = false;
   if (resOpen === res) paintResDisk(res);
+}
+
+/// The scan's progress: a spinner and the time spent, then one row per stage.
+function resScanProgressEl(res) {
+  const p = scanProgress(res.scanSteps || {}, {
+    worktrees: res.scanWorktrees,
+    elapsedMs: Date.now() - (res.scanStarted || Date.now()),
+  });
+  const box = document.createElement("div");
+  box.className = "res-scan";
+  const head = document.createElement("div");
+  head.className = "res-scan-head";
+  head.innerHTML =
+    `<span class="res-spin" aria-hidden="true"></span><b>Measuring what can be freed…</b>` +
+    `<span class="res-dim">${escapeHtml(p.elapsed)}</span>`;
+  box.appendChild(head);
+  for (const r of p.rows) {
+    const row = document.createElement("div");
+    row.className = `res-scan-row ${r.state}`;
+    const mark = r.state === "done" ? "✓" : r.state === "running" ? "" : "·";
+    row.innerHTML =
+      `<span class="res-scan-mark">${mark}</span>` +
+      `<span class="res-scan-label">${escapeHtml(r.label)}</span>` +
+      `<span class="res-scan-detail">${escapeHtml(r.detail)}</span>`;
+    if (r.state === "running") {
+      const bar = document.createElement("div");
+      bar.className = `res-scan-bar${r.pct === null ? " busy" : ""}`;
+      const fill = document.createElement("span");
+      if (r.pct !== null) fill.style.width = `${r.pct}%`;
+      bar.appendChild(fill);
+      row.appendChild(bar);
+    }
+    box.appendChild(row);
+  }
+  box.appendChild(resNote("Every repository in your workspace is read, so this can take a minute. The list appears when it is done."));
+  return box;
 }
 
 function paintResDisk(res) {
@@ -24008,7 +24076,7 @@ function paintResDisk(res) {
   body.replaceChildren();
   foot.replaceChildren(resButton("Close", () => resClose(res)));
   if (res.scanning) {
-    body.appendChild(resNote("Measuring build folders, package caches and Docker… every repository in your workspace is read, so this can take a minute."));
+    body.appendChild(resScanProgressEl(res));
     return;
   }
   if (res.scanError) {

@@ -261,7 +261,53 @@
     };
   }
 
+  /// The scan's stages in the order the backend runs them
+  /// (`infrastructure::disk_space::ScanStep`), then the worktree check,
+  /// which runs beside them.
+  const SCAN_STAGES = [
+    { key: "repos", label: "Repositories in your workspace", unit: "repositories" },
+    { key: "builds", label: "Build folders", unit: "folders" },
+    { key: "caches", label: "Package caches", unit: "caches" },
+    { key: "docker", label: "Docker leftovers", unit: "" },
+  ];
+
+  /// What the Disk space tab shows while it measures: one row per stage
+  /// (`done`, `running` or `waiting`, with a detail and a percentage when the
+  /// size is known), the worktree check, and the time spent. `steps` is the
+  /// latest `disk-scan` event per stage; `worktrees` is true once that check
+  /// answered.
+  function scanProgress(steps, { worktrees = false, elapsedMs = 0 } = {}) {
+    const at = SCAN_STAGES.reduce((n, s, i) => (steps[s.key] ? i : n), 0);
+    const rows = SCAN_STAGES.map((s, i) => {
+      const st = steps[s.key];
+      const finished = i < at || (st && st.total > 0 && st.done >= st.total && s.key === "docker");
+      if (finished) {
+        const n = st && st.total;
+        return { key: s.key, label: s.label, state: "done", detail: n && s.unit ? `${n} ${s.unit}` : "done", pct: 100 };
+      }
+      if (i > at) return { key: s.key, label: s.label, state: "waiting", detail: "", pct: null };
+      let detail;
+      if (!st) detail = "starting…";
+      else if (s.key === "docker") detail = "asking Docker…";
+      else if (!st.total) detail = st.label ? `finding ${st.label}…` : "starting…";
+      else detail = `${Math.min(st.done, st.total)} of ${st.total} ${s.unit}${st.label ? ` · ${st.label}` : ""}`;
+      const pct = st && s.key !== "docker" && st.total > 0 ? Math.min(100, Math.round((st.done / st.total) * 100)) : null;
+      return { key: s.key, label: s.label, state: "running", detail, pct };
+    });
+    rows.push({
+      key: "worktrees",
+      label: "Worktrees",
+      state: worktrees ? "done" : "running",
+      detail: worktrees ? "done" : "asking git…",
+      pct: worktrees ? 100 : null,
+    });
+    const secs = Math.floor(elapsedMs / 1000);
+    return { rows, elapsed: secs < 60 ? `${secs} s` : `${Math.floor(secs / 60)} min ${secs % 60} s` };
+  }
+
   const api = {
+    SCAN_STAGES,
+    scanProgress,
     resSize,
     resCpu,
     RES_HISTORY,

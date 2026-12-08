@@ -780,6 +780,13 @@ checks the process again just before stopping it.
 - **Docker**: the build cache, dangling images and stopped containers.
   Volumes are never touched.
 
+Measuring reads every repository of the workspace folder, so it can take a
+minute. While it runs, the tab shows each step with a spinner and the time
+spent so far: the repositories checked (*12 of 31 · clash*), the build folders
+measured, the package caches, Docker and the worktree check. Each step is
+ticked when it is done and shows a bar while its size is known. The backend
+reports the steps as `disk-scan` events, at most every 100 ms per step.
+
 Removable spots can be ticked, and the footer says what the ticked ones free.
 A spot a running session is working in is listed with its reason and can't
 be ticked. A cleaner that frees only part of what it holds (pnpm's store

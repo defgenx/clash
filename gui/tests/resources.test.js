@@ -176,3 +176,37 @@ test("the footer counts the running sessions against all of them", () => {
   assert.equal(R.sessionCounts([{ is_running: false }]).text, "0 active · 1 session");
   assert.equal(R.sessionCounts(null).text, "0 active · 0 sessions");
 });
+
+test("the disk scan shows each stage as it runs, with its count and the time spent", () => {
+  let p = R.scanProgress({}, { elapsedMs: 0 });
+  assert.deepEqual(p.rows.map((r) => r.state), ["running", "waiting", "waiting", "waiting", "running"]);
+  assert.equal(p.rows[0].detail, "starting…");
+  assert.equal(p.elapsed, "0 s");
+
+  p = R.scanProgress({ repos: { done: 3, total: 12, label: "clash" } }, { elapsedMs: 4200 });
+  assert.equal(p.rows[0].detail, "3 of 12 repositories · clash");
+  assert.equal(p.rows[0].pct, 25);
+  assert.equal(p.elapsed, "4 s");
+
+  const steps = {
+    repos: { done: 12, total: 12, label: "" },
+    builds: { done: 20, total: 20, label: "app/target" },
+    caches: { done: 0, total: 0, label: "Cargo registry" },
+  };
+  p = R.scanProgress(steps, { worktrees: true, elapsedMs: 75_000 });
+  assert.deepEqual(p.rows.map((r) => r.state), ["done", "done", "running", "waiting", "done"]);
+  assert.equal(p.rows[0].detail, "12 repositories");
+  assert.equal(p.rows[2].detail, "finding Cargo registry…");
+  assert.equal(p.rows[2].pct, null, "a size not known yet is no percentage");
+  assert.equal(p.elapsed, "1 min 15 s");
+
+  p = R.scanProgress({ ...steps, docker: { done: 1, total: 1, label: "" } });
+  assert.deepEqual(p.rows.slice(0, 4).map((r) => r.state), ["done", "done", "done", "done"]);
+});
+
+test("every stage the scan reports has a row", () => {
+  const rust = require("node:fs").readFileSync(require("node:path").join(__dirname, "../../src/infrastructure/disk_space.rs"), "utf8");
+  const stages = new Set([...rust.matchAll(/step\(progress, "(\w+)"/g), ...rust.matchAll(/, "(\w+)", progress\)/g)].map((m) => m[1]));
+  assert.ok(stages.has("repos") && stages.has("builds"));
+  assert.deepEqual([...stages].sort(), R.SCAN_STAGES.map((s) => s.key).sort());
+});

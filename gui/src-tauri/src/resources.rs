@@ -8,7 +8,9 @@ use clash::application::{disk_space::Spot, resources as pure};
 use clash::infrastructure::{disk_space, resources};
 use serde::Serialize;
 use std::collections::HashMap;
-use tauri::State;
+use std::sync::Mutex;
+use std::time::{Duration, Instant};
+use tauri::{Emitter, State};
 
 use crate::workflows::{cleanup_root, running_session_cwds};
 use crate::{try_blocking, GuiState};
@@ -65,17 +67,40 @@ pub(crate) struct SpaceScan {
     spots: Vec<Spot>,
 }
 
-/// What clash can free: build output in the workspace, caches, Docker.
+#[derive(Clone, Serialize)]
+struct ScanEvent {
+    token: u64,
+    #[serde(flatten)]
+    step: disk_space::ScanStep,
+}
+
+/// What clash can free: build output in the workspace, caches, Docker. Each
+/// step is announced as a `disk-scan` event under `token`, a stage's first
+/// and last always, the ones between at most every 100 ms.
 #[tauri::command]
 pub(crate) async fn disk_space_scan(
+    app: tauri::AppHandle,
     state: State<'_, GuiState>,
     root: Option<String>,
+    token: u64,
 ) -> Result<SpaceScan, String> {
     let root = cleanup_root(&state, root)?;
     let sessions = running_session_cwds(&state);
     try_blocking(move || {
+        let last = Mutex::new(None::<(&'static str, Instant)>);
+        let progress = |step: disk_space::ScanStep| {
+            let mut last = last.lock().unwrap();
+            let edge = step.done == 0 || step.done >= step.total;
+            let due = last.is_none_or(|(stage, at)| {
+                stage != step.stage || at.elapsed() >= Duration::from_millis(100)
+            });
+            if edge || due {
+                *last = Some((step.stage, Instant::now()));
+                let _ = app.emit("disk-scan", ScanEvent { token, step });
+            }
+        };
         Ok(SpaceScan {
-            spots: disk_space::scan(&root, sessions),
+            spots: disk_space::scan(&root, sessions, &progress),
             root: root.to_string_lossy().into_owned(),
         })
     })

@@ -63,14 +63,44 @@ fn docker_df() -> Result<String, String> {
         .map_err(|e| format!("Docker is not running ({e})"))
 }
 
+/// One step of a scan, for a caller showing its progress. Stages run in
+/// this order: `repos`, `builds`, `caches`, `docker`; each starts with
+/// `done: 0`. A `total` of 0 is a step whose size is not known yet.
+#[derive(Debug, Clone, Serialize)]
+pub struct ScanStep {
+    pub stage: &'static str,
+    pub done: usize,
+    pub total: usize,
+    /// What was just read: a repository, a folder, a cache.
+    pub label: String,
+}
+
+/// Where a scan reports its steps; called from several threads at once.
+pub type Progress<'a> = &'a (dyn Fn(ScanStep) + Sync);
+
+fn step(progress: Progress, stage: &'static str, done: usize, total: usize, label: &str) {
+    progress(ScanStep {
+        stage,
+        done,
+        total,
+        label: label.to_string(),
+    });
+}
+
 /// `(path, spot)` pairs measured several at a time; the scan's slow part.
-fn measure(spots: &mut [(PathBuf, Spot)]) {
-    let chunk = spots.len().div_ceil(MEASURE_THREADS).max(1);
+fn measure(spots: &mut [(PathBuf, Spot)], stage: &'static str, progress: Progress) {
+    let total = spots.len();
+    step(progress, stage, 0, total, "");
+    let done = std::sync::atomic::AtomicUsize::new(0);
+    let chunk = total.div_ceil(MEASURE_THREADS).max(1);
     std::thread::scope(|s| {
         for part in spots.chunks_mut(chunk) {
+            let done = &done;
             s.spawn(move || {
                 for (path, spot) in part {
                     spot.bytes = bytes(path);
+                    let n = done.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
+                    step(progress, stage, n, total, &spot.label);
                 }
             });
         }
@@ -80,29 +110,32 @@ fn measure(spots: &mut [(PathBuf, Spot)]) {
 /// Everything clash can free under `root` and on this machine. `sessions`
 /// is each running session's (name, folder); agents the process scan finds
 /// count too.
-pub fn scan(root: &Path, sessions: Vec<(String, String)>) -> Vec<Spot> {
-    let mut out = builds(root, &running_agents(sessions));
-    out.extend(machine());
+pub fn scan(root: &Path, sessions: Vec<(String, String)>, progress: Progress) -> Vec<Spot> {
+    let mut out = builds(root, &running_agents(sessions), progress);
+    out.extend(machine(progress));
     out
 }
 
 /// The build output in `root`'s repositories, measured. `busy` folders are
 /// [`resolved`].
-fn builds(root: &Path, busy: &[(String, String)]) -> Vec<Spot> {
+fn builds(root: &Path, busy: &[(String, String)], progress: Progress) -> Vec<Spot> {
     let mut measured: Vec<(PathBuf, Spot)> = Vec::new();
-    for repo in repos_in(root) {
+    let repos = repos_in(root);
+    step(progress, "repos", 0, repos.len(), "");
+    for (i, repo) in repos.iter().enumerate() {
         let repo_s = repo.to_string_lossy().into_owned();
         let name = repo
             .file_name()
             .map(|n| n.to_string_lossy().into_owned())
             .unwrap_or_else(|| repo_s.clone());
+        step(progress, "repos", i, repos.len(), &name);
         for dir in pure::BUILD_DIRS {
             let path = repo.join(dir);
             if !path.is_dir() {
                 continue;
             }
             // A folder git does not ignore is source, not output.
-            if !ignored(&repo, dir) {
+            if !ignored(repo, dir) {
                 continue;
             }
             let refusal = pure::build_refusal(true, pure::in_use(&resolved(&repo_s), busy));
@@ -126,7 +159,8 @@ fn builds(root: &Path, busy: &[(String, String)]) -> Vec<Spot> {
             ));
         }
     }
-    measure(&mut measured);
+    step(progress, "repos", repos.len(), repos.len(), "");
+    measure(&mut measured, "builds", progress);
     let mut out: Vec<Spot> = measured
         .into_iter()
         .map(|(_, s)| s)
@@ -137,9 +171,10 @@ fn builds(root: &Path, busy: &[(String, String)]) -> Vec<Spot> {
 }
 
 /// The package caches and Docker leftovers, measured.
-fn machine() -> Vec<Spot> {
+fn machine(progress: Progress) -> Vec<Spot> {
     let mut measured: Vec<(PathBuf, Spot)> = Vec::new();
     for c in Cache::ALL {
+        step(progress, "caches", 0, 0, c.label());
         if let Some(dir) = cache_dir(c) {
             measured.push((
                 dir.clone(),
@@ -156,9 +191,11 @@ fn machine() -> Vec<Spot> {
             ));
         }
     }
-    measure(&mut measured);
+    measure(&mut measured, "caches", progress);
     let mut out: Vec<Spot> = measured.into_iter().map(|(_, s)| s).collect();
+    step(progress, "docker", 0, 1, "");
     let df = docker_df();
+    step(progress, "docker", 1, 1, "");
     for d in Docker::ALL {
         let (bytes, removable, reason) = match &df {
             Ok(text) => (
@@ -288,7 +325,22 @@ mod tests {
         std::fs::write(repo.join("target/debug/big"), vec![1u8; 2 << 20]).unwrap();
         std::fs::write(repo.join("dist/kept.js"), "x").unwrap();
 
-        let spots = builds(&root, &[]);
+        let steps = std::sync::Mutex::new(Vec::new());
+        let spots = builds(&root, &[], &|s| steps.lock().unwrap().push(s));
+        let steps = steps.into_inner().unwrap();
+        let seen: Vec<_> = steps.iter().map(|s| (s.stage, s.done, s.total)).collect();
+        assert_eq!(
+            seen,
+            [
+                ("repos", 0, 1),
+                ("repos", 0, 1),
+                ("repos", 1, 1),
+                ("builds", 0, 1),
+                ("builds", 1, 1)
+            ]
+        );
+        assert_eq!(steps[1].label, "app");
+        assert_eq!(steps[4].label, "app/target");
         let target = spots.iter().find(|s| s.label == "app/target").unwrap();
         assert!(target.removable);
         assert!(target.bytes.unwrap() >= 2 << 20);
