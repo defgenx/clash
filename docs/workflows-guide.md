@@ -930,7 +930,7 @@ configured webhook. Your own clicks never post.
   See [OMP sessions](sessions.md#omp-sessions) and
   [Hermes sessions](sessions.md#hermes-sessions).
 - **Lead and subagents**: every workflow session runs on one pinned **lead
-  model**. Under `workflows.delegation = team` (the default) the lead sizes the
+  model**. Under `workflows.delegation = subagents` (the default) the lead sizes the
   round first: small work stays with the lead, and large work is split across
   parallel subagents on a pinned **subagent model** — explorers, implementers
   in batches of disjoint files, or one reviewer per area, followed by

@@ -1916,9 +1916,9 @@ pub(crate) fn bin_available(bin: &str) -> bool {
 #[tauri::command]
 fn get_agent_settings(state: State<'_, GuiState>) -> AgentSettings {
     let cfg = state.config.get();
-    let team = cfg
+    let subagents = cfg
         .workflow_delegation(clash::domain::entities::AgentKind::Claude)
-        .team;
+        .subagents;
     let sizing = cfg.review_sizing().enabled();
     AgentSettings {
         default_agent: cfg.default_agent().as_str().to_string(),
@@ -1950,7 +1950,7 @@ fn get_agent_settings(state: State<'_, GuiState>) -> AgentSettings {
         omp_model: cfg.workflows.omp_model,
         hermes_model: cfg.workflows.hermes_model,
         lead_model: cfg.workflows.lead_model,
-        delegation: if team { "team" } else { "solo" }.to_string(),
+        delegation: if subagents { "subagents" } else { "solo" }.to_string(),
         subagent_model: cfg.workflows.subagent_model,
         omp_subagent_model: cfg.workflows.omp_subagent_model,
         review_sizing: if sizing { "auto" } else { "off" }.to_string(),
@@ -1997,7 +1997,9 @@ fn set_agent_setting(
             }
             value.to_string()
         }
-        "workflows.delegation" if !value.is_empty() && value != "team" && value != "solo" => {
+        "workflows.delegation"
+            if !value.is_empty() && !["subagents", "solo", "team"].contains(&value) =>
+        {
             return Err(format!("Not a delegation mode: {value}"));
         }
         "workflows.assist"

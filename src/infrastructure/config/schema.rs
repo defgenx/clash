@@ -715,12 +715,13 @@ pub const PROPS: &[Prop] = &[
     ),
     Prop::new(
         "workflows.delegation",
-        Kind::Enum(&["team", "solo"]),
-        Val::Str("team"),
-        "How workflow sessions split their work. `team` lets the lead fan implementation, \
-         exploration and review passes out to parallel subagents — sized to the round, so \
-         small work stays with the lead — and verify what they return; `solo` does \
-         everything in the one session.",
+        Kind::Enum(&["subagents", "solo", "team"]),
+        Val::Str("subagents"),
+        "How workflow sessions split their work. `subagents` lets the lead fan \
+         implementation, exploration and review passes out to parallel subagents — sized to \
+         the round, so small work stays with the lead — and verify what they return; `solo` \
+         does everything in the one session. `team` means `subagents`; agent teams are a \
+         separate choice, made per item.",
     ),
     Prop::new(
         "workflows.assist",
@@ -744,7 +745,7 @@ pub const PROPS: &[Prop] = &[
         "workflows.subagent_model",
         Kind::Str,
         Val::Str("claude-sonnet-5-5"),
-        "Model a Claude Code lead's subagents run on under `team` delegation, forced through \
+        "Model a Claude Code lead's subagents run on under `subagents` delegation, forced through \
          `CLAUDE_CODE_SUBAGENT_MODEL` + `CLAUDE_CODE_SUBAGENT_MODEL_FORCE` (Claude Code's \
          built-in Explore agent keeps its own model). Empty lets them inherit the lead's \
          model. OMP sessions use `workflows.omp_subagent_model`.",
@@ -753,7 +754,7 @@ pub const PROPS: &[Prop] = &[
         "workflows.omp_subagent_model",
         Kind::Str,
         Val::Str(""),
-        "Model an OMP lead's subagents run on under `team` delegation (omp's fuzzy match), \
+        "Model an OMP lead's subagents run on under `subagents` delegation (omp's fuzzy match), \
          pinned through a per-run config overlay that sets omp's `task` model role. Empty \
          leaves omp's own task model. Claude Code sessions use `workflows.subagent_model`.",
     ),

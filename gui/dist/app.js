@@ -28157,7 +28157,7 @@ function syncAgentSettingsUi(cfg) {
   // Solo launches no subagents, so their model is not in play — on either harness.
   for (const row of ["set-wf-subagent-row", "set-wf-omp-subagent-row"])
     $(row).classList.toggle("setting-inactive", cfg.delegation === "solo");
-  // The tier models are only read while sizing is on (and large subagents only under Team).
+  // The tier models are only read while sizing is on (and large subagents only while the lead delegates).
   const sizing = cfg.reviewSizing !== "off";
   $("set-wf-small-review-row").classList.toggle("setting-inactive", !sizing);
   $("set-wf-large-review-row").classList.toggle("setting-inactive", !sizing || cfg.delegation === "solo");

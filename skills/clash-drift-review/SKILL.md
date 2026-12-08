@@ -99,8 +99,8 @@ The kickoff prompt gives you:
   w1 that w3 relies on), and plan-level outcomes no single wave owns. Grade
   as usual; a remedy that needs a new wave is a plan amendment.
 - **Interactive** — optional; see the opening question below.
-- **Delegation** — `team` (also what an absent field means) or `solo`,
-  optionally naming the subagent model: `team (subagents on <model>)`. See
+- **Delegation** — `subagents` (also what an absent field or `team` means) or
+  `solo`, optionally naming their model: `subagents (on <model>)`. See
   "Lead and subagents" below.
 - **Auto-apply** — `yes` | `no`; see "Decide whether this round should be
   applied".
@@ -163,10 +163,10 @@ drift between two *documents*, not between the plan and the code.
 
 Link every ticket you mention (`PS-12345`, `ENG-42`) wherever you write it — documents, reports, annotations, PR text. The kickoff's `Ticket links:` field says where keys link: one URL template, or a routing table such as `PS, OPS → https://acme.atlassian.net/browse/{key}; any other key → https://linear.app/acme/issue/{key}` — Jira and Linear keys look alike, so the key's prefix picks the template. Replace `{key}` with the key: `[PS-12345](https://acme.atlassian.net/browse/PS-12345)`. `Ticket links: none` means mention keys unlinked. Without the field, **ask the human for the ticket host** the first time you need one (interactive) and tell them it can be saved in Settings → Trackers; in an autonomous run leave the key unlinked and say so in your report. Never guess a host. The field is for ticket keys only: an external document (a Confluence page, a Google doc, any page you have a URL for) is linked with its own full URL.
 
-## Lead and subagents — `Delegation: team`
+## Lead and subagents — `Delegation: subagents`
 
-Under `team` you are the **lead**: you decide how the round splits, dispatch
-what is worth dispatching, and integrate and verify what comes back. `team` is
+Under `subagents` you are the **lead**: you decide how the round splits, dispatch
+what is worth dispatching, and integrate and verify what comes back. `subagents` is
 permission to parallelize, not a quota. A subagent costs a brief, a cold start
 that re-reads the code, and your check of its result — it pays only when its
 unit is independent and big enough that doing it yourself would take longer.

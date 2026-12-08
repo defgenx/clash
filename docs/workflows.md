@@ -2304,14 +2304,15 @@ whatever the user last selected, so rounds are reproducible — two review round
 are comparable because the reviewer was the same model both times. The lead
 does the thinking: requirements, planning, splitting, integrating, judging.
 
-Under `workflows.delegation = team` (the default) the lead may fan the work out
+Under `workflows.delegation = subagents` (the default; `team` is read the same)
+the lead may fan the work out
 to parallel subagents, which run on `workflows.subagent_model` (default
 `claude-sonnet-5-5`) under Claude Code and `workflows.omp_subagent_model`
 (default empty: omp's own `task` role) under OMP. Under Hermes they run on
 `delegation.model` from Hermes's own `config.yaml`, which clash does not pin:
 Hermes has neither a per-session nor a per-call subagent model, and its
 delegation runs in its shared gateway, out of reach of anything clash could put
-in the launch. `team` is permission, not a quota: every skill makes the
+in the launch. `subagents` is permission, not a quota: every skill makes the
 lead **size the round first** and pick the smallest split that keeps quality —
 no split when the work fits in a few reads, one subagent per independent area
 (subsystem, repo, PR) otherwise, and a per-concern split only for large or
@@ -2341,7 +2342,7 @@ a claim checked by a subagent that did not make it is what keeps a parallel
 review from being a louder one.
 
 Two halves enforce it. The kickoff always states the choice
-(`Delegation: team (subagents on <model>).` or `Delegation: solo.`, right after
+(`Delegation: subagents (on <model>).` or `Delegation: solo.`, right after
 `Mode:` — the pure `Delegation::clause`), and each skill's *Lead and subagents*
 section says how to size it; the models themselves are pinned by the launch,
 not left to the lead (`Agents::with_workflow_models`, pure rules in

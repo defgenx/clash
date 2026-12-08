@@ -114,8 +114,8 @@ gives:
   whole.
 - **Interactive**, **Auto-apply**, **Focus** — optional; see below.
 - **Size** — optional; `small|medium|large (<N> lines, <F> files)`. See "Size".
-- **Delegation** — `team` (also what an absent field means) or `solo`,
-  optionally naming the subagent model: `team (subagents on <model>)`.
+- **Delegation** — `subagents` (also what an absent field or `team` means) or
+  `solo`, optionally naming their model: `subagents (on <model>)`.
 <!-- clash:if claude -->
 - **Team** — optional; the round runs as a Claude Code agent team. See
   "Running as a team lead".
@@ -264,15 +264,15 @@ sets the rigor of each pass.
 | Size | Who reads | Subagent model (standalone) | Loop, when the run loops |
 |---|---|---|---|
 | small | you alone — a subagent costs more than the reading | none | the depth's minimum passes |
-| medium | the sizing rules below under `Delegation: team` | `sonnet` | the depth's minimum passes |
+| medium | the sizing rules below under `Delegation: subagents` | `sonnet` | the depth's minimum passes |
 | large | one fresh reviewer per area **every** pass, split by lens under `deep` | `opus` | one pass above the depth's minimum, and every hunk read twice |
 
 Say the size and what it decided in your final message.
 
-## Lead and subagents — `Delegation: team`
+## Lead and subagents — `Delegation: subagents`
 
-Under `team` you are the **lead**: you decide how the run splits, dispatch what
-is worth dispatching, and integrate and verify what comes back. `team` is
+Under `subagents` you are the **lead**: you decide how the run splits, dispatch what
+is worth dispatching, and integrate and verify what comes back. `subagents` is
 permission to parallelize, not a quota. A subagent costs a brief, a cold start
 that re-reads the code, and your check of its result — it pays only when its
 unit is independent and big enough that doing it yourself would take longer.
@@ -681,7 +681,7 @@ to read — one option per dependency, each with what you would read and why
 ones the change's risky paths depend on recommended, plus **None — this
 repository only**. When you list nothing, say so and skip the question.
 Autonomous: read every dependency on a path a candidate finding or a risky
-change depends on, and skip the rest. Under `Delegation: team`, one read-only
+change depends on, and skip the rest. Under `Delegation: subagents`, one read-only
 subagent per dependency worth more than a couple of reads.
 
 ## The PR's discussion — read all of it, verify every outcome
@@ -1398,7 +1398,7 @@ Short — the report or the posted review is the artifact:
 - what you fixed, if anything;
 - what the PR's prior discussion came to — threads verified fixed, claimed but
   not fixed, still open, decided;
-- the size, and the models and fan-out it decided; under `Delegation: team`,
+- the size, and the models and fan-out it decided; under `Delegation: subagents`,
   how the work was split and what verification dropped;
 - which surroundings were read (repo@ref or URL) and which were not, and the
   findings capped at `medium` because of it;

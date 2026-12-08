@@ -50,8 +50,8 @@ The kickoff prompt gives you:
 - **Decisions** — optional: the questions earlier hand-offs asked the human,
   and their answers. See "Decisions" under the hand-off note below.
 - **Interactive** — optional; see the opening question below
-- **Delegation** — `team` (also what an absent field means) or `solo`,
-  optionally naming the subagent model: `team (subagents on <model>)`. See
+- **Delegation** — `subagents` (also what an absent field or `team` means) or
+  `solo`, optionally naming their model: `subagents (on <model>)`. See
   "Lead and subagents" below.
 - **Workspace** — optional; what your shell cwd is:
   - absent — the item's own git worktree. All code work happens there, on the
@@ -380,7 +380,7 @@ below still governs every PR outside waves.
 waves: `Waves: w2 (API), w3 (Admin screen) of 3. Wave branches: …`.
 Implement **only those waves'** work units — the other waves are not yours to
 start, even when they look small. With several, they are independent by
-construction: implement them side by side (under `team`, one batch of
+construction: implement them side by side (under `subagents`, one batch of
 implementers per wave, launched together), each staying inside its own
 areas. If a wave turns out to need a file outside its areas, or another
 wave's work, stop that part and say so in `handoff.md` rather than crossing
@@ -509,10 +509,10 @@ checks first and uses it only where those are silent.
 
 Link every ticket you mention (`PS-12345`, `ENG-42`) wherever you write it — documents, reports, annotations, PR text. The kickoff's `Ticket links:` field says where keys link: one URL template, or a routing table such as `PS, OPS → https://acme.atlassian.net/browse/{key}; any other key → https://linear.app/acme/issue/{key}` — Jira and Linear keys look alike, so the key's prefix picks the template. Replace `{key}` with the key: `[PS-12345](https://acme.atlassian.net/browse/PS-12345)`. `Ticket links: none` means mention keys unlinked. Without the field, **ask the human for the ticket host** the first time you need one (interactive) and tell them it can be saved in Settings → Trackers; in an autonomous run leave the key unlinked and say so in your report. Never guess a host. The field is for ticket keys only: an external document (a Confluence page, a Google doc, any page you have a URL for) is linked with its own full URL.
 
-## Lead and subagents — `Delegation: team`
+## Lead and subagents — `Delegation: subagents`
 
-Under `team` you are the **lead**: you decide how the round splits, dispatch
-what is worth dispatching, and integrate and verify what comes back. `team` is
+Under `subagents` you are the **lead**: you decide how the round splits, dispatch
+what is worth dispatching, and integrate and verify what comes back. `subagents` is
 permission to parallelize, not a quota. A subagent costs a brief, a cold start
 that re-reads the code, and your check of its result — it pays only when its
 unit is independent and big enough that doing it yourself would take longer.
@@ -639,7 +639,7 @@ as a Claude Code agent team, and `Delegation:` does not apply:
   once every task is complete, run the plan's checks over the whole diff.
 - **Shut the team down** before you hand the item back. Teammates do not
   survive a relaunch: after one, finish the round yourself.
-- **Report the split** as under `Delegation: team`.
+- **Report the split** as under `Delegation: subagents`.
 
 `Team: none — … no longer exists; run this round solo.` means the item's preset
 was deleted: run the round on your own (`Delegation:` applies) and say so in
@@ -679,7 +679,7 @@ and say so instead of writing a plan.
    In autonomous runs nobody can answer: take the most conservative reading
    and open `plan.md` with an **Assumptions** section listing every call you
    made in place of a question.
-2. Explore the repo as needed to ground the plan in real code. Under `team`,
+2. Explore the repo as needed to ground the plan in real code. Under `subagents`,
    fan it out when the task spans several areas: one read-only explorer per
    area worth exploring (a subsystem, a repo, the tests), launched together,
    each returning the `file:line` facts, the existing patterns to reuse and
@@ -747,7 +747,7 @@ describes something else — the human amends it by taking the item back to
 1. Set `meta.json.status = "implementing"` before you start.
 2. Implement the plan (or the requested changes — the latest `## Iteration`
    section of `review.md`) in the worktree. Follow the repo's own CLAUDE.md
-   conventions. Run the project's tests/linters. Under `team`:
+   conventions. Run the project's tests/linters. Under `subagents`:
    - Turn the plan's work units (or the round's requested changes) into
      **batches**: units with no unmet dependency and disjoint files go in the
      same batch. Dispatch each batch's implementers together. Do small units
@@ -764,7 +764,7 @@ describes something else — the human amends it by taking the item back to
      whole diff for what is missing, wrong or unasked-for. Resolve what it
      confirms before you commit. For a small diff, skip it: run the tests and
      re-read the diff against the plan yourself.
-3. **Address every open annotation**, one by one (under `team`, hand each to
+3. **Address every open annotation**, one by one (under `subagents`, hand each to
    the implementer that owns its file — you still update `annotations.json`
    yourself). Each is anchored to
    `file` + `line` with the annotated source line in `lineContent`. For each:

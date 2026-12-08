@@ -959,17 +959,19 @@ pub fn parse_review_iterations(md: &str) -> Vec<crate::domain::workflow::ReviewI
 /// `docs/workflows.md` → Lead and subagents.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct Delegation<'a> {
-    pub team: bool,
+    /// Whether the lead may hand work to subagents.
+    pub subagents: bool,
     /// Model the subagents run on; empty = they inherit the lead's.
     pub subagent_model: &'a str,
 }
 
 impl<'a> Delegation<'a> {
     /// From the `workflows.delegation` / `workflows.subagent_model` settings.
-    /// Anything but `solo` is a team: the default must not depend on a typo.
+    /// Anything but `solo` delegates (`team` included, the setting's other
+    /// spelling): the default must not depend on a typo.
     pub fn from_settings(delegation: &str, subagent_model: &'a str) -> Self {
         Self {
-            team: !delegation.trim().eq_ignore_ascii_case("solo"),
+            subagents: !delegation.trim().eq_ignore_ascii_case("solo"),
             subagent_model: subagent_model.trim(),
         }
     }
@@ -985,10 +987,10 @@ impl<'a> Delegation<'a> {
 
     /// The kickoff field. Always stated, so a skill never has to guess.
     fn clause(&self) -> String {
-        match (self.team, self.subagent_model) {
+        match (self.subagents, self.subagent_model) {
             (false, _) => " Delegation: solo.".into(),
-            (true, "") => " Delegation: team.".into(),
-            (true, m) => format!(" Delegation: team (subagents on {}).", m),
+            (true, "") => " Delegation: subagents.".into(),
+            (true, m) => format!(" Delegation: subagents (on {}).", m),
         }
     }
 }
@@ -1016,7 +1018,7 @@ pub fn delegation_env(
     inherited_omp_overlays: &str,
 ) -> Vec<(String, String)> {
     use crate::domain::entities::AgentKind;
-    if !delegation.team || delegation.subagent_model.is_empty() {
+    if !delegation.subagents || delegation.subagent_model.is_empty() {
         return Vec::new();
     }
     match agent {
@@ -2290,22 +2292,20 @@ mod tests {
 
     #[test]
     fn delegation_is_a_team_unless_explicitly_solo() {
-        assert!(Delegation::from_settings("team", "").team);
-        assert!(Delegation::from_settings("", "").team);
-        assert!(Delegation::from_settings("tema", "").team);
-        assert!(!Delegation::from_settings(" Solo ", "x").team);
+        assert!(Delegation::from_settings("subagents", "").subagents);
+        assert!(Delegation::from_settings("team", "").subagents);
+        assert!(Delegation::from_settings("", "").subagents);
+        assert!(Delegation::from_settings("tema", "").subagents);
+        assert!(!Delegation::from_settings(" Solo ", "x").subagents);
     }
 
     #[test]
     fn delegation_clause_names_the_subagent_model() {
         let d = Delegation::from_settings("team", " claude-sonnet-5-5 ");
-        assert_eq!(
-            d.clause(),
-            " Delegation: team (subagents on claude-sonnet-5-5)."
-        );
+        assert_eq!(d.clause(), " Delegation: subagents (on claude-sonnet-5-5).");
         assert_eq!(
             Delegation::from_settings("team", "").clause(),
-            " Delegation: team."
+            " Delegation: subagents."
         );
         assert_eq!(
             Delegation::from_settings("solo", "m").clause(),
@@ -2378,14 +2378,14 @@ mod tests {
                 ..ExecutorKickoff::default()
             },
         );
-        assert!(exec.contains("Mode: full. Delegation: team (subagents on claude-sonnet-5-5)."));
+        assert!(exec.contains("Mode: full. Delegation: subagents (on claude-sonnet-5-5)."));
         let review = build_review_prompt(
             "/x/i",
             &crate::domain::workflow::WorkflowReview::default(),
             WorkflowMode::Full,
             &d,
         );
-        assert!(review.contains("Mode: full. Delegation: team (subagents on claude-sonnet-5-5)."));
+        assert!(review.contains("Mode: full. Delegation: subagents (on claude-sonnet-5-5)."));
     }
 
     #[test]

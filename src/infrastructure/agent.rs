@@ -224,7 +224,7 @@ impl Agents {
             },
         );
         let overlay = match agent {
-            AgentKind::Omp if delegation.team && !delegation.subagent_model.is_empty() => {
+            AgentKind::Omp if delegation.subagents && !delegation.subagent_model.is_empty() => {
                 self.write_omp_overlay(delegation.subagent_model)
             }
             _ => None,
@@ -916,7 +916,7 @@ mod tests {
 
     fn models() -> WorkflowModels {
         WorkflowModels {
-            delegation: "team".into(),
+            delegation: "subagents".into(),
             claude_lead: "claude-opus-5-5".into(),
             claude_subagent: "claude-sonnet-5-5".into(),
             omp_lead: "glm-5".into(),
