@@ -1072,8 +1072,12 @@ Two outputs, both off by default:
   roles' own models — counted like any start. Every call lists the presets
   that exist (id, what each is for, its roles) and tells the keeper to start
   one **only when its charter or the call asks for a team**, never on its own
-  initiative — a team costs a session per role. Asked for a team without a
-  name, it picks the preset whose roles fit. So a team is something you ask
+  initiative — a team costs a session per role. A charter that says to start
+  a team for a kind of job is a standing ask: the call tells the keeper to
+  start one every time such a job comes (within any limit its charter or
+  notebook sets), and that a lead stays up until its teammates are done and
+  its review or report is posted. Asked for a team without a name, it picks
+  the preset whose roles fit. So a team is something you ask
   for: in the call (*review this with the review board*), or as a line in the
   charter. With teams off, or without *May start sessions*, a call says
   nothing about teams. A session a keeper starts without naming a team never

@@ -214,7 +214,9 @@ move to…* — naming each lead's teammates; nothing stops until you confirm.
   to the lead's permission flag; its model does not apply. Each call lists
   the presets that exist (id, what it is for, roles) and tells the keeper to
   start one only when its charter or the call asks for a team, never on its
-  own initiative; asked without a name, it picks the preset whose roles fit.
+  own initiative. A charter line asking for a team for a kind of job holds
+  for every such job, not only the first. Asked without a name, it picks the
+  preset whose roles fit.
   So *hand this failing build to the debug squad*, in a call or as a charter
   line, is how a CI keeper gets one (`docs/keepers.md` → *Sessions and
   keepers*).

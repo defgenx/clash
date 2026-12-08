@@ -884,7 +884,11 @@ fn teams_text(teams: &[TeamChoice]) -> String {
         "Only when your charter or this call asks for a team: instead of one session you may \
          start an agent team — a lead and its teammates, one session each — by naming a preset: \
          \"team\": \"<id>\" (\"prompt\" optional, no skill). Never start one on your own \
-         initiative. Asked for a team without a name, pick the preset whose roles fit the job:\n",
+         initiative. A charter that says to start a team for a kind of job is that ask: start one \
+         each time such a job comes, within any limit your charter or notebook sets. A team's \
+         lead stays up until its teammates are done and its review or report is posted; clash \
+         never stops it before. Asked for a team without a name, pick the preset whose roles fit \
+         the job:\n",
     );
     for t in teams {
         let about = if t.about.is_empty() {
@@ -1597,6 +1601,8 @@ mod tests {
         assert!(t.contains("- spike (roles: explorer)\n"));
         // Only when asked for.
         assert!(t.contains("Never start one on your own initiative"));
+        // A charter's standing ask holds for every such job, not the first one.
+        assert!(t.contains("start one each time such a job comes"));
         let none = abilities_text(&k, "/h", Some(&[]));
         assert!(none.contains("no team preset exists"));
     }
