@@ -581,7 +581,7 @@ pub const PROPS: &[Prop] = &[
         "keepers.sleep_after",
         Kind::Int { min: 0, max: 1440 },
         Val::Int(20),
-        "Minutes an idle keeper stays running before it is stashed, when \
+        "Minutes an idle keeper, or a session it started, stays running before it is stashed, when \
          keepers.stash_when_done is off; its next call resumes the same conversation. 0 keeps \
          keepers running, whatever stash_when_done says.",
     ),
@@ -591,7 +591,8 @@ pub const PROPS: &[Prop] = &[
         Val::Bool(true),
         "Stash a keeper as soon as its run is over — a minute at its prompt with nothing left \
          to deliver and no terminal open on it — instead of after keepers.sleep_after idle \
-         minutes. Its next call resumes the same conversation.",
+         minutes. Its next call resumes the same conversation. The sessions it started are \
+         stashed the same way once their job is done.",
     ),
     Prop::new(
         "keepers.keep_calls",

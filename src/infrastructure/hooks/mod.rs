@@ -67,7 +67,10 @@ case "$event" in
   Stop) status="waiting" ;;
   SessionEnd) status="idle" ;;
   PermissionRequest) status="prompting" ;;
-  SessionStart) status="starting" ;;
+  SessionStart)
+    # A compaction is no start: the session keeps the status it had.
+    printf '%s' "$input" | grep -q '"source":"compact"' && exit 0
+    status="starting" ;;
   *) exit 0 ;;
 esac
 dir="{DATA_DIR}/status"
@@ -767,6 +770,26 @@ mod tests {
             "{}",
             String::from_utf8_lossy(&out.stderr)
         );
+    }
+
+    #[test]
+    fn a_compaction_keeps_the_status_it_had() {
+        let dir = TempDir::new().unwrap();
+        let status = || std::fs::read_to_string(dir.path().join("status/s1")).unwrap();
+        run_hook(
+            dir.path(),
+            r#"{"hook_event_name":"SessionStart","session_id":"s1","source":"startup"}"#,
+        );
+        assert!(status().contains("starting"));
+        run_hook(
+            dir.path(),
+            r#"{"hook_event_name":"Stop","session_id":"s1"}"#,
+        );
+        run_hook(
+            dir.path(),
+            r#"{"hook_event_name":"SessionStart","session_id":"s1","source":"compact"}"#,
+        );
+        assert!(status().contains("waiting"), "{}", status());
     }
 
     #[test]

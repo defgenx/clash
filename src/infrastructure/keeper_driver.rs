@@ -302,6 +302,21 @@ fn keeper_row<'a>(sessions: &'a [Session], id: &str) -> Option<&'a Session> {
         .find(|s| s.is_running && matches!(s.source, SessionSource::Daemon))
 }
 
+/// A session a keeper started, running in this clash's daemon.
+fn keeper_started(s: &Session) -> bool {
+    s.is_running
+        && matches!(s.source, SessionSource::Daemon)
+        && s.keeper.is_none()
+        && s.started_by
+            .as_deref()
+            .is_some_and(|b| b.starts_with("keeper:"))
+}
+
+/// Its turn is over: at its prompt, no teammate of its still working.
+fn job_done(s: &Session) -> bool {
+    s.status == SessionStatus::Waiting && s.teammates == 0
+}
+
 /// Whether keeper `id`'s session runs outside this clash's daemon: starting
 /// another would put two agents on one conversation.
 fn running_elsewhere(sessions: &[Session], id: &str) -> bool {
@@ -317,6 +332,8 @@ pub struct KeeperDriver {
     sessions: Option<BTreeMap<String, SessionStatus>>,
     /// Keeper id → since when its session sits idle.
     idle_since: HashMap<String, i64>,
+    /// Session a keeper started → since when it sits idle.
+    started_idle: HashMap<String, i64>,
     /// Keeper id → when its session was last started.
     woken_at: HashMap<String, i64>,
     last_schedule: i64,
@@ -331,6 +348,7 @@ impl KeeperDriver {
         Self {
             sessions: None,
             idle_since: HashMap::new(),
+            started_idle: HashMap::new(),
             woken_at: HashMap::new(),
             last_schedule: 0,
             last_poll: HashMap::new(),
@@ -458,6 +476,47 @@ impl KeeperDriver {
             dirty |= self
                 .maybe_sleep(host, k, row, &calls, now, sleep_delay(cfg))
                 .await;
+        }
+        dirty |= self
+            .stash_finished_starts(host, sessions, now, sleep_delay(cfg))
+            .await;
+        dirty
+    }
+
+    /// Stash each session a keeper started once its job is done: at its
+    /// prompt for `delay`, nothing queued, no terminal open on it and no
+    /// teammate still working. Its record and result stay; Open resumes it.
+    async fn stash_finished_starts<H: KeeperHost>(
+        &mut self,
+        host: &mut H,
+        sessions: &[Session],
+        now: i64,
+        delay: Option<i64>,
+    ) -> bool {
+        let started: Vec<&Session> = sessions.iter().filter(|s| keeper_started(s)).collect();
+        self.started_idle
+            .retain(|sid, _| started.iter().any(|s| &s.id == sid));
+        let mut dirty = false;
+        for s in started {
+            let idle_since =
+                job_done(s).then(|| *self.started_idle.entry(s.id.clone()).or_insert(now));
+            if idle_since.is_none() {
+                self.started_idle.remove(&s.id);
+            }
+            let pending = host.queued(&s.id) > 0;
+            let attached = host.attached(&s.id).await;
+            if !rules::should_sleep(s.status, idle_since, now, delay, pending, attached) {
+                continue;
+            }
+            host.kill(&s.id).await;
+            hooks::write_session_status(&host.base_dir(), &s.id, "idle");
+            self.started_idle.remove(&s.id);
+            tracing::info!(
+                "{}: started session {} done, stashed",
+                s.started_by.as_deref().unwrap_or_default(),
+                s.name.as_deref().unwrap_or(&s.id)
+            );
+            dirty = true;
         }
         dirty
     }
@@ -2215,6 +2274,39 @@ mod tests {
             keeper: keeper.map(str::to_string),
             ..Default::default()
         }
+    }
+
+    #[test]
+    fn a_session_a_keeper_started_is_stashed_once_its_job_is_done() {
+        let mut review = running("r1", "Review api#1", None);
+        review.started_by = Some("keeper:ci".into());
+        review.status = SessionStatus::Waiting;
+        assert!(keeper_started(&review) && job_done(&review));
+
+        let mut mine = review.clone();
+        mine.started_by = None;
+        assert!(
+            !keeper_started(&mine),
+            "your own sessions are yours to stash"
+        );
+        let keeper = running("k1", "CI", Some("ci"));
+        assert!(
+            !keeper_started(&keeper),
+            "the keeper sleeps by its own rule"
+        );
+        let mut elsewhere = review.clone();
+        elsewhere.source = SessionSource::External;
+        assert!(!keeper_started(&elsewhere));
+
+        let mut working = review.clone();
+        working.status = SessionStatus::Thinking;
+        assert!(!job_done(&working));
+        let mut asking = review.clone();
+        asking.status = SessionStatus::Prompting;
+        assert!(!job_done(&asking), "a held approval waits for you");
+        let mut lead = review.clone();
+        lead.teammates = 2;
+        assert!(!job_done(&lead), "its teammates still work");
     }
 
     #[test]

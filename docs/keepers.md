@@ -1167,6 +1167,16 @@ A keeper is stashed (stopped and kept resumable, like *Stash*) when all of these
 
 Its next call resumes the same conversation.
 
+The sessions a keeper starts follow the same rule: once one is back at its
+prompt with its job done — no follow-up waiting, no terminal open on it, no
+teammate of its still working — it is stashed too. Its row under the keeper,
+its result and the run it reported stay; **Open** resumes it. A session held
+on an approval is never stashed: it waits for you.
+
+A compaction is not a start: when Claude Code compacts an idle session
+(`idleCompaction`), its `SessionStart` leaves the session's status as it was,
+so a finished session still reads as finished and is stashed.
+
 ## What clash enforces
 
 The charter is advice to the agent. These are rules clash itself enforces:
@@ -1321,7 +1331,7 @@ A wake is `{ "id", "on": { "kind": … }, "prompt", "skill", "enabled" }`
 |---|---|---|
 | `keepers.enabled` | `false` | Run keepers at all |
 | `keepers.daily_calls` | `24` | Calls a keeper gets a day unless it has its own limit; 0 = no limit |
-| `keepers.stash_when_done` | `true` | Stash a keeper a minute after its run is over, instead of after `sleep_after` idle minutes |
+| `keepers.stash_when_done` | `true` | Stash a keeper, and each session it started, a minute after its run is over, instead of after `sleep_after` idle minutes |
 | `keepers.sleep_after` | `20` | Idle minutes before a keeper is stashed while `stash_when_done` is off; 0 = never, either way |
 | `keepers.workspace` | `true` | Desktop: keepers' sessions and the sessions they start live in a *Keepers* workspace |
 | `keepers.keep_calls` | `200` | Calls a keeper keeps unless it has its own number (50–1000); older ones, and their reports, are dropped |
@@ -1415,7 +1425,8 @@ the wake itself did not fire.
 **Sleep**
 
 - *It is stashed right after it finishes*: that is `keepers.stash_when_done`.
-  Its next call resumes the same conversation.
+  Its next call resumes the same conversation. The sessions it started are
+  stashed the same way once their job is done; **Open** resumes one.
 - *It never sleeps*: a terminal is open on it, a call or a follow-up is
   waiting, or `keepers.sleep_after` is 0.
 
@@ -1457,7 +1468,7 @@ failed, every poll that failed and every stash.
 | Keeper-to-keeper | 3 hops |
 | Proposed workflow items | 5 a day |
 | Proposals waiting (keepers and teams) | 12 |
-| Stash | a minute after its run is over (`keepers.stash_when_done`), else after `keepers.sleep_after` idle minutes |
+| Stash | a minute after its run is over (`keepers.stash_when_done`), else after `keepers.sleep_after` idle minutes; the sessions it started likewise |
 | A page of calls or started sessions | `keepers.page_size` rows (20; 5–100) |
 
 ## Code map
