@@ -674,6 +674,7 @@ impl FsBackend {
             repo_config: None,
             source: crate::domain::entities::SessionSource::default(),
             wild_pid: None,
+            spawned_at: 0,
         }
     }
 

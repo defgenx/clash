@@ -312,11 +312,6 @@ fn keeper_started(s: &Session) -> bool {
             .is_some_and(|b| b.starts_with("keeper:"))
 }
 
-/// Its turn is over: at its prompt, no teammate of its still working.
-fn job_done(s: &Session) -> bool {
-    s.status == SessionStatus::Waiting && s.teammates == 0
-}
-
 /// Whether keeper `id`'s session runs outside this clash's daemon: starting
 /// another would put two agents on one conversation.
 fn running_elsewhere(sessions: &[Session], id: &str) -> bool {
@@ -330,10 +325,13 @@ fn running_elsewhere(sessions: &[Session], id: &str) -> bool {
 /// Per-process bookkeeping, like the prompt queue.
 pub struct KeeperDriver {
     sessions: Option<BTreeMap<String, SessionStatus>>,
-    /// Keeper id → since when its session sits idle.
-    idle_since: HashMap<String, i64>,
-    /// Session a keeper started → since when it sits idle.
-    started_idle: HashMap<String, i64>,
+    /// Session → since when its screen reads it at its prompt (the sleep
+    /// rule's word for an agent without a readable transcript).
+    screen_idle: HashMap<String, i64>,
+    /// Session → when this engine last sent it input.
+    last_input: HashMap<String, i64>,
+    /// Sessions kept up by a background job, already logged.
+    held: HashSet<String>,
     /// Keeper id → when its session was last started.
     woken_at: HashMap<String, i64>,
     last_schedule: i64,
@@ -347,8 +345,9 @@ impl KeeperDriver {
     pub fn new(notify: Notify) -> Self {
         Self {
             sessions: None,
-            idle_since: HashMap::new(),
-            started_idle: HashMap::new(),
+            screen_idle: HashMap::new(),
+            last_input: HashMap::new(),
+            held: HashSet::new(),
             woken_at: HashMap::new(),
             last_schedule: 0,
             last_poll: HashMap::new(),
@@ -394,6 +393,9 @@ impl KeeperDriver {
         let limit = cfg.keepers.daily_calls;
         let mut dirty = false;
         self.maybe_poll(cfg, &keepers, now);
+        for sid in delivered_now {
+            self.last_input.insert(sid.clone(), now);
+        }
 
         if let Some(prev) = prev {
             let events = rules::session_signals(&prev, sessions);
@@ -418,6 +420,12 @@ impl KeeperDriver {
             }
         }
 
+        let mut sleep = SleepCheck {
+            dirs: crate::infrastructure::activity::TranscriptDirs::from_config(cfg),
+            reg: &mut reg,
+            now,
+            delay: sleep_delay(cfg),
+        };
         for k in &keepers {
             let keep = rules::keep_calls(k, cfg.keepers.keep_calls);
             let mut calls = store::load_calls(&root, &k.id);
@@ -438,7 +446,10 @@ impl KeeperDriver {
                             let text = prompt_for(&root, cfg, k, &call, sessions, now);
                             let bytes = crate::application::prompt_queue::pty_paste(&text);
                             match host.send_input(&row.id, &bytes).await {
-                                Ok(()) => settle(&root, &k.id, &call.id, CallState::Sent, ""),
+                                Ok(()) => {
+                                    self.last_input.insert(row.id.clone(), now);
+                                    settle(&root, &k.id, &call.id, CallState::Sent, "")
+                                }
                                 Err(e) => settle(
                                     &root,
                                     &k.id,
@@ -473,44 +484,41 @@ impl KeeperDriver {
                 }
             }
             dirty |= drain_outbox(host, cfg, k, &root, sessions, now).await;
-            dirty |= self
-                .maybe_sleep(host, k, row, &calls, now, sleep_delay(cfg))
-                .await;
+            dirty |= self.maybe_sleep(host, k, row, &calls, &mut sleep).await;
         }
-        dirty |= self
-            .stash_finished_starts(host, sessions, now, sleep_delay(cfg))
-            .await;
+        dirty |= self.stash_finished_starts(host, sessions, &mut sleep).await;
+        let live: HashSet<&str> = sessions
+            .iter()
+            .filter(|s| s.is_running)
+            .map(|s| s.id.as_str())
+            .collect();
+        self.screen_idle
+            .retain(|sid, _| live.contains(sid.as_str()));
+        self.last_input.retain(|sid, _| live.contains(sid.as_str()));
+        self.held.retain(|sid| live.contains(sid.as_str()));
         dirty
     }
 
-    /// Stash each session a keeper started once its job is done: at its
-    /// prompt for `delay`, nothing queued, no terminal open on it and no
-    /// teammate still working. Its record and result stay; Open resumes it.
+    /// Stash each session a keeper started once it is settled
+    /// (`rules::settled_since`) for the delay, nothing queued and no terminal
+    /// open on it. Its record and result stay; Open resumes it.
     async fn stash_finished_starts<H: KeeperHost>(
         &mut self,
         host: &mut H,
         sessions: &[Session],
-        now: i64,
-        delay: Option<i64>,
+        sleep: &mut SleepCheck<'_>,
     ) -> bool {
-        let started: Vec<&Session> = sessions.iter().filter(|s| keeper_started(s)).collect();
-        self.started_idle
-            .retain(|sid, _| started.iter().any(|s| &s.id == sid));
         let mut dirty = false;
-        for s in started {
-            let idle_since =
-                job_done(s).then(|| *self.started_idle.entry(s.id.clone()).or_insert(now));
-            if idle_since.is_none() {
-                self.started_idle.remove(&s.id);
-            }
+        for s in sessions.iter().filter(|s| keeper_started(s)) {
+            let settled = self.settled(s, sleep);
             let pending = host.queued(&s.id) > 0;
             let attached = host.attached(&s.id).await;
-            if !rules::should_sleep(s.status, idle_since, now, delay, pending, attached) {
+            if !rules::should_sleep(settled, sleep.now, sleep.delay, pending, attached) {
                 continue;
             }
             host.kill(&s.id).await;
             hooks::write_session_status(&host.base_dir(), &s.id, "idle");
-            self.started_idle.remove(&s.id);
+            self.screen_idle.remove(&s.id);
             tracing::info!(
                 "{}: started session {} done, stashed",
                 s.started_by.as_deref().unwrap_or_default(),
@@ -521,37 +529,74 @@ impl KeeperDriver {
         dirty
     }
 
-    /// Stash `k`'s session once its run is over — idle for `delay` — with
-    /// nothing to deliver and no terminal open on it (`rules::should_sleep`).
+    /// Stash `k`'s session once its run is over — settled for the delay —
+    /// with nothing to deliver and no terminal open on it.
     async fn maybe_sleep<H: KeeperHost>(
         &mut self,
         host: &mut H,
         k: &Keeper,
         row: Option<&Session>,
         calls: &[Call],
-        now: i64,
-        delay: Option<i64>,
+        sleep: &mut SleepCheck<'_>,
     ) -> bool {
         let Some(row) = row else {
-            self.idle_since.remove(&k.id);
             return false;
         };
-        let idle_since = if row.status == SessionStatus::Waiting {
-            Some(*self.idle_since.entry(k.id.clone()).or_insert(now))
-        } else {
-            self.idle_since.remove(&k.id);
-            None
-        };
+        let settled = self.settled(row, sleep);
         let pending = rules::next_pending(calls).is_some() || host.queued(&row.id) > 0;
         let attached = host.attached(&row.id).await;
-        if !rules::should_sleep(row.status, idle_since, now, delay, pending, attached) {
+        if !rules::should_sleep(settled, sleep.now, sleep.delay, pending, attached) {
             return false;
         }
         host.kill(&row.id).await;
         hooks::write_session_status(&host.base_dir(), &row.id, "idle");
-        self.idle_since.remove(&k.id);
+        self.screen_idle.remove(&row.id);
         tracing::info!("keeper {}: idle, stashed", k.id);
         true
+    }
+
+    /// Since when `s` has had nothing in flight (`rules::settled_since`),
+    /// read from its transcript when it is Claude Code's, else its screen.
+    fn settled(&mut self, s: &Session, sleep: &mut SleepCheck<'_>) -> Option<i64> {
+        let screen = if s.status == SessionStatus::Waiting {
+            Some(*self.screen_idle.entry(s.id.clone()).or_insert(sleep.now))
+        } else {
+            self.screen_idle.remove(&s.id);
+            None
+        };
+        let transcript = if s.agent == AgentKind::Claude {
+            let ids = crate::application::registry::session_aliases(loaded(sleep.reg), &s.id);
+            let cwd = s.cwd.as_deref().unwrap_or(&s.project_path);
+            crate::infrastructure::activity::latest_transcript(&sleep.dirs, s.agent, cwd, &ids)
+                .and_then(|p| crate::infrastructure::session_work::read(&p))
+        } else {
+            None
+        };
+        let last_input = self.last_input.get(&s.id).copied().unwrap_or(0);
+        let settled = rules::settled_since(
+            s.status,
+            s.teammates,
+            transcript.as_ref().map(|(w, at)| (w, *at)),
+            s.spawned_at,
+            last_input,
+            screen,
+        );
+        let jobs = transcript
+            .as_ref()
+            .filter(|(w, _)| !w.turn_open)
+            .map(|(w, _)| w.running(s.spawned_at))
+            .unwrap_or_default();
+        if jobs.is_empty() {
+            self.held.remove(&s.id);
+        } else if self.held.insert(s.id.clone()) {
+            let what: Vec<&str> = jobs.iter().map(|j| j.tool.as_str()).collect();
+            tracing::info!(
+                "keepers: {} is done but still runs {} in the background; it stays up until that ends",
+                s.name.as_deref().unwrap_or(&s.id),
+                what.join(", ")
+            );
+        }
+        settled
     }
 
     /// Start the GitHub, notifications and tracker polls when they are due and none is
@@ -1367,6 +1412,14 @@ type LazyRegistry = Option<HashMap<String, ClashSession>>;
 
 fn loaded(reg: &mut LazyRegistry) -> &HashMap<String, ClashSession> {
     reg.get_or_insert_with(registry::load)
+}
+
+/// What one tick's sleep checks share.
+struct SleepCheck<'a> {
+    dirs: crate::infrastructure::activity::TranscriptDirs,
+    reg: &'a mut LazyRegistry,
+    now: i64,
+    delay: Option<i64>,
 }
 
 /// Who an inbox request comes from: the registry decides, since the
@@ -2277,11 +2330,11 @@ mod tests {
     }
 
     #[test]
-    fn a_session_a_keeper_started_is_stashed_once_its_job_is_done() {
+    fn only_the_sessions_a_keeper_started_are_stashed_for_it() {
         let mut review = running("r1", "Review api#1", None);
         review.started_by = Some("keeper:ci".into());
         review.status = SessionStatus::Waiting;
-        assert!(keeper_started(&review) && job_done(&review));
+        assert!(keeper_started(&review));
 
         let mut mine = review.clone();
         mine.started_by = None;
@@ -2297,16 +2350,94 @@ mod tests {
         let mut elsewhere = review.clone();
         elsewhere.source = SessionSource::External;
         assert!(!keeper_started(&elsewhere));
+    }
 
-        let mut working = review.clone();
-        working.status = SessionStatus::Thinking;
-        assert!(!job_done(&working));
-        let mut asking = review.clone();
-        asking.status = SessionStatus::Prompting;
-        assert!(!job_done(&asking), "a held approval waits for you");
-        let mut lead = review.clone();
-        lead.teammates = 2;
-        assert!(!job_done(&lead), "its teammates still work");
+    #[test]
+    fn a_finished_session_is_stashed_a_minute_after_its_transcript_settles_and_never_while_a_job_runs(
+    ) {
+        let tmp = tempfile::tempdir().unwrap();
+        let projects = tmp.path().join("projects");
+        let cwd = "/w/api";
+        let dir = projects.join(crate::infrastructure::fs::backend::encode_project_dir(cwd));
+        std::fs::create_dir_all(&dir).unwrap();
+        let line = |v: serde_json::Value| format!("{v}\n");
+        let done = line(
+            serde_json::json!({"type":"assistant","timestamp":"2026-12-04T10:00:02Z",
+            "message":{"role":"assistant","stop_reason":"end_turn","content":[{"type":"text","text":"Posted."}]}}),
+        );
+        let job = [
+            line(serde_json::json!({"type":"assistant","timestamp":"2026-12-04T10:00:00Z","message":{"role":"assistant","stop_reason":"tool_use",
+                "content":[{"type":"tool_use","id":"s1","name":"Bash","input":{"run_in_background":true}}]}})),
+            line(serde_json::json!({"type":"user","timestamp":"2026-12-04T10:00:01Z","toolUseResult":{"backgroundTaskId":"b1"},
+                "message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"s1","content":"started"}]}})),
+        ]
+        .concat();
+        let mut reg = None;
+        let mut sleep = SleepCheck {
+            dirs: crate::infrastructure::activity::TranscriptDirs {
+                projects: projects.clone(),
+                omp: tmp.path().join("omp"),
+                user: tmp.path().join("user"),
+            },
+            reg: &mut reg,
+            now: 0,
+            delay: Some(rules::DONE_SETTLE_MS),
+        };
+        *sleep.reg = Some(HashMap::new());
+        let mut engine = KeeperDriver::new(std::sync::Arc::new(|| {}));
+        let mut s = running("r1", "Review api#1", None);
+        s.started_by = Some("keeper:ci".into());
+        s.cwd = Some(cwd.into());
+        s.spawned_at = 1_796_378_400_000; // 10:00:00, before the job started
+
+        std::fs::write(dir.join("r1.jsonl"), format!("{job}{done}")).unwrap();
+        let written = crate::infrastructure::session_work::read(&dir.join("r1.jsonl"))
+            .unwrap()
+            .1;
+        sleep.now = written + rules::DONE_SETTLE_MS;
+        // A status-line redraw reads as running: the transcript decides.
+        s.status = SessionStatus::Running;
+        assert_eq!(
+            engine.settled(&s, &mut sleep),
+            None,
+            "its background shell still runs"
+        );
+        assert!(engine.held.contains("r1"));
+
+        // The shell reported over: settled since the file's last write.
+        let over = line(
+            serde_json::json!({"type":"queue-operation","operation":"enqueue","timestamp":"2026-12-04T10:05:00Z",
+            "content":"<task-notification>\n<task-id>b1</task-id>\n<tool-use-id>s1</tool-use-id>\n<status>completed</status>\n</task-notification>"}),
+        );
+        std::fs::write(dir.join("r1.jsonl"), format!("{job}{done}{over}")).unwrap();
+        let written = crate::infrastructure::session_work::read(&dir.join("r1.jsonl"))
+            .unwrap()
+            .1;
+        sleep.now = written + rules::DONE_SETTLE_MS;
+        let since = engine.settled(&s, &mut sleep);
+        assert_eq!(since, Some(written));
+        assert!(rules::should_sleep(
+            since,
+            sleep.now,
+            sleep.delay,
+            false,
+            false
+        ));
+        assert!(!rules::should_sleep(
+            since,
+            sleep.now - 1,
+            sleep.delay,
+            false,
+            false
+        ));
+        assert!(!engine.held.contains("r1"));
+
+        // Input clash just sent restarts the minute; a held approval holds it.
+        engine.last_input.insert("r1".into(), sleep.now);
+        assert_eq!(engine.settled(&s, &mut sleep), Some(sleep.now));
+        engine.last_input.clear();
+        s.status = SessionStatus::Prompting;
+        assert_eq!(engine.settled(&s, &mut sleep), None);
     }
 
     #[test]

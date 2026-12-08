@@ -43,6 +43,7 @@ pub mod resources;
 pub mod secure_post;
 pub mod session_ops;
 pub mod session_refresh;
+pub mod session_work;
 pub mod skill_catalog;
 pub mod skills;
 pub mod ssh_tunnel;

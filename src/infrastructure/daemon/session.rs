@@ -367,8 +367,9 @@ impl PtySession {
             return "starting";
         }
 
-        // Read the screen content (bottom N lines)
-        let bottom_text = self.read_bottom_lines(10);
+        // Read the screen content (bottom N lines): enough to hold the input
+        // box above a tall status line.
+        let bottom_text = self.read_bottom_lines(16);
 
         // Pattern-match against Claude Code UI states
         detect_claude_status(&bottom_text, last)
@@ -549,6 +550,10 @@ fn detect_claude_status(screen_text: &str, last_output_at: u64) -> &'static str 
         .filter(|l| !l.is_empty())
         .collect();
 
+    if at_input_box(&lines) {
+        return "waiting";
+    }
+
     // Check the last few non-empty lines for patterns
     let last_lines: Vec<&str> = lines.iter().rev().take(5).copied().collect();
     let bottom = last_lines.join(" ").to_lowercase();
@@ -581,6 +586,23 @@ fn detect_claude_status(screen_text: &str, last_output_at: u64) -> &'static str 
         // Only hooks (SessionEnd) or manual drop should set idle.
         "waiting"
     }
+}
+
+/// Claude Code's input box — a rule, then the `❯` line — with no
+/// "esc to interrupt" above it: at its prompt, whatever the status line
+/// below it redraws (a redraw is output, which would otherwise read as work).
+/// Approval and question dialogs replace the box, so they never match.
+fn at_input_box(lines: &[&str]) -> bool {
+    let is_rule = |l: &str| l.chars().count() >= 10 && l.chars().all(|c| c == '─' || c == '━');
+    let Some(i) = (1..lines.len())
+        .rev()
+        .find(|&i| lines[i].starts_with('❯') && is_rule(lines[i - 1]))
+    else {
+        return false;
+    };
+    !lines[..i]
+        .iter()
+        .any(|l| l.to_lowercase().contains("esc to interrupt"))
 }
 
 /// Check if the screen shows a tool/action approval prompt.
@@ -994,6 +1016,29 @@ mod tests {
         assert!(default_lc_ctype(None, None, Some(OsStr::new("en_US.UTF-8"))).is_none());
         assert!(default_lc_ctype(None, Some(OsStr::new("UTF-8")), None).is_none());
         assert!(default_lc_ctype(Some(OsStr::new("C")), None, None).is_none());
+    }
+
+    #[test]
+    fn claude_at_its_prompt_reads_waiting_while_its_status_line_redraws() {
+        let now = SystemTime::now()
+            .duration_since(SystemTime::UNIX_EPOCH)
+            .unwrap()
+            .as_secs();
+        let rule = "─".repeat(60);
+        let idle = format!(
+            "  Left for a person: execute the plan and modify the comment.\n\n✻ Sautéed for 54s · done 5:42 PM\n                136995 tokens\n{rule}\n❯ Check the plan result on PR 9807\n{rule}\n  ◆ Sonnet 5.5 │ $0.57 session · $288.59 today │ 8m left\n  ~/w/k8s │ ⎇ master\n  8 requests │ ↑ in 106.7k\n  ⏵⏵ auto mode on (shift+tab to cycle)\n"
+        );
+        // Output a second ago (the status line) and words like "execute".
+        assert_eq!(detect_claude_status(&idle, now), "waiting");
+        let working = idle.replace(
+            "✻ Sautéed for 54s · done 5:42 PM",
+            "✻ Sautéing… (12s · ↓ 1.2k tokens · esc to interrupt)",
+        );
+        assert_eq!(detect_claude_status(&working, now), "running");
+        let dialog = format!(
+            "{rule}\n Bash command\n   rm -rf build\n Do you want to proceed?\n ❯ 1. Yes\n   2. No\n"
+        );
+        assert_eq!(detect_claude_status(&dialog, now), "prompting");
     }
 
     #[test]

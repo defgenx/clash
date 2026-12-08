@@ -589,8 +589,9 @@ pub const PROPS: &[Prop] = &[
         "keepers.stash_when_done",
         Kind::Bool,
         Val::Bool(true),
-        "Stash a keeper as soon as its run is over — a minute at its prompt with nothing left \
-         to deliver and no terminal open on it — instead of after keepers.sleep_after idle \
+        "Stash a keeper as soon as its run is over — a minute after it finished, with nothing \
+         still running in it (no background shell, subagent or monitor), nothing left to \
+         deliver and no terminal open on it — instead of after keepers.sleep_after idle \
          minutes. Its next call resumes the same conversation. The sessions it started are \
          stashed the same way once their job is done.",
     ),

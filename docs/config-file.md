@@ -135,7 +135,7 @@ review_depth = true        # a risky change makes the suggested code review a de
 enabled = false            # run keepers: wake them, deliver their calls, stash them when idle
 daily_calls = 24           # calls a keeper's wakes get a day (0–500, 0 = no limit), unless the keeper sets its own
 workspace = true           # desktop: keeper sessions and the sessions keepers start live in a "Keepers" workspace
-stash_when_done = true     # stash a keeper, and the sessions it started, a minute after its run is over, not after sleep_after idle minutes
+stash_when_done = true     # stash a keeper, and the sessions it started, a minute after its run is over and nothing runs in it any more, not after sleep_after idle minutes
 sleep_after = 20           # idle minutes before a keeper is stashed while stash_when_done is off (0–1440); 0 keeps it running either way
 keep_calls = 200           # calls a keeper keeps (50–1000), unless the keeper sets its own; older ones are dropped
 page_size = 20             # desktop: rows a keeper's page lists at a time, calls and started sessions (5–100)

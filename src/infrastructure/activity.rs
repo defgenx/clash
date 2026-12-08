@@ -108,6 +108,18 @@ pub fn started_runs(
     out
 }
 
+/// The transcript of `ids` written last: the one a live process appends to.
+pub fn latest_transcript(
+    dirs: &TranscriptDirs,
+    agent: AgentKind,
+    cwd: &str,
+    ids: &[String],
+) -> Option<PathBuf> {
+    transcripts(dirs, agent, cwd, ids)
+        .into_iter()
+        .max_by_key(|p| std::fs::metadata(p).and_then(|m| m.modified()).ok())
+}
+
 /// Every transcript file the ids have: Claude Code's under the cwd's project
 /// folder (else any project folder), OMP's by its file name.
 fn transcripts(dirs: &TranscriptDirs, agent: AgentKind, cwd: &str, ids: &[String]) -> Vec<PathBuf> {

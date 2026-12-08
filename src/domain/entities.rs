@@ -301,6 +301,10 @@ pub struct Session {
     /// takeover effect without a second correlation pass. Never on disk.
     #[serde(skip)]
     pub wild_pid: Option<u32>,
+    /// When clash's daemon started the process behind it, epoch ms; 0 when
+    /// no daemon PTY backs it. Never on disk.
+    #[serde(skip)]
+    pub spawned_at: i64,
 }
 
 /// The first `max` characters of an id (ids are UUIDs and hashes).

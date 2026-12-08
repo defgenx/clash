@@ -1390,21 +1390,49 @@ pub fn sleep_delay_ms(minutes: u32, when_done: bool) -> Option<i64> {
     }
 }
 
-/// A keeper's session is stashed after sitting idle `delay` ms with nothing
-/// left to deliver and nobody looking at its terminal; the next call resumes
-/// it. No delay = never.
-pub fn should_sleep(
+/// Since when a session has had nothing in flight (epoch ms), or `None`
+/// while it has: a turn not over, a background job its current process
+/// started (`spawned_at`), a permission prompt, a working teammate.
+/// `transcript` is what its Claude Code transcript says and when that was
+/// last written; without one, `screen_idle_since` — when the screen first
+/// read it at its prompt — is all there is. Input clash sent it
+/// (`last_input`) restarts the clock either way.
+pub fn settled_since(
     status: SessionStatus,
-    idle_since: Option<i64>,
+    teammates: u32,
+    transcript: Option<(&crate::application::session_work::Work, i64)>,
+    spawned_at: i64,
+    last_input: i64,
+    screen_idle_since: Option<i64>,
+) -> Option<i64> {
+    if matches!(status, SessionStatus::Prompting | SessionStatus::Starting) || teammates > 0 {
+        return None;
+    }
+    let since = match transcript {
+        Some((work, modified)) => {
+            if work.turn_open || !work.running(spawned_at).is_empty() {
+                return None;
+            }
+            modified.max(spawned_at)
+        }
+        None if status == SessionStatus::Waiting => screen_idle_since?,
+        None => return None,
+    };
+    Some(since.max(last_input))
+}
+
+/// A keeper's session — or one it started — is stashed once it has been
+/// settled for `delay` ms ([`settled_since`]) with nothing left to deliver
+/// and nobody looking at its terminal; the next call resumes it. No delay =
+/// never.
+pub fn should_sleep(
+    settled_since: Option<i64>,
     now: i64,
     delay: Option<i64>,
     has_pending: bool,
     attached: bool,
 ) -> bool {
-    status == SessionStatus::Waiting
-        && !has_pending
-        && !attached
-        && delay.is_some_and(|d| idle_since.is_some_and(|t| now - t >= d))
+    !has_pending && !attached && delay.is_some_and(|d| settled_since.is_some_and(|t| now - t >= d))
 }
 
 // ── Launch ───────────────────────────────────────────────────────────
@@ -2316,15 +2344,16 @@ mod tests {
     #[test]
     fn an_idle_keeper_sleeps_only_when_nothing_holds_it() {
         let min = 60_000;
-        let sleep = |status, pending, attached| {
-            should_sleep(status, Some(0), 20 * min, Some(20 * min), pending, attached)
-        };
-        assert!(sleep(SessionStatus::Waiting, false, false));
-        assert!(!sleep(SessionStatus::Thinking, false, false));
-        assert!(!sleep(SessionStatus::Waiting, true, false));
-        assert!(!sleep(SessionStatus::Waiting, false, true));
+        let sleep =
+            |pending, attached| should_sleep(Some(0), 20 * min, Some(20 * min), pending, attached);
+        assert!(sleep(false, false));
+        assert!(!sleep(true, false));
+        assert!(!sleep(false, true));
+        assert!(
+            !should_sleep(None, 99 * min, Some(min), false, false),
+            "not settled"
+        );
         assert!(!should_sleep(
-            SessionStatus::Waiting,
             Some(0),
             19 * min,
             Some(20 * min),
@@ -2332,18 +2361,16 @@ mod tests {
             false
         ));
         assert!(!should_sleep(
-            SessionStatus::Waiting,
             Some(0),
             99 * min,
             sleep_delay_ms(0, true),
             false,
             false
         ));
-        // Stashed when done: a minute at its prompt, whatever the idle setting.
+        // Stashed when done: a minute settled, whatever the idle setting.
         assert_eq!(sleep_delay_ms(20, true), Some(DONE_SETTLE_MS));
         assert_eq!(sleep_delay_ms(20, false), Some(20 * min));
         assert!(should_sleep(
-            SessionStatus::Waiting,
             Some(0),
             DONE_SETTLE_MS,
             sleep_delay_ms(20, true),
@@ -2351,13 +2378,90 @@ mod tests {
             false
         ));
         assert!(!should_sleep(
-            SessionStatus::Waiting,
             Some(0),
             DONE_SETTLE_MS - 1,
             sleep_delay_ms(20, true),
             false,
             false
         ));
+    }
+
+    #[test]
+    fn a_session_is_settled_only_with_nothing_in_flight() {
+        use crate::application::session_work::Work;
+        let feed = |lines: &[serde_json::Value]| {
+            let mut w = Work::default();
+            for l in lines {
+                w.feed(&l.to_string());
+            }
+            w
+        };
+        let done = feed(&[
+            serde_json::json!({"type":"assistant","timestamp":"2026-12-04T10:00:00Z",
+            "message":{"role":"assistant","stop_reason":"end_turn","content":[{"type":"text","text":"Done."}]}}),
+        ]);
+        let w = SessionStatus::Waiting;
+        // From the transcript's last write, whatever the screen reads —
+        // a status line redrawing reads as running for a few seconds.
+        assert_eq!(
+            settled_since(w, 0, Some((&done, 500)), 100, 0, None),
+            Some(500)
+        );
+        assert_eq!(
+            settled_since(SessionStatus::Running, 0, Some((&done, 500)), 100, 0, None),
+            Some(500)
+        );
+        assert_eq!(
+            settled_since(w, 0, Some((&done, 500)), 100, 900, None),
+            Some(900),
+            "input restarts it"
+        );
+        assert_eq!(
+            settled_since(w, 0, Some((&done, 50)), 100, 0, None),
+            Some(100),
+            "not before its spawn"
+        );
+        // Held: a permission prompt, a teammate, a turn in flight, a job.
+        assert_eq!(
+            settled_since(SessionStatus::Prompting, 0, Some((&done, 500)), 0, 0, None),
+            None
+        );
+        assert_eq!(settled_since(w, 1, Some((&done, 500)), 0, 0, None), None);
+        let open = feed(&[
+            serde_json::json!({"type":"user","timestamp":"2026-12-04T10:00:00Z","message":{"role":"user","content":"go"}}),
+        ]);
+        assert_eq!(settled_since(w, 0, Some((&open, 500)), 0, 0, None), None);
+        let job = feed(&[
+            serde_json::json!({"type":"assistant","timestamp":"2026-12-04T10:00:00Z","message":{"role":"assistant","stop_reason":"tool_use",
+                "content":[{"type":"tool_use","id":"s1","name":"Bash","input":{"run_in_background":true}}]}}),
+            serde_json::json!({"type":"user","timestamp":"2026-12-04T10:00:01Z","toolUseResult":{"backgroundTaskId":"b1"},
+                "message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"s1","content":"started"}]}}),
+            serde_json::json!({"type":"assistant","timestamp":"2026-12-04T10:00:02Z","message":{"role":"assistant","stop_reason":"end_turn","content":[]}}),
+        ]);
+        let started = 1_796_378_400_000; // the job's own process
+        assert_eq!(
+            settled_since(w, 0, Some((&job, started + 5000)), started, 0, None),
+            None
+        );
+        assert!(
+            settled_since(
+                w,
+                0,
+                Some((&job, started + 5000)),
+                started + 60_000,
+                0,
+                None
+            )
+            .is_some(),
+            "an earlier process's job died with it"
+        );
+        // No transcript: the screen's word, and only at its prompt.
+        assert_eq!(settled_since(w, 0, None, 0, 0, Some(700)), Some(700));
+        assert_eq!(
+            settled_since(SessionStatus::Thinking, 0, None, 0, 0, Some(700)),
+            None
+        );
+        assert_eq!(settled_since(w, 0, None, 0, 0, None), None);
     }
 
     #[test]

@@ -1158,22 +1158,36 @@ the phone.
 
 A keeper is stashed (stopped and kept resumable, like *Stash*) when all of these hold:
 
-- its run is over: it has sat at its prompt for a minute
-  (`keepers.stash_when_done`, on by default — one idle reading is not proof,
-  a status can read idle for a moment mid-turn). With that off, it stays
-  running for `keepers.sleep_after` idle minutes instead (20 by default).
-  `sleep_after = 0` never stashes, whatever `stash_when_done` says;
+- its run is over, and has been for a minute (`keepers.stash_when_done`, on by
+  default). With that off, it stays running for `keepers.sleep_after` minutes
+  instead (20 by default). `sleep_after = 0` never stashes, whatever
+  `stash_when_done` says;
+- nothing still runs in it: no background shell, background subagent or
+  Monitor it started is still going, no teammate of its works, and no approval
+  waits for you;
 - nothing is waiting for it, neither calls nor follow-ups;
 - no terminal is attached to it, neither in the desktop app nor the TUI
   (attached or opened in a pane).
 
 Its next call resumes the same conversation.
 
-The sessions a keeper starts follow the same rule: once one is back at its
-prompt with its job done — no follow-up waiting, no terminal open on it, no
-teammate of its still working — it is stashed too. Its row under the keeper,
-its result and the run it reported stay; **Open** resumes it. A session held
-on an approval is never stashed: it waits for you.
+**How clash knows the run is over.** For a Claude Code session, clash reads its
+transcript (`application::session_work`). The turn has ended with a final
+stop, and every background job it started has been reported over. Claude Code
+reports each one with a `<task-notification>` (completed, failed, killed or
+stopped), or a `TaskStop` call stops it. The minute counts from the
+transcript's last write, or from clash's last input to the session if that is
+later. A job started by an earlier process of the session died with that
+process, so only jobs started since the current one was spawned count. The
+screen does not decide: Claude Code redraws its status line while idle, and
+a redraw is output. OMP and Hermes sessions keep the screen rule: a minute
+read at the prompt without a break. clash logs once when a finished session
+is kept up by a background job.
+
+The sessions a keeper starts follow the same rule: once one's job is done and
+nothing runs in it any more, it is stashed too. Its row under the keeper, its
+result and the run it reported stay; **Open** resumes it. A session held on
+an approval is never stashed: it waits for you.
 
 A compaction is not a start: when Claude Code compacts an idle session
 (`idleCompaction`), its `SessionStart` leaves the session's status as it was,
@@ -1430,7 +1444,8 @@ the wake itself did not fire.
   Its next call resumes the same conversation. The sessions it started are
   stashed the same way once their job is done; **Open** resumes one.
 - *It never sleeps*: a terminal is open on it, a call or a follow-up is
-  waiting, or `keepers.sleep_after` is 0.
+  waiting, something it started still runs in the background (clash.log
+  says which), or `keepers.sleep_after` is 0.
 
 **Where is its session?** Never under UNASSIGNED: **Open session** on its
 page or its row's menu, and in the *Keepers* workspace

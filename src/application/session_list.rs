@@ -917,6 +917,11 @@ fn overlay_daemon_sessions(
         }
 
         let is_running = !matches!(status, SessionStatus::Stashed);
+        let spawned_at = if info.is_alive {
+            info.created_at as i64 * 1000
+        } else {
+            0
+        };
 
         // Try to match by ID first
         let matched_by_id = sessions.iter().position(|s| s.id == info.session_id);
@@ -930,6 +935,7 @@ fn overlay_daemon_sessions(
             if existing.name.is_none() && info.name.is_some() {
                 existing.name = info.name.clone();
             }
+            existing.spawned_at = spawned_at;
             claimed_indices.insert(idx);
         } else if info.name.is_some() && !info.cwd.is_empty() {
             // Don't re-add intentionally killed or dead sessions
@@ -955,6 +961,7 @@ fn overlay_daemon_sessions(
                     existing.is_running = is_running;
                 }
                 existing.name = info.name.clone();
+                existing.spawned_at = spawned_at;
                 claimed_indices.insert(idx);
             } else {
                 // Daemon-only session — create from daemon info, enriched with disk data
@@ -1421,6 +1428,11 @@ fn session_from_daemon_info(
         status,
         name,
         cwd,
+        spawned_at: if info.is_alive {
+            info.created_at as i64 * 1000
+        } else {
+            0
+        },
         ..Default::default()
     }
 }
