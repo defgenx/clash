@@ -24472,11 +24472,13 @@ function resDiskPaintFoot(res, m) {
 function resAutomateButton() {
   const k = (state.keeperViews || []).find((v) => v.keeper && v.keeper.mayClean);
   if (k) {
-    const b = resButton(`◉ ${k.keeper.name}`, () => {
+    // Named as the schedule it is, not the keeper's name: "Release disk
+    // space" alone reads as the Free button.
+    const b = resIconButton(svgIcon("clock", 13), `On a schedule: ${k.keeper.name}`, () => {
       if (resOpen) resClose(resOpen);
       openKeeperTab(k.keeper.id);
     }, "res-foot-left");
-    b.title = "This keeper frees disk space on its schedule";
+    b.title = `Opens the ${k.keeper.name} keeper, which frees disk space on its schedule. To free now, tick places and press Free.`;
     return b;
   }
   const b = resButton("Free this every week…", () => {
@@ -24664,7 +24666,7 @@ async function resFreeDisk() {
 
 function resFreeBackground() {
   if (resOpen) resClose(resOpen);
-  flashToast("Freeing goes on in the background — the ◷ on the topbar shows it.");
+  flashToast("Freeing goes on in the background — the spinning “free” badge on the topbar shows it; click it to come back.");
 }
 
 /// The workspace folder, asked once and saved, as "Clean up worktrees…" does.

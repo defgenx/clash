@@ -848,7 +848,8 @@ it reports what it freed and what it could not, and measures again. With no
 workspace folder set, the tab asks for one.
 
 The footer's left button is about doing this on a schedule. With a keeper that
-may clean (`mayClean`) it opens that keeper. Otherwise it is *Free this every
+may clean (`mayClean`) it reads *On a schedule: <keeper>* and opens that
+keeper; it frees nothing itself. Otherwise it is *Free this every
 week…*, which opens the keeper editor on the *Release disk space* preset (with
 keepers off, it opens that setting first).
 
