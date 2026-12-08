@@ -794,9 +794,19 @@ written, the proposal removed; **Decline** removes it. The TUI lists
 proposals after the keepers (state *proposed*) and shows one read-only on
 `Enter`; creating stays in the desktop app, like the editor.
 
+A session can also ask for an **existing team preset to be started**:
+`clash team request <id> <what the lead is asked…> [--cwd <dir>] [--why
+<line>]` files a proposal of kind `start` (`application::proposals::
+start_draft`: the preset id, an absolute folder — this directory by default —
+and the text, at most 16 KB; the CLI refuses a preset that does not exist).
+It waits like the others, worded *Asks to start a team* in the inbox and
+*Start…* in the TEAMS section, and opens the ordinary start dialog filled in
+from it under the same banner; starting the team removes it.
+
 Why only a proposal: a session that could create a keeper could give itself a
 schedule, an autonomy level, the right to start sessions or a webhook — and
-spend your usage on it — with nobody having looked.
+spend your usage on it — with nobody having looked. A team start is the same
+for sessions: one lead plus a session per role, so you start it.
 
 ## From outside
 

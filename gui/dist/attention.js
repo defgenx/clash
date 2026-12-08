@@ -196,17 +196,18 @@
     }
     // A keeper or team a session proposed: nothing runs until you create it.
     for (const p of proposals || []) {
-      const name = (p.keeper && p.keeper.name) || (p.team && p.team.name) || "?";
+      const start = p.kind === "start" && p.start;
+      const name = start ? start.preset : (p.keeper && p.keeper.name) || (p.team && p.team.name) || "?";
       rows.push({
         key: `proposal:${p.id}`,
         kind: "proposal",
         proposalId: p.id,
-        title: `Proposed ${p.kind === "team" ? "team" : "keeper"}: ${name}`,
+        title: start ? `Asks to start a team: ${name}` : `Proposed ${p.kind === "team" ? "team" : "keeper"}: ${name}`,
         context: `by ${p.by || "you"}`,
         status: "proposal",
         band: BAND.suggestions,
         bands: [BAND.suggestions],
-        reasons: ["review it — nothing runs until you create it"],
+        reasons: [start ? "start it — nothing runs until you click" : "review it — nothing runs until you create it"],
         since: p.at || 0,
         unread: false,
       });

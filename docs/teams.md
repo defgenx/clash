@@ -275,6 +275,7 @@ included.
 | `clash team install <id> [--keep \| --overwrite]` / `uninstall <id>` | renders / removes the role files (manifest rules above); an install that meets an edited file writes nothing and lists it unless told which |
 | `clash team adopt <dir>` | saves a preset adopted from `<dir>/.claude/agents/*.md` (refuses an id that exists) |
 | `clash team propose <draft.json \| ->` | proposes a preset (`team.json`'s fields + `why`) for you to review and create in the desktop app — the `clash-automate` skill's way in ([keepers.md → Proposed by a session](keepers.md#proposed-by-a-session)) |
+| `clash team request <id> <text…> [--cwd <dir>] [--why <line>]` | from a session: asks you to start the preset's team, its lead asked `<text>` — a proposal you start from the desktop app ([keepers.md → Proposed by a session](keepers.md#proposed-by-a-session)) |
 | `clash team start <id> [--prompt <prompt-id>] [--cwd <dir>]` | starts the lead in this terminal with teams on |
 
 `clash team gate <id>` is the hidden `TaskCompleted` hook command above.

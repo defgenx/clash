@@ -10134,8 +10134,9 @@ async function startAssistedKeeper(want) {
 
 // ── Proposed keepers and teams ──
 // A session proposes one with `clash keeper propose` / `clash team propose`
-// (the clash-automate skill); it waits in <clash data>/proposals until you
-// create it from its editor, pre-filled, or decline it. Nothing runs before.
+// (the clash-automate skill), or asks for a team run with `clash team
+// request`; it waits in <clash data>/proposals until you create (or start) it
+// from its editor, pre-filled, or decline it. Nothing runs before.
 // docs/keepers.md → Proposed by a session.
 
 function proposalsOf(kind) {
@@ -10143,6 +10144,10 @@ function proposalsOf(kind) {
 }
 
 function proposalName(p) {
+  if (p.start) {
+    const preset = (state.teamPresets || []).find((x) => x.id === p.start.preset);
+    return `${(preset && preset.name) || p.start.preset} team`;
+  }
   return (p.keeper && p.keeper.name) || (p.team && p.team.name) || "?";
 }
 
@@ -10154,15 +10159,14 @@ async function reviewProposal(id) {
     if (!state.teamPresets) await loadTeams();
     return editTeamFlow(p.team, { isNew: true, proposal: p });
   }
+  if (p.kind === "start") return startTeamFlow(p.start.preset, { cwd: p.start.cwd, text: p.start.text, proposal: p });
   return editKeeperFlow({ keeper: { ...p.keeper, id: "" } }, { proposal: p });
 }
 
 async function declineProposal(p) {
-  const ok = await uiConfirm(
-    `Decline the proposed ${p.kind} “${proposalName(p)}”? It is removed; ${p.by || "the session"} is not told.`,
-    "Decline"
-  );
-  if (!ok) return;
+  const what = p.kind === "start" ? `request to start the ${proposalName(p)}` : `proposed ${p.kind} “${proposalName(p)}”`;
+  const ok = await uiConfirm(`Decline the ${what}? It is removed; ${p.by || "the session"} is not told.`, "Decline");
+  if (!ok) return false;
   try {
     await invoke("remove_proposal", { id: p.id });
   } catch (e) {
@@ -10170,6 +10174,7 @@ async function declineProposal(p) {
   }
   await syncKeepersView();
   flashToast(`Declined ${proposalName(p)}`);
+  return true;
 }
 
 /// After the editor created it: the charter it proposed, then the proposal
@@ -10188,19 +10193,25 @@ async function proposalCreated(p, saved, charter) {
 function appendProposalRows(out, kind) {
   for (const p of proposalsOf(kind)) {
     const row = keeperEl("div", "keeper-side-row proposal-row");
-    row.title = `Proposed by ${p.by || "you"}${p.why ? ` — ${p.why}` : ""}\nClick to review it; nothing runs until you create it`;
+    const start = p.kind === "start";
+    row.title = `${start ? "Asked" : "Proposed"} by ${p.by || "you"}${p.why ? ` — ${p.why}` : ""}\n${
+      start ? "Click to start it; nothing runs until you do" : "Click to review it; nothing runs until you create it"
+    }`;
     const mark = keeperEl("span", "proposal-mark");
     mark.innerHTML = svgIcon("bulb", 12);
     row.appendChild(mark);
     const text = keeperEl("span", "keeper-side-text");
-    text.append(keeperEl("span", "keeper-side-name", proposalName(p)), keeperEl("span", "keeper-side-sub", `proposed by ${p.by || "you"} · ${agoWords(p.at)}`));
+    text.append(
+      keeperEl("span", "keeper-side-name", proposalName(p)),
+      keeperEl("span", "keeper-side-sub", `${start ? "asked" : "proposed"} by ${p.by || "you"} · ${agoWords(p.at)}`)
+    );
     row.appendChild(text);
-    row.appendChild(keeperEl("span", "proposal-chip", "Review"));
+    row.appendChild(keeperEl("span", "proposal-chip", start ? "Start…" : "Review"));
     row.onclick = () => reviewProposal(p.id);
     row.oncontextmenu = (e) => {
       e.preventDefault();
       showContextMenu(e.clientX, e.clientY, [
-        { label: "Review…", icon: "pencil", action: () => reviewProposal(p.id) },
+        { label: start ? "Start…" : "Review…", icon: start ? "users" : "pencil", action: () => reviewProposal(p.id) },
         null,
         { label: "Decline…", icon: "x", danger: true, action: () => declineProposal(p) },
       ]);
@@ -10225,7 +10236,15 @@ function proposalBanner(p, onDecline) {
   box.appendChild(head);
   if (p.why) box.appendChild(keeperEl("p", "proposal-why", p.why));
   for (const n of p.notes || []) box.appendChild(keeperEl("p", "proposal-note", n));
-  box.appendChild(keeperEl("p", "hint", "Nothing exists yet. Check every field — it runs as you leave it — then create it."));
+  box.appendChild(
+    keeperEl(
+      "p",
+      "hint",
+      p.kind === "start"
+        ? "Nothing has started. Check the folder and what the lead is asked, then start it."
+        : "Nothing exists yet. Check every field — it runs as you leave it — then create it."
+    )
+  );
   return box;
 }
 
@@ -12247,16 +12266,18 @@ function renderTeamsSidebar() {
   if (!state.teamsOpen || !teamsOn()) return;
   const out = $("teams-list");
   const rings = m.running.map((r) => statusClass(state.sessions.find((s) => s.id === r.id) || {}));
-  const sig = JSON.stringify([m, rings, state.activeTab, !!state.teamPresets, proposalsOf("team")]);
+  const asked = [...proposalsOf("team"), ...proposalsOf("start")];
+  const sig = JSON.stringify([m, rings, state.activeTab, !!state.teamPresets, asked]);
   if (out._sig === sig) return;
   out._sig = sig;
   out.replaceChildren();
   appendProposalRows(out, "team");
+  appendProposalRows(out, "start");
   if (!state.teamPresets) {
     out.appendChild(keeperEl("p", "teams-side-empty", "Loading presets…"));
     return;
   }
-  if (m.empty && !proposalsOf("team").length) {
+  if (m.empty && !asked.length) {
     const empty = keeperEl("div", "teams-side-empty");
     empty.appendChild(
       keeperEl("p", "", "A team is one lead session that starts teammates and hands them tasks. Start from a template — every part of it can be changed.")
@@ -12974,7 +12995,9 @@ function editTeamFlow(source, opts = {}) {
 // ── Starting a team ──
 
 /// The start dialog: which preset, what the lead is asked, where it works.
-async function startTeamFlow(presetId) {
+/// `cwd`/`text` seed the dialog (the new-session dialog, a session's
+/// request); `proposal` is the request it answers, removed once started.
+async function startTeamFlow(presetId, { cwd: seedCwd = "", text: seedText = "", proposal = null } = {}) {
   if (!teamsOn()) return openSettings("teams.enabled");
   if (!state.teamPresets) await loadTeams();
   const rows = teamPresetList();
@@ -12986,22 +13009,28 @@ async function startTeamFlow(presetId) {
   const home = ws();
   let pick = rows.find((r) => r.preset.id === presetId) || rows[0];
   let promptId = "";
-  let edited = false;
+  let edited = !!seedText;
   const d = keeperDialog("Start team", false);
   d.box.classList.add("team-start");
   d.save.textContent = "Start team";
+  if (proposal)
+    d.body.appendChild(
+      proposalBanner(proposal, async () => {
+        if (await declineProposal(proposal)) d.close();
+      })
+    );
   const what = keeperSection(d.body, "The team", "");
   const sel = keeperField(what, "Preset", teamSelect(rows.map((r) => ({ value: r.preset.id, label: r.preset.name || r.preset.id })), pick.preset.id));
   const roster = keeperEl("div", "team-start-roster");
   what.appendChild(roster);
   const ask = keeperSection(d.body, "What the lead is asked", "edit it freely; clash adds the line naming each role");
   const promptSlot = keeperEl("div");
-  const text = teamInput("", "", { multiline: true, rows: 6, spell: true });
+  const text = teamInput(seedText, "", { multiline: true, rows: 6, spell: true });
   text.oninput = () => (edited = true);
   ask.append(promptSlot, text);
   const where = keeperSection(d.body, "Where the lead works", "");
   const cwdRow = keeperEl("div", "input-with-btn");
-  const cwd = teamInput("", "/path/to/the/repository");
+  const cwd = teamInput(seedCwd, "/path/to/the/repository");
   const browse = keeperEl("button", "icon-btn");
   browse.type = "button";
   browse.title = "Choose a folder";
@@ -13063,6 +13092,7 @@ async function startTeamFlow(presetId) {
       try {
         const { sessionId } = await invoke("team_start", args);
         d.close();
+        if (proposal) await proposalCreated(proposal, {}, "");
         await refreshSessions();
         openSession(sessionId, undefined, { home });
       } catch (e) {
@@ -24562,8 +24592,31 @@ function showNewSessionModal() {
     state.homeDir ||
     "";
   if ($("ns-cwd").value) loadPresetsForCwd();
-  syncAgentPicker();
+  syncAgentPicker().then(syncNsTeam);
+  $("ns-team").value = "";
+  syncNsTeam();
   setTimeout(() => $("ns-cwd").focus(), 0);
+}
+
+/// The dialog's "Run as" row: one session, or a team preset's lead (Claude
+/// Code, teams on). A team hands over to the team start dialog.
+async function syncNsTeam() {
+  if (teamsOn() && !state.teamPresets) await loadTeams();
+  const sel = $("ns-team");
+  const presets = teamsOn() ? state.teamPresets || [] : [];
+  const keep = sel.value;
+  sel.replaceChildren(new Option("One session", ""));
+  for (const p of presets) {
+    const n = (p.roles || []).length;
+    sel.appendChild(new Option(`The ${p.name || p.id} team · ${n} role${n === 1 ? "" : "s"}`, p.id));
+  }
+  sel.value = presets.some((p) => p.id === keep) ? keep : "";
+  $("ns-team-wrap").classList.toggle("hidden", !presets.length || selectedAgent() !== "claude");
+  if (selectedAgent() !== "claude") sel.value = "";
+  const team = !!sel.value;
+  $("ns-name").closest("label").classList.toggle("hidden", team);
+  $("ns-worktree").closest("label").classList.toggle("hidden", team);
+  $("ns-create").textContent = team ? "Next: the team…" : "Create";
 }
 
 /// Pre-select the configured default agent on every open — the choice is
@@ -24687,6 +24740,12 @@ function selectedPreset() {
 }
 
 async function createSession() {
+  const team = $("ns-team-wrap").classList.contains("hidden") ? "" : $("ns-team").value;
+  if (team) {
+    const dir = $("ns-cwd").value.trim();
+    hideNewSessionModal();
+    return startTeamFlow(team, { cwd: dir });
+  }
   const name = $("ns-name").value;
   let cwd = $("ns-cwd").value.trim();
   const preset = selectedPreset();
@@ -24905,6 +24964,8 @@ $("new-session-modal").addEventListener("keydown", (e) => {
   }
 });
 $("ns-cwd").addEventListener("blur", loadPresetsForCwd);
+$("ns-team").addEventListener("change", syncNsTeam);
+for (const r of document.querySelectorAll('input[name="ns-agent"]')) r.addEventListener("change", syncNsTeam);
 $("ns-preset").addEventListener("change", () => {
   const p = selectedPreset();
   if (p && !$("ns-name").value) $("ns-name").value = p.name;

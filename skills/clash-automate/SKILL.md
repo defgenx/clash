@@ -21,6 +21,7 @@ never say a keeper or team exists because you proposed it.
 |---|---|
 | a job that **comes back** — on a schedule, when CI fails, when an agent hands an item back, when someone asks on GitHub, a tracker or Slack | a **keeper** |
 | **several agents at once on one piece of work**, each owning different files, talking to each other (a feature across backend and frontend, a review from three angles, competing debugging hypotheses) | a **team** preset |
+| an **existing** team preset to take on this piece of work now | a **team start** (`clash team request`, below) |
 | one piece of work with a plan and a review | neither: a clash workflow item |
 | the same instructions every time, run by whoever does the work | neither: a skill, or a line in CLAUDE.md |
 | something to do once, now | neither: do it |
@@ -89,8 +90,10 @@ Keep it short enough to read in a minute; a long charter is skimmed.
 - **Two to five roles**, each with a one-line `description`, `instructions`,
   and what it `owns` (globs or prose): two teammates editing one file
   overwrite each other.
-- **Where its role files go**: `scope: "project"` with an absolute `project`
-  folder (`.claude/agents/` there), or `"user"` (every project).
+- **Where its role files go**: `"user"` (every project — the default worth
+  proposing, since one preset then serves every repository and a workflow
+  round in any of them), or `scope: "project"` with an absolute `project`
+  folder (`.claude/agents/` there) for roles that only make sense in one.
 - **Prompts** the lead is started with (`prompts`: `id`, `label`, `text`) —
   one per kind of job the team does.
 - Optional per role: `model`, `effort`, `color` (one of red, blue, green,
@@ -119,6 +122,24 @@ proposals wait at once.
 Then tell the human, in a line or two: what you proposed, that it waits in
 the clash desktop app (inbox, and the KEEPERS or TEAMS section) for them to
 review and create, and anything clash noted. Do not repeat the whole draft.
+
+### Asking for a team start
+
+When a preset already exists for the work (`"${CLASH_BIN:-clash}" team list`)
+and the human wants that team on it, ask clash to start it — never run
+`clash team start` from this session, which would start the lead inside your
+own shell:
+
+```sh
+"${CLASH_BIN:-clash}" team request review-panel --why "a 2,000-line PR" \
+  Review https://github.com/o/r/pull/12 with the clash-pr-review skill.
+```
+
+The rest of the line is what the lead is asked; `--cwd` names the folder the
+lead works in (default: this one). The request waits in the desktop app —
+the inbox and the TEAMS section — where the human opens the start dialog
+filled in from it, checks it and starts the team; nothing starts before.
+Asking again for the same preset from this session replaces the request.
 
 ### Keeper draft
 

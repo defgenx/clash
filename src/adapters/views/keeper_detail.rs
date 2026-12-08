@@ -51,9 +51,17 @@ fn proposal_sections(p: &Proposal) -> Vec<Section> {
     }
     s = s.row(
         "Create it",
-        "in the clash desktop app: its inbox, or the KEEPERS / TEAMS section",
+        if p.kind == "start" {
+            "in the clash desktop app: its inbox, or the TEAMS section"
+        } else {
+            "in the clash desktop app: its inbox, or the KEEPERS / TEAMS section"
+        },
     );
-    let mut what = Section::new(if p.kind == "team" { "Team" } else { "Keeper" });
+    let mut what = Section::new(match p.kind.as_str() {
+        "team" => "Team",
+        "start" => "Team start",
+        _ => "Keeper",
+    });
     if let Some(k) = &p.keeper {
         what = what
             .row("Works in", &k.cwd)
@@ -67,6 +75,12 @@ fn proposal_sections(p: &Proposal) -> Vec<Section> {
         for r in &t.roles {
             what = what.row(&r.name, &r.description);
         }
+    }
+    if let Some(t) = &p.start {
+        what = what
+            .row("Preset", &t.preset)
+            .row("Works in", &t.cwd)
+            .row("Asks", &t.text);
     }
     let mut charter = Section::new("Charter");
     for line in p.charter.lines().filter(|l| !l.trim().is_empty()).take(40) {

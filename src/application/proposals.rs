@@ -19,8 +19,9 @@ pub const MAX_PENDING: usize = 12;
 pub const MAX_CHARTER: usize = 20_000;
 const MAX_WHY: usize = 600;
 
-/// One proposal: what was asked for, by whom, and why. `kind` is `keeper` or
-/// `team`; the matching draft is set.
+/// One proposal: what was asked for, by whom, and why. `kind` is `keeper`,
+/// `team` (a preset) or `start` (a run of an existing preset); the matching
+/// draft is set.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct Proposal {
@@ -36,16 +37,31 @@ pub struct Proposal {
     /// The keeper's charter, written when it is created.
     pub charter: String,
     pub team: Option<TeamPreset>,
+    pub start: Option<TeamStart>,
     /// What clash changed in the draft, in words.
     pub notes: Vec<String>,
 }
 
+/// A team a session asks to have started (`clash team request`): which
+/// preset, where, and what its lead is asked.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct TeamStart {
+    pub preset: String,
+    pub cwd: String,
+    pub text: String,
+}
+
+/// The longest request a team start carries — a preset prompt's limit.
+pub const MAX_START_TEXT: usize = 16 * 1024;
+
 impl Proposal {
     /// The name it would have.
     pub fn name(&self) -> &str {
-        match (&self.keeper, &self.team) {
-            (Some(k), _) => &k.name,
-            (_, Some(t)) => &t.name,
+        match (&self.keeper, &self.team, &self.start) {
+            (Some(k), _, _) => &k.name,
+            (_, Some(t), _) => &t.name,
+            (_, _, Some(s)) => &s.preset,
             _ => "",
         }
     }
@@ -131,6 +147,39 @@ pub fn team_draft(json: &str) -> Result<Proposal, String> {
     })
 }
 
+/// A request to start the `preset` team in `cwd` (absolute), its lead asked
+/// `text`.
+pub fn start_draft(preset: &str, cwd: &str, text: &str, why: &str) -> Result<Proposal, String> {
+    let preset = preset.trim().to_ascii_lowercase();
+    if !teams::valid_id(&preset) {
+        return Err(format!("{preset:?} is not a team preset id"));
+    }
+    let cwd = cwd.trim();
+    if !cwd.starts_with('/') {
+        return Err("the folder must be an absolute path".into());
+    }
+    let text = text.trim();
+    if text.is_empty() {
+        return Err("say what the team should do".into());
+    }
+    if text.len() > MAX_START_TEXT {
+        return Err(format!(
+            "the request is longer than {} KB",
+            MAX_START_TEXT / 1024
+        ));
+    }
+    Ok(Proposal {
+        kind: "start".into(),
+        why: clip(why, MAX_WHY),
+        start: Some(TeamStart {
+            preset,
+            cwd: cwd.to_string(),
+            text: text.to_string(),
+        }),
+        ..Default::default()
+    })
+}
+
 /// Where a new proposal goes among those waiting: replacing the one of the
 /// same kind and name the same proposer filed (a session revising its own
 /// draft), else added — unless [`MAX_PENDING`] are waiting already.
@@ -177,10 +226,10 @@ pub fn keeper_row(p: &Proposal) -> keeper::KeeperRow {
             .keeper
             .as_ref()
             .map_or_else(|| "claude".into(), |k| k.agent.clone()),
-        wakes: if p.kind == "team" {
-            "a team preset".into()
-        } else {
-            wakes
+        wakes: match p.kind.as_str() {
+            "team" => "a team preset".into(),
+            "start" => "a team start".into(),
+            _ => wakes,
         },
         calls_today: 0,
         daily_limit: None,
@@ -207,6 +256,23 @@ fn clip(s: &str, max: usize) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_team_start_names_an_existing_shape_and_says_what_to_do() {
+        let p = start_draft(" Review-Panel ", "/w/repo", "  Review PR 12. ", "you asked").unwrap();
+        assert_eq!(p.kind, "start");
+        assert_eq!(p.name(), "review-panel");
+        let s = p.start.as_ref().unwrap();
+        assert_eq!(
+            (s.cwd.as_str(), s.text.as_str()),
+            ("/w/repo", "Review PR 12.")
+        );
+        assert!(start_draft("../x", "/w", "go", "").is_err());
+        assert!(start_draft("crew", "repo", "go", "").is_err());
+        assert!(start_draft("crew", "/w", "  ", "").is_err());
+        assert!(start_draft("crew", "/w", &"x".repeat(MAX_START_TEXT + 1), "").is_err());
+        assert_eq!(keeper_row(&p).wakes, "a team start");
+    }
 
     const KEEPER: &str = r##"{
         "name": "Review requests",

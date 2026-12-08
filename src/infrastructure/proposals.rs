@@ -1,5 +1,5 @@
 //! Where proposals wait: `<clash data>/proposals/<id>.json`, one file each,
-//! written by `clash keeper propose` / `clash team propose` and removed when
+//! written by `clash keeper propose` / `clash team propose|request` and removed when
 //! the desktop app creates or declines them. Rules: `application::proposals`.
 
 use crate::application::proposals::{self as rules, Proposal};
@@ -20,7 +20,9 @@ pub fn list(root: &Path) -> Vec<Proposal> {
         .filter(|e| e.path().extension().is_some_and(|x| x == "json"))
         .filter_map(|e| std::fs::read_to_string(e.path()).ok())
         .filter_map(|t| serde_json::from_str::<Proposal>(&t).ok())
-        .filter(|p| valid_id(&p.id) && (p.keeper.is_some() || p.team.is_some()))
+        .filter(|p| {
+            valid_id(&p.id) && (p.keeper.is_some() || p.team.is_some() || p.start.is_some())
+        })
         .collect();
     out.sort_by_key(|p| p.at);
     out

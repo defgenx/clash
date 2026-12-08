@@ -119,6 +119,20 @@ enum TeamCmd {
     /// Propose a preset from a JSON draft (`-` reads stdin); it is created
     /// only when you save it from the desktop app (docs/teams.md)
     Propose { file: std::path::PathBuf },
+    /// Ask the desktop app to start a preset's team: it waits in the inbox
+    /// until you start it there (docs/teams.md)
+    Request {
+        id: String,
+        /// What the team should do
+        #[arg(required = true, trailing_var_arg = true)]
+        text: Vec<String>,
+        /// Where the lead works (default: this directory)
+        #[arg(long)]
+        cwd: Option<std::path::PathBuf>,
+        /// Why a team, in a line
+        #[arg(long, default_value = "")]
+        why: String,
+    },
     /// Start the lead in this terminal, with agent teams on
     Start {
         id: String,
@@ -564,10 +578,15 @@ fn propose(
     } else {
         std::fs::read_to_string(file)?
     };
-    let mut p = parse(&text).unwrap_or_else(|e| {
+    let p = parse(&text).unwrap_or_else(|e| {
         eprintln!("Not proposed: {e}");
         std::process::exit(1);
     });
+    file_proposal(p)
+}
+
+/// File a proposal under its proposer (this session, its keeper, or you).
+fn file_proposal(mut p: application::proposals::Proposal) -> Result<()> {
     let env = |k: &str| std::env::var(k).unwrap_or_default();
     let (sid, by) = infrastructure::keeper_driver::proposer(
         &infrastructure::keepers::root(),
@@ -582,12 +601,19 @@ fn propose(
         eprintln!("Not proposed: {e}");
         std::process::exit(1);
     });
-    println!(
-        "Proposed {} \"{}\". Nothing runs until you review and create it in the clash desktop app (it shows in the inbox and the {} section).",
-        p.kind,
-        p.name(),
-        if p.kind == "team" { "TEAMS" } else { "KEEPERS" }
-    );
+    if p.kind == "start" {
+        println!(
+            "Asked to start the {} team. Nothing runs until you start it from the clash desktop app (it shows in the inbox and the TEAMS section).",
+            p.name()
+        );
+    } else {
+        println!(
+            "Proposed {} \"{}\". Nothing runs until you review and create it in the clash desktop app (it shows in the inbox and the {} section).",
+            p.kind,
+            p.name(),
+            if p.kind == "team" { "TEAMS" } else { "KEEPERS" }
+        );
+    }
     for n in &p.notes {
         println!("  note: {n}");
     }
@@ -775,6 +801,26 @@ fn run_team(action: TeamCmd) -> Result<()> {
             r.kept.iter().for_each(|f| println!("kept    {f} (edited)"));
         }
         TeamCmd::Propose { file } => propose(&file, application::proposals::team_draft)?,
+        TeamCmd::Request { id, text, cwd, why } => {
+            if store::load(&root, &id.trim().to_ascii_lowercase()).is_none() {
+                fail(format!(
+                    "no team preset {id} — `clash team list` shows them"
+                ));
+            }
+            let dir = match cwd {
+                Some(d) => d,
+                None => std::env::current_dir()?,
+            };
+            let dir = std::fs::canonicalize(&dir).unwrap_or(dir);
+            let p = application::proposals::start_draft(
+                &id,
+                &dir.to_string_lossy(),
+                &text.join(" "),
+                &why,
+            )
+            .unwrap_or_else(|e| fail(e));
+            file_proposal(p)?;
+        }
         TeamCmd::Adopt { project } => {
             let project = std::fs::canonicalize(&project).unwrap_or(project);
             let a = store::adopt(&project).unwrap_or_else(|e| fail(e));
@@ -974,5 +1020,37 @@ async fn run_update() -> Result<()> {
             println!("{}", msg);
             Ok(())
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_team_request_takes_the_rest_of_the_line_as_its_text() {
+        let a = Args::try_parse_from([
+            "clash",
+            "team",
+            "request",
+            "--cwd",
+            "/w",
+            "review-panel",
+            "Review",
+            "PR",
+            "12",
+        ])
+        .unwrap();
+        let Some(Cmd::Team {
+            action: TeamCmd::Request { id, text, cwd, why },
+        }) = a.command
+        else {
+            panic!("{:?}", a.command)
+        };
+        assert_eq!(id, "review-panel");
+        assert_eq!(text.join(" "), "Review PR 12");
+        assert_eq!(cwd.as_deref(), Some(std::path::Path::new("/w")));
+        assert!(why.is_empty());
+        assert!(Args::try_parse_from(["clash", "team", "request", "review-panel"]).is_err());
     }
 }
