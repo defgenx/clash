@@ -1,0 +1,609 @@
+// Pure model of the Conversation tab's composer — talking to a session from
+// its 🗨 tab: the slash palette, @ file mentions, prompt history, what Enter
+// does, which send mode the button offers, the question card, the pending
+// bubbles that stand in until the transcript has a prompt, and the status
+// strip. No DOM and no IO: app.js (*Conversation view* section) renders it,
+// gui/tests/composer.test.js exercises it. Behaviour: docs/gui.md →
+// *Conversation and subagents*.
+(function () {
+  const words = () => (typeof module !== "undefined" && module.exports ? require("./status-info.js") : window);
+
+  /// The tab's clock: one tick a second repaints the live line and decides
+  /// whether the transcript is due (`pollDue`).
+  const CONV_TICK_MS = 1000;
+  /// The transcript is read this often while the session works or a prompt
+  /// awaits its turn, and this often otherwise.
+  const POLL_FAST_MS = 1000;
+  const POLL_IDLE_MS = 2500;
+  /// How long the screen's old question is ignored after it was answered.
+  const ANSWER_SETTLE_MS = 3000;
+  /// A sent prompt the transcript does not show yet is marked late after this
+  /// long and dropped after the second figure (a slash command may never
+  /// become a turn).
+  const PENDING_LATE_MS = 30000;
+  const PENDING_DROP_MS = 120000;
+  /// A turn under way whose last line is older than this is not trusted.
+  const MID_TURN_MS = 60000;
+  const HISTORY_MAX = 100;
+  const PALETTE_MAX = 40;
+  const MENTION_LIMIT = 8;
+
+  // ── Tokens at the caret ────────────────────────────────────────
+
+  /// The token the caret sits in that a palette completes: a slash command
+  /// (only at the very start of the message) or an `@` file mention (after
+  /// whitespace or at the start). `from`/`to` bound what a completion
+  /// replaces, the whole word even when the caret is inside it.
+  function activeToken(text, caret) {
+    const t = String(text || "");
+    const c = Math.max(0, Math.min(caret == null ? t.length : caret, t.length));
+    const before = t.slice(0, c);
+    const tail = (t.slice(c).match(/^[^\s]*/) || [""])[0];
+    if (/^\/[^\s]*$/.test(before)) return { kind: "slash", query: before.slice(1), from: 0, to: c + tail.length };
+    const at = before.lastIndexOf("@");
+    if (at >= 0) {
+      const between = before.slice(at + 1);
+      const prev = at === 0 ? "" : before[at - 1];
+      if (!/\s/.test(between) && (at === 0 || /\s/.test(prev))) return { kind: "mention", query: between, from: at, to: c + tail.length };
+    }
+    return null;
+  }
+
+  /// What a completion types for a file: `@path ` (quoted when the path has
+  /// whitespace in it).
+  function atMention(rel) {
+    const p = String(rel || "");
+    return /\s/.test(p) ? `@"${p}"` : `@${p}`;
+  }
+
+  /// `text` with `token` replaced by `insert` and one space after it (none
+  /// when whitespace follows already); the caret goes after.
+  function applyCompletion(text, token, insert) {
+    const t = String(text || "");
+    const rest = t.slice(token.to);
+    const gap = /^\s/.test(rest) ? "" : " ";
+    const out = t.slice(0, token.from) + insert + gap + rest;
+    return { text: out, caret: token.from + insert.length + 1 };
+  }
+
+  /// `text` with `insert` typed at the caret, a space before it when the
+  /// character before is not whitespace; the caret goes after, and a space
+  /// follows so the next word does not stick to a path.
+  function insertAtCaret(text, caret, insert) {
+    const t = String(text || "");
+    const c = Math.max(0, Math.min(caret == null ? t.length : caret, t.length));
+    const lead = c > 0 && !/\s/.test(t[c - 1]) ? " " : "";
+    const rest = t.slice(c);
+    const tail = /^\s/.test(rest) ? "" : " ";
+    const out = t.slice(0, c) + lead + insert + tail + rest;
+    return { text: out, caret: c + lead.length + insert.length + 1 };
+  }
+
+  // ── The slash palette ──────────────────────────────────────────
+
+  const bare = (name) => String(name || "").replace(/^\//, "");
+
+  /// How well `name` fits `query` — lower is better, `null` for no fit: exact,
+  /// prefix, a prefix after `:`/`-`/`_`, any substring, then the query's
+  /// letters in order.
+  function commandScore(name, query) {
+    const n = bare(name).toLowerCase();
+    const q = bare(query).toLowerCase();
+    if (!q) return 5;
+    if (n === q) return 0;
+    if (n.startsWith(q)) return 1;
+    if (n.split(/[:_-]/).some((w, i) => i > 0 && w.startsWith(q))) return 2;
+    if (n.includes(q)) return 3;
+    let at = 0;
+    for (const ch of q) {
+      at = n.indexOf(ch, at);
+      if (at < 0) return null;
+      at++;
+    }
+    return 4;
+  }
+
+  /// The commands a palette lists for `query`: best fit first, then the shorter
+  /// name, then the name. With no query, every command by name.
+  function rankCommands(list, query, limit = PALETTE_MAX) {
+    const q = bare(query);
+    const rows = [];
+    for (const c of list || []) {
+      if (!c || !c.name) continue;
+      let score = commandScore(c.name, q);
+      if (score === null && q && String(c.description || "").toLowerCase().includes(q.toLowerCase())) score = 6;
+      if (score === null) continue;
+      rows.push({ name: bare(c.name), description: c.description || "", source: c.source || "", score });
+    }
+    rows.sort((a, b) => a.score - b.score || a.name.length - b.name.length || a.name.localeCompare(b.name));
+    return rows.slice(0, limit);
+  }
+
+  /// The next active row of a palette of `n` rows, wrapping.
+  function paletteMove(active, n, dir) {
+    if (n <= 0) return 0;
+    return (((active || 0) + dir) % n + n) % n;
+  }
+
+  /// A file match as the palette shows it: its name and its folder.
+  function fileRow(rel) {
+    const p = String(rel || "");
+    const slash = p.lastIndexOf("/");
+    return { rel: p, name: slash < 0 ? p : p.slice(slash + 1), dir: slash < 0 ? "" : p.slice(0, slash) };
+  }
+
+  // ── Prompt history ─────────────────────────────────────────────
+
+  /// `items` plus `text` (newest last): blanks are not kept, a repeat of the
+  /// newest is not kept twice, and the list is capped.
+  function pushHistory(items, text) {
+    const t = String(text || "").replace(/\s+$/, "");
+    const list = (items || []).slice();
+    if (!t.trim()) return list;
+    if (list[list.length - 1] !== t) list.push(t);
+    return list.slice(-HISTORY_MAX);
+  }
+
+  /// One step through the history. `state`: `{ items, index, stash }` (index
+  /// -1 = the draft being typed, kept in `stash` while browsing). ↑ (`dir`
+  /// -1) goes to older prompts from the first line; ↓ goes back toward the
+  /// draft from the last line. `null` when the key should do what it does
+  /// anyway (move the caret).
+  function historyStep(state, dir, text, caret) {
+    const items = (state && state.items) || [];
+    const index = state && Number.isInteger(state.index) ? state.index : -1;
+    const t = String(text || "");
+    const c = caret == null ? t.length : caret;
+    if (dir < 0) {
+      if (t.slice(0, c).includes("\n") || !items.length) return null;
+      if (index === -1) return { items, index: items.length - 1, stash: t, text: items[items.length - 1] };
+      if (index > 0) return { items, index: index - 1, stash: state.stash, text: items[index - 1] };
+      return null;
+    }
+    if (index === -1 || t.slice(c).includes("\n")) return null;
+    if (index + 1 >= items.length) return { items, index: -1, stash: "", text: (state && state.stash) || "" };
+    return { items, index: index + 1, stash: state.stash, text: items[index + 1] };
+  }
+
+  // ── Keys ───────────────────────────────────────────────────────
+
+  /// What a key in the composer means. `ev`: key, shiftKey, metaKey, ctrlKey,
+  /// altKey, isComposing. `c`: paletteOpen, paletteHasItems, onFirstLine,
+  /// onLastLine, browsing (the history is being walked), canStop (Stop is
+  /// available now), empty (the field holds nothing). One of `none` (the
+  /// field's own behaviour: a character, a new line, the caret moving),
+  /// `send`, `send-alt`, `stop` (Esc in an empty field while Stop is
+  /// available), `palette-next|prev|accept|close`, `history-prev|next`.
+  function keyAction(ev, c) {
+    if (ev.isComposing || ev.keyCode === 229) return "none";
+    const k = ev.key;
+    const plain = !ev.shiftKey && !ev.metaKey && !ev.ctrlKey && !ev.altKey;
+    if (c.paletteOpen) {
+      if (k === "ArrowDown" && plain) return "palette-next";
+      if (k === "ArrowUp" && plain) return "palette-prev";
+      if (k === "Escape") return "palette-close";
+      if (c.paletteHasItems && plain && (k === "Tab" || k === "Enter")) return "palette-accept";
+      if (k === "Tab" && !ev.shiftKey) return "none";
+    }
+    if (k === "Escape" && plain && escStops(c)) return "stop";
+    if (k === "Enter") {
+      if (ev.shiftKey) return "none";
+      return ev.altKey ? "send-alt" : "send";
+    }
+    if (k === "ArrowUp" && plain && c.onFirstLine) return "history-prev";
+    if (k === "ArrowDown" && plain && c.onLastLine && c.browsing) return "history-next";
+    return "none";
+  }
+
+  // ── Send modes ─────────────────────────────────────────────────
+
+  const WORKING = new Set(["Starting", "Running", "Thinking"]);
+
+  /// Whether the agent is mid-turn, by the status the session list reports.
+  function isWorkingStatus(session) {
+    return !!session && !!session.is_running && WORKING.has(session.status);
+  }
+
+  // ── What each agent CLI can do ─────────────────────────────────
+
+  /// How an agent looks, by its id: the mark that stands for it in the thread
+  /// and the welcome (a short `mark` and the theme colour `hue`, one of
+  /// `GLYPH_HUES`). Presentation only: what an agent can do comes from the
+  /// backend (`AgentConsole` in `application::agent_console`, reported by
+  /// `get_session_turns`), never from this table.
+  const AGENT_MARKS = {
+    claude: { mark: "✻", hue: "accent" },
+    omp: { mark: "Ω", hue: "blue" },
+    hermes: { mark: "☿", hue: "green" },
+  };
+
+  /// The theme colours a glyph may take: `style.css` has a `.conv-glyph`
+  /// rule for each.
+  const GLYPH_HUES = ["accent", "blue", "green"];
+
+  /// The capabilities of a session's `agent` (absent means Claude Code, as on
+  /// the session row): what the backend `reported` (`label`, `interject`,
+  /// `interjectVia`, `mode`, `stopKey`, `stopGuardMs`, `blocked`), with the agent's mark. Until it has
+  /// reported (`loaded` is false) the agent can only be prompted: Stop, its
+  /// mode key and Interject stay away rather than being guessed.
+  function agentCaps(agent, reported) {
+    const id = agent || "claude";
+    const glyph = AGENT_MARKS[id] || { mark: String(id)[0].toUpperCase(), hue: "accent" };
+    if (!reported || typeof reported !== "object") return { loaded: false, label: "", interject: false, interjectVia: null, mode: null, stopKey: "", stopGuardMs: 0, blocked: null, glyph };
+    return { interjectVia: null, ...reported, stopGuardMs: reported.stopGuardMs || 0, blocked: reported.blocked || null, loaded: true, glyph };
+  }
+
+  /// The mark for an agent's turns, welcome and chip: from `caps.glyph`, else
+  /// the first letter of its name in the accent colour.
+  function agentGlyph(caps) {
+    const g = (caps && caps.glyph) || {};
+    const mark = String(g.mark || (caps && caps.label ? caps.label[0].toUpperCase() : "·")).slice(0, 2);
+    return { mark, hue: GLYPH_HUES.includes(g.hue) ? g.hue : "accent" };
+  }
+
+  /// The tooltip of Stop: the agent's own interrupt key, and, where a second
+  /// press does harm (`stopGuardMs`), that Stop waits before it can be pressed
+  /// again.
+  function stopTitle(caps) {
+    const wait = caps.stopGuardMs ? `; it waits ${Math.ceil(caps.stopGuardMs / 1000)} s before it can be pressed again` : "";
+    return `Interrupt the agent (sends ${caps.stopKey} to its terminal${wait})`;
+  }
+
+  /// The machine prefixes a refusal of the backend leads with
+  /// (`conversation_send` / `conversation_key`); the rest of it is words.
+  /// Exactly the table `every_refusal_leads_with_its_machine_prefix` pins in
+  /// `application::conversation_input` (a test reads that file).
+  const REFUSALS = ["empty", "too-long", "prompting", "busy", "foreign", "stopped", "unknown", "queue-full", "screen-changed", "stop-again"];
+
+  /// A failed command as `{ code, text }`: the prefix when it is one of
+  /// `REFUSALS` (`code` is "" otherwise) and what follows it.
+  function refusal(err) {
+    const m = /^(?:Error: )?([a-z]+(?:-[a-z]+)*):\s*(.*)$/s.exec(String(err));
+    return m && REFUSALS.includes(m[1]) ? { code: m[1], text: m[2] } : { code: "", text: "" };
+  }
+
+  /// The tooltip of Interject now: how the agent takes the text mid-turn
+  /// (`interjectVia`: typed as is, or through one of its own commands).
+  function interjectTitle(caps) {
+    return caps && caps.interjectVia === "command" ? "Send it into the turn under way, through the agent's own command (⌥↵)" : "Send it into the turn under way (⌥↵)";
+  }
+
+  /// Whether Esc in the field stops the agent: Stop is live, the field is
+  /// empty and no palette is open (Esc closes that first). The key and its hint
+  /// both ask this.
+  function escStops(c) {
+    return !!c && !!c.canStop && !!c.empty && !c.paletteOpen;
+  }
+
+  /// The hints under the field: what the keys do for this agent in this state.
+  /// `c` is the keyboard state `keyAction` reads (`canStop`, `empty`, `paletteOpen`).
+  function keyHints(caps, mode, c) {
+    if (mode && !mode.canType) return "";
+    const hints = ["↵ send", "⇧↵ new line", "/ commands", "@ files", "↑ earlier prompts"];
+    if (mode && mode.alt && caps.interject) hints.splice(2, 0, "⌥↵ interject");
+    if (escStops(c)) hints.push("Esc stop");
+    return hints.join(" · ");
+  }
+
+  /// What the composer offers for this session: whether it can send at all,
+  /// the label and the `when` of the main button, and the other choice. The
+  /// states: `gone`, `shell`, `foreign` (a session another process owns: no
+  /// input of ours reaches it), `asleep` (stashed or ended: sending resumes it),
+  /// `working` (the main button queues), `question` (a prompt is on screen:
+  /// type, but not send), `ready`.
+  function sendMode({ session, shell = false, caps } = {}) {
+    if (shell) return { state: "shell", canSend: false, canType: false, primary: null, alt: null, note: "This is a shell terminal: type in its terminal." };
+    if (!session) return { state: "gone", canSend: false, canType: false, primary: null, alt: null, note: "This session is gone: it is no longer listed. Start or open a session to talk to it." };
+    if (caps && caps.blocked === "foreign") {
+      return { state: "foreign", canSend: false, canType: false, primary: null, alt: null, note: "This session runs outside clash: take it over to talk to it from here." };
+    }
+    if (!session.is_running) {
+      const err = session.status === "Errored";
+      return {
+        state: "asleep",
+        canSend: true,
+        canType: true,
+        primary: { label: "Resume and send", when: "auto", kind: "resume" },
+        alt: null,
+        note: err ? "It stopped with an error. Sending resumes it with your message." : "This session is asleep. Sending wakes it with your message.",
+      };
+    }
+    if (session.status === "Prompting") {
+      return { state: "question", canSend: false, canType: true, primary: { label: "Send", when: "auto", kind: "send" }, alt: null, note: "A question is waiting on screen. Answer it first." };
+    }
+    if (isWorkingStatus(session)) {
+      // Nothing takes input while it is still starting, whatever the agent.
+      const interjects = !!(caps && caps.interject) && session.status !== "Starting";
+      return {
+        state: "working",
+        canSend: true,
+        canType: true,
+        primary: { label: "Queue", when: "auto", kind: "queue" },
+        alt: interjects ? { label: "Interject now", when: "now", kind: "interject" } : null,
+        note: interjects ? "Queued prompts go in when it is next idle. Interject sends now." : "Queued prompts go in when it is next idle.",
+      };
+    }
+    return { state: "ready", canSend: true, canType: true, primary: { label: "Send", when: "auto", kind: "send" }, alt: null, note: "" };
+  }
+
+  /// The `when` a send takes: the main button's, or the other choice's for the
+  /// alternate key.
+  function whenFor(mode, alt) {
+    if (alt) return mode && mode.alt ? mode.alt.when : null;
+    return mode && mode.primary ? mode.primary.when : null;
+  }
+
+  // ── Pending bubbles ────────────────────────────────────────────
+
+  const norm = (s) => String(s || "").replace(/\s+/g, " ").trim();
+
+  /// A prompt sent and not yet in the transcript: `{ id, text, at }`.
+  function pendingAdd(list, text, now = Date.now()) {
+    const t = String(text || "");
+    return [...(list || []), { id: `${now}:${(list || []).length}`, text: t, at: now }];
+  }
+
+  /// The pending prompts the transcript does not show yet. A turn settles the
+  /// oldest pending prompt it began after (a little before it, for clocks)
+  /// whose text it holds — equal, or the same start when the agent appended
+  /// attachments — and each turn settles one. Old ones are dropped.
+  function reconcilePending(pending, turns, now = Date.now()) {
+    const used = new Set();
+    const keep = [];
+    for (const p of pending || []) {
+      const want = norm(p.text);
+      const i = (turns || []).findIndex((t, ix) => {
+        if (used.has(ix) || (t.startedAt || 0) < p.at - 5000) return false;
+        const got = norm(t.prompt);
+        return got === want || (want.length >= 8 && got.startsWith(want));
+      });
+      if (i >= 0) {
+        used.add(i);
+        continue;
+      }
+      if (now - p.at > PENDING_DROP_MS) continue;
+      keep.push({ ...p, late: now - p.at > PENDING_LATE_MS });
+    }
+    return keep;
+  }
+
+  /// The queued prompts as bubbles: their position in the queue (what
+  /// `cancel_queued_prompt` takes) and how much to show.
+  function queuedView(texts) {
+    return (texts || []).map((text, index) => ({ index, text: String(text), lines: String(text).split("\n").length }));
+  }
+
+  // ── The question card ──────────────────────────────────────────
+
+  /// The card for a screen reading: the question and one choice per option,
+  /// each answered by its own key. `null` when nothing is asked or no option
+  /// could be read.
+  function questionView(screen) {
+    const p = screen && screen.prompt;
+    if (!p || !Array.isArray(p.choices)) return null;
+    const choices = p.choices
+      .filter((c) => c && /^[1-9]$/.test(String(c.key)))
+      .map((c) => ({ key: String(c.key), label: String(c.label || "").slice(0, 240) }))
+      .sort((a, b) => Number(a.key) - Number(b.key));
+    if (!choices.length) return null;
+    const range = choices.length > 1 ? `${choices[0].key}–${choices[choices.length - 1].key}` : choices[0].key;
+    return { question: String(p.question || "").slice(0, 400), choices, range, shown: p, key: `${p.question || ""}|${choices.map((c) => c.key + c.label).join("|")}` };
+  }
+
+  /// The key a digit answers, or `null`: the card must offer it, and no text
+  /// the digit belongs to may be in play: the composer holds none (`empty`) and
+  /// no text field has the keyboard (`inField`). One rule for the key handler
+  /// and for `questionHint`.
+  function questionKey(key, view, { empty = true, inField = false } = {}) {
+    if (!view || !empty || inField || !/^[1-9]$/.test(String(key))) return null;
+    return view.choices.some((c) => c.key === key) ? key : null;
+  }
+
+  /// What the card says about answering by key, from the same rule: digits
+  /// answer while the keyboard is on the card and not in a field.
+  function questionHint(view, { inField = false } = {}) {
+    if (!view) return "";
+    return inField ? "Click a choice, or Shift+Tab to the card and press " + view.range : `Press ${view.range} to answer`;
+  }
+
+  // ── Status strip and live line ─────────────────────────────────
+
+  /// A turn the transcript still shows under way and that wrote a line lately:
+  /// the agent is working even when the screen detector says it waits (it
+  /// calls eight silent seconds "waiting").
+  function midTurn(last, now = Date.now()) {
+    if (!last || (last.end || "working") !== "working") return false;
+    return now - (last.endedAt || last.startedAt || 0) < MID_TURN_MS;
+  }
+
+  /// A running figure that moves every second: `42 s`, `1 m 12 s`, `1 h 05 m`
+  /// (the shared `runDuration` rounds to the minute, which would look stuck).
+  function elapsed(ms) {
+    const s = Math.max(0, Math.floor(ms / 1000));
+    if (s < 60) return `${s} s`;
+    const m = Math.floor(s / 60);
+    if (m < 60) return `${m} m ${String(s % 60).padStart(2, "0")} s`;
+    return `${Math.floor(m / 60)} h ${String(m % 60).padStart(2, "0")} m`;
+  }
+
+  /// The strip over the composer. `agentName`: `agentCaps(…).label`; `model` when
+  /// known; `last`: the newest turn (a `Run`) or null.
+  function stripView({ session, mode, agentName, model, last, queued = 0, now = Date.now() }) {
+    const w = words();
+    const base = { agent: agentName || "", model: model || "", queued };
+    if (!session) return { ...base, tone: "gone", text: "Session ended" };
+    if (!session.is_running) return { ...base, tone: session.status === "Errored" ? "error" : "asleep", text: session.status === "Errored" ? "Stopped with an error" : "Asleep: sending resumes it" };
+    if (session.status === "Prompting") return { ...base, tone: "question", text: "Needs your answer" };
+    if (isWorkingStatus(session) || midTurn(last, now)) {
+      const since = last && (last.end || "working") === "working" && last.startedAt ? now - last.startedAt : 0;
+      return { ...base, tone: "working", text: since > 0 ? `Working · ${elapsed(since)}` : "Working" };
+    }
+    if (last && last.end === "finished" && last.endedAt) return { ...base, tone: "waiting", text: `Finished ${w.agoWords(last.endedAt, now)} · waiting for you` };
+    return { ...base, tone: "waiting", text: "Waiting for you" };
+  }
+
+  /// The line under the last turn while the agent works: how long, and the
+  /// step it is on.
+  function liveLine(view, now = Date.now()) {
+    if (!view || view.status !== "working") return null;
+    const since = view.run && view.run.startedAt ? now - view.run.startedAt : 0;
+    let step = "";
+    for (const b of view.blocks || []) if (b.kind === "tools") for (const s of b.steps) if (s.current) step = s.text;
+    return { text: since > 0 ? `Working… ${elapsed(since)}` : "Working…", step };
+  }
+
+  /// Whether the transcript is due: fast while the agent works or a prompt is
+  /// pending, slow otherwise.
+  function pollDue(last, now, busy) {
+    return !last || now - last >= (busy ? POLL_FAST_MS : POLL_IDLE_MS);
+  }
+
+  // ── The composer's look: one button, a tone, a welcome ─────────
+
+  /// The tones the composer's card takes, from the strip's: the focus ring
+  /// and the edge follow them (`style.css` has a rule for each).
+  const COMPOSE_TONES = ["idle", "working", "question", "error"];
+
+  function composeTone(tone) {
+    return COMPOSE_TONES.includes(tone) ? tone : "idle";
+  }
+
+  /// How long after a send the round button stays a (disabled) send arrow
+  /// before it may turn into Stop, and while the pointer is still on it: a
+  /// second click meant for "send" must not interrupt the turn it started.
+  const STOP_ARM_MS = 1500;
+
+  /// Whether the round button may turn into Stop: nothing was sent a moment
+  /// ago and the pointer is not still on it.
+  function stopArmed({ sentAt = 0, now = Date.now(), hovering = false } = {}) {
+    return !hovering && now - sentAt >= STOP_ARM_MS;
+  }
+
+  /// Stop, while the agent works and the agent's interrupt key is known
+  /// (`caps`): `null` when there is none, else whether it is `disabled` (the
+  /// agent's own guard against a second press is still running). The one
+  /// answer for the round button, the small Stop beside a draft and Esc.
+  function stopControl({ mode, tone, sending = false, caps, locked = false }) {
+    if (tone !== "working" || !mode.canSend || sending || !caps || !caps.stopKey || caps.blocked) return null;
+    return { disabled: !!locked };
+  }
+
+  /// What the one round button does. While the agent works and the field is
+  /// empty it is Stop (once it is `armed`, see `stopArmed`); with text in the
+  /// field it sends in the mode's own way (queues, while the agent works).
+  /// A question on screen, a session that is gone and an empty field leave it
+  /// disabled.
+  function primaryAction({ mode, tone, hasText = false, sending = false, caps, locked = false, armed = true }) {
+    const stop = stopControl({ mode, tone, sending, caps, locked });
+    if (stop && !hasText && armed) return { kind: "stop", label: "Stop", disabled: stop.disabled };
+    return { kind: "send", label: mode.primary ? mode.primary.label : "Send", disabled: !mode.canSend || !hasText || sending };
+  }
+
+  /// The small Stop beside a draft: shown while the agent works and the field
+  /// holds text, since the round button then sends.
+  function draftStop(args) {
+    const stop = stopControl(args);
+    return stop && args.hasText ? stop : null;
+  }
+
+  /// Whether the empty thread shows the welcome: the session can be written
+  /// to, nothing is on its way and the transcript has been read and holds no
+  /// turn.
+  function showWelcome({ turns, pending = 0, mode, loaded = true }) {
+    return !!loaded && !turns && !pending && !!mode && !!mode.canType;
+  }
+
+  /// What the tab's head and outline show: with no turn and nothing on its
+  /// way there is nothing to list, search or follow, so only the welcome and
+  /// the composer remain.
+  function headView({ turns, pending = 0 }) {
+    const any = turns > 0 || pending > 0;
+    return { outline: any, tools: any };
+  }
+
+  /// The welcome: the agent's mark, a question, and a few openings that fill
+  /// the field (never send). `cwd` is where the session works.
+  function welcomeView({ caps, cwd = "" }) {
+    const folder = String(cwd || "").split("/").filter(Boolean).pop() || "";
+    const where = folder ? ` in ${folder}` : "";
+    return {
+      glyph: agentGlyph(caps),
+      title: `What should ${caps.label || "the agent"} do?`,
+      hint: folder ? `Working in ${folder}. Pick a start or write your own.` : "Pick a start or write your own.",
+      suggestions: [
+        { label: "Explain this codebase", text: `Give me a tour of this codebase${where}: its layout, its entry points and how the parts fit together.` },
+        { label: "Review my changes", text: "Review my uncommitted changes and list anything risky or unfinished." },
+        { label: "Find a bug", text: "Look for bugs in the code I changed recently and tell me what you find before you fix anything." },
+        { label: "Add tests", text: "Add tests for the code I changed most recently, in the style of the tests already here." },
+      ],
+    };
+  }
+
+  /// The keys of `keys` that were not in `seen`: the nodes that are new and
+  /// may animate in. The first paint (`seen` is null) animates nothing, and a
+  /// repaint of nodes already seen never animates again.
+  function newKeys(seen, keys) {
+    if (!seen) return [];
+    return keys.filter((k) => !seen.has(k));
+  }
+
+  const api = {
+    CONV_TICK_MS,
+    POLL_FAST_MS,
+    POLL_IDLE_MS,
+    ANSWER_SETTLE_MS,
+    PENDING_LATE_MS,
+    PENDING_DROP_MS,
+    HISTORY_MAX,
+    PALETTE_MAX,
+    MENTION_LIMIT,
+    activeToken,
+    atMention,
+    applyCompletion,
+    insertAtCaret,
+    commandScore,
+    rankCommands,
+    paletteMove,
+    fileRow,
+    pushHistory,
+    historyStep,
+    keyAction,
+    isWorkingStatus,
+    AGENT_MARKS,
+    GLYPH_HUES,
+    agentGlyph,
+    stopTitle,
+    COMPOSE_TONES,
+    composeTone,
+    STOP_ARM_MS,
+    stopArmed,
+    stopControl,
+    primaryAction,
+    draftStop,
+    showWelcome,
+    headView,
+    welcomeView,
+    newKeys,
+    agentCaps,
+    REFUSALS,
+    refusal,
+    interjectTitle,
+    escStops,
+    keyHints,
+    sendMode,
+    whenFor,
+    pendingAdd,
+    reconcilePending,
+    queuedView,
+    questionView,
+    questionKey,
+    questionHint,
+    stripView,
+    liveLine,
+    midTurn,
+    elapsed,
+    pollDue,
+  };
+  if (typeof module !== "undefined" && module.exports) module.exports = api;
+  else Object.assign(window, api);
+})();

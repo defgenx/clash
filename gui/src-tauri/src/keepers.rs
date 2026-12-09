@@ -33,13 +33,24 @@ struct GuiHost<'a> {
 }
 
 impl KeeperHost for GuiHost<'_> {
-    async fn send_input(&mut self, sid: &str, bytes: &[u8]) -> Result<(), String> {
+    async fn deliver_call(&mut self, sid: &str, bytes: &[u8]) -> Result<bool, String> {
+        // The control connection is the ordering point of every write of
+        // input: the composer's send reads the queue and writes under it too.
         let mut control = self.state.control.lock().await;
-        crate::ensure_connected(&mut control).await;
-        control
-            .send_input(sid, bytes)
+        if self.state.prompt_queue.lock().unwrap().count(sid) > 0 {
+            return Ok(false);
+        }
+        crate::write_input(self.state, &mut control, sid, bytes)
             .await
-            .map_err(|e| e.to_string())
+            .map(|()| true)
+    }
+
+    fn inputs(&self) -> HashMap<String, i64> {
+        self.state.input_log.lock().unwrap().all()
+    }
+
+    fn note_input(&mut self, sid: &str, at: i64) {
+        self.state.input_log.lock().unwrap().stamp(sid, at);
     }
 
     async fn start(

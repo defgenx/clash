@@ -157,6 +157,8 @@ pub struct Transcript {
     pub truncated: bool,
     /// Changes whenever the transcript does.
     pub stamp: String,
+    /// The model of the newest assistant message, when the transcript names one.
+    pub model: Option<String>,
 }
 
 /// One subagent as the Subagents view lists it: what it was asked, how it

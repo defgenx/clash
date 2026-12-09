@@ -154,7 +154,7 @@ fn claude_transcript(projects: &Path, cwd: &str, id: &str) -> Option<PathBuf> {
 /// of even a long session; past it, `truncated` says earlier ones are left out.
 const TRANSCRIPT_BYTES: u64 = 8 * 1024 * 1024;
 
-type CachedTranscript = (String, Vec<Run>);
+type CachedTranscript = (String, Vec<Run>, Option<String>);
 static TRANSCRIPTS: Mutex<Option<HashMap<(PathBuf, bool), CachedTranscript>>> = Mutex::new(None);
 
 /// What changes whenever the file does: its size and time.
@@ -177,13 +177,15 @@ pub fn transcript(path: &Path, roots: &Roots, own: bool, count: usize) -> Transc
     let mut cache = TRANSCRIPTS.lock().unwrap_or_else(|e| e.into_inner());
     let map = cache.get_or_insert_with(HashMap::new);
     let key = (path.to_path_buf(), own);
-    let runs = match map.get(&key) {
-        Some((at, runs)) if *at == stamp => runs.clone(),
+    let (runs, model) = match map.get(&key) {
+        Some((at, runs, model)) if *at == stamp => (runs.clone(), model.clone()),
         _ => {
             let lines = omp::read_tail(path, TRANSCRIPT_BYTES);
-            let runs = rules::parse_transcript(lines.iter().map(String::as_str), roots, own);
-            map.insert(key, (stamp.clone(), runs.clone()));
-            runs
+            let all = || lines.iter().map(String::as_str);
+            let runs = rules::parse_transcript(all(), roots, own);
+            let model = rules::latest_model(all());
+            map.insert(key, (stamp.clone(), runs.clone(), model.clone()));
+            (runs, model)
         }
     };
     let (turns, total) = rules::newest_turns(runs, count);
@@ -192,6 +194,7 @@ pub fn transcript(path: &Path, roots: &Roots, own: bool, count: usize) -> Transc
         total,
         truncated: len > TRANSCRIPT_BYTES,
         stamp,
+        model,
     }
 }
 

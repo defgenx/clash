@@ -65,6 +65,8 @@ pub struct App {
     /// The keeper engine (`keeper_driver`), ticked after every session
     /// refresh, as the GUI's is.
     keepers: crate::infrastructure::keeper_driver::KeeperDriver,
+    /// When clash last wrote input into each session (`InputLog`).
+    input_log: crate::application::prompt_queue::InputLog,
 }
 
 impl App {
@@ -264,6 +266,7 @@ impl App {
             pending_spinner_clear: None,
             wild_processes_rx,
             last_ui_json: None,
+            input_log: Default::default(),
             keepers: crate::infrastructure::keeper_driver::KeeperDriver::new(std::sync::Arc::new(
                 || {},
             )),
@@ -1337,8 +1340,11 @@ impl App {
                     .map(|s| (s.id.clone(), s.status))
                     .collect();
             let cfg = self.config.get();
+            self.input_log
+                .retain(|id| self.state.store.sessions.iter().any(|s| s.id == id));
             let mut host = TuiKeeperHost {
                 daemon: &mut self.daemon,
+                inputs: &mut self.input_log,
                 queue: &mut self.state.prompt_queue,
                 attached: self.state.attached_session.clone(),
                 external: &self.state.externally_opened,
@@ -2527,6 +2533,7 @@ fn cleanup_externally_opened(
 /// and terminals (inline attach or a `clash attach` pane).
 struct TuiKeeperHost<'a> {
     daemon: &'a mut DaemonClient,
+    inputs: &'a mut crate::application::prompt_queue::InputLog,
     queue: &'a mut crate::application::prompt_queue::PromptQueue,
     attached: Option<String>,
     external: &'a HashSet<String>,
@@ -2535,10 +2542,22 @@ struct TuiKeeperHost<'a> {
 }
 
 impl crate::infrastructure::keeper_driver::KeeperHost for TuiKeeperHost<'_> {
-    async fn send_input(&mut self, sid: &str, bytes: &[u8]) -> Result<(), String> {
+    fn inputs(&self) -> HashMap<String, i64> {
+        self.inputs.all()
+    }
+
+    fn note_input(&mut self, sid: &str, at: i64) {
+        self.inputs.stamp(sid, at);
+    }
+
+    async fn deliver_call(&mut self, sid: &str, bytes: &[u8]) -> Result<bool, String> {
+        if self.queue.count(sid) > 0 {
+            return Ok(false);
+        }
         self.daemon
             .send_input(sid, bytes)
             .await
+            .map(|()| true)
             .map_err(|e| e.to_string())
     }
 

@@ -509,6 +509,10 @@ type Watched = (
     String,
 );
 
+/// The agent of a listed session a device may act on.
+type Known =
+    std::sync::Arc<dyn Fn(&str) -> Option<clash::domain::entities::AgentKind> + Send + Sync>;
+
 /// What the API serves and does — the GUI's caches and commands in the app,
 /// fixed values in tests.
 #[derive(Clone)]
@@ -517,9 +521,10 @@ struct Source {
     state: std::sync::Arc<dyn Fn() -> serde_json::Value + Send + Sync>,
     /// `remote.actions`, read on every call so a change applies at once.
     actions: std::sync::Arc<dyn Fn() -> bool + Send + Sync>,
-    /// Whether the GUI's session list holds this id (a phone acts only on a
-    /// session it was shown).
-    known: std::sync::Arc<dyn Fn(&str) -> bool + Send + Sync>,
+    /// The agent of the session the GUI lists under this id, when a device
+    /// may act on it (a phone acts only on a session it was shown, never a
+    /// wild row).
+    known: Known,
     /// Whether the GUI's workflow list holds `<project>/<slug>`.
     item_known: std::sync::Arc<dyn Fn(&str) -> bool + Send + Sync>,
     /// Answer decision `.0` of item `<project>/<slug>` with `.1`.
@@ -588,10 +593,6 @@ fn started_session_id(started: &impl serde::Serialize) -> Result<String, String>
         })
         .ok_or_else(|| "the team started without a session id".to_string())
 }
-
-/// How often a held screen watch re-reads the session's screen: what a
-/// device types comes back this fast, on top of the network's round trip.
-const SCREEN_WATCH_TICK_MS: u64 = 60;
 
 /// The GUI's own caches: what the frontend was last given, never rebuilt here,
 /// so a poll cannot run the session merge or drain the prompt queue. Actions
@@ -722,36 +723,16 @@ fn gui_source(app: AppHandle) -> Source {
         // A connection of its own, so a device watching a screen never
         // queues behind the desktop's use of the control connection.
         watch: std::sync::Arc::new(move |id, (after, wait)| {
-            Box::pin(async move {
-                let mut client = clash::infrastructure::daemon::client::DaemonClient::new(
-                    clash::infrastructure::daemon::client::DaemonClient::instance_socket_path(),
-                );
-                client.connect().await.map_err(|e| e.to_string())?;
-                let deadline = std::time::Instant::now()
-                    + std::time::Duration::from_secs(wait.min(core::MAX_WATCH_SECS));
-                loop {
-                    let (lines, view) = client.screen(&id).await.map_err(|e| e.to_string())?;
-                    let hash = core::screen_hash(&view.ansi, view.cursor, view.cursor_hidden);
-                    if after.as_deref() != Some(hash.as_str())
-                        || std::time::Instant::now() >= deadline
-                    {
-                        return Ok((lines, view, hash));
-                    }
-                    tokio::time::sleep(std::time::Duration::from_millis(SCREEN_WATCH_TICK_MS))
-                        .await;
-                }
-            })
+            Box::pin(crate::watch_screen(
+                id,
+                after,
+                wait.min(core::MAX_WATCH_SECS),
+            ))
         }),
         input: std::sync::Arc::new(move |id, bytes| {
             let app = for_input.clone();
             Box::pin(async move {
-                let state = app.state::<GuiState>();
-                let mut control = state.control.lock().await;
-                crate::ensure_connected(&mut control).await;
-                control
-                    .send_input(&id, &bytes)
-                    .await
-                    .map_err(|e| e.to_string())
+                crate::write_session_input(&app.state::<GuiState>(), &id, &bytes).await
             })
         }),
         item_known: std::sync::Arc::new(move |key| {
@@ -806,27 +787,15 @@ fn gui_source(app: AppHandle) -> Source {
         actions: std::sync::Arc::new(move || {
             for_actions.state::<GuiState>().config.get().remote.actions
         }),
-        // A wild row is a process clash did not start: the desktop takes it
-        // over only after a confirm, so no device acts on it.
         known: std::sync::Arc::new(move |id| {
-            for_known
-                .state::<GuiState>()
-                .previous
-                .lock()
-                .unwrap()
-                .iter()
-                .any(|s| s.id == id && s.source != clash::domain::entities::SessionSource::Wild)
+            crate::actable_session(&for_known.state::<GuiState>(), id)
+                .ok()
+                .map(|(s, _)| s.agent)
         }),
         keys: std::sync::Arc::new(move |id, bytes| {
             let app = for_keys.clone();
             Box::pin(async move {
-                let state = app.state::<GuiState>();
-                let mut control = state.control.lock().await;
-                crate::ensure_connected(&mut control).await;
-                control
-                    .send_input(&id, bytes)
-                    .await
-                    .map_err(|e| e.to_string())
+                crate::write_session_input(&app.state::<GuiState>(), &id, bytes).await
             })
         }),
         fit: std::sync::Arc::new(move |id, size| {
@@ -1318,7 +1287,7 @@ fn refuse(src: &Source, headers: &HeaderMap, target: Target) -> Option<Response>
         ));
     }
     let (listed, what) = match target {
-        Target::Session(id) => ((src.known)(id), "no such session"),
+        Target::Session(id) => ((src.known)(id).is_some(), "no such session"),
         Target::Item(key) => ((src.item_known)(key), "no such workflow item"),
         Target::New => (true, ""),
     };
@@ -1364,9 +1333,13 @@ async fn api_screen(
     } else {
         None
     };
+    let kind = (src.known)(&id);
     match (src.watch)(id, (after, wait)).await {
         Ok((lines, view, hash)) => {
-            let prompt = core::screen_prompt(&lines);
+            let markers = kind.map_or(&[][..], |kind| {
+                clash::application::agent_console::console(kind).choice_markers()
+            });
+            let prompt = core::screen_prompt(&lines, markers);
             cors(
                 axum::Json(serde_json::json!({ "lines": lines, "prompt": prompt, "view": view, "hash": hash }))
                     .into_response(),
@@ -2835,7 +2808,9 @@ mod tests {
             actions: Arc::new(move || on),
             max_devices: Arc::new(|| 50),
             pair_blocked: Arc::new(|_| {}),
-            known: Arc::new(|id| id == "s1"),
+            known: Arc::new(|id| {
+                (id == "s1").then_some(clash::domain::entities::AgentKind::Claude)
+            }),
             watch: Arc::new(|_, (after, _)| {
                 Box::pin(async move {
                     let view = clash::infrastructure::daemon::protocol::ScreenView {

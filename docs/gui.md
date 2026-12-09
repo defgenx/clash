@@ -410,15 +410,17 @@ explorer docked to the right of the panes.
 The Inspector's 🗨 **Conversation** and ⛭ **Subagents** buttons open a session's
 transcript as a tab, read the same way a keeper's runs are read
 (`application::activity::parse_transcript`), but whole: every text the agent
-wrote, every question it asked and every tool call.
+wrote, every question it asked and every tool call. The Conversation tab is
+also where you **talk to the session** (*Composer*, below).
 
-- **Turns.** One card per prompt, numbered in the whole conversation, with its
-  time, how long it took and how it ended (working, finished, failed,
-  stopped). Inside a card, the agent's texts are rendered as markdown. The tool
-  calls between two texts are one folded line, such as *Read 3 files · ran 2
-  commands*, and open to each call, with commands shown as code. The last text
-  of a finished turn is marked as its answer. Long prompts open folded, and a
-  slash command shows as a command.
+- **Turns.** The conversation reads as a thread: your prompt is a bubble at
+  the right, the agent's texts run down the left as markdown. A turn opens
+  with a quiet line (its number in the whole conversation, its time, how long
+  it took and how it ended: working, finished, failed, stopped). The tool
+  calls between two texts are one folded chip, such as *Read 3 files · ran 2
+  commands*, that opens to each call, with commands shown as code. The last
+  text of a finished turn is marked as its answer. Long prompts open folded,
+  and a slash command shows as a command.
 - **Header.** How many turns there are, the tool calls, the files changed, the
   failures and the time span. *Expand all steps* opens every group.
   **Follow** keeps the newest turn in view as it grows; scrolling up stops
@@ -431,8 +433,9 @@ wrote, every question it asked and every tool call.
 - **Paging.** The newest 30 turns come first, and *Show earlier turns* adds 30
   more each time. A transcript past 8 MB is read from its end, and a line
   above the first turn says the older turns are not read.
-- **Live.** An open tab reads the transcript again every 2.5 s while it is on
-  screen. The backend answers nothing when the file has not changed
+- **Live.** An open tab reads the transcript again every second while its
+  session works or a prompt you sent is not in it yet, and every 2.5 s
+  otherwise, while it is on screen. The backend answers nothing when the file has not changed
   (`get_session_turns` takes the stamp the tab holds), so a quiet session
   costs no repaint, and only the cards that changed are rebuilt. Closing
   the tab stops it.
@@ -445,6 +448,216 @@ wrote, every question it asked and every tool call.
 
 Hermes keeps no transcript file, so its conversation is built from its
 messages: one turn per prompt, with no tool calls.
+
+### Composer
+
+A Conversation tab (not a Subagents one) ends in a composer, for Claude Code,
+OMP and Hermes alike. Its pure model is `gui/dist/composer.js`
+(`gui/tests/composer.test.js`); the *Composer* part of the *Conversation view*
+section of `app.js` wires it (`gui/tests/conversation_smoke.test.js`).
+
+- **Field.** It grows with its text. ↵ and ⌘↵ send, ⇧↵ is a new line, and ⌥↵
+  sends the other way (see *Send modes*). The draft and the prompts you sent
+  are kept per session for as long as the app runs, across a rebuilt or
+  reopened tab. **↑** on the first line brings back the previous prompts and
+  **↓** on the last line walks forward to your draft.
+- **Slash palette.** `/` at the start of the message lists the session's
+  commands (`conversation_commands`: built-in, skills, project and user ones),
+  best fit first. ↑/↓ choose, Tab or ↵ complete, Esc closes it until you type
+  a new word. A command nobody lists is sent as typed.
+- **@ mentions.** `@` after a space searches the session's folder with the
+  Files panel's fuzzy finder (`explorer_find`) and types `@path`.
+- **Files.** Dropping files on the tab, or pasting them, types their paths the
+  way a terminal drop does (`droppedPaths`: the real path, else a copy stored
+  by `save_dropped_file`). ⌘V in the field pastes text only.
+- **The card.** The field lives in one elevated card docked under the thread
+  (`--bg-raised`, `--shadow-*`). Like every view tab, the thread and the card fill
+  the tab's width; only their side padding grows with it. The thread fades under
+  the card, with no border. Its toolbar holds the agent chip (the agent's glyph
+  and name), the model when known, the mode button, the state and the one round
+  button. The card's ring takes the state's colour while the field has focus
+  (accent when idle, blue while it works, the *prompting* colour for a question,
+  red for an error), chosen by `composeTone`.
+- **One round button.** It says what ↵ does, as an icon with the words as its
+  label (`primaryAction`):
+  - idle at its prompt: **Send** (an arrow);
+  - working: **Queue** while the field holds text, and a square **Stop** while
+    it is empty (it sends the agent's interrupt key, `stopTitle`; where a second
+    press would exit the agent, Stop stays disabled for the guard window the
+    backend reports). Enter in an
+    empty field never stops anything, and right after a send (and while the
+    pointer is still on the button) it stays a disabled arrow for 1.5 s
+    (`stopArmed`), so a second click meant to send cannot interrupt the turn it
+    started. With a draft typed, a small **Stop** beside the button keeps the
+    interrupt reachable, and Esc in an empty field sends it too (`stopControl`
+    decides all three). **Interject now** (⌥↵; where the agent takes a prompt
+    mid-turn: Claude Code types it, Hermes sends `/steer`) sits beside it while
+    there is text, and sends it into the turn under way;
+  - stashed or ended: **Resume and send**, which wakes the session with your
+    message;
+  - a question on screen: sending is blocked until you answer it.
+  A queued prompt waits at the end of the thread as a dashed bubble,
+  cancelable, and goes in through the prompt queue when the session is next
+  idle. A prompt that went in shows at once as a bubble until the transcript
+  holds it (marked *not in the transcript yet* after 30 s, dropped after two
+  minutes). A failed send keeps your text.
+- **Question card.** While the session is *Prompting*, the tab reads its
+  screen every second (`conversation_screen`) and shows the question in a card
+  above the field, one button per numbered option with a large keycap. No
+  option leads: the first is often the one to approve, and the card's status
+  border already says it needs you. Pressing the number answers too, but only while no text field
+  has the keyboard (the card or one of its buttons has it, or nothing does).
+  A question appearing never moves the focus, so a digit typed in the composer
+  is text; the card's hint says so (*Click a choice, or Shift+Tab to the card
+  and press 1–3* while the composer has the keyboard, *Press 1–3 to answer*
+  otherwise; `questionKey` and `questionHint` are one rule). The card is cleared before
+  the key goes out and key auto-repeat is ignored, so a double tap answers
+  once, and the key carries the question the card showed: a changed screen
+  refuses it (`screen-changed:`) and the card is read again. Nothing is ever
+  answered for you. When the options cannot be read it says so
+  and offers *Open session*.
+- **Welcome.** A session with no turn yet shows its agent's mark, *What should
+  <agent> do?* and four openings (`welcomeView`). An opening fills the field and
+  never sends. With no turn and nothing on its way the outline, the search and
+  the follow controls are hidden (`headView`), so the welcome has the whole
+  width; the first prompt brings them back.
+- **Messages.** Each assistant turn starts with the agent's glyph (in
+  `AGENT_CAPS`: ✻ Claude Code, Ω OMP, ☿ Hermes), your prompts are bubbles, and
+  a new turn, step or bubble fades in once: it is keyed on the node being new
+  (`newKeys`), so a repaint of the same turn never replays it, and
+  *Show earlier turns* paints still. Motion stops under `prefers-reduced-motion`.
+  The *Working…* line shimmers while the agent works.
+- **State.** The toolbar shows the state: working with a running time,
+  *Finished … · waiting for you*, *Needs your answer*, asleep. While the agent
+  works, a *Working…* line with the time and the step under way ends the thread.
+- **Off.** The field is disabled, with the reason above it, when the session
+  is no longer listed or is a shell terminal.
+- **Per agent.** What differs between Claude Code, OMP and Hermes is one
+  descriptor, `AgentConsole` in `application::agent_console`, which the
+  composer reads as the backend reports it (the `caps` of every
+  `get_session_turns` reply) and never
+  mirrors: whether it takes a prompt while it works and how (*Interject now*, ⌥↵:
+  `interjectVia` is `type` for Claude Code, `command` for Hermes's `/steer`,
+  none for OMP), a
+  key that cycles its mode (Claude Code's **⇧⇥ Mode** button in the toolbar),
+  the key that interrupts it (Stop: Esc, or Ctrl+C for Hermes, whose Stop then
+  waits out the second-press window) and the commands of its `/` menu, which
+  the backend lists whole. A control an agent lacks is hidden, and until the
+  caps arrive Stop, Mode and Interject are not offered. Only the agent's mark
+  (`AGENT_MARKS`: ✻ Claude Code, Ω OMP, ☿ Hermes) lives in `composer.js`.
+- **Other processes.** `caps.blocked` says what the session refuses: `foreign`
+  (another process owns it, a *Wild* row) takes no input of ours: the field is
+  off and says to take it over first, and Stop and Mode are hidden. `stopped`
+  (no live PTY) still takes a message, which wakes it, but no key, so Stop and
+  Mode are hidden there too.
+- **Refusals.** A failed send, key or stop is a toast in the backend's words,
+  never a modal. The frontend knows exactly the backend's prefixes (`empty`,
+  `too-long`, `prompting`, `busy`, `foreign`, `stopped`, `unknown`,
+  `queue-full`, `screen-changed`, `stop-again`; `REFUSALS`, pinned by a test
+  that reads `application::conversation_input`).
+
+### Prompting
+
+The Conversation tab can prompt its session, for Claude Code, OMP and Hermes
+alike, with no terminal attached. Every write goes through the daemon's control
+connection, the same one the phone types through (`write_session_input`), and
+a message is data, not keystrokes: it is cleaned once (`conversation_input::prepare`
+strips control bytes and trims, the queue's own `sanitize`) and delivered as a
+bracketed paste plus one Enter, so a newline stays a newline and an `ESC[201~`
+inside the text cannot end the paste.
+
+- **`conversation_send(sessionId, text, when)`** answers `sent`, `queued` or
+  `started`, with how many follow-ups now wait. The pure `decide` picks, from
+  the session's row (running, source, status, agent), what is already queued and
+  `when` (`auto` or `now`):
+
+  | The session | `auto` | `now` |
+  |---|---|---|
+  | at its prompt (`Waiting`) for two samples in a row, nothing queued | pasted now | pasted now |
+  | at its prompt for one sample, or with follow-ups already queued | queued behind them | pasted now |
+  | working (`Starting`, `Running`, `Thinking`) | queued, delivered by the prompt queue's drain | while `Running` or `Thinking`, pasted as the agent's console takes it (below); where it takes none, refused `busy:` |
+  | a numbered question on screen (`Prompting`) | refused `prompting:` | refused `prompting:` |
+  | stashed (not running) | started in the daemon (`start_in_daemon`), then queued | the same |
+  | a process outside clash (wild, external) | refused `foreign:` | refused `foreign:` |
+
+  The list is a poll old, so a paste (and an interjection) is preceded by a
+  screen read made just before the write. A numbered list is a question only
+  with a dialog's shape (`screen_prompt`, shared with the phone): an option
+  carries the agent's selection marker (`AgentConsole::choice_markers`, `❯`
+  for Claude Code and Hermes) or the row above the list ends in `?`; an answer
+  that ends in a numbered list is not one. A message sent `auto` that meets a
+  question waits in the queue (which delivers by status), one sent `now` is
+  refused `prompting:`. The send holds the control connection from reading the
+  queue to writing, and the refresh's delivery and a keeper's call
+  (`KeeperHost::deliver_call`, which writes only while nothing is queued) take
+  it too, so nothing overtakes an older queued message or lands in the middle
+  of another write. A refusal's
+  text leads with a machine prefix: `empty:`, `too-long:` (above 64 KB),
+  `prompting:`, `busy:`, `foreign:`, `stopped:`, `unknown:` or `queue-full:`
+  (20 follow-ups already wait; checked before a stashed session is started). A queued message is an ordinary
+  queued follow-up (`list_queued_prompts` / `cancel_queued_prompt`), so it
+  keeps the queue's rules: two consecutive `Waiting` samples, never over a
+  question, and it is lost, not retried, if its write fails.
+- **`conversation_screen(sessionId)`** reads the numbered question on the
+  screen (`screen_prompt`) once, with the screen's fingerprint. The frontend
+  polls it about once a second while the session is prompting. Refused
+  `foreign:` or `stopped:` for a session with no PTY of this clash's.
+- **`conversation_key(sessionId, key, shown)`** presses one named key from the
+  phone's list (`key_bytes`): `1`–`9` answer a question, `esc` interrupts,
+  `shift-tab` cycles Claude Code's mode. Nothing else can be sent as a key.
+  `shown` is the question the card displayed (the `prompt` of
+  `conversation_screen`, or `null`). The pure `key_plan` checks it against the
+  screen read just before the write: a digit goes only while that same
+  question is still on screen (`screen-changed:`), and any key but the
+  agent's stop key waits for no question (`prompting:`), because a mode cycle
+  on Claude Code's edit dialog means "allow all edits". The stop key itself is
+  refused `stop-again:` inside the console's guard window after the last one
+  (Hermes exits on a second Ctrl+C within two seconds). Also `foreign:`,
+  `stopped:` and `unknown:` (the GUI does not list the session); a wild row is
+  `foreign:`, the same check the phone's routes make (`remote::actable`).
+- **`conversation_commands(sessionId)`** lists the slash commands the session's
+  agent understands, as `{ name, description, source }` (`builtin`, `skill`,
+  `plugin` or `command`): the agent's built-ins (from its console, below),
+  then its custom commands, then its skills (`skill_catalog`). Custom commands
+  exist for Claude Code only: the `.md`
+  files under `~/.claude/commands/`, `<session folder>/.claude/commands/` and
+  each enabled plugin's `commands/` folder; a subfolder is a namespace
+  (`frontend/test.md` is `frontend:test`, a plugin's is `plugin:name`), and the
+  description is the frontmatter's `description:`, else the first line.
+  Built-ins are listed only where the CLI's own registry or documentation
+  names them, so a command a newer release adds can be missing from the menu
+  while still working when typed.
+
+- **Caps** ride every `get_session_turns` reply, beside `turns`, `total`,
+  `truncated`, `stamp` and `model`, as `caps` (`null` when the session is not
+  listed): `{ label, interject, interjectVia: "type" | "command" | null,
+  mode: { key, label, title } | null, stopKey, stopGuardMs: number | null,
+  commandSources, blocked: "foreign" | "stopped" | null }`. The composer drives
+  its controls from it and holds no per-agent behaviour of its own. `blocked`
+  is session state (a take-over or a resume changes it with no transcript
+  write), so a reply for a current stamp carries `{ caps }` and no `turns`;
+  the tab takes the caps, repaints its composer and leaves the turns alone.
+  `null` caps (session not listed) keep what the tab last had.
+
+What differs between the CLIs is one interface, `application::agent_console`'s
+`AgentConsole`, with one implementation per agent kind (`console(kind)` is the
+only place a kind is matched). The send decision, the `/` menu and the
+capabilities all ask it, so a capability one CLI lacks is the trait's default:
+
+| | Claude Code | OMP | Hermes |
+|---|---|---|---|
+| Input while working (`interject`) | yes, typed as is | no | yes, as `/steer <text>` (injected after the next tool call) |
+| Stop key (`stopKey`) | `esc` | `esc` | `ctrl-c` |
+| Mode key | `shift-tab` (mode) | `shift-tab` (thinking level) | none |
+| Custom command files, plugins | yes | no | no |
+
+Hermes' classic CLI interrupts on Ctrl+C, which first clears a typed draft and
+exits on a second press within two seconds, so press it once. The transcript
+answer of `get_session_turns` carries `model`, the newest assistant message's
+`message.model` (Claude Code and OMP; `null` for Hermes).
+
+The attached terminal is unchanged: typing there is `send_input`, and the
+composer needs no `attached` entry.
 
 ## Diff viewer
 

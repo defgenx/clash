@@ -411,6 +411,23 @@ pub fn run_line(run: &Run, session_running: bool) -> String {
 
 // ── Conversations ───────────────────────────────────────────────
 
+/// The model of the newest assistant message in `lines` (Claude Code and
+/// OMP both carry it as `message.model`). Placeholder names such as
+/// `<synthetic>`, which Claude Code gives its own error messages, are skipped.
+pub fn latest_model<'a>(lines: impl DoubleEndedIterator<Item = &'a str>) -> Option<String> {
+    lines.rev().find_map(|line| {
+        let v = serde_json::from_str::<Value>(line).ok()?;
+        let m = v
+            .pointer("/message/model")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|m| !m.is_empty() && !m.starts_with('<'))?;
+        let assistant = v.pointer("/message/role").and_then(Value::as_str) == Some("assistant")
+            || v.get("type").and_then(Value::as_str) == Some("assistant");
+        assistant.then(|| m.to_string())
+    })
+}
+
 /// The newest `count` turns of `turns`, and how many there were.
 pub fn newest_turns(mut turns: Vec<Run>, count: usize) -> (Vec<Run>, usize) {
     let total = turns.len();
@@ -1050,6 +1067,31 @@ mod tests {
         let kept = parse(&lines);
         assert!(kept[0].steps.iter().all(|s| s.id.is_empty()));
         assert!(kept[0].steps.last().unwrap().detail.is_empty());
+    }
+
+    #[test]
+    fn the_model_is_the_newest_assistant_messages() {
+        let lines = [
+            r#"{"type":"user","message":{"role":"user","content":"hi"}}"#,
+            r#"{"type":"assistant","message":{"role":"assistant","model":"claude-opus-4","content":[]}}"#,
+            r#"{"type":"assistant","message":{"role":"assistant","model":"claude-sonnet-4","content":[]}}"#,
+            // Claude Code's own error messages carry a placeholder.
+            r#"{"type":"assistant","message":{"role":"assistant","model":"<synthetic>","content":[]}}"#,
+            "not json",
+        ];
+        assert_eq!(
+            latest_model(lines.into_iter()),
+            Some("claude-sonnet-4".to_string())
+        );
+        // OMP: `type: message`, the role inside.
+        let omp =
+            [r#"{"type":"message","message":{"role":"assistant","model":"z-ai/glm-5.3-flash"}}"#];
+        assert_eq!(
+            latest_model(omp.into_iter()),
+            Some("z-ai/glm-5.3-flash".to_string())
+        );
+        assert_eq!(latest_model(["{}"].into_iter()), None);
+        assert_eq!(latest_model(std::iter::empty::<&str>()), None);
     }
 
     #[test]

@@ -1,0 +1,521 @@
+// node --test gui/tests/ — the conversation composer's pure model.
+const { test } = require("node:test");
+const assert = require("node:assert/strict");
+const c = require("../dist/composer.js");
+const fs = require("node:fs");
+const path = require("node:path");
+
+// What the backend reports for each agent (the `caps` of `get_session_turns`).
+const REPORTED = {
+  claude: { label: "Claude Code", interject: true, interjectVia: "type", blocked: null, mode: { key: "shift-tab", label: "⇧⇥ Mode", title: "Cycle the mode" }, stopKey: "esc" },
+  omp: { label: "OMP", interject: false, interjectVia: null, blocked: null, mode: { key: "shift-tab", label: "⇧⇥ Thinking", title: "Cycle thinking" }, stopKey: "esc" },
+  hermes: { label: "Hermes", interject: true, interjectVia: "command", blocked: null, mode: null, stopKey: "ctrl-c", stopGuardMs: 2000 },
+};
+const caps = (agent) => c.agentCaps(agent, REPORTED[agent]);
+
+test("Stop names the agent's own key, and the wait where a second press does harm", () => {
+  assert.equal(caps("hermes").stopKey, "ctrl-c");
+  assert.match(c.stopTitle(caps("hermes")), /ctrl-c.*waits 2 s/);
+  assert.doesNotMatch(c.stopTitle(caps("claude")), /waits/);
+});
+
+test("a slash token exists only at the start of the message", () => {
+  assert.deepEqual(c.activeToken("/re", 3), { kind: "slash", query: "re", from: 0, to: 3 });
+  assert.deepEqual(c.activeToken("/", 1), { kind: "slash", query: "", from: 0, to: 1 });
+  assert.equal(c.activeToken("fix /re", 7), null, "a slash inside a sentence is text");
+  assert.equal(c.activeToken("/review the diff", 16), null, "once the command has an argument the palette is done");
+  assert.equal(c.activeToken("/review the diff", 3).to, 7, "the caret inside the word still replaces all of it");
+});
+
+test("an @ token starts a word and ends at whitespace", () => {
+  assert.deepEqual(c.activeToken("look at @src/ap", 15), { kind: "mention", query: "src/ap", from: 8, to: 15 });
+  assert.deepEqual(c.activeToken("@", 1), { kind: "mention", query: "", from: 0, to: 1 });
+  assert.equal(c.activeToken("mail me@example.com", 19), null, "an address is not a mention");
+  assert.equal(c.activeToken("see @a b", 8), null, "whitespace after the @ ends it");
+  assert.deepEqual(c.activeToken("see @app.js now", 10), { kind: "mention", query: "app.j", from: 4, to: 11 });
+});
+
+test("completing replaces the token and leaves one space", () => {
+  const tok = c.activeToken("see @ap and more", 7);
+  const done = c.applyCompletion("see @ap and more", tok, c.atMention("src/app.js"));
+  assert.equal(done.text, "see @src/app.js and more");
+  assert.equal(done.caret, 4 + "@src/app.js".length + 1);
+  const slash = c.applyCompletion("/re", c.activeToken("/re", 3), "/review");
+  assert.equal(slash.text, "/review ");
+  assert.equal(c.atMention("a b/c.md"), '@"a b/c.md"', "a path with a space is quoted");
+});
+
+test("a dropped path is typed at the caret with a space either side", () => {
+  assert.deepEqual(c.insertAtCaret("look", 4, "/tmp/a.png"), { text: "look /tmp/a.png ", caret: 16 });
+  assert.deepEqual(c.insertAtCaret("", 0, "/tmp/a.png").text, "/tmp/a.png ");
+  assert.equal(c.insertAtCaret("a  b", 2, "/x").text, "a /x b", "no doubled spaces");
+});
+
+test("commands rank exact, prefix, word prefix, substring, then letters in order", () => {
+  const list = [
+    { name: "review", description: "Review a PR", source: "builtin" },
+    { name: "code-review", description: "Review code", source: "skill" },
+    { name: "preview", description: "", source: "user" },
+    { name: "rewind", description: "Rewind", source: "builtin" },
+    { name: "clear", description: "Clear the screen", source: "builtin" },
+  ];
+  assert.deepEqual(c.rankCommands(list, "review").map((r) => r.name), ["review", "code-review", "preview"]);
+  assert.deepEqual(c.rankCommands(list, "/re").map((r) => r.name), ["review", "rewind", "code-review", "preview", "clear"]);
+  assert.deepEqual(c.rankCommands(list, "rwd").map((r) => r.name), ["rewind"], "letters in order");
+  assert.deepEqual(c.rankCommands(list, "screen").map((r) => r.name), ["clear"], "the description counts last");
+  assert.equal(c.rankCommands(list, "").length, 5, "no query lists every command");
+  assert.equal(c.rankCommands(list, "", 2).length, 2);
+  assert.deepEqual(c.rankCommands(list, "zzz"), []);
+  assert.deepEqual(c.rankCommands([{ name: "/x" }], "x")[0].name, "x", "a leading slash is dropped");
+});
+
+test("the palette's active row wraps", () => {
+  assert.equal(c.paletteMove(0, 3, 1), 1);
+  assert.equal(c.paletteMove(2, 3, 1), 0);
+  assert.equal(c.paletteMove(0, 3, -1), 2);
+  assert.equal(c.paletteMove(5, 0, 1), 0);
+});
+
+test("a file match splits into name and folder", () => {
+  assert.deepEqual(c.fileRow("src/ui/app.js"), { rel: "src/ui/app.js", name: "app.js", dir: "src/ui" });
+  assert.deepEqual(c.fileRow("README.md"), { rel: "README.md", name: "README.md", dir: "" });
+});
+
+test("history keeps what was sent, once, newest last, and is capped", () => {
+  let h = [];
+  h = c.pushHistory(h, "one");
+  h = c.pushHistory(h, "one");
+  h = c.pushHistory(h, "   ");
+  h = c.pushHistory(h, "two  \n");
+  assert.deepEqual(h, ["one", "two"]);
+  for (let i = 0; i < 150; i++) h = c.pushHistory(h, `p${i}`);
+  assert.equal(h.length, c.HISTORY_MAX);
+  assert.equal(h[h.length - 1], "p149");
+});
+
+test("up walks to older prompts from the first line and down comes back to the draft", () => {
+  const items = ["a", "b", "c"];
+  let s = { items, index: -1, stash: "" };
+  const up1 = c.historyStep(s, -1, "my draft", 3);
+  assert.deepEqual([up1.index, up1.text, up1.stash], [2, "c", "my draft"]);
+  const up2 = c.historyStep(up1, -1, "c", 1);
+  assert.equal(up2.text, "b");
+  const up3 = c.historyStep(up2, -1, "b", 1);
+  assert.equal(up3.text, "a");
+  assert.equal(c.historyStep(up3, -1, "a", 1), null, "nothing older: the caret moves");
+  const down = c.historyStep(up3, 1, "a", 1);
+  assert.equal(down.text, "b");
+  const last = c.historyStep({ items, index: 2, stash: "my draft" }, 1, "c", 1);
+  assert.deepEqual([last.index, last.text], [-1, "my draft"], "past the newest is the draft again");
+  assert.equal(c.historyStep(s, 1, "x", 1), null, "down outside the history does nothing");
+});
+
+test("history does not take the arrows from a line below the first", () => {
+  const s = { items: ["a"], index: -1, stash: "" };
+  assert.equal(c.historyStep(s, -1, "line one\nline two", 15), null, "caret on the second line");
+  assert.ok(c.historyStep(s, -1, "line one\nline two", 3), "caret on the first line");
+  assert.equal(c.historyStep({ items: [], index: -1, stash: "" }, -1, "", 0), null, "no history");
+  const browsing = { items: ["a\nb", "z"], index: 0, stash: "" };
+  assert.equal(c.historyStep(browsing, 1, "a\nb", 0), null, "down from the first line of a two-line prompt moves the caret");
+});
+
+const key = (k, extra = {}) => ({ key: k, shiftKey: false, metaKey: false, ctrlKey: false, altKey: false, isComposing: false, ...extra });
+const ctx = (extra = {}) => ({ paletteOpen: false, paletteHasItems: false, onFirstLine: true, onLastLine: true, browsing: false, ...extra });
+
+test("Enter sends, shift-Enter is a new line, command-Enter sends too, option-Enter is the other mode", () => {
+  assert.equal(c.keyAction(key("Enter"), ctx()), "send");
+  assert.equal(c.keyAction(key("Enter", { shiftKey: true }), ctx()), "none");
+  assert.equal(c.keyAction(key("Enter", { metaKey: true }), ctx()), "send");
+  assert.equal(c.keyAction(key("Enter", { ctrlKey: true }), ctx()), "send");
+  assert.equal(c.keyAction(key("Enter", { altKey: true }), ctx()), "send-alt");
+  assert.equal(c.keyAction(key("Enter", { isComposing: true }), ctx()), "none", "an IME's Enter is not a send");
+});
+
+test("an open palette takes the arrows, Tab and Enter, and Escape closes it", () => {
+  const open = ctx({ paletteOpen: true, paletteHasItems: true });
+  assert.equal(c.keyAction(key("ArrowDown"), open), "palette-next");
+  assert.equal(c.keyAction(key("ArrowUp"), open), "palette-prev");
+  assert.equal(c.keyAction(key("Tab"), open), "palette-accept");
+  assert.equal(c.keyAction(key("Enter"), open), "palette-accept");
+  assert.equal(c.keyAction(key("Escape"), open), "palette-close");
+  const empty = ctx({ paletteOpen: true, paletteHasItems: false });
+  assert.equal(c.keyAction(key("Enter"), empty), "send", "a command nobody lists is sent as typed");
+  assert.equal(c.keyAction(key("Tab"), empty), "none");
+});
+
+test("the arrows browse the history only on the first and last line", () => {
+  assert.equal(c.keyAction(key("ArrowUp"), ctx()), "history-prev");
+  assert.equal(c.keyAction(key("ArrowUp"), ctx({ onFirstLine: false })), "none");
+  assert.equal(c.keyAction(key("ArrowDown"), ctx({ browsing: true })), "history-next");
+  assert.equal(c.keyAction(key("ArrowDown"), ctx({ browsing: false })), "none", "down with nothing to come back to");
+  assert.equal(c.keyAction(key("ArrowUp", { shiftKey: true }), ctx()), "none", "a selection is not history");
+});
+
+const sess = (o = {}) => ({ id: "s", agent: "claude", is_running: true, status: "Waiting", ...o });
+
+test("idle sends, working queues with an interject for Claude Code, asleep resumes", () => {
+  const idle = c.sendMode({ session: sess(), caps: caps("claude") });
+  assert.deepEqual([idle.state, idle.canSend, idle.primary.label, idle.primary.when, idle.alt], ["ready", true, "Send", "auto", null]);
+  for (const status of ["Thinking", "Running", "Starting"]) {
+    const m = c.sendMode({ session: sess({ status }), caps: caps("claude") });
+    assert.deepEqual([m.state, m.primary.label, m.primary.when], ["working", "Queue", "auto"]);
+    if (status === "Starting") assert.equal(m.alt, null, "nothing takes input while it is starting");
+    else assert.deepEqual([m.alt.label, m.alt.when], ["Interject now", "now"]);
+  }
+  assert.equal(c.sendMode({ session: sess({ status: "Thinking", agent: "omp" }), caps: caps("omp") }).alt, null, "OMP reports no interject");
+  assert.equal(c.sendMode({ session: sess({ status: "Thinking", agent: "hermes" }), caps: caps("hermes") }).alt.when, "now", "Hermes interjects through /steer");
+  assert.match(c.interjectTitle(caps("hermes")), /own command/);
+  assert.doesNotMatch(c.interjectTitle(caps("claude")), /own command/);
+  assert.equal(c.sendMode({ session: sess({ status: "Thinking" }) }).alt, null, "until the backend has reported, nothing is offered");
+  const asleep = c.sendMode({ session: sess({ is_running: false, status: "idle" }) });
+  assert.deepEqual([asleep.state, asleep.primary.label, asleep.canSend], ["asleep", "Resume and send", true]);
+  assert.match(c.sendMode({ session: sess({ is_running: false, status: "Errored" }) }).note, /error/);
+});
+
+test("a question on screen blocks sending but not typing; a shell or a lost session blocks both", () => {
+  const q = c.sendMode({ session: sess({ status: "Prompting" }) });
+  assert.deepEqual([q.state, q.canSend, q.canType], ["question", false, true]);
+  assert.match(q.note, /Answer it first/);
+  const shell = c.sendMode({ session: sess(), shell: true });
+  assert.deepEqual([shell.state, shell.canSend, shell.canType], ["shell", false, false]);
+  const gone = c.sendMode({ session: null });
+  assert.deepEqual([gone.state, gone.canSend, gone.canType], ["gone", false, false]);
+  assert.match(gone.note, /gone/);
+});
+
+test("the alternate key takes the other mode, and nothing when there is none", () => {
+  const working = c.sendMode({ session: sess({ status: "Thinking" }), caps: caps("claude") });
+  assert.equal(c.whenFor(working, false), "auto");
+  assert.equal(c.whenFor(working, true), "now");
+  assert.equal(c.whenFor(c.sendMode({ session: sess() }), true), null);
+});
+
+test("a pending prompt is settled by the turn that holds it, once each", () => {
+  const t0 = 1_000_000;
+  let p = c.pendingAdd([], "fix the test", t0);
+  p = c.pendingAdd(p, "fix the test", t0 + 10);
+  assert.equal(p.length, 2);
+  const turns = [{ startedAt: t0 + 2000, prompt: "fix  the\ntest" }];
+  const left = c.reconcilePending(p, turns, t0 + 3000);
+  assert.equal(left.length, 1, "one turn settles one prompt");
+  assert.equal(left[0].text, "fix the test");
+  assert.deepEqual(c.reconcilePending(p, [{ startedAt: t0 + 2000, prompt: "fix the test" }, { startedAt: t0 + 4000, prompt: "fix the test" }], t0 + 5000), []);
+});
+
+test("an older turn with the same words does not settle a new prompt", () => {
+  const t0 = 1_000_000;
+  const p = c.pendingAdd([], "continue", t0);
+  assert.equal(c.reconcilePending(p, [{ startedAt: t0 - 60000, prompt: "continue" }], t0 + 1000).length, 1);
+});
+
+test("a turn that appended attachments to the prompt still settles it", () => {
+  const t0 = 1_000_000;
+  const p = c.pendingAdd([], "look at this screenshot", t0);
+  assert.equal(c.reconcilePending(p, [{ startedAt: t0 + 100, prompt: "look at this screenshot\n[Image #1]" }], t0 + 500).length, 0);
+  const short = c.pendingAdd([], "ok", t0);
+  assert.equal(c.reconcilePending(short, [{ startedAt: t0 + 100, prompt: "ok then do it" }], t0 + 500).length, 1, "a short prompt matches whole only");
+});
+
+test("a pending prompt turns late, then is dropped", () => {
+  const t0 = 1_000_000;
+  const p = c.pendingAdd([], "hello there friend", t0);
+  assert.equal(c.reconcilePending(p, [], t0 + 1000)[0].late, false);
+  assert.equal(c.reconcilePending(p, [], t0 + c.PENDING_LATE_MS + 1)[0].late, true);
+  assert.deepEqual(c.reconcilePending(p, [], t0 + c.PENDING_DROP_MS + 1), []);
+});
+
+test("queued prompts keep their position for cancelling", () => {
+  assert.deepEqual(c.queuedView(["a", "b\nc"]), [
+    { index: 0, text: "a", lines: 1 },
+    { index: 1, text: "b\nc", lines: 2 },
+  ]);
+  assert.deepEqual(c.queuedView(undefined), []);
+});
+
+test("the question card has one choice per numbered option, in order", () => {
+  const v = c.questionView({ prompt: { question: "Do you want to proceed?", choices: [{ key: "2", label: "Yes, and don't ask again" }, { key: "1", label: "Yes" }, { key: "3", label: "No" }] }, hash: "h" });
+  assert.equal(v.question, "Do you want to proceed?");
+  assert.deepEqual(v.choices.map((x) => x.key), ["1", "2", "3"]);
+  assert.ok(v.choices.every((x) => !("primary" in x)), "no option leads: the first is often the one to approve unread");
+  assert.equal(v.range, "1–3");
+  assert.equal(c.questionView({ prompt: null, hash: "h" }), null);
+  assert.equal(c.questionView({ prompt: { question: "x", choices: [] } }), null);
+  assert.equal(c.questionView({ prompt: { question: "x", choices: [{ key: "enter", label: "y" }] } }), null, "only digits answer");
+  assert.equal(c.questionView(null), null);
+});
+
+test("a digit answers only an offered choice, and only with no text field holding the keyboard", () => {
+  const v = c.questionView({ prompt: { question: "q", choices: [{ key: "1", label: "Yes" }, { key: "2", label: "No" }] } });
+  assert.equal(c.questionKey("2", v, { inField: false }), "2");
+  assert.equal(c.questionKey("2", v), "2", "no field named: none has it");
+  assert.equal(c.questionKey("3", v, { inField: false }), null, "not offered");
+  assert.equal(c.questionKey("1", v, { inField: true }), null, "the digit belongs to the text");
+  assert.equal(c.questionKey("1", null, { inField: false }), null);
+  assert.equal(c.questionKey("a", v, { inField: false }), null);
+});
+
+test("the hint comes from the same rule: card or composer", () => {
+  const v = c.questionView({ prompt: { question: "q", choices: [{ key: "1", label: "Yes" }, { key: "2", label: "No" }, { key: "3", label: "Maybe" }] } });
+  assert.equal(c.questionHint(v, { inField: false }), "Press 1–3 to answer");
+  assert.equal(c.questionHint(v, { inField: true }), "Click a choice, or Shift+Tab to the card and press 1–3");
+  assert.equal(c.questionHint(null, {}), "");
+});
+
+test("no choice of the question card leads, in the model or the styles", () => {
+  const css = fs.readFileSync(path.join(__dirname, "../dist/style.css"), "utf8");
+  assert.doesNotMatch(css, /\.conv-choice[^{]*\.primary|\.conv-choice\.primary/);
+  const app = fs.readFileSync(path.join(__dirname, "../dist/app.js"), "utf8");
+  assert.doesNotMatch(app.slice(app.indexOf("function convQuestionPaint"), app.indexOf("async function convAnswer")), /primary/);
+});
+
+const NOW = 10_000_000;
+test("the strip names the agent, the model and what the session is doing", () => {
+  const last = { startedAt: NOW - 72000, end: "working" };
+  const working = c.stripView({ session: sess({ status: "Thinking" }), agentName: "Claude Code", model: "opus", last, queued: 2, now: NOW });
+  assert.deepEqual([working.agent, working.model, working.tone, working.queued], ["Claude Code", "opus", "working", 2]);
+  assert.equal(working.text, "Working · 1 m 12 s");
+  assert.equal(c.stripView({ session: sess({ status: "Thinking" }), last: { end: "finished", startedAt: 1 }, now: NOW }).text, "Working", "no turn under way yet");
+  assert.equal(c.stripView({ session: sess({ status: "Prompting" }), now: NOW }).tone, "question");
+  const mid = c.stripView({ session: sess(), last: { end: "working", startedAt: NOW - 30000, endedAt: NOW - 5000 }, now: NOW });
+  assert.deepEqual([mid.tone, mid.text], ["working", "Working · 30 s"], "the screen says waiting, the transcript says mid-turn");
+  assert.equal(c.stripView({ session: sess(), last: { end: "working", startedAt: NOW - 900000, endedAt: NOW - 600000 }, now: NOW }).tone, "waiting", "an old unfinished turn is not trusted");
+  assert.equal(c.stripView({ session: sess(), last: { end: "finished", startedAt: NOW - 90000, endedAt: NOW - 60000 }, now: NOW }).tone, "waiting");
+  assert.match(c.stripView({ session: sess(), last: { end: "finished", startedAt: NOW - 90000, endedAt: NOW - 60000 }, now: NOW }).text, /^Finished .* · waiting for you$/);
+  assert.equal(c.stripView({ session: sess(), now: NOW }).text, "Waiting for you");
+  assert.equal(c.stripView({ session: sess({ is_running: false, status: "idle" }), now: NOW }).tone, "asleep");
+  assert.equal(c.stripView({ session: sess({ is_running: false, status: "Errored" }), now: NOW }).tone, "error");
+  assert.equal(c.stripView({ session: null, now: NOW }).tone, "gone");
+});
+
+test("a turn is mid-way only while it wrote lately", () => {
+  assert.equal(c.midTurn({ end: "working", startedAt: NOW - 90000, endedAt: NOW - 1000 }, NOW), true);
+  assert.equal(c.midTurn({ end: "working", startedAt: NOW - 90000, endedAt: NOW - 61000 }, NOW), false);
+  assert.equal(c.midTurn({ end: "finished", startedAt: NOW - 9000, endedAt: NOW - 1000 }, NOW), false);
+  assert.equal(c.midTurn(null, NOW), false);
+});
+
+test("a running figure moves every second", () => {
+  assert.equal(c.elapsed(0), "0 s");
+  assert.equal(c.elapsed(42500), "42 s");
+  assert.equal(c.elapsed(72000), "1 m 12 s");
+  assert.equal(c.elapsed(3_900_000), "1 h 05 m");
+});
+
+test("the live line has the elapsed time and the step under way", () => {
+  const view = { status: "working", run: { startedAt: NOW - 5000 }, blocks: [{ kind: "tools", steps: [{ text: "Read a.rs", current: false }, { text: "Running tests", current: true }] }] };
+  assert.deepEqual(c.liveLine(view, NOW), { text: "Working… 5 s", step: "Running tests" });
+  assert.equal(c.liveLine({ ...view, status: "finished" }, NOW), null);
+  assert.equal(c.liveLine(null, NOW), null);
+  assert.equal(c.liveLine({ status: "working", run: {}, blocks: [] }, NOW).text, "Working…");
+});
+
+test("the transcript is read fast while busy and slowly otherwise", () => {
+  assert.equal(c.pollDue(0, NOW, false), true, "never read");
+  assert.equal(c.pollDue(NOW - 1000, NOW, false), false);
+  assert.equal(c.pollDue(NOW - 1000, NOW, true), true);
+  assert.equal(c.pollDue(NOW - 2500, NOW, false), true);
+  assert.ok(c.POLL_FAST_MS < c.POLL_IDLE_MS);
+});
+
+test("no name the composer publishes on window is published or declared by another script", () => {
+  const fs = require("node:fs");
+  const path = require("node:path");
+  const vm = require("node:vm");
+  const dir = path.join(__dirname, "..", "dist");
+  const mine = Object.keys(c);
+  const clash = [];
+  for (const f of fs.readdirSync(dir).filter((x) => x.endsWith(".js") && x !== "composer.js")) {
+    const src = fs.readFileSync(path.join(dir, f), "utf8");
+    // Another script's own globals: a top-level declaration or a window export.
+    for (const n of mine) if (new RegExp(`^(?:async )?(?:function|const|let|var|class)\\s+${n}\\b`, "m").test(src)) clash.push(`${n} declared in ${f}`);
+    if (f === "app.js") continue;
+    const win = {};
+    try {
+      vm.runInNewContext(src, { window: win, module: undefined, document: undefined });
+    } catch (_) {
+      continue; // needs the page's globals; the declaration scan above still ran
+    }
+    for (const n of mine) if (n in win) clash.push(`${n} exported by ${f}`);
+  }
+  assert.deepEqual(clash, []);
+});
+
+test("the composer works from what the backend reports, and offers nothing before it has", () => {
+  const claude = caps("claude");
+  assert.deepEqual([claude.loaded, claude.label, claude.interject, claude.mode.key, claude.stopKey], [true, "Claude Code", true, "shift-tab", "esc"]);
+  assert.equal(c.agentCaps(undefined, REPORTED.claude).glyph.mark, c.AGENT_MARKS.claude.mark, "a row without an agent is Claude Code");
+  const early = c.agentCaps("hermes");
+  assert.deepEqual([early.loaded, early.interject, early.mode, early.stopKey], [false, false, null, ""], "no table guesses for it");
+  assert.equal(c.agentCaps("omp", { ...REPORTED.omp, interject: true }).interject, true, "what the backend reports is what counts");
+  assert.equal(c.primaryAction({ mode: c.sendMode({ session: sess({ status: "Thinking" }) }), tone: "working", caps: early }).kind, "send", "no Stop before the key is known");
+});
+
+test("the accent hue is the glyph's own default; the others are painted", () => {
+  const css = require("node:fs").readFileSync(require("node:path").join(__dirname, "..", "dist", "style.css"), "utf8");
+  assert.match(css, /\.conv-glyph \{ --hue: var\(--accent\)/);
+});
+
+test("each agent has a distinct mark in a theme colour the stylesheet paints", () => {
+  const fs = require("node:fs");
+  const css = fs.readFileSync(require("node:path").join(__dirname, "..", "dist", "style.css"), "utf8");
+  const marks = ["claude", "omp", "hermes"].map((a) => c.agentGlyph(caps(a)));
+  assert.equal(new Set(marks.map((m) => m.mark)).size, 3, "no two agents share a mark");
+  for (const h of c.GLYPH_HUES.filter((x) => x !== "accent")) assert.ok(css.includes(`.conv-glyph[data-hue="${h}"]`), `${h} is painted`);
+  assert.deepEqual(c.agentGlyph(c.agentCaps("future-cli", { label: "Future" })), { mark: "F", hue: "accent" }, "an unknown agent gets its initial");
+  assert.equal(c.agentGlyph({ label: "X", glyph: { mark: "Q", hue: "#ff0000" } }).hue, "accent", "a colour that is not a theme hue is refused");
+});
+
+test("the card takes the status colour, and the stylesheet knows every tone", () => {
+  const fs = require("node:fs");
+  const css = fs.readFileSync(require("node:path").join(__dirname, "..", "dist", "style.css"), "utf8");
+  assert.deepEqual(["working", "question", "error", "waiting", "asleep", "gone", "x"].map(c.composeTone), ["working", "question", "error", "idle", "idle", "idle", "idle"]);
+  for (const t of c.COMPOSE_TONES.filter((x) => x !== "idle")) assert.ok(css.includes(`.conv-compose[data-tone="${t}"]`), `${t} is painted`);
+});
+
+test("one round button: Stop while it works and the field is empty, Send otherwise", () => {
+  const working = c.sendMode({ session: { is_running: true, status: "Thinking", agent: "claude" }, caps: caps("claude") });
+  const cl = caps("claude");
+  assert.deepEqual(c.primaryAction({ mode: working, tone: "working", hasText: false, caps: cl }), { kind: "stop", label: "Stop", disabled: false });
+  assert.equal(c.primaryAction({ mode: working, tone: "working", hasText: false, caps: cl, locked: true }).disabled, true, "locked after a press that must not repeat");
+  const typed = c.primaryAction({ mode: working, tone: "working", hasText: true, caps: cl });
+  assert.deepEqual([typed.kind, typed.label, typed.disabled], ["send", "Queue", false], "text in the field queues");
+  const idle = c.sendMode({ session: { is_running: true, status: "Waiting" } });
+  assert.deepEqual(c.primaryAction({ mode: idle, tone: "waiting", hasText: false }), { kind: "send", label: "Send", disabled: true }, "nothing to send");
+  assert.equal(c.primaryAction({ mode: idle, tone: "waiting", hasText: true }).disabled, false);
+  assert.equal(c.primaryAction({ mode: working, tone: "working", hasText: true, sending: true, caps: cl }).disabled, true, "one send at a time");
+  const asking = c.sendMode({ session: { is_running: true, status: "Prompting" } });
+  assert.deepEqual(c.primaryAction({ mode: asking, tone: "question", hasText: true }).kind, "send");
+  assert.equal(c.primaryAction({ mode: asking, tone: "question", hasText: true }).disabled, true, "a question is answered, not typed over");
+  assert.equal(c.primaryAction({ mode: c.sendMode({ session: null }), tone: "gone", hasText: true }).disabled, true);
+});
+
+test("the welcome shows for a writable session with an empty, read transcript", () => {
+  const writable = c.sendMode({ session: { is_running: true, status: "Waiting" } });
+  assert.equal(c.showWelcome({ turns: 0, mode: writable }), true);
+  assert.equal(c.showWelcome({ turns: 0, mode: writable, loaded: false }), false, "not while loading");
+  assert.equal(c.showWelcome({ turns: 1, mode: writable }), false);
+  assert.equal(c.showWelcome({ turns: 0, pending: 1, mode: writable }), false, "a prompt is on its way");
+  assert.equal(c.showWelcome({ turns: 0, mode: c.sendMode({ session: null }) }), false, "a gone session offers nothing to start");
+  assert.equal(c.showWelcome({ turns: 0, mode: c.sendMode({ session: { is_running: true, status: "Waiting" }, shell: true }) }), false);
+});
+
+test("the welcome names the agent and offers openings that are text for the field", () => {
+  const v = c.welcomeView({ caps: caps("omp"), cwd: "/w/app/" });
+  assert.equal(v.title, "What should OMP do?");
+  assert.equal(v.glyph.mark, c.AGENT_MARKS.omp.mark);
+  assert.match(v.hint, /app/);
+  assert.ok(v.suggestions.length >= 3 && v.suggestions.length <= 4);
+  for (const s of v.suggestions) assert.ok(s.label.length < 28 && s.text.length > s.label.length && !/\n/.test(s.text), s.label);
+  assert.equal(new Set(v.suggestions.map((s) => s.label)).size, v.suggestions.length);
+  assert.doesNotMatch(c.welcomeView({ caps: caps("claude") }).hint, /in $/, "no folder, no dangling clause");
+});
+
+test("only a node never seen before animates in, and the first paint animates nothing", () => {
+  assert.deepEqual(c.newKeys(null, ["a", "b"]), []);
+  assert.deepEqual(c.newKeys(new Set(["a"]), ["a", "b", "c"]), ["b", "c"]);
+  assert.deepEqual(c.newKeys(new Set(["a", "b"]), ["a", "b"]), [], "a repaint of what is there is silent");
+});
+
+test("the send mode follows the reported capability, not the agent's name", () => {
+  const omp = { ...REPORTED.omp, interject: true };
+  assert.ok(c.sendMode({ session: sess({ status: "Thinking", agent: "omp" }), caps: c.agentCaps("omp", omp) }).alt);
+  assert.equal(c.sendMode({ session: sess({ status: "Thinking" }), caps: c.agentCaps("claude", { ...REPORTED.claude, interject: false }) }).alt, null);
+});
+
+test("key hints name only the keys that do something here", () => {
+  const working = c.sendMode({ session: sess({ status: "Thinking" }), caps: caps("claude") });
+  assert.match(c.keyHints(caps("claude"), working), /⌥↵ interject/);
+  assert.doesNotMatch(c.keyHints(caps("claude"), c.sendMode({ session: sess(), caps: caps("claude") })), /interject/);
+  assert.doesNotMatch(c.keyHints(caps("omp"), c.sendMode({ session: sess({ status: "Thinking", agent: "omp" }), caps: caps("omp") })), /interject/);
+  assert.equal(c.keyHints(caps("claude"), c.sendMode({ session: null })), "", "a session that is gone has no keys to teach");
+});
+
+test("a refusal of the backend splits into its machine prefix and its words", () => {
+  assert.deepEqual(c.refusal("prompting: a question is on screen"), { code: "prompting", text: "a question is on screen" });
+  assert.deepEqual(c.refusal(new Error("screen-changed: not the one you saw")), { code: "screen-changed", text: "not the one you saw" });
+  assert.deepEqual(c.refusal("connection refused: no daemon"), { code: "", text: "" }, "an unknown prefix is not a refusal");
+  for (const code of c.REFUSALS) assert.equal(c.refusal(`${code}: x`).code, code);
+});
+
+test("REFUSALS is exactly the set the backend's table pins", () => {
+  const rust = fs.readFileSync(path.join(__dirname, "../../src/application/conversation_input.rs"), "utf8");
+  const table = rust.slice(rust.indexOf("fn every_refusal_leads_with_its_machine_prefix"));
+  const pinned = [...table.slice(0, table.indexOf("fn when_and_outcome_words")).matchAll(/"([a-z]+(?:-[a-z]+)*):"/g)].map((m) => m[1]);
+  assert.ok(pinned.length >= 10, "the table was found");
+  const message = rust.slice(rust.indexOf("pub fn message(self)"), rust.indexOf("fn every_refusal"));
+  const spoken = [...message.matchAll(/"([a-z]+(?:-[a-z]+)*): /g)].map((m) => m[1]);
+  assert.deepEqual([...spoken].sort(), [...pinned].sort(), "every refusal the backend words is in its table");
+  assert.deepEqual([...c.REFUSALS].sort(), [...pinned].sort(), "the frontend knows exactly the backend's refusals");
+});
+
+test("a session another process owns offers no input, stop or mode", () => {
+  const m = c.sendMode({ session: sess({ status: "Thinking" }), caps: c.agentCaps("claude", { ...REPORTED.claude, blocked: "foreign" }) });
+  assert.equal(m.state, "foreign");
+  assert.deepEqual([m.canSend, m.canType, m.primary, m.alt], [false, false, null, null]);
+  assert.match(m.note, /outside clash/);
+  assert.equal(c.primaryAction({ mode: m, tone: "working" }).kind, "send", "no Stop that nothing would answer");
+});
+
+test("Stop is one answer for the button, the draft's small stop and Esc", () => {
+  const working = c.sendMode({ session: sess({ status: "Thinking" }), caps: caps("claude") });
+  const base = { mode: working, tone: "working", caps: caps("claude") };
+  assert.deepEqual(c.stopControl(base), { disabled: false });
+  assert.deepEqual(c.stopControl({ ...base, locked: true }), { disabled: true });
+  assert.equal(c.stopControl({ ...base, tone: "waiting" }), null, "nothing to stop when idle");
+  assert.equal(c.stopControl({ ...base, caps: c.agentCaps("claude") }), null, "no key known yet");
+  assert.equal(c.draftStop({ ...base, hasText: false }), null, "the round button is Stop then");
+  assert.deepEqual(c.draftStop({ ...base, hasText: true }), { disabled: false }, "a draft does not hide Stop");
+  assert.equal(c.draftStop({ ...base, hasText: true, locked: true }).disabled, true);
+});
+
+test("the round button stays a disabled arrow right after a send and while the pointer is on it", () => {
+  const working = c.sendMode({ session: sess({ status: "Thinking" }), caps: caps("claude") });
+  const args = { mode: working, tone: "working", caps: caps("claude"), hasText: false };
+  assert.equal(c.primaryAction({ ...args, armed: true }).kind, "stop");
+  const early = c.primaryAction({ ...args, armed: false });
+  assert.deepEqual([early.kind, early.disabled], ["send", true]);
+  const now = 100000;
+  assert.equal(c.stopArmed({ sentAt: now - 500, now }), false, "a send just landed");
+  assert.equal(c.stopArmed({ sentAt: now - c.STOP_ARM_MS, now }), true);
+  assert.equal(c.stopArmed({ sentAt: now - 60000, now, hovering: true }), false, "the pointer is still on it");
+  assert.equal(c.stopArmed({ now }), true, "nothing was ever sent");
+});
+
+test("Esc stops an empty composer while Stop is available, and closes the palette first", () => {
+  const key = (k) => ({ key: k, shiftKey: false, metaKey: false, ctrlKey: false, altKey: false });
+  const ctx = (o) => ({ paletteOpen: false, paletteHasItems: false, onFirstLine: true, onLastLine: true, browsing: false, canStop: true, empty: true, ...o });
+  assert.equal(c.keyAction(key("Escape"), ctx()), "stop");
+  assert.equal(c.keyAction(key("Escape"), ctx({ empty: false })), "none", "a draft is not discarded by Esc");
+  assert.equal(c.keyAction(key("Escape"), ctx({ canStop: false })), "none");
+  assert.equal(c.keyAction(key("Escape"), ctx({ paletteOpen: true })), "palette-close");
+  const mode = c.sendMode({ session: sess({ status: "Thinking" }), caps: caps("claude") });
+  const live = { canStop: true, empty: true, paletteOpen: false };
+  assert.match(c.keyHints(caps("claude"), mode, live), /Esc stop/);
+  assert.doesNotMatch(c.keyHints(caps("claude"), mode, { ...live, empty: false }), /Esc stop/, "a draft: Esc does nothing");
+  assert.doesNotMatch(c.keyHints(caps("claude"), mode, { ...live, paletteOpen: true }), /Esc stop/, "Esc closes the palette");
+  assert.doesNotMatch(c.keyHints(caps("claude"), mode, { ...live, canStop: false }), /Esc stop/, "Stop is not live");
+  assert.doesNotMatch(c.keyHints(caps("claude"), mode), /Esc stop/);
+  assert.doesNotMatch(c.keyHints(caps("claude"), c.sendMode({ session: sess(), caps: caps("claude") }), { canStop: false, empty: true }), /Esc stop/);
+  for (const state of [live, { ...live, empty: false }, { ...live, paletteOpen: true }, { ...live, canStop: false }]) {
+    const stops = c.keyAction({ key: "Escape" }, state) === "stop";
+    assert.equal(c.escStops(state), stops, "the hint and the key are one rule");
+    assert.equal(/Esc stop/.test(c.keyHints(caps("claude"), mode, state)), stops);
+  }
+});
+
+test("with no turn and nothing on its way the head shows no outline, search or follow", () => {
+  assert.deepEqual(c.headView({ turns: 0, pending: 0 }), { outline: false, tools: false });
+  assert.deepEqual(c.headView({ turns: 0, pending: 1 }), { outline: true, tools: true }, "a prompt on its way brings them back");
+  assert.deepEqual(c.headView({ turns: 3 }), { outline: true, tools: true });
+});
+
+test("reported caps are normalised: no stop guard is 0, no block is null, no via is null", () => {
+  const k = c.agentCaps("claude", { label: "x", interject: false, stopGuardMs: null });
+  assert.deepEqual([k.stopGuardMs, k.blocked, k.interjectVia, k.loaded], [0, null, null, true]);
+  assert.equal(c.agentCaps("claude", undefined).loaded, false);
+});
+
+test("the frontend asks no command of its own for caps", () => {
+  const app = fs.readFileSync(path.join(__dirname, "../dist/app.js"), "utf8");
+  assert.doesNotMatch(app, /conversation_caps|convLoadCaps/);
+});

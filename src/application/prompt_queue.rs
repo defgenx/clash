@@ -188,6 +188,49 @@ pub fn is_ready(prev: Option<SessionStatus>, session: &Session) -> bool {
         && prev == Some(SessionStatus::Waiting)
 }
 
+/// When clash last wrote input into each session, whoever wrote it: the
+/// composer, the queue's drain, a keeper's call or the phone. One record, so
+/// every reader of "did clash just type there" agrees (`settled_since`'s
+/// clock, `fresh_statuses`).
+#[derive(Debug, Default, Clone)]
+pub struct InputLog {
+    at: std::collections::HashMap<String, i64>,
+}
+
+impl InputLog {
+    /// Keeps the newest stamp: a writer that stamps with an earlier clock
+    /// never moves the record back.
+    pub fn stamp(&mut self, session_id: &str, at: i64) {
+        let slot = self.at.entry(session_id.to_string()).or_insert(at);
+        *slot = (*slot).max(at);
+    }
+
+    /// Every stamp, by session id.
+    pub fn all(&self) -> std::collections::HashMap<String, i64> {
+        self.at.clone()
+    }
+
+    /// Forget sessions `keep` rejects.
+    pub fn retain(&mut self, keep: impl Fn(&str) -> bool) {
+        self.at.retain(|id, _| keep(id));
+    }
+}
+
+/// `prev` without the sessions clash wrote input into after that sample was
+/// taken (`sampled_at`): a status read before the write says nothing about
+/// whether the session is still idle, so readiness (`is_ready`) must see two
+/// samples that postdate it.
+pub fn fresh_statuses(
+    prev: &std::collections::HashMap<String, SessionStatus>,
+    log: &InputLog,
+    sampled_at: i64,
+) -> std::collections::HashMap<String, SessionStatus> {
+    prev.iter()
+        .filter(|(id, _)| log.at.get(id.as_str()).is_none_or(|at| *at < sampled_at))
+        .map(|(id, status)| (id.clone(), *status))
+        .collect()
+}
+
 /// Strip what must never reach a PTY as-is and normalize line endings.
 /// Newlines and tabs survive (a follow-up is prose, sometimes with a list);
 /// every other control byte — `ESC` above all — does not.
@@ -376,5 +419,38 @@ mod tests {
     fn paste_normalizes_carriage_returns_in_the_body() {
         let s = String::from_utf8(pty_paste("a\r\nb\rc")).unwrap();
         assert_eq!(s, "\x1b[200~a\nb\nc\x1b[201~\r");
+    }
+    #[test]
+    fn input_after_the_previous_sample_voids_it() {
+        let session = Session {
+            id: "s".into(),
+            is_running: true,
+            status: SessionStatus::Waiting,
+            source: SessionSource::Daemon,
+            ..Default::default()
+        };
+        let prev: std::collections::HashMap<String, SessionStatus> =
+            [("s".to_string(), SessionStatus::Waiting)].into();
+        let mut log = InputLog::default();
+        let ready = |prev: &std::collections::HashMap<String, SessionStatus>| {
+            is_ready(prev.get("s").copied(), &session)
+        };
+        assert!(ready(&fresh_statuses(&prev, &log, 100)));
+        // Written before the sample: the sample already shows its effect.
+        log.stamp("s", 99);
+        assert!(ready(&fresh_statuses(&prev, &log, 100)));
+        // Written after it (a composer paste between two refreshes): the
+        // session is not ready until two newer samples say so.
+        log.stamp("s", 100);
+        assert!(!ready(&fresh_statuses(&prev, &log, 100)));
+        // Other sessions are untouched.
+        let other: std::collections::HashMap<String, SessionStatus> =
+            [("t".to_string(), SessionStatus::Waiting)].into();
+        assert_eq!(fresh_statuses(&other, &log, 100).len(), 1);
+        // An older stamp never moves the record back.
+        log.stamp("s", 50);
+        assert_eq!(log.all()["s"], 100);
+        log.retain(|id| id != "s");
+        assert!(log.all().is_empty());
     }
 }

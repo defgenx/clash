@@ -1,11 +1,13 @@
 pub mod actions;
 /// A session's runs from its transcript (docs/keepers.md → Following a keeper).
 pub mod activity;
+pub mod agent_console;
 pub mod autonomy;
 pub mod commands;
 /// Everything clash talks to, as one list (Settings → Connections,
 /// `clash connections`). The check parsers serve the GUI's tests too.
 pub mod connections;
+pub mod conversation_input;
 pub mod decisions;
 pub mod design_pick;
 pub mod diff;
@@ -41,6 +43,7 @@ pub mod review_size;
 pub mod session_list;
 pub mod session_work;
 pub mod skill_template;
+pub mod slash_commands;
 pub mod state;
 pub mod store;
 pub mod teams;
