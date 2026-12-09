@@ -1585,6 +1585,6 @@ test("an animated theme moves a backdrop the stylesheet knows, and every other t
   }
   // The chrome is see-through only where a backdrop is behind it.
   const grads = new Function(`${extractFunction(APP, "themeGradients")}; return themeGradients;`)();
-  assert.match(grads(THEMES["lava-lamp"])["grad-chrome"], /#3a1230a3, #4a1a12a3/);
+  assert.match(grads(THEMES["lava-lamp"])["grad-chrome"], /#3a12308c, #4a1a128c/);
   assert.match(grads(THEMES.vaporwave)["grad-chrome"], /#3a1c6e, #0f4a5c\)/);
 });

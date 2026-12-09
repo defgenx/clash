@@ -2840,7 +2840,7 @@
             twoTap(c.label, c.danger ? "r-btn danger" : "r-btn", "Tap again to confirm", async () => {
               const stop = c.value === "stop";
               const r = await call(current(), `/api/keepers/${encodeURIComponent(card.id)}/clear`, { stop });
-              flash(r.ok ? keeperClearedLine({ cleared: plan.waiting, stopped: stop && plan.running }) : r.message || r.error);
+              flash(r.ok ? keeperClearedLine({ cleared: plan.waiting - plan.starts, starts: plan.starts, stopped: stop && plan.running }) : r.message || r.error);
               if (!r.ok) return;
               closeSheet();
               await pollKeepers();

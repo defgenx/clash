@@ -989,6 +989,13 @@ test("clearing offers every waiting call, paused or not, and a run in progress",
   const done = { ...view({}, []), runs: [{ end: "finished" }] };
   assert.equal(k.keeperClearPlan(done, row("Waiting")).choices.length, 0);
   assert.equal(k.keeperClearPlan(done, row("Thinking", false)).choices.length, 0);
+  // Calls older than the ones the view carries, and start requests waiting
+  // for a slot, are waiting too.
+  const deep = { ...done, callsWaiting: 57, startsWaiting: 3 };
+  const plan = k.keeperClearPlan(deep, null);
+  assert.deepEqual([plan.waiting, plan.starts], [60, 3]);
+  assert.equal(plan.choices[0].label, "Cancel 57 waiting calls and 3 start requests");
+  assert.equal(k.keeperClearPlan({ ...done, startsWaiting: 1 }, null).message, "Cancel CI watcher's 1 waiting start request?");
 });
 
 test("the toast after clearing says what went", () => {
@@ -996,4 +1003,6 @@ test("the toast after clearing says what went", () => {
   assert.equal(k.keeperClearedLine({ cleared: 3, stopped: true }), "Cancelled 3 waiting calls and stopped its run");
   assert.equal(k.keeperClearedLine({ cleared: 0, stopped: true }), "Stopped its run");
   assert.equal(k.keeperClearedLine({ cleared: 0, stopped: false }), "Nothing was waiting");
+  assert.equal(k.keeperClearedLine({ cleared: 2, starts: 1, stopped: false }), "Cancelled 2 waiting calls and 1 start request");
+  assert.equal(k.keeperClearedLine({ cleared: 0, starts: 4, stopped: true }), "Cancelled 4 waiting start requests and stopped its run");
 });

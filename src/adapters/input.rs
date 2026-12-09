@@ -1324,6 +1324,7 @@ mod tests {
             home: String::new(),
             calls: vec![],
             calls_total: 0,
+            calls_waiting: 1,
             calls_today: 0,
             next: Default::default(),
             next_at: Default::default(),

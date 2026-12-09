@@ -1019,6 +1019,21 @@ pub fn clear_pending(calls: &mut [Call]) -> usize {
     n
 }
 
+/// What a clear drops, in words: waiting calls and the start requests
+/// waiting for a free slot. `keeperWaitingWords` in `gui/dist/keepers.js`.
+pub fn waiting_words(calls: usize, starts: usize) -> String {
+    let n = |n: usize, what: &str| format!("{n} {what}{}", if n == 1 { "" } else { "s" });
+    match (calls, starts) {
+        (_, 0) => n(calls, "waiting call"),
+        (0, _) => n(starts, "waiting start request"),
+        _ => format!(
+            "{} and {}",
+            n(calls, "waiting call"),
+            n(starts, "start request")
+        ),
+    }
+}
+
 /// Whether a keeper has a run to stop: its session lives and is not at its
 /// idle prompt, or its latest run is still working. `row` is its session's
 /// row. The same rule as `keeperClearPlan` in `gui/dist/keepers.js`.

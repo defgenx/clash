@@ -368,11 +368,9 @@ fn reduce_keeper(state: &mut AppState, action: KeeperAction) -> Vec<Effect> {
                 state.toast = Some("That keeper no longer exists".to_string());
                 return vec![];
             };
-            let waiting = k
-                .calls
-                .iter()
-                .filter(|c| c.state == crate::domain::keeper::CallState::Pending)
-                .count();
+            let waiting = k.calls_waiting + k.starts_waiting;
+            let words =
+                crate::application::keeper::waiting_words(k.calls_waiting, k.starts_waiting);
             let live = state
                 .store
                 .sessions
@@ -381,13 +379,12 @@ fn reduce_keeper(state: &mut AppState, action: KeeperAction) -> Vec<Effect> {
             let to_stop = live
                 .filter(|s| stop && crate::application::keeper::run_in_progress(&k.runs, Some(s)))
                 .map(|s| (s.id.clone(), s.agent));
-            let calls = |n: usize| format!("{n} waiting call{}", if n == 1 { "" } else { "s" });
             state.toast = Some(match (waiting, &to_stop) {
                 (0, None) if stop => "Nothing is waiting and no run is in progress".to_string(),
-                (0, None) => "No call is waiting".to_string(),
+                (0, None) => "Nothing is waiting".to_string(),
                 (0, Some(_)) => "Stopping its run".to_string(),
-                (n, None) => format!("Cancelled {}", calls(n)),
-                (n, Some(_)) => format!("Cancelled {} and stopping its run", calls(n)),
+                (_, None) => format!("Cancelled {words}"),
+                (_, Some(_)) => format!("Cancelled {words} and stopping its run"),
             });
             let mut effects = Vec::new();
             // Cleared first: a stopped keeper is back at its prompt, where the
@@ -4001,6 +3998,7 @@ mod tests {
                 },
             ],
             calls_total: 3,
+            calls_waiting: 2,
             calls_today: 1,
             next: Default::default(),
             next_at: Default::default(),
@@ -4096,7 +4094,19 @@ mod tests {
         for c in &mut state.store.keepers[0].calls {
             c.state = crate::domain::keeper::CallState::Skipped;
         }
+        state.store.keepers[0].calls_waiting = 0;
         state.store.sessions[0].status = SessionStatus::Waiting;
+        // A start request waiting for a slot is cleared like a call.
+        state.store.keepers[0].starts_waiting = 1;
+        assert!(matches!(
+            clear(&mut state, false).first(),
+            Some(Effect::ClearKeeperCalls { .. })
+        ));
+        assert_eq!(
+            state.toast.as_deref(),
+            Some("Cancelled 1 waiting start request")
+        );
+        state.store.keepers[0].starts_waiting = 0;
         assert!(clear(&mut state, true).is_empty(), "nothing to do");
         assert_eq!(
             state.toast.as_deref(),

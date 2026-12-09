@@ -554,6 +554,8 @@ pub(crate) fn cancel_keeper_call(
 #[derive(serde::Serialize)]
 pub(crate) struct Cleared {
     cleared: usize,
+    /// Start requests that were waiting for a free slot.
+    starts: usize,
     stopped: bool,
 }
 
@@ -569,11 +571,15 @@ pub(crate) async fn clear_keeper_calls(
     id: String,
     stop: bool,
 ) -> Result<Cleared, String> {
-    let cleared = driver::clear_calls(&store::root(), &id)?;
+    let driver::Cleared {
+        calls: cleared,
+        starts,
+    } = driver::clear_calls(&store::root(), &id)?;
     changed(&app);
     if !stop {
         return Ok(Cleared {
             cleared,
+            starts,
             stopped: false,
         });
     }
@@ -592,6 +598,7 @@ pub(crate) async fn clear_keeper_calls(
     else {
         return Ok(Cleared {
             cleared,
+            starts,
             stopped: false,
         });
     };
@@ -601,6 +608,7 @@ pub(crate) async fn clear_keeper_calls(
         .map_err(|e| format!("Could not stop its run: {e}"))?;
     Ok(Cleared {
         cleared,
+        starts,
         stopped: true,
     })
 }

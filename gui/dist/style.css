@@ -120,16 +120,16 @@ body::before, body::after {
 body::before { background: var(--fx-back, none); animation: var(--fx-motion-a, none); }
 body::after { background: var(--fx-front, none); animation: var(--fx-motion-b, none); }
 @keyframes fx-float {
-  from { transform: translate(-5%, 4%) rotate(-6deg); }
-  to { transform: translate(5%, -5%) rotate(8deg); }
+  from { transform: translate(-12%, 9%) rotate(-18deg) scale(0.9); }
+  to { transform: translate(12%, -10%) rotate(22deg) scale(1.12); }
 }
 @keyframes fx-sway {
-  from { transform: translate(-7%, -2%) skewX(-10deg); }
-  to { transform: translate(7%, 2%) skewX(10deg); }
+  from { transform: translate(-16%, -5%) skewX(-18deg); }
+  to { transform: translate(16%, 5%) skewX(18deg); }
 }
 @keyframes fx-breathe {
-  from { transform: translate(-2%, 2%) scale(0.86); }
-  to { transform: translate(2%, -2%) scale(1.14); }
+  from { transform: translate(-4%, 4%) scale(0.72); }
+  to { transform: translate(4%, -4%) scale(1.3); }
 }
 @keyframes fx-spin { to { transform: rotate(360deg); } }
 @media (prefers-reduced-motion: reduce) {

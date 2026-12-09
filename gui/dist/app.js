@@ -4253,7 +4253,7 @@ function themeGradients(t) {
   }
   // Any number of stops; an animated theme's chrome lets its backdrop through.
   const stops = (list, alpha = "") => list.map((c) => `${c}${alpha}`).join(", ");
-  const glass = g.fx ? "a3" : "";
+  const glass = g.fx ? "8c" : "";
   const [a1, a2] = [g.accent[0], g.accent[g.accent.length - 1]];
   return {
     "grad-chrome": `linear-gradient(180deg, ${stops(g.chrome, glass)})`,
@@ -4268,11 +4268,11 @@ function themeGradients(t) {
 /// How an animated theme's two backdrop layers move: one `animation` value
 /// each, over the keyframes of style.css (transform only).
 const FX_MOTIONS = {
-  lava: ["fx-float 26s ease-in-out infinite alternate", "fx-float 34s ease-in-out infinite alternate-reverse"],
-  curtain: ["fx-sway 22s ease-in-out infinite alternate", "fx-sway 31s ease-in-out infinite alternate-reverse"],
-  spin: ["fx-spin 90s linear infinite", "fx-spin 48s linear infinite reverse"],
-  pulse: ["fx-breathe 11s ease-in-out infinite alternate", "fx-float 29s ease-in-out infinite alternate-reverse"],
-  drift: ["fx-float 44s ease-in-out infinite alternate", "fx-sway 37s ease-in-out infinite alternate-reverse"],
+  lava: ["fx-float 9s ease-in-out infinite alternate", "fx-float 13s ease-in-out infinite alternate-reverse"],
+  curtain: ["fx-sway 8s ease-in-out infinite alternate", "fx-sway 11s ease-in-out infinite alternate-reverse"],
+  spin: ["fx-spin 24s linear infinite", "fx-spin 16s linear infinite reverse"],
+  pulse: ["fx-breathe 4.5s ease-in-out infinite alternate", "fx-float 10s ease-in-out infinite alternate-reverse"],
+  drift: ["fx-float 14s ease-in-out infinite alternate", "fx-sway 11s ease-in-out infinite alternate-reverse"],
 };
 
 /// The backdrop custom properties of a theme: the two layers and their
@@ -8955,7 +8955,7 @@ function keeperMenu(e, id) {
       label: card.paused ? "Resume" : "Pause",
       action: () => invoke("set_keeper_paused", { id, paused: !card.paused }).then(syncKeepersView, (e) => uiAlert(`${e}`)),
     },
-    ...(keeperClearPlan(view, keeperRow(state.sessions, id)).choices.length ? [{ label: "Clear waiting calls…", action: () => clearKeeperFlow(id) }] : []),
+    ...(keeperClearPlan(view, keeperRow(state.sessions, id)).choices.length ? [{ label: "Clear what is waiting…", action: () => clearKeeperFlow(id) }] : []),
     { label: "Edit…", action: () => editKeeperFlow(view) },
     null,
     { label: "Remove…", danger: true, action: () => removeKeeperFlow(card, view) },
@@ -9821,7 +9821,7 @@ function paintKeeperFeed(page, live) {
   if (clear.choices.length) {
     const b = keeperEl("button", "mini-btn", "Clear…");
     b.type = "button";
-    b.title = clear.running ? "Cancel every waiting call, or stop its run too" : "Cancel every waiting call — paused or not";
+    b.title = clear.running ? "Cancel every waiting call and start request, or stop its run too" : "Cancel every waiting call and start request — paused or not";
     b.onclick = () => clearKeeperFlow(card.id);
     head.appendChild(b);
   }
@@ -9874,7 +9874,7 @@ function paintKeeperFeed(page, live) {
   paintKeeperStarted(page, view);
 }
 
-/// Cancel every call waiting for keeper `id`, paused or not, and stop its run
+/// Cancel every call and start request waiting for keeper `id`, paused or not, and stop its run
 /// in progress when asked. Model: keeperClearPlan.
 async function clearKeeperFlow(id) {
   const view = keeperViewById(id);

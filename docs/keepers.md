@@ -157,9 +157,13 @@ link to a run always open **Activity**.
     delivered one says what its run did, one line per result, names the
     sessions it started, and a click shows that run. **Needs you** keeps only
     the results waiting for you. **Clear…** in its header (also *Clear
-    waiting calls…* in the keeper's right-click menu) cancels every call
+    what is waiting…* in the keeper's right-click menu) cancels every call
     still waiting at once, paused or not — a pause holds the calls back, it
-    does not drop them — and, while a run is in progress, offers to stop that
+    does not drop them — however old (the count is every waiting call on
+    disk, `callsWaiting`, not only those the feed has loaded), together with
+    the start requests waiting in its outbox for a free slot (moved to
+    `outbox/cancelled/`, so they start no session) — and, while a run is in
+    progress, offers to stop that
     run too: its agent's stop key, as ■ in its conversation, pressed after
     the calls are cancelled so the keeper does not pick up the next one.
   - **Sessions it started**: what each was started for, how it stands now,
@@ -1175,7 +1179,7 @@ the last run did (`reviewed 3 PRs · 1 needs you`).
 | `a` | Attach to its session |
 | `p` | Pause / resume its wakes |
 | `x` | Drop the call it would get next |
-| `X` | Drop every call still waiting, paused or not |
+| `X` | Drop every call and start request still waiting, paused or not |
 | `S` | Stop its run in progress and drop every waiting call (asks first) |
 | `r` | Run its latest call again when that run failed or stopped |
 | `e` / `E` | Open its charter / notebook in an editor |

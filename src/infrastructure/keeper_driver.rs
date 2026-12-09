@@ -218,12 +218,29 @@ pub fn cancel_call(root: &Path, id: &str, call: &str) -> Result<(), String> {
 
 /// Drop every call still waiting for delivery (`rules::clear_pending`),
 /// paused or not. How many went.
-pub fn clear_calls(root: &Path, id: &str) -> Result<usize, String> {
+pub fn clear_calls(root: &Path, id: &str) -> Result<Cleared, String> {
     store::checked_id(id)?;
     if store::load(root, id).is_none() {
         return Err("That keeper no longer exists".to_string());
     }
-    store::update_calls(root, id, |calls| rules::clear_pending(calls)).map_err(|e| e.to_string())
+    let calls = store::update_calls(root, id, |calls| rules::clear_pending(calls))
+        .map_err(|e| e.to_string())?;
+    let starts = store::outbox_starts(root, id, i64::MAX);
+    for entry in &starts {
+        store::archive(root, id, entry, "cancelled");
+    }
+    Ok(Cleared {
+        calls,
+        starts: starts.len(),
+    })
+}
+
+/// What a clear dropped: waiting calls, and the start requests that were
+/// waiting in the outbox for a free slot (kept in `outbox/cancelled/`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Cleared {
+    pub calls: usize,
+    pub starts: usize,
 }
 
 /// Mark a result that needs the user as handled. `thing` is its reference,
@@ -2023,6 +2040,10 @@ fn view_of(
     let mut calls = store::load_calls(root, &k.id);
     let calls_today = rules::calls_today(&calls, day_start(now));
     let calls_total = calls.len();
+    let calls_waiting = calls
+        .iter()
+        .filter(|c| c.state == CallState::Pending)
+        .count();
     calls.reverse();
     let calls = window.of(calls);
     let last_fired = store::load_state(root, &k.id).last_fired;
@@ -2073,6 +2094,7 @@ fn view_of(
             .collect(),
         calls,
         calls_total,
+        calls_waiting,
         calls_today,
         keeper: k,
     }
@@ -2318,11 +2340,27 @@ mod tests {
         store::save(&root, &k).unwrap();
         call(&root, "ci", "one", true).unwrap();
         call(&root, "ci", "two", true).unwrap();
-        assert_eq!(clear_calls(&root, "ci").unwrap(), 2);
+        let start = store::outbox(&root, "ci").join("start");
+        std::fs::create_dir_all(&start).unwrap();
+        std::fs::write(start.join("a.json"), "{}").unwrap();
+        assert_eq!(store::outbox_starts(&root, "ci", i64::MAX).len(), 1);
+        let none = Cleared {
+            calls: 0,
+            starts: 0,
+        };
+        assert_eq!(
+            clear_calls(&root, "ci").unwrap(),
+            Cleared {
+                calls: 2,
+                starts: 1
+            }
+        );
+        assert!(store::outbox_starts(&root, "ci", i64::MAX).is_empty());
+        assert!(store::outbox(&root, "ci").join("cancelled/a.json").exists());
         assert!(store::load_calls(&root, "ci")
             .iter()
             .all(|c| c.state == CallState::Skipped && c.note == "cancelled"));
-        assert_eq!(clear_calls(&root, "ci").unwrap(), 0);
+        assert_eq!(clear_calls(&root, "ci").unwrap(), none);
         assert!(clear_calls(&root, "nope").is_err());
         assert!(clear_calls(&root, "../x").is_err());
     }

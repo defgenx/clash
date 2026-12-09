@@ -389,6 +389,8 @@ pub struct KeeperView {
     pub calls: Vec<Call>,
     /// Every call it keeps, for paging past `calls`.
     pub calls_total: usize,
+    /// Every call still waiting for delivery, whether `calls` holds it or not.
+    pub calls_waiting: usize,
     pub calls_today: usize,
     /// `HH:MM` per scheduled wake id, local time.
     pub next: BTreeMap<String, String>,
