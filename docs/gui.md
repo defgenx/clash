@@ -50,6 +50,10 @@ is there only while *Agent teams* are on: off, it leaves every layout (its rail
 icon, tab, column and section go) and a stack that held it keeps its place for
 when it comes back.
 
+When the sidebar header is too narrow for the clash logo with its name, it shows
+the mark alone, and the name comes back once there is room (the phone page's
+header does the same).
+
 | Layout | Arrangement |
 |---|---|
 | **Classic** (default) | One sidebar: workspace chips, sessions, then collapsible Workflows, Keepers, Teams and Scratches, each with its own height. |

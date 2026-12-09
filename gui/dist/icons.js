@@ -1,4 +1,4 @@
-// The icon set and its one renderer, shared by the desktop and the phone page.
+// The icon set and its one renderer, and the logo's fit, shared by the desktop and the phone page.
 (function () {
   const ICONS = {
     link: '<path d="M10 13a5 5 0 0 0 7.07 0l3-3a5 5 0 0 0-7.07-7.07l-1.5 1.5"/><path d="M14 11a5 5 0 0 0-7.07 0l-3 3a5 5 0 0 0 7.07 7.07l1.5-1.5"/>',
@@ -82,7 +82,35 @@
     return `<svg viewBox="0 0 24 24" width="${size}" height="${size}" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${body}</svg>`;
   }
 
-  const api = { ICONS, svgIcon };
+  // The clash logo's two framings: the mark with its name, or the mark alone,
+  // centred on the rings (both pages' logo.svg copies draw them at 96,100).
+  const LOGO_VIEWBOX = { full: "0 0 640 200", mark: "16 20 160 160" };
+  const LOGO_ASPECT = 640 / 200;
+
+  // True when the header cannot give the logo its full width: what it has
+  // now plus the spacer's free room. Null while it is not laid out.
+  function logoCompact({ height, logoWidth, spareWidth }) {
+    if (!(height > 0)) return null;
+    return logoWidth + spareWidth < height * LOGO_ASPECT - 0.5;
+  }
+
+  // Keeps a header's logo to the mark alone whenever the name would be squeezed.
+  function fitLogo(svg) {
+    const spacer = svg && svg.parentElement && svg.parentElement.querySelector(":scope > .spacer");
+    if (!spacer || typeof ResizeObserver === "undefined") return;
+    const apply = () => {
+      const box = svg.getBoundingClientRect();
+      const compact = logoCompact({ height: box.height, logoWidth: box.width, spareWidth: spacer.getBoundingClientRect().width });
+      if (compact === null) return;
+      const viewBox = compact ? LOGO_VIEWBOX.mark : LOGO_VIEWBOX.full;
+      if (svg.getAttribute("viewBox") !== viewBox) svg.setAttribute("viewBox", viewBox);
+    };
+    const watch = new ResizeObserver(apply);
+    watch.observe(svg.parentElement);
+    watch.observe(spacer);
+  }
+
+  const api = { ICONS, svgIcon, LOGO_VIEWBOX, logoCompact, fitLogo };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   else Object.assign(window, api);
 })();

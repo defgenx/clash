@@ -3111,6 +3111,7 @@
     shell(host, (root) => {
       const page = el("div", "r-pairing");
       const logo = document.querySelector("#sidebar-header .logo").cloneNode(true);
+      logo.setAttribute("viewBox", LOGO_VIEWBOX.full);
       const unlinked = current() && !pairedHere();
       page.append(
         logo,
@@ -3241,6 +3242,7 @@
   const closeDrawer = () => document.body.classList.remove("drawer-open");
   $("r-machine").onclick = openDrawer;
   $("r-close").onclick = closeDrawer;
+  fitLogo(document.querySelector("#sidebar-header > .logo"));
   $("r-scrim").onclick = closeDrawer;
   $("r-bscrim").onclick = closeSheet;
   $("r-back").onclick = () => {

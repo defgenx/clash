@@ -25922,6 +25922,7 @@ $("insights-btn").onclick = (e) => {
   e.stopPropagation();
   openInsightsTab();
 };
+fitLogo(document.querySelector("#sidebar-header > .logo"));
 $("machines-btn").innerHTML = svgIcon("monitor", 13);
 $("machines-btn").onclick = (e) => {
   e.stopPropagation();
