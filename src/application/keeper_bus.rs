@@ -757,11 +757,14 @@ pub fn started_autonomy(k: &Keeper) -> Autonomy {
     }
 }
 
-/// The flags a started session runs with: the keeper's model, its capped
-/// autonomy in the agent CLI's terms and, on Claude Code, the review posts a
-/// keeper that may review hands on.
-pub fn start_flags(agent: AgentKind, k: &Keeper) -> Vec<String> {
-    let mut out = crate::application::harness::model_args(agent, &k.model);
+/// The flags a started session runs with: the keeper's model
+/// (`keeper::effective_model`), its capped autonomy in the agent CLI's terms
+/// and, on Claude Code, the review posts a keeper that may review hands on.
+pub fn start_flags(agent: AgentKind, k: &Keeper, default_model: &str) -> Vec<String> {
+    let mut out = crate::application::harness::model_args(
+        agent,
+        crate::application::keeper::effective_model(k, default_model),
+    );
     out.extend(autonomy::mapping(agent, started_autonomy(k)).flags);
     if agent == AgentKind::Claude {
         out.extend(review_allow(k));
@@ -1467,7 +1470,7 @@ mod tests {
         assert_eq!(started_autonomy(&k), Autonomy::Look);
         k.autonomy = "full".into();
         k.model = "claude-haiku-5-5".into();
-        let flags = start_flags(AgentKind::Claude, &k);
+        let flags = start_flags(AgentKind::Claude, &k, "");
         assert_eq!(flags[..2], ["--model", "claude-haiku-5-5"]);
         assert_eq!(
             flags[2..],
@@ -1569,7 +1572,7 @@ mod tests {
             autonomy::mapping(AgentKind::Claude, Autonomy::Auto).flags
         );
         k.may_review = true;
-        let flags = start_flags(AgentKind::Claude, &k);
+        let flags = start_flags(AgentKind::Claude, &k, "");
         let at = flags.iter().position(|f| f == "--allowedTools").unwrap();
         assert_eq!(
             flags[at + 1..],
@@ -1578,7 +1581,7 @@ mod tests {
         );
         assert!(team_start_flags(&k).contains(&"--allowedTools".to_string()));
         assert!(
-            !start_flags(AgentKind::Omp, &k).contains(&"--allowedTools".to_string()),
+            !start_flags(AgentKind::Omp, &k, "").contains(&"--allowedTools".to_string()),
             "Claude Code's rule syntax only"
         );
         assert_eq!(review_label(&k).split(' ').next(), Some("yes"));

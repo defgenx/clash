@@ -58,6 +58,9 @@ pub struct HarnessOptions {
     pub label: &'static str,
     pub installed: bool,
     pub models: Vec<ModelOption>,
+    /// What a keeper left on *Default* runs on: clash's setting for this
+    /// agent, empty when none is set (the agent CLI's own default).
+    pub default_model: String,
     pub autonomy: Vec<AutonomyOption>,
     pub default_autonomy: &'static str,
 }
@@ -240,6 +243,13 @@ pub fn keeper_options(
             label: agent_label(agent),
             installed: installed(agent),
             models: models_for(agent, cfg_models),
+            default_model: match agent {
+                AgentKind::Claude => &cfg_models.lead,
+                AgentKind::Omp => &cfg_models.omp,
+                AgentKind::Hermes => &cfg_models.hermes,
+            }
+            .trim()
+            .to_string(),
             autonomy: autonomy::ALL
                 .into_iter()
                 .map(|level| {
@@ -275,6 +285,17 @@ mod tests {
 
     fn opts(cfg: &ConfiguredModels) -> Vec<HarnessOptions> {
         keeper_options(|a| a == AgentKind::Claude, cfg)
+    }
+
+    #[test]
+    fn each_agent_names_its_configured_default_model() {
+        let cfg = ConfiguredModels {
+            lead: " claude-opus-5-5 ".into(),
+            omp: "opus".into(),
+            ..Default::default()
+        };
+        let defaults: Vec<String> = opts(&cfg).into_iter().map(|o| o.default_model).collect();
+        assert_eq!(defaults, ["claude-opus-5-5", "opus", ""]);
     }
 
     fn values(o: &HarnessOptions) -> Vec<&str> {

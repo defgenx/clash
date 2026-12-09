@@ -1498,6 +1498,16 @@
   /// in the catalog's order. `query` keeps the models whose name, value or
   /// provider holds every word of it; the current model always stays, marked
   /// "(now)" when nothing offers it any more.
+  /// A keeper's model choices for one agent (`keeper_options`): its *Default*
+  /// entry names the model clash's settings give that agent, which is what a
+  /// keeper left on it runs on.
+  function keeperModelChoices(o) {
+    const models = (o && o.models) || [];
+    const model = String((o && o.defaultModel) || "").trim();
+    if (!model) return models;
+    return models.map((m) => (m.value === "" ? { ...m, label: `Default (${model})`, detail: "clash's model for this agent, from Settings → Workflows" } : m));
+  }
+
   function keeperModelGroups(models, current, query) {
     const list = (models || []).slice();
     if (current && !list.some((m) => m.value === current)) list.push({ value: current, label: `${current} (now)`, detail: "", group: "" });
@@ -1552,6 +1562,7 @@
     TEMPLATE_GROUPS,
     KEEP_PRESETS,
     keeperModelGroups,
+    keeperModelChoices,
     DAY_PRESETS,
     dayPresetOf,
     timeGrid,

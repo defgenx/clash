@@ -845,7 +845,7 @@ async fn wake<H: KeeperHost>(
             .ok_or("That keeper no longer exists")?;
         registry::register_keeper(&sid, &k.name, &k.cwd, kind, &k.id);
         hooks::save_session_name(&base, &sid, &k.name, Some(&k.cwd));
-        let launch = agent::with_keeper(kind, agents.fresh(kind, &sid, &k.cwd), k, root);
+        let launch = agents.with_keeper(kind, agents.fresh(kind, &sid, &k.cwd), k, root);
         (sid, launch)
     };
     hooks::write_session_status(&base, &sid, "starting");
@@ -1825,7 +1825,9 @@ async fn start_session<H: KeeperHost>(
     hooks::save_session_name(&base, sid, name, Some(&req.cwd));
     hooks::write_session_status(&base, sid, "starting");
     let mut launch = agents.fresh(kind, sid, &req.cwd);
-    launch.args.extend(bus::start_flags(kind, k));
+    launch
+        .args
+        .extend(bus::start_flags(kind, k, agents.default_model(kind)));
     launch.args = agent::with_prompt(
         kind,
         launch.args,

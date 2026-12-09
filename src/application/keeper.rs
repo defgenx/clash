@@ -1451,12 +1451,21 @@ pub fn resumes(k: &Keeper, keeper: Option<&str>, agent: AgentKind, cwd: &str) ->
     keeper == Some(k.id.as_str()) && same_session_home(&k.agent, &k.cwd, agent.as_str(), cwd)
 }
 
+/// The model a keeper's sessions run on: its own, else `default_model`
+/// (clash's setting for its agent; empty = the agent CLI's own default).
+pub fn effective_model<'a>(k: &'a Keeper, default_model: &'a str) -> &'a str {
+    match k.model.trim() {
+        "" => default_model.trim(),
+        own => own,
+    }
+}
+
 /// Flags a keeper's session is launched with, at its first wake and at every
-/// resume: the model, its autonomy in the agent CLI's own terms, and on
-/// Claude Code its home folder (so the charter and notebook are in reach
-/// without a prompt).
-pub fn launch_flags(agent: AgentKind, k: &Keeper, home: &str) -> Vec<String> {
-    let mut out = crate::application::harness::model_args(agent, &k.model);
+/// resume: the model ([`effective_model`]), its autonomy in the agent CLI's
+/// own terms, and on Claude Code its home folder (so the charter and notebook
+/// are in reach without a prompt).
+pub fn launch_flags(agent: AgentKind, k: &Keeper, home: &str, default_model: &str) -> Vec<String> {
+    let mut out = crate::application::harness::model_args(agent, effective_model(k, default_model));
     let level = Autonomy::parse(&k.autonomy).unwrap_or(Autonomy::Ask);
     out.extend(autonomy::mapping(agent, level).flags);
     if agent == AgentKind::Claude && !home.is_empty() {
@@ -2517,14 +2526,14 @@ mod tests {
         };
         let plain = charter_template(&k);
         assert!(plain.contains("- Merge, close or delete anything,"));
-        assert!(!launch_flags(AgentKind::Claude, &k, "/k/disk")
+        assert!(!launch_flags(AgentKind::Claude, &k, "/k/disk", "")
             .iter()
             .any(|f| f.contains("cargo clean")));
         k.may_clean = true;
         let c = charter_template(&k);
         assert!(c.contains("I free disk space") && c.contains("never a Docker volume"));
         assert!(c.contains("delete anything my steps do not name"));
-        let flags = launch_flags(AgentKind::Claude, &k, "/k/disk");
+        let flags = launch_flags(AgentKind::Claude, &k, "/k/disk", "");
         assert!(flags.iter().any(|f| f == "Bash(cargo clean*)"));
         // Build folders: only what git ignores, one named folder a command.
         let cleans = |cmd: &str| CLEAN_COMMANDS.iter().any(|r| rule_matches(r, cmd));
@@ -2577,6 +2586,19 @@ mod tests {
     }
 
     #[test]
+    fn a_keeper_without_a_model_runs_on_the_configured_default() {
+        let mut k = Keeper::default();
+        assert_eq!(
+            launch_flags(AgentKind::Omp, &k, "/k", " opus ")[..2],
+            ["--model", "opus"]
+        );
+        // Nothing configured either: the agent CLI's own default.
+        assert!(!launch_flags(AgentKind::Omp, &k, "/k", "").contains(&"--model".to_string()));
+        k.model = "sonnet".into();
+        assert_eq!(effective_model(&k, "opus"), "sonnet");
+    }
+
+    #[test]
     fn launch_flags_per_agent() {
         let k = Keeper {
             model: "claude-sonnet-5-5".into(),
@@ -2584,7 +2606,7 @@ mod tests {
             ..Default::default()
         };
         assert_eq!(
-            launch_flags(AgentKind::Claude, &k, "/k/ci")[..5],
+            launch_flags(AgentKind::Claude, &k, "/k/ci", "")[..5],
             [
                 "--model",
                 "claude-sonnet-5-5",
@@ -2633,21 +2655,21 @@ mod tests {
             autonomy: "full".into(),
             ..Default::default()
         };
-        assert!(!launch_flags(AgentKind::Claude, &full, "/k/ci")
+        assert!(!launch_flags(AgentKind::Claude, &full, "/k/ci", "")
             .contains(&"--allowedTools".to_string()));
         assert_eq!(
-            launch_flags(AgentKind::Omp, &k, "/k/ci"),
+            launch_flags(AgentKind::Omp, &k, "/k/ci", ""),
             ["--model", "claude-sonnet-5-5", "--approval-mode=always-ask"]
         );
-        assert!(launch_flags(AgentKind::Hermes, &Keeper::default(), "/k").is_empty());
-        assert_eq!(launch_flags(AgentKind::Hermes, &full, "/k"), ["--yolo"]);
+        assert!(launch_flags(AgentKind::Hermes, &Keeper::default(), "/k", "").is_empty());
+        assert_eq!(launch_flags(AgentKind::Hermes, &full, "/k", ""), ["--yolo"]);
         let reviewer = Keeper {
             may_review: true,
             ..k.clone()
         };
-        let flags = launch_flags(AgentKind::Claude, &reviewer, "/k/ci");
+        let flags = launch_flags(AgentKind::Claude, &reviewer, "/k/ci", "");
         assert!(REVIEW_POSTS.iter().all(|r| flags.contains(&r.to_string())));
-        assert!(!launch_flags(AgentKind::Claude, &k, "/k/ci")
+        assert!(!launch_flags(AgentKind::Claude, &k, "/k/ci", "")
             .iter()
             .any(|f| REVIEW_POSTS.contains(&f.as_str())));
     }

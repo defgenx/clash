@@ -196,6 +196,43 @@ impl Agents {
         launch
     }
 
+    /// The model clash's settings name for `agent` (`workflows.lead_model`,
+    /// `workflows.omp_model`, `workflows.hermes_model`); empty = the agent
+    /// CLI's own default.
+    pub fn default_model(&self, agent: AgentKind) -> &str {
+        let w = &self.workflow;
+        crate::application::workflow::launch_model(
+            agent,
+            &w.claude_lead,
+            &w.omp_lead,
+            &w.hermes_lead,
+        )
+        .unwrap_or("")
+    }
+
+    /// Apply a keeper's launch flags (`application::keeper::launch_flags`) to
+    /// `launch` — at its first wake and at every resume, which keeps none of
+    /// them. A keeper with no model of its own runs on [`Self::default_model`].
+    pub fn with_keeper(
+        &self,
+        agent: AgentKind,
+        mut launch: Launch,
+        k: &crate::domain::keeper::Keeper,
+        root: &Path,
+    ) -> Launch {
+        let home = crate::infrastructure::keepers::home(root, &k.id);
+        launch.args.extend(crate::application::keeper::launch_flags(
+            agent,
+            k,
+            &home.to_string_lossy(),
+            self.default_model(agent),
+        ));
+        launch
+            .env
+            .insert("CLASH_KEEPER_ID".to_string(), k.id.clone());
+        launch
+    }
+
     /// Apply the workflow models for `agent` to `launch`: the lead model as
     /// `--model`, and the subagent pin as env (Claude Code: model + force
     /// flag; OMP: a config overlay setting its `task` role). Called for a
@@ -407,7 +444,12 @@ impl Agents {
             let mut launch = self.team_lead(agent, launch, settings.as_deref());
             let root = crate::infrastructure::keepers::root();
             launch.args.extend(keeper_started_flags(
-                registry, session_id, agent, true, &root,
+                registry,
+                session_id,
+                agent,
+                true,
+                &root,
+                self.default_model(agent),
             ));
             launch
         } else if workflow {
@@ -418,7 +460,7 @@ impl Agents {
             // removed relaunches as a plain session.
             let root = crate::infrastructure::keepers::root();
             match crate::infrastructure::keepers::load(&root, &id) {
-                Some(k) => with_keeper(agent, launch, &k, &root),
+                Some(k) => self.with_keeper(agent, launch, &k, &root),
                 None => launch,
             }
         } else if registry::registered_started_by(registry, session_id).as_deref()
@@ -430,7 +472,12 @@ impl Agents {
             let mut launch = launch;
             let root = crate::infrastructure::keepers::root();
             launch.args.extend(keeper_started_flags(
-                registry, session_id, agent, false, &root,
+                registry,
+                session_id,
+                agent,
+                false,
+                &root,
+                self.default_model(agent),
             ));
             launch
         } else {
@@ -449,6 +496,7 @@ fn keeper_started_flags(
     agent: AgentKind,
     team: bool,
     root: &Path,
+    default_model: &str,
 ) -> Vec<String> {
     use crate::application::keeper_bus as bus;
     let started_by = registry::registered_started_by(registry, session_id);
@@ -460,29 +508,9 @@ fn keeper_started_flags(
     };
     match crate::infrastructure::keepers::load(root, id) {
         Some(k) if team => bus::team_start_flags(&k),
-        Some(k) => bus::start_flags(agent, &k),
+        Some(k) => bus::start_flags(agent, &k, default_model),
         None => Vec::new(),
     }
-}
-
-/// Apply a keeper's launch flags (`application::keeper::launch_flags`) to
-/// `launch` — at its first wake and at every resume, which keeps none of them.
-pub fn with_keeper(
-    agent: AgentKind,
-    mut launch: Launch,
-    k: &crate::domain::keeper::Keeper,
-    root: &Path,
-) -> Launch {
-    let home = crate::infrastructure::keepers::home(root, &k.id);
-    launch.args.extend(crate::application::keeper::launch_flags(
-        agent,
-        k,
-        &home.to_string_lossy(),
-    ));
-    launch
-        .env
-        .insert("CLASH_KEEPER_ID".to_string(), k.id.clone());
-    launch
 }
 
 /// Does a resumable Claude transcript exist? `claude --resume <id>` needs a
@@ -721,7 +749,7 @@ mod tests {
             autonomy: "ask".into(),
             ..Default::default()
         };
-        let launch = with_keeper(
+        let launch = a.with_keeper(
             AgentKind::Claude,
             a.fresh(AgentKind::Claude, "S", "/p"),
             &k,
@@ -768,8 +796,9 @@ mod tests {
         reg.insert("lead".to_string(), entry("lead", "keeper:rr", Some("t")));
         reg.insert("gone".to_string(), entry("gone", "keeper:nobody", None));
         reg.insert("ins".to_string(), entry("ins", "insights", None));
-        let flags =
-            |id: &str, team| keeper_started_flags(&reg, id, AgentKind::Claude, team, dir.path());
+        let flags = |id: &str, team| {
+            keeper_started_flags(&reg, id, AgentKind::Claude, team, dir.path(), "")
+        };
         let auto = ["--permission-mode".to_string(), "auto".to_string()];
         let s = flags("s", false);
         assert!(s.windows(2).any(|w| w == auto), "{s:?}");

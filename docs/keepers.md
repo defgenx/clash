@@ -305,10 +305,11 @@ work. Its sections:
   `clash keeper list`.
 - **Agent**: the agent CLIs installed on this machine; one that is not
   installed is shown, disabled.
-- **Model**: the agent's own default, the models clash knows for that agent,
-  and the one already set for workflows (`workflows.lead_model`,
-  `workflows.omp_model`, `workflows.hermes_model`). See [Agent and
-  model](#agent-and-model).
+- **Model**: *Default*, the models clash knows for that agent, and the one
+  already set for workflows. *Default* is clash's model for that agent
+  (`workflows.lead_model`, `workflows.omp_model`, `workflows.hermes_model`),
+  named on the entry, and follows the setting; with none set it is the agent's
+  own default. See [Agent and model](#agent-and-model).
 - **Autonomy**: see [Autonomy](#autonomy). The editor shows what the level
   becomes on the chosen agent, marks a level it can only approximate with ≈,
   and its default with ★.
@@ -439,7 +440,10 @@ the same kinds of spots ([gui.md](gui.md#resources-and-disk-space)).
 
 `save_keeper` accepts only an agent clash knows and a model it offers for that
 agent (or the one the keeper already had, so a changed setting never locks a
-keeper's form). The models are the agent's default, clash's list for Claude
+keeper's form). A keeper saved with no model runs on clash's model for its
+agent (`keeper::effective_model`: the three `workflows.*_model` settings, read
+at every launch and resume, as do the sessions it starts); only when that
+setting is empty too does the agent CLI pick. The models are that default, clash's list for Claude
 Code (Opus, Sonnet, Haiku, Fable), OMP's `opus`/`sonnet` aliases, the model
 already configured for workflows on that agent, and the models the agent CLI
 itself lists:

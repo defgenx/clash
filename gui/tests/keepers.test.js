@@ -427,7 +427,7 @@ test("the browser build publishes what app.js reads", () => {
   vm.runInNewContext(code, { window });
   const app = fs.readFileSync(path.join(__dirname, "../dist/app.js"), "utf8");
   // A rename here fails at click time, not at boot: pin every name app.js reads.
-  for (const name of ["keeperCard", "wakeDraft", "wakeFromDraft", "KEEPER_TEMPLATES", "KEEPER_SIGNALS", "KEEPER_AUTONOMY", "KEEPER_DAYS", "KEEPER_KINDS", "ITEM_SIGNALS", "EVERY_PRESETS", "SLACK_PRESETS", "DAILY_LIMITS", "SLEEP_PRESETS", "minutesLabel", "autonomyOf", "keeperOrb", "timelineLanes", "nextWake", "keeperWiring", "keeperProposals", "usage", "keeperSidebarLine", "keepersNeedingYouCount", "keeperReportChoices", "itemKeeperLines", "KEEPER_HOOK_EVENTS", "HOOK_TOOLS", "KEEPER_ACCEPTS", "KEEPER_TELL", "STARTS_PRESETS", "keeperStartedRows", "startedByKeeper", "keeperTemplatePicker", "assistedKeeperPrompt", "KEEP_PRESETS", "POLL_PRESETS", "keeperModelGroups", "DAY_PRESETS", "dayPresetOf", "timeGrid", "withTime"]) {
+  for (const name of ["keeperCard", "wakeDraft", "wakeFromDraft", "KEEPER_TEMPLATES", "KEEPER_SIGNALS", "KEEPER_AUTONOMY", "KEEPER_DAYS", "KEEPER_KINDS", "ITEM_SIGNALS", "EVERY_PRESETS", "SLACK_PRESETS", "DAILY_LIMITS", "SLEEP_PRESETS", "minutesLabel", "autonomyOf", "keeperOrb", "timelineLanes", "nextWake", "keeperWiring", "keeperProposals", "usage", "keeperSidebarLine", "keepersNeedingYouCount", "keeperReportChoices", "itemKeeperLines", "KEEPER_HOOK_EVENTS", "HOOK_TOOLS", "KEEPER_ACCEPTS", "KEEPER_TELL", "STARTS_PRESETS", "keeperStartedRows", "startedByKeeper", "keeperTemplatePicker", "assistedKeeperPrompt", "KEEP_PRESETS", "POLL_PRESETS", "keeperModelGroups", "keeperModelChoices", "DAY_PRESETS", "dayPresetOf", "timeGrid", "withTime"]) {
     assert.ok(app.includes(name), `${name} is read by app.js`);
     assert.notEqual(window[name], undefined, `${name} is published`);
   }
@@ -956,4 +956,15 @@ test("the overview says when an idle keeper is stashed", () => {
   assert.equal(K.keeperSleepWords({ sleepAfter: 20, stashWhenDone: true }), "stashed when its run is over");
   assert.equal(K.keeperSleepWords({ sleepAfter: 20, stashWhenDone: false }), "stashed after 20 min idle");
   assert.equal(K.keeperSleepWords({ sleepAfter: 0, stashWhenDone: true }), "never stashed");
+});
+
+test("a keeper's Default model names the model clash's settings give its agent", () => {
+  const models = [{ value: "", label: "Default", detail: "the agent's own default model" }, { value: "opus", label: "opus" }];
+  const set = k.keeperModelChoices({ models, defaultModel: " claude-opus-5-5 " });
+  assert.equal(set[0].label, "Default (claude-opus-5-5)");
+  assert.match(set[0].detail, /clash's model for this agent/);
+  assert.deepEqual(set[1], models[1]);
+  // Nothing configured: the agent's own default, as listed.
+  assert.deepEqual(k.keeperModelChoices({ models, defaultModel: "" }), models);
+  assert.deepEqual(k.keeperModelChoices(null), []);
 });

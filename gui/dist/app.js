@@ -10874,13 +10874,14 @@ async function editKeeperFlow(view, opts = {}) {
     modelSlot.innerHTML = "";
     const pick = keeperEl("div", "keeper-model-pick");
     const model = document.createElement("select");
-    const all = keeperModelGroups(o.models, form.model, "");
+    const choices = keeperModelChoices(o);
+    const all = keeperModelGroups(choices, form.model, "");
     const search = document.createElement("input");
     search.type = "search";
     search.placeholder = `Search ${all.total} models…`;
     search.className = "keeper-model-search";
     const fill = () => {
-      const view = keeperModelGroups(o.models, form.model, search.value);
+      const view = keeperModelGroups(choices, form.model, search.value);
       model.innerHTML = "";
       for (const g of view.groups) {
         const parent = g.group ? document.createElement("optgroup") : model;
