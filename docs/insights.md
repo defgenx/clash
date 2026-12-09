@@ -45,7 +45,14 @@ Left out, so the digest is about *you*:
   and discussion prompts, team-lead kickoffs (their *Spawn these teammates*
   line), the analyst's own sessions (anything under the insights folder) —
   recognised by their markers and, for sessions whose registry entry is a
-  workflow or keeper session, the first prompt.
+  workflow or keeper session, the first prompt;
+- messages other agents relayed into a session — agent-team teammates, a
+  subagent's hand-back, another local Claude session — recognised by how the
+  turn *starts* (`Another Claude session sent a message`, `<teammate-message`,
+  `<agent-message`), whether or not Claude Code labelled it `peer`/`isMeta`.
+  A prompt that only quotes one stays yours. They are counted in
+  `totals.agent_messages`, by named teammate in `totals.agent_senders`, and
+  a session that opens with one takes its opener from your first prompt.
 
 Every string in the digest has passed `redact` — labels, examples, short
 messages (redacted before they are keyed), commands, skill names and folder
@@ -69,7 +76,7 @@ Pure, in `application::insights`; IO in `infrastructure::insights`.
 | Field | What it holds |
 |---|---|
 | `window` | `{ from, to, days }` (local dates) |
-| `totals` | prompts typed, sessions, projects, active days, prompts per hour of day (24) and per weekday (7), and `clash_prompts` (prompts clash wrote, left out) |
+| `totals` | prompts typed, sessions, projects, active days, prompts per hour of day (24) and per weekday (7), `clash_prompts` (prompts clash wrote, left out), `agent_messages` (messages other agents relayed, left out) and `agent_senders` (`{from, count}` per named teammate, top 10) |
 | `projects` | top projects by prompts: `{ path, prompts, sessions }` |
 | `repeated` | clusters of similar prompts (see below), top 40 |
 | `restated` | clusters of prompts that restate a rule or correct the agent ("don't…", "always…", "you forgot…", "I told you…", "again" beside a fault — not "try again"; a question never counts), top 20 |

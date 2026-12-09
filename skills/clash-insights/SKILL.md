@@ -52,8 +52,11 @@ tool, and with writes allowed under `runs/` only.
 `digest.json` (all lists capped, newest stats only for the window):
 
 - `window` `{from, to, days}`; `totals` — prompts typed, sessions, projects,
-  active days, `hours[24]` and `weekdays[7]` (Monday first), and
-  `clash_prompts` (prompts clash wrote, already left out).
+  active days, `hours[24]` and `weekdays[7]` (Monday first),
+  `clash_prompts` (prompts clash wrote, already left out), and
+  `agent_messages` / `agent_senders` (messages other agents relayed into the
+  human's sessions, per teammate — already left out: a teammate that reports
+  a lot is not a habit of the human's to automate).
 - `projects` — `{path, prompts, sessions}`; paths start with `~`.
 - `repeated`, `restated`, `openers`, `change_requests` — **clusters** of
   similar prompts: `{id, label, count, days, sessions, projects, first, last,
