@@ -261,3 +261,29 @@ jobs:
         run: |
           gh release delete "$TAG" --yes || true
           git push origin ":refs/tags/$TAG"
+
+  # One place that says whether the version shipped, and if not, what was missing.
+  verdict:
+    name: Release verdict
+    needs: [version, build-linux, build-mac, build-mac-intel, publish]
+    if: "!cancelled() && needs.version.outputs.version != ''"
+    runs-on: ubuntu-latest
+    steps:
+      - name: Released, or why not
+        env:
+          TAG: ${{ needs.version.outputs.tag }}
+          LINUX: ${{ needs.build-linux.result }}
+          MAC: ${{ needs.build-mac.result }}
+          MAC_INTEL: ${{ needs.build-mac-intel.result }}
+          PUBLISH: ${{ needs.publish.result }}
+        run: |
+          if [ "$PUBLISH" = success ]; then
+            [ "$MAC" = success ] || echo "::warning::No macOS arm64 runner took the job; both macOS targets were built on the Intel runner."
+            echo "$TAG released for Linux (x86_64, arm64) and macOS (arm64, x86_64)."
+            exit 0
+          fi
+          missing=""
+          [ "$LINUX" = success ] || missing="$missing Linux x86_64/arm64 ($LINUX);"
+          [ "$MAC" = success ] || [ "$MAC_INTEL" = success ] || missing="$missing macOS arm64 + x86_64 (arm64 runner: $MAC, Intel runner: $MAC_INTEL);"
+          echo "::error::$TAG was NOT released.${missing:+ Missing:$missing} Publish: $PUBLISH. Nothing is tagged; re-run the failed jobs."
+          exit 1

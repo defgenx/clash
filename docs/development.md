@@ -49,6 +49,11 @@ its release**, so the self-updater never sees a version it cannot download:
    `main` is moved to the release commit; if someone pushed in the meantime it
    stays as is, and the next run starts from the tag.
 
+The last job, **Release verdict**, says whether the version shipped: it passes
+(with a warning when the Intel runner did the macOS build) or fails naming what
+was missing — every release needs Linux x86_64 and arm64 and macOS arm64 and
+x86_64.
+
 Runs are serialized (`concurrency: release`), so two never race for a version
 or for `main`; a waiting run that a newer push replaces shows as *cancelled*,
 and its commits ship with the newer one. A run that failed tags nothing: *Re-run failed jobs*, or let
