@@ -31,6 +31,7 @@ clash detects session status through three layers (in priority order):
 |------|--------|---------|
 | `◆◇` | Prompting | Claude needs tool approval — blinking diamond |
 | `◉` | Waiting | Awaiting your next prompt |
+| `◐` | Background | At its prompt, with shells, background tasks or teammates still running ([below](#background)) |
 | `◌◎◉` | Thinking | Reasoning / generating — pulsing circle |
 | `⠋⠙⠹…` | Running | Executing tools — braille spinner |
 | `○◔◑◕●` | Starting | Session just spawned — filling circle |
@@ -39,6 +40,24 @@ clash detects session status through three layers (in priority order):
 | `✓` | Done | A subagent that finished |
 
 Sessions are grouped by status into Active / Done / Fail / External sections.
+
+### Background
+
+Claude Code goes back to its prompt while work it started keeps running: a
+shell sent to the background, a background subagent or monitor, teammates
+still working for a team lead. clash reads that work from the bottom of the
+session's screen, where Claude Code itself lists it: the footer's `2 shells`
+or `1 background task`, and each team-panel row showing a timer rather than
+`idle`. Such a session reads **BACKGROUND**, not WAITING, and hovering the
+status says what still runs (`At its prompt; 1 shell, 2 teammates still
+running`). The agent picks up the results by itself when they arrive.
+
+Underneath it is still `Waiting`: a queued follow-up is delivered, and keepers
+judge it by its transcript as before. The parsing is
+`background_on_screen` in `src/infrastructure/daemon/session.rs`, carried as
+`Session.background`; the wording is `background_words` (TUI) and
+`backgroundWords` (`gui/dist/status-info.js`). OMP and Hermes show no such
+footer, so their sessions never read BACKGROUND.
 
 ## Session sources
 

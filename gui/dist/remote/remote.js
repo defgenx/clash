@@ -253,7 +253,9 @@
     const sub = el("div", "session-sub");
     sub.append(el("span", "agent-badge", (AGENT_BADGES[s.agent] || AGENT_BADGES.claude).short));
     const st = statusInfo(s);
-    sub.append(el("span", `status-label ${st.cls}`, `${st.icon} ${st.label}`));
+    const stLabel = el("span", `status-label ${st.cls}`, `${st.icon} ${st.label}`);
+    if (st.detail) stLabel.title = st.detail;
+    sub.append(stLabel);
     const mates = Number(s.teammates) || 0;
     if (mates > 0) sub.append(teamChip(mates));
     if (s.git_branch) sub.append(el("span", "branch", s.git_branch));

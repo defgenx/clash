@@ -1737,6 +1737,7 @@ function sessionItem(s) {
   const stLabel = document.createElement("span");
   stLabel.className = `status-label ${st.cls}`;
   stLabel.textContent = `${st.icon} ${st.label}`;
+  if (st.detail) stLabel.title = st.detail;
   const badge = AGENT_BADGES[s.agent] || AGENT_BADGES.claude;
   const agentBadge = document.createElement("span");
   agentBadge.className = "agent-badge";
@@ -2628,7 +2629,7 @@ function renderTabs() {
     if (s) {
       const dot = document.createElement("span");
       dot.className = `tab-dot ${statusClass(s)}`;
-      dot.title = statusInfo(s).label;
+      dot.title = statusInfo(s).detail || statusInfo(s).label;
       tab.appendChild(dot);
     }
 
@@ -5540,6 +5541,7 @@ function renderDetails() {
     if (stEl) {
       stEl.className = `status-label ${st.cls}`;
       stEl.textContent = `${st.icon} ${st.label}`;
+      stEl.title = st.detail || "";
     }
     paintDetailsTeam(s);
     paintDetailsResources();
@@ -5558,7 +5560,7 @@ function renderDetails() {
     <div class="ins-hero">
       <h3 id="d-kv-name">${escapeHtml(displayName(s))}</h3>
       <div class="ins-chips">
-        <span class="status-label ${st.cls}" id="d-kv-status">${st.icon} ${st.label}</span>
+        <span class="status-label ${st.cls}" id="d-kv-status" title="${escapeHtml(st.detail || "")}">${st.icon} ${st.label}</span>
         <span class="ins-chip">${escapeHtml(agent)}</span>
         ${s.git_branch ? `<span class="ins-chip" title="Branch">⎇ ${escapeHtml(s.git_branch)}</span>` : ""}
         ${s.source === "Wild" ? `<span class="ins-chip" title="Started outside clash">🌿 Wild</span>` : ""}

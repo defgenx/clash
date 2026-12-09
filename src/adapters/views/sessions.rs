@@ -114,7 +114,7 @@ fn subagent_row(sa: &Subagent, tick: usize) -> Vec<Cell<'static>> {
 /// (the custom renderer pre-computes it via `compute_agents_text`). When `None`,
 /// falls back to the simple subagent count (used by the generic `TableView` path).
 fn session_texts(item: &Session, tick: usize, agents_override: Option<&str>) -> Vec<String> {
-    let (status, _) = format::status_cell(item.status, tick);
+    let (status, _) = format::session_status_cell(item, tick);
     let name_display = item.name.clone().unwrap_or_else(|| "—".to_string());
     let display_name = or_dash(if item.summary.is_empty() {
         ""
@@ -265,7 +265,7 @@ pub fn render_sessions_table(
         };
         let agents_text = agents_texts[i].clone();
 
-        let (status, status_style) = format::status_cell(session.status, state.tick);
+        let (status, status_style) = format::session_status_cell(session, state.tick);
         let name_display = session.name.as_deref().unwrap_or("—");
         let display_name = or_dash(if session.summary.is_empty() {
             ""
@@ -448,7 +448,7 @@ impl TableView for SessionsTable {
 
     fn row(item: &Session, tick: usize) -> Vec<Cell<'static>> {
         let texts = session_texts(item, tick, None);
-        let (_, status_style) = format::status_cell(item.status, tick);
+        let (_, status_style) = format::session_status_cell(item, tick);
 
         vec![
             Cell::from(texts[0].clone()).style(status_style),

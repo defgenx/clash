@@ -6,7 +6,7 @@
 use ratatui::style::Style;
 
 use crate::adapters::tui::theme;
-use crate::domain::entities::SessionStatus;
+use crate::domain::entities::{Background, Session, SessionStatus};
 
 // ── Status formatting ────────────────────────────────────────────
 
@@ -55,6 +55,52 @@ pub fn status_cell(status: SessionStatus, tick: usize) -> (String, Style) {
     let label = status.to_string();
     let style = status_style(status);
     (format!("{} {}", icon, label), style)
+}
+
+/// A session's status cell: a session waiting at its prompt with work still
+/// running behind it reads BACKGROUND, not WAITING.
+pub fn session_status_cell(session: &Session, tick: usize) -> (String, Style) {
+    if in_background(session) {
+        return (
+            "◐ BACKGROUND".to_string(),
+            Style::default().fg(theme::STATUS_THINKING),
+        );
+    }
+    status_cell(session.status, tick)
+}
+
+/// A session's status for the detail view, saying what still runs.
+pub fn session_status_display(session: &Session, tick: usize) -> String {
+    if in_background(session) {
+        return format!(
+            "◐ BACKGROUND (at its prompt; {} still running)",
+            background_words(&session.background)
+        );
+    }
+    status_display(session.status, tick)
+}
+
+fn in_background(session: &Session) -> bool {
+    session.status == SessionStatus::Waiting && !session.background.is_empty()
+}
+
+/// `1 shell, 2 background tasks, 2 teammates`. `backgroundWords` in
+/// gui/dist/status-info.js says the same.
+pub fn background_words(bg: &Background) -> String {
+    let part = |n: u32, one: &str, many: &str| match n {
+        0 => None,
+        1 => Some(format!("1 {one}")),
+        n => Some(format!("{n} {many}")),
+    };
+    [
+        part(bg.shells, "shell", "shells"),
+        part(bg.tasks, "background task", "background tasks"),
+        part(bg.teammates, "teammate", "teammates"),
+    ]
+    .into_iter()
+    .flatten()
+    .collect::<Vec<_>>()
+    .join(", ")
 }
 
 /// Returns the display string for detail views (animated icon + label + context).
@@ -188,6 +234,25 @@ pub fn worktree_display(name: &str, project: Option<&str>) -> String {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_waiting_session_with_work_behind_it_reads_background() {
+        let mut s = Session {
+            status: SessionStatus::Waiting,
+            is_running: true,
+            ..Default::default()
+        };
+        assert!(!session_status_cell(&s, 0).0.contains("BACKGROUND"));
+        s.background = Background {
+            shells: 1,
+            tasks: 2,
+            teammates: 0,
+        };
+        assert_eq!(session_status_cell(&s, 0).0, "◐ BACKGROUND");
+        assert!(session_status_display(&s, 0).contains("1 shell, 2 background tasks still running"));
+        s.status = SessionStatus::Thinking;
+        assert!(!session_status_cell(&s, 0).0.contains("BACKGROUND"));
+    }
+
     use super::*;
 
     // ── parse_gitdir_content tests ──────────────────────────────

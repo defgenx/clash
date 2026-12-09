@@ -382,6 +382,8 @@ body.ws-dragging, body.ws-dragging * { cursor: grabbing !important; user-select:
 .status-ring.running { border-color: var(--st-running); background: var(--st-running); animation: spin-pulse 1s linear infinite; }
 .status-ring.thinking { border-color: var(--st-thinking); background: var(--st-thinking); animation: soft-pulse 1.6s ease-in-out infinite; }
 .status-ring.waiting { border-color: var(--st-waiting); background: var(--st-waiting); }
+/* At its prompt with work still running behind it: half filled, like its ◐. */
+.status-ring.background { border-color: var(--st-thinking); background: linear-gradient(90deg, var(--st-thinking) 50%, transparent 50%); }
 .status-ring.starting { border-color: var(--st-starting); background: var(--st-starting); animation: soft-pulse 1.2s ease-in-out infinite; }
 .status-ring.prompting {
   border-color: var(--st-prompting);
@@ -410,6 +412,7 @@ body.ws-dragging, body.ws-dragging * { cursor: grabbing !important; user-select:
 .status-label.running { color: var(--st-running); }
 .status-label.thinking { color: var(--st-thinking); animation: soft-pulse 1.6s ease-in-out infinite; }
 .status-label.waiting { color: var(--st-waiting); }
+.status-label.background { color: var(--st-thinking); }
 .status-label.starting { color: var(--st-starting); animation: soft-pulse 1.2s ease-in-out infinite; }
 .status-label.prompting { color: var(--st-prompting); animation: soft-pulse 0.8s ease-in-out infinite; }
 .status-label.errored { color: var(--st-error); }
@@ -861,6 +864,7 @@ body.layout-dock .section-label:has(.icon-btn) { flex-wrap: wrap; column-gap: 2p
 .tab-dot.running { background: var(--st-running); }
 .tab-dot.thinking { background: var(--st-thinking); animation: soft-pulse 1.6s ease-in-out infinite; }
 .tab-dot.waiting { background: var(--st-waiting); }
+.tab-dot.background { background: linear-gradient(90deg, var(--st-thinking) 50%, color-mix(in srgb, var(--st-thinking) 30%, transparent) 50%); }
 .tab-dot.starting { background: var(--st-starting); animation: soft-pulse 1.2s ease-in-out infinite; }
 .tab-dot.prompting { background: var(--st-prompting); animation: soft-pulse 0.8s ease-in-out infinite; }
 .tab-dot.errored { background: var(--st-error); }

@@ -3,7 +3,8 @@ const { test } = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
-const { escapeHtml, stepLine, stepAside } = require("../dist/status-info.js");
+const SI = require("../dist/status-info.js");
+const { escapeHtml, stepLine, stepAside } = SI;
 
 test("escapeHtml is safe in element content and in attribute values", () => {
   assert.equal(escapeHtml(`<a href="x" title='y'>&</a>`), "&lt;a href=&quot;x&quot; title=&#39;y&#39;&gt;&amp;&lt;/a&gt;");
@@ -41,4 +42,16 @@ test("a command reads as what the agent said it is for, the command beside it", 
   // The Rust side says the same: step_line in application/activity.rs.
   const rust = fs.readFileSync(path.join(__dirname, "..", "..", "src", "application", "activity.rs"), "utf8");
   assert.match(rust, /pub fn step_line\(step: &Step, current: bool\)/);
+});
+
+test("a session at its prompt with work still running reads BACKGROUND, and says what runs", () => {
+  const waiting = { status: "Waiting", is_running: true };
+  assert.equal(SI.statusInfo(waiting).label, "WAITING");
+  const bg = { ...waiting, background: { shells: 1, tasks: 0, teammates: 2 } };
+  assert.equal(SI.statusInfo(bg).label, "BACKGROUND");
+  assert.equal(SI.statusInfo(bg).cls, "background");
+  assert.equal(SI.statusInfo(bg).detail, "At its prompt; 1 shell, 2 teammates still running");
+  assert.equal(SI.statusInfo({ ...bg, status: "Thinking" }).label, "THINKING");
+  assert.equal(SI.backgroundWords({ shells: 0, tasks: 3, teammates: 0 }), "3 background tasks");
+  assert.equal(SI.backgroundWords(undefined), "");
 });

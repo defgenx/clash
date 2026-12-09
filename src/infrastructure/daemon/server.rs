@@ -187,15 +187,19 @@ async fn handle_client(
                 let map = sessions.lock().await;
                 let infos: Vec<SessionInfo> = map
                     .values()
-                    .map(|s| SessionInfo {
-                        session_id: s.session_id.clone(),
-                        pid: s.pid,
-                        is_alive: s.is_alive(),
-                        attached_clients: s.subscriber_count(),
-                        created_at: s.created_at,
-                        status: s.status().to_string(),
-                        cwd: s.cwd.clone(),
-                        name: s.name.clone(),
+                    .map(|s| {
+                        let (status, background) = s.status();
+                        SessionInfo {
+                            session_id: s.session_id.clone(),
+                            pid: s.pid,
+                            is_alive: s.is_alive(),
+                            attached_clients: s.subscriber_count(),
+                            created_at: s.created_at,
+                            status: status.to_string(),
+                            cwd: s.cwd.clone(),
+                            name: s.name.clone(),
+                            background,
+                        }
                     })
                     .collect();
                 send_event(&writer, &Event::Sessions { sessions: infos }).await;

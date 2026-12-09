@@ -415,6 +415,7 @@ mod tests {
             status: String::new(),
             cwd: "/w/alumni_connect".into(),
             name: None,
+            ..Default::default()
         };
         let row = Session {
             id: "a".into(),

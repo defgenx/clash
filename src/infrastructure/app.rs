@@ -2647,6 +2647,7 @@ mod tests {
             status: String::new(),
             cwd: String::new(),
             name: None,
+            ..Default::default()
         }
     }
 

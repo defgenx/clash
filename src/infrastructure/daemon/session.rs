@@ -20,6 +20,8 @@ use nix::pty::openpty;
 use nix::sys::termios::{cfmakeraw, tcgetattr, tcsetattr, SetArg};
 use tokio::sync::broadcast;
 
+use crate::domain::entities::Background;
+
 /// Backpressure: max buffered output frames per client before dropping.
 const OUTPUT_CHANNEL_CAPACITY: usize = 4096;
 
@@ -356,23 +358,31 @@ impl PtySession {
     ///
     /// Reads the bottom lines of the terminal screen and pattern-matches
     /// against known Claude Code UI elements to determine the real state.
-    pub fn status(&self) -> &'static str {
+    ///
+    /// With `waiting`, also what the screen says still runs in the background.
+    pub fn status(&self) -> (&'static str, Background) {
         if !self.is_alive() {
-            return "idle";
+            return ("idle", Background::default());
         }
 
         // Check if we've ever received output
         let last = self.last_output_at.lock().map(|ts| *ts).unwrap_or(0);
         if last == 0 {
-            return "starting";
+            return ("starting", Background::default());
         }
 
-        // Read the screen content (bottom N lines): enough to hold the input
-        // box above a tall status line.
-        let bottom_text = self.read_bottom_lines(16);
+        // Enough rows to hold the spinner above the input box, a tall status
+        // line and a team's panel under it.
+        let bottom_text = self.read_bottom_lines(SCREEN_ROWS_READ);
 
         // Pattern-match against Claude Code UI states
-        detect_claude_status(&bottom_text, last)
+        let status = detect_claude_status(&bottom_text, last);
+        let background = if status == "waiting" {
+            background_on_screen(&bottom_text)
+        } else {
+            Background::default()
+        };
+        (status, background)
     }
 
     /// The visible screen as text, one entry per row, each with its trailing
@@ -527,6 +537,65 @@ fn bottom_rows(rows: &[String], n: usize) -> String {
         text.push('\n');
     }
     text
+}
+
+/// Rows of the screen's bottom the status detector reads.
+const SCREEN_ROWS_READ: u16 = 48;
+
+/// What Claude Code says still runs while it waits at its prompt, from the
+/// rows under its input box: the footer's `2 shells` / `1 background task`,
+/// and each teammate row of the team panel showing a timer (`58s · ↓ 1.2k`)
+/// rather than `idle`.
+fn background_on_screen(screen_text: &str) -> Background {
+    let lines: Vec<&str> = screen_text.lines().map(str::trim).collect();
+    let is_rule = |l: &str| l.chars().count() >= 10 && l.chars().all(|c| c == '─' || c == '━');
+    let Some(prompt) = lines.iter().rposition(|l| l.starts_with('❯')) else {
+        return Background::default();
+    };
+    let Some(below) = lines[prompt + 1..].iter().position(|l| is_rule(l)) else {
+        return Background::default();
+    };
+    let mut bg = Background::default();
+    for line in &lines[prompt + 2 + below..] {
+        for part in line.split(['·', '│']) {
+            let mut words = part.split_whitespace();
+            let (Some(n), Some(noun)) = (words.next(), words.next()) else {
+                continue;
+            };
+            let Ok(n) = n.parse::<u32>() else { continue };
+            let rest: Vec<&str> = words.collect();
+            match (noun, rest.as_slice()) {
+                ("shell" | "shells", []) => bg.shells += n,
+                ("background", ["task" | "tasks"])
+                | ("local", ["agent" | "agents"])
+                | ("monitor" | "monitors", []) => bg.tasks += n,
+                _ => {}
+            }
+        }
+        if is_working_teammate(line) {
+            bg.teammates += 1;
+        }
+    }
+    bg
+}
+
+/// A row of Claude Code's team panel (`◯ name  task  58s · ↓ 1.2k`) whose
+/// teammate is at work: it shows a timer, where an idle one says `idle`.
+/// The lead's own row is `⏺ main`.
+fn is_working_teammate(line: &str) -> bool {
+    let mut chars = line.chars();
+    if !matches!(chars.next(), Some('◯' | '◉' | '○' | '●' | '◎')) || chars.next() != Some(' ')
+    {
+        return false;
+    }
+    let words: Vec<&str> = line.split_whitespace().collect();
+    let timer = |w: &&str| {
+        let digits = w.trim_end_matches(['s', 'm', 'h']);
+        digits.len() < w.len() && !digits.is_empty() && digits.chars().all(|c| c.is_ascii_digit())
+    };
+    words.len() >= 3
+        && words.last() != Some(&"idle")
+        && (line.contains('↓') || words.iter().any(timer))
 }
 
 /// Analyze screen text to detect Claude Code's current state.
@@ -1065,6 +1134,101 @@ mod tests {
             "{rule}\n Bash command\n   rm -rf build\n Do you want to proceed?\n ❯ 1. Yes\n   2. No\n"
         );
         assert_eq!(detect_claude_status(&dialog, now), "prompting");
+    }
+
+    /// Claude Code at its prompt, with `footer` under the input box and
+    /// `panel` (a team's rows) under that.
+    fn claude_screen(above: &str, footer: &str, panel: &str) -> String {
+        let rule = "─".repeat(60);
+        format!(
+            "{above}\n{rule}\n❯\n{rule}\n  ◆ Opus 5.5 │ $1.36 session │ ctx ━━━───\n  ~/w/app │ ⎇ main\n  21 requests │ ↑ in 96.8k\n  {footer}\n{panel}"
+        )
+    }
+
+    #[test]
+    fn a_prompt_with_shells_or_tasks_still_running_says_so() {
+        let now = SystemTime::now()
+            .duration_since(SystemTime::UNIX_EPOCH)
+            .unwrap()
+            .as_secs();
+        let done = "✻ Sautéed for 31s · done 3:58 PM · 1 shell still running";
+        let screen = claude_screen(
+            done,
+            "⏵⏵ auto mode on · PR #63 · 2 background tasks · ↓ to manage",
+            "",
+        );
+        assert_eq!(detect_claude_status(&screen, now), "waiting");
+        assert_eq!(
+            background_on_screen(&screen),
+            Background {
+                shells: 0,
+                tasks: 2,
+                teammates: 0
+            }
+        );
+        let screen = claude_screen(done, "⏵⏵ auto mode on · 2 shells · ↓ to manage", "");
+        assert_eq!(background_on_screen(&screen).shells, 2);
+        let screen = claude_screen(done, "⏵⏵ auto mode on · 1 shell · 1 monitor", "");
+        assert_eq!(
+            background_on_screen(&screen),
+            Background {
+                shells: 1,
+                tasks: 1,
+                teammates: 0
+            }
+        );
+        // Nothing running, and numbers that count something else.
+        let idle = claude_screen(
+            "✻ Worked for 8s",
+            "⏵⏵ auto mode on (shift+tab to cycle)",
+            "",
+        );
+        assert!(background_on_screen(&idle).is_empty());
+        // Words above the box are the conversation, not the footer.
+        let said = claude_screen("● I left 2 shells running", "⏵⏵ auto mode on", "");
+        assert!(background_on_screen(&said).is_empty());
+    }
+
+    #[test]
+    fn a_lead_waiting_on_its_teammates_counts_the_ones_at_work() {
+        let panel = "  ⏺ main\n  ◯ correctness  Correctness review PR 7     58s · ↓ 149.7k tokens\n  ◯ tests        Tests review PR 7                        idle\n  ◯ security     Security review PR 7        1m 3s · ↓ 82.6k tokens\n";
+        let screen = claude_screen(
+            "⏺ Waiting on correctness and security.",
+            "⏵⏵ auto mode on · ↓ to manage",
+            panel,
+        );
+        assert_eq!(
+            background_on_screen(&screen),
+            Background {
+                shells: 0,
+                tasks: 0,
+                teammates: 2
+            }
+        );
+    }
+
+    /// A team's panel under the box must not push a working lead's spinner
+    /// out of the rows read.
+    #[test]
+    fn a_working_lead_with_a_big_team_still_reads_as_working() {
+        let now = SystemTime::now()
+            .duration_since(SystemTime::UNIX_EPOCH)
+            .unwrap()
+            .as_secs();
+        let mut panel = String::from("  ⏺ main\n");
+        for i in 0..8 {
+            panel.push_str(&format!(
+                "  ◯ mate{i}  Review pass 1                    idle\n"
+            ));
+        }
+        let screen = claude_screen(
+            "✽ Schlepping… (33s · ↓ 1.9k tokens)\n  ⎿  Tip: shift+tab to cycle\n            246309 tokens",
+            "⏵⏵ auto mode on · ↓ to manage",
+            &panel,
+        );
+        let rows: Vec<String> = screen.lines().map(str::to_string).collect();
+        let read = bottom_rows(&rows, SCREEN_ROWS_READ as usize);
+        assert_ne!(detect_claude_status(&read, now), "waiting");
     }
 
     #[test]

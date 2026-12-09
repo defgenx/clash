@@ -189,7 +189,7 @@ fn draw_header(state: &AppState, frame: &mut Frame, area: ratatui::layout::Rect)
         .store
         .sessions
         .iter()
-        .filter(|s| s.status == SessionStatus::Waiting)
+        .filter(|s| s.status == SessionStatus::Waiting && s.background.is_empty())
         .count();
 
     let mut spans = vec![

@@ -36,7 +36,7 @@ impl DetailView for SessionDetailView {
             .row("Name", session.name.as_deref().unwrap_or("—"))
             .row(
                 "Status",
-                &format::status_display(session.status, state.tick),
+                &format::session_status_display(session, state.tick),
             )
             .row("Path", &session.project_path);
         if let Some(ref src) = session.source_branch {

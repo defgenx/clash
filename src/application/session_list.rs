@@ -9,7 +9,7 @@ use std::collections::{HashMap, HashSet};
 use std::time::SystemTime;
 
 use crate::domain::entities::SessionInfo;
-use crate::domain::entities::{Session, SessionStatus};
+use crate::domain::entities::{Background, Session, SessionStatus};
 use crate::domain::registry::ClashSession;
 
 /// Number of consecutive refresh cycles a session can be absent from the
@@ -931,6 +931,7 @@ fn overlay_daemon_sessions(
             if !is_status_dominated(existing.status, status, hook_says_idle) {
                 existing.status = status;
                 existing.is_running = is_running;
+                existing.background = background_of(status, info);
             }
             if existing.name.is_none() && info.name.is_some() {
                 existing.name = info.name.clone();
@@ -959,6 +960,7 @@ fn overlay_daemon_sessions(
                 if !is_status_dominated(existing.status, status, hook_says_idle) {
                     existing.status = status;
                     existing.is_running = is_running;
+                    existing.background = background_of(status, info);
                 }
                 existing.name = info.name.clone();
                 existing.spawned_at = spawned_at;
@@ -1392,6 +1394,16 @@ pub fn is_status_dominated(
     || (hook_says_idle && !matches!(new, SessionStatus::Stashed))
 }
 
+/// What still runs behind a session the daemon reports: only a session
+/// waiting at its prompt has any.
+fn background_of(status: SessionStatus, info: &SessionInfo) -> Background {
+    if status == SessionStatus::Waiting {
+        info.background
+    } else {
+        Background::default()
+    }
+}
+
 /// Build a `Session` from daemon `SessionInfo` for sessions with no disk file.
 /// Takes registry as parameter instead of loading from disk (eliminates hidden IO).
 fn session_from_daemon_info(
@@ -1426,6 +1438,7 @@ fn session_from_daemon_info(
         summary,
         is_running,
         status,
+        background: background_of(status, info),
         name,
         cwd,
         spawned_at: if info.is_alive {
@@ -1529,6 +1542,7 @@ mod tests {
             status: status.to_string(),
             cwd: cwd.to_string(),
             name: Some("test-session".to_string()),
+            ..Default::default()
         }
     }
 
@@ -1546,6 +1560,36 @@ mod tests {
             team_configs: Vec::new(),
             now: SystemTime::now(),
         }
+    }
+
+    // ── Phase 4: background work ─────────────────────────────────
+
+    /// A session at its prompt keeps what the daemon saw still running behind
+    /// it; one at work has none.
+    #[test]
+    fn a_waiting_row_carries_its_background_work_and_no_other_does() {
+        let entry = make_registry_entry("pty", "Answer", "/w");
+        let mut input = empty_input(&[]);
+        input.registry = HashMap::from([("pty".to_string(), entry)]);
+        let bg = Background {
+            shells: 1,
+            tasks: 2,
+            teammates: 0,
+        };
+        let info = |status: &str| SessionInfo {
+            background: bg,
+            ..make_daemon_info("pty", "/w", status, true)
+        };
+        input.daemon_infos = Some(vec![info("waiting")]);
+        let row = |input: &RefreshInput<'_>| {
+            build_session_list(input)
+                .into_iter()
+                .find(|s| s.id == "pty")
+                .unwrap()
+        };
+        assert_eq!(row(&input).background, bg);
+        input.daemon_infos = Some(vec![info("running")]);
+        assert!(row(&input).background.is_empty());
     }
 
     // ── Phase 7.7: teammates ─────────────────────────────────────
@@ -2386,6 +2430,7 @@ mod tests {
             status: "running".to_string(),
             cwd: "/home/user/proj".to_string(),
             name: Some("old-spawn-name".to_string()),
+            ..Default::default()
         }]);
         // save_session_name mirror written by rename.
         input
@@ -2427,6 +2472,7 @@ mod tests {
             status: "running".to_string(),
             cwd: "/home/user/project".to_string(),
             name: Some("daemon-name".to_string()),
+            ..Default::default()
         }]);
 
         let mut saved = HashMap::new();

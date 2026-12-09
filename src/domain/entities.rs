@@ -288,6 +288,10 @@ pub struct Session {
     /// 0 for every other session.
     #[serde(default)]
     pub teammates: u32,
+    /// Work still going while it waits at its prompt (shells, background
+    /// tasks, teammates), as its agent shows it; empty unless `Waiting`.
+    #[serde(default, skip_serializing_if = "Background::is_empty")]
+    pub background: Background,
     /// Repo-level configuration discovered from the session's cwd (lazy-loaded, not serialized).
     #[serde(skip)]
     pub repo_config: Option<RepoConfig>,
@@ -499,8 +503,27 @@ pub struct SupersetConfig {
     pub teardown: Vec<String>,
 }
 
+/// What a session keeps running while it sits at its prompt: the agent will
+/// pick the results up on its own (docs/sessions.md → *Background*).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Background {
+    /// Background shells.
+    pub shells: u32,
+    /// Other background tasks: subagents, monitors.
+    pub tasks: u32,
+    /// Teammates still working.
+    pub teammates: u32,
+}
+
+impl Background {
+    pub fn is_empty(&self) -> bool {
+        self.shells == 0 && self.tasks == 0 && self.teammates == 0
+    }
+}
+
 /// A PTY session the daemon runs, as its `List` reply reports it.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct SessionInfo {
     pub session_id: String,
     pub pid: u32,
@@ -516,6 +539,9 @@ pub struct SessionInfo {
     /// Optional human-readable label for the session.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub name: Option<String>,
+    /// Work still going while it waits at its prompt; empty otherwise.
+    #[serde(default, skip_serializing_if = "Background::is_empty")]
+    pub background: Background,
 }
 
 #[cfg(test)]

@@ -10,8 +10,11 @@
       switch (s.status) {
         case "Prompting":
           return { cls: "prompting", icon: "◆", label: "PROMPTING" };
-        case "Waiting":
-          return { cls: "waiting", icon: "◉", label: "WAITING" };
+        case "Waiting": {
+          const bg = backgroundWords(s.background);
+          if (bg) return { cls: "background", icon: "◐", label: "BACKGROUND", detail: `At its prompt; ${bg} still running` };
+          return { cls: "waiting", icon: "◉", label: "WAITING", detail: "At its prompt, waiting for you" };
+        }
         case "Thinking":
           return { cls: "thinking", icon: "◉", label: "THINKING" };
         case "Starting":
@@ -23,6 +26,18 @@
     if (s.status === "Errored") return { cls: "errored", icon: "✗", label: "ERRORED" };
     if (s.status === "idle") return { cls: "stashed", icon: "○", label: "STASHED" };
     return { cls: "done", icon: "✓", label: "DONE" };
+  }
+
+  /// `1 shell, 2 background tasks, 2 teammates`; "" for none
+  /// (`Session.background`). `background_words` in src/adapters/format.rs.
+  function backgroundWords(bg) {
+    if (!bg) return "";
+    const part = (n, one, many) => (n > 0 ? `${n} ${n === 1 ? one : many}` : null);
+    return [
+      part(Number(bg.shells) || 0, "shell", "shells"),
+      part(Number(bg.tasks) || 0, "background task", "background tasks"),
+      part(Number(bg.teammates) || 0, "teammate", "teammates"),
+    ].filter(Boolean).join(", ");
   }
 
   function statusClass(s) {
@@ -131,7 +146,7 @@
       .replaceAll("'", "&#39;");
   }
 
-  const api = { statusInfo, statusClass, sectionOf, displayName, wfStatusInfo, agoWords, runDuration, stepLine, stepAside, escapeHtml, AGENT_BADGES };
+  const api = { statusInfo, statusClass, backgroundWords, sectionOf, displayName, wfStatusInfo, agoWords, runDuration, stepLine, stepAside, escapeHtml, AGENT_BADGES };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   else Object.assign(window, api);
 })();

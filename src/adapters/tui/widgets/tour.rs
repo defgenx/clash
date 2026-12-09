@@ -44,6 +44,7 @@ pub const TOUR_STEPS: &[TourStep] = &[
         keys: &[
             ("PROMPTING", "The agent needs your approval (tool use)"),
             ("WAITING", "The agent is waiting for your text input"),
+            ("BACKGROUND", "At its prompt, with shells, tasks or teammates still running"),
             ("THINKING", "The agent is reasoning / generating"),
             ("RUNNING", "The agent is actively executing tools"),
             ("STARTING", "Session just spawned"),
