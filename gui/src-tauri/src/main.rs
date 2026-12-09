@@ -31,6 +31,7 @@ mod insights;
 mod jev;
 mod keepers;
 mod keepers_outside;
+mod pasteboard;
 mod proposals;
 mod pty_outbox;
 mod remote;
@@ -4111,6 +4112,7 @@ fn main() {
             open_external,
             clipboard_write_text,
             clipboard_read_text,
+            pasteboard::clipboard_files,
             save_dropped_file,
             save_gui_state,
             load_gui_state,

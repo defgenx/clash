@@ -66,19 +66,6 @@
     return { text: out, caret: token.from + insert.length + 1 };
   }
 
-  /// `text` with `insert` typed at the caret, a space before it when the
-  /// character before is not whitespace; the caret goes after, and a space
-  /// follows so the next word does not stick to a path.
-  function insertAtCaret(text, caret, insert) {
-    const t = String(text || "");
-    const c = Math.max(0, Math.min(caret == null ? t.length : caret, t.length));
-    const lead = c > 0 && !/\s/.test(t[c - 1]) ? " " : "";
-    const rest = t.slice(c);
-    const tail = /^\s/.test(rest) ? "" : " ";
-    const out = t.slice(0, c) + lead + insert + tail + rest;
-    return { text: out, caret: c + lead.length + insert.length + 1 };
-  }
-
   // ── The slash palette ──────────────────────────────────────────
 
   const bare = (name) => String(name || "").replace(/^\//, "");
@@ -317,6 +304,38 @@
   function effortNotice(outcome, level) {
     const later = outcome === "queued" || outcome === "started";
     return later ? `Queued: effort goes to ${level} once the agent is at its prompt` : `Effort set to ${level}`;
+  }
+
+  /// At most this many files ride one message.
+  const ATTACH_MAX = 10;
+  const IMAGE_EXT = /\.(png|jpe?g|gif|webp|heic|heif|bmp|tiff?)$/i;
+
+  /// A file the message carries: its path, the name its chip shows, whether
+  /// it is an image, and `thumb` (an object URL of its bytes, "" without one).
+  function attachmentOf(path, thumb) {
+    const p = String(path || "");
+    return { path: p, name: p.split("/").filter(Boolean).pop() || p, image: IMAGE_EXT.test(p), thumb: thumb || "" };
+  }
+
+  /// `list` with `added` after it: a path already attached is not added twice,
+  /// and past `ATTACH_MAX` the rest are left out (`dropped` says how many).
+  function attachmentsAdd(list, added) {
+    const out = [...(list || [])];
+    let dropped = 0;
+    for (const a of added || []) {
+      if (!a || !a.path || out.some((b) => b.path === a.path)) continue;
+      if (out.length >= ATTACH_MAX) dropped++;
+      else out.push(a);
+    }
+    return { list: out, dropped };
+  }
+
+  /// The text that goes in: the attached paths (already quoted the way a
+  /// terminal takes a drop), then the message, as a file dropped on the
+  /// agent's terminal would have put them.
+  function withAttachments(paths, text) {
+    const t = String(text || "").replace(/\s+$/, "");
+    return [String(paths || "").trim(), t].filter((x) => x.trim()).join(" ");
   }
 
   /// The tooltip of Interject now: how the agent takes the text mid-turn
@@ -617,7 +636,6 @@
     activeToken,
     atMention,
     applyCompletion,
-    insertAtCaret,
     commandScore,
     rankCommands,
     paletteMove,
@@ -649,6 +667,10 @@
     modelRows,
     modelNotice,
     effortCommand,
+    ATTACH_MAX,
+    attachmentOf,
+    attachmentsAdd,
+    withAttachments,
     effortRows,
     effortLabel,
     effortNotice,

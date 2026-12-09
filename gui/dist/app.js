@@ -4698,6 +4698,7 @@ function conversationView() {
       dlog,
       dragHasFiles,
       droppedPaths,
+      imageUrl: fileImageUrl,
       refreshQueuedPrompts,
       refreshSessions,
       tabOpen: (key) => state.open.has(key),
@@ -6268,6 +6269,14 @@ async function droppedPaths(dt) {
     out.push(await invoke("save_dropped_file", { name: f.name, data: await fileToBase64(f) }));
   }
   return out;
+}
+
+/// An image file's picture as a data URL, read as the Files panel previews
+/// one; "" for a file that is not an image or is too large to show.
+async function fileImageUrl(path) {
+  const cut = path.lastIndexOf("/");
+  const p = await invoke("explorer_read", { root: path.slice(0, cut) || "/", rel: path.slice(cut + 1) });
+  return p && p.kind === "image" ? `data:${p.mime};base64,${p.base64}` : "";
 }
 
 function wireTerminalDrop(el, sid) {
@@ -25657,16 +25666,24 @@ function handleInputClipboard(e) {
   }
   if (key === "v") {
     if (el.readOnly || el.disabled) return false;
-    invoke("clipboard_read_text")
-      .then((text) => {
-        if (!text) return;
-        const start = el.selectionStart ?? el.value.length;
-        const end = el.selectionEnd ?? el.value.length;
-        el.value = el.value.slice(0, start) + text + el.value.slice(end);
-        el.selectionStart = el.selectionEnd = start + text.length;
-        el.dispatchEvent(new Event("input", { bubbles: true }));
-      })
-      .catch(console.error);
+    const pasteText = () =>
+      invoke("clipboard_read_text")
+        .then((text) => {
+          if (!text) return;
+          const start = el.selectionStart ?? el.value.length;
+          const end = el.selectionEnd ?? el.value.length;
+          el.value = el.value.slice(0, start) + text + el.value.slice(end);
+          el.selectionStart = el.selectionEnd = start + text.length;
+          el.dispatchEvent(new Event("input", { bubbles: true }));
+        })
+        .catch(console.error);
+    // A field that takes files (`data-paste-files`) gets the clipboard's files
+    // or image as paths first; text pastes as text.
+    if (el.dataset.pasteFiles)
+      invoke("clipboard_files")
+        .then((paths) => (Array.isArray(paths) && paths.length ? el.dispatchEvent(new CustomEvent("clash-paste-files", { detail: paths })) : pasteText()))
+        .catch(pasteText);
+    else pasteText();
     e.preventDefault();
     return true;
   }

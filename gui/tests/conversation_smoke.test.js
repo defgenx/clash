@@ -56,7 +56,14 @@ const FUNCTIONS = [
   "convPaletteSet",
   "convPaletteMark",
   "convPaletteAccept",
-  "convInsertFiles",
+  "convThumb",
+  "convRevoke",
+  "convAttachFiles",
+  "convAttach",
+  "convLoadThumb",
+  "convDetach",
+  "convDetachAll",
+  "convAttachPaint",
   "convPollScreen",
   "convQuestionPaint",
   "convAnswer",
@@ -66,7 +73,7 @@ const FUNCTIONS = [
   "convEnter",
   "convHero",
 ];
-const HELPERS = ["keeperEl", "busyButton", "restoreClassAttr", "droppedPaths", "fileToBase64"];
+const HELPERS = ["keeperEl", "busyButton", "restoreClassAttr", "droppedPaths", "fileToBase64", "fileImageUrl"];
 
 const T0 = Date.now() - 3600000;
 const step = (o) => ({ at: T0 + 1000, kind: "tool", doing: "", done: "", what: "", detail: "", failed: false, ...o });
@@ -169,6 +176,8 @@ function sandboxFor(opts = {}) {
   vm.runInContext(dist("conv-view.js"), sandbox);
   vm.runInContext("let convView = null;", sandbox);
   for (const fn of [...WIRING, ...HELPERS]) vm.runInContext(extractFunction(APP, fn), sandbox);
+  // A drop's paths, as the desktop's `droppedPaths` would answer them.
+  if (opts.dropped) sandbox.droppedPaths = async () => opts.dropped;
   // The session's conversation in a tab of its own, as its face mounts it.
   sandbox.openConversationTab = (s) =>
     sandbox.openViewTab(s.id, s.name, (el) => {
@@ -210,7 +219,7 @@ test("the shared view reaches its frontend only through the host", () => {
   }
   const { sb } = sandboxFor();
   assert.throws(() => sb.ConvView.create({}), /host: invoke is missing/);
-  assert.equal(sb.ConvView.HOST.length, 16);
+  assert.equal(sb.ConvView.HOST.length, 17);
 });
 
 test("the conversation lists its turns, figures, outline and subagent links", async () => {
@@ -860,6 +869,47 @@ for (const [agent, command, level, recorded] of [["claude", "effort", "max", "hi
 test("an agent with no effort command shows no effort chip", async () => {
   const h = await open({ caps: { ...REPORTED.claude, effortSwitch: null } });
   assert.ok(classed(h.root, "effort")[0].className.includes("hidden"));
+});
+
+test("a dropped or pasted file is a chip above the field, and its path goes in ahead of the text", async () => {
+  const h = await open({ dropped: ["/tmp/shot 1.png", "/tmp/notes.md"] });
+  const files = [{ name: "shot 1.png", type: "image/png" }, { name: "notes.md", type: "text/markdown" }];
+  emit(h.ta, "paste", { clipboardData: { files } });
+  await settle();
+  const chips = classed(h.root, "conv-att");
+  assert.deepEqual(chips.map((c) => classed(c, "conv-att-name")[0].textContent), ["shot 1.png", "notes.md"]);
+  assert.equal(h.ta.value, "", "nothing is typed into the field");
+  assert.equal(round(h.root).disabled, false, "a file alone can be sent");
+  type(h.ta, "what is wrong here?");
+  keydown(h.ta, "Enter");
+  await settle();
+  const sent = h.calls.find(([c]) => c === "conversation_send");
+  assert.equal(sent[1].text, "/tmp/shot\\ 1.png /tmp/notes.md what is wrong here?");
+  assert.equal(classed(h.root, "conv-att").length, 0, "sent files leave the field");
+});
+
+test("⌘V's files arrive as paths: attached, an image read for its picture", async () => {
+  const h = await open({ replies: { explorer_read: { kind: "image", mime: "image/png", base64: "AAAA" } } });
+  assert.equal(h.ta.dataset.pasteFiles, "1", "the field asks ⌘V for files");
+  emit(h.ta, "clash-paste-files", { detail: ["/data/drops/1-clipboard.png"] });
+  await settle();
+  const read = h.calls.find(([c]) => c === "explorer_read");
+  assert.deepEqual({ ...read[1] }, { root: "/data/drops", rel: "1-clipboard.png" });
+  const chip = classed(h.root, "conv-att")[0];
+  assert.ok(chip.className.includes("thumb"), "the picture, not an icon");
+  assert.equal(descendants(chip).find((e) => e.tagName === "IMG").src, "data:image/png;base64,AAAA");
+});
+
+test("an attached file comes off by its ✕, or by ⌫ in an empty field", async () => {
+  const h = await open({ dropped: ["/tmp/a.png", "/tmp/b.png"] });
+  emit(h.ta, "paste", { clipboardData: { files: [{ type: "image/png" }, { type: "image/png" }] } });
+  await settle();
+  classed(h.root, "conv-att-remove")[0].onclick();
+  assert.deepEqual(classed(h.root, "conv-att-name").map((e) => e.textContent), ["b.png"]);
+  assert.equal(keydown(h.ta, "Backspace"), true);
+  assert.equal(classed(h.root, "conv-att").length, 0);
+  assert.ok(classed(h.root, "conv-attach")[0].className.includes("hidden"));
+  assert.equal(round(h.root).disabled, true, "nothing left to send");
 });
 
 test("a console with no model command leaves the chip a label", async () => {

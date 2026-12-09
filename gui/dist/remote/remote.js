@@ -1588,6 +1588,7 @@
     // A phone drops no files on the page.
     dragHasFiles: () => false,
     droppedPaths: async () => [],
+    imageUrl: async () => "",
     refreshQueuedPrompts: convRefreshQueued,
     refreshSessions: () => void tick(),
     tabOpen: (key) => !!convOpen && convOpen.id === key && view.kind === "session" && view.id === key,

@@ -41,5 +41,5 @@ qrcode = { version = "0.14", default-features = false, features = ["svg"] }
 objc2 = "0.6"
 # The completion handler of WKWebView `evaluateJavaScript` (design mode).
 block2 = "0.6"
-objc2-app-kit = { version = "0.3", features = ["NSApplication", "NSImage", "NSResponder"] }
+objc2-app-kit = { version = "0.3", features = ["NSApplication", "NSImage", "NSResponder", "NSPasteboard", "NSPasteboardItem", "NSBitmapImageRep", "NSImageRep"] }
 objc2-foundation = { version = "0.3", features = ["NSData", "NSString", "NSURL", "NSGeometry"] }

@@ -13,16 +13,17 @@
   ///                            busy-button helpers
   ///   flashToast, uiAlert, dlog   say something, refuse something, log
   ///   dragHasFiles, droppedPaths  a file drag, and the paths it carries
+  ///   imageUrl(path)           an image file's picture as a URL ("" when not)
   ///   refreshQueuedPrompts, refreshSessions
   ///                            read the follow-up queue / the sessions again
   ///   tabOpen(key), tabActive(key)  is the view's tab still open / in front
   ///   queuedFor(sid)           the follow-ups waiting for a session
   ///   memory()                 a Map kept for the page's life: drafts, history
-  const HOST = ["invoke", "keeperEl", "svgIcon", "renderMarkdown", "busyButton", "flashToast", "uiAlert", "dlog", "dragHasFiles", "droppedPaths", "refreshQueuedPrompts", "refreshSessions", "tabOpen", "tabActive", "queuedFor", "memory"];
+  const HOST = ["invoke", "keeperEl", "svgIcon", "renderMarkdown", "busyButton", "flashToast", "uiAlert", "dlog", "dragHasFiles", "droppedPaths", "imageUrl", "refreshQueuedPrompts", "refreshSessions", "tabOpen", "tabActive", "queuedFor", "memory"];
 
   function create(host) {
     for (const k of HOST) if (typeof host[k] !== "function") throw new Error(`ConvView host: ${k} is missing`);
-    const { invoke, keeperEl, svgIcon, renderMarkdown, busyButton, flashToast, uiAlert, dlog, dragHasFiles, droppedPaths, refreshQueuedPrompts, refreshSessions, tabOpen, tabActive, queuedFor, memory } = host;
+    const { invoke, keeperEl, svgIcon, renderMarkdown, busyButton, flashToast, uiAlert, dlog, dragHasFiles, droppedPaths, imageUrl, refreshQueuedPrompts, refreshSessions, tabOpen, tabActive, queuedFor, memory } = host;
 
     /// One conversation in `box`: a header (figures, search, steps, follow), an
     /// outline of its turns, the turns and, for a session (`src.composer`), the
@@ -582,10 +583,11 @@
     // DOM and to `conversation_send` / `_screen` / `_key` / `_commands`.
 
     /// What the composer keeps for a session across a rebuilt or closed tab: the
-    /// draft, the prompts sent (↑/↓) and the ones awaiting the transcript.
+    /// draft and its attached files, the prompts sent (↑/↓) and the ones
+    /// awaiting the transcript.
     function convMemory(sid) {
       const all = memory();
-      if (!all.has(sid)) all.set(sid, { draft: "", history: { items: [], index: -1, stash: "" }, pending: [] });
+      if (!all.has(sid)) all.set(sid, { draft: "", attachments: [], history: { items: [], index: -1, stash: "" }, pending: [] });
       return all.get(sid);
     }
 
@@ -607,11 +609,14 @@
       ctl.noteEl = keeperEl("div", "conv-compose-note hidden");
       ctl.palette = keeperEl("div", "conv-palette hidden");
       ctl.palette.setAttribute("role", "listbox");
+      ctl.attachEl = keeperEl("div", "conv-attach hidden");
       const ta = document.createElement("textarea");
       ta.className = "conv-input";
       ta.rows = 1;
       ta.spellcheck = false;
       ta.placeholder = "Message the session…";
+      // ⌘V's handler hands this field the clipboard's files or image as paths.
+      ta.dataset.pasteFiles = "1";
       ta.value = ctl.mem.draft;
       ctl.ta = ta;
 
@@ -666,7 +671,8 @@
         convComposerSync(ctl);
       });
       bar.append(els.agent, els.model, els.effort, els.mode, keeperEl("span", "spacer"), els.dot, els.text, els.queued, ctl.stopBtn, ctl.altBtn, ctl.sendBtn);
-      box.append(ctl.noteEl, ctl.palette, ta, bar);
+      box.append(ctl.noteEl, ctl.palette, ctl.attachEl, ta, bar);
+      convAttachPaint(ctl);
       inner.appendChild(box);
       ctl.keysEl = keeperEl("div", "conv-keys");
       inner.appendChild(ctl.keysEl);
@@ -681,7 +687,14 @@
         convComposerSync(ctl);
         convPaletteRefresh(ctl);
       });
-      ta.addEventListener("keydown", (e) => convComposerKey(ctl, e));
+      ta.addEventListener("keydown", (e) => {
+        // ⌫ in an empty field takes the last attached file off, as it would a character.
+        if (e.key === "Backspace" && !ta.value && ctl.mem.attachments.length) {
+          e.preventDefault();
+          return convDetach(ctl, ctl.mem.attachments.length - 1);
+        }
+        convComposerKey(ctl, e);
+      });
       ta.addEventListener("keyup", (e) => {
         if (["ArrowLeft", "ArrowRight", "Home", "End"].includes(e.key)) convPaletteRefresh(ctl);
       });
@@ -691,8 +704,9 @@
         const files = e.clipboardData && e.clipboardData.files;
         if (!files || !files.length) return;
         e.preventDefault();
-        convInsertFiles(ctl, { getData: () => "", files });
+        convAttachFiles(ctl, { getData: () => "", files });
       });
+      ta.addEventListener("clash-paste-files", (e) => convAttach(ctl, e.detail || [], []));
 
       root.addEventListener("dragover", (e) => {
         if (!dragHasFiles(e) || !ctl.mode.canType) return;
@@ -708,7 +722,7 @@
         e.preventDefault();
         e.stopPropagation();
         dock.classList.remove("dropping");
-        if (ctl.mode.canType) convInsertFiles(ctl, e.dataTransfer);
+        if (ctl.mode.canType) convAttachFiles(ctl, e.dataTransfer);
       });
       // A digit answers the question on screen only while no text field holds the
       // keyboard (the composer's too: a digit typed there is part of a message).
@@ -767,7 +781,7 @@
       const mode = sendMode({ session: ctl.src.session(), shell: ctl.src.shell, caps });
       const was = ctl.mode ? ctl.mode.state : "";
       ctl.mode = mode;
-      const hasText = !!ctl.ta.value.trim();
+      const hasText = !!ctl.ta.value.trim() || ctl.mem.attachments.length > 0;
       const now = Date.now();
       const stopIn = { mode, tone: ctl.tone, sending: !!ctl.sending, caps, locked: now < (ctl.stopLockUntil || 0) };
       const armed = stopArmed({ sentAt: ctl.sentAt, now, hovering: !!ctl.hoverSend });
@@ -873,7 +887,8 @@
     /// the send failed, and a prompt that went in shows at once as a bubble until
     /// the transcript has it.
     async function convSend(ctl, when) {
-      const text = ctl.ta.value.replace(/\s+$/, "");
+      const files = ctl.mem.attachments;
+      const text = withAttachments(files.length ? dropPasteText(files.map((a) => a.path)) : "", ctl.ta.value);
       if (!text.trim() || !ctl.mode.canSend || ctl.sending) return;
       const sid = ctl.src.sessionId;
       ctl.sending = true;
@@ -884,6 +899,7 @@
         ctl.mem.history = { items: pushHistory(ctl.mem.history.items, text), index: -1, stash: "" };
         ctl.mem.draft = "";
         ctl.ta.value = "";
+        convDetachAll(ctl);
         // `started` enqueued the text too: the queue shows it, not a second bubble.
         if (r && (r.outcome === "queued" || r.outcome === "started")) await refreshQueuedPrompts({ repaint: false });
         else ctl.mem.pending = pendingAdd(ctl.mem.pending, text, Date.now());
@@ -1127,16 +1143,101 @@
       convSetText(ctl, r.text, r.caret);
     }
 
-    /// Dropped or pasted files: their paths at the caret, as a terminal takes them.
-    async function convInsertFiles(ctl, dt) {
+    /// A pasted image's bytes as an object URL for its chip; "" for anything else.
+    function convThumb(file) {
+      const url = typeof URL !== "undefined" && URL.createObjectURL;
+      return url && /^image\//.test((file && file.type) || "") ? URL.createObjectURL(file) : "";
+    }
+
+    function convRevoke(thumb) {
+      if (String(thumb).startsWith("blob:") && typeof URL !== "undefined" && URL.revokeObjectURL) URL.revokeObjectURL(thumb);
+    }
+
+    /// Dropped or pasted files: attached to the message as chips above the
+    /// field. Their paths go in ahead of the text when it is sent.
+    async function convAttachFiles(ctl, dt) {
+      const files = [...((dt && dt.files) || [])];
       try {
         const paths = await droppedPaths(dt);
-        if (!paths.length) return;
-        const r = insertAtCaret(ctl.ta.value, ctl.ta.selectionStart, dropPasteText(paths));
-        convSetText(ctl, r.text, r.caret);
+        convAttach(ctl, paths, paths.length === files.length ? files.map(convThumb) : []);
       } catch (e) {
         uiAlert(`Could not add the file: ${e}`);
       }
+    }
+
+    /// Attach `paths` (`thumbs[i]`: an object URL of path i's image, when the
+    /// page has its bytes).
+    function convAttach(ctl, paths, thumbs) {
+      if (!paths.length || !ctl.mode.canType) return;
+      const r = attachmentsAdd(ctl.mem.attachments, paths.map((p, i) => attachmentOf(p, thumbs[i])));
+      for (const t of thumbs) if (!r.list.some((a) => a.thumb === t)) convRevoke(t);
+      ctl.mem.attachments = r.list;
+      if (r.dropped) flashToast(`${ATTACH_MAX} files at most in one message: ${r.dropped} left out`);
+      convAttachPaint(ctl);
+      convComposerSync(ctl);
+      ctl.ta.focus();
+    }
+
+    /// An attached image the page has only the path of: its picture, from the host.
+    async function convLoadThumb(ctl, a) {
+      a.thumbTried = true;
+      try {
+        const url = await imageUrl(a.path);
+        if (url && ctl.mem.attachments.includes(a)) {
+          a.thumb = url;
+          convAttachPaint(ctl);
+        }
+      } catch (e) {
+        dlog(`attachment preview failed: ${e}`);
+      }
+    }
+
+    /// Take attached file `index` off the message.
+    function convDetach(ctl, index) {
+      const [gone] = ctl.mem.attachments.splice(index, 1);
+      if (gone) convRevoke(gone.thumb);
+      convAttachPaint(ctl);
+      convComposerSync(ctl);
+    }
+
+    /// Clear the attached files once their message went in.
+    function convDetachAll(ctl) {
+      for (const a of ctl.mem.attachments) convRevoke(a.thumb);
+      ctl.mem.attachments = [];
+      convAttachPaint(ctl);
+    }
+
+    /// The attached files as chips: an image's thumbnail or the file's icon,
+    /// its name, and ✕ to take it off.
+    function convAttachPaint(ctl) {
+      const list = ctl.mem.attachments;
+      for (const a of list) if (a.image && !a.thumb && !a.thumbTried) convLoadThumb(ctl, a);
+      ctl.attachEl.classList.toggle("hidden", !list.length);
+      ctl.attachEl.replaceChildren(
+        ...list.map((a, i) => {
+          const chip = keeperEl("div", `conv-att${a.thumb ? " thumb" : ""}`);
+          chip.title = a.path;
+          if (a.thumb) {
+            const img = document.createElement("img");
+            img.src = a.thumb;
+            img.alt = "";
+            chip.appendChild(img);
+          } else {
+            const icon = keeperEl("span", "conv-att-icon");
+            icon.innerHTML = svgIcon(a.image ? "file-image" : "file", 16);
+            chip.appendChild(icon);
+          }
+          chip.appendChild(keeperEl("span", "conv-att-name", a.name));
+          const x = keeperEl("button", "conv-att-remove");
+          x.type = "button";
+          x.innerHTML = svgIcon("x", 12);
+          x.setAttribute("aria-label", `Remove ${a.name}`);
+          x.onmousedown = (e) => e.preventDefault();
+          x.onclick = () => convDetach(ctl, i);
+          chip.appendChild(x);
+          return chip;
+        }),
+      );
     }
 
     // ── The question card ───────────────────────────────────────────

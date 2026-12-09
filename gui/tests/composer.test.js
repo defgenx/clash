@@ -45,10 +45,21 @@ test("completing replaces the token and leaves one space", () => {
   assert.equal(c.atMention("a b/c.md"), '@"a b/c.md"', "a path with a space is quoted");
 });
 
-test("a dropped path is typed at the caret with a space either side", () => {
-  assert.deepEqual(c.insertAtCaret("look", 4, "/tmp/a.png"), { text: "look /tmp/a.png ", caret: 16 });
-  assert.deepEqual(c.insertAtCaret("", 0, "/tmp/a.png").text, "/tmp/a.png ");
-  assert.equal(c.insertAtCaret("a  b", 2, "/x").text, "a /x b", "no doubled spaces");
+test("a pasted or dropped file is an attachment: named, an image or not, never twice, ten at most", () => {
+  assert.deepEqual(c.attachmentOf("/d/shot 1.PNG", "blob:1"), { path: "/d/shot 1.PNG", name: "shot 1.PNG", image: true, thumb: "blob:1" });
+  assert.equal(c.attachmentOf("/d/notes.md").image, false);
+  assert.equal(c.attachmentOf("/d/notes.md").thumb, "");
+  const one = c.attachmentsAdd([], [c.attachmentOf("/a.png"), c.attachmentOf("/a.png"), null]);
+  assert.deepEqual([one.list.length, one.dropped], [1, 0]);
+  const many = c.attachmentsAdd(one.list, Array.from({ length: 12 }, (_, i) => c.attachmentOf(`/f${i}.txt`)));
+  assert.deepEqual([many.list.length, many.dropped], [c.ATTACH_MAX, 3]);
+});
+
+test("attached paths go in ahead of the message, as a drop on the terminal puts them", () => {
+  assert.equal(c.withAttachments("/d/shot\\ 1.png", "what is wrong here?  "), "/d/shot\\ 1.png what is wrong here?");
+  assert.equal(c.withAttachments("/d/a.png", ""), "/d/a.png", "a file alone is a message");
+  assert.equal(c.withAttachments("", "hi\n"), "hi");
+  assert.equal(c.withAttachments("", "  "), "");
 });
 
 test("commands rank exact, prefix, word prefix, substring, then letters in order", () => {

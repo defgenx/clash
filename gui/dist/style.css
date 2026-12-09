@@ -2166,7 +2166,9 @@ button.conv-unfold:hover { background: var(--bg-active); }
 .conv-tools-line { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .conv-tools-bad { flex: none; color: var(--red); font-weight: 600; }
 .conv-tools .keeper-run-spin { width: 12px; height: 12px; }
-.conv-steps { list-style: none; margin: 0; padding: 2px 14px 8px 12px; display: flex; flex-direction: column; }
+/* Two classes: `.keeper-steps`, later in the file, zeroes the padding. */
+.conv-tools > .conv-steps { list-style: none; margin: 0; padding: 2px 14px 10px 14px; display: flex; flex-direction: column; }
+.conv-tools > .conv-steps::before { left: 18px; top: 10px; bottom: 18px; }
 .conv-steps .keeper-step { align-items: center; }
 .conv-steps .keeper-step-dot { align-self: center; margin-top: 0; }
 .conv-step-body { flex: 1; min-width: 0; display: flex; align-items: baseline; gap: 10px; }
@@ -2249,6 +2251,17 @@ button.sub-card.on { background: var(--bg-active); border-color: color-mix(in sr
 .conv-compose:focus-within { border-color: color-mix(in srgb, var(--tone) 70%, var(--border)); box-shadow: 0 0 0 3px color-mix(in srgb, var(--tone) 18%, transparent), var(--shadow-soft); }
 .conv-compose-note { padding: 8px 16px 0; font-size: 11.5px; color: var(--fg-dim); }
 .conv-compose-note.blocked { color: var(--fg); }
+.conv-attach { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; padding: 12px 14px 0; }
+.conv-att { position: relative; display: inline-flex; align-items: center; gap: 8px; max-width: 240px; padding: 5px 6px 5px 5px; border: 1px solid var(--border); border-radius: var(--r-md); background: var(--bg-sidebar); font-size: 12px; color: var(--fg); }
+.conv-att-icon { flex: none; display: inline-flex; align-items: center; justify-content: center; width: 32px; height: 32px; border-radius: var(--r-sm); background: color-mix(in srgb, var(--fg) 7%, transparent); color: var(--fg-dim); }
+.conv-att-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+button.conv-att-remove { flex: none; display: inline-flex; align-items: center; justify-content: center; width: 20px; height: 20px; padding: 0; border: 0; border-radius: 50%; background: transparent; color: var(--fg-dim); cursor: pointer; transition: background 0.12s, color 0.12s; }
+button.conv-att-remove:hover { background: color-mix(in srgb, var(--fg) 14%, transparent); color: var(--fg); }
+/* An image is its picture: the name in the tooltip, ✕ on the corner. */
+.conv-att.thumb { padding: 0; border: 0; background: none; }
+.conv-att.thumb img { display: block; width: 56px; height: 56px; object-fit: cover; border-radius: var(--r-md); border: 1px solid var(--border); }
+.conv-att.thumb .conv-att-name { display: none; }
+.conv-att.thumb button.conv-att-remove { position: absolute; top: -7px; right: -7px; background: var(--bg-raised); border: 1px solid var(--border); color: var(--fg); box-shadow: var(--shadow-soft); }
 textarea.conv-input { display: block; width: 100%; min-height: 24px; max-height: 40vh; padding: 14px 18px 4px; resize: none; border: 0; outline: none; background: transparent; color: var(--fg); font: inherit; font-size: 14px; line-height: 1.55; user-select: text; box-sizing: border-box; }
 textarea.conv-input:disabled { cursor: not-allowed; opacity: 0.6; }
 .conv-toolbar { display: flex; align-items: center; gap: 6px; min-width: 0; padding: 6px 10px 10px 12px; font-size: 12px; color: var(--fg-dim); }
