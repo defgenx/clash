@@ -1,0 +1,68 @@
+name: Build and package clash
+description: Builds clash + clash-gui at a given version for one or more targets, packages each as clash-<target>.tar.gz and uploads them.
+inputs:
+  targets:
+    description: Space-separated Rust targets
+    required: true
+  version:
+    description: The version the binaries report (set in Cargo.toml here, never committed)
+    required: true
+  artifact:
+    description: Artifact name
+    required: true
+runs:
+  using: composite
+  steps:
+    - uses: dtolnay/rust-toolchain@stable
+
+    - name: Add the build targets
+      shell: bash
+      run: rustup target add ${{ inputs.targets }}
+
+    - name: Install Tauri system dependencies (Linux)
+      if: runner.os == 'Linux'
+      shell: bash
+      run: |
+        sudo apt-get update
+        sudo apt-get install -y libwebkit2gtk-4.1-dev build-essential libssl-dev libgtk-3-dev librsvg2-dev libxdo-dev libayatana-appindicator3-dev
+
+    - uses: Swatinem/rust-cache@v2
+      with:
+        key: ${{ inputs.artifact }}
+
+    # perl, not sed: `sed -i` takes different arguments on macOS.
+    - name: Set the version
+      shell: bash
+      run: |
+        perl -pi -e 's/^version = ".*"/version = "${{ inputs.version }}"/' Cargo.toml gui/src-tauri/Cargo.toml
+        grep '^version' Cargo.toml gui/src-tauri/Cargo.toml
+
+    - name: Build (clash + clash-gui)
+      shell: bash
+      run: |
+        args=""
+        for t in ${{ inputs.targets }}; do args="$args --target $t"; done
+        cargo build --release $args
+
+    - name: Codesign (macOS)
+      if: runner.os == 'macOS'
+      shell: bash
+      run: |
+        for t in ${{ inputs.targets }}; do
+          codesign --force --sign - target/$t/release/clash
+          codesign --force --sign - target/$t/release/clash-gui
+        done
+
+    - name: Package
+      shell: bash
+      run: |
+        for t in ${{ inputs.targets }}; do
+          tar czf clash-$t.tar.gz -C target/$t/release clash clash-gui
+        done
+        ls -l clash-*.tar.gz
+
+    - uses: actions/upload-artifact@v4
+      with:
+        name: ${{ inputs.artifact }}
+        path: clash-*.tar.gz
+        if-no-files-found: error

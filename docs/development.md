@@ -30,8 +30,31 @@ Some tests read the documentation: `tests/docs_consistency_test.rs` and the
 skills tests require README.md and [workflows.md](workflows.md) to keep naming
 certain features and every embedded skill.
 
+### Releases
+
 Releases are automatic — push with conventional commits (`feat:`, `fix:`) and
-CI handles the rest.
+CI handles the rest (`.github/workflows/release.yml`). **A tag exists only with
+its release**, so the self-updater never sees a version it cannot download:
+
+1. **Version.** The commits since the newest tag decide the bump (`feat` →
+   minor, `fix` → patch, others none).
+2. **Build.** Every target is built from the pushed commit with that version
+   set in `Cargo.toml` locally (`.github/actions/build`), nothing committed:
+   Linux x86_64 and arm64, and both macOS targets in one job. GitHub's macOS
+   arm64 pool is often short and cancels a job no runner takes; the Intel
+   pool (`macos-15-intel`) then builds both macOS targets instead.
+3. **Tag & Release**, only when all four archives exist: commit
+   `chore(release): vX`, push the tag, create the release with the archives
+   and `SHA256SUMS.txt`. A failed release withdraws the tag it pushed. Then
+   `main` is moved to the release commit; if someone pushed in the meantime it
+   stays as is, and the next run starts from the tag.
+
+Runs are serialized (`concurrency: release`), so two never race for a version
+or for `main`; a waiting run that a newer push replaces shows as *cancelled*,
+and its commits ship with the newer one. A run that failed tags nothing: *Re-run failed jobs*, or let
+the next push release its commits too. A tag left without a release (from
+before this order) is published with **Actions → Release → Run workflow**
+and its name: that builds the tag and releases it without making it *Latest*.
 
 ## Architecture
 
