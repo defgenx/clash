@@ -112,10 +112,9 @@
       head.appendChild(bar);
       root.appendChild(head);
 
-      const body = keeperEl("div", "conv-body");
-      ctl.body = body;
       ctl.outline = keeperEl("nav", "conv-outline");
-      body.appendChild(ctl.outline);
+      root.appendChild(ctl.outline);
+      const body = keeperEl("div", "conv-body");
       ctl.col = keeperEl("div", "conv-col");
       ctl.main = keeperEl("div", "conv-main");
       ctl.earlier = keeperEl("div", "conv-earlier");
@@ -314,7 +313,6 @@
       if (!ctl.data) return;
       const v = headView({ turns: ctl.data.total || ctl.data.turns.length, pending: ctl.mem ? ctl.mem.pending.length : 0 });
       ctl.outline.classList.toggle("hidden", !v.outline);
-      ctl.body.classList.toggle("solo", !v.outline);
       ctl.bar.classList.toggle("hidden", !v.tools);
       ctl.stats.classList.toggle("hidden", !v.tools);
     }
@@ -588,26 +586,37 @@
       return det;
     }
 
-    /// The outline is a rail of ticks along the thread's edge, one per turn,
-    /// and a panel of the same turns by their prompts that the rail opens:
-    /// on hover or focus, or pinned by its button. It takes no column.
+    /// The outline is a strip across the top of the thread: one segment per
+    /// turn, as wide as the work it took, filled up to the turn on screen.
+    /// A segment shows its turn in a card and jumps to it; ≡ lists them all.
     function convPaintOutline(ctl) {
       const rows = convOutline(ctl.views || []);
       const pin = keeperEl("button", "conv-outline-pin", "≡");
       pin.type = "button";
-      pin.title = "Keep the list of turns open";
+      pin.title = "List the turns";
       pin.setAttribute("aria-label", "Turns");
       pin.onclick = () => convOutlinePin(ctl, !ctl.outlinePinned);
-      const rail = keeperEl("div", "conv-rail");
+      const strip = keeperEl("div", "conv-strip");
+      const card = keeperEl("div", "conv-strip-card");
       const panel = keeperEl("div", "conv-outline-panel");
       panel.appendChild(keeperEl("div", "conv-outline-head", `TURNS · ${(ctl.data && ctl.data.total) || 0}`));
+      const show = (r) => {
+        card.replaceChildren(keeperEl("span", "conv-outline-n", `#${r.number}`), keeperEl("span", "conv-strip-card-label", r.label), keeperEl("span", "conv-strip-card-meta", [r.clock, r.work].filter(Boolean).join(" · ")));
+        card.setAttribute("style", `--at:${r.at}`);
+        card.classList.add("show");
+      };
+      const hide = () => card.classList.remove("show");
+      strip.addEventListener("mouseleave", hide);
       ctl.outlineEls = rows.map((r) => {
-        const tick = keeperEl("button", `conv-tick ${r.status}`);
-        tick.type = "button";
-        tick.tabIndex = -1;
-        tick.title = r.label;
-        tick.onclick = () => convJump(ctl, r.key);
-        rail.appendChild(tick);
+        const seg = keeperEl("button", `conv-seg ${r.status}`);
+        seg.type = "button";
+        seg.style.flexGrow = `${r.weight}`;
+        seg.setAttribute("aria-label", `Turn ${r.number}: ${r.label}`);
+        seg.addEventListener("mouseenter", () => show(r));
+        seg.addEventListener("focus", () => show(r));
+        seg.addEventListener("blur", hide);
+        seg.onclick = () => convJump(ctl, r.key);
+        strip.appendChild(seg);
         const row = keeperEl("button", `conv-outline-row ${r.status}`);
         row.type = "button";
         row.dataset.key = r.key;
@@ -618,13 +627,14 @@
         row.appendChild(keeperEl("span", "conv-outline-glyph", r.glyph));
         row.onclick = () => {
           convJump(ctl, r.key);
-          // Over a narrow thread the panel covers what was jumped to.
-          if (ctl.main.clientWidth < OUTLINE_OVERLAY_PX) convOutlinePin(ctl, false);
+          convOutlinePin(ctl, false);
         };
         panel.appendChild(row);
-        return { key: r.key, tick, row };
+        return { key: r.key, seg, row };
       });
-      ctl.outline.replaceChildren(pin, rail, panel);
+      const track = keeperEl("div", "conv-strip-track");
+      track.append(strip, card);
+      ctl.outline.replaceChildren(pin, track, panel);
       convOutlinePin(ctl, !!ctl.outlinePinned);
     }
 
@@ -641,20 +651,29 @@
       ctl.main.scrollTop = hit.el.offsetTop - ctl.main.offsetTop - 8;
     }
 
-    /// Light the outline's tick and row of the first turn in view.
+    /// Light the outline's segment and row of the first turn in view (the
+    /// last one once the thread is scrolled to its end, which a short last
+    /// turn never reaches the top of), and fill the strip up to it.
     function convMarkActive(ctl) {
-      const top = ctl.main.scrollTop + 12;
+      const m = ctl.main;
+      const top = m.scrollTop + 12;
+      const atEnd = m.scrollHeight - m.scrollTop - m.clientHeight < 4;
       let active = null;
       for (const { el, view } of ctl.cardEls.values()) {
         if (el.classList.contains("hidden")) continue;
-        if (el.offsetTop - ctl.main.offsetTop + el.offsetHeight > top) {
+        if (atEnd) {
+          if (!active || el.offsetTop >= active.el.offsetTop) active = { el, view };
+        } else if (el.offsetTop - m.offsetTop + el.offsetHeight > top) {
           if (!active || el.offsetTop < active.el.offsetTop) active = { el, view };
         }
       }
+      let past = !!active;
       for (const o of ctl.outlineEls || []) {
         const on = !!active && o.key === active.view.key;
+        if (on) past = false;
         o.row.classList.toggle("active", on);
-        o.tick.classList.toggle("active", on);
+        o.seg.classList.toggle("active", on);
+        o.seg.classList.toggle("past", past);
       }
     }
 
@@ -671,7 +690,7 @@
         const hit = ctl.cardEls.get(o.key);
         const out = !!hit && hit.el.classList.contains("hidden");
         o.row.classList.toggle("hidden", out);
-        o.tick.classList.toggle("hidden", out);
+        o.seg.classList.toggle("off", out);
       }
       ctl.hits.textContent = q ? `${shown} of ${ctl.cardEls.size} turn${ctl.cardEls.size === 1 ? "" : "s"}` : "";
     }

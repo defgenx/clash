@@ -242,17 +242,24 @@ test("the conversation lists its turns, figures, outline and subagent links", as
   assert.ok(cards(root)[1].className.includes("working"), "the live session's last turn is working");
   assert.equal(cards(root)[0].children[0].children[0].textContent, "#39", "turns are numbered in the whole conversation");
   assert.ok(calls.some(([c, a]) => c === "get_subagent_cards" && a.sessionId === "s1"), "a turn that started a subagent asks for the cards");
-  // The outline: a tick and a row per turn, and a button that pins its panel.
+  // The outline: a segment and a row per turn, and a button that lists them.
   const cls = (name) => descendants(root).filter((e) => String(e.className || "").split(" ").includes(name));
-  assert.deepEqual([cls("conv-tick").length, cls("conv-outline-row").length], [2, 2]);
+  assert.deepEqual([cls("conv-seg").length, cls("conv-outline-row").length], [2, 2]);
   const outline = cls("conv-outline")[0];
   const pin = cls("conv-outline-pin")[0];
   pin.onclick();
   assert.ok(outline.className.includes("open"), "pinned open");
   pin.onclick();
   assert.ok(!outline.className.includes("open"));
-  cls("conv-tick")[0].onclick();
+  emit(cls("conv-seg")[0], "mouseenter", {});
+  const card = cls("conv-strip-card")[0];
+  assert.ok(card.className.includes("show") && texts(card).includes("Fix the flaky test"), "a segment shows its turn");
+  emit(cls("conv-strip")[0], "mouseleave", {});
+  assert.ok(!card.className.includes("show"));
+  cls("conv-seg")[0].onclick();
+  pin.onclick();
   cls("conv-outline-row")[0].onclick();
+  assert.ok(!outline.className.includes("open"), "a row jumps and closes the list");
   await button(root, "Open subagent").onclick({ preventDefault() {} });
   assert.deepEqual(seen.subs, ["agent-1"]);
   const toTerm = descendants(root).find((e) => e.tagName === "BUTTON" && String(e.className || "").includes("conv-open"));
@@ -1171,14 +1178,12 @@ test("a session with no turn shows no outline, search or follow, and a first pro
   assert.equal(hidden("conv-outline"), true);
   assert.equal(hidden("conv-bar"), true);
   assert.equal(hidden("conv-stats"), true);
-  assert.ok(classed(h.root, "conv-body")[0].className.includes("solo"), "the welcome gets the width");
   type(h.ta, "go");
   keydown(h.ta, "Enter");
   await settle();
   await settle();
   assert.equal(hidden("conv-outline"), false);
   assert.equal(hidden("conv-bar"), false);
-  assert.equal(classed(h.root, "conv-body")[0].className.includes("solo"), false);
 });
 
 const stopBtn = (root) => classed(root, "conv-stop")[0];

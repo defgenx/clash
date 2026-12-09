@@ -103,6 +103,15 @@ test("the outline names each turn by its prompt's first line", () => {
   ]);
 });
 
+test("a turn's share of the outline strip grows with its work, and the shares fill it", () => {
+  const o = C.convOutline([C.turnView({ ...RUN, tools: 0 }, 1), C.turnView({ ...RUN, tools: 31 }, 2), C.turnView({ ...RUN, tools: 1 }, 3)]);
+  assert.deepEqual(o.map((r) => r.weight), [1, 6, 2], "by the log of its tool calls: 31 calls is six times a bare turn, not thirty-two");
+  assert.deepEqual(o.map((r) => r.at), [0.5 / 9, 4 / 9, 8 / 9], "each segment's middle along the strip");
+  assert.match(o[0].work, /^no tool call/);
+  assert.match(o[1].work, /^31 tool calls/);
+  assert.match(o[2].work, /^1 tool call\b/);
+});
+
 test("search finds every word in a prompt, a text or a step", () => {
   assert.ok(C.turnMatches(RUN, "flaky"));
   assert.ok(C.turnMatches(RUN, "race lock"));

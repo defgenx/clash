@@ -206,9 +206,28 @@
     return line.length > max ? `${line.slice(0, max - 1)}…` : line;
   }
 
-  /// The outline: one row per turn, newest last.
+  /// The outline: one row per turn, newest last. `weight` is the share of
+  /// the strip a turn takes (it grows with its tool calls, slowly, so a long
+  /// turn reads as long without crushing the others), `at` the middle of its
+  /// segment along the strip (0–1), and `work` its size in words.
   function convOutline(views) {
-    return (views || []).map((v) => ({ number: v.number, key: v.key, label: firstLine(v.prompt, 70) || "(empty prompt)", status: v.status, glyph: v.glyph, clock: v.clock }));
+    const rows = (views || []).map((v) => ({
+      number: v.number,
+      key: v.key,
+      label: firstLine(v.prompt, 70) || "(empty prompt)",
+      status: v.status,
+      glyph: v.glyph,
+      clock: v.clock,
+      weight: 1 + Math.log2(1 + (v.tools || 0)),
+      work: [v.tools ? `${v.tools} tool call${v.tools === 1 ? "" : "s"}` : "no tool call", v.took].filter(Boolean).join(" · "),
+    }));
+    const total = rows.reduce((n, r) => n + r.weight, 0) || 1;
+    let before = 0;
+    for (const r of rows) {
+      r.at = (before + r.weight / 2) / total;
+      before += r.weight;
+    }
+    return rows;
   }
 
   /// Whether a turn holds every word of `query` — in its prompt, what the

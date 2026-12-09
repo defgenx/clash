@@ -13,8 +13,6 @@
   const CONV_TICK_MS = 1000;
   /// How long an agent takes to redraw its footer after its mode key.
   const MODE_SETTLE_MS = 300;
-  /// The thread width under which the outline's panel covers the turns.
-  const OUTLINE_OVERLAY_PX = 640;
   /// How long a dialog takes to redraw after a key, before it is read again.
   const DIALOG_SETTLE_MS = 250;
   /// How often a turn's "N min ago" is rewritten with nothing else changing.
@@ -737,7 +735,6 @@
     CONV_TICK_MS,
     MODE_SETTLE_MS,
     DIALOG_SETTLE_MS,
-    OUTLINE_OVERLAY_PX,
     WHEN_TICK_MS,
     POLL_FAST_MS,
     POLL_IDLE_MS,

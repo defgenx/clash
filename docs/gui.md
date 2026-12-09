@@ -479,13 +479,16 @@ the **Terminal** button in the conversation's header. The new-session dialog's
   failures and the time span. *Expand all steps* opens every group.
   **Follow** keeps the newest turn in view as it grows; scrolling up stops
   following and scrolling back to the end starts again.
-- **Outline.** A rail of ticks along the thread's right edge, one per turn
-  (blue while working, red when failed, longer for the turn on screen), so
-  the thread keeps the whole width. Hovering or focusing the rail opens a
-  panel listing the turns by their prompt, start time and outcome; **≡** pins
-  it open. A tick or a row jumps to its turn; on a thread narrower than
-  640 px a row's click also closes the panel it would cover the turn with.
-  Same on the phone, where ≡ is the way in.
+- **Outline.** A strip across the top of the thread, one segment per turn
+  (`convOutline`). A segment is as wide as the work its turn took (the log
+  of its tool calls, so a long turn reads as long without crushing the
+  rest), red when it failed and blue while it works; the strip is filled up
+  to the turn on screen, so it also says how far through the conversation
+  you are — the last turn once the thread is at its end. Pointing at a
+  segment shows its turn (prompt, start time, tool calls, duration) and a
+  click jumps to it. **≡** lists the turns by prompt; a row jumps and closes
+  the list. A search dims the segments of the turns it hides. Same on the
+  phone.
 - **Search.** A turn stays only if it holds every word, in its prompt, a
   text or a step. Enter goes to the next match and ⇧Enter to the previous one.
 - **Paging.** The newest 30 turns come first, and *Show earlier turns* adds 30
