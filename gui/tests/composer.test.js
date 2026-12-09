@@ -231,8 +231,8 @@ test("the question card has one choice per numbered option, in order", () => {
   const v = c.questionView({ prompt: { question: "Do you want to proceed?", choices: [{ key: "2", label: "Yes, and don't ask again" }, { key: "1", label: "Yes" }, { key: "3", label: "No" }] }, hash: "h" });
   assert.equal(v.question, "Do you want to proceed?");
   assert.deepEqual(v.choices.map((x) => x.key), ["1", "2", "3"]);
-  assert.deepEqual(v.choices.map((x) => x.primary), [true, false, false], "the first option is the one to lead with");
-  assert.equal(v.hint, "Press 1–3 to answer");
+  assert.ok(v.choices.every((x) => !("primary" in x)), "no option leads: the first is often the one to approve unread");
+  assert.equal(v.hint, "Press 1–3 to answer · or click a choice while you type", "digits answer only outside the field");
   assert.equal(c.questionView({ prompt: null, hash: "h" }), null);
   assert.equal(c.questionView({ prompt: { question: "x", choices: [] } }), null);
   assert.equal(c.questionView({ prompt: { question: "x", choices: [{ key: "enter", label: "y" }] } }), null, "only digits answer");
@@ -330,12 +330,17 @@ test("the composer works from what the backend reports, and offers nothing befor
   assert.equal(c.primaryAction({ mode: c.sendMode({ session: sess({ status: "Thinking" }) }), tone: "working", caps: early }).kind, "send", "no Stop before the key is known");
 });
 
+test("the accent hue is the glyph's own default; the others are painted", () => {
+  const css = require("node:fs").readFileSync(require("node:path").join(__dirname, "..", "dist", "style.css"), "utf8");
+  assert.match(css, /\.conv-glyph \{ --hue: var\(--accent\)/);
+});
+
 test("each agent has a distinct mark in a theme colour the stylesheet paints", () => {
   const fs = require("node:fs");
   const css = fs.readFileSync(require("node:path").join(__dirname, "..", "dist", "style.css"), "utf8");
   const marks = ["claude", "omp", "hermes"].map((a) => c.agentGlyph(caps(a)));
   assert.equal(new Set(marks.map((m) => m.mark)).size, 3, "no two agents share a mark");
-  for (const h of c.GLYPH_HUES) assert.ok(css.includes(`.conv-glyph[data-hue="${h}"]`), `${h} is painted`);
+  for (const h of c.GLYPH_HUES.filter((x) => x !== "accent")) assert.ok(css.includes(`.conv-glyph[data-hue="${h}"]`), `${h} is painted`);
   assert.deepEqual(c.agentGlyph(c.agentCaps("future-cli", { label: "Future" })), { mark: "F", hue: "accent" }, "an unknown agent gets its initial");
   assert.equal(c.agentGlyph({ label: "X", glyph: { mark: "Q", hue: "#ff0000" } }).hue, "accent", "a colour that is not a theme hue is refused");
 });
@@ -418,4 +423,46 @@ test("a session another process owns offers no input, stop or mode", () => {
   assert.deepEqual([m.canSend, m.canType, m.primary, m.alt], [false, false, null, null]);
   assert.match(m.note, /outside clash/);
   assert.equal(c.primaryAction({ mode: m, tone: "working" }).kind, "send", "no Stop that nothing would answer");
+});
+
+test("Stop is one answer for the button, the draft's small stop and Esc", () => {
+  const working = c.sendMode({ session: sess({ status: "Thinking" }), caps: caps("claude") });
+  const base = { mode: working, tone: "working", caps: caps("claude") };
+  assert.deepEqual(c.stopControl(base), { disabled: false });
+  assert.deepEqual(c.stopControl({ ...base, locked: true }), { disabled: true });
+  assert.equal(c.stopControl({ ...base, tone: "waiting" }), null, "nothing to stop when idle");
+  assert.equal(c.stopControl({ ...base, caps: c.agentCaps("claude") }), null, "no key known yet");
+  assert.equal(c.draftStop({ ...base, hasText: false }), null, "the round button is Stop then");
+  assert.deepEqual(c.draftStop({ ...base, hasText: true }), { disabled: false }, "a draft does not hide Stop");
+  assert.equal(c.draftStop({ ...base, hasText: true, locked: true }).disabled, true);
+});
+
+test("the round button stays a disabled arrow right after a send and while the pointer is on it", () => {
+  const working = c.sendMode({ session: sess({ status: "Thinking" }), caps: caps("claude") });
+  const args = { mode: working, tone: "working", caps: caps("claude"), hasText: false };
+  assert.equal(c.primaryAction({ ...args, armed: true }).kind, "stop");
+  const early = c.primaryAction({ ...args, armed: false });
+  assert.deepEqual([early.kind, early.disabled], ["send", true]);
+  const now = 100000;
+  assert.equal(c.stopArmed({ sentAt: now - 500, now }), false, "a send just landed");
+  assert.equal(c.stopArmed({ sentAt: now - c.STOP_ARM_MS, now }), true);
+  assert.equal(c.stopArmed({ sentAt: now - 60000, now, hovering: true }), false, "the pointer is still on it");
+  assert.equal(c.stopArmed({ now }), true, "nothing was ever sent");
+});
+
+test("Esc stops an empty composer while Stop is available, and closes the palette first", () => {
+  const key = (k) => ({ key: k, shiftKey: false, metaKey: false, ctrlKey: false, altKey: false });
+  const ctx = (o) => ({ paletteOpen: false, paletteHasItems: false, onFirstLine: true, onLastLine: true, browsing: false, canStop: true, empty: true, ...o });
+  assert.equal(c.keyAction(key("Escape"), ctx()), "stop");
+  assert.equal(c.keyAction(key("Escape"), ctx({ empty: false })), "none", "a draft is not discarded by Esc");
+  assert.equal(c.keyAction(key("Escape"), ctx({ canStop: false })), "none");
+  assert.equal(c.keyAction(key("Escape"), ctx({ paletteOpen: true })), "palette-close");
+  assert.match(c.keyHints(caps("claude"), c.sendMode({ session: sess({ status: "Thinking" }), caps: caps("claude") })), /Esc stop/);
+  assert.doesNotMatch(c.keyHints(caps("claude"), c.sendMode({ session: sess(), caps: caps("claude") })), /Esc stop/);
+});
+
+test("with no turn and nothing on its way the head shows no outline, search or follow", () => {
+  assert.deepEqual(c.headView({ turns: 0, pending: 0 }), { outline: false, tools: false });
+  assert.deepEqual(c.headView({ turns: 0, pending: 1 }), { outline: true, tools: true }, "a prompt on its way brings them back");
+  assert.deepEqual(c.headView({ turns: 3 }), { outline: true, tools: true });
 });

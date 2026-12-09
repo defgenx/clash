@@ -38,6 +38,8 @@ const FUNCTIONS = [
   "convComposerSync",
   "convComposerKey",
   "convPrimaryClick",
+  "convStopClick",
+  "convHeadSync",
   "convSendClick",
   "convSend",
   "convCaps",
@@ -664,7 +666,7 @@ test("a turn animates in once, when it is new, and a repaint never replays it", 
   assert.equal(cards(root).some((c) => c.className.includes("enter")), false, "a changed turn is rebuilt but not replayed");
 });
 
-test("the card takes the session's tone, and the question card leads with its first option", async () => {
+test("the card takes the session's tone, and no choice of the question card leads", async () => {
   const screen = { prompt: { question: "Proceed?", choices: [{ key: "1", label: "Yes" }, { key: "2", label: "No" }] }, hash: "h1" };
   const asking = await open({ session: { status: "Prompting" }, replies: { conversation_screen: screen } });
   asking.timers[0].fn();
@@ -672,8 +674,8 @@ test("the card takes the session's tone, and the question card leads with its fi
   await settle();
   assert.equal(classed(asking.root, "conv-compose")[0].dataset.tone, "question");
   const choices = descendants(asking.root).filter((e) => e.tagName === "BUTTON" && String(e.className || "").startsWith("conv-choice"));
-  assert.deepEqual(choices.map((c) => c.className.includes("primary")), [true, false]);
-  assert.ok(texts(asking.root).includes("Press 1–2 to answer"));
+  assert.deepEqual(choices.map((c) => c.className), ["conv-choice", "conv-choice"], "every option weighs the same");
+  assert.ok(texts(asking.root).includes("Press 1–2 to answer · or click a choice while you type"));
   const working = await open({ session: { status: "Thinking" } });
   assert.equal(classed(working.root, "conv-compose")[0].dataset.tone, "working");
   const idle = await open();
@@ -798,4 +800,73 @@ test("a session that is still starting takes no interject, whoever the agent", a
   const h = await open({ session: { status: "Starting" } });
   type(h.ta, "x");
   assert.equal(button(h.root, "Interject now").className.includes("hidden"), true);
+});
+
+// ── The head with no turn, and stopping ─────────────────────────
+
+test("a session with no turn shows no outline, search or follow, and a first prompt brings them back", async () => {
+  const h = await open({ replies: { get_session_turns: EMPTY } });
+  const hidden = (name) => classed(h.root, name)[0].className.includes("hidden");
+  assert.equal(hidden("conv-outline"), true);
+  assert.equal(hidden("conv-bar"), true);
+  assert.equal(hidden("conv-stats"), true);
+  assert.ok(classed(h.root, "conv-body")[0].className.includes("solo"), "the welcome gets the width");
+  type(h.ta, "go");
+  keydown(h.ta, "Enter");
+  await settle();
+  await settle();
+  assert.equal(hidden("conv-outline"), false);
+  assert.equal(hidden("conv-bar"), false);
+  assert.equal(classed(h.root, "conv-body")[0].className.includes("solo"), false);
+});
+
+const stopBtn = (root) => classed(root, "conv-stop")[0];
+const keyCalls = (calls) => plain(calls.filter(([c]) => c === "conversation_key").map(([, a]) => a));
+
+test("with a draft typed, a small Stop is still there", async () => {
+  const h = await open({ session: { status: "Thinking" } });
+  assert.ok(stopBtn(h.root).className.includes("hidden"), "the round button is Stop while the field is empty");
+  type(h.ta, "also this");
+  assert.equal(stopBtn(h.root).className.includes("hidden"), false);
+  await stopBtn(h.root).onclick();
+  assert.deepEqual(keyCalls(h.calls), [{ sessionId: "s1", key: "esc" }]);
+  assert.equal(h.ta.value, "also this", "the draft is untouched");
+});
+
+test("Esc in an empty field stops the agent; with a draft it does nothing", async () => {
+  const h = await open({ session: { status: "Thinking" } });
+  type(h.ta, "draft");
+  keydown(h.ta, "Escape");
+  await settle();
+  assert.deepEqual(keyCalls(h.calls), []);
+  type(h.ta, "");
+  keydown(h.ta, "Escape");
+  await settle();
+  assert.deepEqual(keyCalls(h.calls), [{ sessionId: "s1", key: "esc" }]);
+  const idle = await open();
+  keydown(idle.ta, "Escape");
+  await settle();
+  assert.deepEqual(keyCalls(idle.calls), [], "nothing to stop when it is idle");
+});
+
+test("the round button does not become Stop under the pointer right after a send", async () => {
+  const h = await open({ session: { status: "Thinking" } });
+  type(h.ta, "queue this");
+  h.sb.state.queued = {};
+  keydown(h.ta, "Enter");
+  await settle();
+  await settle();
+  assert.equal(roundKind(h.root), "send", "still the arrow just after the send");
+  assert.equal(round(h.root).disabled, true);
+  h.clock.now += 2000;
+  h.timers[0].fn();
+  await settle();
+  assert.equal(roundKind(h.root), "stop", "a moment later it may stop");
+  round(h.root).listeners.mouseenter[0]();
+  h.clock.now += 2000;
+  h.timers[0].fn();
+  await settle();
+  assert.equal(roundKind(h.root), "send", "not while the pointer is still on it");
+  round(h.root).listeners.mouseleave[0]();
+  assert.equal(roundKind(h.root), "stop");
 });

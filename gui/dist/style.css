@@ -2066,6 +2066,7 @@ button.busy:disabled { opacity: 1; }
 .conv-hits { font-size: 11.5px; color: var(--fg-dim); white-space: nowrap; }
 .conv-follow.on { color: var(--blue); border-color: color-mix(in srgb, var(--blue) 45%, var(--border)); }
 .conv-body { flex: 1; min-height: 0; display: grid; grid-template-columns: 240px minmax(0, 1fr); }
+.conv-body.solo { grid-template-columns: minmax(0, 1fr); }
 .conv-outline { min-height: 0; overflow-y: auto; border-right: 1px solid var(--border); padding: 10px 8px; display: flex; flex-direction: column; gap: 1px; background: var(--bg-sidebar); }
 .conv-outline-head { font-size: 10.5px; font-weight: 650; letter-spacing: 0.07em; color: var(--fg-dim); padding: 2px 6px 6px; }
 button.conv-outline-row { display: flex; align-items: center; gap: 8px; width: 100%; text-align: left; padding: 5px 6px; border: 0; border-radius: var(--r-sm); background: transparent; color: var(--fg); font-size: 12px; cursor: pointer; }
@@ -2076,10 +2077,10 @@ button.conv-outline-row.active { background: var(--bg-active); }
 .conv-outline-glyph { flex: none; font-size: 11px; color: var(--fg-dim); }
 .conv-outline-row.working .conv-outline-glyph { color: var(--blue); }
 .conv-outline-row.failed .conv-outline-glyph { color: var(--red); }
-.conv-col { --conv-read: 780px; min-width: 0; min-height: 0; display: flex; flex-direction: column; }
-.conv-main { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; overflow-y: auto; padding: 24px 28px 16px; user-select: text; }
-/* Only the reading column is centred and capped; the tab itself fills its width. */
-.conv-earlier, .conv-turns, .conv-tail { width: 100%; max-width: var(--conv-read); margin-inline: auto; box-sizing: border-box; }
+.conv-col { min-width: 0; min-height: 0; display: flex; flex-direction: column; }
+.conv-main { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; overflow-y: auto; padding: 24px clamp(16px, 4cqi, 72px) 16px; user-select: text; }
+/* The thread fills the tab; its side padding grows with the tab's width. */
+.conv-earlier, .conv-turns, .conv-tail { width: 100%; box-sizing: border-box; }
 .conv-earlier { display: flex; align-items: center; gap: 10px; margin-bottom: 12px; }
 .conv-earlier:empty { display: none; }
 .conv-turns { flex: 1 0 auto; display: flex; flex-direction: column; gap: 34px; }
@@ -2097,7 +2098,6 @@ button.conv-outline-row.active { background: var(--bg-active); }
 .conv-turn.finished, .sub-card.finished, .keeper-run-badge.finished { --run: var(--green); }
 .conv-turn.failed, .sub-card.failed, .keeper-run-badge.failed { --run: var(--red); }
 .conv-turn.stopped, .sub-card.stopped, .keeper-run-badge.stopped { --run: var(--fg-dim); }
-.conv-turn.hidden, .conv-outline-row.hidden { display: none; }
 .conv-turn-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .conv-turn-n { font-size: 12px; font-weight: 650; color: var(--fg-dim); font-variant-numeric: tabular-nums; }
 .conv-turn-when { font-size: 11.5px; color: var(--fg-dim); white-space: nowrap; }
@@ -2145,7 +2145,6 @@ button.conv-unfold:hover { background: var(--bg-active); }
 .conv-lead { position: relative; min-width: 0; }
 .conv-lead > .conv-glyph { position: absolute; left: -36px; top: 2px; }
 .conv-glyph { --hue: var(--accent); flex: none; display: inline-flex; align-items: center; justify-content: center; width: 26px; height: 26px; box-sizing: border-box; border-radius: 50%; border: 1px solid color-mix(in srgb, var(--hue) 40%, var(--border)); background: color-mix(in srgb, var(--hue) 14%, var(--bg)); color: var(--hue); font-size: 13px; line-height: 1; user-select: none; }
-.conv-glyph[data-hue="accent"] { --hue: var(--accent); }
 .conv-glyph[data-hue="blue"] { --hue: var(--blue); }
 .conv-glyph[data-hue="green"] { --hue: var(--green); }
 .conv-glyph.small { width: 16px; height: 16px; font-size: 10px; }
@@ -2204,9 +2203,9 @@ button.sub-card.on { background: var(--bg-active); border-color: color-mix(in sr
 .conv-live-step { min-width: 0; color: var(--fg-dim); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
 /* The composer dock: a card floating over the foot of the thread. */
-.conv-dock { position: relative; flex: none; padding: 0 28px 16px; background: var(--bg); }
+.conv-dock { position: relative; flex: none; padding: 0 clamp(16px, 4cqi, 72px) 16px; background: var(--bg); }
 .conv-dock::before { content: ""; position: absolute; left: 0; right: 0; bottom: 100%; height: 36px; background: linear-gradient(to top, var(--bg), color-mix(in srgb, var(--bg) 0%, transparent)); pointer-events: none; }
-.conv-dock-in { width: 100%; max-width: var(--conv-read); margin: 0 auto; display: flex; flex-direction: column; gap: 10px; }
+.conv-dock-in { width: 100%; display: flex; flex-direction: column; gap: 10px; }
 .conv-dock.dropping::after { content: "Drop to add the files' paths"; position: absolute; inset: 0 20px 10px; display: flex; align-items: center; justify-content: center; border: 2px dashed var(--accent); border-radius: 20px; background: color-mix(in srgb, var(--accent) 10%, var(--bg)); color: var(--fg); font-size: 13px; pointer-events: none; z-index: 3; }
 .conv-compose { --tone: var(--accent); --edge: 0%; position: relative; display: flex; flex-direction: column; border: 1px solid color-mix(in srgb, var(--tone) var(--edge), var(--border)); border-radius: 20px; background: var(--bg-raised); box-shadow: var(--shadow-soft); transition: border-color 0.15s, box-shadow 0.15s; }
 .conv-compose[data-tone="working"] { --tone: var(--blue); --edge: 38%; }
@@ -2233,6 +2232,10 @@ button.conv-mode:focus-visible { outline: none; box-shadow: 0 0 0 2px color-mix(
 button.conv-alt { flex: none; padding: 6px 12px; border: 1px solid var(--border); border-radius: 999px; background: transparent; color: var(--fg); font: inherit; font-size: 12px; cursor: pointer; transition: background 0.12s; }
 button.conv-alt:hover:not(:disabled) { background: var(--bg-hover); }
 button.conv-alt:disabled { opacity: 0.5; cursor: not-allowed; }
+button.conv-stop { flex: none; display: inline-flex; align-items: center; justify-content: center; width: 28px; height: 28px; padding: 0; border: 1px solid var(--border); border-radius: 50%; background: transparent; color: var(--fg); cursor: pointer; transition: background 0.12s; }
+button.conv-stop:hover:not(:disabled) { background: var(--bg-hover); }
+button.conv-stop:disabled { opacity: 0.5; cursor: not-allowed; }
+button.conv-stop svg rect { fill: currentColor; }
 button.conv-send { flex: none; display: inline-flex; align-items: center; justify-content: center; width: 34px; height: 34px; padding: 0; border: 0; border-radius: 50%; background: var(--grad-accent); color: var(--on-accent); cursor: pointer; transition: transform 0.12s, background 0.15s; }
 button.conv-send:hover:not(:disabled) { transform: scale(1.06); }
 button.conv-send:focus-visible { outline: none; box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 35%, transparent); }
@@ -2249,11 +2252,8 @@ button.conv-send.busy::after { color: var(--on-accent); }
 .conv-choices { display: flex; flex-direction: column; gap: 8px; }
 button.conv-choice { display: flex; align-items: center; gap: 12px; width: 100%; padding: 8px 14px 8px 8px; border: 1px solid var(--border); border-radius: 14px; background: var(--bg); color: var(--fg); font: inherit; font-size: 13px; text-align: left; cursor: pointer; transition: background 0.12s, border-color 0.12s; }
 button.conv-choice:hover { background: var(--bg-hover); border-color: color-mix(in srgb, var(--st-prompting) 55%, var(--border)); }
-button.conv-choice.primary { border-color: color-mix(in srgb, var(--accent) 55%, var(--border)); background: color-mix(in srgb, var(--accent) 9%, var(--bg)); }
-button.conv-choice.primary:hover { background: color-mix(in srgb, var(--accent) 16%, var(--bg)); }
 button.conv-choice:focus-visible { outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 25%, transparent); }
 .conv-choice-key { flex: none; display: inline-flex; align-items: center; justify-content: center; min-width: 30px; height: 30px; padding: 0 8px; box-sizing: border-box; border: 1px solid var(--border); border-bottom-width: 3px; border-radius: 8px; background: var(--bg-sidebar); color: var(--fg); font: inherit; font-size: 14px; font-weight: 650; }
-button.conv-choice.primary .conv-choice-key { background: var(--grad-accent); border-color: var(--accent); color: var(--on-accent); }
 .conv-choice-label { min-width: 0; overflow-wrap: anywhere; }
 .conv-palette { position: absolute; left: 0; right: 0; bottom: calc(100% + 6px); max-height: 264px; overflow-y: auto; display: flex; flex-direction: column; padding: 4px; border: 1px solid var(--border); border-radius: var(--r-md); background: var(--bg-raised); box-shadow: var(--shadow-soft); z-index: 5; }
 .conv-pal-empty { padding: 8px 10px; font-size: 12px; color: var(--fg-dim); }

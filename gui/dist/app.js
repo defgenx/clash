@@ -4537,6 +4537,7 @@ function mountConversation(box, src) {
   ctl.stats = keeperEl("div", "conv-stats");
   head.appendChild(ctl.stats);
   const bar = keeperEl("div", "conv-bar");
+  ctl.bar = bar;
   const search = Object.assign(document.createElement("input"), { type: "search", placeholder: "Search this conversation…", spellcheck: false });
   search.className = "conv-search";
   search.oninput = () => {
@@ -4571,6 +4572,7 @@ function mountConversation(box, src) {
   root.appendChild(head);
 
   const body = keeperEl("div", "conv-body");
+  ctl.body = body;
   ctl.outline = keeperEl("nav", "conv-outline");
   body.appendChild(ctl.outline);
   ctl.col = keeperEl("div", "conv-col");
@@ -4687,7 +4689,20 @@ function convSyncFollow(ctl) {
   ctl.followBtn.textContent = ctl.follow ? "● Following" : "Follow";
 }
 
+/// With no turn and nothing on its way the outline, the search and the
+/// follow controls have nothing to show (`headView`): only the welcome stays.
+/// Waits for the first read, so a loading tab does not flash bare.
+function convHeadSync(ctl) {
+  if (!ctl.data) return;
+  const v = headView({ turns: ctl.data.total || ctl.data.turns.length, pending: ctl.mem ? ctl.mem.pending.length : 0 });
+  ctl.outline.classList.toggle("hidden", !v.outline);
+  ctl.body.classList.toggle("solo", !v.outline);
+  ctl.bar.classList.toggle("hidden", !v.tools);
+  ctl.stats.classList.toggle("hidden", !v.tools);
+}
+
 function convPaintStats(ctl) {
+  convHeadSync(ctl);
   const live = ctl.src.live();
   const st = convStats(ctl.data, live);
   ctl.badge.classList.toggle("hidden", !st.working);
@@ -5063,13 +5078,26 @@ function mountComposer(ctl, root) {
   els.mode.type = "button";
   els.mode.onclick = () => busyButton(els.mode, () => convCycleMode(ctl));
   ctl.stripEls = els;
+  ctl.stopBtn = keeperEl("button", "conv-stop hidden");
+  ctl.stopBtn.type = "button";
+  ctl.stopBtn.innerHTML = svgIcon("square", 12);
+  ctl.stopBtn.setAttribute("aria-label", "Stop");
+  ctl.stopBtn.onclick = () => convStopClick(ctl, ctl.stopBtn);
   ctl.altBtn = keeperEl("button", "conv-alt hidden", "Interject now");
   ctl.altBtn.type = "button";
   ctl.altBtn.onclick = () => convSendClick(ctl, true);
   ctl.sendBtn = keeperEl("button", "conv-send");
   ctl.sendBtn.type = "button";
   ctl.sendBtn.onclick = () => convPrimaryClick(ctl);
-  bar.append(els.agent, els.model, els.mode, keeperEl("span", "spacer"), els.dot, els.text, els.queued, ctl.altBtn, ctl.sendBtn);
+  // Stop waits until the pointer has left the button a send was clicked on.
+  ctl.sendBtn.addEventListener("mouseenter", () => {
+    ctl.hoverSend = true;
+  });
+  ctl.sendBtn.addEventListener("mouseleave", () => {
+    ctl.hoverSend = false;
+    convComposerSync(ctl);
+  });
+  bar.append(els.agent, els.model, els.mode, keeperEl("span", "spacer"), els.dot, els.text, els.queued, ctl.stopBtn, ctl.altBtn, ctl.sendBtn);
   box.append(ctl.noteEl, ctl.palette, ta, bar);
   inner.appendChild(box);
   ctl.keysEl = keeperEl("div", "conv-keys");
@@ -5160,8 +5188,19 @@ function convComposerSync(ctl) {
   const was = ctl.mode ? ctl.mode.state : "";
   ctl.mode = mode;
   const hasText = !!ctl.ta.value.trim();
-  const act = primaryAction({ mode, tone: ctl.tone, hasText, sending: !!ctl.sending, caps, locked: Date.now() < (ctl.stopLockUntil || 0) });
+  const now = Date.now();
+  const stopIn = { mode, tone: ctl.tone, sending: !!ctl.sending, caps, locked: now < (ctl.stopLockUntil || 0) };
+  const armed = stopArmed({ sentAt: ctl.sentAt, now, hovering: !!ctl.hoverSend });
+  const act = primaryAction({ ...stopIn, hasText, armed });
   ctl.primary = act;
+  const stop = stopControl(stopIn);
+  ctl.canStop = !!stop && !stop.disabled;
+  const side = draftStop({ ...stopIn, hasText });
+  ctl.stopBtn.classList.toggle("hidden", !side);
+  if (side) {
+    ctl.stopBtn.disabled = side.disabled;
+    ctl.stopBtn.title = stopTitle(caps);
+  }
   ctl.ta.disabled = !mode.canType;
   ctl.ta.readOnly = !!ctl.sending;
   ctl.ta.placeholder = mode.canType ? (mode.state === "asleep" ? "Message the session: it wakes up to read it…" : "Message the session…") : "";
@@ -5200,6 +5239,8 @@ function convComposerKey(ctl, e) {
     onFirstLine: !sel && !ta.value.slice(0, caret).includes("\n"),
     onLastLine: !sel && !ta.value.slice(caret).includes("\n"),
     browsing: ctl.mem.history.index >= 0,
+    canStop: !!ctl.canStop,
+    empty: !ta.value.trim(),
   });
   if (act === "none") return;
   if (act === "history-prev" || act === "history-next") {
@@ -5214,6 +5255,7 @@ function convComposerKey(ctl, e) {
   }
   e.preventDefault();
   if (act === "send" || act === "send-alt") return convSendClick(ctl, act === "send-alt");
+  if (act === "stop") return convStopClick(ctl, ctl.sendBtn);
   if (act === "palette-close") {
     ctl.palHidden = `${pal.kind}:${pal.token.from}`;
     return convPaletteSet(ctl, null);
@@ -5226,8 +5268,14 @@ function convComposerKey(ctl, e) {
 /// The round button: Stop while the agent works and the field is empty,
 /// else a send. (Enter never stops: it goes through `convSendClick`.)
 function convPrimaryClick(ctl) {
-  if (ctl.primary && ctl.primary.kind === "stop") return busyButton(ctl.sendBtn, () => convInterrupt(ctl)).then(() => convComposerSync(ctl));
+  if (ctl.primary && ctl.primary.kind === "stop") return convStopClick(ctl, ctl.sendBtn);
   return convSendClick(ctl, false);
+}
+
+/// Stop from a button or Esc: interrupt, then bring the controls in step.
+function convStopClick(ctl, btn) {
+  if (!ctl.canStop) return;
+  return busyButton(btn, () => convInterrupt(ctl)).then(() => convComposerSync(ctl));
 }
 
 /// Enter or a click on a send button: the main mode, or the other one.
@@ -5252,6 +5300,7 @@ async function convSend(ctl, when) {
   convComposerSync(ctl);
   try {
     const r = await invoke("conversation_send", { sessionId: sid, text, when });
+    ctl.sentAt = Date.now();
     ctl.mem.history = { items: pushHistory(ctl.mem.history.items, text), index: -1, stash: "" };
     ctl.mem.draft = "";
     ctl.ta.value = "";
@@ -5496,7 +5545,7 @@ function convQuestionPaint(ctl) {
   if (q) {
     const row = keeperEl("div", "conv-choices");
     for (const c of q.choices) {
-      const b = keeperEl("button", c.primary ? "conv-choice primary" : "conv-choice");
+      const b = keeperEl("button", "conv-choice");
       b.type = "button";
       b.appendChild(keeperEl("kbd", "conv-choice-key", c.key));
       b.appendChild(keeperEl("span", "conv-choice-label", c.label));
@@ -5550,6 +5599,7 @@ async function convAnswer(ctl, key) {
 /// Cancel is never swallowed by a repaint).
 function convTailPaint(ctl) {
   if (!ctl.mem) return;
+  convHeadSync(ctl);
   const queued = queuedView(state.queued ? state.queued[ctl.src.sessionId] : []);
   const sig = JSON.stringify([ctl.mem.pending.map((p) => [p.id, p.late]), queued]);
   if (sig === ctl.tailSig) return;

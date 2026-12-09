@@ -169,9 +169,11 @@
 
   /// What a key in the composer means. `ev`: key, shiftKey, metaKey, ctrlKey,
   /// altKey, isComposing. `c`: paletteOpen, paletteHasItems, onFirstLine,
-  /// onLastLine, browsing (the history is being walked). One of `none` (the
+  /// onLastLine, browsing (the history is being walked), canStop (Stop is
+  /// available now), empty (the field holds nothing). One of `none` (the
   /// field's own behaviour: a character, a new line, the caret moving),
-  /// `send`, `send-alt`, `palette-next|prev|accept|close`, `history-prev|next`.
+  /// `send`, `send-alt`, `stop` (Esc in an empty field while Stop is
+  /// available), `palette-next|prev|accept|close`, `history-prev|next`.
   function keyAction(ev, c) {
     if (ev.isComposing || ev.keyCode === 229) return "none";
     const k = ev.key;
@@ -183,6 +185,7 @@
       if (c.paletteHasItems && plain && (k === "Tab" || k === "Enter")) return "palette-accept";
       if (k === "Tab" && !ev.shiftKey) return "none";
     }
+    if (k === "Escape" && plain && c.canStop && c.empty) return "stop";
     if (k === "Enter") {
       if (ev.shiftKey) return "none";
       return ev.altKey ? "send-alt" : "send";
@@ -262,6 +265,7 @@
     if (mode && !mode.canType) return "";
     const hints = ["↵ send", "⇧↵ new line", "/ commands", "@ files", "↑ earlier prompts"];
     if (mode && mode.alt && caps.interject) hints.splice(2, 0, "⌥↵ interject");
+    if (mode && mode.state === "working" && caps.stopKey) hints.push("Esc stop");
     return hints.join(" · ");
   }
 
@@ -364,11 +368,10 @@
     const choices = p.choices
       .filter((c) => c && /^[1-9]$/.test(String(c.key)))
       .map((c) => ({ key: String(c.key), label: String(c.label || "").slice(0, 240) }))
-      .sort((a, b) => Number(a.key) - Number(b.key))
-      .map((c, i) => ({ ...c, primary: i === 0 }));
+      .sort((a, b) => Number(a.key) - Number(b.key));
     if (!choices.length) return null;
     const range = choices.length > 1 ? `${choices[0].key}–${choices[choices.length - 1].key}` : choices[0].key;
-    return { question: String(p.question || "").slice(0, 400), choices, hint: `Press ${range} to answer`, shown: p, key: `${p.question || ""}|${choices.map((c) => c.key + c.label).join("|")}` };
+    return { question: String(p.question || "").slice(0, 400), choices, hint: `Press ${range} to answer · or click a choice while you type`, shown: p, key: `${p.question || ""}|${choices.map((c) => c.key + c.label).join("|")}` };
   }
 
   /// The key a digit pressed outside the field answers, or `null`: the card
@@ -440,15 +443,42 @@
     return COMPOSE_TONES.includes(tone) ? tone : "idle";
   }
 
+  /// How long after a send the round button stays a (disabled) send arrow
+  /// before it may turn into Stop, and while the pointer is still on it: a
+  /// second click meant for "send" must not interrupt the turn it started.
+  const STOP_ARM_MS = 1500;
+
+  /// Whether the round button may turn into Stop: nothing was sent a moment
+  /// ago and the pointer is not still on it.
+  function stopArmed({ sentAt = 0, now = Date.now(), hovering = false } = {}) {
+    return !hovering && now - sentAt >= STOP_ARM_MS;
+  }
+
+  /// Stop, while the agent works and the agent's interrupt key is known
+  /// (`caps`): `null` when there is none, else whether it is `disabled` (the
+  /// agent's own guard against a second press is still running). The one
+  /// answer for the round button, the small Stop beside a draft and Esc.
+  function stopControl({ mode, tone, sending = false, caps, locked = false }) {
+    if (tone !== "working" || !mode.canSend || sending || !caps || !caps.stopKey) return null;
+    return { disabled: !!locked };
+  }
+
   /// What the one round button does. While the agent works and the field is
-  /// empty it is Stop, once the agent's interrupt key is known (`caps`); it
-  /// stays disabled while `locked` (an agent whose second press does harm).
-  /// With text in the field it sends in the mode's own way (queues, while the
-  /// agent works). A question on screen, a session that is gone and an empty
-  /// field leave it disabled.
-  function primaryAction({ mode, tone, hasText = false, sending = false, caps, locked = false }) {
-    if (tone === "working" && mode.canSend && !hasText && !sending && caps && caps.stopKey) return { kind: "stop", label: "Stop", disabled: !!locked };
+  /// empty it is Stop (once it is `armed`, see `stopArmed`); with text in the
+  /// field it sends in the mode's own way (queues, while the agent works).
+  /// A question on screen, a session that is gone and an empty field leave it
+  /// disabled.
+  function primaryAction({ mode, tone, hasText = false, sending = false, caps, locked = false, armed = true }) {
+    const stop = stopControl({ mode, tone, sending, caps, locked });
+    if (stop && !hasText && armed) return { kind: "stop", label: "Stop", disabled: stop.disabled };
     return { kind: "send", label: mode.primary ? mode.primary.label : "Send", disabled: !mode.canSend || !hasText || sending };
+  }
+
+  /// The small Stop beside a draft: shown while the agent works and the field
+  /// holds text, since the round button then sends.
+  function draftStop(args) {
+    const stop = stopControl(args);
+    return stop && args.hasText ? stop : null;
   }
 
   /// Whether the empty thread shows the welcome: the session can be written
@@ -456,6 +486,14 @@
   /// turn.
   function showWelcome({ turns, pending = 0, mode, loaded = true }) {
     return !!loaded && !turns && !pending && !!mode && !!mode.canType;
+  }
+
+  /// What the tab's head and outline show: with no turn and nothing on its
+  /// way there is nothing to list, search or follow, so only the welcome and
+  /// the composer remain.
+  function headView({ turns, pending = 0 }) {
+    const any = turns > 0 || pending > 0;
+    return { outline: any, tools: any };
   }
 
   /// The welcome: the agent's mark, a question, and a few openings that fill
@@ -512,8 +550,13 @@
     stopTitle,
     COMPOSE_TONES,
     composeTone,
+    STOP_ARM_MS,
+    stopArmed,
+    stopControl,
     primaryAction,
+    draftStop,
     showWelcome,
+    headView,
     welcomeView,
     newKeys,
     agentCaps,

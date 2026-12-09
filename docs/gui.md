@@ -470,22 +470,29 @@ section of `app.js` wires it (`gui/tests/conversation_smoke.test.js`).
 - **Files.** Dropping files on the tab, or pasting them, types their paths the
   way a terminal drop does (`droppedPaths`: the real path, else a copy stored
   by `save_dropped_file`). ⌘V in the field pastes text only.
-- **The card.** The field lives in one elevated card docked under a centred
-  reading column (`--bg-raised`, `--shadow-*`); the thread fades under it, with
-  no border. Its toolbar holds the agent chip (the agent's glyph and name), the
-  model when known, the mode button, the state and the one round button. The
-  card's ring takes the state's colour while the field has focus (accent when
-  idle, blue while it works, the *prompting* colour for a question, red for an
-  error), chosen by `composeTone`.
+- **The card.** The field lives in one elevated card docked under the thread
+  (`--bg-raised`, `--shadow-*`). Like every view tab, the thread and the card fill
+  the tab's width; only their side padding grows with it. The thread fades under
+  the card, with no border. Its toolbar holds the agent chip (the agent's glyph
+  and name), the model when known, the mode button, the state and the one round
+  button. The card's ring takes the state's colour while the field has focus
+  (accent when idle, blue while it works, the *prompting* colour for a question,
+  red for an error), chosen by `composeTone`.
 - **One round button.** It says what ↵ does, as an icon with the words as its
-  label:
+  label (`primaryAction`):
   - idle at its prompt: **Send** (an arrow);
   - working: **Queue** while the field holds text, and a square **Stop** while
     it is empty (it sends the agent's interrupt key, `stopTitle`; where a second
     press would exit the agent, Stop stays disabled for the guard window the
     backend reports). Enter in an
-    empty field never stops anything. **Interject now** (⌥↵; Claude Code only)
-    sits beside it while there is text, and sends it into the turn under way;
+    empty field never stops anything, and right after a send (and while the
+    pointer is still on the button) it stays a disabled arrow for 1.5 s
+    (`stopArmed`), so a second click meant to send cannot interrupt the turn it
+    started. With a draft typed, a small **Stop** beside the button keeps the
+    interrupt reachable, and Esc in an empty field sends it too (`stopControl`
+    decides all three). **Interject now** (⌥↵; where the agent takes a prompt
+    mid-turn: Claude Code types it, Hermes sends `/steer`) sits beside it while
+    there is text, and sends it into the turn under way;
   - stashed or ended: **Resume and send**, which wakes the session with your
     message;
   - a question on screen: sending is blocked until you answer it.
@@ -496,8 +503,9 @@ section of `app.js` wires it (`gui/tests/conversation_smoke.test.js`).
   minutes). A failed send keeps your text.
 - **Question card.** While the session is *Prompting*, the tab reads its
   screen every second (`conversation_screen`) and shows the question in a card
-  above the field, one button per numbered option with a large keycap, the first
-  one primary. Pressing the number answers too, but only while no text field
+  above the field, one button per numbered option with a large keycap. No
+  option leads: the first is often the one to approve, and the card's status
+  border already says it needs you. Pressing the number answers too, but only while no text field
   has the keyboard: a new question takes it off an empty field and gives it to
   the card, and a digit typed in the field is text. The card is cleared before
   the key goes out and key auto-repeat is ignored, so a double tap answers
@@ -507,7 +515,9 @@ section of `app.js` wires it (`gui/tests/conversation_smoke.test.js`).
   and offers *Open session*.
 - **Welcome.** A session with no turn yet shows its agent's mark, *What should
   <agent> do?* and four openings (`welcomeView`). An opening fills the field and
-  never sends.
+  never sends. With no turn and nothing on its way the outline, the search and
+  the follow controls are hidden (`headView`), so the welcome has the whole
+  width; the first prompt brings them back.
 - **Messages.** Each assistant turn starts with the agent's glyph (in
   `AGENT_CAPS`: ✻ Claude Code, Ω OMP, ☿ Hermes), your prompts are bubbles, and
   a new turn, step or bubble fades in once: it is keyed on the node being new
