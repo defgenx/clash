@@ -428,6 +428,34 @@ pub fn latest_model<'a>(lines: impl DoubleEndedIterator<Item = &'a str>) -> Opti
     })
 }
 
+/// The reasoning effort the session runs at, as its transcript last records
+/// it: Claude Code's request parameters (`output_config.effort` of an
+/// `api-request` for the main conversation) or OMP's `thinking_level_change`.
+pub fn latest_effort<'a>(lines: impl DoubleEndedIterator<Item = &'a str>) -> Option<String> {
+    lines.rev().find_map(|line| {
+        if !line.contains("api-request") && !line.contains("thinking_level_change") {
+            return None;
+        }
+        let v = serde_json::from_str::<Value>(line).ok()?;
+        let level = match v.get("type").and_then(Value::as_str)? {
+            "api-request" => {
+                let main = v
+                    .get("querySource")
+                    .and_then(Value::as_str)
+                    .is_none_or(|s| s == "repl_main_thread");
+                main.then(|| v.pointer("/params/output_config/effort"))??
+            }
+            "thinking_level_change" => v.get("thinkingLevel")?,
+            _ => return None,
+        };
+        level
+            .as_str()
+            .map(str::trim)
+            .filter(|l| !l.is_empty())
+            .map(str::to_string)
+    })
+}
+
 /// The newest `count` turns of `turns`, and how many there were.
 pub fn newest_turns(mut turns: Vec<Run>, count: usize) -> (Vec<Run>, usize) {
     let total = turns.len();
@@ -1092,6 +1120,29 @@ mod tests {
         );
         assert_eq!(latest_model(["{}"].into_iter()), None);
         assert_eq!(latest_model(std::iter::empty::<&str>()), None);
+    }
+
+    #[test]
+    fn the_effort_is_the_newest_the_transcript_records() {
+        let claude = [
+            r#"{"type":"api-request","querySource":"repl_main_thread","params":{"output_config":{"effort":"medium"}}}"#,
+            r#"{"type":"api-request","querySource":"repl_main_thread","params":{"output_config":{"effort":"high"}}}"#,
+            // A side request (a compaction, a title) is not the session's effort.
+            r#"{"type":"api-request","querySource":"compact","params":{"output_config":{"effort":"low"}}}"#,
+            r#"{"type":"assistant","message":{"role":"assistant","content":[]}}"#,
+        ];
+        assert_eq!(latest_effort(claude.into_iter()), Some("high".to_string()));
+        let omp = [
+            r#"{"type":"thinking_level_change","thinkingLevel":"high","configured":null}"#,
+            r#"{"type":"thinking_level_change","thinkingLevel":"off","configured":"off"}"#,
+            r#"{"type":"message","message":{"role":"assistant","content":[]}}"#,
+        ];
+        assert_eq!(latest_effort(omp.into_iter()), Some("off".to_string()));
+        assert_eq!(latest_effort(["{}", "nope"].into_iter()), None);
+        assert_eq!(
+            latest_effort([r#"{"type":"api-request","params":{}}"#].into_iter()),
+            None
+        );
     }
 
     #[test]

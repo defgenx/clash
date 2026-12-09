@@ -33,6 +33,17 @@ pub struct ModelSwitch {
     pub command: &'static str,
 }
 
+/// How a session's reasoning effort is set from its prompt:
+/// `/<command> <level>`, one of `levels` (the bare command opens a picker in
+/// the agent's terminal, which the conversation never shows).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub struct EffortSwitch {
+    /// The slash command, without the slash.
+    pub command: &'static str,
+    /// The levels it takes, lowest first; any special word last.
+    pub levels: &'static [&'static str],
+}
+
 /// How an agent takes a message sent while it works.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Interjection {
@@ -82,6 +93,8 @@ pub struct Capabilities {
     pub mode: Option<ModeKey>,
     /// How its model is switched, when it can be.
     pub model_switch: Option<ModelSwitch>,
+    /// How its reasoning effort is set, when it can be.
+    pub effort_switch: Option<EffortSwitch>,
     /// The named key that interrupts the agent's turn.
     pub stop_key: &'static str,
     /// Milliseconds after a stop during which a second one is refused, where
@@ -132,6 +145,11 @@ pub trait AgentConsole: Sync {
         None
     }
 
+    /// The slash command that sets the session's reasoning effort, when it has one.
+    fn effort_switch(&self) -> Option<EffortSwitch> {
+        None
+    }
+
     /// Folders of custom command files (`name.md`, a subfolder a namespace),
     /// for a session in `cwd` of an agent whose own folder is `agent_dir`.
     fn command_folders(&self, _agent_dir: &Path, _cwd: &str) -> Vec<PathBuf> {
@@ -163,6 +181,7 @@ pub trait AgentConsole: Sync {
             interject_via: self.interjection().via(),
             mode: self.mode(),
             model_switch: self.model_switch(),
+            effort_switch: self.effort_switch(),
             stop_key: self.stop_key(),
             stop_guard_ms: self.stop_guard_ms(),
             command_sources,
@@ -210,6 +229,14 @@ impl AgentConsole for Claude {
         Some(ModelSwitch { command: "model" })
     }
 
+    /// `/effort <level>`; `auto` is the model's default.
+    fn effort_switch(&self) -> Option<EffortSwitch> {
+        Some(EffortSwitch {
+            command: "effort",
+            levels: &["low", "medium", "high", "xhigh", "max", "auto"],
+        })
+    }
+
     fn command_folders(&self, agent_dir: &Path, cwd: &str) -> Vec<PathBuf> {
         let mut folders = vec![agent_dir.join("commands")];
         if !cwd.is_empty() {
@@ -240,19 +267,21 @@ impl AgentConsole for Omp {
         OMP
     }
 
-    /// Shift+Tab cycles OMP's thinking level.
-    fn mode(&self) -> Option<ModeKey> {
-        Some(ModeKey {
-            key: "shift-tab",
-            label: "⇧⇥ Thinking",
-            title: "Cycle OMP's thinking level (Shift+Tab)",
-        })
-    }
-
     /// `/model <selector>` switches at once (fuzzy ids, `provider/id`); the
     /// bare command opens OMP's own picker, which the conversation never shows.
     fn model_switch(&self) -> Option<ModelSwitch> {
         Some(ModelSwitch { command: "model" })
+    }
+
+    /// `/effort <level>` sets the thinking level (Shift+Tab only cycles it);
+    /// `auto` lets OMP choose per turn.
+    fn effort_switch(&self) -> Option<EffortSwitch> {
+        Some(EffortSwitch {
+            command: "effort",
+            levels: &[
+                "off", "minimal", "low", "medium", "high", "xhigh", "max", "auto",
+            ],
+        })
     }
 }
 
@@ -286,6 +315,17 @@ impl AgentConsole for Hermes {
     /// `/model <provider:model>` switches at once.
     fn model_switch(&self) -> Option<ModelSwitch> {
         Some(ModelSwitch { command: "model" })
+    }
+
+    /// `/reasoning <level>` sets the effort for this session (`--global`
+    /// would save it, which the conversation never asks for).
+    fn effort_switch(&self) -> Option<EffortSwitch> {
+        Some(EffortSwitch {
+            command: "reasoning",
+            levels: &[
+                "none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra",
+            ],
+        })
     }
 }
 
@@ -477,6 +517,27 @@ mod tests {
     }
 
     #[test]
+    fn every_agent_sets_its_effort_by_a_command_with_a_level() {
+        let commands = ALL.map(|kind| console(kind).effort_switch().map(|e| e.command));
+        assert_eq!(
+            commands,
+            [Some("effort"), Some("effort"), Some("reasoning")]
+        );
+        for kind in ALL {
+            let e = console(kind).effort_switch().unwrap();
+            assert!(!e.levels.is_empty(), "{kind:?}");
+            for level in e.levels {
+                assert!(
+                    level.chars().all(|c| c.is_ascii_lowercase()),
+                    "{kind:?} {level}"
+                );
+            }
+        }
+        // `/effort <level>` replaced the blind Shift+Tab cycle of OMP's thinking.
+        assert!(console(AgentKind::Omp).mode().is_none());
+    }
+
+    #[test]
     fn claude_code_keeps_everything_it_can_do() {
         let c = console(AgentKind::Claude).capabilities();
         assert!(c.interject);
@@ -548,13 +609,18 @@ mod tests {
             "interject",
             "interjectVia",
             "mode",
+            "modelSwitch",
+            "effortSwitch",
             "stopKey",
             "stopGuardMs",
             "commandSources",
         ] {
             assert!(v.get(field).is_some(), "{field}");
         }
-        assert_eq!(v["mode"]["key"], "shift-tab");
+        assert_eq!(v["effortSwitch"]["command"], "effort");
+        assert_eq!(v["effortSwitch"]["levels"][0], "off");
+        let claude = serde_json::to_value(console(AgentKind::Claude).capabilities()).unwrap();
+        assert_eq!(claude["mode"]["key"], "shift-tab");
     }
 
     #[test]

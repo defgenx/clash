@@ -49,6 +49,8 @@ const FUNCTIONS = [
   "convCycleMode",
   "convModelClick",
   "convModelSend",
+  "convEffortClick",
+  "convEffortSend",
   "convCommands",
   "convPaletteRefresh",
   "convPaletteSet",
@@ -98,9 +100,9 @@ const CARDS = [
 
 // What the backend reports for each agent, on every `get_session_turns` reply.
 const REPORTED = {
-  claude: { label: "Claude Code", interject: true, interjectVia: "type", blocked: null, mode: { key: "shift-tab", label: "⇧⇥ Mode", title: "Cycle the mode" }, stopKey: "esc", modelSwitch: { command: "model" } },
-  omp: { label: "OMP", interject: false, interjectVia: null, blocked: null, mode: { key: "shift-tab", label: "⇧⇥ Thinking", title: "Cycle thinking" }, stopKey: "esc", modelSwitch: { command: "model" } },
-  hermes: { label: "Hermes", interject: true, interjectVia: "command", blocked: null, mode: null, stopKey: "ctrl-c", stopGuardMs: 2000, modelSwitch: { command: "model" } },
+  claude: { label: "Claude Code", interject: true, interjectVia: "type", blocked: null, mode: { key: "shift-tab", label: "⇧⇥ Mode", title: "Cycle the mode" }, stopKey: "esc", modelSwitch: { command: "model" }, effortSwitch: { command: "effort", levels: ["low", "medium", "high", "xhigh", "max", "auto"] } },
+  omp: { label: "OMP", interject: false, interjectVia: null, blocked: null, mode: null, stopKey: "esc", modelSwitch: { command: "model" }, effortSwitch: { command: "effort", levels: ["off", "minimal", "low", "medium", "high", "xhigh", "max", "auto"] } },
+  hermes: { label: "Hermes", interject: true, interjectVia: "command", blocked: null, mode: null, stopKey: "ctrl-c", stopGuardMs: 2000, modelSwitch: { command: "model" }, effortSwitch: { command: "reasoning", levels: ["none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra"] } },
 };
 
 function sandboxFor(opts = {}) {
@@ -585,8 +587,7 @@ test("Claude Code keeps every control; OMP and Hermes simply lack the ones they 
     type(other.ta, "x");
     assert.ok(names(other.root).includes(agent === "omp" ? "OMP" : "Hermes"), "its own name in the strip");
     const mode = descendants(other.root).find((e) => String(e.className || "").includes("conv-mode"));
-    assert.equal(mode.className.includes("hidden"), agent === "hermes", "only an agent with a mode key shows one");
-    if (agent === "omp") assert.equal(mode.textContent, "⇧⇥ Thinking");
+    assert.equal(mode.className.includes("hidden"), true, "only Claude Code has a mode key");
     const interjects = agent === "hermes";
     assert.equal(button(other.root, "Interject now").className.includes("hidden"), !interjects, "OMP has no interject; Hermes takes /steer");
     assert.equal(names(other.root).some((x) => x.includes("⌥↵")), interjects);
@@ -835,6 +836,31 @@ for (const agent of ["omp", "hermes"]) {
     assert.equal(h.seen.opened.length, 0, "the terminal is never brought up");
   });
 }
+
+for (const [agent, command, level, recorded] of [["claude", "effort", "max", "high"], ["omp", "effort", "off", "medium"], ["hermes", "reasoning", "ultra", null]]) {
+  test(`${agent}'s effort chip shows the level and sets another from the conversation`, async () => {
+    const h = await open({ session: { agent }, replies: { get_session_turns: { ...TURNS, effort: recorded } } });
+    const chip = classed(h.root, "effort")[0];
+    assert.equal(chip.className.includes("hidden"), false);
+    assert.equal(chip.children[0].textContent, recorded ? `Effort: ${recorded}` : "Effort");
+    await chip.onclick();
+    await settle();
+    const rows = classed(h.root, "conv-pal-row");
+    assert.deepEqual(rows.map((r) => r.children[0].textContent), REPORTED[agent].effortSwitch.levels);
+    if (recorded) assert.ok(String(rows[REPORTED[agent].effortSwitch.levels.indexOf(recorded)].className).includes("active"), "the session's level is the lit row");
+    await rows[REPORTED[agent].effortSwitch.levels.indexOf(level)].onclick();
+    await settle();
+    assert.ok(h.calls.some(([c, a]) => c === "conversation_send" && a.text === `/${command} ${level}` && a.when === "auto"));
+    assert.ok(!h.calls.some(([c, a]) => c === "conversation_send" && a.text === `/${command}`), "never the bare picker command");
+    assert.ok(h.seen.toasts.includes(`Effort set to ${level}`), h.seen.toasts.join("|"));
+    assert.equal(h.seen.opened.length, 0, "the terminal is never brought up");
+  });
+}
+
+test("an agent with no effort command shows no effort chip", async () => {
+  const h = await open({ caps: { ...REPORTED.claude, effortSwitch: null } });
+  assert.ok(classed(h.root, "effort")[0].className.includes("hidden"));
+});
 
 test("a console with no model command leaves the chip a label", async () => {
   const h = await open({ caps: { ...REPORTED.claude, modelSwitch: null } });

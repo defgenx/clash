@@ -129,7 +129,7 @@ the inbox or the Sessions tab:
 - **Its conversation, by default**: the desktop's Conversation view itself
   (`gui/dist/conv-view.js`, `docs/gui.md` → *Conversation and subagents*) —
   the turns, the question card with its choices, the composer with the `/`
-  menu, Stop, the mode key, the model chip and the queued follow-ups — over
+  menu, Stop, the mode key, the model and effort chips and the queued follow-ups — over
   the Conversation routes below. A message sent while the agent works queues;
   *Interject now* is offered only with `remote.control`. The switch shows the
   terminal instead and back at any time; the phone remembers a switch to the

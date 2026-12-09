@@ -577,6 +577,8 @@ section of `app.js` wires it (`gui/tests/conversation_smoke.test.js`).
   none for OMP), a
   key that cycles its mode (Claude Code's **⇧⇥ Mode** button in the toolbar),
   the command that switches its model (`modelSwitch`, the **model chip**, below),
+  the command that sets its reasoning effort and the levels it takes
+  (`effortSwitch`, the **effort chip**, below),
   the key that interrupts it (Stop: Esc, or Ctrl+C for Hermes, whose Stop then
   waits out the second-press window) and the commands of its `/` menu, which
   the backend lists whole. A control an agent lacks is hidden, and until the
@@ -592,6 +594,17 @@ section of `app.js` wires it (`gui/tests/conversation_smoke.test.js`).
   `/model` would open its own picker in the terminal, so the chip never sends
   it. The text is composed by the pure `modelCommand` in `composer.js`, which
   sends nothing for a value that is not one plain token.
+- **The effort chip.** Beside the model chip, *Effort: high* names the
+  reasoning effort the session runs at, as its transcript last records it
+  (Claude Code's `output_config.effort` on each request, OMP's thinking-level
+  changes; Hermes records none, so its chip just says *Effort*). It opens a
+  menu of the agent's levels, the current one marked, and a pick sends the
+  agent's own command with that level, at once at an idle prompt and queued
+  otherwise: `/effort low|medium|high|xhigh|max|auto` for Claude Code,
+  `/effort off|minimal|low|medium|high|xhigh|max|auto` for OMP (its thinking
+  level), `/reasoning none|minimal|low|medium|high|xhigh|max|ultra` for Hermes
+  (this session only). The bare command, which opens a picker in the
+  terminal, is never sent (`effortCommand` in `composer.js`).
 - **Other processes.** `caps.blocked` says what the session refuses: `foreign`
   (another process owns it, a *Wild* row) takes no input of ours: the field is
   off and says to take it over first, and Stop and Mode are hidden. `stopped`
@@ -695,13 +708,15 @@ capabilities all ask it, so a capability one CLI lacks is the trait's default:
 |---|---|---|---|
 | Input while working (`interject`) | yes, typed as is | no | yes, as `/steer <text>` (injected after the next tool call) |
 | Stop key (`stopKey`) | `esc` | `esc` | `ctrl-c` |
-| Mode key | `shift-tab` (mode) | `shift-tab` (thinking level) | none |
+| Mode key | `shift-tab` (mode) | none | none |
+| Effort command (`effortSwitch`) | `/effort <level>` | `/effort <level>` (thinking level) | `/reasoning <level>` |
 | Custom command files, plugins | yes | no | no |
 
 Hermes' classic CLI interrupts on Ctrl+C, which first clears a typed draft and
 exits on a second press within two seconds, so press it once. The transcript
 answer of `get_session_turns` carries `model`, the newest assistant message's
-`message.model` (Claude Code and OMP; `null` for Hermes).
+`message.model` (Claude Code and OMP; `null` for Hermes), and `effort`, the
+level the transcript last records (`null` for Hermes and when none is recorded).
 
 The attached terminal is unchanged: typing there is `send_input`, and the
 composer needs no `attached` entry.

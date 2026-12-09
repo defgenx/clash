@@ -622,6 +622,8 @@
         agentName: keeperEl("span", "conv-chip-name"),
         model: keeperEl("button", "conv-chip model hidden"),
         modelName: keeperEl("span", "conv-chip-label"),
+        effort: keeperEl("button", "conv-chip effort hidden"),
+        effortName: keeperEl("span", "conv-chip-label"),
         mode: keeperEl("button", "conv-chip conv-mode hidden", "Mode"),
         dot: keeperEl("span", "conv-dot"),
         text: keeperEl("span", "conv-state-text"),
@@ -635,6 +637,12 @@
       // Keep the field's focus, so the menu's keys stay the palette's.
       els.model.onmousedown = (e) => e.preventDefault();
       els.model.onclick = () => convModelClick(ctl);
+      els.effort.type = "button";
+      const effortCaret = keeperEl("span", "conv-chip-caret");
+      effortCaret.innerHTML = svgIcon("chevron", 10);
+      els.effort.append(els.effortName, effortCaret);
+      els.effort.onmousedown = (e) => e.preventDefault();
+      els.effort.onclick = () => convEffortClick(ctl);
       els.mode.type = "button";
       els.mode.onclick = () => busyButton(els.mode, () => convCycleMode(ctl));
       ctl.stripEls = els;
@@ -657,7 +665,7 @@
         ctl.hoverSend = false;
         convComposerSync(ctl);
       });
-      bar.append(els.agent, els.model, els.mode, keeperEl("span", "spacer"), els.dot, els.text, els.queued, ctl.stopBtn, ctl.altBtn, ctl.sendBtn);
+      bar.append(els.agent, els.model, els.effort, els.mode, keeperEl("span", "spacer"), els.dot, els.text, els.queued, ctl.stopBtn, ctl.altBtn, ctl.sendBtn);
       box.append(ctl.noteEl, ctl.palette, ta, bar);
       inner.appendChild(box);
       ctl.keysEl = keeperEl("div", "conv-keys");
@@ -969,6 +977,32 @@
       }
     }
 
+    /// The effort chip: a menu of the agent's levels, set from here.
+    function convEffortClick(ctl) {
+      const sw = convCaps(ctl).effortSwitch;
+      if (!sw) return;
+      if (ctl.pal && ctl.pal.kind === "effort") return convPaletteSet(ctl, null);
+      if (!(typeof matchMedia === "function" && matchMedia("(pointer: coarse)").matches)) ctl.ta.focus();
+      const rows = effortRows(sw, ctl.data && ctl.data.effort);
+      convPaletteSet(ctl, { kind: "effort", items: rows, active: Math.max(0, rows.findIndex((r) => r.current)) });
+    }
+
+    /// Send the agent's effort command with `row`'s level.
+    async function convEffortSend(ctl, row) {
+      const text = effortCommand(convCaps(ctl).effortSwitch, row.value);
+      if (!text) return;
+      try {
+        const r = await invoke("conversation_send", { sessionId: ctl.src.sessionId, text, when: "auto" });
+        const outcome = r ? r.outcome : "";
+        if (outcome === "queued" || outcome === "started") await refreshQueuedPrompts({ repaint: false });
+        flashToast(effortNotice(outcome, row.name));
+        convLoad(ctl, true);
+        refreshSessions();
+      } catch (e) {
+        flashToast(refusal(e).text || `Could not set the effort: ${e}`);
+      }
+    }
+
     // ── Palette: slash commands and file mentions ───────────────────
 
     /// The session's slash commands, cached for a minute.
@@ -1039,7 +1073,7 @@
           b.appendChild(keeperEl("span", "conv-pal-name", `/${it.name}`));
           if (it.description) b.appendChild(keeperEl("span", "conv-pal-detail", it.description));
           if (it.source && it.source !== "builtin") b.appendChild(keeperEl("span", "conv-pal-source", it.source));
-        } else if (pal.kind === "model") {
+        } else if (pal.kind === "model" || pal.kind === "effort") {
           b.appendChild(keeperEl("span", "conv-pal-name", it.name));
           b.appendChild(keeperEl("span", "conv-pal-detail", it.detail));
           if (it.current) b.appendChild(keeperEl("span", "conv-pal-source current", "current"));
@@ -1082,6 +1116,10 @@
       if (pal.kind === "model") {
         convPaletteSet(ctl, null);
         return convModelSend(ctl, it);
+      }
+      if (pal.kind === "effort") {
+        convPaletteSet(ctl, null);
+        return convEffortSend(ctl, it);
       }
       const insert = pal.kind === "slash" ? `/${it.name}` : atMention(it.rel);
       const r = applyCompletion(ctl.ta.value, pal.token, insert);
@@ -1261,6 +1299,13 @@
       els.model.classList.toggle("switch", !!sw);
       els.model.disabled = !sw || !ctl.mode.canSend;
       els.model.title = sw ? "Switch the model" : "";
+      const effort = caps.effortSwitch || null;
+      els.effort.classList.toggle("hidden", !effort);
+      if (effort) {
+        els.effortName.textContent = effortLabel(ctl.data && ctl.data.effort);
+        els.effort.disabled = !ctl.mode.canSend;
+        els.effort.title = `Set the reasoning effort (/${effort.command})`;
+      }
       els.dot.className = `conv-dot ${v.tone}`;
       els.text.textContent = v.text;
       els.queued.textContent = `${v.queued} queued`;

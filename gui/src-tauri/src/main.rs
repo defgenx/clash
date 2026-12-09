@@ -2569,6 +2569,7 @@ async fn session_turns(
             truncated: false,
             stamp: now,
             model: None,
+            effort: None,
         }))
     })
     .await?;

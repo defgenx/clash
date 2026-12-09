@@ -223,7 +223,8 @@
 
   /// The capabilities of a session's `agent` (absent means Claude Code, as on
   /// the session row): what the backend `reported` (`label`, `interject`,
-  /// `interjectVia`, `mode`, `stopKey`, `stopGuardMs`, `blocked`), with the agent's mark. Until it has
+  /// `interjectVia`, `mode`, `modelSwitch`, `effortSwitch`, `stopKey`,
+  /// `stopGuardMs`, `blocked`), with the agent's mark. Until it has
   /// reported (`loaded` is false) the agent can only be prompted: Stop, its
   /// mode key and Interject stay away rather than being guessed.
   function agentCaps(agent, reported) {
@@ -287,6 +288,35 @@
   function modelNotice(outcome, name) {
     const later = outcome === "queued" || outcome === "started";
     return later ? `Queued: switches to ${name} once the agent is at its prompt` : `Switching to ${name}`;
+  }
+
+  /// What the effort menu says beside a level, where its name says too little.
+  const EFFORT_WORDS = { auto: "the model decides", off: "no reasoning", none: "no reasoning", max: "deepest reasoning", ultra: "deepest reasoning" };
+
+  /// The message that sets a session's effort: the agent's own command
+  /// (`caps.effortSwitch`) and one of its levels. "" for anything else: the
+  /// bare command would open the agent's picker in its terminal.
+  function effortCommand(sw, level) {
+    return sw && sw.command && Array.isArray(sw.levels) && sw.levels.includes(level) ? `/${sw.command} ${level}` : "";
+  }
+
+  /// The effort menu's rows: the agent's levels, `current` (what the
+  /// transcript last recorded) marked.
+  function effortRows(sw, current) {
+    const cur = String(current || "").toLowerCase();
+    return (sw && Array.isArray(sw.levels) ? sw.levels : []).map((l) => ({ value: l, name: l, detail: EFFORT_WORDS[l] || "", current: l === cur }));
+  }
+
+  /// The effort chip's words: the level the session runs at, else what it is for.
+  function effortLabel(current) {
+    const cur = String(current || "").trim();
+    return cur ? `Effort: ${cur}` : "Effort";
+  }
+
+  /// What an effort change says once sent: `outcome` is `conversation_send`'s.
+  function effortNotice(outcome, level) {
+    const later = outcome === "queued" || outcome === "started";
+    return later ? `Queued: effort goes to ${level} once the agent is at its prompt` : `Effort set to ${level}`;
   }
 
   /// The tooltip of Interject now: how the agent takes the text mid-turn
@@ -618,6 +648,10 @@
     modelCommand,
     modelRows,
     modelNotice,
+    effortCommand,
+    effortRows,
+    effortLabel,
+    effortNotice,
     escStops,
     keyHints,
     sendMode,

@@ -8,7 +8,7 @@ const path = require("node:path");
 // What the backend reports for each agent (the `caps` of `get_session_turns`).
 const REPORTED = {
   claude: { label: "Claude Code", interject: true, interjectVia: "type", blocked: null, mode: { key: "shift-tab", label: "⇧⇥ Mode", title: "Cycle the mode" }, stopKey: "esc" },
-  omp: { label: "OMP", interject: false, interjectVia: null, blocked: null, mode: { key: "shift-tab", label: "⇧⇥ Thinking", title: "Cycle thinking" }, stopKey: "esc" },
+  omp: { label: "OMP", interject: false, interjectVia: null, blocked: null, mode: null, stopKey: "esc" },
   hermes: { label: "Hermes", interject: true, interjectVia: "command", blocked: null, mode: null, stopKey: "ctrl-c", stopGuardMs: 2000 },
 };
 const caps = (agent) => c.agentCaps(agent, REPORTED[agent]);
@@ -537,6 +537,25 @@ test("the model menu marks the session's model and drops rows without a value", 
   assert.equal(c.modelRows(rows, "anthropic/claude-x")[1].current, true);
   assert.deepEqual(c.modelRows(null, "x"), []);
   assert.ok(c.modelRows([{ value: "opus" }], "").every((r) => !r.current));
+});
+
+test("an effort change is the agent's own command with one of its levels, never the bare picker", () => {
+  const claude = { command: "effort", levels: ["low", "high", "auto"] };
+  assert.equal(c.effortCommand(claude, "high"), "/effort high");
+  assert.equal(c.effortCommand({ command: "reasoning", levels: ["none", "ultra"] }, "ultra"), "/reasoning ultra");
+  for (const bad of ["", "extreme", "high now", null]) assert.equal(c.effortCommand(claude, bad), "", String(bad));
+  assert.equal(c.effortCommand(null, "high"), "");
+});
+
+test("the effort menu lists the agent's levels and marks the one the session runs at", () => {
+  const rows = c.effortRows({ command: "effort", levels: ["off", "high", "auto"] }, "high");
+  assert.deepEqual(rows.map((r) => [r.value, r.current]), [["off", false], ["high", true], ["auto", false]]);
+  assert.equal(rows[2].detail, "the model decides");
+  assert.deepEqual(c.effortRows(null, "high"), []);
+  assert.equal(c.effortLabel("xhigh"), "Effort: xhigh");
+  assert.equal(c.effortLabel(""), "Effort", "unknown: what the chip is for");
+  assert.equal(c.effortNotice("sent", "max"), "Effort set to max");
+  assert.match(c.effortNotice("queued", "max"), /^Queued: effort goes to max/);
 });
 
 test("a model switch says whether it went or waits", () => {

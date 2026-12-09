@@ -159,6 +159,8 @@ pub struct Transcript {
     pub stamp: String,
     /// The model of the newest assistant message, when the transcript names one.
     pub model: Option<String>,
+    /// The reasoning effort the transcript last records, when it records one.
+    pub effort: Option<String>,
 }
 
 /// One subagent as the Subagents view lists it: what it was asked, how it
