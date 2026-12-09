@@ -213,8 +213,13 @@ jobs:
         run: |
           set -uo pipefail
           files=(artifacts/clash-*.tar.gz artifacts/SHA256SUMS.txt)
-          # A repaired tag is older than the latest release and must not replace it.
-          latest=true; [ "$REPAIR" = true ] && latest=false
+          # A repaired tag becomes Latest only if it is newer than the current one.
+          latest=true
+          if [ "$REPAIR" = true ]; then
+            current=$(gh release view --json tagName --jq .tagName 2>/dev/null || true)
+            newest=$(printf '%s\n%s\n' "$current" "$TAG" | sort -V | tail -n 1)
+            [ -n "$current" ] && [ "$newest" != "$TAG" ] && latest=false
+          fi
           for attempt in 1 2 3; do
             if gh release view "$TAG" >/dev/null 2>&1; then
               gh release upload "$TAG" "${files[@]}" --clobber && exit 0

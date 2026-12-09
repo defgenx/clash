@@ -54,7 +54,8 @@ or for `main`; a waiting run that a newer push replaces shows as *cancelled*,
 and its commits ship with the newer one. A run that failed tags nothing: *Re-run failed jobs*, or let
 the next push release its commits too. A tag left without a release (from
 before this order) is published with **Actions → Release → Run workflow**
-and its name: that builds the tag and releases it without making it *Latest*.
+and its name: that builds the tag and releases it, as *Latest* only when it is
+newer than the current one.
 
 ## Architecture
 
