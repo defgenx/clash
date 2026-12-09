@@ -37,6 +37,7 @@ const FUNCTIONS = [
   "convSetText",
   "convComposerSync",
   "convComposerKey",
+  "convPrimaryClick",
   "convSendClick",
   "convSend",
   "convCaps",
@@ -54,6 +55,9 @@ const FUNCTIONS = [
   "convAnswer",
   "convTailPaint",
   "convLiveTick",
+  "convGlyphEl",
+  "convEnter",
+  "convHero",
 ];
 const HELPERS = ["keeperEl", "busyButton", "restoreClassAttr", "droppedPaths", "fileToBase64"];
 
@@ -121,6 +125,7 @@ function sandboxFor(opts = {}) {
     flashToast: (m) => seen.toasts.push(m),
     uiAlert: (m) => seen.alerts.push(m),
     dlog: () => {},
+    svgIcon: (name) => `<svg data-icon="${name}"></svg>`,
     dragHasFiles: (ev) => [...((ev.dataTransfer && ev.dataTransfer.types) || [])].includes("Files"),
     refreshSessions: () => seen.refreshed++,
     refreshQueuedPrompts: async () => {
@@ -138,7 +143,7 @@ function sandboxFor(opts = {}) {
     invoke: async (cmd, args) => {
       calls.push([cmd, args]);
       if (typeof replies[cmd] === "function") return replies[cmd](args);
-      if (cmd === "get_session_turns") return args.agentId ? { ...TURNS, turns: TURNS.turns.slice(0, 1), total: 1, stamp: "s1" } : args.stamp === "c1" ? null : TURNS;
+      if (cmd === "get_session_turns" && !replies[cmd]) return args.agentId ? { ...TURNS, turns: TURNS.turns.slice(0, 1), total: 1, stamp: "s1" } : args.stamp === "c1" ? null : TURNS;
       if (cmd === "get_subagent_cards") return CARDS;
       if (cmd === "list_queued_prompts") return opts.queued || {};
       return replies[cmd] === undefined ? null : replies[cmd];
@@ -155,6 +160,10 @@ function sandboxFor(opts = {}) {
 const settle = () => new Promise((r) => setImmediate(r));
 const texts = (root) => descendants(root).map((e) => e.textContent).filter(Boolean);
 const button = (root, label) => descendants(root).find((e) => e.tagName === "BUTTON" && e.textContent === label);
+/// The round button of the composer, and what it is doing: `send` or `stop`.
+const round = (root) => descendants(root).find((e) => e.tagName === "BUTTON" && String(e.className || "").includes("conv-send"));
+const roundKind = (root) => round(root).dataset.kind;
+const roundLabel = (root) => round(root).attrs["aria-label"];
 const cards = (root) => descendants(root).filter((e) => String(e.className || "").startsWith("conv-turn "));
 
 test("FUNCTIONS covers every function of the Conversation view section", () => {
@@ -268,7 +277,10 @@ test("the conversation has a composer, its strip, and no composer on a subagent"
   const { root, ta, sb, session } = await open();
   assert.ok(ta, "a field to type in");
   const t = texts(root);
-  for (const want of ["Claude Code", "Send", "Waiting for you"]) assert.ok(t.some((x) => x.startsWith(want)), want);
+  for (const want of ["Claude Code", "Waiting for you"]) assert.ok(t.some((x) => x.startsWith(want)), want);
+  assert.deepEqual([roundKind(root), round(root).disabled], ["send", true], "nothing to send yet");
+  type(ta, "hi");
+  assert.equal(round(root).disabled, false);
   sb.openSubagentsTab(session, "agent-1");
   await settle();
   await settle();
@@ -296,10 +308,12 @@ test("Enter sends the text, shows it as a pending bubble, and keeps shift-Enter 
 test("a working session queues by default, and a queued prompt can be cancelled", async () => {
   const { root, ta, calls } = await open({ session: { status: "Thinking" }, replies: { conversation_send: { outcome: "queued", queued: 1 } }, queued: { s1: ["then this"] } });
   const t = texts(root);
-  assert.ok(t.includes("Queue") && t.includes("Interject now"), "the modes");
   assert.ok(t.some((x) => x.startsWith("Working")), "the strip says it works");
-  assert.ok(button(root, "■ Stop"), "and Stop is there");
+  assert.equal(roundKind(root), "stop", "the round button is Stop while the field is empty");
+  assert.ok(button(root, "Interject now").className.includes("hidden"), "nothing to interject yet");
   type(ta, "then this");
+  assert.deepEqual([roundKind(root), roundLabel(root)], ["send", "Queue"], "text turns it into a send that queues");
+  assert.equal(button(root, "Interject now").className.includes("hidden"), false, "and offers the other way");
   keydown(ta, "Enter");
   await settle();
   await settle();
@@ -325,8 +339,8 @@ test("option-Enter and the second button interject now", async () => {
 
 test("a stashed session offers Resume and send", async () => {
   const { root, ta, calls } = await open({ session: { is_running: false, status: "idle" }, replies: { conversation_send: { outcome: "started", queued: 0 } } });
-  assert.ok(texts(root).includes("Resume and send"));
   type(ta, "pick it up");
+  assert.equal(roundLabel(root), "Resume and send");
   keydown(ta, "Enter");
   await settle();
   assert.equal(sends(calls).length, 1);
@@ -334,8 +348,15 @@ test("a stashed session offers Resume and send", async () => {
 
 test("Stop sends Esc to the session", async () => {
   const { root, calls } = await open({ session: { status: "Thinking" } });
-  await button(root, "■ Stop").onclick();
+  await round(root).onclick();
   assert.ok(calls.some(([c, a]) => c === "conversation_key" && a.key === "esc" && a.sessionId === "s1"));
+});
+
+test("Enter in an empty field never stops the agent", async () => {
+  const { ta, calls } = await open({ session: { status: "Thinking" } });
+  keydown(ta, "Enter");
+  await settle();
+  assert.deepEqual(calls.filter(([c]) => c === "conversation_key" || c === "conversation_send"), []);
 });
 
 test("a failed send keeps the text and says why", async () => {
@@ -514,26 +535,28 @@ test("the live line and the strip count the seconds while the agent works", asyn
 test("Claude Code keeps every control; OMP and Hermes simply lack the ones they cannot do", async () => {
   const claude = await open({ session: { status: "Thinking", agent: "claude" } });
   const names = (root) => texts(root);
+  type(claude.ta, "x");
   assert.ok(names(claude.root).includes("⇧⇥ Mode") && names(claude.root).includes("Interject now"));
   assert.ok(names(claude.root).some((x) => x.includes("⌥↵ interject")));
   await button(claude.root, "⇧⇥ Mode").onclick();
   assert.deepEqual(plain(claude.calls.filter(([c]) => c === "conversation_key").map(([, a]) => a)), [{ sessionId: "s1", key: "shift-tab" }]);
   for (const agent of ["omp", "hermes"]) {
     const other = await open({ session: { status: "Thinking", agent } });
+    type(other.ta, "x");
     assert.ok(names(other.root).includes(agent === "omp" ? "OMP" : "Hermes"), "its own name in the strip");
     const mode = descendants(other.root).find((e) => String(e.className || "").includes("conv-mode"));
     assert.equal(mode.className.includes("hidden"), agent === "hermes", "only an agent with a mode key shows one");
     if (agent === "omp") assert.equal(mode.textContent, "⇧⇥ Thinking");
-    assert.equal(button(other.root, "Interject now").className.includes("hidden"), true, "no interject");
+    assert.equal(button(other.root, "Interject now").className.includes("hidden"), true, "no interject, even with text");
     assert.ok(!names(other.root).some((x) => x.includes("⌥↵")));
-    assert.ok(names(other.root).includes("Queue"), "it still queues");
+    assert.equal(roundLabel(other.root), "Queue", "it still queues");
   }
 });
 
 test("what the backend reports about the agent wins over the table", async () => {
   const hermes = await open({ session: { status: "Thinking", agent: "hermes" } });
   assert.ok(hermes.calls.some(([c, a]) => c === "conversation_caps" && a.sessionId === "s1"));
-  await button(hermes.root, "■ Stop").onclick();
+  await round(hermes.root).onclick();
   assert.ok(hermes.calls.some(([c, a]) => c === "conversation_key" && a.key === "ctrl-c"), "Hermes interrupts on Ctrl+C");
   const reported = await open({
     session: { status: "Thinking", agent: "hermes" },
@@ -542,7 +565,7 @@ test("what the backend reports about the agent wins over the table", async () =>
   await settle();
   reported.timers[0].fn();
   assert.ok(texts(reported.root).includes("Hermes 2"));
-  await button(reported.root, "■ Stop").onclick();
+  await round(reported.root).onclick();
   assert.ok(reported.calls.some(([c, a]) => c === "conversation_key" && a.key === "esc"));
 });
 
@@ -567,4 +590,83 @@ test("the palette lists only the command sources the agent has", async () => {
 test("the Conversation view asks the capability descriptor, never which agent it is", () => {
   const section = APP.slice(APP.indexOf("// ── Conversation view ──"), APP.indexOf("// ── Diff viewer ──"));
   assert.doesNotMatch(section, /\.agent\s*[!=]==?\s*["']|["'](claude|omp|hermes)["']\s*[!=]==?|AGENT_BADGES/, "use agentCaps");
+});
+
+// ── The look: welcome, motion, the card's tone ──────────────────
+
+const classed = (root, name) => descendants(root).filter((e) => String(e.className || "").split(/\s+/).includes(name));
+const EMPTY = { turns: [], total: 0, truncated: false, stamp: "e0" };
+
+test("a session with no turn shows a welcome whose openings fill the field and never send", async () => {
+  const { root, ta, calls } = await open({ replies: { get_session_turns: EMPTY } });
+  const [hero] = classed(root, "conv-hero");
+  assert.ok(hero, "the welcome is there");
+  const t = texts(hero);
+  assert.ok(t.includes("What should Claude Code do?") && t.some((x) => /app/.test(x)), "it names the agent and the folder");
+  const picks = classed(hero, "conv-pick");
+  assert.ok(picks.length >= 3);
+  picks[0].onclick();
+  assert.match(ta.value, /codebase/, "the opening is in the field");
+  assert.deepEqual(sends(calls), [], "and nothing was sent");
+  assert.equal(classed(root, "conv-empty").length, 0, "the plain hint gives way");
+  for (const agent of ["omp", "hermes"]) {
+    const other = await open({ session: { agent }, replies: { get_session_turns: EMPTY } });
+    assert.ok(texts(other.root).includes(`What should ${agent === "omp" ? "OMP" : "Hermes"} do?`));
+  }
+});
+
+test("no welcome while turns exist, once a prompt is on its way, or for a session that is gone", async () => {
+  const withTurns = await open();
+  assert.equal(classed(withTurns.root, "conv-hero").length, 0);
+  const sent = await open({ replies: { get_session_turns: EMPTY } });
+  type(sent.ta, "go");
+  keydown(sent.ta, "Enter");
+  await settle();
+  await settle();
+  assert.equal(classed(sent.root, "conv-hero").length, 0, "the pending prompt replaces it");
+  const gone = sandboxFor({ replies: { get_session_turns: EMPTY } });
+  gone.sb.state.sessions = [];
+  gone.sb.openConversationTab(gone.session);
+  await settle();
+  await settle();
+  assert.equal(classed(gone.sb.state.open.get("view:conv:s1").el, "conv-hero").length, 0);
+});
+
+test("a turn animates in once, when it is new, and a repaint never replays it", async () => {
+  let more = false;
+  const third = { ...TURNS.turns[1], startedAt: T0 + 999999, prompt: "Third", end: "finished" };
+  const read = () => ({ ...TURNS, turns: more ? [...TURNS.turns, third] : TURNS.turns, total: more ? 3 : 2, stamp: more ? "c9" : "c0" });
+  const { root, timers, clock } = await open({ replies: { get_session_turns: read } });
+  assert.deepEqual(cards(root).map((c) => c.className.includes("enter")), [false, false], "the first paint is still");
+  more = true;
+  clock.now += 5000;
+  timers[0].fn();
+  await settle();
+  await settle();
+  assert.deepEqual(cards(root).map((c) => c.className.includes("enter")), [false, false, true], "only the new turn comes in");
+  const last = cards(root)[2];
+  last.listeners.animationend[0]({ target: last });
+  assert.equal(last.className.includes("enter"), false, "the class comes off when the animation ends");
+  clock.now += 5000;
+  third.prompt = "Third, edited";
+  timers[0].fn();
+  await settle();
+  await settle();
+  assert.equal(cards(root).some((c) => c.className.includes("enter")), false, "a changed turn is rebuilt but not replayed");
+});
+
+test("the card takes the session's tone, and the question card leads with its first option", async () => {
+  const screen = { prompt: { question: "Proceed?", choices: [{ key: "1", label: "Yes" }, { key: "2", label: "No" }] }, hash: "h1" };
+  const asking = await open({ session: { status: "Prompting" }, replies: { conversation_screen: screen } });
+  asking.timers[0].fn();
+  await settle();
+  await settle();
+  assert.equal(classed(asking.root, "conv-compose")[0].dataset.tone, "question");
+  const choices = descendants(asking.root).filter((e) => e.tagName === "BUTTON" && String(e.className || "").startsWith("conv-choice"));
+  assert.deepEqual(choices.map((c) => c.className.includes("primary")), [true, false]);
+  assert.ok(texts(asking.root).includes("Press 1–2 to answer"));
+  const working = await open({ session: { status: "Thinking" } });
+  assert.equal(classed(working.root, "conv-compose")[0].dataset.tone, "working");
+  const idle = await open();
+  assert.equal(classed(idle.root, "conv-compose")[0].dataset.tone, "idle");
 });

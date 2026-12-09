@@ -224,6 +224,8 @@ test("the question card has one choice per numbered option, in order", () => {
   const v = c.questionView({ prompt: { question: "Do you want to proceed?", choices: [{ key: "2", label: "Yes, and don't ask again" }, { key: "1", label: "Yes" }, { key: "3", label: "No" }] }, hash: "h" });
   assert.equal(v.question, "Do you want to proceed?");
   assert.deepEqual(v.choices.map((x) => x.key), ["1", "2", "3"]);
+  assert.deepEqual(v.choices.map((x) => x.primary), [true, false, false], "the first option is the one to lead with");
+  assert.equal(v.hint, "Press 1–3 to answer");
   assert.equal(c.questionView({ prompt: null, hash: "h" }), null);
   assert.equal(c.questionView({ prompt: { question: "x", choices: [] } }), null);
   assert.equal(c.questionView({ prompt: { question: "x", choices: [{ key: "enter", label: "y" }] } }), null, "only digits answer");
@@ -321,6 +323,66 @@ test("one descriptor says what each agent can do", () => {
   assert.equal(c.agentCaps("omp", { interject: true }).interject, true, "what the backend reports wins");
 });
 
+test("each agent has a distinct mark in a theme colour the stylesheet paints", () => {
+  const fs = require("node:fs");
+  const css = fs.readFileSync(require("node:path").join(__dirname, "..", "dist", "style.css"), "utf8");
+  const marks = ["claude", "omp", "hermes"].map((a) => c.agentGlyph(c.agentCaps(a)));
+  assert.equal(new Set(marks.map((m) => m.mark)).size, 3, "no two agents share a mark");
+  for (const h of c.GLYPH_HUES) assert.ok(css.includes(`.conv-glyph[data-hue="${h}"]`), `${h} is painted`);
+  assert.deepEqual(c.agentGlyph(c.agentCaps("future-cli")), { mark: "F", hue: "accent" }, "an unknown agent gets its initial");
+  assert.equal(c.agentGlyph({ label: "X", glyph: { mark: "Q", hue: "#ff0000" } }).hue, "accent", "a colour that is not a theme hue is refused");
+});
+
+test("the card takes the status colour, and the stylesheet knows every tone", () => {
+  const fs = require("node:fs");
+  const css = fs.readFileSync(require("node:path").join(__dirname, "..", "dist", "style.css"), "utf8");
+  assert.deepEqual(["working", "question", "error", "waiting", "asleep", "gone", "x"].map(c.composeTone), ["working", "question", "error", "idle", "idle", "idle", "idle"]);
+  for (const t of c.COMPOSE_TONES.filter((x) => x !== "idle")) assert.ok(css.includes(`.conv-compose[data-tone="${t}"]`), `${t} is painted`);
+});
+
+test("one round button: Stop while it works and the field is empty, Send otherwise", () => {
+  const mode = (o) => c.sendMode({ session: { is_running: true, status: "Thinking", agent: "claude", ...o } });
+  const working = mode({});
+  assert.deepEqual(c.primaryAction({ mode: working, tone: "working", hasText: false }), { kind: "stop", label: "Stop", disabled: false });
+  const typed = c.primaryAction({ mode: working, tone: "working", hasText: true });
+  assert.deepEqual([typed.kind, typed.label, typed.disabled], ["send", "Queue", false], "text in the field queues");
+  const idle = c.sendMode({ session: { is_running: true, status: "Waiting" } });
+  assert.deepEqual(c.primaryAction({ mode: idle, tone: "waiting", hasText: false }), { kind: "send", label: "Send", disabled: true }, "nothing to send");
+  assert.equal(c.primaryAction({ mode: idle, tone: "waiting", hasText: true }).disabled, false);
+  assert.equal(c.primaryAction({ mode: working, tone: "working", hasText: true, sending: true }).disabled, true, "one send at a time");
+  const asking = c.sendMode({ session: { is_running: true, status: "Prompting" } });
+  assert.deepEqual(c.primaryAction({ mode: asking, tone: "question", hasText: true }).kind, "send");
+  assert.equal(c.primaryAction({ mode: asking, tone: "question", hasText: true }).disabled, true, "a question is answered, not typed over");
+  assert.equal(c.primaryAction({ mode: c.sendMode({ session: null }), tone: "gone", hasText: true }).disabled, true);
+});
+
+test("the welcome shows for a writable session with an empty, read transcript", () => {
+  const writable = c.sendMode({ session: { is_running: true, status: "Waiting" } });
+  assert.equal(c.showWelcome({ turns: 0, mode: writable }), true);
+  assert.equal(c.showWelcome({ turns: 0, mode: writable, loaded: false }), false, "not while loading");
+  assert.equal(c.showWelcome({ turns: 1, mode: writable }), false);
+  assert.equal(c.showWelcome({ turns: 0, pending: 1, mode: writable }), false, "a prompt is on its way");
+  assert.equal(c.showWelcome({ turns: 0, mode: c.sendMode({ session: null }) }), false, "a gone session offers nothing to start");
+  assert.equal(c.showWelcome({ turns: 0, mode: c.sendMode({ session: { is_running: true, status: "Waiting" }, shell: true }) }), false);
+});
+
+test("the welcome names the agent and offers openings that are text for the field", () => {
+  const v = c.welcomeView({ caps: c.agentCaps("omp"), cwd: "/w/app/" });
+  assert.equal(v.title, "What should OMP do?");
+  assert.equal(v.glyph.mark, c.AGENT_CAPS.omp.glyph.mark);
+  assert.match(v.hint, /app/);
+  assert.ok(v.suggestions.length >= 3 && v.suggestions.length <= 4);
+  for (const s of v.suggestions) assert.ok(s.label.length < 28 && s.text.length > s.label.length && !/\n/.test(s.text), s.label);
+  assert.equal(new Set(v.suggestions.map((s) => s.label)).size, v.suggestions.length);
+  assert.doesNotMatch(c.welcomeView({ caps: c.agentCaps("claude") }).hint, /in $/, "no folder, no dangling clause");
+});
+
+test("only a node never seen before animates in, and the first paint animates nothing", () => {
+  assert.deepEqual(c.newKeys(null, ["a", "b"]), []);
+  assert.deepEqual(c.newKeys(new Set(["a"]), ["a", "b", "c"]), ["b", "c"]);
+  assert.deepEqual(c.newKeys(new Set(["a", "b"]), ["a", "b"]), [], "a repaint of what is there is silent");
+});
+
 test("the send mode follows the descriptor, not the agent's name", () => {
   const orig = c.AGENT_CAPS.omp.interject;
   c.AGENT_CAPS.omp.interject = true;
@@ -336,6 +398,7 @@ test("key hints name only the keys that do something here", () => {
   assert.match(c.keyHints(c.agentCaps("claude"), working), /⌥↵ interject/);
   assert.doesNotMatch(c.keyHints(c.agentCaps("claude"), c.sendMode({ session: sess() })), /interject/);
   assert.doesNotMatch(c.keyHints(c.agentCaps("omp"), c.sendMode({ session: sess({ status: "Thinking", agent: "omp" }) })), /interject/);
+  assert.equal(c.keyHints(c.agentCaps("claude"), c.sendMode({ session: null })), "", "a session that is gone has no keys to teach");
 });
 
 test("commands are filtered to the agent's sources", () => {

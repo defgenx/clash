@@ -208,7 +208,9 @@
   /// works: `conversation_send` `when: "now"`), `mode` (a key that cycles its
   /// mode, with the button's label and tooltip, or null), `stopKey` (the key
   /// that interrupts a turn), `commandSources` (the `source`s of its slash
-  /// commands, `conversation_commands`).
+  /// commands, `conversation_commands`), `glyph` (the mark that stands for it
+  /// in the thread and the welcome: a short `mark` and the theme colour
+  /// `hue`, one of `GLYPH_HUES`).
   /// Mirrors `application::conversation_input` (what `now` accepts) and the
   /// backend's slash command sources: change them together.
   const AGENT_CAPS = {
@@ -218,6 +220,7 @@
       mode: { key: "shift-tab", label: "⇧⇥ Mode", title: "Cycle Claude Code's mode (Shift+Tab): ask, accept edits, plan…" },
       stopKey: "esc",
       commandSources: ["builtin", "command", "skill", "plugin"],
+      glyph: { mark: "✻", hue: "accent" },
     },
     omp: {
       label: "OMP",
@@ -225,9 +228,14 @@
       mode: { key: "shift-tab", label: "⇧⇥ Thinking", title: "Cycle OMP's thinking level (Shift+Tab)" },
       stopKey: "esc",
       commandSources: ["builtin", "skill"],
+      glyph: { mark: "Ω", hue: "blue" },
     },
-    hermes: { label: "Hermes", interject: false, mode: null, stopKey: "ctrl-c", commandSources: ["builtin", "skill"] },
+    hermes: { label: "Hermes", interject: false, mode: null, stopKey: "ctrl-c", commandSources: ["builtin", "skill"], glyph: { mark: "☿", hue: "green" } },
   };
+
+  /// The theme colours a glyph may take: `style.css` has a `.conv-glyph`
+  /// rule for each.
+  const GLYPH_HUES = ["accent", "blue", "green"];
 
   /// The capabilities of `agent` (a session's `agent`; absent means Claude
   /// Code, as on the session row). `reported` is what the backend says it can
@@ -236,6 +244,14 @@
   function agentCaps(agent, reported) {
     const base = AGENT_CAPS[agent || "claude"] || { label: String(agent), interject: false, mode: null, stopKey: "esc", commandSources: ["builtin", "skill"] };
     return { ...base, ...(reported && typeof reported === "object" ? reported : {}) };
+  }
+
+  /// The mark for an agent's turns, welcome and chip: from the descriptor,
+  /// else the first letter of its name in the accent colour.
+  function agentGlyph(caps) {
+    const g = (caps && caps.glyph) || {};
+    const mark = String(g.mark || (caps && caps.label ? caps.label[0].toUpperCase() : "·")).slice(0, 2);
+    return { mark, hue: GLYPH_HUES.includes(g.hue) ? g.hue : "accent" };
   }
 
   /// The tooltip of Stop: the agent's own interrupt key. Hermes interrupts on
@@ -247,6 +263,7 @@
 
   /// The hints under the field: what the keys do for this agent in this state.
   function keyHints(caps, mode) {
+    if (mode && !mode.canType) return "";
     const hints = ["↵ send", "⇧↵ new line", "/ commands", "@ files", "↑ earlier prompts"];
     if (mode && mode.alt && caps.interject) hints.splice(2, 0, "⌥↵ interject");
     return hints.join(" · ");
@@ -350,9 +367,11 @@
     const choices = p.choices
       .filter((c) => c && /^[1-9]$/.test(String(c.key)))
       .map((c) => ({ key: String(c.key), label: String(c.label || "").slice(0, 240) }))
-      .sort((a, b) => Number(a.key) - Number(b.key));
+      .sort((a, b) => Number(a.key) - Number(b.key))
+      .map((c, i) => ({ ...c, primary: i === 0 }));
     if (!choices.length) return null;
-    return { question: String(p.question || "").slice(0, 400), choices, key: `${p.question || ""}|${choices.map((c) => c.key + c.label).join("|")}` };
+    const range = choices.length > 1 ? `${choices[0].key}–${choices[choices.length - 1].key}` : choices[0].key;
+    return { question: String(p.question || "").slice(0, 400), choices, hint: `Press ${range} to answer`, key: `${p.question || ""}|${choices.map((c) => c.key + c.label).join("|")}` };
   }
 
   /// The key a digit pressed outside the field answers, or `null`: the card
@@ -414,6 +433,58 @@
     return !last || now - last >= (busy ? POLL_FAST_MS : POLL_IDLE_MS);
   }
 
+  // ── The composer's look: one button, a tone, a welcome ─────────
+
+  /// The tones the composer's card takes, from the strip's: the focus ring
+  /// and the edge follow them (`style.css` has a rule for each).
+  const COMPOSE_TONES = ["idle", "working", "question", "error"];
+
+  function composeTone(tone) {
+    return COMPOSE_TONES.includes(tone) ? tone : "idle";
+  }
+
+  /// What the one round button does. While the agent works and the field is
+  /// empty it is Stop; with text in the field it sends in the mode's own way
+  /// (queues, while the agent works). A question on screen, a sleeping
+  /// session that is gone and an empty field leave it disabled.
+  function primaryAction({ mode, tone, hasText = false, sending = false }) {
+    if (tone === "working" && mode.canSend && !hasText && !sending) return { kind: "stop", label: "Stop", disabled: false };
+    return { kind: "send", label: mode.primary ? mode.primary.label : "Send", disabled: !mode.canSend || !hasText || sending };
+  }
+
+  /// Whether the empty thread shows the welcome: the session can be written
+  /// to, nothing is on its way and the transcript has been read and holds no
+  /// turn.
+  function showWelcome({ turns, pending = 0, mode, loaded = true }) {
+    return !!loaded && !turns && !pending && !!mode && !!mode.canType;
+  }
+
+  /// The welcome: the agent's mark, a question, and a few openings that fill
+  /// the field (never send). `cwd` is where the session works.
+  function welcomeView({ caps, cwd = "" }) {
+    const folder = String(cwd || "").split("/").filter(Boolean).pop() || "";
+    const where = folder ? ` in ${folder}` : "";
+    return {
+      glyph: agentGlyph(caps),
+      title: `What should ${caps.label} do?`,
+      hint: folder ? `Working in ${folder}. Pick a start or write your own.` : "Pick a start or write your own.",
+      suggestions: [
+        { label: "Explain this codebase", text: `Give me a tour of this codebase${where}: its layout, its entry points and how the parts fit together.` },
+        { label: "Review my changes", text: "Review my uncommitted changes and list anything risky or unfinished." },
+        { label: "Find a bug", text: "Look for bugs in the code I changed recently and tell me what you find before you fix anything." },
+        { label: "Add tests", text: "Add tests for the code I changed most recently, in the style of the tests already here." },
+      ],
+    };
+  }
+
+  /// The keys of `keys` that were not in `seen`: the nodes that are new and
+  /// may animate in. The first paint (`seen` is null) animates nothing, and a
+  /// repaint of nodes already seen never animates again.
+  function newKeys(seen, keys) {
+    if (!seen) return [];
+    return keys.filter((k) => !seen.has(k));
+  }
+
   const api = {
     CONV_TICK_MS,
     POLL_FAST_MS,
@@ -436,7 +507,15 @@
     keyAction,
     isWorkingStatus,
     AGENT_CAPS,
+    GLYPH_HUES,
+    agentGlyph,
     stopTitle,
+    COMPOSE_TONES,
+    composeTone,
+    primaryAction,
+    showWelcome,
+    welcomeView,
+    newKeys,
     agentCaps,
     keyHints,
     commandsFor,

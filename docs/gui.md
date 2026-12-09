@@ -470,35 +470,53 @@ section of `app.js` wires it (`gui/tests/conversation_smoke.test.js`).
 - **Files.** Dropping files on the tab, or pasting them, types their paths the
   way a terminal drop does (`droppedPaths`: the real path, else a copy stored
   by `save_dropped_file`). ⌘V in the field pastes text only.
-- **Send modes.** The main button says what ↵ does:
-  - idle at its prompt: **Send**;
-  - working: **Queue**. The prompt waits at the end of the thread as a dashed
-    bubble, cancelable, and goes in through the prompt queue when the session
-    is next idle. **Interject now** (⌥↵; Claude Code only) sends it into the
-    turn under way;
+- **The card.** The field lives in one elevated card docked under a centred
+  reading column (`--bg-raised`, `--shadow-*`); the thread fades under it, with
+  no border. Its toolbar holds the agent chip (the agent's glyph and name), the
+  model when known, the mode button, the state and the one round button. The
+  card's ring takes the state's colour while the field has focus (accent when
+  idle, blue while it works, the *prompting* colour for a question, red for an
+  error), chosen by `composeTone`.
+- **One round button.** It says what ↵ does, as an icon with the words as its
+  label:
+  - idle at its prompt: **Send** (an arrow);
+  - working: **Queue** while the field holds text, and a square **Stop** while
+    it is empty (it sends the agent's interrupt key, `stopTitle`). Enter in an
+    empty field never stops anything. **Interject now** (⌥↵; Claude Code only)
+    sits beside it while there is text, and sends it into the turn under way;
   - stashed or ended: **Resume and send**, which wakes the session with your
     message;
   - a question on screen: sending is blocked until you answer it.
-  A prompt that went in shows at once as a bubble until the transcript holds
-  it (marked *not in the transcript yet* after 30 s, dropped after two
+  A queued prompt waits at the end of the thread as a dashed bubble,
+  cancelable, and goes in through the prompt queue when the session is next
+  idle. A prompt that went in shows at once as a bubble until the transcript
+  holds it (marked *not in the transcript yet* after 30 s, dropped after two
   minutes). A failed send keeps your text.
 - **Question card.** While the session is *Prompting*, the tab reads its
-  screen every second (`conversation_screen`) and shows the question with one
-  button per numbered option; pressing the number answers too (when the field
-  is empty). Nothing is ever answered for you. When the options cannot be read
-  it says so and offers *Open session*.
-- **Strip.** Over the field: the agent, the model when known, and the state:
-  working with a running time, *Finished … · waiting for you*, *Needs your
-  answer*, asleep. **■ Stop** (while it works) sends Esc to the session. While
-  it works, a *Working…* line with the time and the step under way ends the
-  thread.
+  screen every second (`conversation_screen`) and shows the question in a card
+  above the field, one button per numbered option with a large keycap, the first
+  one primary. Pressing the number answers too (when the field is empty).
+  Nothing is ever answered for you. When the options cannot be read it says so
+  and offers *Open session*.
+- **Welcome.** A session with no turn yet shows its agent's mark, *What should
+  <agent> do?* and four openings (`welcomeView`). An opening fills the field and
+  never sends.
+- **Messages.** Each assistant turn starts with the agent's glyph (in
+  `AGENT_CAPS`: ✻ Claude Code, Ω OMP, ☿ Hermes), your prompts are bubbles, and
+  a new turn, step or bubble fades in once: it is keyed on the node being new
+  (`newKeys`), so a repaint of the same turn never replays it, and
+  *Show earlier turns* paints still. Motion stops under `prefers-reduced-motion`.
+  The *Working…* line shimmers while the agent works.
+- **State.** The toolbar shows the state: working with a running time,
+  *Finished … · waiting for you*, *Needs your answer*, asleep. While the agent
+  works, a *Working…* line with the time and the step under way ends the thread.
 - **Off.** The field is disabled, with the reason above it, when the session
   is no longer listed or is a shell terminal.
 - **Per agent.** What differs between Claude Code, OMP and Hermes is one
   descriptor, `AGENT_CAPS` in `composer.js` (read through `agentCaps`; the
   answer of `conversation_caps`, loaded once per tab, wins), never a test of the agent's
   name: whether it takes a prompt while it works (*Interject now*, ⌥↵), a key
-  that cycles its mode (Claude Code's **⇧⇥ Mode** button in the strip), the key
+  that cycles its mode (Claude Code's **⇧⇥ Mode** button in the toolbar), the key
   that interrupts it (Stop), the sources of its slash commands and the key
   hints under the field. A control an agent lacks is hidden (Hermes has no
   mode key and stops on Ctrl+C, pressed once; OMP's mode key cycles its thinking
