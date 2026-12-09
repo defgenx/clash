@@ -588,10 +588,10 @@ fn detect_claude_status(screen_text: &str, last_output_at: u64) -> &'static str 
     }
 }
 
-/// Claude Code's input box — a rule, then the `❯` line — with no
-/// "esc to interrupt" above it: at its prompt, whatever the status line
-/// below it redraws (a redraw is output, which would otherwise read as work).
-/// Approval and question dialogs replace the box, so they never match.
+/// Claude Code's input box — a rule, then the `❯` line — with no working
+/// line above it: at its prompt, whatever the status line below it redraws
+/// (a redraw is output, which would otherwise read as work). Approval and
+/// question dialogs replace the box, so they never match.
 fn at_input_box(lines: &[&str]) -> bool {
     let is_rule = |l: &str| l.chars().count() >= 10 && l.chars().all(|c| c == '─' || c == '━');
     let Some(i) = (1..lines.len())
@@ -600,9 +600,25 @@ fn at_input_box(lines: &[&str]) -> bool {
     else {
         return false;
     };
-    !lines[..i]
-        .iter()
-        .any(|l| l.to_lowercase().contains("esc to interrupt"))
+    !lines[..i].iter().any(|l| is_working_line(l))
+}
+
+/// Claude Code's spinner line while a turn runs: `✳ Processing… (57s · ↓ 2.8k
+/// tokens)` — a glyph, one word ending in `…`, then nothing or a parenthesis.
+/// Older versions end it with "esc to interrupt"; a finished turn reads
+/// `✻ Sautéed for 54s`, and the agent's own text starts with `●`.
+fn is_working_line(line: &str) -> bool {
+    if line.to_lowercase().contains("esc to interrupt") {
+        return true;
+    }
+    let mut words = line.split_whitespace();
+    let (Some(glyph), Some(verb)) = (words.next(), words.next()) else {
+        return false;
+    };
+    let mut g = glyph.chars();
+    let is_spinner = matches!((g.next(), g.next()), (Some(c), None)
+        if !c.is_alphanumeric() && !"●⎿❯>│─━".contains(c));
+    is_spinner && verb.ends_with('…') && words.next().is_none_or(|next| next.starts_with('('))
 }
 
 /// Check if the screen shows a tool/action approval prompt.
@@ -1035,6 +1051,16 @@ mod tests {
             "✻ Sautéing… (12s · ↓ 1.2k tokens · esc to interrupt)",
         );
         assert_eq!(detect_claude_status(&working, now), "running");
+        // Newer Claude Code names no key on its spinner line.
+        for line in ["✳ Processing… (57s · ↓ 2.8k tokens)", "✳ Processing…"] {
+            let working = idle.replace("✻ Sautéed for 54s · done 5:42 PM", line);
+            assert_ne!(detect_claude_status(&working, now), "waiting", "{line}");
+        }
+        // Neither the agent's own words nor a tip are a spinner.
+        for line in ["● Let me check… (again)", "⎿ Running…"] {
+            let idle = idle.replace("✻ Sautéed for 54s · done 5:42 PM", line);
+            assert_eq!(detect_claude_status(&idle, now), "waiting", "{line}");
+        }
         let dialog = format!(
             "{rule}\n Bash command\n   rm -rf build\n Do you want to proceed?\n ❯ 1. Yes\n   2. No\n"
         );
