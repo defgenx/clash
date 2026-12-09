@@ -46,6 +46,7 @@ pub mod session_refresh;
 pub mod session_work;
 pub mod skill_catalog;
 pub mod skills;
+pub mod slash_commands;
 pub mod ssh_tunnel;
 pub mod teams;
 pub mod tui;

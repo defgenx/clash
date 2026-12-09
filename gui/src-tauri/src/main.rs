@@ -25,6 +25,7 @@ use tauri::{Emitter, Manager, State};
 
 mod browser_signins;
 mod connections;
+mod conversation;
 mod design_mode;
 mod insights;
 mod jev;
@@ -586,6 +587,59 @@ pub(crate) async fn start_in_daemon(
             .map_err(|e| format!("Failed to spawn session: {}", e))?;
     }
     Ok(true)
+}
+
+/// Type `bytes` into a session through the control connection, so it works
+/// with no terminal attached. The phone's typing and keys and the
+/// Conversation composer write through here.
+pub(crate) async fn write_session_input(
+    state: &GuiState,
+    session_id: &str,
+    bytes: &[u8],
+) -> Result<(), String> {
+    let mut control = state.control.lock().await;
+    ensure_connected(&mut control).await;
+    control
+        .send_input(session_id, bytes)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+/// How often a held screen watch re-reads the session's screen: what a
+/// device types comes back this fast, on top of the network's round trip.
+const SCREEN_WATCH_TICK_MS: u64 = 60;
+
+/// A session's screen — text rows, coloured view, fingerprint — as soon as
+/// its fingerprint differs from `after`, or after `wait_secs` (0: at once).
+/// Reads on a daemon connection of its own, so a watcher never queues behind
+/// the desktop's use of the control connection.
+pub(crate) async fn watch_screen(
+    session_id: String,
+    after: Option<String>,
+    wait_secs: u64,
+) -> Result<
+    (
+        Vec<String>,
+        clash::infrastructure::daemon::protocol::ScreenView,
+        String,
+    ),
+    String,
+> {
+    let mut client = DaemonClient::new(DaemonClient::instance_socket_path());
+    client.connect().await.map_err(|e| e.to_string())?;
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(wait_secs);
+    loop {
+        let (lines, view) = client
+            .screen(&session_id)
+            .await
+            .map_err(|e| e.to_string())?;
+        let hash =
+            clash::application::remote::screen_hash(&view.ansi, view.cursor, view.cursor_hidden);
+        if after.as_deref() != Some(hash.as_str()) || std::time::Instant::now() >= deadline {
+            return Ok((lines, view, hash));
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(SCREEN_WATCH_TICK_MS)).await;
+    }
 }
 
 #[tauri::command]
@@ -3816,6 +3870,10 @@ fn main() {
             open_session,
             send_input,
             queue_prompt,
+            conversation::conversation_send,
+            conversation::conversation_screen,
+            conversation::conversation_key,
+            conversation::conversation_commands,
             list_queued_prompts,
             cancel_queued_prompt,
             resize_session,

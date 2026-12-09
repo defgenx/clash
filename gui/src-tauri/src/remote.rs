@@ -589,10 +589,6 @@ fn started_session_id(started: &impl serde::Serialize) -> Result<String, String>
         .ok_or_else(|| "the team started without a session id".to_string())
 }
 
-/// How often a held screen watch re-reads the session's screen: what a
-/// device types comes back this fast, on top of the network's round trip.
-const SCREEN_WATCH_TICK_MS: u64 = 60;
-
 /// The GUI's own caches: what the frontend was last given, never rebuilt here,
 /// so a poll cannot run the session merge or drain the prompt queue. Actions
 /// go through the same paths the desktop uses: the control client's input
@@ -722,36 +718,16 @@ fn gui_source(app: AppHandle) -> Source {
         // A connection of its own, so a device watching a screen never
         // queues behind the desktop's use of the control connection.
         watch: std::sync::Arc::new(move |id, (after, wait)| {
-            Box::pin(async move {
-                let mut client = clash::infrastructure::daemon::client::DaemonClient::new(
-                    clash::infrastructure::daemon::client::DaemonClient::instance_socket_path(),
-                );
-                client.connect().await.map_err(|e| e.to_string())?;
-                let deadline = std::time::Instant::now()
-                    + std::time::Duration::from_secs(wait.min(core::MAX_WATCH_SECS));
-                loop {
-                    let (lines, view) = client.screen(&id).await.map_err(|e| e.to_string())?;
-                    let hash = core::screen_hash(&view.ansi, view.cursor, view.cursor_hidden);
-                    if after.as_deref() != Some(hash.as_str())
-                        || std::time::Instant::now() >= deadline
-                    {
-                        return Ok((lines, view, hash));
-                    }
-                    tokio::time::sleep(std::time::Duration::from_millis(SCREEN_WATCH_TICK_MS))
-                        .await;
-                }
-            })
+            Box::pin(crate::watch_screen(
+                id,
+                after,
+                wait.min(core::MAX_WATCH_SECS),
+            ))
         }),
         input: std::sync::Arc::new(move |id, bytes| {
             let app = for_input.clone();
             Box::pin(async move {
-                let state = app.state::<GuiState>();
-                let mut control = state.control.lock().await;
-                crate::ensure_connected(&mut control).await;
-                control
-                    .send_input(&id, &bytes)
-                    .await
-                    .map_err(|e| e.to_string())
+                crate::write_session_input(&app.state::<GuiState>(), &id, &bytes).await
             })
         }),
         item_known: std::sync::Arc::new(move |key| {
@@ -820,13 +796,7 @@ fn gui_source(app: AppHandle) -> Source {
         keys: std::sync::Arc::new(move |id, bytes| {
             let app = for_keys.clone();
             Box::pin(async move {
-                let state = app.state::<GuiState>();
-                let mut control = state.control.lock().await;
-                crate::ensure_connected(&mut control).await;
-                control
-                    .send_input(&id, bytes)
-                    .await
-                    .map_err(|e| e.to_string())
+                crate::write_session_input(&app.state::<GuiState>(), &id, bytes).await
             })
         }),
         fit: std::sync::Arc::new(move |id, size| {
