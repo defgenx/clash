@@ -214,7 +214,12 @@
         ctl.answered = null;
         ctl.questionKey = "";
       }
-      if (sess && sess.is_running && sess.status === "Prompting") convPollScreen(ctl);
+      // A dialog is up when the status says so (a permission request), or
+      // when the turn stands on a question the agent asked: no hook reports
+      // that one, so the screen is asked. While a card shows, it keeps asking.
+      const turns = ctl.data ? ctl.data.turns : [];
+      const asks = !!sess && sess.is_running && !convCaps(ctl).blocked && (sess.status === "Prompting" || !!ctl.question || awaitsAnswer(turns[turns.length - 1]));
+      if (asks) convPollScreen(ctl);
       else if (ctl.question || ctl.questionKey) {
         ctl.question = null;
         ctl.questionKey = "";
@@ -870,7 +875,7 @@
         }
       }
       const caps = convCaps(ctl);
-      const mode = sendMode({ session: ctl.src.session(), shell: ctl.src.shell, caps });
+      const mode = sendMode({ session: ctl.src.session(), shell: ctl.src.shell, caps, asking: !!ctl.question });
       const was = ctl.mode ? ctl.mode.state : "";
       ctl.mode = mode;
       const hasText = !!ctl.ta.value.trim() || ctl.mem.attachments.length > 0;
@@ -1373,6 +1378,9 @@
         if (key !== ctl.questionKey) {
           ctl.question = view;
           ctl.questionKey = key;
+          // The composer's state follows the card: a question found on a
+          // session that reads as working blocks sending like any other.
+          convComposerSync(ctl);
           convQuestionPaint(ctl);
         }
       } catch (e) {

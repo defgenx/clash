@@ -903,9 +903,15 @@ fn unboxed(line: &str) -> &str {
         .trim()
 }
 
-/// A row that only continues the option above it: indented, inside the box.
+/// A row that only continues the option above it (a wrapped label, an
+/// option's description): indented past the number, inside the box when the
+/// dialog draws one.
 fn is_continuation(line: &str) -> bool {
-    let inner = line.trim_start().trim_start_matches(['│', '|', '┃']);
+    let edge = line.trim_start();
+    let inner = match edge.strip_prefix(['│', '|', '┃']) {
+        Some(inside) => inside,
+        None => line,
+    };
     inner.starts_with("     ") && !unboxed(line).is_empty()
 }
 
@@ -1819,6 +1825,35 @@ mod tests {
         .unwrap();
         assert_eq!(p.choices[0].label, "Red");
         assert_eq!(p.question, None, "\"Pick one\" is no question");
+    }
+
+    /// Claude Code's question dialog: no box, each option with its
+    /// description on the row below, and a row apart under a rule.
+    #[test]
+    fn a_question_with_described_options_reads_whole() {
+        let screen: Vec<String> = [
+            "────────────────────────",
+            " ☐ Round mode",
+            "",
+            "How should this round run?",
+            "",
+            "❯ 1. Interactive",
+            "     Section by section.",
+            "  2. Autonomous",
+            "     No further questions.",
+            "  3. Type something.",
+            "────────────────────────",
+            "  4. Chat about this",
+            "",
+            "Enter to select · ↑/↓ to navigate · Esc to cancel",
+        ]
+        .iter()
+        .map(|l| l.to_string())
+        .collect();
+        let p = screen_prompt(&screen, &['❯']).unwrap();
+        assert_eq!(p.question.as_deref(), Some("How should this round run?"));
+        let labels: Vec<&str> = p.choices.iter().map(|c| c.label.as_str()).collect();
+        assert_eq!(labels, ["Interactive", "Autonomous", "Type something."]);
     }
 
     #[test]

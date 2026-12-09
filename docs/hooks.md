@@ -101,6 +101,13 @@ clash does not understand would be worse than a stale entry that does nothing.
 | `PermissionRequest` | `prompting` | **Blocked on a human.** Not inferable from the transcript. No event follows a question that is refused or dismissed, so `prompting` gives way once the daemon sees the input box back on screen (`SessionInfo::at_prompt`, `holds_against_daemon`). |
 | `SessionEnd` | `idle` | The session is over — the row goes STASHED. |
 
+`PermissionRequest` covers permission dialogs only. A question the agent asks
+(`AskUserQuestion`) fires no event while it waits, so the daemon's screen
+detector reports `prompting` itself when a numbered dialog is on screen and no
+turn runs above it (`asks_a_question`, the shape `remote::screen_prompt`
+reads). Without it a silent dialog read as `waiting`, which the prompt queue
+delivers into.
+
 `SessionStart` additionally carries clash's `/clear` handling: the hook
 inherits the previous session's name and re-keys `sessions.json` to the new
 conversation id, pushing the old key into the entry's `previous_ids`. Without

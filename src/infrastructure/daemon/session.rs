@@ -630,6 +630,9 @@ fn detect_claude_status(screen_text: &str, last_output_at: u64) -> &'static str 
     if at_input_box(&lines) {
         return "waiting";
     }
+    if asks_a_question(screen_text, &lines) {
+        return "prompting";
+    }
 
     // Check the last few non-empty lines for patterns
     let last_lines: Vec<&str> = lines.iter().rev().take(5).copied().collect();
@@ -663,6 +666,21 @@ fn detect_claude_status(screen_text: &str, last_output_at: u64) -> &'static str 
         // Only hooks (SessionEnd) or manual drop should set idle.
         "waiting"
     }
+}
+
+/// Every agent's marker for the highlighted option of a dialog.
+const CHOICE_MARKERS: [char; 3] = ['❯', '→', '›'];
+
+/// A numbered dialog is on screen (`remote::screen_prompt`, the shape the
+/// Conversation view's question card reads) and no turn is running above it.
+/// No hook reports an agent's own question, and a silent screen would
+/// otherwise read as "waiting" — which the prompt queue delivers into.
+fn asks_a_question(screen_text: &str, lines: &[&str]) -> bool {
+    if lines.iter().any(|l| is_working_line(l)) {
+        return false;
+    }
+    let rows: Vec<String> = screen_text.lines().map(str::to_string).collect();
+    crate::application::remote::screen_prompt(&rows, &CHOICE_MARKERS).is_some()
 }
 
 /// The screen's rows as the detectors read them: trimmed, blank ones dropped.
@@ -1151,6 +1169,24 @@ mod tests {
             "{rule}\n Bash command\n   rm -rf build\n Do you want to proceed?\n ❯ 1. Yes\n   2. No\n"
         );
         assert_eq!(detect_claude_status(&dialog, now), "prompting");
+    }
+
+    /// An agent's own question fires no hook: its dialog must read as
+    /// prompting from the screen alone, however long it has been silent.
+    #[test]
+    fn a_question_the_agent_asks_reads_prompting_not_waiting() {
+        let now = SystemTime::now()
+            .duration_since(SystemTime::UNIX_EPOCH)
+            .unwrap()
+            .as_secs();
+        let rule = "─".repeat(60);
+        let asked = format!(
+            "● I need one thing first.\n{rule}\n ☐ Round mode\n\nHow should this round run?\n\n❯ 1. Interactive\n     Section by section.\n  2. Autonomous\n     No further questions.\n  3. Type something.\n{rule}\n  4. Chat about this\n\nEnter to select · ↑/↓ to navigate · Esc to cancel\n"
+        );
+        assert_eq!(detect_claude_status(&asked, now - 60), "prompting");
+        // A numbered list in a reply still being written is no dialog.
+        let writing = "● Which do you prefer?\n  1. One\n  2. Two\n✳ Thinking… (3s)\n";
+        assert_ne!(detect_claude_status(writing, now), "prompting");
     }
 
     /// Claude Code at its prompt, with `footer` under the input box and

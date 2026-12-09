@@ -565,8 +565,12 @@ section of `app.js` wires it (`gui/tests/conversation_smoke.test.js`).
   holds it (marked *not in the transcript yet* after 30 s, dropped after two
   minutes; a slash command's goes after 8 s, since `/clear` or `/cost` start
   no turn). A failed send keeps your text.
-- **Question card.** While the session is *Prompting*, the tab reads its
-  screen every second (`conversation_screen`) and shows the question in a card
+- **Question card.** While a dialog is up, the tab reads the session's
+  screen every second (`conversation_screen`). A dialog is up when the session
+  is *Prompting*, or when the newest turn stands on a question the agent asked
+  (`awaitsAnswer`): no Claude Code hook reports an agent's own question, so the
+  screen is asked, and a question found there puts the composer in its
+  question state whatever the status says. The tab shows the question in a card
   above the field, one button per numbered option with a large keycap. No
   option leads: the first is often the one to approve, and the card's status
   border already says it needs you. Pressing the number answers too, but only while no text field

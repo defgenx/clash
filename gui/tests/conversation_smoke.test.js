@@ -643,6 +643,19 @@ test("the live line and the strip count the seconds while the agent works", asyn
   assert.notEqual(after, before, "the figure moved");
 });
 
+test("a question the agent asks shows its card though the status says working", async () => {
+  const asked = { ...TURNS, stamp: "q1", turns: [{ ...TURNS.turns[1], steps: [step({ kind: "ask", doing: "Asking you", done: "Asked you", what: "How should this round run?" })] }] };
+  const prompt = { question: "How should this round run?", about: "", choices: [{ key: "1", label: "Interactive" }, { key: "2", label: "Autonomous" }] };
+  const h = await open({ session: { status: "Thinking", agent: "claude" }, replies: { get_session_turns: asked, conversation_screen: { prompt, hash: "1", mode: null } } });
+  h.timers[0].fn();
+  await settle();
+  await settle();
+  assert.ok(button(h.root, "Autonomous") || texts(h.root).some((x) => x.includes("Autonomous")), "the choices are offered");
+  assert.ok(texts(h.root).includes("Needs your answer"));
+  type(h.ta, "x");
+  assert.equal(round(h.root).disabled, true, "nothing is sent over a question");
+});
+
 test("the mode chip names the mode the screen shows, and follows a press", async () => {
   let mode = "auto mode";
   const h = await open({ session: { status: "Waiting", agent: "claude" }, replies: { conversation_screen: () => ({ prompt: null, hash: "1", mode }), conversation_key: () => ((mode = "plan mode"), null) } });

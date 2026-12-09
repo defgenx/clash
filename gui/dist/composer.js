@@ -387,7 +387,9 @@
   /// `working` (the main button sends into the turn where the agent takes
   /// typed text mid-turn, as its own terminal does, and queues elsewhere),
   /// `question` (a prompt is on screen: type, but not send), `ready`.
-  function sendMode({ session, shell = false, caps } = {}) {
+  /// `asking`: a question is on the session's screen, read just now. The
+  /// status alone misses one: no hook says an agent's own question is up.
+  function sendMode({ session, shell = false, caps, asking = false } = {}) {
     if (shell) return { state: "shell", canSend: false, canType: false, primary: null, alt: null, note: "This is a shell terminal: type in its terminal." };
     if (!session) return { state: "gone", canSend: false, canType: false, primary: null, alt: null, note: "This session is gone: it is no longer listed. Start or open a session to talk to it." };
     if (caps && caps.blocked === "foreign") {
@@ -404,7 +406,7 @@
         note: err ? "It stopped with an error. Sending resumes it with your message." : "This session is asleep. Sending wakes it with your message.",
       };
     }
-    if (session.status === "Prompting") {
+    if (session.status === "Prompting" || asking) {
       return { state: "question", canSend: false, canType: true, primary: { label: "Send", when: "auto", kind: "send" }, alt: null, note: "A question is waiting on screen. Answer it first." };
     }
     if (isWorkingStatus(session)) {
@@ -539,6 +541,14 @@
     return now - (last.endedAt || last.startedAt || 0) < MID_TURN_MS;
   }
 
+  /// Whether the newest turn stands on a question the agent asked you and
+  /// nothing has followed: its dialog should be on screen.
+  function awaitsAnswer(last) {
+    if (!last || (last.end || "working") !== "working") return false;
+    const steps = last.steps || [];
+    return steps.length > 0 && steps[steps.length - 1].kind === "ask";
+  }
+
   /// A running figure that moves every second: `42 s`, `1 m 12 s`, `1 h 05 m`
   /// (the shared `runDuration` rounds to the minute, which would look stuck).
   function elapsed(ms) {
@@ -556,7 +566,7 @@
     const base = { agent: agentName || "", model: model || "", queued };
     if (!session) return { ...base, tone: "gone", text: "Session ended" };
     if (!session.is_running) return { ...base, tone: session.status === "Errored" ? "error" : "asleep", text: session.status === "Errored" ? "Stopped with an error" : "Asleep: sending resumes it" };
-    if (session.status === "Prompting") return { ...base, tone: "question", text: "Needs your answer" };
+    if (session.status === "Prompting" || (mode && mode.state === "question")) return { ...base, tone: "question", text: "Needs your answer" };
     if (isWorkingStatus(session) || midTurn(last, now)) {
       const since = last && (last.end || "working") === "working" && last.startedAt ? now - last.startedAt : 0;
       return { ...base, tone: "working", text: since > 0 ? `Working · ${elapsed(since)}` : "Working" };
@@ -723,6 +733,7 @@
     effortRows,
     effortLabel,
     modeLabel,
+    awaitsAnswer,
     effortNotice,
     escStops,
     keyHints,
