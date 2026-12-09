@@ -359,16 +359,17 @@ impl PtySession {
     /// Reads the bottom lines of the terminal screen and pattern-matches
     /// against known Claude Code UI elements to determine the real state.
     ///
-    /// With `waiting`, also what the screen says still runs in the background.
-    pub fn status(&self) -> (&'static str, Background) {
+    /// With `waiting`, also what the screen says still runs in the background,
+    /// and whether the input box itself is on screen (`SessionInfo::at_prompt`).
+    pub fn status(&self) -> (&'static str, Background, bool) {
         if !self.is_alive() {
-            return ("idle", Background::default());
+            return ("idle", Background::default(), false);
         }
 
         // Check if we've ever received output
         let last = self.last_output_at.lock().map(|ts| *ts).unwrap_or(0);
         if last == 0 {
-            return ("starting", Background::default());
+            return ("starting", Background::default(), false);
         }
 
         // Enough rows to hold the spinner above the input box, a tall status
@@ -382,7 +383,8 @@ impl PtySession {
         } else {
             Background::default()
         };
-        (status, background)
+        let at_prompt = status == "waiting" && at_input_box(&screen_rows(&bottom_text));
+        (status, background, at_prompt)
     }
 
     /// The visible screen as text, one entry per row, each with its trailing
@@ -612,12 +614,7 @@ fn detect_claude_status(screen_text: &str, last_output_at: u64) -> &'static str 
         .as_secs();
     let elapsed = now.saturating_sub(last_output_at);
 
-    // Normalize: trim each line, collect non-empty bottom lines
-    let lines: Vec<&str> = screen_text
-        .lines()
-        .map(|l| l.trim())
-        .filter(|l| !l.is_empty())
-        .collect();
+    let lines = screen_rows(screen_text);
 
     if at_input_box(&lines) {
         return "waiting";
@@ -655,6 +652,15 @@ fn detect_claude_status(screen_text: &str, last_output_at: u64) -> &'static str 
         // Only hooks (SessionEnd) or manual drop should set idle.
         "waiting"
     }
+}
+
+/// The screen's rows as the detectors read them: trimmed, blank ones dropped.
+fn screen_rows(screen_text: &str) -> Vec<&str> {
+    screen_text
+        .lines()
+        .map(|l| l.trim())
+        .filter(|l| !l.is_empty())
+        .collect()
 }
 
 /// Claude Code's input box — a rule, then the `❯` line — with no working

@@ -98,7 +98,7 @@ clash does not understand would be worse than a stale entry that does nothing.
 | `UserPromptSubmit` | `thinking` | The turn began. |
 | `PostToolUse` / `PostToolUseFailure` | `thinking` | Still working — keeps a long turn from reading as idle. |
 | `Stop` | `waiting` | Turn finished; the prompt queue may now deliver. |
-| `PermissionRequest` | `prompting` | **Blocked on a human.** Not inferable from the transcript. |
+| `PermissionRequest` | `prompting` | **Blocked on a human.** Not inferable from the transcript. No event follows a question that is refused or dismissed, so `prompting` gives way once the daemon sees the input box back on screen (`SessionInfo::at_prompt`, `holds_against_daemon`). |
 | `SessionEnd` | `idle` | The session is over — the row goes STASHED. |
 
 `SessionStart` additionally carries clash's `/clear` handling: the hook

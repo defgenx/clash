@@ -355,16 +355,16 @@ test("Enter sends the text, shows it as a pending bubble, and keeps shift-Enter 
   assert.ok(calls.some(([c, a]) => c === "get_session_turns" && a.stamp === null), "the transcript is read at once");
 });
 
-test("a working session queues by default, and a queued prompt can be cancelled", async () => {
+test("a working session takes a message now; Queue holds one, and a queued prompt can be cancelled", async () => {
   const { root, ta, calls } = await open({ session: { status: "Thinking" }, replies: { conversation_send: { outcome: "queued", queued: 1 } }, queued: { s1: ["then this"] } });
   const t = texts(root);
   assert.ok(t.some((x) => x.startsWith("Working")), "the strip says it works");
   assert.equal(roundKind(root), "stop", "the round button is Stop while the field is empty");
-  assert.ok(button(root, "Interject now").className.includes("hidden"), "nothing to interject yet");
   type(ta, "then this");
-  assert.deepEqual([roundKind(root), roundLabel(root)], ["send", "Queue"], "text turns it into a send that queues");
-  assert.equal(button(root, "Interject now").className.includes("hidden"), false, "and offers the other way");
-  keydown(ta, "Enter");
+  assert.deepEqual([roundKind(root), roundLabel(root)], ["send", "Send"], "text turns it into a send, into the turn");
+  assert.equal(button(root, "Queue").className.includes("hidden"), false, "and offers the other way");
+  assert.match(button(root, "Queue").title, /idle/);
+  await button(root, "Queue").onclick();
   await settle();
   await settle();
   assert.equal(sends(calls)[0].when, "auto");
@@ -376,15 +376,24 @@ test("a working session queues by default, and a queued prompt can be cancelled"
   assert.deepEqual(plain(calls.find(([c]) => c === "cancel_queued_prompt")[1]), { sessionId: "s1", index: 0 });
 });
 
-test("option-Enter and the second button interject now", async () => {
-  const { root, ta, calls } = await open({ session: { status: "Thinking" } });
+test("Enter sends into the turn under way; option-Enter queues", async () => {
+  const { ta, calls } = await open({ session: { status: "Thinking" } });
   type(ta, "stop and look at x");
+  keydown(ta, "Enter");
+  await settle();
+  assert.deepEqual(sends(calls)[0], { sessionId: "s1", text: "stop and look at x", when: "now" });
+  type(ta, "later");
   keydown(ta, "Enter", { altKey: true });
   await settle();
-  assert.deepEqual(sends(calls)[0].when, "now");
-  type(ta, "again");
+  assert.deepEqual(sends(calls)[1].when, "auto");
+});
+
+test("an agent that takes a command mid-turn queues by default, and its second button interjects", async () => {
+  const { root, ta, calls } = await open({ session: { status: "Thinking", agent: "hermes" } });
+  type(ta, "look at x");
+  assert.equal(roundLabel(root), "Queue");
   await button(root, "Interject now").onclick();
-  assert.deepEqual(sends(calls)[1], { sessionId: "s1", text: "again", when: "now" });
+  assert.deepEqual(sends(calls)[0], { sessionId: "s1", text: "look at x", when: "now" });
 });
 
 test("a stashed session offers Resume and send", async () => {
@@ -587,8 +596,8 @@ test("Claude Code keeps every control; OMP and Hermes simply lack the ones they 
   const claude = await open({ session: { status: "Thinking", agent: "claude" } });
   const names = (root) => texts(root);
   type(claude.ta, "x");
-  assert.ok(names(claude.root).includes("⇧⇥ Mode") && names(claude.root).includes("Interject now"));
-  assert.ok(names(claude.root).some((x) => x.includes("⌥↵ interject")));
+  assert.ok(names(claude.root).includes("⇧⇥ Mode") && names(claude.root).includes("Queue"));
+  assert.ok(names(claude.root).some((x) => x.includes("⌥↵ queue")));
   await button(claude.root, "⇧⇥ Mode").onclick();
   assert.deepEqual(plain(claude.calls.filter(([c]) => c === "conversation_key").map(([, a]) => a)), [{ sessionId: "s1", key: "shift-tab" }]);
   for (const agent of ["omp", "hermes"]) {
@@ -625,7 +634,8 @@ test("what the backend reports decides every control, and nothing shows before i
     caps: { ...REPORTED.omp, interject: true, interjectVia: "type" },
   });
   type(steer.ta, "x");
-  assert.equal(button(steer.root, "Interject now").className.includes("hidden"), false, "what it reports wins, whoever the agent is");
+  assert.equal(roundLabel(steer.root), "Send", "what it reports wins, whoever the agent is");
+  assert.equal(button(steer.root, "Queue").className.includes("hidden"), false);
 });
 
 test("the palette lists every command the backend names", async () => {

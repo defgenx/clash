@@ -344,6 +344,11 @@
     return caps && caps.interjectVia === "command" ? "Send it into the turn under way, through the agent's own command (⌥↵)" : "Send it into the turn under way (⌥↵)";
   }
 
+  /// The tooltip of the other send button, by what it does.
+  function altTitle(mode, caps) {
+    return mode && mode.alt && mode.alt.kind === "queue" ? "Hold it until the session is next idle (⌥↵)" : interjectTitle(caps);
+  }
+
   /// Whether Esc in the field stops the agent: Stop is live, the field is
   /// empty and no palette is open (Esc closes that first). The key and its hint
   /// both ask this.
@@ -356,7 +361,7 @@
   function keyHints(caps, mode, c) {
     if (mode && !mode.canType) return "";
     const hints = ["↵ send", "⇧↵ new line", "/ commands", "@ files", "↑ earlier prompts"];
-    if (mode && mode.alt && caps.interject) hints.splice(2, 0, "⌥↵ interject");
+    if (mode && mode.alt && caps.interject) hints.splice(2, 0, mode.alt.kind === "queue" ? "⌥↵ queue" : "⌥↵ interject");
     if (escStops(c)) hints.push("Esc stop");
     return hints.join(" · ");
   }
@@ -365,8 +370,9 @@
   /// the label and the `when` of the main button, and the other choice. The
   /// states: `gone`, `shell`, `foreign` (a session another process owns: no
   /// input of ours reaches it), `asleep` (stashed or ended: sending resumes it),
-  /// `working` (the main button queues), `question` (a prompt is on screen:
-  /// type, but not send), `ready`.
+  /// `working` (the main button sends into the turn where the agent takes
+  /// typed text mid-turn, as its own terminal does, and queues elsewhere),
+  /// `question` (a prompt is on screen: type, but not send), `ready`.
   function sendMode({ session, shell = false, caps } = {}) {
     if (shell) return { state: "shell", canSend: false, canType: false, primary: null, alt: null, note: "This is a shell terminal: type in its terminal." };
     if (!session) return { state: "gone", canSend: false, canType: false, primary: null, alt: null, note: "This session is gone: it is no longer listed. Start or open a session to talk to it." };
@@ -390,11 +396,22 @@
     if (isWorkingStatus(session)) {
       // Nothing takes input while it is still starting, whatever the agent.
       const interjects = !!(caps && caps.interject) && session.status !== "Starting";
+      const queue = { label: "Queue", when: "auto", kind: "queue" };
+      if (interjects && caps.interjectVia === "type" && !caps.blocked) {
+        return {
+          state: "working",
+          canSend: true,
+          canType: true,
+          primary: { label: "Send", when: "now", kind: "interject" },
+          alt: queue,
+          note: "It is working: your message goes in now and it reads it at its next step. Queue holds one until it is idle.",
+        };
+      }
       return {
         state: "working",
         canSend: true,
         canType: true,
-        primary: { label: "Queue", when: "auto", kind: "queue" },
+        primary: queue,
         alt: interjects ? { label: "Interject now", when: "now", kind: "interject" } : null,
         note: interjects ? "Queued prompts go in when it is next idle. Interject sends now." : "Queued prompts go in when it is next idle.",
       };
@@ -566,7 +583,7 @@
 
   /// What the one round button does. While the agent works and the field is
   /// empty it is Stop (once it is `armed`, see `stopArmed`); with text in the
-  /// field it sends in the mode's own way (queues, while the agent works).
+  /// field it sends in the mode's own way.
   /// A question on screen, a session that is gone and an empty field leave it
   /// disabled.
   function primaryAction({ mode, tone, hasText = false, sending = false, caps, locked = false, armed = true }) {
@@ -662,7 +679,7 @@
     agentCaps,
     REFUSALS,
     refusal,
-    interjectTitle,
+    altTitle,
     modelCommand,
     modelRows,
     modelNotice,

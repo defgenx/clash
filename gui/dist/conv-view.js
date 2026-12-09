@@ -811,7 +811,7 @@
       if (mode.alt) {
         ctl.altBtn.textContent = mode.alt.label;
         ctl.altBtn.disabled = !mode.canSend || !hasText || !!ctl.sending;
-        ctl.altBtn.title = interjectTitle(caps);
+        ctl.altBtn.title = altTitle(ctl.mode, caps);
       }
       ctl.keysEl.textContent = keyHints(caps, mode, { canStop: ctl.canStop, empty: !hasText, paletteOpen: !!ctl.pal });
       const note = mode.note;

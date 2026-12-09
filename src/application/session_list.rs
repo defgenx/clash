@@ -928,7 +928,7 @@ fn overlay_daemon_sessions(
 
         if let Some(idx) = matched_by_id {
             let existing = &mut sessions[idx];
-            if !is_status_dominated(existing.status, status, hook_says_idle) {
+            if !holds_against_daemon(existing.status, status, hook_says_idle, info) {
                 existing.status = status;
                 existing.is_running = is_running;
                 existing.background = background_of(status, info);
@@ -957,7 +957,7 @@ fn overlay_daemon_sessions(
 
             if let Some(idx) = matched_by_cwd {
                 let existing = &mut sessions[idx];
-                if !is_status_dominated(existing.status, status, hook_says_idle) {
+                if !holds_against_daemon(existing.status, status, hook_says_idle, info) {
                     existing.status = status;
                     existing.is_running = is_running;
                     existing.background = background_of(status, info);
@@ -1392,6 +1392,21 @@ pub fn is_status_dominated(
     || (matches!(existing, SessionStatus::Stashed) && matches!(new, SessionStatus::Errored))
     // Hook-idle blocks daemon from overriding to any non-idle status
     || (hook_says_idle && !matches!(new, SessionStatus::Stashed))
+}
+
+/// [`is_status_dominated`], except that a hook's `Prompting` gives way once
+/// the daemon sees the agent's input box (`SessionInfo::at_prompt`): a
+/// question refused or dismissed fires no hook, so the status file would say
+/// `prompting` until the next prompt, which nothing could then send.
+fn holds_against_daemon(
+    existing: SessionStatus,
+    new: SessionStatus,
+    hook_says_idle: bool,
+    info: &SessionInfo,
+) -> bool {
+    let answered =
+        existing == SessionStatus::Prompting && new == SessionStatus::Waiting && info.at_prompt;
+    !answered && is_status_dominated(existing, new, hook_says_idle)
 }
 
 /// What still runs behind a session the daemon reports: only a session
@@ -2246,6 +2261,25 @@ mod tests {
         overlay_hook_statuses(&mut sessions, &hooks, &HashMap::new());
         assert_eq!(sessions[0].status, SessionStatus::Prompting);
         assert!(sessions[0].is_running);
+    }
+
+    #[test]
+    fn a_prompting_hook_gives_way_once_the_input_box_is_back() {
+        // A refused or dismissed question fires no hook: the file still says
+        // `prompting` while the agent sits at its prompt.
+        let hook = SessionStatus::Prompting;
+        let waiting = SessionStatus::Waiting;
+        let mut info = make_daemon_info("s1", "/p", "waiting", true);
+        assert!(
+            holds_against_daemon(hook, waiting, false, &info),
+            "a silent screen is no proof the question is gone"
+        );
+        info.at_prompt = true;
+        assert!(!holds_against_daemon(hook, waiting, false, &info));
+        assert!(
+            holds_against_daemon(waiting, SessionStatus::Running, true, &info),
+            "hook-idle still holds"
+        );
     }
 
     #[test]

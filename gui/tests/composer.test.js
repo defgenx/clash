@@ -164,19 +164,25 @@ test("the arrows browse the history only on the first and last line", () => {
 
 const sess = (o = {}) => ({ id: "s", agent: "claude", is_running: true, status: "Waiting", ...o });
 
-test("idle sends, working queues with an interject for Claude Code, asleep resumes", () => {
+test("idle sends, working sends into the turn for Claude Code and queues elsewhere, asleep resumes", () => {
   const idle = c.sendMode({ session: sess(), caps: caps("claude") });
   assert.deepEqual([idle.state, idle.canSend, idle.primary.label, idle.primary.when, idle.alt], ["ready", true, "Send", "auto", null]);
   for (const status of ["Thinking", "Running", "Starting"]) {
     const m = c.sendMode({ session: sess({ status }), caps: caps("claude") });
-    assert.deepEqual([m.state, m.primary.label, m.primary.when], ["working", "Queue", "auto"]);
-    if (status === "Starting") assert.equal(m.alt, null, "nothing takes input while it is starting");
-    else assert.deepEqual([m.alt.label, m.alt.when], ["Interject now", "now"]);
+    if (status === "Starting") {
+      assert.deepEqual([m.state, m.primary.label, m.primary.when, m.alt], ["working", "Queue", "auto", null], "nothing takes input while it is starting");
+    } else {
+      assert.deepEqual([m.state, m.primary.label, m.primary.when], ["working", "Send", "now"], "typed text is taken mid-turn, as in its terminal");
+      assert.deepEqual([m.alt.label, m.alt.when], ["Queue", "auto"]);
+    }
   }
+  const steer = c.sendMode({ session: sess({ status: "Thinking", agent: "hermes" }), caps: caps("hermes") });
+  assert.deepEqual([steer.primary.label, steer.alt.label], ["Queue", "Interject now"], "a command is not plain typing: it stays the other choice");
+  assert.equal(c.sendMode({ session: sess({ status: "Thinking" }), caps: { ...caps("claude"), blocked: "stopped" } }).primary.when, "auto", "nothing is typed into a session with no PTY");
+  assert.match(c.altTitle(c.sendMode({ session: sess({ status: "Thinking" }), caps: caps("claude") }), caps("claude")), /idle/);
   assert.equal(c.sendMode({ session: sess({ status: "Thinking", agent: "omp" }), caps: caps("omp") }).alt, null, "OMP reports no interject");
   assert.equal(c.sendMode({ session: sess({ status: "Thinking", agent: "hermes" }), caps: caps("hermes") }).alt.when, "now", "Hermes interjects through /steer");
-  assert.match(c.interjectTitle(caps("hermes")), /own command/);
-  assert.doesNotMatch(c.interjectTitle(caps("claude")), /own command/);
+  assert.match(c.altTitle(steer, caps("hermes")), /own command/);
   assert.equal(c.sendMode({ session: sess({ status: "Thinking" }) }).alt, null, "until the backend has reported, nothing is offered");
   const asleep = c.sendMode({ session: sess({ is_running: false, status: "idle" }) });
   assert.deepEqual([asleep.state, asleep.primary.label, asleep.canSend], ["asleep", "Resume and send", true]);
@@ -196,8 +202,8 @@ test("a question on screen blocks sending but not typing; a shell or a lost sess
 
 test("the alternate key takes the other mode, and nothing when there is none", () => {
   const working = c.sendMode({ session: sess({ status: "Thinking" }), caps: caps("claude") });
-  assert.equal(c.whenFor(working, false), "auto");
-  assert.equal(c.whenFor(working, true), "now");
+  assert.equal(c.whenFor(working, false), "now");
+  assert.equal(c.whenFor(working, true), "auto");
   assert.equal(c.whenFor(c.sendMode({ session: sess() }), true), null);
 });
 
@@ -389,7 +395,7 @@ test("one round button: Stop while it works and the field is empty, Send otherwi
   assert.deepEqual(c.primaryAction({ mode: working, tone: "working", hasText: false, caps: cl }), { kind: "stop", label: "Stop", disabled: false });
   assert.equal(c.primaryAction({ mode: working, tone: "working", hasText: false, caps: cl, locked: true }).disabled, true, "locked after a press that must not repeat");
   const typed = c.primaryAction({ mode: working, tone: "working", hasText: true, caps: cl });
-  assert.deepEqual([typed.kind, typed.label, typed.disabled], ["send", "Queue", false], "text in the field queues");
+  assert.deepEqual([typed.kind, typed.label, typed.disabled], ["send", "Send", false], "text in the field goes into the turn");
   const idle = c.sendMode({ session: { is_running: true, status: "Waiting" } });
   assert.deepEqual(c.primaryAction({ mode: idle, tone: "waiting", hasText: false }), { kind: "send", label: "Send", disabled: true }, "nothing to send");
   assert.equal(c.primaryAction({ mode: idle, tone: "waiting", hasText: true }).disabled, false);
@@ -435,8 +441,9 @@ test("the send mode follows the reported capability, not the agent's name", () =
 
 test("key hints name only the keys that do something here", () => {
   const working = c.sendMode({ session: sess({ status: "Thinking" }), caps: caps("claude") });
-  assert.match(c.keyHints(caps("claude"), working), /⌥↵ interject/);
-  assert.doesNotMatch(c.keyHints(caps("claude"), c.sendMode({ session: sess(), caps: caps("claude") })), /interject/);
+  assert.match(c.keyHints(caps("claude"), working), /⌥↵ queue/);
+  assert.match(c.keyHints(caps("hermes"), c.sendMode({ session: sess({ status: "Thinking", agent: "hermes" }), caps: caps("hermes") })), /⌥↵ interject/);
+  assert.doesNotMatch(c.keyHints(caps("claude"), c.sendMode({ session: sess(), caps: caps("claude") })), /⌥↵/);
   assert.doesNotMatch(c.keyHints(caps("omp"), c.sendMode({ session: sess({ status: "Thinking", agent: "omp" }), caps: caps("omp") })), /interject/);
   assert.equal(c.keyHints(caps("claude"), c.sendMode({ session: null })), "", "a session that is gone has no keys to teach");
 });

@@ -526,8 +526,10 @@ section of `app.js` wires it (`gui/tests/conversation_smoke.test.js`).
 - **One round button.** It says what ↵ does, as an icon with the words as its
   label (`primaryAction`):
   - idle at its prompt: **Send** (an arrow);
-  - working: **Queue** while the field holds text, and a square **Stop** while
-    it is empty (it sends the agent's interrupt key, `stopTitle`; where a second
+  - working: with text in the field, **Send** where the agent takes typed text
+    mid-turn (Claude Code: the message goes in now, as typing in its terminal
+    does, and the agent reads it at its next step) and **Queue** elsewhere; a
+    square **Stop** while it is empty (it sends the agent's interrupt key, `stopTitle`; where a second
     press would exit the agent, Stop stays disabled for the guard window the
     backend reports). Enter in an
     empty field never stops anything, and right after a send (and while the
@@ -535,9 +537,10 @@ section of `app.js` wires it (`gui/tests/conversation_smoke.test.js`).
     (`stopArmed`), so a second click meant to send cannot interrupt the turn it
     started. With a draft typed, a small **Stop** beside the button keeps the
     interrupt reachable, and Esc in an empty field sends it too (`stopControl`
-    decides all three). **Interject now** (⌥↵; where the agent takes a prompt
-    mid-turn: Claude Code types it, Hermes sends `/steer`) sits beside it while
-    there is text, and sends it into the turn under way;
+    decides all three). The other choice sits beside it while there is text
+    (⌥↵): **Queue** on Claude Code, which holds the message until the session
+    is idle, and **Interject now** on Hermes, which sends it into the turn
+    under way through `/steer` (`sendMode`, `altTitle`);
   - stashed or ended: **Resume and send**, which wakes the session with your
     message;
   - a question on screen: sending is blocked until you answer it.
@@ -581,9 +584,9 @@ section of `app.js` wires it (`gui/tests/conversation_smoke.test.js`).
   descriptor, `AgentConsole` in `application::agent_console`, which the
   composer reads as the backend reports it (the `caps` of every
   `get_session_turns` reply) and never
-  mirrors: whether it takes a prompt while it works and how (*Interject now*, ⌥↵:
-  `interjectVia` is `type` for Claude Code, `command` for Hermes's `/steer`,
-  none for OMP), a
+  mirrors: whether it takes a prompt while it works and how (`interjectVia` is
+  `type` for Claude Code, where ↵ then sends into the turn, `command` for
+  Hermes's `/steer`, behind *Interject now*, none for OMP), a
   key that cycles its mode (Claude Code's **⇧⇥ Mode** button in the toolbar),
   the command that switches its model (`modelSwitch`, the **model chip**, below),
   the command that sets its reasoning effort and the levels it takes

@@ -131,7 +131,7 @@ the inbox or the Sessions tab:
   the turns, the question card with its choices, the composer with the `/`
   menu, Stop, the mode key, the model and effort chips and the queued follow-ups — over
   the Conversation routes below. A message sent while the agent works queues;
-  *Interject now* is offered only with `remote.control`. The switch shows the
+  sending into a turn under way is offered only with `remote.control`. The switch shows the
   terminal instead and back at any time; the phone remembers a switch to the
   terminal (`localStorage`, nothing else), and a wild session, which has a
   terminal only, shows no switch. Not on the phone yet: subagent cards, `@`

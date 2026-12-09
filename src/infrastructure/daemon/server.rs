@@ -188,7 +188,7 @@ async fn handle_client(
                 let infos: Vec<SessionInfo> = map
                     .values()
                     .map(|s| {
-                        let (status, background) = s.status();
+                        let (status, background, at_prompt) = s.status();
                         SessionInfo {
                             session_id: s.session_id.clone(),
                             pid: s.pid,
@@ -199,6 +199,7 @@ async fn handle_client(
                             cwd: s.cwd.clone(),
                             name: s.name.clone(),
                             background,
+                            at_prompt,
                         }
                     })
                     .collect();

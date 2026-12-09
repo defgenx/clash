@@ -542,6 +542,10 @@ pub struct SessionInfo {
     /// Work still going while it waits at its prompt; empty otherwise.
     #[serde(default, skip_serializing_if = "Background::is_empty")]
     pub background: Background,
+    /// The agent's own input box is on screen with no turn running: seen,
+    /// where `status` "waiting" may only be a long silence.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub at_prompt: bool,
 }
 
 #[cfg(test)]
