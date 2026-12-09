@@ -724,6 +724,18 @@ its address in **Public address**.
   idle prompt, as a bracketed paste with control bytes stripped. Only
   `remote.control` (confirmed too) opens the `input` route, which types any
   text, 16 KB at a time, into shells as well.
+- **The Conversation routes are the desktop's commands.** `turns`, `say`,
+  `conv-key`, `commands`, `question` and the queue's list and cancel run the
+  same functions as `get_session_turns` and the `conversation_*` commands
+  (`gui/src-tauri/src/conversation.rs`), through `refuse` first. `say` with
+  `when: auto` is the follow-up queue's rule (an idle prompt, nothing
+  waiting ahead, no question on screen, else it waits), so it needs only
+  `remote.actions`; `when: now` writes into a turn in progress and needs
+  `remote.control`. A message is 16 KB at most and stripped of control bytes
+  (`conversation_input::prepare`), keys are the fixed list, a subagent id
+  that is not plain letters, digits, `-`, `_` and `.` is refused before it
+  reaches a path, and the queue routes show and drop only the named
+  session's own follow-ups.
 - **Bounded.** At most 64 connections at once (one more is closed on
   accept), 10 s to send a request's headers (a client trickling them is
   dropped — `axum::serve` would have waited forever), 64 KB per request body
@@ -755,7 +767,7 @@ its address in **Public address**.
 
 | Route | Auth | Answer |
 |---|---|---|
-| `GET /remote/` (+ `remote.js`, `remote-model.js`, `remote-wf.js`, `attention.js`, `status-info.js`, `wf-decisions.js`, `wf-pipeline.js`, `wf-prs.js`, `keepers.js`, `marked.js`, `purify.js`, `style.css`, `xterm.js`, `xterm.css`, `logo.svg`, `icon.png`, `manifest.webmanifest`) | none | the remote page, the desktop's own assets it uses, and what installs it as an app |
+| `GET /remote/` (+ `remote.js`, `remote-model.js`, `remote-wf.js`, `attention.js`, `status-info.js`, `wf-decisions.js`, `wf-pipeline.js`, `wf-prs.js`, `keepers.js`, `conversation.js`, `composer.js`, `conv-view.js`, `marked.js`, `purify.js`, `style.css`, `xterm.js`, `xterm.css`, `logo.svg`, `icon.png`, `manifest.webmanifest`) | none | the remote page, the desktop's own assets it uses, and what installs it as an app |
 | `POST /api/pair` | none — the code | `{ "code": "424242", "name": "iPhone", "device": "<page id>" }` → `{ token, name, host }`; a wrong code is 403 (`wrong code — N tries left`), no open window 410, a full device list 409 (`remote.max_devices`), a blocked device 429 (the third wrong code in a row included) |
 | `GET /api/appearance` | token | the look the desktop last pushed: `{ theme, light, vars, terminal }` (`{}` before the first) |
 | `GET /api/status` | token | `{ app: "clash", hostname, version, pid, startedAt, now, sessionsRunning, needsYou }` |
@@ -769,6 +781,13 @@ its address in **Public address**.
 | `POST /api/sessions/{id}/keys` | token + actions | `{ "key": "1" }` → 204; an unknown key is 400 |
 | `POST /api/sessions/{id}/fit` | token + actions | `{ "cols": 47, "rows": 34 }` → 204: size the session for the phone (outside 30–300 × 8–200 is 400); `{ "release": true }` gives the desktop its size back |
 | `POST /api/sessions/{id}/followup` | token + actions | `{ "text": "…" }` → `{ queued }` |
+| `GET /api/sessions/{id}/turns` | token + actions | `?count=&stamp=&agent=` → what the desktop's `get_session_turns` answers: `{ turns, total, truncated, stamp, model, caps }`, the transcript flattened into turns (the newest `count`, 30 by default, 300 at most) and `caps`, what the session's agent can do (`blocked` says no message or key can be sent: `foreign` or `stopped`); with `stamp` current, `{ caps }` alone. `agent` reads one of the session's subagents instead; an id that cannot name a transcript, or a count that is not a number, is 400 |
+| `POST /api/sessions/{id}/say` | token + actions (`now`: + control) | `{ "text": "…", "when": "auto" }` → `{ outcome, queued }` as the desktop's composer: `outcome` is `sent` (pasted now), `queued` (waits for an idle prompt) or `started` (a stashed session was started, then queued). `when` is `auto` (default; the follow-up queue's rule, so it never lands in a working session) or `now` (interjects into a working session: needs `remote.control`, else 403). Over 16 KB or an unknown `when` is 400; a refusal is 409 with its text, which leads with `empty:`, `prompting:`, `busy:`, `foreign:`, `stopped:` or `queue-full:` |
+| `POST /api/sessions/{id}/conv-key` | token + actions | `{ "key": "esc", "shown": { question, choices } }` → 204: one named key (the `keys` list) from the Conversation view; a digit is pressed only while the question in `shown` is still the one on screen, any other key but the agent's stop key only while none is. Refusals are 409 (`screen-changed:`, `prompting:`, `stop-again:`, `foreign:`, `stopped:`); an unknown key is 400 |
+| `GET /api/sessions/{id}/commands` | token + actions | `[{ name, description, source }]` (`name` without the slash): the `/` menu of the session's agent (built-ins, skills, custom commands) |
+| `GET /api/sessions/{id}/question` | token + actions | `{ prompt, hash }`: the numbered question on the session's screen now (`null` when none); `foreign:` or `stopped:` is 409 |
+| `GET /api/sessions/{id}/queued` | token + actions | `{ queued: ["…"] }`: the follow-ups waiting for this session, oldest first |
+| `POST /api/sessions/{id}/queued/cancel` | token + actions | `{ "index": 0 }` → `{ queued }`, the count left; a position a delivery has moved is 409 |
 | `POST /api/sessions/{id}/stash` | token + actions | 204 |
 | `POST /api/workflows/{project}/{slug}/decisions/{id}` | token + actions | `{ "answer": "a) …" }` → the item's decisions; empty or over 4000 characters is 400 |
 | `POST /api/workflows/{project}/{slug}/action` | token + actions | one op: `{"op":"launch"}`, `{"op":"approve-plan","launch":true}`, `{"op":"approve-done"}`, `{"op":"request-changes","note":"…","launch":true}`, `{"op":"end-round"}`, `{"op":"check","passes":["diff","drift"],"interactive":false}`, `{"op":"drop-decision","id":"D2"}` → `{}` (`{ session }` when it launched an agent); an unknown op or field is 400, one the stage does not allow is 409 with the reason |

@@ -652,6 +652,76 @@ pub fn state_hash(state: &serde_json::Value) -> String {
     fnv_hex(parts.iter().map(Vec::as_slice))
 }
 
+/// Turns a device may ask for in one read of a conversation.
+pub const MAX_TURNS: usize = 300;
+
+/// Turns read when a device names no count.
+pub const DEFAULT_TURNS: usize = 30;
+
+/// What `GET /api/sessions/{id}/turns` asks for.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TurnsQuery {
+    pub count: usize,
+    /// The stamp of the transcript the device shows: a read that finds it
+    /// current answers nothing but the caps.
+    pub stamp: Option<String>,
+    /// A subagent of the session, read instead of the session itself.
+    pub agent: Option<String>,
+}
+
+/// A subagent id is joined into a file path: letters, digits, `-`, `_` and an
+/// inner `.`, never `..` or a leading dot.
+fn is_agent_id(id: &str) -> bool {
+    !id.is_empty()
+        && id.len() <= 128
+        && !id.starts_with('.')
+        && !id.contains("..")
+        && id
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.'))
+}
+
+/// A transcript stamp is `<len>:<ms>` or a message tally (`m3:120`): short and
+/// plain. Anything else cannot be a stamp this clash made, so it asks for a
+/// full read.
+fn is_stamp(stamp: &str) -> bool {
+    !stamp.is_empty()
+        && stamp.len() <= 64
+        && stamp
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b':' | b'.' | b'-' | b'_'))
+}
+
+/// `?count=&stamp=&agent=` of a turns read. A count past [`MAX_TURNS`] is cut
+/// to it; a count that is not a number, or an agent id that cannot name a
+/// transcript, is refused.
+pub fn turns_query(query: &str) -> Result<TurnsQuery, String> {
+    let mut out = TurnsQuery {
+        count: DEFAULT_TURNS,
+        stamp: None,
+        agent: None,
+    };
+    for pair in query.split('&') {
+        match pair.split_once('=') {
+            Some(("count", v)) => {
+                out.count = v
+                    .parse::<usize>()
+                    .map_err(|_| "count is a number of turns".to_string())?
+                    .clamp(1, MAX_TURNS);
+            }
+            Some(("stamp", v)) if is_stamp(v) => out.stamp = Some(v.to_string()),
+            Some(("agent", v)) if !v.is_empty() => {
+                if !is_agent_id(v) {
+                    return Err("no such subagent".to_string());
+                }
+                out.agent = Some(v.to_string());
+            }
+            _ => {}
+        }
+    }
+    Ok(out)
+}
+
 /// How often a held `/api/state` watch re-reads the caches it serves.
 pub const STATE_WATCH_TICK_MS: u64 = 300;
 
@@ -1338,6 +1408,36 @@ mod tests {
     }
 
     use super::*;
+
+    #[test]
+    fn a_turns_query_is_bounded_and_names_only_plain_ids() {
+        let q = turns_query("").unwrap();
+        assert_eq!((q.count, q.stamp, q.agent), (DEFAULT_TURNS, None, None));
+        assert_eq!(turns_query("count=5").unwrap().count, 5);
+        assert_eq!(turns_query("count=0").unwrap().count, 1);
+        assert_eq!(turns_query("count=99999").unwrap().count, MAX_TURNS);
+        assert!(turns_query("count=many").is_err());
+        assert_eq!(
+            turns_query("stamp=123:456&agent=agent-a1_b2.c").unwrap(),
+            TurnsQuery {
+                count: DEFAULT_TURNS,
+                stamp: Some("123:456".into()),
+                agent: Some("agent-a1_b2.c".into()),
+            }
+        );
+        // Not a stamp this clash made: a full read, not an error.
+        assert_eq!(turns_query("stamp=a/b").unwrap().stamp, None);
+        assert_eq!(
+            turns_query(&format!("stamp={}", "1".repeat(65)))
+                .unwrap()
+                .stamp,
+            None
+        );
+        for agent in ["..", "a..b", ".hidden", "a/b", "a%2fb", "a b"] {
+            assert!(turns_query(&format!("agent={agent}")).is_err(), "{agent}");
+        }
+        assert!(turns_query(&format!("agent={}", "a".repeat(129))).is_err());
+    }
     use crate::domain::workflow::{WorkflowPr, WorkflowStatus};
 
     #[test]

@@ -15,6 +15,7 @@ use axum::http::{header, HeaderMap, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::Router;
+use clash::application::conversation_input as input;
 use clash::application::pair_guard as guard;
 use clash::application::remote as core;
 use clash::application::remote_workflow as wf;
@@ -478,6 +479,9 @@ const DECISIONS_JS: &str = include_str!("../../dist/wf-decisions.js");
 const PIPELINE_JS: &str = include_str!("../../dist/wf-pipeline.js");
 const PRS_JS: &str = include_str!("../../dist/wf-prs.js");
 const KEEPERS_JS: &str = include_str!("../../dist/keepers.js");
+const CONVERSATION_JS: &str = include_str!("../../dist/conversation.js");
+const COMPOSER_JS: &str = include_str!("../../dist/composer.js");
+const CONV_VIEW_JS: &str = include_str!("../../dist/conv-view.js");
 const MARKED_JS: &str = include_str!("../../dist/vendor/marked.js");
 const PURIFY_JS: &str = include_str!("../../dist/vendor/purify.js");
 const REMOTE_WF_JS: &str = include_str!("../../dist/remote-wf.js");
@@ -572,6 +576,20 @@ struct Source {
     teams: std::sync::Arc<dyn Fn() -> Fut<serde_json::Value> + Send + Sync>,
     /// Start preset `id`'s lead, as the desktop's Start team → its session id.
     team_start: Act<core::TeamStart, String>,
+    /// The session's transcript turns and caps (`get_session_turns`).
+    turns: Act<core::TurnsQuery, serde_json::Value>,
+    /// A message from the Conversation composer (`conversation_send`).
+    say: Act<(String, input::When), serde_json::Value>,
+    /// A named key, with the question the card showed (`conversation_key`).
+    conv_key: Act<(String, Option<core::ScreenPrompt>), ()>,
+    /// The `/` menu (`conversation_commands`).
+    commands: Act<(), serde_json::Value>,
+    /// The question on screen (`conversation_screen`).
+    question: Act<(), serde_json::Value>,
+    /// What waits in the session's follow-up queue, oldest first.
+    queued: Act<(), Vec<String>>,
+    /// Drop one queued follow-up by position (`cancel_queued_prompt`).
+    cancel_queued: Act<usize, usize>,
 }
 
 /// What a device may do to a keeper.
@@ -624,7 +642,67 @@ fn gui_source(app: AppHandle) -> Source {
     let for_keeper = app.clone();
     let for_teams = app.clone();
     let for_team_start = app.clone();
+    let for_turns = app.clone();
+    let for_say = app.clone();
+    let for_conv_key = app.clone();
+    let for_commands = app.clone();
+    let for_question = app.clone();
+    let for_queued = app.clone();
+    let for_cancel = app.clone();
     let source = Source {
+        turns: std::sync::Arc::new(move |id, query| {
+            let app = for_turns.clone();
+            Box::pin(async move {
+                let project = crate::displayed_session(&app.state::<GuiState>(), &id)
+                    .map(|(s, _)| s.project)
+                    .unwrap_or_default();
+                let turns =
+                    crate::session_turns(app, project, id, query.agent, query.count, query.stamp)
+                        .await?;
+                serde_json::to_value(turns).map_err(|e| e.to_string())
+            })
+        }),
+        say: std::sync::Arc::new(move |id, (text, when)| {
+            let app = for_say.clone();
+            Box::pin(async move {
+                let sent =
+                    crate::conversation::send(&app.state::<GuiState>(), &id, &text, when).await?;
+                serde_json::to_value(sent).map_err(|e| e.to_string())
+            })
+        }),
+        conv_key: std::sync::Arc::new(move |id, (key, shown)| {
+            let app = for_conv_key.clone();
+            Box::pin(async move {
+                crate::conversation::press(&app.state::<GuiState>(), &id, &key, shown.as_ref())
+                    .await
+            })
+        }),
+        commands: std::sync::Arc::new(move |id, ()| {
+            let app = for_commands.clone();
+            Box::pin(async move {
+                let list = crate::conversation::commands(app, id).await?;
+                serde_json::to_value(list).map_err(|e| e.to_string())
+            })
+        }),
+        question: std::sync::Arc::new(move |id, ()| {
+            let app = for_question.clone();
+            Box::pin(async move {
+                let screen = crate::conversation::screen(&app.state::<GuiState>(), id).await?;
+                serde_json::to_value(screen).map_err(|e| e.to_string())
+            })
+        }),
+        queued: std::sync::Arc::new(move |id, ()| {
+            let app = for_queued.clone();
+            Box::pin(async move {
+                let state = app.state::<GuiState>();
+                let queue = state.prompt_queue.lock().unwrap();
+                Ok(queue.pending(&id).to_vec())
+            })
+        }),
+        cancel_queued: std::sync::Arc::new(move |id, index| {
+            let app = for_cancel.clone();
+            Box::pin(async move { crate::cancel_queued(&app.state::<GuiState>(), &id, index) })
+        }),
         teams: std::sync::Arc::new(move || {
             let app = for_teams.clone();
             Box::pin(async move {
@@ -881,6 +959,9 @@ fn detach_actions(mut s: Source) -> Source {
     s.keys = detached(s.keys);
     s.fit = detached(s.fit);
     s.followup = detached(s.followup);
+    s.say = detached(s.say);
+    s.conv_key = detached(s.conv_key);
+    s.cancel_queued = detached(s.cancel_queued);
     s.stash = detached(s.stash);
     s
 }
@@ -1021,6 +1102,18 @@ fn router(source: Source) -> Router {
         )
         .route("/remote/keepers.js", get(|| async { page(KEEPERS_JS, JS) }))
         .route("/remote/wf-prs.js", get(|| async { page(PRS_JS, JS) }))
+        .route(
+            "/remote/conversation.js",
+            get(|| async { page(CONVERSATION_JS, JS) }),
+        )
+        .route(
+            "/remote/composer.js",
+            get(|| async { page(COMPOSER_JS, JS) }),
+        )
+        .route(
+            "/remote/conv-view.js",
+            get(|| async { page(CONV_VIEW_JS, JS) }),
+        )
         .route("/remote/marked.js", get(|| async { page(MARKED_JS, JS) }))
         .route("/remote/purify.js", get(|| async { page(PURIFY_JS, JS) }))
         .route(
@@ -1059,6 +1152,31 @@ fn router(source: Source) -> Router {
         .route(
             "/api/sessions/{id}/screen",
             get(api_screen).options(preflight),
+        )
+        .route(
+            "/api/sessions/{id}/turns",
+            get(api_turns).options(preflight),
+        )
+        .route("/api/sessions/{id}/say", post(api_say).options(preflight))
+        .route(
+            "/api/sessions/{id}/conv-key",
+            post(api_conv_key).options(preflight),
+        )
+        .route(
+            "/api/sessions/{id}/commands",
+            get(api_commands).options(preflight),
+        )
+        .route(
+            "/api/sessions/{id}/question",
+            get(api_question).options(preflight),
+        )
+        .route(
+            "/api/sessions/{id}/queued",
+            get(api_queued).options(preflight),
+        )
+        .route(
+            "/api/sessions/{id}/queued/cancel",
+            post(api_queued_cancel).options(preflight),
         )
         .route("/api/sessions/{id}/keys", post(api_keys).options(preflight))
         .route("/api/sessions/{id}/fit", post(api_fit).options(preflight))
@@ -1693,6 +1811,179 @@ async fn api_followup(
     match (src.followup)(id, body.text).await {
         Ok(queued) => cors(axum::Json(serde_json::json!({ "queued": queued })).into_response()),
         Err(e) => cors((StatusCode::BAD_REQUEST, e).into_response()),
+    }
+}
+
+/// The answer of a Conversation route: the desktop command's result as it
+/// is, a refusal (`conversation_input::Refusal`) as 409 with its text, any
+/// other failure as 502.
+fn conversation_answer<T: Serialize>(result: Result<T, String>) -> Response {
+    match result {
+        Ok(v) => cors(axum::Json(v).into_response()),
+        Err(e) if input::is_refusal(&e) => cors((StatusCode::CONFLICT, e).into_response()),
+        Err(e) => failed(e),
+    }
+}
+
+/// A session's conversation: its newest turns and what its agent can do
+/// (`get_session_turns`). `?count=&stamp=&agent=`; with the stamp current,
+/// the caps alone.
+async fn api_turns(
+    AxState(src): AxState<Source>,
+    AxPath(id): AxPath<String>,
+    axum::extract::RawQuery(query): axum::extract::RawQuery,
+    headers: HeaderMap,
+) -> Response {
+    if let Some(r) = refuse(&src, &headers, Target::Session(&id)) {
+        return r;
+    }
+    let query = match core::turns_query(query.as_deref().unwrap_or("")) {
+        Ok(q) => q,
+        Err(e) => return cors((StatusCode::BAD_REQUEST, e).into_response()),
+    };
+    conversation_answer((src.turns)(id, query).await)
+}
+
+#[derive(serde::Deserialize)]
+struct SayBody {
+    text: String,
+    /// `auto` (the default): now at an idle prompt, else when it is idle.
+    /// `now`: even while the agent works.
+    #[serde(default = "say_when_auto")]
+    when: String,
+}
+
+fn say_when_auto() -> String {
+    "auto".to_string()
+}
+
+/// Send a message as the desktop's composer does (`conversation_send`).
+/// `auto` needs `remote.actions` like the follow-up queue it rides; `now`
+/// interjects into a working session and needs `remote.control` too.
+async fn api_say(
+    AxState(src): AxState<Source>,
+    AxPath(id): AxPath<String>,
+    headers: HeaderMap,
+    axum::Json(body): axum::Json<SayBody>,
+) -> Response {
+    if let Some(r) = refuse(&src, &headers, Target::Session(&id)) {
+        return r;
+    }
+    let Some(when) = input::When::parse(&body.when) else {
+        return cors((StatusCode::BAD_REQUEST, "when is auto or now").into_response());
+    };
+    if when.needs_control() && !(src.control)() {
+        return cors(
+            (
+                StatusCode::FORBIDDEN,
+                "sending now is off on this clash (Settings → Remote access → Let paired devices type into sessions)",
+            )
+                .into_response(),
+        );
+    }
+    if body.text.len() > core::MAX_INPUT_BYTES {
+        return cors(
+            (
+                StatusCode::BAD_REQUEST,
+                format!(
+                    "too-long: a message from a device is at most {} KB",
+                    core::MAX_INPUT_BYTES / 1024
+                ),
+            )
+                .into_response(),
+        );
+    }
+    conversation_answer((src.say)(id, (body.text, when)).await)
+}
+
+#[derive(serde::Deserialize)]
+struct ConvKeyBody {
+    key: String,
+    /// The question the card showed: a digit answers only that one.
+    #[serde(default)]
+    shown: Option<core::ScreenPrompt>,
+}
+
+/// Press a named key from the Conversation view (`conversation_key`): stop,
+/// the mode key, or an answer to the question on screen.
+async fn api_conv_key(
+    AxState(src): AxState<Source>,
+    AxPath(id): AxPath<String>,
+    headers: HeaderMap,
+    axum::Json(body): axum::Json<ConvKeyBody>,
+) -> Response {
+    if let Some(r) = refuse(&src, &headers, Target::Session(&id)) {
+        return r;
+    }
+    if core::key_bytes(&body.key).is_none() {
+        return cors((StatusCode::BAD_REQUEST, "unknown key").into_response());
+    }
+    match (src.conv_key)(id, (body.key, body.shown)).await {
+        Ok(()) => cors(StatusCode::NO_CONTENT.into_response()),
+        Err(e) => conversation_answer::<()>(Err(e)),
+    }
+}
+
+/// The `/` menu of the session's agent (`conversation_commands`).
+async fn api_commands(
+    AxState(src): AxState<Source>,
+    AxPath(id): AxPath<String>,
+    headers: HeaderMap,
+) -> Response {
+    if let Some(r) = refuse(&src, &headers, Target::Session(&id)) {
+        return r;
+    }
+    conversation_answer((src.commands)(id, ()).await)
+}
+
+/// The numbered question on the session's screen, if any, with the screen's
+/// fingerprint (`conversation_screen`).
+async fn api_question(
+    AxState(src): AxState<Source>,
+    AxPath(id): AxPath<String>,
+    headers: HeaderMap,
+) -> Response {
+    if let Some(r) = refuse(&src, &headers, Target::Session(&id)) {
+        return r;
+    }
+    conversation_answer((src.question)(id, ()).await)
+}
+
+/// The follow-ups waiting for this session, oldest first, and no other
+/// session's.
+async fn api_queued(
+    AxState(src): AxState<Source>,
+    AxPath(id): AxPath<String>,
+    headers: HeaderMap,
+) -> Response {
+    if let Some(r) = refuse(&src, &headers, Target::Session(&id)) {
+        return r;
+    }
+    match (src.queued)(id, ()).await {
+        Ok(queued) => cors(axum::Json(serde_json::json!({ "queued": queued })).into_response()),
+        Err(e) => failed(e),
+    }
+}
+
+#[derive(serde::Deserialize)]
+struct CancelBody {
+    index: usize,
+}
+
+/// Drop one queued follow-up by its position in the list the device showed;
+/// a position a delivery has since moved is 409.
+async fn api_queued_cancel(
+    AxState(src): AxState<Source>,
+    AxPath(id): AxPath<String>,
+    headers: HeaderMap,
+    axum::Json(body): axum::Json<CancelBody>,
+) -> Response {
+    if let Some(r) = refuse(&src, &headers, Target::Session(&id)) {
+        return r;
+    }
+    match (src.cancel_queued)(id, body.index).await {
+        Ok(queued) => cors(axum::Json(serde_json::json!({ "queued": queued })).into_response()),
+        Err(e) => cors((StatusCode::CONFLICT, e).into_response()),
     }
 }
 
@@ -2937,7 +3228,182 @@ mod tests {
                 LOG.lock().unwrap().push(format!("stash {id}"));
                 Box::pin(async { Ok(()) })
             }),
+            turns: Arc::new(|id, q| {
+                Box::pin(async move {
+                    Ok(serde_json::json!({
+                        "session": id, "count": q.count, "stamp": q.stamp, "agent": q.agent,
+                        "caps": { "blocked": null },
+                    }))
+                })
+            }),
+            say: Arc::new(|_, (text, when)| {
+                Box::pin(async move {
+                    match text.as_str() {
+                        "question" => Err("prompting: the session is asking a question".into()),
+                        "daemon" => Err("connection reset".into()),
+                        _ => Ok(serde_json::json!({
+                            "outcome": if when == input::When::Now { "sent" } else { "queued" },
+                            "queued": 0,
+                        })),
+                    }
+                })
+            }),
+            conv_key: Arc::new(|_, (key, shown)| {
+                Box::pin(async move {
+                    match (key.as_str(), shown) {
+                        ("1", None) => Err("screen-changed: not that question".into()),
+                        ("esc", _) => Err("stop-again: wait a moment".into()),
+                        ("tab", _) => Err("lost the daemon".into()),
+                        _ => Ok(()),
+                    }
+                })
+            }),
+            commands: Arc::new(|_, ()| {
+                Box::pin(async { Ok(serde_json::json!([{ "name": "/help" }])) })
+            }),
+            question: Arc::new(|id, ()| {
+                Box::pin(async move {
+                    if id == "s1" {
+                        Ok(serde_json::json!({ "prompt": null, "hash": "ab" }))
+                    } else {
+                        Err("foreign: this session runs outside clash".into())
+                    }
+                })
+            }),
+            queued: Arc::new(|id, ()| {
+                Box::pin(async move { Ok(vec![format!("one for {id}"), "two".to_string()]) })
+            }),
+            cancel_queued: Arc::new(|_, index| {
+                Box::pin(async move {
+                    if index == 0 {
+                        Ok(1)
+                    } else {
+                        Err("that follow-up is no longer queued".into())
+                    }
+                })
+            }),
         }
+    }
+
+    /// The Conversation routes: the token, then `remote.actions`, then a
+    /// listed session; sending into a working session also needs
+    /// `remote.control`; refusals are 409 and bodies are bounded.
+    #[tokio::test]
+    async fn the_conversation_routes_are_gated_and_bounded() {
+        let token = core::encode_token(&[7; core::TOKEN_BYTES]);
+        pair_for_tests(&token);
+        let on = serve(test_actions(true)).await;
+        let off = serve(test_actions(false)).await;
+        let no_control = serve(Source {
+            control: std::sync::Arc::new(|| false),
+            ..test_actions(true)
+        })
+        .await;
+        let routes = [
+            ("GET", "/api/sessions/s1/turns", ""),
+            ("POST", "/api/sessions/s1/say", r#"{"text":"hi"}"#),
+            ("POST", "/api/sessions/s1/conv-key", r#"{"key":"esc"}"#),
+            ("GET", "/api/sessions/s1/commands", ""),
+            ("GET", "/api/sessions/s1/question", ""),
+            ("GET", "/api/sessions/s1/queued", ""),
+            ("POST", "/api/sessions/s1/queued/cancel", r#"{"index":0}"#),
+        ];
+        // The scripts the phone's Conversation view shares with the desktop.
+        for script in ["conversation.js", "composer.js", "conv-view.js"] {
+            let (code, _) = http_get(&on, &format!("/remote/{script}"), "")
+                .await
+                .unwrap();
+            assert_eq!(code, 200, "{script}");
+        }
+        for (method, path, body) in routes {
+            assert_eq!(raw(&on, method, path, "nope", body).await.0, 401, "{path}");
+            assert_eq!(raw(&off, method, path, &token, body).await.0, 403, "{path}");
+            let unlisted = path.replace("/s1/", "/zz/");
+            assert_eq!(
+                raw(&on, method, &unlisted, &token, body).await.0,
+                404,
+                "{unlisted}"
+            );
+        }
+
+        // Turns: the query reaches the read bounded, a bad one is 400.
+        let (code, body) = raw(
+            &on,
+            "GET",
+            "/api/sessions/s1/turns?count=99999&stamp=1:2&agent=agent-a1",
+            &token,
+            "",
+        )
+        .await;
+        assert_eq!(code, 200, "{body}");
+        let v: serde_json::Value = serde_json::from_str(&body).unwrap();
+        assert_eq!(
+            (
+                v["count"].as_u64(),
+                v["stamp"].as_str(),
+                v["agent"].as_str()
+            ),
+            (Some(core::MAX_TURNS as u64), Some("1:2"), Some("agent-a1"))
+        );
+        for bad in ["count=x", "agent=../x", "agent=a%2Fb"] {
+            let path = format!("/api/sessions/s1/turns?{bad}");
+            assert_eq!(raw(&on, "GET", &path, &token, "").await.0, 400, "{bad}");
+        }
+
+        // Say: `auto` needs actions, `now` needs control as well.
+        let say = |base: &str, body: &str| {
+            let (base, body, token) = (base.to_string(), body.to_string(), token.clone());
+            async move { raw(&base, "POST", "/api/sessions/s1/say", &token, &body).await }
+        };
+        let (code, body) = say(&no_control, r#"{"text":"hi"}"#).await;
+        assert_eq!((code, body.contains("queued")), (200, true), "{body}");
+        assert_eq!(
+            say(&no_control, r#"{"text":"hi","when":"now"}"#).await.0,
+            403
+        );
+        let (code, body) = say(&on, r#"{"text":"hi","when":"now"}"#).await;
+        assert_eq!((code, body.contains("sent")), (200, true), "{body}");
+        assert_eq!(say(&on, r#"{"text":"hi","when":"soon"}"#).await.0, 400);
+        let (code, body) = say(&on, r#"{"text":"question"}"#).await;
+        assert_eq!((code, body.starts_with("prompting:")), (409, true));
+        assert_eq!(say(&on, r#"{"text":"daemon"}"#).await.0, 502);
+        let big = format!(r#"{{"text":"{}"}}"#, "x".repeat(core::MAX_INPUT_BYTES + 1));
+        let (code, body) = say(&on, &big).await;
+        assert_eq!((code, body.starts_with("too-long:")), (400, true));
+
+        // Keys: only named ones; a refusal is 409 with its prefix.
+        let key = |body: &'static str| {
+            let (on, token) = (on.clone(), token.clone());
+            async move { raw(&on, "POST", "/api/sessions/s1/conv-key", &token, body).await }
+        };
+        assert_eq!(key(r#"{"key":"rm -rf"}"#).await.0, 400);
+        let (code, body) = key(r#"{"key":"1"}"#).await;
+        assert_eq!((code, body.starts_with("screen-changed:")), (409, true));
+        let shown =
+            r#"{"key":"1","shown":{"question":"Proceed?","choices":[{"key":"1","label":"Yes"}]}}"#;
+        assert_eq!(key(shown).await.0, 204);
+        assert_eq!(key(r#"{"key":"esc"}"#).await.0, 409);
+        assert_eq!(key(r#"{"key":"tab"}"#).await.0, 502);
+
+        // Reads and the queue.
+        let (code, body) = raw(&on, "GET", "/api/sessions/s1/commands", &token, "").await;
+        assert_eq!((code, body.contains("/help")), (200, true));
+        let (code, body) = raw(&on, "GET", "/api/sessions/s1/question", &token, "").await;
+        assert_eq!((code, body.contains("\"hash\"")), (200, true));
+        let (code, body) = raw(&on, "GET", "/api/sessions/s1/queued", &token, "").await;
+        assert_eq!(code, 200);
+        assert_eq!(
+            serde_json::from_str::<serde_json::Value>(&body).unwrap(),
+            serde_json::json!({ "queued": ["one for s1", "two"] })
+        );
+        let cancel = |body: &'static str| {
+            let (on, token) = (on.clone(), token.clone());
+            async move { raw(&on, "POST", "/api/sessions/s1/queued/cancel", &token, body).await }
+        };
+        let (code, body) = cancel(r#"{"index":0}"#).await;
+        assert_eq!((code, body.contains("\"queued\":1")), (200, true));
+        assert_eq!(cancel(r#"{"index":7}"#).await.0, 409);
+        assert_eq!(cancel(r#"{"index":-1}"#).await.0, 422);
     }
 
     /// A keeper's webhook needs no device token but a signature; the keeper
@@ -3727,6 +4193,13 @@ mod tests {
             "async fn api_team_start(",
             "async fn api_input(",
             "async fn api_start(",
+            "async fn api_turns(",
+            "async fn api_say(",
+            "async fn api_conv_key(",
+            "async fn api_commands(",
+            "async fn api_question(",
+            "async fn api_queued(",
+            "async fn api_queued_cancel(",
         ] {
             let body = http.split_once(handler).unwrap().1;
             let first = body.split_once("if let Some(r) = refuse(").map(|(a, _)| a);

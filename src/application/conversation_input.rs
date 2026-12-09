@@ -32,6 +32,13 @@ impl When {
             _ => None,
         }
     }
+
+    /// Whether the message may land while the agent works, which a paired
+    /// device may do only with `remote.control` on: that is typing into a
+    /// turn in progress, where `Auto` only ever waits for an idle session.
+    pub fn needs_control(self) -> bool {
+        self == Self::Now
+    }
 }
 
 /// What to do with a message.
@@ -95,6 +102,19 @@ pub enum Refusal {
 }
 
 impl Refusal {
+    const ALL: [Self; 10] = [
+        Self::Empty,
+        Self::TooLong,
+        Self::Prompting,
+        Self::Busy,
+        Self::Foreign,
+        Self::Stopped,
+        Self::QueueFull,
+        Self::ScreenChanged,
+        Self::StopAgain,
+        Self::Unknown,
+    ];
+
     pub fn message(self) -> String {
         match self {
             Self::Empty => "empty: nothing to send".into(),
@@ -121,6 +141,18 @@ impl Refusal {
             Self::Unknown => "unknown: no such session".into(),
         }
     }
+}
+
+/// Whether `message` is one of [`Refusal::message`]'s: the caller's request
+/// was understood and declined, rather than failing on the way.
+pub fn is_refusal(message: &str) -> bool {
+    Refusal::ALL.iter().any(|r| {
+        let word = r.message();
+        let prefix = word.split_once(':').map_or(word.as_str(), |(p, _)| p);
+        message
+            .strip_prefix(prefix)
+            .is_some_and(|rest| rest.starts_with(':'))
+    })
 }
 
 /// The text as it will be sent: control bytes stripped, trimmed. The one
@@ -259,6 +291,22 @@ pub fn key_plan(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn every_refusal_is_recognised_and_nothing_else_is() {
+        for r in Refusal::ALL {
+            assert!(is_refusal(&r.message()), "{r:?}");
+        }
+        assert!(!is_refusal("daemon: connection reset"));
+        assert!(!is_refusal("emptyish: x"));
+        assert!(!is_refusal("unknown when: soon"));
+    }
+
+    #[test]
+    fn only_interjecting_needs_control() {
+        assert!(When::Now.needs_control());
+        assert!(!When::Auto.needs_control());
+    }
     use crate::application::agent_console::ALL;
     use crate::application::remote::PromptChoice;
     use crate::domain::entities::AgentKind;

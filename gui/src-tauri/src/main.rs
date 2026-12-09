@@ -889,11 +889,16 @@ fn cancel_queued_prompt(
     session_id: String,
     index: usize,
 ) -> Result<usize, String> {
+    cancel_queued(&state, &session_id, index)
+}
+
+/// What `cancel_queued_prompt` does, for the phone's route as well.
+fn cancel_queued(state: &GuiState, session_id: &str, index: usize) -> Result<usize, String> {
     let mut q = state.prompt_queue.lock().unwrap();
-    if !q.remove_at(&session_id, index) {
+    if !q.remove_at(session_id, index) {
         return Err("that follow-up is no longer queued".to_string());
     }
-    Ok(q.count(&session_id))
+    Ok(q.count(session_id))
 }
 
 #[tauri::command]
@@ -2473,6 +2478,18 @@ struct SessionTurns {
 /// session with no transcript file (Hermes) is read from its messages.
 #[tauri::command]
 async fn get_session_turns(
+    app: tauri::AppHandle,
+    project: String,
+    session_id: String,
+    agent_id: Option<String>,
+    count: usize,
+    stamp: Option<String>,
+) -> Result<SessionTurns, String> {
+    session_turns(app, project, session_id, agent_id, count, stamp).await
+}
+
+/// What `get_session_turns` does, for the phone's route as well.
+async fn session_turns(
     app: tauri::AppHandle,
     project: String,
     session_id: String,
