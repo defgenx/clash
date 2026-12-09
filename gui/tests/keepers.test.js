@@ -630,6 +630,51 @@ test("a run reads as what woke it, what it does now or how it ended", () => {
   assert.deepEqual([runDuration(59000), runDuration(125000), runDuration(7500000)], ["59 s", "2 min", "2 h 5 min"]);
 });
 
+test("a run's line ending in a colon carries what it introduces — plain_line in activity.rs", () => {
+  const line = (answer) => k.keeperRunView({ ...finished, answer }, row("Waiting"), calls, NOW).line;
+  assert.equal(line("Triaged **3** new issues:\n- a"), "Triaged 3 new issues: a");
+  assert.equal(line("Found:\n\n- a\n- **b**\n1. c\n- d"), "Found: a; b; c");
+  assert.equal(line("Nothing new:"), "Nothing new:");
+  const rs = fs.readFileSync(path.join(__dirname, "..", "..", "src", "application", "activity.rs"), "utf8");
+  assert.ok(rs.includes('("Found:\\n\\n- a\\n- **b**\\n1. c\\n- d", "Found: a; b; c")'), "the Rust test pins the same case");
+});
+
+test("the overview puts keepers waiting for you first and counts them", () => {
+  const settings = { enabled: true, dailyCalls: 24 };
+  const mk = (id, name, runs, extra = {}) => ({ ...view({ id, name, ...extra }, calls), runs, callsToday: 1 });
+  const rows = [row("Waiting"), { ...row("Thinking"), id: "s2", keeper: "b" }, { ...row("Waiting"), id: "s3", keeper: "c" }];
+  const views = [mk("ci", "Zed", [finished]), mk("b", "Beta", [working]), mk("c", "Alpha", [failed])];
+  const o = k.keepersOverview(views, rows, settings, NOW);
+  assert.deepEqual(o.tiles.map((t) => t.card.name), ["Alpha", "Beta", "Zed"], "failed first, then working, then finished");
+  const fig = Object.fromEntries(o.stats.map((s) => [s.id, [s.value, s.label]]));
+  assert.deepEqual(fig.keepers, ["3", "keepers"]);
+  assert.deepEqual(fig.working, ["1", "working now"]);
+  assert.deepEqual(fig.needs, ["1", "needs you"]);
+  assert.deepEqual(fig.next, ["—", "no wake scheduled"]);
+  assert.deepEqual(fig.calls, ["3", "calls today"]);
+  const timed = { ...mk("t", "Timed", [], { wakes: [{ id: "w1", on: { kind: "daily", at: "09:00" } }] }), nextAt: { w1: NOW + 30 * 60000 } };
+  assert.deepEqual(k.keepersOverview([timed], [], settings, NOW).stats.find((s) => s.id === "next").label, "next wake · Timed");
+});
+
+test("a tile shows three wakes and counts the rest; disabled ones are left out", () => {
+  const card = { wakes: ["a", "b", "c", "d", "e"].map((text, i) => ({ text, kind: i ? "every" : "daily", enabled: i !== 1 })) };
+  const w = k.keeperTileWakes(card);
+  assert.deepEqual(w.chips.map((c) => c.text), ["a", "c", "d"]);
+  assert.equal(w.chips[0].glyph, "⏰");
+  assert.equal(w.more, 1);
+});
+
+test("recent calls run across keepers, newest first, with how each run went", () => {
+  const at = (c, t) => ({ ...c, sentAt: t });
+  const a = { ...view({ id: "a", name: "A" }, [at(calls[1], NOW - 300000)]), runs: [finished] };
+  const b = { ...view({ id: "b", name: "B" }, [at(calls[2], NOW - 2100000), at({ id: "c9", state: "pending", source: "you", text: "later" }, NOW - 1000)]), runs: [failed] };
+  const r = k.keepersRecent([a, b], [], NOW);
+  assert.deepEqual(r.map((x) => [x.name, x.state]), [["B", "pending"], ["A", "finished"], ["B", "failed"]]);
+  assert.equal(r[1].line, "First sweep: 83 open PRs.");
+  assert.equal(r[2].line, failed.error);
+  assert.equal(k.keepersRecent([a, b], [], NOW, 1).length, 1);
+});
+
 test("the sidebar says what a keeper is doing, or how its last run went", () => {
   const settings = { enabled: true, dailyCalls: 24 };
   const line = (runs, r) => k.keeperSidebarLine(withRuns(runs), [r], settings, NOW).sub;

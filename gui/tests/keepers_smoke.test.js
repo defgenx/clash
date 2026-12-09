@@ -215,10 +215,14 @@ test("the overview renders the switch and a tile per keeper", () => {
   const root = stubEl();
   sb.renderKeepersView(root);
   const t = texts(root);
-  assert.ok(t.includes("KEEPERS · 1"));
+  assert.ok(t.includes("Keepers"));
   assert.ok(!t.includes("Something wakes it"), "how keepers work is for the empty page");
   assert.ok(t.includes("CI watcher") && t.includes("call due"));
   assert.ok(t.includes("Auto"), "the tile names its autonomy");
+  assert.ok(t.includes("working now") && t.includes("call today"), "the figures over the tiles");
+  assert.ok(t.includes("mon at 09:00") && t.includes("+3"), "the tile lists three wakes and counts the rest");
+  assert.ok(t.includes("Recent calls"), "the latest calls across keepers");
+  assert.ok(t.some((x) => x.includes(" · you · hi")), "a recent call says where it came from and what it asked");
   assert.ok(t.includes("＋ New keeper…"));
   const before = root.children.length;
   sb.renderKeepersView(root);

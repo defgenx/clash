@@ -6472,9 +6472,9 @@ button.keeper-pill.btn:hover { border-color: var(--accent); color: var(--accent)
 
 /* Overview */
 .keepers-view { display: flex; flex-direction: column; gap: 14px; }
-.keepers-head { display: flex; align-items: center; gap: 10px 12px; flex-wrap: wrap; }
-.keepers-head h4 { margin: 0; }
-.keepers-head .spacer { flex: 1; }
+.keepers-view > .ins-head { margin-bottom: 0; }
+.team-stats.keeper-stats { grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); }
+.team-stat.warn b { color: var(--st-waiting); }
 .keepers-head-facts { font-size: 12px; color: var(--fg-dim); }
 .keeper-pill.on { color: var(--green); border-color: color-mix(in srgb, var(--green) 45%, var(--border)); }
 .keeper-pill.off { color: var(--fg-dim); }
@@ -6523,7 +6523,7 @@ button.keeper-pill.btn:hover { border-color: var(--accent); color: var(--accent)
 .keeper-how-text { display: flex; flex-direction: column; gap: 2px; font-size: 11.5px; color: var(--fg-dim); line-height: 1.45; }
 .keeper-how-text b { color: var(--fg); font-size: 12.5px; }
 .keeper-how-arrow { align-self: center; color: var(--fg-dim); font-size: 16px; }
-.keeper-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 12px; }
+.keeper-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 12px; }
 .keeper-tile {
   display: flex;
   flex-direction: column;
@@ -6563,6 +6563,31 @@ button.keeper-pill.btn:hover { border-color: var(--accent); color: var(--accent)
 .keeper-hero-about { margin: 0; font-size: 13px; line-height: 1.45; color: var(--fg); overflow-wrap: anywhere; }
 .keeper-hero-about-add { align-self: flex-start; padding: 2px 8px; border: 1px dashed color-mix(in srgb, var(--fg-dim) 55%, var(--border)); border-radius: var(--r-sm); background: none; color: var(--fg-dim); font: inherit; font-size: 12px; cursor: pointer; }
 .keeper-hero-about-add:hover { color: var(--fg); border-color: var(--accent); }
+.keeper-recent { display: flex; flex-direction: column; border: 1px solid var(--border); border-radius: var(--r-md); background: var(--bg-sidebar); overflow: hidden; }
+.keeper-recent-head { display: flex; align-items: center; gap: 8px; padding: 10px 14px; border-bottom: 1px solid var(--border); }
+.keeper-recent-head h3 { margin: 0; font-size: 11px; font-weight: 650; letter-spacing: 0.08em; text-transform: uppercase; color: var(--fg-dim); }
+button.keeper-recent-row { display: flex; align-items: flex-start; gap: 10px; width: 100%; padding: 8px 14px; border: 0; border-bottom: 1px solid var(--border); border-radius: 0; background: none; color: var(--fg); font: inherit; font-size: 12.5px; text-align: left; cursor: pointer; }
+button.keeper-recent-row:last-child { border-bottom: 0; }
+button.keeper-recent-row:hover { background: var(--bg-hover); }
+.keeper-recent-glyph { flex: none; width: 14px; text-align: center; color: var(--green); }
+.keeper-recent-row.pending .keeper-recent-glyph,
+.keeper-recent-row.missed .keeper-recent-glyph,
+.keeper-recent-row.skipped .keeper-recent-glyph,
+.keeper-recent-row.stopped .keeper-recent-glyph { color: var(--fg-dim); }
+.keeper-recent-row.working .keeper-recent-glyph { color: var(--blue); }
+.keeper-recent-row.failed .keeper-recent-glyph,
+.keeper-recent-row.failed .keeper-recent-out { color: var(--red); }
+
+.keeper-recent-text { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.keeper-recent-line, .keeper-recent-out { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.keeper-recent-line b { font-weight: 600; }
+.keeper-recent-out { font-size: 11.5px; color: var(--fg-dim); }
+.keeper-recent-when { flex: none; font-size: 11px; color: var(--fg-dim); }
+.keeper-tile-wakes { display: flex; flex-wrap: wrap; gap: 5px; min-width: 0; }
+.keeper-tile-wake { display: inline-flex; align-items: center; gap: 5px; max-width: 100%; font-size: 11px; color: var(--fg-dim); padding: 1px 8px; border: 1px solid var(--border); border-radius: 999px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.keeper-tile-wake > span:last-child { overflow: hidden; text-overflow: ellipsis; }
+.keeper-tile-wake-glyph { flex: none; color: var(--accent); }
+.keeper-tile-wake.more { flex: none; }
 .keeper-tile-about { font-size: 12px; line-height: 1.4; color: var(--fg-dim); display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; }
 .keeper-hero-where { font-family: var(--mono, "SF Mono", Menlo, monospace); font-size: 11px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .keeper-section-head { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; font-size: 11px; letter-spacing: 0.06em; color: var(--fg-dim); margin-bottom: 8px; }
@@ -6867,9 +6892,9 @@ button.keeper-run-chip:hover:not(:disabled) { background: var(--bg-hover); borde
 button.keeper-run-chip:disabled { cursor: default; opacity: 0.6; }
 
 /* A tile's line: what the keeper does now, or how its last run went. */
-.keeper-tile-run { display: flex; align-items: center; gap: 7px; font-size: 12px; min-width: 0; padding: 6px 9px; border-radius: var(--r-sm); background: var(--bg); border: 1px solid var(--border); }
+.keeper-tile-run { display: flex; align-items: flex-start; gap: 7px; font-size: 12px; min-width: 0; padding: 6px 9px; border-radius: var(--r-sm); background: var(--bg); border: 1px solid var(--border); }
 .keeper-tile-run-glyph { flex: none; width: 12px; text-align: center; }
-.keeper-tile-run-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--fg); }
+.keeper-tile-run-text { min-width: 0; overflow: hidden; overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; color: var(--fg); line-height: 1.4; }
 .keeper-tile-run.working { border-color: color-mix(in srgb, var(--blue) 40%, var(--border)); }
 .keeper-tile-run.working .keeper-tile-run-glyph { color: var(--blue); animation: teams-spin 1.6s linear infinite; }
 .keeper-tile-run.finished .keeper-tile-run-glyph { color: var(--green); }
@@ -7598,6 +7623,7 @@ button.teams-state-where:focus-visible { outline: 2px solid var(--accent); outli
 .team-preset-head { display: flex; align-items: center; gap: 8px; }
 .team-preset-head h4 { margin: 0; flex: 1 1 auto; min-width: 0; font-size: 14px; font-weight: 650; color: var(--fg); letter-spacing: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .team-preset-about { margin: 0; font-size: 12px; line-height: 1.5; color: var(--fg-dim); display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.team-preset-about.empty { font-style: italic; opacity: 0.75; }
 .team-preset-facts { margin: 0; font-size: 11px; color: var(--fg-dim); }
 .team-preset-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: auto; padding-top: 2px; }
 .team-preset-actions .spacer { flex: 1; }

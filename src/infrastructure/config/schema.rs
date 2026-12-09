@@ -197,6 +197,16 @@ const THEMES: &[&str] = &[
     "one-dark",
     "github-light",
     "aubergine",
+    "ember",
+    "forest",
+    "deep-sea",
+    "midnight",
+    "dusk",
+    "high-contrast-dark",
+    "paper",
+    "mint",
+    "daybreak",
+    "high-contrast-light",
 ];
 
 /// The current config schema version. Bumped whenever a key moves or changes

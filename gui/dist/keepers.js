@@ -266,12 +266,19 @@
 
   const firstLine = (t) => String(t || "").trim().split("\n")[0].trim();
   /// An answer's first line as plain words: no emphasis, heading or list
-  /// marks — `plain_line` in application/activity.rs.
-  const plainLine = (t) =>
-    firstLine(t)
+  /// marks; a line ending in ":" carries the first three lines it
+  /// introduces — `plain_line` in application/activity.rs.
+  const plainWords = (l) =>
+    l
+      .trim()
       .replace(/^(#+|[-*+]|\d+\.)\s+/, "")
-      .replace(/(\*\*|__)(.+?)\1/g, "$2")
+      .replace(/\*\*|__/g, "")
       .trim();
+  const plainLine = (t) => {
+    const lines = String(t || "").trim().split("\n").map(plainWords).filter(Boolean);
+    const head = lines[0] || "";
+    return head.endsWith(":") && lines.length > 1 ? `${head} ${lines.slice(1, 4).join("; ")}` : head;
+  };
 
   /// What to try after a failure, in a line.
   function runFailHint(error) {
@@ -995,6 +1002,69 @@
     return m ? inWords(m.at, now) : "";
   }
 
+  /// The All keepers page: the tiles, the ones that need you first, and the
+  /// figures over them.
+  const OVERVIEW_RANK = { blocked: 0, failed: 1, working: 2, waking: 2, due: 2, finished: 3, idle: 3, stopped: 4, asleep: 4, paused: 5, off: 5 };
+  function keepersOverview(views, sessions, settings, now) {
+    const tiles = (views || []).map((v) => ({ v, card: keeperCard(v, sessions, settings, now) }));
+    const asks = (c) => c.state.id === "blocked" || c.state.id === "failed" || c.needs.length > 0;
+    const rank = (c) => (asks(c) ? Math.min(1, OVERVIEW_RANK[c.state.id] ?? 1) : (OVERVIEW_RANK[c.state.id] ?? 3));
+    tiles.sort((a, b) => rank(a.card) - rank(b.card) || a.card.name.localeCompare(b.card.name));
+    const cards = tiles.map((t) => t.card);
+    const working = cards.filter((c) => c.state.id === "working" || c.state.id === "waking").length;
+    const needing = cards.filter(asks).length;
+    const paused = cards.filter((c) => c.paused).length;
+    let soonest = null;
+    for (const { v } of tiles) {
+      const m = timelineMarks(v, now, 24 * 8)[0];
+      if (m && (!soonest || m.at < soonest.at)) soonest = { at: m.at, name: v.keeper.name };
+    }
+    const calls = (views || []).reduce((n, v) => n + (v.callsToday || 0), 0);
+    const n = cards.length;
+    const stats = [
+      { id: "keepers", value: String(n), label: `keeper${n === 1 ? "" : "s"}${paused ? ` · ${paused} paused` : ""}` },
+      { id: "working", value: String(working), label: "working now", cls: working ? "working" : "" },
+      { id: "needs", value: String(needing), label: needing === 1 ? "needs you" : "need you", cls: needing ? "warn" : "" },
+      soonest
+        ? { id: "next", value: inWords(soonest.at, now), label: `next wake · ${soonest.name}` }
+        : { id: "next", value: "—", label: "no wake scheduled" },
+      { id: "calls", value: String(calls), label: `call${calls === 1 ? "" : "s"} today` },
+    ];
+    return { tiles, stats };
+  }
+
+  /// The latest calls across every keeper, newest first, each with how its
+  /// run went (or the call's own state, before a run).
+  function keepersRecent(views, sessions, now, max = 8) {
+    const out = [];
+    for (const v of views || []) {
+      const row = keeperRow(sessions, v.keeper.id);
+      for (const c of v.calls || []) {
+        const o = (v.outcomes || []).find((x) => x.callId === c.id) || null;
+        const run = (v.runs || []).find((r) => r.callId === c.id);
+        const rv = run ? keeperRunView(run, row, v.calls, now, o) : null;
+        const call = callLine(c, now);
+        out.push({
+          keeper: v.keeper.id,
+          name: v.keeper.name,
+          at: c.sentAt || c.at || 0,
+          ...call,
+          state: rv ? rv.status : call.state,
+          glyph: rv ? rv.glyph : call.glyph,
+          line: withoutNeeds(rv ? rv.line : o ? o.line : ""),
+        });
+      }
+    }
+    return out.sort((a, b) => b.at - a.at).slice(0, max);
+  }
+
+  /// A tile's wakes, as chips: the enabled ones, at most `max`, and how
+  /// many more there are.
+  function keeperTileWakes(card, max = 3) {
+    const on = card.wakes.filter((w) => w.enabled && w.text);
+    return { chips: on.slice(0, max).map((w) => ({ glyph: KIND_GLYPH[w.kind] || "◎", text: w.text })), more: Math.max(0, on.length - max) };
+  }
+
   const KIND_GLYPH = { daily: "⏰", every: "↻", signal: "◎", hook: "⚡", github: "⌥", "github-notifications": "✉", tracker: "▣", slack: "#", webhook: "⇲" };
 
   /// The keeper's wiring: what wakes it, and where its work goes.
@@ -1546,6 +1616,9 @@
     keeperRunView,
     keeperRow,
     keeperCard,
+    keepersOverview,
+    keepersRecent,
+    keeperTileWakes,
     callLine,
     wakeDraft,
     wakeFromDraft,

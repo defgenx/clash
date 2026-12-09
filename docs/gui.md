@@ -618,7 +618,9 @@ its second line what it is doing right now, what its last run did (`reviewed
 wait for you; the badge counts keepers, or
 those waiting for you when any are, and a right-click offers call, open session, pause, edit and
 remove. **＋** makes a keeper (*Assisted*: say what you want and an agent designs it with you; *Manual*: an empty editor; or a preset); **⊞** opens the
-overview, a tile per keeper. The on/off switch, the daily call limit and the
+overview: figures (working, waiting for you, next wake, calls today), a tile
+per keeper with those waiting for you first, and the latest calls across all
+of them. The on/off switch, the daily call limit and the
 idle sleep are in *Settings → Keepers*, which the overview's **Settings…**
 (**Turn on…** while keepers are off) opens.
 
@@ -870,7 +872,7 @@ what it does, and every terminal setting applies live.
 | Group | Page | Settings |
 |---|---|---|
 | **clash** | **General** | how links open · check for updates in the background · terminal for the TUI launcher · setup checklist · guided tours (window, workflow item) |
-| | **Appearance** | theme (13 palettes, below) · sidebar layout (Classic / Rail / Tabbed / Dock / Split / Topbar, [above](#layouts)) · stack views in both sidebars (Rail) · workflow item view (Workbench / Tabs, see [Reading an item](workflows-guide.md#reading-an-item)) |
+| | **Appearance** | theme (23 palettes, below) · sidebar layout (Classic / Rail / Tabbed / Dock / Split / Topbar, [above](#layouts)) · stack views in both sidebars (Rail) · workflow item view (Workbench / Tabs, see [Reading an item](workflows-guide.md#reading-an-item)) |
 | | **Terminal** | text: font family (searchable picker), size, weight, bold weight, line height, letter spacing · cursor: style, unfocused style, bar width, blink · colours: minimum contrast, bold in bright colours · scrolling: scrollback, speed, smooth scroll · mouse and keyboard: copy on select, right-click selects word, ⌥ sends Esc (Meta), notice on bell |
 | | **Folders** | default session directory · workspace · scratches · workflow items |
 | | **Notifications** | desktop notifications · attention count in the window title · announce decisions in a channel |
@@ -908,12 +910,18 @@ TUI can't apply them. Everything else lives in the shared
 
 | Dark | Light |
 |---|---|
-| clash dark *(default)* · Tokyo Night · Catppuccin Mocha · Nord · Dracula · One Dark · Gruvbox Dark · Solarized Dark · Aubergine | clash light · Catppuccin Latte · Solarized Light · GitHub Light |
+| clash dark *(default)* · Tokyo Night · Catppuccin Mocha · Nord · Dracula · One Dark · Gruvbox Dark · Solarized Dark · Aubergine · Dusk · Ember · Forest · Deep Sea · Midnight · High Contrast Dark | clash light · Catppuccin Latte · Solarized Light · GitHub Light · Paper · Mint · Daybreak · High Contrast Light |
 
-**Aubergine** is a gradient theme: the sidebars, the workspace rail and the tab
-bar fade from deep purple to plum, and every filled accent (primary buttons,
-the selected row, the active tab's underline, chips) fades from yellow to
-orange. Terminals and documents stay flat, so they stay readable. An `.html`
+The two **High Contrast** themes use pure black or white with strong borders,
+for bright rooms, projectors and low vision. In every theme a waiting session
+is the theme's own terminal yellow, so it never shares a colour with a thinking
+one.
+
+**Aubergine**, **Dusk** and **Daybreak** are gradient themes. In Aubergine the
+sidebars, the workspace rail and the tab bar fade from deep purple to plum, and
+every filled accent (primary buttons, the selected row, the active tab's
+underline, chips) fades from yellow to orange; Dusk fades indigo to wine with a
+coral-to-pink accent, Daybreak peach to lavender with an orange-to-rose one. Terminals and documents stay flat, so they stay readable. An `.html`
 export in that theme carries the same gradients on its top bar and its
 selected buttons. A theme opts in with a `gradient: { chrome, accent }` pair of
 colour stops in `THEMES` (`gui/dist/app.js`); `themeGradients` turns it into the

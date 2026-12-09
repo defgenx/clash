@@ -947,10 +947,22 @@ fn short(path: &str, roots: &Roots) -> String {
 }
 
 /// An answer's first line as plain words: no emphasis, heading or list
-/// marks — `plainLine` in `gui/dist/keepers.js`.
+/// marks; a line ending in `:` carries the first three lines it introduces —
+/// `plainLine` in `gui/dist/keepers.js`.
 pub fn plain_line(s: &str) -> String {
-    let line = first_line(s);
-    let mut rest = line.as_str();
+    let mut lines = s.trim().lines().map(plain_words).filter(|l| !l.is_empty());
+    let head = lines.next().unwrap_or_default();
+    if head.ends_with(':') {
+        let items: Vec<String> = lines.take(3).collect();
+        if !items.is_empty() {
+            return format!("{head} {}", items.join("; "));
+        }
+    }
+    head
+}
+
+fn plain_words(line: &str) -> String {
+    let mut rest = line.trim();
     for mark in ["#", "-", "*", "+"] {
         if let Some(r) = rest.strip_prefix(mark) {
             let r = r.trim_start_matches('#');
@@ -1286,7 +1298,9 @@ mod tests {
     #[test]
     fn an_answer_reads_as_plain_words_in_one_line() {
         for (md, want) in [
-            ("Triaged **3** new issues:\n- a", "Triaged 3 new issues:"),
+            ("Triaged **3** new issues:\n- a", "Triaged 3 new issues: a"),
+            ("Found:\n\n- a\n- **b**\n1. c\n- d", "Found: a; b; c"),
+            ("Nothing new:", "Nothing new:"),
             ("## Done\nmore", "Done"),
             ("- one item", "one item"),
             ("2. second", "second"),

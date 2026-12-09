@@ -3638,6 +3638,214 @@ const THEMES = {
     selection: "#5a3a63",
     ansi: ["#2c2230", "#e01e5a", "#2bac76", "#ecb22e", "#36c5f0", "#c38bd9", "#5fd4c8", "#d9cfdc"],
   },
+  ember: {
+    label: "Ember",
+    dark: true,
+    ui: {
+      bg: "#171311",
+      "bg-sidebar": "#1e1916",
+      "bg-hover": "#2a231f",
+      "bg-active": "#352c27",
+      "bg-raised": "#221c19",
+      border: "#332a25",
+      fg: "#e6dcd3",
+      "fg-dim": "#8f8178",
+      accent: "#f07b3f",
+      green: "#8cc265",
+      red: "#e5534b",
+      blue: "#6ea8d8",
+      purple: "#c58fd1",
+    },
+    selection: "#4a3a31",
+    ansi: ["#2e2622", "#e5534b", "#8cc265", "#e7b75a", "#6ea8d8", "#c58fd1", "#6cc4b3", "#e6dcd3"],
+  },
+  forest: {
+    label: "Forest",
+    dark: true,
+    ui: {
+      bg: "#121714",
+      "bg-sidebar": "#18201b",
+      "bg-hover": "#212b25",
+      "bg-active": "#2a362f",
+      "bg-raised": "#1c2520",
+      border: "#2a352e",
+      fg: "#d5e0d6",
+      "fg-dim": "#7d8f82",
+      accent: "#a5d36b",
+      green: "#5fbf7f",
+      red: "#e06a5f",
+      blue: "#6aa9d9",
+      purple: "#b693d6",
+    },
+    selection: "#34443a",
+    ansi: ["#26302a", "#e06a5f", "#5fbf7f", "#d8c26a", "#6aa9d9", "#b693d6", "#5ec2b5", "#d5e0d6"],
+  },
+  "deep-sea": {
+    label: "Deep Sea",
+    dark: true,
+    ui: {
+      bg: "#0d1619",
+      "bg-sidebar": "#111d21",
+      "bg-hover": "#182a30",
+      "bg-active": "#1f363d",
+      "bg-raised": "#14232a",
+      border: "#1f3339",
+      fg: "#cfe3e6",
+      "fg-dim": "#6f8f96",
+      accent: "#3cc8d0",
+      green: "#5cc98c",
+      red: "#ef6b73",
+      blue: "#5aa6f0",
+      purple: "#a68cf0",
+    },
+    selection: "#25444c",
+    ansi: ["#1a2c32", "#ef6b73", "#5cc98c", "#e3c36b", "#5aa6f0", "#a68cf0", "#3cc8d0", "#cfe3e6"],
+  },
+  midnight: {
+    label: "Midnight",
+    dark: true,
+    ui: {
+      bg: "#0b0c14",
+      "bg-sidebar": "#10121c",
+      "bg-hover": "#191c2b",
+      "bg-active": "#222639",
+      "bg-raised": "#141725",
+      border: "#1f2233",
+      fg: "#dcdff0",
+      "fg-dim": "#737998",
+      accent: "#9d7cff",
+      green: "#5fd08a",
+      red: "#ff6b81",
+      blue: "#5ea4ff",
+      purple: "#d17cff",
+    },
+    selection: "#2c3150",
+    ansi: ["#1c1f30", "#ff6b81", "#5fd08a", "#f0c76a", "#5ea4ff", "#d17cff", "#58d3d8", "#dcdff0"],
+  },
+  dusk: {
+    label: "Dusk",
+    dark: true,
+    ui: {
+      bg: "#17131c",
+      "bg-sidebar": "#2a1838",
+      "bg-hover": "#36234a",
+      "bg-active": "#432c5a",
+      "bg-raised": "#211a29",
+      border: "#362a44",
+      fg: "#ece6f2",
+      "fg-dim": "#a596b6",
+      accent: "#ff8a65",
+      green: "#4cc38a",
+      red: "#ff5c7a",
+      blue: "#6cb6ff",
+      purple: "#c792ea",
+    },
+    gradient: { chrome: ["#2d1b4e", "#4a1d3f"], accent: ["#ff9a5a", "#ff5c8a"] },
+    selection: "#4b3560",
+    ansi: ["#2a2233", "#ff5c7a", "#4cc38a", "#ffc46b", "#6cb6ff", "#c792ea", "#5fd1c9", "#ddd3e6"],
+  },
+  "high-contrast-dark": {
+    label: "High Contrast Dark",
+    dark: true,
+    ui: {
+      bg: "#000000",
+      "bg-sidebar": "#0a0a0a",
+      "bg-hover": "#1c1c1c",
+      "bg-active": "#2a2a2a",
+      "bg-raised": "#111111",
+      border: "#5a5a5a",
+      fg: "#ffffff",
+      "fg-dim": "#bdbdbd",
+      accent: "#ffd60a",
+      green: "#3ddc84",
+      red: "#ff5c5c",
+      blue: "#66b3ff",
+      purple: "#d699ff",
+    },
+    selection: "#444444",
+    ansi: ["#3a3a3a", "#ff5c5c", "#3ddc84", "#ffd60a", "#66b3ff", "#d699ff", "#4de0e0", "#ffffff"],
+  },
+  paper: {
+    label: "Paper",
+    dark: false,
+    ui: {
+      bg: "#faf7f0",
+      "bg-sidebar": "#f2ede2",
+      "bg-hover": "#e8e1d3",
+      "bg-active": "#ddd4c2",
+      "bg-raised": "#fffdf8",
+      border: "#ddd4c4",
+      fg: "#2a2622",
+      "fg-dim": "#75695c",
+      accent: "#2f5fa8",
+      green: "#2d7a3e",
+      red: "#b8322a",
+      blue: "#2f5fa8",
+      purple: "#7646b8",
+    },
+    ansi: ["#3a342d", "#b8322a", "#2d7a3e", "#8f6a12", "#2f5fa8", "#7646b8", "#1f7a7a", "#e8e1d3"],
+  },
+  mint: {
+    label: "Mint",
+    dark: false,
+    ui: {
+      bg: "#f6fbf8",
+      "bg-sidebar": "#ecf5ef",
+      "bg-hover": "#dfece4",
+      "bg-active": "#d1e3d8",
+      "bg-raised": "#ffffff",
+      border: "#d3e3d9",
+      fg: "#1f2a24",
+      "fg-dim": "#5f7468",
+      accent: "#0f8a6a",
+      green: "#1f8a3f",
+      red: "#c4372f",
+      blue: "#2368c4",
+      purple: "#7a46c0",
+    },
+    ansi: ["#2a3530", "#c4372f", "#1f8a3f", "#8c6d0f", "#2368c4", "#7a46c0", "#0f7f86", "#dfece4"],
+  },
+  daybreak: {
+    label: "Daybreak",
+    dark: false,
+    ui: {
+      bg: "#fdf8f6",
+      "bg-sidebar": "#f7ece8",
+      "bg-hover": "#f0e0da",
+      "bg-active": "#e8d2ca",
+      "bg-raised": "#ffffff",
+      border: "#e7d6cf",
+      fg: "#2b2230",
+      "fg-dim": "#7a6a76",
+      accent: "#e0603f",
+      green: "#23854a",
+      red: "#c62f45",
+      blue: "#2a6fd1",
+      purple: "#8a45c9",
+    },
+    gradient: { chrome: ["#fbeee6", "#efe4f6"], accent: ["#f08a3c", "#e0457b"] },
+    ansi: ["#3b3040", "#c62f45", "#23854a", "#a0700f", "#2a6fd1", "#8a45c9", "#16808a", "#f0e0da"],
+  },
+  "high-contrast-light": {
+    label: "High Contrast Light",
+    dark: false,
+    ui: {
+      bg: "#ffffff",
+      "bg-sidebar": "#f5f5f5",
+      "bg-hover": "#e6e6e6",
+      "bg-active": "#d6d6d6",
+      "bg-raised": "#ffffff",
+      border: "#6e6e6e",
+      fg: "#000000",
+      "fg-dim": "#3d3d3d",
+      accent: "#0047b3",
+      green: "#006b2e",
+      red: "#b00020",
+      blue: "#0047b3",
+      purple: "#6a1b9a",
+    },
+    ansi: ["#000000", "#b00020", "#006b2e", "#7a5600", "#0047b3", "#6a1b9a", "#00616b", "#5a5a5a"],
+  },
 };
 
 /// The gradient custom properties of a theme. A theme without `gradient`
@@ -3715,7 +3923,9 @@ function applyTheme(id) {
   const derived = {
     "st-running": u.green,
     "st-thinking": u.blue,
-    "st-waiting": u.accent,
+    // Waiting is yellow, as in the TUI: the theme's own ANSI yellow, so a blue
+    // accent doesn't make it read as thinking.
+    "st-waiting": t.ansi ? t.ansi[3] : u.accent,
     "st-starting": u.purple,
     "st-prompting": u.red,
     "st-idle": u["fg-dim"],
@@ -8766,8 +8976,8 @@ function keeperStartTeamSelect(form) {
   return sel;
 }
 
-/// ⊞ All keepers: the switch, the shared limits, how keepers work, and a
-/// tile per keeper.
+/// ⊞ All keepers: the switch, the shared limits, the figures, and a tile per
+/// keeper — the ones that need you first.
 function renderKeepersView(el) {
   const views = state.keeperViews;
   const settings = state.keeperSettings;
@@ -8776,7 +8986,7 @@ function renderKeepersView(el) {
     return;
   }
   const now = Date.now();
-  const tiles = views.map((v) => ({ v, card: keeperCard(v, state.sessions, settings, now) }));
+  const { tiles, stats } = keepersOverview(views, state.sessions, settings, now);
   const sig = JSON.stringify([views, settings, tiles.map((t) => t.card.state.id), Math.floor(now / 60000)]);
   if (el._keeperSig === sig || keeperEditing(el)) return;
   el._keeperSig = sig;
@@ -8784,27 +8994,29 @@ function renderKeepersView(el) {
   el.classList.add("keepers-view");
   el.innerHTML = "";
 
-  const head = keeperEl("div", "keepers-head");
-  head.appendChild(keeperEl("h4", "", `KEEPERS${views.length ? ` · ${views.length}` : ""}`));
-  head.appendChild(keeperEl("span", `keeper-pill ${settings.enabled ? "on" : "off"}`, settings.enabled ? "On" : "Off"));
-  head.appendChild(
+  const head = keeperEl("div", "ins-head");
+  const top = keeperEl("div", "ins-head-top");
+  top.appendChild(keeperEl("h2", "", "Keepers"));
+  top.appendChild(keeperEl("span", `keeper-pill ${settings.enabled ? "on" : "off"}`, settings.enabled ? "On" : "Off"));
+  top.appendChild(
     keeperEl(
       "span",
       "keepers-head-facts",
       settings.enabled
-        ? `${settings.dailyCalls ? `${settings.dailyCalls} calls a day` : "no daily call limit"} · ${keeperSleepWords(settings)}`
+        ? `${settings.dailyCalls ? `${settings.dailyCalls} calls a day each` : "no daily call limit"} · ${keeperSleepWords(settings)}`
         : "Nothing is woken or delivered."
     )
   );
-  head.appendChild(keeperEl("span", "spacer"));
+  top.appendChild(keeperEl("span", "spacer"));
   const prefs = keeperEl("button", "act-btn", settings.enabled ? "Settings…" : "Turn on…");
   prefs.type = "button";
   prefs.title = "On or off, calls a day and when an idle keeper sleeps";
   prefs.onclick = () => openSettings("keepers.enabled");
-  head.appendChild(prefs);
+  top.appendChild(prefs);
   const add = keeperEl("button", "primary", "＋ New keeper…");
   add.onclick = () => newKeeperFlow();
-  head.appendChild(add);
+  top.appendChild(add);
+  head.appendChild(top);
   el.appendChild(head);
 
   if (!views.length) {
@@ -8814,10 +9026,42 @@ function renderKeepersView(el) {
       "<p>A keeper is a session with a job: a charter that says what it is for, and a notebook it keeps between calls. " +
       "clash wakes it, hands it the reason, and stashes it again once it is idle, so a sleeping keeper costs nothing.</p>";
     el.appendChild(empty);
+    el.scrollTop = scroll;
+    return;
   }
+  const figures = keeperEl("div", "team-stats keeper-stats");
+  for (const st of stats) {
+    const f = keeperEl("div", `team-stat${st.cls ? ` ${st.cls}` : ""}`);
+    f.append(keeperEl("b", "", st.value), keeperEl("span", "", st.label));
+    f.title = st.label;
+    figures.appendChild(f);
+  }
+  el.appendChild(figures);
   const grid = keeperEl("div", "keeper-grid");
   for (const { v, card } of tiles) grid.appendChild(keeperTile(v, card, settings, now));
   el.appendChild(grid);
+  const recent = keepersRecent(views, state.sessions, now);
+  if (recent.length) {
+    const box = keeperEl("section", "keeper-recent");
+    const h = keeperEl("div", "keeper-recent-head");
+    h.append(keeperEl("h3", "", "Recent calls"), keeperEl("span", "teams-section-count", "all keepers"));
+    box.appendChild(h);
+    for (const r of recent) {
+      const row = keeperEl("button", `keeper-recent-row ${r.state}`);
+      row.type = "button";
+      row.title = r.title;
+      row.onclick = () => openKeeperTab(r.keeper);
+      row.appendChild(keeperEl("span", "keeper-recent-glyph", r.glyph));
+      const text = keeperEl("span", "keeper-recent-text");
+      const first = keeperEl("span", "keeper-recent-line");
+      first.append(keeperEl("b", "", r.name), keeperEl("span", "", ` · ${r.text}`));
+      text.appendChild(first);
+      if (r.line) text.appendChild(keeperEl("span", "keeper-recent-out", r.line));
+      row.append(text, keeperEl("span", "keeper-recent-when", r.when));
+      box.appendChild(row);
+    }
+    el.appendChild(box);
+  }
   el.scrollTop = scroll;
 }
 
@@ -8881,6 +9125,18 @@ function keeperTile(view, card, settings, now) {
     txt.title = r.status === "working" ? `${r.line} (${r.when})` : `${r.label} ${r.when}\n${r.line}`;
     doing.appendChild(txt);
     tile.appendChild(doing);
+  }
+  const wakes = keeperTileWakes(card);
+  if (wakes.chips.length) {
+    const row = keeperEl("div", "keeper-tile-wakes");
+    for (const w of wakes.chips) {
+      const chip = keeperEl("span", "keeper-tile-wake");
+      chip.append(keeperEl("span", "keeper-tile-wake-glyph", w.glyph), keeperEl("span", "", w.text));
+      chip.title = w.text;
+      row.appendChild(chip);
+    }
+    if (wakes.more) row.appendChild(keeperEl("span", "keeper-tile-wake more", `+${wakes.more}`));
+    tile.appendChild(row);
   }
   const level = KEEPER_AUTONOMY.find((a) => a.id === autonomyOf(view.keeper));
   const facts = keeperEl("div", "keeper-tile-facts");
@@ -12557,7 +12813,7 @@ function teamPresetCard(r) {
   const head = keeperEl("div", "team-preset-head");
   head.append(keeperEl("h4", "", p.name || p.id), keeperEl("span", `team-state ${r.tone}`, r.label));
   card.appendChild(head);
-  card.appendChild(keeperEl("p", "team-preset-about", p.about || "No description."));
+  card.appendChild(keeperEl("p", `team-preset-about${p.about ? "" : " empty"}`, p.about || "No description yet — Edit… to say what it is for."));
   card.appendChild(teamRoleChips(p.roles));
   const facts = [teamPresetSummary(p)];
   const prompts = (p.prompts || []).length;

@@ -121,11 +121,16 @@ you (blocked on a prompt) when there are any. The sessions a keeper started
 are listed under it, each saying in its tooltip what it was started for. **＋** makes a
 keeper; **⊞** opens the overview.
 
-**The overview** holds the on/off switch, the daily call limit and the sleep
-delay (presets, not free numbers) and a tile per keeper (a short *how it
-works* strip stands in until there is one): state, what it is for, what it is doing now or what its last run did, next wake,
-autonomy, today's calls against its limit, and **n need you** when results
-wait for you (a click opens the keeper on them).
+**The overview** says whether keepers are on, the daily call limit and the
+sleep rule (**Settings…** changes them), then five figures — keepers, working
+now, waiting for you (blocked on a prompt, failed, or with results that need
+you), the next wake and calls today — and a tile per keeper, those waiting for
+you first (a short *how it works* strip stands in until there is one): state,
+what it is for, what it is doing now or what its last run did, its wakes, next
+wake, autonomy, today's calls against its limit, and **n need you** when
+results wait for you (a click opens the keeper on them). Under the tiles,
+**Recent calls** lists the latest calls across every keeper with how each run
+went; a row opens its keeper.
 
 **A keeper's page** (click its row or tile) is the hero and three tabs. The
 tab you pick stays picked from one keeper to the next; **n need you** and a
