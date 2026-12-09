@@ -57,6 +57,12 @@ struct GuiState {
     missing_streaks: Mutex<HashMap<String, u8>>,
     /// Last seen status per session — attention-transition detection.
     prev_statuses: Mutex<HashMap<String, clash::domain::entities::SessionStatus>>,
+    /// When clash last wrote input into each session, whoever wrote it
+    /// (composer, drain, keeper, phone). Readiness treats a status sampled
+    /// before a write as stale (`prompt_queue::fresh_statuses`).
+    input_log: Mutex<clash::application::prompt_queue::InputLog>,
+    /// When `prev_statuses` was last sampled (ms).
+    sampled_at: std::sync::atomic::AtomicI64,
     /// The statuses `previous` held before its last replacement: what
     /// `is_ready` compares a displayed row against outside a refresh. Written
     /// under the `previous` lock, in the same step that replaces it.
@@ -341,12 +347,19 @@ async fn list_sessions(
     {
         let mut control = state.control.lock().await;
         let due = {
-            let prev = state.prev_statuses.lock().unwrap();
+            let prev = fresh_prev_statuses(&state);
             let mut q = state.prompt_queue.lock().unwrap();
             q.take_due(|id| prev.get(id).copied(), &sessions)
         };
         if !due.is_empty() {
             delivered_now.extend(due.iter().map(|d| d.session_id.clone()));
+            {
+                let at = clash::infrastructure::clock::now_ms();
+                let mut log = state.input_log.lock().unwrap();
+                for d in &due {
+                    log.stamp(&d.session_id, at);
+                }
+            }
             ensure_connected(&mut control).await;
             let sent =
                 clash::infrastructure::session_ops::deliver_follow_ups(&mut control, due).await;
@@ -372,7 +385,7 @@ async fn list_sessions(
     // Keepers: signals, schedules and their calls' delivery, against the
     // statuses of the previous cycle (overwritten just below).
     {
-        let prev = state.prev_statuses.lock().unwrap().clone();
+        let prev = fresh_prev_statuses(&state);
         keepers::tick(&app, &state, &sessions, &prev, &delivered_now).await;
     }
     insights::tick(&app);
@@ -408,6 +421,15 @@ async fn list_sessions(
             }
         }
         *prev_statuses = sessions.iter().map(|s| (s.id.clone(), s.status)).collect();
+        state.sampled_at.store(
+            clash::infrastructure::clock::now_ms(),
+            std::sync::atomic::Ordering::Relaxed,
+        );
+        state
+            .input_log
+            .lock()
+            .unwrap()
+            .retain(|id| sessions.iter().any(|s| s.id == id));
     }
     state.sessions_at.store(
         clash::infrastructure::clock::now_ms(),
@@ -600,6 +622,22 @@ pub(crate) async fn start_in_daemon(
     Ok(true)
 }
 
+/// The previous refresh's statuses, without the sessions clash wrote input
+/// into since (`prompt_queue::fresh_statuses`): what the queue's drain and a
+/// keeper's call read their readiness from, so neither delivers into a
+/// session a composer message just started a turn in.
+fn fresh_prev_statuses(
+    state: &GuiState,
+) -> HashMap<String, clash::domain::entities::SessionStatus> {
+    let prev = state.prev_statuses.lock().unwrap();
+    let log = state.input_log.lock().unwrap();
+    clash::application::prompt_queue::fresh_statuses(
+        &prev,
+        &log,
+        state.sampled_at.load(std::sync::atomic::Ordering::Relaxed),
+    )
+}
+
 /// The row the GUI lists under `id`, with the status it had before the last
 /// refresh. Both come from one hold of the list's lock.
 pub(crate) fn displayed_session(
@@ -640,12 +678,13 @@ pub(crate) async fn write_session_input(
     bytes: &[u8],
 ) -> Result<(), String> {
     let mut control = state.control.lock().await;
-    write_input(&mut control, session_id, bytes).await
+    write_input(state, &mut control, session_id, bytes).await
 }
 
 /// `write_session_input` on a control connection the caller already holds,
 /// for a write that must follow a read made under the same hold.
 pub(crate) async fn write_input(
+    state: &GuiState,
     control: &mut DaemonClient,
     session_id: &str,
     bytes: &[u8],
@@ -654,7 +693,13 @@ pub(crate) async fn write_input(
     control
         .send_input(session_id, bytes)
         .await
-        .map_err(|e| e.to_string())
+        .map_err(|e| e.to_string())?;
+    state
+        .input_log
+        .lock()
+        .unwrap()
+        .stamp(session_id, clash::infrastructure::clock::now_ms());
+    Ok(())
 }
 
 /// How often a held screen watch re-reads the session's screen: what a
@@ -2403,17 +2448,18 @@ fn session_roots(state: &GuiState, session_id: &str) -> (String, String) {
 }
 
 /// A session's transcript with what the Conversation view decides its
-/// controls with (`conversation_caps`), so the first paint has both. `caps` is
-/// `null` for a session the list does not hold.
+/// controls with (`conversation::caps_of`), so the first paint has both.
+/// `caps` is `null` for a session the list does not hold; a read whose stamp is
+/// current carries `caps` alone (`blocked` moves with no transcript write).
 #[derive(serde::Serialize)]
 struct SessionTurns {
     #[serde(flatten)]
-    transcript: clash::domain::activity::Transcript,
+    transcript: Option<clash::domain::activity::Transcript>,
     caps: Option<conversation::SessionCaps>,
 }
 
 /// The newest `count` turns of a session's conversation, or of one of its
-/// subagents (`agent_id`); `null` when its `stamp` is still `stamp`. A
+/// subagents (`agent_id`); only `caps` when its `stamp` is still `stamp`. A
 /// session with no transcript file (Hermes) is read from its messages.
 #[tauri::command]
 async fn get_session_turns(
@@ -2423,7 +2469,7 @@ async fn get_session_turns(
     agent_id: Option<String>,
     count: usize,
     stamp: Option<String>,
-) -> Result<Option<SessionTurns>, String> {
+) -> Result<SessionTurns, String> {
     use clash::application::activity::{self as rules, Roots};
     use clash::domain::ports::DataRepository;
     use clash::infrastructure::activity as io;
@@ -2488,10 +2534,10 @@ async fn get_session_turns(
         }))
     })
     .await?;
-    Ok(turns.map(|transcript| SessionTurns {
-        transcript,
+    Ok(SessionTurns {
+        transcript: turns,
         caps: conversation::caps_of(&handle.state::<GuiState>(), &id),
-    }))
+    })
 }
 
 /// A session's subagents, each as a card: what it was asked, how it stands,
@@ -3743,6 +3789,8 @@ fn main() {
         missing_streaks: Mutex::new(HashMap::new()),
         prev_statuses: Mutex::new(HashMap::new()),
         earlier_statuses: Mutex::new(HashMap::new()),
+        input_log: Mutex::new(Default::default()),
+        sampled_at: std::sync::atomic::AtomicI64::new(0),
         last_stops: Mutex::new(HashMap::new()),
         control: tokio::sync::Mutex::new(DaemonClient::new(DaemonClient::instance_socket_path())),
         stashed: std::sync::atomic::AtomicBool::new(false),
@@ -3945,7 +3993,6 @@ fn main() {
             conversation::conversation_screen,
             conversation::conversation_key,
             conversation::conversation_commands,
-            conversation::conversation_caps,
             list_queued_prompts,
             cancel_queued_prompt,
             resize_session,

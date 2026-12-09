@@ -40,9 +40,17 @@ impl KeeperHost for GuiHost<'_> {
         if self.state.prompt_queue.lock().unwrap().count(sid) > 0 {
             return Ok(false);
         }
-        crate::write_input(&mut control, sid, bytes)
+        crate::write_input(self.state, &mut control, sid, bytes)
             .await
             .map(|()| true)
+    }
+
+    fn inputs(&self) -> HashMap<String, i64> {
+        self.state.input_log.lock().unwrap().all()
+    }
+
+    fn note_input(&mut self, sid: &str, at: i64) {
+        self.state.input_log.lock().unwrap().stamp(sid, at);
     }
 
     async fn start(

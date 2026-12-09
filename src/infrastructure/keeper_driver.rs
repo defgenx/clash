@@ -52,6 +52,11 @@ pub trait KeeperHost {
     /// step, so a call never overtakes an older follow-up and a message the
     /// frontend sends meanwhile never lands in the middle of it.
     async fn deliver_call(&mut self, sid: &str, bytes: &[u8]) -> Result<bool, String>;
+    /// When clash last wrote input into each session, by whoever wrote it
+    /// (`prompt_queue::InputLog`): the clock `settled_since` restarts on.
+    fn inputs(&self) -> HashMap<String, i64>;
+    /// Record that clash wrote input into `sid` at `at`.
+    fn note_input(&mut self, sid: &str, at: i64);
     /// Start session `sid` in the daemon.
     async fn start(
         &mut self,
@@ -331,7 +336,8 @@ pub struct KeeperDriver {
     /// Session → since when its screen reads it at its prompt (the sleep
     /// rule's word for an agent without a readable transcript).
     screen_idle: HashMap<String, i64>,
-    /// Session → when this engine last sent it input.
+    /// Session → when clash last sent it input (the host's record, read at
+    /// the start of each tick).
     last_input: HashMap<String, i64>,
     /// Sessions kept up by a background job, already logged.
     held: HashSet<String>,
@@ -397,8 +403,9 @@ impl KeeperDriver {
         let mut dirty = false;
         self.maybe_poll(cfg, &keepers, now);
         for sid in delivered_now {
-            self.last_input.insert(sid.clone(), now);
+            host.note_input(sid, now);
         }
+        self.last_input = host.inputs();
 
         if let Some(prev) = prev {
             let events = rules::session_signals(&prev, sessions);
@@ -451,6 +458,7 @@ impl KeeperDriver {
                             // A follow-up ahead of it (`Ok(false)`): the call waits.
                             match host.deliver_call(&row.id, &bytes).await {
                                 Ok(true) => {
+                                    host.note_input(&row.id, now);
                                     self.last_input.insert(row.id.clone(), now);
                                     settle(&root, &k.id, &call.id, CallState::Sent, "");
                                     dirty = true;
@@ -2271,6 +2279,10 @@ mod tests {
         async fn deliver_call(&mut self, _sid: &str, _bytes: &[u8]) -> Result<bool, String> {
             Ok(true)
         }
+        fn inputs(&self) -> HashMap<String, i64> {
+            HashMap::new()
+        }
+        fn note_input(&mut self, _sid: &str, _at: i64) {}
         async fn start(
             &mut self,
             sid: &str,

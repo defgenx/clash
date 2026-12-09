@@ -62,7 +62,7 @@ impl Interjection {
 }
 
 /// What the frontend may offer for a session of one agent
-/// (`conversation_caps`).
+/// (`caps` on `get_session_turns`).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Capabilities {

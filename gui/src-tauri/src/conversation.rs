@@ -87,7 +87,13 @@ pub(crate) async fn conversation_send(
                 Some(text)
             }
             .ok_or_else(|| Refusal::Busy.message())?;
-            crate::write_input(&mut control, &session_id, &prompt_queue::pty_paste(&body)).await?;
+            crate::write_input(
+                &state,
+                &mut control,
+                &session_id,
+                &prompt_queue::pty_paste(&body),
+            )
+            .await?;
             queued
         }
         Plan::Queue | Plan::Start => {
@@ -165,7 +171,7 @@ pub(crate) async fn conversation_key(
         .map(|at| now.saturating_sub(*at));
     input::key_plan(&session, &key, live.as_ref(), shown.as_ref(), since_stop)
         .map_err(|r| r.message())?;
-    crate::write_input(&mut control, &session_id, bytes).await?;
+    crate::write_input(&state, &mut control, &session_id, bytes).await?;
     if !input::reads_screen(&session, &key) {
         state.last_stops.lock().unwrap().insert(session_id, now);
     }
@@ -194,19 +200,6 @@ pub(crate) fn caps_of(state: &GuiState, session_id: &str) -> Option<SessionCaps>
             Err(_) => Some("foreign"),
         },
     })
-}
-
-/// What the session's agent can do (`application::agent_console`): whether and
-/// how input is taken mid-turn, the key that stops a turn and its guard
-/// window, the key that cycles its mode and the sources its `/` menu holds,
-/// plus whether the session can be written to now. The same object rides
-/// `get_session_turns` as `caps`.
-#[tauri::command]
-pub(crate) fn conversation_caps(
-    state: State<'_, GuiState>,
-    session_id: String,
-) -> Result<SessionCaps, String> {
-    caps_of(&state, &session_id).ok_or_else(|| Refusal::Unknown.message())
 }
 
 /// The slash commands a session's agent understands: its built-ins, its
@@ -347,5 +340,41 @@ mod tests {
             assert!(v.get(field).is_some(), "{field}");
         }
         assert_eq!(v["interjectVia"], "command");
+    }
+    /// One record of clash's own input: every write stamps it, and the drain
+    /// and the keepers read their readiness from statuses that predate no
+    /// write (a composer paste followed by a keeper tick delivers nothing
+    /// until the session has been idle for two newer samples).
+    #[test]
+    fn every_write_is_stamped_and_readiness_reads_the_stamp() {
+        let main = include_str!("main.rs");
+        let write = &main[main.find("pub(crate) async fn write_input(").unwrap()..];
+        let write = &write[..write.find("\n}\n").unwrap()];
+        assert!(write.contains("input_log") && write.contains(".stamp("));
+        let list = &main[main.find("async fn list_sessions(").unwrap()..];
+        let list = &list[..list.find("Ok(sessions)").unwrap()];
+        assert!(list.contains("take_due(|id| prev.get(id).copied()"));
+        assert_eq!(
+            list.matches("fresh_prev_statuses(&state)").count(),
+            2,
+            "the drain and the keepers' tick both read the fresh statuses"
+        );
+        assert!(!list.contains("prev_statuses.lock().unwrap().clone()"));
+    }
+    /// A read whose stamp is current still answers, with the caps alone.
+    #[test]
+    fn a_current_stamp_answers_with_the_caps_alone() {
+        let v = serde_json::to_value(crate::SessionTurns {
+            transcript: None,
+            caps: None,
+        })
+        .unwrap();
+        assert_eq!(v, serde_json::json!({ "caps": null }));
+        let v = serde_json::to_value(crate::SessionTurns {
+            transcript: Some(Default::default()),
+            caps: None,
+        })
+        .unwrap();
+        assert!(v.get("turns").is_some() && v.get("stamp").is_some());
     }
 }
