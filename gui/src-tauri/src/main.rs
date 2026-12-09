@@ -290,6 +290,9 @@ async fn list_sessions(
     state: State<'_, GuiState>,
 ) -> Result<Vec<Session>, String> {
     let _one_at_a_time = state.sessions_gate.lock().await;
+    // When this cycle's statuses are gathered: a write after it is not in
+    // them (`fresh_statuses`), so it is what the history is stamped with.
+    let sampled_at = clash::infrastructure::clock::now_ms();
     // The disk half reads hundreds of transcripts, status and name files; on
     // an async worker it would stall the in-process daemon's PTY traffic.
     let gather = app.clone();
@@ -421,10 +424,9 @@ async fn list_sessions(
             }
         }
         *prev_statuses = sessions.iter().map(|s| (s.id.clone(), s.status)).collect();
-        state.sampled_at.store(
-            clash::infrastructure::clock::now_ms(),
-            std::sync::atomic::Ordering::Relaxed,
-        );
+        state
+            .sampled_at
+            .store(sampled_at, std::sync::atomic::Ordering::Relaxed);
         state
             .input_log
             .lock()

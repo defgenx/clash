@@ -198,8 +198,11 @@ pub struct InputLog {
 }
 
 impl InputLog {
+    /// Keeps the newest stamp: a writer that stamps with an earlier clock
+    /// never moves the record back.
     pub fn stamp(&mut self, session_id: &str, at: i64) {
-        self.at.insert(session_id.to_string(), at);
+        let slot = self.at.entry(session_id.to_string()).or_insert(at);
+        *slot = (*slot).max(at);
     }
 
     /// Every stamp, by session id.
@@ -444,6 +447,9 @@ mod tests {
         let other: std::collections::HashMap<String, SessionStatus> =
             [("t".to_string(), SessionStatus::Waiting)].into();
         assert_eq!(fresh_statuses(&other, &log, 100).len(), 1);
+        // An older stamp never moves the record back.
+        log.stamp("s", 50);
+        assert_eq!(log.all()["s"], 100);
         log.retain(|id| id != "s");
         assert!(log.all().is_empty());
     }

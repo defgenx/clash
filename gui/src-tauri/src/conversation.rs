@@ -360,6 +360,11 @@ mod tests {
             "the drain and the keepers' tick both read the fresh statuses"
         );
         assert!(!list.contains("prev_statuses.lock().unwrap().clone()"));
+        // The sample time is taken before anything is gathered or written.
+        let at = list.find("let sampled_at = ").unwrap();
+        assert!(at < list.find("spawn_blocking").unwrap());
+        assert!(at < list.find("take_due(").unwrap());
+        assert!(list.contains(".store(sampled_at"));
     }
     /// A read whose stamp is current still answers, with the caps alone.
     #[test]
@@ -386,13 +391,21 @@ mod tests {
         let mut sites = 0;
         for (at, _) in code.match_indices(".send_input(") {
             sites += 1;
-            let start = code[..at]
-                .rfind("\nasync fn ")
-                .or(code[..at].rfind("\npub(crate) async fn "))
+            // The function around the call: from its header (any
+            // visibility) to its closing brace, and nothing else.
+            let start = ["\nasync fn ", "\npub(crate) async fn ", "\nfn "]
+                .iter()
+                .filter_map(|h| code[..at].rfind(h))
+                .max()
                 .unwrap();
             let end = code[at..].find("\n}\n").unwrap() + at;
+            let span = &code[start + 1..end];
             assert!(
-                code[start..end].contains("input_log"),
+                !span.contains("\nasync fn ") && !span.contains("\npub(crate) async fn "),
+                "the span of the send_input at byte {at} crosses into another function"
+            );
+            assert!(
+                span.contains(".stamp("),
                 "a send_input at byte {at} does not stamp the input record"
             );
         }
