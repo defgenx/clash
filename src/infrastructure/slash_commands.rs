@@ -4,6 +4,7 @@
 use std::io::Read;
 use std::path::{Path, PathBuf};
 
+use crate::application::agent_console::console;
 use crate::application::slash_commands::{builtins, merge, parse_command_file, SlashCommand};
 use crate::domain::entities::AgentKind;
 use crate::infrastructure::skill_catalog;
@@ -23,6 +24,7 @@ pub fn for_session(
     skills: Option<&Path>,
     cwd: &str,
 ) -> Vec<SlashCommand> {
+    let console = console(kind);
     let skill_entries = skills
         .map(|folder| skill_catalog::agent_skills(kind, folder, claude_dir))
         .unwrap_or_default()
@@ -37,16 +39,12 @@ pub fn for_session(
             },
         })
         .collect();
-    let mut commands = Vec::new();
-    if kind == AgentKind::Claude {
-        commands.extend(commands_in(&claude_dir.join("commands"), None, "command"));
-        if !cwd.is_empty() {
-            commands.extend(commands_in(
-                &Path::new(cwd).join(".claude").join("commands"),
-                None,
-                "command",
-            ));
-        }
+    let mut commands: Vec<SlashCommand> = console
+        .command_folders(claude_dir, cwd)
+        .iter()
+        .flat_map(|folder| commands_in(folder, None, "command"))
+        .collect();
+    if console.plugins() {
         let file = |n: &str| std::fs::read_to_string(claude_dir.join(n)).unwrap_or_default();
         for (plugin, root) in skill_catalog::enabled_plugin_roots(
             &file("plugins/installed_plugins.json"),
@@ -55,7 +53,7 @@ pub fn for_session(
             commands.extend(commands_in(&root.join("commands"), Some(&plugin), "plugin"));
         }
     }
-    merge(builtins(kind), commands, skill_entries)
+    merge(builtins(console), commands, skill_entries)
 }
 
 /// The commands under one folder; with `plugin`, named `plugin:<name>`.

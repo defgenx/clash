@@ -6,8 +6,9 @@
 //! rules themselves are `prompt_queue`'s: a prompt never answers a question on
 //! screen, and a queued one waits for an idle session.
 
+use crate::application::agent_console::console;
 use crate::application::prompt_queue;
-use crate::domain::entities::{AgentKind, Session, SessionSource, SessionStatus};
+use crate::domain::entities::{Session, SessionSource, SessionStatus};
 
 /// The longest message the composer sends: a paste, not a file.
 pub const MAX_TEXT_BYTES: usize = 64 * 1024;
@@ -115,7 +116,7 @@ pub fn decide(session: &Session, queued: usize, when: When) -> Result<Plan, Refu
         SessionStatus::Waiting if queued > 0 && when == When::Auto => Ok(Plan::Queue),
         SessionStatus::Waiting => Ok(Plan::Paste),
         SessionStatus::Running | SessionStatus::Thinking if when == When::Now => {
-            if session.agent == AgentKind::Claude {
+            if console(session.agent).interjects() {
                 Ok(Plan::Paste)
             } else {
                 Err(Refusal::Busy)
@@ -129,6 +130,7 @@ pub fn decide(session: &Session, queued: usize, when: When) -> Result<Plan, Refu
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::domain::entities::AgentKind;
 
     fn session(status: SessionStatus, agent: AgentKind) -> Session {
         Session {

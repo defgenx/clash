@@ -4,6 +4,7 @@
 //! writes through the daemon's control connection, so none needs a terminal
 //! attached. What a message does is `application::conversation_input`.
 
+use clash::application::agent_console::{console, Capabilities};
 use clash::application::conversation_input::{self as input, Plan};
 use clash::application::prompt_queue;
 use clash::application::remote::{key_bytes, screen_prompt, ScreenPrompt};
@@ -101,6 +102,19 @@ pub(crate) async fn conversation_key(
 ) -> Result<(), String> {
     let bytes = key_bytes(&key).ok_or_else(|| format!("unknown key: {key}"))?;
     crate::write_session_input(&state, &session_id, bytes).await
+}
+
+/// What the session's agent can do (`application::agent_console`): whether
+/// typed input is taken mid-turn, the key that stops a turn, the key that
+/// cycles its mode and the sources its `/` menu holds. The frontend drives its
+/// controls from this.
+#[tauri::command]
+pub(crate) fn conversation_caps(
+    state: State<'_, GuiState>,
+    session_id: String,
+) -> Result<Capabilities, String> {
+    let (session, _) = listed(&state, &session_id)?;
+    Ok(console(session.agent).capabilities())
 }
 
 /// The slash commands a session's agent understands: its built-ins, its

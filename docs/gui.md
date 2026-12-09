@@ -539,9 +539,9 @@ inside the text cannot end the paste.
   cycles Claude Code's mode. Nothing else can be sent as a key.
 - **`conversation_commands(sessionId)`** lists the slash commands the session's
   agent understands, as `{ name, description, source }` (`builtin`, `skill`,
-  `plugin` or `command`): the agent's built-ins (`application::slash_commands`,
-  a fixed list per CLI), then its custom commands, then its skills
-  (`skill_catalog`). Custom commands exist for Claude Code only: the `.md`
+  `plugin` or `command`): the agent's built-ins (from its console, below),
+  then its custom commands, then its skills (`skill_catalog`). Custom commands
+  exist for Claude Code only: the `.md`
   files under `~/.claude/commands/`, `<session folder>/.claude/commands/` and
   each enabled plugin's `commands/` folder; a subfolder is a namespace
   (`frontend/test.md` is `frontend:test`, a plugin's is `plugin:name`), and the
@@ -549,6 +549,27 @@ inside the text cannot end the paste.
   Built-ins are listed only where the CLI's own registry or documentation
   names them, so a command a newer release adds can be missing from the menu
   while still working when typed.
+
+- **`conversation_caps(sessionId)`** answers what the session's agent can do:
+  `{ label, interject, mode: { key, label, title } | null, stopKey,
+  commandSources }`. The composer drives its controls from it.
+
+What differs between the CLIs is one interface, `application::agent_console`'s
+`AgentConsole`, with one implementation per agent kind (`console(kind)` is the
+only place a kind is matched). The send decision, the `/` menu and the
+capabilities all ask it, so a capability one CLI lacks is the trait's default:
+
+| | Claude Code | OMP | Hermes |
+|---|---|---|---|
+| Input while working (`interject`) | yes | no | no |
+| Stop key (`stopKey`) | `esc` | `esc` | `ctrl-c` |
+| Mode key | `shift-tab` (mode) | `shift-tab` (thinking level) | none |
+| Custom command files, plugins | yes | no | no |
+
+Hermes' classic CLI interrupts on Ctrl+C, which first clears a typed draft and
+exits on a second press within two seconds, so press it once. The transcript
+answer of `get_session_turns` carries `model`, the newest assistant message's
+`message.model` (Claude Code and OMP; `null` for Hermes).
 
 The attached terminal is unchanged: typing there is `send_input`, and the
 composer needs no `attached` entry.

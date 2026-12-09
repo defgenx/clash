@@ -1,15 +1,15 @@
 //! The slash commands an agent CLI understands, for the Conversation
 //! composer's `/` menu (`docs/gui.md` → *Conversation and subagents*).
 //!
-//! Built-ins are a fixed list per CLI, kept to the commands each CLI's own
-//! registry or documentation names. Skills and custom commands are read from
-//! disk by `infrastructure::slash_commands`; this module parses and orders.
+//! Built-ins come from the agent's console (`application::agent_console`).
+//! Skills and custom commands are read from disk by
+//! `infrastructure::slash_commands`; this module parses and orders.
 
 use std::path::Path;
 
 use serde::Serialize;
 
-use crate::domain::entities::AgentKind;
+use crate::application::agent_console::AgentConsole;
 
 /// One command the menu offers.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -29,186 +29,14 @@ fn builtin(name: &str, description: &str) -> SlashCommand {
     }
 }
 
-/// The built-in commands of `kind`.
-pub fn builtins(kind: AgentKind) -> Vec<SlashCommand> {
-    let list: &[(&str, &str)] = match kind {
-        AgentKind::Claude => CLAUDE,
-        AgentKind::Omp => OMP,
-        AgentKind::Hermes => HERMES,
-    };
-    list.iter().map(|(n, d)| builtin(n, d)).collect()
+/// The built-in commands of one agent.
+pub fn builtins(console: &dyn AgentConsole) -> Vec<SlashCommand> {
+    console
+        .builtins()
+        .iter()
+        .map(|(n, d)| builtin(n, d))
+        .collect()
 }
-
-/// Claude Code's built-ins and bundled skills, from its commands reference.
-const CLAUDE: &[(&str, &str)] = &[
-    ("add-dir", "Add a working directory for file access"),
-    ("advisor", "Enable or disable the advisor tool"),
-    ("agents", "Manage subagents"),
-    (
-        "batch",
-        "Orchestrate a large change across the codebase in parallel",
-    ),
-    ("branch", "Branch the conversation at this point"),
-    (
-        "btw",
-        "Ask a side question without adding to the conversation",
-    ),
-    ("cd", "Move the session to another working directory"),
-    ("clear", "Start a new conversation with empty context"),
-    ("code-review", "Review the current diff or a pull request"),
-    ("compact", "Summarize the conversation to free context"),
-    ("config", "Open the settings"),
-    ("context", "Show how the context window is used"),
-    ("copy", "Copy the last response to the clipboard"),
-    ("cost", "Show session cost and usage"),
-    ("debug", "Enable debug logging and troubleshoot issues"),
-    ("diff", "Review the changes in the working tree"),
-    ("doctor", "Run a setup checkup"),
-    ("effort", "Set the effort level"),
-    ("exit", "Exit the CLI"),
-    ("export", "Export the conversation as plain text"),
-    ("fast", "Toggle fast mode"),
-    ("focus", "Toggle the focus view"),
-    ("goal", "Keep working across turns until a condition is met"),
-    ("help", "Show help and the available commands"),
-    ("hooks", "View hook configurations"),
-    ("ide", "Manage IDE integrations"),
-    ("init", "Initialize the project with a CLAUDE.md"),
-    ("login", "Sign in to your Anthropic account"),
-    ("logout", "Sign out of your Anthropic account"),
-    (
-        "loop",
-        "Run a prompt repeatedly while the session stays open",
-    ),
-    ("mcp", "Manage MCP server connections"),
-    ("memory", "Edit CLAUDE.md files and auto memory"),
-    ("model", "Switch the model"),
-    ("output-style", "List or switch output styles"),
-    ("permissions", "Manage tool permission rules"),
-    ("plan", "Enter plan mode"),
-    ("plugin", "Manage plugins"),
-    ("recap", "Summarize the current session in one line"),
-    ("reload-plugins", "Reload all active plugins"),
-    ("rename", "Rename the current session"),
-    ("resume", "Resume a conversation"),
-    ("review", "Review the current diff or a pull request"),
-    (
-        "rewind",
-        "Rewind the conversation or the code to a previous point",
-    ),
-    (
-        "schedule",
-        "Create, update, list or run cloud scheduled tasks",
-    ),
-    (
-        "security-review",
-        "Analyze the branch's changes for security vulnerabilities",
-    ),
-    (
-        "simplify",
-        "Review the changed code for cleanup and apply the fixes",
-    ),
-    ("skills", "List the available skills"),
-    ("status", "Show version, model, account and connectivity"),
-    ("statusline", "Configure the status line"),
-    ("tasks", "View and manage background work"),
-    ("theme", "Change the color theme"),
-    ("usage", "Show session cost, plan limits and activity"),
-];
-
-/// OMP's commands, as named by its own usage and help strings.
-const OMP: &[(&str, &str)] = &[
-    ("add-dir", "Add a workspace directory to this session"),
-    (
-        "btw",
-        "Ask a side question, or browse this session's history of them",
-    ),
-    ("changelog", "Show changelog entries"),
-    ("compact", "Manually compact the session context"),
-    ("copy", "Copy the last code block, command or link"),
-    ("fast", "Toggle fast mode"),
-    ("fork", "Fork this session"),
-    (
-        "goal",
-        "Toggle goal mode, a persistent objective for this session",
-    ),
-    ("jobs", "Show background jobs"),
-    ("login", "Log in with an OAuth provider"),
-    (
-        "loop",
-        "Re-run a prompt on an interval or until a condition holds",
-    ),
-    ("marketplace", "Manage plugin marketplaces"),
-    ("mcp", "Manage MCP servers"),
-    ("memory", "Manage memory"),
-    ("model", "Switch model for this session"),
-    (
-        "plan",
-        "Toggle plan mode, where the agent plans before executing",
-    ),
-    ("plugins", "View and manage installed plugins"),
-    ("reload-plugins", "Reload all plugins"),
-    (
-        "remove-dir",
-        "Remove a workspace directory from this session",
-    ),
-    ("rename", "Rename the current session"),
-    ("resume", "Resume a different session"),
-    ("session", "Show or configure the current session"),
-    ("settings", "Open the settings menu"),
-    ("slow", "Toggle slow mode"),
-    ("stats", "Launch the local stats dashboard"),
-    ("todo", "View or modify the agent's todo list"),
-    ("usage", "Show provider usage and limits"),
-];
-
-/// Hermes' slash-command registry (`hermes_cli/commands.py`), without the
-/// commands that only exist in its messaging gateway.
-const HERMES: &[(&str, &str)] = &[
-    ("agents", "Show active agents and running tasks"),
-    (
-        "approvals",
-        "Show or set the dangerous-command approval mode",
-    ),
-    ("bg", "Run a prompt in a separate background session"),
-    ("branch", "Branch the current session"),
-    ("btw", "Ask a side question without interrupting"),
-    ("clear", "Clear the screen and start a new session"),
-    ("compress", "Compress the conversation context"),
-    ("config", "Show the current configuration"),
-    ("context", "Show the context window in detail"),
-    ("diff", "Show git changes in the working directory"),
-    ("goal", "Set a standing goal Hermes works on across turns"),
-    ("help", "Show the available commands"),
-    ("history", "Show the conversation history"),
-    ("init", "Generate or update AGENTS.md from a repo scan"),
-    ("model", "Switch model for this session"),
-    ("new", "Start a new session"),
-    ("personality", "Set a predefined personality"),
-    (
-        "plan",
-        "Write a markdown implementation plan without executing",
-    ),
-    ("queue", "Queue a prompt for the next turn"),
-    ("reasoning", "Manage reasoning effort and display"),
-    ("resume", "Resume a previously named session"),
-    ("retry", "Retry the last message"),
-    (
-        "review",
-        "Spawn a subagent to review the work just discussed",
-    ),
-    ("rollback", "List or restore filesystem checkpoints"),
-    ("sessions", "Browse and resume previous sessions"),
-    ("skills", "Search, install, inspect or manage skills"),
-    ("status", "Show session, model, token and context info"),
-    ("steer", "Inject a message after the next tool call"),
-    ("stop", "Kill all running background processes"),
-    ("title", "Set a title for the current session"),
-    ("tools", "Manage tools"),
-    ("undo", "Back up user turns and re-prompt"),
-    ("usage", "Show token usage and rate limits"),
-    ("yolo", "Toggle skipping dangerous-command approvals"),
-];
 
 /// A custom command from its file: `rel` is the path under the commands
 /// folder (`frontend/test.md` → `frontend:test`), `content` the markdown. The
@@ -295,11 +123,12 @@ pub fn merge(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::application::agent_console::console;
 
     #[test]
     fn every_cli_has_builtins_with_unique_names() {
-        for kind in [AgentKind::Claude, AgentKind::Omp, AgentKind::Hermes] {
-            let list = builtins(kind);
+        for kind in crate::application::agent_console::ALL {
+            let list = builtins(console(kind));
             assert!(list.len() > 10, "{kind:?}");
             let mut names: Vec<&str> = list.iter().map(|c| c.name.as_str()).collect();
             names.sort_unstable();

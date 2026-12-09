@@ -2420,6 +2420,7 @@ async fn get_session_turns(
             total,
             truncated: false,
             stamp: now,
+            model: None,
         }))
     })
     .await
@@ -3874,6 +3875,7 @@ fn main() {
             conversation::conversation_screen,
             conversation::conversation_key,
             conversation::conversation_commands,
+            conversation::conversation_caps,
             list_queued_prompts,
             cancel_queued_prompt,
             resize_session,
