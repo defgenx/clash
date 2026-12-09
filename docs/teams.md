@@ -222,7 +222,9 @@ move to…* — naming each lead's teammates; nothing stops until you confirm.
   own initiative. A charter line asking for a team for a kind of job holds
   for every such job, not only the first. Asked without a name, it picks the
   preset whose roles fit. A keeper's `startTeam` (the editor's *start them
-  as* pick) makes one preset its default for every job it starts.
+  as* pick) makes one preset its default for every job it starts; `auto`
+  lets the keeper choose per job, alone or as a team, and say why in its
+  report (`auto` is reserved, never a preset id).
   So *hand this failing build to the debug squad*, in a call or as a charter
   line, is how a CI keeper gets one (`docs/keepers.md` → *Sessions and
   keepers*).

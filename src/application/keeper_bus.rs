@@ -11,6 +11,7 @@ use crate::application::autonomy::{self, Autonomy};
 use crate::application::keeper::{normalize_skill, MAX_PROMPT};
 use crate::application::keeper_report::Live;
 use crate::application::prompt_queue;
+use crate::application::teams::AUTO_TEAM;
 use crate::domain::entities::AgentKind;
 use crate::domain::keeper::{
     Call, CallState, Keeper, Route, StartedSession, WakeOn, NO_START_LIMIT,
@@ -105,7 +106,10 @@ pub fn normalize_bus(k: &mut Keeper) -> Result<(), String> {
         ));
     }
     k.start_team = k.start_team.trim().to_ascii_lowercase();
-    if !k.start_team.is_empty() && !crate::application::teams::valid_id(&k.start_team) {
+    if !k.start_team.is_empty()
+        && k.start_team != AUTO_TEAM
+        && !crate::application::teams::valid_id(&k.start_team)
+    {
         return Err(format!("'{}' is not a team preset id", k.start_team));
     }
     Ok(())
@@ -879,9 +883,31 @@ pub struct TeamChoice {
 }
 
 /// The team presets a keeper may start instead of one session — only when
-/// its charter or the call asks for a team, or as the team it starts its
-/// sessions as (`start_team`): a team costs a session per role.
+/// its charter or the call asks for a team, as the team it starts its
+/// sessions as (`start_team`), or by its own choice per job (`AUTO_TEAM`):
+/// a team costs a session per role.
 fn teams_text(teams: &[TeamChoice], start_team: &str) -> String {
+    if start_team == AUTO_TEAM {
+        if teams.is_empty() {
+            return "You may choose a team per job, but no team preset exists: start plain \
+                    sessions.\n"
+                .into();
+        }
+        let mut out = String::from(
+            "You choose, per job, whether a session you start runs alone or as an agent team — \
+             a lead and its teammates, one session each — by naming a preset: \"team\": \"<id>\" \
+             (\"prompt\" optional, no skill). A team costs a session per role, so most jobs \
+             run alone. Choose a team only when the job splits into parts several agents do \
+             better at once: a deep or risky review, a change across several areas, a hard bug \
+             with competing explanations. Your charter or the call may still ask for one plain \
+             session, or for a given team: that wins. In your report, say for each job you \
+             started whether it runs as a team, which, and why. A team's lead stays up until \
+             its teammates are done and its review or report is posted; clash never stops it \
+             before. The presets:\n",
+        );
+        push_presets(&mut out, teams);
+        return out;
+    }
     if !start_team.is_empty() {
         return match teams.iter().find(|t| t.id == start_team) {
             Some(t) => format!(
@@ -912,6 +938,11 @@ fn teams_text(teams: &[TeamChoice], start_team: &str) -> String {
          never stops it before. Asked for a team without a name, pick the preset whose roles fit \
          the job:\n",
     );
+    push_presets(&mut out, teams);
+    out
+}
+
+fn push_presets(out: &mut String, teams: &[TeamChoice]) {
     for t in teams {
         let about = if t.about.is_empty() {
             String::new()
@@ -924,7 +955,6 @@ fn teams_text(teams: &[TeamChoice], start_team: &str) -> String {
             t.roles.join(", ")
         ));
     }
-    out
 }
 
 /// What `call_prompt` says about a keeper's own abilities over sessions;
@@ -1649,6 +1679,28 @@ mod tests {
         assert!(t.contains("no such preset exists any more: start plain sessions"));
         // Teams off: no team is offered, the field is ignored.
         assert!(!abilities_text(&k, "/h", None).contains("team"));
+    }
+
+    #[test]
+    fn a_keeper_on_auto_chooses_its_team_per_job() {
+        let teams = [TeamChoice {
+            id: "review-panel".into(),
+            about: "Reviews one pull request".into(),
+            roles: vec!["correctness".into(), "tests".into()],
+        }];
+        let mut k = keeper();
+        k.may_start = true;
+        k.start_team = AUTO_TEAM.into();
+        let t = abilities_text(&k, "/h", Some(&teams));
+        assert!(t.contains("You choose, per job"));
+        assert!(t.contains("most jobs run alone"));
+        assert!(t.contains("say for each job you started whether it runs as a team"));
+        assert!(t.contains("- review-panel — Reviews one pull request (roles: correctness, tests)"));
+        assert!(!t.contains("Never start one on your own initiative"));
+        assert!(abilities_text(&k, "/h", Some(&[])).contains("no team preset exists"));
+        assert!(!abilities_text(&k, "/h", None).contains("team"));
+        normalize_bus(&mut k).unwrap();
+        assert_eq!(k.start_team, AUTO_TEAM);
     }
 
     #[test]

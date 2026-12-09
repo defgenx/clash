@@ -166,6 +166,17 @@
     { id: "subscribed", label: "Watching" },
   ];
 
+  /// A keeper's `startTeam` that lets it choose per job — mirrors `AUTO_TEAM`
+  /// in src/application/teams.rs (a test reads it).
+  const AUTO_TEAM = "auto";
+
+  /// How a keeper's started sessions run, after "starts sessions" / "may start
+  /// sessions": empty for one session per job.
+  function startTeamWords(team) {
+    if (!team) return "";
+    return team === AUTO_TEAM ? ", alone or as a team it picks per job" : ` as the ${team} team`;
+  }
+
   /// The reasons the editor offers for `picked`: the common ones, then any picked other.
   function notificationReasonChoices(picked) {
     return KEEPER_NOTIFICATION_REASONS.filter((r) => r.common || (picked || []).includes(r.id));
@@ -802,7 +813,7 @@
               : "leaves its answers in its own session";
     const extras = [];
     if (form.propose) extras.push("may suggest draft workflow items");
-    if (form.mayStart) extras.push(form.startTeam ? `may start sessions as the ${form.startTeam} team` : "may start sessions");
+    if (form.mayStart) extras.push(`may start sessions${startTeamWords(form.startTeam)}`);
     if (form.mayReview) extras.push("posts pull-request reviews itself");
     if (form.mayClean) extras.push("deletes what its steps name to free disk space");
     const name = String(form.name || "").trim() || "It";
@@ -1116,7 +1127,7 @@
     outputs.push({
       id: "start",
       glyph: "▶",
-      text: k.mayStart ? `starts sessions${k.startTeam ? ` as the ${k.startTeam} team` : ""} · ${startsNow(view)} · ${startsLimitWords(k.parallelStarts)}` : "starts no session",
+      text: k.mayStart ? `starts sessions${startTeamWords(k.startTeam)} · ${startsNow(view)} · ${startsLimitWords(k.parallelStarts)}` : "starts no session",
       on: !!k.mayStart,
     });
     outputs.push({
@@ -1589,6 +1600,7 @@
     KEEPER_DAYS,
     KEEPER_KINDS,
     KEEPER_NOTIFICATION_REASONS,
+    AUTO_TEAM,
     keeperResultNode,
     keeperAnswerText,
     notificationReasonChoices,

@@ -8964,8 +8964,9 @@ function keeperStartTeamSelect(form) {
     const ids = (state.teamPresets || []).map((p) => p.id);
     sel.innerHTML = "";
     sel.add(new Option("one session per job", "", false, !form.startTeam));
+    sel.add(new Option("alone or as a team, the keeper decides", AUTO_TEAM, false, form.startTeam === AUTO_TEAM));
     for (const id of ids) sel.add(new Option(`as the ${id} team`, id, false, id === form.startTeam));
-    if (form.startTeam && !ids.includes(form.startTeam)) {
+    if (form.startTeam && form.startTeam !== AUTO_TEAM && !ids.includes(form.startTeam)) {
       sel.add(new Option(`as the ${form.startTeam} team (deleted)`, form.startTeam, false, true));
     }
   };

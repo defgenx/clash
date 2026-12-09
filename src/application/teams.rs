@@ -125,6 +125,10 @@ pub fn valid_id(id: &str) -> bool {
     valid_slug(id, 40)
 }
 
+/// A keeper's `startTeam` that lets the keeper choose per job; never a
+/// preset's id, so the two cannot be confused.
+pub const AUTO_TEAM: &str = "auto";
+
 fn valid_role_name(name: &str) -> bool {
     valid_slug(name, 30) && name != LEAD_NAME
 }
@@ -201,6 +205,10 @@ pub fn problems(p: &TeamPreset) -> Vec<String> {
     let mut out = Vec::new();
     if !valid_id(&p.id) {
         out.push("id: 1–40 of a-z, 0-9 and -, not starting with -".to_string());
+    } else if p.id == AUTO_TEAM {
+        out.push(format!(
+            "id: '{AUTO_TEAM}' is kept for keepers that choose their team"
+        ));
     }
     if p.name.is_empty() || p.name.chars().count() > 60 || !one_line(&p.name) {
         out.push("name: one line, 1–60 characters".to_string());

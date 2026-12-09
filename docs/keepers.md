@@ -1113,6 +1113,17 @@ Two outputs, both off by default:
   sessions*; with teams off the field is kept and ignored. Claude Code only,
   since a team is.
 
+  **Let it decide.** The pick *alone or as a team, the keeper decides*
+  (`startTeam: "auto"`) hands the choice to the keeper, per job: every call
+  lists the presets and tells it that a team costs a session per role, so
+  most jobs run alone, and that a team is for a job that splits into parts
+  several agents do better at once — a deep or risky review, a change across
+  several areas, a hard bug with competing explanations. The charter or the
+  call still wins (one plain session, or a named team), and the keeper's
+  report says, per job it started, whether it runs as a team, which and why.
+  With no preset defined it is told to start plain sessions. `auto` is
+  therefore not a valid preset id.
+
 **How many at once.** The limit is on the keeper's started sessions that
 work at the same time, not on how many it starts: one holds its slot while it
 works or waits on a question, and for its first minute while it comes up; at
@@ -1344,7 +1355,7 @@ written by a newer clash reads as unknown and never fires.
 | `tell` | empty = none | *May message*: `callers` \| `any` |
 | `mayStart` | `false` | *May start sessions* |
 | `parallelStarts` | `0` = 3 | 1–10 started sessions working at once; `4294967295` = no limit |
-| `startTeam` | `""` | the team preset its started sessions run as (*start them as*); read only while `teams.enabled` is on |
+| `startTeam` | `""` | the team preset its started sessions run as (*start them as*), or `auto` for the keeper to choose per job; read only while `teams.enabled` is on |
 | `mayReview` | `false` | *May post pull-request reviews* (Claude Code) |
 | `mayClean` | `false` | *May delete files to free disk space* |
 | `sessionId` | — | clash-only: its session, minted on the first wake |

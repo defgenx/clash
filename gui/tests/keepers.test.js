@@ -348,6 +348,11 @@ test("the wiring shows who may call it and what it may do to sessions", () => {
   assert.equal(w.outputs.find((o) => o.id === "start").text, "starts sessions · 1 working, 2 waiting · at most 5 at once");
   const team = k.keeperWiring(view({ mayStart: true, parallelStarts: 2, startTeam: "review-panel" }), {}, []);
   assert.match(team.outputs.find((o) => o.id === "start").text, /^starts sessions as the review-panel team · /);
+  const auto = k.keeperWiring(view({ mayStart: true, startTeam: k.AUTO_TEAM }), {}, []);
+  assert.match(auto.outputs.find((o) => o.id === "start").text, /^starts sessions, alone or as a team it picks per job · /);
+  // The frontend's word for "the keeper decides" is the backend's.
+  const teamsRs = fs.readFileSync(path.join(__dirname, "../../src/application/teams.rs"), "utf8");
+  assert.ok(teamsRs.includes(`pub const AUTO_TEAM: &str = "${k.AUTO_TEAM}";`));
   const quiet = k.keeperWiring(view({}), {}, []);
   assert.equal(quiet.triggers.find((t) => t.kind === "callers"), undefined);
   assert.deepEqual(quiet.outputs.filter((o) => o.id === "tell" || o.id === "start").map((o) => o.on), [false, false]);
@@ -782,6 +787,11 @@ test("keepers whose job is to post on a PR post it themselves", () => {
   assert.ok(
     k.keeperSentence({ name: rr.name, autonomy: "auto", mayStart: true, startTeam: "review-panel" }, [], "Claude Code").endsWith(
       "it may start sessions as the review-panel team."
+    )
+  );
+  assert.ok(
+    k.keeperSentence({ name: rr.name, autonomy: "auto", mayStart: true, startTeam: "auto" }, [], "Claude Code").endsWith(
+      "it may start sessions, alone or as a team it picks per job."
     )
   );
   const out = k.keeperWiring({ keeper: { mayReview: true } }).outputs.find((o) => o.id === "review");
