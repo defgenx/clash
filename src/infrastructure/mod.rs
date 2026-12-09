@@ -51,6 +51,8 @@ pub mod slash_commands;
 pub mod ssh_tunnel;
 pub mod tailscale;
 pub mod teams;
+#[cfg(test)]
+mod test_script;
 pub mod tui;
 pub mod tunnel_proc;
 pub mod update;

@@ -574,24 +574,20 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn enabling_runs_hermes_and_checks_the_config_it_wrote() {
-        use std::os::unix::fs::PermissionsExt;
         let dir = tempfile::TempDir::new().unwrap();
         let fake = dir.path().join("hermes");
-        std::fs::write(
+        crate::infrastructure::test_script::executable(
             &fake,
             "#!/bin/sh\n[ \"$1 $2 $3\" = \"plugins enable clash-status\" ] || exit 2\n\
              printf 'plugins:\\n  enabled:\\n    - clash-status\\n' > \"$HERMES_HOME/config.yaml\"\n",
-        )
-        .unwrap();
-        std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755)).unwrap();
+        );
         let t = std::time::Duration::from_secs(10);
         assert_eq!(enable_plugin(fake.to_str().unwrap(), dir.path(), t), Ok(()));
         assert_eq!(plugin_state(dir.path()), PluginState::On);
 
         // Exit 0 without writing the config is not an enable.
         let liar = dir.path().join("liar");
-        std::fs::write(&liar, "#!/bin/sh\nexit 0\n").unwrap();
-        std::fs::set_permissions(&liar, std::fs::Permissions::from_mode(0o755)).unwrap();
+        crate::infrastructure::test_script::executable(&liar, "#!/bin/sh\nexit 0\n");
         let other = tempfile::TempDir::new().unwrap();
         assert!(enable_plugin(liar.to_str().unwrap(), other.path(), t).is_err());
         assert!(enable_plugin("/nonexistent/hermes", other.path(), t).is_err());

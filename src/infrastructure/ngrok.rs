@@ -121,10 +121,8 @@ mod tests {
 
     /// A stand-in ngrok: a script that logs like ngrok, then waits.
     fn fake_ngrok(dir: &Path, body: &str) -> PathBuf {
-        use std::os::unix::fs::PermissionsExt;
         let p = dir.join("ngrok");
-        std::fs::write(&p, format!("#!/bin/sh\n{body}\n")).unwrap();
-        std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o755)).unwrap();
+        crate::infrastructure::test_script::executable(&p, &format!("#!/bin/sh\n{body}\n"));
         p
     }
 
