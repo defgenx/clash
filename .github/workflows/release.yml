@@ -118,6 +118,7 @@ jobs:
           targets: ${{ matrix.target }}
           version: ${{ needs.version.outputs.version }}
           artifact: clash-${{ matrix.target }}
+          cache-key: ${{ matrix.target }}-build
 
   # Both macOS targets in one job. GitHub's macOS arm64 pool is often short and
   # cancels a job no runner takes after ~15 minutes; build-mac-intel then does it.
@@ -142,6 +143,7 @@ jobs:
           targets: aarch64-apple-darwin x86_64-apple-darwin
           version: ${{ needs.version.outputs.version }}
           artifact: clash-apple-darwin
+          cache-key: apple-darwin-build
 
   build-mac-intel:
     name: Build apple-darwin (Intel fallback)
@@ -166,6 +168,7 @@ jobs:
           targets: aarch64-apple-darwin x86_64-apple-darwin
           version: ${{ needs.version.outputs.version }}
           artifact: clash-apple-darwin-intel
+          cache-key: apple-darwin-build
 
   publish:
     name: Tag & Release

@@ -10,6 +10,9 @@ inputs:
   artifact:
     description: Artifact name
     required: true
+  cache-key:
+    description: The build cache's name; runs of the same target share it
+    required: true
 runs:
   using: composite
   steps:
@@ -28,7 +31,7 @@ runs:
 
     - uses: Swatinem/rust-cache@v2
       with:
-        key: ${{ inputs.artifact }}
+        shared-key: ${{ inputs.cache-key }}
 
     # perl, not sed: `sed -i` takes different arguments on macOS.
     - name: Set the version
