@@ -153,7 +153,7 @@
     { id: "mention", label: "Mentioned", common: true },
     { id: "team_mention", label: "Team mentioned", common: true },
     { id: "assign", label: "Assigned", common: true },
-    { id: "author", label: "Your threads", common: true },
+    { id: "author", label: "Your threads", common: true, title: "Pull requests and issues you opened, whatever reason GitHub gives" },
     { id: "ci_activity", label: "CI", common: true },
     { id: "approval_requested", label: "Deploy approval" },
     { id: "comment", label: "Commented" },

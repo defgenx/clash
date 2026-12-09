@@ -882,6 +882,13 @@ repository one the wake lists (`owner/repo`; none = any). The request is the
 thread's kind, title, reason, repository, thread id and web page; the keeper
 reads the thread itself, with `gh`. An update to a thread is a new call.
 
+GitHub's `reason` says why you follow a thread, not what just happened in it,
+and it stays the same for the thread's life: a pull request assigned to you when
+it was opened reads *Assigned* even after someone reviews it. So *Your threads*
+(`author`) means a pull request or issue **you opened**, whatever its reason
+says: with it picked, clash looks up who opened each other notification's
+subject (once per thread, `gh api <subject>`) and takes yours too.
+
 clash never marks a notification read. A notification has nowhere to reply,
 so the answer goes where the keeper's **Answers go to** says, like a webhook's.
 

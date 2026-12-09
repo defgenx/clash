@@ -11272,6 +11272,7 @@ function wakeEditor(d, remove, repaint, settings = {}, skills = {}) {
       for (const r of notificationReasonChoices(d.reasons)) {
         const b = keeperEl("button", "keeper-seg-btn" + (d.reasons.includes(r.id) ? " on" : ""), r.label);
         b.type = "button";
+        if (r.title) b.title = r.title;
         b.onclick = () => {
           d.reasons = d.reasons.includes(r.id) ? d.reasons.filter((x) => x !== r.id) : [...d.reasons, r.id];
           paintReasons();

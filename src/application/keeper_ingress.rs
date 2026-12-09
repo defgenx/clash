@@ -349,6 +349,8 @@ pub struct GhNotice {
     pub kind: String,
     /// The thread's web page; the repository's for a subject with none.
     pub url: String,
+    /// The subject's API URL (`…/repos/o/r/pulls/12`), empty for none.
+    pub api: String,
 }
 
 /// The web page of a notification subject: its API URL
@@ -365,21 +367,20 @@ fn subject_page(api: &str, repo_page: &str) -> String {
     }
 }
 
-/// The notices of one page of `GET notifications` that match `reasons` and
-/// `repos` (empty = any), oldest first.
-pub fn github_notices(json: &str, reasons: &[String], repos: &[String]) -> Vec<GhNotice> {
+/// The notices of one page of `GET notifications` from `repos` (empty =
+/// any), oldest first. Which reasons are wanted is `notice_wanted`'s call.
+pub fn github_notices(json: &str, repos: &[String]) -> Vec<GhNotice> {
     let Ok(list) = serde_json::from_str::<Vec<GhNotification>>(json.trim()) else {
         return Vec::new();
     };
-    let wanted =
-        |xs: &[String], x: &str| xs.is_empty() || xs.iter().any(|w| w.eq_ignore_ascii_case(x));
     let mut out: Vec<GhNotice> = list
         .into_iter()
         .filter(|n| !n.id.is_empty() && !n.repository.full_name.is_empty())
-        .filter(|n| wanted(reasons, &n.reason) && wanted(repos, &n.repository.full_name))
+        .filter(|n| picked(repos, &n.repository.full_name))
         .map(|n| GhNotice {
             id: format!("{}@{}", n.id, n.updated_at),
             url: subject_page(&n.subject.url, &n.repository.html_url),
+            api: n.subject.url,
             reason: n.reason,
             repo: n.repository.full_name,
             title: n.subject.title,
@@ -388,6 +389,49 @@ pub fn github_notices(json: &str, reasons: &[String], repos: &[String]) -> Vec<G
         .collect();
     out.reverse();
     out
+}
+
+fn picked(xs: &[String], x: &str) -> bool {
+    xs.is_empty() || xs.iter().any(|w| w.eq_ignore_ascii_case(x))
+}
+
+/// `author` ("Your threads") means a pull request or issue you opened, but
+/// GitHub's `reason` says why you follow a thread, not what happened in it:
+/// a PR assigned to you when it was opened reads `assign` for good. So with
+/// `author` picked, a notice on a subject of yours is wanted whatever its
+/// reason, and only those need its author looked up.
+pub fn needs_author(n: &GhNotice, reasons: &[String]) -> bool {
+    !picked(reasons, &n.reason)
+        && picked_explicitly(reasons, "author")
+        && matches!(n.kind.as_str(), "PullRequest" | "Issue")
+        && n.api.starts_with("https://")
+}
+
+fn picked_explicitly(reasons: &[String], reason: &str) -> bool {
+    reasons.iter().any(|r| r.eq_ignore_ascii_case(reason))
+}
+
+/// Whether `n` is wanted for `reasons` (empty = any), `yours` saying whether
+/// its subject was opened by you (see `needs_author`). A notice wanted for
+/// being yours reads as `author`, the reason that was picked.
+pub fn notice_wanted(mut n: GhNotice, reasons: &[String], yours: bool) -> Option<GhNotice> {
+    if picked(reasons, &n.reason) {
+        return Some(n);
+    }
+    if yours && needs_author(&n, reasons) {
+        n.reason = "author".into();
+        return Some(n);
+    }
+    None
+}
+
+/// The login that opened a pull request or issue, from its API answer.
+pub fn subject_author(json: &str) -> Option<String> {
+    let v: serde_json::Value = serde_json::from_str(json.trim()).ok()?;
+    v.pointer("/user/login")?
+        .as_str()
+        .filter(|l| !l.is_empty())
+        .map(str::to_string)
 }
 
 /// A notice as a call's request.
@@ -577,21 +621,77 @@ mod tests {
            "repository":{"full_name":"acme/web","html_url":"https://github.com/acme/web/"}},
           {"id":"","reason":"mention","repository":{"full_name":"acme/api"}}
         ]"#;
-        let all = github_notices(json, &[], &[]);
+        let all = github_notices(json, &[]);
         assert_eq!(all.len(), 3);
         // Oldest first: GitHub lists newest first.
         assert_eq!(all[0].url, "https://github.com/acme/web");
         assert_eq!(all[1].id, "1@2026-12-05T09:00:00Z");
         assert_eq!(all[1].url, "https://ghe.corp/acme/web/pull/12");
         assert_eq!(all[2].url, "https://github.com/acme/api/issues/7");
-        let picked = github_notices(json, &["Review_Requested".into()], &[]);
+        assert_eq!(
+            all[1].api,
+            "https://ghe.corp/api/v3/repos/acme/web/pulls/12"
+        );
+        let want: Vec<String> = vec!["Review_Requested".into()];
+        let picked: Vec<GhNotice> = all
+            .iter()
+            .cloned()
+            .filter_map(|n| notice_wanted(n, &want, false))
+            .collect();
         assert_eq!(picked.len(), 1);
         assert_eq!(picked[0].repo, "acme/web");
-        assert_eq!(github_notices(json, &[], &["ACME/api".into()]).len(), 1);
-        assert!(github_notices("not json", &[], &[]).is_empty());
+        assert_eq!(github_notices(json, &["ACME/api".into()]).len(), 1);
+        assert!(github_notices("not json", &[]).is_empty());
         let text = notice_text("Triage it.", &picked[0]);
         assert!(text.contains("PullRequest — Add cache"));
         assert!(text.contains("review requested in acme/web (thread 1)"));
+    }
+
+    #[test]
+    fn your_threads_are_yours_whatever_reason_github_gives() {
+        let n = |reason: &str, kind: &str| GhNotice {
+            id: "1@t".into(),
+            reason: reason.into(),
+            repo: "o/r".into(),
+            title: "t".into(),
+            kind: kind.into(),
+            url: "https://github.com/o/r/pull/4".into(),
+            api: "https://api.github.com/repos/o/r/pulls/4".into(),
+        };
+        let author: Vec<String> = vec!["author".into(), "comment".into()];
+        // A PR assigned to you when it was opened says `assign` for good.
+        let assigned = n("assign", "PullRequest");
+        assert!(needs_author(&assigned, &author));
+        assert_eq!(
+            notice_wanted(assigned.clone(), &author, true).map(|n| n.reason),
+            Some("author".into())
+        );
+        assert_eq!(notice_wanted(assigned.clone(), &author, false), None);
+        // Nothing to look up when the reason already matches, when `author`
+        // is not picked, when any reason is, or for a subject with no author.
+        assert!(!needs_author(&n("comment", "PullRequest"), &author));
+        assert!(!needs_author(&assigned, &["mention".into()]));
+        assert!(!needs_author(&assigned, &[]));
+        assert!(!needs_author(&n("assign", "Release"), &author));
+        let odd = GhNotice {
+            api: "-X DELETE".into(),
+            ..n("assign", "PullRequest")
+        };
+        assert!(
+            !needs_author(&odd, &author),
+            "only an https URL reaches gh's argv"
+        );
+        assert_eq!(
+            notice_wanted(assigned, &["mention".into()], true),
+            None,
+            "being yours only counts when Your threads is picked"
+        );
+        assert_eq!(
+            subject_author(r#"{"user":{"login":"ana"},"number":4}"#).as_deref(),
+            Some("ana")
+        );
+        assert_eq!(subject_author(r#"{"user":{"login":""}}"#), None);
+        assert_eq!(subject_author("nope"), None);
     }
 
     #[test]

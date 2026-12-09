@@ -1199,6 +1199,33 @@ fn poll_github(
     raised
 }
 
+/// Who opened the pull request or issue at `api`. Kept for the life of the
+/// process (an author never changes), so a thread costs one lookup; a failed
+/// lookup is not kept.
+fn subject_author(api: &str) -> Option<String> {
+    use std::collections::HashMap;
+    use std::sync::Mutex;
+    static AUTHORS: Mutex<Option<HashMap<String, String>>> = Mutex::new(None);
+    if let Some(a) = AUTHORS
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .as_ref()
+        .and_then(|m| m.get(api))
+    {
+        return Some(a.clone());
+    }
+    let author = crate::infrastructure::gh::api_get(api)
+        .ok()
+        .and_then(|j| ingress::subject_author(&j))?;
+    let mut held = AUTHORS.lock().unwrap_or_else(|e| e.into_inner());
+    let map = held.get_or_insert_with(HashMap::new);
+    if map.len() >= 4096 {
+        map.clear();
+    }
+    map.insert(api.to_string(), author.clone());
+    Some(author)
+}
+
 /// Read-only: `all=true` keeps a thread you already read on GitHub, and
 /// nothing is marked read. A call has no route; it answers by the keeper's report.
 fn poll_notifications(
@@ -1224,7 +1251,22 @@ fn poll_notifications(
             return false;
         }
     };
-    let notices = ingress::github_notices(&json, reasons, repos);
+    let viewer = if reasons.iter().any(|r| r == "author") {
+        crate::infrastructure::gh::viewer_login(&dirs::home_dir().unwrap_or_default())
+    } else {
+        None
+    };
+    let notices: Vec<_> = ingress::github_notices(&json, repos)
+        .into_iter()
+        .filter_map(|n| {
+            let yours = ingress::needs_author(&n, reasons)
+                && viewer
+                    .as_deref()
+                    .zip(subject_author(&n.api))
+                    .is_some_and(|(v, a)| v.eq_ignore_ascii_case(&a));
+            ingress::notice_wanted(n, reasons, yours)
+        })
+        .collect();
     let ids: Vec<String> = notices.iter().map(|n| n.id.clone()).collect();
     let new = mark_seen(root, k, &key, &ids, now);
     let mut raised = false;
