@@ -481,7 +481,9 @@ section of `app.js` wires it (`gui/tests/conversation_smoke.test.js`).
   label:
   - idle at its prompt: **Send** (an arrow);
   - working: **Queue** while the field holds text, and a square **Stop** while
-    it is empty (it sends the agent's interrupt key, `stopTitle`). Enter in an
+    it is empty (it sends the agent's interrupt key, `stopTitle`; where a second
+    press would exit the agent, Stop stays disabled for the guard window the
+    backend reports). Enter in an
     empty field never stops anything. **Interject now** (⌥↵; Claude Code only)
     sits beside it while there is text, and sends it into the turn under way;
   - stashed or ended: **Resume and send**, which wakes the session with your
@@ -495,8 +497,13 @@ section of `app.js` wires it (`gui/tests/conversation_smoke.test.js`).
 - **Question card.** While the session is *Prompting*, the tab reads its
   screen every second (`conversation_screen`) and shows the question in a card
   above the field, one button per numbered option with a large keycap, the first
-  one primary. Pressing the number answers too (when the field is empty).
-  Nothing is ever answered for you. When the options cannot be read it says so
+  one primary. Pressing the number answers too, but only while no text field
+  has the keyboard: a new question takes it off an empty field and gives it to
+  the card, and a digit typed in the field is text. The card is cleared before
+  the key goes out and key auto-repeat is ignored, so a double tap answers
+  once, and the key carries the question the card showed: a changed screen
+  refuses it (`question-changed:`) and the card is read again. Nothing is ever
+  answered for you. When the options cannot be read it says so
   and offers *Open session*.
 - **Welcome.** A session with no turn yet shows its agent's mark, *What should
   <agent> do?* and four openings (`welcomeView`). An opening fills the field and
@@ -513,15 +520,18 @@ section of `app.js` wires it (`gui/tests/conversation_smoke.test.js`).
 - **Off.** The field is disabled, with the reason above it, when the session
   is no longer listed or is a shell terminal.
 - **Per agent.** What differs between Claude Code, OMP and Hermes is one
-  descriptor, `AGENT_CAPS` in `composer.js` (read through `agentCaps`; the
-  answer of `conversation_caps`, loaded once per tab, wins), never a test of the agent's
-  name: whether it takes a prompt while it works (*Interject now*, ⌥↵), a key
-  that cycles its mode (Claude Code's **⇧⇥ Mode** button in the toolbar), the key
-  that interrupts it (Stop), the sources of its slash commands and the key
-  hints under the field. A control an agent lacks is hidden (Hermes has no
-  mode key and stops on Ctrl+C, pressed once; OMP's mode key cycles its thinking
-  level). Keep the table in
-  step with `application::conversation_input`.
+  descriptor, `AgentConsole` in `application::agent_console`, which the
+  composer reads as the backend reports it (`conversation_caps`) and never
+  mirrors: whether it takes a prompt while it works (*Interject now*, ⌥↵), a
+  key that cycles its mode (Claude Code's **⇧⇥ Mode** button in the toolbar),
+  the key that interrupts it (Stop: Esc, or Ctrl+C for Hermes, whose Stop then
+  waits out the second-press window) and the commands of its `/` menu, which
+  the backend lists whole. A control an agent lacks is hidden, and until the
+  caps arrive Stop, Mode and Interject are not offered. Only the agent's mark
+  (`AGENT_MARKS`: ✻ Claude Code, Ω OMP, ☿ Hermes) lives in `composer.js`.
+- **Other processes.** A session another process owns (a *Wild* row) takes no
+  input of ours: the field is off and says to take it over first, and Stop and
+  Mode are hidden.
 
 ### Prompting
 
@@ -568,10 +578,13 @@ inside the text cannot end the paste.
   `shown` is the question the card displayed (the `prompt` of
   `conversation_screen`, or `null`). The pure `key_plan` checks it against the
   screen read just before the write: a digit goes only while that same
-  question is still on screen (`question-changed:`), and any key but the
+  question is still on screen (`screen-changed:`), and any key but the
   agent's stop key waits for no question (`prompting:`), because a mode cycle
-  on Claude Code's edit dialog means "allow all edits". Also `foreign:` and
-  `stopped:`.
+  on Claude Code's edit dialog means "allow all edits". The stop key itself is
+  refused `stop-again:` inside the console's guard window after the last one
+  (Hermes exits on a second Ctrl+C within two seconds). Also `foreign:`,
+  `stopped:` and `unknown:` (the GUI does not list the session); a wild row is
+  `foreign:`, the same check the phone's routes make (`remote::actable`).
 - **`conversation_commands(sessionId)`** lists the slash commands the session's
   agent understands, as `{ name, description, source }` (`builtin`, `skill`,
   `plugin` or `command`): the agent's built-ins (from its console, below),
@@ -586,8 +599,11 @@ inside the text cannot end the paste.
   while still working when typed.
 
 - **`conversation_caps(sessionId)`** answers what the session's agent can do:
-  `{ label, interject, mode: { key, label, title } | null, stopKey,
-  commandSources }`. The composer drives its controls from it.
+  `{ label, interject, interjectVia: "type" | "command" | null, mode: { key,
+  label, title } | null, stopKey, stopGuardMs: number | null, commandSources,
+  blocked: "foreign" | "stopped" | null }`. The composer drives its controls
+  from it and holds no per-agent behaviour of its own. The same object rides
+  `get_session_turns` as `caps`, so the first paint has it.
 
 What differs between the CLIs is one interface, `application::agent_console`'s
 `AgentConsole`, with one implementation per agent kind (`console(kind)` is the

@@ -100,7 +100,7 @@ function stubEl(tag = "div") {
           "select",
         ].includes(p)
       )
-        return () => {};
+        return typeof t[p] === "function" ? t[p] : () => {};
       if (p === "querySelector") return () => stubEl();
       if (p === "querySelectorAll") return () => [];
       return t[p];

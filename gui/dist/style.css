@@ -2215,7 +2215,6 @@ button.sub-card.on { background: var(--bg-active); border-color: color-mix(in sr
 .conv-compose:focus-within { border-color: color-mix(in srgb, var(--tone) 70%, var(--border)); box-shadow: 0 0 0 3px color-mix(in srgb, var(--tone) 18%, transparent), var(--shadow-soft); }
 .conv-compose-note { padding: 8px 16px 0; font-size: 11.5px; color: var(--fg-dim); }
 .conv-compose-note.blocked { color: var(--fg); }
-.conv-compose-note.hidden { display: none; }
 textarea.conv-input { display: block; width: 100%; min-height: 24px; max-height: 40vh; padding: 14px 18px 4px; resize: none; border: 0; outline: none; background: transparent; color: var(--fg); font: inherit; font-size: 14px; line-height: 1.55; user-select: text; box-sizing: border-box; }
 textarea.conv-input:disabled { cursor: not-allowed; opacity: 0.6; }
 .conv-toolbar { display: flex; align-items: center; gap: 6px; min-width: 0; padding: 6px 10px 10px 12px; font-size: 12px; color: var(--fg-dim); }
@@ -2225,7 +2224,6 @@ textarea.conv-input:disabled { cursor: not-allowed; opacity: 0.6; }
 button.conv-mode { cursor: pointer; transition: background 0.12s; }
 button.conv-mode:hover { background: color-mix(in srgb, var(--fg) 14%, transparent); }
 button.conv-mode:focus-visible { outline: none; box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 50%, transparent); }
-.conv-chip.hidden, .conv-alt.hidden { display: none; }
 .conv-dot { flex: none; width: 8px; height: 8px; margin-left: 4px; border-radius: 50%; background: var(--fg-dim); }
 .conv-dot.working { background: var(--blue); animation: soft-pulse 1.4s ease-in-out infinite; }
 .conv-dot.waiting { background: var(--green); }
@@ -2244,7 +2242,7 @@ button.conv-send.stop svg rect { fill: currentColor; }
 button.conv-send.busy::after { color: var(--on-accent); }
 .conv-keys { padding: 0 8px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: center; font-size: 11px; color: var(--fg-dim); }
 .conv-question { display: flex; flex-direction: column; gap: 12px; padding: 16px 18px; border: 1px solid color-mix(in srgb, var(--st-prompting) 45%, var(--border)); border-radius: 20px; background: var(--bg-raised); box-shadow: var(--shadow-soft); animation: conv-rise 0.22s ease-out; }
-.conv-question.hidden { display: none; }
+.conv-question:focus { outline: none; }
 .conv-question-head { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
 .conv-question-text { min-width: 0; font-size: 14px; line-height: 1.5; color: var(--fg); overflow-wrap: anywhere; white-space: pre-wrap; }
 .conv-question-hint { font-size: 11.5px; color: var(--fg-dim); }
@@ -2258,7 +2256,6 @@ button.conv-choice:focus-visible { outline: none; border-color: var(--accent); b
 button.conv-choice.primary .conv-choice-key { background: var(--grad-accent); border-color: var(--accent); color: var(--on-accent); }
 .conv-choice-label { min-width: 0; overflow-wrap: anywhere; }
 .conv-palette { position: absolute; left: 0; right: 0; bottom: calc(100% + 6px); max-height: 264px; overflow-y: auto; display: flex; flex-direction: column; padding: 4px; border: 1px solid var(--border); border-radius: var(--r-md); background: var(--bg-raised); box-shadow: var(--shadow-soft); z-index: 5; }
-.conv-palette.hidden { display: none; }
 .conv-pal-empty { padding: 8px 10px; font-size: 12px; color: var(--fg-dim); }
 button.conv-pal-row { display: flex; align-items: baseline; gap: 12px; width: 100%; padding: 5px 10px; border: 0; border-radius: var(--r-sm); background: transparent; color: var(--fg); font: inherit; font-size: 12.5px; text-align: left; cursor: pointer; }
 button.conv-pal-row.active { background: var(--bg-active); }

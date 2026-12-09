@@ -5030,8 +5030,9 @@ function mountComposer(ctl, root) {
   const dock = keeperEl("div", "conv-dock");
   const inner = keeperEl("div", "conv-dock-in");
   ctl.dock = dock;
-  ctl.mode = sendMode({ session: ctl.src.session(), shell: ctl.src.shell });
+  ctl.mode = sendMode({ session: ctl.src.session(), shell: ctl.src.shell, caps: convCaps(ctl) });
   ctl.questionEl = keeperEl("div", "conv-question hidden");
+  ctl.questionEl.tabIndex = -1;
   inner.appendChild(ctl.questionEl);
 
   const box = keeperEl("div", "conv-compose");
@@ -5113,11 +5114,13 @@ function mountComposer(ctl, root) {
     dock.classList.remove("dropping");
     if (ctl.mode.canType) convInsertFiles(ctl, e.dataTransfer);
   });
-  // A digit answers the question on screen when no field holds the keyboard.
+  // A digit answers the question on screen only while no text field holds the
+  // keyboard (the composer's too: a digit typed there is part of a message).
+  // A new question takes the focus off an empty field for that (`convPollScreen`).
   root.addEventListener("keydown", (e) => {
-    if (e.metaKey || e.ctrlKey || e.altKey || !ctl.question) return;
+    if (e.metaKey || e.ctrlKey || e.altKey || e.repeat || !ctl.question) return;
     const t = e.target;
-    if (t && (t.tagName === "INPUT" || (t.tagName === "TEXTAREA" && t !== ta))) return;
+    if (t && (t.tagName === "INPUT" || t.tagName === "TEXTAREA")) return;
     const k = questionKey(e.key, ctl.question, !ta.value.trim());
     if (!k) return;
     e.preventDefault();
@@ -5152,11 +5155,12 @@ function convSetText(ctl, text, caret) {
 /// the round button (send or stop), the alternate button, the note above the
 /// field.
 function convComposerSync(ctl) {
-  const mode = sendMode({ session: ctl.src.session(), shell: ctl.src.shell });
+  const caps = convCaps(ctl);
+  const mode = sendMode({ session: ctl.src.session(), shell: ctl.src.shell, caps });
   const was = ctl.mode ? ctl.mode.state : "";
   ctl.mode = mode;
   const hasText = !!ctl.ta.value.trim();
-  const act = primaryAction({ mode, tone: ctl.tone, hasText, sending: !!ctl.sending });
+  const act = primaryAction({ mode, tone: ctl.tone, hasText, sending: !!ctl.sending, caps, locked: Date.now() < (ctl.stopLockUntil || 0) });
   ctl.primary = act;
   ctl.ta.disabled = !mode.canType;
   ctl.ta.readOnly = !!ctl.sending;
@@ -5168,7 +5172,7 @@ function convComposerSync(ctl) {
   }
   btn.classList.toggle("stop", act.kind === "stop");
   btn.disabled = act.disabled;
-  btn.title = act.kind === "stop" ? stopTitle(convCaps(ctl)) : mode.canSend ? `${act.label} (↵)` : mode.note;
+  btn.title = act.kind === "stop" ? stopTitle(caps) : mode.canSend ? `${act.label} (↵)` : mode.note;
   btn.setAttribute("aria-label", act.label);
   ctl.altBtn.classList.toggle("hidden", !(mode.alt && hasText));
   if (mode.alt) {
@@ -5176,7 +5180,7 @@ function convComposerSync(ctl) {
     ctl.altBtn.disabled = !mode.canSend || !hasText || !!ctl.sending;
     ctl.altBtn.title = "Send it into the turn under way (⌥↵)";
   }
-  ctl.keysEl.textContent = keyHints(convCaps(ctl), mode);
+  ctl.keysEl.textContent = keyHints(caps, mode);
   const note = mode.note;
   ctl.noteEl.textContent = note;
   ctl.noteEl.classList.toggle("hidden", !note);
@@ -5251,7 +5255,8 @@ async function convSend(ctl, when) {
     ctl.mem.history = { items: pushHistory(ctl.mem.history.items, text), index: -1, stash: "" };
     ctl.mem.draft = "";
     ctl.ta.value = "";
-    if (r && r.outcome === "queued") await refreshQueuedPrompts({ repaint: false });
+    // `started` enqueued the text too: the queue shows it, not a second bubble.
+    if (r && (r.outcome === "queued" || r.outcome === "started")) await refreshQueuedPrompts({ repaint: false });
     else ctl.mem.pending = pendingAdd(ctl.mem.pending, text, Date.now());
     ctl.follow = true;
     convSyncFollow(ctl);
@@ -5259,15 +5264,12 @@ async function convSend(ctl, when) {
     convLoad(ctl, true);
     refreshSessions();
   } catch (e) {
-    const msg = String(e);
-    // The backend leads a refusal with a machine prefix and says the rest in
-    // words (`prompting:`, `busy:`, `foreign:`, `empty:`, `too-long:`).
-    const m = /^(?:Error: )?(prompting|busy|foreign|empty|too-long):\s*(.*)$/s.exec(msg);
-    if (m) {
-      flashToast(m[2] || m[1]);
+    const r = refusal(e);
+    if (r.code) {
+      flashToast(r.text || r.code);
       refreshSessions();
     } else {
-      uiAlert(`Could not send it: ${msg}`);
+      uiAlert(`Could not send it: ${e}`);
     }
   } finally {
     ctl.sending = false;
@@ -5283,24 +5285,36 @@ function convCaps(ctl) {
   return agentCaps(sess && sess.agent, ctl.reportedCaps);
 }
 
-/// What the backend says the session's agent can do, once per tab; the
-/// table in composer.js answers until it does (or when it cannot).
+/// What the backend says the session's agent can do, once per tab. Until it
+/// has (or when it cannot), Stop, the mode key and Interject stay away.
 async function convLoadCaps(ctl) {
   try {
     const caps = await invoke("conversation_caps", { sessionId: ctl.src.sessionId });
-    if (caps && typeof caps === "object") ctl.reportedCaps = caps;
+    if (caps && typeof caps === "object") {
+      ctl.reportedCaps = caps;
+      if (!ctl.stopped && ctl.dock) {
+        convComposerSync(ctl);
+        convLiveTick(ctl, Date.now());
+        if (ctl.data) convPaint(ctl);
+      }
+    }
   } catch (e) {
     dlog(`conversation_caps failed: ${e}`);
   }
 }
 
-/// Stop: the agent's own interrupt key, as in its terminal.
+/// Stop: the agent's own interrupt key, as in its terminal. Where a second
+/// press does harm (`stopGuardMs`), Stop stays disabled for that long.
 async function convInterrupt(ctl) {
+  const caps = convCaps(ctl);
+  if (!caps.stopKey) return;
+  ctl.stopLockUntil = Date.now() + (caps.stopGuardMs || 0);
   try {
-    await invoke("conversation_key", { sessionId: ctl.src.sessionId, key: convCaps(ctl).stopKey });
+    await invoke("conversation_key", { sessionId: ctl.src.sessionId, key: caps.stopKey });
     refreshSessions();
   } catch (e) {
-    flashToast(`Could not stop it: ${e}`);
+    ctl.stopLockUntil = 0;
+    flashToast(refusal(e).text || `Could not stop it: ${e}`);
   }
 }
 
@@ -5311,7 +5325,7 @@ async function convCycleMode(ctl) {
   try {
     await invoke("conversation_key", { sessionId: ctl.src.sessionId, key: mode.key });
   } catch (e) {
-    flashToast(`Could not change the mode: ${e}`);
+    flashToast(refusal(e).text || `Could not change the mode: ${e}`);
   }
 }
 
@@ -5348,7 +5362,7 @@ async function convPaletteRefresh(ctl) {
   const keep = ctl.pal && ctl.pal.kind === tok.kind && ctl.pal.token.query === tok.query ? ctl.pal.active : 0;
   if (tok.kind === "slash") {
     if (!ctl.cmds || !ctl.cmds.at) convPaletteSet(ctl, { kind: "slash", token: tok, items: [], active: 0, loading: true });
-    const list = commandsFor(convCaps(ctl), await convCommands(ctl));
+    const list = await convCommands(ctl);
     if (seq !== ctl.palSeq) return;
     const items = rankCommands(list, tok.query);
     convPaletteSet(ctl, items.length ? { kind: "slash", token: tok, items, active: Math.min(keep, items.length - 1) } : null);
@@ -5449,10 +5463,15 @@ async function convPollScreen(ctl) {
     if (ctl.stopped) return;
     const view = questionView(screen);
     const key = view ? view.key : "-";
+    const answering = ctl.answered && Date.now() - ctl.answered.at < ANSWER_SETTLE_MS;
+    if (answering && view && view.key === ctl.answered.key) return;
     if (key !== ctl.questionKey) {
       ctl.question = view;
       ctl.questionKey = key;
       convQuestionPaint(ctl);
+      // An empty field that has the keyboard gives it to the card, or a digit
+      // would be typed instead of answering.
+      if (view && !ctl.ta.value && document.activeElement === ctl.ta) ctl.questionEl.focus();
     }
   } catch (e) {
     // The screen could not be read this second; the card stays as it was.
@@ -5485,7 +5504,7 @@ function convQuestionPaint(ctl) {
       row.appendChild(b);
     }
     parts.push(row, keeperEl("div", "conv-question-hint", q.hint));
-  } else if (ctl.answeredAt && Date.now() - ctl.answeredAt < 5000) {
+  } else if (ctl.answered && Date.now() - ctl.answered.at < ANSWER_SETTLE_MS) {
     parts.push(keeperEl("div", "conv-question-hint", "Answer sent…"));
   } else {
     const row = keeperEl("div", "conv-choices");
@@ -5500,17 +5519,27 @@ function convQuestionPaint(ctl) {
   box.replaceChildren(...parts);
 }
 
-/// Answer the question with a numbered key.
+/// Answer the question with a numbered key. The card is cleared before the
+/// key goes out, so a second tap finds nothing to answer (a parallel tool call
+/// shows its own dialog next, which the card has not shown), and the screen
+/// read that still shows the old question is ignored for a few seconds.
 async function convAnswer(ctl, key) {
+  const asked = ctl.question;
+  if (!asked) return;
+  ctl.question = null;
+  ctl.questionKey = "";
+  ctl.answered = { key: asked.key, at: Date.now() };
+  convQuestionPaint(ctl);
   try {
-    await invoke("conversation_key", { sessionId: ctl.src.sessionId, key });
-    ctl.answeredAt = Date.now();
-    ctl.question = null;
-    ctl.questionKey = "";
-    convQuestionPaint(ctl);
+    await invoke("conversation_key", { sessionId: ctl.src.sessionId, key, shown: asked.shown });
+    // The card gave the keyboard up on its own; give it back to the field.
+    if (document.activeElement === ctl.questionEl) ctl.ta.focus();
     refreshSessions();
   } catch (e) {
-    flashToast(`Could not answer: ${e}`);
+    ctl.answered = null;
+    const r = refusal(e);
+    flashToast(r.text || (r.code === "question-changed" ? "The question changed: read it again." : `Could not answer: ${e}`));
+    convPollScreen(ctl);
   }
 }
 
@@ -5571,7 +5600,7 @@ function convLiveTick(ctl, now) {
   const last = ctl.data && ctl.data.turns.length ? ctl.data.turns[ctl.data.turns.length - 1] : null;
   const queued = (state.queued && state.queued[ctl.src.sessionId] || []).length;
   const caps = convCaps(ctl);
-  const v = stripView({ session: sess, mode: ctl.mode, agentName: sess ? caps.label : "", model: (ctl.data && ctl.data.model) || (sess && sess.model) || "", last, queued, now });
+  const v = stripView({ session: sess, mode: ctl.mode, agentName: sess ? caps.label : "", model: (ctl.data && ctl.data.model) || "", last, queued, now });
   const els = ctl.stripEls;
   const glyph = agentGlyph(caps);
   els.agentMark.textContent = glyph.mark;
@@ -5589,7 +5618,7 @@ function convLiveTick(ctl, now) {
     ctl.tone = v.tone;
     convComposerSync(ctl);
   }
-  const cycles = !!caps.mode && (v.tone === "working" || v.tone === "waiting");
+  const cycles = !!caps.mode && ctl.mode.canSend && (v.tone === "working" || v.tone === "waiting");
   els.mode.classList.toggle("hidden", !cycles);
   if (cycles) {
     els.mode.textContent = caps.mode.label;

@@ -15,6 +15,8 @@
   /// awaits its turn, and this often otherwise.
   const POLL_FAST_MS = 1000;
   const POLL_IDLE_MS = 2500;
+  /// How long the screen's old question is ignored after it was answered.
+  const ANSWER_SETTLE_MS = 3000;
   /// A sent prompt the transcript does not show yet is marked late after this
   /// long and dropped after the second figure (a slash command may never
   /// become a turn).
@@ -201,64 +203,58 @@
 
   // ── What each agent CLI can do ─────────────────────────────────
 
-  /// The one description of an agent as the composer sees it; nothing else in
-  /// the composer or in app.js tests which agent it is talking to. A control
-  /// the agent lacks is hidden, never emulated. Fields:
-  /// `label` (the strip's name), `interject` (it takes a prompt typed while it
-  /// works: `conversation_send` `when: "now"`), `mode` (a key that cycles its
-  /// mode, with the button's label and tooltip, or null), `stopKey` (the key
-  /// that interrupts a turn), `commandSources` (the `source`s of its slash
-  /// commands, `conversation_commands`), `glyph` (the mark that stands for it
-  /// in the thread and the welcome: a short `mark` and the theme colour
-  /// `hue`, one of `GLYPH_HUES`).
-  /// Mirrors `application::conversation_input` (what `now` accepts) and the
-  /// backend's slash command sources: change them together.
-  const AGENT_CAPS = {
-    claude: {
-      label: "Claude Code",
-      interject: true,
-      mode: { key: "shift-tab", label: "⇧⇥ Mode", title: "Cycle Claude Code's mode (Shift+Tab): ask, accept edits, plan…" },
-      stopKey: "esc",
-      commandSources: ["builtin", "command", "skill", "plugin"],
-      glyph: { mark: "✻", hue: "accent" },
-    },
-    omp: {
-      label: "OMP",
-      interject: false,
-      mode: { key: "shift-tab", label: "⇧⇥ Thinking", title: "Cycle OMP's thinking level (Shift+Tab)" },
-      stopKey: "esc",
-      commandSources: ["builtin", "skill"],
-      glyph: { mark: "Ω", hue: "blue" },
-    },
-    hermes: { label: "Hermes", interject: false, mode: null, stopKey: "ctrl-c", commandSources: ["builtin", "skill"], glyph: { mark: "☿", hue: "green" } },
+  /// How an agent looks, by its id: the mark that stands for it in the thread
+  /// and the welcome (a short `mark` and the theme colour `hue`, one of
+  /// `GLYPH_HUES`). Presentation only: what an agent can do comes from the
+  /// backend (`AgentConsole` in `application::agent_console`, reported by
+  /// `get_session_turns`), never from this table.
+  const AGENT_MARKS = {
+    claude: { mark: "✻", hue: "accent" },
+    omp: { mark: "Ω", hue: "blue" },
+    hermes: { mark: "☿", hue: "green" },
   };
 
   /// The theme colours a glyph may take: `style.css` has a `.conv-glyph`
   /// rule for each.
   const GLYPH_HUES = ["accent", "blue", "green"];
 
-  /// The capabilities of `agent` (a session's `agent`; absent means Claude
-  /// Code, as on the session row). `reported` is what the backend says it can
-  /// do, when it says: its fields win over the table's, so a newer clash
-  /// needs no frontend change. An unknown agent can only be prompted.
+  /// The capabilities of a session's `agent` (absent means Claude Code, as on
+  /// the session row): what the backend `reported` (`label`, `interject`,
+  /// `mode`, `stopKey`, `stopGuardMs`), with the agent's mark. Until it has
+  /// reported (`loaded` is false) the agent can only be prompted: Stop, its
+  /// mode key and Interject stay away rather than being guessed.
   function agentCaps(agent, reported) {
-    const base = AGENT_CAPS[agent || "claude"] || { label: String(agent), interject: false, mode: null, stopKey: "esc", commandSources: ["builtin", "skill"] };
-    return { ...base, ...(reported && typeof reported === "object" ? reported : {}) };
+    const id = agent || "claude";
+    const glyph = AGENT_MARKS[id] || { mark: String(id)[0].toUpperCase(), hue: "accent" };
+    if (!reported || typeof reported !== "object") return { loaded: false, label: "", interject: false, mode: null, stopKey: "", stopGuardMs: 0, glyph };
+    return { stopGuardMs: 0, ...reported, loaded: true, glyph };
   }
 
-  /// The mark for an agent's turns, welcome and chip: from the descriptor,
-  /// else the first letter of its name in the accent colour.
+  /// The mark for an agent's turns, welcome and chip: from `caps.glyph`, else
+  /// the first letter of its name in the accent colour.
   function agentGlyph(caps) {
     const g = (caps && caps.glyph) || {};
     const mark = String(g.mark || (caps && caps.label ? caps.label[0].toUpperCase() : "·")).slice(0, 2);
     return { mark, hue: GLYPH_HUES.includes(g.hue) ? g.hue : "accent" };
   }
 
-  /// The tooltip of Stop: the agent's own interrupt key. Hermes interrupts on
-  /// Ctrl+C, which clears a typed draft first and exits on a second press.
+  /// The tooltip of Stop: the agent's own interrupt key, and, where a second
+  /// press does harm (`stopGuardMs`), that Stop waits before it can be pressed
+  /// again.
   function stopTitle(caps) {
-    const note = caps.stopKey === "ctrl-c" ? " once: a second press within 2 s exits the agent" : "";
-    return `Interrupt the agent (sends ${caps.stopKey}${note} to its terminal)`;
+    const wait = caps.stopGuardMs ? `; it waits ${Math.ceil(caps.stopGuardMs / 1000)} s before it can be pressed again` : "";
+    return `Interrupt the agent (sends ${caps.stopKey} to its terminal${wait})`;
+  }
+
+  /// The machine prefixes a refusal of the backend leads with
+  /// (`conversation_send` / `conversation_key`); the rest of it is words.
+  const REFUSALS = ["empty", "too-long", "prompting", "busy", "foreign", "stopped", "queue-full", "question-changed"];
+
+  /// A failed command as `{ code, text }`: the prefix when it is one of
+  /// `REFUSALS` (`code` is "" otherwise) and what follows it.
+  function refusal(err) {
+    const m = /^(?:Error: )?([a-z]+(?:-[a-z]+)*):\s*(.*)$/s.exec(String(err));
+    return m && REFUSALS.includes(m[1]) ? { code: m[1], text: m[2] } : { code: "", text: "" };
   }
 
   /// The hints under the field: what the keys do for this agent in this state.
@@ -269,19 +265,18 @@
     return hints.join(" · ");
   }
 
-  /// The slash commands this agent understands, from what the backend listed.
-  function commandsFor(caps, list) {
-    return (list || []).filter((c) => c && (!c.source || caps.commandSources.includes(c.source)));
-  }
-
   /// What the composer offers for this session: whether it can send at all,
   /// the label and the `when` of the main button, and the other choice. The
-  /// states: `gone`, `shell`, `asleep` (stashed or ended: sending resumes it),
+  /// states: `gone`, `shell`, `foreign` (a session another process owns: no
+  /// input of ours reaches it), `asleep` (stashed or ended: sending resumes it),
   /// `working` (the main button queues), `question` (a prompt is on screen:
   /// type, but not send), `ready`.
-  function sendMode({ session, shell = false } = {}) {
+  function sendMode({ session, shell = false, caps } = {}) {
     if (shell) return { state: "shell", canSend: false, canType: false, primary: null, alt: null, note: "This is a shell terminal: type in its terminal." };
     if (!session) return { state: "gone", canSend: false, canType: false, primary: null, alt: null, note: "This session is gone: it is no longer listed. Start or open a session to talk to it." };
+    if (session.source === "Wild") {
+      return { state: "foreign", canSend: false, canType: false, primary: null, alt: null, note: "This session runs outside clash: take it over to talk to it from here." };
+    }
     if (!session.is_running) {
       const err = session.status === "Errored";
       return {
@@ -297,13 +292,15 @@
       return { state: "question", canSend: false, canType: true, primary: { label: "Send", when: "auto", kind: "send" }, alt: null, note: "A question is waiting on screen. Answer it first." };
     }
     if (isWorkingStatus(session)) {
+      // Nothing takes input while it is still starting, whatever the agent.
+      const interjects = !!(caps && caps.interject) && session.status !== "Starting";
       return {
         state: "working",
         canSend: true,
         canType: true,
         primary: { label: "Queue", when: "auto", kind: "queue" },
-        alt: agentCaps(session.agent).interject ? { label: "Interject now", when: "now", kind: "interject" } : null,
-        note: agentCaps(session.agent).interject ? "Queued prompts go in when it is next idle. Interject sends now." : "Queued prompts go in when it is next idle.",
+        alt: interjects ? { label: "Interject now", when: "now", kind: "interject" } : null,
+        note: interjects ? "Queued prompts go in when it is next idle. Interject sends now." : "Queued prompts go in when it is next idle.",
       };
     }
     return { state: "ready", canSend: true, canType: true, primary: { label: "Send", when: "auto", kind: "send" }, alt: null, note: "" };
@@ -371,7 +368,7 @@
       .map((c, i) => ({ ...c, primary: i === 0 }));
     if (!choices.length) return null;
     const range = choices.length > 1 ? `${choices[0].key}–${choices[choices.length - 1].key}` : choices[0].key;
-    return { question: String(p.question || "").slice(0, 400), choices, hint: `Press ${range} to answer`, key: `${p.question || ""}|${choices.map((c) => c.key + c.label).join("|")}` };
+    return { question: String(p.question || "").slice(0, 400), choices, hint: `Press ${range} to answer`, shown: p, key: `${p.question || ""}|${choices.map((c) => c.key + c.label).join("|")}` };
   }
 
   /// The key a digit pressed outside the field answers, or `null`: the card
@@ -444,11 +441,13 @@
   }
 
   /// What the one round button does. While the agent works and the field is
-  /// empty it is Stop; with text in the field it sends in the mode's own way
-  /// (queues, while the agent works). A question on screen, a sleeping
-  /// session that is gone and an empty field leave it disabled.
-  function primaryAction({ mode, tone, hasText = false, sending = false }) {
-    if (tone === "working" && mode.canSend && !hasText && !sending) return { kind: "stop", label: "Stop", disabled: false };
+  /// empty it is Stop, once the agent's interrupt key is known (`caps`); it
+  /// stays disabled while `locked` (an agent whose second press does harm).
+  /// With text in the field it sends in the mode's own way (queues, while the
+  /// agent works). A question on screen, a session that is gone and an empty
+  /// field leave it disabled.
+  function primaryAction({ mode, tone, hasText = false, sending = false, caps, locked = false }) {
+    if (tone === "working" && mode.canSend && !hasText && !sending && caps && caps.stopKey) return { kind: "stop", label: "Stop", disabled: !!locked };
     return { kind: "send", label: mode.primary ? mode.primary.label : "Send", disabled: !mode.canSend || !hasText || sending };
   }
 
@@ -466,7 +465,7 @@
     const where = folder ? ` in ${folder}` : "";
     return {
       glyph: agentGlyph(caps),
-      title: `What should ${caps.label} do?`,
+      title: `What should ${caps.label || "the agent"} do?`,
       hint: folder ? `Working in ${folder}. Pick a start or write your own.` : "Pick a start or write your own.",
       suggestions: [
         { label: "Explain this codebase", text: `Give me a tour of this codebase${where}: its layout, its entry points and how the parts fit together.` },
@@ -489,6 +488,7 @@
     CONV_TICK_MS,
     POLL_FAST_MS,
     POLL_IDLE_MS,
+    ANSWER_SETTLE_MS,
     PENDING_LATE_MS,
     PENDING_DROP_MS,
     HISTORY_MAX,
@@ -506,7 +506,7 @@
     historyStep,
     keyAction,
     isWorkingStatus,
-    AGENT_CAPS,
+    AGENT_MARKS,
     GLYPH_HUES,
     agentGlyph,
     stopTitle,
@@ -517,8 +517,9 @@
     welcomeView,
     newKeys,
     agentCaps,
+    REFUSALS,
+    refusal,
     keyHints,
-    commandsFor,
     sendMode,
     whenFor,
     pendingAdd,
