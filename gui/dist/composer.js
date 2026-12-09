@@ -185,7 +185,7 @@
       if (c.paletteHasItems && plain && (k === "Tab" || k === "Enter")) return "palette-accept";
       if (k === "Tab" && !ev.shiftKey) return "none";
     }
-    if (k === "Escape" && plain && c.canStop && c.empty) return "stop";
+    if (k === "Escape" && plain && escStops(c)) return "stop";
     if (k === "Enter") {
       if (ev.shiftKey) return "none";
       return ev.altKey ? "send-alt" : "send";
@@ -268,12 +268,20 @@
     return caps && caps.interjectVia === "command" ? "Send it into the turn under way, through the agent's own command (⌥↵)" : "Send it into the turn under way (⌥↵)";
   }
 
+  /// Whether Esc in the field stops the agent: Stop is live, the field is
+  /// empty and no palette is open (Esc closes that first). The key and its hint
+  /// both ask this.
+  function escStops(c) {
+    return !!c && !!c.canStop && !!c.empty && !c.paletteOpen;
+  }
+
   /// The hints under the field: what the keys do for this agent in this state.
-  function keyHints(caps, mode) {
+  /// `c` is the keyboard state `keyAction` reads (`canStop`, `empty`, `paletteOpen`).
+  function keyHints(caps, mode, c) {
     if (mode && !mode.canType) return "";
     const hints = ["↵ send", "⇧↵ new line", "/ commands", "@ files", "↑ earlier prompts"];
     if (mode && mode.alt && caps.interject) hints.splice(2, 0, "⌥↵ interject");
-    if (mode && mode.state === "working" && caps.stopKey) hints.push("Esc stop");
+    if (escStops(c)) hints.push("Esc stop");
     return hints.join(" · ");
   }
 
@@ -580,6 +588,7 @@
     REFUSALS,
     refusal,
     interjectTitle,
+    escStops,
     keyHints,
     sendMode,
     whenFor,

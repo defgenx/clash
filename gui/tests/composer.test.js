@@ -488,8 +488,19 @@ test("Esc stops an empty composer while Stop is available, and closes the palett
   assert.equal(c.keyAction(key("Escape"), ctx({ empty: false })), "none", "a draft is not discarded by Esc");
   assert.equal(c.keyAction(key("Escape"), ctx({ canStop: false })), "none");
   assert.equal(c.keyAction(key("Escape"), ctx({ paletteOpen: true })), "palette-close");
-  assert.match(c.keyHints(caps("claude"), c.sendMode({ session: sess({ status: "Thinking" }), caps: caps("claude") })), /Esc stop/);
-  assert.doesNotMatch(c.keyHints(caps("claude"), c.sendMode({ session: sess(), caps: caps("claude") })), /Esc stop/);
+  const mode = c.sendMode({ session: sess({ status: "Thinking" }), caps: caps("claude") });
+  const live = { canStop: true, empty: true, paletteOpen: false };
+  assert.match(c.keyHints(caps("claude"), mode, live), /Esc stop/);
+  assert.doesNotMatch(c.keyHints(caps("claude"), mode, { ...live, empty: false }), /Esc stop/, "a draft: Esc does nothing");
+  assert.doesNotMatch(c.keyHints(caps("claude"), mode, { ...live, paletteOpen: true }), /Esc stop/, "Esc closes the palette");
+  assert.doesNotMatch(c.keyHints(caps("claude"), mode, { ...live, canStop: false }), /Esc stop/, "Stop is not live");
+  assert.doesNotMatch(c.keyHints(caps("claude"), mode), /Esc stop/);
+  assert.doesNotMatch(c.keyHints(caps("claude"), c.sendMode({ session: sess(), caps: caps("claude") }), { canStop: false, empty: true }), /Esc stop/);
+  for (const state of [live, { ...live, empty: false }, { ...live, paletteOpen: true }, { ...live, canStop: false }]) {
+    const stops = c.keyAction({ key: "Escape" }, state) === "stop";
+    assert.equal(c.escStops(state), stops, "the hint and the key are one rule");
+    assert.equal(/Esc stop/.test(c.keyHints(caps("claude"), mode, state)), stops);
+  }
 });
 
 test("with no turn and nothing on its way the head shows no outline, search or follow", () => {

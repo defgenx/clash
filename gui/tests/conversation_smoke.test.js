@@ -939,3 +939,15 @@ test("a null stop guard is no guard, and a stopped session still takes a message
   emit(stopped.ta, "input");
   assert.equal(roundKind(stopped.root), "send", "no Stop that would be refused");
 });
+
+test("the keys line names Esc only while Esc would stop", async () => {
+  const h = await open({ session: { status: "Thinking" } });
+  const keys = () => descendants(h.root).map((e) => e.textContent).find((x) => x && x.includes("↵ send")) || "";
+  assert.match(keys(), /Esc stop/, "empty field, working");
+  type(h.ta, "draft");
+  assert.doesNotMatch(keys(), /Esc stop/, "a draft: Esc does nothing");
+  type(h.ta, "");
+  assert.match(keys(), /Esc stop/);
+  const idle = await open();
+  assert.doesNotMatch(descendants(idle.root).map((e) => e.textContent).find((x) => x && x.includes("↵ send")) || "", /Esc stop/);
+});
