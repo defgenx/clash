@@ -521,10 +521,9 @@ test("the frontend asks no command of its own for caps", () => {
 });
 
 test("a model switch is the agent's own command, and one plain token at most", () => {
-  const arg = { command: "model", takes: "argument" };
+  const arg = { command: "model" };
   assert.equal(c.modelCommand(arg, "opus"), "/model opus");
   assert.equal(c.modelCommand(arg, "openrouter:anthropic/claude-x"), "/model openrouter:anthropic/claude-x");
-  assert.equal(c.modelCommand({ command: "model", takes: "picker" }, "opus"), "/model");
   for (const bad of ["", "two words", "a\nb", "--flag", null]) assert.equal(c.modelCommand(arg, bad), "", String(bad));
   assert.equal(c.modelCommand(null, "opus"), "");
 });
@@ -541,9 +540,7 @@ test("the model menu marks the session's model and drops rows without a value", 
 });
 
 test("a model switch says whether it went or waits", () => {
-  const arg = { command: "model", takes: "argument" };
-  assert.equal(c.modelNotice(arg, "sent", "Opus"), "Switching to Opus");
-  assert.match(c.modelNotice(arg, "queued", "Opus"), /^Queued: switches to Opus/);
-  assert.match(c.modelNotice({ command: "model", takes: "picker" }, "sent", ""), /own picker/);
-  assert.match(c.modelNotice({ command: "model", takes: "picker" }, "started", ""), /^Queued/);
+  assert.equal(c.modelNotice("sent", "Opus"), "Switching to Opus");
+  assert.match(c.modelNotice("queued", "Opus"), /^Queued: switches to Opus/);
+  assert.match(c.modelNotice("started", "Opus"), /^Queued/);
 });

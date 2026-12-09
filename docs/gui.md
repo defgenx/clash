@@ -129,8 +129,9 @@ Workspaces each own a pane layout *and* their sessions.
   belongs to exactly one workspace: the one it was opened in. Other workspaces
   never show it in their strip or panes; opening it again from elsewhere
   switches to its workspace.
-- Search (`/`, `⌘F`) is global; results from other workspaces carry a `⌘n`
-  badge.
+- Search (`/` outside a text field, `⌘F`) is global; results from other
+  workspaces carry a `⌘n` badge. In a field, `/` is typed, so the
+  Conversation composer's slash palette opens.
 - **Move to new workspace** / **Move to workspace…** in the menu of a tab, a
   pane title or a sidebar session moves that session, terminal, browser or view
   tab to a fresh or existing workspace, and switches there. A session's own
@@ -578,15 +579,15 @@ section of `app.js` wires it (`gui/tests/conversation_smoke.test.js`).
   caps arrive Stop, Mode and Interject are not offered. Only the agent's mark
   (`AGENT_MARKS`: ✻ Claude Code, Ω OMP, ☿ Hermes) lives in `composer.js`.
 - **The model chip.** The toolbar's model name is a button where the agent
-  has a model command. Claude Code and Hermes take the model after the command
-  (`takes: argument`): the chip opens a menu of the agent's models
-  (`conversation_models`, the list the keeper editor offers), the session's own
-  marked *current*, and a pick sends `/model <id>` as a message, at once at
-  an idle prompt and queued otherwise; a toast says which. OMP's `/model` opens
-  its own picker (`takes: picker`), so the chip sends the bare command and
-  shows the terminal, where the picker is answered. The text is composed by
-  the pure `modelCommand` in `composer.js`, which sends nothing for a value
-  that is not one plain token.
+  has a model command, and every agent does: Claude Code, OMP and Hermes all
+  take the model after `/model`. The chip opens a menu of the agent's models
+  (`conversation_models`, the list the keeper editor offers: OMP's from
+  `omp models --json`), the session's own marked *current*, and a pick sends
+  `/model <id>` as a message, at once at an idle prompt and queued otherwise;
+  a toast says which. The switch never leaves the conversation: OMP's bare
+  `/model` would open its own picker in the terminal, so the chip never sends
+  it. The text is composed by the pure `modelCommand` in `composer.js`, which
+  sends nothing for a value that is not one plain token.
 - **Other processes.** `caps.blocked` says what the session refuses: `foreign`
   (another process owns it, a *Wild* row) takes no input of ours: the field is
   off and says to take it over first, and Stop and Mode are hidden. `stopped`

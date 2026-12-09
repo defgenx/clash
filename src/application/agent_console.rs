@@ -26,14 +26,11 @@ pub struct ModeKey {
     pub title: &'static str,
 }
 
-/// How a session's model is changed from its prompt.
+/// How a session's model is changed from its prompt: `/<command> <model>`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 pub struct ModelSwitch {
     /// The slash command, without the slash.
     pub command: &'static str,
-    /// `"argument"`: the model follows the command. `"picker"`: the command
-    /// alone opens the agent's own picker, in its terminal.
-    pub takes: &'static str,
 }
 
 /// How an agent takes a message sent while it works.
@@ -210,10 +207,7 @@ impl AgentConsole for Claude {
 
     /// `/model <name>` switches at once.
     fn model_switch(&self) -> Option<ModelSwitch> {
-        Some(ModelSwitch {
-            command: "model",
-            takes: "argument",
-        })
+        Some(ModelSwitch { command: "model" })
     }
 
     fn command_folders(&self, agent_dir: &Path, cwd: &str) -> Vec<PathBuf> {
@@ -255,12 +249,10 @@ impl AgentConsole for Omp {
         })
     }
 
-    /// `/model` opens OMP's model picker.
+    /// `/model <selector>` switches at once (fuzzy ids, `provider/id`); the
+    /// bare command opens OMP's own picker, which the conversation never shows.
     fn model_switch(&self) -> Option<ModelSwitch> {
-        Some(ModelSwitch {
-            command: "model",
-            takes: "picker",
-        })
+        Some(ModelSwitch { command: "model" })
     }
 }
 
@@ -293,10 +285,7 @@ impl AgentConsole for Hermes {
 
     /// `/model <provider:model>` switches at once.
     fn model_switch(&self) -> Option<ModelSwitch> {
-        Some(ModelSwitch {
-            command: "model",
-            takes: "argument",
-        })
+        Some(ModelSwitch { command: "model" })
     }
 }
 
@@ -546,16 +535,9 @@ mod tests {
                 c.builtins().iter().any(|(name, _)| *name == switch.command),
                 "{kind:?}"
             );
-            assert!(["argument", "picker"].contains(&switch.takes), "{kind:?}");
         }
-        // OMP's `/model` takes no model: it opens its own picker.
-        assert_eq!(
-            console(AgentKind::Omp).model_switch().map(|m| m.takes),
-            Some("picker")
-        );
-        let v = serde_json::to_value(console(AgentKind::Claude).capabilities()).unwrap();
+        let v = serde_json::to_value(console(AgentKind::Omp).capabilities()).unwrap();
         assert_eq!(v["modelSwitch"]["command"], "model");
-        assert_eq!(v["modelSwitch"]["takes"], "argument");
     }
 
     #[test]

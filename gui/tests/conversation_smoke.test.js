@@ -98,9 +98,9 @@ const CARDS = [
 
 // What the backend reports for each agent, on every `get_session_turns` reply.
 const REPORTED = {
-  claude: { label: "Claude Code", interject: true, interjectVia: "type", blocked: null, mode: { key: "shift-tab", label: "⇧⇥ Mode", title: "Cycle the mode" }, stopKey: "esc", modelSwitch: { command: "model", takes: "argument" } },
-  omp: { label: "OMP", interject: false, interjectVia: null, blocked: null, mode: { key: "shift-tab", label: "⇧⇥ Thinking", title: "Cycle thinking" }, stopKey: "esc", modelSwitch: { command: "model", takes: "picker" } },
-  hermes: { label: "Hermes", interject: true, interjectVia: "command", blocked: null, mode: null, stopKey: "ctrl-c", stopGuardMs: 2000 },
+  claude: { label: "Claude Code", interject: true, interjectVia: "type", blocked: null, mode: { key: "shift-tab", label: "⇧⇥ Mode", title: "Cycle the mode" }, stopKey: "esc", modelSwitch: { command: "model" } },
+  omp: { label: "OMP", interject: false, interjectVia: null, blocked: null, mode: { key: "shift-tab", label: "⇧⇥ Thinking", title: "Cycle thinking" }, stopKey: "esc", modelSwitch: { command: "model" } },
+  hermes: { label: "Hermes", interject: true, interjectVia: "command", blocked: null, mode: null, stopKey: "ctrl-c", stopGuardMs: 2000, modelSwitch: { command: "model" } },
 };
 
 function sandboxFor(opts = {}) {
@@ -820,14 +820,21 @@ test("the model chip lists the agent's models and a pick sends its command", asy
   assert.equal(classed(h.root, "conv-pal-row").length, 0);
 });
 
-test("a picker console's chip sends the bare command and shows the terminal", async () => {
-  const h = await open({ session: { agent: "omp" } });
-  await classed(h.root, "model")[0].onclick();
-  await settle();
-  assert.ok(h.calls.some(([c, a]) => c === "conversation_send" && a.text === "/model"));
-  assert.ok(!h.calls.some(([c]) => c === "conversation_models"));
-  assert.equal(h.seen.opened.length, 1, "its picker is answered in the terminal");
-});
+for (const agent of ["omp", "hermes"]) {
+  test(`${agent}'s chip lists its models and switches without leaving the conversation`, async () => {
+    const models = [{ value: "anthropic/claude-x", label: "claude-x", group: "anthropic" }];
+    const h = await open({ session: { agent }, replies: { conversation_models: models } });
+    await classed(h.root, "model")[0].onclick();
+    await settle();
+    const rows = classed(h.root, "conv-pal-row");
+    assert.equal(rows.length, 1);
+    await rows[0].onclick();
+    await settle();
+    assert.ok(h.calls.some(([c, a]) => c === "conversation_send" && a.text === "/model anthropic/claude-x"));
+    assert.ok(!h.calls.some(([c, a]) => c === "conversation_send" && a.text === "/model"), "never the bare picker command");
+    assert.equal(h.seen.opened.length, 0, "the terminal is never brought up");
+  });
+}
 
 test("a console with no model command leaves the chip a label", async () => {
   const h = await open({ caps: { ...REPORTED.claude, modelSwitch: null } });

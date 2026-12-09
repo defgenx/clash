@@ -930,13 +930,11 @@
       }
     }
 
-    /// The model chip: a menu of the agent's models where its command takes
-    /// one, else the command alone, whose picker is the agent's own.
+    /// The model chip: a menu of the agent's models, switched from here.
     async function convModelClick(ctl) {
       const sw = convCaps(ctl).modelSwitch;
       if (!sw) return;
       if (ctl.pal && ctl.pal.kind === "model") return convPaletteSet(ctl, null);
-      if (sw.takes !== "argument") return convModelSend(ctl, null);
       // A phone keeps its keyboard down: the rows are tapped there.
       if (!(typeof matchMedia === "function" && matchMedia("(pointer: coarse)").matches)) ctl.ta.focus();
       convPaletteSet(ctl, { kind: "model", loading: true, items: [], active: 0 });
@@ -954,19 +952,16 @@
       convPaletteSet(ctl, { kind: "model", items: rows, active: Math.max(0, rows.findIndex((r) => r.current)) });
     }
 
-    /// Send the agent's model command: with `row`'s model, or alone for a
-    /// picker, which is then answered in the terminal.
+    /// Send the agent's model command with `row`'s model.
     async function convModelSend(ctl, row) {
       const sw = convCaps(ctl).modelSwitch;
-      const text = modelCommand(sw, row ? row.value : "");
-      if (!text) return;
+      const text = modelCommand(sw, row.value);
+      if (!text) return flashToast(`${row.name} cannot be named in a command`);
       try {
         const r = await invoke("conversation_send", { sessionId: ctl.src.sessionId, text, when: "auto" });
         const outcome = r ? r.outcome : "";
         if (outcome === "queued" || outcome === "started") await refreshQueuedPrompts({ repaint: false });
-        flashToast(modelNotice(sw, outcome, row ? row.name : ""));
-        const toTerminal = ctl.src.openSession;
-        if (sw.takes !== "argument" && outcome === "sent" && toTerminal) toTerminal();
+        flashToast(modelNotice(outcome, row.name));
         convLoad(ctl, true);
         refreshSessions();
       } catch (e) {
@@ -1265,7 +1260,7 @@
       els.model.classList.toggle("hidden", !v.model && !sw);
       els.model.classList.toggle("switch", !!sw);
       els.model.disabled = !sw || !ctl.mode.canSend;
-      els.model.title = !sw ? "" : sw.takes === "argument" ? "Switch the model" : "Open the agent's model picker in its terminal";
+      els.model.title = sw ? "Switch the model" : "";
       els.dot.className = `conv-dot ${v.tone}`;
       els.text.textContent = v.text;
       els.queued.textContent = `${v.queued} queued`;

@@ -25525,10 +25525,11 @@ document.addEventListener(
 );
 
 document.addEventListener("keydown", (e) => {
+  // Any field takes its own keys: the Conversation composer is a textarea.
+  const typing = document.activeElement;
   const inInput =
-    document.activeElement &&
-    (document.activeElement.tagName === "INPUT" ||
-      document.activeElement.classList.contains("xterm-helper-textarea"));
+    !!typing &&
+    (["INPUT", "TEXTAREA", "SELECT"].includes(typing.tagName) || typing.isContentEditable === true);
 
   if (e.metaKey && e.key === ",") {
     e.preventDefault();

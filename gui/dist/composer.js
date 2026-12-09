@@ -263,11 +263,10 @@
   }
 
   /// The message that switches a session's model: the agent's own command
-  /// (`caps.modelSwitch`), followed by the model where the command takes one.
-  /// "" when the model is not one plain token.
+  /// (`caps.modelSwitch`) and the model. "" when the model is not one plain
+  /// token: the bare command would open the agent's picker in its terminal.
   function modelCommand(sw, value) {
     if (!sw || !sw.command) return "";
-    if (sw.takes !== "argument") return `/${sw.command}`;
     const v = String(value || "");
     return v && !v.startsWith("-") && !/[\s\u0000-\u001f\u007f]/.test(v) ? `/${sw.command} ${v}` : "";
   }
@@ -285,9 +284,8 @@
   }
 
   /// What a model switch says once sent: `outcome` is `conversation_send`'s.
-  function modelNotice(sw, outcome, name) {
+  function modelNotice(outcome, name) {
     const later = outcome === "queued" || outcome === "started";
-    if (sw && sw.takes !== "argument") return later ? "Queued: the agent's model picker opens in its terminal once it is at its prompt" : "Pick the model in the agent's own picker";
     return later ? `Queued: switches to ${name} once the agent is at its prompt` : `Switching to ${name}`;
   }
 

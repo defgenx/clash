@@ -1532,3 +1532,10 @@ test("a tab's actions live behind one ⋯ that shows its right-click menu", () =
   assert.ok(items.indexOf("faceMenuItems(") < items.indexOf("Rename session"), "a session's face comes first");
   assert.ok(items.indexOf("Reload (") < items.indexOf("Rename session"), "then its reload");
 });
+
+test("the window's / shortcut leaves every text field alone, the composer's textarea included", () => {
+  const at = APP.indexOf('if (e.key === "/" && !inInput)');
+  assert.ok(at > 0, "the / shortcut is guarded by inInput");
+  const guard = APP.slice(APP.lastIndexOf("const inInput", at), at);
+  for (const field of ['"TEXTAREA"', '"INPUT"', '"SELECT"', "isContentEditable"]) assert.ok(guard.includes(field), field);
+});
