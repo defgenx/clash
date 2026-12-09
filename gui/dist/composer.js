@@ -13,6 +13,8 @@
   const CONV_TICK_MS = 1000;
   /// How long an agent takes to redraw its footer after its mode key.
   const MODE_SETTLE_MS = 300;
+  /// How long a dialog takes to redraw after a key, before it is read again.
+  const DIALOG_SETTLE_MS = 250;
   /// How often a turn's "N min ago" is rewritten with nothing else changing.
   const WHEN_TICK_MS = 30000;
   /// The transcript is read this often while the session works or a prompt
@@ -508,11 +510,31 @@
     if (!p || !Array.isArray(p.choices)) return null;
     const choices = p.choices
       .filter((c) => c && /^[1-9]$/.test(String(c.key)))
-      .map((c) => ({ key: String(c.key), label: String(c.label || "").slice(0, 240) }))
+      .map((c) => ({
+        key: String(c.key),
+        label: String(c.label || "").slice(0, 240),
+        detail: String(c.detail || "").slice(0, 400),
+        // A checkbox's state, null for an option that is simply picked.
+        checked: typeof c.checked === "boolean" ? c.checked : null,
+        typed: !!c.typed,
+      }))
       .sort((a, b) => Number(a.key) - Number(b.key));
     if (!choices.length) return null;
     const range = choices.length > 1 ? `${choices[0].key}–${choices[choices.length - 1].key}` : choices[0].key;
-    return { question: String(p.question || "").slice(0, 400), choices, range, shown: p, key: `${p.question || ""}|${p.about || ""}|${choices.map((c) => c.key + c.label).join("|")}` };
+    return {
+      question: String(p.question || "").slice(0, 400),
+      about: String(p.about || "").slice(0, 600),
+      choices,
+      range,
+      multi: choices.some((c) => c.checked !== null),
+      // The row that confirms a checkbox list, and whether ←/→ move between
+      // the dialog's questions.
+      action: String(p.action || "").slice(0, 40),
+      steps: !!p.steps,
+      shown: p,
+      // Everything the backend compares before it acts on the dialog.
+      key: JSON.stringify(p),
+    };
   }
 
   /// The key a digit answers, or `null`: the card must offer it, and no text
@@ -521,13 +543,17 @@
   /// and for `questionHint`.
   function questionKey(key, view, { empty = true, inField = false } = {}) {
     if (!view || !empty || inField || !/^[1-9]$/.test(String(key))) return null;
-    return view.choices.some((c) => c.key === key) ? key : null;
+    return view.choices.some((c) => c.key === key && !c.typed) ? key : null;
   }
 
   /// What the card says about answering by key, from the same rule: digits
   /// answer while the keyboard is on the card and not in a field.
   function questionHint(view, { inField = false } = {}) {
     if (!view) return "";
+    if (view.multi) {
+      const then = view.action ? `then ${view.action}` : "then confirm";
+      return inField ? `Tick what applies, ${then}` : `Press ${view.range} to tick, ${then}`;
+    }
     return inField ? "Click a choice, or Shift+Tab to the card and press " + view.range : `Press ${view.range} to answer`;
   }
 
@@ -683,6 +709,7 @@
   const api = {
     CONV_TICK_MS,
     MODE_SETTLE_MS,
+    DIALOG_SETTLE_MS,
     WHEN_TICK_MS,
     POLL_FAST_MS,
     POLL_IDLE_MS,

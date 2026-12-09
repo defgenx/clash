@@ -11,6 +11,7 @@ use std::path::{Path, PathBuf};
 
 use serde::Serialize;
 
+use crate::application::remote::DialogShape;
 use crate::domain::entities::AgentKind;
 
 /// Every agent kind, for tests.
@@ -145,6 +146,11 @@ pub trait AgentConsole: Sync {
         &['❯']
     }
 
+    /// How the agent draws its dialogs, for `remote::screen_prompt`.
+    fn dialog(&self) -> DialogShape {
+        DialogShape::of(self.choice_markers())
+    }
+
     /// The mode the screen says the agent is in, for a console whose mode
     /// key cycles one (`mode`). `None` when the screen does not say.
     fn mode_on_screen(&self, _lines: &[String]) -> Option<String> {
@@ -253,6 +259,17 @@ impl AgentConsole for Claude {
 
     fn mode_on_screen(&self, lines: &[String]) -> Option<String> {
         claude_mode(lines)
+    }
+
+    /// Its question dialog: a last option that takes text, a tab per
+    /// question, and a footer that changes while the cursor is in the text.
+    fn dialog(&self) -> DialogShape {
+        DialogShape {
+            typed: Some("Type something"),
+            steps: Some("←/→ to switch"),
+            editing: Some("to edit in"),
+            ..DialogShape::of(self.choice_markers())
+        }
     }
 
     /// `/model <name>` switches at once.

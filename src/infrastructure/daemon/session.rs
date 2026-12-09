@@ -680,7 +680,8 @@ fn asks_a_question(screen_text: &str, lines: &[&str]) -> bool {
         return false;
     }
     let rows: Vec<String> = screen_text.lines().map(str::to_string).collect();
-    crate::application::remote::screen_prompt(&rows, &CHOICE_MARKERS).is_some()
+    let shape = crate::application::remote::DialogShape::of(&CHOICE_MARKERS);
+    crate::application::remote::screen_prompt(&rows, &shape).is_some()
 }
 
 /// The screen's rows as the detectors read them: trimmed, blank ones dropped.
@@ -1184,6 +1185,11 @@ mod tests {
             "● I need one thing first.\n{rule}\n ☐ Round mode\n\nHow should this round run?\n\n❯ 1. Interactive\n     Section by section.\n  2. Autonomous\n     No further questions.\n  3. Type something.\n{rule}\n  4. Chat about this\n\nEnter to select · ↑/↓ to navigate · Esc to cancel\n"
         );
         assert_eq!(detect_claude_status(&asked, now - 60), "prompting");
+        // Its last step reviews the answers under no question line.
+        let review = format!(
+            "{rule}\n  Ask  Colour ✔   Fruits ✔   Submit\n\n  Colour:  Blue\n\n  ❯ 1. Submit answers\n    2. Cancel\n\n  ↑/↓ to navigate · Esc to cancel\n"
+        );
+        assert_eq!(detect_claude_status(&review, now - 60), "prompting");
         // A numbered list in a reply still being written is no dialog.
         let writing = "● Which do you prefer?\n  1. One\n  2. Two\n✳ Thinking… (3s)\n";
         assert_ne!(detect_claude_status(writing, now), "prompting");

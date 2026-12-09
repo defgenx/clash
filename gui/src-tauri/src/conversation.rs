@@ -57,7 +57,7 @@ async fn live_prompt(
     agent: clash::domain::entities::AgentKind,
 ) -> Result<Option<ScreenPrompt>, String> {
     let (lines, _, _) = crate::watch_screen(session_id.to_string(), None, 0).await?;
-    Ok(screen_prompt(&lines, console(agent).choice_markers()))
+    Ok(screen_prompt(&lines, &console(agent).dialog()))
 }
 
 /// Send `text` to a session: pasted now (`sent`), queued for when it is idle
@@ -174,7 +174,7 @@ pub(crate) async fn screen(
     let (lines, _, hash) = crate::watch_screen(session_id, None, 0).await?;
     let console = console(session.agent);
     Ok(ConversationScreen {
-        prompt: screen_prompt(&lines, console.choice_markers()),
+        prompt: screen_prompt(&lines, &console.dialog()),
         mode: console.mode_on_screen(&lines),
         hash,
     })
@@ -204,7 +204,7 @@ pub(crate) async fn press(
     key: &str,
     shown: Option<&ScreenPrompt>,
 ) -> Result<(), String> {
-    let bytes = key_bytes(key).ok_or_else(|| format!("unknown key: {key}"))?;
+    key_bytes(key).ok_or_else(|| format!("unknown key: {key}"))?;
     let mut control = state.control.lock().await;
     let (session, _, _) = listed(state, session_id)?;
     input::on_pty(&session).map_err(|r| r.message())?;
@@ -221,7 +221,8 @@ pub(crate) async fn press(
         .get(session_id)
         .map(|at| now.saturating_sub(*at));
     input::key_plan(&session, key, live.as_ref(), shown, since_stop).map_err(|r| r.message())?;
-    crate::write_input(state, &mut control, session_id, bytes).await?;
+    let keys = input::key_writes(key, live.as_ref());
+    write_keys(state, &mut control, session_id, &keys).await?;
     if !input::reads_screen(&session, key) {
         state
             .last_stops
@@ -230,6 +231,52 @@ pub(crate) async fn press(
             .insert(session_id.to_string(), now);
     }
     Ok(())
+}
+
+/// How long a dialog gets to take one key before the next is written: it
+/// reads a chunk as one input, so keys written together are not keys.
+const KEY_GAP: std::time::Duration = std::time::Duration::from_millis(120);
+
+/// Write `keys` to the session one at a time.
+async fn write_keys(
+    state: &GuiState,
+    control: &mut clash::infrastructure::daemon::client::DaemonClient,
+    session_id: &str,
+    keys: &[Vec<u8>],
+) -> Result<(), String> {
+    for (i, key) in keys.iter().enumerate() {
+        if i > 0 {
+            tokio::time::sleep(KEY_GAP).await;
+        }
+        crate::write_input(state, control, session_id, key).await?;
+    }
+    Ok(())
+}
+
+/// Act on the dialog on screen beyond picking an option: a typed answer, a
+/// checkbox list's confirmation, the previous or next question.
+#[tauri::command]
+pub(crate) async fn conversation_dialog(
+    state: State<'_, GuiState>,
+    session_id: String,
+    op: input::DialogOp,
+    shown: Option<ScreenPrompt>,
+) -> Result<(), String> {
+    dialog(&state, &session_id, &op, shown.as_ref()).await
+}
+
+/// What `conversation_dialog` does, for the phone's route as well.
+pub(crate) async fn dialog(
+    state: &GuiState,
+    session_id: &str,
+    op: &input::DialogOp,
+    shown: Option<&ScreenPrompt>,
+) -> Result<(), String> {
+    let mut control = state.control.lock().await;
+    let (session, _, _) = listed(state, session_id)?;
+    let live = live_prompt(session_id, session.agent).await?;
+    let keys = input::dialog_plan(&session, op, live.as_ref(), shown).map_err(|r| r.message())?;
+    write_keys(state, &mut control, session_id, &keys).await
 }
 
 /// What the Conversation view decides its controls with: the agent's
@@ -375,7 +422,11 @@ mod tests {
     #[test]
     fn a_write_follows_a_fresh_screen_read() {
         let me = include_str!("conversation.rs");
-        for command in ["pub(crate) async fn send(", "pub(crate) async fn press("] {
+        for command in [
+            "pub(crate) async fn send(",
+            "pub(crate) async fn press(",
+            "pub(crate) async fn dialog(",
+        ] {
             let body = &me[me.find(command).unwrap()..];
             let body = &body[..body.find("write_input(").unwrap()];
             assert!(body.contains("live_prompt("), "{command}");

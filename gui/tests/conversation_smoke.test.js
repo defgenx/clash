@@ -68,6 +68,10 @@ const FUNCTIONS = [
   "convPollScreen",
   "convQuestionPaint",
   "convAnswer",
+  "convChoice",
+  "convTypedChoice",
+  "convDialog",
+  "convDialogSend",
   "convTailPaint",
   "convLiveTick",
   "convGlyphEl",
@@ -654,6 +658,60 @@ test("a question the agent asks shows its card though the status says working", 
   assert.ok(texts(h.root).includes("Needs your answer"));
   type(h.ta, "x");
   assert.equal(round(h.root).disabled, true, "nothing is sent over a question");
+});
+
+test("a question with ticks, an answer of your own and several steps is answered from its card", async () => {
+  const asked = { ...TURNS, stamp: "q2", turns: [{ ...TURNS.turns[1], steps: [step({ kind: "ask", doing: "Asking you", done: "Asked you", what: "Which fruits?" })] }] };
+  const prompt = {
+    question: "Which fruits do you like?",
+    about: "Ask  Colour   Fruits   Submit",
+    choices: [
+      { key: "1", label: "Apple", detail: "crisp", checked: true, typed: false },
+      { key: "2", label: "Pear", detail: "soft", checked: false, typed: false },
+      { key: "3", label: "Type something else", detail: "", checked: false, typed: true },
+    ],
+    cursor: 0,
+    action: "Next",
+    steps: true,
+    editing: false,
+  };
+  const h = await open({ session: { status: "Thinking", agent: "claude" }, replies: { get_session_turns: asked, conversation_screen: { prompt, hash: "1", mode: null } } });
+  h.timers[0].fn();
+  await settle();
+  await settle();
+  const all = () => descendants(h.root);
+  assert.ok(texts(h.root).includes("crisp"), "each option carries its description");
+  const apple = all().find((e) => e.tagName === "BUTTON" && String(e.className).includes("conv-choice") && texts(e).includes("Apple"));
+  assert.equal(apple.attrs["aria-pressed"], "true");
+  assert.ok(String(apple.className).includes(" on"));
+  const sent = (name) => plain(h.calls.filter(([c]) => c === name).map(([, a]) => a));
+  // A tick keeps the card up.
+  await apple.onclick();
+  await settle();
+  assert.deepEqual(sent("conversation_key"), [{ sessionId: "s1", key: "1", shown: prompt }]);
+  assert.ok(texts(h.root).includes("Pear"), "the card is still there");
+  // An answer of your own goes with its option's key, on Enter.
+  const field = all().find((e) => String(e.className || "").includes("conv-choice-input"));
+  const add = button(h.root, "Add");
+  assert.equal(add.disabled, true, "nothing to add yet");
+  field.value = "Kiwi";
+  field.oninput();
+  assert.equal(add.disabled, false);
+  let stopped = 0;
+  field.onkeydown({ key: "Enter", preventDefault() {}, stopPropagation: () => stopped++ });
+  await settle();
+  await settle();
+  assert.equal(stopped, 1, "Enter in the field never reaches the composer");
+  // Its confirming row, and its other questions.
+  assert.equal(button(h.root, "Next ›"), undefined, "the confirming row is the way on");
+  await button(h.root, "‹ Back").onclick();
+  await button(h.root, "Next").onclick();
+  assert.deepEqual(sent("conversation_dialog"), [
+    { sessionId: "s1", op: { kind: "type", key: "3", text: "Kiwi" }, shown: prompt },
+    { sessionId: "s1", op: { kind: "back" }, shown: prompt },
+    { sessionId: "s1", op: { kind: "submit" }, shown: prompt },
+  ]);
+  assert.equal(button(h.root, "‹ Back"), undefined, "confirming ends the card");
 });
 
 test("the mode chip names the mode the screen shows, and follows a press", async () => {

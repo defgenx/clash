@@ -583,6 +583,9 @@ struct Source {
     say: Act<(String, input::When), serde_json::Value>,
     /// A named key, with the question the card showed (`conversation_key`).
     conv_key: Act<(String, Option<core::ScreenPrompt>), ()>,
+    /// A typed answer, a confirmation or a step on the dialog the card
+    /// showed (`conversation_dialog`).
+    conv_dialog: Act<(input::DialogOp, Option<core::ScreenPrompt>), ()>,
     /// The `/` menu (`conversation_commands`).
     commands: Act<(), serde_json::Value>,
     /// The models the session can be switched to (`conversation_models`).
@@ -648,6 +651,7 @@ fn gui_source(app: AppHandle) -> Source {
     let for_turns = app.clone();
     let for_say = app.clone();
     let for_conv_key = app.clone();
+    let for_conv_dialog = app.clone();
     let for_commands = app.clone();
     let for_models = app.clone();
     let for_question = app.clone();
@@ -678,6 +682,13 @@ fn gui_source(app: AppHandle) -> Source {
             let app = for_conv_key.clone();
             Box::pin(async move {
                 crate::conversation::press(&app.state::<GuiState>(), &id, &key, shown.as_ref())
+                    .await
+            })
+        }),
+        conv_dialog: std::sync::Arc::new(move |id, (op, shown)| {
+            let app = for_conv_dialog.clone();
+            Box::pin(async move {
+                crate::conversation::dialog(&app.state::<GuiState>(), &id, &op, shown.as_ref())
                     .await
             })
         }),
@@ -972,6 +983,7 @@ fn detach_actions(mut s: Source) -> Source {
     s.followup = detached(s.followup);
     s.say = detached(s.say);
     s.conv_key = detached(s.conv_key);
+    s.conv_dialog = detached(s.conv_dialog);
     s.cancel_queued = detached(s.cancel_queued);
     s.stash = detached(s.stash);
     s
@@ -1173,6 +1185,10 @@ fn router(source: Source) -> Router {
         .route(
             "/api/sessions/{id}/conv-key",
             post(api_conv_key).options(preflight),
+        )
+        .route(
+            "/api/sessions/{id}/conv-dialog",
+            post(api_conv_dialog).options(preflight),
         )
         .route(
             "/api/sessions/{id}/commands",
@@ -1470,10 +1486,10 @@ async fn api_screen(
     let kind = (src.known)(&id);
     match (src.watch)(id, (after, wait)).await {
         Ok((lines, view, hash)) => {
-            let markers = kind.map_or(&[][..], |kind| {
-                clash::application::agent_console::console(kind).choice_markers()
+            let shape = kind.map_or(core::DialogShape::of(&[]), |kind| {
+                clash::application::agent_console::console(kind).dialog()
             });
-            let prompt = core::screen_prompt(&lines, markers);
+            let prompt = core::screen_prompt(&lines, &shape);
             cors(
                 axum::Json(serde_json::json!({ "lines": lines, "prompt": prompt, "view": view, "hash": hash }))
                     .into_response(),
@@ -1935,6 +1951,32 @@ async fn api_conv_key(
         return cors((StatusCode::BAD_REQUEST, "unknown key").into_response());
     }
     match (src.conv_key)(id, (body.key, body.shown)).await {
+        Ok(()) => cors(StatusCode::NO_CONTENT.into_response()),
+        Err(e) => conversation_answer::<()>(Err(e)),
+    }
+}
+
+#[derive(serde::Deserialize)]
+struct ConvDialogBody {
+    op: input::DialogOp,
+    /// The dialog the card showed: an op acts only on that one.
+    #[serde(default)]
+    shown: Option<core::ScreenPrompt>,
+}
+
+/// Act on the dialog on screen from the question card
+/// (`conversation_dialog`): a typed answer, a checkbox list's confirmation,
+/// the previous or next question.
+async fn api_conv_dialog(
+    AxState(src): AxState<Source>,
+    AxPath(id): AxPath<String>,
+    headers: HeaderMap,
+    axum::Json(body): axum::Json<ConvDialogBody>,
+) -> Response {
+    if let Some(r) = refuse(&src, &headers, Target::Session(&id)) {
+        return r;
+    }
+    match (src.conv_dialog)(id, (body.op, body.shown)).await {
         Ok(()) => cors(StatusCode::NO_CONTENT.into_response()),
         Err(e) => conversation_answer::<()>(Err(e)),
     }
@@ -3286,6 +3328,16 @@ mod tests {
                     }
                 })
             }),
+            conv_dialog: Arc::new(|_, (op, shown)| {
+                Box::pin(async move {
+                    match (op, shown) {
+                        (input::DialogOp::Submit, None) => {
+                            Err("screen-changed: not that question".into())
+                        }
+                        _ => Ok(()),
+                    }
+                })
+            }),
             commands: Arc::new(|_, ()| {
                 Box::pin(async { Ok(serde_json::json!([{ "name": "/help" }])) })
             }),
@@ -3334,6 +3386,11 @@ mod tests {
             ("GET", "/api/sessions/s1/turns", ""),
             ("POST", "/api/sessions/s1/say", r#"{"text":"hi"}"#),
             ("POST", "/api/sessions/s1/conv-key", r#"{"key":"esc"}"#),
+            (
+                "POST",
+                "/api/sessions/s1/conv-dialog",
+                r#"{"op":{"kind":"submit"}}"#,
+            ),
             ("GET", "/api/sessions/s1/commands", ""),
             ("GET", "/api/sessions/s1/models", ""),
             ("GET", "/api/sessions/s1/question", ""),
@@ -3409,6 +3466,15 @@ mod tests {
             async move { raw(&on, "POST", "/api/sessions/s1/conv-key", &token, body).await }
         };
         assert_eq!(key(r#"{"key":"rm -rf"}"#).await.0, 400);
+        // A dialog op: a refusal is 409, a typed answer goes through.
+        let op = |body: &'static str| {
+            let (on, token) = (on.clone(), token.clone());
+            async move { raw(&on, "POST", "/api/sessions/s1/conv-dialog", &token, body).await }
+        };
+        let (code, body) = op(r#"{"op":{"kind":"submit"}}"#).await;
+        assert_eq!((code, body.starts_with("screen-changed:")), (409, true));
+        let typed = r#"{"op":{"kind":"type","key":"3","text":"Kiwi"},"shown":{"choices":[]}}"#;
+        assert_eq!(op(typed).await.0, 204);
         let (code, body) = key(r#"{"key":"1"}"#).await;
         assert_eq!((code, body.starts_with("screen-changed:")), (409, true));
         let shown =
@@ -4230,6 +4296,7 @@ mod tests {
             "async fn api_turns(",
             "async fn api_say(",
             "async fn api_conv_key(",
+            "async fn api_conv_dialog(",
             "async fn api_commands(",
             "async fn api_models(",
             "async fn api_question(",

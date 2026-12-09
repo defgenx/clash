@@ -4082,6 +4082,7 @@ fn main() {
             conversation::conversation_send,
             conversation::conversation_screen,
             conversation::conversation_key,
+            conversation::conversation_dialog,
             conversation::conversation_commands,
             conversation::conversation_models,
             list_queued_prompts,

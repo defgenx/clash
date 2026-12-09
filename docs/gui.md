@@ -584,6 +584,29 @@ section of `app.js` wires it (`gui/tests/conversation_smoke.test.js`).
   refuses it (`screen-changed:`) and the card is read again. Nothing is ever
   answered for you. When the options cannot be read it says so
   and offers *Open session*.
+
+  The card answers every shape of the dialog, read by `screen_prompt` with
+  the agent's `AgentConsole::dialog` (`DialogShape`: selection markers, how
+  the typed option's label starts, the footer words for several questions
+  and for a cursor inside the typed option):
+
+  | On screen | On the card | What is written |
+  |---|---|---|
+  | An option, with its description rows | A button: keycap, label, description | Its digit |
+  | A checkbox option (`[✔]` / `[ ]`) | The same button with a tick; the card stays up | Its digit, which toggles |
+  | The option that takes text (*Type something…*) | A field with *Answer* (*Add* in a checkbox list); Enter sends | Its digit, the text as one line, Enter. A ticked one is reached with the arrows instead: its digit would untick it |
+  | The row under a checkbox list (*Submit*, *Next*) | A primary button with that label | ↓ from the cursor to that row, Enter |
+  | Several questions (`←/→ to switch`) | *‹ Back*, and *Next ›* when no row confirms | ← or → |
+  | The review step (*Submit answers* / *Cancel*) | Its answers, then the two buttons | Its digit |
+
+  Everything but a plain digit is one command, `conversation_dialog(sessionId,
+  op, shown)`, planned by the pure `conversation_input::dialog_plan`: like a
+  digit it acts only on the dialog the card showed, and the keys are written
+  one at a time, 120 ms apart, because the dialog reads a chunk as one input.
+  While the cursor is inside the typed option keys are text, so a digit or a
+  step is preceded by ↑ (`key_writes`). After each action the screen is read
+  again (`DIALOG_SETTLE_MS`); a tick or a step keeps the card, an answer
+  clears it.
 - **Welcome.** A session with no turn yet shows its agent's mark, *What should
   <agent> do?* and four openings (`welcomeView`). An opening fills the field and
   never sends. With no turn and nothing on its way the outline, the search and

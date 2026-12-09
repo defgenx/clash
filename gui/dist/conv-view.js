@@ -1401,20 +1401,31 @@
       const q = ctl.question;
       const head = keeperEl("div", "conv-question-head");
       head.appendChild(keeperEl("span", "conv-ask-k", "Asking you"));
-      head.appendChild(keeperEl("span", "conv-question-text", q && q.question ? q.question : "A question is waiting on screen."));
+      head.appendChild(keeperEl("span", "conv-question-text", q && q.question ? q.question : q ? "Choose an option" : "A question is waiting on screen."));
       const parts = [head];
+      // A repaint rebuilds the typed option's field: its focus is given back.
+      const at = document.activeElement;
+      const typing = !!at && box.contains(at) && String(at.className || "").includes("conv-choice-input");
       if (q) {
+        // A step with no question of its own (a dialog's review) shows what
+        // it is about instead.
+        if (!q.question && q.about) parts.push(keeperEl("div", "conv-question-about", q.about));
         const row = keeperEl("div", "conv-choices");
-        for (const c of q.choices) {
-          const b = keeperEl("button", "conv-choice");
+        for (const c of q.choices) row.appendChild(c.typed ? convTypedChoice(ctl, q, c) : convChoice(ctl, c));
+        parts.push(row);
+        const acts = keeperEl("div", "conv-question-acts");
+        const act = (label, cls, op) => {
+          const b = keeperEl("button", cls, label);
           b.type = "button";
-          b.appendChild(keeperEl("kbd", "conv-choice-key", c.key));
-          b.appendChild(keeperEl("span", "conv-choice-label", c.label));
-          b.onclick = () => busyButton(b, () => convAnswer(ctl, c.key));
-          row.appendChild(b);
-        }
+          b.onclick = () => busyButton(b, () => convDialog(ctl, op));
+          acts.appendChild(b);
+        };
+        if (q.steps) act("‹ Back", "act-btn small", { kind: "back" });
+        if (q.action) act(q.action, "act-btn small primary", { kind: "submit" });
+        else if (q.steps) act("Next ›", "act-btn small", { kind: "next" });
+        if (acts.children.length) parts.push(acts);
         ctl.questionHintEl = keeperEl("div", "conv-question-hint", questionHint(q, { inField: !!ctl.inField }));
-        parts.push(row, ctl.questionHintEl);
+        parts.push(ctl.questionHintEl);
       } else if (ctl.answered && Date.now() - ctl.answered.at < ANSWER_SETTLE_MS) {
         parts.push(keeperEl("div", "conv-question-hint", "Answer sent…"));
       } else {
@@ -1428,31 +1439,105 @@
         parts.push(keeperEl("div", "conv-question-hint", "Its options could not be read from the screen. Answer in the session's terminal."), row);
       }
       box.replaceChildren(...parts);
+      if (typing && ctl.typedEl) ctl.typedEl.focus();
     }
 
-    /// Answer the question with a numbered key. The card is cleared before the
-    /// key goes out, so a second tap finds nothing to answer (a parallel tool call
-    /// shows its own dialog next, which the card has not shown), and the screen
-    /// read that still shows the old question is ignored for a few seconds.
-    async function convAnswer(ctl, key) {
+    /// One option of the card: its key, its label over its description, and
+    /// its tick when the question takes several.
+    function convChoice(ctl, c) {
+      const b = keeperEl("button", `conv-choice${c.checked ? " on" : ""}`);
+      b.type = "button";
+      if (c.checked !== null) b.setAttribute("aria-pressed", String(c.checked));
+      b.appendChild(keeperEl("kbd", "conv-choice-key", c.key));
+      const body = keeperEl("span", "conv-choice-body");
+      body.appendChild(keeperEl("span", "conv-choice-label", c.label));
+      if (c.detail) body.appendChild(keeperEl("span", "conv-choice-detail", c.detail));
+      b.appendChild(body);
+      if (c.checked !== null) b.appendChild(keeperEl("span", "conv-choice-box", c.checked ? "✓" : ""));
+      b.onclick = () => busyButton(b, () => convAnswer(ctl, c.key));
+      return b;
+    }
+
+    /// The option that takes an answer of your own: a field in its place. What
+    /// is typed is kept on the controller, so a repaint loses nothing.
+    function convTypedChoice(ctl, q, c) {
+      const row = keeperEl("div", "conv-choice typed");
+      row.appendChild(keeperEl("kbd", "conv-choice-key", c.key));
+      const input = keeperEl("input", "conv-choice-input");
+      input.type = "text";
+      input.placeholder = `${c.label}…`;
+      input.maxLength = 2000;
+      input.value = ctl.typedDraft || "";
+      const send = keeperEl("button", "act-btn small", q.multi ? "Add" : "Answer");
+      send.type = "button";
+      send.disabled = !input.value.trim();
+      const go = () => {
+        if (input.value.trim()) busyButton(send, () => convDialog(ctl, { kind: "type", key: c.key, text: input.value }));
+      };
+      input.oninput = () => {
+        ctl.typedDraft = input.value;
+        send.disabled = !input.value.trim();
+      };
+      input.onkeydown = (e) => {
+        if (e.key !== "Enter" || e.isComposing) return;
+        e.preventDefault();
+        e.stopPropagation();
+        go();
+      };
+      send.onclick = go;
+      ctl.typedEl = input;
+      row.appendChild(input);
+      row.appendChild(send);
+      return row;
+    }
+
+    /// Answer the question with a numbered key: an option picked, or a
+    /// checkbox ticked.
+    function convAnswer(ctl, key) {
       const asked = ctl.question;
-      if (!asked) return;
-      ctl.question = null;
-      ctl.questionKey = "";
-      ctl.answered = { key: asked.key, at: Date.now() };
+      return convDialogSend(ctl, "conversation_key", { key }, !!asked && asked.multi);
+    }
+
+    /// Act on the dialog beyond a numbered key: a typed answer (`type`), a
+    /// checkbox list's confirmation (`submit`), its questions (`back`, `next`).
+    async function convDialog(ctl, op) {
+      const asked = ctl.question;
+      const stays = op.kind !== "submit" && (op.kind !== "type" || (!!asked && asked.multi));
+      const sent = await convDialogSend(ctl, "conversation_dialog", { op }, stays);
+      if (sent && op.kind === "type") ctl.typedDraft = "";
+    }
+
+    /// Send one action on the dialog the card shows, then read the screen
+    /// again. An action that ends the question (`stays` false) clears the card
+    /// before it goes out, so a second tap finds nothing to answer (a parallel
+    /// tool call shows its own dialog next, which the card has not shown), and
+    /// the screen read that still shows the old question is ignored for a few
+    /// seconds. One that leaves the dialog up keeps the card until that read.
+    async function convDialogSend(ctl, command, args, stays) {
+      const asked = ctl.question;
+      if (!asked) return false;
       // Repainting removes the button that was clicked, and its focus with it.
-      const held = ctl.questionEl.contains(document.activeElement);
-      convQuestionPaint(ctl);
+      const held = !stays && ctl.questionEl.contains(document.activeElement);
+      if (!stays) {
+        ctl.question = null;
+        ctl.questionKey = "";
+        ctl.answered = { key: asked.key, at: Date.now() };
+        convQuestionPaint(ctl);
+      }
       try {
-        await invoke("conversation_key", { sessionId: ctl.src.sessionId, key, shown: asked.shown });
+        await invoke(command, { sessionId: ctl.src.sessionId, ...args, shown: asked.shown });
         // The card gave the keyboard up on its own; give it back to the field.
         if (held) ctl.ta.focus();
         refreshSessions();
+        await new Promise((done) => setTimeout(done, DIALOG_SETTLE_MS));
+        if (!ctl.stopped) await convPollScreen(ctl);
+        return true;
       } catch (e) {
         ctl.answered = null;
         const r = refusal(e);
         flashToast(r.text || (r.code === "screen-changed" ? "The screen changed: read it again." : `Could not answer: ${e}`));
         convPollScreen(ctl);
+        return false;
       }
     }
 

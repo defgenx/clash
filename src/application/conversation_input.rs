@@ -8,7 +8,7 @@
 
 use crate::application::agent_console::console;
 use crate::application::prompt_queue;
-use crate::application::remote::{actable, ScreenPrompt};
+use crate::application::remote::{actable, key_bytes, ScreenPrompt};
 use crate::domain::entities::{Session, SessionSource, SessionStatus};
 
 /// The longest message the composer sends: a paste, not a file.
@@ -299,9 +299,229 @@ pub fn key_plan(
     }
 }
 
+/// The bytes a key `press` writes: the key's own, after the one that leaves
+/// a typed option when the cursor is in one (a digit is text there).
+pub fn key_writes(key: &str, live: Option<&ScreenPrompt>) -> Vec<Vec<u8>> {
+    let digit = key.len() == 1 && key.bytes().all(|b| b.is_ascii_digit());
+    let leave = digit && live.is_some_and(|p| p.editing);
+    leave
+        .then_some("up")
+        .into_iter()
+        .chain([key])
+        .filter_map(key_bytes)
+        .map(<[u8]>::to_vec)
+        .collect()
+}
+
+/// What the question card asks of a dialog beyond picking a numbered option.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Deserialize)]
+#[serde(tag = "kind", rename_all = "lowercase")]
+pub enum DialogOp {
+    /// Fill the option that takes typed text, and confirm it.
+    Type { key: String, text: String },
+    /// Confirm a checkbox list: its `Submit` / `Next` row.
+    Submit,
+    /// The dialog's previous question.
+    Back,
+    /// The dialog's next question, or its review step.
+    Next,
+}
+
+/// The longest typed answer: one line.
+pub const MAX_ANSWER_CHARS: usize = 2000;
+
+/// A typed answer as it is written: one line, no control bytes.
+fn answer_line(text: &str) -> String {
+    let line: String = prompt_queue::sanitize(text)
+        .chars()
+        .map(|c| if c == '\n' || c == '\t' { ' ' } else { c })
+        .take(MAX_ANSWER_CHARS)
+        .collect();
+    line.trim().to_string()
+}
+
+/// The writes that carry out `op` on the dialog on screen, in order (the
+/// caller leaves a moment between them: the dialog reads one key at a time).
+/// Like a digit, an op acts only on the dialog the card showed.
+pub fn dialog_plan(
+    session: &Session,
+    op: &DialogOp,
+    live: Option<&ScreenPrompt>,
+    shown: Option<&ScreenPrompt>,
+) -> Result<Vec<Vec<u8>>, Refusal> {
+    on_pty(session)?;
+    let live = match (live, shown) {
+        (Some(live), Some(shown)) if live == shown => live,
+        _ => return Err(Refusal::ScreenChanged),
+    };
+    let key = |name: &str| key_bytes(name).map(<[u8]>::to_vec);
+    let repeat = |name: &str, n: usize| std::iter::repeat_n(key(name), n).flatten();
+    // Keys are text while the cursor is in a typed option: step out first.
+    let leave = repeat("up", usize::from(live.editing));
+    let writes: Vec<Vec<u8>> = match op {
+        DialogOp::Type { key: picked, text } => {
+            let at = live
+                .choices
+                .iter()
+                .position(|c| c.key == *picked && c.typed)
+                .ok_or(Refusal::ScreenChanged)?;
+            let line = answer_line(text);
+            if line.is_empty() {
+                return Err(Refusal::Empty);
+            }
+            // A ticked checkbox would be unticked by its digit: walk there.
+            let reach: Vec<Vec<u8>> = if live.choices[at].checked == Some(true) {
+                let from = live.cursor.ok_or(Refusal::ScreenChanged)?;
+                repeat("up", from.saturating_sub(at))
+                    .chain(repeat("down", at.saturating_sub(from)))
+                    .collect()
+            } else {
+                leave.chain(key(picked)).collect()
+            };
+            reach
+                .into_iter()
+                .chain([line.into_bytes()])
+                .chain(key("enter"))
+                .collect()
+        }
+        DialogOp::Submit => {
+            let from = live.cursor.filter(|_| live.action.is_some());
+            let from = from.ok_or(Refusal::ScreenChanged)?;
+            repeat("down", live.choices.len().saturating_sub(from))
+                .chain(key("enter"))
+                .collect()
+        }
+        DialogOp::Back | DialogOp::Next if !live.steps => return Err(Refusal::ScreenChanged),
+        DialogOp::Back => leave.chain(key("left")).collect(),
+        DialogOp::Next => leave.chain(key("right")).collect(),
+    };
+    Ok(writes)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Claude Code's question dialog, as `screen_prompt` reads it.
+    fn dialog(multi: bool) -> ScreenPrompt {
+        let choice = |key: &str, label: &str, typed: bool| PromptChoice {
+            key: key.into(),
+            label: label.into(),
+            checked: multi.then_some(false),
+            typed,
+            ..PromptChoice::default()
+        };
+        ScreenPrompt {
+            question: Some("Which fruits do you like?".into()),
+            choices: vec![
+                choice("1", "Apple", false),
+                choice("2", "Pear", false),
+                choice("3", "Type something else", true),
+            ],
+            cursor: Some(0),
+            action: multi.then(|| "Submit".to_string()),
+            ..ScreenPrompt::default()
+        }
+    }
+
+    fn typed(text: &str) -> DialogOp {
+        DialogOp::Type {
+            key: "3".into(),
+            text: text.into(),
+        }
+    }
+
+    fn written(op: &DialogOp, live: &ScreenPrompt) -> Result<Vec<String>, Refusal> {
+        let s = session(SessionStatus::Prompting, AgentKind::Claude);
+        dialog_plan(&s, op, Some(live), Some(live)).map(|keys| {
+            keys.iter()
+                .map(|k| String::from_utf8_lossy(k).replace('\x1b', "^"))
+                .collect()
+        })
+    }
+
+    #[test]
+    fn a_typed_answer_picks_its_option_types_one_line_and_confirms() {
+        let got = written(&typed("Kiwi\nand \x1b[201~plum"), &dialog(false)).unwrap();
+        assert_eq!(got, ["3", "Kiwi and [201~plum", "\r"]);
+        assert_eq!(written(&typed("  "), &dialog(false)), Err(Refusal::Empty));
+        let not_typed = DialogOp::Type {
+            key: "1".into(),
+            text: "x".into(),
+        };
+        assert_eq!(
+            written(&not_typed, &dialog(false)),
+            Err(Refusal::ScreenChanged)
+        );
+    }
+
+    /// Its digit would untick a ticked option, and is text inside one.
+    #[test]
+    fn a_typed_answer_never_unticks_its_option() {
+        let mut live = dialog(true);
+        live.choices[2].checked = Some(true);
+        assert_eq!(
+            written(&typed("Kiwi"), &live).unwrap(),
+            ["^[B", "^[B", "Kiwi", "\r"]
+        );
+        live.cursor = Some(2);
+        live.editing = true;
+        assert_eq!(written(&typed("Kiwi"), &live).unwrap(), ["Kiwi", "\r"]);
+        let mut single = dialog(false);
+        single.cursor = Some(2);
+        single.editing = true;
+        assert_eq!(
+            written(&typed("Kiwi"), &single).unwrap(),
+            ["^[A", "3", "Kiwi", "\r"]
+        );
+    }
+
+    #[test]
+    fn a_checkbox_list_is_confirmed_on_its_own_row() {
+        let mut live = dialog(true);
+        assert_eq!(
+            written(&DialogOp::Submit, &live).unwrap(),
+            ["^[B", "^[B", "^[B", "\r"]
+        );
+        live.cursor = Some(3);
+        assert_eq!(written(&DialogOp::Submit, &live).unwrap(), ["\r"]);
+        assert_eq!(
+            written(&DialogOp::Submit, &dialog(false)),
+            Err(Refusal::ScreenChanged)
+        );
+    }
+
+    #[test]
+    fn a_dialog_steps_only_between_its_own_questions_and_only_as_shown() {
+        let mut live = dialog(false);
+        assert_eq!(written(&DialogOp::Next, &live), Err(Refusal::ScreenChanged));
+        live.steps = true;
+        assert_eq!(written(&DialogOp::Next, &live).unwrap(), ["^[C"]);
+        live.editing = true;
+        assert_eq!(written(&DialogOp::Back, &live).unwrap(), ["^[A", "^[D"]);
+        let s = session(SessionStatus::Prompting, AgentKind::Claude);
+        let other = dialog(true);
+        assert_eq!(
+            dialog_plan(&s, &DialogOp::Next, Some(&live), Some(&other)),
+            Err(Refusal::ScreenChanged)
+        );
+        assert_eq!(
+            dialog_plan(&s, &DialogOp::Next, None, Some(&live)),
+            Err(Refusal::ScreenChanged)
+        );
+    }
+
+    #[test]
+    fn a_digit_leaves_a_typed_option_before_it_answers() {
+        let mut live = dialog(false);
+        assert_eq!(key_writes("2", Some(&live)), [b"2".to_vec()]);
+        live.editing = true;
+        assert_eq!(
+            key_writes("2", Some(&live)),
+            [b"\x1b[A".to_vec(), b"2".to_vec()]
+        );
+        assert_eq!(key_writes("esc", Some(&live)), [b"\x1b".to_vec()]);
+    }
 
     #[test]
     fn every_refusal_is_recognised_and_nothing_else_is() {
@@ -354,9 +574,11 @@ mod tests {
                 .map(|(i, l)| PromptChoice {
                     key: (i + 1).to_string(),
                     label: (*l).into(),
+                    ..PromptChoice::default()
                 })
                 .collect(),
             about: "Bash command\ncargo test".into(),
+            ..ScreenPrompt::default()
         }
     }
 

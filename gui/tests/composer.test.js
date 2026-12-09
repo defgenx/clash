@@ -286,6 +286,21 @@ test("the question card has one choice per numbered option, in order", () => {
   assert.equal(c.questionView(null), null);
 });
 
+test("a question's view carries descriptions, ticks, the typed option and how it is confirmed", () => {
+  const prompt = { question: "Which?", about: "Ask · Fruits", choices: [{ key: "1", label: "Apple", detail: "crisp", checked: true }, { key: "2", label: "Type something else", checked: false, typed: true }], action: "Submit", steps: false, cursor: 0 };
+  const v = c.questionView({ prompt });
+  assert.deepEqual(v.choices, [{ key: "1", label: "Apple", detail: "crisp", checked: true, typed: false }, { key: "2", label: "Type something else", detail: "", checked: false, typed: true }]);
+  assert.deepEqual([v.multi, v.action, v.steps, v.about], [true, "Submit", false, "Ask · Fruits"]);
+  assert.equal(c.questionKey("1", v), "1", "a digit ticks");
+  assert.equal(c.questionKey("2", v), null, "the typed option takes text, not its digit");
+  assert.equal(c.questionHint(v, {}), "Press 1–2 to tick, then Submit");
+  assert.equal(c.questionHint(v, { inField: true }), "Tick what applies, then Submit");
+  // The cursor moving is a different screen: the card must show the new one.
+  assert.notEqual(c.questionView({ prompt: { ...prompt, cursor: 1 } }).key, v.key);
+  const plain = c.questionView({ prompt: { question: "q", choices: [{ key: "1", label: "Yes" }, { key: "2", label: "No" }] } });
+  assert.deepEqual([plain.multi, plain.action, plain.choices[0].checked], [false, "", null]);
+});
+
 test("a digit answers only an offered choice, and only with no text field holding the keyboard", () => {
   const v = c.questionView({ prompt: { question: "q", choices: [{ key: "1", label: "Yes" }, { key: "2", label: "No" }] } });
   assert.equal(c.questionKey("2", v, { inField: false }), "2");

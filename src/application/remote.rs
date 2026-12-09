@@ -875,11 +875,20 @@ pub fn watch_query(query: &str) -> (Option<String>, u64) {
 }
 
 /// One option of a numbered prompt on screen.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, serde::Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, serde::Deserialize, Default)]
 pub struct PromptChoice {
     /// The key that picks it (`"1"`…`"9"`).
     pub key: String,
     pub label: String,
+    /// The rows under the label: a wrapped label's rest, or a description.
+    #[serde(default)]
+    pub detail: String,
+    /// A checkbox option's state (`[✔]` / `[ ]`); `None` for a plain option.
+    #[serde(default)]
+    pub checked: Option<bool>,
+    /// The option takes typed text instead of being picked.
+    #[serde(default)]
+    pub typed: bool,
 }
 
 /// A numbered prompt found on screen (a permission dialog, a question).
@@ -892,27 +901,79 @@ pub struct ScreenPrompt {
     /// with the same question and options differ here.
     #[serde(default)]
     pub about: String,
+    /// The row under the cursor: an index into `choices`, or their count
+    /// when it is on the `action` row.
+    #[serde(default)]
+    pub cursor: Option<usize>,
+    /// The row under a checkbox list that confirms it (`Submit`, `Next`).
+    #[serde(default)]
+    pub action: Option<String>,
+    /// The dialog holds several questions: ←/→ move between them.
+    #[serde(default)]
+    pub steps: bool,
+    /// The cursor is in a typed option: keys are text there.
+    #[serde(default)]
+    pub editing: bool,
 }
 
-/// A row's text without the box it may be drawn in (`│ … │`) or the cursor
-/// marker (`❯`, `>`).
+/// How one agent CLI draws its dialogs (`AgentConsole::dialog`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct DialogShape {
+    /// The characters drawn before the highlighted option.
+    pub markers: &'static [char],
+    /// How the label of the option that takes typed text starts.
+    pub typed: Option<&'static str>,
+    /// Footer words saying ←/→ move between the dialog's questions.
+    pub steps: Option<&'static str>,
+    /// Footer words shown while the cursor is in a typed option.
+    pub editing: Option<&'static str>,
+}
+
+impl DialogShape {
+    /// A dialog known only by its selection markers.
+    pub const fn of(markers: &'static [char]) -> Self {
+        Self {
+            markers,
+            typed: None,
+            steps: None,
+            editing: None,
+        }
+    }
+}
+
+const BOX_EDGES: [char; 3] = ['│', '|', '┃'];
+
+/// A row's text without the box it may be drawn in (`│ … │`).
 fn unboxed(line: &str) -> &str {
     line.trim()
-        .trim_start_matches(['│', '|', '┃'])
-        .trim_end_matches(['│', '|', '┃'])
+        .trim_start_matches(BOX_EDGES)
+        .trim_end_matches(BOX_EDGES)
         .trim()
 }
 
-/// A row that only continues the option above it (a wrapped label, an
-/// option's description): indented past the number, inside the box when the
-/// dialog draws one.
-fn is_continuation(line: &str) -> bool {
-    let edge = line.trim_start();
-    let inner = match edge.strip_prefix(['│', '|', '┃']) {
-        Some(inside) => inside,
-        None => line,
-    };
-    inner.starts_with("     ") && !unboxed(line).is_empty()
+/// How far a row's text is indented, in characters, counting the box edge
+/// and the cursor marker as blanks.
+fn indent(line: &str, markers: &[char]) -> usize {
+    line.chars()
+        .take_while(|c| c.is_whitespace() || BOX_EDGES.contains(c) || markers.contains(c))
+        .count()
+}
+
+/// A checkbox label split into its state and its text: `[✔] Apple`.
+fn checkbox(label: &str) -> (Option<bool>, &str) {
+    let marks = [
+        ("[ ] ", false),
+        ("[✔] ", true),
+        ("[✓] ", true),
+        ("[x] ", true),
+        ("[X] ", true),
+    ];
+    for (mark, on) in marks {
+        if let Some(rest) = label.strip_prefix(mark) {
+            return (Some(on), rest.trim_start());
+        }
+    }
+    (None, label)
 }
 
 /// `"❯ 2. Yes, and don't ask again"` → `(2, "Yes, and don't ask again")`.
@@ -941,54 +1002,92 @@ fn marked(line: &str, markers: &[char]) -> bool {
 const ABOUT_ROWS: usize = 5;
 const ABOUT_CHARS: usize = 600;
 
+/// The options being read, and where their labels start.
+#[derive(Default)]
+struct Run {
+    start: usize,
+    choices: Vec<PromptChoice>,
+    /// The column the last option's label starts at: rows indented that far
+    /// under it are its detail.
+    col: usize,
+    cursor: Option<usize>,
+    action: Option<String>,
+}
+
 /// The numbered prompt at the bottom of the screen, if there is one: the last
 /// run of options numbered 1, 2, 3… with at least two of them, within the
 /// last 20 rows (a list further up is scrollback the agent printed, not a
 /// question). Numbering must start at 1 and be consecutive, so ordinary
 /// numbered prose ("3. Run the tests") doesn't read as a prompt. A run is a
-/// question only when it has a dialog's shape: one of its options carries the
-/// agent's selection marker (`markers`, from its console), or the row right
-/// above it asks something (ends in `?`). An answer that ends in a numbered
-/// list has neither.
-pub fn screen_prompt(lines: &[String], markers: &[char]) -> Option<ScreenPrompt> {
+/// question only when it has a dialog's shape: one of its rows carries the
+/// agent's selection marker (`shape.markers`), or the row right above it asks
+/// something (ends in `?`). An answer that ends in a numbered list has
+/// neither.
+pub fn screen_prompt(lines: &[String], shape: &DialogShape) -> Option<ScreenPrompt> {
     let tail = &lines[lines.len().saturating_sub(20)..];
-    let mut best: Option<(usize, usize, Vec<PromptChoice>)> = None;
-    let mut run: Vec<PromptChoice> = Vec::new();
-    let mut start = 0;
+    let mut best: Option<(usize, Run)> = None;
+    let mut run = Run::default();
     for (i, line) in tail.iter().enumerate() {
+        let on_cursor = marked(line, shape.markers);
+        let text = unboxed(line).trim_start_matches(shape.markers).trim();
+        let under = !run.choices.is_empty() && run.action.is_none() && !text.is_empty();
+        let depth = indent(line, shape.markers);
         match numbered(line) {
-            Some((n, label)) if n as usize == run.len() + 1 => {
-                if run.is_empty() {
-                    start = i;
+            Some((n, label)) if n as usize == run.choices.len() + 1 || n == 1 => {
+                if n == 1 {
+                    if run.choices.len() >= 2 {
+                        best = Some((i, std::mem::take(&mut run)));
+                    }
+                    run = Run {
+                        start: i,
+                        ..Run::default()
+                    };
                 }
-                run.push(PromptChoice {
+                let (checked, rest) = checkbox(&label);
+                let boxes = label.chars().count() - rest.chars().count();
+                let dot = line.find(". ").map_or(0, |at| line[..at].chars().count());
+                run.col = dot + 2 + boxes;
+                if on_cursor {
+                    run.cursor = Some(run.choices.len());
+                }
+                run.choices.push(PromptChoice {
                     key: n.to_string(),
-                    label,
+                    label: rest.to_string(),
+                    detail: String::new(),
+                    checked,
+                    typed: shape.typed.is_some_and(|t| rest.starts_with(t)),
                 });
             }
-            Some((1, label)) => {
-                run = vec![PromptChoice {
-                    key: "1".into(),
-                    label,
-                }];
-                start = i;
-            }
-            // A wrapped option label continues on the next row, indented
-            // past the number.
-            None if !run.is_empty() && is_continuation(line) => {}
-            _ => {
-                if run.len() >= 2 {
-                    best = Some((start, i, std::mem::take(&mut run)));
+            // Under an option, indented to its label: the label's wrapped
+            // rest or its description.
+            None if under && depth >= run.col.max(5) => {
+                let last = run.choices.last_mut().expect("a run has choices");
+                if !last.detail.is_empty() {
+                    last.detail.push(' ');
                 }
-                run.clear();
+                last.detail.push_str(text);
+            }
+            // Under a checkbox list, indented to its numbers: the row that
+            // confirms it.
+            None if under && depth >= 5 && run.choices.iter().any(|c| c.checked.is_some()) => {
+                run.action = Some(text.to_string());
+                if on_cursor {
+                    run.cursor = Some(run.choices.len());
+                }
+            }
+            _ => {
+                if run.choices.len() >= 2 {
+                    best = Some((i, std::mem::take(&mut run)));
+                }
+                run = Run::default();
             }
         }
     }
-    if run.len() >= 2 {
-        best = Some((start, tail.len(), run));
+    if run.choices.len() >= 2 {
+        best = Some((tail.len(), run));
     }
-    let (start, end, choices) = best?;
-    let mut above: Vec<&str> = tail[..start]
+    let (end, run) = best?;
+    let mut above: Vec<&str> = tail[..run.start]
         .iter()
         .rev()
         .map(|l| unboxed(l))
@@ -1001,11 +1100,17 @@ pub fn screen_prompt(lines: &[String], markers: &[char]) -> Option<ScreenPrompt>
         .map(|l| l.to_string());
     above.reverse();
     let about: String = above.join("\n").chars().take(ABOUT_CHARS).collect();
-    let selected = tail[start..end].iter().any(|l| marked(l, markers));
-    (question.is_some() || selected).then_some(ScreenPrompt {
+    let footer = |words: Option<&str>| {
+        words.is_some_and(|w| tail[end.min(tail.len())..].iter().any(|l| l.contains(w)))
+    };
+    (question.is_some() || run.cursor.is_some()).then_some(ScreenPrompt {
         question,
-        choices,
         about,
+        cursor: run.cursor,
+        action: run.action,
+        steps: footer(shape.steps),
+        editing: footer(shape.editing),
+        choices: run.choices,
     })
 }
 
@@ -1792,7 +1897,7 @@ mod tests {
              │   3. No, and tell Claude what to do (esc)│\n\
              ╰──────────────────────────────────────────╯",
         );
-        let p = screen_prompt(&screen, MARKERS).unwrap();
+        let p = screen_prompt(&screen, &DialogShape::of(MARKERS)).unwrap();
         assert_eq!(p.question.as_deref(), Some("Do you want to proceed?"));
         let keys: Vec<_> = p.choices.iter().map(|c| c.key.as_str()).collect();
         assert_eq!(keys, ["1", "2", "3"]);
@@ -1804,23 +1909,32 @@ mod tests {
     fn numbered_prose_is_not_a_prompt() {
         // Not starting at 1, a single item, or a gap: none of these is a question.
         assert_eq!(
-            screen_prompt(&lines("3. Run the tests\n4. Ship it"), MARKERS),
+            screen_prompt(
+                &lines("3. Run the tests\n4. Ship it"),
+                &DialogShape::of(MARKERS)
+            ),
             None
         );
-        assert_eq!(screen_prompt(&lines("1. Only one"), MARKERS), None);
-        assert_eq!(screen_prompt(&lines("1. a\n3. c"), MARKERS), None);
-        assert_eq!(screen_prompt(&[], MARKERS), None);
+        assert_eq!(
+            screen_prompt(&lines("1. Only one"), &DialogShape::of(MARKERS)),
+            None
+        );
+        assert_eq!(
+            screen_prompt(&lines("1. a\n3. c"), &DialogShape::of(MARKERS)),
+            None
+        );
+        assert_eq!(screen_prompt(&[], &DialogShape::of(MARKERS)), None);
         // A list far up the screen is scrollback, not the prompt.
         let mut old = lines("1. first\n2. second");
         old.extend(std::iter::repeat_n(String::from("output"), 25));
-        assert_eq!(screen_prompt(&old, MARKERS), None);
+        assert_eq!(screen_prompt(&old, &DialogShape::of(MARKERS)), None);
     }
 
     #[test]
     fn the_last_numbered_run_wins_and_no_question_is_invented() {
         let p = screen_prompt(
             &lines("1. old\n2. older\n\nPick one\n❯ 1. Red\n  2. Blue"),
-            MARKERS,
+            &DialogShape::of(MARKERS),
         )
         .unwrap();
         assert_eq!(p.choices[0].label, "Red");
@@ -1850,10 +1964,86 @@ mod tests {
         .iter()
         .map(|l| l.to_string())
         .collect();
-        let p = screen_prompt(&screen, &['❯']).unwrap();
+        let p = screen_prompt(&screen, &DialogShape::of(&['❯'])).unwrap();
         assert_eq!(p.question.as_deref(), Some("How should this round run?"));
         let labels: Vec<&str> = p.choices.iter().map(|c| c.label.as_str()).collect();
         assert_eq!(labels, ["Interactive", "Autonomous", "Type something."]);
+    }
+
+    /// Screens captured from Claude Code's question dialog.
+    fn claude_dialog(rows: &str) -> ScreenPrompt {
+        use crate::application::agent_console::console;
+        let shape = console(crate::domain::entities::AgentKind::Claude).dialog();
+        screen_prompt(&lines(rows), &shape).unwrap()
+    }
+
+    #[test]
+    fn a_tabbed_question_reads_its_descriptions_typed_option_and_steps() {
+        let p = claude_dialog(
+            "──────────────────────────\n  Ask  Colour   Fruits   Submit\n\n  Which colour do you prefer?\n  ❯ 1. Red\n       warm\n    2. Blue\n       cool\n    3. Type something else\n\n  ↑/↓ to navigate · ←/→ to switch · Enter to select · Esc to cancel",
+        );
+        assert_eq!(p.question.as_deref(), Some("Which colour do you prefer?"));
+        let rows: Vec<_> = p
+            .choices
+            .iter()
+            .map(|c| (c.label.as_str(), c.detail.as_str(), c.checked, c.typed))
+            .collect();
+        assert_eq!(
+            rows,
+            [
+                ("Red", "warm", None, false),
+                ("Blue", "cool", None, false),
+                ("Type something else", "", None, true),
+            ]
+        );
+        assert_eq!(
+            (p.cursor, p.steps, p.editing, p.action),
+            (Some(0), true, false, None)
+        );
+    }
+
+    #[test]
+    fn a_checkbox_question_reads_its_ticks_and_its_confirming_row() {
+        let p = claude_dialog(
+            "  Ask · Fruits\n\n  Which fruits do you like?\n    1. [✔] Apple\n           crisp\n    2. [ ] Pear\n           soft\n    3. [✔] Kiwi 3\n  ❯    Submit\n\n  ↑/↓ to navigate · Enter to confirm · Esc to cancel",
+        );
+        let rows: Vec<_> = p
+            .choices
+            .iter()
+            .map(|c| (c.label.as_str(), c.detail.as_str(), c.checked))
+            .collect();
+        assert_eq!(
+            rows,
+            [
+                ("Apple", "crisp", Some(true)),
+                ("Pear", "soft", Some(false)),
+                ("Kiwi 3", "", Some(true)),
+            ]
+        );
+        assert_eq!(
+            (p.action.as_deref(), p.cursor, p.steps),
+            (Some("Submit"), Some(3), false)
+        );
+        // The cursor in the typed option: the footer says so.
+        let p = claude_dialog(
+            "  Which fruits do you like?\n    1. [ ] Apple\n  ❯ 2. [✔] Kiwi\n       Next\n\n  ↑/↓ to navigate · Enter to confirm · ctrl+g to edit in Vim · Esc to cancel",
+        );
+        assert_eq!(
+            (p.cursor, p.editing, p.action.as_deref()),
+            (Some(1), true, Some("Next"))
+        );
+    }
+
+    /// The step that reviews a tabbed dialog's answers: no question line.
+    #[test]
+    fn the_review_step_reads_its_answers_as_what_it_is_about() {
+        let p = claude_dialog(
+            "  Ask  Colour ✔   Fruits ✔   Submit\n\n  Colour:  Blue\n  Fruits:  Apple, Plum\n\n  ❯ 1. Submit answers\n    2. Cancel\n\n  ↑/↓ to navigate · ←/→ to switch · Enter to select · Esc to cancel",
+        );
+        assert_eq!(p.question, None);
+        assert!(p.about.contains("Colour:  Blue") && p.about.contains("Fruits:  Apple, Plum"));
+        assert_eq!(p.choices[0].label, "Submit answers");
+        assert!(p.steps);
     }
 
     #[test]
@@ -1869,7 +2059,7 @@ mod tests {
                  │   4. Deny                    │\n\
                  ╰──────────────────────────────╯",
             ),
-            MARKERS,
+            &DialogShape::of(MARKERS),
         )
         .unwrap();
         assert_eq!(p.choices.len(), 4);
@@ -1880,30 +2070,38 @@ mod tests {
         let answer = lines(
             "I found three places to change:\n\n1. the parser\n2. the renderer\n3. the tests\n\n╭──────────╮\n│ > │\n╰──────────╯",
         );
-        assert_eq!(screen_prompt(&answer, MARKERS), None);
+        assert_eq!(screen_prompt(&answer, &DialogShape::of(MARKERS)), None);
         // The list's lead-in is prose, not a question.
-        assert_eq!(screen_prompt(&lines("Options:\n1. a\n2. b"), MARKERS), None);
+        assert_eq!(
+            screen_prompt(&lines("Options:\n1. a\n2. b"), &DialogShape::of(MARKERS)),
+            None
+        );
     }
 
     #[test]
     fn a_dialog_is_a_question_by_its_marker_or_its_question_line() {
-        let marked = screen_prompt(&lines("❯ 1. Allow\n  2. Deny"), MARKERS).unwrap();
+        let marked =
+            screen_prompt(&lines("❯ 1. Allow\n  2. Deny"), &DialogShape::of(MARKERS)).unwrap();
         assert_eq!(marked.question, None);
-        let asked = screen_prompt(&lines("Overwrite the file?\n1. Yes\n2. No"), MARKERS).unwrap();
+        let asked = screen_prompt(
+            &lines("Overwrite the file?\n1. Yes\n2. No"),
+            &DialogShape::of(MARKERS),
+        )
+        .unwrap();
         assert_eq!(asked.question.as_deref(), Some("Overwrite the file?"));
         // Another agent's marker counts only for that agent.
         assert_eq!(
-            screen_prompt(&lines("→ 1. Allow\n  2. Deny"), MARKERS),
+            screen_prompt(&lines("→ 1. Allow\n  2. Deny"), &DialogShape::of(MARKERS)),
             None
         );
-        assert!(screen_prompt(&lines("→ 1. Allow\n  2. Deny"), &['→']).is_some());
+        assert!(screen_prompt(&lines("→ 1. Allow\n  2. Deny"), &DialogShape::of(&['→'])).is_some());
     }
 
     #[test]
     fn a_wrapped_option_label_does_not_end_the_run() {
         let p = screen_prompt(&lines(
             "│ ❯ 1. Yes                 │\n│   2. Yes, and don't ask    │\n│      again for this tool   │\n│   3. No                    │",
-        ), MARKERS)
+        ), &DialogShape::of(MARKERS))
         .unwrap();
         assert_eq!(p.choices.len(), 3);
     }
