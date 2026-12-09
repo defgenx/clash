@@ -25867,31 +25867,8 @@ function showNewSessionModal() {
     state.homeDir ||
     "";
   if ($("ns-cwd").value) loadPresetsForCwd();
-  syncAgentPicker().then(syncNsTeam);
-  $("ns-team").value = "";
-  syncNsTeam();
+  syncAgentPicker();
   setTimeout(() => $("ns-cwd").focus(), 0);
-}
-
-/// The dialog's "Run as" row: one session, or a team preset's lead (Claude
-/// Code, teams on). A team hands over to the team start dialog.
-async function syncNsTeam() {
-  if (teamsOn() && !state.teamPresets) await loadTeams();
-  const sel = $("ns-team");
-  const presets = teamsOn() ? state.teamPresets || [] : [];
-  const keep = sel.value;
-  sel.replaceChildren(new Option("One session", ""));
-  for (const p of presets) {
-    const n = (p.roles || []).length;
-    sel.appendChild(new Option(`The ${p.name || p.id} team · ${n} role${n === 1 ? "" : "s"}`, p.id));
-  }
-  sel.value = presets.some((p) => p.id === keep) ? keep : "";
-  $("ns-team-wrap").classList.toggle("hidden", !presets.length || selectedAgent() !== "claude");
-  if (selectedAgent() !== "claude") sel.value = "";
-  const team = !!sel.value;
-  $("ns-name").closest("label").classList.toggle("hidden", team);
-  $("ns-worktree").closest("label").classList.toggle("hidden", team);
-  $("ns-create").textContent = team ? "Next: the team…" : "Create";
 }
 
 /// Pre-select the configured default agent on every open — the choice is
@@ -26015,12 +25992,6 @@ function selectedPreset() {
 }
 
 async function createSession() {
-  const team = $("ns-team-wrap").classList.contains("hidden") ? "" : $("ns-team").value;
-  if (team) {
-    const dir = $("ns-cwd").value.trim();
-    hideNewSessionModal();
-    return startTeamFlow(team, { cwd: dir });
-  }
   const name = $("ns-name").value;
   let cwd = $("ns-cwd").value.trim();
   const preset = selectedPreset();
@@ -26239,8 +26210,6 @@ $("new-session-modal").addEventListener("keydown", (e) => {
   }
 });
 $("ns-cwd").addEventListener("blur", loadPresetsForCwd);
-$("ns-team").addEventListener("change", syncNsTeam);
-for (const r of document.querySelectorAll('input[name="ns-agent"]')) r.addEventListener("change", syncNsTeam);
 $("ns-preset").addEventListener("change", () => {
   const p = selectedPreset();
   if (p && !$("ns-name").value) $("ns-name").value = p.name;

@@ -205,10 +205,7 @@ elsewhere is described in [sessions.md](sessions.md).
     project, with a 📁 picker);
   - pick a [preset](sessions.md#session-presets), optionally a git worktree, and
     the agent (Claude Code, OMP or Hermes; one whose binary doesn't resolve is greyed
-    out);
-  - with [agent teams](teams.md) on and Claude Code picked, **Run as** one
-    session or a team preset: a team hands over to the *Start team* dialog,
-    seeded with the directory.
+    out).
 - **Session actions**: each row's `⋯` menu (or right-click) offers rename,
   ⟳ reload, details, stash, remove (it stops and leaves clash; stash keeps it resumable), open PR, queue or cancel a follow-up, and take
   over (for wild rows).
@@ -898,9 +895,9 @@ with no preset yet, the page lists those starting points itself.
   marked on its field before saving.
 - **Start team…** picks the preset, the prompt (editable before it is sent)
   and the folder, and says what the team costs (about one session per role
-  plus the lead). The lead opens like any session. The new-session dialog's
-  *Run as* opens it too, and so does a session's request (`clash team
-  request`, a *Start…* row in TEAMS and the inbox), filled in from it.
+  plus the lead). The lead opens like any session. A session's request
+  (`clash team request`, a *Start…* row in TEAMS and the inbox) opens it
+  too, filled in from it.
 - **The team tab** (a lead's row menu, or its Inspector card) opens on one
   sentence saying where the team stands (*Working: 2 of 3 teammates, 1 of 5
   tasks done*, *One teammate waits for you*, *Stalled…*, *Finished…*), then
