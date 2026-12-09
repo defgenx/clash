@@ -149,6 +149,8 @@ pub(crate) async fn send(
 pub(crate) struct ConversationScreen {
     prompt: Option<ScreenPrompt>,
     hash: String,
+    /// The agent's mode as its screen names it, when it does.
+    mode: Option<String>,
 }
 
 /// The numbered question a session shows right now, if any. One read, no
@@ -170,8 +172,10 @@ pub(crate) async fn screen(
     let (session, _, _) = listed(state, &session_id)?;
     input::on_pty(&session).map_err(|r| r.message())?;
     let (lines, _, hash) = crate::watch_screen(session_id, None, 0).await?;
+    let console = console(session.agent);
     Ok(ConversationScreen {
-        prompt: screen_prompt(&lines, console(session.agent).choice_markers()),
+        prompt: screen_prompt(&lines, console.choice_markers()),
+        mode: console.mode_on_screen(&lines),
         hash,
     })
 }

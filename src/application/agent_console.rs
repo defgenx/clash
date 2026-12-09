@@ -14,6 +14,27 @@ use serde::Serialize;
 use crate::domain::entities::AgentKind;
 
 /// Every agent kind, for tests.
+/// Claude Code's mode, from its footer: `⏵⏵ auto mode on (shift+tab to
+/// cycle)` names it, and the default mode shows `? for shortcuts` instead.
+/// Neither on screen (a dialog covers the footer): unknown.
+fn claude_mode(lines: &[String]) -> Option<String> {
+    let tail = &lines[lines.len().saturating_sub(8)..];
+    let named = tail.iter().rev().find_map(|l| {
+        let (before, _) = l.split_once("(shift+tab to cycle)")?;
+        let name = before
+            .rsplit('·')
+            .next()?
+            .trim_matches(|c: char| !c.is_alphanumeric())
+            .trim_end_matches(" on");
+        (!name.is_empty()).then(|| name.to_string())
+    });
+    named.or_else(|| {
+        tail.iter()
+            .any(|l| l.contains("? for shortcuts"))
+            .then(|| "default".to_string())
+    })
+}
+
 #[cfg(test)]
 pub const ALL: [AgentKind; 3] = [AgentKind::Claude, AgentKind::Omp, AgentKind::Hermes];
 
@@ -124,6 +145,12 @@ pub trait AgentConsole: Sync {
         &['❯']
     }
 
+    /// The mode the screen says the agent is in, for a console whose mode
+    /// key cycles one (`mode`). `None` when the screen does not say.
+    fn mode_on_screen(&self, _lines: &[String]) -> Option<String> {
+        None
+    }
+
     /// The named key that interrupts the current turn.
     fn stop_key(&self) -> &'static str {
         "esc"
@@ -222,6 +249,10 @@ impl AgentConsole for Claude {
             label: "⇧⇥ Mode",
             title: "Cycle Claude Code's mode (Shift+Tab): ask, accept edits, plan…",
         })
+    }
+
+    fn mode_on_screen(&self, lines: &[String]) -> Option<String> {
+        claude_mode(lines)
     }
 
     /// `/model <name>` switches at once.
@@ -504,6 +535,23 @@ const HERMES: &[(&str, &str)] = &[
 mod tests {
     use super::*;
     use crate::application::remote::key_bytes;
+
+    #[test]
+    fn claude_codes_mode_is_read_from_its_footer() {
+        let screen = |last: &str| vec!["some output".to_string(), last.to_string()];
+        let read = |last: &str| console(AgentKind::Claude).mode_on_screen(&screen(last));
+        assert_eq!(
+            read("  ⏵⏵ auto mode on (shift+tab to cycle) · esc to interrupt").as_deref(),
+            Some("auto mode")
+        );
+        assert_eq!(
+            read("  ⏸ plan mode on (shift+tab to cycle)").as_deref(),
+            Some("plan mode")
+        );
+        assert_eq!(read("  ? for shortcuts").as_deref(), Some("default"));
+        assert_eq!(read("│ 2. No │"), None, "a dialog covers the footer");
+        assert_eq!(console(AgentKind::Omp).mode_on_screen(&screen("x")), None);
+    }
 
     #[test]
     fn every_key_a_console_names_is_one_a_device_may_press() {

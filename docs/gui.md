@@ -697,7 +697,12 @@ inside the text cannot end the paste.
   second apart: refreshes run back to back are one look), never over a
   question, and it is lost, not retried, if its write fails.
 - **`conversation_screen(sessionId)`** reads the numbered question on the
-  screen (`screen_prompt`) once, with the screen's fingerprint. The frontend
+  screen (`screen_prompt`) once, with the screen's fingerprint and the agent's
+  `mode` as its screen names it (`AgentConsole::mode_on_screen`: Claude Code's
+  footer, `⏵⏵ auto mode on (shift+tab to cycle)`, or `default` when it shows
+  `? for shortcuts`). The composer's mode chip shows that name (`⇧⇥ auto
+  mode`), read when the chip appears, when the session changes state and
+  after each press, which also says where the mode landed. The frontend
   polls it about once a second while the session is prompting. Refused
   `foreign:` or `stopped:` for a session with no PTY of this clash's.
 - **`conversation_key(sessionId, key, shown)`** presses one named key from the

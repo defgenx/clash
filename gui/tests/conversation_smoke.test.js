@@ -643,6 +643,21 @@ test("the live line and the strip count the seconds while the agent works", asyn
   assert.notEqual(after, before, "the figure moved");
 });
 
+test("the mode chip names the mode the screen shows, and follows a press", async () => {
+  let mode = "auto mode";
+  const h = await open({ session: { status: "Waiting", agent: "claude" }, replies: { conversation_screen: () => ({ prompt: null, hash: "1", mode }), conversation_key: () => ((mode = "plan mode"), null) } });
+  h.timers[0].fn();
+  await settle();
+  await settle();
+  const chip = () => descendants(h.root).find((e) => String(e.className || "").includes("conv-mode"));
+  assert.equal(chip().textContent, "⇧⇥ auto mode");
+  await chip().onclick();
+  await settle();
+  await settle();
+  assert.equal(chip().textContent, "⇧⇥ plan mode");
+  assert.ok(h.seen.toasts.includes("Mode: plan mode"));
+});
+
 test("Claude Code keeps every control; OMP and Hermes simply lack the ones they cannot do", async () => {
   const claude = await open({ session: { status: "Thinking", agent: "claude" } });
   const names = (root) => texts(root);

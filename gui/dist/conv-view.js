@@ -1049,6 +1049,13 @@
       if (!mode) return;
       try {
         await invoke("conversation_key", { sessionId: ctl.src.sessionId, key: mode.key });
+        // The agent redraws its footer; then the chip says where it landed.
+        await new Promise((done) => setTimeout(done, MODE_SETTLE_MS));
+        const was = ctl.modeName;
+        await convPollScreen(ctl);
+        if (ctl.stopped) return;
+        flashToast(ctl.modeName && ctl.modeName !== was ? `Mode: ${ctl.modeName}` : "Mode key sent");
+        convLiveTick(ctl, Date.now());
       } catch (e) {
         flashToast(refusal(e).text || `Could not change the mode: ${e}`);
       }
@@ -1358,6 +1365,7 @@
       try {
         const screen = await invoke("conversation_screen", { sessionId: ctl.src.sessionId });
         if (ctl.stopped) return;
+        if (screen && screen.mode) ctl.modeName = String(screen.mode).slice(0, 40);
         const view = questionView(screen);
         const key = view ? view.key : "-";
         const answering = ctl.answered && Date.now() - ctl.answered.at < ANSWER_SETTLE_MS;
@@ -1525,13 +1533,22 @@
       ctl.compose.dataset.tone = composeTone(v.tone);
       if (ctl.tone !== v.tone) {
         ctl.tone = v.tone;
+        ctl.modeAsked = false;
         convComposerSync(ctl);
       }
       const cycles = !!caps.mode && !caps.blocked && ctl.mode.canSend && (v.tone === "working" || v.tone === "waiting");
       els.mode.classList.toggle("hidden", !cycles);
       if (cycles) {
-        els.mode.textContent = caps.mode.label;
+        els.mode.textContent = modeLabel(caps.mode, ctl.modeName);
         els.mode.title = caps.mode.title;
+        // Read when the chip appears and each time the session changes
+        // state: the screen is where the mode is written.
+        if (!ctl.modeAsked) {
+          ctl.modeAsked = true;
+          convPollScreen(ctl).then(() => !ctl.stopped && ctl.modeName && convLiveTick(ctl, Date.now()));
+        }
+      } else {
+        ctl.modeAsked = false;
       }
 
       const lastView = ctl.views && ctl.views[ctl.views.length - 1];

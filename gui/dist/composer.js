@@ -11,6 +11,8 @@
   /// The tab's clock: one tick a second repaints the live line and decides
   /// whether the transcript is due (`pollDue`).
   const CONV_TICK_MS = 1000;
+  /// How long an agent takes to redraw its footer after its mode key.
+  const MODE_SETTLE_MS = 300;
   /// How often a turn's "N min ago" is rewritten with nothing else changing.
   const WHEN_TICK_MS = 30000;
   /// The transcript is read this often while the session works or a prompt
@@ -300,6 +302,13 @@
   }
 
   /// The effort chip's words: the level the session runs at, else what it is for.
+  /// The mode chip: the mode's name once the screen gave one (`⇧⇥ auto mode`),
+  /// else the key's own label.
+  function modeLabel(mode, name) {
+    const key = String((mode && mode.label) || "").split(" ")[0];
+    return name ? `${key} ${name}`.trim() : (mode && mode.label) || "";
+  }
+
   function effortLabel(current) {
     const cur = String(current || "").trim();
     return cur ? `Effort: ${cur}` : "Effort";
@@ -663,6 +672,7 @@
 
   const api = {
     CONV_TICK_MS,
+    MODE_SETTLE_MS,
     WHEN_TICK_MS,
     POLL_FAST_MS,
     POLL_IDLE_MS,
@@ -712,6 +722,7 @@
     withAttachments,
     effortRows,
     effortLabel,
+    modeLabel,
     effortNotice,
     escStops,
     keyHints,
