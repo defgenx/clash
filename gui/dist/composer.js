@@ -199,9 +199,50 @@
     return !!session && !!session.is_running && WORKING.has(session.status);
   }
 
-  /// Who can take a prompt typed while the agent works (`conversation_send`
-  /// `when: "now"`): only Claude Code; OMP and Hermes queue.
-  const canInterject = (agent) => !agent || agent === "claude";
+  // ── What each agent CLI can do ─────────────────────────────────
+
+  /// The one description of an agent as the composer sees it; nothing else in
+  /// the composer or in app.js tests which agent it is talking to. A control
+  /// the agent lacks is hidden, never emulated. Fields:
+  /// `label` (the strip's name), `interject` (it takes a prompt typed while it
+  /// works: `conversation_send` `when: "now"`), `mode` (a key that cycles its
+  /// mode, with the button's label and tooltip, or null), `stopKey` (the key
+  /// that interrupts a turn), `commandSources` (the `source`s of its slash
+  /// commands, `conversation_commands`).
+  /// Mirrors `application::conversation_input` (what `now` accepts) and the
+  /// backend's slash command sources: change them together.
+  const AGENT_CAPS = {
+    claude: {
+      label: "Claude Code",
+      interject: true,
+      mode: { key: "shift-tab", label: "⇧⇥ Mode", title: "Cycle Claude Code's mode (Shift+Tab): ask, accept edits, plan…" },
+      stopKey: "esc",
+      commandSources: ["builtin", "command", "skill", "plugin"],
+    },
+    omp: { label: "OMP", interject: false, mode: null, stopKey: "esc", commandSources: ["builtin", "skill"] },
+    hermes: { label: "Hermes", interject: false, mode: null, stopKey: "esc", commandSources: ["builtin", "skill"] },
+  };
+
+  /// The capabilities of `agent` (a session's `agent`; absent means Claude
+  /// Code, as on the session row). `reported` is what the backend says it can
+  /// do, when it says: its fields win over the table's, so a newer clash
+  /// needs no frontend change. An unknown agent can only be prompted.
+  function agentCaps(agent, reported) {
+    const base = AGENT_CAPS[agent || "claude"] || { label: String(agent), interject: false, mode: null, stopKey: "esc", commandSources: ["builtin", "skill"] };
+    return { ...base, ...(reported && typeof reported === "object" ? reported : {}) };
+  }
+
+  /// The hints under the field: what the keys do for this agent in this state.
+  function keyHints(caps, mode) {
+    const hints = ["↵ send", "⇧↵ new line", "/ commands", "@ files", "↑ earlier prompts"];
+    if (mode && mode.alt && caps.interject) hints.splice(2, 0, "⌥↵ interject");
+    return hints.join(" · ");
+  }
+
+  /// The slash commands this agent understands, from what the backend listed.
+  function commandsFor(caps, list) {
+    return (list || []).filter((c) => c && (!c.source || caps.commandSources.includes(c.source)));
+  }
 
   /// What the composer offers for this session: whether it can send at all,
   /// the label and the `when` of the main button, and the other choice. The
@@ -231,8 +272,8 @@
         canSend: true,
         canType: true,
         primary: { label: "Queue", when: "auto", kind: "queue" },
-        alt: canInterject(session.agent) ? { label: "Interject now", when: "now", kind: "interject" } : null,
-        note: canInterject(session.agent) ? "Queued prompts go in when it is next idle. Interject sends now." : "Queued prompts go in when it is next idle.",
+        alt: agentCaps(session.agent).interject ? { label: "Interject now", when: "now", kind: "interject" } : null,
+        note: agentCaps(session.agent).interject ? "Queued prompts go in when it is next idle. Interject sends now." : "Queued prompts go in when it is next idle.",
       };
     }
     return { state: "ready", canSend: true, canType: true, primary: { label: "Send", when: "auto", kind: "send" }, alt: null, note: "" };
@@ -328,7 +369,7 @@
     return `${Math.floor(m / 60)} h ${String(m % 60).padStart(2, "0")} m`;
   }
 
-  /// The strip over the composer. `agentName`: "Claude Code" …; `model` when
+  /// The strip over the composer. `agentName`: `agentCaps(…).label`; `model` when
   /// known; `last`: the newest turn (a `Run`) or null.
   function stripView({ session, mode, agentName, model, last, queued = 0, now = Date.now() }) {
     const w = words();
@@ -381,7 +422,10 @@
     historyStep,
     keyAction,
     isWorkingStatus,
-    canInterject,
+    AGENT_CAPS,
+    agentCaps,
+    keyHints,
+    commandsFor,
     sendMode,
     whenFor,
     pendingAdd,

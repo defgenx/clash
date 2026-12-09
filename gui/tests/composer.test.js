@@ -302,3 +302,39 @@ test("no name the composer publishes on window is published or declared by anoth
   }
   assert.deepEqual(clash, []);
 });
+
+test("one descriptor says what each agent can do", () => {
+  const claude = c.agentCaps("claude");
+  assert.deepEqual([claude.label, claude.interject, claude.mode.key, claude.stopKey], ["Claude Code", true, "shift-tab", "esc"]);
+  assert.equal(c.agentCaps(undefined).label, "Claude Code", "a row without an agent is Claude Code");
+  for (const a of ["omp", "hermes"]) {
+    const caps = c.agentCaps(a);
+    assert.deepEqual([caps.interject, caps.mode], [false, null], a);
+  }
+  const odd = c.agentCaps("future-cli");
+  assert.deepEqual([odd.label, odd.interject, odd.mode], ["future-cli", false, null], "an unknown agent can only be prompted");
+  assert.equal(c.agentCaps("omp", { interject: true }).interject, true, "what the backend reports wins");
+});
+
+test("the send mode follows the descriptor, not the agent's name", () => {
+  const orig = c.AGENT_CAPS.omp.interject;
+  c.AGENT_CAPS.omp.interject = true;
+  try {
+    assert.ok(c.sendMode({ session: sess({ status: "Thinking", agent: "omp" }) }).alt);
+  } finally {
+    c.AGENT_CAPS.omp.interject = orig;
+  }
+});
+
+test("key hints name only the keys that do something here", () => {
+  const working = c.sendMode({ session: sess({ status: "Thinking" }) });
+  assert.match(c.keyHints(c.agentCaps("claude"), working), /⌥↵ interject/);
+  assert.doesNotMatch(c.keyHints(c.agentCaps("claude"), c.sendMode({ session: sess() })), /interject/);
+  assert.doesNotMatch(c.keyHints(c.agentCaps("omp"), c.sendMode({ session: sess({ status: "Thinking", agent: "omp" }) })), /interject/);
+});
+
+test("commands are filtered to the agent's sources", () => {
+  const list = [{ name: "a", source: "builtin" }, { name: "b", source: "command" }, { name: "c" }];
+  assert.deepEqual(c.commandsFor(c.agentCaps("omp"), list).map((x) => x.name), ["a", "c"]);
+  assert.equal(c.commandsFor(c.agentCaps("claude"), list).length, 3);
+});

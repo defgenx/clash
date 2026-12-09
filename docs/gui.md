@@ -494,6 +494,14 @@ section of `app.js` wires it (`gui/tests/conversation_smoke.test.js`).
   thread.
 - **Off.** The field is disabled, with the reason above it, when the session
   is no longer listed or is a shell terminal.
+- **Per agent.** What differs between Claude Code, OMP and Hermes is one
+  descriptor, `AGENT_CAPS` in `composer.js` (read through `agentCaps`; the
+  backend's own answer, when it gives one, wins), never a test of the agent's
+  name: whether it takes a prompt while it works (*Interject now*, ⌥↵), a key
+  that cycles its mode (Claude Code's **⇧⇥ Mode** button in the strip), the key
+  that interrupts it (Stop), the sources of its slash commands and the key
+  hints under the field. A control an agent lacks is hidden. Keep the table in
+  step with `application::conversation_input`.
 
 ### Prompting
 

@@ -4984,12 +4984,14 @@ function mountComposer(ctl, root) {
     dot: keeperEl("span", "conv-dot"),
     text: keeperEl("span", "conv-strip-text"),
     queued: keeperEl("span", "conv-chip queued hidden"),
+    mode: keeperEl("button", "act-btn small conv-mode hidden", "Mode"),
     stop: keeperEl("button", "act-btn small conv-stop hidden", "■ Stop"),
   };
   els.stop.type = "button";
-  els.stop.title = "Interrupt the agent (sends Esc to its terminal)";
   els.stop.onclick = () => busyButton(els.stop, () => convInterrupt(ctl));
-  strip.append(els.agent, els.model, els.dot, els.text, els.queued, keeperEl("span", "spacer"), els.stop);
+  els.mode.type = "button";
+  els.mode.onclick = () => busyButton(els.mode, () => convCycleMode(ctl));
+  strip.append(els.agent, els.model, els.dot, els.text, els.queued, keeperEl("span", "spacer"), els.mode, els.stop);
   ctl.stripEls = els;
   dock.appendChild(strip);
 
@@ -5005,7 +5007,8 @@ function mountComposer(ctl, root) {
   ta.value = ctl.mem.draft;
   ctl.ta = ta;
   const foot = keeperEl("div", "conv-compose-foot");
-  const keys = keeperEl("span", "conv-keys", "↵ send · ⇧↵ new line · / commands · @ files · ↑ earlier prompts");
+  const keys = keeperEl("span", "conv-keys");
+  ctl.keysEl = keys;
   ctl.altBtn = keeperEl("button", "act-btn conv-alt hidden", "Interject now");
   ctl.altBtn.type = "button";
   ctl.altBtn.onclick = () => convSendClick(ctl, true);
@@ -5109,6 +5112,7 @@ function convComposerSync(ctl) {
     ctl.altBtn.disabled = !ready;
     ctl.altBtn.title = "Send it into the turn under way (⌥↵)";
   }
+  ctl.keysEl.textContent = keyHints(convCaps(ctl), mode);
   const note = mode.note;
   ctl.noteEl.textContent = note;
   ctl.noteEl.classList.toggle("hidden", !note);
@@ -5201,13 +5205,31 @@ async function convSend(ctl, when) {
   }
 }
 
-/// Stop: Esc, as in the terminal.
+/// What the session's agent can do (`agentCaps` in composer.js): the only
+/// place the composer asks which agent it talks to.
+function convCaps(ctl) {
+  const sess = ctl.src.session();
+  return agentCaps(sess && sess.agent, ctl.reportedCaps);
+}
+
+/// Stop: the agent's own interrupt key, as in its terminal.
 async function convInterrupt(ctl) {
   try {
-    await invoke("conversation_key", { sessionId: ctl.src.sessionId, key: "esc" });
+    await invoke("conversation_key", { sessionId: ctl.src.sessionId, key: convCaps(ctl).stopKey });
     refreshSessions();
   } catch (e) {
     flashToast(`Could not stop it: ${e}`);
+  }
+}
+
+/// Cycle the agent's mode with its key (Claude Code: Shift+Tab).
+async function convCycleMode(ctl) {
+  const mode = convCaps(ctl).mode;
+  if (!mode) return;
+  try {
+    await invoke("conversation_key", { sessionId: ctl.src.sessionId, key: mode.key });
+  } catch (e) {
+    flashToast(`Could not change the mode: ${e}`);
   }
 }
 
@@ -5244,7 +5266,7 @@ async function convPaletteRefresh(ctl) {
   const keep = ctl.pal && ctl.pal.kind === tok.kind && ctl.pal.token.query === tok.query ? ctl.pal.active : 0;
   if (tok.kind === "slash") {
     if (!ctl.cmds || !ctl.cmds.at) convPaletteSet(ctl, { kind: "slash", token: tok, items: [], active: 0, loading: true });
-    const list = await convCommands(ctl);
+    const list = commandsFor(convCaps(ctl), await convCommands(ctl));
     if (seq !== ctl.palSeq) return;
     const items = rankCommands(list, tok.query);
     convPaletteSet(ctl, items.length ? { kind: "slash", token: tok, items, active: Math.min(keep, items.length - 1) } : null);
@@ -5462,8 +5484,8 @@ function convLiveTick(ctl, now) {
   const sess = ctl.src.session();
   const last = ctl.data && ctl.data.turns.length ? ctl.data.turns[ctl.data.turns.length - 1] : null;
   const queued = (state.queued && state.queued[ctl.src.sessionId] || []).length;
-  const agent = sess ? (AGENT_BADGES[sess.agent] || AGENT_BADGES.claude).name : "";
-  const v = stripView({ session: sess, mode: ctl.mode, agentName: agent, model: (ctl.data && ctl.data.model) || (sess && sess.model) || "", last, queued, now });
+  const caps = convCaps(ctl);
+  const v = stripView({ session: sess, mode: ctl.mode, agentName: sess ? caps.label : "", model: (ctl.data && ctl.data.model) || (sess && sess.model) || "", last, queued, now });
   const els = ctl.stripEls;
   els.agent.textContent = v.agent;
   els.agent.classList.toggle("hidden", !v.agent);
@@ -5474,6 +5496,13 @@ function convLiveTick(ctl, now) {
   els.queued.textContent = `${v.queued} queued`;
   els.queued.classList.toggle("hidden", !v.queued);
   els.stop.classList.toggle("hidden", v.tone !== "working");
+  els.stop.title = `Interrupt the agent (sends ${caps.stopKey} to its terminal)`;
+  const cycles = !!caps.mode && (v.tone === "working" || v.tone === "waiting");
+  els.mode.classList.toggle("hidden", !cycles);
+  if (cycles) {
+    els.mode.textContent = caps.mode.label;
+    els.mode.title = caps.mode.title;
+  }
 
   const lastView = ctl.views && ctl.views[ctl.views.length - 1];
   const line = liveLine(lastView, now) || (v.tone === "working" ? { text: "Working…", step: "" } : null);

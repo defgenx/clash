@@ -39,7 +39,9 @@ const FUNCTIONS = [
   "convComposerKey",
   "convSendClick",
   "convSend",
+  "convCaps",
   "convInterrupt",
+  "convCycleMode",
   "convCommands",
   "convPaletteRefresh",
   "convPaletteSet",
@@ -506,4 +508,44 @@ test("the live line and the strip count the seconds while the agent works", asyn
   timers[0].fn();
   const after = texts(root).find((x) => x.startsWith("Working ·"));
   assert.notEqual(after, before, "the figure moved");
+});
+
+test("Claude Code keeps every control; OMP and Hermes simply lack the ones they cannot do", async () => {
+  const claude = await open({ session: { status: "Thinking", agent: "claude" } });
+  const names = (root) => texts(root);
+  assert.ok(names(claude.root).includes("⇧⇥ Mode") && names(claude.root).includes("Interject now"));
+  assert.ok(names(claude.root).some((x) => x.includes("⌥↵ interject")));
+  await button(claude.root, "⇧⇥ Mode").onclick();
+  assert.deepEqual(plain(claude.calls.filter(([c]) => c === "conversation_key").map(([, a]) => a)), [{ sessionId: "s1", key: "shift-tab" }]);
+  for (const agent of ["omp", "hermes"]) {
+    const other = await open({ session: { status: "Thinking", agent } });
+    assert.ok(names(other.root).includes(agent === "omp" ? "OMP" : "Hermes"), "its own name in the strip");
+    assert.equal(descendants(other.root).find((e) => String(e.className || "").includes("conv-mode")).className.includes("hidden"), true, "no mode key to cycle");
+    assert.equal(button(other.root, "Interject now").className.includes("hidden"), true, "no interject");
+    assert.ok(!names(other.root).some((x) => x.includes("⌥↵")));
+    assert.ok(names(other.root).includes("Queue"), "it still queues");
+  }
+});
+
+test("the palette lists only the command sources the agent has", async () => {
+  const commands = [
+    { name: "review", description: "", source: "builtin" },
+    { name: "recap", description: "", source: "command" },
+  ];
+  const omp = await open({ session: { agent: "omp" }, replies: { conversation_commands: commands } });
+  type(omp.ta, "/re");
+  await settle();
+  await settle();
+  const rows = (root) => descendants(root).filter((e) => String(e.className || "").startsWith("conv-pal-row")).map((r) => r.children[0].textContent);
+  assert.deepEqual(rows(omp.root), ["/review"]);
+  const claude = await open({ replies: { conversation_commands: commands } });
+  type(claude.ta, "/re");
+  await settle();
+  await settle();
+  assert.deepEqual(rows(claude.root).sort(), ["/recap", "/review"]);
+});
+
+test("the Conversation view asks the capability descriptor, never which agent it is", () => {
+  const section = APP.slice(APP.indexOf("// ── Conversation view ──"), APP.indexOf("// ── Diff viewer ──"));
+  assert.doesNotMatch(section, /\.agent\s*[!=]==?\s*["']|["'](claude|omp|hermes)["']\s*[!=]==?|AGENT_BADGES/, "use agentCaps");
 });
