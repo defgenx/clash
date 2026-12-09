@@ -336,7 +336,7 @@ pub(crate) fn phone_keepers(app: &tauri::AppHandle) -> serde_json::Value {
     serde_json::json!({ "settings": settings, "keepers": views })
 }
 
-fn harness_options(state: &GuiState) -> Vec<harness::HarnessOptions> {
+pub(crate) fn harness_options(state: &GuiState) -> Vec<harness::HarnessOptions> {
     let cfg = state.config.get();
     let agents = state.agents();
     let models = harness::ConfiguredModels {

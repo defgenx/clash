@@ -519,3 +519,31 @@ test("the frontend asks no command of its own for caps", () => {
   const app = fs.readFileSync(path.join(__dirname, "../dist/app.js"), "utf8");
   assert.doesNotMatch(app, /conversation_caps|convLoadCaps/);
 });
+
+test("a model switch is the agent's own command, and one plain token at most", () => {
+  const arg = { command: "model", takes: "argument" };
+  assert.equal(c.modelCommand(arg, "opus"), "/model opus");
+  assert.equal(c.modelCommand(arg, "openrouter:anthropic/claude-x"), "/model openrouter:anthropic/claude-x");
+  assert.equal(c.modelCommand({ command: "model", takes: "picker" }, "opus"), "/model");
+  for (const bad of ["", "two words", "a\nb", "--flag", null]) assert.equal(c.modelCommand(arg, bad), "", String(bad));
+  assert.equal(c.modelCommand(null, "opus"), "");
+});
+
+test("the model menu marks the session's model and drops rows without a value", () => {
+  const rows = c.modelRows(
+    [{ value: "", label: "Default" }, { value: "opus", label: "Opus", detail: "d" }, { value: "openrouter:anthropic/claude-x", label: "claude-x", group: "openrouter" }, null],
+    "claude-opus-5-5",
+  );
+  assert.deepEqual(rows.map((r) => [r.value, r.name, r.current]), [["opus", "Opus", true], ["openrouter:anthropic/claude-x", "claude-x", false]]);
+  assert.equal(c.modelRows(rows, "anthropic/claude-x")[1].current, true);
+  assert.deepEqual(c.modelRows(null, "x"), []);
+  assert.ok(c.modelRows([{ value: "opus" }], "").every((r) => !r.current));
+});
+
+test("a model switch says whether it went or waits", () => {
+  const arg = { command: "model", takes: "argument" };
+  assert.equal(c.modelNotice(arg, "sent", "Opus"), "Switching to Opus");
+  assert.match(c.modelNotice(arg, "queued", "Opus"), /^Queued: switches to Opus/);
+  assert.match(c.modelNotice({ command: "model", takes: "picker" }, "sent", ""), /own picker/);
+  assert.match(c.modelNotice({ command: "model", takes: "picker" }, "started", ""), /^Queued/);
+});

@@ -479,6 +479,7 @@ const DECISIONS_JS: &str = include_str!("../../dist/wf-decisions.js");
 const PIPELINE_JS: &str = include_str!("../../dist/wf-pipeline.js");
 const PRS_JS: &str = include_str!("../../dist/wf-prs.js");
 const KEEPERS_JS: &str = include_str!("../../dist/keepers.js");
+const ICONS_JS: &str = include_str!("../../dist/icons.js");
 const CONVERSATION_JS: &str = include_str!("../../dist/conversation.js");
 const COMPOSER_JS: &str = include_str!("../../dist/composer.js");
 const CONV_VIEW_JS: &str = include_str!("../../dist/conv-view.js");
@@ -584,6 +585,8 @@ struct Source {
     conv_key: Act<(String, Option<core::ScreenPrompt>), ()>,
     /// The `/` menu (`conversation_commands`).
     commands: Act<(), serde_json::Value>,
+    /// The models the session can be switched to (`conversation_models`).
+    models: Act<(), serde_json::Value>,
     /// The question on screen (`conversation_screen`).
     question: Act<(), serde_json::Value>,
     /// What waits in the session's follow-up queue, oldest first.
@@ -646,6 +649,7 @@ fn gui_source(app: AppHandle) -> Source {
     let for_say = app.clone();
     let for_conv_key = app.clone();
     let for_commands = app.clone();
+    let for_models = app.clone();
     let for_question = app.clone();
     let for_queued = app.clone();
     let for_cancel = app.clone();
@@ -681,6 +685,13 @@ fn gui_source(app: AppHandle) -> Source {
             let app = for_commands.clone();
             Box::pin(async move {
                 let list = crate::conversation::commands(app, id).await?;
+                serde_json::to_value(list).map_err(|e| e.to_string())
+            })
+        }),
+        models: std::sync::Arc::new(move |id, ()| {
+            let app = for_models.clone();
+            Box::pin(async move {
+                let list = crate::conversation::models(app, id).await?;
                 serde_json::to_value(list).map_err(|e| e.to_string())
             })
         }),
@@ -1102,6 +1113,7 @@ fn router(source: Source) -> Router {
         )
         .route("/remote/keepers.js", get(|| async { page(KEEPERS_JS, JS) }))
         .route("/remote/wf-prs.js", get(|| async { page(PRS_JS, JS) }))
+        .route("/remote/icons.js", get(|| async { page(ICONS_JS, JS) }))
         .route(
             "/remote/conversation.js",
             get(|| async { page(CONVERSATION_JS, JS) }),
@@ -1165,6 +1177,10 @@ fn router(source: Source) -> Router {
         .route(
             "/api/sessions/{id}/commands",
             get(api_commands).options(preflight),
+        )
+        .route(
+            "/api/sessions/{id}/models",
+            get(api_models).options(preflight),
         )
         .route(
             "/api/sessions/{id}/question",
@@ -1934,6 +1950,18 @@ async fn api_commands(
         return r;
     }
     conversation_answer((src.commands)(id, ()).await)
+}
+
+/// The models the session's agent can be switched to (`conversation_models`).
+async fn api_models(
+    AxState(src): AxState<Source>,
+    AxPath(id): AxPath<String>,
+    headers: HeaderMap,
+) -> Response {
+    if let Some(r) = refuse(&src, &headers, Target::Session(&id)) {
+        return r;
+    }
+    conversation_answer((src.models)(id, ()).await)
 }
 
 /// The numbered question on the session's screen, if any, with the screen's
@@ -3261,6 +3289,9 @@ mod tests {
             commands: Arc::new(|_, ()| {
                 Box::pin(async { Ok(serde_json::json!([{ "name": "/help" }])) })
             }),
+            models: Arc::new(|_, ()| {
+                Box::pin(async { Ok(serde_json::json!([{ "value": "opus" }])) })
+            }),
             question: Arc::new(|id, ()| {
                 Box::pin(async move {
                     if id == "s1" {
@@ -3304,12 +3335,13 @@ mod tests {
             ("POST", "/api/sessions/s1/say", r#"{"text":"hi"}"#),
             ("POST", "/api/sessions/s1/conv-key", r#"{"key":"esc"}"#),
             ("GET", "/api/sessions/s1/commands", ""),
+            ("GET", "/api/sessions/s1/models", ""),
             ("GET", "/api/sessions/s1/question", ""),
             ("GET", "/api/sessions/s1/queued", ""),
             ("POST", "/api/sessions/s1/queued/cancel", r#"{"index":0}"#),
         ];
         // The scripts the phone's Conversation view shares with the desktop.
-        for script in ["conversation.js", "composer.js", "conv-view.js"] {
+        for script in ["icons.js", "conversation.js", "composer.js", "conv-view.js"] {
             let (code, _) = http_get(&on, &format!("/remote/{script}"), "")
                 .await
                 .unwrap();
@@ -3388,6 +3420,8 @@ mod tests {
         // Reads and the queue.
         let (code, body) = raw(&on, "GET", "/api/sessions/s1/commands", &token, "").await;
         assert_eq!((code, body.contains("/help")), (200, true));
+        let (code, body) = raw(&on, "GET", "/api/sessions/s1/models", &token, "").await;
+        assert_eq!((code, body.contains("opus")), (200, true));
         let (code, body) = raw(&on, "GET", "/api/sessions/s1/question", &token, "").await;
         assert_eq!((code, body.contains("\"hash\"")), (200, true));
         let (code, body) = raw(&on, "GET", "/api/sessions/s1/queued", &token, "").await;
@@ -4197,6 +4231,7 @@ mod tests {
             "async fn api_say(",
             "async fn api_conv_key(",
             "async fn api_commands(",
+            "async fn api_models(",
             "async fn api_question(",
             "async fn api_queued(",
             "async fn api_queued_cancel(",

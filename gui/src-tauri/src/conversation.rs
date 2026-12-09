@@ -271,6 +271,45 @@ pub(crate) async fn commands(
     .await
 }
 
+/// The models a session's agent can be switched to from its prompt: the
+/// ones clash offers for that agent (`harness::keeper_options`), without the
+/// "agent's default" entry. Empty where the switch is the agent's own picker.
+/// Asks OMP for its catalog, so it runs on the blocking pool.
+#[tauri::command]
+pub(crate) async fn conversation_models(
+    app: AppHandle,
+    session_id: String,
+) -> Result<Vec<clash::application::harness::ModelOption>, String> {
+    models(app, session_id).await
+}
+
+/// What `conversation_models` does, for the phone's route as well.
+pub(crate) async fn models(
+    app: AppHandle,
+    session_id: String,
+) -> Result<Vec<clash::application::harness::ModelOption>, String> {
+    crate::try_blocking(move || {
+        let state = app.state::<GuiState>();
+        let (session, _, _) = listed(&state, &session_id)?;
+        let kind = session.agent;
+        let takes_a_model = clash::application::agent_console::console(kind)
+            .model_switch()
+            .is_some_and(|m| m.takes == "argument");
+        if !takes_a_model {
+            return Ok(Vec::new());
+        }
+        Ok(crate::keepers::harness_options(&state)
+            .into_iter()
+            .find(|o| o.agent == kind.as_str())
+            .map(|o| o.models)
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|m| !m.value.is_empty())
+            .collect())
+    })
+    .await
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -4020,6 +4020,7 @@ fn main() {
             conversation::conversation_screen,
             conversation::conversation_key,
             conversation::conversation_commands,
+            conversation::conversation_models,
             list_queued_prompts,
             cancel_queued_prompt,
             resize_session,

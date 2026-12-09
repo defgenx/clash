@@ -1,1 +1,1396 @@
-// The Conversation view, shared by the desktop and the phone page.
+// The Conversation view: a session's turns, its question card and its
+// composer, shared by the desktop (app.js) and the phone page (remote.js).
+// Everything a frontend supplies comes through the host passed to
+// `ConvView.create`; the pure half is conversation.js and composer.js, loaded
+// first. Behaviour: docs/gui.md → *Conversation and subagents*.
+(function (root) {
+  "use strict";
+
+  /// What a frontend hands over, by name:
+  ///   invoke(cmd, args)        the backend: the desktop's commands, by name
+  ///   keeperEl, svgIcon, renderMarkdown, busyButton
+  ///                            the frontend's element, icon, markdown and
+  ///                            busy-button helpers
+  ///   flashToast, uiAlert, dlog   say something, refuse something, log
+  ///   dragHasFiles, droppedPaths  a file drag, and the paths it carries
+  ///   refreshQueuedPrompts, refreshSessions
+  ///                            read the follow-up queue / the sessions again
+  ///   tabOpen(key), tabActive(key)  is the view's tab still open / in front
+  ///   queuedFor(sid)           the follow-ups waiting for a session
+  ///   memory()                 a Map kept for the page's life: drafts, history
+  const HOST = ["invoke", "keeperEl", "svgIcon", "renderMarkdown", "busyButton", "flashToast", "uiAlert", "dlog", "dragHasFiles", "droppedPaths", "refreshQueuedPrompts", "refreshSessions", "tabOpen", "tabActive", "queuedFor", "memory"];
+
+  function create(host) {
+    for (const k of HOST) if (typeof host[k] !== "function") throw new Error(`ConvView host: ${k} is missing`);
+    const { invoke, keeperEl, svgIcon, renderMarkdown, busyButton, flashToast, uiAlert, dlog, dragHasFiles, droppedPaths, refreshQueuedPrompts, refreshSessions, tabOpen, tabActive, queuedFor, memory } = host;
+
+    /// One conversation in `box`: a header (figures, search, steps, follow), an
+    /// outline of its turns, the turns and, for a session (`src.composer`), the
+    /// composer docked under them. Reads again every second while its session
+    /// works or a prompt awaits, every POLL_IDLE_MS otherwise, while its tab is
+    /// open and on screen, and repaints only the turns that changed.
+    function mountConversation(box, src) {
+      const ctl = {
+        src,
+        count: CONV_PAGE,
+        data: null,
+        cards: [],
+        cardsAsked: false,
+        query: "",
+        openAll: false,
+        toggled: new Map(),
+        unfolded: new Set(),
+        follow: true,
+        cardEls: new Map(),
+        loading: false,
+        stopped: false,
+        timer: null,
+        lastRead: 0,
+        seen: null,
+        tailSeen: new Set(),
+        tone: "",
+        mem: src.composer ? convMemory(src.sessionId) : null,
+      };
+      box.replaceChildren();
+      const root = keeperEl("div", "conv");
+      const head = keeperEl("div", "conv-head");
+      const top = keeperEl("div", "conv-head-top");
+      top.appendChild(keeperEl("span", "conv-kind", src.kind));
+      const title = keeperEl("h2", "conv-title", src.title);
+      title.title = src.title;
+      top.appendChild(title);
+      ctl.badge = keeperEl("span", "conv-live hidden", "◐ Working");
+      top.appendChild(ctl.badge);
+      top.appendChild(keeperEl("span", "spacer"));
+      if (src.openSession) {
+        const open = keeperEl("button", "act-btn small conv-open");
+        open.innerHTML = svgIcon("terminal", 12);
+        open.appendChild(keeperEl("span", "", src.openLabel || "Open session"));
+        open.type = "button";
+        open.title = src.openTitle || "Attach to its terminal (resumes it if it sleeps)";
+        open.onclick = src.openSession;
+        top.appendChild(open);
+      }
+      head.appendChild(top);
+      ctl.stats = keeperEl("div", "conv-stats");
+      head.appendChild(ctl.stats);
+      const bar = keeperEl("div", "conv-bar");
+      ctl.bar = bar;
+      const search = Object.assign(document.createElement("input"), { type: "search", placeholder: "Search this conversation…", spellcheck: false });
+      search.className = "conv-search";
+      search.oninput = () => {
+        ctl.query = search.value;
+        convApplySearch(ctl);
+      };
+      search.onkeydown = (e) => {
+        if (e.key === "Enter") convNextMatch(ctl, e.shiftKey ? -1 : 1);
+      };
+      bar.appendChild(search);
+      ctl.hits = keeperEl("span", "conv-hits");
+      bar.appendChild(ctl.hits);
+      bar.appendChild(keeperEl("span", "spacer"));
+      ctl.allBtn = keeperEl("button", "act-btn small", "Expand all steps");
+      ctl.allBtn.type = "button";
+      ctl.allBtn.onclick = () => {
+        ctl.openAll = !ctl.openAll;
+        ctl.toggled.clear();
+        convPaint(ctl);
+      };
+      bar.appendChild(ctl.allBtn);
+      ctl.followBtn = keeperEl("button", "act-btn small conv-follow", "Follow");
+      ctl.followBtn.type = "button";
+      ctl.followBtn.title = "Keep the newest turn in view as it grows";
+      ctl.followBtn.onclick = () => {
+        ctl.follow = !ctl.follow;
+        convSyncFollow(ctl);
+        if (ctl.follow) ctl.main.scrollTop = ctl.main.scrollHeight;
+      };
+      bar.appendChild(ctl.followBtn);
+      head.appendChild(bar);
+      root.appendChild(head);
+
+      const body = keeperEl("div", "conv-body");
+      ctl.body = body;
+      ctl.outline = keeperEl("nav", "conv-outline");
+      body.appendChild(ctl.outline);
+      ctl.col = keeperEl("div", "conv-col");
+      ctl.main = keeperEl("div", "conv-main");
+      ctl.earlier = keeperEl("div", "conv-earlier");
+      ctl.turns = keeperEl("div", "conv-turns");
+      ctl.tail = keeperEl("div", "conv-tail");
+      ctl.tailPending = keeperEl("div", "conv-tail-group");
+      ctl.liveEl = keeperEl("div", "conv-live-line hidden");
+      ctl.tailQueued = keeperEl("div", "conv-tail-group");
+      ctl.tail.append(ctl.tailPending, ctl.liveEl, ctl.tailQueued);
+      ctl.main.append(ctl.earlier, ctl.turns, ctl.tail);
+      ctl.col.appendChild(ctl.main);
+      body.appendChild(ctl.col);
+      root.appendChild(body);
+      box.appendChild(root);
+      if (src.composer) mountComposer(ctl, root);
+      ctl.main.addEventListener("scroll", () => {
+        const near = ctl.main.scrollHeight - ctl.main.scrollTop - ctl.main.clientHeight < 80;
+        if (ctl.follow !== near && !ctl.programmatic) {
+          ctl.follow = near;
+          convSyncFollow(ctl);
+        }
+        convMarkActive(ctl);
+      });
+      ctl.turns.appendChild(keeperEl("p", "hint conv-empty", "Loading…"));
+      convSyncFollow(ctl);
+
+      ctl.stop = () => {
+        ctl.stopped = true;
+        clearInterval(ctl.timer);
+      };
+      ctl.reload = (fresh) => convLoad(ctl, fresh);
+      ctl.timer = setInterval(() => {
+        if (src.tabKey && !tabOpen(src.tabKey)) return ctl.stop();
+        if (!box.isConnected || document.hidden) return;
+        convTick(ctl);
+      }, CONV_TICK_MS);
+      convLoad(ctl, true);
+      if (ctl.ta) {
+        // The tab was opened to talk: give the composer the keyboard, unless this
+        // is a restore and another tab is the one on screen.
+        requestAnimationFrame(() => {
+          if (!ctl.stopped && tabActive(src.tabKey)) ctl.ta.focus();
+        });
+      }
+      return ctl;
+    }
+
+    /// One second of the tab's clock: read the transcript when it is due, and
+    /// keep the composer, the strip, the live line and the question in step.
+    function convTick(ctl) {
+      const now = Date.now();
+      const sess = ctl.src.session ? ctl.src.session() : null;
+      if (pollDue(ctl.lastRead, now, convBusy(ctl, sess))) convLoad(ctl, false);
+      if (!ctl.dock) return;
+      ctl.mem.pending = reconcilePending(ctl.mem.pending, ctl.data ? ctl.data.turns : [], now);
+      convComposerSync(ctl);
+      convTailPaint(ctl);
+      convLiveTick(ctl, now);
+      if (sess && sess.is_running && sess.status === "Prompting") convPollScreen(ctl);
+      else if (ctl.question || ctl.questionKey) {
+        ctl.question = null;
+        ctl.questionKey = "";
+        convQuestionPaint(ctl);
+      }
+    }
+
+    /// Whether the transcript should be read at the fast pace.
+    function convBusy(ctl, sess) {
+      if (ctl.src.composer) {
+        const turns = ctl.data ? ctl.data.turns : [];
+        return isWorkingStatus(sess) || ctl.mem.pending.length > 0 || midTurn(turns[turns.length - 1], Date.now());
+      }
+      return !!ctl.data && ctl.src.live() && convStats(ctl.data, true).working;
+    }
+
+    /// Read the turns again; `fresh` asks even when nothing changed.
+    async function convLoad(ctl, fresh) {
+      if (ctl.loading || ctl.stopped) return;
+      ctl.loading = true;
+      ctl.lastRead = Date.now();
+      try {
+        const t = await invoke("get_session_turns", {
+          project: ctl.src.project,
+          sessionId: ctl.src.sessionId,
+          agentId: ctl.src.agentId,
+          count: ctl.count,
+          stamp: fresh || !ctl.data ? null : ctl.data.stamp,
+        });
+        if (ctl.stopped) return;
+        if (t) {
+          // The caps ride every reply, a current stamp's too (without `turns`):
+          // `blocked` is session state that moves with no transcript write.
+          const reported = t.caps && typeof t.caps === "object" ? t.caps : null;
+          const capsChanged = !!reported && JSON.stringify(reported) !== JSON.stringify(ctl.reportedCaps || null);
+          if (reported) ctl.reportedCaps = reported;
+          if (Array.isArray(t.turns)) {
+            ctl.data = t;
+            const wantsCards = ctl.src.openSubagent && t.turns.some((r) => (r.steps || []).some((st) => st.done === "Asked a subagent to"));
+            if (wantsCards) {
+              ctl.cards = subagentList(await invoke("get_subagent_cards", { project: ctl.src.project, sessionId: ctl.src.sessionId }).catch(() => []));
+            }
+            convPaint(ctl);
+          } else if (ctl.data) {
+            if (capsChanged) convPaint(ctl);
+            else convPaintStats(ctl);
+          }
+          if (ctl.dock) {
+            convComposerSync(ctl);
+            convLiveTick(ctl, Date.now());
+          }
+        } else if (ctl.data) {
+          convPaintStats(ctl);
+        }
+      } catch (e) {
+        if (!ctl.data) {
+          ctl.turns.replaceChildren(keeperEl("p", "hint conv-empty", `Could not read it: ${e}`));
+        }
+      } finally {
+        ctl.loading = false;
+      }
+    }
+
+    function convSyncFollow(ctl) {
+      ctl.followBtn.classList.toggle("on", ctl.follow);
+      ctl.followBtn.textContent = ctl.follow ? "● Following" : "Follow";
+    }
+
+    /// With no turn and nothing on its way the outline, the search and the
+    /// follow controls have nothing to show (`headView`): only the welcome stays.
+    /// Waits for the first read, so a loading tab does not flash bare.
+    function convHeadSync(ctl) {
+      if (!ctl.data) return;
+      const v = headView({ turns: ctl.data.total || ctl.data.turns.length, pending: ctl.mem ? ctl.mem.pending.length : 0 });
+      ctl.outline.classList.toggle("hidden", !v.outline);
+      ctl.body.classList.toggle("solo", !v.outline);
+      ctl.bar.classList.toggle("hidden", !v.tools);
+      ctl.stats.classList.toggle("hidden", !v.tools);
+    }
+
+    function convPaintStats(ctl) {
+      convHeadSync(ctl);
+      const live = ctl.src.live();
+      const st = convStats(ctl.data, live);
+      ctl.badge.classList.toggle("hidden", !st.working);
+      const chip = (text, cls = "") => keeperEl("span", `conv-stat ${cls}`.trim(), text);
+      const chips = [chip(`${st.total} turn${st.total === 1 ? "" : "s"}`)];
+      if (st.tools) chips.push(chip(`${st.tools} tool call${st.tools === 1 ? "" : "s"}`));
+      if (st.files) chips.push(chip(`${st.files} file${st.files === 1 ? "" : "s"} changed`));
+      if (st.failed) chips.push(chip(`${st.failed} failed step${st.failed === 1 ? "" : "s"}`, "bad"));
+      if (st.span) chips.push(chip(`over ${st.span}`));
+      if (st.earlier) chips.push(chip(`showing the last ${st.shown}`, "dim"));
+      ctl.stats.replaceChildren(...chips);
+      return st;
+    }
+
+    /// Paint every turn, reusing a card whose turn did not change, and keep the
+    /// reader where they were — at the bottom when following.
+    function convPaint(ctl) {
+      const data = ctl.data;
+      const live = ctl.src.live();
+      const st = convPaintStats(ctl);
+      ctl.allBtn.textContent = ctl.openAll ? "Collapse all steps" : "Expand all steps";
+      const first = st.total - st.shown + 1;
+      const now = Date.now();
+      const views = data.turns.map((run, i) => {
+        const v = turnView(run, first + i, { live: live && i === data.turns.length - 1, now });
+        for (const b of v.blocks) if (b.kind === "tools") for (const s of b.steps) s.sub = (subagentFor(ctl.cards, s) || {}).id || "";
+        v.run = run;
+        return v;
+      });
+
+      ctl.earlier.replaceChildren();
+      if (st.earlier) {
+        const more = keeperEl("button", "act-btn small", `Show ${Math.min(CONV_PAGE, st.earlier)} earlier turn${Math.min(CONV_PAGE, st.earlier) === 1 ? "" : "s"}`);
+        more.type = "button";
+        more.onclick = () => {
+          ctl.count += CONV_PAGE;
+          const keep = ctl.main.scrollHeight - ctl.main.scrollTop;
+          ctl.seen = null;
+          ctl.follow = false;
+          convSyncFollow(ctl);
+          convLoad(ctl, true).then(() => {
+            ctl.main.scrollTop = ctl.main.scrollHeight - keep;
+          });
+        };
+        ctl.earlier.appendChild(more);
+        ctl.earlier.appendChild(keeperEl("span", "hint", `${st.earlier} before these`));
+      } else if (st.truncated) {
+        ctl.earlier.appendChild(keeperEl("span", "hint", "This conversation is long: the turns before these are not read."));
+      }
+
+      const was = ctl.main.scrollTop;
+      const keys = new Set();
+      const cards = [];
+      const fresh = new Set(newKeys(ctl.seen, views.map((v) => v.key)));
+      ctl.seen = new Set(views.map((v) => v.key));
+      for (const v of views) {
+        keys.add(v.key);
+        const sig = JSON.stringify([v.blocks, v.status, v.prompt, v.todos, v.files, v.error, v.took, v.clock, ctl.openAll, [...ctl.toggled].filter(([k]) => k.startsWith(`${v.key}#`)), ctl.unfolded.has(v.key)]);
+        const had = ctl.cardEls.get(v.key);
+        if (had && had.sig === sig) {
+          had.view = v;
+          cards.push(had.el);
+          continue;
+        }
+        const el = convTurnEl(ctl, v);
+        if (fresh.has(v.key)) convEnter(el);
+        ctl.cardEls.set(v.key, { sig, el, view: v });
+        cards.push(el);
+      }
+      for (const k of [...ctl.cardEls.keys()]) if (!keys.has(k)) ctl.cardEls.delete(k);
+      if (!views.length) {
+        const welcome = ctl.mem && showWelcome({ turns: 0, pending: ctl.mem.pending.length, mode: ctl.mode });
+        ctl.turns.replaceChildren(welcome ? convHero(ctl) : keeperEl("p", "hint conv-empty", ctl.src.agentId ? "This subagent has no turn yet." : "No conversation yet: it appears once the session gets its first message."));
+      } else {
+        ctl.turns.replaceChildren(...cards);
+      }
+      ctl.views = views;
+      if (ctl.mem) {
+        ctl.mem.pending = reconcilePending(ctl.mem.pending, data.turns, Date.now());
+        convTailPaint(ctl);
+        convLiveTick(ctl, Date.now());
+      }
+      convPaintOutline(ctl);
+      convApplySearch(ctl);
+      ctl.programmatic = true;
+      ctl.main.scrollTop = ctl.follow ? ctl.main.scrollHeight : was;
+      requestAnimationFrame(() => {
+        ctl.programmatic = false;
+        convMarkActive(ctl);
+      });
+    }
+
+    /// One turn's card: its prompt, then what the agent wrote and did, then its
+    /// plan, its files and how it ended.
+    function convTurnEl(ctl, v) {
+      const card = keeperEl("article", `conv-turn ${v.status}`);
+      card.dataset.key = v.key;
+      const head = keeperEl("header", "conv-turn-head");
+      head.appendChild(keeperEl("span", "conv-turn-n", `#${v.number}`));
+      head.appendChild(keeperEl("span", `keeper-run-badge ${v.status}`, `${v.glyph} ${v.label}`));
+      const when = keeperEl("span", "conv-turn-when", [v.clock, v.when].filter(Boolean).join(" · "));
+      if (v.run.startedAt) when.title = new Date(v.run.startedAt).toLocaleString();
+      head.appendChild(when);
+      if (v.took) head.appendChild(keeperEl("span", "conv-turn-when", `took ${v.took}`));
+      head.appendChild(keeperEl("span", "spacer"));
+      if (v.tools) head.appendChild(keeperEl("span", "conv-turn-when", `${v.tools} tool call${v.tools === 1 ? "" : "s"}`));
+      card.appendChild(head);
+
+      const prompt = keeperEl("div", `conv-prompt${v.earlier ? " earlier" : ""}${v.command ? " command" : ""}`);
+      prompt.appendChild(keeperEl("span", "conv-who", v.earlier ? "" : ctl.src.agentId ? "Its task" : ""));
+      const text = keeperEl("div", "conv-prompt-text", v.earlier ? "This turn began before what clash reads." : v.prompt);
+      prompt.appendChild(text);
+      if (v.foldPrompt && !ctl.unfolded.has(v.key)) {
+        prompt.classList.add("folded");
+        const more = keeperEl("button", "conv-unfold", "Show all");
+        more.type = "button";
+        more.onclick = () => {
+          ctl.unfolded.add(v.key);
+          convPaint(ctl);
+        };
+        prompt.appendChild(more);
+      }
+      card.appendChild(prompt);
+
+      if (v.skipped) card.appendChild(keeperEl("p", "hint conv-skipped", `${v.skipped} earlier step${v.skipped === 1 ? "" : "s"} of this turn are not kept.`));
+      // The agent's mark sits beside the first thing it wrote or did.
+      let lead = true;
+      v.blocks.forEach((b, bi) => {
+        let block;
+        if (b.kind === "say") {
+          block = keeperEl("div", `conv-say wf-md${b.final ? " final" : ""}`);
+          renderMarkdown(block, b.text);
+        } else if (b.kind === "ask") {
+          block = keeperEl("div", `conv-ask${b.current ? " current" : ""}`);
+          block.appendChild(keeperEl("span", "conv-ask-k", b.current ? "Asking you" : "Asked you"));
+          block.appendChild(keeperEl("span", "", b.text));
+        } else {
+          block = convToolsEl(ctl, v, b, bi);
+        }
+        if (lead) {
+          lead = false;
+          const wrap = keeperEl("div", "conv-lead");
+          wrap.append(convGlyphEl(agentGlyph(convCaps(ctl))), block);
+          block = wrap;
+        }
+        card.appendChild(block);
+      });
+      if (v.status === "working" && !v.blocks.length) card.appendChild(keeperEl("p", "hint conv-skipped", "Reading the prompt…"));
+
+      if (v.todos.length || v.files.length || v.started.length) {
+        const foot = keeperEl("div", "conv-turn-foot");
+        if (v.todos.length) {
+          const plan = keeperEl("div", "conv-fact");
+          plan.appendChild(keeperEl("span", "conv-fact-k", "Plan"));
+          const ul = keeperEl("ul", "keeper-plan");
+          for (const t of v.todos) ul.appendChild(keeperEl("li", `keeper-todo ${t.state}`, t.text));
+          plan.appendChild(ul);
+          foot.appendChild(plan);
+        }
+        if (v.files.length) {
+          const files = keeperEl("div", "conv-fact");
+          files.appendChild(keeperEl("span", "conv-fact-k", `Files changed · ${v.files.length}`));
+          const chips = keeperEl("div", "conv-chips");
+          for (const f of v.files) chips.appendChild(keeperEl("span", "keeper-run-chip file", f));
+          files.appendChild(chips);
+          foot.appendChild(files);
+        }
+        if (v.started.length) {
+          const started = keeperEl("div", "conv-fact");
+          started.appendChild(keeperEl("span", "conv-fact-k", "Sessions it asked for"));
+          const chips = keeperEl("div", "conv-chips");
+          for (const n of v.started) chips.appendChild(keeperEl("span", "keeper-run-chip", n));
+          started.appendChild(chips);
+          foot.appendChild(started);
+        }
+        card.appendChild(foot);
+      }
+      if (v.error) card.appendChild(keeperEl("div", "keeper-run-error", v.error));
+      else if (v.status === "stopped") card.appendChild(keeperEl("div", "keeper-run-error stopped", "Stopped before it finished — the session ended or was interrupted."));
+      return card;
+    }
+
+    /// The mark standing for an agent in the thread, the toolbar and the welcome.
+    function convGlyphEl(glyph, size = "") {
+      const el = keeperEl("span", `conv-glyph${size ? ` ${size}` : ""}`, glyph.mark);
+      el.dataset.hue = glyph.hue;
+      el.setAttribute("aria-hidden", "true");
+      return el;
+    }
+
+    /// Fade a node in once. The class comes off when the animation ends: a
+    /// repaint that moves the node must not play it again.
+    function convEnter(el) {
+      el.classList.add("enter");
+      el.addEventListener("animationend", (e) => {
+        if (e.target === el) el.classList.remove("enter");
+      });
+    }
+
+    /// The welcome of a session with no turn: its mark, a question and openings
+    /// that fill the field. Kept between paints, rebuilt when its words change.
+    function convHero(ctl) {
+      const view = welcomeView({ caps: convCaps(ctl), cwd: ctl.src.cwd ? ctl.src.cwd() : "" });
+      const sig = JSON.stringify(view);
+      if (ctl.hero && ctl.heroSig === sig) return ctl.hero;
+      const hero = keeperEl("div", "conv-hero");
+      const picks = keeperEl("div", "conv-picks");
+      for (const s of view.suggestions) {
+        const b = keeperEl("button", "conv-pick", s.label);
+        b.type = "button";
+        b.title = s.text;
+        b.onclick = () => convSetText(ctl, s.text);
+        picks.appendChild(b);
+      }
+      hero.append(convGlyphEl(view.glyph, "large"), keeperEl("h3", "conv-hero-title", view.title), keeperEl("p", "conv-hero-hint", view.hint), picks);
+      ctl.hero = hero;
+      ctl.heroSig = sig;
+      return hero;
+    }
+
+    /// A group of tool calls, folded to its summary line unless it is the one
+    /// under way, or the reader opened it.
+    function convToolsEl(ctl, v, b, bi) {
+      const key = `${v.key}#${bi}`;
+      const det = document.createElement("details");
+      det.className = `conv-tools${b.failed ? " has-failed" : ""}${b.current ? " current" : ""}`;
+      det.open = ctl.toggled.has(key) ? ctl.toggled.get(key) : ctl.openAll || b.current;
+      const sum = document.createElement("summary");
+      sum.appendChild(keeperEl("span", "conv-tools-line", b.summary || `${b.steps.length} step${b.steps.length === 1 ? "" : "s"}`));
+      if (b.failed) sum.appendChild(keeperEl("span", "conv-tools-bad", `${b.failed} failed`));
+      if (b.current) sum.appendChild(keeperEl("span", "keeper-run-spin"));
+      det.appendChild(sum);
+      det.addEventListener("toggle", () => ctl.toggled.set(key, det.open));
+      const list = keeperEl("ol", "keeper-steps conv-steps");
+      for (const s of b.steps) {
+        const li = keeperEl("li", `keeper-step tool${s.current ? " current" : ""}${s.failed ? " failed" : ""}`);
+        li.appendChild(keeperEl("span", "keeper-step-dot"));
+        const body = keeperEl("span", "conv-step-body");
+        body.appendChild(keeperEl("span", "conv-step-text", s.text));
+        if (s.aside) body.appendChild(keeperEl("code", "conv-step-aside", s.aside));
+        li.appendChild(body);
+        if (s.sub) {
+          const open = keeperEl("button", "act-btn small", "Open subagent");
+          open.type = "button";
+          open.onclick = (e) => {
+            e.preventDefault();
+            ctl.src.openSubagent(s.sub);
+          };
+          li.appendChild(open);
+        }
+        li.appendChild(keeperEl("span", "keeper-step-at", s.offset));
+        list.appendChild(li);
+      }
+      det.appendChild(list);
+      return det;
+    }
+
+    function convPaintOutline(ctl) {
+      const rows = convOutline(ctl.views || []);
+      ctl.outline.replaceChildren(keeperEl("div", "conv-outline-head", `TURNS · ${(ctl.data && ctl.data.total) || 0}`));
+      for (const r of rows) {
+        const b = keeperEl("button", `conv-outline-row ${r.status}`);
+        b.type = "button";
+        b.dataset.key = r.key;
+        b.title = r.label;
+        b.appendChild(keeperEl("span", "conv-outline-n", `${r.number}`));
+        b.appendChild(keeperEl("span", "conv-outline-label", r.label));
+        b.appendChild(keeperEl("span", "conv-outline-glyph", r.glyph));
+        b.onclick = () => convJump(ctl, r.key);
+        ctl.outline.appendChild(b);
+      }
+    }
+
+    function convJump(ctl, key) {
+      const hit = ctl.cardEls.get(key);
+      if (!hit) return;
+      ctl.follow = false;
+      convSyncFollow(ctl);
+      ctl.main.scrollTop = hit.el.offsetTop - ctl.main.offsetTop - 8;
+    }
+
+    /// Light the outline row of the first turn in view.
+    function convMarkActive(ctl) {
+      const top = ctl.main.scrollTop + 12;
+      let active = null;
+      for (const { el, view } of ctl.cardEls.values()) {
+        if (el.classList.contains("hidden")) continue;
+        if (el.offsetTop - ctl.main.offsetTop + el.offsetHeight > top) {
+          if (!active || el.offsetTop < active.el.offsetTop) active = { el, view };
+        }
+      }
+      for (const row of ctl.outline.querySelectorAll(".conv-outline-row")) row.classList.toggle("active", !!active && row.dataset.key === active.view.key);
+    }
+
+    /// Hide the turns that do not hold every word searched for.
+    function convApplySearch(ctl) {
+      const q = ctl.query.trim();
+      let shown = 0;
+      for (const { el, view } of ctl.cardEls.values()) {
+        const hit = turnMatches(view.run, q);
+        el.classList.toggle("hidden", !hit);
+        if (hit) shown++;
+      }
+      for (const row of ctl.outline.querySelectorAll(".conv-outline-row")) {
+        const hit = ctl.cardEls.get(row.dataset.key);
+        row.classList.toggle("hidden", !!hit && hit.el.classList.contains("hidden"));
+      }
+      ctl.hits.textContent = q ? `${shown} of ${ctl.cardEls.size} turn${ctl.cardEls.size === 1 ? "" : "s"}` : "";
+    }
+
+    /// Enter in the search: the next matching turn (Shift: the previous one).
+    function convNextMatch(ctl, dir) {
+      const hits = [...ctl.cardEls.values()].filter((c) => !c.el.classList.contains("hidden"));
+      if (!hits.length) return;
+      const top = ctl.main.scrollTop + ctl.main.offsetTop + 9;
+      const order = dir > 0 ? hits : hits.slice().reverse();
+      const next = order.find((c) => (dir > 0 ? c.el.offsetTop > top : c.el.offsetTop < top - 10)) || order[0];
+      convJump(ctl, next.view.key);
+    }
+
+    // ── The composer ────────────────────────────────────────────────
+    // Talking to a session from its Conversation tab. The decisions (what Enter
+    // does, the send mode, the palette's ranking, the pending bubbles, the
+    // question card) are the pure gui/dist/composer.js; this wires them to the
+    // DOM and to `conversation_send` / `_screen` / `_key` / `_commands`.
+
+    /// What the composer keeps for a session across a rebuilt or closed tab: the
+    /// draft, the prompts sent (↑/↓) and the ones awaiting the transcript.
+    function convMemory(sid) {
+      const all = memory();
+      if (!all.has(sid)) all.set(sid, { draft: "", history: { items: [], index: -1, stash: "" }, pending: [] });
+      return all.get(sid);
+    }
+
+    /// The dock under the thread: the question card, and the card holding the
+    /// field with its toolbar (who it talks to, its mode, how it stands, the one
+    /// round button). Built once per tab; a repaint of the thread never touches
+    /// it, so focus and draft stay.
+    function mountComposer(ctl, root) {
+      const dock = keeperEl("div", "conv-dock");
+      const inner = keeperEl("div", "conv-dock-in");
+      ctl.dock = dock;
+      ctl.mode = sendMode({ session: ctl.src.session(), shell: ctl.src.shell, caps: convCaps(ctl) });
+      ctl.questionEl = keeperEl("div", "conv-question hidden");
+      ctl.questionEl.tabIndex = -1;
+      inner.appendChild(ctl.questionEl);
+
+      const box = keeperEl("div", "conv-compose");
+      ctl.compose = box;
+      ctl.noteEl = keeperEl("div", "conv-compose-note hidden");
+      ctl.palette = keeperEl("div", "conv-palette hidden");
+      ctl.palette.setAttribute("role", "listbox");
+      const ta = document.createElement("textarea");
+      ta.className = "conv-input";
+      ta.rows = 1;
+      ta.spellcheck = false;
+      ta.placeholder = "Message the session…";
+      ta.value = ctl.mem.draft;
+      ctl.ta = ta;
+
+      const bar = keeperEl("div", "conv-toolbar");
+      const els = {
+        agent: keeperEl("span", "conv-chip agent hidden"),
+        agentMark: convGlyphEl({ mark: "", hue: "accent" }, "small"),
+        agentName: keeperEl("span", "conv-chip-name"),
+        model: keeperEl("button", "conv-chip model hidden"),
+        modelName: keeperEl("span", "conv-chip-label"),
+        mode: keeperEl("button", "conv-chip conv-mode hidden", "Mode"),
+        dot: keeperEl("span", "conv-dot"),
+        text: keeperEl("span", "conv-state-text"),
+        queued: keeperEl("span", "conv-chip queued hidden"),
+      };
+      els.agent.append(els.agentMark, els.agentName);
+      els.model.type = "button";
+      const caret = keeperEl("span", "conv-chip-caret");
+      caret.innerHTML = svgIcon("chevron", 10);
+      els.model.append(els.modelName, caret);
+      // Keep the field's focus, so the menu's keys stay the palette's.
+      els.model.onmousedown = (e) => e.preventDefault();
+      els.model.onclick = () => convModelClick(ctl);
+      els.mode.type = "button";
+      els.mode.onclick = () => busyButton(els.mode, () => convCycleMode(ctl));
+      ctl.stripEls = els;
+      ctl.stopBtn = keeperEl("button", "conv-stop hidden");
+      ctl.stopBtn.type = "button";
+      ctl.stopBtn.innerHTML = svgIcon("square", 12);
+      ctl.stopBtn.setAttribute("aria-label", "Stop");
+      ctl.stopBtn.onclick = () => convStopClick(ctl, ctl.stopBtn);
+      ctl.altBtn = keeperEl("button", "conv-alt hidden", "Interject now");
+      ctl.altBtn.type = "button";
+      ctl.altBtn.onclick = () => convSendClick(ctl, true);
+      ctl.sendBtn = keeperEl("button", "conv-send");
+      ctl.sendBtn.type = "button";
+      ctl.sendBtn.onclick = () => convPrimaryClick(ctl);
+      // Stop waits until the pointer has left the button a send was clicked on.
+      ctl.sendBtn.addEventListener("mouseenter", () => {
+        ctl.hoverSend = true;
+      });
+      ctl.sendBtn.addEventListener("mouseleave", () => {
+        ctl.hoverSend = false;
+        convComposerSync(ctl);
+      });
+      bar.append(els.agent, els.model, els.mode, keeperEl("span", "spacer"), els.dot, els.text, els.queued, ctl.stopBtn, ctl.altBtn, ctl.sendBtn);
+      box.append(ctl.noteEl, ctl.palette, ta, bar);
+      inner.appendChild(box);
+      ctl.keysEl = keeperEl("div", "conv-keys");
+      inner.appendChild(ctl.keysEl);
+      dock.appendChild(inner);
+      ctl.col.appendChild(dock);
+
+      ta.addEventListener("input", () => {
+        ctl.mem.draft = ta.value;
+        // Typing over a recalled prompt makes it the draft again.
+        if (!ctl.recalling) ctl.mem.history = { ...ctl.mem.history, index: -1, stash: "" };
+        convGrow(ctl);
+        convComposerSync(ctl);
+        convPaletteRefresh(ctl);
+      });
+      ta.addEventListener("keydown", (e) => convComposerKey(ctl, e));
+      ta.addEventListener("keyup", (e) => {
+        if (["ArrowLeft", "ArrowRight", "Home", "End"].includes(e.key)) convPaletteRefresh(ctl);
+      });
+      ta.addEventListener("click", () => convPaletteRefresh(ctl));
+      ta.addEventListener("blur", () => convPaletteSet(ctl, null));
+      ta.addEventListener("paste", (e) => {
+        const files = e.clipboardData && e.clipboardData.files;
+        if (!files || !files.length) return;
+        e.preventDefault();
+        convInsertFiles(ctl, { getData: () => "", files });
+      });
+
+      root.addEventListener("dragover", (e) => {
+        if (!dragHasFiles(e) || !ctl.mode.canType) return;
+        e.preventDefault();
+        e.dataTransfer.dropEffect = "copy";
+        dock.classList.add("dropping");
+      });
+      root.addEventListener("dragleave", (e) => {
+        if (!e.relatedTarget || !root.contains(e.relatedTarget)) dock.classList.remove("dropping");
+      });
+      root.addEventListener("drop", (e) => {
+        if (!dragHasFiles(e)) return;
+        e.preventDefault();
+        e.stopPropagation();
+        dock.classList.remove("dropping");
+        if (ctl.mode.canType) convInsertFiles(ctl, e.dataTransfer);
+      });
+      // A digit answers the question on screen only while no text field holds the
+      // keyboard (the composer's too: a digit typed there is part of a message).
+      // Nothing moves the focus for it; the card's hint says how to get there.
+      root.addEventListener("keydown", (e) => {
+        if (e.metaKey || e.ctrlKey || e.altKey || e.repeat || !ctl.question) return;
+        const k = questionKey(e.key, ctl.question, { inField: convIsField(e.target) });
+        if (!k) return;
+        e.preventDefault();
+        convAnswer(ctl, k);
+      });
+      root.addEventListener("focusin", (e) => convFieldFocus(ctl, convIsField(e.target)));
+      root.addEventListener("focusout", (e) => convFieldFocus(ctl, convIsField(e.relatedTarget)));
+
+      convGrow(ctl);
+      convComposerSync(ctl);
+      convQuestionPaint(ctl);
+      convTailPaint(ctl);
+      convLiveTick(ctl, Date.now());
+    }
+
+    /// Whether a node is a text field (a digit typed there is text).
+    function convIsField(node) {
+      return !!node && (node.tagName === "INPUT" || node.tagName === "TEXTAREA");
+    }
+
+    /// The keyboard moved into or out of a text field: the card's hint follows,
+    /// in place (a rebuild would swallow a click on a choice mid-press).
+    function convFieldFocus(ctl, inField) {
+      ctl.inField = inField;
+      if (ctl.question && ctl.questionHintEl) ctl.questionHintEl.textContent = questionHint(ctl.question, { inField });
+    }
+
+    /// The field grows with its text; its own max-height stops it.
+    function convGrow(ctl) {
+      ctl.ta.style.height = "auto";
+      ctl.ta.style.height = `${ctl.ta.scrollHeight}px`;
+    }
+
+    /// Set the field's text and caret, as typing would.
+    function convSetText(ctl, text, caret) {
+      ctl.ta.value = text;
+      const at = caret == null ? text.length : caret;
+      ctl.ta.setSelectionRange(at, at);
+      ctl.mem.draft = text;
+      convGrow(ctl);
+      convComposerSync(ctl);
+      ctl.ta.focus();
+    }
+
+    /// Bring the composer's controls in line with the session: the send mode,
+    /// the round button (send or stop), the alternate button, the note above the
+    /// field.
+    function convComposerSync(ctl) {
+      const caps = convCaps(ctl);
+      const mode = sendMode({ session: ctl.src.session(), shell: ctl.src.shell, caps });
+      const was = ctl.mode ? ctl.mode.state : "";
+      ctl.mode = mode;
+      const hasText = !!ctl.ta.value.trim();
+      const now = Date.now();
+      const stopIn = { mode, tone: ctl.tone, sending: !!ctl.sending, caps, locked: now < (ctl.stopLockUntil || 0) };
+      const armed = stopArmed({ sentAt: ctl.sentAt, now, hovering: !!ctl.hoverSend });
+      const act = primaryAction({ ...stopIn, hasText, armed });
+      ctl.primary = act;
+      const stop = stopControl(stopIn);
+      ctl.canStop = !!stop && !stop.disabled;
+      const side = draftStop({ ...stopIn, hasText });
+      ctl.stopBtn.classList.toggle("hidden", !side);
+      if (side) {
+        ctl.stopBtn.disabled = side.disabled;
+        ctl.stopBtn.title = stopTitle(caps);
+      }
+      ctl.ta.disabled = !mode.canType;
+      ctl.ta.readOnly = !!ctl.sending;
+      ctl.ta.placeholder = mode.canType ? (mode.state === "asleep" ? "Message the session: it wakes up to read it…" : "Message the session…") : "";
+      const btn = ctl.sendBtn;
+      if (btn.dataset.kind !== act.kind) {
+        btn.dataset.kind = act.kind;
+        btn.innerHTML = svgIcon(act.kind === "stop" ? "square" : "arrow-up", act.kind === "stop" ? 14 : 18);
+      }
+      btn.classList.toggle("stop", act.kind === "stop");
+      btn.disabled = act.disabled;
+      btn.title = act.kind === "stop" ? stopTitle(caps) : mode.canSend ? `${act.label} (↵)` : mode.note;
+      btn.setAttribute("aria-label", act.label);
+      ctl.altBtn.classList.toggle("hidden", !(mode.alt && hasText));
+      if (mode.alt) {
+        ctl.altBtn.textContent = mode.alt.label;
+        ctl.altBtn.disabled = !mode.canSend || !hasText || !!ctl.sending;
+        ctl.altBtn.title = interjectTitle(caps);
+      }
+      ctl.keysEl.textContent = keyHints(caps, mode, { canStop: ctl.canStop, empty: !hasText, paletteOpen: !!ctl.pal });
+      const note = mode.note;
+      ctl.noteEl.textContent = note;
+      ctl.noteEl.classList.toggle("hidden", !note);
+      ctl.noteEl.classList.toggle("blocked", !mode.canType);
+      if (was !== mode.state) convQuestionPaint(ctl);
+    }
+
+    /// Enter in the field and the other keys the model names.
+    function convComposerKey(ctl, e) {
+      const ta = ctl.ta;
+      const caret = ta.selectionStart == null ? ta.value.length : ta.selectionStart;
+      const sel = ta.selectionStart !== ta.selectionEnd;
+      const pal = ctl.pal;
+      const act = keyAction(e, {
+        paletteOpen: !!pal,
+        paletteHasItems: !!(pal && pal.items.length),
+        onFirstLine: !sel && !ta.value.slice(0, caret).includes("\n"),
+        onLastLine: !sel && !ta.value.slice(caret).includes("\n"),
+        browsing: ctl.mem.history.index >= 0,
+        canStop: !!ctl.canStop,
+        empty: !ta.value.trim(),
+      });
+      if (act === "none") return;
+      if (act === "history-prev" || act === "history-next") {
+        const r = historyStep(ctl.mem.history, act === "history-prev" ? -1 : 1, ta.value, caret);
+        if (!r) return;
+        e.preventDefault();
+        ctl.mem.history = { items: r.items, index: r.index, stash: r.stash };
+        ctl.recalling = true;
+        convSetText(ctl, r.text, r.text.length);
+        ctl.recalling = false;
+        return;
+      }
+      e.preventDefault();
+      if (act === "send" || act === "send-alt") return convSendClick(ctl, act === "send-alt");
+      if (act === "stop") return convStopClick(ctl, ctl.sendBtn);
+      if (act === "palette-close") {
+        if (pal.token) ctl.palHidden = `${pal.kind}:${pal.token.from}`;
+        return convPaletteSet(ctl, null);
+      }
+      if (act === "palette-accept") return convPaletteAccept(ctl, pal.active);
+      pal.active = paletteMove(pal.active, pal.items.length, act === "palette-next" ? 1 : -1);
+      convPaletteMark(ctl);
+    }
+
+    /// The round button: Stop while the agent works and the field is empty,
+    /// else a send. (Enter never stops: it goes through `convSendClick`.)
+    function convPrimaryClick(ctl) {
+      if (ctl.primary && ctl.primary.kind === "stop") return convStopClick(ctl, ctl.sendBtn);
+      return convSendClick(ctl, false);
+    }
+
+    /// Stop from a button or Esc: interrupt, then bring the controls in step.
+    function convStopClick(ctl, btn) {
+      if (!ctl.canStop) return;
+      return busyButton(btn, () => convInterrupt(ctl)).then(() => convComposerSync(ctl));
+    }
+
+    /// Enter or a click on a send button: the main mode, or the other one.
+    function convSendClick(ctl, alt) {
+      const mode = ctl.mode;
+      if (!mode.canSend) return flashToast(mode.note);
+      const when = whenFor(mode, alt);
+      if (!when) return convSendClick(ctl, false);
+      const btn = alt ? ctl.altBtn : ctl.sendBtn;
+      // busyButton re-enables the button when it ends: bring it back in step.
+      return busyButton(btn, () => convSend(ctl, when)).then(() => convComposerSync(ctl));
+    }
+
+    /// Send the field's text. Whatever the outcome, the field keeps its text when
+    /// the send failed, and a prompt that went in shows at once as a bubble until
+    /// the transcript has it.
+    async function convSend(ctl, when) {
+      const text = ctl.ta.value.replace(/\s+$/, "");
+      if (!text.trim() || !ctl.mode.canSend || ctl.sending) return;
+      const sid = ctl.src.sessionId;
+      ctl.sending = true;
+      convComposerSync(ctl);
+      try {
+        const r = await invoke("conversation_send", { sessionId: sid, text, when });
+        ctl.sentAt = Date.now();
+        ctl.mem.history = { items: pushHistory(ctl.mem.history.items, text), index: -1, stash: "" };
+        ctl.mem.draft = "";
+        ctl.ta.value = "";
+        // `started` enqueued the text too: the queue shows it, not a second bubble.
+        if (r && (r.outcome === "queued" || r.outcome === "started")) await refreshQueuedPrompts({ repaint: false });
+        else ctl.mem.pending = pendingAdd(ctl.mem.pending, text, Date.now());
+        ctl.follow = true;
+        convSyncFollow(ctl);
+        convTailPaint(ctl);
+        convLoad(ctl, true);
+        refreshSessions();
+      } catch (e) {
+        const r = refusal(e);
+        flashToast(r.text || `Could not send it: ${e}`);
+        if (r.code) refreshSessions();
+      } finally {
+        ctl.sending = false;
+        convGrow(ctl);
+        convComposerSync(ctl);
+      }
+    }
+
+    /// What the session's agent can do (`agentCaps` in composer.js, from the caps
+    /// every `get_session_turns` reply carries): the only place the composer asks
+    /// which agent it talks to. Until reported, Stop, the mode key and Interject
+    /// stay away.
+    function convCaps(ctl) {
+      const sess = ctl.src.session ? ctl.src.session() : null;
+      return agentCaps(sess && sess.agent, ctl.reportedCaps);
+    }
+
+    /// Stop: the agent's own interrupt key, as in its terminal. Where a second
+    /// press does harm (`stopGuardMs`), Stop stays disabled for that long.
+    async function convInterrupt(ctl) {
+      const caps = convCaps(ctl);
+      if (!caps.stopKey) return;
+      ctl.stopLockUntil = Date.now() + (caps.stopGuardMs || 0);
+      try {
+        await invoke("conversation_key", { sessionId: ctl.src.sessionId, key: caps.stopKey });
+        refreshSessions();
+      } catch (e) {
+        ctl.stopLockUntil = 0;
+        flashToast(refusal(e).text || `Could not stop it: ${e}`);
+      }
+    }
+
+    /// Cycle the agent's mode with its key (Claude Code: Shift+Tab).
+    async function convCycleMode(ctl) {
+      const mode = convCaps(ctl).mode;
+      if (!mode) return;
+      try {
+        await invoke("conversation_key", { sessionId: ctl.src.sessionId, key: mode.key });
+      } catch (e) {
+        flashToast(refusal(e).text || `Could not change the mode: ${e}`);
+      }
+    }
+
+    /// The model chip: a menu of the agent's models where its command takes
+    /// one, else the command alone, whose picker is the agent's own.
+    async function convModelClick(ctl) {
+      const sw = convCaps(ctl).modelSwitch;
+      if (!sw) return;
+      if (ctl.pal && ctl.pal.kind === "model") return convPaletteSet(ctl, null);
+      if (sw.takes !== "argument") return convModelSend(ctl, null);
+      // A phone keeps its keyboard down: the rows are tapped there.
+      if (!(typeof matchMedia === "function" && matchMedia("(pointer: coarse)").matches)) ctl.ta.focus();
+      convPaletteSet(ctl, { kind: "model", loading: true, items: [], active: 0 });
+      let rows = [];
+      try {
+        rows = modelRows(await invoke("conversation_models", { sessionId: ctl.src.sessionId }), ctl.data && ctl.data.model);
+      } catch (e) {
+        dlog(`conversation models failed: ${e}`);
+      }
+      if (!ctl.pal || ctl.pal.kind !== "model") return;
+      if (!rows.length) {
+        convPaletteSet(ctl, null);
+        return flashToast(`No model list for this agent: type /${sw.command} and its name`);
+      }
+      convPaletteSet(ctl, { kind: "model", items: rows, active: Math.max(0, rows.findIndex((r) => r.current)) });
+    }
+
+    /// Send the agent's model command: with `row`'s model, or alone for a
+    /// picker, which is then answered in the terminal.
+    async function convModelSend(ctl, row) {
+      const sw = convCaps(ctl).modelSwitch;
+      const text = modelCommand(sw, row ? row.value : "");
+      if (!text) return;
+      try {
+        const r = await invoke("conversation_send", { sessionId: ctl.src.sessionId, text, when: "auto" });
+        const outcome = r ? r.outcome : "";
+        if (outcome === "queued" || outcome === "started") await refreshQueuedPrompts({ repaint: false });
+        flashToast(modelNotice(sw, outcome, row ? row.name : ""));
+        const toTerminal = ctl.src.openSession;
+        if (sw.takes !== "argument" && outcome === "sent" && toTerminal) toTerminal();
+        convLoad(ctl, true);
+        refreshSessions();
+      } catch (e) {
+        flashToast(refusal(e).text || `Could not switch the model: ${e}`);
+      }
+    }
+
+    // ── Palette: slash commands and file mentions ───────────────────
+
+    /// The session's slash commands, cached for a minute.
+    async function convCommands(ctl) {
+      const c = ctl.cmds || (ctl.cmds = { list: [], at: 0, loading: null });
+      if (c.at && Date.now() - c.at < 60000) return c.list;
+      if (!c.loading) {
+        c.loading = invoke("conversation_commands", { sessionId: ctl.src.sessionId })
+          .then((list) => {
+            c.list = Array.isArray(list) ? list : [];
+            c.at = Date.now();
+          })
+          .catch((e) => dlog(`conversation_commands failed: ${e}`))
+          .finally(() => {
+            c.loading = null;
+          });
+      }
+      await c.loading;
+      return c.list;
+    }
+
+    /// Open, move or close the palette for the token at the caret.
+    async function convPaletteRefresh(ctl) {
+      const tok = activeToken(ctl.ta.value, ctl.ta.selectionStart);
+      const id = tok ? `${tok.kind}:${tok.from}` : "";
+      if (!tok || !ctl.mode.canType || ctl.palHidden === id) {
+        if (!tok) ctl.palHidden = "";
+        return convPaletteSet(ctl, null);
+      }
+      const seq = (ctl.palSeq = (ctl.palSeq || 0) + 1);
+      const keep = ctl.pal && ctl.pal.kind === tok.kind && ctl.pal.token.query === tok.query ? ctl.pal.active : 0;
+      if (tok.kind === "slash") {
+        if (!ctl.cmds || !ctl.cmds.at) convPaletteSet(ctl, { kind: "slash", token: tok, items: [], active: 0, loading: true });
+        const list = await convCommands(ctl);
+        if (seq !== ctl.palSeq) return;
+        const items = rankCommands(list, tok.query);
+        convPaletteSet(ctl, items.length ? { kind: "slash", token: tok, items, active: Math.min(keep, items.length - 1) } : null);
+        return;
+      }
+      const root = ctl.src.cwd && ctl.src.cwd();
+      if (!root) return convPaletteSet(ctl, null);
+      clearTimeout(ctl.palTimer);
+      ctl.palTimer = setTimeout(async () => {
+        try {
+          const res = await invoke("explorer_find", { root, query: tok.query, limit: MENTION_LIMIT });
+          if (seq !== ctl.palSeq) return;
+          const items = ((res && res.matches) || []).map((m) => fileRow(m.rel));
+          convPaletteSet(ctl, items.length ? { kind: "mention", token: tok, items, active: Math.min(keep, items.length - 1) } : null);
+        } catch (e) {
+          dlog(`explorer_find failed: ${e}`);
+          if (seq === ctl.palSeq) convPaletteSet(ctl, null);
+        }
+      }, tok.query ? 90 : 0);
+    }
+
+    /// Show `pal` (`{ kind, token, items, active }`) or hide the palette.
+    function convPaletteSet(ctl, pal) {
+      ctl.pal = pal;
+      const box = ctl.palette;
+      box.classList.toggle("hidden", !pal);
+      if (!pal) return box.replaceChildren();
+      if (pal.loading) return box.replaceChildren(keeperEl("div", "conv-pal-empty", pal.kind === "model" ? "Loading models…" : "Loading commands…"));
+      const rows = pal.items.map((it, i) => {
+        const b = keeperEl("button", "conv-pal-row");
+        b.type = "button";
+        b.setAttribute("role", "option");
+        if (pal.kind === "slash") {
+          b.appendChild(keeperEl("span", "conv-pal-name", `/${it.name}`));
+          if (it.description) b.appendChild(keeperEl("span", "conv-pal-detail", it.description));
+          if (it.source && it.source !== "builtin") b.appendChild(keeperEl("span", "conv-pal-source", it.source));
+        } else if (pal.kind === "model") {
+          b.appendChild(keeperEl("span", "conv-pal-name", it.name));
+          b.appendChild(keeperEl("span", "conv-pal-detail", it.detail));
+          if (it.current) b.appendChild(keeperEl("span", "conv-pal-source current", "current"));
+          else if (it.group) b.appendChild(keeperEl("span", "conv-pal-source", it.group));
+        } else {
+          b.appendChild(keeperEl("span", "conv-pal-name", it.name));
+          if (it.dir) b.appendChild(keeperEl("span", "conv-pal-detail", it.dir));
+        }
+        // Keep the field's focus: a click on a row must not blur it first.
+        b.onmousedown = (e) => e.preventDefault();
+        b.onclick = () => convPaletteAccept(ctl, i);
+        b.onmousemove = () => {
+          if (pal.active !== i) {
+            pal.active = i;
+            convPaletteMark(ctl);
+          }
+        };
+        return b;
+      });
+      box.replaceChildren(...rows);
+      convPaletteMark(ctl);
+    }
+
+    /// Light the active row and keep it in view.
+    function convPaletteMark(ctl) {
+      const pal = ctl.pal;
+      if (!pal) return;
+      [...ctl.palette.children].forEach((row, i) => {
+        row.classList.toggle("active", i === pal.active);
+        row.setAttribute("aria-selected", i === pal.active ? "true" : "false");
+        if (i === pal.active) row.scrollIntoView({ block: "nearest" });
+      });
+    }
+
+    /// Type the picked command or file in place of the token.
+    function convPaletteAccept(ctl, index) {
+      const pal = ctl.pal;
+      const it = pal && pal.items[index];
+      if (!it) return;
+      if (pal.kind === "model") {
+        convPaletteSet(ctl, null);
+        return convModelSend(ctl, it);
+      }
+      const insert = pal.kind === "slash" ? `/${it.name}` : atMention(it.rel);
+      const r = applyCompletion(ctl.ta.value, pal.token, insert);
+      convPaletteSet(ctl, null);
+      convSetText(ctl, r.text, r.caret);
+    }
+
+    /// Dropped or pasted files: their paths at the caret, as a terminal takes them.
+    async function convInsertFiles(ctl, dt) {
+      try {
+        const paths = await droppedPaths(dt);
+        if (!paths.length) return;
+        const r = insertAtCaret(ctl.ta.value, ctl.ta.selectionStart, dropPasteText(paths));
+        convSetText(ctl, r.text, r.caret);
+      } catch (e) {
+        uiAlert(`Could not add the file: ${e}`);
+      }
+    }
+
+    // ── The question card ───────────────────────────────────────────
+
+    /// Read the screen while a question is on it; repaint the card when it changed.
+    async function convPollScreen(ctl) {
+      if (ctl.screenBusy) return;
+      ctl.screenBusy = true;
+      try {
+        const screen = await invoke("conversation_screen", { sessionId: ctl.src.sessionId });
+        if (ctl.stopped) return;
+        const view = questionView(screen);
+        const key = view ? view.key : "-";
+        const answering = ctl.answered && Date.now() - ctl.answered.at < ANSWER_SETTLE_MS;
+        if (answering && view && view.key === ctl.answered.key) return;
+        if (key !== ctl.questionKey) {
+          ctl.question = view;
+          ctl.questionKey = key;
+          convQuestionPaint(ctl);
+        }
+      } catch (e) {
+        // The screen could not be read this second; the card stays as it was.
+      } finally {
+        ctl.screenBusy = false;
+      }
+    }
+
+    /// The card above the strip: the question and one button per choice, never
+    /// answered for you. When the options cannot be read it says so and offers the
+    /// terminal.
+    function convQuestionPaint(ctl) {
+      const box = ctl.questionEl;
+      const asking = ctl.mode.state === "question";
+      box.classList.toggle("hidden", !asking);
+      if (!asking) return box.replaceChildren();
+      const q = ctl.question;
+      const head = keeperEl("div", "conv-question-head");
+      head.appendChild(keeperEl("span", "conv-ask-k", "Asking you"));
+      head.appendChild(keeperEl("span", "conv-question-text", q && q.question ? q.question : "A question is waiting on screen."));
+      const parts = [head];
+      if (q) {
+        const row = keeperEl("div", "conv-choices");
+        for (const c of q.choices) {
+          const b = keeperEl("button", "conv-choice");
+          b.type = "button";
+          b.appendChild(keeperEl("kbd", "conv-choice-key", c.key));
+          b.appendChild(keeperEl("span", "conv-choice-label", c.label));
+          b.onclick = () => busyButton(b, () => convAnswer(ctl, c.key));
+          row.appendChild(b);
+        }
+        ctl.questionHintEl = keeperEl("div", "conv-question-hint", questionHint(q, { inField: !!ctl.inField }));
+        parts.push(row, ctl.questionHintEl);
+      } else if (ctl.answered && Date.now() - ctl.answered.at < ANSWER_SETTLE_MS) {
+        parts.push(keeperEl("div", "conv-question-hint", "Answer sent…"));
+      } else {
+        const row = keeperEl("div", "conv-choices");
+        if (ctl.src.openSession) {
+          const open = keeperEl("button", "act-btn small", ctl.src.openLabel || "Open session");
+          open.type = "button";
+          open.onclick = ctl.src.openSession;
+          row.appendChild(open);
+        }
+        parts.push(keeperEl("div", "conv-question-hint", "Its options could not be read from the screen. Answer in the session's terminal."), row);
+      }
+      box.replaceChildren(...parts);
+    }
+
+    /// Answer the question with a numbered key. The card is cleared before the
+    /// key goes out, so a second tap finds nothing to answer (a parallel tool call
+    /// shows its own dialog next, which the card has not shown), and the screen
+    /// read that still shows the old question is ignored for a few seconds.
+    async function convAnswer(ctl, key) {
+      const asked = ctl.question;
+      if (!asked) return;
+      ctl.question = null;
+      ctl.questionKey = "";
+      ctl.answered = { key: asked.key, at: Date.now() };
+      convQuestionPaint(ctl);
+      try {
+        await invoke("conversation_key", { sessionId: ctl.src.sessionId, key, shown: asked.shown });
+        // The card gave the keyboard up on its own; give it back to the field.
+        if (document.activeElement === ctl.questionEl) ctl.ta.focus();
+        refreshSessions();
+      } catch (e) {
+        ctl.answered = null;
+        const r = refusal(e);
+        flashToast(r.text || (r.code === "screen-changed" ? "The screen changed: read it again." : `Could not answer: ${e}`));
+        convPollScreen(ctl);
+      }
+    }
+
+    // ── The thread's end: pending, working and queued ───────────────
+
+    /// Prompts sent and not yet in the transcript, then the queued ones, each
+    /// rebuilt only when it changed (the live line is its own node, so a click on
+    /// Cancel is never swallowed by a repaint).
+    function convTailPaint(ctl) {
+      if (!ctl.mem) return;
+      convHeadSync(ctl);
+      const queued = queuedView(queuedFor(ctl.src.sessionId));
+      const sig = JSON.stringify([ctl.mem.pending.map((p) => [p.id, p.late]), queued]);
+      if (sig === ctl.tailSig) return;
+      ctl.tailSig = sig;
+      const tailKeys = [...ctl.mem.pending.map((p) => `p:${p.id}`), ...queued.map((q) => `q:${q.text}`)];
+      const fresh = new Set(newKeys(ctl.tailSeen, tailKeys));
+      ctl.tailSeen = new Set(tailKeys);
+      const bubble = (cls, text, note, key) => {
+        const el = keeperEl("div", `conv-prompt ${cls}`);
+        if (fresh.has(key)) convEnter(el);
+        el.appendChild(keeperEl("div", "conv-prompt-text", text));
+        el.appendChild(keeperEl("div", "conv-prompt-note", note));
+        return el;
+      };
+      ctl.tailPending.replaceChildren(...ctl.mem.pending.map((p) => bubble("pending", p.text, p.late ? "Sent: not in the transcript yet" : "Sending…", `p:${p.id}`)));
+      const cards = queued.map((q) => {
+        const el = bubble("queued", q.text, "Queued: goes in when the session is next idle", `q:${q.text}`);
+        const cancel = keeperEl("button", "act-btn small conv-cancel", "Cancel");
+        cancel.type = "button";
+        cancel.onclick = () =>
+          busyButton(cancel, async () => {
+            try {
+              await invoke("cancel_queued_prompt", { sessionId: ctl.src.sessionId, index: q.index });
+            } catch (e) {
+              // A delivery can land between the paint and the click.
+              flashToast(String(e));
+            }
+            await refreshQueuedPrompts({ repaint: false });
+            convTailPaint(ctl);
+          });
+        el.appendChild(cancel);
+        return el;
+      });
+      ctl.tailQueued.replaceChildren(...cards);
+      if (ctl.follow) {
+        ctl.programmatic = true;
+        ctl.main.scrollTop = ctl.main.scrollHeight;
+        requestAnimationFrame(() => {
+          ctl.programmatic = false;
+        });
+      }
+    }
+
+    /// The strip and the live line, once a second: nodes updated in place.
+    function convLiveTick(ctl, now) {
+      if (!ctl.stripEls) return;
+      const sess = ctl.src.session();
+      const last = ctl.data && ctl.data.turns.length ? ctl.data.turns[ctl.data.turns.length - 1] : null;
+      const queued = queuedFor(ctl.src.sessionId).length;
+      const caps = convCaps(ctl);
+      const v = stripView({ session: sess, mode: ctl.mode, agentName: sess ? caps.label : "", model: (ctl.data && ctl.data.model) || "", last, queued, now });
+      const els = ctl.stripEls;
+      const glyph = agentGlyph(caps);
+      els.agentMark.textContent = glyph.mark;
+      els.agentMark.dataset.hue = glyph.hue;
+      els.agentName.textContent = v.agent;
+      els.agent.classList.toggle("hidden", !v.agent);
+      const sw = caps.modelSwitch || null;
+      els.modelName.textContent = v.model || (sw ? "Model" : "");
+      els.model.classList.toggle("hidden", !v.model && !sw);
+      els.model.classList.toggle("switch", !!sw);
+      els.model.disabled = !sw || !ctl.mode.canSend;
+      els.model.title = !sw ? "" : sw.takes === "argument" ? "Switch the model" : "Open the agent's model picker in its terminal";
+      els.dot.className = `conv-dot ${v.tone}`;
+      els.text.textContent = v.text;
+      els.queued.textContent = `${v.queued} queued`;
+      els.queued.classList.toggle("hidden", !v.queued);
+      ctl.compose.dataset.tone = composeTone(v.tone);
+      if (ctl.tone !== v.tone) {
+        ctl.tone = v.tone;
+        convComposerSync(ctl);
+      }
+      const cycles = !!caps.mode && !caps.blocked && ctl.mode.canSend && (v.tone === "working" || v.tone === "waiting");
+      els.mode.classList.toggle("hidden", !cycles);
+      if (cycles) {
+        els.mode.textContent = caps.mode.label;
+        els.mode.title = caps.mode.title;
+      }
+
+      const lastView = ctl.views && ctl.views[ctl.views.length - 1];
+      const line = liveLine(lastView, now) || (v.tone === "working" ? { text: "Working…", step: "" } : null);
+      ctl.liveEl.classList.toggle("hidden", !line);
+      if (line) {
+        if (!ctl.liveText) {
+          ctl.liveText = keeperEl("span", "conv-live-text");
+          ctl.liveStep = keeperEl("span", "conv-live-step");
+          ctl.liveEl.append(keeperEl("span", "keeper-run-spin"), ctl.liveText, ctl.liveStep);
+        }
+        ctl.liveText.textContent = line.text;
+        ctl.liveStep.textContent = line.step;
+      }
+    }
+
+    /// The Subagents tab: every subagent as a card, the one picked read in full
+    /// beside them with the conversation's own reader.
+    function buildSubagentsView(el, s, key, pick) {
+      if (el._convStop) el._convStop();
+      el.className = "view-wrap conv-host";
+      el.replaceChildren();
+      const view = { cards: [], sig: "", pick, detail: null, timer: null };
+      const root = keeperEl("div", "subs");
+      const head = keeperEl("div", "conv-head");
+      const top = keeperEl("div", "conv-head-top");
+      top.appendChild(keeperEl("span", "conv-kind", "Subagents"));
+      const title = keeperEl("h2", "conv-title", displayName(s));
+      top.appendChild(title);
+      view.count = keeperEl("span", "conv-hits");
+      top.appendChild(view.count);
+      head.appendChild(top);
+      root.appendChild(head);
+      const body = keeperEl("div", "subs-body");
+      view.list = keeperEl("div", "subs-list");
+      view.list.appendChild(keeperEl("p", "hint conv-empty", "Loading…"));
+      view.pane = keeperEl("div", "subs-detail");
+      body.append(view.list, view.pane);
+      root.appendChild(body);
+      el.appendChild(root);
+
+      const select = (id) => {
+        if (view.detail && view.pick === id) return;
+        view.pick = id;
+        if (view.detail) view.detail.stop();
+        const card = view.cards.find((c) => c.id === id);
+        if (!card) return;
+        view.detail = mountConversation(view.pane, {
+          tabKey: key,
+          project: s.project,
+          sessionId: s.id,
+          agentId: id,
+          title: card.title,
+          kind: [card.type || "Subagent", card.model].filter(Boolean).join(" · "),
+          live: () => (view.cards.find((c) => c.id === id) || {}).state === "working",
+        });
+        paintList();
+      };
+      const paintList = () => {
+        const counts = subagentCounts(view.cards);
+        view.count.textContent = counts.line;
+        view.list.replaceChildren();
+        if (!view.cards.length) {
+          view.list.appendChild(keeperEl("p", "hint conv-empty", "No subagents: they appear when this session hands work to an agent (the Task / Agent tool)."));
+          view.pane.replaceChildren();
+          return;
+        }
+        for (const c of view.cards) {
+          const b = keeperEl("button", `sub-card ${c.state}${c.id === view.pick ? " on" : ""}`);
+          b.type = "button";
+          const row = keeperEl("span", "sub-card-top");
+          row.appendChild(keeperEl("span", `keeper-run-badge ${c.state}`, `${c.glyph} ${c.label}`));
+          if (c.type) row.appendChild(keeperEl("span", "sub-card-chip", c.type));
+          if (c.model) row.appendChild(keeperEl("span", "sub-card-chip", c.model));
+          row.appendChild(keeperEl("span", "spacer"));
+          row.appendChild(keeperEl("span", "conv-turn-when", c.when));
+          b.appendChild(row);
+          b.appendChild(keeperEl("span", "sub-card-title", c.title));
+          if (c.line) b.appendChild(keeperEl("span", "sub-card-line", c.line));
+          const facts = [c.tools ? `${c.tools} tool call${c.tools === 1 ? "" : "s"}` : "", c.files ? `${c.files} file${c.files === 1 ? "" : "s"} changed` : "", c.took ? `took ${c.took}` : ""].filter(Boolean);
+          if (facts.length) b.appendChild(keeperEl("span", "sub-card-facts", facts.join(" · ")));
+          b.title = c.task;
+          b.onclick = () => select(c.id);
+          view.list.appendChild(b);
+        }
+      };
+      const load = async () => {
+        try {
+          const cards = subagentList(await invoke("get_subagent_cards", { project: s.project, sessionId: s.id }));
+          const sig = JSON.stringify(cards.map((c) => ({ ...c, when: "" })));
+          if (sig === view.sig) return;
+          view.sig = sig;
+          view.cards = cards;
+          paintList();
+          if (!view.detail && cards.length) select(cards.some((c) => c.id === view.pick) ? view.pick : cards[0].id);
+        } catch (e) {
+          if (!view.cards.length) view.list.replaceChildren(keeperEl("p", "hint conv-empty", `Could not read them: ${e}`));
+        }
+      };
+      view.timer = setInterval(() => {
+        if (!tabOpen(key)) return el._convStop();
+        if (el.isConnected && !document.hidden) load();
+      }, CONV_POLL_MS);
+      el._convStop = () => {
+        clearInterval(view.timer);
+        if (view.detail) view.detail.stop();
+      };
+      load();
+    }
+
+    return { mountConversation, buildSubagentsView };
+  }
+
+  root.ConvView = { create, HOST };
+})(typeof window !== "undefined" ? window : globalThis);

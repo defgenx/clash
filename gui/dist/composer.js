@@ -262,6 +262,35 @@
     return m && REFUSALS.includes(m[1]) ? { code: m[1], text: m[2] } : { code: "", text: "" };
   }
 
+  /// The message that switches a session's model: the agent's own command
+  /// (`caps.modelSwitch`), followed by the model where the command takes one.
+  /// "" when the model is not one plain token.
+  function modelCommand(sw, value) {
+    if (!sw || !sw.command) return "";
+    if (sw.takes !== "argument") return `/${sw.command}`;
+    const v = String(value || "");
+    return v && !v.startsWith("-") && !/[\s\u0000-\u001f\u007f]/.test(v) ? `/${sw.command} ${v}` : "";
+  }
+
+  /// The model menu's rows from `conversation_models`; `current` marks the
+  /// one the session's transcript reports (its id holds or ends the value).
+  function modelRows(models, current) {
+    const cur = String(current || "").toLowerCase();
+    return (Array.isArray(models) ? models : [])
+      .filter((m) => m && typeof m.value === "string" && m.value)
+      .map((m) => {
+        const id = m.value.toLowerCase().split(":").pop();
+        return { value: m.value, name: String(m.label || m.value), detail: String(m.detail || ""), group: String(m.group || ""), current: !!cur && (cur === id || cur.includes(id) || id.endsWith(cur)) };
+      });
+  }
+
+  /// What a model switch says once sent: `outcome` is `conversation_send`'s.
+  function modelNotice(sw, outcome, name) {
+    const later = outcome === "queued" || outcome === "started";
+    if (sw && sw.takes !== "argument") return later ? "Queued: the agent's model picker opens in its terminal once it is at its prompt" : "Pick the model in the agent's own picker";
+    return later ? `Queued: switches to ${name} once the agent is at its prompt` : `Switching to ${name}`;
+  }
+
   /// The tooltip of Interject now: how the agent takes the text mid-turn
   /// (`interjectVia`: typed as is, or through one of its own commands).
   function interjectTitle(caps) {
@@ -588,6 +617,9 @@
     REFUSALS,
     refusal,
     interjectTitle,
+    modelCommand,
+    modelRows,
+    modelNotice,
     escStops,
     keyHints,
     sendMode,

@@ -441,3 +441,42 @@ test("the phone's Keepers tab shows what a run did through the desktop's model",
   assert.match(page, /attentionRows\(\{[^}]*keepers: keeperInboxRows\(/);
   assert.ok(page.includes('openKeeper(r.keeperId, "needs")'));
 });
+
+test("a session shows as its conversation unless the device chose the terminal", () => {
+  const can = { actions: true, wild: false };
+  assert.equal(m.remoteFace(null, can), "conv");
+  assert.equal(m.remoteFace("term", can), "term");
+  assert.equal(m.remoteFace("anything", can), "conv");
+  assert.equal(m.remoteFace(null, { actions: false, wild: false }), "term", "no conversation routes without actions");
+  assert.equal(m.remoteFace(null, { actions: true, wild: true }), "term", "a session clash does not own");
+});
+
+test("each conversation command is one of the machine's session routes", () => {
+  assert.deepEqual(m.convRequest("get_session_turns", { sessionId: "s1", count: 30, stamp: null, agentId: null }), { path: "turns?count=30" });
+  assert.deepEqual(m.convRequest("get_session_turns", { count: 60, stamp: "9:1", agentId: "agent a" }), { path: "turns?count=60&stamp=9%3A1&agent=agent%20a" });
+  assert.deepEqual(m.convRequest("conversation_send", { sessionId: "s1", text: "hi", when: "now" }), { path: "say", body: { text: "hi", when: "now" } });
+  assert.deepEqual(m.convRequest("conversation_send", { text: "hi" }).body.when, "auto");
+  assert.deepEqual(m.convRequest("conversation_key", { key: "esc" }), { path: "conv-key", body: { key: "esc" } });
+  assert.deepEqual(m.convRequest("conversation_key", { key: "1", shown: { question: "q", choices: [] } }).body, { key: "1", shown: { question: "q", choices: [] } });
+  assert.deepEqual(m.convRequest("conversation_commands", {}), { path: "commands" });
+  assert.deepEqual(m.convRequest("conversation_models", { sessionId: "s1" }), { path: "models" });
+  assert.deepEqual(m.convRequest("conversation_screen", {}), { path: "question" });
+  assert.deepEqual(m.convRequest("cancel_queued_prompt", { index: 2 }), { path: "queued/cancel", body: { index: 2 } });
+  assert.deepEqual(m.convRequest("get_subagent_cards", {}), { value: [] });
+  assert.deepEqual(m.convRequest("explorer_find", {}), { value: { matches: [], capped: false } });
+  assert.equal(m.convRequest("delete_everything", {}), null);
+});
+
+test("the view asks a device for nothing its routes do not cover", () => {
+  const view = fs.readFileSync(path.join(__dirname, "../dist/conv-view.js"), "utf8");
+  const asked = new Set([...view.matchAll(/invoke\("([a-z_]+)"/g)].map((x) => x[1]));
+  assert.ok(asked.size >= 7);
+  for (const cmd of asked) assert.ok(m.CONV_ROUTES[cmd], `${cmd} has no route on a device`);
+});
+
+test("without free typing a device never writes into a turn in progress", () => {
+  const caps = { label: "Claude Code", interject: true, interjectVia: "type", stopKey: "esc" };
+  assert.deepEqual(m.deviceCaps(caps, true), caps);
+  assert.deepEqual(m.deviceCaps(caps, false), { ...caps, interject: false, interjectVia: null });
+  assert.equal(m.deviceCaps(null, false), null);
+});

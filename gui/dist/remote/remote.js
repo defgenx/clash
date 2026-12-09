@@ -537,6 +537,7 @@
     const open = selectedKey();
     if (detailFor !== open || (rebuild && deep)) {
       detailFor = open;
+      dropConversation();
       parts = null;
       detailHost.replaceChildren();
       detailHost._built = null;
@@ -921,6 +922,8 @@
   /// Ask the machine for this screen's size, once per size.
   async function syncFit() {
     if (!fitOn || !actionsOn() || view.kind !== "session" || !parts) return;
+    // The conversation has no screen to lay out: the desktop keeps its size.
+    if (faceNow() === "conv") return;
     const s = sessionRowOf(view.id);
     if (!s || !s.is_running) return;
     const want = phoneSize();
@@ -1000,7 +1003,7 @@
   async function watchScreen(seq, signal) {
     while (seq === watchSeq && view.kind === "session") {
       const row = sessionRowOf(view.id);
-      if (document.visibilityState !== "visible" || (row && !row.is_running)) {
+      if (document.visibilityState !== "visible" || (row && !row.is_running) || faceNow() === "conv") {
         await sleep(800);
         continue;
       }
@@ -1042,6 +1045,7 @@
 
   function buildSession(host) {
     dropTerminal();
+    dropConversation();
     const root = el("div", "r-sess");
     const bar = el("div", "r-sbar");
     const ring = el("span", "status-ring");
@@ -1051,7 +1055,21 @@
     live.append(el("span", "r-live-dot"), liveText);
     const more = button("⋯", "icon-btn", () => sessionSheet());
     more.setAttribute("aria-label", "Session actions");
-    bar.append(ring, meta, live, more);
+    // Conversation | Terminal: the two faces of the session, one tap apart.
+    const faces = el("div", "keeper-seg r-face hidden");
+    faces.setAttribute("role", "radiogroup");
+    faces.setAttribute("aria-label", "Show as");
+    const faceBtns = FACES.slice().reverse().map((f) => {
+      const b = button("", "keeper-seg-btn", () => setFace(f.id));
+      b.innerHTML = svgIcon(f.icon, 15);
+      b.setAttribute("role", "radio");
+      b.setAttribute("aria-label", f.label);
+      b.title = f.title;
+      b.dataset.face = f.id;
+      faces.append(b);
+      return b;
+    });
+    bar.append(ring, meta, live, faces, more);
 
     const err = el("p", "r-error hidden");
     err.setAttribute("role", "alert");
@@ -1110,7 +1128,8 @@
     // The box changes height with the dock, the keyboard and a rotation:
     // the latest line stays the one in view.
     if (window.ResizeObserver) new ResizeObserver(() => keepLatestInView()).observe(box);
-    root.append(bar, err, next, team, stashed, box);
+    const conv = el("div", "r-conv conv-host hidden");
+    root.append(bar, err, next, team, stashed, box, conv);
     host.append(root);
 
     // The dock: the prompt's answers, the keys, then the composer.
@@ -1153,7 +1172,7 @@
       submitMessage();
     };
     dock.append(sheet, keys, note, form, hint);
-    parts = { root, ring, meta, live, liveText, more, err, team, teamText, stashed, next, note, box, scroll, pan, fit, scale, zoomTag, liveIn, liveTag, dock, sheet, question, choices, keys, form, ta, send, hint };
+    parts = { root, faces, faceBtns, conv, ring, meta, live, liveText, more, err, team, teamText, stashed, next, note, box, scroll, pan, fit, scale, zoomTag, liveIn, liveTag, dock, sheet, question, choices, keys, form, ta, send, hint };
     sizeComposer();
   }
 
@@ -1481,6 +1500,133 @@
     return b;
   }
 
+  // ── Conversation or terminal (docs/remote.md → Conversation) ──
+  // The session's screen is the desktop's Conversation view (conv-view.js)
+  // unless this device chose the terminal; the switch is in the session bar.
+
+  let facePick = (() => {
+    try {
+      return store ? store.getItem(REMOTE_FACE_KEY) : null;
+    } catch (_) {
+      return null;
+    }
+  })();
+  const faceOffered = () => {
+    const row = view.kind === "session" ? sessionRowOf(view.id) : null;
+    return !!row && remoteFace("conv", { actions: actionsOn(), wild: !!row.wild_pid }) === "conv";
+  };
+  const faceNow = () => (faceOffered() ? remoteFace(facePick, { actions: true, wild: false }) : "term");
+
+  function setFace(face) {
+    facePick = face;
+    try {
+      if (store) face === "term" ? store.setItem(REMOTE_FACE_KEY, "term") : store.removeItem(REMOTE_FACE_KEY);
+    } catch (_) {}
+    buzz(6);
+    if (face === "term") {
+      startScreen();
+      syncFit();
+    } else releaseFit();
+    renderSession();
+  }
+
+  let convOpen = null; // { id, ctl }: the conversation mounted in the session view
+  const convQueued = new Map(); // session id → its follow-ups waiting
+  const convMemory = new Map();
+  let convQueuedAt = 0;
+
+  /// One conversation command, as the open machine's route for it.
+  async function convInvoke(cmd, args) {
+    const req = convRequest(cmd, args);
+    if (!req) throw `not available from this device: ${cmd}`;
+    if ("value" in req) return req.value;
+    const m = current();
+    if (!m) throw "no machine";
+    const r = await call(m, sessionPath(req.path, args.sessionId), req.body, 15000);
+    // The refusal's own text: the view reads its leading code.
+    if (!r.ok) throw r.message || actionError(r.status);
+    if (cmd === "get_session_turns" && r.body && r.body.caps) r.body.caps = deviceCaps(r.body.caps, typing());
+    return r.body;
+  }
+
+  async function convRefreshQueued() {
+    const m = current();
+    const id = convOpen && convOpen.id;
+    if (!m || !id) return;
+    convQueuedAt = Date.now();
+    const r = await call(m, sessionPath("queued", id));
+    if (r.ok) convQueued.set(id, (r.body && r.body.queued) || []);
+  }
+
+  /// A button locked while its work runs, as the desktop's.
+  async function convBusy(btn, work) {
+    if (!btn) return work();
+    if (btn.dataset.busy) return;
+    btn.dataset.busy = "1";
+    btn.classList.add("busy");
+    btn.disabled = true;
+    try {
+      return await work();
+    } finally {
+      delete btn.dataset.busy;
+      btn.classList.remove("busy");
+      btn.disabled = false;
+    }
+  }
+
+  const convView = ConvView.create({
+    invoke: convInvoke,
+    keeperEl: el,
+    svgIcon,
+    renderMarkdown: renderMd,
+    busyButton: convBusy,
+    flashToast: flash,
+    uiAlert: (text) => flash(String(text)),
+    dlog: () => {},
+    // A phone drops no files on the page.
+    dragHasFiles: () => false,
+    droppedPaths: async () => [],
+    refreshQueuedPrompts: convRefreshQueued,
+    refreshSessions: () => void tick(),
+    tabOpen: (key) => !!convOpen && convOpen.id === key && view.kind === "session" && view.id === key,
+    tabActive: (key) => !!convOpen && convOpen.id === key,
+    queuedFor: (sid) => convQueued.get(sid) || [],
+    memory: () => convMemory,
+  });
+
+  /// Mount the session's conversation (once per visit), and keep its queue fresh.
+  function showConversation(row) {
+    const id = view.id;
+    if (convOpen && convOpen.id !== id) dropConversation();
+    if (!convOpen && row) {
+      parts.conv.replaceChildren();
+      convOpen = { id, ctl: null };
+      convOpen.ctl = convView.mountConversation(parts.conv, {
+        tabKey: id,
+        project: row.project || "",
+        sessionId: id,
+        agentId: null,
+        title: displayName(row),
+        kind: "Conversation",
+        live: () => !!(sessionRowOf(id) || {}).is_running,
+        session: () => sessionRowOf(id) || null,
+        cwd: () => null,
+        shell: false,
+        composer: true,
+        openLabel: "Terminal",
+        openTitle: "Show this session's terminal instead",
+        openSession: () => setFace("term"),
+      });
+    }
+    if (convOpen && Date.now() - convQueuedAt > 3000) convRefreshQueued();
+  }
+
+  function dropConversation() {
+    if (convOpen && convOpen.ctl) convOpen.ctl.stop();
+    convOpen = null;
+    if (parts) parts.conv.replaceChildren();
+  }
+
   function renderSession() {
     if (view.kind !== "session" || !parts) return;
     renderChrome();
@@ -1504,7 +1650,17 @@
     }
     // "Live" while the watch answers, whether or not the screen changed.
     const fresh = running && screenOkAt && Date.now() - screenOkAt < 20000;
-    parts.live.classList.toggle("hidden", !running);
+    const face = faceNow();
+    const asConv = face === "conv";
+    parts.faces.classList.toggle("hidden", !faceOffered());
+    for (const b of parts.faceBtns) {
+      b.classList.toggle("on", b.dataset.face === face);
+      b.setAttribute("aria-checked", String(b.dataset.face === face));
+    }
+    parts.conv.classList.toggle("hidden", !asConv);
+    if (asConv) showConversation(row);
+    else dropConversation();
+    parts.live.classList.toggle("hidden", !running || asConv);
     parts.live.classList.toggle("off", !fresh);
     parts.liveText.textContent = fresh ? "Live" : "Connecting…";
     parts.more.classList.toggle("hidden", !row);
@@ -1529,9 +1685,10 @@
     parts.note.className = `r-send-note ${sendNote ? sendNote.tone : "hidden"}`;
     parts.err.textContent = sessionError;
     parts.err.classList.toggle("hidden", !sessionError);
-    parts.stashed.classList.toggle("hidden", !(row && !running && may));
+    // The conversation reads a stashed session and starts it on a message.
+    parts.stashed.classList.toggle("hidden", !(row && !running && may) || asConv);
     // A session that is not running has no screen to show.
-    parts.box.classList.toggle("hidden", !!row && !running);
+    parts.box.classList.toggle("hidden", (!!row && !running) || asConv);
     const liveOk = liveAllowed();
     if (!liveOk && document.activeElement === parts.liveIn) parts.liveIn.blur();
     const liveOn = liveOk && document.activeElement === parts.liveIn;
@@ -1580,7 +1737,7 @@
     parts.form.classList.toggle("hidden", !running);
     paintComposer();
     if (!running) parts.hint.classList.add("hidden");
-    parts.dock.classList.toggle("hidden", !may || !running);
+    parts.dock.classList.toggle("hidden", !may || !running || asConv);
     measureBottom();
   }
 

@@ -2,7 +2,7 @@
 
 clash can tell you, from your phone or from another machine's clash, whether an
 instance is running and what waits on you there — and, once you allow it, let
-you **answer it from your phone**: open a session, see its screen, pick an
+you **answer it from your phone**: open a session, read its conversation and write to it, see its screen, pick an
 option of the prompt it is waiting on, press Enter/Esc/⌃C, queue a follow-up,
 stash it, or answer a workflow item's decisions.
 
@@ -122,10 +122,21 @@ Turn on **Settings → Remote access → Allow actions from paired devices**
 (`remote.actions`, off by default). Then, on the phone page, tap a session in
 the inbox or the Sessions tab:
 
-- **A status line**: the session's state, agent and branch, and **Live**
-  while the screen stream answers (*Connecting…* otherwise). **⋯** opens the
-  session's sheet: its folder, how the screen is shown, and its actions.
-- **Its screen, live**, drawn by the desktop's terminal (xterm) with your
+- **A status line**: the session's state, agent and branch, a
+  **Conversation / Terminal** switch, and **Live** while the screen stream
+  answers (*Connecting…* otherwise). **⋯** opens the session's sheet: its
+  folder, how the screen is shown, and its actions.
+- **Its conversation, by default**: the desktop's Conversation view itself
+  (`gui/dist/conv-view.js`, `docs/gui.md` → *Conversation and subagents*) —
+  the turns, the question card with its choices, the composer with the `/`
+  menu, Stop, the mode key, the model chip and the queued follow-ups — over
+  the Conversation routes below. A message sent while the agent works queues;
+  *Interject now* is offered only with `remote.control`. The switch shows the
+  terminal instead and back at any time; the phone remembers a switch to the
+  terminal (`localStorage`, nothing else), and a wild session, which has a
+  terminal only, shows no switch. Not on the phone yet: subagent cards, `@`
+  file mentions and pasted images.
+- **Its screen, live**, on the Terminal side of the switch: drawn by the desktop's terminal (xterm) with your
   terminal palette and font, filling the pane with its latest line at the
   bottom — it stays there when the dock grows or the keyboard opens. Each
   request names the screen the phone already shows and the Mac answers as
@@ -725,7 +736,7 @@ its address in **Public address**.
   `remote.control` (confirmed too) opens the `input` route, which types any
   text, 16 KB at a time, into shells as well.
 - **The Conversation routes are the desktop's commands.** `turns`, `say`,
-  `conv-key`, `commands`, `question` and the queue's list and cancel run the
+  `conv-key`, `commands`, `models`, `question` and the queue's list and cancel run the
   same functions as `get_session_turns` and the `conversation_*` commands
   (`gui/src-tauri/src/conversation.rs`), through `refuse` first. `say` with
   `when: auto` is the follow-up queue's rule (an idle prompt, nothing
@@ -767,7 +778,7 @@ its address in **Public address**.
 
 | Route | Auth | Answer |
 |---|---|---|
-| `GET /remote/` (+ `remote.js`, `remote-model.js`, `remote-wf.js`, `attention.js`, `status-info.js`, `wf-decisions.js`, `wf-pipeline.js`, `wf-prs.js`, `keepers.js`, `conversation.js`, `composer.js`, `conv-view.js`, `marked.js`, `purify.js`, `style.css`, `xterm.js`, `xterm.css`, `logo.svg`, `icon.png`, `manifest.webmanifest`) | none | the remote page, the desktop's own assets it uses, and what installs it as an app |
+| `GET /remote/` (+ `remote.js`, `remote-model.js`, `remote-wf.js`, `attention.js`, `status-info.js`, `wf-decisions.js`, `wf-pipeline.js`, `wf-prs.js`, `keepers.js`, `conversation.js`, `composer.js`, `conv-view.js`, `icons.js`, `marked.js`, `purify.js`, `style.css`, `xterm.js`, `xterm.css`, `logo.svg`, `icon.png`, `manifest.webmanifest`) | none | the remote page, the desktop's own assets it uses, and what installs it as an app |
 | `POST /api/pair` | none — the code | `{ "code": "424242", "name": "iPhone", "device": "<page id>" }` → `{ token, name, host }`; a wrong code is 403 (`wrong code — N tries left`), no open window 410, a full device list 409 (`remote.max_devices`), a blocked device 429 (the third wrong code in a row included) |
 | `GET /api/appearance` | token | the look the desktop last pushed: `{ theme, light, vars, terminal }` (`{}` before the first) |
 | `GET /api/status` | token | `{ app: "clash", hostname, version, pid, startedAt, now, sessionsRunning, needsYou }` |
@@ -785,6 +796,7 @@ its address in **Public address**.
 | `POST /api/sessions/{id}/say` | token + actions (`now`: + control) | `{ "text": "…", "when": "auto" }` → `{ outcome, queued }` as the desktop's composer: `outcome` is `sent` (pasted now), `queued` (waits for an idle prompt) or `started` (a stashed session was started, then queued). `when` is `auto` (default; the follow-up queue's rule, so it never lands in a working session) or `now` (interjects into a working session: needs `remote.control`, else 403). Over 16 KB or an unknown `when` is 400; a refusal is 409 with its text, which leads with `empty:`, `prompting:`, `busy:`, `foreign:`, `stopped:` or `queue-full:` |
 | `POST /api/sessions/{id}/conv-key` | token + actions | `{ "key": "esc", "shown": { question, choices } }` → 204: one named key (the `keys` list) from the Conversation view; a digit is pressed only while the question in `shown` is still the one on screen, any other key but the agent's stop key only while none is. Refusals are 409 (`screen-changed:`, `prompting:`, `stop-again:`, `foreign:`, `stopped:`); an unknown key is 400 |
 | `GET /api/sessions/{id}/commands` | token + actions | `[{ name, description, source }]` (`name` without the slash): the `/` menu of the session's agent (built-ins, skills, custom commands) |
+| `GET /api/sessions/{id}/models` | token + actions | `[{ value, label, detail, group }]`: the models the session's agent can be switched to with its model command (`caps.modelSwitch`); empty where the command opens the agent's own picker |
 | `GET /api/sessions/{id}/question` | token + actions | `{ prompt, hash }`: the numbered question on the session's screen now (`null` when none); `foreign:` or `stopped:` is 409 |
 | `GET /api/sessions/{id}/queued` | token + actions | `{ queued: ["…"] }`: the follow-ups waiting for this session, oldest first |
 | `POST /api/sessions/{id}/queued/cancel` | token + actions | `{ "index": 0 }` → `{ queued }`, the count left; a position a delivery has moved is 409 |

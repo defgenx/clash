@@ -514,7 +514,56 @@
   }
 
 
+  // ── A session's two faces on a device (docs/remote.md → Conversation) ──
+
+  const REMOTE_FACE_KEY = "clash-remote-face";
+
+  /// What a session's screen shows on this device: its conversation unless
+  /// the device chose the terminal. `stored` is what the device kept. A
+  /// session clash does not own, or a machine with actions off, has no
+  /// conversation routes to read.
+  function remoteFace(stored, { actions, wild } = {}) {
+    if (!actions || wild) return "term";
+    return stored === "term" ? "term" : "conv";
+  }
+
+  const convQuery = (pairs) => {
+    const q = pairs.filter(([, v]) => v !== null && v !== undefined && v !== "").map(([k, v]) => `${k}=${encodeURIComponent(v)}`);
+    return q.length ? `?${q.join("&")}` : "";
+  };
+
+  /// The Conversation view's backend commands as a machine's session routes:
+  /// `{ path, body }` (no body is a GET), or `{ value }` for a command a
+  /// device has no route for and what it answers instead.
+  const CONV_ROUTES = {
+    get_session_turns: (a) => ({ path: `turns${convQuery([["count", a.count], ["stamp", a.stamp], ["agent", a.agentId]])}` }),
+    conversation_send: (a) => ({ path: "say", body: { text: a.text, when: a.when || "auto" } }),
+    conversation_key: (a) => ({ path: "conv-key", body: a.shown ? { key: a.key, shown: a.shown } : { key: a.key } }),
+    conversation_commands: () => ({ path: "commands" }),
+    conversation_models: () => ({ path: "models" }),
+    conversation_screen: () => ({ path: "question" }),
+    cancel_queued_prompt: (a) => ({ path: "queued/cancel", body: { index: a.index } }),
+    get_subagent_cards: () => ({ value: [] }),
+    explorer_find: () => ({ value: { matches: [], capped: false } }),
+  };
+  function convRequest(cmd, args) {
+    const route = CONV_ROUTES[cmd];
+    return route ? route(args || {}) : null;
+  }
+
+  /// What the agent can do, as this device may use it: writing into a turn
+  /// in progress is free typing, so without it a message only ever queues.
+  function deviceCaps(caps, control) {
+    if (!caps || control) return caps || null;
+    return { ...caps, interject: false, interjectVia: null };
+  }
+
   const api = {
+    REMOTE_FACE_KEY,
+    remoteFace,
+    CONV_ROUTES,
+    convRequest,
+    deviceCaps,
     teamCards,
     teamCostLine,
     teamStartBody,

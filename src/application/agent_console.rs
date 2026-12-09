@@ -26,6 +26,16 @@ pub struct ModeKey {
     pub title: &'static str,
 }
 
+/// How a session's model is changed from its prompt.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub struct ModelSwitch {
+    /// The slash command, without the slash.
+    pub command: &'static str,
+    /// `"argument"`: the model follows the command. `"picker"`: the command
+    /// alone opens the agent's own picker, in its terminal.
+    pub takes: &'static str,
+}
+
 /// How an agent takes a message sent while it works.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Interjection {
@@ -73,6 +83,8 @@ pub struct Capabilities {
     /// `null` where it is not taken.
     pub interject_via: Option<&'static str>,
     pub mode: Option<ModeKey>,
+    /// How its model is switched, when it can be.
+    pub model_switch: Option<ModelSwitch>,
     /// The named key that interrupts the agent's turn.
     pub stop_key: &'static str,
     /// Milliseconds after a stop during which a second one is refused, where
@@ -118,6 +130,11 @@ pub trait AgentConsole: Sync {
         None
     }
 
+    /// The slash command that switches the session's model, when it has one.
+    fn model_switch(&self) -> Option<ModelSwitch> {
+        None
+    }
+
     /// Folders of custom command files (`name.md`, a subfolder a namespace),
     /// for a session in `cwd` of an agent whose own folder is `agent_dir`.
     fn command_folders(&self, _agent_dir: &Path, _cwd: &str) -> Vec<PathBuf> {
@@ -148,6 +165,7 @@ pub trait AgentConsole: Sync {
             interject: self.interjection().is_taken(),
             interject_via: self.interjection().via(),
             mode: self.mode(),
+            model_switch: self.model_switch(),
             stop_key: self.stop_key(),
             stop_guard_ms: self.stop_guard_ms(),
             command_sources,
@@ -190,6 +208,14 @@ impl AgentConsole for Claude {
         })
     }
 
+    /// `/model <name>` switches at once.
+    fn model_switch(&self) -> Option<ModelSwitch> {
+        Some(ModelSwitch {
+            command: "model",
+            takes: "argument",
+        })
+    }
+
     fn command_folders(&self, agent_dir: &Path, cwd: &str) -> Vec<PathBuf> {
         let mut folders = vec![agent_dir.join("commands")];
         if !cwd.is_empty() {
@@ -228,6 +254,14 @@ impl AgentConsole for Omp {
             title: "Cycle OMP's thinking level (Shift+Tab)",
         })
     }
+
+    /// `/model` opens OMP's model picker.
+    fn model_switch(&self) -> Option<ModelSwitch> {
+        Some(ModelSwitch {
+            command: "model",
+            takes: "picker",
+        })
+    }
 }
 
 impl AgentConsole for Hermes {
@@ -255,6 +289,14 @@ impl AgentConsole for Hermes {
     /// The exit window is two seconds; a margin covers the round trip.
     fn stop_guard_ms(&self) -> Option<u64> {
         Some(2500)
+    }
+
+    /// `/model <provider:model>` switches at once.
+    fn model_switch(&self) -> Option<ModelSwitch> {
+        Some(ModelSwitch {
+            command: "model",
+            takes: "argument",
+        })
     }
 }
 
@@ -493,6 +535,27 @@ mod tests {
         assert_eq!(console(AgentKind::Omp).capabilities().stop_key, "esc");
         assert_eq!(console(AgentKind::Hermes).capabilities().stop_key, "ctrl-c");
         assert!(console(AgentKind::Hermes).capabilities().mode.is_none());
+    }
+
+    #[test]
+    fn a_model_switch_names_a_command_the_console_lists() {
+        for kind in ALL {
+            let c = console(kind);
+            let switch = c.model_switch().expect("every console switches models");
+            assert!(
+                c.builtins().iter().any(|(name, _)| *name == switch.command),
+                "{kind:?}"
+            );
+            assert!(["argument", "picker"].contains(&switch.takes), "{kind:?}");
+        }
+        // OMP's `/model` takes no model: it opens its own picker.
+        assert_eq!(
+            console(AgentKind::Omp).model_switch().map(|m| m.takes),
+            Some("picker")
+        );
+        let v = serde_json::to_value(console(AgentKind::Claude).capabilities()).unwrap();
+        assert_eq!(v["modelSwitch"]["command"], "model");
+        assert_eq!(v["modelSwitch"]["takes"], "argument");
     }
 
     #[test]

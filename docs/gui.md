@@ -432,6 +432,12 @@ the **Terminal** button in the conversation's header. The new-session dialog's
 - A stashed session shown as a conversation is read without being resumed; it
   starts when you send it a message or switch to its terminal.
 - Wild sessions and shell terminals have a terminal only.
+- The view itself is `gui/dist/conv-view.js`, shared with the phone page: it
+  reaches its frontend only through the host passed to `ConvView.create`
+  (`ConvView.HOST` names every function), so the desktop (`conversationView()`
+  in app.js) and the phone (`remote.js`) each supply their own backend call
+  and helpers. Below 520px of its own width (a split pane, a phone) the
+  header and toolbar wrap and the secondary labels go.
 
 - **Turns.** The conversation reads as a thread: your prompt is a bubble at
   the right, the agent's texts run down the left as markdown. A turn opens
@@ -560,11 +566,22 @@ section of `app.js` wires it (`gui/tests/conversation_smoke.test.js`).
   `interjectVia` is `type` for Claude Code, `command` for Hermes's `/steer`,
   none for OMP), a
   key that cycles its mode (Claude Code's **⇧⇥ Mode** button in the toolbar),
+  the command that switches its model (`modelSwitch`, the **model chip**, below),
   the key that interrupts it (Stop: Esc, or Ctrl+C for Hermes, whose Stop then
   waits out the second-press window) and the commands of its `/` menu, which
   the backend lists whole. A control an agent lacks is hidden, and until the
   caps arrive Stop, Mode and Interject are not offered. Only the agent's mark
   (`AGENT_MARKS`: ✻ Claude Code, Ω OMP, ☿ Hermes) lives in `composer.js`.
+- **The model chip.** The toolbar's model name is a button where the agent
+  has a model command. Claude Code and Hermes take the model after the command
+  (`takes: argument`): the chip opens a menu of the agent's models
+  (`conversation_models`, the list the keeper editor offers), the session's own
+  marked *current*, and a pick sends `/model <id>` as a message, at once at
+  an idle prompt and queued otherwise; a toast says which. OMP's `/model` opens
+  its own picker (`takes: picker`), so the chip sends the bare command and
+  shows the terminal, where the picker is answered. The text is composed by
+  the pure `modelCommand` in `composer.js`, which sends nothing for a value
+  that is not one plain token.
 - **Other processes.** `caps.blocked` says what the session refuses: `foreign`
   (another process owns it, a *Wild* row) takes no input of ours: the field is
   off and says to take it over first, and Stop and Mode are hidden. `stopped`

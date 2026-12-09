@@ -11,10 +11,10 @@ const { extractFunction, stubEl, descendants } = require("./extract-fn.js");
 const APP = fs.readFileSync(path.join(__dirname, "..", "dist", "app.js"), "utf8");
 const dist = (f) => fs.readFileSync(path.join(__dirname, "..", "dist", f), "utf8");
 
-/// Every function of the Conversation view section.
+/// The desktop's wiring of the view: every function of app.js's section.
+const WIRING = ["sessionConversation", "openSubagentsTab", "conversationView", "mountConversation", "buildSubagentsView"];
+/// Every function of the shared view, gui/dist/conv-view.js.
 const FUNCTIONS = [
-  "sessionConversation",
-  "openSubagentsTab",
   "mountConversation",
   "convLoad",
   "convSyncFollow",
@@ -47,6 +47,8 @@ const FUNCTIONS = [
   "convCaps",
   "convInterrupt",
   "convCycleMode",
+  "convModelClick",
+  "convModelSend",
   "convCommands",
   "convPaletteRefresh",
   "convPaletteSet",
@@ -96,8 +98,8 @@ const CARDS = [
 
 // What the backend reports for each agent, on every `get_session_turns` reply.
 const REPORTED = {
-  claude: { label: "Claude Code", interject: true, interjectVia: "type", blocked: null, mode: { key: "shift-tab", label: "⇧⇥ Mode", title: "Cycle the mode" }, stopKey: "esc" },
-  omp: { label: "OMP", interject: false, interjectVia: null, blocked: null, mode: { key: "shift-tab", label: "⇧⇥ Thinking", title: "Cycle thinking" }, stopKey: "esc" },
+  claude: { label: "Claude Code", interject: true, interjectVia: "type", blocked: null, mode: { key: "shift-tab", label: "⇧⇥ Mode", title: "Cycle the mode" }, stopKey: "esc", modelSwitch: { command: "model", takes: "argument" } },
+  omp: { label: "OMP", interject: false, interjectVia: null, blocked: null, mode: { key: "shift-tab", label: "⇧⇥ Thinking", title: "Cycle thinking" }, stopKey: "esc", modelSwitch: { command: "model", takes: "picker" } },
   hermes: { label: "Hermes", interject: true, interjectVia: "command", blocked: null, mode: null, stopKey: "ctrl-c", stopGuardMs: 2000 },
 };
 
@@ -112,7 +114,7 @@ function sandboxFor(opts = {}) {
   const seen = { opened: [], subs: [], toasts: [], alerts: [], refreshed: 0 };
   const session = { id: "s1", name: "Feature work", project: "-w-app", is_running: true, status: "Waiting", agent: "claude", cwd: "/w/app", ...opts.session };
   const capsBox = { value: "caps" in opts ? opts.caps : REPORTED[session.agent] || null };
-  const replies = { conversation_send: { outcome: "sent", queued: 0 }, conversation_commands: [], conversation_screen: { prompt: null, hash: "0" }, explorer_find: { matches: [], capped: false }, ...opts.replies };
+  const replies = { conversation_send: { outcome: "sent", queued: 0 }, conversation_commands: [], conversation_models: [], conversation_screen: { prompt: null, hash: "0" }, explorer_find: { matches: [], capped: false }, ...opts.replies };
   const clock = { now: Date.now() };
   class FakeDate extends Date {
     static now() {
@@ -162,7 +164,9 @@ function sandboxFor(opts = {}) {
     },
   };
   vm.createContext(sandbox);
-  for (const fn of [...FUNCTIONS, ...HELPERS]) vm.runInContext(extractFunction(APP, fn), sandbox);
+  vm.runInContext(dist("conv-view.js"), sandbox);
+  vm.runInContext("let convView = null;", sandbox);
+  for (const fn of [...WIRING, ...HELPERS]) vm.runInContext(extractFunction(APP, fn), sandbox);
   // The session's conversation in a tab of its own, as its face mounts it.
   sandbox.openConversationTab = (s) =>
     sandbox.openViewTab(s.id, s.name, (el) => {
@@ -189,8 +193,22 @@ test("FUNCTIONS covers every function of the Conversation view section", () => {
   const start = APP.indexOf("// ── Conversation view ──");
   const end = APP.indexOf("// ── Diff viewer ──");
   assert.ok(start > 0 && end > start, "the section markers exist");
-  const declared = [...APP.slice(start, end).matchAll(/^(?:async )?function (\w+)\(/gm)].map((m) => m[1]);
-  for (const name of declared) assert.ok(FUNCTIONS.includes(name), `${name} is not smoke-tested`);
+  const wiring = [...APP.slice(start, end).matchAll(/^(?:async )?function (\w+)\(/gm)].map((m) => m[1]);
+  for (const name of wiring) assert.ok(WIRING.includes(name), `${name} is not smoke-tested`);
+  const shared = [...dist("conv-view.js").matchAll(/^ {4}(?:async )?function (\w+)\(/gm)].map((m) => m[1]);
+  assert.ok(shared.length > 40, "the shared view's functions are found");
+  for (const name of shared) assert.ok(FUNCTIONS.includes(name), `${name} is not smoke-tested`);
+  for (const name of FUNCTIONS) assert.ok(shared.includes(name), `${name} is not in conv-view.js`);
+});
+
+test("the shared view reaches its frontend only through the host", () => {
+  const src = dist("conv-view.js");
+  for (const banned of ["state.", "window.__TAURI__", "openSession(", "openViewTab("]) {
+    assert.ok(!src.includes(banned), `conv-view.js uses ${banned}`);
+  }
+  const { sb } = sandboxFor();
+  assert.throws(() => sb.ConvView.create({}), /host: invoke is missing/);
+  assert.equal(sb.ConvView.HOST.length, 16);
 });
 
 test("the conversation lists its turns, figures, outline and subagent links", async () => {
@@ -526,7 +544,7 @@ test("the draft and the history survive a rebuilt tab", async () => {
 });
 
 test("a prompt waits as a bubble until the transcript holds it", async () => {
-  const { sb, root, ta, timers, clock } = await open();
+  const { replies, root, ta, timers, clock } = await open();
   type(ta, "Now the docs please");
   keydown(ta, "Enter");
   await settle();
@@ -535,7 +553,7 @@ test("a prompt waits as a bubble until the transcript holds it", async () => {
   assert.equal(pending(), 1);
   // The transcript now has it as a turn.
   const turns = { ...TURNS, stamp: "c2", turns: [...TURNS.turns, { startedAt: clock.now + 500, endedAt: clock.now + 900, prompt: "Now the docs please", end: "working", tools: 0, files: [], todos: [], started: [], answer: "", steps: [] }] };
-  sb.invoke = async (cmd) => (cmd === "get_session_turns" ? turns : null);
+  replies.get_session_turns = () => turns;
   clock.now += 2000;
   timers[0].fn();
   await settle();
@@ -780,6 +798,43 @@ test("the mode key's refusal is said in its own words", async () => {
   await button(h.root, "⇧⇥ Mode").onclick();
   await settle();
   assert.ok(h.seen.toasts.includes("a question is on screen, answer it first"), h.seen.toasts.join("|"));
+});
+
+test("the model chip lists the agent's models and a pick sends its command", async () => {
+  const models = [
+    { value: "opus", label: "Opus", detail: "Most capable", group: "" },
+    { value: "sonnet", label: "Sonnet", detail: "Faster", group: "" },
+  ];
+  const h = await open({ replies: { conversation_models: models, get_session_turns: { ...TURNS, model: "claude-sonnet-5-5" } } });
+  const chip = classed(h.root, "model")[0];
+  assert.equal(chip.disabled, false);
+  await chip.onclick();
+  await settle();
+  const rows = classed(h.root, "conv-pal-row");
+  assert.deepEqual(rows.map((r) => r.children[0].textContent), ["Opus", "Sonnet"]);
+  assert.ok(String(rows[1].className).includes("active"), "the session's model is the lit row");
+  await rows[0].onclick();
+  await settle();
+  assert.ok(h.calls.some(([c, a]) => c === "conversation_send" && a.text === "/model opus" && a.when === "auto"));
+  assert.ok(h.seen.toasts.includes("Switching to Opus"), h.seen.toasts.join("|"));
+  assert.equal(classed(h.root, "conv-pal-row").length, 0);
+});
+
+test("a picker console's chip sends the bare command and shows the terminal", async () => {
+  const h = await open({ session: { agent: "omp" } });
+  await classed(h.root, "model")[0].onclick();
+  await settle();
+  assert.ok(h.calls.some(([c, a]) => c === "conversation_send" && a.text === "/model"));
+  assert.ok(!h.calls.some(([c]) => c === "conversation_models"));
+  assert.equal(h.seen.opened.length, 1, "its picker is answered in the terminal");
+});
+
+test("a console with no model command leaves the chip a label", async () => {
+  const h = await open({ caps: { ...REPORTED.claude, modelSwitch: null } });
+  const chip = classed(h.root, "model")[0];
+  assert.equal(chip.disabled, true);
+  await chip.onclick();
+  assert.ok(!h.calls.some(([c]) => c === "conversation_models" || c === "conversation_send"));
 });
 
 test("a changed question is refused, said, and read again", async () => {

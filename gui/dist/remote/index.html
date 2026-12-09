@@ -225,6 +225,14 @@
   .r-sbar-meta > * { flex: none; white-space: nowrap; }
   .r-sbar-meta > .branch, .r-sbar-meta > .dim { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
   .r-sbar .r-live { flex: none; font-size: 12px; }
+  /* Conversation | Terminal, and the conversation itself (the desktop's view). */
+  .r-face { flex: none; width: auto; flex-wrap: nowrap; }
+  .r-face.hidden, .r-conv.hidden { display: none; }
+  .r-face button.keeper-seg-btn { display: inline-flex; align-items: center; justify-content: center; flex: none; width: 42px; height: 34px; padding: 0; }
+  .r-conv { flex: 1; min-height: 0; }
+  /* The page's own bars already carry the title, the status and the switch. */
+  .r-conv .conv-head-top { display: none; }
+  @media (pointer: coarse) { .r-conv .conv-keys { display: none; } .r-conv button.conv-pal-row { padding: 10px; } }
   /* A phone keeps the status and the tools; the folder is in the ⋯ sheet. */
   @media (max-width: 599px) {
     .r-sbar-meta > .dim { display: none; }
@@ -640,6 +648,10 @@
   <script src="purify.js"></script>
   <script src="wf-prs.js"></script>
   <script src="remote-wf.js"></script>
+  <script src="icons.js"></script>
+  <script src="conversation.js"></script>
+  <script src="composer.js"></script>
+  <script src="conv-view.js"></script>
   <script src="remote-model.js"></script>
   <script src="remote.js"></script>
 </body>
