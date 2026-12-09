@@ -108,6 +108,16 @@
       "A key Hermes or OMP already holds is found and used without being copied.",
     ],
     remote: ["Turn on “Serve the remote page” in Remote access, pick an address, then pair your phone with the 6-digit code."],
+    tailscale: [
+      "Install Tailscale from tailscale.com/download and sign in, on this Mac and on your phone, with the same account.",
+      "In the admin console (login.tailscale.com → DNS), turn on MagicDNS and HTTPS certificates.",
+      "Switch it on below: Tailscale serves the page at this Mac's tailnet address, for your devices only. Funnel makes it public, if your tailnet's policy allows it.",
+    ],
+    cloudflare: [
+      "Install cloudflared: `brew install cloudflared`",
+      "Switch it on below for a quick tunnel: no account, a new trycloudflare.com address at every start.",
+      "To keep one address: create a tunnel in Cloudflare's dashboard (Zero Trust → Networks → Tunnels), give it a public hostname pointing at http://127.0.0.1:7878, and paste its token and hostname below.",
+    ],
     ngrok: [
       "Install ngrok: `brew install ngrok`",
       "Sign up at ngrok.com, then run once: `ngrok config add-authtoken <your token>`",
@@ -121,7 +131,7 @@
     "hermes-plugin": ["Hermes loads plugins itself. To turn clash's on: `hermes plugins enable clash-status`"],
     "keeper-webhooks": [
       "In a keeper's editor, add the wake “On a webhook” and save: its page then shows the address and the secret.",
-      "The sender signs each request with that secret. The remote page must be on, and reachable from the sender (ngrok or your own server).",
+      "The sender signs each request with that secret. The remote page must be on, and reachable from the sender (a public tunnel or your own server).",
     ],
     mcp: [
       "Add a server in a terminal: `claude mcp add <name> <command or URL>`",

@@ -936,24 +936,67 @@
                     </div>
                   </div>
                 </div>
-                <div class="settings-card conn" data-conn="ngrok">
+                <div class="settings-card conn" data-conn="tailscale" data-tunnel="tailscale">
                   <div class="conn-head"></div>
                   <div class="conn-body setting-sub">
                     <div class="conn-guide"></div>
-                    <label class="setting-check" data-key="remote.tunnel"><span class="setting-label">Reach this clash through ngrok</span><span class="setting-hint" id="remote-ngrok-found">clash starts ngrok with the remote page and puts its address in the pairing QR code.</span><input id="set-remote-tunnel" type="checkbox" /></label>
-                    <div class="setting-row inline remote-tunnel-state"><span class="setting-label">Tunnel</span><span class="setting-hint" id="remote-tunnel-status" role="status"></span>
-                      <span class="setting-actions"><button id="remote-tunnel-retry" class="act-btn" type="button" hidden>Retry</button></span>
+                    <label class="setting-check" data-key="remote.tunnel"><span class="setting-label">Reach this clash through Tailscale</span><span class="setting-hint tunnel-found">clash has Tailscale serve the remote page at this Mac's tailnet address, over HTTPS.</span><input class="tunnel-on" type="checkbox" /></label>
+                    <div class="setting-row inline remote-tunnel-state"><span class="setting-label">Tunnel</span><span class="setting-hint tunnel-status" role="status"></span>
+                      <span class="setting-actions"><button class="act-btn tunnel-link" type="button" hidden>Open the admin page</button><button class="act-btn tunnel-retry" type="button" hidden>Retry</button></span>
                     </div>
-                    <div id="remote-tunnel-fields" class="conn-advanced setting-sub">
+                    <div class="conn-advanced setting-sub tunnel-fields">
+                      <label class="setting-check" data-key="remote.tailscale_funnel"><span class="setting-label">Public, through Funnel</span><span class="setting-hint">Off: only devices signed in to your tailnet can open the page. On: anyone with its address can reach it (your tailnet's policy must allow Funnel).</span><input data-patch="tailscaleFunnel" type="checkbox" /></label>
+                      <label class="setting-row" data-key="remote.tailscale_path"><span class="setting-label">tailscale binary</span><span class="setting-hint">Empty: the first tailscale on PATH, then the Mac app's own.</span>
+                        <span class="input-with-btn">
+                          <input id="set-remote-tailscale-path" data-patch="tailscalePath" type="text" placeholder="found on PATH" autocomplete="off" spellcheck="false" />
+                          <button id="set-remote-tailscale-path-browse" class="icon-btn" title="Choose the tailscale program" type="button"></button>
+                        </span>
+                      </label>
+                    </div>
+                  </div>
+                </div>
+                <div class="settings-card conn" data-conn="cloudflare" data-tunnel="cloudflare">
+                  <div class="conn-head"></div>
+                  <div class="conn-body setting-sub">
+                    <div class="conn-guide"></div>
+                    <label class="setting-check" data-key="remote.tunnel"><span class="setting-label">Reach this clash through Cloudflare Tunnel</span><span class="setting-hint tunnel-found">clash starts cloudflared with the remote page and puts its address in the pairing QR code.</span><input class="tunnel-on" type="checkbox" /></label>
+                    <div class="setting-row inline remote-tunnel-state"><span class="setting-label">Tunnel</span><span class="setting-hint tunnel-status" role="status"></span>
+                      <span class="setting-actions"><button class="act-btn tunnel-link" type="button" hidden>Open the admin page</button><button class="act-btn tunnel-retry" type="button" hidden>Retry</button></span>
+                    </div>
+                    <div class="conn-advanced setting-sub tunnel-fields">
+                      <label class="setting-row" data-key="remote.cloudflare_token"><span class="setting-label">Tunnel token</span><span class="setting-hint">A named tunnel's token, from Cloudflare's dashboard (pasting its whole install command works). Stored, never shown again. Empty: a quick tunnel.</span>
+                        <input data-patch="cloudflareToken" data-secret type="password" autocomplete="off" spellcheck="false" />
+                      </label>
+                      <label class="setting-row" data-key="remote.public_url"><span class="setting-label">Hostname</span><span class="setting-hint">The public hostname the named tunnel serves; in the dashboard, point it at http://127.0.0.1 and the remote page's port.</span>
+                        <input data-patch="publicUrl" type="text" autocomplete="off" spellcheck="false" />
+                      </label>
+                      <label class="setting-row" data-key="remote.cloudflare_path"><span class="setting-label">cloudflared binary</span><span class="setting-hint">Empty: the first cloudflared on PATH, then Homebrew's.</span>
+                        <span class="input-with-btn">
+                          <input id="set-remote-cloudflare-path" data-patch="cloudflarePath" type="text" placeholder="found on PATH" autocomplete="off" spellcheck="false" />
+                          <button id="set-remote-cloudflare-path-browse" class="icon-btn" title="Choose the cloudflared program" type="button"></button>
+                        </span>
+                      </label>
+                    </div>
+                  </div>
+                </div>
+                <div class="settings-card conn" data-conn="ngrok" data-tunnel="ngrok">
+                  <div class="conn-head"></div>
+                  <div class="conn-body setting-sub">
+                    <div class="conn-guide"></div>
+                    <label class="setting-check" data-key="remote.tunnel"><span class="setting-label">Reach this clash through ngrok</span><span class="setting-hint tunnel-found">clash starts ngrok with the remote page and puts its address in the pairing QR code.</span><input class="tunnel-on" type="checkbox" /></label>
+                    <div class="setting-row inline remote-tunnel-state"><span class="setting-label">Tunnel</span><span class="setting-hint tunnel-status" role="status"></span>
+                      <span class="setting-actions"><button class="act-btn tunnel-link" type="button" hidden>Open the admin page</button><button class="act-btn tunnel-retry" type="button" hidden>Retry</button></span>
+                    </div>
+                    <div class="conn-advanced setting-sub tunnel-fields">
                       <label class="setting-row" data-key="remote.ngrok_domain"><span class="setting-label">Domain</span><span class="setting-hint">Another domain reserved on your ngrok account. Empty: ngrok's own.</span>
-                        <input id="set-remote-ngrok-domain" type="text" placeholder="ngrok's default for your account" autocomplete="off" spellcheck="false" />
+                        <input data-patch="ngrokDomain" type="text" autocomplete="off" spellcheck="false" />
                       </label>
                       <label class="setting-row" data-key="remote.ngrok_authtoken"><span class="setting-label">Authtoken</span><span class="setting-hint">For this clash only. Stored, never shown again. Empty: ngrok's own.</span>
-                        <input id="set-remote-ngrok-authtoken" type="password" autocomplete="off" spellcheck="false" />
+                        <input data-patch="ngrokAuthtoken" data-secret type="password" autocomplete="off" spellcheck="false" />
                       </label>
                       <label class="setting-row" data-key="remote.ngrok_path"><span class="setting-label">ngrok binary</span><span class="setting-hint">Empty: the first ngrok on PATH, then Homebrew's.</span>
                         <span class="input-with-btn">
-                          <input id="set-remote-ngrok-path" type="text" placeholder="found on PATH" autocomplete="off" spellcheck="false" />
+                          <input id="set-remote-ngrok-path" data-patch="ngrokPath" type="text" placeholder="found on PATH" autocomplete="off" spellcheck="false" />
                           <button id="set-remote-ngrok-path-browse" class="icon-btn" title="Choose the ngrok program" type="button"></button>
                         </span>
                       </label>
@@ -1158,6 +1201,7 @@
   <script src="insights.js"></script>
   <script src="attention.js"></script>
   <script src="remote-model.js"></script>
+  <script src="tunnels.js"></script>
   <script src="tour.js"></script>
   <script src="ws-ownership.js"></script>
   <script src="field-keys.js"></script>

@@ -87,7 +87,11 @@ actions = false            # let a paired device watch, answer, start, resume, s
 control = false            # also let it type freely into a session (any text and key); needs actions
 max_devices = 5            # most devices paired at once (1–50); a full list refuses a new pairing, lowering it unlinks nothing
 public_url = ""            # address devices open when a tunnel/proxy fronts clash (https://host[/path]); empty = the bind address
-tunnel = "off"             # off | ngrok (clash runs ngrok; its address wins over public_url) | ssh (clash keeps an ssh tunnel to your own server, which serves public_url)
+tunnel = "off"             # off | tailscale (clash runs `tailscale serve`: your tailnet only) | cloudflare (clash runs cloudflared) | ngrok (clash runs ngrok; its address wins over public_url) | ssh (clash keeps an ssh tunnel to your own server, which serves public_url)
+tailscale_funnel = false   # tunnel = tailscale: Funnel instead of Serve, which makes the page public
+tailscale_path = ""        # the tailscale CLI; empty = PATH, Homebrew's, then /Applications/Tailscale.app
+cloudflare_token = ""      # tunnel = cloudflare: a named tunnel's token (handed over as TUNNEL_TOKEN), its hostname in public_url; empty = a quick tunnel, new *.trycloudflare.com address every start
+cloudflare_path = ""       # the cloudflared binary; empty = PATH, then /opt/homebrew/bin, /usr/local/bin
 ngrok_domain = ""          # override: a domain reserved on your account; empty = the address ngrok gives your account (its static domain)
 ngrok_authtoken = ""       # override, handed to ngrok as NGROK_AUTHTOKEN; empty = ngrok's own (ngrok.yml or NGROK_AUTHTOKEN)
 ngrok_path = ""            # the ngrok binary; empty = PATH, then /opt/homebrew/bin, /usr/local/bin

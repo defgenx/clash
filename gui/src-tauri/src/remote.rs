@@ -2001,7 +2001,7 @@ pub(crate) struct BlockRow {
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct TunnelInfo {
-    /// `off` | `ngrok`, as set.
+    /// `off` | `ngrok` | `ssh` | `tailscale` | `cloudflare`, as set.
     mode: String,
     status: crate::tunnel::TunnelStatus,
     domain: String,
@@ -2016,6 +2016,15 @@ pub(crate) struct TunnelInfo {
     /// The ngrok clash would run, and its version, when one is found.
     found: Option<String>,
     version: Option<String>,
+    /// `remote.tailscale_funnel`: the page public, not tailnet-only.
+    tailscale_funnel: bool,
+    tailscale_path: String,
+    /// The tailscale CLI clash would run, when one is found.
+    tailscale_found: Option<String>,
+    /// Whether a named tunnel's token is set (never the token).
+    cloudflare_token_set: bool,
+    cloudflare_path: String,
+    cloudflared_found: Option<String>,
 }
 
 #[derive(Serialize)]
@@ -2081,6 +2090,14 @@ fn info(app: &AppHandle) -> RemoteInfo {
         path_setting: cfg.ngrok_path.clone(),
         version: found.as_ref().and_then(|(_, v)| v.clone()),
         found: found.map(|(p, _)| p.to_string_lossy().into_owned()),
+        tailscale_funnel: cfg.tailscale_funnel,
+        tailscale_path: cfg.tailscale_path.clone(),
+        tailscale_found: clash::infrastructure::tailscale::find(&cfg.tailscale_path)
+            .map(|p| p.to_string_lossy().into_owned()),
+        cloudflare_token_set: !cfg.cloudflare_token.trim().is_empty(),
+        cloudflare_path: cfg.cloudflare_path.clone(),
+        cloudflared_found: clash::infrastructure::cloudflared::find(&cfg.cloudflare_path)
+            .map(|p| p.to_string_lossy().into_owned()),
     };
     RemoteInfo {
         tunnel,
@@ -2132,14 +2149,14 @@ pub(crate) fn get_remote_info(app: AppHandle) -> RemoteInfo {
     info(&app)
 }
 
-/// The page's address a device opens: the ngrok tunnel's while it is up,
+/// The page's address a device opens: the tunnel's while it is up,
 /// else `remote.public_url` when it is set (a tunnel or proxy in front of
 /// this clash), else the listening address.
 fn device_url(
     cfg: &clash::infrastructure::config::Remote,
     listening: &std::net::SocketAddr,
 ) -> String {
-    if cfg.tunnel == "ngrok" {
+    if matches!(cfg.tunnel.as_str(), "ngrok" | "tailscale" | "cloudflare") {
         if let Some(origin) = crate::tunnel::online_url() {
             return format!("{origin}/remote/");
         }
@@ -2165,6 +2182,11 @@ pub(crate) struct RemotePatch {
     /// Write-only: an empty string clears it.
     ngrok_authtoken: Option<String>,
     ngrok_path: Option<String>,
+    tailscale_funnel: Option<bool>,
+    tailscale_path: Option<String>,
+    /// Write-only: an empty string clears it.
+    cloudflare_token: Option<String>,
+    cloudflare_path: Option<String>,
 }
 
 /// Patch the `[remote]` settings in config.toml and apply at once.
@@ -2185,6 +2207,10 @@ pub(crate) fn set_remote_settings(
         ngrok_domain,
         ngrok_authtoken,
         ngrok_path,
+        tailscale_funnel,
+        tailscale_path,
+        cloudflare_token,
+        cloudflare_path,
     } = change;
     let mut patch = Vec::new();
     if let Some(t) = tunnel {
@@ -2210,6 +2236,26 @@ pub(crate) fn set_remote_settings(
     if let Some(p) = ngrok_path {
         patch.push((
             "remote.ngrok_path",
+            serde_json::Value::String(p.trim().to_string()),
+        ));
+    }
+    if let Some(f) = tailscale_funnel {
+        patch.push(("remote.tailscale_funnel", serde_json::Value::Bool(f)));
+    }
+    if let Some(p) = tailscale_path {
+        patch.push((
+            "remote.tailscale_path",
+            serde_json::Value::String(p.trim().to_string()),
+        ));
+    }
+    if let Some(t) = cloudflare_token {
+        // Refused unless it reads as a tunnel token (or is empty: cleared).
+        let t = clash::application::tunnel_services::cloudflare_token(&t)?;
+        patch.push(("remote.cloudflare_token", serde_json::Value::String(t)));
+    }
+    if let Some(p) = cloudflare_path {
+        patch.push((
+            "remote.cloudflare_path",
             serde_json::Value::String(p.trim().to_string()),
         ));
     }

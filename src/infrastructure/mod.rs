@@ -5,6 +5,7 @@ pub mod app;
 pub mod browser_signins;
 pub mod clipboard;
 pub mod clock;
+pub mod cloudflared;
 pub mod config;
 /// What `application::connections` judges, and each connection's check.
 pub mod connections;
@@ -47,8 +48,10 @@ pub mod session_work;
 pub mod skill_catalog;
 pub mod skills;
 pub mod ssh_tunnel;
+pub mod tailscale;
 pub mod teams;
 pub mod tui;
+pub mod tunnel_proc;
 pub mod update;
 pub mod webhook;
 pub mod windowing;

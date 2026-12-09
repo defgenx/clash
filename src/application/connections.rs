@@ -127,7 +127,7 @@ pub struct RemoteFacts {
     /// This process runs the server, so `listening`/`error` are the truth.
     pub served_here: bool,
     pub devices: usize,
-    /// `off` | `ngrok` | `ssh`.
+    /// `off` | `ngrok` | `ssh` | `tailscale` | `cloudflare`.
     pub tunnel: String,
     /// The running tunnel: `off` | `missing` | `starting` | `online` |
     /// `reconnecting` | `error`, with its address and message.
@@ -136,6 +136,12 @@ pub struct RemoteFacts {
     pub tunnel_error: Option<String>,
     pub ngrok_found: bool,
     pub ngrok_authtoken: bool,
+    pub tailscale_found: bool,
+    /// Funnel (public) rather than Serve (the tailnet only).
+    pub tailscale_funnel: bool,
+    pub cloudflared_found: bool,
+    /// A named tunnel's token is set; without one it is a quick tunnel.
+    pub cloudflare_named: bool,
     pub ssh_host: String,
     /// The domain of `remote.public_url`, when it is a plain `https://name`.
     pub ssh_domain: String,
@@ -664,6 +670,40 @@ pub fn status(f: &Facts) -> Vec<Connection> {
         _ if r.served_here => c.is(State::Ready, "Waiting for the remote page to serve."),
         _ => c.is(State::Ready, "On: the desktop app runs it."),
     };
+    let ts = row("tailscale", "reach", "Tailscale");
+    out.push(if r.tunnel == "tailscale" {
+        let mut c = tunnel(ts, "Tailscale");
+        if c.state == State::Working {
+            c.summary.push_str(if r.tailscale_funnel {
+                " Public, through Funnel."
+            } else {
+                " Your tailnet only."
+            });
+        }
+        c
+    } else {
+        ts.is(
+            State::Off,
+            if r.tailscale_found {
+                "Off. Tailscale is installed: your devices on the tailnet could reach this clash."
+            } else {
+                "Off. Tailscale is not installed."
+            },
+        )
+    });
+    let cf = row("cloudflare", "reach", "Cloudflare Tunnel");
+    out.push(if r.tunnel == "cloudflare" {
+        tunnel(cf, "cloudflared")
+    } else {
+        cf.is(
+            State::Off,
+            match (r.cloudflared_found, r.cloudflare_named) {
+                (false, _) => "Off. cloudflared is not installed.",
+                (true, false) => "Off. cloudflared is installed: a quick tunnel needs no account.",
+                (true, true) => "Off. cloudflared is installed, with a named tunnel's token.",
+            },
+        )
+    });
     let ngrok = row("ngrok", "reach", "ngrok tunnel");
     out.push(if r.tunnel == "ngrok" {
         tunnel(ngrok, "ngrok")
@@ -939,6 +979,8 @@ mod tests {
                 "discord",
                 "jev",
                 "remote",
+                "tailscale",
+                "cloudflare",
                 "ngrok",
                 "ssh",
                 "claude-hooks",
@@ -951,7 +993,16 @@ mod tests {
         assert!(get(&f, "omp").fix.is_none(), "optional agents ask nothing");
         assert_eq!(get(&f, "github").state, State::Ready);
         for off in [
-            "jira", "linear", "slack", "discord", "jev", "remote", "ngrok", "ssh",
+            "jira",
+            "linear",
+            "slack",
+            "discord",
+            "jev",
+            "remote",
+            "tailscale",
+            "cloudflare",
+            "ngrok",
+            "ssh",
         ] {
             assert_eq!(get(&f, off).state, State::Off, "{off}");
         }
@@ -1230,6 +1281,45 @@ mod tests {
         f.remote.tunnel_state = "off".into();
         assert!(get(&f, "remote").summary.contains("desktop app"));
         assert!(get(&f, "ngrok").summary.contains("desktop app"));
+    }
+
+    #[test]
+    fn tailscale_and_cloudflare_say_what_they_are_doing() {
+        let mut f = facts();
+        f.remote.enabled = true;
+        f.remote.tailscale_found = true;
+        assert!(get(&f, "tailscale").summary.contains("installed"));
+        f.remote.tunnel = "tailscale".into();
+        f.remote.tunnel_state = "error".into();
+        f.remote.tunnel_error = Some("HTTPS certificates are off in your tailnet".into());
+        let ts = get(&f, "tailscale");
+        assert_eq!(ts.state, State::Failing);
+        assert!(ts.summary.contains("HTTPS certificates"));
+        assert_eq!(
+            get(&f, "cloudflare").state,
+            State::Off,
+            "one tunnel at a time"
+        );
+        f.remote.tunnel_state = "online".into();
+        f.remote.tunnel_url = Some("https://mac.tail1.ts.net".into());
+        assert!(get(&f, "tailscale").summary.ends_with("Your tailnet only."));
+        f.remote.tailscale_funnel = true;
+        assert!(get(&f, "tailscale")
+            .summary
+            .ends_with("Public, through Funnel."));
+
+        f.remote.tunnel = "cloudflare".into();
+        f.remote.tunnel_state = "online".into();
+        f.remote.tunnel_error = None;
+        f.remote.tunnel_url = Some("https://a-b-c.trycloudflare.com".into());
+        let cf = get(&f, "cloudflare");
+        assert_eq!(cf.state, State::Working);
+        assert!(cf.summary.contains("trycloudflare.com"));
+        f.remote.tunnel_state = "missing".into();
+        assert!(get(&f, "cloudflare")
+            .fix
+            .unwrap()
+            .contains("Install cloudflared"));
     }
 
     #[test]

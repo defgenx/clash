@@ -417,14 +417,49 @@ pub const PROPS: &[Prop] = &[
     ),
     Prop::new(
         "remote.tunnel",
-        Kind::Enum(&["off", "ngrok", "ssh"]),
+        Kind::Enum(&["off", "ngrok", "ssh", "tailscale", "cloudflare"]),
         Val::Str("off"),
         "Reach this clash from anywhere, through a tunnel clash runs itself while the remote \
-         server is on. `ngrok` runs ngrok and pairs over its address (it wins over \
-         `remote.public_url`). `ssh` runs `ssh -R` to your own server (`remote.ssh_host`), \
-         where a reverse proxy serves `remote.public_url`. Either way the page is public on \
-         the internet, behind the pairing code and device tokens. `off` runs no tunnel. See \
+         server is on. `tailscale` runs `tailscale serve` (your tailnet only; with \
+         `remote.tailscale_funnel`, public). `cloudflare` runs cloudflared: a quick tunnel, \
+         or the named tunnel of `remote.cloudflare_token`, serving `remote.public_url`. \
+         `ngrok` runs ngrok and pairs over its address (it wins over `remote.public_url`). \
+         `ssh` runs `ssh -R` to your own server (`remote.ssh_host`), where a reverse proxy \
+         serves `remote.public_url`. All but Tailscale without Funnel put the page on the \
+         internet, behind the pairing code and device tokens. `off` runs no tunnel. See \
          docs/remote.md.",
+    ),
+    Prop::new(
+        "remote.tailscale_funnel",
+        Kind::Bool,
+        Val::Bool(false),
+        "With `remote.tunnel = \"tailscale\"`: Tailscale Funnel instead of Serve, which puts \
+         the page on the public internet at the machine's Tailscale address. Off keeps it \
+         to your tailnet.",
+    ),
+    Prop::new(
+        "remote.tailscale_path",
+        Kind::Str,
+        Val::Str(""),
+        "The tailscale CLI. Empty finds it on PATH, in /opt/homebrew/bin and /usr/local/bin, \
+         then inside /Applications/Tailscale.app.",
+    ),
+    Prop::new(
+        "remote.cloudflare_token",
+        Kind::Str,
+        Val::Str(""),
+        "With `remote.tunnel = \"cloudflare\"`: the token of a tunnel made in Cloudflare's \
+         dashboard (Zero Trust → Networks → Tunnels), handed to cloudflared as TUNNEL_TOKEN; \
+         its public hostname goes in `remote.public_url`. Empty runs a quick tunnel, at a new \
+         `*.trycloudflare.com` address every start. Stored in config.toml like the tracker \
+         tokens.",
+    ),
+    Prop::new(
+        "remote.cloudflare_path",
+        Kind::Str,
+        Val::Str(""),
+        "The cloudflared binary. Empty finds it on PATH, then in /opt/homebrew/bin and \
+         /usr/local/bin.",
     ),
     Prop::new(
         "remote.ngrok_domain",

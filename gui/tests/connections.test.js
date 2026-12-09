@@ -73,7 +73,7 @@ test("a guide shows until the row works, and its commands are marked", () => {
 test("every row the backend lists that can be off has setup steps", () => {
   // The ids are the Rust model's; a row with no guide would unfold empty.
   // The own-server row has its checklist instead.
-  for (const id of ["github", "jira", "linear", "slack", "discord", "jev", "remote", "ngrok", "claude-hooks", "mcp"]) {
+  for (const id of ["github", "jira", "linear", "slack", "discord", "jev", "remote", "tailscale", "cloudflare", "ngrok", "claude-hooks", "mcp"]) {
     assert.ok(RUST.includes(`"${id}"`), `${id} is a backend row`);
     assert.ok(C.connGuide(row(id, "off")).length > 0, `${id} has a guide`);
   }
@@ -261,7 +261,7 @@ test("the page has a card for every connection the backend lists", () => {
   // `status()` pushes rows by id; a row without a card would never show.
   const cards = [...HTML.matchAll(/data-conn="([a-z-]+)"/g)].map((m) => m[1]);
   assert.equal(new Set(cards).size, cards.length, "one card per connection");
-  for (const id of ["claude", "omp", "hermes", "github", "jira", "linear", "slack", "discord", "jev", "remote", "ngrok", "ssh", "claude-hooks", "omp-hooks", "hermes-plugin", "keeper-webhooks", "mcp"]) {
+  for (const id of ["claude", "omp", "hermes", "github", "jira", "linear", "slack", "discord", "jev", "remote", "tailscale", "cloudflare", "ngrok", "ssh", "claude-hooks", "omp-hooks", "hermes-plugin", "keeper-webhooks", "mcp"]) {
     assert.ok(cards.includes(id), `a card for ${id}`);
     // Agent rows take their ids from `harness::AGENTS`.
     if (!["claude", "omp", "hermes"].includes(id)) assert.ok(RUST.includes(`"${id}"`), `${id} is a backend row`);

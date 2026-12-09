@@ -48,6 +48,7 @@ pub mod text;
 pub mod time_words;
 pub mod trackers;
 pub mod tunnel;
+pub mod tunnel_services;
 pub mod waves;
 pub mod wild;
 pub mod workflow;

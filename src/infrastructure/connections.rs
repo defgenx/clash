@@ -20,7 +20,9 @@ use crate::application::harness;
 use crate::application::tunnel;
 use crate::domain::keeper::WakeOn;
 use crate::infrastructure::config::Config;
-use crate::infrastructure::{agent, hermes, hooks, jira, keepers, linear, ngrok, webhook};
+use crate::infrastructure::{
+    agent, cloudflared, hermes, hooks, jira, keepers, linear, ngrok, tailscale, webhook,
+};
 
 const GH_TIMEOUT: Duration = Duration::from_secs(10);
 /// `claude mcp list` connects to every server before it answers.
@@ -322,9 +324,19 @@ pub fn facts(cfg: &Config, live: &Live) -> Facts {
             tunnel_error: live.tunnel_error.clone(),
             ngrok_found: ngrok::find(&r.ngrok_path).is_some(),
             ngrok_authtoken: set(&r.ngrok_authtoken) || ngrok::authtoken_source().is_some(),
+            tailscale_found: tailscale::find(&r.tailscale_path).is_some(),
+            tailscale_funnel: r.tailscale_funnel,
+            cloudflared_found: cloudflared::find(&r.cloudflare_path).is_some(),
+            cloudflare_named: set(&r.cloudflare_token),
             ssh_host: r.ssh_host.trim().to_string(),
             ssh_domain: tunnel::domain_of_public_url(&r.public_url).unwrap_or_default(),
-            stamp: stamp(&[&r.ssh_host, &r.public_url, &r.ssh_remote_port.to_string()]),
+            stamp: stamp(&[
+                &r.ssh_host,
+                &r.public_url,
+                &r.ssh_remote_port.to_string(),
+                &r.tailscale_path,
+                &r.cloudflare_path,
+            ]),
         },
         hooks: HookFacts {
             claude_installed: hooks::hook_settings_path().is_file(),

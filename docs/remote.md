@@ -382,17 +382,23 @@ refused, since the QR code is on screen. The server checks no `Host` header,
 so it answers whatever name the tunnel forwards under; the bind can stay on
 `127.0.0.1`, with the tunnel the only way in.
 
-- **Tailscale (recommended).** `tailscale serve --bg 7878` puts the page at
-  `https://<mac>.<tailnet>.ts.net/` with a real certificate, for your tailnet
-  only — your devices, nobody else. Use that as the public address. The
-  phone needs the Tailscale app connected; *Tailscale Funnel* would make it
-  public, with the trade-offs below.
+clash runs four tunnels itself, one at a time (`remote.tunnel`), each set up
+under Settings → Connections → *Reach this clash*, where its card shows
+whether it works:
+
+- **Tailscale, run by clash (recommended)** — the page on your tailnet only,
+  or public through Funnel. See below.
+- **Cloudflare Tunnel, run by clash** — a free quick tunnel with no account,
+  or a named tunnel at your own hostname. See below.
 - **ngrok, run by clash** — see below.
 - **Your own server, over ssh, run by clash** — see below.
-- Any other public tunnel works the same way through **Public address**.
+- Any other tunnel or proxy works through **Public address**.
 
-Both tunnels clash runs are set up under Settings → Connections → *Reach
-this clash*, where each shows whether it works.
+The four share one lifecycle — start with the remote server, follow it to a
+new bind, restart on a settings change, stop with it or with clash's quit,
+never retry a failed start on its own (change a setting or press **Retry**)
+— behind one interface, `Provider` in `gui/src-tauri/src/tunnel/`, with one
+implementation per tool.
 
 A public address stays safe to pair over: a token comes only from the 6-digit
 code on this screen (two minutes, five tries, once), and every other call
@@ -403,6 +409,54 @@ Tailscale; keep `remote.control` off over a public tunnel unless you need it.
 
 A device keeps the address it paired with: pair over the public address to
 use it from anywhere (the same Mac can be paired twice, once per address).
+
+#### Tailscale
+
+With **Reach this clash through Tailscale** (`remote.tunnel = "tailscale"`),
+clash has Tailscale serve the page: `tailscale serve --bg` (or `tailscale
+funnel --bg` with **Public, through Funnel**, `remote.tailscale_funnel`, off
+by default and confirmed) forwarding `https://<mac>.<tailnet>.ts.net/` to the
+remote page, with a certificate Tailscale provides. Tailscale keeps serving it
+in the background; clash runs nothing long-lived, checks every 30 s that it
+still serves the page (a dropped tailnet reads as *reconnecting*, and the
+page is served again when it is back), and turns it off when the tunnel
+stops — only while it is still clash's page that is served.
+
+- **Serve is private.** Without Funnel only devices signed in to your
+  tailnet open the page, so it is not confirmed as public. The phone needs
+  the Tailscale app, signed in to the same account.
+- **Checks before serving.** Tailscale running and signed in, a MagicDNS name,
+  HTTPS certificates on, and for Funnel the tailnet's `funnel` attribute;
+  each missing one is said with the admin console page that fixes it
+  (**Open the admin page** on the card). When `tailscale serve` waits for a
+  feature the tailnet has not turned on, clash stops it and offers the link it
+  printed.
+- **Nothing of yours is replaced.** Another page already served at the
+  machine's HTTPS address refuses the start, naming it.
+- **The binary.** `tailscale` on `PATH`, else the Mac app's own CLI
+  (`/Applications/Tailscale.app/Contents/MacOS/Tailscale`); `remote.tailscale_path`
+  names another.
+
+#### Cloudflare Tunnel
+
+With **Reach this clash through Cloudflare Tunnel** (`remote.tunnel =
+"cloudflare"`, confirmed: the page is public), clash runs `cloudflared
+tunnel --no-autoupdate` with the remote server and supervises it like ngrok.
+
+- **A quick tunnel** (no token): no account, a `https://*.trycloudflare.com`
+  address read from cloudflared's log. It changes at every start, so the
+  status says when devices paired at the old one must pair again
+  (`~/.claude/clash/cloudflare-url` holds the last one).
+- **A named tunnel** (`remote.cloudflare_token`, write-only, handed to
+  cloudflared as `TUNNEL_TOKEN`, never on the command line; pasting the
+  dashboard's whole install command keeps only its token): its public
+  hostname, set in Cloudflare's dashboard to forward to
+  `http://127.0.0.1:<port>`, is the **Hostname** field (`remote.public_url`),
+  which goes in the QR code. The address is the same at every start.
+- **Status.** *Online* once cloudflared registers a connection to Cloudflare's
+  edge; its error lines read as *reconnecting* (it retries on its own); an
+  exit says its last error. The pid is kept in `~/.claude/clash/cloudflared.pid`
+  so a crashed clash's cloudflared is stopped at the next start.
 
 #### ngrok
 
@@ -758,13 +812,23 @@ the GUI's own refresh.
 - `src/application/remote_workflow.rs`: the workflow ops a device may send
   (`parse_op`), what each does at each stage (`plan`, `device_passes`), and
   the documents it may read (`DEVICE_DOCS`).
-- `src/application/tunnel.rs`: both tunnels' pure halves — for ssh, the
+- `src/application/tunnel_services.rs`: Tailscale's and Cloudflare's pure
+  halves — `tailscale status`/`serve status` parsing, the blockers and their
+  admin pages, the conflict check, cloudflared's arguments, token and log
+  lines. `infrastructure::{tailscale, cloudflared}` run them;
+  `infrastructure::tunnel_proc` is the process supervision cloudflared and
+  ngrok share.
+- `gui/src-tauri/src/tunnel/`: the lifecycle (`mod.rs`: the `Provider`,
+  `Launch` and `Handle` interfaces, generations, status) and one provider per
+  file (`tailscale.rs`, `cloudflare.rs`, `ngrok.rs`, `ssh.rs` with the own
+  server's commands). `gui/dist/tunnels.js` is the frontend's counterpart:
+  one descriptor per tunnel, painted by one renderer.
+- `src/application/tunnel.rs`: ngrok's and ssh's pure halves — for ssh, the
   arguments (`ssh_args`), why it ended and whether to retry
   (`classify_ssh_exit`, `ssh_backoff_secs`), the DNS verdict, the checklist
   (`ssh_setup_steps`) and the server's files and script
   (`server_caddyfile`, `server_setup_script`). `infrastructure::ssh_tunnel`
-  runs and supervises ssh; `gui/src-tauri/src/tunnel.rs` follows the server
-  and holds the commands.
+  runs and supervises ssh.
 - `src/application/pair_guard.rs`: the wrong-code lockout (`record_failure`,
   `refusal`, `unlock`, `ban`, `caller_ip`, `parse_arp_mac`).
 - `gui/dist/remote-wf.js`: the phone's workflow screens, pure (the list, the

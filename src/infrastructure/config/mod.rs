@@ -246,8 +246,14 @@ pub struct Remote {
     pub max_devices: u32,
     /// Where devices reach this clash through a tunnel or proxy; empty: the bind.
     pub public_url: String,
-    /// `off` | `ngrok` | `ssh`: a tunnel clash runs itself while the server is on.
+    /// `off` | `ngrok` | `ssh` | `tailscale` | `cloudflare`: a tunnel clash runs
+    /// itself while the server is on.
     pub tunnel: String,
+    pub tailscale_funnel: bool,
+    pub tailscale_path: String,
+    /// A named Cloudflare tunnel's token; empty: a quick tunnel.
+    pub cloudflare_token: String,
+    pub cloudflare_path: String,
     /// The server the ssh tunnel connects to (a destination or an ssh alias).
     pub ssh_host: String,
     pub ssh_remote_port: u16,
@@ -271,6 +277,10 @@ impl Default for Remote {
             max_devices: default_int("remote.max_devices") as u32,
             public_url: default_str("remote.public_url"),
             tunnel: default_str("remote.tunnel"),
+            tailscale_funnel: default_bool("remote.tailscale_funnel"),
+            tailscale_path: default_str("remote.tailscale_path"),
+            cloudflare_token: default_str("remote.cloudflare_token"),
+            cloudflare_path: default_str("remote.cloudflare_path"),
             ssh_host: default_str("remote.ssh_host"),
             ssh_remote_port: default_int("remote.ssh_remote_port") as u16,
             ssh_setup: default_str("remote.ssh_setup"),

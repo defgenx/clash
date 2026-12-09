@@ -28924,69 +28924,76 @@ function renderRemoteInfo(info) {
     choices.appendChild(b);
   }
 }
-/// The ngrok tunnel clash runs (`remote.tunnel`): what was found, what it
-/// is doing, and the fields that only matter while it is on.
-function remoteTunnelLine(info) {
-  const t = info.tunnel || {};
-  const st = t.status || {};
-  if (t.mode !== "ngrok") return "";
-  if (!info.enabled) return "Starts with the remote page — turn on “Serve the remote page” above.";
-  switch (st.state) {
-    case "missing":
-      return t.pathSetting ? `No ngrok at ${t.pathSetting}.` : "ngrok is not installed: brew install ngrok, then Retry.";
-    case "starting":
-      return "Starting ngrok…";
-    case "online":
-      return `Online at ${st.url} — the QR code and address use it.${st.previous ? ` A new address: it was ${st.previous}, so devices paired there must pair again — set a static domain to keep one.` : ""}`;
-    case "reconnecting":
-      return `ngrok lost its connection and is retrying: ${st.error || "no answer"}.`;
-    case "error":
-      return `ngrok stopped: ${st.error || "it exited"}.`;
-    default:
-      return info.listening ? "Off." : "Waiting for the remote page to serve.";
-  }
-}
+/// The tunnel cards (`[data-tunnel]`, one per `TUNNELS` descriptor in
+/// tunnels.js): every card is painted by this one function.
+let lastRemoteInfo = null;
 function renderRemoteTunnel(info) {
-  const t = info.tunnel || {};
-  const on = t.mode === "ngrok";
-  $("set-remote-tunnel").checked = on;
-  // What ngrok brings by itself; the fields below only override it.
-  const found = [];
-  if (t.found) found.push(`ngrok ${t.version ? t.version + " " : ""}found at ${t.found}`);
-  if (t.found && t.authtokenSource) found.push(`authtoken from ${t.authtokenSource}`);
-  if (t.found && t.lastUrl) found.push(`its address ${t.lastUrl}`);
-  $("remote-ngrok-found").textContent = t.found
-    ? `${found.join(" · ")}.${t.authtokenSource || t.authtokenSet ? "" : " No authtoken yet: run ngrok config add-authtoken once, or paste one below."}`
-    : "ngrok is not installed (brew install ngrok, or name the binary below). Then sign up at ngrok.com and run ngrok config add-authtoken once.";
-  $("remote-tunnel-fields").classList.toggle("setting-inactive", !on);
-  if (document.activeElement !== $("set-remote-ngrok-domain")) $("set-remote-ngrok-domain").value = t.domain || "";
-  $("set-remote-ngrok-domain").placeholder = t.lastUrl ? t.lastUrl.replace(/^https:\/\//, "") + " (ngrok's default)" : "ngrok's default for your account";
-  if (document.activeElement !== $("set-remote-ngrok-path")) $("set-remote-ngrok-path").value = t.pathSetting || "";
-  $("set-remote-ngrok-path").placeholder = t.found && !t.pathSetting ? t.found : "found on PATH";
-  $("set-remote-ngrok-authtoken").placeholder = t.authtokenSet
-    ? "•••••• (stored — overrides ngrok's)"
-    : t.authtokenSource
-      ? `from ${t.authtokenSource}`
-      : "none found";
-  $("remote-tunnel-status").textContent = remoteTunnelLine(info);
-  const state = (t.status || {}).state;
-  $("remote-tunnel-retry").hidden = !(on && info.listening && (state === "error" || state === "missing"));
+  lastRemoteInfo = info;
+  for (const card of document.querySelectorAll("[data-tunnel]")) {
+    const v = tunnelCard(info, card.dataset.tunnel);
+    card.querySelector(".tunnel-on").checked = v.on;
+    card.querySelector(".tunnel-found").textContent = v.found;
+    card.querySelector(".tunnel-status").textContent = v.status;
+    card.querySelector(".remote-tunnel-state").classList.toggle("hidden", !v.status);
+    card.querySelector(".tunnel-retry").hidden = !v.retry;
+    const link = card.querySelector(".tunnel-link");
+    link.hidden = !v.link;
+    link.title = v.link || "";
+    card.querySelector(".tunnel-fields").classList.toggle("setting-inactive", !v.on);
+    for (const input of card.querySelectorAll("[data-patch]")) {
+      const f = v.fields[input.dataset.patch] || {};
+      if (input.type === "checkbox") input.checked = !!f.checked;
+      else if (document.activeElement !== input) input.value = f.value || "";
+      if (f.placeholder !== undefined) input.placeholder = f.placeholder;
+      input.disabled = !!f.disabled;
+    }
+  }
   // A tunnel clash runs owns the public address while it is on.
-  const ssh = t.mode === "ssh";
-  $("set-remote-public-url").disabled = on || ssh;
-  $("set-remote-public-url").closest(".setting-row").classList.toggle("setting-inactive", on || ssh);
-  $("remote-public-note").textContent = on
-    ? "Not used while ngrok runs: its address goes in the QR code."
-    : ssh
-      ? "Set by “Your own server” below: its domain."
-      : "For a tunnel or proxy you run yourself (tailscale serve, a reverse proxy) in front of the remote page. Empty: the address it listens on.";
-  $("remote-reach-status").textContent = on
-    ? `ngrok: ${remoteTunnelLine(info)}`
-    : ssh
-      ? `Your own server: ${state === "online" ? `connected at ${(t.status || {}).url}` : (t.status || {}).error || state || "off"}.`
-      : info.publicUrl
-        ? `Public address: ${info.publicUrl}`
-        : "No tunnel: the page is reachable on the address it listens on only.";
+  const reach = tunnelReach(info);
+  $("set-remote-public-url").disabled = reach.publicTaken;
+  $("set-remote-public-url").closest(".setting-row").classList.toggle("setting-inactive", reach.publicTaken);
+  $("remote-public-note").textContent = reach.publicNote;
+  $("remote-reach-status").textContent = reach.line;
+}
+/// Every tunnel card's controls, bound once.
+for (const card of document.querySelectorAll("[data-tunnel]")) {
+  const id = card.dataset.tunnel;
+  const on = card.querySelector(".tunnel-on");
+  on.addEventListener("change", async () => {
+    const question = on.checked && tunnelConfirm(lastRemoteInfo, id);
+    if (question && !(await uiConfirm(question, `Use ${tunnelOf(id).name}`))) {
+      on.checked = false;
+      return;
+    }
+    setRemote({ tunnel: on.checked ? id : "off" });
+  });
+  card.querySelector(".tunnel-retry").onclick = async () => {
+    try {
+      await invoke("retry_remote_tunnel");
+    } catch (e) {
+      uiAlert(`Remote: ${e}`);
+    }
+  };
+  card.querySelector(".tunnel-link").onclick = (e) => openLink(e.currentTarget.title);
+  for (const input of card.querySelectorAll("[data-patch]")) {
+    const key = input.dataset.patch;
+    input.addEventListener("change", async () => {
+      if (input.type === "checkbox") {
+        // Turning a running tunnel public asks first, like turning it on.
+        const mode = ((lastRemoteInfo || {}).tunnel || {}).mode;
+        const question = input.checked && mode === id && tunnelConfirm(lastRemoteInfo, id, { [key]: true });
+        if (question && !(await uiConfirm(question, "Make it public"))) {
+          input.checked = false;
+          return;
+        }
+        return setRemote({ [key]: input.checked });
+      }
+      const value = input.value;
+      // Write-only: the backend says whether one is stored, never what it is.
+      if (input.hasAttribute("data-secret")) input.value = "";
+      setRemote({ [key]: value });
+    });
+  }
 }
 async function setRemote(patch) {
   try {
@@ -28999,37 +29006,7 @@ async function setRemote(patch) {
 $("set-remote-enabled").addEventListener("change", () => setRemote({ enabled: $("set-remote-enabled").checked }));
 $("set-remote-bind").addEventListener("change", () => setRemote({ bind: $("set-remote-bind").value }));
 $("set-remote-public-url").addEventListener("change", () => setRemote({ publicUrl: $("set-remote-public-url").value }));
-$("set-remote-tunnel").addEventListener("change", async () => {
-  const on = $("set-remote-tunnel").checked;
-  if (
-    on &&
-    !(await uiConfirm(
-      "Reach this clash from anywhere through ngrok? The page goes on the public internet: whoever finds its address can try a pairing code while you show one here, and a paired device's token works from anywhere — unlink a device as soon as you lose it.",
-      "Use ngrok"
-    ))
-  ) {
-    $("set-remote-tunnel").checked = false;
-    return;
-  }
-  setRemote({ tunnel: on ? "ngrok" : "off" });
-});
-$("set-remote-ngrok-domain").addEventListener("change", () => setRemote({ ngrokDomain: $("set-remote-ngrok-domain").value }));
-$("set-remote-ngrok-path").addEventListener("change", () => setRemote({ ngrokPath: $("set-remote-ngrok-path").value }));
-// Write-only: the backend says whether one is stored, never what it is.
-$("set-remote-ngrok-authtoken").addEventListener("change", async () => {
-  const el = $("set-remote-ngrok-authtoken");
-  const value = el.value;
-  el.value = "";
-  await setRemote({ ngrokAuthtoken: value });
-});
-$("remote-tunnel-retry").onclick = async () => {
-  try {
-    await invoke("retry_remote_tunnel");
-  } catch (e) {
-    uiAlert(`Remote: ${e}`);
-  }
-};
-// ngrok's state changes on its own (online, dropped, refused).
+// A tunnel's state changes on its own (online, dropped, refused).
 listen("remote-tunnel", () => {
   invoke("get_remote_info").then(renderRemoteInfo, () => {});
   // The own-server tunnel came up or dropped: its checklist follows, and a
@@ -29999,6 +29976,8 @@ const PATH_SETTINGS = [
   { id: "set-claude-bin", kind: "file", title: "Choose the claude executable" },
   { id: "set-omp-bin", kind: "file", title: "Choose the omp executable" },
   { id: "set-remote-ngrok-path", kind: "file", title: "Choose the ngrok executable" },
+  { id: "set-remote-tailscale-path", kind: "file", title: "Choose the tailscale executable" },
+  { id: "set-remote-cloudflare-path", kind: "file", title: "Choose the cloudflared executable" },
   { id: "set-hermes-bin", kind: "file", title: "Choose the hermes executable" },
 ];
 for (const { id, kind, title } of PATH_SETTINGS) {

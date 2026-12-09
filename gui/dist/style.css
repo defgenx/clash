@@ -4206,6 +4206,8 @@ mark.settings-mark {
   cursor: pointer;
   transition: background 0.12s, border-color 0.12s, color 0.12s, box-shadow 0.12s;
 }
+/* Its display would otherwise win over the hidden attribute. */
+.act-btn[hidden] { display: none; }
 .act-btn:hover:not(:disabled) { background: var(--bg-hover); border-color: color-mix(in srgb, var(--fg-dim) 60%, var(--border)); }
 .act-btn:active:not(:disabled) { background: var(--bg-active); }
 .act-btn:focus-visible { outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 25%, transparent); }
@@ -8012,7 +8014,8 @@ button.team-swatch.on { box-shadow: 0 0 0 2px var(--team-c); }
 .conn-adv-toggle[aria-expanded="true"] svg { transform: rotate(90deg); }
 .conn-advanced:not(.open) { display: none; }
 #settings-pane.searching .conn-advanced { display: flex; }
-#settings-pane .conn-advanced > .setting-row { padding-left: 42px; }
+#settings-pane .conn-advanced > .setting-row,
+#settings-pane .conn-advanced > .setting-check { padding-left: 42px; }
 .conn-chips { display: flex; flex-wrap: wrap; gap: 6px; padding: 10px 14px 12px 28px; }
 .conn-chips:empty { display: none; }
 .conn-chip {

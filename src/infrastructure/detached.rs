@@ -66,6 +66,8 @@ mod tests {
             "src/infrastructure/ngrok.rs",
             "src/infrastructure/connections.rs",
             "src/infrastructure/ssh_tunnel.rs",
+            "src/infrastructure/tunnel_proc.rs",
+            "src/infrastructure/tailscale.rs",
         ];
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
         let mut offenders = Vec::new();
