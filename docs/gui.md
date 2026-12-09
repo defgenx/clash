@@ -708,6 +708,13 @@ Inspector), the Files panel's *Show changes*, a file history's commits and a
 blamed line's commit. It fills its tab: a toolbar over a file list and the
 files.
 
+A folder with nothing to compare is told like an empty diff, never as git's
+error: outside a git repository (*Not a git repository*), in a repository with
+no commit yet, or a folder that no longer exists. `diff_dir` answers those
+with a `not-a-repo:` / `no-commits:` / `missing-dir:` prefix before running
+git, and the viewer keeps only *Refresh* in its toolbar (`DiffView.diffProblem`
+in `gui/dist/diff-view.js`).
+
 - **Compare with…** (the button at the left of the toolbar) picks what the
   working tree is compared with, searchable and keyboard-driven:
   - *Local changes*: uncommitted changes (working tree ↔ HEAD, the default),

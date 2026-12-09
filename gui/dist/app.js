@@ -4723,6 +4723,8 @@ function syncDiffToolbar(v) {
   const el = v.el;
   el.classList.toggle("dv-wrap", diffPrefs.wrap);
   el.classList.toggle("dv-no-nav", !diffPrefs.nav || v.embedded);
+  // Outside git there is nothing to compare: only Refresh stays.
+  el.classList.toggle("dv-no-repo", !!v.error && DiffView.diffProblem(v.error).kind !== "error");
   const cmp = el.querySelector(".dv-compare");
   cmp.innerHTML = `${svgIcon("git-branch", 12)}<span>${escapeHtml(DiffView.targetLabel(v.spec.target, v.spec.rev))}</span>${svgIcon("chevron", 10)}`;
   cmp.classList.toggle("hidden", v.embedded);
@@ -4833,7 +4835,8 @@ function renderDiffFiles(v) {
   const scroll = box.scrollTop;
   box.innerHTML = "";
   if (v.error) {
-    box.innerHTML = `<p class="hint dv-pad">${escapeHtml(v.error)}</p>`;
+    const p = DiffView.diffProblem(v.error);
+    box.innerHTML = `<div class="dv-empty${p.kind === "error" ? " dv-failed" : ""}">${svgIcon(p.icon, 28)}<p>${escapeHtml(p.title)}</p><p class="dim">${escapeHtml(p.detail)}</p></div>`;
     return;
   }
   if (!v.files.length) {

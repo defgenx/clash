@@ -187,3 +187,23 @@ test("a diff line maps to the line of the current file it stands for", () => {
   assert.equal(D.editLineFor(tail, 1), 5, "a deletion at the end goes after the last line");
   assert.equal(D.editLineFor([{ kind: "del", oldNo: 1, newNo: null }], 0), 1);
 });
+
+test("a folder with nothing to compare reads as an empty state, not a git error", () => {
+  const out = D.diffProblem("not-a-repo: /Users/me/notes");
+  assert.equal(out.kind, "not-a-repo");
+  assert.equal(out.title, "Not a git repository");
+  assert.match(out.detail, /\/Users\/me\/notes is not tracked by git/);
+  assert.equal(D.diffProblem("no-commits: /w/new").kind, "no-commits");
+  assert.equal(D.diffProblem("missing-dir: /gone").title, "Folder not found");
+  const other = D.diffProblem("fatal: bad revision 'main'");
+  assert.equal(other.kind, "error");
+  assert.equal(other.detail, "bad revision 'main'");
+});
+
+test("the diff command answers a missing folder, a non-repository and an empty repository before running git", () => {
+  const main = fs.readFileSync(path.join(__dirname, "../src-tauri/src/main.rs"), "utf8");
+  const body = main.slice(main.indexOf("async fn diff_dir("), main.indexOf("git_diff_target(", main.indexOf("async fn diff_dir(")));
+  for (const prefix of ["missing-dir:", "not-a-repo:", "no-commits:"]) assert.ok(body.includes(prefix), prefix);
+  const src = D.diffProblem.toString();
+  for (const prefix of ["missing-dir", "not-a-repo", "no-commits"]) assert.ok(src.includes(prefix), prefix);
+});

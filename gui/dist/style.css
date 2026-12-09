@@ -5180,6 +5180,10 @@ body.panels-single #details-head .panel-switch { margin-right: auto; }
 .dv-empty { display: grid; place-items: center; gap: 4px; padding: 80px 20px; color: var(--fg-dim); text-align: center; }
 .dv-empty p { margin: 0; }
 .dv-empty p:first-of-type { color: var(--fg); font-weight: 600; }
+.dv-empty p.dim { max-width: 46ch; line-height: 1.5; }
+.dv-empty.dv-failed > svg { color: var(--red); }
+.dv-no-repo .dv-toolbar > :not([data-act="reload"]):not(.spacer) { display: none; }
+.dv-no-repo .dv-nav { display: none; }
 .dv-file { border: 1px solid var(--border); border-radius: 8px; margin-bottom: 12px; background: var(--bg); }
 .dv-file.hidden { display: none; }
 .dv-file-head {

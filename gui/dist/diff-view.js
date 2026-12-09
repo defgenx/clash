@@ -204,6 +204,25 @@
     }
   }
 
+  /// A `diff_dir` refusal as the viewer's empty state: a folder outside git,
+  /// a repository with no commit yet, or a folder gone are not failures, so
+  /// they read like "No changes". Anything else is git's own message.
+  function diffProblem(error) {
+    const text = String(error || "");
+    const m = text.match(/^(not-a-repo|no-commits|missing-dir): ?(.*)$/s);
+    const dir = m ? m[2].trim() : "";
+    switch (m && m[1]) {
+      case "not-a-repo":
+        return { kind: "not-a-repo", icon: "folder", title: "Not a git repository", detail: `${dir || "This folder"} is not tracked by git, so there are no changes to show.` };
+      case "no-commits":
+        return { kind: "no-commits", icon: "git-commit", title: "No commit yet", detail: "This repository has no commit to compare with. Changes show here after the first one." };
+      case "missing-dir":
+        return { kind: "missing-dir", icon: "folder", title: "Folder not found", detail: `${dir || "The folder"} no longer exists.` };
+      default:
+        return { kind: "error", icon: "alert", title: "Couldn't read the changes", detail: text.replace(/^(warning|error|fatal): /i, "") };
+    }
+  }
+
   /// The "Compare with…" picker's groups: local changes, the branch point of
   /// a branch, a branch or tag tip, and a recent commit. The default branch
   /// leads each branch group (it is what "compare with" usually means).
@@ -356,6 +375,7 @@
     navRows,
     matchesQuery,
     targetLabel,
+    diffProblem,
     compareChoices,
     relTime,
     blameRows,

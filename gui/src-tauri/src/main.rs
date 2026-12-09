@@ -1386,6 +1386,17 @@ struct DirDiff {
 async fn diff_dir(dir: String, opts: DiffRequest) -> Result<DirDiff, String> {
     use clash::infrastructure::git::{self, DiffOptions, DiffTarget};
     let path = std::path::Path::new(&dir);
+    // A folder with nothing to compare is an answer, not a git error: the
+    // viewer shows these prefixes as its empty state (`DiffView.diffProblem`).
+    if !path.is_dir() {
+        return Err(format!("missing-dir: {dir}"));
+    }
+    if !git::is_repository(path).await {
+        return Err(format!("not-a-repo: {dir}"));
+    }
+    if opts.target != "commit" && git::head_sha(path).await.is_none() {
+        return Err(format!("no-commits: {dir}"));
+    }
     let rev = || {
         opts.rev
             .clone()
