@@ -56,10 +56,6 @@ async fn live_prompt(
 /// (`queued`), or queued after starting a stashed session (`started`).
 /// `when` is `auto` or `now`. A refusal's text leads with a machine prefix:
 /// `empty:`, `too-long:`, `prompting:`, `busy:`, `foreign:`, `queue-full:`.
-///
-/// The control connection is held from the read of the queue to the write, so
-/// the refresh's own delivery (`list_sessions`) cannot slip a queued message
-/// past one sent meanwhile.
 #[tauri::command]
 pub(crate) async fn conversation_send(
     state: State<'_, GuiState>,
@@ -68,12 +64,26 @@ pub(crate) async fn conversation_send(
     when: String,
 ) -> Result<Sent, String> {
     let when = input::When::parse(&when).ok_or_else(|| format!("unknown when: {when}"))?;
-    let text = input::prepare(&text).map_err(|r| r.message())?;
+    send(&state, &session_id, &text, when).await
+}
+
+/// What `conversation_send` does, for the phone's route as well.
+///
+/// The control connection is held from the read of the queue to the write, so
+/// the refresh's own delivery (`list_sessions`) cannot slip a queued message
+/// past one sent meanwhile.
+pub(crate) async fn send(
+    state: &GuiState,
+    session_id: &str,
+    text: &str,
+    when: input::When,
+) -> Result<Sent, String> {
+    let text = input::prepare(text).map_err(|r| r.message())?;
     let mut control = state.control.lock().await;
-    let (session, earlier, queued) = listed(&state, &session_id)?;
+    let (session, earlier, queued) = listed(state, session_id)?;
     let mut plan = input::decide(&session, earlier, queued, when).map_err(|r| r.message())?;
     if plan.writes() {
-        let shown = live_prompt(&session_id, session.agent).await?;
+        let shown = live_prompt(session_id, session.agent).await?;
         plan = input::confirm_screen(plan, when, shown.is_some()).map_err(|r| r.message())?;
     }
     if plan.enqueues() {
@@ -88,9 +98,9 @@ pub(crate) async fn conversation_send(
             }
             .ok_or_else(|| Refusal::Busy.message())?;
             crate::write_input(
-                &state,
+                state,
                 &mut control,
-                &session_id,
+                session_id,
                 &prompt_queue::pty_paste(&body),
             )
             .await?;
@@ -99,14 +109,14 @@ pub(crate) async fn conversation_send(
         Plan::Queue | Plan::Start => {
             if plan == Plan::Start {
                 drop(control);
-                crate::start_in_daemon(&state, &session_id, 120, 40).await?;
+                crate::start_in_daemon(state, session_id, 120, 40).await?;
             }
             let mut q = state.prompt_queue.lock().unwrap();
-            q.enqueue(&session_id, &text).map_err(|e| match e {
+            q.enqueue(session_id, &text).map_err(|e| match e {
                 EnqueueError::Full => Refusal::QueueFull.message(),
                 EnqueueError::Empty => Refusal::Empty.message(),
             })?;
-            q.count(&session_id)
+            q.count(session_id)
         }
     };
     Ok(Sent {
@@ -130,7 +140,15 @@ pub(crate) async fn conversation_screen(
     state: State<'_, GuiState>,
     session_id: String,
 ) -> Result<ConversationScreen, String> {
-    let (session, _, _) = listed(&state, &session_id)?;
+    screen(&state, session_id).await
+}
+
+/// What `conversation_screen` does, for the phone's route as well.
+pub(crate) async fn screen(
+    state: &GuiState,
+    session_id: String,
+) -> Result<ConversationScreen, String> {
+    let (session, _, _) = listed(state, &session_id)?;
     input::on_pty(&session).map_err(|r| r.message())?;
     let (lines, _, hash) = crate::watch_screen(session_id, None, 0).await?;
     Ok(ConversationScreen {
@@ -153,12 +171,22 @@ pub(crate) async fn conversation_key(
     key: String,
     shown: Option<ScreenPrompt>,
 ) -> Result<(), String> {
-    let bytes = key_bytes(&key).ok_or_else(|| format!("unknown key: {key}"))?;
+    press(&state, &session_id, &key, shown.as_ref()).await
+}
+
+/// What `conversation_key` does, for the phone's route as well.
+pub(crate) async fn press(
+    state: &GuiState,
+    session_id: &str,
+    key: &str,
+    shown: Option<&ScreenPrompt>,
+) -> Result<(), String> {
+    let bytes = key_bytes(key).ok_or_else(|| format!("unknown key: {key}"))?;
     let mut control = state.control.lock().await;
-    let (session, _, _) = listed(&state, &session_id)?;
+    let (session, _, _) = listed(state, session_id)?;
     input::on_pty(&session).map_err(|r| r.message())?;
-    let live = if input::reads_screen(&session, &key) {
-        live_prompt(&session_id, session.agent).await?
+    let live = if input::reads_screen(&session, key) {
+        live_prompt(session_id, session.agent).await?
     } else {
         None
     };
@@ -167,13 +195,16 @@ pub(crate) async fn conversation_key(
         .last_stops
         .lock()
         .unwrap()
-        .get(&session_id)
+        .get(session_id)
         .map(|at| now.saturating_sub(*at));
-    input::key_plan(&session, &key, live.as_ref(), shown.as_ref(), since_stop)
-        .map_err(|r| r.message())?;
-    crate::write_input(&state, &mut control, &session_id, bytes).await?;
-    if !input::reads_screen(&session, &key) {
-        state.last_stops.lock().unwrap().insert(session_id, now);
+    input::key_plan(&session, key, live.as_ref(), shown, since_stop).map_err(|r| r.message())?;
+    crate::write_input(state, &mut control, session_id, bytes).await?;
+    if !input::reads_screen(&session, key) {
+        state
+            .last_stops
+            .lock()
+            .unwrap()
+            .insert(session_id.to_string(), now);
     }
     Ok(())
 }
@@ -207,6 +238,14 @@ pub(crate) fn caps_of(state: &GuiState, session_id: &str) -> Option<SessionCaps>
 /// the blocking pool.
 #[tauri::command]
 pub(crate) async fn conversation_commands(
+    app: AppHandle,
+    session_id: String,
+) -> Result<Vec<SlashCommand>, String> {
+    commands(app, session_id).await
+}
+
+/// What `conversation_commands` does, for the phone's route as well.
+pub(crate) async fn commands(
     app: AppHandle,
     session_id: String,
 ) -> Result<Vec<SlashCommand>, String> {
@@ -253,10 +292,10 @@ mod tests {
     #[test]
     fn the_send_and_the_drain_read_the_queue_under_the_control_lock() {
         let me = include_str!("conversation.rs");
-        let send = &me[me.find("async fn conversation_send").unwrap()..];
+        let send = &me[me.find("pub(crate) async fn send(").unwrap()..];
         assert!(
-            send.find("control.lock()").unwrap() < send.find("listed(&state").unwrap(),
-            "conversation_send reads the queue before it holds the control connection"
+            send.find("control.lock()").unwrap() < send.find("listed(state").unwrap(),
+            "send reads the queue before it holds the control connection"
         );
         let main = include_str!("main.rs");
         let drain =
@@ -272,7 +311,7 @@ mod tests {
     #[test]
     fn a_write_follows_a_fresh_screen_read() {
         let me = include_str!("conversation.rs");
-        for command in ["async fn conversation_send", "async fn conversation_key"] {
+        for command in ["pub(crate) async fn send(", "pub(crate) async fn press("] {
             let body = &me[me.find(command).unwrap()..];
             let body = &body[..body.find("write_input(").unwrap()];
             assert!(body.contains("live_prompt("), "{command}");
