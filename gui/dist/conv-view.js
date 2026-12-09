@@ -44,6 +44,7 @@
         unfolded: new Set(),
         follow: true,
         cardEls: new Map(),
+        panelEls: new Map(),
         loading: false,
         stopped: false,
         timer: null,
@@ -373,7 +374,6 @@
 
       const was = ctl.main.scrollTop;
       const keys = new Set();
-      const cards = [];
       const fresh = new Set(newKeys(ctl.seen, views.map((v) => v.key)));
       ctl.seen = new Set(views.map((v) => v.key));
       for (const v of views) {
@@ -382,20 +382,30 @@
         const had = ctl.cardEls.get(v.key);
         if (had && had.sig === sig) {
           had.view = v;
-          cards.push(had.el);
           continue;
         }
         const el = convTurnEl(ctl, v);
         if (fresh.has(v.key)) convEnter(el);
         ctl.cardEls.set(v.key, { sig, el, view: v });
-        cards.push(el);
       }
       for (const k of [...ctl.cardEls.keys()]) if (!keys.has(k)) ctl.cardEls.delete(k);
-      if (!views.length) {
+      // Command panels sit in the thread where they were asked for.
+      const panels = ctl.mem ? (ctl.mem.panels = panelsSettle(ctl.mem.panels, data.turns)) : [];
+      const thread = weavePanels(views.map((v) => v.key), panels).map((e) => {
+        if (e.key) return ctl.cardEls.get(e.key).el;
+        const sig = JSON.stringify(e.panel);
+        const had = ctl.panelEls.get(e.panel.id);
+        if (had && had.sig === sig) return had.el;
+        const el = convPanelEl(ctl, e.panel);
+        ctl.panelEls.set(e.panel.id, { sig, el });
+        return el;
+      });
+      for (const k of [...ctl.panelEls.keys()]) if (!panels.some((p) => p.id === k)) ctl.panelEls.delete(k);
+      if (!thread.length) {
         const welcome = ctl.mem && showWelcome({ turns: 0, pending: ctl.mem.pending.length, mode: ctl.mode });
         ctl.turns.replaceChildren(welcome ? convHero(ctl) : keeperEl("p", "hint conv-empty", ctl.src.agentId ? "This subagent has no turn yet." : "No conversation yet: it appears once the session gets its first message."));
       } else {
-        ctl.turns.replaceChildren(...cards);
+        ctl.turns.replaceChildren(...thread);
       }
       ctl.views = views;
       if (ctl.mem) {
@@ -716,7 +726,7 @@
     /// awaiting the transcript.
     function convMemory(sid) {
       const all = memory();
-      if (!all.has(sid)) all.set(sid, { draft: "", attachments: [], history: { items: [], index: -1, stash: "" }, pending: [] });
+      if (!all.has(sid)) all.set(sid, { draft: "", attachments: [], history: { items: [], index: -1, stash: "" }, pending: [], panels: [] });
       return all.get(sid);
     }
 
@@ -1051,6 +1061,9 @@
       ctl.sending = true;
       convComposerSync(ctl);
       try {
+        // A built-in draws its answer on the terminal: read the screen first,
+        // to tell afterwards what the command added.
+        const before = builtinCommand(text, ctl.cmds && ctl.cmds.list) ? await convScreenLines(ctl) : null;
         const r = await invoke("conversation_send", { sessionId: sid, text, when });
         ctl.sentAt = Date.now();
         // ↑ recalls the words, not the paths of files that are no longer attached.
@@ -1063,6 +1076,7 @@
         ctl.seenSends = ctl.mem.sends;
         // `started` enqueued the text too: the queue shows it, not a second bubble.
         if (r && (r.outcome === "queued" || r.outcome === "started")) await refreshQueuedPrompts({ repaint: false });
+        else if (before && r && r.outcome === "sent") convPanelOpen(ctl, text, before);
         else ctl.mem.pending = pendingAdd(ctl.mem.pending, text, Date.now(), files.length ? typed : null);
         ctl.follow = true;
         convSyncFollow(ctl);
@@ -1084,6 +1098,83 @@
     /// every `get_session_turns` reply carries): the only place the composer asks
     /// which agent it talks to. Until reported, Stop, the mode key and Interject
     /// stay away.
+    // ── What a command drew on the terminal ─────────────────────────
+
+    /// The session's screen as text; null when it cannot be read.
+    async function convScreenLines(ctl) {
+      try {
+        const screen = await invoke("conversation_screen", { sessionId: ctl.src.sessionId });
+        return screen && Array.isArray(screen.lines) ? screen.lines : null;
+      } catch (e) {
+        return null;
+      }
+    }
+
+    /// A card for the command just sent, after the last turn, and a watch on
+    /// the screen that fills it.
+    function convPanelOpen(ctl, text, before) {
+      const last = ctl.views && ctl.views.length ? ctl.views[ctl.views.length - 1].key : "";
+      const { panel, list } = panelAdd(ctl.mem.panels, text, last);
+      ctl.mem.panels = list;
+      if (ctl.data) convPaint(ctl);
+      convPanelWatch(ctl, panel.id, before);
+    }
+
+    /// Follow the screen while the panel is the latest one: often at first,
+    /// then slowly. What it showed stays when the terminal moves on.
+    async function convPanelWatch(ctl, id, before) {
+      const started = Date.now();
+      const panel = () => (ctl.mem.panels || []).find((p) => p.id === id);
+      const set = (patch) => {
+        ctl.mem.panels = (ctl.mem.panels || []).map((p) => (p.id === id ? { ...p, ...patch } : p));
+        if (ctl.data && !ctl.stopped) convPaint(ctl);
+      };
+      for (;;) {
+        const p = panel();
+        const age = Date.now() - started;
+        if (!p || !p.live || ctl.stopped || age > PANEL_WATCH_MS) break;
+        await new Promise((done) => setTimeout(done, age < PANEL_SETTLE_MS ? 500 : 2000));
+        const now = await convScreenLines(ctl);
+        const cur = panel();
+        if (!now || !cur || !cur.live) continue;
+        const lines = panelLines(before, now);
+        // Closed on the terminal: the card keeps what it read.
+        if (!lines.length && cur.lines.length) break;
+        if (lines.join("\n") !== cur.lines.join("\n")) set({ lines });
+      }
+      if (panel() && panel().live) set({ live: false });
+    }
+
+    /// A panel's card: the command, where its text comes from, the text, and
+    /// Close while the terminal holds a panel that says Esc leaves it.
+    function convPanelEl(ctl, p) {
+      const v = panelView(p);
+      const el = keeperEl("section", `conv-panel${p.live ? " live" : ""}`);
+      el.dataset.panel = p.id;
+      const head = keeperEl("div", "conv-panel-head");
+      head.append(keeperEl("span", "conv-panel-cmd", p.text), keeperEl("span", "conv-panel-note", v.note));
+      if (v.closable) {
+        const close = keeperEl("button", "act-btn small", "Close");
+        close.type = "button";
+        close.title = "Press Esc in the session: the panel closes there, and its text stays here";
+        close.onclick = () =>
+          busyButton(close, async () => {
+            try {
+              await invoke("conversation_key", { sessionId: ctl.src.sessionId, key: "esc" });
+            } catch (e) {
+              flashToast(refusal(e).text || String(e));
+              return;
+            }
+            ctl.mem.panels = (ctl.mem.panels || []).map((x) => (x.id === p.id ? { ...x, live: false } : x));
+            convPaint(ctl);
+          });
+        head.appendChild(close);
+      }
+      el.appendChild(head);
+      if (v.text) el.appendChild(keeperEl("pre", "conv-panel-text", v.text));
+      return el;
+    }
+
     function convCaps(ctl) {
       const sess = ctl.src.session ? ctl.src.session() : null;
       return agentCaps(sess && sess.agent, ctl.reportedCaps);

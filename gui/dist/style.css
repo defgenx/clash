@@ -2220,6 +2220,14 @@ button.conv-outline-row:focus-visible { outline: none; box-shadow: inset 0 0 0 2
 .conv-turn.finished, .sub-card.finished, .keeper-run-badge.finished { --run: var(--green); }
 .conv-turn.failed, .sub-card.failed, .keeper-run-badge.failed { --run: var(--red); }
 .conv-turn.stopped, .sub-card.stopped, .keeper-run-badge.stopped { --run: var(--fg-dim); }
+/* What a command drew on the terminal (convPanelEl). */
+.conv-panel { display: flex; flex-direction: column; gap: 8px; min-width: 0; padding: 10px 14px 12px; border: 1px solid var(--border); border-radius: 14px; background: var(--bg-raised); }
+.conv-panel.live { border-color: color-mix(in srgb, var(--blue) 50%, var(--border)); }
+.conv-panel-head { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.conv-panel-cmd { font-family: var(--mono, "SF Mono", Menlo, monospace); font-size: 12.5px; font-weight: 650; }
+.conv-panel-note { flex: 1; font-size: 11.5px; color: var(--fg-dim); }
+.conv-panel-text { margin: 0; padding: 0; font-family: var(--mono, "SF Mono", Menlo, monospace); font-size: 12px; line-height: 1.45; white-space: pre; overflow-x: auto; color: var(--fg); user-select: text; -webkit-user-select: text; }
+.conv-panel-text:empty { display: none; }
 .conv-turn-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .conv-turn-n { font-size: 12px; font-weight: 650; color: var(--fg-dim); font-variant-numeric: tabular-nums; }
 .conv-turn-when { font-size: 11.5px; color: var(--fg-dim); white-space: nowrap; }

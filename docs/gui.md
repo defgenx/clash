@@ -789,6 +789,36 @@ inside the text cannot end the paste.
   the tab takes the caps, repaints its composer and leaves the turns alone.
   `null` caps (session not listed) keep what the tab last had.
 
+- **What a built-in command shows stays in the conversation.** A command such
+  as `/usage`, `/context` or `/cost` is answered by the CLI, not by the agent,
+  so it starts no turn. Two sources bring its answer into the thread:
+  - *The transcript.* When Claude Code records what the command printed
+    (`<local-command-stdout>` / `<local-command-stderr>` after its
+    `<command-name>` line), `parse_transcript` makes it a finished turn: the
+    command as the prompt, its text as the answer, colour codes removed. This
+    holds under `TRANSCRIPT_CAPS` only; a keeper's runs (`RUN_CAPS`) never
+    count a command as a run. It survives a restart, like every turn.
+  - *The screen.* A panel the CLI draws on the terminal and writes nowhere
+    (`/usage`) is read off the screen. `conversation_screen` carries the
+    screen's text as `lines` (`conversation_input::screen_text`: trailing
+    blanks dropped, 200 lines of 400 characters at most). When the text sent
+    names a command the `/` menu lists as `builtin` (`builtinCommand`), the
+    view reads the screen just before the send and again afterwards (every
+    half second for six seconds, then every two, for two minutes), and
+    `panelLines` keeps what the command added: the lines the earlier screen
+    did not hold, up to the rule that opens the input box, frames and the
+    echoed command left out. The result is a card after the last turn — the
+    command, *On the terminal now*, the text — in place of a pending bubble,
+    since no transcript line will ever confirm the message. A panel that says
+    Esc leaves it gets **Close**, which presses Esc in the session
+    (`conversation_key`); when the terminal moves on, the card keeps what it
+    read and says *What the terminal showed*. A command whose answer the
+    transcript tells drops its card (`panelsSettle`), so nothing shows twice.
+    Cards live in the page's memory for the session (the last 12,
+    `ctl.mem.panels`): they survive a tab switch and a repaint, not a restart
+    of clash. All of it is pure in `gui/dist/composer.js`; skills and custom
+    commands are prompts and keep their bubble.
+
 What differs between the CLIs is one interface, `application::agent_console`'s
 `AgentConsole`, with one implementation per agent kind (`console(kind)` is the
 only place a kind is matched). The send decision, the `/` menu and the

@@ -29,6 +29,8 @@ struct Caps {
     said: usize,
     /// Tool call ids on steps.
     ids: bool,
+    /// A slash command that printed something is a turn of its own.
+    local: bool,
 }
 
 /// A keeper's or a teammate's runs: enough to follow it.
@@ -38,6 +40,7 @@ const RUN_CAPS: Caps = Caps {
     answer: MAX_ANSWER,
     said: 0,
     ids: false,
+    local: false,
 };
 
 /// A conversation read in full: every word it wrote, the steps of a long turn.
@@ -47,6 +50,7 @@ const TRANSCRIPT_CAPS: Caps = Caps {
     answer: 20_000,
     said: 12_000,
     ids: true,
+    local: true,
 };
 
 /// Where paths are shortened from: the keeper's folder, the folder it works
@@ -192,6 +196,23 @@ fn parse<'a>(
                 }
                 if let Some(cmd) = slash_command(&prompt) {
                     command = Some((cmd, at));
+                    continue;
+                }
+                // What a command printed, with the command as its prompt.
+                if let Some(out) = local_output(&prompt) {
+                    if let (true, false, Some((cmd, started_at))) =
+                        (caps.local, out.is_empty(), command.take())
+                    {
+                        seen.push(Vec::new());
+                        runs.push(Run {
+                            started_at,
+                            ended_at: at,
+                            prompt: clip(&cmd, caps.prompt),
+                            answer: clip(&out, caps.answer),
+                            end: RunEnd::Finished,
+                            ..Default::default()
+                        });
+                    }
                     continue;
                 }
                 if prompt.is_empty() || is_noise(&prompt) {
@@ -1042,6 +1063,42 @@ fn slash_command(text: &str) -> Option<String> {
     Some(format!("{name} {args}").trim().to_string())
 }
 
+/// What a slash command printed (`<local-command-stdout>`, `-stderr`), as
+/// plain text: colour codes dropped, Claude Code's `(no content)` empty.
+fn local_output(text: &str) -> Option<String> {
+    let inner = ["stdout", "stderr"].iter().find_map(|kind| {
+        let rest = text.strip_prefix(&format!("<local-command-{kind}>"))?;
+        Some(
+            rest.split(&format!("</local-command-{kind}>"))
+                .next()
+                .unwrap_or(rest),
+        )
+    })?;
+    let mut out = String::with_capacity(inner.len());
+    let mut chars = inner.chars().peekable();
+    while let Some(c) = chars.next() {
+        if c != '\u{1b}' {
+            out.push(c);
+            continue;
+        }
+        // CSI: ESC [ … up to its final byte.
+        if chars.peek() == Some(&'[') {
+            chars.next();
+            for f in chars.by_ref() {
+                if ('\u{40}'..='\u{7e}').contains(&f) {
+                    break;
+                }
+            }
+        }
+    }
+    let out = out.trim();
+    Some(if out == "(no content)" {
+        String::new()
+    } else {
+        out.to_string()
+    })
+}
+
 fn is_noise(text: &str) -> bool {
     [
         "<command-name>",
@@ -1561,6 +1618,49 @@ mod tests {
         );
         assert_eq!(runs[0].end, RunEnd::Finished);
         assert_eq!(runs[1].end, RunEnd::Stopped);
+    }
+
+    /// A built-in that printed something is a turn in a conversation read
+    /// whole, and still nothing in a keeper's runs.
+    #[test]
+    fn a_command_that_printed_is_a_turn_of_the_conversation_only() {
+        let lines = vec![
+            user(
+                "2026-12-04T10:00:00Z",
+                "<command-name>/model</command-name>\n<command-args>opus</command-args>",
+            ),
+            user(
+                "2026-12-04T10:00:01Z",
+                "<local-command-stdout>\u{1b}[1mSet model\u{1b}[0m to Opus</local-command-stdout>",
+            ),
+            user(
+                "2026-12-04T10:00:02Z",
+                "<command-name>/usage</command-name>",
+            ),
+            user(
+                "2026-12-04T10:00:03Z",
+                "<local-command-stdout>(no content)</local-command-stdout>",
+            ),
+            user("2026-12-04T10:00:04Z", "hello"),
+        ];
+        let turns = parse_transcript(lines.iter().map(String::as_str), &Roots::default(), false);
+        assert_eq!(
+            turns
+                .iter()
+                .map(|r| (r.prompt.as_str(), r.answer.as_str(), r.end))
+                .collect::<Vec<_>>(),
+            [
+                ("/model opus", "Set model to Opus", RunEnd::Finished),
+                ("hello", "", RunEnd::Working)
+            ]
+        );
+        assert_eq!(
+            parse(&lines)
+                .iter()
+                .map(|r| r.prompt.as_str())
+                .collect::<Vec<_>>(),
+            ["hello"]
+        );
     }
 
     /// A skill started as a slash command is a run once the agent answers it,

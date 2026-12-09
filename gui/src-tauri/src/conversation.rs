@@ -151,6 +151,9 @@ pub(crate) struct ConversationScreen {
     hash: String,
     /// The agent's mode as its screen names it, when it does.
     mode: Option<String>,
+    /// The screen's text, for what a command draws there and no transcript
+    /// records (`panelLines` in composer.js).
+    lines: Vec<String>,
 }
 
 /// The numbered question a session shows right now, if any. One read, no
@@ -177,6 +180,7 @@ pub(crate) async fn screen(
         prompt: screen_prompt(&lines, &console.dialog()),
         mode: console.mode_on_screen(&lines),
         hash,
+        lines: clash::application::conversation_input::screen_text(&lines),
     })
 }
 

@@ -644,3 +644,50 @@ test("a model switch says whether it went or waits", () => {
   assert.match(c.modelNotice("queued", "Opus"), /^Queued: switches to Opus/);
   assert.match(c.modelNotice("started", "Opus"), /^Queued/);
 });
+
+test("a command's panel is what it added to the screen, down to the input box", () => {
+  const rule = "─".repeat(60);
+  const before = ["banner", "", rule, "❯ Try something", rule, "  model · $0.00"];
+  // A dialog replaces the input box.
+  const dialog = ["banner", "", "▔".repeat(60), "  Settings  Usage", "", "  23% used", "", "  esc to close"];
+  assert.deepEqual(c.panelLines(before, dialog), ["  Settings  Usage", "", "  23% used", "", "  esc to close"]);
+  // Printed output sits above the box, whose status line may have changed.
+  const printed = ["banner", "❯ /context", "  ⎿  Context usage", "     91k/400k tokens", "", rule, "❯ ", rule, "  model · $0.01"];
+  assert.deepEqual(c.panelLines(before, printed), ["  ⎿  Context usage", "     91k/400k tokens"]);
+  // Nothing new, or only a frame: no panel.
+  assert.deepEqual(c.panelLines(before, before), []);
+  assert.deepEqual(c.panelLines(before, [...before.slice(0, 3), "❯ ", ...before.slice(4)]), []);
+  assert.deepEqual(c.panelLines(null, null), []);
+  assert.equal(c.panelLines([], Array.from({ length: 400 }, (_, i) => `line ${i}`)).length, 120);
+});
+
+test("only a built-in command gets a panel, and a panel the transcript tells is dropped", () => {
+  const cmds = [{ name: "usage", source: "builtin" }, { name: "review", source: "skill" }];
+  assert.equal(c.builtinCommand(" /usage ", cmds), "usage");
+  assert.equal(c.builtinCommand("/usage all", cmds), "usage");
+  assert.equal(c.builtinCommand("/review 12", cmds), "");
+  assert.equal(c.builtinCommand("/usagex", cmds), "");
+  assert.equal(c.builtinCommand("what is /usage", cmds), "");
+  assert.equal(c.builtinCommand("/usage", null), "");
+
+  const one = c.panelAdd([], " /usage ", "t3", 100000);
+  assert.deepEqual([one.panel.text, one.panel.after, one.panel.live, one.panel.lines], ["/usage", "t3", true, []]);
+  const two = c.panelAdd(one.list, "/context", "t3", 200000);
+  assert.deepEqual(two.list.map((p) => p.live), [false, true], "only the latest follows the screen");
+  assert.equal(c.panelAdd(Array.from({ length: 30 }, (_, i) => ({ id: String(i), live: false })), "/x", "", 1).list.length, 12);
+
+  // /context printed into the transcript: its turn shows it.
+  const turns = [{ prompt: "/context", startedAt: 200100 }, { prompt: "/usage", startedAt: 10 }];
+  assert.deepEqual(c.panelsSettle(two.list, turns).map((p) => p.text), ["/usage"]);
+
+  assert.deepEqual(c.weavePanels(["t1", "t3"], two.list).map((e) => e.key || e.panel.text), ["t1", "t3", "/usage", "/context"]);
+  assert.deepEqual(c.weavePanels(["t9"], one.list).map((e) => e.key || e.panel.text), ["/usage", "t9"], "its turn is not shown: first");
+  assert.deepEqual(c.weavePanels([], []), []);
+
+  assert.equal(c.panelView(one.panel).note, "Reading the terminal…");
+  assert.equal(c.panelView({ ...one.panel, live: false }).note, "The terminal showed nothing new");
+  const open = c.panelView({ ...one.panel, lines: ["23% used", "←/→ to switch · esc to close"] });
+  assert.deepEqual([open.note, open.closable], ["On the terminal now", true]);
+  assert.equal(c.panelView({ ...one.panel, live: false, lines: ["esc to close"] }).closable, false);
+  assert.equal(c.panelView({ ...one.panel, lines: ["Warning: no usage data"] }).closable, false);
+});

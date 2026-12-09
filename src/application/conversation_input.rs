@@ -398,6 +398,19 @@ pub fn dialog_plan(
     Ok(writes)
 }
 
+/// A screen's lines as the Conversation view takes them: trailing spaces
+/// gone, at most [`SCREEN_TEXT_LINES`] lines of [`SCREEN_TEXT_COLS`] characters.
+pub fn screen_text(lines: &[String]) -> Vec<String> {
+    lines
+        .iter()
+        .take(SCREEN_TEXT_LINES)
+        .map(|l| l.trim_end().chars().take(SCREEN_TEXT_COLS).collect())
+        .collect()
+}
+
+const SCREEN_TEXT_LINES: usize = 200;
+const SCREEN_TEXT_COLS: usize = 400;
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -902,5 +915,15 @@ mod tests {
         for plan in [Plan::Paste, Plan::Interject, Plan::Queue, Plan::Start] {
             assert_ne!(plan.writes(), plan.enqueues(), "{plan:?}");
         }
+    }
+
+    #[test]
+    fn a_screen_s_text_is_trimmed_and_bounded() {
+        let mut lines = vec!["  usage  ".to_string(), "x".repeat(900)];
+        lines.extend((0..400).map(|i| i.to_string()));
+        let text = screen_text(&lines);
+        assert_eq!(text.len(), SCREEN_TEXT_LINES);
+        assert_eq!(text[0], "  usage");
+        assert_eq!(text[1].chars().count(), SCREEN_TEXT_COLS);
     }
 }

@@ -129,7 +129,8 @@ the inbox or the Sessions tab:
 - **Its conversation, by default**: the desktop's Conversation view itself
   (`gui/dist/conv-view.js`, `docs/gui.md` → *Conversation and subagents*) —
   the turns, the question card with its choices, the composer with the `/`
-  menu, Stop, the mode key, the model and effort chips and the queued follow-ups — over
+  menu, Stop, the mode key, the model and effort chips, the queued follow-ups
+  and the card a built-in command's answer (`/usage`) is kept in — over
   the Conversation routes below. A message sent while the agent works queues;
   sending into a turn under way is offered only with `remote.control`. The switch shows the
   terminal instead and back at any time; the phone remembers a switch to the
@@ -798,7 +799,7 @@ its address in **Public address**.
 | `POST /api/sessions/{id}/conv-dialog` | token + actions | `{ "op": { "kind": "type", "key": "3", "text": "…" }, "shown": { … } }` → 204: an action on the dialog the question card showed, beyond a digit (`conversation_dialog`): `type` (a typed answer, one line), `submit` (a checkbox list's confirming row), `back` / `next` (the dialog's questions). Refused with `screen-changed:` (409) when the screen shows another dialog. |
 | `GET /api/sessions/{id}/commands` | token + actions | `[{ name, description, source }]` (`name` without the slash): the `/` menu of the session's agent (built-ins, skills, custom commands) |
 | `GET /api/sessions/{id}/models` | token + actions | `[{ value, label, detail, group }]`: the models the session's agent can be switched to with its model command (`caps.modelSwitch`); empty where the agent has none |
-| `GET /api/sessions/{id}/question` | token + actions | `{ prompt, hash }`: the numbered question on the session's screen now (`null` when none); `foreign:` or `stopped:` is 409 |
+| `GET /api/sessions/{id}/question` | token + actions | `{ prompt, hash, mode, lines }`: the numbered question on the session's screen now (`null` when none), and the screen's text (`lines`, bounded), which the view reads around a built-in command to keep its answer; `foreign:` or `stopped:` is 409 |
 | `GET /api/sessions/{id}/queued` | token + actions | `{ queued: ["…"] }`: the follow-ups waiting for this session, oldest first |
 | `POST /api/sessions/{id}/queued/cancel` | token + actions | `{ "index": 0 }` → `{ queued }`, the count left; a position a delivery has moved is 409 |
 | `POST /api/sessions/{id}/stash` | token + actions | 204 |

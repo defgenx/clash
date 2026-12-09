@@ -68,7 +68,7 @@ const FUNCTIONS = [
   "convPollScreen",
   "convQuestionPaint",
   "convOutlinePin",
-  "convModeChord",
+  "convModeChord", "convScreenLines", "convPanelOpen", "convPanelWatch", "convPanelEl",
   "convAnswer",
   "convChoice",
   "convTypedChoice",
@@ -1296,4 +1296,52 @@ test("the keys line names Esc only while Esc would stop", async () => {
   assert.match(keys(), /Esc stop/);
   const idle = await open();
   assert.doesNotMatch(descendants(idle.root).map((e) => e.textContent).find((x) => x && x.includes("↵ send")) || "", /Esc stop/);
+});
+
+test("a built-in command's panel is read off the terminal into the thread, and stays when it closes", async () => {
+  const before = ["banner", "", "─".repeat(40), "❯ ", "─".repeat(40), "  status line"];
+  const usage = ["banner", "", "▔".repeat(40), "  Settings  Status   Config   Usage", "", "  Current session", "  23% used", "", "  ←/→ to switch · esc to close"];
+  let shown = before;
+  const h = await open({
+    replies: {
+      conversation_commands: [{ name: "usage", description: "Plan limits", source: "builtin" }, { name: "review", description: "A skill", source: "skill" }],
+      conversation_screen: () => ({ prompt: null, hash: String(shown.length), mode: null, lines: shown }),
+      conversation_key: () => ((shown = before), null),
+      // The command draws its panel once it is sent.
+      conversation_send: (a) => (a.text === "/usage" && (shown = usage), { outcome: "sent", queued: 0 }),
+    },
+  });
+  try {
+  const panels = () => descendants(h.root).filter((e) => String(e.className || "").startsWith("conv-panel") && e.tagName === "SECTION");
+  // The palette loads the commands; Enter completes the row, the next one sends.
+  type(h.ta, "/usage");
+  await settle();
+  await settle();
+  keydown(h.ta, "Enter");
+  assert.equal(h.ta.value.trim(), "/usage");
+  keydown(h.ta, "Enter");
+  for (let i = 0; i < 6; i++) await settle();
+  assert.equal(panels().length, 1, "one card for the command");
+  const text = texts(panels()[0]).join("\n");
+  assert.ok(text.includes("/usage") && text.includes("23% used") && text.includes("On the terminal now"));
+  assert.ok(!text.includes("banner") && !text.includes("▔"), "only what the command added");
+  assert.equal(descendants(h.root).filter((e) => String(e.className || "").startsWith("conv-prompt pending")).length, 0, "no bubble waiting for a transcript line that never comes");
+  // Close presses Esc in the session; the text stays in the thread.
+  const close = descendants(panels()[0]).find((e) => e.tagName === "BUTTON" && e.textContent === "Close");
+  assert.ok(close, "a panel that says how to leave offers Close");
+  close.onclick();
+  for (let i = 0; i < 6; i++) await settle();
+  assert.ok(h.calls.some(([c, a]) => c === "conversation_key" && a.key === "esc"));
+  const after = texts(panels()[0]).join("\n");
+  assert.ok(after.includes("23% used") && after.includes("What the terminal showed"));
+  assert.ok(!descendants(panels()[0]).some((e) => e.tagName === "BUTTON"), "nothing left to close");
+  // A skill is the transcript's to tell: a bubble, no panel.
+  type(h.ta, "/review");
+  keydown(h.ta, "Enter");
+  for (let i = 0; i < 4; i++) await settle();
+  assert.equal(panels().length, 1);
+  } finally {
+    // The watch ends on its own clock: no screen read outlives the test.
+    h.clock.now += 10 * 60 * 1000;
+  }
 });

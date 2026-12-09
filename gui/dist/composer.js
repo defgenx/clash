@@ -23,6 +23,9 @@
   const POLL_IDLE_MS = 2500;
   /// How long the screen's old question is ignored after it was answered.
   const ANSWER_SETTLE_MS = 3000;
+  // A command's panel is read often while it draws, then slowly, and not for ever.
+  const PANEL_SETTLE_MS = 6000;
+  const PANEL_WATCH_MS = 120000;
   /// A sent prompt the transcript does not show yet is marked late after this
   /// long and dropped after the second figure (a slash command may never
   /// become a turn).
@@ -475,6 +478,95 @@
 
   /// A prompt sent and not yet in the transcript: `{ id, text, at }`, with
   /// `typed` (the words after its attached files' paths) when it carried files.
+  // ── What a command drew on the terminal ─────────────────────────────
+
+  /// The built-in command a message runs, by name; "" for any other text.
+  /// Only a built-in draws on the terminal what no transcript records.
+  function builtinCommand(text, commands) {
+    const m = /^\/([\w:.-]+)(?:\s|$)/.exec(String(text || "").trim());
+    if (!m) return "";
+    const c = (commands || []).find((x) => x && x.name === m[1]);
+    return c && c.source === "builtin" ? m[1] : "";
+  }
+
+  const PANEL_LINES = 120;
+  const PANELS_KEPT = 12;
+  /// Nothing but frame characters and a prompt mark.
+  const PANEL_EDGE = /^[\s─━▔▁═│┃╭╮╰╯┌┐└┘❯›>]*$/;
+  const isRule = (l) => l.length >= 20 && (l.match(/[─━▔▁═]/g) || []).length >= l.length * 0.6;
+
+  /// What a command put on the screen: the lines of `after` that `before`
+  /// (the screen just ahead of the command) did not hold, from the first new
+  /// one down to the agent's input box, without the frame around them or the
+  /// command's own echo. Blank lines inside are kept.
+  function panelLines(before, after) {
+    const had = new Map();
+    for (const l of before || []) {
+      const k = String(l).trimEnd();
+      if (k.trim()) had.set(k, (had.get(k) || 0) + 1);
+    }
+    const out = [];
+    let content = false;
+    for (const l of after || []) {
+      const k = String(l).trimEnd();
+      const blank = !k.trim();
+      const left = had.get(k) || 0;
+      const old = !blank && left > 0;
+      if (old) had.set(k, left - 1);
+      if (!out.length && (blank || old)) continue;
+      // Past what the command drew, a rule opens the input box.
+      if (content && isRule(k)) break;
+      if (old) continue;
+      if (!blank && !PANEL_EDGE.test(k)) content = true;
+      out.push(k);
+    }
+    while (out.length && PANEL_EDGE.test(out[0])) out.shift();
+    if (out.length && /^\s*[❯›>]\s*\/\S/.test(out[0])) out.shift();
+    while (out.length && PANEL_EDGE.test(out[0])) out.shift();
+    while (out.length && PANEL_EDGE.test(out[out.length - 1])) out.pop();
+    return content ? out.slice(0, PANEL_LINES) : [];
+  }
+
+  /// A new panel for `text` (the command as typed), placed after the turn
+  /// `after` ("" = before every turn), and the list holding it: older panels
+  /// stop following the screen, and only the latest few are kept.
+  function panelAdd(list, text, after, now = Date.now()) {
+    const panel = { id: `${now}:${(list || []).length}`, text: String(text || "").trim(), after: after || "", at: now, lines: [], live: true };
+    const kept = (list || []).map((p) => (p.live ? { ...p, live: false } : p));
+    return { panel, list: [...kept, panel].slice(-PANELS_KEPT) };
+  }
+
+  /// The panels the transcript does not tell: one whose command became a
+  /// turn (it printed, or an agent answered it) is the turn's to show.
+  function panelsSettle(panels, turns) {
+    return (panels || []).filter((p) => !(turns || []).some((t) => String(t.prompt || "").trim() === p.text && (t.startedAt || 0) >= p.at - 5000));
+  }
+
+  /// A panel as its card shows it.
+  function panelView(p) {
+    const lines = (p && p.lines) || [];
+    const text = lines.join("\n");
+    return {
+      text,
+      note: lines.length ? (p.live ? "On the terminal now" : "What the terminal showed") : p.live ? "Reading the terminal…" : "The terminal showed nothing new",
+      // A panel that stays open says how to leave it.
+      closable: !!p.live && /\besc\b[^\n]*\b(close|cancel|exit|dismiss|go back)\b/i.test(text),
+    };
+  }
+
+  /// The thread's order: each turn (by key), then the panels that came after
+  /// it; a panel whose turn is not shown comes first.
+  function weavePanels(keys, panels) {
+    const out = [];
+    const known = new Set(keys || []);
+    for (const p of panels || []) if (!known.has(p.after)) out.push({ panel: p });
+    for (const key of keys || []) {
+      out.push({ key });
+      for (const p of panels || []) if (p.after === key) out.push({ panel: p });
+    }
+    return out;
+  }
+
   function pendingAdd(list, text, now = Date.now(), typed = null) {
     const t = String(text || "");
     const p = { id: `${now}:${(list || []).length}`, text: t, at: now };
@@ -793,6 +885,14 @@
     keyHints,
     sendMode,
     whenFor,
+    PANEL_SETTLE_MS,
+    PANEL_WATCH_MS,
+    builtinCommand,
+    panelLines,
+    panelAdd,
+    panelsSettle,
+    panelView,
+    weavePanels,
     pendingAdd,
     reconcilePending,
     queuedView,
