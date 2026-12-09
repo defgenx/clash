@@ -107,7 +107,13 @@ jobs:
       - uses: actions/checkout@v4
         with:
           ref: ${{ needs.version.outputs.sha }}
-      - uses: ./.github/actions/build
+      # The build steps come from this workflow's commit: a repaired tag predates them.
+      - uses: actions/checkout@v4
+        with:
+          path: .ci
+          sparse-checkout: .github/actions/
+          sparse-checkout-cone-mode: false
+      - uses: ./.ci/.github/actions/build
         with:
           targets: ${{ matrix.target }}
           version: ${{ needs.version.outputs.version }}
@@ -125,7 +131,13 @@ jobs:
       - uses: actions/checkout@v4
         with:
           ref: ${{ needs.version.outputs.sha }}
-      - uses: ./.github/actions/build
+      # The build steps come from this workflow's commit: a repaired tag predates them.
+      - uses: actions/checkout@v4
+        with:
+          path: .ci
+          sparse-checkout: .github/actions/
+          sparse-checkout-cone-mode: false
+      - uses: ./.ci/.github/actions/build
         with:
           targets: aarch64-apple-darwin x86_64-apple-darwin
           version: ${{ needs.version.outputs.version }}
@@ -143,7 +155,13 @@ jobs:
       - uses: actions/checkout@v4
         with:
           ref: ${{ needs.version.outputs.sha }}
-      - uses: ./.github/actions/build
+      # The build steps come from this workflow's commit: a repaired tag predates them.
+      - uses: actions/checkout@v4
+        with:
+          path: .ci
+          sparse-checkout: .github/actions/
+          sparse-checkout-cone-mode: false
+      - uses: ./.ci/.github/actions/build
         with:
           targets: aarch64-apple-darwin x86_64-apple-darwin
           version: ${{ needs.version.outputs.version }}
