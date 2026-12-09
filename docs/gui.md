@@ -168,6 +168,10 @@ Panes nest freely, like iTerm.
   pane for the same menu.
 - Drag a tab along the strip to reorder it; the order survives a relaunch.
 - Double-click a label to rename; middle-click or `⌘W` closes.
+- A tab carries only its status dot, its name, `⋯` and `✕`. `⋯` (on the active
+  tab, and on any tab you point at) opens the tab's actions, the same list as a
+  right-click: for a session, terminal or conversation and reload first, then
+  rename, details, its PR, workspaces, close, detach, stash and remove.
 - Closing an agent tab **stashes** the session (stopped, conversation kept
   resumable); choose *Detach* in the tab menu to leave it running instead.
 
@@ -218,7 +222,8 @@ elsewhere is described in [sessions.md](sessions.md).
 - **Section buttons**: every section header has `✕` (remove the whole group, one
   confirm). The topbar's **⏸** button stashes every running session.
 - **⟳ Reload** hot-restarts a session on the newest `claude` binary, resuming
-  its latest conversation. It is on rows, tabs and section headers, and `⌘R`
+  its latest conversation. It is on rows, section headers and each tab's `⋯`
+  menu, and `⌘R`
   reloads the focused session. Busy sessions are skipped by group reloads, and
   an individual reload asks first. Wild rows get no reload (take-over is their
   action).
@@ -418,9 +423,9 @@ subagents as a tab.
 
 A session tab has two faces over the one session: the agent's **terminal** and
 clash's **conversation**. Switch at any time, in either direction, from the
-Inspector's *Terminal / Conversation* switch, the small face icon on the tab
-(it shows the face a click switches to), the *Show as conversation* /
-*Show as terminal* entry of the session's and the tab's right-click menus, or
+Inspector's *Terminal / Conversation* switch, the *Show as conversation* /
+*Show as terminal* entry of the session's and the tab's `⋯` menus (the same
+menus open on right-click), or
 the **Terminal** button in the conversation's header. The new-session dialog's
 *Open as* picks the face a new session starts on, and remembers the last pick.
 

@@ -2307,6 +2307,8 @@ function showContextMenu(x, y, items) {
   // The icon column only exists when at least one item carries an icon,
   // so icon-less menus don't render an empty gutter.
   const hasIcons = items.some((it) => it && it.icon);
+  // A separator only between two items: a section that came out empty leaves none.
+  items = items.filter((it, i, all) => it || (i > 0 && all[i - 1] && all.slice(i + 1).some(Boolean)));
   for (const it of items) {
     if (!it) {
       const sep = document.createElement("div");
@@ -2467,17 +2469,21 @@ async function renameTabDialog(id) {
 function tabContextMenu(ev, sid) {
   ev.preventDefault();
   ev.stopPropagation();
+  showContextMenu(ev.clientX, ev.clientY, tabMenuItems(sid));
+}
+
+/// A tab's actions: its right-click menu and its ⋯ button show the same list.
+function tabMenuItems(sid) {
   const entry = state.open.get(sid);
   if (isShellTerm(sid)) {
-    showContextMenu(ev.clientX, ev.clientY, [
+    return [
       { label: "Rename terminal…", icon: "pencil", action: () => renameTabDialog(sid) },
       ...moveToWorkspaceItems(sid),
       { label: "Close terminal", icon: "x", action: () => detachSession(sid) },
-    ]);
-    return;
+    ];
   }
   if (entry && entry.kind === "browser") {
-    showContextMenu(ev.clientX, ev.clientY, [
+    return [
       { label: "Rename tab…", icon: "pencil", action: () => renameTabDialog(sid) },
       { label: "Copy URL", icon: "copy", action: () => copyText(entry.url, "URL") },
       {
@@ -2494,52 +2500,51 @@ function tabContextMenu(ev, sid) {
       null,
       ...moveToWorkspaceItems(sid),
       { label: "Close tab", icon: "x", hint: "⌘W", action: () => detachSession(sid) },
-    ]);
-    return;
+    ];
   }
   const wfItem = sid.startsWith("view:workflow:") ? wfItemForTabKey(sid) : null;
   if (entry && wfItem) {
     // A workflow tab is named after its item, so renaming it renames the item.
-    showContextMenu(ev.clientX, ev.clientY, [
+    return [
       { label: "Rename workflow…", icon: "pencil", action: () => renameWorkflowItem(wfItem) },
       ...moveToWorkspaceItems(sid),
       { label: "Close tab", icon: "x", action: () => dropTerminal(sid) },
-    ]);
-    return;
+    ];
   }
   if (entry && !entry.term) {
     // Content tab (conversation/subagents/diff) — renamable + closable
-    showContextMenu(ev.clientX, ev.clientY, [
+    return [
       { label: "Rename tab…", icon: "pencil", action: () => renameTabDialog(sid) },
       ...moveToWorkspaceItems(sid),
       { label: "Close tab", icon: "x", action: () => closeTab(sid) },
-    ]);
-    return;
+    ];
   }
   const pr = state.prUrls.get(sid);
-  showContextMenu(ev.clientX, ev.clientY, [
-    { label: "Rename session…", icon: "pencil", action: () => renameSessionDialog(sid) },
+  const s = state.sessions.find((x) => x.id === sid);
+  return [
+    ...faceMenuItems(s),
     {
       label: "Reload (restart on latest agent binary)",
       icon: "reload",
+      hint: "⌘R",
       // Same confirm as every other reload when the session is mid-turn.
-      action: () => {
-        const s = state.sessions.find((x) => x.id === sid);
-        return s ? reloadSessionInteractive(s) : reloadSession(sid);
-      },
+      action: () => (s ? reloadSessionInteractive(s) : reloadSession(sid)),
     },
-    { label: "Close tab (stash)", icon: "x", hint: "⌘W", action: () => closeTab(sid) },
-    {
-      label: "Detach (keep running)",
-      icon: "external-link",
-      action: () => detachSession(sid),
-    },
+    null,
+    { label: "Rename session…", icon: "pencil", action: () => renameSessionDialog(sid) },
+    { label: "Details", icon: "info", action: () => showDetails(sid) },
     ...(pr
       ? [{ label: `Open PR #${pr.split("/").pop()}`, icon: "pr", action: () => openLink(pr) }]
       : []),
     null,
     ...moveToWorkspaceItems(sid),
     null,
+    { label: "Close tab (stash)", icon: "x", hint: "⌘W", action: () => closeTab(sid) },
+    {
+      label: "Detach (keep running)",
+      icon: "external-link",
+      action: () => detachSession(sid),
+    },
     {
       label: "Stash (stop, keep resumable)",
       icon: "pause",
@@ -2550,7 +2555,6 @@ function tabContextMenu(ev, sid) {
       icon: "alert",
       danger: true,
       action: async () => {
-        const s = state.sessions.find((x) => x.id === sid);
         const label = s ? displayName(s) : sid.slice(0, 8);
         const guard = await teamGuard(s, "kill");
         if (guard === false) return;
@@ -2560,10 +2564,7 @@ function tabContextMenu(ev, sid) {
         refreshSessions();
       },
     },
-    null,
-    ...faceMenuItems(state.sessions.find((x) => x.id === sid)),
-    { label: "Details", icon: "info", action: () => showDetails(sid) },
-  ]);
+  ];
 }
 
 // ── Tabs ────────────────────────────────────────────────────────
@@ -2649,34 +2650,17 @@ function renderTabs() {
       tab.appendChild(team);
     }
 
-    // Reload (Claude tabs only): restart on the latest Claude, resuming the
-    // conversation. Shells/browsers/views have nothing to resume.
-    if (entry.kind === "claude") {
-      const other = otherFace(s);
-      if (other) {
-        const face = document.createElement("span");
-        face.className = "reload face";
-        face.innerHTML = svgIcon(other.icon, 12);
-        face.title = `Show as ${other.label.toLowerCase()}`;
-        face.onclick = (ev) => {
-          ev.stopPropagation();
-          setSessionFace(id, other.id);
-        };
-        tab.appendChild(face);
-      }
-      const reload = document.createElement("span");
-      reload.className = "reload";
-      reload.innerHTML = svgIcon("reload", 12);
-      reload.title = "Reload — restart on the latest agent binary, resuming the conversation";
-      reload.onclick = (ev) => {
-        ev.stopPropagation();
-        // `s` is the session for this claude tab; if it's briefly missing
-        // from the list (just removed) reload by id directly.
-        if (s) reloadSessionInteractive(s);
-        else reloadSession(id);
-      };
-      tab.appendChild(reload);
-    }
+    // One ⋯ for the tab's actions (face, reload, rename…): the right-click menu's list.
+    const more = document.createElement("span");
+    more.className = "tab-more";
+    more.innerHTML = svgIcon("kebab", 14);
+    more.title = entry.kind === "claude" ? "Session actions — terminal or conversation, reload, rename…" : "Tab actions";
+    more.onclick = (ev) => {
+      ev.stopPropagation();
+      const r = more.getBoundingClientRect();
+      showContextMenu(r.left, r.bottom + 4, tabMenuItems(id));
+    };
+    tab.appendChild(more);
 
     const close = document.createElement("span");
     close.className = "close";

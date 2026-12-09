@@ -938,7 +938,7 @@ test("every user-facing reload goes through the busy-session confirm", () => {
   // `reloadSession` stops the session outright; a menu wired straight to it
   // drops an in-flight turn with no question asked.
   assert.doesNotMatch(APP, /action: \(\) => reloadSession\(/);
-  assert.match(APP, /return s \? reloadSessionInteractive\(s\) : reloadSession\(sid\);/);
+  assert.match(APP, /\(s \? reloadSessionInteractive\(s\) : reloadSession\(sid\)\)/);
 });
 
 test("a verdict needs an open PR and a built change, and has no local fallback", () => {
@@ -1515,4 +1515,20 @@ test("a session tab switches faces through one function, and reading never resum
   assert.match(body("focusTerm"), /entry\.conv/, "a conversation face takes the focus instead of the terminal");
   assert.match(body("dropTerminal"), /entry\.conv\.ctl\.stop\(\)/, "closing the tab stops its poll");
   assert.match(body("applySessionFace"), /sessionConversation\(/);
+});
+
+test("a tab's actions live behind one ⋯ that shows its right-click menu", () => {
+  const src = fs.readFileSync(path.join(__dirname, "../dist/app.js"), "utf8");
+  const body = (name) => {
+    const at = src.indexOf(`function ${name}(`);
+    assert.ok(at >= 0, `${name} exists`);
+    return src.slice(at, src.indexOf("\n}\n", at));
+  };
+  const tabs = body("renderTabs");
+  assert.match(tabs, /tab-more[\s\S]*tabMenuItems\(id\)/, "the ⋯ opens the tab's menu");
+  assert.match(body("tabContextMenu"), /tabMenuItems\(sid\)/, "right-click shows the same list");
+  assert.ok(!/setSessionFace|reloadSession/.test(tabs), "no face or reload icon of its own on the tab");
+  const items = body("tabMenuItems");
+  assert.ok(items.indexOf("faceMenuItems(") < items.indexOf("Rename session"), "a session's face comes first");
+  assert.ok(items.indexOf("Reload (") < items.indexOf("Rename session"), "then its reload");
 });

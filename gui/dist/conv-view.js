@@ -72,10 +72,12 @@
         top.appendChild(open);
       }
       head.appendChild(top);
-      ctl.stats = keeperEl("div", "conv-stats");
-      head.appendChild(ctl.stats);
+      // One row under the title: the facts on the left, the reading tools on the right.
       const bar = keeperEl("div", "conv-bar");
       ctl.bar = bar;
+      ctl.stats = keeperEl("div", "conv-stats");
+      bar.appendChild(ctl.stats);
+      bar.appendChild(keeperEl("span", "spacer"));
       const search = Object.assign(document.createElement("input"), { type: "search", placeholder: "Search this conversation…", spellcheck: false });
       search.className = "conv-search";
       search.oninput = () => {
@@ -88,7 +90,6 @@
       bar.appendChild(search);
       ctl.hits = keeperEl("span", "conv-hits");
       bar.appendChild(ctl.hits);
-      bar.appendChild(keeperEl("span", "spacer"));
       ctl.allBtn = keeperEl("button", "act-btn small", "Expand all steps");
       ctl.allBtn.type = "button";
       ctl.allBtn.onclick = () => {

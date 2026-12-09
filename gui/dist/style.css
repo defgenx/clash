@@ -825,8 +825,30 @@ body.layout-dock .section-label:has(.icon-btn) { flex-wrap: wrap; column-gap: 2p
 .tab.active { color: var(--fg); background: var(--grad-tab); }
 .tab .close { display: inline-flex; align-items: center; opacity: 0.5; }
 .tab .close:hover { opacity: 1; color: var(--red); }
-.tab .reload { display: inline-flex; align-items: center; opacity: 0.5; }
-.tab .reload:hover { opacity: 1; color: var(--accent); }
+/* The ⋯ sits in the active tab; on another tab it floats over the label's end
+   while hovered, so showing it never resizes the strip. */
+.tab { position: relative; }
+.tab-more {
+  display: none;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  margin: 0 -4px 0 -2px;
+  border-radius: 5px;
+  color: var(--fg-dim);
+}
+.tab-more:hover { color: var(--fg); background: var(--bg-hover); }
+.tab.active .tab-more { display: inline-flex; }
+.tab:not(.active):hover .tab-more {
+  display: inline-flex;
+  position: absolute;
+  right: 31px;
+  top: 50%;
+  margin: -10px 0 0;
+  background: var(--bg-raised);
+  box-shadow: -8px 0 8px -2px var(--bg-raised);
+}
 .conv-open, .ins-face .keeper-seg-btn { display: inline-flex; align-items: center; justify-content: center; gap: 6px; }
 
 .tab-dot {
@@ -2063,12 +2085,14 @@ button.busy:disabled { opacity: 1; }
 .conv-kind { flex: none; font-size: 10.5px; font-weight: 650; letter-spacing: 0.07em; text-transform: uppercase; color: var(--fg-dim); }
 .conv-title { margin: 0; min-width: 0; font-size: 15px; font-weight: 650; color: var(--fg); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .conv-live { flex: none; font-size: 11.5px; font-weight: 650; color: var(--blue); }
-.conv-stats { display: flex; flex-wrap: wrap; gap: 6px; }
-.conv-stat { font-size: 11.5px; padding: 2px 9px; border-radius: 999px; border: 1px solid var(--border); background: var(--bg); color: var(--fg); }
-.conv-stat.bad { color: var(--red); border-color: color-mix(in srgb, var(--red) 40%, var(--border)); }
-.conv-stat.dim { color: var(--fg-dim); }
-.conv-bar { display: flex; align-items: center; gap: 8px; }
-.conv-search { flex: 0 1 380px; min-width: 160px; padding: 5px 10px; font-size: 12px; color: var(--fg); background: var(--bg); border: 1px solid var(--border); border-radius: var(--r-sm); outline: none; }
+/* Facts, not controls: plain text, so nothing here reads as a filter to click. */
+.conv-stats { display: flex; flex-wrap: wrap; align-items: baseline; min-width: 0; font-size: 12px; color: var(--fg-dim); font-variant-numeric: tabular-nums; }
+.conv-stat { white-space: nowrap; }
+.conv-stat + .conv-stat::before { content: "·"; margin: 0 7px; opacity: 0.6; }
+.conv-stat.bad { color: var(--red); font-weight: 600; }
+.conv-stat.dim { font-style: italic; }
+.conv-bar { display: flex; align-items: center; gap: 8px; row-gap: 8px; flex-wrap: wrap; }
+.conv-search { flex: 0 1 300px; min-width: 160px; padding: 5px 10px; font-size: 12px; color: var(--fg); background: var(--bg); border: 1px solid var(--border); border-radius: var(--r-sm); outline: none; }
 .conv-search:focus { border-color: color-mix(in srgb, var(--accent) 55%, var(--border)); }
 .conv-hits { font-size: 11.5px; color: var(--fg-dim); white-space: nowrap; }
 .conv-follow.on { color: var(--blue); border-color: color-mix(in srgb, var(--blue) 45%, var(--border)); }
@@ -2291,8 +2315,11 @@ button.conv-pal-row.active { background: var(--bg-active); }
 /* A phone, or a narrow pane: nothing may push the send button off the card. */
 @container conv (max-width: 520px) {
   .conv-head { padding: 10px 12px 8px; }
-  .conv-bar { flex-wrap: wrap; }
+  .conv-kind, .conv-open > span { display: none; }
+  .conv-bar > .spacer { display: none; }
+  .conv-stats { flex: 1 1 100%; }
   .conv-search { flex: 1 1 100%; }
+  .conv-hits + .act-btn { margin-left: auto; }
   .conv-toolbar { flex-wrap: wrap; row-gap: 6px; }
   .conv-state-text, .conv-chip.queued, .conv-chip-name { display: none; }
   .conv-toolbar > button:last-child { margin-left: auto; }
