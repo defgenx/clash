@@ -2682,6 +2682,20 @@ button.conv-pal-row.active { background: var(--bg-active); }
 .res-spark.machine { --spark: var(--fg-dim); }
 .res-spark.machine .area { fill: color-mix(in srgb, var(--fg-dim) 7%, transparent); }
 .res-pulse-spark { width: 34px; height: 14px; --spark: var(--tone); }
+/* Folded to icon + CPU; the spark and RAM slide open on hover or focus. */
+.res-pulse { gap: 0; }
+.res-pulse > * + * { margin-left: 6px; }
+.res-pulse > .res-pulse-more {
+  display: inline-flex;
+  align-items: center;
+  max-width: 0;
+  margin-left: 0;
+  overflow: hidden;
+  opacity: 0;
+  transition: max-width 0.22s ease, margin-left 0.22s ease, opacity 0.18s ease;
+}
+.res-pulse:hover > .res-pulse-more, .res-pulse:focus-visible > .res-pulse-more { max-width: 90px; margin-left: 6px; opacity: 1; }
+@media (prefers-reduced-motion: reduce) { .res-pulse > .res-pulse-more { transition: none; } }
 .res-hero { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 12px; margin-bottom: 16px; }
 .res-hero-card {
   display: flex;

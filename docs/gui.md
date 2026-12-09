@@ -1000,12 +1000,13 @@ the digest, the files — is in [insights.md](insights.md).
 
 ## Resources and disk space
 
-**Resources** (the live pill in the top-right actions, or Settings → **Tools**
+**Resources** (the live pill at the far right of the top bar, or Settings → **Tools**
 → *Memory and CPU* or *Disk space*) is one dialog with two tabs. clash
 measures everything itself; nothing is sent anywhere.
 
-The pill shows, live, what clash and everything it runs use: CPU as a share
-of all the machine's cores, memory, and a sparkline of the last two minutes.
+The pill shows, live, what clash and everything it runs use. Folded, it is
+its icon and CPU (a share of all the machine's cores); pointing at it opens
+the sparkline of the last two minutes and the memory.
 It turns amber past 40% of either and red past 75%; its tooltip adds the
 machine's own load.
 

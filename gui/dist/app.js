@@ -23700,11 +23700,12 @@ function paintResPulse(live) {
   const cpu = (live.hist ? live.hist.totals : []).map((t) => t.cpu);
   btn.className = `res-pulse ${p.tone}`;
   btn.title = `${p.title} — click for memory, CPU and disk space`;
+  // Folded to its icon and CPU; the spark and RAM open on hover (style.css).
   btn.innerHTML =
     `<span class="res-pulse-ic">${svgIcon("activity", 12)}</span>` +
-    resSparkHtml(cpu, { w: 34, h: 14, max: 10, cls: "res-pulse-spark" }) +
+    `<span class="res-pulse-more">${resSparkHtml(cpu, { w: 34, h: 14, max: 10, cls: "res-pulse-spark" })}</span>` +
     `<span class="res-pulse-num"><b>${escapeHtml(p.cpuText)}</b><i>CPU</i></span>` +
-    `<span class="res-pulse-num"><b>${escapeHtml(p.memText)}</b><i>RAM</i></span>`;
+    `<span class="res-pulse-more"><span class="res-pulse-num"><b>${escapeHtml(p.memText)}</b><i>RAM</i></span></span>`;
   paintResPulseScan();
 }
 
