@@ -188,10 +188,29 @@ html, body, #app {
 }
 /* A narrow sidebar shrinks the logo, never a button. */
 #sidebar-header > .icon-btn,
-#sidebar-header > .badge { flex-shrink: 0; }
+#sidebar-header > .badge,
+#sidebar-header > .mode-switch,
+#sidebar-header > .header-tools { flex-shrink: 0; }
 #sidebar-header > .logo { min-width: 0; flex-shrink: 1; }
-/* Dock's column has no room for both: the logo stays readable. */
-body.layout-dock #sidebar-header > .badge { display: none; }
+#sidebar-header > .logo + .mode-switch { margin-left: 4px; }
+/* Dock's column has no room for both halves: the logo stays readable and
+   the switch keeps only its TUI launcher. */
+body.layout-dock #sidebar-header > .badge,
+body.layout-dock #mode-switch > .mode-gui,
+body.layout-dock #mode-switch > .mode-thumb { display: none; }
+body.layout-dock #mode-switch { grid-template-columns: auto; }
+
+/* The header's tools, one group. */
+.header-tools {
+  display: flex;
+  align-items: center;
+  padding: 1px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--fg) 3%, transparent);
+}
+.header-tools > .icon-btn { width: 26px; height: 26px; }
+.header-tools > #inbox-btn { min-width: 26px; }
 
 .logo { height: 26px; width: auto; display: block; }
 /* The mark follows the theme: rings and name in a step under the text colour,
@@ -204,23 +223,99 @@ body.layout-dock #sidebar-header > .badge { display: none; }
 :root.theme-light .logo .logo-ghost { fill: rgba(0, 0, 0, 0.06); }
 :root.theme-light .logo .logo-glint { opacity: 0; }
 
-/* TUI launcher — a labeled badge-style button next to the GUI badge.
-   Status indicator, not a toggle: gold = a clash TUI is running
-   somewhere, grey = none. Click launches the TUI in a terminal. */
-#tui-btn {
-  width: auto;
-  height: auto;
-  gap: 4px;
-  padding: 2px 7px;
+/* GUI/TUI switch: clash's two frontends side by side. The thumb sits on
+   GUI (where you are), leans toward TUI on hover and while its terminal
+   picker is open, and slides over to it while a launch runs — the TUI's
+   label giving way to a prompt in the same cell — then comes back. */
+.mode-switch {
+  position: relative;
+  display: inline-grid;
+  grid-template-columns: 1fr 1fr;
+  align-items: stretch;
+  height: 22px;
+  padding: 2px;
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  background: color-mix(in srgb, var(--fg) 3%, transparent);
   font-size: 9px;
   font-weight: 600;
   letter-spacing: 0.08em;
-  border: 1px solid var(--border);
-  border-radius: 3px;
+  line-height: 1;
 }
-#tui-btn:hover { color: var(--fg); border-color: var(--fg-dim); background: var(--bg-hover); }
-#tui-btn.on { color: var(--accent); border-color: var(--accent); background: none; }
-#tui-btn.on:hover { background: var(--bg-hover); }
+.mode-thumb {
+  position: absolute;
+  top: 2px;
+  bottom: 2px;
+  left: 2px;
+  width: calc(50% - 2px);
+  border: 1px solid var(--accent);
+  border-radius: 5px;
+  background: color-mix(in srgb, var(--accent) 14%, transparent);
+  transition: transform 0.34s cubic-bezier(0.3, 1.35, 0.5, 1), background-color 0.2s;
+}
+.mode-switch:has(.mode-tui:hover) .mode-thumb,
+.mode-switch.picking .mode-thumb { transform: translateX(16%); }
+.mode-switch.launching .mode-thumb {
+  transform: translateX(100%);
+  background: color-mix(in srgb, var(--accent) 22%, transparent);
+}
+.mode-seg {
+  position: relative;
+  z-index: 1;
+  display: grid;
+  place-items: center;
+  min-width: 30px;
+  padding: 0 7px;
+  border: none;
+  border-radius: 5px;
+  background: none;
+  color: var(--fg-dim);
+  font: inherit;
+  letter-spacing: inherit;
+  transition: color 0.2s;
+}
+.mode-gui { color: var(--accent); cursor: default; }
+.mode-tui { cursor: pointer; overflow: hidden; }
+.mode-tui:hover { color: var(--fg); }
+.mode-switch.launching .mode-gui { color: var(--fg-dim); }
+.mode-switch.launching .mode-tui { color: var(--accent); }
+/* The label and the prompt share one cell; a launch swaps them upward. */
+.mode-tui > .mode-tui-label,
+.mode-tui > .mode-tui-term {
+  grid-area: 1 / 1;
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  transition: transform 0.28s ease, opacity 0.2s;
+}
+.mode-tui > .mode-tui-term { transform: translateY(110%); opacity: 0; }
+.mode-switch.launching .mode-tui-label { transform: translateY(-110%); opacity: 0; }
+.mode-switch.launching .mode-tui-term { transform: none; opacity: 1; transition-delay: 0.08s; }
+.mode-caret {
+  width: 5px;
+  height: 9px;
+  background: currentColor;
+  animation: mode-caret 0.7s steps(1) infinite;
+}
+@keyframes mode-caret { 50% { opacity: 0; } }
+/* A clash TUI is running somewhere. */
+.mode-dot {
+  position: absolute;
+  top: 2px;
+  right: 2px;
+  width: 4px;
+  height: 4px;
+  border-radius: 50%;
+  background: var(--accent);
+  transform: scale(0);
+  transition: transform 0.25s cubic-bezier(0.3, 1.6, 0.5, 1);
+}
+.mode-switch.tui-on .mode-dot { transform: scale(1); }
+@media (prefers-reduced-motion: reduce) {
+  .mode-thumb, .mode-seg, .mode-dot,
+  .mode-tui > .mode-tui-label, .mode-tui > .mode-tui-term { transition: none; }
+  .mode-caret { animation: none; }
+}
 
 .badge {
   font-size: 9px;

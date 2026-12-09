@@ -237,9 +237,13 @@ elsewhere is described in [sessions.md](sessions.md).
   the repo), and the **Terminal / Conversation** switch for the session's tab
   (*Terminal or conversation*, below). Subagents and Diff open as full tabs.
 - A session whose output mentions a GitHub PR gets a green `⇄ PR #n` chip.
-- The **TUI** badge in the sidebar header launches the clash TUI in a detected
+- The **GUI / TUI** switch next to the logo names clash's two frontends: GUI
+  is where you are, and a click on **TUI** launches the clash TUI in a detected
   terminal (Terminal, iTerm2, WezTerm, kitty, Alacritty, Ghostty, Warp, GNOME
-  Terminal, Konsole, xterm, tmux). It turns gold while a TUI is running.
+  Terminal, Konsole, xterm, tmux). The switch slides over to TUI, which turns
+  into a prompt while the launch runs, then slides back; a dot on TUI says a
+  TUI is running. Dock's narrow column keeps only TUI. Machines, Inbox and
+  Insights sit together as one group at the header's right.
 
 ## Terminals
 

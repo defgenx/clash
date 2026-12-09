@@ -148,9 +148,12 @@ function applyStaticIcons() {
   // The toolbar's place already says "every session"; the tooltip names it.
   $("stash-all-btn").innerHTML = svgIcon("pause", 13);
   $("resources-btn").innerHTML = svgIcon("activity", 13);
-  // Labeled launcher, not a bare glyph — it must read as "click to get
-  // the TUI" next to the GUI badge, not as a mystery toolbar icon.
-  $("tui-btn").innerHTML = `${svgIcon("terminal", 12)}<span>TUI</span>`;
+  // The TUI half of the GUI/TUI switch: its label and a terminal prompt
+  // share one cell, and a launch swaps one for the other.
+  $("tui-btn").innerHTML =
+    `<span class="mode-tui-label">TUI</span>` +
+    `<span class="mode-tui-term" aria-hidden="true">${svgIcon("terminal", 11)}<i class="mode-caret"></i></span>` +
+    `<span class="mode-dot" aria-hidden="true"></span>`;
   renderInboxBadge();
 }
 
@@ -2291,6 +2294,7 @@ async function reloadAll(ids, what) {
 // ── Context menu ────────────────────────────────────────────────
 
 function hideContextMenu() {
+  $("mode-switch")?.classList.remove("picking");
   const menu = $("context-menu");
   if (menu) {
     menu.remove();
@@ -29759,17 +29763,17 @@ $("tour-item-btn").onclick = () => {
   setTimeout(() => startItemTour(entry.el), 0);
 };
 
-// ── TUI launcher (sidebar header) ───────────────────────────────
-// Gold when a clash TUI process is running somewhere, grey when not.
-// Click opens a picker of terminals detected on the OS (plus Auto);
-// the choice is remembered as the menu's "last used" marker.
+// ── GUI/TUI switch (sidebar header) ─────────────────────────────
+// GUI is where you are; TUI launches one. A dot on TUI says a clash TUI
+// is running somewhere. Click opens a picker of terminals detected on
+// the OS (plus Auto); the choice is remembered as "last used".
 
 let detectedTerminals = []; // populated at boot from list_terminals
 
 async function refreshTuiIndicator() {
   try {
     const on = await invoke("tui_running");
-    $("tui-btn").classList.toggle("on", !!on);
+    $("mode-switch").classList.toggle("tui-on", !!on);
     const tip = on
       ? "clash TUI is running — click to open another"
       : "Launch the clash TUI in a terminal";
@@ -29780,13 +29784,22 @@ async function refreshTuiIndicator() {
   }
 }
 
+/// The switch slides to TUI while a launch runs, and back once it is
+/// done: you stay in the GUI. Held long enough to be seen.
+const TUI_LAUNCH_HOLD_MS = 900;
+
 async function launchTui(terminalId) {
   state.settings.tuiTerminal = terminalId;
   saveWorkspaces();
+  const sw = $("mode-switch");
+  sw.classList.add("launching");
+  const started = Date.now();
   try {
     await invoke("launch_tui", { terminal: terminalId || null });
   } catch (e) {
     uiAlert(`Launch TUI failed: ${e}`);
+  } finally {
+    setTimeout(() => sw.classList.remove("launching"), Math.max(0, TUI_LAUNCH_HOLD_MS - (Date.now() - started)));
   }
   setTimeout(refreshTuiIndicator, 1500);
 }
@@ -29810,6 +29823,8 @@ $("tui-btn").onclick = (ev) => {
       action: () => launchTui(t.id),
     })),
   ]);
+  // The thumb leans toward TUI while the picker is open (hideContextMenu clears it).
+  $("mode-switch").classList.add("picking");
 };
 
 // ── In-app shell terminals (topbar) ─────────────────────────────
@@ -29881,7 +29896,7 @@ $("new-term-btn").onclick = (ev) => {
 };
 
 // ── Icon button hover labels ────────────────────────────────────
-// Instant tooltip for .icon-btn, replacing the native title tooltip
+// Instant tooltip for .icon-btn and the GUI/TUI switch, replacing the native title tooltip
 // (slow and unreliable in WKWebView). Delegated so dynamically created
 // buttons (kill-all, browser new-tab) are covered. The label is moved
 // from title to data-tip on first hover to suppress the native one.
@@ -29890,7 +29905,7 @@ const iconTip = document.createElement("div");
 iconTip.id = "icon-tip";
 
 document.addEventListener("mouseover", (e) => {
-  const btn = e.target.closest?.(".icon-btn");
+  const btn = e.target.closest?.(".icon-btn, .mode-seg");
   if (!btn) return;
   if (btn.title) {
     btn.dataset.tip = btn.title;
@@ -29921,7 +29936,7 @@ document.addEventListener("mouseover", (e) => {
 });
 
 document.addEventListener("mouseout", (e) => {
-  if (e.target.closest?.(".icon-btn")) iconTip.remove();
+  if (e.target.closest?.(".icon-btn, .mode-seg")) iconTip.remove();
 });
 // Buttons often re-render the DOM under the cursor, which can swallow
 // the mouseout — drop the label on any click.
