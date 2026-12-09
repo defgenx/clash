@@ -132,6 +132,15 @@ and a decision is answered only when you click. When on, excerpts of the item
 (stage, plan, latest review round, hand-off and change, under 24 KB) are sent
 to the endpoint. Details: [Jev](workflows.md#jev).
 
+What Jev thinks is always in view: a **🧭 Jev** strip under the suggestion
+holds a chip per answer — its next step, whether the waiting review round is
+worth applying, the change's risk, its picks on open decisions — solid when it
+is sure enough to act (at the confidence you set), dashed and dimmed when it
+only leans. **Details ▾** unfolds each answer with its confidence, its
+runners-up and what it does; in a wide Workbench tab the rail's **🧭 Jev** card
+shows the same. A board card carries what Jev is sure of (*🧭 apply the review
+83% · risky*).
+
 `workflows.assist` sets how far it goes (*Settings → Workflows → Next-step
 assist*):
 
@@ -189,7 +198,8 @@ view*), over the same documents and actions:
   the item's context in view whatever you read, beside the next-step card and
   the content: **Waves** (where the project stands, a chip per wave), **Pull
   requests** (counts, when they were last checked, a chip per PR with its
-  state, refresh), **Decisions** (while the agent's questions wait) and
+  state, refresh), **Decisions** (while the agent's questions wait), **🧭 Jev**
+  (what Jev thinks, while it has said something) and
   **Agents** (the item's sessions, running first — click to open). The header then drops its PR and wave chips, which the rail repeats,
   and a card whose tab is open is left out. In a narrow tab (a split pane, a
   small window) there is no rail.

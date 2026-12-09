@@ -13,7 +13,7 @@
   const words = () => (typeof module !== "undefined" && module.exports ? require("./status-info.js") : window);
 
   const node = typeof module !== "undefined" && module.exports;
-  const deps = node ? { ...require("./wf-prs.js"), ...require("./wf-waves.js") } : null;
+  const deps = node ? { ...require("./wf-prs.js"), ...require("./wf-waves.js"), ...require("./wf-jev.js") } : null;
   const dep = (name) => (deps ? deps[name] : typeof window !== "undefined" ? window[name] : undefined);
 
   /// The lanes, in pipeline order. `kind` colours a lane: `you` (it waits on
@@ -67,6 +67,11 @@
     if (st === "changes-requested") needs.push("launch the fix round");
     if (!finished && unanswered) needs.push(`${unanswered} PR thread${unanswered === 1 ? "" : "s"}`);
     const w = dep("waveSummary") ? dep("waveSummary")(item) : null;
+    // Only what Jev is sure of reaches the board; the item's strip has the rest.
+    const jv = item.jev && dep("jevView") ? dep("jevView")(item) : null;
+    const jevBits = jv
+      ? jv.rows.filter((r) => (r.id === "next" && r.sure) || (r.id === "risk" && r.value === "risky")).map((r) => (r.id === "next" ? `${r.value} ${r.pct}` : "risky"))
+      : [];
     return {
       key: `${item.project}/${item.slug}`,
       title: meta.title || item.slug,
@@ -88,6 +93,7 @@
           }
         : null,
       waves: w ? { done: w.done.length, total: w.total, text: w.text } : null,
+      jev: jevBits.length ? jevBits.join(" · ") : null,
       updated: meta.updatedAt || meta.createdAt || 0,
       ago: ago(meta.updatedAt || meta.createdAt || 0, now),
     };

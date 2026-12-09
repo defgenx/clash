@@ -2252,6 +2252,14 @@ it never starts one.**
 | Decisions (`jev.decisions`) | `choice` among each open decision's options | Shown as *Jev · 97%* on the option; *🧭 Take Jev's picks* answers them, after a confirmation. The phone's Questions tab shows the same (`docs/remote.md`). |
 | Review depth (`jev.review_depth`) | `score`: trivial / moderate / risky | A score ≥ 1.5 makes the suggested code review deep; a deep review only Jev asked for is not autopilot's to start. |
 
+**Where it shows.** A 🧭 Jev strip under the item's next-step card, its
+*Details* and the rail's 🧭 Jev card (`gui/dist/wf-jev.js`: `jevView`,
+`jevStrip`), and a board card's 🧭 fact. They show every answer, the ones
+under the threshold too — `JevAdvice.nextSpread` (the next step's whole
+spread) and `leanings` (each open decision's likeliest option) exist for that
+and are **display only**: nothing reads them to act. A sure answer is drawn
+solid, a leaning dashed.
+
 A pick or a veto counts only at `jev.threshold` (0.9 by default, the level
 OpenRouter's own recipe starts from; thresholds are per model, which is why
 `jev.model` is pinned). An unreadable or out-of-range answer counts as no

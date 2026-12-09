@@ -4560,6 +4560,8 @@ body.layout-topbar #rail-settings { left: auto; right: 12px; top: 52px; bottom: 
     padding-bottom: 12px;
   }
   .wf-bench-view .wf-head-ctx { display: none; }
+  /* The rail's 🧭 Jev card holds these rows. */
+  .wf-bench .wf-jev-more, .wf-bench .wf-actions > .wf-jev-rows { display: none; }
 }
 .wf-rail-card { margin: 10px 12px 0; padding: 10px 12px; border: 1px solid var(--border); border-radius: 8px; background: var(--bg); }
 .wf-rail-card-head { display: flex; align-items: center; justify-content: space-between; gap: 6px; margin-bottom: 6px; }
@@ -6167,6 +6169,28 @@ a.wf-wave-ticket.wf-chip:hover { --chip: var(--accent); }
 .mx-url { font-size: 11px; color: var(--fg-dim); font-family: var(--mono, ui-monospace, monospace); margin-top: 2px; overflow-wrap: anywhere; }
 .wf-chip.mx-lost { --chip: var(--red); }
 .wf-chip.wf-jev { --chip: var(--blue); }
+.wf-card-fact.wf-card-jev { color: var(--blue); }
+.wf-chip.wf-jev.unsure { opacity: 0.6; border-style: dashed; background: transparent; }
+/* 🧭 Jev: a strip under the next-step card, its details, and the rail card. */
+.wf-jev-strip { flex: 0 0 100%; display: flex; align-items: center; gap: 8px; min-width: 0; flex-wrap: wrap; padding-top: 6px; border-top: 1px dashed var(--border); }
+.wf-jev-ago { font-size: 11px; color: var(--fg-dim); }
+.wf-jev-strip > .wf-next-chips { flex: 1 1 0; }
+.wf-jev-more { font-size: 11px; padding: 2px 8px; border-radius: 5px; border: 1px solid var(--border); background: var(--bg-hover); color: var(--fg-dim); cursor: pointer; }
+.wf-jev-more:hover { color: var(--fg); border-color: var(--blue); }
+.wf-jev-rows { flex: 0 0 100%; display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.wf-actions > .wf-jev-rows { padding: 2px 0 4px; }
+.wf-jev-row { padding: 6px 8px; border: 1px solid color-mix(in srgb, var(--blue) 30%, var(--border)); border-radius: 6px; background: color-mix(in srgb, var(--blue) 5%, transparent); min-width: 0; }
+.wf-jev-row.unsure { border-style: dashed; border-color: var(--border); background: transparent; }
+.wf-jev-row.unsure .wf-jev-row-head b { color: var(--fg-dim); }
+.wf-jev-row-head { display: flex; align-items: baseline; gap: 6px; flex-wrap: wrap; font-size: 12px; min-width: 0; }
+.wf-jev-q { color: var(--fg-dim); font-size: 11px; }
+.wf-jev-p { font-size: 11px; color: var(--blue); font-variant-numeric: tabular-nums; }
+.wf-jev-bar { flex: 0 0 100%; height: 3px; border-radius: 2px; background: var(--bg-hover); position: relative; overflow: hidden; }
+.wf-jev-bar::after { content: ""; position: absolute; inset: 0 auto 0 0; width: var(--p); background: var(--blue); }
+.wf-jev-row.unsure .wf-jev-bar::after { background: var(--fg-dim); }
+.wf-jev-detail { font-size: 11px; color: var(--fg-dim); margin-top: 3px; line-height: 1.4; }
+.wf-jev-items { margin: 4px 0 2px; padding-left: 16px; font-size: 11.5px; }
+.wf-jev-items li.unsure { color: var(--fg-dim); }
 .mx-rows { display: flex; flex-direction: column; gap: 4px; margin-top: 8px; }
 .mx-row {
   display: flex;

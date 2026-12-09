@@ -20,6 +20,14 @@ const it = (slug, status, extra = {}, meta = {}) => ({
   meta: { title: `${slug} title`, status, iteration: 2, updatedAt: NOW - 3600000, ...meta },
 });
 
+test("a card carries what Jev is sure of, and nothing it is not", () => {
+  const sure = { threshold: 0.7, next: { label: "apply", p: 0.83 }, nextSpread: [{ label: "apply", p: 0.83 }], risk: 1.9, deep: true };
+  assert.equal(boardCard(it("a", "diff-review", { jev: sure }), NOW).jev, "apply the review 83% · risky");
+  const unsure = { threshold: 0.9, nextSpread: [{ label: "apply", p: 0.5 }], risk: 0.8 };
+  assert.equal(boardCard(it("b", "diff-review", { jev: unsure }), NOW).jev, null);
+  assert.equal(boardCard(it("c", "diff-review"), NOW).jev, null);
+});
+
 test("every status lands in exactly one lane", () => {
   const all = BOARD_LANES.flatMap((l) => l.statuses);
   for (const st of ["draft", "planning", "plan-review", "changes-requested", "implementing", "reviewing", "diff-review", "pr-draft", "pr-ready", "done", "abandoned"])

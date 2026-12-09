@@ -11521,6 +11521,7 @@ function buildWorkflowCard(item, c = boardCard(item)) {
     );
   if (c.comments) facts.push(`<span class="wf-card-fact" title="Open diff comments">💬 ${c.comments}</span>`);
   if (c.running) facts.push(`<span class="wf-card-fact" title="A check run is in flight">◌ checks</span>`);
+  if (c.jev) facts.push(`<span class="wf-card-fact wf-card-jev" title="What Jev is sure of — open the item for the rest">🧭 ${escapeHtml(c.jev)}</span>`);
   if (facts.length) {
     const f = document.createElement("div");
     f.className = "wf-card-facts";
@@ -15324,6 +15325,13 @@ function wfRenderRail(rail, el, item, ts) {
     line.className = "wf-rail-text";
     line.textContent = `${m.decisions.text} · ${m.decisions.ids.join(", ")}`;
     d.appendChild(line);
+  }
+  const jev = jevView(item, { pending: pendingReviewRound(item) });
+  if (jev) {
+    const ago = document.createElement("span");
+    ago.className = "wf-jev-ago";
+    ago.textContent = jev.askedAt ? agoWords(jev.askedAt) : "";
+    card("🧭 Jev", ago).appendChild(wfJevRowsEl(jev, () => go("decisions")));
   }
   const c = card("Agents");
   if (!m.agents.length) {
@@ -19950,7 +19958,108 @@ function renderWfActions(bar, root, item) {
     if (!btns.childNodes.length) group.remove();
   }
 
-  return wfRenderNextStep(bar, item);
+  const step = wfRenderNextStep(bar, item);
+  wfRenderJevStrip(bar, item);
+  return step;
+}
+
+/// Items whose 🧭 Jev details are unfolded under the strip (`<project>/<slug>`).
+const wfJevOpen = new Set();
+
+/// The 🧭 Jev strip under the next-step card: what Jev thinks, a chip per
+/// answer (sure ones solid), and its details unfolded on demand. Shown with
+/// a run in flight or assist off too: it is advice to read, not a step.
+function wfRenderJevStrip(bar, item) {
+  const view = jevView(item, { pending: pendingReviewRound(item) });
+  if (!view) return;
+  const key = `${item.project}/${item.slug}`;
+  const strip = document.createElement("div");
+  strip.className = "wf-jev-strip";
+  const cap = document.createElement("span");
+  cap.className = "wf-actions-caption";
+  cap.textContent = "🧭 Jev";
+  cap.title = `TypeSafe's decision model. Only answers at or past ${Math.round(view.threshold * 100)}% act on anything; the rest are shown dimmed.`;
+  const chips = document.createElement("span");
+  chips.className = "wf-next-chips";
+  for (const c of jevStrip(view)) {
+    const chip = document.createElement("span");
+    chip.className = `wf-chip wf-jev${c.sure ? "" : " unsure"}`;
+    chip.textContent = c.text;
+    chip.title = c.title;
+    chips.appendChild(chip);
+  }
+  const ago = document.createElement("span");
+  ago.className = "wf-jev-ago";
+  ago.textContent = view.askedAt ? agoWords(view.askedAt) : "";
+  const more = document.createElement("button");
+  more.className = "wf-jev-more";
+  const decisionsBtn = bar.querySelector('button[data-act="decisions"]');
+  const panel = wfJevRowsEl(view, decisionsBtn ? () => decisionsBtn.click() : null);
+  const paint = () => {
+    const open = wfJevOpen.has(key);
+    more.textContent = open ? "Details ▴" : "Details ▾";
+    more.setAttribute("aria-expanded", String(open));
+    panel.classList.toggle("hidden", !open);
+  };
+  more.onclick = () => {
+    if (wfJevOpen.has(key)) wfJevOpen.delete(key);
+    else wfJevOpen.add(key);
+    paint();
+  };
+  paint();
+  strip.append(cap, chips, ago, more);
+  const next = bar.querySelector(":scope > .wf-next");
+  if (next) next.after(strip, panel);
+  else bar.prepend(strip, panel);
+}
+
+/// Jev's answers as rows: what it was asked, its answer and how sure, what
+/// that does — the strip's details and the rail's card. `openDecisions`
+/// (or null) is what the decisions row's link does.
+function wfJevRowsEl(view, openDecisions) {
+  const box = document.createElement("div");
+  box.className = "wf-jev-rows";
+  for (const r of view.rows) {
+    const row = document.createElement("div");
+    row.className = `wf-jev-row${r.sure ? "" : " unsure"}`;
+    const head = document.createElement("div");
+    head.className = "wf-jev-row-head";
+    head.innerHTML =
+      `<span class="wf-jev-q">${escapeHtml(r.title)}</span>` +
+      `<b>${escapeHtml(r.value)}</b>` +
+      (r.pct ? `<span class="wf-jev-p">${escapeHtml(r.pct)}</span>` : "");
+    if (typeof r.p === "number") {
+      const bar2 = document.createElement("span");
+      bar2.className = "wf-jev-bar";
+      bar2.setAttribute("style", `--p: ${Math.round(r.p * 100)}%`);
+      head.appendChild(bar2);
+    }
+    const detail = document.createElement("div");
+    detail.className = "wf-jev-detail";
+    detail.textContent =
+      r.detail + (r.others && r.others.length ? ` · then ${r.others.map((o) => `${o.value} ${o.pct}`).join(", ")}` : "");
+    row.append(head, detail);
+    if (r.items) {
+      const list = document.createElement("ul");
+      list.className = "wf-jev-items";
+      for (const d of r.items) {
+        const li = document.createElement("li");
+        li.className = d.sure ? "" : "unsure";
+        li.innerHTML = `<b>${escapeHtml(d.id)}</b> ${escapeHtml(d.key)}) ${escapeHtml(d.text)} <span class="wf-jev-p">${escapeHtml(d.pct)}</span>`;
+        list.appendChild(li);
+      }
+      row.appendChild(list);
+      if (openDecisions) {
+        const go = document.createElement("button");
+        go.className = "wf-rail-link";
+        go.textContent = "Open decisions →";
+        go.onclick = openDecisions;
+        row.appendChild(go);
+      }
+    }
+    box.appendChild(row);
+  }
+  return box;
 }
 
 /// The next-step strip, and the one owner of which button is primary.

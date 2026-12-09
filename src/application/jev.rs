@@ -542,6 +542,22 @@ fn confident_choice(a: &JevAnswer, threshold: f64) -> Option<JevPick> {
     })
 }
 
+/// `a`'s probabilities over `labels`, likeliest first: what Jev weighed,
+/// shown as it is and never acted on.
+fn spread(a: &JevAnswer, labels: &[&str]) -> Vec<JevPick> {
+    let mut out: Vec<JevPick> = labels
+        .iter()
+        .filter_map(|l| {
+            a.probabilities.get(*l).map(|p| JevPick {
+                label: l.to_string(),
+                p: *p,
+            })
+        })
+        .collect();
+    out.sort_by(|x, y| y.p.total_cmp(&x.p).then_with(|| x.label.cmp(&y.label)));
+    out
+}
+
 /// A risk score at or past this asks for a deep review: most of the weight
 /// is on the top level.
 pub const DEEP_AT: f64 = 1.5;
@@ -582,9 +598,14 @@ pub fn advice(item: &WorkflowItem, cache: &JevCache, s: &JevSettings) -> Option<
             .iter()
             .map(|(k, _)| *k)
             .collect();
-        out.next = current(&next_key(item), &next_fingerprint(item))
+        let entry = current(&next_key(item), &next_fingerprint(item));
+        out.next = entry
             .and_then(|e| confident_choice(&e.answer, s.threshold))
             .filter(|p| vocab.contains(&p.label.as_str()));
+        if let Some(e) = entry {
+            out.next_spread = spread(&e.answer, &vocab);
+            out.asked_at = out.asked_at.max(e.at);
+        }
     }
     if s.apply_veto {
         for (key, e) in &cache.entries {
@@ -606,25 +627,46 @@ pub fn advice(item: &WorkflowItem, cache: &JevCache, s: &JevSettings) -> Option<
             .iter()
             .filter(|d| d.status == DecisionStatus::Open)
         {
-            let pick = current(&decision_key(&d.id), &decision_fingerprint(d))
+            let entry = current(&decision_key(&d.id), &decision_fingerprint(d));
+            let pick = entry
                 .and_then(|e| confident_choice(&e.answer, s.threshold))
                 .filter(|p| d.options.iter().any(|o| o.key == p.label));
             if let Some(pick) = pick {
                 out.decisions.insert(d.id.clone(), pick);
             }
+            let keys: Vec<&str> = d.options.iter().map(|o| o.key.as_str()).collect();
+            if let Some(e) = entry {
+                if let Some(top) = spread(&e.answer, &keys).into_iter().next() {
+                    out.leanings.insert(d.id.clone(), top);
+                }
+                out.asked_at = out.asked_at.max(e.at);
+            }
         }
     }
     if s.review_depth {
         // The risk is asked per iteration; within one, the latest answer.
-        out.risk = cache
-            .entries
-            .get(&risk_key(item))
-            .and_then(|e| e.answer.score);
+        let entry = cache.entries.get(&risk_key(item));
+        out.risk = entry.and_then(|e| e.answer.score);
         out.deep = out.risk.is_some_and(|r| r >= DEEP_AT);
+        if out.risk.is_some() {
+            out.asked_at = out.asked_at.max(entry.map_or(0, |e| e.at));
+        }
+    }
+    if s.apply_veto {
+        for (key, e) in &cache.entries {
+            if key
+                .strip_prefix("apply@")
+                .is_some_and(|r| r == e.fingerprint)
+            {
+                out.asked_at = out.asked_at.max(e.at);
+            }
+        }
     }
     let empty = out.next.is_none()
+        && out.next_spread.is_empty()
         && out.apply.is_empty()
         && out.decisions.is_empty()
+        && out.leanings.is_empty()
         && out.risk.is_none();
     (!empty).then_some(out)
 }
@@ -871,6 +913,17 @@ mod tests {
             "a 0.6 pick is no pick"
         );
         assert!(adv.deep);
+        // Shown, not acted on: the 0.6 leaning, the spread, when it answered.
+        assert_eq!(
+            adv.leanings["D2"],
+            JevPick {
+                label: "a".into(),
+                p: 0.6
+            }
+        );
+        assert_eq!(adv.leanings["D1"].label, "b");
+        assert_eq!(adv.next_spread[0].label, "code-review");
+        assert_eq!(adv.asked_at, 1);
 
         // The item moved on: the next-step answer no longer applies.
         it.open_annotations = 3;
@@ -890,6 +943,38 @@ mod tests {
         record(&mut c2, &asks, &wrong, "m", 1);
         plan.decisions.clear();
         assert!(advice(&plan, &c2, &on()).is_none());
+    }
+
+    #[test]
+    fn an_unsure_next_step_is_shown_as_a_spread_and_picks_nothing() {
+        let it = item(WorkflowStatus::PlanReview);
+        let asks = plan_asks(&it, &on(), &JevCache::default(), &[], None);
+        let mut answers = BTreeMap::new();
+        let mut a = JevAnswer {
+            kind: "choice".into(),
+            choice: Some("apply".into()),
+            ..Default::default()
+        };
+        for (l, p) in [
+            ("apply", 0.5),
+            ("approve", 0.41),
+            ("plan-review", 0.09),
+            ("drift", 0.3),
+        ] {
+            a.probabilities.insert(l.into(), p);
+        }
+        answers.insert(question_name(&asks[0].key), a);
+        let mut cache = JevCache::default();
+        record(&mut cache, &asks, &answers, "m", 7);
+        let adv = advice(&it, &cache, &on()).unwrap();
+        assert!(adv.next.is_none(), "0.5 is under the threshold");
+        let labels: Vec<_> = adv.next_spread.iter().map(|p| p.label.as_str()).collect();
+        assert_eq!(
+            labels,
+            ["apply", "approve", "plan-review"],
+            "the stage's words only, likeliest first"
+        );
+        assert_eq!(adv.asked_at, 7);
     }
 
     #[test]

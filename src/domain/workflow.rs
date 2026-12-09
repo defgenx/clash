@@ -2165,6 +2165,16 @@ pub struct JevAdvice {
     pub deep: bool,
     /// The confidence a pick needs, as configured.
     pub threshold: f64,
+    /// Display only, never acted on: every next step Jev weighed, likeliest
+    /// first, below the threshold included.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub next_spread: Vec<JevPick>,
+    /// Display only: the option each open decision leans to, however sure.
+    #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub leanings: std::collections::BTreeMap<String, JevPick>,
+    /// Epoch millis of the newest answer shown.
+    #[serde(skip_serializing_if = "is_zero_i64")]
+    pub asked_at: i64,
 }
 
 fn is_zero_i64(v: &i64) -> bool {

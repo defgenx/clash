@@ -30,7 +30,7 @@ const ITEM = named({
   },
 });
 
-function run(subView = "plan", sessions = []) {
+function run(subView = "plan", sessions = [], item = ITEM) {
   const box = {
     console,
     Date,
@@ -49,10 +49,10 @@ function run(subView = "plan", sessions = []) {
   };
   box.window = box;
   vm.createContext(box);
-  for (const f of ["status-info.js", "wf-prs.js", "wf-waves.js", "wf-rail.js"]) vm.runInContext(dist(f), box);
-  for (const fn of ["wfPrHealthEl", "wfPrStateChip", "wfRenderRail"]) vm.runInContext(extractFunction(APP, fn), box);
+  for (const f of ["status-info.js", "wf-prs.js", "wf-waves.js", "wf-plan.js", "wf-jev.js", "wf-rail.js"]) vm.runInContext(dist(f), box);
+  for (const fn of ["wfPrHealthEl", "wfPrStateChip", "wfJevRowsEl", "wfRenderRail"]) vm.runInContext(extractFunction(APP, fn), box);
   const rail = stubEl("aside");
-  box.wfRenderRail(rail, {}, ITEM, { subView });
+  box.wfRenderRail(rail, {}, item, { subView });
   return rail;
 }
 
@@ -70,6 +70,25 @@ test("the rail carries the waves, the PRs and the item's agents", () => {
   assert.ok(t.includes("All pull requests →"));
   assert.ok(t.includes("S · code review r3") && t.includes("thinking"));
   assert.ok(rail.children.every((c) => c.className === "wf-rail-card"));
+});
+
+test("the rail carries what Jev thinks, sure answers and leanings alike", () => {
+  const item = {
+    ...ITEM,
+    decisions: [{ id: "D1", status: "open", options: [{ key: "a", text: "Keep it" }, { key: "b", text: "Drop it" }] }],
+    jev: { threshold: 0.7, nextSpread: [{ label: "apply", p: 0.5 }, { label: "approve", p: 0.41 }], risk: 1.9, deep: true, leanings: { D1: { label: "b", p: 0.6 } }, askedAt: Date.now() },
+  };
+  const rail = run("plan", [], item);
+  const t = texts(rail);
+  assert.ok(t.includes("🧭 Jev"));
+  const card = rail.children.find((c) => texts(c).includes("🧭 Jev"));
+  const rows = descendants(card).filter((e) => String(e.className || "").split(" ").includes("wf-jev-row"));
+  assert.equal(rows.length, 3, "next, risk, decisions");
+  assert.ok(/unsure/.test(rows[0].className), "a 50% next step is shown as unsure");
+  assert.ok(descendants(card).some((e) => /review the code|apply the review/.test(e.innerHTML || "")));
+  assert.ok(texts(card).some((x) => /deep code review is suggested/.test(x)));
+  assert.ok(texts(card).includes("Open decisions →"));
+  assert.ok(!texts(run("plan")).includes("🧭 Jev"), "no card while Jev has nothing to say");
 });
 
 test("the rail leaves out the card of the tab beside it", () => {

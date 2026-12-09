@@ -1,90 +1,90 @@
-// node --test gui/tests/ — Jev in the next-step recommender. The rule under
-// test everywhere: Jev can hold a step back or point at one, but nothing it
-// alone asked for ever starts on autopilot. docs/workflows.md → Jev.
+// node --test gui/tests/ — what the 🧭 Jev strip and rail card say about an
+// item: its answers in words, how sure, and what each one does.
 const { test } = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
-const { wfNextStep, jevHint } = require("../dist/wf-next.js");
+const J = require("../dist/wf-jev.js");
 
-const ALL = new Set([
-  "apply-review", "plan-review", "code-review", "drift", "request-changes",
-  "answer-comments", "approve-plan", "approve-pr-draft", "approve-done",
-  "create-pr", "pr-is-ready", "mark-ready", "attach-pr", "mark-done", "open-prs", "self-review",
-]);
-const item = (status, extra = {}, meta = {}) => ({
-  project: "p",
-  slug: "s",
-  agentAlive: true,
-  openAnnotations: 0,
-  reviewRounds: {},
-  ...extra,
-  meta: { status, iteration: 1, ...meta },
+const decision = (id, options) => ({ id, status: "open", options: options.map(([key, text]) => ({ key, text })) });
+
+test("every word Jev may answer the next step with has words here", () => {
+  const rust = fs.readFileSync(path.join(__dirname, "../../src/application/jev.rs"), "utf8");
+  const body = rust.slice(rust.indexOf("pub fn next_choices"), rust.indexOf("fn choice_question"));
+  const labels = [...body.matchAll(/^\s+"([a-z-]+)",$/gm)].map((m) => m[1]);
+  assert.ok(labels.includes("apply") && labels.includes("answer-comments"), labels.join(","));
+  for (const l of labels) assert.ok(J.NEXT_WORDS[l], `no words for ${l}`);
 });
-const facts = (extra = {}) => ({ available: ALL, pending: null, prs: [], hasPlan: true, ...extra });
-const reviewed = { reviewRounds: { diff: 1, drift: 1 } };
-const marks = { reviewMarks: { diff: { iteration: 1, round: 1 }, drift: { iteration: 1, round: 1 } } };
 
-test("Jev's pick is a hint after the agents', in the agents' vocabulary", () => {
-  assert.equal(jevHint({ jev: { next: { label: "nonsense", p: 0.99 } } }), null);
-  const h = jevHint({ jev: { next: { label: "drift", p: 0.934 } } });
-  assert.deepEqual([h.next, h.from, h.reason, h.jev], ["drift", "Jev", "93% sure", true]);
-  // The agent's own Next line wins over Jev's.
-  const both = item(
-    "diff-review",
-    { ...reviewed, jev: { next: { label: "drift", p: 0.95 } }, handoff: { next: "approve", nextReason: "done" } },
-    marks
+test("Jev's answers read as rows: sure ones say what they do, unsure ones say so", () => {
+  const item = {
+    decisions: [decision("D1", [["a", "Keep the flag"], ["b", "Drop it"]]), decision("D2", [["a", "Now"], ["b", "Later"]])],
+    jev: {
+      threshold: 0.7,
+      next: { label: "apply", p: 0.83 },
+      nextSpread: [{ label: "apply", p: 0.83 }, { label: "answer-comments", p: 0.13 }, { label: "drift", p: 0.01 }],
+      apply: { "diff:22": 0.94, "diff:21": 0.1 },
+      risk: 1.95,
+      deep: true,
+      decisions: { D1: { label: "b", p: 1 } },
+      leanings: { D1: { label: "b", p: 1 }, D2: { label: "a", p: 0.55 } },
+      askedAt: 123,
+    },
+  };
+  const v = J.jevView(item, { pending: { target: "diff", round: 22 } });
+  assert.equal(v.askedAt, 123);
+  const by = Object.fromEntries(v.rows.map((r) => [r.id, r]));
+  assert.deepEqual(Object.keys(by), ["next", "apply", "risk", "decisions"]);
+  assert.equal(by.next.value, "apply the review");
+  assert.equal(by.next.pct, "83%");
+  assert.ok(by.next.sure);
+  assert.deepEqual(by.next.others, [{ value: "answer PR comments", pct: "13%" }], "runners-up under 5% are left out");
+  assert.equal(by.apply.title, "Review r22", "the round waiting, not an older one");
+  assert.equal(by.apply.value, "worth a change round");
+  assert.equal(by.apply.pct, "94%");
+  assert.equal(by.risk.value, "risky");
+  assert.equal(by.risk.detail, "a deep code review is suggested");
+  assert.equal(by.decisions.value, "picks for 1 of 2");
+  assert.deepEqual(by.decisions.items.map((d) => [d.id, d.key, d.sure]), [["D1", "b", true], ["D2", "a", false]]);
+  // The strip: sure chips first.
+  const chips = J.jevStrip(v);
+  assert.deepEqual(chips.map((c) => c.text), [
+    "next: apply the review 83%",
+    "Review r22: worth applying 94%",
+    "risk: risky → deep review",
+    "decisions: picks for 1 of 2",
+  ]);
+});
+
+test("an unsure Jev is shown dimmed, a confident no says it holds the apply back", () => {
+  const v = J.jevView(
+    {
+      jev: {
+        threshold: 0.9,
+        nextSpread: [{ label: "apply", p: 0.5 }, { label: "approve", p: 0.41 }],
+        apply: { "plan:3": 0.04 },
+        vetoed: ["plan:3"],
+        risk: 0.2,
+      },
+    },
+    { pending: { target: "plan", round: 3 } }
   );
-  assert.match(wfNextStep(both, facts()).reason, /hand-off recommends it/);
+  const by = Object.fromEntries(v.rows.map((r) => [r.id, r]));
+  assert.equal(by.next.sure, false);
+  assert.equal(by.next.detail, "not sure (needs 90%)");
+  assert.equal(by.apply.value, "not worth a change round");
+  assert.equal(by.apply.pct, "96%");
+  assert.ok(by.apply.held && /holds back the automatic apply/.test(by.apply.detail));
+  assert.equal(by.risk.value, "trivial");
+  assert.equal(by.risk.detail, "a standard code review is enough");
+  assert.deepEqual(J.jevStrip(v).map((c) => [c.id, c.sure]), [["apply", true], ["risk", true], ["next", false]]);
 });
 
-test("a check only Jev asked for is suggested but never run on autopilot", () => {
-  const it = item("diff-review", { ...reviewed, jev: { next: { label: "drift", p: 0.95 } } }, marks);
-  // The change was compared with the plan an iteration ago: nothing says to
-  // compare again but Jev.
-  it.reviewRounds = { diff: 1, drift: 1 };
-  it.meta.reviewMarks = { diff: { iteration: 1, round: 1 }, drift: { iteration: 0, round: 1 } };
-  const step = wfNextStep(it, facts());
-  assert.equal(step.id, "drift");
-  assert.match(step.reason, /Jev recommends it/);
-  assert.equal(step.auto, false);
-});
-
-test("a risky change makes the review deep, and that is not autopilot either", () => {
-  const it = item(
-    "diff-review",
-    { reviewRounds: { diff: 1 }, jev: { deep: true, risk: 1.8 } },
-    { reviewMarks: { diff: { iteration: 1, round: 1 } }, review: { target: "diff", depth: "standard" } }
-  );
-  const step = wfNextStep(it, facts());
-  assert.equal(step.id, "code-review");
-  assert.equal(step.params.depth, "deep");
-  assert.match(step.reason, /Jev rates the change risky \(risk 1\.8 of 2\)/);
-  assert.equal(step.auto, false);
-  // A first review of a risky change is deep, and still autopilot's: it was
-  // due anyway, Jev only chose its depth.
-  const first = item("diff-review", { jev: { deep: true, risk: 1.9 } });
-  const s2 = wfNextStep(first, facts());
-  assert.equal(s2.params.depth, "deep");
-  assert.equal(s2.auto, true);
-});
-
-test("a round Jev vetoes is held back, with the reason said", () => {
-  const pending = { round: 2, target: "diff", apply: true };
-  const it = item("diff-review", { ...reviewed, jev: { vetoed: ["diff:2"] } }, marks);
-  const step = wfNextStep(it, facts({ pending }));
-  assert.notEqual(step.id, "apply-review");
-  assert.ok(step.settled.some((t) => /Jev judges review round 2's findings not worth/.test(t)));
-  // Another round's veto changes nothing.
-  const other = item("diff-review", { ...reviewed, jev: { vetoed: ["diff:1"] } }, marks);
-  assert.equal(wfNextStep(other, facts({ pending })).id, "apply-review");
-});
-
-test("the Rust vocabulary Jev chooses from is the recommender's", () => {
-  const rs = fs.readFileSync(path.join(__dirname, "../../src/application/jev.rs"), "utf8");
-  const block = rs.split("pub fn next_choices")[1].split("\n}\n")[0];
-  const words = [...block.matchAll(/^\s*"([a-z-]+)",$/gm)].map((m) => m[1]);
-  const { NEXT_ACTIONS } = require("../dist/wf-next.js");
-  for (const w of words) assert.ok(NEXT_ACTIONS.includes(w), `${w} is not a Next word`);
-  assert.ok(words.length >= 6, words.join(","));
+test("nothing to say is no view; an applied round gets no row", () => {
+  assert.equal(J.jevView({}), null);
+  assert.equal(J.jevView({ jev: { threshold: 0.9 } }), null);
+  assert.equal(J.jevView({ jev: { threshold: 0.9, apply: { "diff:1": 0.9 } } }, { pending: null }), null);
+  // A leaning on an option the decision no longer has is dropped.
+  const v = J.jevView({ decisions: [decision("D1", [["a", "x"]])], jev: { threshold: 0.9, leanings: { D1: { label: "z", p: 0.99 } } } });
+  assert.equal(v, null);
 });
