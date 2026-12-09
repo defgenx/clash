@@ -83,11 +83,15 @@ function stubEl(tag = "div") {
           t.children.push(...cs);
           return cs[0];
         };
+      // Recorded so a test can fire what a render wired: `el.listeners.input`.
+      if (p === "addEventListener")
+        return (type, fn) => {
+          ((t.listeners || (t.listeners = {}))[type] || (t.listeners[type] = [])).push(fn);
+        };
       if (
         [
           "remove",
           "focus",
-          "addEventListener",
           "prepend",
           "scrollIntoView",
           "setSelectionRange",

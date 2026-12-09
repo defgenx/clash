@@ -1,0 +1,304 @@
+// node --test gui/tests/ — the conversation composer's pure model.
+const { test } = require("node:test");
+const assert = require("node:assert/strict");
+const c = require("../dist/composer.js");
+
+test("a slash token exists only at the start of the message", () => {
+  assert.deepEqual(c.activeToken("/re", 3), { kind: "slash", query: "re", from: 0, to: 3 });
+  assert.deepEqual(c.activeToken("/", 1), { kind: "slash", query: "", from: 0, to: 1 });
+  assert.equal(c.activeToken("fix /re", 7), null, "a slash inside a sentence is text");
+  assert.equal(c.activeToken("/review the diff", 16), null, "once the command has an argument the palette is done");
+  assert.equal(c.activeToken("/review the diff", 3).to, 7, "the caret inside the word still replaces all of it");
+});
+
+test("an @ token starts a word and ends at whitespace", () => {
+  assert.deepEqual(c.activeToken("look at @src/ap", 15), { kind: "mention", query: "src/ap", from: 8, to: 15 });
+  assert.deepEqual(c.activeToken("@", 1), { kind: "mention", query: "", from: 0, to: 1 });
+  assert.equal(c.activeToken("mail me@example.com", 19), null, "an address is not a mention");
+  assert.equal(c.activeToken("see @a b", 8), null, "whitespace after the @ ends it");
+  assert.deepEqual(c.activeToken("see @app.js now", 10), { kind: "mention", query: "app.j", from: 4, to: 11 });
+});
+
+test("completing replaces the token and leaves one space", () => {
+  const tok = c.activeToken("see @ap and more", 7);
+  const done = c.applyCompletion("see @ap and more", tok, c.atMention("src/app.js"));
+  assert.equal(done.text, "see @src/app.js and more");
+  assert.equal(done.caret, 4 + "@src/app.js".length + 1);
+  const slash = c.applyCompletion("/re", c.activeToken("/re", 3), "/review");
+  assert.equal(slash.text, "/review ");
+  assert.equal(c.atMention("a b/c.md"), '@"a b/c.md"', "a path with a space is quoted");
+});
+
+test("a dropped path is typed at the caret with a space either side", () => {
+  assert.deepEqual(c.insertAtCaret("look", 4, "/tmp/a.png"), { text: "look /tmp/a.png ", caret: 16 });
+  assert.deepEqual(c.insertAtCaret("", 0, "/tmp/a.png").text, "/tmp/a.png ");
+  assert.equal(c.insertAtCaret("a  b", 2, "/x").text, "a /x b", "no doubled spaces");
+});
+
+test("commands rank exact, prefix, word prefix, substring, then letters in order", () => {
+  const list = [
+    { name: "review", description: "Review a PR", source: "builtin" },
+    { name: "code-review", description: "Review code", source: "skill" },
+    { name: "preview", description: "", source: "user" },
+    { name: "rewind", description: "Rewind", source: "builtin" },
+    { name: "clear", description: "Clear the screen", source: "builtin" },
+  ];
+  assert.deepEqual(c.rankCommands(list, "review").map((r) => r.name), ["review", "code-review", "preview"]);
+  assert.deepEqual(c.rankCommands(list, "/re").map((r) => r.name), ["review", "rewind", "code-review", "preview", "clear"]);
+  assert.deepEqual(c.rankCommands(list, "rwd").map((r) => r.name), ["rewind"], "letters in order");
+  assert.deepEqual(c.rankCommands(list, "screen").map((r) => r.name), ["clear"], "the description counts last");
+  assert.equal(c.rankCommands(list, "").length, 5, "no query lists every command");
+  assert.equal(c.rankCommands(list, "", 2).length, 2);
+  assert.deepEqual(c.rankCommands(list, "zzz"), []);
+  assert.deepEqual(c.rankCommands([{ name: "/x" }], "x")[0].name, "x", "a leading slash is dropped");
+});
+
+test("the palette's active row wraps", () => {
+  assert.equal(c.paletteMove(0, 3, 1), 1);
+  assert.equal(c.paletteMove(2, 3, 1), 0);
+  assert.equal(c.paletteMove(0, 3, -1), 2);
+  assert.equal(c.paletteMove(5, 0, 1), 0);
+});
+
+test("a file match splits into name and folder", () => {
+  assert.deepEqual(c.fileRow("src/ui/app.js"), { rel: "src/ui/app.js", name: "app.js", dir: "src/ui" });
+  assert.deepEqual(c.fileRow("README.md"), { rel: "README.md", name: "README.md", dir: "" });
+});
+
+test("history keeps what was sent, once, newest last, and is capped", () => {
+  let h = [];
+  h = c.pushHistory(h, "one");
+  h = c.pushHistory(h, "one");
+  h = c.pushHistory(h, "   ");
+  h = c.pushHistory(h, "two  \n");
+  assert.deepEqual(h, ["one", "two"]);
+  for (let i = 0; i < 150; i++) h = c.pushHistory(h, `p${i}`);
+  assert.equal(h.length, c.HISTORY_MAX);
+  assert.equal(h[h.length - 1], "p149");
+});
+
+test("up walks to older prompts from the first line and down comes back to the draft", () => {
+  const items = ["a", "b", "c"];
+  let s = { items, index: -1, stash: "" };
+  const up1 = c.historyStep(s, -1, "my draft", 3);
+  assert.deepEqual([up1.index, up1.text, up1.stash], [2, "c", "my draft"]);
+  const up2 = c.historyStep(up1, -1, "c", 1);
+  assert.equal(up2.text, "b");
+  const up3 = c.historyStep(up2, -1, "b", 1);
+  assert.equal(up3.text, "a");
+  assert.equal(c.historyStep(up3, -1, "a", 1), null, "nothing older: the caret moves");
+  const down = c.historyStep(up3, 1, "a", 1);
+  assert.equal(down.text, "b");
+  const last = c.historyStep({ items, index: 2, stash: "my draft" }, 1, "c", 1);
+  assert.deepEqual([last.index, last.text], [-1, "my draft"], "past the newest is the draft again");
+  assert.equal(c.historyStep(s, 1, "x", 1), null, "down outside the history does nothing");
+});
+
+test("history does not take the arrows from a line below the first", () => {
+  const s = { items: ["a"], index: -1, stash: "" };
+  assert.equal(c.historyStep(s, -1, "line one\nline two", 15), null, "caret on the second line");
+  assert.ok(c.historyStep(s, -1, "line one\nline two", 3), "caret on the first line");
+  assert.equal(c.historyStep({ items: [], index: -1, stash: "" }, -1, "", 0), null, "no history");
+  const browsing = { items: ["a\nb", "z"], index: 0, stash: "" };
+  assert.equal(c.historyStep(browsing, 1, "a\nb", 0), null, "down from the first line of a two-line prompt moves the caret");
+});
+
+const key = (k, extra = {}) => ({ key: k, shiftKey: false, metaKey: false, ctrlKey: false, altKey: false, isComposing: false, ...extra });
+const ctx = (extra = {}) => ({ paletteOpen: false, paletteHasItems: false, onFirstLine: true, onLastLine: true, browsing: false, ...extra });
+
+test("Enter sends, shift-Enter is a new line, command-Enter sends too, option-Enter is the other mode", () => {
+  assert.equal(c.keyAction(key("Enter"), ctx()), "send");
+  assert.equal(c.keyAction(key("Enter", { shiftKey: true }), ctx()), "none");
+  assert.equal(c.keyAction(key("Enter", { metaKey: true }), ctx()), "send");
+  assert.equal(c.keyAction(key("Enter", { ctrlKey: true }), ctx()), "send");
+  assert.equal(c.keyAction(key("Enter", { altKey: true }), ctx()), "send-alt");
+  assert.equal(c.keyAction(key("Enter", { isComposing: true }), ctx()), "none", "an IME's Enter is not a send");
+});
+
+test("an open palette takes the arrows, Tab and Enter, and Escape closes it", () => {
+  const open = ctx({ paletteOpen: true, paletteHasItems: true });
+  assert.equal(c.keyAction(key("ArrowDown"), open), "palette-next");
+  assert.equal(c.keyAction(key("ArrowUp"), open), "palette-prev");
+  assert.equal(c.keyAction(key("Tab"), open), "palette-accept");
+  assert.equal(c.keyAction(key("Enter"), open), "palette-accept");
+  assert.equal(c.keyAction(key("Escape"), open), "palette-close");
+  const empty = ctx({ paletteOpen: true, paletteHasItems: false });
+  assert.equal(c.keyAction(key("Enter"), empty), "send", "a command nobody lists is sent as typed");
+  assert.equal(c.keyAction(key("Tab"), empty), "none");
+});
+
+test("the arrows browse the history only on the first and last line", () => {
+  assert.equal(c.keyAction(key("ArrowUp"), ctx()), "history-prev");
+  assert.equal(c.keyAction(key("ArrowUp"), ctx({ onFirstLine: false })), "none");
+  assert.equal(c.keyAction(key("ArrowDown"), ctx({ browsing: true })), "history-next");
+  assert.equal(c.keyAction(key("ArrowDown"), ctx({ browsing: false })), "none", "down with nothing to come back to");
+  assert.equal(c.keyAction(key("ArrowUp", { shiftKey: true }), ctx()), "none", "a selection is not history");
+});
+
+const sess = (o = {}) => ({ id: "s", agent: "claude", is_running: true, status: "Waiting", ...o });
+
+test("idle sends, working queues with an interject for Claude Code, asleep resumes", () => {
+  const idle = c.sendMode({ session: sess() });
+  assert.deepEqual([idle.state, idle.canSend, idle.primary.label, idle.primary.when, idle.alt], ["ready", true, "Send", "auto", null]);
+  for (const status of ["Thinking", "Running", "Starting"]) {
+    const m = c.sendMode({ session: sess({ status }) });
+    assert.deepEqual([m.state, m.primary.label, m.primary.when], ["working", "Queue", "auto"]);
+    assert.deepEqual([m.alt.label, m.alt.when], ["Interject now", "now"]);
+  }
+  assert.equal(c.sendMode({ session: sess({ status: "Thinking", agent: "omp" }) }).alt, null, "only Claude Code accepts now");
+  assert.equal(c.sendMode({ session: sess({ status: "Thinking", agent: "hermes" }) }).alt, null);
+  const asleep = c.sendMode({ session: sess({ is_running: false, status: "idle" }) });
+  assert.deepEqual([asleep.state, asleep.primary.label, asleep.canSend], ["asleep", "Resume and send", true]);
+  assert.match(c.sendMode({ session: sess({ is_running: false, status: "Errored" }) }).note, /error/);
+});
+
+test("a question on screen blocks sending but not typing; a shell or a lost session blocks both", () => {
+  const q = c.sendMode({ session: sess({ status: "Prompting" }) });
+  assert.deepEqual([q.state, q.canSend, q.canType], ["question", false, true]);
+  assert.match(q.note, /Answer it first/);
+  const shell = c.sendMode({ session: sess(), shell: true });
+  assert.deepEqual([shell.state, shell.canSend, shell.canType], ["shell", false, false]);
+  const gone = c.sendMode({ session: null });
+  assert.deepEqual([gone.state, gone.canSend, gone.canType], ["gone", false, false]);
+  assert.match(gone.note, /gone/);
+});
+
+test("the alternate key takes the other mode, and nothing when there is none", () => {
+  const working = c.sendMode({ session: sess({ status: "Thinking" }) });
+  assert.equal(c.whenFor(working, false), "auto");
+  assert.equal(c.whenFor(working, true), "now");
+  assert.equal(c.whenFor(c.sendMode({ session: sess() }), true), null);
+});
+
+test("a pending prompt is settled by the turn that holds it, once each", () => {
+  const t0 = 1_000_000;
+  let p = c.pendingAdd([], "fix the test", t0);
+  p = c.pendingAdd(p, "fix the test", t0 + 10);
+  assert.equal(p.length, 2);
+  const turns = [{ startedAt: t0 + 2000, prompt: "fix  the\ntest" }];
+  const left = c.reconcilePending(p, turns, t0 + 3000);
+  assert.equal(left.length, 1, "one turn settles one prompt");
+  assert.equal(left[0].text, "fix the test");
+  assert.deepEqual(c.reconcilePending(p, [{ startedAt: t0 + 2000, prompt: "fix the test" }, { startedAt: t0 + 4000, prompt: "fix the test" }], t0 + 5000), []);
+});
+
+test("an older turn with the same words does not settle a new prompt", () => {
+  const t0 = 1_000_000;
+  const p = c.pendingAdd([], "continue", t0);
+  assert.equal(c.reconcilePending(p, [{ startedAt: t0 - 60000, prompt: "continue" }], t0 + 1000).length, 1);
+});
+
+test("a turn that appended attachments to the prompt still settles it", () => {
+  const t0 = 1_000_000;
+  const p = c.pendingAdd([], "look at this screenshot", t0);
+  assert.equal(c.reconcilePending(p, [{ startedAt: t0 + 100, prompt: "look at this screenshot\n[Image #1]" }], t0 + 500).length, 0);
+  const short = c.pendingAdd([], "ok", t0);
+  assert.equal(c.reconcilePending(short, [{ startedAt: t0 + 100, prompt: "ok then do it" }], t0 + 500).length, 1, "a short prompt matches whole only");
+});
+
+test("a pending prompt turns late, then is dropped", () => {
+  const t0 = 1_000_000;
+  const p = c.pendingAdd([], "hello there friend", t0);
+  assert.equal(c.reconcilePending(p, [], t0 + 1000)[0].late, false);
+  assert.equal(c.reconcilePending(p, [], t0 + c.PENDING_LATE_MS + 1)[0].late, true);
+  assert.deepEqual(c.reconcilePending(p, [], t0 + c.PENDING_DROP_MS + 1), []);
+});
+
+test("queued prompts keep their position for cancelling", () => {
+  assert.deepEqual(c.queuedView(["a", "b\nc"]), [
+    { index: 0, text: "a", lines: 1 },
+    { index: 1, text: "b\nc", lines: 2 },
+  ]);
+  assert.deepEqual(c.queuedView(undefined), []);
+});
+
+test("the question card has one choice per numbered option, in order", () => {
+  const v = c.questionView({ prompt: { question: "Do you want to proceed?", choices: [{ key: "2", label: "Yes, and don't ask again" }, { key: "1", label: "Yes" }, { key: "3", label: "No" }] }, hash: "h" });
+  assert.equal(v.question, "Do you want to proceed?");
+  assert.deepEqual(v.choices.map((x) => x.key), ["1", "2", "3"]);
+  assert.equal(c.questionView({ prompt: null, hash: "h" }), null);
+  assert.equal(c.questionView({ prompt: { question: "x", choices: [] } }), null);
+  assert.equal(c.questionView({ prompt: { question: "x", choices: [{ key: "enter", label: "y" }] } }), null, "only digits answer");
+  assert.equal(c.questionView(null), null);
+});
+
+test("a digit answers only an offered choice and only when the field holds no text", () => {
+  const v = c.questionView({ prompt: { question: "q", choices: [{ key: "1", label: "Yes" }, { key: "2", label: "No" }] } });
+  assert.equal(c.questionKey("2", v, true), "2");
+  assert.equal(c.questionKey("3", v, true), null, "not offered");
+  assert.equal(c.questionKey("1", v, false), null, "the digit belongs to the text");
+  assert.equal(c.questionKey("1", null, true), null);
+  assert.equal(c.questionKey("a", v, true), null);
+});
+
+const NOW = 10_000_000;
+test("the strip names the agent, the model and what the session is doing", () => {
+  const last = { startedAt: NOW - 72000, end: "working" };
+  const working = c.stripView({ session: sess({ status: "Thinking" }), agentName: "Claude Code", model: "opus", last, queued: 2, now: NOW });
+  assert.deepEqual([working.agent, working.model, working.tone, working.queued], ["Claude Code", "opus", "working", 2]);
+  assert.equal(working.text, "Working · 1 m 12 s");
+  assert.equal(c.stripView({ session: sess({ status: "Thinking" }), last: { end: "finished", startedAt: 1 }, now: NOW }).text, "Working", "no turn under way yet");
+  assert.equal(c.stripView({ session: sess({ status: "Prompting" }), now: NOW }).tone, "question");
+  const mid = c.stripView({ session: sess(), last: { end: "working", startedAt: NOW - 30000, endedAt: NOW - 5000 }, now: NOW });
+  assert.deepEqual([mid.tone, mid.text], ["working", "Working · 30 s"], "the screen says waiting, the transcript says mid-turn");
+  assert.equal(c.stripView({ session: sess(), last: { end: "working", startedAt: NOW - 900000, endedAt: NOW - 600000 }, now: NOW }).tone, "waiting", "an old unfinished turn is not trusted");
+  assert.equal(c.stripView({ session: sess(), last: { end: "finished", startedAt: NOW - 90000, endedAt: NOW - 60000 }, now: NOW }).tone, "waiting");
+  assert.match(c.stripView({ session: sess(), last: { end: "finished", startedAt: NOW - 90000, endedAt: NOW - 60000 }, now: NOW }).text, /^Finished .* · waiting for you$/);
+  assert.equal(c.stripView({ session: sess(), now: NOW }).text, "Waiting for you");
+  assert.equal(c.stripView({ session: sess({ is_running: false, status: "idle" }), now: NOW }).tone, "asleep");
+  assert.equal(c.stripView({ session: sess({ is_running: false, status: "Errored" }), now: NOW }).tone, "error");
+  assert.equal(c.stripView({ session: null, now: NOW }).tone, "gone");
+});
+
+test("a turn is mid-way only while it wrote lately", () => {
+  assert.equal(c.midTurn({ end: "working", startedAt: NOW - 90000, endedAt: NOW - 1000 }, NOW), true);
+  assert.equal(c.midTurn({ end: "working", startedAt: NOW - 90000, endedAt: NOW - 61000 }, NOW), false);
+  assert.equal(c.midTurn({ end: "finished", startedAt: NOW - 9000, endedAt: NOW - 1000 }, NOW), false);
+  assert.equal(c.midTurn(null, NOW), false);
+});
+
+test("a running figure moves every second", () => {
+  assert.equal(c.elapsed(0), "0 s");
+  assert.equal(c.elapsed(42500), "42 s");
+  assert.equal(c.elapsed(72000), "1 m 12 s");
+  assert.equal(c.elapsed(3_900_000), "1 h 05 m");
+});
+
+test("the live line has the elapsed time and the step under way", () => {
+  const view = { status: "working", run: { startedAt: NOW - 5000 }, blocks: [{ kind: "tools", steps: [{ text: "Read a.rs", current: false }, { text: "Running tests", current: true }] }] };
+  assert.deepEqual(c.liveLine(view, NOW), { text: "Working… 5 s", step: "Running tests" });
+  assert.equal(c.liveLine({ ...view, status: "finished" }, NOW), null);
+  assert.equal(c.liveLine(null, NOW), null);
+  assert.equal(c.liveLine({ status: "working", run: {}, blocks: [] }, NOW).text, "Working…");
+});
+
+test("the transcript is read fast while busy and slowly otherwise", () => {
+  assert.equal(c.pollDue(0, NOW, false), true, "never read");
+  assert.equal(c.pollDue(NOW - 1000, NOW, false), false);
+  assert.equal(c.pollDue(NOW - 1000, NOW, true), true);
+  assert.equal(c.pollDue(NOW - 2500, NOW, false), true);
+  assert.ok(c.POLL_FAST_MS < c.POLL_IDLE_MS);
+});
+
+test("no name the composer publishes on window is published or declared by another script", () => {
+  const fs = require("node:fs");
+  const path = require("node:path");
+  const vm = require("node:vm");
+  const dir = path.join(__dirname, "..", "dist");
+  const mine = Object.keys(c);
+  const clash = [];
+  for (const f of fs.readdirSync(dir).filter((x) => x.endsWith(".js") && x !== "composer.js")) {
+    const src = fs.readFileSync(path.join(dir, f), "utf8");
+    // Another script's own globals: a top-level declaration or a window export.
+    for (const n of mine) if (new RegExp(`^(?:async )?(?:function|const|let|var|class)\\s+${n}\\b`, "m").test(src)) clash.push(`${n} declared in ${f}`);
+    if (f === "app.js") continue;
+    const win = {};
+    try {
+      vm.runInNewContext(src, { window: win, module: undefined, document: undefined });
+    } catch (_) {
+      continue; // needs the page's globals; the declaration scan above still ran
+    }
+    for (const n of mine) if (n in win) clash.push(`${n} exported by ${f}`);
+  }
+  assert.deepEqual(clash, []);
+});

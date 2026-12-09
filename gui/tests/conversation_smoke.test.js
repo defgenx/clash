@@ -28,8 +28,31 @@ const FUNCTIONS = [
   "convApplySearch",
   "convNextMatch",
   "buildSubagentsView",
+  // the composer
+  "convTick",
+  "convBusy",
+  "convMemory",
+  "mountComposer",
+  "convGrow",
+  "convSetText",
+  "convComposerSync",
+  "convComposerKey",
+  "convSendClick",
+  "convSend",
+  "convInterrupt",
+  "convCommands",
+  "convPaletteRefresh",
+  "convPaletteSet",
+  "convPaletteMark",
+  "convPaletteAccept",
+  "convInsertFiles",
+  "convPollScreen",
+  "convQuestionPaint",
+  "convAnswer",
+  "convTailPaint",
+  "convLiveTick",
 ];
-const HELPERS = ["keeperEl"];
+const HELPERS = ["keeperEl", "busyButton", "restoreClassAttr", "droppedPaths", "fileToBase64"];
 
 const T0 = Date.now() - 3600000;
 const step = (o) => ({ at: T0 + 1000, kind: "tool", doing: "", done: "", what: "", detail: "", failed: false, ...o });
@@ -61,23 +84,45 @@ const CARDS = [
   { id: "agent-1", agentType: "Explore", description: "Check the rest", toolUseId: "toolu_1", model: "haiku", startedAt: T0 + 2000, endedAt: T0 + 9000, state: "finished", task: "Look", line: "Nothing else.", tools: 4, files: 0, turns: 1 },
 ];
 
-function sandboxFor() {
+function sandboxFor(opts = {}) {
   const win = {};
   vm.runInNewContext(dist("status-info.js"), { window: win });
   vm.runInNewContext(dist("conversation.js"), { window: win });
+  vm.runInNewContext(dist("composer.js"), { window: win });
+  vm.runInNewContext(dist("files.js"), { window: win, module: undefined });
   const calls = [];
   const timers = [];
-  const seen = { opened: [], subs: [] };
-  const session = { id: "s1", name: "Feature work", project: "-w-app", is_running: true };
+  const seen = { opened: [], subs: [], toasts: [], alerts: [], refreshed: 0 };
+  const session = { id: "s1", name: "Feature work", project: "-w-app", is_running: true, status: "Waiting", agent: "claude", cwd: "/w/app", ...opts.session };
+  const replies = { conversation_send: { outcome: "sent", queued: 0 }, conversation_commands: [], conversation_screen: { prompt: null, hash: "0" }, explorer_find: { matches: [], capped: false }, ...opts.replies };
+  const clock = { now: Date.now() };
+  class FakeDate extends Date {
+    static now() {
+      return clock.now;
+    }
+  }
   const sandbox = {
     ...win,
-    state: { open: new Map(), sessions: [session] },
+    Date: FakeDate,
+    state: { open: new Map(), sessions: [session], queued: {}, activeTab: null },
     document: { createElement: (tag) => stubEl(tag), body: stubEl(), hidden: false },
     setInterval: (fn, ms) => (timers.push({ fn, ms }), timers.length),
     clearInterval: (id) => timers[id - 1] && (timers[id - 1].cleared = true),
+    setTimeout: (fn) => (setImmediate(fn), 1),
+    clearTimeout: () => {},
     requestAnimationFrame: (fn) => fn(),
     renderMarkdown: (e, md) => (e.textContent = md),
     displayName: (s) => s.name,
+    sessionDir: (s) => (s ? s.cwd || s.project_path || null : null),
+    isShellTerm: (id) => String(id).startsWith("shellterm-"),
+    flashToast: (m) => seen.toasts.push(m),
+    uiAlert: (m) => seen.alerts.push(m),
+    dlog: () => {},
+    dragHasFiles: (ev) => [...((ev.dataTransfer && ev.dataTransfer.types) || [])].includes("Files"),
+    refreshSessions: () => seen.refreshed++,
+    refreshQueuedPrompts: async () => {
+      sandbox.state.queued = (await sandbox.invoke("list_queued_prompts")) || {};
+    },
     openSession: (sid) => seen.opened.push(sid),
     openViewTab: (key, name, build) => {
       if (!sandbox.state.open.has(key)) {
@@ -89,9 +134,11 @@ function sandboxFor() {
     },
     invoke: async (cmd, args) => {
       calls.push([cmd, args]);
+      if (typeof replies[cmd] === "function") return replies[cmd](args);
       if (cmd === "get_session_turns") return args.agentId ? { ...TURNS, turns: TURNS.turns.slice(0, 1), total: 1, stamp: "s1" } : args.stamp === "c1" ? null : TURNS;
       if (cmd === "get_subagent_cards") return CARDS;
-      return null;
+      if (cmd === "list_queued_prompts") return opts.queued || {};
+      return replies[cmd] === undefined ? null : replies[cmd];
     },
   };
   vm.createContext(sandbox);
@@ -99,7 +146,7 @@ function sandboxFor() {
   // `openConversationTab` hands subagents to the real opener: record them.
   const real = sandbox.openSubagentsTab;
   sandbox.openSubagentsTab = (s, pick) => (seen.subs.push(pick), real(s, pick));
-  return { sb: sandbox, calls, timers, seen, session };
+  return { sb: sandbox, calls, timers, seen, session, clock, replies };
 }
 
 const settle = () => new Promise((r) => setImmediate(r));
@@ -135,7 +182,7 @@ test("the conversation lists its turns, figures, outline and subagent links", as
 });
 
 test("a poll with nothing new repaints nothing, and closing the tab stops it", async () => {
-  const { sb, calls, timers, session } = sandboxFor();
+  const { sb, calls, timers, session, clock } = sandboxFor();
   sb.openConversationTab(session);
   await settle();
   await settle();
@@ -143,7 +190,13 @@ test("a poll with nothing new repaints nothing, and closing the tab stops it", a
   root.isConnected = true;
   const before = cards(root);
   const poll = timers[0];
-  assert.equal(poll.ms, sb.CONV_POLL_MS);
+  assert.equal(poll.ms, sb.CONV_TICK_MS);
+  const reads = () => calls.filter(([c]) => c === "get_session_turns").length;
+  const first = reads();
+  poll.fn();
+  await settle();
+  assert.equal(reads(), first, "a second after a read, a quiet session is not read again");
+  clock.now += sb.POLL_IDLE_MS;
   poll.fn();
   await settle();
   const last = calls.filter(([c]) => c === "get_session_turns").pop()[1];
@@ -180,4 +233,277 @@ test("Subagents lists each subagent and reads the picked one in full", async () 
   assert.ok(calls.some(([c, a]) => c === "get_session_turns" && a.agentId === "agent-1"));
   const card = descendants(root).find((e) => String(e.className || "").startsWith("sub-card "));
   assert.ok(card.className.includes(" on"), "the picked one is lit");
+});
+
+// ── The composer ────────────────────────────────────────────────
+
+const emit = (el, type, ev = {}) => (el.listeners && el.listeners[type] ? el.listeners[type].map((fn) => fn({ preventDefault() {}, stopPropagation() {}, target: el, ...ev })) : []);
+const keydown = (el, key, extra = {}) => {
+  let prevented = false;
+  emit(el, "keydown", { key, shiftKey: false, metaKey: false, ctrlKey: false, altKey: false, isComposing: false, preventDefault: () => (prevented = true), ...extra });
+  return prevented;
+};
+const field = (root) => descendants(root).find((e) => e.tagName === "TEXTAREA");
+const type = (ta, text) => {
+  ta.value = text;
+  ta.selectionStart = ta.selectionEnd = text.length;
+  emit(ta, "input");
+};
+const open = async (opts) => {
+  const h = sandboxFor(opts);
+  h.sb.openConversationTab(h.session);
+  await settle();
+  await settle();
+  const root = h.sb.state.open.get("view:conv:s1").el;
+  root.isConnected = true;
+  return { ...h, root, ta: field(root) };
+};
+const plain = (x) => JSON.parse(JSON.stringify(x));
+const sends = (calls) => calls.filter(([c]) => c === "conversation_send").map(([, a]) => plain(a));
+
+test("the conversation has a composer, its strip, and no composer on a subagent", async () => {
+  const { root, ta, sb, session } = await open();
+  assert.ok(ta, "a field to type in");
+  const t = texts(root);
+  for (const want of ["Claude Code", "Send", "Waiting for you"]) assert.ok(t.some((x) => x.startsWith(want)), want);
+  sb.openSubagentsTab(session, "agent-1");
+  await settle();
+  await settle();
+  await settle();
+  assert.equal(field(sb.state.open.get("view:subs:s1").el), undefined, "a subagent is read, not talked to");
+});
+
+test("Enter sends the text, shows it as a pending bubble, and keeps shift-Enter for a new line", async () => {
+  const { root, ta, calls, seen } = await open();
+  type(ta, "run the tests");
+  assert.equal(keydown(ta, "Enter", { shiftKey: true }), false, "shift-Enter is left to the field");
+  assert.deepEqual(sends(calls), []);
+  assert.equal(keydown(ta, "Enter"), true);
+  await settle();
+  await settle();
+  assert.deepEqual(sends(calls), [{ sessionId: "s1", text: "run the tests", when: "auto" }]);
+  assert.equal(ta.value, "", "the field is emptied");
+  const bubbles = descendants(root).filter((e) => String(e.className || "").startsWith("conv-prompt pending"));
+  assert.equal(bubbles.length, 1);
+  assert.ok(texts(bubbles[0]).includes("run the tests"));
+  assert.ok(seen.refreshed > 0, "the session list is asked for its new status");
+  assert.ok(calls.some(([c, a]) => c === "get_session_turns" && a.stamp === null), "the transcript is read at once");
+});
+
+test("a working session queues by default, and a queued prompt can be cancelled", async () => {
+  const { root, ta, calls } = await open({ session: { status: "Thinking" }, replies: { conversation_send: { outcome: "queued", queued: 1 } }, queued: { s1: ["then this"] } });
+  const t = texts(root);
+  assert.ok(t.includes("Queue") && t.includes("Interject now"), "the modes");
+  assert.ok(t.some((x) => x.startsWith("Working")), "the strip says it works");
+  assert.ok(button(root, "■ Stop"), "and Stop is there");
+  type(ta, "then this");
+  keydown(ta, "Enter");
+  await settle();
+  await settle();
+  assert.equal(sends(calls)[0].when, "auto");
+  assert.ok(calls.some(([c]) => c === "list_queued_prompts"), "the queue is read again after a queued send");
+  const bubble = descendants(root).find((e) => String(e.className || "").startsWith("conv-prompt queued"));
+  assert.ok(bubble && texts(bubble).includes("then this"), "it shows at the end of the thread");
+  assert.equal(descendants(root).filter((e) => String(e.className || "").startsWith("conv-prompt pending")).length, 0, "a queued prompt is not also pending");
+  await button(bubble, "Cancel").onclick();
+  assert.deepEqual(plain(calls.find(([c]) => c === "cancel_queued_prompt")[1]), { sessionId: "s1", index: 0 });
+});
+
+test("option-Enter and the second button interject now", async () => {
+  const { root, ta, calls } = await open({ session: { status: "Thinking" } });
+  type(ta, "stop and look at x");
+  keydown(ta, "Enter", { altKey: true });
+  await settle();
+  assert.deepEqual(sends(calls)[0].when, "now");
+  type(ta, "again");
+  await button(root, "Interject now").onclick();
+  assert.deepEqual(sends(calls)[1], { sessionId: "s1", text: "again", when: "now" });
+});
+
+test("a stashed session offers Resume and send", async () => {
+  const { root, ta, calls } = await open({ session: { is_running: false, status: "idle" }, replies: { conversation_send: { outcome: "started", queued: 0 } } });
+  assert.ok(texts(root).includes("Resume and send"));
+  type(ta, "pick it up");
+  keydown(ta, "Enter");
+  await settle();
+  assert.equal(sends(calls).length, 1);
+});
+
+test("Stop sends Esc to the session", async () => {
+  const { root, calls } = await open({ session: { status: "Thinking" } });
+  await button(root, "■ Stop").onclick();
+  assert.ok(calls.some(([c, a]) => c === "conversation_key" && a.key === "esc" && a.sessionId === "s1"));
+});
+
+test("a failed send keeps the text and says why", async () => {
+  const { ta, seen } = await open({ replies: { conversation_send: () => Promise.reject("prompting: a question is on screen") } });
+  type(ta, "hello");
+  keydown(ta, "Enter");
+  await settle();
+  await settle();
+  assert.equal(ta.value, "hello", "nothing is lost");
+  assert.deepEqual(seen.toasts, ["a question is on screen"]);
+  const foreign = await open({ replies: { conversation_send: () => Promise.reject("foreign: this session runs outside clash, take it over first") } });
+  type(foreign.ta, "x");
+  keydown(foreign.ta, "Enter");
+  await settle();
+  await settle();
+  assert.deepEqual(foreign.seen.toasts, ["this session runs outside clash, take it over first"]);
+  assert.equal(foreign.ta.value, "x");
+  const other = await open({ replies: { conversation_send: () => Promise.reject("disk full") } });
+  type(other.ta, "x");
+  keydown(other.ta, "Enter");
+  await settle();
+  await settle();
+  assert.equal(other.ta.value, "x");
+  assert.match(other.seen.alerts[0], /disk full/);
+});
+
+test("a slash opens the palette from conversation_commands; Tab completes it", async () => {
+  const commands = [
+    { name: "review", description: "Review a PR", source: "builtin" },
+    { name: "rewind", description: "Rewind", source: "builtin" },
+    { name: "clear", description: "Clear", source: "builtin" },
+  ];
+  const { root, ta, calls } = await open({ replies: { conversation_commands: commands } });
+  type(ta, "/re");
+  await settle();
+  await settle();
+  assert.ok(calls.some(([c, a]) => c === "conversation_commands" && a.sessionId === "s1"));
+  const rows = () => descendants(root).filter((e) => String(e.className || "").startsWith("conv-pal-row"));
+  assert.deepEqual(rows().map((r) => r.children[0].textContent), ["/review", "/rewind"]);
+  assert.ok(rows()[0].className.includes("active"));
+  assert.equal(keydown(ta, "ArrowDown"), true);
+  assert.ok(rows()[1].className.includes("active"), "↓ moves the active row");
+  assert.equal(keydown(ta, "Tab"), true);
+  assert.equal(ta.value, "/rewind ");
+  assert.deepEqual(rows(), [], "the palette closes");
+  assert.deepEqual(sends(calls), [], "completing never sends");
+});
+
+test("Escape closes the palette and it stays closed for that word", async () => {
+  const { root, ta } = await open({ replies: { conversation_commands: [{ name: "review", description: "", source: "builtin" }] } });
+  type(ta, "/r");
+  await settle();
+  await settle();
+  const rows = () => descendants(root).filter((e) => String(e.className || "").startsWith("conv-pal-row"));
+  assert.equal(rows().length, 1);
+  keydown(ta, "Escape");
+  assert.equal(rows().length, 0);
+  type(ta, "/re");
+  await settle();
+  await settle();
+  assert.equal(rows().length, 0, "typing on does not reopen what was dismissed");
+});
+
+test("an @ searches the session's folder and inserts the path", async () => {
+  const { root, ta, calls } = await open({ replies: { explorer_find: { matches: [{ rel: "src/app.js" }, { rel: "src/api.js" }], capped: false } } });
+  type(ta, "look at @ap");
+  await settle();
+  await settle();
+  const find = calls.find(([c]) => c === "explorer_find")[1];
+  assert.deepEqual(plain(find), { root: "/w/app", query: "ap", limit: 8 });
+  const rows = descendants(root).filter((e) => String(e.className || "").startsWith("conv-pal-row"));
+  assert.equal(rows.length, 2);
+  rows[0].onclick();
+  assert.equal(ta.value, "look at @src/app.js ");
+});
+
+test("↑ on the first line recalls the last prompt and ↓ brings the draft back", async () => {
+  const { ta } = await open();
+  type(ta, "first one");
+  keydown(ta, "Enter");
+  await settle();
+  await settle();
+  type(ta, "my draft");
+  ta.selectionStart = ta.selectionEnd = 3;
+  assert.equal(keydown(ta, "ArrowUp"), true);
+  assert.equal(ta.value, "first one");
+  assert.equal(keydown(ta, "ArrowDown"), true);
+  assert.equal(ta.value, "my draft");
+});
+
+test("a question on screen shows its choices; a button or a digit answers, nothing answers by itself", async () => {
+  const screen = { prompt: { question: "Do you want to proceed?", choices: [{ key: "1", label: "Yes" }, { key: "2", label: "No" }] }, hash: "h1" };
+  const { sb, root, ta, calls, timers, session } = await open({ session: { status: "Prompting" }, replies: { conversation_screen: screen } });
+  timers[0].fn();
+  await settle();
+  await settle();
+  const t = texts(root);
+  assert.ok(t.includes("Do you want to proceed?") && t.includes("Yes") && t.includes("No"));
+  assert.ok(calls.some(([c]) => c === "conversation_screen"));
+  assert.deepEqual(calls.filter(([c]) => c === "conversation_key"), [], "nothing was answered");
+  assert.ok(texts(root).some((x) => /Answer it first/.test(x)), "sending is blocked meanwhile");
+  type(ta, "hello");
+  keydown(ta, "Enter");
+  assert.deepEqual(sends(calls), [], "Enter does not send past a question");
+  ta.value = "";
+  const digit = root.children[0].listeners.keydown[0];
+  digit({ key: "2", metaKey: false, ctrlKey: false, altKey: false, target: root, preventDefault() {} });
+  await settle();
+  assert.deepEqual(plain(calls.filter(([c]) => c === "conversation_key").map(([, a]) => a)), [{ sessionId: "s1", key: "2" }]);
+  void sb;
+  void session;
+});
+
+test("a question whose options cannot be read says so and offers the session", async () => {
+  const { root, timers } = await open({ session: { status: "Prompting" }, replies: { conversation_screen: { prompt: null, hash: "h" } } });
+  timers[0].fn();
+  await settle();
+  await settle();
+  assert.ok(texts(root).some((x) => /could not be read/.test(x)));
+});
+
+test("the composer is off, with the reason, when the session is gone or a shell", async () => {
+  const gone = sandboxFor();
+  gone.sb.state.sessions = [];
+  gone.sb.openConversationTab(gone.session);
+  await settle();
+  await settle();
+  const root = gone.sb.state.open.get("view:conv:s1").el;
+  assert.equal(field(root).disabled, true);
+  assert.ok(texts(root).some((x) => /gone/.test(x)));
+  const shell = sandboxFor({ session: { id: "shellterm-1" } });
+  shell.sb.openConversationTab(shell.session);
+  await settle();
+  const sroot = shell.sb.state.open.get("view:conv:shellterm-1").el;
+  assert.equal(field(sroot).disabled, true);
+  assert.ok(texts(sroot).some((x) => /shell terminal/.test(x)));
+});
+
+test("the draft and the history survive a rebuilt tab", async () => {
+  const h = await open();
+  type(h.ta, "half a thought");
+  h.sb.openConversationTab(h.session);
+  await settle();
+  assert.equal(field(h.sb.state.open.get("view:conv:s1").el).value, "half a thought");
+});
+
+test("a prompt waits as a bubble until the transcript holds it", async () => {
+  const { sb, root, ta, timers, clock } = await open();
+  type(ta, "Now the docs please");
+  keydown(ta, "Enter");
+  await settle();
+  await settle();
+  const pending = () => descendants(root).filter((e) => String(e.className || "").startsWith("conv-prompt pending")).length;
+  assert.equal(pending(), 1);
+  // The transcript now has it as a turn.
+  const turns = { ...TURNS, stamp: "c2", turns: [...TURNS.turns, { startedAt: clock.now + 500, endedAt: clock.now + 900, prompt: "Now the docs please", end: "working", tools: 0, files: [], todos: [], started: [], answer: "", steps: [] }] };
+  sb.invoke = async (cmd) => (cmd === "get_session_turns" ? turns : null);
+  clock.now += 2000;
+  timers[0].fn();
+  await settle();
+  await settle();
+  assert.equal(pending(), 0, "settled by the turn");
+});
+
+test("the live line and the strip count the seconds while the agent works", async () => {
+  const { root, timers, clock } = await open({ session: { status: "Thinking" } });
+  const live = () => descendants(root).find((e) => e.className === "conv-live-text");
+  assert.ok(live().textContent.startsWith("Working…"));
+  const before = texts(root).find((x) => x.startsWith("Working ·"));
+  clock.now += 5000;
+  timers[0].fn();
+  const after = texts(root).find((x) => x.startsWith("Working ·"));
+  assert.notEqual(after, before, "the figure moved");
 });
