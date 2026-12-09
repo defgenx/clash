@@ -148,12 +148,7 @@ function applyStaticIcons() {
   // The toolbar's place already says "every session"; the tooltip names it.
   $("stash-all-btn").innerHTML = svgIcon("pause", 13);
   $("resources-btn").innerHTML = svgIcon("activity", 13);
-  // The TUI half of the GUI/TUI switch: its label and a terminal prompt
-  // share one cell, and a launch swaps one for the other.
-  $("tui-btn").innerHTML =
-    `<span class="mode-tui-label">TUI</span>` +
-    `<span class="mode-tui-term" aria-hidden="true">${svgIcon("terminal", 11)}<i class="mode-caret"></i></span>` +
-    `<span class="mode-dot" aria-hidden="true"></span>`;
+  $("tui-btn").textContent = "TUI";
   renderInboxBadge();
 }
 
@@ -2294,7 +2289,6 @@ async function reloadAll(ids, what) {
 // ── Context menu ────────────────────────────────────────────────
 
 function hideContextMenu() {
-  $("mode-switch")?.classList.remove("picking");
   const menu = $("context-menu");
   if (menu) {
     menu.remove();
@@ -29764,8 +29758,8 @@ $("tour-item-btn").onclick = () => {
 };
 
 // ── GUI/TUI switch (sidebar header) ─────────────────────────────
-// GUI is where you are; TUI launches one. A dot on TUI says a clash TUI
-// is running somewhere. Click opens a picker of terminals detected on
+// GUI is where you are; TUI launches one, and takes the accent while a
+// clash TUI is running somewhere. Click opens a picker of terminals detected on
 // the OS (plus Auto); the choice is remembered as "last used".
 
 let detectedTerminals = []; // populated at boot from list_terminals
@@ -29784,22 +29778,13 @@ async function refreshTuiIndicator() {
   }
 }
 
-/// The switch slides to TUI while a launch runs, and back once it is
-/// done: you stay in the GUI. Held long enough to be seen.
-const TUI_LAUNCH_HOLD_MS = 900;
-
 async function launchTui(terminalId) {
   state.settings.tuiTerminal = terminalId;
   saveWorkspaces();
-  const sw = $("mode-switch");
-  sw.classList.add("launching");
-  const started = Date.now();
   try {
     await invoke("launch_tui", { terminal: terminalId || null });
   } catch (e) {
     uiAlert(`Launch TUI failed: ${e}`);
-  } finally {
-    setTimeout(() => sw.classList.remove("launching"), Math.max(0, TUI_LAUNCH_HOLD_MS - (Date.now() - started)));
   }
   setTimeout(refreshTuiIndicator, 1500);
 }
@@ -29823,8 +29808,6 @@ $("tui-btn").onclick = (ev) => {
       action: () => launchTui(t.id),
     })),
   ]);
-  // The thumb leans toward TUI while the picker is open (hideContextMenu clears it).
-  $("mode-switch").classList.add("picking");
 };
 
 // ── In-app shell terminals (topbar) ─────────────────────────────
