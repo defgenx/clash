@@ -1006,6 +1006,32 @@ pub fn trim_calls(calls: &mut Vec<Call>, keep: usize) -> bool {
     calls.len() != before
 }
 
+/// Drop every call still waiting for delivery, paused or not — what you
+/// cancel one at a time with ✕, at once. Delivered calls are left alone:
+/// a run in progress is stopped at its terminal, not here. How many went.
+pub fn clear_pending(calls: &mut [Call]) -> usize {
+    let mut n = 0;
+    for c in calls.iter_mut().filter(|c| c.state == CallState::Pending) {
+        c.state = CallState::Skipped;
+        c.note = "cancelled".into();
+        n += 1;
+    }
+    n
+}
+
+/// Whether a keeper has a run to stop: its session lives and is not at its
+/// idle prompt, or its latest run is still working. `row` is its session's
+/// row. The same rule as `keeperClearPlan` in `gui/dist/keepers.js`.
+pub fn run_in_progress(runs: &[crate::domain::activity::Run], row: Option<&Session>) -> bool {
+    let Some(row) = row.filter(|s| s.is_running) else {
+        return false;
+    };
+    row.status != SessionStatus::Waiting
+        || runs
+            .last()
+            .is_some_and(|r| crate::application::activity::run_status(r, true) == "working")
+}
+
 /// The call the keeper is working on: the one delivered last. A start or a
 /// tell found in its outbox came from that call's run.
 pub fn working_call(calls: &[Call]) -> Option<&Call> {
@@ -3424,5 +3450,71 @@ mod tests {
             &CallContext::default(),
         );
         assert!(!plain.contains("Caller:") && !plain.contains("outbox/tell"));
+    }
+
+    #[test]
+    fn clearing_drops_every_waiting_call_and_nothing_else() {
+        let at = |id: &str, state: CallState| Call {
+            id: id.into(),
+            state,
+            ..Default::default()
+        };
+        let mut calls = vec![
+            at("a", CallState::Sent),
+            at("b", CallState::Pending),
+            at("c", CallState::Skipped),
+            at("d", CallState::Pending),
+        ];
+        assert_eq!(clear_pending(&mut calls), 2);
+        let states: Vec<_> = calls.iter().map(|c| (c.state, c.note.as_str())).collect();
+        assert_eq!(
+            states,
+            [
+                (CallState::Sent, ""),
+                (CallState::Skipped, "cancelled"),
+                (CallState::Skipped, ""),
+                (CallState::Skipped, "cancelled"),
+            ]
+        );
+        assert_eq!(clear_pending(&mut calls), 0);
+    }
+
+    #[test]
+    fn a_run_is_in_progress_until_the_keeper_is_back_at_its_prompt() {
+        use crate::domain::activity::{Run, RunEnd};
+        let row = |is_running: bool, status: SessionStatus| Session {
+            is_running,
+            status,
+            ..Default::default()
+        };
+        let working = [Run {
+            end: RunEnd::Working,
+            ..Default::default()
+        }];
+        let done = [Run {
+            end: RunEnd::Finished,
+            ..Default::default()
+        }];
+        assert!(!run_in_progress(&working, None), "no session");
+        assert!(!run_in_progress(
+            &working,
+            Some(&row(false, SessionStatus::Thinking))
+        ));
+        assert!(run_in_progress(
+            &done,
+            Some(&row(true, SessionStatus::Thinking))
+        ));
+        assert!(run_in_progress(
+            &[],
+            Some(&row(true, SessionStatus::Prompting))
+        ));
+        assert!(
+            run_in_progress(&working, Some(&row(true, SessionStatus::Waiting))),
+            "a silent turn"
+        );
+        assert!(!run_in_progress(
+            &done,
+            Some(&row(true, SessionStatus::Waiting))
+        ));
     }
 }

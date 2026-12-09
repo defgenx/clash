@@ -248,6 +248,20 @@ fn handle_keeper_key(key: KeyEvent, state: &AppState) -> Option<Action> {
         KeyCode::Char('x') => {
             id().map_or_else(none, |id| Action::Keeper(KeeperAction::CancelNext { id }))
         }
+        KeyCode::Char('X') => id().map_or_else(none, |id| {
+            Action::Keeper(KeeperAction::ClearWaiting { id, stop: false })
+        }),
+        // Stopping interrupts the agent mid-turn: asked first.
+        KeyCode::Char('S') => match keeper {
+            Some(k) => Action::Ui(UiAction::ShowConfirm {
+                message: format!("Stop {}'s run and cancel its waiting calls?", k.keeper.name),
+                on_confirm: Box::new(Action::Keeper(KeeperAction::ClearWaiting {
+                    id: k.keeper.id.clone(),
+                    stop: true,
+                })),
+            }),
+            None => none(),
+        },
         KeyCode::Char('r') => {
             id().map_or_else(none, |id| Action::Keeper(KeeperAction::RunAgain { id }))
         }

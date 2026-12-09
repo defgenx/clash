@@ -968,3 +968,32 @@ test("a keeper's Default model names the model clash's settings give its agent",
   assert.deepEqual(k.keeperModelChoices({ models, defaultModel: "" }), models);
   assert.deepEqual(k.keeperModelChoices(null), []);
 });
+
+test("clearing offers every waiting call, paused or not, and a run in progress", () => {
+  const pending = [{ id: "c2", state: "pending" }, { id: "c1", state: "sent" }, { id: "c0", state: "pending" }];
+  const paused = view({ paused: true }, pending);
+  const asleep = k.keeperClearPlan(paused, null);
+  assert.equal(asleep.waiting, 2);
+  assert.equal(asleep.running, false);
+  assert.deepEqual(asleep.choices.map((c) => c.value), ["waiting"]);
+  assert.equal(asleep.message, "Cancel CI watcher's 2 waiting calls?");
+  const working = k.keeperClearPlan(paused, row("Thinking"));
+  assert.deepEqual(working.choices.map((c) => [c.value, c.label]), [
+    ["waiting", "Cancel 2 waiting calls"],
+    ["stop", "Cancel them and stop its run"],
+  ]);
+  assert.match(working.detail, /stop key/);
+  // A silent turn is still a run; at its prompt with nothing going, there is none.
+  const silent = { ...view({}, []), runs: [{ end: "working" }] };
+  assert.deepEqual(k.keeperClearPlan(silent, row("Waiting")).choices.map((c) => c.label), ["Stop its run"]);
+  const done = { ...view({}, []), runs: [{ end: "finished" }] };
+  assert.equal(k.keeperClearPlan(done, row("Waiting")).choices.length, 0);
+  assert.equal(k.keeperClearPlan(done, row("Thinking", false)).choices.length, 0);
+});
+
+test("the toast after clearing says what went", () => {
+  assert.equal(k.keeperClearedLine({ cleared: 1, stopped: false }), "Cancelled 1 waiting call");
+  assert.equal(k.keeperClearedLine({ cleared: 3, stopped: true }), "Cancelled 3 waiting calls and stopped its run");
+  assert.equal(k.keeperClearedLine({ cleared: 0, stopped: true }), "Stopped its run");
+  assert.equal(k.keeperClearedLine({ cleared: 0, stopped: false }), "Nothing was waiting");
+});

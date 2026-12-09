@@ -1570,6 +1570,22 @@ impl App {
                         },
                     );
                 }
+                Effect::ClearKeeperCalls { id } => {
+                    let root = crate::infrastructure::keepers::root();
+                    if let Err(e) = crate::infrastructure::keeper_driver::clear_calls(&root, &id) {
+                        self.state.toast = Some(e);
+                    }
+                }
+                Effect::StopTurn { session_id, agent } => {
+                    let key = crate::application::agent_console::console(agent).stop_key();
+                    let sent = match crate::application::remote::key_bytes(key) {
+                        Some(bytes) => self.daemon.send_input(&session_id, bytes).await,
+                        None => Err(std::io::Error::other(format!("no bytes for {key}"))),
+                    };
+                    if let Err(e) = sent {
+                        self.state.toast = Some(format!("Could not stop its run: {e}"));
+                    }
+                }
                 Effect::SetKeeperPaused { id, paused } => {
                     let root = crate::infrastructure::keepers::root();
                     if let Err(e) =

@@ -603,6 +603,8 @@ struct Source {
 enum KeeperOp {
     Call(String),
     Pause(bool),
+    /// Drop every waiting call; `true` also stops the run in progress.
+    Clear(bool),
 }
 
 /// The lead's session id out of the desktop command's answer (`sessionId`),
@@ -780,6 +782,14 @@ fn gui_source(app: AppHandle) -> Source {
                     KeeperOp::Pause(paused) => {
                         crate::keepers::set_keeper_paused(app.clone(), id, paused)
                     }
+                    KeeperOp::Clear(stop) => crate::keepers::clear_keeper_calls(
+                        app.clone(),
+                        app.state::<GuiState>(),
+                        id,
+                        stop,
+                    )
+                    .await
+                    .map(|_| ()),
                 }
             })
         }),
@@ -1235,6 +1245,10 @@ fn router(source: Source) -> Router {
         .route(
             "/api/keepers/{id}/pause",
             post(api_keeper_pause).options(preflight),
+        )
+        .route(
+            "/api/keepers/{id}/clear",
+            post(api_keeper_clear).options(preflight),
         )
         .route("/api/keepers/{id}/hook", post(api_keeper_hook))
         .route("/api/teams", get(api_teams).options(preflight))
@@ -2095,6 +2109,28 @@ async fn api_keeper_pause(
         return r;
     }
     match (src.keeper)(id, KeeperOp::Pause(body.paused)).await {
+        Ok(()) => cors(StatusCode::NO_CONTENT.into_response()),
+        Err(e) => cors((StatusCode::BAD_REQUEST, e).into_response()),
+    }
+}
+
+#[derive(serde::Deserialize)]
+struct ClearBody {
+    #[serde(default)]
+    stop: bool,
+}
+
+/// Drop a keeper's waiting calls, and with `stop` its run in progress.
+async fn api_keeper_clear(
+    AxState(src): AxState<Source>,
+    AxPath(id): AxPath<String>,
+    headers: HeaderMap,
+    axum::Json(body): axum::Json<ClearBody>,
+) -> Response {
+    if let Some(r) = refuse(&src, &headers, Target::New) {
+        return r;
+    }
+    match (src.keeper)(id, KeeperOp::Clear(body.stop)).await {
         Ok(()) => cors(StatusCode::NO_CONTENT.into_response()),
         Err(e) => cors((StatusCode::BAD_REQUEST, e).into_response()),
     }

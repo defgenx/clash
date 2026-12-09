@@ -2833,6 +2833,20 @@
             renderView(false, true);
           })
         );
+        // Every waiting call, paused or not — and its run, when one is going.
+        const plan = keeperClearPlan(v, data ? keeperRow(data.sessions, card.id) : null);
+        for (const c of plan.choices)
+          acts.append(
+            twoTap(c.label, c.danger ? "r-btn danger" : "r-btn", "Tap again to confirm", async () => {
+              const stop = c.value === "stop";
+              const r = await call(current(), `/api/keepers/${encodeURIComponent(card.id)}/clear`, { stop });
+              flash(r.ok ? keeperClearedLine({ cleared: plan.waiting, stopped: stop && plan.running }) : r.message || r.error);
+              if (!r.ok) return;
+              closeSheet();
+              await pollKeepers();
+              renderView(false, true);
+            })
+          );
       }
       if (acts.children.length) host.append(acts);
     });

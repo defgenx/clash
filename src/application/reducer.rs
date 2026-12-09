@@ -363,6 +363,46 @@ fn reduce_keeper(state: &mut AppState, action: KeeperAction) -> Vec<Effect> {
                 }
             }
         }
+        KeeperAction::ClearWaiting { id, stop } => {
+            let Some(k) = find(state, &id) else {
+                state.toast = Some("That keeper no longer exists".to_string());
+                return vec![];
+            };
+            let waiting = k
+                .calls
+                .iter()
+                .filter(|c| c.state == crate::domain::keeper::CallState::Pending)
+                .count();
+            let live = state
+                .store
+                .sessions
+                .iter()
+                .find(|s| s.is_running && s.keeper.as_deref() == Some(id.as_str()));
+            let to_stop = live
+                .filter(|s| stop && crate::application::keeper::run_in_progress(&k.runs, Some(s)))
+                .map(|s| (s.id.clone(), s.agent));
+            let calls = |n: usize| format!("{n} waiting call{}", if n == 1 { "" } else { "s" });
+            state.toast = Some(match (waiting, &to_stop) {
+                (0, None) if stop => "Nothing is waiting and no run is in progress".to_string(),
+                (0, None) => "No call is waiting".to_string(),
+                (0, Some(_)) => "Stopping its run".to_string(),
+                (n, None) => format!("Cancelled {}", calls(n)),
+                (n, Some(_)) => format!("Cancelled {} and stopping its run", calls(n)),
+            });
+            let mut effects = Vec::new();
+            // Cleared first: a stopped keeper is back at its prompt, where the
+            // next waiting call would be delivered.
+            if waiting > 0 {
+                effects.push(Effect::ClearKeeperCalls { id: id.clone() });
+            }
+            if let Some((session_id, agent)) = to_stop {
+                effects.push(Effect::StopTurn { session_id, agent });
+            }
+            if !effects.is_empty() {
+                effects.push(Effect::RefreshKeepers);
+            }
+            effects
+        }
         KeeperAction::RunAgain { id } => {
             let running = state
                 .store
@@ -4013,6 +4053,55 @@ mod tests {
             effects.first(),
             Some(Effect::CancelKeeperCall { call, .. }) if call == "c2"
         ));
+    }
+
+    #[test]
+    fn clearing_drops_every_waiting_call_and_stops_only_a_run_in_progress() {
+        use crate::domain::entities::{AgentKind, Session, SessionStatus};
+        let mut state = keeper_state();
+        let clear = |state: &mut AppState, stop: bool| {
+            reduce(
+                state,
+                Action::Keeper(KeeperAction::ClearWaiting {
+                    id: "ci".into(),
+                    stop,
+                }),
+            )
+        };
+        let fx = clear(&mut state, true);
+        assert!(
+            matches!(fx.as_slice(), [Effect::ClearKeeperCalls { id }, Effect::RefreshKeepers] if id == "ci")
+        );
+        assert_eq!(state.toast.as_deref(), Some("Cancelled 2 waiting calls"));
+        state.store.sessions = vec![Session {
+            id: "s-live".into(),
+            keeper: Some("ci".into()),
+            is_running: true,
+            status: SessionStatus::Thinking,
+            agent: AgentKind::Hermes,
+            ..Default::default()
+        }];
+        assert!(
+            !clear(&mut state, false)
+                .iter()
+                .any(|e| matches!(e, Effect::StopTurn { .. })),
+            "x never stops a run"
+        );
+        let fx = clear(&mut state, true);
+        assert!(matches!(
+            fx.as_slice(),
+            [Effect::ClearKeeperCalls { .. }, Effect::StopTurn { session_id, agent: AgentKind::Hermes }, Effect::RefreshKeepers]
+                if session_id == "s-live"
+        ));
+        for c in &mut state.store.keepers[0].calls {
+            c.state = crate::domain::keeper::CallState::Skipped;
+        }
+        state.store.sessions[0].status = SessionStatus::Waiting;
+        assert!(clear(&mut state, true).is_empty(), "nothing to do");
+        assert_eq!(
+            state.toast.as_deref(),
+            Some("Nothing is waiting and no run is in progress")
+        );
     }
 
     #[test]

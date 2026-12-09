@@ -199,6 +199,15 @@ pub enum Effect {
         id: String,
         call: String,
     },
+    /// Drop every call still waiting for a keeper.
+    ClearKeeperCalls {
+        id: String,
+    },
+    /// Stop the turn a session is in, with its agent's own stop key.
+    StopTurn {
+        session_id: String,
+        agent: crate::domain::entities::AgentKind,
+    },
     /// Hold or release a keeper's wakes.
     SetKeeperPaused {
         id: String,

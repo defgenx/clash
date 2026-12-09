@@ -266,6 +266,41 @@
     return run.end;
   }
 
+  /// What *Clear…* offers for a keeper: cancel every call still waiting
+  /// (paused or not) and, while a run is in progress, stop it too. A run is
+  /// in progress while its session lives and is not at its idle prompt, or
+  /// its latest run is still working — `run_in_progress` in
+  /// application/keeper.rs.
+  function keeperClearPlan(view, row) {
+    const name = (view.keeper && view.keeper.name) || "it";
+    const waiting = (view.calls || []).filter((c) => c.state === "pending").length;
+    const running = !!(row && row.is_running && (row.status !== "Waiting" || keeperRunStatus(keeperLatestRun(view), row) === "working"));
+    const calls = `${waiting} waiting call${waiting === 1 ? "" : "s"}`;
+    const choices = [];
+    if (waiting) choices.push({ value: "waiting", label: `Cancel ${calls}`, primary: true });
+    if (running) choices.push({ value: "stop", label: waiting ? "Cancel them and stop its run" : "Stop its run", danger: true });
+    const message = waiting && running
+      ? `${name} has ${calls} and a run in progress.`
+      : waiting
+        ? `Cancel ${name}'s ${calls}?`
+        : running
+          ? `Stop ${name}'s run in progress?`
+          : "Nothing is waiting and no run is in progress.";
+    const detail = [
+      waiting ? "Cancelled calls stay in its feed as skipped; paused or not, none of them is delivered." : "",
+      running ? "Stopping presses its agent's stop key, as ■ in its conversation does: the turn ends where it is." : "",
+    ].filter(Boolean).join(" ");
+    return { waiting, running, choices, message, detail };
+  }
+
+  /// The toast after *Clear…*: `r` is `clear_keeper_calls`'s answer.
+  function keeperClearedLine(r) {
+    const n = (r && r.cleared) || 0;
+    const calls = n ? `Cancelled ${n} waiting call${n === 1 ? "" : "s"}` : "";
+    if (r && r.stopped) return calls ? `${calls} and stopped its run` : "Stopped its run";
+    return calls || "Nothing was waiting";
+  }
+
   const RUN_LOOK = {
     working: { glyph: "◐", label: "Working" },
     finished: { glyph: "✓", label: "Finished" },
@@ -1629,6 +1664,8 @@
     keeperState,
     keeperLatestRun,
     keeperRunStatus,
+    keeperClearPlan,
+    keeperClearedLine,
     keeperOutcomeOf,
     resultView,
     keeperNeeds,

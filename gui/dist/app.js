@@ -8955,6 +8955,7 @@ function keeperMenu(e, id) {
       label: card.paused ? "Resume" : "Pause",
       action: () => invoke("set_keeper_paused", { id, paused: !card.paused }).then(syncKeepersView, (e) => uiAlert(`${e}`)),
     },
+    ...(keeperClearPlan(view, keeperRow(state.sessions, id)).choices.length ? [{ label: "Clear waiting calls…", action: () => clearKeeperFlow(id) }] : []),
     { label: "Edit…", action: () => editKeeperFlow(view) },
     null,
     { label: "Remove…", danger: true, action: () => removeKeeperFlow(card, view) },
@@ -9791,7 +9792,8 @@ function paintKeeperFeed(page, live) {
   const total = feed.filter === "needs" ? feed.rows.length : Math.max(view.callsTotal || 0, feed.rows.length);
   const win = pageWindow(total, feed.rows.length, page._feedPage || 0, settings.pageSize);
   page._feedPage = win.page;
-  const sig = JSON.stringify([feed, win, page._startedPage || 0, card.pending, card.today, rings, view.started, view.startsRunning, view.startsWaiting, Math.floor(now / 60000)]);
+  const clear = keeperClearPlan(view, row);
+  const sig = JSON.stringify([feed, win, page._startedPage || 0, card.pending, card.today, clear.choices.length, rings, view.started, view.startsRunning, view.startsWaiting, Math.floor(now / 60000)]);
   if (box._sig === sig) return;
   box._sig = sig;
   box.replaceChildren();
@@ -9815,6 +9817,13 @@ function paintKeeperFeed(page, live) {
     head.appendChild(seg);
   } else {
     head.appendChild(keeperEl("span", "hint", card.pending ? `${card.pending} waiting to be delivered` : card.today));
+  }
+  if (clear.choices.length) {
+    const b = keeperEl("button", "mini-btn", "Clear…");
+    b.type = "button";
+    b.title = clear.running ? "Cancel every waiting call, or stop its run too" : "Cancel every waiting call — paused or not";
+    b.onclick = () => clearKeeperFlow(card.id);
+    head.appendChild(b);
   }
   box.appendChild(head);
   if (!feed.rows.length)
@@ -9863,6 +9872,23 @@ function paintKeeperFeed(page, live) {
   }
   box.appendChild(keeperPager(win, (to) => keeperFeedGo(page, card.id, to)));
   paintKeeperStarted(page, view);
+}
+
+/// Cancel every call waiting for keeper `id`, paused or not, and stop its run
+/// in progress when asked. Model: keeperClearPlan.
+async function clearKeeperFlow(id) {
+  const view = keeperViewById(id);
+  if (!view) return;
+  const plan = keeperClearPlan(view, keeperRow(state.sessions, id));
+  if (!plan.choices.length) return flashToast(plan.message);
+  const pick = await uiChoice({ message: plan.message, detail: plan.detail, choices: plan.choices });
+  if (!pick) return;
+  try {
+    flashToast(keeperClearedLine(await invoke("clear_keeper_calls", { id, stop: pick === "stop" })));
+  } catch (e) {
+    uiAlert(`${e}`);
+  }
+  syncKeepersView();
 }
 
 /// Show the run of call `callId` in the run panel.

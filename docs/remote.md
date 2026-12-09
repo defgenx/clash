@@ -808,6 +808,7 @@ its address in **Public address**.
 | `GET /api/keepers` | token | `{ settings, keepers }`: the desktop's keeper list with each keeper's last 10 calls, folders left out |
 | `POST /api/keepers/{id}/call` | token + actions | `{ "text": "…" }` → 204: a call, as if typed on the desktop; empty, over 4000 characters, keepers off or an unknown keeper is 400 |
 | `POST /api/keepers/{id}/pause` | token + actions | `{ "paused": true }` → 204 |
+| `POST /api/keepers/{id}/clear` | token + actions | `{ "stop": false }` → 204: every waiting call cancelled, paused or not; `"stop": true` also stops the run in progress with its agent's stop key |
 | `POST /api/keepers/{id}/hook` | none — the signature | a keeper's [webhook](keepers.md#webhook): 202, or 401 (bad signature), 404 (`keepers.webhooks` off, or no such webhook), 409 (already delivered) |
 
 Action routes answer 403 while `remote.actions` is off, 404 for a session or

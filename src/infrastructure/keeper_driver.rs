@@ -216,6 +216,16 @@ pub fn cancel_call(root: &Path, id: &str, call: &str) -> Result<(), String> {
     found.ok_or_else(|| "That call is no longer waiting".to_string())
 }
 
+/// Drop every call still waiting for delivery (`rules::clear_pending`),
+/// paused or not. How many went.
+pub fn clear_calls(root: &Path, id: &str) -> Result<usize, String> {
+    store::checked_id(id)?;
+    if store::load(root, id).is_none() {
+        return Err("That keeper no longer exists".to_string());
+    }
+    store::update_calls(root, id, |calls| rules::clear_pending(calls)).map_err(|e| e.to_string())
+}
+
 /// Mark a result that needs the user as handled. `thing` is its reference,
 /// else its title.
 pub fn settle_result(
@@ -1965,6 +1975,26 @@ pub fn list_views(
         .collect()
 }
 
+/// One keeper's view, as [`list_views`] lists it; `None` when it is gone.
+pub fn view(
+    root: &Path,
+    dirs: &crate::infrastructure::activity::TranscriptDirs,
+    sessions: &[Session],
+    id: &str,
+) -> Option<KeeperView> {
+    let k = store::load(root, id)?;
+    let live = liveness(sessions);
+    Some(view_of(
+        root,
+        dirs,
+        sessions,
+        &live,
+        k,
+        now_ms(),
+        CallWindow::Latest,
+    ))
+}
+
 /// One keeper's view with an older page of its calls, their runs and what
 /// they did; `None` when the keeper is gone.
 pub fn calls_page(
@@ -2273,6 +2303,28 @@ mod tests {
         );
         set_paused(&root, "ci", false).unwrap();
         assert!(!store::load(&root, "ci").unwrap().paused);
+    }
+
+    #[test]
+    fn clearing_a_paused_keeper_drops_what_waits() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("keepers");
+        let k = Keeper {
+            id: "ci".into(),
+            name: "CI".into(),
+            paused: true,
+            ..Default::default()
+        };
+        store::save(&root, &k).unwrap();
+        call(&root, "ci", "one", true).unwrap();
+        call(&root, "ci", "two", true).unwrap();
+        assert_eq!(clear_calls(&root, "ci").unwrap(), 2);
+        assert!(store::load_calls(&root, "ci")
+            .iter()
+            .all(|c| c.state == CallState::Skipped && c.note == "cancelled"));
+        assert_eq!(clear_calls(&root, "ci").unwrap(), 0);
+        assert!(clear_calls(&root, "nope").is_err());
+        assert!(clear_calls(&root, "../x").is_err());
     }
 
     #[test]

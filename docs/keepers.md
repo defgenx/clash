@@ -156,7 +156,12 @@ link to a run always open **Activity**.
   - **Calls and what they did**: a ✕ on any still waiting to be delivered; a
     delivered one says what its run did, one line per result, names the
     sessions it started, and a click shows that run. **Needs you** keeps only
-    the results waiting for you.
+    the results waiting for you. **Clear…** in its header (also *Clear
+    waiting calls…* in the keeper's right-click menu) cancels every call
+    still waiting at once, paused or not — a pause holds the calls back, it
+    does not drop them — and, while a run is in progress, offers to stop that
+    run too: its agent's stop key, as ■ in its conversation, pressed after
+    the calls are cancelled so the keeper does not pick up the next one.
   - **Sessions it started**: what each was started for, how it stands now,
     **Open**, and *from <call>* — the call whose run started it; a click
     shows that run.
@@ -1170,6 +1175,8 @@ the last run did (`reviewed 3 PRs · 1 needs you`).
 | `a` | Attach to its session |
 | `p` | Pause / resume its wakes |
 | `x` | Drop the call it would get next |
+| `X` | Drop every call still waiting, paused or not |
+| `S` | Stop its run in progress and drop every waiting call (asks first) |
 | `r` | Run its latest call again when that run failed or stopped |
 | `e` / `E` | Open its charter / notebook in an editor |
 
@@ -1200,7 +1207,8 @@ sessions it started, and **Open session** for its terminal. Each keeper
 it serves carries its newest eight outcomes (`outcomes`, see
 [What a run did](#what-a-run-did)). A keeper's session and the sessions it started are not listed under
 UNASSIGNED on the phone either. With `remote.actions` on, the sheet can also
-call the keeper or pause it. Nothing else about a keeper can be changed from
+call the keeper, pause it, and cancel its waiting calls (stopping its run in
+progress too, with two taps). Nothing else about a keeper can be changed from
 the phone.
 
 ## Sleep
@@ -1423,7 +1431,7 @@ Three commands, usable from any terminal and by any agent session
 | `clash keeper propose <draft.json \| ->` | Files a proposal for you to review and create in the desktop app — see [Proposed by a session](#proposed-by-a-session) |
 
 Everything else — creating, editing, pausing, removing — is the desktop app
-(pause and call also in the TUI and on the phone). `clash connections
+(pause, call and clearing waiting calls also in the TUI and on the phone). `clash connections
 [--test]` lists what keepers reach outside clash and whether each works.
 
 ## When something does not happen
@@ -1460,7 +1468,7 @@ the wake itself did not fire.
 |---|---|
 | `paused` | The keeper was paused when a wake or a session called it |
 | `today's N calls are used up` | Its daily limit (*At most* in the editor, else `keepers.daily_calls`). Your own calls are never counted or held back |
-| `cancelled` | You dropped it (✕, or the TUI's `x`) |
+| `cancelled` | You dropped it (✕, **Clear…**, or the TUI's `x` / `X` / `S`) |
 | `claude not found (…)` and the like | The agent's binary is not installed or not on the PATH clash sees |
 | `… is not a folder` | Its **Works in** folder is gone |
 | `not delivered: …` | Writing to its terminal failed |

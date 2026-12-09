@@ -550,6 +550,61 @@ pub(crate) fn cancel_keeper_call(
     Ok(())
 }
 
+/// What *Clear waiting* did.
+#[derive(serde::Serialize)]
+pub(crate) struct Cleared {
+    cleared: usize,
+    stopped: bool,
+}
+
+/// Drop every call still waiting for `id`, paused or not; with `stop`, also
+/// stop the run in progress (`rules::run_in_progress`) with its agent's stop
+/// key, through the Conversation view's own `press` so its guard applies.
+/// The calls go first: a stopped keeper is back at its prompt, where the
+/// next waiting call would be delivered.
+#[tauri::command]
+pub(crate) async fn clear_keeper_calls(
+    app: tauri::AppHandle,
+    state: State<'_, GuiState>,
+    id: String,
+    stop: bool,
+) -> Result<Cleared, String> {
+    let cleared = driver::clear_calls(&store::root(), &id)?;
+    changed(&app);
+    if !stop {
+        return Ok(Cleared {
+            cleared,
+            stopped: false,
+        });
+    }
+    let dirs = TranscriptDirs::from_config(&state.config.get());
+    let sessions = state.previous.lock().unwrap().clone();
+    let row = sessions
+        .iter()
+        .find(|s| s.is_running && s.keeper.as_deref() == Some(id.as_str()))
+        .cloned();
+    let view = tauri::async_runtime::spawn_blocking(move || {
+        driver::view(&store::root(), &dirs, &sessions, &id)
+    })
+    .await
+    .map_err(|e| e.to_string())?;
+    let Some(row) = row.filter(|r| view.is_some_and(|v| rules::run_in_progress(&v.runs, Some(r))))
+    else {
+        return Ok(Cleared {
+            cleared,
+            stopped: false,
+        });
+    };
+    let key = clash::application::agent_console::console(row.agent).stop_key();
+    crate::conversation::press(&state, &row.id, key, None)
+        .await
+        .map_err(|e| format!("Could not stop its run: {e}"))?;
+    Ok(Cleared {
+        cleared,
+        stopped: true,
+    })
+}
+
 /// Mark a result that needs you as handled.
 #[tauri::command]
 pub(crate) fn settle_keeper_result(

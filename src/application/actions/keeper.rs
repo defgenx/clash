@@ -24,6 +24,9 @@ pub enum KeeperAction {
     SetPaused { id: String, paused: bool },
     /// Drop the call it would get next.
     CancelNext { id: String },
+    /// Drop every call still waiting, paused or not; with `stop`, also stop
+    /// the run in progress.
+    ClearWaiting { id: String, stop: bool },
     /// Raise the call of its latest run again, when that run failed or stopped.
     RunAgain { id: String },
     /// Open its charter or notebook in the editor picker.
