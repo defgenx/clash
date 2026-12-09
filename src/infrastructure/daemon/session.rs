@@ -313,12 +313,23 @@ impl PtySession {
                 "session dead",
             ));
         }
-        let n = unsafe { libc::write(self.master_fd, data.as_ptr() as *const _, data.len()) };
-        if n < 0 {
-            Err(std::io::Error::last_os_error())
-        } else {
-            Ok(())
+        // A short write would drop the tail: a paste's end marker and its CR.
+        let mut rest = data;
+        while !rest.is_empty() {
+            let n = unsafe { libc::write(self.master_fd, rest.as_ptr() as *const _, rest.len()) };
+            if n < 0 {
+                let e = std::io::Error::last_os_error();
+                if e.kind() == std::io::ErrorKind::Interrupted {
+                    continue;
+                }
+                return Err(e);
+            }
+            if n == 0 {
+                return Err(std::io::ErrorKind::WriteZero.into());
+            }
+            rest = &rest[n as usize..];
         }
+        Ok(())
     }
 
     /// Resize the PTY.

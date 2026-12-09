@@ -89,8 +89,8 @@
   }
 
   /// A turn's steps as blocks, in order: each text the agent wrote (`say`),
-  /// each question it asked you (`ask`), and the tool calls between them
-  /// (`tools`, one group). The last text of a finished turn is its answer.
+  /// each question it asked you (`ask`), each message you sent while it worked
+  /// (`you`), and the tool calls between them (`tools`, one group). The last text of a finished turn is its answer.
   function turnBlocks(run, status) {
     const steps = (run && run.steps) || [];
     const blocks = [];
@@ -100,6 +100,9 @@
       if (st.kind === "say") {
         group = null;
         blocks.push({ kind: "say", text: st.detail || st.what || "", at: st.at || 0 });
+      } else if (st.kind === "you") {
+        group = null;
+        blocks.push({ kind: "you", text: st.detail || st.what || "", at: st.at || 0 });
       } else if (st.kind === "ask") {
         group = null;
         blocks.push({ kind: "ask", text: st.what || "", at: st.at || 0, current });
@@ -146,7 +149,9 @@
     const lines = prompt.split("\n").length;
     return {
       number,
-      key: `${run.startedAt || 0}:${number}`,
+      // By its start, so a turn keeps its card when older ones leave the
+      // read window and its number moves; by number when it has no stamp.
+      key: run.startedAt ? `t${run.startedAt}` : `n${number}`,
       status,
       glyph: look.glyph,
       label: look.label,

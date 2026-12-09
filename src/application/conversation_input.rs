@@ -184,13 +184,14 @@ pub fn decide(
     if !session.is_running {
         return Ok(Plan::Start);
     }
-    if session.source != SessionSource::Daemon {
-        return Err(Refusal::Foreign);
+    if let Some(refusal) = off_pty(session) {
+        return Err(refusal);
     }
     match (session.status, when) {
         (SessionStatus::Prompting, _) => Err(Refusal::Prompting),
-        (SessionStatus::Waiting, When::Now) => Ok(Plan::Paste),
         // Behind what is already queued, so messages keep the order typed.
+        (SessionStatus::Waiting, When::Now) if queued > 0 => Ok(Plan::Queue),
+        (SessionStatus::Waiting, When::Now) => Ok(Plan::Paste),
         (SessionStatus::Waiting, When::Auto) => {
             if queued == 0 && prompt_queue::is_ready(prev, session) {
                 Ok(Plan::Paste)
@@ -237,10 +238,20 @@ pub fn on_pty(session: &Session) -> Result<(), Refusal> {
         Err(Refusal::Foreign)
     } else if !session.is_running {
         Err(Refusal::Stopped)
-    } else if session.source != SessionSource::Daemon {
-        Err(Refusal::Foreign)
     } else {
-        Ok(())
+        off_pty(session).map_or(Ok(()), Err)
+    }
+}
+
+/// Why a running session has no PTY of this clash's to write to. A row whose
+/// source is unknown is running only because the daemon did not answer this
+/// refresh (a row nothing vouches for is not running): that passes, where a
+/// process started outside clash stays foreign.
+fn off_pty(session: &Session) -> Option<Refusal> {
+    match session.source {
+        SessionSource::Daemon => None,
+        SessionSource::Unknown => Some(Refusal::Busy),
+        _ => Some(Refusal::Foreign),
     }
 }
 
@@ -345,6 +356,7 @@ mod tests {
                     label: (*l).into(),
                 })
                 .collect(),
+            about: "Bash command\ncargo test".into(),
         }
     }
 
@@ -452,8 +464,10 @@ mod tests {
     fn a_message_never_jumps_the_queue() {
         let s = session(SessionStatus::Waiting, AgentKind::Claude);
         assert_eq!(decide(&s, WAS_WAITING, 2, When::Auto), Ok(Plan::Queue));
-        // `now` is the explicit way past it.
-        assert_eq!(decide(&s, WAS_WAITING, 2, When::Now), Ok(Plan::Paste));
+        // `now` is what Enter sends while the page still shows a turn that
+        // has just ended: it keeps its place too.
+        assert_eq!(decide(&s, WAS_WAITING, 2, When::Now), Ok(Plan::Queue));
+        assert_eq!(decide(&s, WAS_WAITING, 0, When::Now), Ok(Plan::Paste));
     }
 
     #[test]
@@ -471,11 +485,7 @@ mod tests {
 
     #[test]
     fn a_process_clash_did_not_start_has_no_pty_to_write_to() {
-        for source in [
-            SessionSource::Wild,
-            SessionSource::External,
-            SessionSource::Unknown,
-        ] {
+        for source in [SessionSource::Wild, SessionSource::External] {
             let mut s = session(SessionStatus::Waiting, AgentKind::Claude);
             s.source = source;
             assert_eq!(
@@ -484,6 +494,16 @@ mod tests {
             );
             assert_eq!(key_plan(&s, "esc", None, None, None), Err(Refusal::Foreign));
         }
+    }
+
+    /// A refresh the daemon did not answer leaves its sessions running with
+    /// no source: nothing is written, and nobody is told to take them over.
+    #[test]
+    fn a_session_the_daemon_did_not_vouch_for_this_refresh_is_busy_not_foreign() {
+        let mut s = session(SessionStatus::Waiting, AgentKind::Claude);
+        s.source = SessionSource::Unknown;
+        assert_eq!(decide(&s, WAS_WAITING, 0, When::Auto), Err(Refusal::Busy));
+        assert_eq!(on_pty(&s), Err(Refusal::Busy));
     }
 
     #[test]
@@ -500,6 +520,13 @@ mod tests {
         let s = session(SessionStatus::Prompting, AgentKind::Claude);
         let q = question(&["Yes", "Yes, and don't ask again", "No"]);
         assert_eq!(key_plan(&s, "2", Some(&q), Some(&q), None), Ok(()));
+        // The same question and options about another command.
+        let mut again = q.clone();
+        again.about = "Bash command\nrm -rf target".into();
+        assert_eq!(
+            key_plan(&s, "1", Some(&again), Some(&q), None),
+            Err(Refusal::ScreenChanged)
+        );
         // The screen moved on to another question.
         let other = question(&["Allow", "Deny"]);
         assert_eq!(

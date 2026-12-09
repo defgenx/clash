@@ -169,32 +169,40 @@ pub fn file_stamp(path: &Path) -> String {
     format!("{len}:{at}")
 }
 
+/// Conversations kept parsed at once; past it the cache starts over.
+const MAX_CACHED: usize = 16;
+
 /// The newest `count` turns of the conversation at `path`, read whole
 /// ([`rules::parse_transcript`]; `own`: a subagent's own file), parsed again
 /// only when the file changed.
 pub fn transcript(path: &Path, roots: &Roots, own: bool, count: usize) -> Transcript {
     let stamp = file_stamp(path);
     let len = std::fs::metadata(path).map_or(0, |m| m.len());
-    let mut cache = TRANSCRIPTS.lock().unwrap_or_else(|e| e.into_inner());
-    let map = cache.get_or_insert_with(HashMap::new);
     let key = (path.to_path_buf(), own);
-    let (runs, model, effort) = match map.get(&key) {
-        Some((at, runs, model, effort)) if *at == stamp => {
-            (runs.clone(), model.clone(), effort.clone())
-        }
-        _ => {
-            let lines = omp::read_tail(path, TRANSCRIPT_BYTES);
-            let all = || lines.iter().map(String::as_str);
-            let runs = rules::parse_transcript(all(), roots, own);
-            let model = rules::latest_model(all());
-            let effort = rules::latest_effort(all());
-            map.insert(
-                key,
-                (stamp.clone(), runs.clone(), model.clone(), effort.clone()),
-            );
-            (runs, model, effort)
-        }
+    let cached = || {
+        let cache = TRANSCRIPTS.lock().unwrap_or_else(|e| e.into_inner());
+        let (at, runs, model, effort) = cache.as_ref()?.get(&key)?;
+        (*at == stamp).then(|| (runs.clone(), model.clone(), effort.clone()))
     };
+    let (runs, model, effort) = cached().unwrap_or_else(|| {
+        // Read and parsed with the cache unlocked: a long conversation at
+        // work must not hold up the read of another.
+        let lines = omp::read_tail(path, TRANSCRIPT_BYTES);
+        let all = || lines.iter().map(String::as_str);
+        let runs = rules::parse_transcript(all(), roots, own);
+        let model = rules::latest_model(all());
+        let effort = rules::latest_effort(all());
+        let mut cache = TRANSCRIPTS.lock().unwrap_or_else(|e| e.into_inner());
+        let map = cache.get_or_insert_with(HashMap::new);
+        if map.len() >= MAX_CACHED && !map.contains_key(&key) {
+            map.clear();
+        }
+        map.insert(
+            key.clone(),
+            (stamp.clone(), runs.clone(), model.clone(), effort.clone()),
+        );
+        (runs, model, effort)
+    });
     let (turns, total) = rules::newest_turns(runs, count);
     Transcript {
         turns,

@@ -3183,7 +3183,15 @@ function focusTerm(sid) {
   if (!entry) return;
   // A conversation face reads a sleeping session without waking it.
   if (entry.conv) {
-    setTimeout(() => entry.conv.ctl.input && entry.conv.ctl.input.focus(), 0);
+    setTimeout(() => {
+      const { el, ctl } = entry.conv;
+      // A click inside the conversation keeps what it focused (the search
+      // field) or selected (the thread's text).
+      const sel = window.getSelection();
+      if (el.contains(document.activeElement)) return;
+      if (sel && !sel.isCollapsed && el.contains(sel.anchorNode)) return;
+      if (ctl.ta && !ctl.ta.disabled) ctl.ta.focus();
+    }, 0);
     return;
   }
   if (entry.deferred) {
@@ -4691,7 +4699,7 @@ function conversationView() {
       invoke,
       keeperEl,
       svgIcon,
-      renderMarkdown,
+      renderMarkdown: (el, md) => renderMarkdown(el, md, { agent: true }),
       busyButton,
       flashToast,
       uiAlert,
@@ -5478,7 +5486,18 @@ function kv(k, v, id = "") {
 // there is no CSP and withGlobalTauri is on, so unsanitized agent-generated
 // markdown (plan.md!) could reach window.__TAURI__.core.invoke via an
 // injected handler. Everything markdown goes through here.
-function renderMarkdown(el, md) {
+/// What an agent's own words may not carry into the page (`renderMarkdown`'s
+/// `agent`): anything fetched on render, and anything that takes the app's
+/// own classes, ids or styles.
+const AGENT_MD = {
+  FORBID_TAGS: ["style", "form", "input", "button", "img", "picture", "source", "video", "audio", "iframe", "object", "embed", "svg", "math", "link"],
+  FORBID_ATTR: ["style", "id", "srcset", "background"],
+};
+
+/// `agent`: the text is an agent's reply, which a page or file it read may
+/// have written — rendered without images (a URL fetched with no click) and
+/// without the app's classes.
+function renderMarkdown(el, md, { agent = false } = {}) {
   let html;
   try {
     html = marked.parse(md ?? "", { async: false });
@@ -5486,7 +5505,15 @@ function renderMarkdown(el, md) {
     el.textContent = md ?? "";
     return;
   }
-  el.innerHTML = DOMPurify.sanitize(html, { FORBID_TAGS: ["style", "form"] });
+  el.innerHTML = DOMPurify.sanitize(html, agent ? AGENT_MD : { FORBID_TAGS: ["style", "form"] });
+  if (agent) {
+    // Only a fence's language survives as a class.
+    for (const node of el.querySelectorAll("[class]")) {
+      const lang = /(?:^|\s)(language-[\w+#-]+)(?:\s|$)/.exec(node.getAttribute("class") || "");
+      if (lang && node.tagName === "CODE") node.setAttribute("class", lang[1]);
+      else node.removeAttribute("class");
+    }
+  }
   // Neutralize link navigation inside the webview: markdown links open via
   // the OS/system browser path, never by navigating the app webview.
   for (const a of el.querySelectorAll("a[href]")) {

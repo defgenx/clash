@@ -709,7 +709,13 @@ pub fn turns_query(query: &str) -> Result<TurnsQuery, String> {
                     .map_err(|_| "count is a number of turns".to_string())?
                     .clamp(1, MAX_TURNS);
             }
-            Some(("stamp", v)) if is_stamp(v) => out.stamp = Some(v.to_string()),
+            // The page percent-encodes the stamp's colon.
+            Some(("stamp", v)) => {
+                let v = v.replace("%3A", ":").replace("%3a", ":");
+                if is_stamp(&v) {
+                    out.stamp = Some(v);
+                }
+            }
             Some(("agent", v)) if !v.is_empty() => {
                 if !is_agent_id(v) {
                     return Err("no such subagent".to_string());
@@ -882,6 +888,10 @@ pub struct ScreenPrompt {
     /// The line just above the options, when it reads like the question.
     pub question: Option<String>,
     pub choices: Vec<PromptChoice>,
+    /// The rows above the options: what the question is about. Two dialogs
+    /// with the same question and options differ here.
+    #[serde(default)]
+    pub about: String,
 }
 
 /// A row's text without the box it may be drawn in (`│ … │`) or the cursor
@@ -920,6 +930,10 @@ fn marked(line: &str, markers: &[char]) -> bool {
         .next()
         .is_some_and(|c| markers.contains(&c))
 }
+
+/// Rows and characters kept above a prompt's options as what it is about.
+const ABOUT_ROWS: usize = 5;
+const ABOUT_CHARS: usize = 600;
 
 /// The numbered prompt at the bottom of the screen, if there is one: the last
 /// run of options numbered 1, 2, 3… with at least two of them, within the
@@ -968,15 +982,25 @@ pub fn screen_prompt(lines: &[String], markers: &[char]) -> Option<ScreenPrompt>
         best = Some((start, tail.len(), run));
     }
     let (start, end, choices) = best?;
-    let question = tail[..start]
+    let mut above: Vec<&str> = tail[..start]
         .iter()
         .rev()
         .map(|l| unboxed(l))
-        .find(|l| !l.is_empty() && !l.chars().all(|c| "─━═╭╮╰╯┌┐└┘".contains(c)))
+        .filter(|l| !l.is_empty() && !l.chars().all(|c| "─━═╭╮╰╯┌┐└┘".contains(c)))
+        .take(ABOUT_ROWS)
+        .collect();
+    let question = above
+        .first()
         .filter(|l| l.ends_with('?'))
-        .map(str::to_string);
+        .map(|l| l.to_string());
+    above.reverse();
+    let about: String = above.join("\n").chars().take(ABOUT_CHARS).collect();
     let selected = tail[start..end].iter().any(|l| marked(l, markers));
-    (question.is_some() || selected).then_some(ScreenPrompt { question, choices })
+    (question.is_some() || selected).then_some(ScreenPrompt {
+        question,
+        choices,
+        about,
+    })
 }
 
 /// A call the desktop's Machines view makes on a paired clash, through the
@@ -1424,6 +1448,11 @@ mod tests {
                 stamp: Some("123:456".into()),
                 agent: Some("agent-a1_b2.c".into()),
             }
+        );
+        assert_eq!(
+            turns_query("stamp=9%3A1").unwrap().stamp.as_deref(),
+            Some("9:1"),
+            "as the page sends it"
         );
         // Not a stamp this clash made: a full read, not an error.
         assert_eq!(turns_query("stamp=a/b").unwrap().stamp, None);

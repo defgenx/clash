@@ -11,6 +11,8 @@
   /// The tab's clock: one tick a second repaints the live line and decides
   /// whether the transcript is due (`pollDue`).
   const CONV_TICK_MS = 1000;
+  /// How often a turn's "N min ago" is rewritten with nothing else changing.
+  const WHEN_TICK_MS = 30000;
   /// The transcript is read this often while the session works or a prompt
   /// awaits its turn, and this often otherwise.
   const POLL_FAST_MS = 1000;
@@ -22,6 +24,9 @@
   /// become a turn).
   const PENDING_LATE_MS = 30000;
   const PENDING_DROP_MS = 120000;
+  /// A slash command may start no turn at all (`/clear`, `/cost`): its
+  /// bubble only says it went.
+  const PENDING_COMMAND_MS = 8000;
   /// A turn under way whose last line is older than this is not trusted.
   const MID_TURN_MS = 60000;
   const HISTORY_MAX = 100;
@@ -430,32 +435,48 @@
 
   const norm = (s) => String(s || "").replace(/\s+/g, " ").trim();
 
-  /// A prompt sent and not yet in the transcript: `{ id, text, at }`.
-  function pendingAdd(list, text, now = Date.now()) {
+  /// A prompt sent and not yet in the transcript: `{ id, text, at }`, with
+  /// `typed` (the words after its attached files' paths) when it carried files.
+  function pendingAdd(list, text, now = Date.now(), typed = null) {
     const t = String(text || "");
-    return [...(list || []), { id: `${now}:${(list || []).length}`, text: t, at: now }];
+    const p = { id: `${now}:${(list || []).length}`, text: t, at: now };
+    if (typed != null) p.typed = String(typed);
+    return [...(list || []), p];
   }
 
   /// The pending prompts the transcript does not show yet. A turn settles the
   /// oldest pending prompt it began after (a little before it, for clocks)
   /// whose text it holds — equal, or the same start when the agent appended
-  /// attachments — and each turn settles one. Old ones are dropped.
+  /// attachments, or for a prompt that carried files the same end (the agent
+  /// may record an image's path as a placeholder) — and each turn settles one.
+  /// A message that went into a turn under way settles on that turn's `you`
+  /// step. Old ones are dropped.
   function reconcilePending(pending, turns, now = Date.now()) {
     const used = new Set();
     const keep = [];
     for (const p of pending || []) {
       const want = norm(p.text);
-      const i = (turns || []).findIndex((t, ix) => {
-        if (used.has(ix) || (t.startedAt || 0) < p.at - 5000) return false;
-        const got = norm(t.prompt);
-        return got === want || (want.length >= 8 && got.startsWith(want));
+      const holds = (text) => {
+        const got = norm(text);
+        if (got === want || (want.length >= 8 && got.startsWith(want))) return true;
+        return p.typed != null && got.endsWith(norm(p.typed));
+      };
+      let hit = null;
+      (turns || []).some((t, ix) => {
+        if (!used.has(ix) && (t.startedAt || 0) >= p.at - 5000 && holds(t.prompt)) hit = ix;
+        else {
+          const si = (t.steps || []).findIndex((st, sx) => st.kind === "you" && !used.has(`${ix}:${sx}`) && (st.at || 0) >= p.at - 5000 && holds(st.detail || st.what));
+          if (si >= 0) hit = `${ix}:${si}`;
+        }
+        return hit != null;
       });
-      if (i >= 0) {
-        used.add(i);
+      if (hit != null) {
+        used.add(hit);
         continue;
       }
-      if (now - p.at > PENDING_DROP_MS) continue;
-      keep.push({ ...p, late: now - p.at > PENDING_LATE_MS });
+      const command = p.text.startsWith("/");
+      if (now - p.at > (command ? PENDING_COMMAND_MS : PENDING_DROP_MS)) continue;
+      keep.push({ ...p, late: !command && now - p.at > PENDING_LATE_MS });
     }
     return keep;
   }
@@ -480,7 +501,7 @@
       .sort((a, b) => Number(a.key) - Number(b.key));
     if (!choices.length) return null;
     const range = choices.length > 1 ? `${choices[0].key}–${choices[choices.length - 1].key}` : choices[0].key;
-    return { question: String(p.question || "").slice(0, 400), choices, range, shown: p, key: `${p.question || ""}|${choices.map((c) => c.key + c.label).join("|")}` };
+    return { question: String(p.question || "").slice(0, 400), choices, range, shown: p, key: `${p.question || ""}|${p.about || ""}|${choices.map((c) => c.key + c.label).join("|")}` };
   }
 
   /// The key a digit answers, or `null`: the card must offer it, and no text
@@ -642,6 +663,7 @@
 
   const api = {
     CONV_TICK_MS,
+    WHEN_TICK_MS,
     POLL_FAST_MS,
     POLL_IDLE_MS,
     ANSWER_SETTLE_MS,

@@ -456,7 +456,22 @@ the **Terminal** button in the conversation's header. The new-session dialog's
   calls between two texts are one folded chip, such as *Read 3 files · ran 2
   commands*, that opens to each call, with commands shown as code. The last
   text of a finished turn is marked as its answer. Long prompts open folded,
-  and a slash command shows as a command.
+  and a slash command shows as a command. A message you sent while the agent
+  worked is a bubble of its own inside that turn, where it went in (Claude
+  Code records it as a `queued_command` attachment, not a user line). A
+  compaction's summary starts no turn, a picture sent alone is the turn
+  `[image]`, and a background task's wake-up reads *A background task
+  finished: …*, never its markup.
+- **Which transcript.** A `/clear` or a resume moves a live session to a new
+  transcript while its row keeps the id its PTY started under, so the view
+  reads, of every id the session's registry entry answers to, the transcript
+  written last (`current_conversation`); its subagents are read from that
+  conversation too.
+- **Agent text is untrusted.** The desktop renders it without images, media,
+  SVG, inline styles, ids or the app's classes (`renderMarkdown`'s `agent`
+  option, `AGENT_MD`): a reply may carry what a page or file told the agent to
+  write, and an image is a URL fetched with no click. The phone's renderer
+  forbids the same.
 - **Header.** How many turns there are, the tool calls, the files changed, the
   failures and the time span. *Expand all steps* opens every group.
   **Follow** keeps the newest turn in view as it grows; scrolling up stops
@@ -548,7 +563,8 @@ section of `app.js` wires it (`gui/tests/conversation_smoke.test.js`).
   cancelable, and goes in through the prompt queue when the session is next
   idle. A prompt that went in shows at once as a bubble until the transcript
   holds it (marked *not in the transcript yet* after 30 s, dropped after two
-  minutes). A failed send keeps your text.
+  minutes; a slash command's goes after 8 s, since `/clear` or `/cost` start
+  no turn). A failed send keeps your text.
 - **Question card.** While the session is *Prompting*, the tab reads its
   screen every second (`conversation_screen`) and shows the question in a card
   above the field, one button per numbered option with a large keycap. No
@@ -646,11 +662,20 @@ inside the text cannot end the paste.
   | The session | `auto` | `now` |
   |---|---|---|
   | at its prompt (`Waiting`) for two samples in a row, nothing queued | pasted now | pasted now |
-  | at its prompt for one sample, or with follow-ups already queued | queued behind them | pasted now |
+  | at its prompt for one sample, nothing queued | queued | pasted now |
+  | at its prompt with follow-ups already queued | queued behind them | queued behind them |
   | working (`Starting`, `Running`, `Thinking`) | queued, delivered by the prompt queue's drain | while `Running` or `Thinking`, pasted as the agent's console takes it (below); where it takes none, refused `busy:` |
   | a numbered question on screen (`Prompting`) | refused `prompting:` | refused `prompting:` |
   | stashed (not running) | started in the daemon (`start_in_daemon`), then queued | the same |
   | a process outside clash (wild, external) | refused `foreign:` | refused `foreign:` |
+  | running, but the daemon did not answer this refresh | refused `busy:` | refused `busy:` |
+
+  A status sampled within 1.5 s after clash's own write counts for nothing
+  (`InputLog::wrote_since`): a second message sent right behind one is queued,
+  not pasted into the turn the first started. Before a paste the daemon is
+  asked whether the process is alive (`stopped:` when it is not; the daemon
+  takes input for a dead process silently), and a stashed session whose old
+  process is still going down is refused `busy:` instead of queued for nobody.
 
   The list is a poll old, so a paste (and an interjection) is preceded by a
   screen read made just before the write. A numbered list is a question only
@@ -668,7 +693,8 @@ inside the text cannot end the paste.
   `prompting:`, `busy:`, `foreign:`, `stopped:`, `unknown:` or `queue-full:`
   (20 follow-ups already wait; checked before a stashed session is started). A queued message is an ordinary
   queued follow-up (`list_queued_prompts` / `cancel_queued_prompt`), so it
-  keeps the queue's rules: two consecutive `Waiting` samples, never over a
+  keeps the queue's rules: two consecutive `Waiting` samples (at least a
+  second apart: refreshes run back to back are one look), never over a
   question, and it is lost, not retried, if its write fails.
 - **`conversation_screen(sessionId)`** reads the numbered question on the
   screen (`screen_prompt`) once, with the screen's fingerprint. The frontend
@@ -680,7 +706,9 @@ inside the text cannot end the paste.
   `shown` is the question the card displayed (the `prompt` of
   `conversation_screen`, or `null`). The pure `key_plan` checks it against the
   screen read just before the write: a digit goes only while that same
-  question is still on screen (`screen-changed:`), and any key but the
+  question is still on screen (`screen-changed:`; the same question means its
+  line, its options and the rows above them, `about`, so two permission
+  dialogs for different commands are two questions), and any key but the
   agent's stop key waits for no question (`prompting:`), because a mode cycle
   on Claude Code's edit dialog means "allow all edits". The stop key itself is
   refused `stop-again:` inside the console's guard window after the last one

@@ -104,6 +104,38 @@ fn parse<'a>(
             continue;
         };
         let kind = v.get("type").and_then(Value::as_str).unwrap_or("");
+        let sidechain = v.get("isSidechain").and_then(Value::as_bool) == Some(true);
+        if kind == "attachment" && (own || !sidechain) {
+            if let Some(text) = typed_mid_turn(&v) {
+                let at = stamp(&v).unwrap_or(0);
+                if runs.is_empty() {
+                    seen.push(Vec::new());
+                    runs.push(Run {
+                        started_at: at,
+                        ended_at: at,
+                        prompt: EARLIER_PROMPT.into(),
+                        ..Default::default()
+                    });
+                }
+                if let Some(run) = runs.last_mut() {
+                    run.ended_at = at.max(run.ended_at);
+                    push_step(
+                        run,
+                        Step {
+                            at,
+                            kind: "you".into(),
+                            doing: "You said".into(),
+                            done: "You said".into(),
+                            what: clip(&first_line(&text), MAX_WHAT),
+                            detail: clip(&text, caps.prompt),
+                            ..Default::default()
+                        },
+                        caps.steps,
+                    );
+                }
+            }
+            continue;
+        }
         let Some(msg) = v.get("message") else {
             continue;
         };
@@ -112,14 +144,16 @@ fn parse<'a>(
             "message" => msg.get("role").and_then(Value::as_str).unwrap_or(""),
             _ => continue,
         };
-        if !own && v.get("isSidechain").and_then(Value::as_bool) == Some(true) {
+        if !own && sidechain {
             continue;
         }
         let at = stamp(&v).or_else(|| stamp(msg)).unwrap_or(0);
         let content = msg.get("content").unwrap_or(&Value::Null);
         match role {
             "user" => {
-                if v.get("isMeta").and_then(Value::as_bool) == Some(true) {
+                // A compaction's summary is a user line nobody typed.
+                let flag = |k: &str| v.get(k).and_then(Value::as_bool) == Some(true);
+                if flag("isMeta") || flag("isCompactSummary") {
                     continue;
                 }
                 let mut results = false;
@@ -146,7 +180,16 @@ fn parse<'a>(
                     }
                     continue;
                 }
-                let prompt = clean_prompt(&text);
+                let mut prompt = match v.pointer("/origin/kind").and_then(Value::as_str) {
+                    Some("task-notification") => notification_prompt(&text),
+                    Some("peer") => "A message from another agent".to_string(),
+                    _ => clean_prompt(&text),
+                };
+                // A picture sent alone is still a prompt: its answer is not
+                // the previous turn's.
+                if prompt.is_empty() && has_attachment(content) {
+                    prompt = "[image]".into();
+                }
                 if let Some(cmd) = slash_command(&prompt) {
                     command = Some((cmd, at));
                     continue;
@@ -246,7 +289,9 @@ fn parse<'a>(
                                 step.id = id.clone();
                             }
                             push_step(run, step, caps.steps);
-                            let si = run.steps.len() - 1;
+                            // Counted from the run's first step: kept steps shift
+                            // as older ones are dropped.
+                            let si = run.skipped + run.steps.len() - 1;
                             let shown = shows(name, input, roots);
                             let at_seen = shown.filter(|_| seen[ri].len() < MAX_SEEN).map(|s| {
                                 seen[ri].push(s);
@@ -277,6 +322,11 @@ fn parse<'a>(
                         RunEnd::Failed
                     }
                     "aborted" => RunEnd::Stopped,
+                    "refusal" => RunEnd::Finished,
+                    "model_context_window_exceeded" => {
+                        run.error = "the conversation no longer fits the model's context".into();
+                        RunEnd::Failed
+                    }
                     _ => RunEnd::Working,
                 };
             }
@@ -874,7 +924,11 @@ fn settle(
         return;
     };
     if failed {
-        if let Some(step) = runs.get_mut(*r).and_then(|run| run.steps.get_mut(*s)) {
+        let step = runs.get_mut(*r).and_then(|run| {
+            let kept = s.checked_sub(run.skipped)?;
+            run.steps.get_mut(kept)
+        });
+        if let Some(step) = step {
             step.failed = true;
         }
     }
@@ -919,6 +973,47 @@ fn text_of(content: &Value) -> String {
             .collect::<Vec<_>>()
             .join("\n"),
         _ => String::new(),
+    }
+}
+
+/// What you typed while the agent worked, which Claude Code records as a
+/// `queued_command` attachment and never as a user line.
+fn typed_mid_turn(v: &Value) -> Option<String> {
+    let a = v.get("attachment")?;
+    let is = |k: &str, want: &str| a.pointer(k).and_then(Value::as_str) == Some(want);
+    if !is("/type", "queued_command") || !is("/commandMode", "prompt") {
+        return None;
+    }
+    if a.pointer("/origin/kind").is_some() && !is("/origin/kind", "human") {
+        return None;
+    }
+    let text = clean_prompt(&a.get("prompt").map(text_of).unwrap_or_default());
+    (!text.is_empty()).then_some(text)
+}
+
+/// Whether a message's content carries a picture or a document.
+fn has_attachment(content: &Value) -> bool {
+    content.as_array().is_some_and(|items| {
+        items.iter().any(|i| {
+            matches!(
+                i.get("type").and_then(Value::as_str),
+                Some("image" | "document")
+            )
+        })
+    })
+}
+
+/// A background task's wake-up as a prompt: its summary, never its markup.
+fn notification_prompt(text: &str) -> String {
+    let summary = text
+        .split_once("<summary>")
+        .and_then(|(_, rest)| rest.split_once("</summary>"))
+        .map(|(s, _)| s.trim())
+        .unwrap_or("");
+    if summary.is_empty() {
+        "A background task finished".into()
+    } else {
+        format!("A background task finished: {summary}")
     }
 }
 
@@ -1695,6 +1790,121 @@ mod tests {
         match_calls(&mut runs, &[call("a", 100_000), call("b", 110_000)]);
         let ids: Vec<&str> = runs.iter().map(|r| r.call_id.as_str()).collect();
         assert_eq!(ids, ["b", "a"]);
+    }
+
+    #[test]
+    fn a_message_typed_mid_turn_is_a_step_of_that_turn() {
+        let queued = |mode: &str, origin: &str, text: &str| {
+            serde_json::json!({"type":"attachment","timestamp":"2026-12-04T10:00:02Z",
+                "attachment":{"type":"queued_command","commandMode":mode,
+                    "origin":{"kind":origin},"prompt":text}})
+            .to_string()
+        };
+        let lines = vec![
+            user("2026-12-04T10:00:00Z", "go"),
+            tool("2026-12-04T10:00:01Z", "t1", "Read", serde_json::json!({})),
+            queued("prompt", "human", "also check the tests"),
+            queued("prompt", "peer", "a subagent's report"),
+            queued(
+                "task-notification",
+                "task-notification",
+                "<task-notification>",
+            ),
+            say("2026-12-04T10:00:03Z", "done", "end_turn"),
+        ];
+        let runs = parse(&lines);
+        assert_eq!(runs.len(), 1);
+        let kinds: Vec<&str> = runs[0].steps.iter().map(|s| s.kind.as_str()).collect();
+        assert_eq!(kinds.iter().filter(|k| **k == "you").count(), 1);
+        let you = runs[0].steps.iter().find(|s| s.kind == "you").unwrap();
+        assert_eq!(you.detail, "also check the tests");
+    }
+
+    #[test]
+    fn lines_nobody_typed_start_no_turn_of_yours() {
+        let flagged = |flag: &str| {
+            serde_json::json!({"type":"user","timestamp":"2026-12-04T10:00:02Z", flag: true,
+                "message":{"role":"user","content":"This session is being continued"}})
+            .to_string()
+        };
+        let lines = vec![
+            user("2026-12-04T10:00:00Z", "go"),
+            tool("2026-12-04T10:00:01Z", "t1", "Read", serde_json::json!({})),
+            flagged("isCompactSummary"),
+            say("2026-12-04T10:00:03Z", "done", "end_turn"),
+        ];
+        let runs = parse(&lines);
+        assert_eq!(
+            runs.len(),
+            1,
+            "the summary neither cuts the turn nor starts one"
+        );
+        assert_eq!(runs[0].end, RunEnd::Finished);
+
+        let woke = serde_json::json!({"type":"user","timestamp":"2026-12-04T10:01:00Z",
+            "origin":{"kind":"task-notification"},
+            "message":{"role":"user","content":"<task-notification>\n<task-id>x</task-id>\n<summary>Build passed</summary>\n</task-notification>"}})
+        .to_string();
+        let runs = parse(&[woke]);
+        assert_eq!(runs[0].prompt, "A background task finished: Build passed");
+    }
+
+    #[test]
+    fn a_picture_sent_alone_starts_its_own_turn() {
+        let picture = serde_json::json!({"type":"user","timestamp":"2026-12-04T10:01:00Z",
+            "message":{"role":"user","content":[{"type":"image","source":{}}]}})
+        .to_string();
+        let lines = vec![
+            user("2026-12-04T10:00:00Z", "go"),
+            say("2026-12-04T10:00:01Z", "first", "end_turn"),
+            picture,
+            say("2026-12-04T10:01:01Z", "second", "end_turn"),
+        ];
+        let runs = parse(&lines);
+        assert_eq!(runs.len(), 2);
+        assert_eq!(
+            (runs[0].answer.as_str(), runs[1].prompt.as_str()),
+            ("first", "[image]")
+        );
+    }
+
+    #[test]
+    fn a_failed_result_marks_its_own_step_past_the_cap() {
+        let mut lines = vec![user("2026-12-04T10:00:00Z", "go")];
+        for i in 0..MAX_STEPS {
+            lines.push(tool(
+                "2026-12-04T10:00:01Z",
+                &format!("t{i}"),
+                "Read",
+                serde_json::json!({}),
+            ));
+        }
+        // Two calls in parallel: the second is pushed before the first's result.
+        lines.push(tool(
+            "2026-12-04T10:00:02Z",
+            "a",
+            "Read",
+            serde_json::json!({}),
+        ));
+        lines.push(tool(
+            "2026-12-04T10:00:02Z",
+            "b",
+            "Read",
+            serde_json::json!({}),
+        ));
+        lines.push(result("2026-12-04T10:00:03Z", "a", true));
+        let r = &parse(&lines)[0];
+        let failed: Vec<usize> = (0..r.steps.len()).filter(|i| r.steps[*i].failed).collect();
+        assert_eq!(failed, vec![r.steps.len() - 2]);
+    }
+
+    #[test]
+    fn a_refusal_ends_the_turn() {
+        let lines = vec![
+            user("2026-12-04T10:00:00Z", "go"),
+            say("2026-12-04T10:00:01Z", "no", "refusal"),
+        ];
+        assert_eq!(parse(&lines)[0].end, RunEnd::Finished);
     }
 
     #[test]

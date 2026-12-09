@@ -17,6 +17,7 @@ const WIRING = ["sessionConversation", "openSubagentsTab", "conversationView", "
 const FUNCTIONS = [
   "mountConversation",
   "convLoad",
+  "convRead",
   "convSyncFollow",
   "convPaintStats",
   "convPaint",
@@ -62,7 +63,7 @@ const FUNCTIONS = [
   "convAttach",
   "convLoadThumb",
   "convDetach",
-  "convDetachAll",
+  "convDetachSent",
   "convAttachPaint",
   "convPollScreen",
   "convQuestionPaint",
@@ -267,6 +268,56 @@ test("a poll with nothing new repaints nothing, and closing the tab stops it", a
   sb.state.open.delete("s1");
   poll.fn();
   assert.ok(poll.cleared, "a closed tab's poll stops");
+});
+
+test("Show earlier asked for during a poll is read once the poll is back", async () => {
+  let release = null;
+  const reads = [];
+  const { sb, session, clock, timers } = sandboxFor({
+    replies: {
+      get_session_turns: (args) => {
+        reads.push([args.count, args.stamp]);
+        const reply = args.stamp === "c1" ? { caps: REPORTED.claude } : { ...TURNS, caps: REPORTED.claude };
+        // The second read (the poll) is held until the test lets it go.
+        return reads.length === 2 ? new Promise((done) => (release = () => done(reply))) : reply;
+      },
+    },
+  });
+  sb.openConversationTab(session);
+  await settle();
+  await settle();
+  const root = sb.state.open.get("s1").el;
+  root.isConnected = true;
+  clock.now += sb.POLL_IDLE_MS;
+  timers[0].fn();
+  await settle();
+  assert.equal(reads.length, 2, "a poll is in flight");
+  descendants(root)
+    .find((e) => e.tagName === "BUTTON" && /^Show \d+ earlier/.test(e.textContent))
+    .onclick();
+  await settle();
+  assert.equal(reads.length, 2, "nothing overlaps the poll");
+  release();
+  await settle();
+  await settle();
+  const last = reads[reads.length - 1];
+  assert.equal(reads.length, 3);
+  assert.ok(last[0] > reads[0][0], "the wider read is made");
+  assert.equal(last[1], null, "in full: the file's stamp did not move");
+});
+
+test("an agent's words reach the page without images or the app's classes", () => {
+  const view = extractFunction(APP, "conversationView");
+  assert.match(view, /renderMarkdown: \(el, md\) => renderMarkdown\(el, md, \{ agent: true \}\)/);
+  const rules = APP.slice(APP.indexOf("const AGENT_MD = {"), APP.indexOf("function renderMarkdown("));
+  for (const tag of ["img", "svg", "iframe", "video"]) assert.ok(rules.includes(`"${tag}"`), tag);
+  for (const attr of ["style", "id"]) assert.ok(rules.includes(`"${attr}"`), attr);
+});
+
+test("a click inside a conversation keeps the focus it gave", () => {
+  const focus = extractFunction(APP, "focusTerm");
+  assert.ok(focus.includes("el.contains(document.activeElement)"), "the search field keeps the keyboard");
+  assert.ok(focus.includes("sel.isCollapsed"), "selected text stays selected");
 });
 
 test("search hides the turns without every word, and says how many are left", async () => {

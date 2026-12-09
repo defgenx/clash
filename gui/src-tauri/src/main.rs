@@ -350,10 +350,16 @@ async fn list_sessions(
     let mut delivered_now = std::collections::HashSet::new();
     {
         let mut control = state.control.lock().await;
-        let due = {
+        // Two refreshes run back to back (one asked for during another) are
+        // one look at the sessions, not the two a delivery needs.
+        let spaced = sampled_at - state.sampled_at.load(std::sync::atomic::Ordering::Relaxed)
+            >= MIN_SAMPLE_GAP_MS;
+        let due = if spaced {
             let prev = fresh_prev_statuses(&state);
             let mut q = state.prompt_queue.lock().unwrap();
             q.take_due(|id| prev.get(id).copied(), &sessions)
+        } else {
+            Vec::new()
         };
         if !due.is_empty() {
             delivered_now.extend(due.iter().map(|d| d.session_id.clone()));
@@ -624,6 +630,10 @@ pub(crate) async fn start_in_daemon(
     }
     Ok(true)
 }
+
+/// The least time between two refreshes for the earlier to count as a
+/// separate sample of the sessions' statuses.
+const MIN_SAMPLE_GAP_MS: i64 = 1000;
 
 /// The previous refresh's statuses, without the sessions clash wrote input
 /// into since (`prompt_queue::fresh_statuses`): what the queue's drain and a
@@ -1000,6 +1010,11 @@ async fn kill_session(state: State<'_, GuiState>, session_id: String) -> Result<
         let _ = control.kill_session(&session_id).await;
     }
     clash::infrastructure::hooks::registry::unregister(&session_id);
+    // What waited for it has nobody left to go to.
+    for id in &aliases {
+        state.prompt_queue.lock().unwrap().clear(id);
+        state.last_stops.lock().unwrap().remove(id);
+    }
     // Idle now, so the daemon overlay won't re-admit the dying process
     // (`hook_says_idle` guard); re-written after death below in case the
     // dying Claude's Stop hook overwrites it meanwhile. Written for every
@@ -2459,6 +2474,29 @@ fn project_dir_candidates(state: &GuiState, project: &str, session_id: &str) -> 
     candidates
 }
 
+/// The conversation a session is on now: of every id its registry entry
+/// answers to, the one whose transcript was written last, with its project
+/// folder and file. A `/clear` or a resume moves a live session to a new
+/// transcript while its row keeps the id its PTY was started under.
+fn current_conversation(
+    state: &GuiState,
+    candidates: &[String],
+    session_id: &str,
+) -> Option<(String, String, std::path::PathBuf)> {
+    let registry = clash::infrastructure::hooks::registry::load();
+    let ids = clash::application::registry::session_aliases(&registry, session_id);
+    candidates
+        .iter()
+        .flat_map(|proj| ids.iter().map(move |id| (proj, id)))
+        .filter_map(|(proj, id)| {
+            let file = state.backend.transcript_file(proj, id)?;
+            let at = std::fs::metadata(&file).and_then(|m| m.modified()).ok()?;
+            Some((at, proj.clone(), id.clone(), file))
+        })
+        .max_by_key(|(at, ..)| *at)
+        .map(|(_, proj, id, file)| (proj, id, file))
+}
+
 /// Where a session's transcript paths are shortened from: its folder and
 /// your home.
 fn session_roots(state: &GuiState, session_id: &str) -> (String, String) {
@@ -2523,13 +2561,18 @@ async fn session_turns(
             cwd: &cwd,
             user: &user,
         };
-        let file = candidates
-            .iter()
-            .find_map(|proj| match agent_id.as_deref() {
-                Some(agent) => Some(state.backend.subagent_file(proj, &session_id, agent))
-                    .filter(|f| f.is_file()),
-                None => state.backend.transcript_file(proj, &session_id),
-            });
+        let current = current_conversation(&state, &candidates, &session_id);
+        let file = match agent_id.as_deref() {
+            // A subagent belongs to the conversation that started it: the
+            // current one first, then any the session has been on.
+            Some(agent) => current
+                .iter()
+                .map(|(proj, id, _)| (proj.as_str(), id.as_str()))
+                .chain(candidates.iter().map(|p| (p.as_str(), session_id.as_str())))
+                .map(|(proj, id)| state.backend.subagent_file(proj, id, agent))
+                .find(|f| f.is_file()),
+            None => current.map(|(_, _, file)| file),
+        };
         if let Some(file) = file {
             if stamp.as_deref() == Some(io::file_stamp(&file).as_str()) {
                 return Ok(None);
@@ -2592,10 +2635,17 @@ async fn get_subagent_cards(
     use clash::domain::ports::DataRepository;
     try_blocking(move || {
         let state = app.state::<GuiState>();
-        for proj in project_dir_candidates(&state, &project, &session_id) {
+        let candidates = project_dir_candidates(&state, &project, &session_id);
+        // The conversation the session is on now, then the id it is listed by.
+        let current = current_conversation(&state, &candidates, &session_id);
+        let places = current
+            .into_iter()
+            .map(|(proj, id, _)| (proj, id))
+            .chain(candidates.iter().map(|p| (p.clone(), session_id.clone())));
+        for (proj, conversation) in places {
             let subs = state
                 .backend
-                .load_subagents(&proj, &session_id)
+                .load_subagents(&proj, &conversation)
                 .map_err(|e| e.to_string())?;
             if subs.is_empty() {
                 continue;
@@ -2609,7 +2659,7 @@ async fn get_subagent_cards(
             let files: Vec<_> = subs
                 .into_iter()
                 .map(|sub| {
-                    let file = state.backend.subagent_file(&proj, &session_id, &sub.id);
+                    let file = state.backend.subagent_file(&proj, &conversation, &sub.id);
                     (sub, file)
                 })
                 .collect();
@@ -3641,7 +3691,7 @@ async fn save_dropped_file(name: String, data: String) -> Result<String, String>
 }
 
 /// (Re)connect the control client if the connection was lost.
-async fn ensure_connected(client: &mut DaemonClient) {
+pub(crate) async fn ensure_connected(client: &mut DaemonClient) {
     if !client.is_connected() {
         // The error is swallowed on purpose — every caller degrades to "no
         // daemon data this cycle" rather than failing — but on the shutdown

@@ -31,6 +31,20 @@ const RUN = {
   todos: [{ text: "Fix", state: "done" }],
 };
 
+test("a turn keeps its card's key when its number moves", () => {
+  const a = C.turnView(RUN, 5, { now: T0 + 200000 });
+  const b = C.turnView(RUN, 4, { now: T0 + 200000 });
+  assert.equal(a.key, b.key, "older turns left the read window");
+  assert.notEqual(C.turnView({ ...RUN, startedAt: 0 }, 1).key, C.turnView({ ...RUN, startedAt: 0 }, 2).key, "turns without a stamp go by number");
+});
+
+test("a message sent into a turn is a block of its own, between the tool calls", () => {
+  const run = { ...RUN, steps: [read("a"), step({ kind: "you", done: "You said", what: "also the tests", detail: "also the tests\nplease" }), read("b"), said("ok")] };
+  const v = C.turnView(run, 1, { now: T0 + 200000 });
+  assert.deepEqual(v.blocks.map((b) => b.kind), ["tools", "you", "tools", "say"]);
+  assert.equal(v.blocks[1].text, "also the tests\nplease");
+});
+
 test("a turn reads as texts, questions and the tool calls between them", () => {
   const v = C.turnView(RUN, 3, { now: T0 + 200000 });
   assert.equal(v.status, "finished");

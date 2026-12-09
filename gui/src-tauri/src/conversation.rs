@@ -38,7 +38,15 @@ fn listed(
 > {
     let (session, earlier) = crate::actable_session(state, session_id).map_err(|r| r.message())?;
     let queued = state.prompt_queue.lock().unwrap().count(session_id);
-    Ok((session, earlier, queued))
+    // A status read before clash's last write says nothing about now: a
+    // second message sent right behind one must not be pasted into its turn.
+    let sampled_at = state.sampled_at.load(std::sync::atomic::Ordering::Relaxed);
+    let stale = state
+        .input_log
+        .lock()
+        .unwrap()
+        .wrote_since(session_id, sampled_at);
+    Ok((session, earlier.filter(|_| !stale), queued))
 }
 
 /// The question on a session's screen right now, read on a connection of its
@@ -97,6 +105,13 @@ pub(crate) async fn send(
                 Some(text)
             }
             .ok_or_else(|| Refusal::Busy.message())?;
+            // The daemon takes input for a dead process without a word.
+            crate::ensure_connected(&mut control).await;
+            if let Ok(infos) = control.list_sessions().await {
+                if !clash::infrastructure::session_ops::is_alive(&infos, session_id) {
+                    return Err(Refusal::Stopped.message());
+                }
+            }
             crate::write_input(
                 state,
                 &mut control,
@@ -109,7 +124,11 @@ pub(crate) async fn send(
         Plan::Queue | Plan::Start => {
             if plan == Plan::Start {
                 drop(control);
-                crate::start_in_daemon(state, session_id, 120, 40).await?;
+                // Not started: its old process is still going down (a stash
+                // under way), and a message queued now would wait for nobody.
+                if !crate::start_in_daemon(state, session_id, 120, 40).await? {
+                    return Err(Refusal::Busy.message());
+                }
             }
             let mut q = state.prompt_queue.lock().unwrap();
             q.enqueue(session_id, &text).map_err(|e| match e {
@@ -228,6 +247,8 @@ pub(crate) fn caps_of(state: &GuiState, session_id: &str) -> Option<SessionCaps>
         blocked: match input::on_pty(&session) {
             Ok(()) => None,
             Err(Refusal::Stopped) => Some("stopped"),
+            // One refresh without the daemon's answer: nothing to say.
+            Err(Refusal::Busy) => None,
             Err(_) => Some("foreign"),
         },
     })

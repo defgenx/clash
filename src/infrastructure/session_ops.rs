@@ -178,21 +178,40 @@ pub async fn kill_tmux_session(worktree: &str) {
     }
 }
 
+/// Whether the daemon holds a live process for `session_id`.
+pub fn is_alive(infos: &[crate::domain::entities::SessionInfo], session_id: &str) -> bool {
+    infos
+        .iter()
+        .any(|i| i.session_id == session_id && i.is_alive)
+}
+
 /// Write each taken follow-up into its session's PTY, as a bracketed paste
 /// and one CR (`prompt_queue::pty_paste`). Returns each with its error, if
-/// the write failed; the entry is already off the queue either way.
+/// the write failed; the entry is already off the queue either way. A session
+/// whose process is gone is an error: the daemon takes input for it silently.
 pub async fn deliver_follow_ups(
     daemon: &mut crate::infrastructure::daemon::client::DaemonClient,
     due: Vec<crate::application::prompt_queue::Due>,
 ) -> Vec<(crate::application::prompt_queue::Due, Option<String>)> {
     let mut out = Vec::with_capacity(due.len());
+    if due.is_empty() {
+        return out;
+    }
+    let alive = daemon.list_sessions().await;
     for d in due {
-        let sent = daemon
-            .send_input(
-                &d.session_id,
-                &crate::application::prompt_queue::pty_paste(&d.text),
-            )
-            .await;
+        let sent = match &alive {
+            Ok(infos) if !is_alive(infos, &d.session_id) => {
+                Err(std::io::Error::other("the session has stopped"))
+            }
+            _ => {
+                daemon
+                    .send_input(
+                        &d.session_id,
+                        &crate::application::prompt_queue::pty_paste(&d.text),
+                    )
+                    .await
+            }
+        };
         let error = sent.err().map(|e| {
             tracing::warn!("follow-up delivery failed for {}: {}", d.session_id, e);
             e.to_string()

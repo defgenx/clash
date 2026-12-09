@@ -72,6 +72,8 @@ impl PromptQueue {
             return Err(EnqueueError::Full);
         }
         slot.push_back(clean);
+        // `pending` hands out one slice: a ring that wrapped has two.
+        slot.make_contiguous();
         Ok(())
     }
 
@@ -79,18 +81,7 @@ impl PromptQueue {
     pub fn pending(&self, session_id: &str) -> &[String] {
         self.by_session
             .get(session_id)
-            .map(|q| {
-                // A VecDeque built only by push_back is contiguous, so the
-                // front slice is the whole queue; the fallback keeps this
-                // honest if that ever stops being true.
-                let (a, b) = q.as_slices();
-                if b.is_empty() {
-                    a
-                } else {
-                    &[]
-                }
-            })
-            .unwrap_or(&[])
+            .map_or(&[], |q| q.as_slices().0)
     }
 
     /// How many follow-ups one session has waiting (the row indicator).
@@ -188,6 +179,9 @@ pub fn is_ready(prev: Option<SessionStatus>, session: &Session) -> bool {
         && prev == Some(SessionStatus::Waiting)
 }
 
+/// How long after a write a status sample still says nothing about it.
+pub const WRITE_SETTLE_MS: i64 = 1500;
+
 /// When clash last wrote input into each session, whoever wrote it: the
 /// composer, the queue's drain, a keeper's call or the phone. One record, so
 /// every reader of "did clash just type there" agrees (`settled_since`'s
@@ -203,6 +197,15 @@ impl InputLog {
     pub fn stamp(&mut self, session_id: &str, at: i64) {
         let slot = self.at.entry(session_id.to_string()).or_insert(at);
         *slot = (*slot).max(at);
+    }
+
+    /// Whether a sample taken at `sampled_at` may predate the effect of a
+    /// write into `session_id`: the write came after it, or so shortly before
+    /// that the agent's status had no time to show the turn it started.
+    pub fn wrote_since(&self, session_id: &str, sampled_at: i64) -> bool {
+        self.at
+            .get(session_id)
+            .is_some_and(|at| at + WRITE_SETTLE_MS >= sampled_at)
     }
 
     /// Every stamp, by session id.
@@ -226,7 +229,7 @@ pub fn fresh_statuses(
     sampled_at: i64,
 ) -> std::collections::HashMap<String, SessionStatus> {
     prev.iter()
-        .filter(|(id, _)| log.at.get(id.as_str()).is_none_or(|at| *at < sampled_at))
+        .filter(|(id, _)| !log.wrote_since(id, sampled_at))
         .map(|(id, status)| (id.clone(), *status))
         .collect()
 }
@@ -269,6 +272,37 @@ mod tests {
             source: SessionSource::Daemon,
             ..Default::default()
         }
+    }
+
+    #[test]
+    fn the_pending_list_survives_a_wrapped_ring() {
+        let mut q = PromptQueue::default();
+        for i in 0..MAX_QUEUED {
+            q.enqueue("s", &format!("m{i}")).unwrap();
+        }
+        // Deliveries move the head, so later entries wrap around the buffer.
+        for round in 0..MAX_QUEUED * 3 {
+            assert!(q.remove_at("s", 0));
+            q.enqueue("s", &format!("n{round}")).unwrap();
+            assert_eq!(q.pending("s").len(), MAX_QUEUED);
+        }
+        assert_eq!(
+            q.pending("s").last().unwrap(),
+            &format!("n{}", MAX_QUEUED * 3 - 1)
+        );
+    }
+
+    #[test]
+    fn a_sample_taken_right_after_a_write_is_not_fresh() {
+        let prev: std::collections::HashMap<String, SessionStatus> =
+            [("s".to_string(), SessionStatus::Waiting)].into();
+        let mut log = InputLog::default();
+        log.stamp("s", 10_000);
+        assert!(fresh_statuses(&prev, &log, 10_000 + WRITE_SETTLE_MS).is_empty());
+        assert_eq!(
+            fresh_statuses(&prev, &log, 10_001 + WRITE_SETTLE_MS).len(),
+            1
+        );
     }
 
     #[test]
@@ -436,8 +470,8 @@ mod tests {
             is_ready(prev.get("s").copied(), &session)
         };
         assert!(ready(&fresh_statuses(&prev, &log, 100)));
-        // Written before the sample: the sample already shows its effect.
-        log.stamp("s", 99);
+        // Written well before the sample: the sample already shows its effect.
+        log.stamp("s", 99 - WRITE_SETTLE_MS);
         assert!(ready(&fresh_statuses(&prev, &log, 100)));
         // Written after it (a composer paste between two refreshes): the
         // session is not ready until two newer samples say so.

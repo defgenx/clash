@@ -76,6 +76,7 @@
   --shadow-tip: 0 2px 10px rgba(32, 30, 26, 0.14);
 }
 :root {
+  --mono: "SF Mono", Menlo, Consolas, monospace;
   --scrim: rgba(0, 0, 0, 0.55);
   --shadow-strong: 0 12px 32px rgba(0, 0, 0, 0.55), 0 2px 8px rgba(0, 0, 0, 0.35);
   --shadow-soft: 0 8px 24px rgba(0, 0, 0, 0.45);
@@ -2092,7 +2093,7 @@ button.busy:disabled { opacity: 1; }
 /* Facts, not controls: plain text, so nothing here reads as a filter to click. */
 .conv-stats { display: flex; flex-wrap: wrap; align-items: baseline; min-width: 0; font-size: 12px; color: var(--fg-dim); font-variant-numeric: tabular-nums; }
 .conv-stat { white-space: nowrap; }
-.conv-stat + .conv-stat::before { content: "·"; margin: 0 7px; opacity: 0.6; }
+.conv-stat:not(:last-child)::after { content: "·"; margin: 0 7px; opacity: 0.6; }
 .conv-stat.bad { color: var(--red); font-weight: 600; }
 .conv-stat.dim { font-style: italic; }
 .conv-bar { display: flex; align-items: center; gap: 8px; row-gap: 8px; flex-wrap: wrap; }
@@ -2153,6 +2154,8 @@ button.conv-unfold:hover { background: var(--bg-active); }
 .conv-say pre { overflow-x: auto; }
 .conv-say.final { padding-left: 12px; border-left: 2px solid color-mix(in srgb, var(--green) 55%, var(--border)); }
 .conv-ask { display: flex; align-items: baseline; gap: 10px; padding: 8px 12px; border-radius: var(--r-sm); background: color-mix(in srgb, var(--st-prompting) 10%, var(--bg)); border: 1px solid color-mix(in srgb, var(--st-prompting) 35%, var(--border)); font-size: 12.5px; }
+.conv-ask > span:last-child { min-width: 0; overflow-wrap: anywhere; }
+.conv-turn .keeper-todo, .conv-turn .keeper-run-error { overflow-wrap: anywhere; }
 .conv-ask-k { flex: none; font-size: 10.5px; font-weight: 650; letter-spacing: 0.05em; text-transform: uppercase; color: var(--st-prompting); }
 .conv-tools { border: 1px solid var(--border); border-radius: 999px; background: var(--bg-sidebar); width: fit-content; max-width: 100%; }
 .conv-tools[open] { border-radius: var(--r-md); width: auto; }

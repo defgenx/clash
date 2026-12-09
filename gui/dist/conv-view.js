@@ -40,6 +40,7 @@
         query: "",
         openAll: false,
         toggled: new Map(),
+        waiters: [],
         unfolded: new Set(),
         follow: true,
         cardEls: new Map(),
@@ -131,6 +132,8 @@
       box.appendChild(root);
       if (src.composer) mountComposer(ctl, root);
       ctl.main.addEventListener("scroll", () => {
+        if (!ctl.main.clientHeight || ctl.away) return;
+        ctl.top = ctl.main.scrollTop;
         const near = ctl.main.scrollHeight - ctl.main.scrollTop - ctl.main.clientHeight < 80;
         if (ctl.follow !== near && !ctl.programmatic) {
           ctl.follow = near;
@@ -138,12 +141,33 @@
         }
         convMarkActive(ctl);
       });
+      // The thread's box changes under the reader: the dock grows (a question,
+      // a longer draft), or the tab leaves the page and comes back scrolled to
+      // the top. Following stays at the end; a reader goes back to their place.
+      if (typeof ResizeObserver === "function") {
+        ctl.sizes = new ResizeObserver(() => {
+          if (!ctl.main.clientHeight) {
+            ctl.away = true;
+            return;
+          }
+          const back = ctl.away;
+          ctl.away = false;
+          if (!ctl.follow && !back) return;
+          ctl.programmatic = true;
+          ctl.main.scrollTop = ctl.follow ? ctl.main.scrollHeight : ctl.top || 0;
+          requestAnimationFrame(() => {
+            ctl.programmatic = false;
+          });
+        });
+        ctl.sizes.observe(ctl.main);
+      }
       ctl.turns.appendChild(keeperEl("p", "hint conv-empty", "Loading…"));
       convSyncFollow(ctl);
 
       ctl.stop = () => {
         ctl.stopped = true;
         clearInterval(ctl.timer);
+        if (ctl.sizes) ctl.sizes.disconnect();
       };
       ctl.reload = (fresh) => convLoad(ctl, fresh);
       ctl.timer = setInterval(() => {
@@ -168,11 +192,28 @@
       const now = Date.now();
       const sess = ctl.src.session ? ctl.src.session() : null;
       if (pollDue(ctl.lastRead, now, convBusy(ctl, sess))) convLoad(ctl, false);
+      // A session that stopped mid-turn writes nothing: its last card must
+      // stop saying "Working" all the same.
+      if (ctl.data && ctl.views && ctl.src.live() !== ctl.paintedLive) convPaint(ctl);
+      else if (ctl.views && now - (ctl.whenAt || 0) >= WHEN_TICK_MS) {
+        ctl.whenAt = now;
+        ctl.views.forEach((v, i) => {
+          const had = ctl.cardEls.get(v.key);
+          if (!had || !had.el._when) return;
+          const t = turnView(v.run, v.number, { live: ctl.paintedLive && i === ctl.views.length - 1, now });
+          had.el._when.textContent = [t.clock, t.when].filter(Boolean).join(" · ");
+        });
+      }
       if (!ctl.dock) return;
       ctl.mem.pending = reconcilePending(ctl.mem.pending, ctl.data ? ctl.data.turns : [], now);
       convComposerSync(ctl);
       convTailPaint(ctl);
       convLiveTick(ctl, now);
+      // "Answer sent…" lasts as long as the answer may still be on its way.
+      if (ctl.answered && now - ctl.answered.at >= ANSWER_SETTLE_MS) {
+        ctl.answered = null;
+        ctl.questionKey = "";
+      }
       if (sess && sess.is_running && sess.status === "Prompting") convPollScreen(ctl);
       else if (ctl.question || ctl.questionKey) {
         ctl.question = null;
@@ -192,8 +233,29 @@
 
     /// Read the turns again; `fresh` asks even when nothing changed.
     async function convLoad(ctl, fresh) {
-      if (ctl.loading || ctl.stopped) return;
+      if (ctl.stopped) return;
+      if (ctl.loading) {
+        // A full read asked for during another (Show earlier) is owed: the
+        // file's stamp does not move with the count, so no later poll makes it.
+        if (!fresh) return;
+        ctl.owed = true;
+        return new Promise((done) => ctl.waiters.push(done));
+      }
       ctl.loading = true;
+      try {
+        await convRead(ctl, fresh);
+        while (ctl.owed && !ctl.stopped) {
+          ctl.owed = false;
+          await convRead(ctl, true);
+        }
+      } finally {
+        ctl.loading = false;
+        for (const done of ctl.waiters.splice(0)) done();
+      }
+    }
+
+    /// One read of the turns, painted.
+    async function convRead(ctl, fresh) {
       ctl.lastRead = Date.now();
       try {
         const t = await invoke("get_session_turns", {
@@ -232,8 +294,6 @@
         if (!ctl.data) {
           ctl.turns.replaceChildren(keeperEl("p", "hint conv-empty", `Could not read it: ${e}`));
         }
-      } finally {
-        ctl.loading = false;
       }
     }
 
@@ -275,6 +335,8 @@
     function convPaint(ctl) {
       const data = ctl.data;
       const live = ctl.src.live();
+      ctl.paintedLive = live;
+      ctl.whenAt = Date.now();
       const st = convPaintStats(ctl);
       ctl.allBtn.textContent = ctl.openAll ? "Collapse all steps" : "Expand all steps";
       const first = st.total - st.shown + 1;
@@ -359,6 +421,7 @@
       const when = keeperEl("span", "conv-turn-when", [v.clock, v.when].filter(Boolean).join(" · "));
       if (v.run.startedAt) when.title = new Date(v.run.startedAt).toLocaleString();
       head.appendChild(when);
+      card._when = when;
       if (v.took) head.appendChild(keeperEl("span", "conv-turn-when", `took ${v.took}`));
       head.appendChild(keeperEl("span", "spacer"));
       if (v.tools) head.appendChild(keeperEl("span", "conv-turn-when", `${v.tools} tool call${v.tools === 1 ? "" : "s"}`));
@@ -388,6 +451,11 @@
         if (b.kind === "say") {
           block = keeperEl("div", `conv-say wf-md${b.final ? " final" : ""}`);
           renderMarkdown(block, b.text);
+        } else if (b.kind === "you") {
+          // Your own words, sent into the turn: a bubble on your side.
+          block = keeperEl("div", "conv-prompt mid");
+          block.appendChild(keeperEl("div", "conv-prompt-text", b.text));
+          return card.appendChild(block);
         } else if (b.kind === "ask") {
           block = keeperEl("div", `conv-ask${b.current ? " current" : ""}`);
           block.appendChild(keeperEl("span", "conv-ask-k", b.current ? "Asking you" : "Asked you"));
@@ -488,7 +556,9 @@
       if (b.failed) sum.appendChild(keeperEl("span", "conv-tools-bad", `${b.failed} failed`));
       if (b.current) sum.appendChild(keeperEl("span", "keeper-run-spin"));
       det.appendChild(sum);
-      det.addEventListener("toggle", () => ctl.toggled.set(key, det.open));
+      // The reader's own click, never `toggle`: setting `open` in code fires
+      // that too, and a group opened because it was under way would stay open.
+      sum.addEventListener("click", () => ctl.toggled.set(key, !det.open));
       const list = keeperEl("ol", "keeper-steps conv-steps");
       for (const s of b.steps) {
         const li = keeperEl("li", `keeper-step tool${s.current ? " current" : ""}${s.failed ? " failed" : ""}`);
@@ -689,9 +759,10 @@
       });
       ta.addEventListener("keydown", (e) => {
         // ⌫ in an empty field takes the last attached file off, as it would a character.
+        // Not on a held key: erasing a draft must not go on to the files.
         if (e.key === "Backspace" && !ta.value && ctl.mem.attachments.length) {
           e.preventDefault();
-          return convDetach(ctl, ctl.mem.attachments.length - 1);
+          return e.repeat ? undefined : convDetach(ctl, ctl.mem.attachments.length - 1);
         }
         convComposerKey(ctl, e);
       });
@@ -734,6 +805,19 @@
         e.preventDefault();
         convAnswer(ctl, k);
       });
+      // With the keyboard nowhere (a click on the thread), the key reaches only
+      // the document: the card's hint promises the digit there too.
+      const loose = (e) => {
+        if (ctl.stopped) return document.removeEventListener("keydown", loose);
+        const at = document.activeElement;
+        if ((at && at !== document.body) || !root.isConnected || !tabActive(src.tabKey)) return;
+        if (e.metaKey || e.ctrlKey || e.altKey || e.repeat || !ctl.question) return;
+        const k = questionKey(e.key, ctl.question, { inField: false });
+        if (!k) return;
+        e.preventDefault();
+        convAnswer(ctl, k);
+      };
+      if (typeof document.addEventListener === "function") document.addEventListener("keydown", loose);
       root.addEventListener("focusin", (e) => convFieldFocus(ctl, convIsField(e.target)));
       root.addEventListener("focusout", (e) => convFieldFocus(ctl, convIsField(e.relatedTarget)));
 
@@ -777,6 +861,14 @@
     /// the round button (send or stop), the alternate button, the note above the
     /// field.
     function convComposerSync(ctl) {
+      // Another view of this session sent the draft this field still shows.
+      if ((ctl.mem.sends || 0) !== (ctl.seenSends || 0)) {
+        ctl.seenSends = ctl.mem.sends;
+        if (!ctl.sending) {
+          ctl.ta.value = ctl.mem.draft;
+          convAttachPaint(ctl);
+        }
+      }
       const caps = convCaps(ctl);
       const mode = sendMode({ session: ctl.src.session(), shell: ctl.src.shell, caps });
       const was = ctl.mode ? ctl.mode.state : "";
@@ -784,7 +876,9 @@
       const hasText = !!ctl.ta.value.trim() || ctl.mem.attachments.length > 0;
       const now = Date.now();
       const stopIn = { mode, tone: ctl.tone, sending: !!ctl.sending, caps, locked: now < (ctl.stopLockUntil || 0) };
-      const armed = stopArmed({ sentAt: ctl.sentAt, now, hovering: !!ctl.hoverSend });
+      // A disabled button may never hear the pointer leave: ask where it is.
+      const over = typeof ctl.sendBtn.matches === "function" ? ctl.sendBtn.matches(":hover") : true;
+      const armed = stopArmed({ sentAt: ctl.sentAt, now, hovering: !!ctl.hoverSend && over });
       const act = primaryAction({ ...stopIn, hasText, armed });
       ctl.primary = act;
       const stop = stopControl(stopIn);
@@ -834,7 +928,7 @@
         onLastLine: !sel && !ta.value.slice(caret).includes("\n"),
         browsing: ctl.mem.history.index >= 0,
         canStop: !!ctl.canStop,
-        empty: !ta.value.trim(),
+        empty: !ta.value.trim() && !ctl.mem.attachments.length,
       });
       if (act === "none") return;
       if (act === "history-prev" || act === "history-next") {
@@ -887,8 +981,10 @@
     /// the send failed, and a prompt that went in shows at once as a bubble until
     /// the transcript has it.
     async function convSend(ctl, when) {
-      const files = ctl.mem.attachments;
-      const text = withAttachments(files.length ? dropPasteText(files.map((a) => a.path)) : "", ctl.ta.value);
+      if (ctl.attaching) return flashToast("A file is still being added: send once it shows.");
+      const files = [...ctl.mem.attachments];
+      const typed = ctl.ta.value;
+      const text = withAttachments(files.length ? dropPasteText(files.map((a) => a.path)) : "", typed);
       if (!text.trim() || !ctl.mode.canSend || ctl.sending) return;
       const sid = ctl.src.sessionId;
       ctl.sending = true;
@@ -896,13 +992,17 @@
       try {
         const r = await invoke("conversation_send", { sessionId: sid, text, when });
         ctl.sentAt = Date.now();
-        ctl.mem.history = { items: pushHistory(ctl.mem.history.items, text), index: -1, stash: "" };
+        // ↑ recalls the words, not the paths of files that are no longer attached.
+        ctl.mem.history = { items: pushHistory(ctl.mem.history.items, typed), index: -1, stash: "" };
         ctl.mem.draft = "";
         ctl.ta.value = "";
-        convDetachAll(ctl);
+        convDetachSent(ctl, files);
+        // A view of this session mounted meanwhile shows the draft just sent.
+        ctl.mem.sends = (ctl.mem.sends || 0) + 1;
+        ctl.seenSends = ctl.mem.sends;
         // `started` enqueued the text too: the queue shows it, not a second bubble.
         if (r && (r.outcome === "queued" || r.outcome === "started")) await refreshQueuedPrompts({ repaint: false });
-        else ctl.mem.pending = pendingAdd(ctl.mem.pending, text, Date.now());
+        else ctl.mem.pending = pendingAdd(ctl.mem.pending, text, Date.now(), files.length ? typed : null);
         ctl.follow = true;
         convSyncFollow(ctl);
         convTailPaint(ctl);
@@ -1076,6 +1176,11 @@
 
     /// Show `pal` (`{ kind, token, items, active }`) or hide the palette.
     function convPaletteSet(ctl, pal) {
+      // Closing drops any search still on its way: its answer would reopen it.
+      if (!pal) {
+        ctl.palSeq = (ctl.palSeq || 0) + 1;
+        clearTimeout(ctl.palTimer);
+      }
       ctl.pal = pal;
       const box = ctl.palette;
       box.classList.toggle("hidden", !pal);
@@ -1157,11 +1262,15 @@
     /// field. Their paths go in ahead of the text when it is sent.
     async function convAttachFiles(ctl, dt) {
       const files = [...((dt && dt.files) || [])];
+      // A send waits for it: the message would go without the file.
+      ctl.attaching = (ctl.attaching || 0) + 1;
       try {
         const paths = await droppedPaths(dt);
         convAttach(ctl, paths, paths.length === files.length ? files.map(convThumb) : []);
       } catch (e) {
         uiAlert(`Could not add the file: ${e}`);
+      } finally {
+        ctl.attaching -= 1;
       }
     }
 
@@ -1200,10 +1309,10 @@
       convComposerSync(ctl);
     }
 
-    /// Clear the attached files once their message went in.
-    function convDetachAll(ctl) {
-      for (const a of ctl.mem.attachments) convRevoke(a.thumb);
-      ctl.mem.attachments = [];
+    /// Take off the files whose message went in; one attached meanwhile stays.
+    function convDetachSent(ctl, sent) {
+      for (const a of sent) convRevoke(a.thumb);
+      ctl.mem.attachments = ctl.mem.attachments.filter((a) => !sent.includes(a));
       convAttachPaint(ctl);
     }
 
@@ -1315,11 +1424,13 @@
       ctl.question = null;
       ctl.questionKey = "";
       ctl.answered = { key: asked.key, at: Date.now() };
+      // Repainting removes the button that was clicked, and its focus with it.
+      const held = ctl.questionEl.contains(document.activeElement);
       convQuestionPaint(ctl);
       try {
         await invoke("conversation_key", { sessionId: ctl.src.sessionId, key, shown: asked.shown });
         // The card gave the keyboard up on its own; give it back to the field.
-        if (document.activeElement === ctl.questionEl) ctl.ta.focus();
+        if (held) ctl.ta.focus();
         refreshSessions();
       } catch (e) {
         ctl.answered = null;
@@ -1508,16 +1619,23 @@
         }
       };
       const load = async () => {
+        if (view.loading) return;
+        view.loading = true;
         try {
           const cards = subagentList(await invoke("get_subagent_cards", { project: s.project, sessionId: s.id }));
           const sig = JSON.stringify(cards.map((c) => ({ ...c, when: "" })));
-          if (sig === view.sig) return;
+          // A card at work counts its time: repainted though nothing else moved.
+          if (sig === view.sig && !cards.some((c) => c.state === "working")) return;
+          const same = sig === view.sig;
           view.sig = sig;
           view.cards = cards;
           paintList();
+          if (same) return;
           if (!view.detail && cards.length) select(cards.some((c) => c.id === view.pick) ? view.pick : cards[0].id);
         } catch (e) {
           if (!view.cards.length) view.list.replaceChildren(keeperEl("p", "hint conv-empty", `Could not read them: ${e}`));
+        } finally {
+          view.loading = false;
         }
       };
       view.timer = setInterval(() => {

@@ -233,6 +233,31 @@ test("a turn that appended attachments to the prompt still settles it", () => {
   assert.equal(c.reconcilePending(short, [{ startedAt: t0 + 100, prompt: "ok then do it" }], t0 + 500).length, 1, "a short prompt matches whole only");
 });
 
+test("a message sent into a turn settles on that turn's own step, once", () => {
+  const t0 = 1_000_000;
+  let p = c.pendingAdd([], "also check the tests", t0);
+  p = c.pendingAdd(p, "also check the tests", t0 + 10);
+  const turn = (steps) => [{ prompt: "go", startedAt: t0 - 60_000, steps }];
+  assert.equal(c.reconcilePending(p, turn([{ kind: "tool", at: t0 }]), t0 + 1000).length, 2, "not in the transcript yet");
+  assert.equal(c.reconcilePending(p, turn([{ kind: "you", detail: "also check the tests", at: t0 + 500 }]), t0 + 1000).length, 1, "one step settles one prompt");
+  assert.equal(c.reconcilePending(p, turn([{ kind: "you", detail: "also check the tests", at: t0 - 30_000 }]), t0 + 1000).length, 2, "an older message with the same words is not it");
+  const withFile = c.pendingAdd([], "/tmp/a.png look", t0, "look");
+  assert.equal(c.reconcilePending(withFile, [{ prompt: "[Image #1] look", startedAt: t0 + 100 }], t0 + 1000).length, 0, "a file's path recorded as a placeholder");
+});
+
+test("a slash command's bubble goes quickly: it may start no turn", () => {
+  const t0 = 1_000_000;
+  const p = c.pendingAdd([], "/clear", t0);
+  assert.equal(c.reconcilePending(p, [], t0 + 5000).length, 1);
+  assert.equal(c.reconcilePending(p, [], t0 + 5000)[0].late, false);
+  assert.equal(c.reconcilePending(p, [], t0 + 9000).length, 0);
+});
+
+test("two dialogs asking the same thing about different commands are two questions", () => {
+  const prompt = (about) => ({ question: "Do you want to proceed?", about, choices: [{ key: "1", label: "Yes" }, { key: "2", label: "No" }] });
+  assert.notEqual(c.questionView({ prompt: prompt("cargo test") }).key, c.questionView({ prompt: prompt("rm -rf target") }).key);
+});
+
 test("a pending prompt turns late, then is dropped", () => {
   const t0 = 1_000_000;
   const p = c.pendingAdd([], "hello there friend", t0);

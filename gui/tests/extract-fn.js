@@ -101,6 +101,12 @@ function stubEl(tag = "div") {
         ].includes(p)
       )
         return typeof t[p] === "function" ? t[p] : () => {};
+      // The node itself or one under it, as the DOM answers.
+      if (p === "contains")
+        return (other) => {
+          const under = (n) => n === other || (n && n.children ? [...n.children].some(under) : false);
+          return !!other && (other === self || [...t.children].some(under));
+        };
       if (p === "querySelector") return () => stubEl();
       if (p === "querySelectorAll") return () => [];
       return t[p];
