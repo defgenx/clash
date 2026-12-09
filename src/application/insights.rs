@@ -254,8 +254,11 @@ pub fn read_line(line: &str, out: &mut Extract) {
                 return;
             };
             // Counted before the `isMeta` filter, which newer Claude Code
-            // versions set on most relayed messages.
-            if let Some(from) = agent_sender(&text) {
+            // versions set on most relayed messages. Claude Code never labels
+            // a relayed message `human`: a typed prompt opening with a pasted
+            // teammate message stays yours.
+            let human = l.origin.get("kind").and_then(|k| k.as_str()) == Some("human");
+            if let Some(from) = agent_sender(&text).filter(|_| !human) {
                 out.agent_messages.push(AgentRec { at, from });
             } else if !l.is_meta {
                 read_user(&l, &text, at, out);
@@ -370,13 +373,16 @@ pub fn agent_sender(text: &str) -> Option<String> {
         return None;
     }
     let body = match t.strip_prefix(AGENT_MARKS[0]) {
-        // The prefix ends its line with a colon ("…sent a message:",
-        // "…while you were working:"); the relayed block follows it.
+        // The prefix ends with a colon ("…sent a message:", "…while you
+        // were working:") before the relayed block, which starts at the next
+        // tag on its line or on the next line. A colon inside that tag
+        // (`from="uds:…"`) is not the prefix's.
         Some(rest) => {
             let line_end = rest.find('\n').unwrap_or(rest.len());
-            match rest[..line_end].find(':') {
+            let head_end = rest[..line_end].find('<').unwrap_or(line_end);
+            match rest[..head_end].find(':') {
                 Some(c) => &rest[c + 1..],
-                None => &rest[line_end..],
+                None => &rest[head_end..],
             }
         }
         None => t,
@@ -3007,6 +3013,8 @@ mod tests {
     const IDLE: &str = "Another Claude session sent a message:\n<teammate-message teammate_id=\"tests\" color=\"green\">\n{\"type\":\"idle_notification\",\"from\":\"tests\",\"idleReason\":\"available\"}\n</teammate-message>";
     const HAND_BACK: &str =
         "Another Claude session sent a message:\n<agent-message from=\"a49f\">done</agent-message>";
+    /// Typed by you, a teammate's report pasted first: `origin` says human.
+    const PASTED: &str = "<teammate-message teammate_id=\"tests\">3 failures</teammate-message>\nwhy are these failing?";
     const KEEPER_REPLY: &str = "[reply from keeper ci · call 3]\nthe build is green again on main";
 
     /// A user line with no `origin`, the shape older Claude Code writes and
@@ -3069,6 +3077,14 @@ mod tests {
             ),
             ("  \n<teammate-message teammate_id=\"docs\">x</teammate-message>", some("docs")),
             (
+                "Another Claude session sent a message (relayed)\n<teammate-message teammate_id=\"tests\">x</teammate-message>",
+                some("tests"),
+            ),
+            (
+                "Another Claude session sent a message <teammate-message teammate_id=\"a:b\">x</teammate-message>",
+                some("a:b"),
+            ),
+            (
                 "why does <teammate-message teammate_id=\"tests\"> show up in the inbox?",
                 None,
             ),
@@ -3096,6 +3112,7 @@ mod tests {
                 sidechain,
                 unlabelled(KEEPER_REPLY, "2026-11-02T09:03:00Z"),
                 user("fix the flaky login test", "2026-11-02T09:04:00Z"),
+                user(PASTED, "2026-11-02T09:05:00Z"),
             ],
         );
         assert_eq!(
@@ -3118,7 +3135,11 @@ mod tests {
             .collect();
         assert_eq!(
             prompts,
-            [(KEEPER_REPLY, "keeper"), ("fix the flaky login test", "")]
+            [
+                (KEEPER_REPLY, "keeper"),
+                ("fix the flaky login test", ""),
+                (PASTED, "")
+            ]
         );
     }
 

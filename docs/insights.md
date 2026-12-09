@@ -50,7 +50,9 @@ Left out, so the digest is about *you*:
   subagent's hand-back, another local Claude session — recognised by how the
   turn *starts* (`Another Claude session sent a message`, `<teammate-message`,
   `<agent-message`), whether or not Claude Code labelled it `peer`/`isMeta`.
-  A prompt that only quotes one stays yours. They are counted in
+  A prompt that only quotes one stays yours, and so does one Claude Code
+  labelled `human` (it never labels a relayed message so): a prompt you
+  typed that opens with a pasted teammate message. They are counted in
   `totals.agent_messages`, by named teammate in `totals.agent_senders` (the
   `teammate_id` of the `<teammate-message>` the relayed block opens with — a
   tag quoted inside a subagent's hand-back names nobody), and a session
