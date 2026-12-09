@@ -2,12 +2,14 @@
 const { test } = require("node:test");
 const assert = require("node:assert/strict");
 const c = require("../dist/composer.js");
+const fs = require("node:fs");
+const path = require("node:path");
 
-// What the backend reports for each agent (`conversation_caps`).
+// What the backend reports for each agent (the `caps` of `get_session_turns`).
 const REPORTED = {
-  claude: { label: "Claude Code", interject: true, mode: { key: "shift-tab", label: "⇧⇥ Mode", title: "Cycle the mode" }, stopKey: "esc" },
-  omp: { label: "OMP", interject: false, mode: { key: "shift-tab", label: "⇧⇥ Thinking", title: "Cycle thinking" }, stopKey: "esc" },
-  hermes: { label: "Hermes", interject: false, mode: null, stopKey: "ctrl-c", stopGuardMs: 2000 },
+  claude: { label: "Claude Code", interject: true, interjectVia: "type", blocked: null, mode: { key: "shift-tab", label: "⇧⇥ Mode", title: "Cycle the mode" }, stopKey: "esc" },
+  omp: { label: "OMP", interject: false, interjectVia: null, blocked: null, mode: { key: "shift-tab", label: "⇧⇥ Thinking", title: "Cycle thinking" }, stopKey: "esc" },
+  hermes: { label: "Hermes", interject: true, interjectVia: "command", blocked: null, mode: null, stopKey: "ctrl-c", stopGuardMs: 2000 },
 };
 const caps = (agent) => c.agentCaps(agent, REPORTED[agent]);
 
@@ -160,7 +162,10 @@ test("idle sends, working queues with an interject for Claude Code, asleep resum
     if (status === "Starting") assert.equal(m.alt, null, "nothing takes input while it is starting");
     else assert.deepEqual([m.alt.label, m.alt.when], ["Interject now", "now"]);
   }
-  for (const agent of ["omp", "hermes"]) assert.equal(c.sendMode({ session: sess({ status: "Thinking", agent }), caps: caps(agent) }).alt, null, `${agent} reports no interject`);
+  assert.equal(c.sendMode({ session: sess({ status: "Thinking", agent: "omp" }), caps: caps("omp") }).alt, null, "OMP reports no interject");
+  assert.equal(c.sendMode({ session: sess({ status: "Thinking", agent: "hermes" }), caps: caps("hermes") }).alt.when, "now", "Hermes interjects through /steer");
+  assert.match(c.interjectTitle(caps("hermes")), /own command/);
+  assert.doesNotMatch(c.interjectTitle(caps("claude")), /own command/);
   assert.equal(c.sendMode({ session: sess({ status: "Thinking" }) }).alt, null, "until the backend has reported, nothing is offered");
   const asleep = c.sendMode({ session: sess({ is_running: false, status: "idle" }) });
   assert.deepEqual([asleep.state, asleep.primary.label, asleep.canSend], ["asleep", "Resume and send", true]);
@@ -232,20 +237,35 @@ test("the question card has one choice per numbered option, in order", () => {
   assert.equal(v.question, "Do you want to proceed?");
   assert.deepEqual(v.choices.map((x) => x.key), ["1", "2", "3"]);
   assert.ok(v.choices.every((x) => !("primary" in x)), "no option leads: the first is often the one to approve unread");
-  assert.equal(v.hint, "Press 1–3 to answer · or click a choice while you type", "digits answer only outside the field");
+  assert.equal(v.range, "1–3");
   assert.equal(c.questionView({ prompt: null, hash: "h" }), null);
   assert.equal(c.questionView({ prompt: { question: "x", choices: [] } }), null);
   assert.equal(c.questionView({ prompt: { question: "x", choices: [{ key: "enter", label: "y" }] } }), null, "only digits answer");
   assert.equal(c.questionView(null), null);
 });
 
-test("a digit answers only an offered choice and only when the field holds no text", () => {
+test("a digit answers only an offered choice, and only with no text field holding the keyboard", () => {
   const v = c.questionView({ prompt: { question: "q", choices: [{ key: "1", label: "Yes" }, { key: "2", label: "No" }] } });
-  assert.equal(c.questionKey("2", v, true), "2");
-  assert.equal(c.questionKey("3", v, true), null, "not offered");
-  assert.equal(c.questionKey("1", v, false), null, "the digit belongs to the text");
-  assert.equal(c.questionKey("1", null, true), null);
-  assert.equal(c.questionKey("a", v, true), null);
+  assert.equal(c.questionKey("2", v, { inField: false }), "2");
+  assert.equal(c.questionKey("2", v), "2", "no field named: none has it");
+  assert.equal(c.questionKey("3", v, { inField: false }), null, "not offered");
+  assert.equal(c.questionKey("1", v, { inField: true }), null, "the digit belongs to the text");
+  assert.equal(c.questionKey("1", null, { inField: false }), null);
+  assert.equal(c.questionKey("a", v, { inField: false }), null);
+});
+
+test("the hint comes from the same rule: card or composer", () => {
+  const v = c.questionView({ prompt: { question: "q", choices: [{ key: "1", label: "Yes" }, { key: "2", label: "No" }, { key: "3", label: "Maybe" }] } });
+  assert.equal(c.questionHint(v, { inField: false }), "Press 1–3 to answer");
+  assert.equal(c.questionHint(v, { inField: true }), "Click a choice, or Shift+Tab to the card and press 1–3");
+  assert.equal(c.questionHint(null, {}), "");
+});
+
+test("no choice of the question card leads, in the model or the styles", () => {
+  const css = fs.readFileSync(path.join(__dirname, "../dist/style.css"), "utf8");
+  assert.doesNotMatch(css, /\.conv-choice[^{]*\.primary|\.conv-choice\.primary/);
+  const app = fs.readFileSync(path.join(__dirname, "../dist/app.js"), "utf8");
+  assert.doesNotMatch(app.slice(app.indexOf("function convQuestionPaint"), app.indexOf("async function convAnswer")), /primary/);
 });
 
 const NOW = 10_000_000;
@@ -412,13 +432,24 @@ test("key hints name only the keys that do something here", () => {
 
 test("a refusal of the backend splits into its machine prefix and its words", () => {
   assert.deepEqual(c.refusal("prompting: a question is on screen"), { code: "prompting", text: "a question is on screen" });
-  assert.deepEqual(c.refusal(new Error("question-changed: not the one you saw")), { code: "question-changed", text: "not the one you saw" });
+  assert.deepEqual(c.refusal(new Error("screen-changed: not the one you saw")), { code: "screen-changed", text: "not the one you saw" });
   assert.deepEqual(c.refusal("connection refused: no daemon"), { code: "", text: "" }, "an unknown prefix is not a refusal");
   for (const code of c.REFUSALS) assert.equal(c.refusal(`${code}: x`).code, code);
 });
 
+test("REFUSALS is exactly the set the backend's table pins", () => {
+  const rust = fs.readFileSync(path.join(__dirname, "../../src/application/conversation_input.rs"), "utf8");
+  const table = rust.slice(rust.indexOf("fn every_refusal_leads_with_its_machine_prefix"));
+  const pinned = [...table.slice(0, table.indexOf("fn when_and_outcome_words")).matchAll(/"([a-z]+(?:-[a-z]+)*):"/g)].map((m) => m[1]);
+  assert.ok(pinned.length >= 10, "the table was found");
+  const message = rust.slice(rust.indexOf("pub fn message(self)"), rust.indexOf("fn every_refusal"));
+  const spoken = [...message.matchAll(/"([a-z]+(?:-[a-z]+)*): /g)].map((m) => m[1]);
+  assert.deepEqual([...spoken].sort(), [...pinned].sort(), "every refusal the backend words is in its table");
+  assert.deepEqual([...c.REFUSALS].sort(), [...pinned].sort(), "the frontend knows exactly the backend's refusals");
+});
+
 test("a session another process owns offers no input, stop or mode", () => {
-  const m = c.sendMode({ session: sess({ source: "Wild", status: "Thinking" }) });
+  const m = c.sendMode({ session: sess({ status: "Thinking" }), caps: c.agentCaps("claude", { ...REPORTED.claude, blocked: "foreign" }) });
   assert.equal(m.state, "foreign");
   assert.deepEqual([m.canSend, m.canType, m.primary, m.alt], [false, false, null, null]);
   assert.match(m.note, /outside clash/);
@@ -465,4 +496,15 @@ test("with no turn and nothing on its way the head shows no outline, search or f
   assert.deepEqual(c.headView({ turns: 0, pending: 0 }), { outline: false, tools: false });
   assert.deepEqual(c.headView({ turns: 0, pending: 1 }), { outline: true, tools: true }, "a prompt on its way brings them back");
   assert.deepEqual(c.headView({ turns: 3 }), { outline: true, tools: true });
+});
+
+test("reported caps are normalised: no stop guard is 0, no block is null, no via is null", () => {
+  const k = c.agentCaps("claude", { label: "x", interject: false, stopGuardMs: null });
+  assert.deepEqual([k.stopGuardMs, k.blocked, k.interjectVia, k.loaded], [0, null, null, true]);
+  assert.equal(c.agentCaps("claude", undefined).loaded, false);
+});
+
+test("the frontend asks no command of its own for caps", () => {
+  const app = fs.readFileSync(path.join(__dirname, "../dist/app.js"), "utf8");
+  assert.doesNotMatch(app, /conversation_caps|convLoadCaps/);
 });

@@ -4612,7 +4612,6 @@ function mountConversation(box, src) {
     convTick(ctl);
   }, CONV_TICK_MS);
   convLoad(ctl, true);
-  if (ctl.ta) convLoadCaps(ctl);
   if (ctl.ta) {
     // The tab was opened to talk: give the composer the keyboard, unless this
     // is a restore and another tab is the one on screen.
@@ -4662,16 +4661,22 @@ async function convLoad(ctl, fresh) {
       sessionId: ctl.src.sessionId,
       agentId: ctl.src.agentId,
       count: ctl.count,
-      stamp: fresh || !ctl.data ? null : ctl.data.stamp,
+      // Without the agent's caps a current stamp would hide them: read whole.
+      stamp: fresh || !ctl.data || (ctl.mem && !ctl.reportedCaps) ? null : ctl.data.stamp,
     });
     if (ctl.stopped) return;
     if (t) {
       ctl.data = t;
+      if (t.caps && typeof t.caps === "object") ctl.reportedCaps = t.caps;
       const wantsCards = ctl.src.openSubagent && t.turns.some((r) => (r.steps || []).some((st) => st.done === "Asked a subagent to"));
       if (wantsCards) {
         ctl.cards = subagentList(await invoke("get_subagent_cards", { project: ctl.src.project, sessionId: ctl.src.sessionId }).catch(() => []));
       }
       convPaint(ctl);
+      if (ctl.dock) {
+        convComposerSync(ctl);
+        convLiveTick(ctl, Date.now());
+      }
     } else if (ctl.data) {
       convPaintStats(ctl);
     }
@@ -5144,22 +5149,34 @@ function mountComposer(ctl, root) {
   });
   // A digit answers the question on screen only while no text field holds the
   // keyboard (the composer's too: a digit typed there is part of a message).
-  // A new question takes the focus off an empty field for that (`convPollScreen`).
+  // Nothing moves the focus for it; the card's hint says how to get there.
   root.addEventListener("keydown", (e) => {
     if (e.metaKey || e.ctrlKey || e.altKey || e.repeat || !ctl.question) return;
-    const t = e.target;
-    if (t && (t.tagName === "INPUT" || t.tagName === "TEXTAREA")) return;
-    const k = questionKey(e.key, ctl.question, !ta.value.trim());
+    const k = questionKey(e.key, ctl.question, { inField: convIsField(e.target) });
     if (!k) return;
     e.preventDefault();
     convAnswer(ctl, k);
   });
+  root.addEventListener("focusin", (e) => convFieldFocus(ctl, convIsField(e.target)));
+  root.addEventListener("focusout", (e) => convFieldFocus(ctl, convIsField(e.relatedTarget)));
 
   convGrow(ctl);
   convComposerSync(ctl);
   convQuestionPaint(ctl);
   convTailPaint(ctl);
   convLiveTick(ctl, Date.now());
+}
+
+/// Whether a node is a text field (a digit typed there is text).
+function convIsField(node) {
+  return !!node && (node.tagName === "INPUT" || node.tagName === "TEXTAREA");
+}
+
+/// The keyboard moved into or out of a text field: the card's hint follows,
+/// in place (a rebuild would swallow a click on a choice mid-press).
+function convFieldFocus(ctl, inField) {
+  ctl.inField = inField;
+  if (ctl.question && ctl.questionHintEl) ctl.questionHintEl.textContent = questionHint(ctl.question, { inField });
 }
 
 /// The field grows with its text; its own max-height stops it.
@@ -5217,7 +5234,7 @@ function convComposerSync(ctl) {
   if (mode.alt) {
     ctl.altBtn.textContent = mode.alt.label;
     ctl.altBtn.disabled = !mode.canSend || !hasText || !!ctl.sending;
-    ctl.altBtn.title = "Send it into the turn under way (⌥↵)";
+    ctl.altBtn.title = interjectTitle(caps);
   }
   ctl.keysEl.textContent = keyHints(caps, mode);
   const note = mode.note;
@@ -5314,12 +5331,8 @@ async function convSend(ctl, when) {
     refreshSessions();
   } catch (e) {
     const r = refusal(e);
-    if (r.code) {
-      flashToast(r.text || r.code);
-      refreshSessions();
-    } else {
-      uiAlert(`Could not send it: ${e}`);
-    }
+    flashToast(r.text || `Could not send it: ${e}`);
+    if (r.code) refreshSessions();
   } finally {
     ctl.sending = false;
     convGrow(ctl);
@@ -5327,29 +5340,13 @@ async function convSend(ctl, when) {
   }
 }
 
-/// What the session's agent can do (`agentCaps` in composer.js): the only
-/// place the composer asks which agent it talks to.
+/// What the session's agent can do (`agentCaps` in composer.js, from the caps
+/// every `get_session_turns` reply carries): the only place the composer asks
+/// which agent it talks to. Until reported, Stop, the mode key and Interject
+/// stay away.
 function convCaps(ctl) {
   const sess = ctl.src.session ? ctl.src.session() : null;
   return agentCaps(sess && sess.agent, ctl.reportedCaps);
-}
-
-/// What the backend says the session's agent can do, once per tab. Until it
-/// has (or when it cannot), Stop, the mode key and Interject stay away.
-async function convLoadCaps(ctl) {
-  try {
-    const caps = await invoke("conversation_caps", { sessionId: ctl.src.sessionId });
-    if (caps && typeof caps === "object") {
-      ctl.reportedCaps = caps;
-      if (!ctl.stopped && ctl.dock) {
-        convComposerSync(ctl);
-        convLiveTick(ctl, Date.now());
-        if (ctl.data) convPaint(ctl);
-      }
-    }
-  } catch (e) {
-    dlog(`conversation_caps failed: ${e}`);
-  }
 }
 
 /// Stop: the agent's own interrupt key, as in its terminal. Where a second
@@ -5518,9 +5515,6 @@ async function convPollScreen(ctl) {
       ctl.question = view;
       ctl.questionKey = key;
       convQuestionPaint(ctl);
-      // An empty field that has the keyboard gives it to the card, or a digit
-      // would be typed instead of answering.
-      if (view && !ctl.ta.value && document.activeElement === ctl.ta) ctl.questionEl.focus();
     }
   } catch (e) {
     // The screen could not be read this second; the card stays as it was.
@@ -5552,7 +5546,8 @@ function convQuestionPaint(ctl) {
       b.onclick = () => busyButton(b, () => convAnswer(ctl, c.key));
       row.appendChild(b);
     }
-    parts.push(row, keeperEl("div", "conv-question-hint", q.hint));
+    ctl.questionHintEl = keeperEl("div", "conv-question-hint", questionHint(q, { inField: !!ctl.inField }));
+    parts.push(row, ctl.questionHintEl);
   } else if (ctl.answered && Date.now() - ctl.answered.at < ANSWER_SETTLE_MS) {
     parts.push(keeperEl("div", "conv-question-hint", "Answer sent…"));
   } else {
@@ -5587,7 +5582,7 @@ async function convAnswer(ctl, key) {
   } catch (e) {
     ctl.answered = null;
     const r = refusal(e);
-    flashToast(r.text || (r.code === "question-changed" ? "The question changed: read it again." : `Could not answer: ${e}`));
+    flashToast(r.text || (r.code === "screen-changed" ? "The screen changed: read it again." : `Could not answer: ${e}`));
     convPollScreen(ctl);
   }
 }
@@ -5668,7 +5663,7 @@ function convLiveTick(ctl, now) {
     ctl.tone = v.tone;
     convComposerSync(ctl);
   }
-  const cycles = !!caps.mode && ctl.mode.canSend && (v.tone === "working" || v.tone === "waiting");
+  const cycles = !!caps.mode && !caps.blocked && ctl.mode.canSend && (v.tone === "working" || v.tone === "waiting");
   els.mode.classList.toggle("hidden", !cycles);
   if (cycles) {
     els.mode.textContent = caps.mode.label;

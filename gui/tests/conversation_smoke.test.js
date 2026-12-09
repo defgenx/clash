@@ -34,6 +34,8 @@ const FUNCTIONS = [
   "convMemory",
   "mountComposer",
   "convGrow",
+  "convIsField",
+  "convFieldFocus",
   "convSetText",
   "convComposerSync",
   "convComposerKey",
@@ -45,7 +47,6 @@ const FUNCTIONS = [
   "convCaps",
   "convInterrupt",
   "convCycleMode",
-  "convLoadCaps",
   "convCommands",
   "convPaletteRefresh",
   "convPaletteSet",
@@ -93,11 +94,11 @@ const CARDS = [
   { id: "agent-1", agentType: "Explore", description: "Check the rest", toolUseId: "toolu_1", model: "haiku", startedAt: T0 + 2000, endedAt: T0 + 9000, state: "finished", task: "Look", line: "Nothing else.", tools: 4, files: 0, turns: 1 },
 ];
 
-// What the backend reports for each agent (`conversation_caps`).
+// What the backend reports for each agent, on every `get_session_turns` reply.
 const REPORTED = {
-  claude: { label: "Claude Code", interject: true, mode: { key: "shift-tab", label: "⇧⇥ Mode", title: "Cycle the mode" }, stopKey: "esc" },
-  omp: { label: "OMP", interject: false, mode: { key: "shift-tab", label: "⇧⇥ Thinking", title: "Cycle thinking" }, stopKey: "esc" },
-  hermes: { label: "Hermes", interject: false, mode: null, stopKey: "ctrl-c", stopGuardMs: 2000 },
+  claude: { label: "Claude Code", interject: true, interjectVia: "type", blocked: null, mode: { key: "shift-tab", label: "⇧⇥ Mode", title: "Cycle the mode" }, stopKey: "esc" },
+  omp: { label: "OMP", interject: false, interjectVia: null, blocked: null, mode: { key: "shift-tab", label: "⇧⇥ Thinking", title: "Cycle thinking" }, stopKey: "esc" },
+  hermes: { label: "Hermes", interject: true, interjectVia: "command", blocked: null, mode: null, stopKey: "ctrl-c", stopGuardMs: 2000 },
 };
 
 function sandboxFor(opts = {}) {
@@ -110,7 +111,8 @@ function sandboxFor(opts = {}) {
   const timers = [];
   const seen = { opened: [], subs: [], toasts: [], alerts: [], refreshed: 0 };
   const session = { id: "s1", name: "Feature work", project: "-w-app", is_running: true, status: "Waiting", agent: "claude", cwd: "/w/app", ...opts.session };
-  const replies = { conversation_caps: REPORTED[session.agent] || null, conversation_send: { outcome: "sent", queued: 0 }, conversation_commands: [], conversation_screen: { prompt: null, hash: "0" }, explorer_find: { matches: [], capped: false }, ...opts.replies };
+  const caps = "caps" in opts ? opts.caps : REPORTED[session.agent] || null;
+  const replies = { conversation_send: { outcome: "sent", queued: 0 }, conversation_commands: [], conversation_screen: { prompt: null, hash: "0" }, explorer_find: { matches: [], capped: false }, ...opts.replies };
   const clock = { now: Date.now() };
   class FakeDate extends Date {
     static now() {
@@ -152,7 +154,8 @@ function sandboxFor(opts = {}) {
     invoke: async (cmd, args) => {
       calls.push([cmd, args]);
       if (typeof replies[cmd] === "function") return replies[cmd](args);
-      if (cmd === "get_session_turns" && !replies[cmd]) return args.agentId ? { ...TURNS, turns: TURNS.turns.slice(0, 1), total: 1, stamp: "s1" } : args.stamp === "c1" ? null : TURNS;
+      if (cmd === "get_session_turns" && replies[cmd] && typeof replies[cmd] === "object") return { caps, ...replies[cmd] };
+      if (cmd === "get_session_turns" && !replies[cmd]) return args.agentId ? { ...TURNS, turns: TURNS.turns.slice(0, 1), total: 1, stamp: "s1" } : args.stamp === "c1" ? null : { ...TURNS, caps };
       if (cmd === "get_subagent_cards") return CARDS;
       if (cmd === "list_queued_prompts") return opts.queued || {};
       return replies[cmd] === undefined ? null : replies[cmd];
@@ -389,7 +392,8 @@ test("a failed send keeps the text and says why", async () => {
   await settle();
   await settle();
   assert.equal(other.ta.value, "x");
-  assert.match(other.seen.alerts[0], /disk full/);
+  assert.match(other.seen.toasts[0], /disk full/);
+  assert.deepEqual(other.seen.alerts, [], "a failed send never opens a modal");
 });
 
 test("a slash opens the palette from conversation_commands; Tab completes it", async () => {
@@ -556,14 +560,16 @@ test("Claude Code keeps every control; OMP and Hermes simply lack the ones they 
     const mode = descendants(other.root).find((e) => String(e.className || "").includes("conv-mode"));
     assert.equal(mode.className.includes("hidden"), agent === "hermes", "only an agent with a mode key shows one");
     if (agent === "omp") assert.equal(mode.textContent, "⇧⇥ Thinking");
-    assert.equal(button(other.root, "Interject now").className.includes("hidden"), true, "no interject, even with text");
-    assert.ok(!names(other.root).some((x) => x.includes("⌥↵")));
+    const interjects = agent === "hermes";
+    assert.equal(button(other.root, "Interject now").className.includes("hidden"), !interjects, "OMP has no interject; Hermes takes /steer");
+    assert.equal(names(other.root).some((x) => x.includes("⌥↵")), interjects);
+    if (interjects) assert.match(button(other.root, "Interject now").title, /own command/, "it says how the text goes in");
     assert.equal(roundLabel(other.root), "Queue", "it still queues");
   }
 });
 
 test("what the backend reports decides every control, and nothing shows before it has", async () => {
-  const noCaps = await open({ session: { status: "Thinking" }, replies: { conversation_caps: () => Promise.reject("no") } });
+  const noCaps = await open({ session: { status: "Thinking" }, caps: null });
   type(noCaps.ta, "x");
   assert.equal(button(noCaps.root, "Interject now").className.includes("hidden"), true, "no Interject before the caps");
   assert.ok(descendants(noCaps.root).find((e) => String(e.className || "").includes("conv-mode")).className.includes("hidden"));
@@ -572,14 +578,14 @@ test("what the backend reports decides every control, and nothing shows before i
   assert.equal(roundKind(noCaps.root), "send", "no Stop whose key is unknown");
 
   const hermes = await open({ session: { status: "Thinking", agent: "hermes" } });
-  assert.ok(hermes.calls.some(([c, a]) => c === "conversation_caps" && a.sessionId === "s1"));
+  assert.equal(hermes.calls.filter(([c]) => c === "conversation_caps").length, 0, "the caps ride the turns, no command of their own");
   await round(hermes.root).onclick();
   assert.ok(hermes.calls.some(([c, a]) => c === "conversation_key" && a.key === "ctrl-c"), "Hermes interrupts on Ctrl+C");
   assert.equal(round(hermes.root).disabled, true, "a second press would exit Hermes: Stop waits");
 
   const steer = await open({
-    session: { status: "Thinking", agent: "hermes" },
-    replies: { conversation_caps: { ...REPORTED.hermes, interject: true } },
+    session: { status: "Thinking", agent: "omp" },
+    caps: { ...REPORTED.omp, interject: true, interjectVia: "type" },
   });
   type(steer.ta, "x");
   assert.equal(button(steer.root, "Interject now").className.includes("hidden"), false, "what it reports wins, whoever the agent is");
@@ -675,7 +681,7 @@ test("the card takes the session's tone, and no choice of the question card lead
   assert.equal(classed(asking.root, "conv-compose")[0].dataset.tone, "question");
   const choices = descendants(asking.root).filter((e) => e.tagName === "BUTTON" && String(e.className || "").startsWith("conv-choice"));
   assert.deepEqual(choices.map((c) => c.className), ["conv-choice", "conv-choice"], "every option weighs the same");
-  assert.ok(texts(asking.root).includes("Press 1–2 to answer · or click a choice while you type"));
+  assert.ok(texts(asking.root).includes("Press 1–2 to answer"));
   const working = await open({ session: { status: "Thinking" } });
   assert.equal(classed(working.root, "conv-compose")[0].dataset.tone, "working");
   const idle = await open();
@@ -724,21 +730,40 @@ test("the screen still showing the answered question does not bring the card bac
   assert.deepEqual(h.keyCalls().map((k) => k.key), ["2"]);
 });
 
-test("a new question gives the keyboard to the card when the field is empty", async () => {
+test("a question appearing never moves the keyboard: a typed digit stays text", async () => {
   const h = sandboxFor({ session: { status: "Prompting" }, replies: { conversation_screen: QUESTION } });
   const focused = [];
   const make = h.sb.document.createElement;
   h.sb.document.createElement = (tag) => Object.assign(make(tag), { focus: function () { focused.push(this); } });
-  Object.defineProperty(h.sb.document, "activeElement", { get: () => { const t = h.sb.state.open.get("view:conv:s1"); return t ? field(t.el) : null; } });
   h.sb.openConversationTab(h.session);
   await settle();
   await settle();
+  const root = h.sb.state.open.get("view:conv:s1").el;
+  const ta = field(root);
+  const before = focused.length;
   h.timers[0].fn();
   await settle();
   await settle();
-  const card = focused.find((e) => String(e.className || "").startsWith("conv-question"));
-  assert.ok(card, "the card took the keyboard");
-  assert.equal(card.tabIndex, -1);
+  assert.ok(classed(root, "conv-question").length, "the card is up");
+  assert.equal(focused.slice(before).length, 0, "nothing took the focus");
+  const keydown = root.children[0].listeners.keydown[0];
+  keydown({ key: "1", metaKey: false, ctrlKey: false, altKey: false, target: ta, preventDefault() { assert.fail("a digit typed in the composer is not swallowed"); } });
+  await settle();
+  assert.equal(h.calls.filter(([c]) => c === "conversation_key").length, 0, "and it answered nothing");
+});
+
+test("the card's hint follows the keyboard: field or card", async () => {
+  const h = await asking();
+  const hint = () => classed(h.root, "conv-question-hint")[0].textContent;
+  const focusin = h.root.children[0].listeners.focusin[0];
+  const focusout = h.root.children[0].listeners.focusout[0];
+  focusin({ target: h.ta });
+  assert.match(hint(), /Shift\+Tab to the card and press 1–2/);
+  focusout({ relatedTarget: stubEl("button") });
+  assert.equal(hint(), "Press 1–2 to answer");
+  h.digit("1", stubEl("button"));
+  await settle();
+  assert.deepEqual(h.keyCalls().map((k) => k.key), ["1"], "a digit with the keyboard on the card answers");
 });
 
 test("the mode key's refusal is said in its own words", async () => {
@@ -749,7 +774,7 @@ test("the mode key's refusal is said in its own words", async () => {
 });
 
 test("a changed question is refused, said, and read again", async () => {
-  const h = await asking({ replies: { conversation_key: () => Promise.reject("question-changed: the question is not the one you saw") } });
+  const h = await asking({ replies: { conversation_key: () => Promise.reject("screen-changed: the question is not the one you saw") } });
   const before = h.calls.filter(([c]) => c === "conversation_screen").length;
   h.digit("1");
   await settle();
@@ -772,7 +797,7 @@ test("a message that started a session shows once, not as a bubble and as queued
 });
 
 test("a session another process owns cannot be written to, stopped or cycled from here", async () => {
-  const h = await open({ session: { status: "Thinking", source: "Wild" } });
+  const h = await open({ session: { status: "Thinking" }, caps: { ...REPORTED.claude, blocked: "foreign" } });
   type(h.ta, "x");
   assert.equal(h.ta.disabled, true);
   assert.equal(round(h.root).disabled, true);
@@ -869,4 +894,48 @@ test("the round button does not become Stop under the pointer right after a send
   assert.equal(roundKind(h.root), "send", "not while the pointer is still on it");
   round(h.root).listeners.mouseleave[0]();
   assert.equal(roundKind(h.root), "stop");
+});
+
+test("an unknown session or a repeated Stop is a toast, never a modal", async () => {
+  const gone = await open({ replies: { conversation_send: () => Promise.reject("unknown: no such session") } });
+  type(gone.ta, "x");
+  keydown(gone.ta, "Enter");
+  await settle();
+  await settle();
+  assert.deepEqual(gone.seen.toasts, ["no such session"]);
+  assert.deepEqual(gone.seen.alerts, []);
+  const again = await open({ session: { status: "Thinking", agent: "hermes" }, replies: { conversation_key: () => Promise.reject("stop-again: it would exit; wait a moment") } });
+  await round(again.root).onclick();
+  await settle();
+  assert.ok(again.seen.toasts.includes("it would exit; wait a moment"));
+  assert.deepEqual(again.seen.alerts, []);
+});
+
+test("the caps ride every turns reply, and a current stamp never hides them", async () => {
+  const h = await open({ session: { status: "Thinking" }, caps: null });
+  const reads = () => h.calls.filter(([c]) => c === "get_session_turns").map(([, a]) => a.stamp);
+  h.clock.now += 10000;
+  h.timers[0].fn();
+  await settle();
+  assert.ok(reads().length > 1 && reads().every((st) => st === null), "no caps yet: every read is whole");
+  assert.equal(h.calls.filter(([c]) => c === "conversation_caps").length, 0);
+  const withCaps = await open({ session: { status: "Thinking" } });
+  withCaps.clock.now += 10000;
+  withCaps.timers[0].fn();
+  await settle();
+  assert.equal(withCaps.calls.filter(([c]) => c === "get_session_turns").pop()[1].stamp, "c1", "with caps the stamp is sent again");
+});
+
+test("a null stop guard is no guard, and a stopped session still takes a message but no key", async () => {
+  const h = await open({ session: { status: "Thinking" }, caps: { ...REPORTED.claude, stopGuardMs: null } });
+  await round(h.root).onclick();
+  assert.equal(round(h.root).disabled, false, "no window to wait out");
+  const stopped = await open({ session: { status: "Thinking" }, caps: { ...REPORTED.claude, blocked: "stopped" } });
+  type(stopped.ta, "x");
+  assert.equal(stopped.ta.disabled, false, "it can be written to");
+  assert.equal(roundLabel(stopped.root), "Queue");
+  assert.ok(descendants(stopped.root).find((e) => String(e.className || "").includes("conv-mode")).className.includes("hidden"), "no mode key");
+  stopped.ta.value = "";
+  emit(stopped.ta, "input");
+  assert.equal(roundKind(stopped.root), "send", "no Stop that would be refused");
 });

@@ -223,14 +223,14 @@
 
   /// The capabilities of a session's `agent` (absent means Claude Code, as on
   /// the session row): what the backend `reported` (`label`, `interject`,
-  /// `mode`, `stopKey`, `stopGuardMs`), with the agent's mark. Until it has
+  /// `interjectVia`, `mode`, `stopKey`, `stopGuardMs`, `blocked`), with the agent's mark. Until it has
   /// reported (`loaded` is false) the agent can only be prompted: Stop, its
   /// mode key and Interject stay away rather than being guessed.
   function agentCaps(agent, reported) {
     const id = agent || "claude";
     const glyph = AGENT_MARKS[id] || { mark: String(id)[0].toUpperCase(), hue: "accent" };
-    if (!reported || typeof reported !== "object") return { loaded: false, label: "", interject: false, mode: null, stopKey: "", stopGuardMs: 0, glyph };
-    return { stopGuardMs: 0, ...reported, loaded: true, glyph };
+    if (!reported || typeof reported !== "object") return { loaded: false, label: "", interject: false, interjectVia: null, mode: null, stopKey: "", stopGuardMs: 0, blocked: null, glyph };
+    return { interjectVia: null, ...reported, stopGuardMs: reported.stopGuardMs || 0, blocked: reported.blocked || null, loaded: true, glyph };
   }
 
   /// The mark for an agent's turns, welcome and chip: from `caps.glyph`, else
@@ -251,13 +251,21 @@
 
   /// The machine prefixes a refusal of the backend leads with
   /// (`conversation_send` / `conversation_key`); the rest of it is words.
-  const REFUSALS = ["empty", "too-long", "prompting", "busy", "foreign", "stopped", "queue-full", "question-changed"];
+  /// Exactly the table `every_refusal_leads_with_its_machine_prefix` pins in
+  /// `application::conversation_input` (a test reads that file).
+  const REFUSALS = ["empty", "too-long", "prompting", "busy", "foreign", "stopped", "unknown", "queue-full", "screen-changed", "stop-again"];
 
   /// A failed command as `{ code, text }`: the prefix when it is one of
   /// `REFUSALS` (`code` is "" otherwise) and what follows it.
   function refusal(err) {
     const m = /^(?:Error: )?([a-z]+(?:-[a-z]+)*):\s*(.*)$/s.exec(String(err));
     return m && REFUSALS.includes(m[1]) ? { code: m[1], text: m[2] } : { code: "", text: "" };
+  }
+
+  /// The tooltip of Interject now: how the agent takes the text mid-turn
+  /// (`interjectVia`: typed as is, or through one of its own commands).
+  function interjectTitle(caps) {
+    return caps && caps.interjectVia === "command" ? "Send it into the turn under way, through the agent's own command (⌥↵)" : "Send it into the turn under way (⌥↵)";
   }
 
   /// The hints under the field: what the keys do for this agent in this state.
@@ -278,7 +286,7 @@
   function sendMode({ session, shell = false, caps } = {}) {
     if (shell) return { state: "shell", canSend: false, canType: false, primary: null, alt: null, note: "This is a shell terminal: type in its terminal." };
     if (!session) return { state: "gone", canSend: false, canType: false, primary: null, alt: null, note: "This session is gone: it is no longer listed. Start or open a session to talk to it." };
-    if (session.source === "Wild") {
+    if (caps && caps.blocked === "foreign") {
       return { state: "foreign", canSend: false, canType: false, primary: null, alt: null, note: "This session runs outside clash: take it over to talk to it from here." };
     }
     if (!session.is_running) {
@@ -371,14 +379,23 @@
       .sort((a, b) => Number(a.key) - Number(b.key));
     if (!choices.length) return null;
     const range = choices.length > 1 ? `${choices[0].key}–${choices[choices.length - 1].key}` : choices[0].key;
-    return { question: String(p.question || "").slice(0, 400), choices, hint: `Press ${range} to answer · or click a choice while you type`, shown: p, key: `${p.question || ""}|${choices.map((c) => c.key + c.label).join("|")}` };
+    return { question: String(p.question || "").slice(0, 400), choices, range, shown: p, key: `${p.question || ""}|${choices.map((c) => c.key + c.label).join("|")}` };
   }
 
-  /// The key a digit pressed outside the field answers, or `null`: the card
-  /// must offer it and the composer must hold no text a digit belongs to.
-  function questionKey(key, view, composerEmpty) {
-    if (!view || !composerEmpty || !/^[1-9]$/.test(String(key))) return null;
+  /// The key a digit answers, or `null`: the card must offer it, and no text
+  /// the digit belongs to may be in play: the composer holds none (`empty`) and
+  /// no text field has the keyboard (`inField`). One rule for the key handler
+  /// and for `questionHint`.
+  function questionKey(key, view, { empty = true, inField = false } = {}) {
+    if (!view || !empty || inField || !/^[1-9]$/.test(String(key))) return null;
     return view.choices.some((c) => c.key === key) ? key : null;
+  }
+
+  /// What the card says about answering by key, from the same rule: digits
+  /// answer while the keyboard is on the card and not in a field.
+  function questionHint(view, { inField = false } = {}) {
+    if (!view) return "";
+    return inField ? "Click a choice, or Shift+Tab to the card and press " + view.range : `Press ${view.range} to answer`;
   }
 
   // ── Status strip and live line ─────────────────────────────────
@@ -459,7 +476,7 @@
   /// agent's own guard against a second press is still running). The one
   /// answer for the round button, the small Stop beside a draft and Esc.
   function stopControl({ mode, tone, sending = false, caps, locked = false }) {
-    if (tone !== "working" || !mode.canSend || sending || !caps || !caps.stopKey) return null;
+    if (tone !== "working" || !mode.canSend || sending || !caps || !caps.stopKey || caps.blocked) return null;
     return { disabled: !!locked };
   }
 
@@ -562,6 +579,7 @@
     agentCaps,
     REFUSALS,
     refusal,
+    interjectTitle,
     keyHints,
     sendMode,
     whenFor,
@@ -570,6 +588,7 @@
     queuedView,
     questionView,
     questionKey,
+    questionHint,
     stripView,
     liveLine,
     midTurn,

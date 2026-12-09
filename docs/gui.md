@@ -506,11 +506,14 @@ section of `app.js` wires it (`gui/tests/conversation_smoke.test.js`).
   above the field, one button per numbered option with a large keycap. No
   option leads: the first is often the one to approve, and the card's status
   border already says it needs you. Pressing the number answers too, but only while no text field
-  has the keyboard: a new question takes it off an empty field and gives it to
-  the card, and a digit typed in the field is text. The card is cleared before
+  has the keyboard (the card or one of its buttons has it, or nothing does).
+  A question appearing never moves the focus, so a digit typed in the composer
+  is text; the card's hint says so (*Click a choice, or Shift+Tab to the card
+  and press 1–3* while the composer has the keyboard, *Press 1–3 to answer*
+  otherwise; `questionKey` and `questionHint` are one rule). The card is cleared before
   the key goes out and key auto-repeat is ignored, so a double tap answers
   once, and the key carries the question the card showed: a changed screen
-  refuses it (`question-changed:`) and the card is read again. Nothing is ever
+  refuses it (`screen-changed:`) and the card is read again. Nothing is ever
   answered for you. When the options cannot be read it says so
   and offers *Open session*.
 - **Welcome.** A session with no turn yet shows its agent's mark, *What should
@@ -531,17 +534,27 @@ section of `app.js` wires it (`gui/tests/conversation_smoke.test.js`).
   is no longer listed or is a shell terminal.
 - **Per agent.** What differs between Claude Code, OMP and Hermes is one
   descriptor, `AgentConsole` in `application::agent_console`, which the
-  composer reads as the backend reports it (`conversation_caps`) and never
-  mirrors: whether it takes a prompt while it works (*Interject now*, ⌥↵), a
+  composer reads as the backend reports it (the `caps` of every
+  `get_session_turns` reply) and never
+  mirrors: whether it takes a prompt while it works and how (*Interject now*, ⌥↵:
+  `interjectVia` is `type` for Claude Code, `command` for Hermes's `/steer`,
+  none for OMP), a
   key that cycles its mode (Claude Code's **⇧⇥ Mode** button in the toolbar),
   the key that interrupts it (Stop: Esc, or Ctrl+C for Hermes, whose Stop then
   waits out the second-press window) and the commands of its `/` menu, which
   the backend lists whole. A control an agent lacks is hidden, and until the
   caps arrive Stop, Mode and Interject are not offered. Only the agent's mark
   (`AGENT_MARKS`: ✻ Claude Code, Ω OMP, ☿ Hermes) lives in `composer.js`.
-- **Other processes.** A session another process owns (a *Wild* row) takes no
-  input of ours: the field is off and says to take it over first, and Stop and
-  Mode are hidden.
+- **Other processes.** `caps.blocked` says what the session refuses: `foreign`
+  (another process owns it, a *Wild* row) takes no input of ours: the field is
+  off and says to take it over first, and Stop and Mode are hidden. `stopped`
+  (no live PTY) still takes a message, which wakes it, but no key, so Stop and
+  Mode are hidden there too.
+- **Refusals.** A failed send, key or stop is a toast in the backend's words,
+  never a modal. The frontend knows exactly the backend's prefixes (`empty`,
+  `too-long`, `prompting`, `busy`, `foreign`, `stopped`, `unknown`,
+  `queue-full`, `screen-changed`, `stop-again`; `REFUSALS`, pinned by a test
+  that reads `application::conversation_input`).
 
 ### Prompting
 
@@ -580,8 +593,8 @@ inside the text cannot end the paste.
   it too, so nothing overtakes an older queued message or lands in the middle
   of another write. A refusal's
   text leads with a machine prefix: `empty:`, `too-long:` (above 64 KB),
-  `prompting:`, `busy:`, `foreign:` or `queue-full:` (20 follow-ups already
-  wait; checked before a stashed session is started). A queued message is an ordinary
+  `prompting:`, `busy:`, `foreign:`, `stopped:`, `unknown:` or `queue-full:`
+  (20 follow-ups already wait; checked before a stashed session is started). A queued message is an ordinary
   queued follow-up (`list_queued_prompts` / `cancel_queued_prompt`), so it
   keeps the queue's rules: two consecutive `Waiting` samples, never over a
   question, and it is lost, not retried, if its write fails.
@@ -615,12 +628,14 @@ inside the text cannot end the paste.
   names them, so a command a newer release adds can be missing from the menu
   while still working when typed.
 
-- **`conversation_caps(sessionId)`** answers what the session's agent can do:
-  `{ label, interject, interjectVia: "type" | "command" | null, mode: { key,
-  label, title } | null, stopKey, stopGuardMs: number | null, commandSources,
-  blocked: "foreign" | "stopped" | null }`. The composer drives its controls
-  from it and holds no per-agent behaviour of its own. The same object rides
-  `get_session_turns` as `caps`, so the first paint has it.
+- **Caps** ride every `get_session_turns` reply, beside `turns`, `total`,
+  `truncated`, `stamp` and `model`, as `caps` (`null` when the session is not
+  listed): `{ label, interject, interjectVia: "type" | "command" | null,
+  mode: { key, label, title } | null, stopKey, stopGuardMs: number | null,
+  commandSources, blocked: "foreign" | "stopped" | null }`. The composer drives
+  its controls from it and holds no per-agent behaviour of its own. A reply
+  that answers `null` for a current stamp carries none, so the tab reads
+  whole (`stamp: null`) until caps have arrived.
 
 What differs between the CLIs is one interface, `application::agent_console`'s
 `AgentConsole`, with one implementation per agent kind (`console(kind)` is the
