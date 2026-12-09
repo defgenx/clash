@@ -1501,3 +1501,18 @@ test("the reload guard's mid-turn statuses are the core's", () => {
   const gui = [...js.matchAll(/"(\w+)"/g)].map((m) => m[1]).sort();
   assert.deepEqual(gui, core);
 });
+
+test("a session tab switches faces through one function, and reading never resumes", () => {
+  const src = fs.readFileSync(path.join(__dirname, "../dist/app.js"), "utf8");
+  const body = (name) => {
+    const at = src.indexOf(`function ${name}(`);
+    assert.ok(at >= 0, `${name} exists`);
+    return src.slice(at, src.indexOf("\n}\n", at));
+  };
+  assert.ok(!src.includes("openConversationTab"), "the conversation is a face, not a tab of its own");
+  const writers = src.split("sessionFaces = ").length - 1;
+  assert.equal(writers, 4, "declared, loaded, set by setSessionFace and by the new-session dialog");
+  assert.match(body("focusTerm"), /entry\.conv/, "a conversation face takes the focus instead of the terminal");
+  assert.match(body("dropTerminal"), /entry\.conv\.ctl\.stop\(\)/, "closing the tab stops its poll");
+  assert.match(body("applySessionFace"), /sessionConversation\(/);
+});

@@ -169,17 +169,17 @@
       body: {
         classic:
           "ⓘ opens the focused session at a glance: status, agent, branch, where it runs " +
-          "(click a path to copy it), and one-click conversation, subagents, diff, IDE and " +
+          "(click a path to copy it), the terminal / conversation switch, and one-click subagents, diff, IDE and " +
           "ports, plus the CPU and memory it uses, live. It docks on the right and can stay " +
           "open beside Files.",
         rail:
           "ⓘ opens the focused session at a glance: status, agent, branch, where it runs " +
-          "(click a path to copy it), and one-click conversation, subagents, diff, IDE and " +
+          "(click a path to copy it), the terminal / conversation switch, and one-click subagents, diff, IDE and " +
           "ports, plus the CPU and memory it uses, live. It shares the right side with Files, " +
           "one at a time.",
         topbar:
           "ⓘ opens the focused session at a glance: status, agent, branch, where it runs " +
-          "(click a path to copy it), and one-click conversation, subagents, diff, IDE and " +
+          "(click a path to copy it), the terminal / conversation switch, and one-click subagents, diff, IDE and " +
           "ports, plus the CPU and memory it uses, live — as a drawer over the terminals, like Files.",
       },
     },

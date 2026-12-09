@@ -13,7 +13,7 @@ const dist = (f) => fs.readFileSync(path.join(__dirname, "..", "dist", f), "utf8
 
 /// Every function of the Conversation view section.
 const FUNCTIONS = [
-  "openConversationTab",
+  "sessionConversation",
   "openSubagentsTab",
   "mountConversation",
   "convLoad",
@@ -163,7 +163,14 @@ function sandboxFor(opts = {}) {
   };
   vm.createContext(sandbox);
   for (const fn of [...FUNCTIONS, ...HELPERS]) vm.runInContext(extractFunction(APP, fn), sandbox);
-  // `openConversationTab` hands subagents to the real opener: record them.
+  // The session's conversation in a tab of its own, as its face mounts it.
+  sandbox.openConversationTab = (s) =>
+    sandbox.openViewTab(s.id, s.name, (el) => {
+      if (el._convStop) el._convStop();
+      const ctl = sandbox.sessionConversation(el, s.id, s.name, () => seen.opened.push(s.id));
+      el._convStop = () => ctl.stop();
+    });
+  // The conversation hands subagents to the real opener: record them.
   const real = sandbox.openSubagentsTab;
   sandbox.openSubagentsTab = (s, pick) => (seen.subs.push(pick), real(s, pick));
   return { sb: sandbox, calls, timers, seen, session, clock, replies, capsBox };
@@ -191,7 +198,7 @@ test("the conversation lists its turns, figures, outline and subagent links", as
   sb.openConversationTab(session);
   await settle();
   await settle();
-  const root = sb.state.open.get("view:conv:s1").el;
+  const root = sb.state.open.get("s1").el;
   const t = texts(root);
   for (const want of ["Feature work", "Conversation", "40 turns", "2 tool calls", "1 file changed", "Fix the flaky test", "Now the docs", "Done.", "Show 30 earlier turns", "TURNS · 40", "Read 1 file · started 1 subagent"])
     assert.ok(t.includes(want), want);
@@ -201,7 +208,9 @@ test("the conversation lists its turns, figures, outline and subagent links", as
   assert.ok(calls.some(([c, a]) => c === "get_subagent_cards" && a.sessionId === "s1"), "a turn that started a subagent asks for the cards");
   await button(root, "Open subagent").onclick({ preventDefault() {} });
   assert.deepEqual(seen.subs, ["agent-1"]);
-  button(root, "Open session").onclick();
+  const toTerm = descendants(root).find((e) => e.tagName === "BUTTON" && String(e.className || "").includes("conv-open"));
+  assert.ok(texts(toTerm).includes("Terminal"));
+  toTerm.onclick();
   assert.deepEqual(seen.opened, ["s1"]);
 });
 
@@ -210,7 +219,7 @@ test("a poll with nothing new repaints nothing, and closing the tab stops it", a
   sb.openConversationTab(session);
   await settle();
   await settle();
-  const root = sb.state.open.get("view:conv:s1").el;
+  const root = sb.state.open.get("s1").el;
   root.isConnected = true;
   const before = cards(root);
   const poll = timers[0];
@@ -226,7 +235,7 @@ test("a poll with nothing new repaints nothing, and closing the tab stops it", a
   const last = calls.filter(([c]) => c === "get_session_turns").pop()[1];
   assert.equal(last.stamp, "c1", "the poll sends what it has");
   assert.deepEqual(cards(root), before);
-  sb.state.open.delete("view:conv:s1");
+  sb.state.open.delete("s1");
   poll.fn();
   assert.ok(poll.cleared, "a closed tab's poll stops");
 });
@@ -236,7 +245,7 @@ test("search hides the turns without every word, and says how many are left", as
   sb.openConversationTab(session);
   await settle();
   await settle();
-  const root = sb.state.open.get("view:conv:s1").el;
+  const root = sb.state.open.get("s1").el;
   const search = descendants(root).find((e) => e.tagName === "INPUT");
   search.value = "docs";
   search.oninput();
@@ -278,7 +287,7 @@ const open = async (opts) => {
   h.sb.openConversationTab(h.session);
   await settle();
   await settle();
-  const root = h.sb.state.open.get("view:conv:s1").el;
+  const root = h.sb.state.open.get("s1").el;
   root.isConnected = true;
   return { ...h, root, ta: field(root) };
 };
@@ -497,13 +506,13 @@ test("the composer is off, with the reason, when the session is gone or a shell"
   gone.sb.openConversationTab(gone.session);
   await settle();
   await settle();
-  const root = gone.sb.state.open.get("view:conv:s1").el;
+  const root = gone.sb.state.open.get("s1").el;
   assert.equal(field(root).disabled, true);
   assert.ok(texts(root).some((x) => /gone/.test(x)));
   const shell = sandboxFor({ session: { id: "shellterm-1" } });
   shell.sb.openConversationTab(shell.session);
   await settle();
-  const sroot = shell.sb.state.open.get("view:conv:shellterm-1").el;
+  const sroot = shell.sb.state.open.get("shellterm-1").el;
   assert.equal(field(sroot).disabled, true);
   assert.ok(texts(sroot).some((x) => /shell terminal/.test(x)));
 });
@@ -513,7 +522,7 @@ test("the draft and the history survive a rebuilt tab", async () => {
   type(h.ta, "half a thought");
   h.sb.openConversationTab(h.session);
   await settle();
-  assert.equal(field(h.sb.state.open.get("view:conv:s1").el).value, "half a thought");
+  assert.equal(field(h.sb.state.open.get("s1").el).value, "half a thought");
 });
 
 test("a prompt waits as a bubble until the transcript holds it", async () => {
@@ -646,7 +655,7 @@ test("no welcome while turns exist, once a prompt is on its way, or for a sessio
   gone.sb.openConversationTab(gone.session);
   await settle();
   await settle();
-  assert.equal(classed(gone.sb.state.open.get("view:conv:s1").el, "conv-hero").length, 0);
+  assert.equal(classed(gone.sb.state.open.get("s1").el, "conv-hero").length, 0);
 });
 
 test("a turn animates in once, when it is new, and a repaint never replays it", async () => {
@@ -738,7 +747,7 @@ test("a question appearing never moves the keyboard: a typed digit stays text", 
   h.sb.openConversationTab(h.session);
   await settle();
   await settle();
-  const root = h.sb.state.open.get("view:conv:s1").el;
+  const root = h.sb.state.open.get("s1").el;
   const ta = field(root);
   const before = focused.length;
   h.timers[0].fn();

@@ -827,6 +827,7 @@ body.layout-dock .section-label:has(.icon-btn) { flex-wrap: wrap; column-gap: 2p
 .tab .close:hover { opacity: 1; color: var(--red); }
 .tab .reload { display: inline-flex; align-items: center; opacity: 0.5; }
 .tab .reload:hover { opacity: 1; color: var(--accent); }
+.conv-open, .ins-face .keeper-seg-btn { display: inline-flex; align-items: center; justify-content: center; gap: 6px; }
 
 .tab-dot {
   width: 7px;
@@ -1057,6 +1058,10 @@ body.pane-dragging, body.pane-dragging * { cursor: grabbing !important; user-sel
 }
 .pane .term-wrap { flex: 1; min-height: 0; padding: 4px 2px 4px 8px; }
 .pane .term-wrap .xterm { height: 100%; }
+/* A session tab shown as its conversation: the terminal stays attached under it. */
+.pane .term-wrap.face-conv { position: relative; padding: 0; }
+.pane .term-wrap.face-conv > .xterm { visibility: hidden; }
+.term-wrap > .conv-face { position: absolute; inset: 0; display: flex; flex-direction: column; overflow: hidden; background: var(--bg); container-type: inline-size; container-name: conv; }
 .pane .pane-empty {
   flex: 1;
   display: flex;
@@ -2343,6 +2348,17 @@ button.conv-pal-row.active { background: var(--bg-active); }
   color: var(--fg);
 }
 #new-session-modal label.check input { width: auto; margin: 0; }
+/* Open as: the face a new session's tab starts on. */
+#new-session-modal .ns-face-row {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  align-items: center;
+  gap: 4px 10px;
+  margin-top: 12px;
+}
+#new-session-modal .ns-face-label { font-size: 12px; color: var(--fg-dim); }
+#new-session-modal .ns-face-row .ns-agent { margin-bottom: 0; }
+#new-session-modal .ns-face-hint { grid-column: 2; font-size: 11px; color: var(--fg-dim); }
 /* Agent picker: a segmented control — the choice is made on every new session. */
 #new-session-modal .ns-agent {
   display: flex;
@@ -4955,6 +4971,9 @@ body.panels-single #details-head .panel-switch { margin-right: auto; }
 .ins-hero h3 { font-size: 15px; margin: 0; overflow-wrap: anywhere; }
 .ins-chips { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
 .ins-chip { font-size: 11px; padding: 1px 8px; border: 1px solid var(--border); border-radius: 999px; color: var(--fg-dim); white-space: nowrap; }
+.ins-face { display: flex; align-items: center; gap: 8px; margin-bottom: 12px; }
+.ins-face.hidden { display: none; }
+.ins-face-label { font-size: 11px; color: var(--fg-dim); white-space: nowrap; }
 .ins-actions { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; margin-bottom: 12px; }
 .ins-actions button {
   display: flex;

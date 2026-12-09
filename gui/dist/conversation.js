@@ -262,7 +262,43 @@
     return { n, working, line: `${n} subagent${n === 1 ? "" : "s"}${working ? ` · ${working} working` : ""}` };
   }
 
+  /// The two faces of a session tab, in the order every switch offers them.
+  const FACES = [
+    { id: "term", label: "Terminal", icon: "terminal", title: "The agent's own terminal" },
+    { id: "conv", label: "Conversation", icon: "message", title: "Its turns as cards, with a composer to write to it" },
+  ];
+  const FACES_KEPT = 500;
+
+  /// What gui-state.json holds: the sessions shown as a conversation (`by`;
+  /// every other one is a terminal) and the new-session dialog's pick (`fresh`).
+  function normalizeFaces(raw) {
+    const by = {};
+    const src = raw && typeof raw.by === "object" && raw.by ? raw.by : {};
+    for (const id of Object.keys(src).slice(-FACES_KEPT)) if (src[id] === "conv") by[id] = "conv";
+    return { fresh: raw && raw.fresh === "conv" ? "conv" : "term", by };
+  }
+
+  function faceOf(faces, sid) {
+    return faces.by[sid] === "conv" ? "conv" : "term";
+  }
+
+  function withFace(faces, sid, face) {
+    const by = { ...faces.by };
+    delete by[sid];
+    if (face === "conv") by[sid] = "conv";
+    return normalizeFaces({ fresh: faces.fresh, by });
+  }
+
+  function withFreshFace(faces, face) {
+    return normalizeFaces({ fresh: face, by: faces.by });
+  }
+
   const api = {
+    FACES,
+    normalizeFaces,
+    faceOf,
+    withFace,
+    withFreshFace,
     CONV_PAGE,
     CONV_POLL_MS,
     EARLIER_PROMPT,

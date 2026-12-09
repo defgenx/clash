@@ -123,3 +123,32 @@ test("the earlier-prompt marker matches the Rust parser's", () => {
   const rust = fs.readFileSync(path.join(__dirname, "..", "..", "src", "application", "activity.rs"), "utf8");
   assert.ok(rust.includes(`const EARLIER_PROMPT: &str = "${C.EARLIER_PROMPT}";`));
 });
+
+test("a session is a terminal unless it was switched to the conversation", () => {
+  const none = C.normalizeFaces(null);
+  assert.deepEqual(none, { fresh: "term", by: {} });
+  assert.equal(C.faceOf(none, "s1"), "term");
+  const conv = C.withFace(none, "s1", "conv");
+  assert.equal(C.faceOf(conv, "s1"), "conv");
+  assert.equal(C.faceOf(conv, "s2"), "term");
+  assert.deepEqual(C.withFace(conv, "s1", "term").by, {}, "a terminal is not stored");
+  assert.deepEqual(none.by, {}, "the input is left alone");
+});
+
+test("the saved faces keep only what a face can be", () => {
+  const read = C.normalizeFaces({ fresh: "tabs", by: { a: "conv", b: "term", c: 3 }, extra: 1 });
+  assert.deepEqual(read, { fresh: "term", by: { a: "conv" } });
+  assert.equal(C.normalizeFaces({ by: "conv" }).fresh, "term");
+  const many = {};
+  for (let i = 0; i < 600; i++) many[`s${i}`] = "conv";
+  const kept = Object.keys(C.normalizeFaces({ by: many }).by);
+  assert.equal(kept.length, 500);
+  assert.equal(kept[kept.length - 1], "s599", "the newest are the ones kept");
+});
+
+test("the new-session pick is remembered apart from each session's face", () => {
+  const f = C.withFreshFace(C.withFace(C.normalizeFaces(null), "s1", "conv"), "conv");
+  assert.equal(f.fresh, "conv");
+  assert.equal(C.withFace(f, "s1", "term").fresh, "conv");
+  assert.deepEqual(C.FACES.map((x) => x.id), ["term", "conv"]);
+});

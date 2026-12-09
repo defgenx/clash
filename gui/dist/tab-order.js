@@ -48,9 +48,9 @@
     "view:inbox",
     "view:machines",
   ];
-  const RESTORED_VIEW_PREFIXES = ["view:workflow:", "view:keeper:", "view:team:", "view:conv:", "view:subs:"];
+  const RESTORED_VIEW_PREFIXES = ["view:workflow:", "view:keeper:", "view:team:", "view:subs:"];
   /// The prefixes whose tab shows one session: it comes back only with it.
-  const SESSION_VIEW_PREFIXES = ["view:team:", "view:conv:", "view:subs:"];
+  const SESSION_VIEW_PREFIXES = ["view:team:", "view:subs:"];
 
   function restorableView(id) {
     return (

@@ -771,6 +771,8 @@ function workspacesJson() {
     setup: { seen: setupSeen },
     // Inbox rows snoozed until they change or for an hour (attention.js).
     inbox: { snoozes: inboxSnoozes },
+    // Which sessions show as their conversation, and the new-session pick.
+    faces: sessionFaces,
     // The Insights run whose suggestions were seen (its inbox row is gone).
     insights: { seenRun: insightsSeenRun },
     // The diff viewer's layout and options (diff-view.js diffPrefsFrom).
@@ -916,6 +918,7 @@ function applyWorkspacesData(data, { migratable = false } = {}) {
   if (data.tour && data.tour.itemSeen) itemTourSeen = true;
   if (data.setup && data.setup.seen) setupSeen = true;
   if (data.inbox) inboxSnoozes = normalizeSnoozes(data.inbox.snoozes);
+  if (data.faces) sessionFaces = normalizeFaces(data.faces);
   if (data.insights && typeof data.insights.seenRun === "string") insightsSeenRun = data.insights.seenRun;
   if (data.diffView) Object.assign(diffPrefs, DiffView.diffPrefsFrom(data.diffView));
   // Settings ride along with the workspaces blob but load independently — a
@@ -1403,7 +1406,7 @@ function sessionWorkspace(sid) {
 
 /// Index of the workspace a tab belongs to, or -1 when nobody owns it yet.
 /// A tab owned under its own key wins (a moved view tab); otherwise a view tab
-/// follows its session (`view:conv:<sid>` lives wherever `<sid>` does).
+/// follows its session (`view:subs:<sid>` lives wherever `<sid>` does).
 function tabWorkspace(id) {
   const own = sessionWorkspace(id);
   return own !== -1 ? own : sessionWorkspace(tabSession(id));
@@ -1943,6 +1946,7 @@ function sessionMenu(s, x, y) {
   showContextMenu(x, y, [
     { label: "Rename session…", icon: "pencil", action: () => startRename(s.id) },
     { label: "Details", icon: "info", action: () => showDetails(s.id) },
+    ...faceMenuItems(s),
     ...(s.team ? [{ label: "Open team", icon: "users", action: () => openTeamTab(s) }] : []),
     ...(s.source !== "Wild"
       ? [
@@ -2639,6 +2643,7 @@ function tabContextMenu(ev, sid) {
       },
     },
     null,
+    ...faceMenuItems(state.sessions.find((x) => x.id === sid)),
     { label: "Details", icon: "info", action: () => showDetails(sid) },
   ]);
 }
@@ -2659,7 +2664,7 @@ function isRealSessionId(id) {
   return !!id && !isBrowserTab(id) && !isShellTerm(id) && !id.startsWith("view:");
 }
 
-/// Session id behind a tab entry — view tabs (`view:conv:<sid>` …) belong
+/// Session id behind a tab entry — view tabs (`view:subs:<sid>` …) belong
 /// to the session in their key's last segment.
 function tabSession(id) {
   return id.startsWith("view:") ? id.slice(id.lastIndexOf(":") + 1) : id;
@@ -2729,6 +2734,18 @@ function renderTabs() {
     // Reload (Claude tabs only): restart on the latest Claude, resuming the
     // conversation. Shells/browsers/views have nothing to resume.
     if (entry.kind === "claude") {
+      const other = otherFace(s);
+      if (other) {
+        const face = document.createElement("span");
+        face.className = "reload face";
+        face.innerHTML = svgIcon(other.icon, 12);
+        face.title = `Show as ${other.label.toLowerCase()}`;
+        face.onclick = (ev) => {
+          ev.stopPropagation();
+          setSessionFace(id, other.id);
+        };
+        tab.appendChild(face);
+      }
       const reload = document.createElement("span");
       reload.className = "reload";
       reload.innerHTML = svgIcon("reload", 12);
@@ -3261,6 +3278,11 @@ function fitAll() {
 function focusTerm(sid) {
   const entry = state.open.get(sid);
   if (!entry) return;
+  // A conversation face reads a sleeping session without waking it.
+  if (entry.conv) {
+    setTimeout(() => entry.conv.ctl.input && entry.conv.ctl.input.focus(), 0);
+    return;
+  }
   if (entry.deferred) {
     resumeDeferred(sid);
     return;
@@ -4336,6 +4358,7 @@ async function openSession(sid, label, opts = {}) {
     },
   });
 
+  if (faceOf(sessionFaces, sid) === "conv") applySessionFace(sid);
   if (!defer) focusTerm(sid);
 }
 
@@ -4410,6 +4433,7 @@ async function detachSession(sid) {
 function dropTerminal(sid) {
   const entry = state.open.get(sid);
   if (!entry) return;
+  if (entry.conv) entry.conv.ctl.stop();
   if (entry.term) entry.term.dispose();
   entry.el.remove();
   state.open.delete(sid);
@@ -4426,6 +4450,88 @@ function dropTerminal(sid) {
   renderPanes();
   renderTabs();
   renderSidebar();
+}
+
+// ── Session faces ───────────────────────────────────────────────
+// A session tab has two faces over one session: its terminal, or its
+// conversation (turns and a composer). The terminal stays attached under the
+// conversation, so switching loses nothing. docs/gui.md → *Terminal or conversation*.
+let sessionFaces = normalizeFaces(null);
+
+/// Show `sid` as `face` ("term" | "conv"), opening its tab if it has none. A
+/// sleeping session opens as a placeholder, so reading it does not wake it.
+async function setSessionFace(sid, face) {
+  sessionFaces = withFace(sessionFaces, sid, face);
+  saveWorkspaces();
+  if (!state.open.has(sid)) {
+    const s = state.sessions.find((x) => x.id === sid);
+    await openSession(sid, undefined, { defer: face === "conv" && !!s && !s.is_running });
+    if (state.open.has(sid)) assignToFocusedPane(sid);
+    return;
+  }
+  applySessionFace(sid);
+  assignToFocusedPane(sid);
+}
+
+/// Make an open session tab match its face: mount the conversation over the
+/// terminal, or take it away and hand the terminal its size and focus back.
+function applySessionFace(sid) {
+  const entry = state.open.get(sid);
+  if (!entry || !entry.term || isShellTerm(sid)) return;
+  const conv = faceOf(sessionFaces, sid) === "conv";
+  entry.el.classList.toggle("face-conv", conv);
+  if (conv && !entry.conv) {
+    const el = keeperEl("div", "conv-face conv-host");
+    // A file dropped on the composer must not also be typed into the terminal.
+    for (const ev of ["dragover", "drop"]) el.addEventListener(ev, (e) => e.stopPropagation());
+    entry.el.appendChild(el);
+    const ctl = sessionConversation(el, sid, entry.name, () => setSessionFace(sid, "term"));
+    entry.conv = { el, ctl };
+  } else if (!conv && entry.conv) {
+    entry.conv.ctl.stop();
+    entry.conv.el.remove();
+    entry.conv = null;
+    entry.fitAddon.fit();
+  }
+  if (detailsShown() && state.detailsFor === sid) paintFaceSwitch(sid);
+  renderTabs();
+}
+
+/// The Inspector's Terminal | Conversation switch for an agent session.
+function paintFaceSwitch(sid) {
+  const box = $("d-face");
+  if (!box) return;
+  const other = otherFace(state.sessions.find((x) => x.id === sid));
+  box.classList.toggle("hidden", !other);
+  if (!other) return;
+  const face = faceOf(sessionFaces, sid);
+  const seg = keeperEl("div", "keeper-seg");
+  for (const f of FACES) {
+    const b = keeperEl("button", "keeper-seg-btn" + (f.id === face ? " on" : ""));
+    b.type = "button";
+    b.innerHTML = svgIcon(f.icon, 12);
+    b.appendChild(keeperEl("span", "", f.label));
+    b.title = f.title;
+    b.setAttribute("role", "radio");
+    b.setAttribute("aria-checked", String(f.id === face));
+    b.onclick = () => setSessionFace(sid, f.id);
+    seg.appendChild(b);
+  }
+  box.replaceChildren(keeperEl("span", "ins-face-label", "Show as"), seg);
+}
+
+/// The face `s` is not showing, or null where a session has a terminal only
+/// (a wild process, a shell).
+function otherFace(s) {
+  if (!s || s.source === "Wild" || isShellTerm(s.id)) return null;
+  return FACES.find((f) => f.id !== faceOf(sessionFaces, s.id));
+}
+
+/// The "show as the other face" entry of a session's menus.
+function faceMenuItems(s) {
+  const other = otherFace(s);
+  if (!other) return [];
+  return [{ label: `Show as ${other.label.toLowerCase()}`, icon: other.icon, action: () => setSessionFace(s.id, other.id) }];
 }
 
 // ── View tabs (conversation / subagents / diff in the main area) ──
@@ -4458,31 +4564,29 @@ function openViewTab(key, name, build) {
 // read whole), subagent cards from `get_subagent_cards`; the pure half is
 // gui/dist/conversation.js. Behaviour: docs/gui.md → *Conversation and subagents*.
 
-function openConversationTab(s) {
-  const key = `view:conv:${s.id}`;
-  openViewTab(key, `🗨 ${displayName(s)}`, (el) => {
-    if (el._convStop) el._convStop();
-    el.className = "view-wrap conv-host";
-    const find = () => (state.sessions || []).find((x) => x.id === s.id) || null;
-    const ctl = mountConversation(el, {
-      tabKey: key,
-      project: s.project,
-      sessionId: s.id,
-      agentId: null,
-      title: displayName(s),
-      kind: "Conversation",
-      live: () => !!find() && !!find().is_running,
-      session: find,
-      cwd: () => sessionDir(find() || s),
-      shell: isShellTerm(s.id),
-      composer: true,
-      openSession: () => openSession(s.id),
-      openSubagent: (id) => openSubagentsTab(s, id),
-    });
-    el._convStop = () => ctl.stop();
+/// A session's conversation, with its composer, mounted in `el`: the
+/// conversation face of its tab. `toTerminal` switches the tab back.
+function sessionConversation(el, sid, name, toTerminal) {
+  const find = () => (state.sessions || []).find((x) => x.id === sid) || null;
+  const s = find();
+  return mountConversation(el, {
+    tabKey: sid,
+    project: s ? s.project : "",
+    sessionId: sid,
+    agentId: null,
+    title: s ? displayName(s) : name,
+    kind: "Conversation",
+    live: () => !!find() && !!find().is_running,
+    session: find,
+    cwd: () => sessionDir(find() || s),
+    shell: isShellTerm(sid),
+    composer: true,
+    openLabel: "Terminal",
+    openTitle: "Show this session's terminal instead",
+    openSession: toTerminal,
+    openSubagent: (id) => find() && openSubagentsTab(find(), id),
   });
 }
-
 function openSubagentsTab(s, pick = null) {
   const key = `view:subs:${s.id}`;
   openViewTab(key, `⛭ ${displayName(s)}`, (el) => buildSubagentsView(el, s, key, pick));
@@ -4527,9 +4631,11 @@ function mountConversation(box, src) {
   top.appendChild(ctl.badge);
   top.appendChild(keeperEl("span", "spacer"));
   if (src.openSession) {
-    const open = keeperEl("button", "act-btn small", "Open session");
+    const open = keeperEl("button", "act-btn small conv-open");
+    open.innerHTML = svgIcon("terminal", 12);
+    open.appendChild(keeperEl("span", "", src.openLabel || "Open session"));
     open.type = "button";
-    open.title = "Attach to its terminal (resumes it if it sleeps)";
+    open.title = src.openTitle || "Attach to its terminal (resumes it if it sleeps)";
     open.onclick = src.openSession;
     top.appendChild(open);
   }
@@ -5561,7 +5667,7 @@ function convQuestionPaint(ctl) {
   } else {
     const row = keeperEl("div", "conv-choices");
     if (ctl.src.openSession) {
-      const open = keeperEl("button", "act-btn small", "Open session");
+      const open = keeperEl("button", "act-btn small", ctl.src.openLabel || "Open session");
       open.type = "button";
       open.onclick = ctl.src.openSession;
       row.appendChild(open);
@@ -6826,13 +6932,13 @@ function renderDetails() {
       </div>
     </div>
     <div class="ins-actions">
-      <button id="d-conv" title="Open the conversation as a tab">🗨<span>Conversation</span></button>
       <button id="d-subs" title="Open its subagents as a tab">⛭<span>Subagents</span></button>
       <button id="d-diff" title="Open its working-tree diff as a tab">±<span>Diff</span></button>
       <button id="d-ide" title="Open the folder in an editor">⌘<span>Open in IDE</span></button>
       <button id="d-browser" title="Open its repository or PR in a browser">↗<span>Browser</span></button>
       <button id="d-ports" title="List the ports its processes listen on">⇆<span>Ports</span></button>
     </div>
+    <div class="ins-face hidden" id="d-face" role="radiogroup" aria-label="Show this session as"></div>
     <section class="ins-card team-card hidden" id="d-team"></section>
     <section class="ins-card res-card hidden" id="d-res"></section>
     <section class="ins-card">
@@ -6860,7 +6966,7 @@ function renderDetails() {
   paintDetailsResources();
   $("d-browser").onclick = () => showBrowserOpenPicker(s);
   $("d-diff").onclick = () => openDiffTab(s);
-  $("d-conv").onclick = () => openConversationTab(s);
+  paintFaceSwitch(s.id);
   $("d-subs").onclick = () => openSubagentsTab(s);
   $("d-ide").onclick = () => showIdePicker(s);
   $("d-ports").onclick = async () => {
@@ -9436,9 +9542,9 @@ function restoreViewTab(key, saved) {
     openMachinesTab();
     return;
   }
-  if (key.startsWith("view:conv:") || key.startsWith("view:subs:")) {
+  if (key.startsWith("view:subs:")) {
     const s = state.sessions.find((x) => x.id === tabSession(key));
-    if (s) (key.startsWith("view:conv:") ? openConversationTab : openSubagentsTab)(s);
+    if (s) openSubagentsTab(s);
     return;
   }
   const rest = key.slice("view:workflow:".length);
@@ -25868,6 +25974,7 @@ function showNewSessionModal() {
     "";
   if ($("ns-cwd").value) loadPresetsForCwd();
   syncAgentPicker();
+  document.querySelector(`input[name="ns-face"][value="${sessionFaces.fresh}"]`).checked = true;
   setTimeout(() => $("ns-cwd").focus(), 0);
 }
 
@@ -26032,6 +26139,9 @@ async function createSession() {
     $("ns-name").value = "";
     $("ns-worktree").checked = false;
     await refreshSessions();
+    // The pick is kept for the next new session, and is this one's face.
+    const face = document.querySelector('input[name="ns-face"]:checked').value;
+    sessionFaces = withFace(withFreshFace(sessionFaces, face), sid, face);
     await openSession(sid);
     // Preset prompt: typed into the fresh session once the agent has started
     if (preset && preset.prompt) {

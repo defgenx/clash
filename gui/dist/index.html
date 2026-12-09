@@ -1157,6 +1157,14 @@
       </label>
       <label>Name <input id="ns-name" type="text" placeholder="my-feature" autocomplete="off" spellcheck="false" /></label>
       <label class="check"><input id="ns-worktree" type="checkbox" /> Create git worktree (isolated branch)</label>
+      <div class="ns-face-row">
+        <span class="ns-face-label" id="ns-face-label">Open as</span>
+        <div class="ns-agent ns-face" role="radiogroup" aria-labelledby="ns-face-label">
+          <label class="ns-agent-opt" title="The agent's own terminal"><input type="radio" name="ns-face" value="term" checked /> Terminal</label>
+          <label class="ns-agent-opt" title="Its turns as cards, with a composer to write to it"><input type="radio" name="ns-face" value="conv" /> Conversation</label>
+        </div>
+        <span class="ns-face-hint">Switch any time from the session's ⓘ panel.</span>
+      </div>
       <div class="modal-actions">
         <button id="ns-cancel">Cancel</button>
         <button id="ns-create" class="primary">Create</button>

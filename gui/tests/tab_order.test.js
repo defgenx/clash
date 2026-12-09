@@ -66,12 +66,12 @@ test("the tabs no pane shows come back in strip order, each once", () => {
 });
 
 test("a view tab comes back only when its key alone rebuilds it", () => {
-  for (const id of ["view:inbox", "view:machines", "view:workflow:p/a", "view:keeper:ci", "view:conv:s1", "view:subs:s1", "view:team:s1"]) {
+  for (const id of ["view:inbox", "view:machines", "view:workflow:p/a", "view:keeper:ci", "view:subs:s1", "view:team:s1"]) {
     assert.ok(restorableView(id), id);
   }
   for (const id of ["view:file:/a.rs", "view:diff:x", "view:history:/a", "view:peer:m", "s1", null]) {
     assert.ok(!restorableView(id), String(id));
   }
-  assert.ok(sessionView("view:conv:s1") && sessionView("view:team:s1"));
+  assert.ok(sessionView("view:subs:s1") && sessionView("view:team:s1"));
   assert.ok(!sessionView("view:keeper:ci") && !sessionView("view:inbox"));
 });

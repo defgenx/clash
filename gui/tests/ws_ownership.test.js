@@ -248,11 +248,11 @@ test("a tab already shown in the target only gains focus", () => {
 
 test("follows() carries a session's own view tabs out of other panes", () => {
   const wss = [
-    { panes: ["a", "view:conv:a", "view:conv:b"], focused: 0, sessions: ["a"] },
+    { panes: ["a", "view:subs:a", "view:subs:b"], focused: 0, sessions: ["a"] },
     { panes: [null], focused: 0, sessions: [] },
   ];
-  moveTabToWorkspace(wss, "a", 1, { follows: (p) => p === "view:conv:a" });
-  assert.deepEqual(wss[0].panes, [null, null, "view:conv:b"]);
+  moveTabToWorkspace(wss, "a", 1, { follows: (p) => p === "view:subs:a" });
+  assert.deepEqual(wss[0].panes, [null, null, "view:subs:b"]);
 });
 
 test("place: false only reassigns ownership (a closed session)", () => {

@@ -205,9 +205,11 @@ elsewhere is described in [sessions.md](sessions.md).
     project, with a 📁 picker);
   - pick a [preset](sessions.md#session-presets), optionally a git worktree, and
     the agent (Claude Code, OMP or Hermes; one whose binary doesn't resolve is greyed
-    out).
+    out);
+  - pick what the tab opens as, the terminal or the conversation
+    (*Terminal or conversation*, below).
 - **Session actions**: each row's `⋯` menu (or right-click) offers rename,
-  ⟳ reload, details, stash, remove (it stops and leaves clash; stash keeps it resumable), open PR, queue or cancel a follow-up, and take
+  ⟳ reload, details, show as conversation / terminal, stash, remove (it stops and leaves clash; stash keeps it resumable), open PR, queue or cancel a follow-up, and take
   over (for wild rows).
 - **External claudes** started outside clash are listed under `⚡ EXTERNAL`.
   Clicking one (or its ⚡ button) takes it over after a confirm: the outside
@@ -222,7 +224,8 @@ elsewhere is described in [sessions.md](sessions.md).
   action).
 - **Details panel** (ⓘ): status, branch, project, CWD and summary, plus
   *Ports*, *Open in IDE* and *Open in browser* (the PR, the diff on GitHub, or
-  the repo). Conversation, Subagents and Diff open as full tabs.
+  the repo), and the **Terminal / Conversation** switch for the session's tab
+  (*Terminal or conversation*, below). Subagents and Diff open as full tabs.
 - A session whose output mentions a GitHub PR gets a green `⇄ PR #n` chip.
 - The **TUI** badge in the sidebar header launches the clash TUI in a detected
   terminal (Terminal, iTerm2, WezTerm, kitty, Alacritty, Ghostty, Warp, GNOME
@@ -404,11 +407,31 @@ explorer docked to the right of the panes.
 
 ## Conversation and subagents
 
-The Inspector's 🗨 **Conversation** and ⛭ **Subagents** buttons open a session's
-transcript as a tab, read the same way a keeper's runs are read
+A session's transcript reads as turns, the same way a keeper's runs are read
 (`application::activity::parse_transcript`), but whole: every text the agent
-wrote, every question it asked and every tool call. The Conversation tab is
-also where you **talk to the session** (*Composer*, below).
+wrote, every question it asked and every tool call. The session's own tab shows
+it as its **Conversation** face, which is also where you **talk to the
+session** (*Composer*, below); the Inspector's ⛭ **Subagents** button opens its
+subagents as a tab.
+
+### Terminal or conversation
+
+A session tab has two faces over the one session: the agent's **terminal** and
+clash's **conversation**. Switch at any time, in either direction, from the
+Inspector's *Terminal / Conversation* switch, the small face icon on the tab
+(it shows the face a click switches to), the *Show as conversation* /
+*Show as terminal* entry of the session's and the tab's right-click menus, or
+the **Terminal** button in the conversation's header. The new-session dialog's
+*Open as* picks the face a new session starts on, and remembers the last pick.
+
+- The terminal stays attached under the conversation, so switching back shows
+  it as it is, scrollback included; nothing is restarted.
+- The choice is kept per session (`faces` in `gui-state.json`, model
+  `FACES` / `faceOf` / `withFace` in `gui/dist/conversation.js`) and survives a
+  relaunch.
+- A stashed session shown as a conversation is read without being resumed; it
+  starts when you send it a message or switch to its terminal.
+- Wild sessions and shell terminals have a terminal only.
 
 - **Turns.** The conversation reads as a thread: your prompt is a bubble at
   the right, the agent's texts run down the left as markdown. A turn opens
@@ -448,7 +471,7 @@ messages: one turn per prompt, with no tool calls.
 
 ### Composer
 
-A Conversation tab (not a Subagents one) ends in a composer, for Claude Code,
+The conversation face (not a Subagents tab) ends in a composer, for Claude Code,
 OMP and Hermes alike. Its pure model is `gui/dist/composer.js`
 (`gui/tests/composer.test.js`); the *Composer* part of the *Conversation view*
 section of `app.js` wires it (`gui/tests/conversation_smoke.test.js`).
@@ -555,7 +578,7 @@ section of `app.js` wires it (`gui/tests/conversation_smoke.test.js`).
 
 ### Prompting
 
-The Conversation tab can prompt its session, for Claude Code, OMP and Hermes
+The conversation face can prompt its session, for Claude Code, OMP and Hermes
 alike, with no terminal attached. Every write goes through the daemon's control
 connection, the same one the phone types through (`write_session_input`), and
 a message is data, not keystrokes: it is cleaned once (`conversation_input::prepare`
