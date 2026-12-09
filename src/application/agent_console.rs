@@ -42,6 +42,15 @@ impl Interjection {
         self != Self::Never
     }
 
+    /// The word the frontend reads the strategy by.
+    pub fn via(self) -> Option<&'static str> {
+        match self {
+            Self::Never => None,
+            Self::Typed => Some("type"),
+            Self::Command(_) => Some("command"),
+        }
+    }
+
     /// The text to paste for `message`, or `None` when the agent takes none.
     pub fn apply(self, message: &str) -> Option<String> {
         match self {
@@ -60,9 +69,15 @@ pub struct Capabilities {
     pub label: &'static str,
     /// Typed input is taken while the agent works.
     pub interject: bool,
+    /// How: `"type"` (typed as is) or `"command"` (through a slash command);
+    /// `null` where it is not taken.
+    pub interject_via: Option<&'static str>,
     pub mode: Option<ModeKey>,
     /// The named key that interrupts the agent's turn.
     pub stop_key: &'static str,
+    /// Milliseconds after a stop during which a second one is refused, where
+    /// pressing it again does more than stop.
+    pub stop_guard_ms: Option<u64>,
     /// The `source`s its `/` menu can hold.
     pub command_sources: Vec<&'static str>,
 }
@@ -83,6 +98,12 @@ pub trait AgentConsole: Sync {
     /// The named key that interrupts the current turn.
     fn stop_key(&self) -> &'static str {
         "esc"
+    }
+
+    /// How long a second press of the stop key is refused after the first,
+    /// when a second press means something else (it exits).
+    fn stop_guard_ms(&self) -> Option<u64> {
+        None
     }
 
     /// The key that cycles the agent's mode, when it has one.
@@ -118,8 +139,10 @@ pub trait AgentConsole: Sync {
         Capabilities {
             label: self.label(),
             interject: self.interjection().is_taken(),
+            interject_via: self.interjection().via(),
             mode: self.mode(),
             stop_key: self.stop_key(),
+            stop_guard_ms: self.stop_guard_ms(),
             command_sources,
         }
     }
@@ -216,6 +239,11 @@ impl AgentConsole for Hermes {
     /// backtracks to an earlier prompt.
     fn stop_key(&self) -> &'static str {
         "ctrl-c"
+    }
+
+    /// The exit window is two seconds; a margin covers the round trip.
+    fn stop_guard_ms(&self) -> Option<u64> {
+        Some(2500)
     }
 }
 
@@ -435,6 +463,22 @@ mod tests {
         }
         assert!(!console(AgentKind::Omp).capabilities().interject);
         assert!(console(AgentKind::Hermes).capabilities().interject);
+        assert_eq!(
+            console(AgentKind::Hermes).capabilities().interject_via,
+            Some("command")
+        );
+        assert_eq!(
+            console(AgentKind::Claude).capabilities().interject_via,
+            Some("type")
+        );
+        assert_eq!(console(AgentKind::Omp).capabilities().interject_via, None);
+        // Only Hermes exits on a second Ctrl+C.
+        for kind in ALL {
+            assert_eq!(
+                console(kind).capabilities().stop_guard_ms.is_some(),
+                kind == AgentKind::Hermes
+            );
+        }
         assert_eq!(console(AgentKind::Omp).capabilities().stop_key, "esc");
         assert_eq!(console(AgentKind::Hermes).capabilities().stop_key, "ctrl-c");
         assert!(console(AgentKind::Hermes).capabilities().mode.is_none());
@@ -443,7 +487,15 @@ mod tests {
     #[test]
     fn capabilities_serialize_the_way_the_composer_reads_them() {
         let v = serde_json::to_value(console(AgentKind::Omp).capabilities()).unwrap();
-        for field in ["label", "interject", "mode", "stopKey", "commandSources"] {
+        for field in [
+            "label",
+            "interject",
+            "interjectVia",
+            "mode",
+            "stopKey",
+            "stopGuardMs",
+            "commandSources",
+        ] {
             assert!(v.get(field).is_some(), "{field}");
         }
         assert_eq!(v["mode"]["key"], "shift-tab");

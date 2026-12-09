@@ -791,7 +791,7 @@ fn gui_source(app: AppHandle) -> Source {
                 .lock()
                 .unwrap()
                 .iter()
-                .any(|s| s.id == id && s.source != clash::domain::entities::SessionSource::Wild)
+                .any(|s| s.id == id && clash::application::remote::actable(s))
         }),
         keys: std::sync::Arc::new(move |id, bytes| {
             let app = for_keys.clone();

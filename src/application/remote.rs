@@ -576,6 +576,14 @@ pub fn fit_size(cols: u16, rows: u16) -> Option<(u16, u16)> {
     ((30..=300).contains(&cols) && (8..=200).contains(&rows)).then_some((cols, rows))
 }
 
+/// Whether a session in the GUI's list may be acted on from outside the
+/// desktop's own terminal: a wild row is a process clash did not start, which
+/// the desktop takes over only after a confirm. The phone's routes and the
+/// Conversation composer ask the same question.
+pub fn actable(session: &crate::domain::entities::Session) -> bool {
+    session.source != crate::domain::entities::SessionSource::Wild
+}
+
 /// The keys a paired device may send, by name. A fixed list rather than raw
 /// bytes: answering a prompt needs these, and a phone that could send any
 /// byte sequence could type anything into a shell.

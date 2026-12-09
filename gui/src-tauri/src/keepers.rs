@@ -35,11 +35,7 @@ struct GuiHost<'a> {
 impl KeeperHost for GuiHost<'_> {
     async fn send_input(&mut self, sid: &str, bytes: &[u8]) -> Result<(), String> {
         let mut control = self.state.control.lock().await;
-        crate::ensure_connected(&mut control).await;
-        control
-            .send_input(sid, bytes)
-            .await
-            .map_err(|e| e.to_string())
+        crate::write_input(&mut control, sid, bytes).await
     }
 
     async fn start(

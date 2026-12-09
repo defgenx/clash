@@ -8,7 +8,7 @@
 
 use crate::application::agent_console::console;
 use crate::application::prompt_queue;
-use crate::application::remote::ScreenPrompt;
+use crate::application::remote::{actable, ScreenPrompt};
 use crate::domain::entities::{Session, SessionSource, SessionStatus};
 
 /// The longest message the composer sends: a paste, not a file.
@@ -86,7 +86,12 @@ pub enum Refusal {
     /// `MAX_QUEUED` follow-ups already wait for the session.
     QueueFull,
     /// The question the key answers is not the one on screen any more.
-    QuestionChanged,
+    ScreenChanged,
+    /// The stop key was pressed a moment ago and a second press does more
+    /// than stop (`AgentConsole::stop_guard_ms`).
+    StopAgain,
+    /// The GUI does not list the session.
+    Unknown,
 }
 
 impl Refusal {
@@ -107,9 +112,13 @@ impl Refusal {
                 "queue-full: {} follow-ups already wait for this session",
                 prompt_queue::MAX_QUEUED
             ),
-            Self::QuestionChanged => {
-                "question-changed: the session is no longer asking what the card shows".into()
+            Self::ScreenChanged => {
+                "screen-changed: the session is no longer asking what the card shows".into()
             }
+            Self::StopAgain => {
+                "stop-again: a second press now would do more than stop, wait a moment".into()
+            }
+            Self::Unknown => "unknown: no such session".into(),
         }
     }
 }
@@ -137,6 +146,9 @@ pub fn decide(
     queued: usize,
     when: When,
 ) -> Result<Plan, Refusal> {
+    if !actable(session) {
+        return Err(Refusal::Foreign);
+    }
     if !session.is_running {
         return Ok(Plan::Start);
     }
@@ -187,7 +199,9 @@ pub fn check_room(queued: usize) -> Result<(), Refusal> {
 
 /// Whether `session` has a PTY of this clash's to read and write.
 pub fn on_pty(session: &Session) -> Result<(), Refusal> {
-    if !session.is_running {
+    if !actable(session) {
+        Err(Refusal::Foreign)
+    } else if !session.is_running {
         Err(Refusal::Stopped)
     } else if session.source != SessionSource::Daemon {
         Err(Refusal::Foreign)
@@ -205,15 +219,24 @@ pub fn reads_screen(session: &Session, key: &str) -> bool {
 /// Whether to press `key` on `session`, given the question on its screen
 /// read just now (`live`) and the one the card showed when the key was
 /// chosen (`shown`). A digit answers a question and only that question; the
-/// agent's stop key is always allowed; any other key (a mode cycle, Enter)
-/// would answer or reconfigure an open question, so it waits for none.
+/// agent's stop key is allowed (but not twice within the console's guard
+/// window, `since_stop_ms` after the last one); any other key (a mode cycle,
+/// Enter) would answer or reconfigure an open question, so it waits for none.
 pub fn key_plan(
     session: &Session,
     key: &str,
     live: Option<&ScreenPrompt>,
     shown: Option<&ScreenPrompt>,
+    since_stop_ms: Option<u64>,
 ) -> Result<(), Refusal> {
     on_pty(session)?;
+    if !reads_screen(session, key) {
+        let guard = console(session.agent).stop_guard_ms();
+        return match (guard, since_stop_ms) {
+            (Some(window), Some(since)) if since < window => Err(Refusal::StopAgain),
+            _ => Ok(()),
+        };
+    }
     if key.len() == 1 && key.bytes().all(|b| b.is_ascii_digit()) {
         return match (live, shown) {
             (Some(live), Some(shown))
@@ -221,10 +244,10 @@ pub fn key_plan(
             {
                 Ok(())
             }
-            _ => Err(Refusal::QuestionChanged),
+            _ => Err(Refusal::ScreenChanged),
         };
     }
-    if !reads_screen(session, key) || live.is_none() {
+    if live.is_none() {
         Ok(())
     } else {
         Err(Refusal::Prompting)
@@ -403,7 +426,7 @@ mod tests {
                 decide(&s, WAS_WAITING, 0, When::Auto),
                 Err(Refusal::Foreign)
             );
-            assert_eq!(key_plan(&s, "esc", None, None), Err(Refusal::Foreign));
+            assert_eq!(key_plan(&s, "esc", None, None, None), Err(Refusal::Foreign));
         }
     }
 
@@ -420,27 +443,27 @@ mod tests {
     fn a_digit_answers_only_the_question_the_card_showed() {
         let s = session(SessionStatus::Prompting, AgentKind::Claude);
         let q = question(&["Yes", "Yes, and don't ask again", "No"]);
-        assert_eq!(key_plan(&s, "2", Some(&q), Some(&q)), Ok(()));
+        assert_eq!(key_plan(&s, "2", Some(&q), Some(&q), None), Ok(()));
         // The screen moved on to another question.
         let other = question(&["Allow", "Deny"]);
         assert_eq!(
-            key_plan(&s, "2", Some(&other), Some(&q)),
-            Err(Refusal::QuestionChanged)
+            key_plan(&s, "2", Some(&other), Some(&q), None),
+            Err(Refusal::ScreenChanged)
         );
         // No question any more, or none was shown: a digit would be typed
         // into the input box.
         assert_eq!(
-            key_plan(&s, "1", None, Some(&q)),
-            Err(Refusal::QuestionChanged)
+            key_plan(&s, "1", None, Some(&q), None),
+            Err(Refusal::ScreenChanged)
         );
         assert_eq!(
-            key_plan(&s, "1", Some(&q), None),
-            Err(Refusal::QuestionChanged)
+            key_plan(&s, "1", Some(&q), None, None),
+            Err(Refusal::ScreenChanged)
         );
         // The shown question has no such option.
         assert_eq!(
-            key_plan(&s, "5", Some(&q), Some(&q)),
-            Err(Refusal::QuestionChanged)
+            key_plan(&s, "5", Some(&q), Some(&q), None),
+            Err(Refusal::ScreenChanged)
         );
     }
 
@@ -451,15 +474,23 @@ mod tests {
             let q = question(&["Yes", "No"]);
             let stop = console(agent).stop_key();
             // Stopping is always allowed.
-            assert_eq!(key_plan(&s, stop, Some(&q), None), Ok(()), "{agent:?}");
+            assert_eq!(
+                key_plan(&s, stop, Some(&q), None, None),
+                Ok(()),
+                "{agent:?}"
+            );
             // Shift+Tab on Claude Code's edit dialog means "allow all edits".
             for key in ["shift-tab", "enter", "tab", "up"] {
                 assert_eq!(
-                    key_plan(&s, key, Some(&q), None),
+                    key_plan(&s, key, Some(&q), None, None),
                     Err(Refusal::Prompting),
                     "{agent:?} {key}"
                 );
-                assert_eq!(key_plan(&s, key, None, None), Ok(()), "{agent:?} {key}");
+                assert_eq!(
+                    key_plan(&s, key, None, None, None),
+                    Ok(()),
+                    "{agent:?} {key}"
+                );
             }
         }
     }
@@ -473,10 +504,44 @@ mod tests {
     }
 
     #[test]
+    fn a_second_stop_inside_the_consoles_guard_window_is_refused() {
+        for agent in ALL {
+            let s = session(SessionStatus::Running, agent);
+            let stop = console(agent).stop_key();
+            let window = console(agent).stop_guard_ms();
+            assert_eq!(key_plan(&s, stop, None, None, None), Ok(()), "{agent:?}");
+            match window {
+                // Hermes exits on a second Ctrl+C within two seconds.
+                Some(ms) => {
+                    assert_eq!(
+                        key_plan(&s, stop, None, None, Some(ms - 1)),
+                        Err(Refusal::StopAgain)
+                    );
+                    assert_eq!(key_plan(&s, stop, None, None, Some(ms)), Ok(()));
+                }
+                None => assert_eq!(key_plan(&s, stop, None, None, Some(1)), Ok(()), "{agent:?}"),
+            }
+        }
+        assert_eq!(
+            console(AgentKind::Hermes).stop_key(),
+            "ctrl-c",
+            "the guard is Hermes' double Ctrl+C"
+        );
+    }
+
+    #[test]
+    fn a_wild_row_is_never_acted_on() {
+        let mut s = session(SessionStatus::Waiting, AgentKind::Claude);
+        s.source = SessionSource::Wild;
+        assert_eq!(on_pty(&s), Err(Refusal::Foreign));
+        assert!(!actable(&s));
+    }
+
+    #[test]
     fn a_stopped_session_has_no_keys_to_press() {
         let mut s = session(SessionStatus::Waiting, AgentKind::Claude);
         s.is_running = false;
-        assert_eq!(key_plan(&s, "esc", None, None), Err(Refusal::Stopped));
+        assert_eq!(key_plan(&s, "esc", None, None, None), Err(Refusal::Stopped));
     }
 
     #[test]
@@ -512,7 +577,9 @@ mod tests {
             (Refusal::Foreign, "foreign:"),
             (Refusal::Stopped, "stopped:"),
             (Refusal::QueueFull, "queue-full:"),
-            (Refusal::QuestionChanged, "question-changed:"),
+            (Refusal::ScreenChanged, "screen-changed:"),
+            (Refusal::StopAgain, "stop-again:"),
+            (Refusal::Unknown, "unknown:"),
         ] {
             assert!(r.message().starts_with(prefix), "{r:?}");
         }

@@ -42,7 +42,7 @@ fn listed(
         .iter()
         .find(|s| s.id == session_id)
         .cloned()
-        .ok_or_else(|| "unknown session".to_string())?;
+        .ok_or_else(|| Refusal::Unknown.message())?;
     let earlier = state
         .earlier_statuses
         .lock()
@@ -142,8 +142,10 @@ pub(crate) async fn conversation_screen(
 /// Press one named key (`application::remote::key_bytes`): a digit answers a
 /// prompt, `esc` interrupts, `shift-tab` cycles Claude Code's mode. `shown` is
 /// the question the card displayed; a digit is pressed only while that same
-/// question is on screen (`question-changed:`), and any key but the stop key
-/// waits for no question (`prompting:`). Also `foreign:`, `stopped:`.
+/// question is on screen (`screen-changed:`), and any key but the stop key
+/// waits for no question (`prompting:`); the stop key is refused
+/// `stop-again:` inside its console's guard window. Also `foreign:`,
+/// `stopped:`, `unknown:`.
 #[tauri::command]
 pub(crate) async fn conversation_key(
     state: State<'_, GuiState>,
@@ -160,21 +162,57 @@ pub(crate) async fn conversation_key(
     } else {
         None
     };
-    input::key_plan(&session, &key, live.as_ref(), shown.as_ref()).map_err(|r| r.message())?;
-    crate::write_input(&mut control, &session_id, bytes).await
+    let now = clash::infrastructure::clock::now_ms().max(0) as u64;
+    let since_stop = state
+        .last_stops
+        .lock()
+        .unwrap()
+        .get(&session_id)
+        .map(|at| now.saturating_sub(*at));
+    input::key_plan(&session, &key, live.as_ref(), shown.as_ref(), since_stop)
+        .map_err(|r| r.message())?;
+    crate::write_input(&mut control, &session_id, bytes).await?;
+    if !input::reads_screen(&session, &key) {
+        state.last_stops.lock().unwrap().insert(session_id, now);
+    }
+    Ok(())
 }
 
-/// What the session's agent can do (`application::agent_console`): whether
-/// typed input is taken mid-turn, the key that stops a turn, the key that
-/// cycles its mode and the sources its `/` menu holds. The frontend drives its
-/// controls from this.
+/// What the Conversation view decides its controls with: the agent's
+/// capabilities, and whether this session can be written to at all.
+#[derive(serde::Serialize)]
+pub(crate) struct SessionCaps {
+    #[serde(flatten)]
+    caps: Capabilities,
+    /// The refusal word (`foreign`, `stopped`) when no message or key can be
+    /// sent to the session now, else `null`.
+    blocked: Option<&'static str>,
+}
+
+/// The caps of a listed session, `None` when the GUI does not list it.
+pub(crate) fn caps_of(state: &GuiState, session_id: &str) -> Option<SessionCaps> {
+    let (session, _, _) = listed(state, session_id).ok()?;
+    Some(SessionCaps {
+        caps: console(session.agent).capabilities(),
+        blocked: match input::on_pty(&session) {
+            Ok(()) => None,
+            Err(Refusal::Stopped) => Some("stopped"),
+            Err(_) => Some("foreign"),
+        },
+    })
+}
+
+/// What the session's agent can do (`application::agent_console`): whether and
+/// how input is taken mid-turn, the key that stops a turn and its guard
+/// window, the key that cycles its mode and the sources its `/` menu holds,
+/// plus whether the session can be written to now. The same object rides
+/// `get_session_turns` as `caps`.
 #[tauri::command]
 pub(crate) fn conversation_caps(
     state: State<'_, GuiState>,
     session_id: String,
-) -> Result<Capabilities, String> {
-    let (session, _, _) = listed(&state, &session_id)?;
-    Ok(console(session.agent).capabilities())
+) -> Result<SessionCaps, String> {
+    caps_of(&state, &session_id).ok_or_else(|| Refusal::Unknown.message())
 }
 
 /// The slash commands a session's agent understands: its built-ins, its
@@ -209,6 +247,8 @@ pub(crate) async fn conversation_commands(
 
 #[cfg(test)]
 mod tests {
+    use super::*;
+
     /// The phone and the composer type through one function: a second copy of
     /// the control-connection write is how the two drift apart.
     #[test]
@@ -250,5 +290,36 @@ mod tests {
             let body = &body[..body.find("write_input(").unwrap()];
             assert!(body.contains("live_prompt("), "{command}");
         }
+    }
+    /// The phone and the composer refuse a wild row through one check.
+    #[test]
+    fn the_phone_and_the_composer_share_the_wild_row_check() {
+        assert!(include_str!("remote.rs").contains("application::remote::actable"));
+        assert!(
+            include_str!("../../../src/application/conversation_input.rs")
+                .contains("actable(session)")
+        );
+    }
+
+    #[test]
+    fn the_caps_carry_what_the_view_decides_with() {
+        let caps = SessionCaps {
+            caps: console(clash::domain::entities::AgentKind::Hermes).capabilities(),
+            blocked: None,
+        };
+        let v = serde_json::to_value(caps).unwrap();
+        for field in [
+            "label",
+            "interject",
+            "interjectVia",
+            "mode",
+            "stopKey",
+            "stopGuardMs",
+            "commandSources",
+            "blocked",
+        ] {
+            assert!(v.get(field).is_some(), "{field}");
+        }
+        assert_eq!(v["interjectVia"], "command");
     }
 }

@@ -60,6 +60,9 @@ struct GuiState {
     /// The statuses of the cycle before `prev_statuses`: what `is_ready`
     /// compares the displayed list against outside a refresh.
     earlier_statuses: Mutex<HashMap<String, clash::domain::entities::SessionStatus>>,
+    /// When the Conversation view last pressed each session's stop key
+    /// (ms), for the console's guard against a second press.
+    last_stops: Mutex<HashMap<String, u64>>,
     /// Control-plane client (list/kill). Separate from attach clients so a
     /// streaming attach never blocks a list request.
     control: tokio::sync::Mutex<DaemonClient>,
@@ -2366,6 +2369,16 @@ fn session_roots(state: &GuiState, session_id: &str) -> (String, String) {
     (cwd, user)
 }
 
+/// A session's transcript with what the Conversation view decides its
+/// controls with (`conversation_caps`), so the first paint has both. `caps` is
+/// `null` for a session the list does not hold.
+#[derive(serde::Serialize)]
+struct SessionTurns {
+    #[serde(flatten)]
+    transcript: clash::domain::activity::Transcript,
+    caps: Option<conversation::SessionCaps>,
+}
+
 /// The newest `count` turns of a session's conversation, or of one of its
 /// subagents (`agent_id`); `null` when its `stamp` is still `stamp`. A
 /// session with no transcript file (Hermes) is read from its messages.
@@ -2377,11 +2390,13 @@ async fn get_session_turns(
     agent_id: Option<String>,
     count: usize,
     stamp: Option<String>,
-) -> Result<Option<clash::domain::activity::Transcript>, String> {
+) -> Result<Option<SessionTurns>, String> {
     use clash::application::activity::{self as rules, Roots};
     use clash::domain::ports::DataRepository;
     use clash::infrastructure::activity as io;
-    try_blocking(move || {
+    let handle = app.clone();
+    let id = session_id.clone();
+    let turns = try_blocking(move || {
         let state = app.state::<GuiState>();
         let candidates = project_dir_candidates(&state, &project, &session_id);
         let (cwd, user) = session_roots(&state, &session_id);
@@ -2439,7 +2454,11 @@ async fn get_session_turns(
             model: None,
         }))
     })
-    .await
+    .await?;
+    Ok(turns.map(|transcript| SessionTurns {
+        transcript,
+        caps: conversation::caps_of(&handle.state::<GuiState>(), &id),
+    }))
 }
 
 /// A session's subagents, each as a card: what it was asked, how it stands,
@@ -3691,6 +3710,7 @@ fn main() {
         missing_streaks: Mutex::new(HashMap::new()),
         prev_statuses: Mutex::new(HashMap::new()),
         earlier_statuses: Mutex::new(HashMap::new()),
+        last_stops: Mutex::new(HashMap::new()),
         control: tokio::sync::Mutex::new(DaemonClient::new(DaemonClient::instance_socket_path())),
         stashed: std::sync::atomic::AtomicBool::new(false),
         attached: tokio::sync::Mutex::new(HashMap::new()),
