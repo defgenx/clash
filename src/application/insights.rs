@@ -357,16 +357,35 @@ const AGENT_MARKS: [&str; 3] = [
     "<agent-message",
 ];
 
-/// Who relayed `text`, when another agent did: the `teammate_id` of its
-/// first `<teammate-message>`, raw and capped at 80 characters, or `""`
-/// when it names none (`<agent-message>`, `<cross-session-message>`). `None` for anything else — a prompt that merely
-/// quotes a relayed message stays a prompt, so only the start counts.
+/// Who relayed `text`, when another agent did: the `teammate_id` of the
+/// `<teammate-message>` the message opens with (after Claude Code's relay
+/// prefix), raw and capped at 80 characters, or `""` when it opens with
+/// anything else (`<agent-message>`, `<cross-session-message>`) — a tag
+/// quoted inside a hand-back names nobody. `None` for anything else: a
+/// prompt that merely quotes a relayed message stays a prompt, so only the
+/// start counts.
 pub fn agent_sender(text: &str) -> Option<String> {
     let t = text.trim_start();
     if !AGENT_MARKS.iter().any(|m| t.starts_with(m)) {
         return None;
     }
-    let from = crate::application::teams::heard_in(t)
+    let body = match t.strip_prefix(AGENT_MARKS[0]) {
+        // The prefix ends its line with a colon ("…sent a message:",
+        // "…while you were working:"); the relayed block follows it.
+        Some(rest) => {
+            let line_end = rest.find('\n').unwrap_or(rest.len());
+            match rest[..line_end].find(':') {
+                Some(c) => &rest[c + 1..],
+                None => &rest[line_end..],
+            }
+        }
+        None => t,
+    }
+    .trim_start();
+    if !body.starts_with("<teammate-message") {
+        return Some(String::new());
+    }
+    let from = crate::application::teams::heard_in(body)
         .into_iter()
         .next()
         .map(|h| h.from)
@@ -3035,6 +3054,15 @@ mod tests {
                 some("team-lead"),
             ),
             (HAND_BACK, some("")),
+            (
+                "Another Claude session sent a message:\n<agent-message from=\"a49f\">I changed heard_in to parse <teammate-message teammate_id=\"tests\"> blocks</agent-message>",
+                some(""),
+            ),
+            ("<agent-message from=\"a49f\">done</agent-message>", some("")),
+            (
+                "Another Claude session sent a message: <teammate-message teammate_id=\"tests\" color=\"green\">x</teammate-message>",
+                some("tests"),
+            ),
             (
                 "Another Claude session sent a message while you were working:\n<cross-session-message from=\"uds:/tmp/cc-socks/1.sock\">hi</cross-session-message>",
                 some(""),
