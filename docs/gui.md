@@ -633,9 +633,11 @@ inside the text cannot end the paste.
   listed): `{ label, interject, interjectVia: "type" | "command" | null,
   mode: { key, label, title } | null, stopKey, stopGuardMs: number | null,
   commandSources, blocked: "foreign" | "stopped" | null }`. The composer drives
-  its controls from it and holds no per-agent behaviour of its own. A reply
-  that answers `null` for a current stamp carries none, so the tab reads
-  whole (`stamp: null`) until caps have arrived.
+  its controls from it and holds no per-agent behaviour of its own. `blocked`
+  is session state (a take-over or a resume changes it with no transcript
+  write), so a reply for a current stamp carries `{ caps }` and no `turns`;
+  the tab takes the caps, repaints its composer and leaves the turns alone.
+  `null` caps (session not listed) keep what the tab last had.
 
 What differs between the CLIs is one interface, `application::agent_console`'s
 `AgentConsole`, with one implementation per agent kind (`console(kind)` is the

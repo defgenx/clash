@@ -111,7 +111,7 @@ function sandboxFor(opts = {}) {
   const timers = [];
   const seen = { opened: [], subs: [], toasts: [], alerts: [], refreshed: 0 };
   const session = { id: "s1", name: "Feature work", project: "-w-app", is_running: true, status: "Waiting", agent: "claude", cwd: "/w/app", ...opts.session };
-  const caps = "caps" in opts ? opts.caps : REPORTED[session.agent] || null;
+  const capsBox = { value: "caps" in opts ? opts.caps : REPORTED[session.agent] || null };
   const replies = { conversation_send: { outcome: "sent", queued: 0 }, conversation_commands: [], conversation_screen: { prompt: null, hash: "0" }, explorer_find: { matches: [], capped: false }, ...opts.replies };
   const clock = { now: Date.now() };
   class FakeDate extends Date {
@@ -154,8 +154,8 @@ function sandboxFor(opts = {}) {
     invoke: async (cmd, args) => {
       calls.push([cmd, args]);
       if (typeof replies[cmd] === "function") return replies[cmd](args);
-      if (cmd === "get_session_turns" && replies[cmd] && typeof replies[cmd] === "object") return { caps, ...replies[cmd] };
-      if (cmd === "get_session_turns" && !replies[cmd]) return args.agentId ? { ...TURNS, turns: TURNS.turns.slice(0, 1), total: 1, stamp: "s1" } : args.stamp === "c1" ? null : { ...TURNS, caps };
+      if (cmd === "get_session_turns" && replies[cmd] && typeof replies[cmd] === "object") return { caps: capsBox.value, ...replies[cmd] };
+      if (cmd === "get_session_turns" && !replies[cmd]) return args.agentId ? { ...TURNS, turns: TURNS.turns.slice(0, 1), total: 1, stamp: "s1" } : args.stamp === "c1" ? { caps: capsBox.value } : { ...TURNS, caps: capsBox.value };
       if (cmd === "get_subagent_cards") return CARDS;
       if (cmd === "list_queued_prompts") return opts.queued || {};
       return replies[cmd] === undefined ? null : replies[cmd];
@@ -166,7 +166,7 @@ function sandboxFor(opts = {}) {
   // `openConversationTab` hands subagents to the real opener: record them.
   const real = sandbox.openSubagentsTab;
   sandbox.openSubagentsTab = (s, pick) => (seen.subs.push(pick), real(s, pick));
-  return { sb: sandbox, calls, timers, seen, session, clock, replies };
+  return { sb: sandbox, calls, timers, seen, session, clock, replies, capsBox };
 }
 
 const settle = () => new Promise((r) => setImmediate(r));
@@ -911,19 +911,24 @@ test("an unknown session or a repeated Stop is a toast, never a modal", async ()
   assert.deepEqual(again.seen.alerts, []);
 });
 
-test("the caps ride every turns reply, and a current stamp never hides them", async () => {
-  const h = await open({ session: { status: "Thinking" }, caps: null });
-  const reads = () => h.calls.filter(([c]) => c === "get_session_turns").map(([, a]) => a.stamp);
+test("the caps ride every reply, a current stamp's too, and move the composer without a transcript write", async () => {
+  const h = await open({ session: { status: "Thinking" }, caps: { ...REPORTED.claude, blocked: "foreign" } });
+  type(h.ta, "x");
+  assert.equal(h.ta.disabled, true, "outside clash: the field is off");
+  assert.equal(h.calls.filter(([c]) => c === "conversation_caps").length, 0);
+  h.capsBox.value = REPORTED.claude;
   h.clock.now += 10000;
   h.timers[0].fn();
   await settle();
-  assert.ok(reads().length > 1 && reads().every((st) => st === null), "no caps yet: every read is whole");
-  assert.equal(h.calls.filter(([c]) => c === "conversation_caps").length, 0);
-  const withCaps = await open({ session: { status: "Thinking" } });
-  withCaps.clock.now += 10000;
-  withCaps.timers[0].fn();
   await settle();
-  assert.equal(withCaps.calls.filter(([c]) => c === "get_session_turns").pop()[1].stamp, "c1", "with caps the stamp is sent again");
+  assert.equal(h.calls.filter(([c]) => c === "get_session_turns").pop()[1].stamp, "c1", "the transcript is not read whole again");
+  assert.equal(h.ta.disabled, false, "taken over: the composer follows, though no turn changed");
+  assert.equal(roundKind(h.root), "send");
+  h.capsBox.value = null;
+  h.clock.now += 10000;
+  h.timers[0].fn();
+  await settle();
+  assert.equal(h.ta.disabled, false, "a session no longer listed keeps what it last reported");
 });
 
 test("a null stop guard is no guard, and a stopped session still takes a message but no key", async () => {

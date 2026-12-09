@@ -4661,18 +4661,26 @@ async function convLoad(ctl, fresh) {
       sessionId: ctl.src.sessionId,
       agentId: ctl.src.agentId,
       count: ctl.count,
-      // Without the agent's caps a current stamp would hide them: read whole.
-      stamp: fresh || !ctl.data || (ctl.mem && !ctl.reportedCaps) ? null : ctl.data.stamp,
+      stamp: fresh || !ctl.data ? null : ctl.data.stamp,
     });
     if (ctl.stopped) return;
     if (t) {
-      ctl.data = t;
-      if (t.caps && typeof t.caps === "object") ctl.reportedCaps = t.caps;
-      const wantsCards = ctl.src.openSubagent && t.turns.some((r) => (r.steps || []).some((st) => st.done === "Asked a subagent to"));
-      if (wantsCards) {
-        ctl.cards = subagentList(await invoke("get_subagent_cards", { project: ctl.src.project, sessionId: ctl.src.sessionId }).catch(() => []));
+      // The caps ride every reply, a current stamp's too (without `turns`):
+      // `blocked` is session state that moves with no transcript write.
+      const reported = t.caps && typeof t.caps === "object" ? t.caps : null;
+      const capsChanged = !!reported && JSON.stringify(reported) !== JSON.stringify(ctl.reportedCaps || null);
+      if (reported) ctl.reportedCaps = reported;
+      if (Array.isArray(t.turns)) {
+        ctl.data = t;
+        const wantsCards = ctl.src.openSubagent && t.turns.some((r) => (r.steps || []).some((st) => st.done === "Asked a subagent to"));
+        if (wantsCards) {
+          ctl.cards = subagentList(await invoke("get_subagent_cards", { project: ctl.src.project, sessionId: ctl.src.sessionId }).catch(() => []));
+        }
+        convPaint(ctl);
+      } else if (ctl.data) {
+        if (capsChanged) convPaint(ctl);
+        else convPaintStats(ctl);
       }
-      convPaint(ctl);
       if (ctl.dock) {
         convComposerSync(ctl);
         convLiveTick(ctl, Date.now());
