@@ -22,8 +22,9 @@ pub(crate) struct Sent {
     queued: usize,
 }
 
-/// The session's row as the sidebar lists it, the status it had one refresh
-/// before that, and what is queued for it.
+/// The session's row as the sidebar lists it and may be acted on
+/// (`actable_session`), the status it had one refresh before, and what is
+/// queued for it.
 fn listed(
     state: &GuiState,
     session_id: &str,
@@ -35,29 +36,20 @@ fn listed(
     ),
     String,
 > {
-    let session = state
-        .previous
-        .lock()
-        .unwrap()
-        .iter()
-        .find(|s| s.id == session_id)
-        .cloned()
-        .ok_or_else(|| Refusal::Unknown.message())?;
-    let earlier = state
-        .earlier_statuses
-        .lock()
-        .unwrap()
-        .get(session_id)
-        .copied();
+    let (session, earlier) = crate::actable_session(state, session_id).map_err(|r| r.message())?;
     let queued = state.prompt_queue.lock().unwrap().count(session_id);
     Ok((session, earlier, queued))
 }
 
 /// The question on a session's screen right now, read on a connection of its
-/// own (fresher than the list, which is a poll old).
-async fn live_prompt(session_id: &str) -> Result<Option<ScreenPrompt>, String> {
+/// own (fresher than the list, which is a poll old), by the agent's own
+/// dialog shape.
+async fn live_prompt(
+    session_id: &str,
+    agent: clash::domain::entities::AgentKind,
+) -> Result<Option<ScreenPrompt>, String> {
     let (lines, _, _) = crate::watch_screen(session_id.to_string(), None, 0).await?;
-    Ok(screen_prompt(&lines))
+    Ok(screen_prompt(&lines, console(agent).choice_markers()))
 }
 
 /// Send `text` to a session: pasted now (`sent`), queued for when it is idle
@@ -79,14 +71,16 @@ pub(crate) async fn conversation_send(
     let text = input::prepare(&text).map_err(|r| r.message())?;
     let mut control = state.control.lock().await;
     let (session, earlier, queued) = listed(&state, &session_id)?;
-    let plan = input::decide(&session, earlier, queued, when).map_err(|r| r.message())?;
+    let mut plan = input::decide(&session, earlier, queued, when).map_err(|r| r.message())?;
+    if plan.writes() {
+        let shown = live_prompt(&session_id, session.agent).await?;
+        plan = input::confirm_screen(plan, when, shown.is_some()).map_err(|r| r.message())?;
+    }
     if plan.enqueues() {
         input::check_room(queued).map_err(|r| r.message())?;
     }
     let queued = match plan {
         Plan::Paste | Plan::Interject => {
-            let shown = live_prompt(&session_id).await?;
-            input::confirm_screen(plan, shown.is_some()).map_err(|r| r.message())?;
             let body = if plan == Plan::Interject {
                 console(session.agent).interjection().apply(&text)
             } else {
@@ -134,7 +128,7 @@ pub(crate) async fn conversation_screen(
     input::on_pty(&session).map_err(|r| r.message())?;
     let (lines, _, hash) = crate::watch_screen(session_id, None, 0).await?;
     Ok(ConversationScreen {
-        prompt: screen_prompt(&lines),
+        prompt: screen_prompt(&lines, console(session.agent).choice_markers()),
         hash,
     })
 }
@@ -158,7 +152,7 @@ pub(crate) async fn conversation_key(
     let (session, _, _) = listed(&state, &session_id)?;
     input::on_pty(&session).map_err(|r| r.message())?;
     let live = if input::reads_screen(&session, &key) {
-        live_prompt(&session_id).await?
+        live_prompt(&session_id, session.agent).await?
     } else {
         None
     };
@@ -191,7 +185,7 @@ pub(crate) struct SessionCaps {
 
 /// The caps of a listed session, `None` when the GUI does not list it.
 pub(crate) fn caps_of(state: &GuiState, session_id: &str) -> Option<SessionCaps> {
-    let (session, _, _) = listed(state, session_id).ok()?;
+    let (session, _) = crate::displayed_session(state, session_id)?;
     Some(SessionCaps {
         caps: console(session.agent).capabilities(),
         blocked: match input::on_pty(&session) {
@@ -291,13 +285,45 @@ mod tests {
             assert!(body.contains("live_prompt("), "{command}");
         }
     }
-    /// The phone and the composer refuse a wild row through one check.
+    /// The phone and the composer ask one function whether a session may be
+    /// acted on (a wild row never, an unlisted id never).
     #[test]
-    fn the_phone_and_the_composer_share_the_wild_row_check() {
-        assert!(include_str!("remote.rs").contains("application::remote::actable"));
+    fn the_phone_and_the_composer_share_the_session_check() {
+        assert!(include_str!("remote.rs").contains("crate::actable_session("));
+        let me = include_str!("conversation.rs");
+        let listed = &me[me.find("fn listed(").unwrap()..];
+        assert!(listed[..listed.find("\n}\n").unwrap()].contains("crate::actable_session("));
         assert!(
             include_str!("../../../src/application/conversation_input.rs")
                 .contains("actable(session)")
+        );
+    }
+
+    /// A keeper's call reads the queue under the control connection, the way
+    /// the composer's send does, so neither overtakes or interleaves.
+    #[test]
+    fn a_keeper_call_is_delivered_under_the_control_lock() {
+        let keepers = include_str!("keepers.rs");
+        let call = &keepers[keepers.find("async fn deliver_call").unwrap()..];
+        let call = &call[..call.find("\n    }\n").unwrap()];
+        assert!(call.find("control.lock()").unwrap() < call.find("prompt_queue").unwrap());
+        assert!(call.contains("write_input("));
+    }
+
+    /// The status history rotates in the same step that replaces the list: a
+    /// send between the two would pair a row with the wrong earlier sample.
+    #[test]
+    fn the_status_history_rotates_with_the_list() {
+        let main = include_str!("main.rs");
+        let merge = &main[main
+            .find("let mut displayed = state.previous.lock()")
+            .unwrap()..];
+        let merge = &merge[..merge.find("displayed.clone()").unwrap()];
+        assert!(merge.contains("earlier_statuses.lock()"));
+        assert!(merge.find("earlier_statuses").unwrap() < merge.find("merge_sessions(").unwrap());
+        assert!(
+            !merge.contains(".await"),
+            "no await between the swap and the history"
         );
     }
 

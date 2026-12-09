@@ -47,8 +47,11 @@ pub type Notify = Arc<dyn Fn() + Send + Sync>;
 /// What a frontend lends the engine.
 #[allow(async_fn_in_trait)]
 pub trait KeeperHost {
-    /// Type `bytes` into session `sid`.
-    async fn send_input(&mut self, sid: &str, bytes: &[u8]) -> Result<(), String>;
+    /// Type `bytes` into session `sid`, unless a follow-up is queued for it
+    /// (`Ok(false)`: nothing written). The queue check and the write are one
+    /// step, so a call never overtakes an older follow-up and a message the
+    /// frontend sends meanwhile never lands in the middle of it.
+    async fn deliver_call(&mut self, sid: &str, bytes: &[u8]) -> Result<bool, String>;
     /// Start session `sid` in the daemon.
     async fn start(
         &mut self,
@@ -445,20 +448,25 @@ impl KeeperDriver {
                         if ready && !busy {
                             let text = prompt_for(&root, cfg, k, &call, sessions, now);
                             let bytes = crate::application::prompt_queue::pty_paste(&text);
-                            match host.send_input(&row.id, &bytes).await {
-                                Ok(()) => {
+                            // A follow-up ahead of it (`Ok(false)`): the call waits.
+                            match host.deliver_call(&row.id, &bytes).await {
+                                Ok(true) => {
                                     self.last_input.insert(row.id.clone(), now);
-                                    settle(&root, &k.id, &call.id, CallState::Sent, "")
+                                    settle(&root, &k.id, &call.id, CallState::Sent, "");
+                                    dirty = true;
                                 }
-                                Err(e) => settle(
-                                    &root,
-                                    &k.id,
-                                    &call.id,
-                                    CallState::Skipped,
-                                    &format!("not delivered: {e}"),
-                                ),
+                                Ok(false) => {}
+                                Err(e) => {
+                                    settle(
+                                        &root,
+                                        &k.id,
+                                        &call.id,
+                                        CallState::Skipped,
+                                        &format!("not delivered: {e}"),
+                                    );
+                                    dirty = true;
+                                }
                             }
-                            dirty = true;
                         }
                     }
                     // Its session runs in another clash: the call waits for it.
@@ -2260,8 +2268,8 @@ mod tests {
     }
 
     impl KeeperHost for FakeHost {
-        async fn send_input(&mut self, _sid: &str, _bytes: &[u8]) -> Result<(), String> {
-            Ok(())
+        async fn deliver_call(&mut self, _sid: &str, _bytes: &[u8]) -> Result<bool, String> {
+            Ok(true)
         }
         async fn start(
             &mut self,

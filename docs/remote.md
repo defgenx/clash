@@ -742,7 +742,7 @@ the GUI's own refresh.
   (`open_pairing`, `try_code`), the address a device opens (`page_url`,
   `parse_origin`), the device and peer lists,
   `InstanceStatus`, `needs_you`, the named keys `key_bytes`,
-  `screen_prompt`, which finds a numbered prompt's options on a screen, the
+  `screen_prompt`, which finds a numbered prompt's options on a screen (only with a dialog's shape: the agent's selection marker or a question line above, never a plain numbered list), the
   state fingerprint and heartbeat rule (`state_hash`, `heartbeat_due`), a
   composer message's bytes (`typed_input`), and what a device may read of a
   team preset and send to start one (`team_card`, `team_start`)).

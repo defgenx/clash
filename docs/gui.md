@@ -568,10 +568,17 @@ inside the text cannot end the paste.
   | a process outside clash (wild, external) | refused `foreign:` | refused `foreign:` |
 
   The list is a poll old, so a paste (and an interjection) is preceded by a
-  screen read made just before the write: a numbered question on screen
-  refuses it `prompting:` whatever the list said. The send holds the control
-  connection from reading the queue to writing, and the refresh's delivery
-  takes it too, so a message never overtakes an older queued one. A refusal's
+  screen read made just before the write. A numbered list is a question only
+  with a dialog's shape (`screen_prompt`, shared with the phone): an option
+  carries the agent's selection marker (`AgentConsole::choice_markers`, `❯`
+  for Claude Code and Hermes) or the row above the list ends in `?`; an answer
+  that ends in a numbered list is not one. A message sent `auto` that meets a
+  question waits in the queue (which delivers by status), one sent `now` is
+  refused `prompting:`. The send holds the control connection from reading the
+  queue to writing, and the refresh's delivery and a keeper's call
+  (`KeeperHost::deliver_call`, which writes only while nothing is queued) take
+  it too, so nothing overtakes an older queued message or lands in the middle
+  of another write. A refusal's
   text leads with a machine prefix: `empty:`, `too-long:` (above 64 KB),
   `prompting:`, `busy:`, `foreign:` or `queue-full:` (20 follow-ups already
   wait; checked before a stashed session is started). A queued message is an ordinary

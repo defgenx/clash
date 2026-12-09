@@ -179,12 +179,14 @@ pub fn decide(
 }
 
 /// The last check before a plan writes: the screen read just now, which is
-/// fresher than the session list, must show no question.
-pub fn confirm_screen(plan: Plan, question_on_screen: bool) -> Result<(), Refusal> {
-    if plan.writes() && question_on_screen {
-        Err(Refusal::Prompting)
-    } else {
-        Ok(())
+/// fresher than the session list, must show no question (a dialog's shape,
+/// `remote::screen_prompt`). A message sent as `auto` that meets one waits in
+/// the queue, which delivers by status; one sent `now` is refused.
+pub fn confirm_screen(plan: Plan, when: When, question_on_screen: bool) -> Result<Plan, Refusal> {
+    match (plan.writes() && question_on_screen, when) {
+        (false, _) => Ok(plan),
+        (true, When::Auto) => Ok(Plan::Queue),
+        (true, When::Now) => Err(Refusal::Prompting),
     }
 }
 
@@ -382,13 +384,19 @@ mod tests {
                 );
             }
         }
-        // The screen read just now overrules a list that is a poll old.
+        // The screen read just now overrules a list that is a poll old: an
+        // `auto` message waits for the queue, a `now` one is refused.
         for plan in [Plan::Paste, Plan::Interject] {
-            assert_eq!(confirm_screen(plan, true), Err(Refusal::Prompting));
-            assert_eq!(confirm_screen(plan, false), Ok(()));
+            assert_eq!(
+                confirm_screen(plan, When::Now, true),
+                Err(Refusal::Prompting)
+            );
+            assert_eq!(confirm_screen(plan, When::Auto, true), Ok(Plan::Queue));
+            assert_eq!(confirm_screen(plan, When::Now, false), Ok(plan));
+            assert_eq!(confirm_screen(plan, When::Auto, false), Ok(plan));
         }
         for plan in [Plan::Queue, Plan::Start] {
-            assert_eq!(confirm_screen(plan, true), Ok(()));
+            assert_eq!(confirm_screen(plan, When::Now, true), Ok(plan));
         }
     }
 

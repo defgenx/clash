@@ -57,8 +57,9 @@ struct GuiState {
     missing_streaks: Mutex<HashMap<String, u8>>,
     /// Last seen status per session — attention-transition detection.
     prev_statuses: Mutex<HashMap<String, clash::domain::entities::SessionStatus>>,
-    /// The statuses of the cycle before `prev_statuses`: what `is_ready`
-    /// compares the displayed list against outside a refresh.
+    /// The statuses `previous` held before its last replacement: what
+    /// `is_ready` compares a displayed row against outside a refresh. Written
+    /// under the `previous` lock, in the same step that replaces it.
     earlier_statuses: Mutex<HashMap<String, clash::domain::entities::SessionStatus>>,
     /// When the Conversation view last pressed each session's stop key
     /// (ms), for the console's guard against a second press.
@@ -325,6 +326,8 @@ async fn list_sessions(
     let sessions = {
         let mut displayed = state.previous.lock().unwrap();
         let mut streaks = state.missing_streaks.lock().unwrap();
+        *state.earlier_statuses.lock().unwrap() =
+            displayed.iter().map(|s| (s.id.clone(), s.status)).collect();
         session_list::merge_sessions(&mut displayed, sessions, &mut streaks, &killed);
         displayed.clone()
     };
@@ -404,8 +407,7 @@ async fn list_sessions(
                 }
             }
         }
-        let now = sessions.iter().map(|s| (s.id.clone(), s.status)).collect();
-        *state.earlier_statuses.lock().unwrap() = std::mem::replace(&mut *prev_statuses, now);
+        *prev_statuses = sessions.iter().map(|s| (s.id.clone(), s.status)).collect();
     }
     state.sessions_at.store(
         clash::infrastructure::clock::now_ms(),
@@ -596,6 +598,37 @@ pub(crate) async fn start_in_daemon(
             .map_err(|e| format!("Failed to spawn session: {}", e))?;
     }
     Ok(true)
+}
+
+/// The row the GUI lists under `id`, with the status it had before the last
+/// refresh. Both come from one hold of the list's lock.
+pub(crate) fn displayed_session(
+    state: &GuiState,
+    id: &str,
+) -> Option<(Session, Option<clash::domain::entities::SessionStatus>)> {
+    let displayed = state.previous.lock().unwrap();
+    let session = displayed.iter().find(|s| s.id == id)?.clone();
+    let earlier = state.earlier_statuses.lock().unwrap().get(id).copied();
+    Some((session, earlier))
+}
+
+/// `displayed_session` for a caller that acts on the session: a session the
+/// list does not hold is `unknown:`, a wild row `foreign:`. The phone's routes
+/// and the Conversation commands both ask here.
+pub(crate) fn actable_session(
+    state: &GuiState,
+    id: &str,
+) -> Result<
+    (Session, Option<clash::domain::entities::SessionStatus>),
+    clash::application::conversation_input::Refusal,
+> {
+    use clash::application::conversation_input::Refusal;
+    let (session, earlier) = displayed_session(state, id).ok_or(Refusal::Unknown)?;
+    if clash::application::remote::actable(&session) {
+        Ok((session, earlier))
+    } else {
+        Err(Refusal::Foreign)
+    }
 }
 
 /// Type `bytes` into a session through the control connection, so it works

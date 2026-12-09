@@ -2535,10 +2535,14 @@ struct TuiKeeperHost<'a> {
 }
 
 impl crate::infrastructure::keeper_driver::KeeperHost for TuiKeeperHost<'_> {
-    async fn send_input(&mut self, sid: &str, bytes: &[u8]) -> Result<(), String> {
+    async fn deliver_call(&mut self, sid: &str, bytes: &[u8]) -> Result<bool, String> {
+        if self.queue.count(sid) > 0 {
+            return Ok(false);
+        }
         self.daemon
             .send_input(sid, bytes)
             .await
+            .map(|()| true)
             .map_err(|e| e.to_string())
     }
 

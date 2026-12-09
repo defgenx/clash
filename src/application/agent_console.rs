@@ -95,6 +95,13 @@ pub trait AgentConsole: Sync {
         Interjection::Never
     }
 
+    /// The characters a dialog draws before the highlighted option
+    /// (`remote::screen_prompt` reads a numbered list as a question only with
+    /// one, or a question line above it).
+    fn choice_markers(&self) -> &'static [char] {
+        &['❯']
+    }
+
     /// The named key that interrupts the current turn.
     fn stop_key(&self) -> &'static str {
         "esc"
@@ -203,6 +210,10 @@ impl AgentConsole for Claude {
 impl AgentConsole for Omp {
     fn label(&self) -> &'static str {
         "OMP"
+    }
+
+    fn choice_markers(&self) -> &'static [char] {
+        &['❯', '→', '›']
     }
 
     fn builtins(&self) -> &'static [(&'static str, &'static str)] {
@@ -521,6 +532,13 @@ mod tests {
                 !c.command_folders(Path::new("/c"), "/w").is_empty(),
                 "{kind:?}"
             );
+        }
+    }
+
+    #[test]
+    fn every_console_names_a_selection_marker() {
+        for kind in ALL {
+            assert!(!console(kind).choice_markers().is_empty(), "{kind:?}");
         }
     }
 

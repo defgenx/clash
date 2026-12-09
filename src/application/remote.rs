@@ -832,7 +832,7 @@ fn is_continuation(line: &str) -> bool {
 /// `"❯ 2. Yes, and don't ask again"` → `(2, "Yes, and don't ask again")`.
 fn numbered(line: &str) -> Option<(u32, String)> {
     let t = unboxed(line)
-        .trim_start_matches(['❯', '>', '›'])
+        .trim_start_matches(['❯', '>', '›', '→'])
         .trim_start();
     let (num, rest) = t.split_once(". ")?;
     if num.len() != 1 {
@@ -843,14 +843,26 @@ fn numbered(line: &str) -> Option<(u32, String)> {
     (!label.is_empty()).then(|| (n, label.to_string()))
 }
 
+/// Whether a row opens with one of the agent's selection markers.
+fn marked(line: &str, markers: &[char]) -> bool {
+    unboxed(line)
+        .chars()
+        .next()
+        .is_some_and(|c| markers.contains(&c))
+}
+
 /// The numbered prompt at the bottom of the screen, if there is one: the last
 /// run of options numbered 1, 2, 3… with at least two of them, within the
 /// last 20 rows (a list further up is scrollback the agent printed, not a
 /// question). Numbering must start at 1 and be consecutive, so ordinary
-/// numbered prose ("3. Run the tests") doesn't read as a prompt.
-pub fn screen_prompt(lines: &[String]) -> Option<ScreenPrompt> {
+/// numbered prose ("3. Run the tests") doesn't read as a prompt. A run is a
+/// question only when it has a dialog's shape: one of its options carries the
+/// agent's selection marker (`markers`, from its console), or the row right
+/// above it asks something (ends in `?`). An answer that ends in a numbered
+/// list has neither.
+pub fn screen_prompt(lines: &[String], markers: &[char]) -> Option<ScreenPrompt> {
     let tail = &lines[lines.len().saturating_sub(20)..];
-    let mut best: Option<(usize, Vec<PromptChoice>)> = None;
+    let mut best: Option<(usize, usize, Vec<PromptChoice>)> = None;
     let mut run: Vec<PromptChoice> = Vec::new();
     let mut start = 0;
     for (i, line) in tail.iter().enumerate() {
@@ -876,16 +888,16 @@ pub fn screen_prompt(lines: &[String]) -> Option<ScreenPrompt> {
             None if !run.is_empty() && is_continuation(line) => {}
             _ => {
                 if run.len() >= 2 {
-                    best = Some((start, std::mem::take(&mut run)));
+                    best = Some((start, i, std::mem::take(&mut run)));
                 }
                 run.clear();
             }
         }
     }
     if run.len() >= 2 {
-        best = Some((start, run));
+        best = Some((start, tail.len(), run));
     }
-    let (start, choices) = best?;
+    let (start, end, choices) = best?;
     let question = tail[..start]
         .iter()
         .rev()
@@ -893,7 +905,8 @@ pub fn screen_prompt(lines: &[String]) -> Option<ScreenPrompt> {
         .find(|l| !l.is_empty() && !l.chars().all(|c| "─━═╭╮╰╯┌┐└┘".contains(c)))
         .filter(|l| l.ends_with('?'))
         .map(str::to_string);
-    Some(ScreenPrompt { question, choices })
+    let selected = tail[start..end].iter().any(|l| marked(l, markers));
+    (question.is_some() || selected).then_some(ScreenPrompt { question, choices })
 }
 
 /// A call the desktop's Machines view makes on a paired clash, through the
@@ -1625,6 +1638,8 @@ mod tests {
         }
     }
 
+    const MARKERS: &[char] = &['❯'];
+
     fn lines(s: &str) -> Vec<String> {
         s.lines().map(str::to_string).collect()
     }
@@ -1642,7 +1657,7 @@ mod tests {
              │   3. No, and tell Claude what to do (esc)│\n\
              ╰──────────────────────────────────────────╯",
         );
-        let p = screen_prompt(&screen).unwrap();
+        let p = screen_prompt(&screen, MARKERS).unwrap();
         assert_eq!(p.question.as_deref(), Some("Do you want to proceed?"));
         let keys: Vec<_> = p.choices.iter().map(|c| c.key.as_str()).collect();
         assert_eq!(keys, ["1", "2", "3"]);
@@ -1653,28 +1668,78 @@ mod tests {
     #[test]
     fn numbered_prose_is_not_a_prompt() {
         // Not starting at 1, a single item, or a gap: none of these is a question.
-        assert_eq!(screen_prompt(&lines("3. Run the tests\n4. Ship it")), None);
-        assert_eq!(screen_prompt(&lines("1. Only one")), None);
-        assert_eq!(screen_prompt(&lines("1. a\n3. c")), None);
-        assert_eq!(screen_prompt(&[]), None);
+        assert_eq!(
+            screen_prompt(&lines("3. Run the tests\n4. Ship it"), MARKERS),
+            None
+        );
+        assert_eq!(screen_prompt(&lines("1. Only one"), MARKERS), None);
+        assert_eq!(screen_prompt(&lines("1. a\n3. c"), MARKERS), None);
+        assert_eq!(screen_prompt(&[], MARKERS), None);
         // A list far up the screen is scrollback, not the prompt.
         let mut old = lines("1. first\n2. second");
         old.extend(std::iter::repeat_n(String::from("output"), 25));
-        assert_eq!(screen_prompt(&old), None);
+        assert_eq!(screen_prompt(&old, MARKERS), None);
     }
 
     #[test]
     fn the_last_numbered_run_wins_and_no_question_is_invented() {
-        let p = screen_prompt(&lines("1. old\n2. older\n\nPick one\n1. Red\n2. Blue")).unwrap();
+        let p = screen_prompt(
+            &lines("1. old\n2. older\n\nPick one\n❯ 1. Red\n  2. Blue"),
+            MARKERS,
+        )
+        .unwrap();
         assert_eq!(p.choices[0].label, "Red");
         assert_eq!(p.question, None, "\"Pick one\" is no question");
+    }
+
+    #[test]
+    fn hermes_approval_dialog_is_a_question() {
+        let p = screen_prompt(
+            &lines(
+                "╭─ Dangerous command ─────────╮\n\
+                 │ rm -rf build                 │\n\
+                 │                              │\n\
+                 │ ❯ 1. Allow once              │\n\
+                 │   2. Allow for this session  │\n\
+                 │   3. Always allow            │\n\
+                 │   4. Deny                    │\n\
+                 ╰──────────────────────────────╯",
+            ),
+            MARKERS,
+        )
+        .unwrap();
+        assert_eq!(p.choices.len(), 4);
+    }
+
+    #[test]
+    fn an_answer_ending_in_a_numbered_list_is_not_a_question() {
+        let answer = lines(
+            "I found three places to change:\n\n1. the parser\n2. the renderer\n3. the tests\n\n╭──────────╮\n│ > │\n╰──────────╯",
+        );
+        assert_eq!(screen_prompt(&answer, MARKERS), None);
+        // The list's lead-in is prose, not a question.
+        assert_eq!(screen_prompt(&lines("Options:\n1. a\n2. b"), MARKERS), None);
+    }
+
+    #[test]
+    fn a_dialog_is_a_question_by_its_marker_or_its_question_line() {
+        let marked = screen_prompt(&lines("❯ 1. Allow\n  2. Deny"), MARKERS).unwrap();
+        assert_eq!(marked.question, None);
+        let asked = screen_prompt(&lines("Overwrite the file?\n1. Yes\n2. No"), MARKERS).unwrap();
+        assert_eq!(asked.question.as_deref(), Some("Overwrite the file?"));
+        // Another agent's marker counts only for that agent.
+        assert_eq!(
+            screen_prompt(&lines("→ 1. Allow\n  2. Deny"), MARKERS),
+            None
+        );
+        assert!(screen_prompt(&lines("→ 1. Allow\n  2. Deny"), &['→']).is_some());
     }
 
     #[test]
     fn a_wrapped_option_label_does_not_end_the_run() {
         let p = screen_prompt(&lines(
             "│ ❯ 1. Yes                 │\n│   2. Yes, and don't ask    │\n│      again for this tool   │\n│   3. No                    │",
-        ))
+        ), MARKERS)
         .unwrap();
         assert_eq!(p.choices.len(), 3);
     }
