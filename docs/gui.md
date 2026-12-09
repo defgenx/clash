@@ -479,10 +479,11 @@ the **Terminal** button in the conversation's header. The new-session dialog's
   failures and the time span. *Expand all steps* opens every group.
   **Follow** keeps the newest turn in view as it grows; scrolling up stops
   following and scrolling back to the end starts again.
-- **Outline.** A strip across the top of the thread, one segment per turn
-  (`convOutline`). A segment is as wide as the work its turn took (the log
+- **Outline.** A slim rail down the thread's right edge, one segment per turn
+  (`convOutline`), so the head holds only the title and the reading tools. A
+  segment is as tall as the work its turn took (the log
   of its tool calls, so a long turn reads as long without crushing the
-  rest), red when it failed and blue while it works; the strip is filled up
+  rest), red when it failed and blue while it works; the rail is filled down
   to the turn on screen, so it also says how far through the conversation
   you are — the last turn once the thread is at its end. Pointing at a
   segment shows its turn (prompt, start time, tool calls, duration) and a

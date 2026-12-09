@@ -113,8 +113,8 @@
       head.appendChild(bar);
       root.appendChild(head);
 
+      // The turns as a rail along the thread's right edge, out of the head.
       ctl.outline = keeperEl("nav", "conv-outline");
-      root.appendChild(ctl.outline);
       const body = keeperEl("div", "conv-body");
       ctl.col = keeperEl("div", "conv-col");
       ctl.main = keeperEl("div", "conv-main");
@@ -127,7 +127,7 @@
       ctl.tail.append(ctl.tailPending, ctl.liveEl, ctl.tailQueued);
       ctl.main.append(ctl.earlier, ctl.turns, ctl.tail);
       ctl.col.appendChild(ctl.main);
-      body.appendChild(ctl.col);
+      body.append(ctl.col, ctl.outline);
       root.appendChild(body);
       box.appendChild(root);
       if (src.composer) mountComposer(ctl, root);
@@ -598,7 +598,8 @@
 
     /// The outline is a strip across the top of the thread: one segment per
     /// turn, as wide as the work it took, filled up to the turn on screen.
-    /// A segment shows its turn in a card and jumps to it; ≡ lists them all.
+    /// A segment shows its turn in a card beside it and jumps to it; ≡ lists
+    /// them all.
     function convPaintOutline(ctl) {
       const rows = convOutline(ctl.views || []);
       const pin = keeperEl("button", "conv-outline-pin", "≡");
@@ -610,9 +611,9 @@
       const card = keeperEl("div", "conv-strip-card");
       const panel = keeperEl("div", "conv-outline-panel");
       panel.appendChild(keeperEl("div", "conv-outline-head", `TURNS · ${(ctl.data && ctl.data.total) || 0}`));
-      const show = (r) => {
+      const show = (r, seg) => {
         card.replaceChildren(keeperEl("span", "conv-outline-n", `#${r.number}`), keeperEl("span", "conv-strip-card-label", r.label), keeperEl("span", "conv-strip-card-meta", [r.clock, r.work].filter(Boolean).join(" · ")));
-        card.setAttribute("style", `--at:${r.at}`);
+        card.setAttribute("style", `--at:${r.at};--y:${seg.offsetTop || 0}px`);
         card.classList.add("show");
       };
       const hide = () => card.classList.remove("show");
@@ -622,8 +623,8 @@
         seg.type = "button";
         seg.style.flexGrow = `${r.weight}`;
         seg.setAttribute("aria-label", `Turn ${r.number}: ${r.label}`);
-        seg.addEventListener("mouseenter", () => show(r));
-        seg.addEventListener("focus", () => show(r));
+        seg.addEventListener("mouseenter", () => show(r, seg));
+        seg.addEventListener("focus", () => show(r, seg));
         seg.addEventListener("blur", hide);
         seg.onclick = () => convJump(ctl, r.key);
         strip.appendChild(seg);

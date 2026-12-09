@@ -2164,29 +2164,29 @@ button.busy:disabled { opacity: 1; }
 .conv-search:focus { border-color: color-mix(in srgb, var(--accent) 55%, var(--border)); }
 .conv-hits { font-size: 11.5px; color: var(--fg-dim); white-space: nowrap; }
 .conv-follow.on { color: var(--blue); border-color: color-mix(in srgb, var(--blue) 45%, var(--border)); }
-.conv-body { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr); }
-.conv-outline { position: relative; flex: none; display: flex; align-items: center; gap: 8px; padding: 6px 20px; border-bottom: 1px solid var(--border); background: var(--bg-sidebar); }
+.conv-body { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr) auto; }
+.conv-outline { position: relative; min-height: 0; display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 10px 6px 12px 2px; }
 button.conv-outline-pin { flex: none; display: inline-flex; align-items: center; justify-content: center; width: 22px; height: 22px; padding: 0; border: 0; border-radius: var(--r-sm); background: transparent; color: var(--fg-dim); font: inherit; font-size: 13px; line-height: 1; cursor: pointer; }
 button.conv-outline-pin:hover { background: var(--bg-hover); color: var(--fg); }
 button.conv-outline-pin:focus-visible { outline: none; box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 45%, transparent); }
 .conv-outline.open .conv-outline-pin { background: var(--bg-active); color: var(--fg); }
-.conv-strip-track { position: relative; flex: 1; min-width: 0; }
-.conv-strip { display: flex; align-items: center; gap: 2px; height: 18px; }
-button.conv-seg { flex: 1 1 0; min-width: 2px; height: 100%; padding: 0; border: 0; background: transparent; cursor: pointer; display: flex; align-items: center; }
-button.conv-seg::before { content: ""; width: 100%; height: 4px; border-radius: 2px; background: color-mix(in srgb, var(--fg-dim) 30%, transparent); transition: height 0.12s, background 0.12s; }
+.conv-strip-track { position: relative; flex: 1; min-height: 0; width: 14px; }
+.conv-strip { display: flex; flex-direction: column; align-items: stretch; gap: 2px; height: 100%; }
+button.conv-seg { flex: 1 1 0; min-height: 2px; max-height: 56px; width: 100%; padding: 0; border: 0; background: transparent; cursor: pointer; display: flex; justify-content: center; }
+button.conv-seg::before { content: ""; height: 100%; width: 4px; border-radius: 2px; background: color-mix(in srgb, var(--fg-dim) 30%, transparent); transition: width 0.12s, background 0.12s; }
 button.conv-seg.past::before { background: color-mix(in srgb, var(--accent) 55%, transparent); }
-button.conv-seg.active::before { height: 8px; background: var(--accent); }
+button.conv-seg.active::before { width: 8px; background: var(--accent); }
 button.conv-seg.failed::before { background: var(--red); }
 button.conv-seg.working::before { background: var(--blue); }
-button.conv-seg:hover::before, button.conv-seg:focus-visible::before { height: 10px; }
+button.conv-seg:hover::before, button.conv-seg:focus-visible::before { width: 10px; }
 button.conv-seg:focus-visible { outline: none; }
 button.conv-seg.off::before { opacity: 0.25; }
-.conv-strip-card { position: absolute; z-index: 6; top: calc(100% + 6px); left: calc(var(--at, 0) * 100%); transform: translateX(calc(var(--at, 0) * -100%)); width: max-content; max-width: min(420px, 100%); box-sizing: border-box; display: none; grid-template-columns: auto minmax(0, 1fr); gap: 2px 8px; align-items: baseline; padding: 8px 10px; border: 1px solid var(--border); border-radius: 10px; background: var(--bg-raised); box-shadow: var(--shadow-soft); font-size: 12.5px; line-height: 1.4; pointer-events: none; }
+.conv-strip-card { position: absolute; z-index: 6; top: var(--y, 0px); right: calc(100% + 8px); transform: translateY(calc(var(--at, 0) * -100%)); width: max-content; max-width: min(420px, 78cqi); box-sizing: border-box; display: none; grid-template-columns: auto minmax(0, 1fr); gap: 2px 8px; align-items: baseline; padding: 8px 10px; border: 1px solid var(--border); border-radius: 10px; background: var(--bg-raised); box-shadow: var(--shadow-soft); font-size: 12.5px; line-height: 1.4; pointer-events: none; }
 .conv-strip-card.show { display: grid; }
 .conv-outline.open .conv-strip-card { display: none; }
 .conv-strip-card-label { min-width: 0; overflow-wrap: anywhere; }
 .conv-strip-card-meta { grid-column: 2; font-size: 11px; color: var(--fg-dim); }
-.conv-outline-panel { position: absolute; z-index: 5; top: calc(100% + 4px); left: 20px; width: min(420px, calc(100% - 40px)); max-height: min(60vh, 520px); box-sizing: border-box; overflow-y: auto; display: none; flex-direction: column; gap: 1px; padding: 8px; border: 1px solid var(--border); border-radius: 14px; background: var(--bg-raised); box-shadow: var(--shadow-soft); }
+.conv-outline-panel { position: absolute; z-index: 5; top: 8px; right: calc(100% + 4px); width: min(420px, 82cqi); max-height: min(60vh, 520px); box-sizing: border-box; overflow-y: auto; display: none; flex-direction: column; gap: 1px; padding: 8px; border: 1px solid var(--border); border-radius: 14px; background: var(--bg-raised); box-shadow: var(--shadow-soft); }
 .conv-outline.open .conv-outline-panel { display: flex; }
 .conv-outline-head { font-size: 10.5px; font-weight: 650; letter-spacing: 0.07em; color: var(--fg-dim); padding: 2px 6px 6px; }
 button.conv-outline-row { flex: none; display: flex; align-items: baseline; gap: 8px; width: 100%; text-align: left; padding: 6px; border: 0; border-radius: var(--r-sm); background: transparent; color: var(--fg); font: inherit; font-size: 12.5px; line-height: 1.4; cursor: pointer; }
