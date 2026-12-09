@@ -52,6 +52,7 @@ const MAX_CHANGE_REQUESTS: usize = 15;
 const MAX_PROJECTS: usize = 15;
 const MAX_SKILLS: usize = 30;
 const MAX_INTERRUPTS: usize = 15;
+const MAX_AGENT_SENDERS: usize = 10;
 const MIN_PAIR: usize = 5;
 
 // ── Extraction ───────────────────────────────────────────────────────
@@ -71,6 +72,18 @@ pub struct Extract {
     pub skills: Vec<SkillRec>,
     /// When a turn was interrupted, epoch millis.
     pub interrupts: Vec<i64>,
+    /// Messages other agents relayed into the session ([`agent_sender`]):
+    /// never prompts, counted apart.
+    pub agent_messages: Vec<AgentRec>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct AgentRec {
+    pub at: i64,
+    /// The teammate that sent it, raw (redacted when the digest is built);
+    /// empty when the message names none.
+    pub from: String,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -216,7 +229,8 @@ fn cap_chars(s: &str, n: usize) -> String {
 }
 
 /// Fold one transcript line into `out`. Lines that are not a typed prompt,
-/// an interrupt, a slash command, a Bash call or a skill run add nothing.
+/// an interrupt, a slash command, a Bash call, a skill run or a message
+/// another agent relayed add nothing.
 pub fn read_line(line: &str, out: &mut Extract) {
     if !worth_parsing(line) {
         return;
@@ -224,7 +238,8 @@ pub fn read_line(line: &str, out: &mut Extract) {
     let Ok(l) = serde_json::from_str::<Line>(line) else {
         return;
     };
-    if l.is_sidechain || l.is_meta || l.is_compact_summary {
+    // A sidechain is a subagent's own transcript: nothing in it was relayed.
+    if l.is_sidechain || l.is_compact_summary {
         return;
     }
     let Some(at) = epoch_ms(&l.timestamp) else {
@@ -234,8 +249,19 @@ pub fn read_line(line: &str, out: &mut Extract) {
         out.cwd = l.cwd.clone();
     }
     match l.kind.as_str() {
-        "user" => read_user(&l, at, out),
-        "assistant" => {
+        "user" => {
+            let Some(text) = user_text(&l) else {
+                return;
+            };
+            // Counted before the `isMeta` filter, which newer Claude Code
+            // versions set on most relayed messages.
+            if let Some(from) = agent_sender(&text) {
+                out.agent_messages.push(AgentRec { at, from });
+            } else if !l.is_meta {
+                read_user(&l, &text, at, out);
+            }
+        }
+        "assistant" if !l.is_meta => {
             let Content::Blocks(blocks) = &l.message.content else {
                 return;
             };
@@ -303,26 +329,52 @@ const BUILTIN_COMMANDS: &[&str] = &[
     "keybindings",
 ];
 
-fn read_user(l: &Line, at: i64, out: &mut Extract) {
+/// A user line's text, trimmed; `None` for a tool result or no text.
+fn user_text(l: &Line) -> Option<String> {
     let text = match &l.message.content {
-        Content::Text(t) => t.clone(),
+        Content::Text(t) => t.trim().to_string(),
         Content::Blocks(blocks) => {
             if blocks.iter().any(|b| b.kind == "tool_result") {
-                return;
+                return None;
             }
             let parts: Vec<&str> = blocks
                 .iter()
                 .filter(|b| b.kind == "text")
                 .map(|b| b.text.as_str())
                 .collect();
-            parts.join("\n")
+            parts.join("\n").trim().to_string()
         }
-        Content::None => return,
+        Content::None => return None,
     };
-    let text = text.trim();
-    if text.is_empty() {
-        return;
+    (!text.is_empty()).then_some(text)
+}
+
+/// How a message another agent relayed into a session starts: Claude Code's
+/// relay prefix, or a bare team or subagent message.
+const AGENT_MARKS: [&str; 3] = [
+    "Another Claude session sent a message",
+    "<teammate-message",
+    "<agent-message",
+];
+
+/// Who relayed `text`, when another agent did: the `teammate_id` of its
+/// first `<teammate-message>`, raw and capped at 80 characters, or `""`
+/// when it names none (`<agent-message>`, `<cross-session-message>`). `None` for anything else — a prompt that merely
+/// quotes a relayed message stays a prompt, so only the start counts.
+pub fn agent_sender(text: &str) -> Option<String> {
+    let t = text.trim_start();
+    if !AGENT_MARKS.iter().any(|m| t.starts_with(m)) {
+        return None;
     }
+    let from = crate::application::teams::heard_in(t)
+        .into_iter()
+        .next()
+        .map(|h| h.from)
+        .unwrap_or_default();
+    Some(cap_chars(&from, 80))
+}
+
+fn read_user(l: &Line, text: &str, at: i64, out: &mut Extract) {
     // A newer Claude Code names who wrote a user entry; only `human` is you
     // (not task notifications, peers or auto-continuations).
     match l.origin.get("kind").and_then(|k| k.as_str()) {
@@ -1434,6 +1486,18 @@ pub struct Totals {
     pub weekdays: Vec<usize>,
     /// Prompts clash wrote, left out of everything above.
     pub clash_prompts: usize,
+    /// Messages other agents relayed into your sessions, left out of
+    /// everything above.
+    pub agent_messages: usize,
+    /// Who relayed them, by named teammate, most first.
+    pub agent_senders: Vec<SenderCount>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct SenderCount {
+    pub from: String,
+    pub count: usize,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -1691,6 +1755,7 @@ pub fn build_digest(src: &Sources) -> Digest {
             }
         }
     }
+    (d.totals.agent_messages, d.totals.agent_senders) = agent_counts(&kept, &in_window, src.home);
     d.totals.sessions = sessions.len();
     d.totals.projects = by_project.len();
     d.totals.active_days = days.len();
@@ -1835,6 +1900,29 @@ fn command_counts(
         p.id = format!("pairs:{}", i + 1);
     }
     (commands, pairs)
+}
+
+/// Relayed messages in the window, and their named senders.
+fn agent_counts(kept: &[&Extract], in_window: InWindow, home: &str) -> (usize, Vec<SenderCount>) {
+    let mut total = 0;
+    let mut by: BTreeMap<String, usize> = BTreeMap::new();
+    for m in kept
+        .iter()
+        .flat_map(|e| e.agent_messages.iter())
+        .filter(|m| in_window(m.at))
+    {
+        total += 1;
+        if !m.from.is_empty() {
+            *by.entry(redact(&m.from, home)).or_default() += 1;
+        }
+    }
+    let mut senders: Vec<SenderCount> = by
+        .into_iter()
+        .map(|(from, count)| SenderCount { from, count })
+        .collect();
+    senders.sort_by(|a, b| b.count.cmp(&a.count).then(a.from.cmp(&b.from)));
+    senders.truncate(MAX_AGENT_SENDERS);
+    (total, senders)
 }
 
 fn skill_counts(kept: &[&Extract], in_window: InWindow, home: &str) -> Vec<SkillCount> {
@@ -2161,7 +2249,7 @@ pub fn fit_budget(d: &mut Digest, max: usize) {
 /// The digest in a few lines, for `clash insights digest`.
 pub fn summary_text(d: &Digest) -> String {
     let mut out = format!(
-        "{} → {} ({} days): {} prompts in {} sessions, {} projects, {} active days ({} written by clash, left out)\n",
+        "{} → {} ({} days): {} prompts in {} sessions, {} projects, {} active days ({} written by clash, {} relayed from other agents, left out)\n",
         d.window.from,
         d.window.to,
         d.window.days,
@@ -2169,7 +2257,8 @@ pub fn summary_text(d: &Digest) -> String {
         d.totals.sessions,
         d.totals.projects,
         d.totals.active_days,
-        d.totals.clash_prompts
+        d.totals.clash_prompts,
+        d.totals.agent_messages
     );
     let section = |out: &mut String, title: &str, list: &[Cluster]| {
         if list.is_empty() {
@@ -2896,6 +2985,165 @@ mod tests {
         assert_eq!(e.interrupts.len(), 1);
     }
 
+    const IDLE: &str = "Another Claude session sent a message:\n<teammate-message teammate_id=\"tests\" color=\"green\">\n{\"type\":\"idle_notification\",\"from\":\"tests\",\"idleReason\":\"available\"}\n</teammate-message>";
+    const HAND_BACK: &str =
+        "Another Claude session sent a message:\n<agent-message from=\"a49f\">done</agent-message>";
+    const KEEPER_REPLY: &str = "[reply from keeper ci · call 3]\nthe build is green again on main";
+
+    /// A user line with no `origin`, the shape older Claude Code writes and
+    /// the one relayed teammate messages leaked through.
+    fn unlabelled(text: &str, at: &str) -> String {
+        serde_json::json!({
+            "type": "user", "timestamp": at, "cwd": "/w/app", "isSidechain": false,
+            "message": { "role": "user", "content": text }
+        })
+        .to_string()
+    }
+
+    /// A relayed message as newer Claude Code labels it.
+    fn peer(text: &str, at: &str) -> String {
+        serde_json::json!({
+            "type": "user", "timestamp": at, "cwd": "/w/app", "isMeta": true,
+            "origin": { "kind": "peer" },
+            "message": { "role": "user", "content": text }
+        })
+        .to_string()
+    }
+
+    fn extract_from_lines(session: &str, lines: &[String]) -> Extract {
+        let mut e = Extract {
+            session: session.into(),
+            ..Extract::default()
+        };
+        for l in lines {
+            read_line(l, &mut e);
+        }
+        e
+    }
+
+    #[test]
+    fn a_relayed_message_is_known_by_how_it_starts() {
+        let some = |s: &str| Some(s.to_string());
+        for (text, want) in [
+            (IDLE, some("tests")),
+            (
+                "Another Claude session sent a message while you were working:\n<teammate-message teammate_id=\"security\">x</teammate-message>",
+                some("security"),
+            ),
+            (
+                "<teammate-message teammate_id=\"team-lead\" color=\"blue\">go</teammate-message>",
+                some("team-lead"),
+            ),
+            (HAND_BACK, some("")),
+            (
+                "Another Claude session sent a message while you were working:\n<cross-session-message from=\"uds:/tmp/cc-socks/1.sock\">hi</cross-session-message>",
+                some(""),
+            ),
+            ("  \n<teammate-message teammate_id=\"docs\">x</teammate-message>", some("docs")),
+            (
+                "why does <teammate-message teammate_id=\"tests\"> show up in the inbox?",
+                None,
+            ),
+            (KEEPER_REPLY, None),
+            ("fix the flaky login test", None),
+        ] {
+            assert_eq!(agent_sender(text), want, "{text}");
+        }
+        let long = format!("<teammate-message teammate_id=\"{}\">x", "a".repeat(200));
+        assert_eq!(agent_sender(&long).map(|f| f.chars().count()), Some(80));
+    }
+
+    #[test]
+    fn relayed_messages_are_counted_apart_from_prompts() {
+        let sidechain = serde_json::json!({
+            "type": "user", "timestamp": "2026-11-02T09:02:00Z", "cwd": "/w/app", "isSidechain": true,
+            "message": { "content": "<teammate-message teammate_id=\"team-lead\">fix it</teammate-message>" }
+        })
+        .to_string();
+        let e = extract_from_lines(
+            "s",
+            &[
+                unlabelled(IDLE, "2026-11-02T09:00:00Z"),
+                peer(HAND_BACK, "2026-11-02T09:01:00Z"),
+                sidechain,
+                unlabelled(KEEPER_REPLY, "2026-11-02T09:03:00Z"),
+                user("fix the flaky login test", "2026-11-02T09:04:00Z"),
+            ],
+        );
+        assert_eq!(
+            e.agent_messages,
+            [
+                AgentRec {
+                    at: ms("2026-11-02 09:00"),
+                    from: "tests".into()
+                },
+                AgentRec {
+                    at: ms("2026-11-02 09:01"),
+                    from: String::new()
+                },
+            ]
+        );
+        let prompts: Vec<(&str, &str)> = e
+            .prompts
+            .iter()
+            .map(|p| (p.text.as_str(), p.clash.as_str()))
+            .collect();
+        assert_eq!(
+            prompts,
+            [(KEEPER_REPLY, "keeper"), ("fix the flaky login test", "")]
+        );
+    }
+
+    #[test]
+    fn relayed_messages_reach_no_cluster() {
+        let extracts: Vec<Extract> = (2..5)
+            .map(|day| {
+                let at = |m: u32| format!("2026-11-0{day}T09:{m:02}:00Z");
+                extract_from_lines(
+                    &format!("s{day}"),
+                    &[
+                        unlabelled(IDLE, &at(0)),
+                        user("open the app and check the login flow", &at(1)),
+                        peer(HAND_BACK, &at(2)),
+                        unlabelled(KEEPER_REPLY, &at(3)),
+                        unlabelled(IDLE, &at(4)),
+                        user("rebase the feature branch on main and push it", &at(5)),
+                    ],
+                )
+            })
+            .collect();
+        let none = HashSet::new();
+        let d = build_digest(&sources(&extracts, &none, &[]));
+        assert_eq!(d.totals.prompts, 6);
+        assert_eq!(d.totals.hours.iter().sum::<usize>(), 6);
+        assert_eq!(d.totals.weekdays.iter().sum::<usize>(), 6);
+        assert_eq!(d.totals.clash_prompts, 3);
+        assert_eq!(d.totals.agent_messages, 9);
+        assert_eq!(
+            d.totals.agent_senders,
+            [SenderCount {
+                from: "tests".into(),
+                count: 6
+            }]
+        );
+        assert_eq!(d.openers.len(), 1);
+        assert_eq!(d.openers[0].count, 3);
+        assert!(
+            d.openers[0].label.contains("login"),
+            "{}",
+            d.openers[0].label
+        );
+        assert_eq!(d.repeated.len(), 1);
+        assert_eq!(d.repeated[0].count, 3);
+        let shown = serde_json::to_string(&(&d.repeated, &d.restated, &d.openers, &d.short))
+            .unwrap()
+            .to_lowercase();
+        for leak in ["teammate", "another claude", "idle", "keeper", "green"] {
+            assert!(!shown.contains(leak), "{leak} in {shown}");
+        }
+        assert!(summary_text(&d).contains("3 written by clash, 9 relayed from other agents"));
+    }
+
     #[test]
     fn every_clash_generator_is_recognised() {
         use crate::application::teams;
@@ -3163,6 +3411,10 @@ mod tests {
                     typed: true,
                 });
                 e.interrupts.push(ms(&at(52)));
+                e.agent_messages.push(AgentRec {
+                    at: ms(&at(53)),
+                    from: "ada@example.com".into(),
+                });
                 e
             })
             .collect();
@@ -3187,6 +3439,7 @@ mod tests {
             ("commands", d.commands.len()),
             ("skills", d.skills.len()),
             ("interrupts", d.interrupts.len()),
+            ("agent_senders", d.totals.agent_senders.len()),
         ] {
             assert!(n > 0, "{list} is empty");
         }
