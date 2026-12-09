@@ -1425,11 +1425,11 @@
   /// the top bar fades like the GUI's chrome, filled buttons like its
   /// accents. Without one the page's flat defaults stand.
   function shareGradients(g) {
-    const ok = (pair) => Array.isArray(pair) && pair.length === 2 && pair.every((c) => /^#[0-9a-f]{6}$/i.test(c));
+    const ok = (stops) => Array.isArray(stops) && stops.length >= 2 && stops.length <= 6 && stops.every((c) => /^#[0-9a-f]{6}$/i.test(c));
     if (!g || !ok(g.chrome) || !ok(g.accent)) return {};
     return {
-      "grad-top": `linear-gradient(90deg, ${g.chrome[0]} 0%, ${g.chrome[1]} 100%)`,
-      "grad-accent": `linear-gradient(135deg, ${g.accent[0]} 0%, ${g.accent[1]} 100%)`,
+      "grad-top": `linear-gradient(90deg, ${g.chrome.join(", ")})`,
+      "grad-accent": `linear-gradient(135deg, ${g.accent.join(", ")})`,
     };
   }
 

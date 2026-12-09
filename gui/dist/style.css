@@ -88,9 +88,11 @@
 :root.theme-light { color-scheme: light; }
 
 
+/* Only the root paints the base: an animated theme's backdrop sits between
+   it and the app (below). */
+html { background: var(--bg); }
 html, body, #app {
   height: 100%;
-  background: var(--bg);
   color: var(--fg);
   font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", sans-serif;
   font-size: 13px;
@@ -99,6 +101,40 @@ html, body, #app {
 }
 
 #app { display: flex; }
+
+/* An animated theme's backdrop (themeFx in app.js): two soft layers behind the
+   translucent chrome, moved by transform only. Every other theme sets `none`.
+   Drawn small and scaled up, so the square covers the window at any angle
+   without a window-sized texture. */
+body::before, body::after {
+  content: "";
+  position: fixed;
+  z-index: -1;
+  left: calc(50% - 38vmax);
+  top: calc(50% - 38vmax);
+  width: 76vmax;
+  height: 76vmax;
+  scale: 2;
+  pointer-events: none;
+}
+body::before { background: var(--fx-back, none); animation: var(--fx-motion-a, none); }
+body::after { background: var(--fx-front, none); animation: var(--fx-motion-b, none); }
+@keyframes fx-float {
+  from { transform: translate(-5%, 4%) rotate(-6deg); }
+  to { transform: translate(5%, -5%) rotate(8deg); }
+}
+@keyframes fx-sway {
+  from { transform: translate(-7%, -2%) skewX(-10deg); }
+  to { transform: translate(7%, 2%) skewX(10deg); }
+}
+@keyframes fx-breathe {
+  from { transform: translate(-2%, 2%) scale(0.86); }
+  to { transform: translate(2%, -2%) scale(1.14); }
+}
+@keyframes fx-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) {
+  body::before, body::after { animation: none; }
+}
 .hidden { display: none !important; }
 .spacer { flex: 1; }
 

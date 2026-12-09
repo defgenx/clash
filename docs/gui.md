@@ -1282,12 +1282,14 @@ TUI can't apply them. Everything else lives in the shared
 [`config.toml`](config-file.md), so the TUI agrees.
 
 **Themes** recolor the chrome and the terminals together. The picker groups
-them as Dark, Light and Gradient (`themeGroups`; a gradient theme is marked ◐
-dark or ◑ light):
+them as Dark, Light, Gradient and Animated (`themeGroups`; a gradient or
+animated theme is marked ◐ dark or ◑ light):
 
 | Dark | Light | Gradient |
 |---|---|---|
-| clash dark *(default)* · Tokyo Night · Catppuccin Mocha · Nord · Dracula · One Dark · Gruvbox Dark · Solarized Dark · Ember · Forest · Deep Sea · Midnight · High Contrast Dark | clash light · Catppuccin Latte · Solarized Light · GitHub Light · Paper · Mint · High Contrast Light | dark: Aubergine · Aurora · Dusk · Glacier · Nebula · Sunset — light: Blossom · Daybreak · Lavender · Seafoam · Sorbet |
+| clash dark *(default)* · Tokyo Night · Catppuccin Mocha · Nord · Dracula · One Dark · Gruvbox Dark · Solarized Dark · Ember · Forest · Deep Sea · Midnight · High Contrast Dark | clash light · Catppuccin Latte · Solarized Light · GitHub Light · Paper · Mint · High Contrast Light | dark: Aubergine · Aurora · Cyberpunk · Dusk · Glacier · Nebula · Sunset · Vaporwave — light: Blossom · Bubblegum · Daybreak · Lavender · Mango · Seafoam · Sorbet |
+
+Animated: Disco · Jellyfish · Lava Lamp · Northern Lights · Synthwave (dark) and Unicorn (light).
 
 The two **High Contrast** themes use pure black or white with strong borders,
 for bright rooms, projectors and low vision. In every theme a waiting session
@@ -1300,7 +1302,9 @@ filled accent (primary buttons, the selected row, the active tab's underline,
 chips) fades between two accent colours: Aubergine purple to plum with yellow
 to orange, Dusk indigo to wine with coral to pink, Aurora teal to indigo with
 green to cyan, Nebula navy to magenta with sky to violet, Sunset burgundy to
-rust with amber to red, Glacier deep blue to teal with ice blue to periwinkle;
+rust with amber to red, Glacier deep blue to teal with ice blue to periwinkle,
+Vaporwave violet to teal with pink to cyan, Cyberpunk navy to plum with yellow
+to red; Mango yellow to pink, Bubblegum pink to sky blue;
 Daybreak peach to lavender, Sorbet mint to peach, Lavender lavender to sky,
 Seafoam aqua to light blue, Blossom pink to cream. Terminals and documents stay
 flat for readability, on a base tinted with the theme's hue rather than
@@ -1308,9 +1312,23 @@ near-black, so no surface falls out of the palette. An `.html` export in that
 theme carries the same gradients on its top bar and its selected buttons. A
 theme opts in with a `gradient: { chrome, accent }` pair of colour stops in
 `THEMES` (`gui/dist/app.js`); `themeGradients` turns it into the `--grad-*`
-variables, and gives every theme without one its flat colours. Its id must
+variables, and gives every theme without one its flat colours. A list may
+hold more than two stops (Disco's and Unicorn's accents are rainbows). Its id must
 also be in `THEMES` in `src/infrastructure/config/schema.rs`; a test checks
 both lists match.
+
+An **animated theme** is a gradient theme with a moving backdrop: two soft
+layers of colour drift behind the sidebars, the panels, the rail and the tab
+bar, whose chrome turns translucent to let them through. Lava Lamp floats
+orange and pink blobs, Northern Lights sways green and violet curtains, Disco
+turns a rainbow wheel under mirror-ball rays, Jellyfish breathes blue and
+pink, Synthwave drifts a sunset, Unicorn drifts pastels. Terminals and
+documents stay flat and opaque. The layers move by `transform` only (the
+compositor's work, no repaint) and stand still under the system's *Reduce
+motion*. A theme opts in with `gradient.fx: { motion, back, front }`: `motion`
+names an entry of `FX_MOTIONS`, `back` and `front` are the two layers'
+backgrounds, each under 200 characters so the phone page gets them too
+(`themeFx`; the rule and its keyframes are at the top of `style.css`).
 
 The **font picker** lists the installed families, each previewed in its own
 face and tagged *mono* or *proportional*. *Monospace only* is on by default, and

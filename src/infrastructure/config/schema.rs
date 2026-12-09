@@ -214,6 +214,16 @@ const THEMES: &[&str] = &[
     "lavender",
     "seafoam",
     "blossom",
+    "vaporwave",
+    "cyberpunk",
+    "mango",
+    "bubblegum",
+    "lava-lamp",
+    "northern-lights",
+    "disco",
+    "jellyfish",
+    "synthwave",
+    "unicorn",
     "high-contrast-light",
 ];
 

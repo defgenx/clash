@@ -1540,12 +1540,12 @@ test("the window's / shortcut leaves every text field alone, the composer's text
   for (const field of ['"TEXTAREA"', '"INPUT"', '"SELECT"', "isContentEditable"]) assert.ok(guard.includes(field), field);
 });
 
-test("the theme picker groups Dark, Light and Gradient, and every theme lands in exactly one", () => {
+test("the theme picker groups Dark, Light, Gradient and Animated, and every theme lands in exactly one", () => {
   const themeGroups = new Function(`${extractFunction(APP, "themeGroups")}; return themeGroups;`)();
   const table = APP.slice(APP.indexOf("const THEMES = {"), APP.indexOf("/// The theme picker's groups"));
   const THEMES = new Function(`${table}; return THEMES;`)();
   const groups = themeGroups(THEMES);
-  assert.deepEqual(groups.map((g) => g.label), ["Dark", "Light", "Gradient"]);
+  assert.deepEqual(groups.map((g) => g.label), ["Dark", "Light", "Gradient", "Animated"]);
   const all = groups.flatMap((g) => g.ids);
   assert.deepEqual([...all].sort(), Object.keys(THEMES).sort(), "each theme once");
   assert.equal(groups[0].ids[0], "clash-dark");
@@ -1554,5 +1554,37 @@ test("the theme picker groups Dark, Light and Gradient, and every theme lands in
   assert.ok(grad.every((id) => THEMES[id].gradient), "only gradient themes in Gradient");
   const firstLight = grad.findIndex((id) => !THEMES[id].dark);
   assert.ok(firstLight > 0 && grad.slice(firstLight).every((id) => !THEMES[id].dark), "dark gradients first");
-  for (const id of ["dusk", "aurora", "nebula", "sunset", "glacier", "sorbet", "lavender", "seafoam", "blossom"]) assert.ok(grad.includes(id), id);
+  for (const id of ["dusk", "aurora", "nebula", "sunset", "glacier", "sorbet", "lavender", "seafoam", "blossom", "vaporwave", "mango"]) assert.ok(grad.includes(id), id);
+  assert.ok(grad.every((id) => !THEMES[id].gradient.fx), "no animated theme in Gradient");
+  const fx = groups[3].ids;
+  assert.ok(fx.length && fx.every((id) => THEMES[id].gradient.fx), "only animated themes in Animated");
+  for (const id of ["lava-lamp", "disco", "unicorn"]) assert.ok(fx.includes(id), id);
+});
+
+test("an animated theme moves a backdrop the stylesheet knows, and every other theme switches it off", () => {
+  const table = APP.slice(APP.indexOf("const THEMES = {"), APP.indexOf("/// The theme picker's groups"));
+  const code = `${table}; ${APP.slice(APP.indexOf("const FX_MOTIONS = {"), APP.indexOf("/// The backdrop custom properties"))}; ${extractFunction(APP, "themeFx")}; return { THEMES, FX_MOTIONS, themeFx };`;
+  const { THEMES, FX_MOTIONS, themeFx } = new Function(code)();
+  const css = fs.readFileSync(path.join(__dirname, "../dist/style.css"), "utf8");
+  // The rule reads exactly the variables themeFx sets.
+  const read = [...new Set([...css.matchAll(/var\(--(fx-[a-z-]+)/g)].map((m) => m[1]))].sort();
+  assert.deepEqual(read, Object.keys(themeFx(THEMES["clash-dark"])).sort());
+  for (const anim of Object.values(FX_MOTIONS).flat()) {
+    assert.ok(css.includes(`@keyframes ${anim.split(" ")[0]} `), `${anim} has keyframes`);
+  }
+  assert.match(css, /prefers-reduced-motion: reduce\) \{\s*body::before, body::after \{ animation: none; \}/);
+  for (const [id, t] of Object.entries(THEMES)) {
+    const vars = themeFx(t);
+    if (!(t.gradient && t.gradient.fx)) {
+      assert.ok(Object.values(vars).every((v) => v === "none"), `${id} has no backdrop`);
+      continue;
+    }
+    assert.ok(FX_MOTIONS[t.gradient.fx.motion], `${id}: unknown motion`);
+    // The phone takes the look through lookVars: short, plain values only.
+    for (const v of Object.values(vars)) assert.ok(v !== "none" && v.length < 200 && !/[;{}]/.test(v), `${id}: ${v}`);
+  }
+  // The chrome is see-through only where a backdrop is behind it.
+  const grads = new Function(`${extractFunction(APP, "themeGradients")}; return themeGradients;`)();
+  assert.match(grads(THEMES["lava-lamp"])["grad-chrome"], /#3a1230a3, #4a1a12a3/);
+  assert.match(grads(THEMES.vaporwave)["grad-chrome"], /#3a1c6e, #0f4a5c\)/);
 });

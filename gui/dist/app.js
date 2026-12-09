@@ -3929,6 +3929,271 @@ const THEMES = {
     gradient: { chrome: ["#fde3ec", "#fdf1dc"], accent: ["#f43f5e", "#c026d3"] },
     ansi: ["#3a2a31", "#c0283f", "#23804f", "#9a6800", "#2d6bcc", "#a03cc0", "#147f8a", "#f5dee6"],
   },
+  vaporwave: {
+    label: "Vaporwave",
+    dark: true,
+    ui: {
+      bg: "#1b1530",
+      "bg-sidebar": "#231a40",
+      "bg-hover": "#33285a",
+      "bg-active": "#40336f",
+      "bg-raised": "#231c3a",
+      border: "#42356b",
+      fg: "#efe9ff",
+      "fg-dim": "#a79bcb",
+      accent: "#ff71ce",
+      green: "#3ee6a0",
+      red: "#ff5c8a",
+      blue: "#01cdfe",
+      purple: "#b967ff",
+    },
+    gradient: { chrome: ["#3a1c6e", "#0f4a5c"], accent: ["#ff71ce", "#01cdfe"] },
+    selection: "#4a3c7c",
+    ansi: ["#2f2750", "#ff5c8a", "#3ee6a0", "#fffb96", "#01cdfe", "#b967ff", "#5ff2e8", "#e1d9f7"],
+  },
+  cyberpunk: {
+    label: "Cyberpunk",
+    dark: true,
+    ui: {
+      bg: "#12131c",
+      "bg-sidebar": "#191a28",
+      "bg-hover": "#262840",
+      "bg-active": "#333655",
+      "bg-raised": "#191b27",
+      border: "#34365a",
+      fg: "#eef0ff",
+      "fg-dim": "#9a9dbf",
+      accent: "#fcee0a",
+      green: "#3be89a",
+      red: "#ff3864",
+      blue: "#2de2e6",
+      purple: "#c264fe",
+    },
+    gradient: { chrome: ["#1a1c3c", "#3c0f3f"], accent: ["#fcee0a", "#ff3864"] },
+    selection: "#3a3d63",
+    ansi: ["#262838", "#ff3864", "#3be89a", "#fcee0a", "#2de2e6", "#c264fe", "#5ff2e8", "#dfe1f5"],
+  },
+  mango: {
+    label: "Mango",
+    dark: false,
+    ui: {
+      bg: "#fffaf0",
+      "bg-sidebar": "#fdf0d8",
+      "bg-hover": "#f6e3c2",
+      "bg-active": "#efd4a8",
+      "bg-raised": "#ffffff",
+      border: "#e6d2ad",
+      fg: "#3d2c1a",
+      "fg-dim": "#806a4f",
+      accent: "#e8590c",
+      green: "#2b8a3e",
+      red: "#d6336c",
+      blue: "#1c7ed6",
+      purple: "#9c36b5",
+    },
+    gradient: { chrome: ["#ffe9b0", "#ffd6dc"], accent: ["#ff9f1c", "#f0447a"] },
+    ansi: ["#3d2c1a", "#c92a4b", "#2b8a3e", "#a86400", "#1c7ed6", "#9c36b5", "#0c8599", "#f3e4c8"],
+  },
+  bubblegum: {
+    label: "Bubblegum",
+    dark: false,
+    ui: {
+      bg: "#fff7fb",
+      "bg-sidebar": "#fdeaf4",
+      "bg-hover": "#f8dbea",
+      "bg-active": "#f1c9de",
+      "bg-raised": "#ffffff",
+      border: "#ecc7da",
+      fg: "#3f2535",
+      "fg-dim": "#85647a",
+      accent: "#e0408f",
+      green: "#1f9d62",
+      red: "#d6336c",
+      blue: "#2f86d6",
+      purple: "#9c4fd6",
+    },
+    gradient: { chrome: ["#ffd9ec", "#d6ecff"], accent: ["#ff6fb5", "#5ab0ff"] },
+    ansi: ["#3f2535", "#c2255c", "#1f9d62", "#9a6800", "#2f86d6", "#9c4fd6", "#0c8599", "#f6dfeb"],
+  },
+  "lava-lamp": {
+    label: "Lava Lamp",
+    dark: true,
+    ui: {
+      bg: "#1f1420",
+      "bg-sidebar": "#2b1526",
+      "bg-hover": "#3d2136",
+      "bg-active": "#4f2b45",
+      "bg-raised": "#2a1a2b",
+      border: "#4a2c44",
+      fg: "#f6e9ee",
+      "fg-dim": "#bb9fb0",
+      accent: "#ff7a3d",
+      green: "#5fd38d",
+      red: "#ff5470",
+      blue: "#6fb3ff",
+      purple: "#d58cff",
+    },
+    gradient: {
+      chrome: ["#3a1230", "#4a1a12"],
+      accent: ["#ffb03a", "#ff3d81"],
+      fx: {
+        motion: "lava",
+        back: "radial-gradient(17% 15% at 24% 58%, #ff5a1fcc, transparent 70%), radial-gradient(13% 12% at 74% 40%, #ff2d87cc, transparent 70%)",
+        front: "radial-gradient(11% 13% at 30% 38%, #ffc233b3, transparent 70%), radial-gradient(10% 11% at 66% 62%, #b23cffb3, transparent 70%)",
+      },
+    },
+    selection: "#5a3350",
+    ansi: ["#38263a", "#ff5470", "#5fd38d", "#ffc24b", "#6fb3ff", "#d58cff", "#5fd1c9", "#ecdde4"],
+  },
+  "northern-lights": {
+    label: "Northern Lights",
+    dark: true,
+    ui: {
+      bg: "#0d1a1f",
+      "bg-sidebar": "#0f2a2c",
+      "bg-hover": "#18393b",
+      "bg-active": "#214a4c",
+      "bg-raised": "#122428",
+      border: "#22403f",
+      fg: "#e3f4ef",
+      "fg-dim": "#8fb3ac",
+      accent: "#6ef0b8",
+      green: "#58e08f",
+      red: "#ff7a85",
+      blue: "#6ab8ff",
+      purple: "#b79bff",
+    },
+    gradient: {
+      chrome: ["#0a2e33", "#1a1846"],
+      accent: ["#5cf2a8", "#7aa8ff"],
+      fx: {
+        motion: "curtain",
+        back: "radial-gradient(30% 9% at 32% 42%, #3dffa2cc, transparent 70%), radial-gradient(26% 8% at 68% 58%, #6a5cffcc, transparent 70%)",
+        front: "radial-gradient(24% 7% at 30% 60%, #21d9d0b3, transparent 70%), radial-gradient(20% 6% at 72% 38%, #c35cffb3, transparent 70%)",
+      },
+    },
+    selection: "#26504f",
+    ansi: ["#213539", "#ff7a85", "#58e08f", "#f5d76e", "#6ab8ff", "#b79bff", "#4fe3d3", "#d5e9e4"],
+  },
+  disco: {
+    label: "Disco",
+    dark: true,
+    ui: {
+      bg: "#17131f",
+      "bg-sidebar": "#201a2c",
+      "bg-hover": "#31283f",
+      "bg-active": "#40344f",
+      "bg-raised": "#211b2c",
+      border: "#43375a",
+      fg: "#f4eefc",
+      "fg-dim": "#a99cc0",
+      accent: "#ff4fd8",
+      green: "#3df58a",
+      red: "#ff4d6d",
+      blue: "#4dc9ff",
+      purple: "#b96bff",
+    },
+    gradient: {
+      chrome: ["#2a1650", "#101a4a"],
+      accent: ["#ff4fd8", "#ffd23f", "#3df5c8"],
+      fx: {
+        motion: "spin",
+        back: "conic-gradient(#ff3dc8b3, #ffd23fb3, #3df5c8b3, #4d7dffb3, #b24dffb3, #ff3dc8b3)",
+        front: "repeating-conic-gradient(#ffffff26 0deg 5deg, transparent 5deg 30deg)",
+      },
+    },
+    selection: "#4d3f66",
+    ansi: ["#2c2538", "#ff4d6d", "#3df58a", "#ffd23f", "#4dc9ff", "#b96bff", "#3df5c8", "#e6def2"],
+  },
+  jellyfish: {
+    label: "Jellyfish",
+    dark: true,
+    ui: {
+      bg: "#0c1426",
+      "bg-sidebar": "#101d3a",
+      "bg-hover": "#1a2b52",
+      "bg-active": "#233867",
+      "bg-raised": "#111c33",
+      border: "#243862",
+      fg: "#e6eeff",
+      "fg-dim": "#8fa3cf",
+      accent: "#ff7ad9",
+      green: "#4be3a4",
+      red: "#ff6b81",
+      blue: "#5cc8ff",
+      purple: "#b18cff",
+    },
+    gradient: {
+      chrome: ["#0b1f4a", "#2a1150"],
+      accent: ["#5ce1ff", "#ff7ad9"],
+      fx: {
+        motion: "pulse",
+        back: "radial-gradient(14% 17% at 26% 44%, #29b6ffcc, transparent 70%), radial-gradient(12% 15% at 72% 58%, #ff5ccdcc, transparent 70%)",
+        front: "radial-gradient(9% 11% at 30% 62%, #8a6bffb3, transparent 70%), radial-gradient(8% 10% at 68% 38%, #3dffd0b3, transparent 70%)",
+      },
+    },
+    selection: "#2b447a",
+    ansi: ["#1e2a47", "#ff6b81", "#4be3a4", "#ffd866", "#5cc8ff", "#b18cff", "#4fe3e3", "#d8e2f7"],
+  },
+  synthwave: {
+    label: "Synthwave",
+    dark: true,
+    ui: {
+      bg: "#1a1028",
+      "bg-sidebar": "#241338",
+      "bg-hover": "#35204f",
+      "bg-active": "#452a66",
+      "bg-raised": "#22152f",
+      border: "#472c68",
+      fg: "#f7ecff",
+      "fg-dim": "#b49ccc",
+      accent: "#ff5fa2",
+      green: "#3ff0b0",
+      red: "#ff5370",
+      blue: "#56ccff",
+      purple: "#c084ff",
+    },
+    gradient: {
+      chrome: ["#2c0f52", "#4a1040"],
+      accent: ["#ff5fa2", "#ffb347"],
+      fx: {
+        motion: "drift",
+        back: "radial-gradient(16% 18% at 28% 62%, #ff8a3dcc, transparent 70%), radial-gradient(20% 10% at 70% 36%, #ff2d95cc, transparent 70%)",
+        front: "radial-gradient(14% 9% at 26% 38%, #29d3ffb3, transparent 70%), radial-gradient(12% 12% at 72% 60%, #8a4dffb3, transparent 70%)",
+      },
+    },
+    selection: "#553680",
+    ansi: ["#32234a", "#ff5370", "#3ff0b0", "#ffcb6b", "#56ccff", "#c084ff", "#5ff2e8", "#eadcf7"],
+  },
+  unicorn: {
+    label: "Unicorn",
+    dark: false,
+    ui: {
+      bg: "#fdf7fd",
+      "bg-sidebar": "#f6ecfa",
+      "bg-hover": "#ecdef4",
+      "bg-active": "#e0cdec",
+      "bg-raised": "#ffffff",
+      border: "#dcc9e6",
+      fg: "#3a2a48",
+      "fg-dim": "#7d6a8f",
+      accent: "#d946b8",
+      green: "#1f9d62",
+      red: "#d6336c",
+      blue: "#3b7fe0",
+      purple: "#8b4fd9",
+    },
+    gradient: {
+      chrome: ["#fbe0f1", "#dff0fd"],
+      accent: ["#ff7ac8", "#a57bff", "#4fc3f7"],
+      fx: {
+        motion: "drift",
+        back: "radial-gradient(17% 18% at 26% 40%, #ff8fd0e6, transparent 70%), radial-gradient(15% 16% at 72% 60%, #8fd3ffe6, transparent 70%)",
+        front: "radial-gradient(12% 13% at 30% 62%, #ffe98fe6, transparent 70%), radial-gradient(11% 13% at 68% 38%, #c09bffe6, transparent 70%)",
+      },
+    },
+    ansi: ["#3a2a48", "#c2255c", "#1f9d62", "#9a6800", "#3b7fe0", "#8b4fd9", "#0c8599", "#efe2f5"],
+  },
   "high-contrast-light": {
     label: "High Contrast Light",
     dark: false,
@@ -3951,8 +4216,9 @@ const THEMES = {
   },
 };
 
-/// The theme picker's groups: Dark, Light, then Gradient (dark ones first).
-/// Each alphabetical, the two clash themes pinned to the top of theirs.
+/// The theme picker's groups: Dark, Light, Gradient, then Animated (dark ones
+/// first in the last two). Each alphabetical, the two clash themes pinned to
+/// the top of theirs.
 function themeGroups(themes) {
   const rank = (id) => (id.startsWith("clash-") ? 0 : 1);
   const ids = Object.keys(themes).sort(
@@ -3961,10 +4227,12 @@ function themeGroups(themes) {
       rank(a) - rank(b) ||
       themes[a].label.localeCompare(themes[b].label)
   );
+  const fx = (id) => !!(themes[id].gradient && themes[id].gradient.fx);
   return [
     { label: "Dark", ids: ids.filter((id) => themes[id].dark && !themes[id].gradient) },
     { label: "Light", ids: ids.filter((id) => !themes[id].dark && !themes[id].gradient) },
-    { label: "Gradient", ids: ids.filter((id) => themes[id].gradient) },
+    { label: "Gradient", ids: ids.filter((id) => themes[id].gradient && !fx(id)) },
+    { label: "Animated", ids: ids.filter(fx) },
   ];
 }
 
@@ -3983,15 +4251,41 @@ function themeGradients(t) {
       "grad-tab": u.bg,
     };
   }
-  const [c1, c2] = g.chrome;
-  const [a1, a2] = g.accent;
+  // Any number of stops; an animated theme's chrome lets its backdrop through.
+  const stops = (list, alpha = "") => list.map((c) => `${c}${alpha}`).join(", ");
+  const glass = g.fx ? "a3" : "";
+  const [a1, a2] = [g.accent[0], g.accent[g.accent.length - 1]];
   return {
-    "grad-chrome": `linear-gradient(180deg, ${c1} 0%, ${c2} 100%)`,
-    "grad-topbar": `linear-gradient(90deg, ${c1} 0%, ${c2} 100%)`,
-    "grad-rail": `linear-gradient(180deg, ${c2} 0%, ${c1} 100%)`,
-    "grad-accent": `linear-gradient(135deg, ${a1} 0%, ${a2} 100%)`,
+    "grad-chrome": `linear-gradient(180deg, ${stops(g.chrome, glass)})`,
+    "grad-topbar": `linear-gradient(90deg, ${stops(g.chrome, glass)})`,
+    "grad-rail": `linear-gradient(0deg, ${stops(g.chrome, glass)})`,
+    "grad-accent": `linear-gradient(135deg, ${stops(g.accent)})`,
     "grad-select": `linear-gradient(90deg, ${a1}40 0%, ${a2}14 100%)`,
-    "grad-tab": `linear-gradient(${u.bg}, ${u.bg}) top / 100% calc(100% - 2px) no-repeat, linear-gradient(90deg, ${a1}, ${a2})`,
+    "grad-tab": `linear-gradient(${u.bg}, ${u.bg}) top / 100% calc(100% - 2px) no-repeat, linear-gradient(90deg, ${stops(g.accent)})`,
+  };
+}
+
+/// How an animated theme's two backdrop layers move: one `animation` value
+/// each, over the keyframes of style.css (transform only).
+const FX_MOTIONS = {
+  lava: ["fx-float 26s ease-in-out infinite alternate", "fx-float 34s ease-in-out infinite alternate-reverse"],
+  curtain: ["fx-sway 22s ease-in-out infinite alternate", "fx-sway 31s ease-in-out infinite alternate-reverse"],
+  spin: ["fx-spin 90s linear infinite", "fx-spin 48s linear infinite reverse"],
+  pulse: ["fx-breathe 11s ease-in-out infinite alternate", "fx-float 29s ease-in-out infinite alternate-reverse"],
+  drift: ["fx-float 44s ease-in-out infinite alternate", "fx-sway 37s ease-in-out infinite alternate-reverse"],
+};
+
+/// The backdrop custom properties of a theme: the two layers and their
+/// motion for an animated one (`gradient.fx`), `none` for every other. Each
+/// value stays under the phone page's 200-character limit (`lookVars`).
+function themeFx(t) {
+  const fx = t.gradient && t.gradient.fx;
+  const [a, b] = (fx && FX_MOTIONS[fx.motion]) || ["none", "none"];
+  return {
+    "fx-back": fx ? fx.back : "none",
+    "fx-front": fx ? fx.front : "none",
+    "fx-motion-a": a,
+    "fx-motion-b": b,
   };
 }
 
@@ -4054,7 +4348,7 @@ function applyTheme(id) {
   for (const [key, value] of Object.entries(derived)) {
     if (!u[key]) root.style.setProperty(`--${key}`, value);
   }
-  for (const [key, value] of Object.entries(themeGradients(t))) root.style.setProperty(`--${key}`, value);
+  for (const [key, value] of Object.entries({ ...themeGradients(t), ...themeFx(t) })) root.style.setProperty(`--${key}`, value);
   // A few rules can't be expressed as a colour (icon filters, image blending).
   root.classList.toggle("theme-light", !t.dark);
 
@@ -17367,7 +17661,7 @@ async function pickShareExportTheme() {
     items: [
       { label: `${THEMES[current].label} — the theme clash is using`, value: current },
       { label: "Follow the reader's system", detail: "Light or dark, with a toggle on the page", value: "system" },
-      ...others.map((id) => ({ label: THEMES[id].label, detail: `${THEMES[id].dark ? "dark" : "light"}${THEMES[id].gradient ? " gradient" : ""}`, value: id })),
+      ...others.map((id) => ({ label: THEMES[id].label, detail: `${THEMES[id].dark ? "dark" : "light"}${THEMES[id].gradient ? (THEMES[id].gradient.fx ? " animated" : " gradient") : ""}`, value: id })),
     ],
   });
   if (picked === null || picked === "system") return picked;
@@ -27567,7 +27861,7 @@ function syncSettingsUi() {
         for (const id of g.ids) {
           const o = document.createElement("option");
           o.value = id;
-          o.textContent = g.label === "Gradient" ? `${THEMES[id].label} ${THEMES[id].dark ? "◐" : "◑"}` : THEMES[id].label;
+          o.textContent = g.label === "Gradient" || g.label === "Animated" ? `${THEMES[id].label} ${THEMES[id].dark ? "◐" : "◑"}` : THEMES[id].label;
           og.appendChild(o);
         }
         theme.appendChild(og);
