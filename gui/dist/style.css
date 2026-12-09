@@ -2758,9 +2758,8 @@ button.conv-pal-row.active { background: var(--bg-active); }
 .res-pulse.hot { --tone: var(--red); }
 .res-pulse-ic { display: inline-flex; color: var(--tone); }
 .res-pulse.hot .res-pulse-ic { animation: soft-pulse 1.4s ease-in-out infinite; }
-.res-pulse-num { display: inline-flex; align-items: baseline; gap: 3px; font-variant-numeric: tabular-nums; }
-.res-pulse-num b { font-weight: 650; }
-.res-pulse-num i { font-style: normal; font-size: 9.5px; letter-spacing: 0.06em; color: var(--fg-dim); }
+.res-pulse-fig { font-weight: 650; font-variant-numeric: tabular-nums; }
+.res-pulse-more i { font-style: normal; font-size: 9.5px; letter-spacing: 0.06em; color: var(--fg-dim); }
 .res-spark { display: block; overflow: visible; }
 .res-spark .line { fill: none; stroke: var(--spark, var(--st-running)); stroke-width: 1.4; vector-effect: non-scaling-stroke; stroke-linejoin: round; stroke-linecap: round; }
 .res-spark .area { fill: color-mix(in srgb, var(--spark, var(--st-running)) 16%, transparent); stroke: none; }
@@ -2770,7 +2769,8 @@ button.conv-pal-row.active { background: var(--bg-active); }
 .res-spark.machine { --spark: var(--fg-dim); }
 .res-spark.machine .area { fill: color-mix(in srgb, var(--fg-dim) 7%, transparent); }
 .res-pulse-spark { width: 34px; height: 14px; --spark: var(--tone); }
-/* Folded to icon + CPU; the spark and RAM slide open on hover or focus. */
+/* Folded to icon + RAM + CPU as bare figures; their labels and the spark
+   slide open on hover or focus. */
 .res-pulse { gap: 0; }
 .res-pulse > * + * { margin-left: 6px; }
 .res-pulse > .res-pulse-more {
@@ -2783,6 +2783,7 @@ button.conv-pal-row.active { background: var(--bg-active); }
   transition: max-width 0.22s ease, margin-left 0.22s ease, opacity 0.18s ease;
 }
 .res-pulse:hover > .res-pulse-more, .res-pulse:focus-visible > .res-pulse-more { max-width: 90px; margin-left: 6px; opacity: 1; }
+.res-pulse:hover > .res-pulse-more.lab, .res-pulse:focus-visible > .res-pulse-more.lab { margin-left: 3px; }
 @media (prefers-reduced-motion: reduce) { .res-pulse > .res-pulse-more { transition: none; } }
 .res-hero { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 12px; margin-bottom: 16px; }
 .res-hero-card {

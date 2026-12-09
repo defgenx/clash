@@ -161,6 +161,7 @@ test("the pulse reads clash's share of every core and of the memory", () => {
   assert.equal(p.cpuPct, 10);
   assert.equal(p.machinePct, 30);
   assert.equal(p.cpuText, "10%");
+  assert.match(p.memShort, /^\d+(\.\d)?[KMG]$/, "the folded badge's figure carries no space or label");
   assert.equal(p.memText, "2.5 GB");
   assert.equal(p.tone, "calm");
   assert.match(p.title, /10% CPU of 10 cores, 2\.5 GB of 32\.0 GB memory · the machine: 30% CPU/);

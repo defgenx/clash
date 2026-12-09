@@ -1123,8 +1123,9 @@ the digest, the files — is in [insights.md](insights.md).
 measures everything itself; nothing is sent anywhere.
 
 The pill shows, live, what clash and everything it runs use. Folded, it is
-its icon and CPU (a share of all the machine's cores); pointing at it opens
-the sparkline of the last two minutes and the memory.
+its icon and two bare figures, memory then CPU (a share of all the machine's
+cores); pointing at it opens their labels and the sparkline of the last two
+minutes.
 It turns amber past 40% of either and red past 75%; its tooltip adds the
 machine's own load.
 

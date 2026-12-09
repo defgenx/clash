@@ -13,6 +13,14 @@
     return `${Math.max(1, Math.ceil(b / 1024))} KB`;
   }
 
+  /// A size in the fewest characters, for a folded badge: "1.2G", "340M".
+  function resSizeShort(b) {
+    if (!b) return "0";
+    if (b >= 1 << 30) return `${(b / (1 << 30)).toFixed(1)}G`;
+    if (b >= 1 << 20) return `${Math.round(b / (1 << 20))}M`;
+    return `${Math.max(1, Math.ceil(b / 1024))}K`;
+  }
+
   /// "16%", or "<1%" for a process that uses some but not a whole percent.
   function resCpu(c) {
     if (!c) return "0%";
@@ -102,6 +110,7 @@
       tone: level >= 75 ? "hot" : level >= 40 ? "busy" : "calm",
       cpuText: pct(cpuPct),
       memText: resSize(bytes),
+      memShort: resSizeShort(bytes),
       cores: s.cpus || 0,
       title:
         `clash and what it runs: ${pct(cpuPct)} CPU${s.cpus ? ` of ${s.cpus} cores` : ""}, ` +
