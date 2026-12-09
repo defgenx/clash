@@ -842,7 +842,15 @@ async fn send_input(
     client
         .send_input(&session_id, text.as_bytes())
         .await
-        .map_err(|e| e.to_string())
+        .map_err(|e| e.to_string())?;
+    // A draft typed in the terminal is clash's input too: nothing else may
+    // write over it until the session has been idle since.
+    state
+        .input_log
+        .lock()
+        .unwrap()
+        .stamp(&session_id, clash::infrastructure::clock::now_ms());
+    Ok(())
 }
 
 /// Queue a follow-up prompt for a session, delivered when it is next idle at

@@ -377,4 +377,29 @@ mod tests {
         .unwrap();
         assert!(v.get("turns").is_some() && v.get("stamp").is_some());
     }
+    /// Every path that writes into a session stamps the one input record: a
+    /// writer that skipped it would let a keeper deliver over its input.
+    #[test]
+    fn every_writer_into_a_session_stamps_the_record() {
+        let main = include_str!("main.rs");
+        let code = &main[..main.find("#[cfg(test)]\nmod tests").unwrap_or(main.len())];
+        let mut sites = 0;
+        for (at, _) in code.match_indices(".send_input(") {
+            sites += 1;
+            let start = code[..at]
+                .rfind("\nasync fn ")
+                .or(code[..at].rfind("\npub(crate) async fn "))
+                .unwrap();
+            let end = code[at..].find("\n}\n").unwrap() + at;
+            assert!(
+                code[start..end].contains("input_log"),
+                "a send_input at byte {at} does not stamp the input record"
+            );
+        }
+        assert!(sites >= 2, "the writers moved; update this test");
+        // The queue's drain writes through the core and stamps what it sent.
+        let drain = &code[code.find("deliver_follow_ups(").unwrap() - 900
+            ..code.find("deliver_follow_ups(").unwrap()];
+        assert!(drain.contains("log.stamp("));
+    }
 }
