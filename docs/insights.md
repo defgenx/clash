@@ -51,8 +51,10 @@ Left out, so the digest is about *you*:
   turn *starts* (`Another Claude session sent a message`, `<teammate-message`,
   `<agent-message`), whether or not Claude Code labelled it `peer`/`isMeta`.
   A prompt that only quotes one stays yours. They are counted in
-  `totals.agent_messages`, by named teammate in `totals.agent_senders`, and
-  a session that opens with one takes its opener from your first prompt.
+  `totals.agent_messages`, by named teammate in `totals.agent_senders` (the
+  `teammate_id` of the `<teammate-message>` the relayed block opens with — a
+  tag quoted inside a subagent's hand-back names nobody), and a session
+  that opens with one takes its opener from your first prompt.
 
 Every string in the digest has passed `redact` — labels, examples, short
 messages (redacted before they are keyed), commands, skill names and folder
