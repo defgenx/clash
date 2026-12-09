@@ -1949,18 +1949,6 @@ button.busy:disabled { opacity: 1; }
 .wf-md.wf-structure li { margin: 3px 0; }
 
 /* Per-item Settings tab: small grouped form + fact list. */
-.wf-settings { padding: 14px 18px; display: grid; grid-template-columns: repeat(auto-fill, minmax(420px, 1fr)); align-items: start; gap: 12px; }
-.wf-settings-group { border: 1px solid var(--border); border-radius: 6px; padding: 8px 12px 10px; }
-.wf-settings-group legend { font-size: 11px; color: var(--fg-dim); padding: 0 4px; }
-.wf-settings-row { display: block; font-size: 12px; padding: 2px 0; cursor: pointer; }
-.wf-settings-facts { display: grid; grid-template-columns: auto 1fr; gap: 3px 14px; font-size: 12px; margin: 4px 0 0; }
-.wf-settings-facts dt { color: var(--fg-dim); }
-.wf-settings-facts dd { margin: 0; overflow-wrap: anywhere; }
-.wf-settings-row select, .wf-settings-row input[type="text"] {
-  margin-left: 6px;
-  min-width: 240px;
-  font-size: 12px;
-}
 .wf-settings-desc {
   width: 100%;
   margin-top: 4px;
@@ -4230,9 +4218,12 @@ body > [id^="dwf-mmd-"], body > [id^="iwf-mmd-"], body > [id^="wf-mmd-"] { posit
 .settings-result-crumb:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 #settings-pane.searching .settings-tab:not(.hidden) ~ .settings-tab:not(.hidden) { margin-top: 26px; }
 
-/* A set: a heading, its card of rows, an optional note above or below. */
+/* A set: a heading, its card of rows, an optional note above or below.
+   Every `#settings-pane` rule down to the item tab's is also a `.wf-settings`
+   one: a workflow item's Settings tab is made of the same rows. */
 .settings-set + .settings-set { margin-top: 26px; }
-#settings-pane .settings-group {
+#settings-pane .settings-group,
+.wf-settings .settings-group {
   font-size: 11px;
   font-weight: 700;
   letter-spacing: 0.07em;
@@ -4242,7 +4233,8 @@ body > [id^="dwf-mmd-"], body > [id^="iwf-mmd-"], body > [id^="wf-mmd-"] { posit
   padding: 0 2px 8px;
   margin: 0;
 }
-#settings-pane .settings-note {
+#settings-pane .settings-note,
+.wf-settings .settings-note {
   font-size: 12px;
   line-height: 1.5;
   color: var(--fg-dim);
@@ -4250,9 +4242,13 @@ body > [id^="dwf-mmd-"], body > [id^="iwf-mmd-"], body > [id^="wf-mmd-"] { posit
   overflow-wrap: anywhere;
 }
 #settings-pane .settings-card + .settings-note,
-#settings-pane .settings-card-foot + .settings-note { margin: 10px 2px 0; }
+#settings-pane .settings-card-foot + .settings-note,
+.wf-settings .settings-card + .settings-note,
+.wf-settings .settings-card-foot + .settings-note { margin: 10px 2px 0; }
 #settings-pane .settings-note code,
-#settings-pane .setting-hint code {
+#settings-pane .setting-hint code,
+.wf-settings .settings-note code,
+.wf-settings .setting-hint code {
   font-family: var(--mono, "SF Mono", Menlo, monospace);
   font-size: 0.92em;
   padding: 0 3px;
@@ -4277,7 +4273,9 @@ body > [id^="dwf-mmd-"], body > [id^="iwf-mmd-"], body > [id^="wf-mmd-"] { posit
 /* A row: label over hint on the left, its control on the right. A row that
    is not `.inline` takes a wide control (text, paths) on its own line. */
 #settings-pane .setting-row,
-#settings-pane .setting-check {
+#settings-pane .setting-check,
+.wf-settings .setting-row,
+.wf-settings .setting-check {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
   column-gap: 18px;
@@ -4292,28 +4290,42 @@ body > [id^="dwf-mmd-"], body > [id^="iwf-mmd-"], body > [id^="wf-mmd-"] { posit
   cursor: default;
   transition: background 0.12s;
 }
-#settings-pane .setting-check { cursor: pointer; }
-#settings-pane .setting-check:hover { color: var(--fg); background: color-mix(in srgb, var(--fg) 3%, transparent); }
+#settings-pane .setting-check,
+.wf-settings .setting-check { cursor: pointer; }
+#settings-pane .setting-check:hover,
+.wf-settings .setting-check:hover { color: var(--fg); background: color-mix(in srgb, var(--fg) 3%, transparent); }
 #settings-pane .settings-card > * + *,
 #settings-pane .setting-sub > * + *,
-#settings-pane .settings-card > .setting-sub { border-top: 1px solid var(--border); }
+#settings-pane .settings-card > .setting-sub,
+.wf-settings .settings-card > * + *,
+.wf-settings .setting-sub > * + *,
+.wf-settings .settings-card > .setting-sub { border-top: 1px solid var(--border); }
 #settings-pane .setting-row > *,
-#settings-pane .setting-check > * { min-width: 0; }
+#settings-pane .setting-check > *,
+.wf-settings .setting-row > *,
+.wf-settings .setting-check > * { min-width: 0; }
 .setting-label { grid-column: 1; grid-row: 1; font-weight: 500; line-height: 1.35; overflow-wrap: anywhere; }
 .setting-hint { grid-column: 1; grid-row: 2; font-size: 11.5px; line-height: 1.45; color: var(--fg-dim); overflow-wrap: anywhere; }
 .setting-hint:empty { display: none; }
 #settings-pane .setting-row > :not(.setting-label):not(.setting-hint),
-#settings-pane .setting-check > input { grid-column: 2; grid-row: 1 / span 2; justify-self: end; }
-#settings-pane .setting-row:not(.inline) > :not(.setting-label):not(.setting-hint) {
+#settings-pane .setting-check > input,
+.wf-settings .setting-row > :not(.setting-label):not(.setting-hint),
+.wf-settings .setting-check > input { grid-column: 2; grid-row: 1 / span 2; justify-self: end; }
+#settings-pane .setting-row:not(.inline) > :not(.setting-label):not(.setting-hint),
+.wf-settings .setting-row:not(.inline) > :not(.setting-label):not(.setting-hint) {
   grid-column: 1 / -1;
   grid-row: auto;
   justify-self: stretch;
   margin-top: 6px;
 }
-#settings-pane .setting-row:not(.inline) > .remote-choices { margin-top: 8px; }
+#settings-pane .setting-row:not(.inline) > .remote-choices,
+.wf-settings .setting-row:not(.inline) > .remote-choices { margin-top: 8px; }
 .setting-actions { display: flex; flex-wrap: wrap; gap: 6px; justify-content: flex-end; }
 .setting-sub { display: flex; flex-direction: column; background: color-mix(in srgb, var(--fg) 2%, transparent); }
-#settings-pane .setting-sub > .setting-row, #settings-pane .setting-sub > .setting-check { padding-left: 28px; }
+#settings-pane .setting-sub > .setting-row,
+#settings-pane .setting-sub > .setting-check,
+.wf-settings .setting-sub > .setting-row,
+.wf-settings .setting-sub > .setting-check { padding-left: 28px; }
 /* Status lines inside a card (the remote server's state). */
 .setting-status { padding: 9px 14px; font-size: 12px; line-height: 1.45; color: var(--fg-dim); overflow-wrap: anywhere; }
 .setting-status:empty { display: none; }
@@ -4354,7 +4366,11 @@ body > [id^="dwf-mmd-"], body > [id^="iwf-mmd-"], body > [id^="wf-mmd-"] { posit
 #settings-pane input[type="text"],
 #settings-pane input[type="password"],
 #settings-pane input[type="number"],
-#settings-pane select {
+#settings-pane select,
+.wf-settings input[type="text"],
+.wf-settings input[type="password"],
+.wf-settings input[type="number"],
+.wf-settings select {
   height: 30px;
   background: var(--bg-sidebar);
   border: 1px solid var(--border);
@@ -4368,15 +4384,24 @@ body > [id^="dwf-mmd-"], body > [id^="iwf-mmd-"], body > [id^="wf-mmd-"] { posit
   letter-spacing: normal;
   transition: border-color 0.12s, box-shadow 0.12s;
 }
-#settings-pane input[type="number"] { width: 84px; text-align: right; padding-right: 4px; }
+#settings-pane input[type="number"],
+.wf-settings input[type="number"] { width: 84px; text-align: right; padding-right: 4px; }
 #settings-pane input:hover:not(:disabled),
-#settings-pane select:hover:not(:disabled) { border-color: color-mix(in srgb, var(--fg-dim) 55%, var(--border)); }
+#settings-pane select:hover:not(:disabled),
+.wf-settings input:hover:not(:disabled),
+.wf-settings select:hover:not(:disabled) { border-color: color-mix(in srgb, var(--fg-dim) 55%, var(--border)); }
 #settings-pane input:focus,
-#settings-pane select:focus { border-color: var(--accent); box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 20%, transparent); }
+#settings-pane select:focus,
+.wf-settings input:focus,
+.wf-settings select:focus { border-color: var(--accent); box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 20%, transparent); }
 #settings-pane input:disabled,
-#settings-pane select:disabled { opacity: 0.5; cursor: not-allowed; }
-#settings-pane input::placeholder { color: color-mix(in srgb, var(--fg-dim) 80%, transparent); }
-#settings-pane select {
+#settings-pane select:disabled,
+.wf-settings input:disabled,
+.wf-settings select:disabled { opacity: 0.5; cursor: not-allowed; }
+#settings-pane input::placeholder,
+.wf-settings input::placeholder { color: color-mix(in srgb, var(--fg-dim) 80%, transparent); }
+#settings-pane select,
+.wf-settings select {
   appearance: none;
   -webkit-appearance: none;
   min-width: 168px;
@@ -4388,13 +4413,19 @@ body > [id^="dwf-mmd-"], body > [id^="iwf-mmd-"], body > [id^="wf-mmd-"] { posit
   background-size: 4px 4px;
   background-repeat: no-repeat;
 }
-#settings-pane .setting-row.inline select { max-width: 280px; }
-#settings-pane .input-with-btn { display: flex; gap: 6px; align-items: center; }
-#settings-pane .input-with-btn input { flex: 1; min-width: 0; }
-#settings-pane .input-with-btn .icon-btn { width: 30px; height: 30px; border-radius: var(--r-sm); background: var(--bg-sidebar); }
-#settings-pane .input-with-btn .icon-btn:hover { border-color: var(--accent); color: var(--accent); }
+#settings-pane .setting-row.inline select,
+.wf-settings .setting-row.inline select { max-width: 280px; }
+#settings-pane .input-with-btn,
+.wf-settings .input-with-btn { display: flex; gap: 6px; align-items: center; }
+#settings-pane .input-with-btn input,
+.wf-settings .input-with-btn input { flex: 1; min-width: 0; }
+#settings-pane .input-with-btn .icon-btn,
+.wf-settings .input-with-btn .icon-btn { width: 30px; height: 30px; border-radius: var(--r-sm); background: var(--bg-sidebar); }
+#settings-pane .input-with-btn .icon-btn:hover,
+.wf-settings .input-with-btn .icon-btn:hover { border-color: var(--accent); color: var(--accent); }
 /* Switches: every checkbox in the modal. */
-#settings-pane .setting-check input[type="checkbox"] {
+#settings-pane .setting-check input[type="checkbox"],
+.wf-settings .setting-check input[type="checkbox"] {
   appearance: none;
   -webkit-appearance: none;
   position: relative;
@@ -4407,7 +4438,8 @@ body > [id^="dwf-mmd-"], body > [id^="iwf-mmd-"], body > [id^="wf-mmd-"] { posit
   transition: background 0.15s;
   flex: none;
 }
-#settings-pane .setting-check input[type="checkbox"]::before {
+#settings-pane .setting-check input[type="checkbox"]::before,
+.wf-settings .setting-check input[type="checkbox"]::before {
   content: "";
   position: absolute;
   top: 2px;
@@ -4418,15 +4450,35 @@ body > [id^="dwf-mmd-"], body > [id^="iwf-mmd-"], body > [id^="wf-mmd-"] { posit
   background: var(--fg);
   transition: transform 0.15s;
 }
-#settings-pane .setting-check input[type="checkbox"]:checked { background: var(--accent); }
-#settings-pane .setting-check input[type="checkbox"]:checked::before { transform: translateX(14px); background: var(--on-accent); }
-#settings-pane .setting-check input[type="checkbox"]:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
-#settings-pane .setting-check input[type="checkbox"]:disabled { opacity: 0.45; cursor: not-allowed; }
-#settings-pane .setting-check:hover input[type="checkbox"]:not(:checked):not(:disabled) { background: color-mix(in srgb, var(--fg-dim) 45%, var(--border)); }
+#settings-pane .setting-check input[type="checkbox"]:checked,
+.wf-settings .setting-check input[type="checkbox"]:checked { background: var(--accent); }
+#settings-pane .setting-check input[type="checkbox"]:checked::before,
+.wf-settings .setting-check input[type="checkbox"]:checked::before { transform: translateX(14px); background: var(--on-accent); }
+#settings-pane .setting-check input[type="checkbox"]:focus-visible,
+.wf-settings .setting-check input[type="checkbox"]:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+#settings-pane .setting-check input[type="checkbox"]:disabled,
+.wf-settings .setting-check input[type="checkbox"]:disabled { opacity: 0.45; cursor: not-allowed; }
+#settings-pane .setting-check:hover input[type="checkbox"]:not(:checked):not(:disabled),
+.wf-settings .setting-check:hover input[type="checkbox"]:not(:checked):not(:disabled) { background: color-mix(in srgb, var(--fg-dim) 45%, var(--border)); }
 #settings-pane .setting-row.setting-inactive,
-#settings-pane .setting-check.setting-inactive { opacity: 0.5; }
+#settings-pane .setting-check.setting-inactive,
+.wf-settings .setting-row.setting-inactive,
+.wf-settings .setting-check.setting-inactive { opacity: 0.5; }
 /* Dimmed, still editable: the ngrok fields can be set up before the tunnel is on. */
-#settings-pane .setting-sub.setting-inactive > * { opacity: 0.5; }
+#settings-pane .setting-sub.setting-inactive > *,
+.wf-settings .setting-sub.setting-inactive > * { opacity: 0.5; }
+
+/* A workflow item's Settings tab: the same rows, in a grid of sets. */
+.wf-settings { padding: 16px 18px 24px; display: grid; grid-template-columns: repeat(auto-fill, minmax(440px, 1fr)); align-items: start; gap: 20px 18px; overflow-y: auto; }
+.wf-settings .settings-set + .settings-set { margin-top: 0; }
+.wf-settings-head { grid-column: 1 / -1; }
+.wf-settings-head-title { font-size: 15px; font-weight: 650; }
+.wf-settings-summary { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 4px 0 0; font-size: 12px; line-height: 1.5; color: var(--fg-dim); }
+.wf-settings .setting-hint > .wf-override { margin: 6px 0 0; }
+.wf-settings .setting-row.overridden { box-shadow: inset 3px 0 0 var(--accent); }
+.wf-settings-facts { display: grid; grid-template-columns: auto 1fr; gap: 4px 16px; font-size: 12px; margin: 0; padding: 11px 14px; }
+.wf-settings-facts dt { color: var(--fg-dim); }
+.wf-settings-facts dd { margin: 0; overflow-wrap: anywhere; font-family: var(--mono, "SF Mono", Menlo, monospace); font-size: 11.5px; }
 
 /* Search: every match marked, every row tagged with its config key. */
 .setting-key {
@@ -8414,5 +8466,4 @@ button.team-swatch.on { box-shadow: 0 0 0 2px var(--team-c); }
 /* An item setting that overrides a global one. */
 .wf-override { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 0 0 6px; font-size: 11.5px; color: var(--fg-dim); }
 .wf-override-badge { padding: 0 7px; border-radius: 999px; font-weight: 600; color: var(--accent); background: color-mix(in srgb, var(--accent) 15%, transparent); }
-.wf-settings-row.overridden input, .wf-settings-row.overridden select { border-color: var(--accent); }
 .settings-tab[data-tab="connections"] > .settings-note { margin-top: 14px; }

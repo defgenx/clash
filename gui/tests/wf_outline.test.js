@@ -94,3 +94,18 @@ test("the setting offers every view and the script loads before app.js", () => {
   vm.runInNewContext(fs.readFileSync(path.join(__dirname, "..", "dist", "wf-outline.js"), "utf8"), sandbox);
   assert.equal(typeof sandbox.WfOutline.wfOutline, "function");
 });
+
+test("an item's overrides are named by their Settings rows, and counted on the entry", () => {
+  assert.deepEqual(O.itemOverrides({}), []);
+  assert.deepEqual(O.itemOverrides(null), []);
+  // Defaults in disguise are not overrides.
+  assert.deepEqual(O.itemOverrides({ agentSetting: " ", interactionDefault: "ask", prStacking: "", bareSessionNames: false }), []);
+  assert.deepEqual(
+    O.itemOverrides({ agentSetting: "omp", interactionDefault: "autonomous", team: "t", bareSessionNames: true, prSkill: "none", prStacking: "on", base: "release", workInPlace: true }),
+    ["Agent", "How rounds run", "Implement rounds", "Session names", "PR skill", "PR stacking", "Diff base", "Works in the repository"]
+  );
+  // The label's count becomes the outline entry's badge.
+  const o = O.wfOutline([["plan", "Plan"], ["settings", "⚙ Settings (2)"]], "");
+  assert.equal(o.settings.badge, 2);
+  assert.equal(o.settings.text, "Settings");
+});

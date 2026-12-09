@@ -15414,7 +15414,13 @@ async function buildWorkflowView(el, project, slug) {
       })(),
     ],
     // Per-item configuration — right-aligned, meta rather than content.
-    ["settings", "⚙ Settings"],
+    [
+      "settings",
+      (() => {
+        const n = WfOutline.itemOverrides(item.meta).length;
+        return `⚙ Settings${n ? ` (${n})` : ""}`;
+      })(),
+    ],
   ];
   const selectSubView = (id) => {
     ts.subView = id;
@@ -15699,9 +15705,10 @@ function wfRenderOutline(subViews, active, onPick) {
     for (const it of g.items) nav.appendChild(entry(it));
   }
   if (settings) {
-    const sp = document.createElement("div");
-    sp.className = "spacer";
-    nav.appendChild(sp);
+    const label = document.createElement("div");
+    label.className = "wf-outline-group";
+    label.textContent = "Item";
+    nav.appendChild(label);
     nav.appendChild(entry({ ...settings, text: "⚙ Settings" }));
   }
   return nav;
@@ -23036,21 +23043,67 @@ async function renderWfSubView(body, root, item, ts) {
       }
     };
 
-    const intent = document.createElement("fieldset");
-    intent.className = "wf-settings-group";
-    const ilg = document.createElement("legend");
-    ilg.textContent = "Intent";
-    intent.appendChild(ilg);
-    const titleRow = document.createElement("label");
-    titleRow.className = "wf-settings-row";
-    titleRow.appendChild(document.createTextNode("Title "));
-    const titleInput = document.createElement("input");
-    titleInput.type = "text";
-    titleInput.className = "wf-settings-title";
-    titleInput.spellcheck = false;
-    titleInput.value = committed.title;
-    titleInput.title =
-      "The item's name — on its card, tab, header and the agent sessions launched from now on. The item's folder keeps the slug it was created with.";
+    // The Settings modal's own rows: a label over its explanation, the control
+    // beside it (or under it, for a wide one).
+    const setGroup = (title, note) => {
+      const set = keeperEl("div", "settings-set");
+      set.appendChild(keeperEl("div", "settings-group", title));
+      if (note) set.appendChild(keeperEl("p", "settings-note", note));
+      const card = keeperEl("div", "settings-card");
+      set.appendChild(card);
+      wrap.appendChild(set);
+      return card;
+    };
+    const setRow = (label, hint, control, { wide = false, check = false } = {}) => {
+      const row = document.createElement("label");
+      row.className = check ? "setting-check" : `setting-row${wide ? "" : " inline"}`;
+      // The hint is a cell: an override note goes under its text.
+      const cell = keeperEl("span", "setting-hint");
+      cell.appendChild(keeperEl("span", "", hint));
+      row.append(keeperEl("span", "setting-label", label), cell, control);
+      return row;
+    };
+    const pick = (choices, value) => {
+      const sel = document.createElement("select");
+      for (const [v, l] of choices) sel.appendChild(new Option(l, v));
+      sel.value = value;
+      return sel;
+    };
+    const textField = (value, placeholder) => {
+      const input = document.createElement("input");
+      input.type = "text";
+      input.spellcheck = false;
+      input.autocomplete = "off";
+      input.placeholder = placeholder;
+      input.value = value;
+      return input;
+    };
+    const AGENT_NAMES = { ask: "ask at every step", claude: "Claude Code", omp: "OMP", hermes: "Hermes" };
+
+    // What this item changes, said first: the page is mostly defaults.
+    const head = keeperEl("div", "wf-settings-head");
+    head.appendChild(keeperEl("div", "wf-settings-head-title", "This item's settings"));
+    const summary = keeperEl("p", "wf-settings-summary");
+    head.appendChild(summary);
+    wrap.appendChild(head);
+    const paintSummary = () => {
+      const changed = WfOutline.itemOverrides(committed);
+      summary.replaceChildren(
+        keeperEl(
+          "span",
+          "",
+          changed.length
+            ? "Set for this item only:"
+            : "Nothing is set for this item only: it follows clash's settings. A change here applies to the rounds launched from now on."
+        ),
+        ...changed.map((label) => keeperEl("span", "wf-override-badge", label))
+      );
+    };
+    const saved = (patch, revert) => save(patch, revert).then(paintSummary);
+
+    const about = setGroup("About this item");
+    const titleInput = textField(committed.title, "A name for this work");
+    titleInput.classList.add("wf-settings-title");
     titleInput.onchange = () => {
       if (!titleInput.value.trim()) {
         titleInput.value = committed.title;
@@ -23067,178 +23120,75 @@ async function renderWfSubView(body, root, item, ts) {
         }
       });
     };
-    titleRow.appendChild(titleInput);
-    intent.appendChild(titleRow);
+    about.appendChild(
+      setRow("Title", "Shown on its card, tab and header, and on the sessions launched from now on. Its folder keeps the name it was created with.", titleInput, { wide: true })
+    );
     const desc = document.createElement("textarea");
     desc.className = "wf-settings-desc";
     desc.rows = 4;
     desc.spellcheck = false;
-    desc.placeholder = "What is being built and why — the planning agent reads this first.";
-    desc.value = item.meta.description || "";
-    desc.title =
-      "The item's free-form intent, in your words. The planning agent reads it before its requirements discussion; refine it any time before launching a plan round.";
-    desc.onchange = () =>
-      save({ description: desc.value.trim() }, () => (desc.value = committed.description));
-    intent.appendChild(desc);
-    wrap.appendChild(intent);
+    desc.placeholder = "What is being built and why.";
+    desc.value = committed.description;
+    desc.onchange = () => save({ description: desc.value.trim() }, () => (desc.value = committed.description));
+    about.appendChild(
+      setRow("What it is for", "In your words. The planning agent reads this first; refine it any time before a plan round.", desc, { wide: true })
+    );
 
-    const sessions = document.createElement("fieldset");
-    sessions.className = "wf-settings-group";
-    const lg = document.createElement("legend");
-    lg.textContent = "Sessions";
-    sessions.appendChild(lg);
-    const row = document.createElement("label");
-    row.className = "wf-settings-row";
-    const cb = document.createElement("input");
-    cb.type = "checkbox";
-    cb.checked = !item.meta.bareSessionNames;
-    cb.onchange = () =>
-      save({ bareSessionNames: !cb.checked }, () => (cb.checked = !committed.bareSessionNames));
-    row.appendChild(cb);
-    row.appendChild(document.createTextNode(" Prefix agent sessions with the item title"));
-    sessions.appendChild(row);
-    const hint = document.createElement("p");
-    hint.className = "hint";
-    hint.textContent = `On: “${wfSessionName({ ...item, meta: { ...item.meta, bareSessionNames: false } }, "implement")}” · Off: “implement”. Applies to sessions launched from now on.`;
-    sessions.appendChild(hint);
-    wrap.appendChild(sessions);
-
-    const agents = document.createElement("fieldset");
-    agents.className = "wf-settings-group";
-    const alg = document.createElement("legend");
-    alg.textContent = "Agents";
-    agents.appendChild(alg);
-
-    const agentRow = document.createElement("label");
-    agentRow.className = "wf-settings-row";
-    agentRow.appendChild(document.createTextNode("Agent CLI "));
-    const agentSel = document.createElement("select");
-    for (const [v, l] of [
-      ["", "inherit global setting"],
-      ["ask", "ask at every step"],
-      ["claude", "Claude Code"],
-      ["omp", "OMP"],
-      ["hermes", "Hermes"],
-    ]) {
-      const o = document.createElement("option");
-      o.value = v;
-      o.textContent = l;
-      agentSel.appendChild(o);
-    }
-    agentSel.value = committed.agentSetting;
+    const agents = setGroup("Agents");
+    const agentDefault = $("set-wf-agent").value || "claude";
+    const agentSel = pick(
+      [
+        ["", `Follow the default (${AGENT_NAMES[agentDefault] || agentDefault})`],
+        ["ask", "Ask at every step"],
+        ["claude", "Claude Code"],
+        ["omp", "OMP"],
+        ["hermes", "Hermes"],
+      ],
+      committed.agentSetting
+    );
+    const agentRow = setRow("Agent", "The agent CLI this item's sessions run on. Asking pre-selects the one used last.", agentSel);
+    const agentNote = wfOverrideNote(agentRow, {
+      value: () => agentSel.value,
+      fallback: AGENT_NAMES[agentDefault] || agentDefault,
+      from: "Workflows",
+      open: "workflows.agent",
+      reset: () => {
+        agentSel.value = "";
+        agentSel.onchange();
+      },
+    });
     agentSel.onchange = () =>
-      save({ agentSetting: agentSel.value }, () => (agentSel.value = committed.agentSetting));
-    agentSel.title =
-      "Which agent CLI this item's sessions run on — per-item override of Settings › Workflows › Workflow agent. 'ask' asks at every start, pre-selecting the agent last used.";
-    agentRow.appendChild(agentSel);
+      saved({ agentSetting: agentSel.value }, () => (agentSel.value = committed.agentSetting)).then(agentNote.paint);
+    agentRow.querySelector(".setting-hint").appendChild(agentNote.el);
     agents.appendChild(agentRow);
 
-    const modeRow = document.createElement("label");
-    modeRow.className = "wf-settings-row";
-    modeRow.appendChild(document.createTextNode("Rounds run "));
-    const modeSel = document.createElement("select");
-    for (const [v, l] of [
-      ["", "ask me when they start (default)"],
-      ["interactive", "interactive"],
-      ["autonomous", "autonomous"],
-    ]) {
-      const o = document.createElement("option");
-      o.value = v;
-      o.textContent = l;
-      modeSel.appendChild(o);
-    }
-    modeSel.value = ["interactive", "autonomous"].includes(item.meta.interactionDefault)
-      ? item.meta.interactionDefault
-      : "";
+    const modeSel = pick(
+      [
+        ["", "Ask me when a round starts"],
+        ["interactive", "Interactive"],
+        ["autonomous", "Autonomous"],
+      ],
+      committed.interactionDefault
+    );
     modeSel.onchange = () =>
-      save({ interactionDefault: modeSel.value }, () => (modeSel.value = committed.interactionDefault));
-    modeSel.title =
-      "How this item's agent rounds run unless chosen at launch: the review composer pre-selects it, and one-click launches (revise, explain, answer PR comments) apply it directly.";
-    modeRow.appendChild(modeSel);
-    agents.appendChild(modeRow);
+      saved({ interactionDefault: modeSel.value }, () => (modeSel.value = committed.interactionDefault));
+    agents.appendChild(
+      setRow("How rounds run", "With you in the session, or on their own. The review composer starts on this, and one-click rounds use it as is.", modeSel)
+    );
 
-    const prRow = document.createElement("label");
-    prRow.className = "wf-settings-row";
-    prRow.appendChild(document.createTextNode("PR skill "));
-    const prInput = document.createElement("input");
-    prInput.type = "text";
-    prInput.spellcheck = false;
-    const prDefault = $("set-wf-pr-skill").value.trim();
-    prInput.placeholder = prDefault || "none";
-    prInput.value = item.meta.prSkill || "";
-    prInput.title =
-      "The skill this item's agents open pull requests with. Empty follows Settings › Connections › GitHub; “none” uses plain gh for this item.";
-    const prNote = wfOverrideNote(prRow, {
-      value: () => prInput.value,
-      fallback: prDefault,
-      from: "Connections",
-      open: "workflows.pr_skill",
-      reset: () => {
-        prInput.value = "";
-        prInput.onchange();
-      },
-    });
-    prInput.onchange = () =>
-      save({ prSkill: prInput.value.trim() }, () => (prInput.value = committed.prSkill)).then(prNote.paint);
-    prRow.appendChild(prInput);
-    agents.append(prRow, prNote.el);
-
-
-    const stackRow = document.createElement("label");
-    stackRow.className = "wf-settings-row";
-    stackRow.appendChild(document.createTextNode("PR stacking "));
-    const stackSel = document.createElement("select");
-    for (const [v, l] of [
-      ["", "follow the default"],
-      ["on", "on — order the PRs into a stack"],
-      ["off", "off"],
-    ]) {
-      const o = document.createElement("option");
-      o.value = v;
-      o.textContent = l;
-      stackSel.appendChild(o);
-    }
-    stackSel.value = committed.prStacking;
-    const stackNote = wfOverrideNote(stackRow, {
-      value: () => stackSel.value,
-      fallback: $("set-wf-pr-stacking").value === "on" ? "on" : "off",
-      from: "Workflows",
-      open: "workflows.pr_stacking",
-      reset: () => {
-        stackSel.value = "";
-        stackSel.onchange();
-      },
-    });
-    stackSel.onchange = () =>
-      save({ prStacking: stackSel.value }, () => (stackSel.value = committed.prStacking)).then(stackNote.paint);
-    stackSel.title =
-      "For this item only; empty follows Settings › Workflows › PR stacking. On GitHub, PRs whose base branch is another's head are ordered base → tip: chips show the layer, PR actions default to the whole stack and reviews read each layer against its parent.";
-    stackRow.appendChild(stackSel);
-    agents.append(stackRow, stackNote.el);
-    if (item.prStacking) {
-      const stackHint = document.createElement("p");
-      stackHint.className = "hint";
-      stackHint.textContent = item.prStack
-        ? `Stack: ${itemPrs(item.meta, item.prStack, item.prNames)
-            .filter((p) => p.stack)
-            .map((p) => prChipLabel(p))
-            .join(" → ")}`
-        : item.prStackIssue
-          ? `Stack unclear: ${item.prStackIssue}.`
-          : "No stack: none of this item's PRs builds on another (branches are read on each PR refresh).";
-      agents.appendChild(stackHint);
-    }
     // Implement rounds as a team (docs/teams.md → With the rest of clash).
     if (teamsOn() || committed.team) {
-      const teamRow = document.createElement("label");
-      teamRow.className = "wf-settings-row";
-      teamRow.appendChild(document.createTextNode("Implement rounds "));
-      const teamSel = document.createElement("select");
-      for (const c of teamWorkflowChoices(teamPresetList().map((r) => r.preset), committed.team))
-        teamSel.appendChild(new Option(c.label, c.value));
-      teamSel.value = committed.team;
-      teamSel.title = "Run this item's implement rounds as a Claude Code agent team: the round's agent is the lead, and the roles split the worktree by the files each owns.";
-      teamRow.appendChild(teamSel);
+      const teamSel = pick(
+        teamWorkflowChoices(teamPresetList().map((r) => r.preset), committed.team).map((c) => [c.value, c.label]),
+        committed.team
+      );
+      const teamRow = setRow(
+        "Implement rounds",
+        teamsOn()
+          ? "As one agent, or as a Claude Code agent team led by the round's agent. A team costs several times a solo round; plan and explain rounds always run solo."
+          : "Agent teams are off (Settings › Claude Code), so rounds run solo whatever this says.",
+        teamSel
+      );
       agents.appendChild(teamRow);
       // The preset the item names was deleted (`item.teamMissing`; before the
       // backend says, the loaded preset list): say so, and offer the way out.
@@ -23264,108 +23214,137 @@ async function renderWfSubView(body, root, item, ts) {
         teamSel.value = committed.team;
         if (committed.team !== item.meta.team) gone.classList.add("hidden");
       };
-      teamSel.onchange = () => save({ team: teamSel.value }, () => (teamSel.value = committed.team)).then(settle);
-      solo.onclick = () => busyButton(solo, () => save({ team: "" }).then(settle));
-      const teamHint = document.createElement("p");
-      teamHint.className = "hint";
-      teamHint.textContent = teamsOn()
-        ? "Claude Code only. A relaunched round continues without its teammates, and a team round costs several times a solo one. Plan and explain rounds run solo; a code review picks its own team when you launch it."
-        : "Agent teams are off (Settings › Claude Code), so rounds run solo whatever this says.";
-      agents.appendChild(teamHint);
+      teamSel.onchange = () => saved({ team: teamSel.value }, () => (teamSel.value = committed.team)).then(settle);
+      solo.onclick = () => busyButton(solo, () => saved({ team: "" }).then(settle));
     }
-    wrap.appendChild(agents);
 
-    // Where the agents work. Once a worktree exists it is the item's checkout,
-    // so the choice is only offered before that (the backend refuses it too).
-    const workspace = document.createElement("fieldset");
-    workspace.className = "wf-settings-group";
-    const wlg = document.createElement("legend");
-    wlg.textContent = "Workspace";
-    workspace.appendChild(wlg);
-    const wsRow = document.createElement("label");
-    wsRow.className = "wf-settings-row";
-    const wsCb = document.createElement("input");
-    wsCb.type = "checkbox";
-    wsCb.checked = committed.workInPlace;
-    const hasWorktree = !!(item.meta.worktree || "").trim();
-    wsCb.disabled = hasWorktree;
-    wsCb.onchange = () =>
-      save({ workInPlace: wsCb.checked }, () => (wsCb.checked = committed.workInPlace));
-    wsRow.appendChild(wsCb);
-    wsRow.appendChild(document.createTextNode(" Work in the repository itself — never create a worktree"));
-    workspace.appendChild(wsRow);
-    const wsHint = document.createElement("p");
-    wsHint.className = "hint";
-    wsHint.textContent = hasWorktree
-      ? `This item works in its worktree: ${item.meta.worktree}`
-      : "Off: planning reads the repository in place, and the first round that writes code creates a worktree and branch. A directory that is not a git repository is always used in place.";
-    workspace.appendChild(wsHint);
-    wrap.appendChild(workspace);
+    const cb = document.createElement("input");
+    cb.type = "checkbox";
+    cb.checked = !committed.bareSessionNames;
+    cb.onchange = () => saved({ bareSessionNames: !cb.checked }, () => (cb.checked = !committed.bareSessionNames));
+    agents.appendChild(
+      setRow(
+        "Name sessions after the item",
+        `On: “${wfSessionName({ ...item, meta: { ...item.meta, bareSessionNames: false } }, "implement")}”. Off: “implement”. For sessions launched from now on.`,
+        cb,
+        { check: true }
+      )
+    );
 
-    const diffGroup = document.createElement("fieldset");
-    diffGroup.className = "wf-settings-group";
-    const dlg = document.createElement("legend");
-    dlg.textContent = "Diff";
-    diffGroup.appendChild(dlg);
-    const baseRow = document.createElement("label");
-    baseRow.className = "wf-settings-row";
-    baseRow.appendChild(document.createTextNode("Diff base "));
-    const baseInput = document.createElement("input");
-    baseInput.type = "text";
-    baseInput.spellcheck = false;
-    baseInput.placeholder = "origin default branch";
-    baseInput.value = committed.base;
-    baseInput.title =
-      "The branch on origin the item's diff is taken against (from the merge-base). Empty uses the origin default branch; set it when the work targets another branch, e.g. a release branch.";
+    const prs = setGroup("Pull requests");
+    const prDefault = $("set-wf-pr-skill").value.trim();
+    const prInput = textField(committed.prSkill, prDefault || "none");
+    const prRow = setRow("PR skill", "The skill this item's agents open pull requests with. “none” uses plain gh.", prInput, { wide: true });
+    const prNote = wfOverrideNote(prRow, {
+      value: () => prInput.value,
+      fallback: prDefault,
+      from: "Connections",
+      open: "workflows.pr_skill",
+      reset: () => {
+        prInput.value = "";
+        prInput.onchange();
+      },
+    });
+    prInput.onchange = () =>
+      saved({ prSkill: prInput.value.trim() }, () => (prInput.value = committed.prSkill)).then(prNote.paint);
+    prRow.querySelector(".setting-hint").appendChild(prNote.el);
+    prs.appendChild(prRow);
+
+    const stackDefault = $("set-wf-pr-stacking").value === "on" ? "on" : "off";
+    const stackSel = pick(
+      [
+        ["", `Follow the default (${stackDefault})`],
+        ["on", "On: order the PRs into a stack"],
+        ["off", "Off"],
+      ],
+      committed.prStacking
+    );
+    const stackRow = setRow(
+      "PR stacking",
+      "GitHub only. PRs that build on each other are ordered base to tip: chips show the layer, PR actions take the whole stack, and reviews read each layer against the one below.",
+      stackSel
+    );
+    const stackNote = wfOverrideNote(stackRow, {
+      value: () => stackSel.value,
+      fallback: stackDefault,
+      from: "Workflows",
+      open: "workflows.pr_stacking",
+      reset: () => {
+        stackSel.value = "";
+        stackSel.onchange();
+      },
+    });
+    stackSel.onchange = () =>
+      saved({ prStacking: stackSel.value }, () => (stackSel.value = committed.prStacking)).then(stackNote.paint);
+    stackRow.querySelector(".setting-hint").appendChild(stackNote.el);
+    prs.appendChild(stackRow);
+    if (item.prStacking) {
+      prs.appendChild(
+        keeperEl(
+          "div",
+          "setting-status",
+          item.prStack
+            ? `Stack: ${itemPrs(item.meta, item.prStack, item.prNames)
+                .filter((p) => p.stack)
+                .map((p) => prChipLabel(p))
+                .join(" → ")}`
+            : item.prStackIssue
+              ? `Stack unclear: ${item.prStackIssue}.`
+              : "No stack: none of this item's PRs builds on another (branches are read on each PR refresh)."
+        )
+      );
+    }
+
+    const baseInput = textField(committed.base, "origin's default branch");
     baseInput.onchange = () =>
-      save({ base: baseInput.value.trim() }, () => (baseInput.value = committed.base)).then(
+      saved({ base: baseInput.value.trim() }, () => (baseInput.value = committed.base)).then(
         () => (baseInput.value = committed.base)
       );
-    baseRow.appendChild(baseInput);
-    diffGroup.appendChild(baseRow);
-    wrap.appendChild(diffGroup);
+    prs.appendChild(
+      setRow("Diff base", "The branch on origin this item's diff is taken against. Set it when the work targets another branch, like a release branch.", baseInput, { wide: true })
+    );
 
-    const sharing = document.createElement("fieldset");
-    sharing.className = "wf-settings-group";
-    const slg = document.createElement("legend");
-    slg.textContent = "Sharing";
-    sharing.appendChild(slg);
-    const jiraRow = document.createElement("label");
-    jiraRow.className = "wf-settings-row";
-    jiraRow.appendChild(document.createTextNode("Ticket "));
-    const jiraInput = document.createElement("input");
-    jiraInput.type = "text";
-    jiraInput.spellcheck = false;
-    jiraInput.placeholder =
-      detectTicketKey(item.meta.title, item.meta.branch, item.slug) || "PROJ-123";
-    jiraInput.value = item.meta.ticket || "";
-    jiraInput.title =
-      "The ticket ↗ Share posts to. Remembered after a successful post; empty looks for a key in the title and the branch.";
+    const sharing = setGroup("Sharing");
+    const detected = detectTicketKey(item.meta.title, item.meta.branch, item.slug) || "";
+    const jiraInput = textField(committed.ticket, detected || "PROJ-123");
     // Which tracker the key goes to is decided once, in Connections: the
     // item names a key, never a tracker, a token or who posts.
     const route = keeperEl("div", "wf-override");
     const paintRoute = () => {
-      route.replaceChildren(keeperEl("span", "", ticketRouteNote(jiraInput.value, jiraInput.placeholder === "PROJ-123" ? "" : jiraInput.placeholder, connShare || {})));
-      const key = jiraInput.value.trim() || (jiraInput.placeholder === "PROJ-123" ? "" : jiraInput.placeholder);
+      route.replaceChildren(keeperEl("span", "", ticketRouteNote(jiraInput.value, detected, connShare || {})));
       const open = keeperEl("button", "act-btn", "Trackers…");
       open.type = "button";
       open.title = "Sites, key prefixes and who posts: Settings › Connections › Tickets";
-      open.onclick = () => openConnection(ticketTracker(key, connShare || {}) || "jira");
+      open.onclick = () => openConnection(ticketTracker(jiraInput.value.trim() || detected, connShare || {}) || "jira");
       route.appendChild(open);
     };
     paintRoute();
     jiraInput.oninput = paintRoute;
     jiraInput.onchange = () =>
       save({ ticket: jiraInput.value.trim() }, () => (jiraInput.value = committed.ticket)).then(paintRoute);
-    jiraRow.appendChild(jiraInput);
-    sharing.append(jiraRow, route);
-    wrap.appendChild(sharing);
+    const ticketRow = setRow("Ticket", "Where ↗ Share posts. Remembered after a post; empty looks for a key in the title and the branch.", jiraInput, { wide: true });
+    ticketRow.querySelector(".setting-hint").appendChild(route);
+    sharing.appendChild(ticketRow);
 
-    const facts = document.createElement("fieldset");
-    facts.className = "wf-settings-group";
-    const flg = document.createElement("legend");
-    flg.textContent = "Item";
-    facts.appendChild(flg);
+    // Where the agents work. Once a worktree exists it is the item's checkout,
+    // so the choice is only offered before that (the backend refuses it too).
+    const workspace = setGroup("Workspace");
+    const hasWorktree = !!(item.meta.worktree || "").trim();
+    const wsCb = document.createElement("input");
+    wsCb.type = "checkbox";
+    wsCb.checked = committed.workInPlace;
+    wsCb.disabled = hasWorktree;
+    wsCb.onchange = () => saved({ workInPlace: wsCb.checked }, () => (wsCb.checked = committed.workInPlace));
+    workspace.appendChild(
+      setRow(
+        "Work in the repository itself",
+        hasWorktree
+          ? "This item already works in its worktree, so this can no longer change."
+          : "Never create a worktree. Off: planning reads the repository in place, and the first round that writes code creates a worktree and a branch.",
+        wsCb,
+        { check: true }
+      )
+    );
     const dl = document.createElement("dl");
     dl.className = "wf-settings-facts";
     const fact = (label, value) => {
@@ -23381,9 +23360,9 @@ async function renderWfSubView(body, root, item, ts) {
     fact("Branch", item.meta.branch);
     fact("Worktree", item.meta.worktree);
     fact("Created", item.meta.createdAt ? new Date(item.meta.createdAt).toLocaleString() : "");
-    facts.appendChild(dl);
-    wrap.appendChild(facts);
+    workspace.appendChild(dl);
 
+    paintSummary();
     body.appendChild(wrap);
     return;
   }

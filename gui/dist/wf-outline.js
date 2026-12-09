@@ -18,7 +18,7 @@
   }
 
   /// The outline's groups: what is being built, what was said about it, what
-  /// explains it, and how it got here. Settings stand apart, at the bottom.
+  /// explains it, and how it got here. Settings stand apart, as the last entry.
   const OUTLINE_GROUPS = [
     { id: "build", label: "Build", ids: ["waves", "plan", "diff", "prs"] },
     { id: "feedback", label: "Feedback", ids: ["review", "agentReview", "decisions", "handoff"] },
@@ -79,6 +79,25 @@
     return { groups: groups.filter((g) => g.items.length), settings };
   }
 
+  /// What an item sets for itself instead of following clash's settings, as
+  /// the labels of its ⚙ Settings rows (`meta`, or the tab's committed values).
+  function itemOverrides(meta) {
+    const m = meta || {};
+    const set = (v) => !!String(v || "").trim();
+    return [
+      [set(m.agentSetting), "Agent"],
+      [["interactive", "autonomous"].includes(m.interactionDefault), "How rounds run"],
+      [set(m.team), "Implement rounds"],
+      [!!m.bareSessionNames, "Session names"],
+      [set(m.prSkill), "PR skill"],
+      [set(m.prStacking), "PR stacking"],
+      [set(m.base), "Diff base"],
+      [!!m.workInPlace, "Works in the repository"],
+    ]
+      .filter(([on]) => on)
+      .map(([, label]) => label);
+  }
+
   /// The item zone's buttons as a "More" menu: label and danger flag per
   /// button, in order. Pure over `{ text, danger }` records.
   function moreMenuItems(buttons) {
@@ -95,6 +114,7 @@
     OUTLINE_GROUPS,
     outlineEntry,
     wfOutline,
+    itemOverrides,
     moreMenuItems,
   };
   if (typeof module === "object" && module.exports) module.exports = api;
