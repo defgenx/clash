@@ -791,7 +791,7 @@ pub fn watch_query(query: &str) -> (Option<String>, u64) {
 }
 
 /// One option of a numbered prompt on screen.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, serde::Deserialize)]
 pub struct PromptChoice {
     /// The key that picks it (`"1"`…`"9"`).
     pub key: String,
@@ -799,7 +799,7 @@ pub struct PromptChoice {
 }
 
 /// A numbered prompt found on screen (a permission dialog, a question).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Default)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, serde::Deserialize, Default)]
 pub struct ScreenPrompt {
     /// The line just above the options, when it reads like the question.
     pub question: Option<String>,

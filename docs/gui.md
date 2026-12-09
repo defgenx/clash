@@ -540,23 +540,38 @@ inside the text cannot end the paste.
 
   | The session | `auto` | `now` |
   |---|---|---|
-  | at its prompt (`Waiting`) | pasted now, behind anything already queued | pasted now |
-  | working (`Starting`, `Running`, `Thinking`) | queued, delivered by the prompt queue's drain | Claude Code, while `Running` or `Thinking`: pasted; otherwise refused `busy:` |
+  | at its prompt (`Waiting`) for two samples in a row, nothing queued | pasted now | pasted now |
+  | at its prompt for one sample, or with follow-ups already queued | queued behind them | pasted now |
+  | working (`Starting`, `Running`, `Thinking`) | queued, delivered by the prompt queue's drain | while `Running` or `Thinking`, pasted as the agent's console takes it (below); where it takes none, refused `busy:` |
   | a numbered question on screen (`Prompting`) | refused `prompting:` | refused `prompting:` |
   | stashed (not running) | started in the daemon (`start_in_daemon`), then queued | the same |
   | a process outside clash (wild, external) | refused `foreign:` | refused `foreign:` |
 
-  A refusal's text leads with a machine prefix: `empty:`, `too-long:` (above
-  64 KB), `prompting:`, `busy:` or `foreign:`. A queued message is an ordinary
+  The list is a poll old, so a paste (and an interjection) is preceded by a
+  screen read made just before the write: a numbered question on screen
+  refuses it `prompting:` whatever the list said. The send holds the control
+  connection from reading the queue to writing, and the refresh's delivery
+  takes it too, so a message never overtakes an older queued one. A refusal's
+  text leads with a machine prefix: `empty:`, `too-long:` (above 64 KB),
+  `prompting:`, `busy:`, `foreign:` or `queue-full:` (20 follow-ups already
+  wait; checked before a stashed session is started). A queued message is an ordinary
   queued follow-up (`list_queued_prompts` / `cancel_queued_prompt`), so it
   keeps the queue's rules: two consecutive `Waiting` samples, never over a
   question, and it is lost, not retried, if its write fails.
 - **`conversation_screen(sessionId)`** reads the numbered question on the
   screen (`screen_prompt`) once, with the screen's fingerprint. The frontend
-  polls it about once a second while the session is prompting.
-- **`conversation_key(sessionId, key)`** presses one named key from the phone's
-  list (`key_bytes`): `1`–`9` answer a question, `esc` interrupts, `shift-tab`
-  cycles Claude Code's mode. Nothing else can be sent as a key.
+  polls it about once a second while the session is prompting. Refused
+  `foreign:` or `stopped:` for a session with no PTY of this clash's.
+- **`conversation_key(sessionId, key, shown)`** presses one named key from the
+  phone's list (`key_bytes`): `1`–`9` answer a question, `esc` interrupts,
+  `shift-tab` cycles Claude Code's mode. Nothing else can be sent as a key.
+  `shown` is the question the card displayed (the `prompt` of
+  `conversation_screen`, or `null`). The pure `key_plan` checks it against the
+  screen read just before the write: a digit goes only while that same
+  question is still on screen (`question-changed:`), and any key but the
+  agent's stop key waits for no question (`prompting:`), because a mode cycle
+  on Claude Code's edit dialog means "allow all edits". Also `foreign:` and
+  `stopped:`.
 - **`conversation_commands(sessionId)`** lists the slash commands the session's
   agent understands, as `{ name, description, source }` (`builtin`, `skill`,
   `plugin` or `command`): the agent's built-ins (from its console, below),
@@ -581,7 +596,7 @@ capabilities all ask it, so a capability one CLI lacks is the trait's default:
 
 | | Claude Code | OMP | Hermes |
 |---|---|---|---|
-| Input while working (`interject`) | yes | no | no |
+| Input while working (`interject`) | yes, typed as is | no | yes, as `/steer <text>` (injected after the next tool call) |
 | Stop key (`stopKey`) | `esc` | `esc` | `ctrl-c` |
 | Mode key | `shift-tab` (mode) | `shift-tab` (thinking level) | none |
 | Custom command files, plugins | yes | no | no |

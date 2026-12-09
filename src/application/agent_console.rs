@@ -1,6 +1,6 @@
 //! What differs between the agent CLIs a clash session can run, as one
-//! interface: its slash-command built-ins, whether it takes typed input while
-//! it works, the named keys that interrupt it or cycle its mode, and where its
+//! interface: its slash-command built-ins, how it takes input while it works,
+//! the named keys that interrupt it or cycle its mode, and where its
 //! custom commands live. The send decision (`conversation_input`), the `/`
 //! menu (`slash_commands`) and the capabilities the Conversation composer
 //! drives its controls from all ask the console, never the agent's name, so a
@@ -13,7 +13,8 @@ use serde::Serialize;
 
 use crate::domain::entities::AgentKind;
 
-/// Every agent kind, for tests and listings.
+/// Every agent kind, for tests.
+#[cfg(test)]
 pub const ALL: [AgentKind; 3] = [AgentKind::Claude, AgentKind::Omp, AgentKind::Hermes];
 
 /// A key that cycles an agent's mode, with the words its button uses.
@@ -23,6 +24,32 @@ pub struct ModeKey {
     pub key: &'static str,
     pub label: &'static str,
     pub title: &'static str,
+}
+
+/// How an agent takes a message sent while it works.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Interjection {
+    /// It does not: the message waits for the agent's prompt.
+    Never,
+    /// Typed text is taken as it is (Claude Code).
+    Typed,
+    /// Only through a slash command that takes the text as its argument.
+    Command(&'static str),
+}
+
+impl Interjection {
+    pub fn is_taken(self) -> bool {
+        self != Self::Never
+    }
+
+    /// The text to paste for `message`, or `None` when the agent takes none.
+    pub fn apply(self, message: &str) -> Option<String> {
+        match self {
+            Self::Never => None,
+            Self::Typed => Some(message.to_string()),
+            Self::Command(command) => Some(format!("{command} {message}")),
+        }
+    }
 }
 
 /// What the frontend may offer for a session of one agent
@@ -47,10 +74,10 @@ pub trait AgentConsole: Sync {
     /// `(name, description)`.
     fn builtins(&self) -> &'static [(&'static str, &'static str)];
 
-    /// Whether typed input is taken mid-turn. Where it is not, a message
-    /// waits for the agent's prompt.
-    fn interjects(&self) -> bool {
-        false
+    /// How a message is taken mid-turn. Where it is not, it waits for the
+    /// agent's prompt.
+    fn interjection(&self) -> Interjection {
+        Interjection::Never
     }
 
     /// The named key that interrupts the current turn.
@@ -69,6 +96,11 @@ pub trait AgentConsole: Sync {
         Vec::new()
     }
 
+    /// Whether custom commands are files (`command_folders` lists where).
+    fn command_files(&self) -> bool {
+        false
+    }
+
     /// Whether enabled plugins add commands and skills of their own.
     fn plugins(&self) -> bool {
         false
@@ -76,7 +108,7 @@ pub trait AgentConsole: Sync {
 
     fn capabilities(&self) -> Capabilities {
         let mut command_sources = vec!["builtin"];
-        if !self.command_folders(Path::new("/"), "/").is_empty() {
+        if self.command_files() {
             command_sources.push("command");
         }
         command_sources.push("skill");
@@ -85,7 +117,7 @@ pub trait AgentConsole: Sync {
         }
         Capabilities {
             label: self.label(),
-            interject: self.interjects(),
+            interject: self.interjection().is_taken(),
             mode: self.mode(),
             stop_key: self.stop_key(),
             command_sources,
@@ -116,8 +148,8 @@ impl AgentConsole for Claude {
     }
 
     /// Claude Code takes what is typed while it works.
-    fn interjects(&self) -> bool {
-        true
+    fn interjection(&self) -> Interjection {
+        Interjection::Typed
     }
 
     fn mode(&self) -> Option<ModeKey> {
@@ -134,6 +166,10 @@ impl AgentConsole for Claude {
             folders.push(Path::new(cwd).join(".claude").join("commands"));
         }
         folders
+    }
+
+    fn command_files(&self) -> bool {
+        true
     }
 
     fn plugins(&self) -> bool {
@@ -167,6 +203,12 @@ impl AgentConsole for Hermes {
 
     fn builtins(&self) -> &'static [(&'static str, &'static str)] {
         HERMES
+    }
+
+    /// `/steer` injects a message after the next tool call, and the CLI
+    /// dispatches it while a turn runs.
+    fn interjection(&self) -> Interjection {
+        Interjection::Command("/steer")
     }
 
     /// Hermes' classic CLI interrupts on Ctrl+C: it clears a typed draft
@@ -385,12 +427,14 @@ mod tests {
     fn the_others_default_what_they_lack() {
         for kind in [AgentKind::Omp, AgentKind::Hermes] {
             let c = console(kind).capabilities();
-            assert!(!c.interject, "{kind:?}");
             assert_eq!(c.command_sources, ["builtin", "skill"], "{kind:?}");
+            assert!(!console(kind).command_files(), "{kind:?}");
             assert!(console(kind)
                 .command_folders(Path::new("/c"), "/w")
                 .is_empty());
         }
+        assert!(!console(AgentKind::Omp).capabilities().interject);
+        assert!(console(AgentKind::Hermes).capabilities().interject);
         assert_eq!(console(AgentKind::Omp).capabilities().stop_key, "esc");
         assert_eq!(console(AgentKind::Hermes).capabilities().stop_key, "ctrl-c");
         assert!(console(AgentKind::Hermes).capabilities().mode.is_none());
@@ -403,6 +447,29 @@ mod tests {
             assert!(v.get(field).is_some(), "{field}");
         }
         assert_eq!(v["mode"]["key"], "shift-tab");
+    }
+
+    #[test]
+    fn an_interjection_is_the_text_or_the_command_that_takes_it() {
+        assert_eq!(Interjection::Never.apply("hi"), None);
+        assert_eq!(Interjection::Typed.apply("hi"), Some("hi".into()));
+        assert_eq!(
+            console(AgentKind::Hermes).interjection().apply("hi"),
+            Some("/steer hi".into())
+        );
+        assert_eq!(console(AgentKind::Omp).interjection(), Interjection::Never);
+    }
+
+    #[test]
+    fn a_console_with_command_files_names_folders_for_them() {
+        for kind in ALL {
+            let c = console(kind);
+            assert_eq!(
+                c.command_files(),
+                !c.command_folders(Path::new("/c"), "/w").is_empty(),
+                "{kind:?}"
+            );
+        }
     }
 
     #[test]

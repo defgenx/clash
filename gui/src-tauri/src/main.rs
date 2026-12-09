@@ -57,6 +57,9 @@ struct GuiState {
     missing_streaks: Mutex<HashMap<String, u8>>,
     /// Last seen status per session — attention-transition detection.
     prev_statuses: Mutex<HashMap<String, clash::domain::entities::SessionStatus>>,
+    /// The statuses of the cycle before `prev_statuses`: what `is_ready`
+    /// compares the displayed list against outside a refresh.
+    earlier_statuses: Mutex<HashMap<String, clash::domain::entities::SessionStatus>>,
     /// Control-plane client (list/kill). Separate from attach clients so a
     /// streaming attach never blocks a list request.
     control: tokio::sync::Mutex<DaemonClient>,
@@ -325,9 +328,12 @@ async fn list_sessions(
 
     // Deliver follow-up prompts that came due (`prompt_queue::take_due`).
     // Reads `prev_statuses` while it still holds the *previous* cycle (the
-    // attention block below overwrites it).
+    // attention block below overwrites it). The control connection is taken
+    // first and held through the delivery, so a message the composer sends
+    // meanwhile reads a queue this drain has finished with.
     let mut delivered_now = std::collections::HashSet::new();
     {
+        let mut control = state.control.lock().await;
         let due = {
             let prev = state.prev_statuses.lock().unwrap();
             let mut q = state.prompt_queue.lock().unwrap();
@@ -335,7 +341,6 @@ async fn list_sessions(
         };
         if !due.is_empty() {
             delivered_now.extend(due.iter().map(|d| d.session_id.clone()));
-            let mut control = state.control.lock().await;
             ensure_connected(&mut control).await;
             let sent =
                 clash::infrastructure::session_ops::deliver_follow_ups(&mut control, due).await;
@@ -396,7 +401,8 @@ async fn list_sessions(
                 }
             }
         }
-        *prev_statuses = sessions.iter().map(|s| (s.id.clone(), s.status)).collect();
+        let now = sessions.iter().map(|s| (s.id.clone(), s.status)).collect();
+        *state.earlier_statuses.lock().unwrap() = std::mem::replace(&mut *prev_statuses, now);
     }
     state.sessions_at.store(
         clash::infrastructure::clock::now_ms(),
@@ -598,7 +604,17 @@ pub(crate) async fn write_session_input(
     bytes: &[u8],
 ) -> Result<(), String> {
     let mut control = state.control.lock().await;
-    ensure_connected(&mut control).await;
+    write_input(&mut control, session_id, bytes).await
+}
+
+/// `write_session_input` on a control connection the caller already holds,
+/// for a write that must follow a read made under the same hold.
+pub(crate) async fn write_input(
+    control: &mut DaemonClient,
+    session_id: &str,
+    bytes: &[u8],
+) -> Result<(), String> {
+    ensure_connected(control).await;
     control
         .send_input(session_id, bytes)
         .await
@@ -3674,6 +3690,7 @@ fn main() {
         previous: Mutex::new(Vec::new()),
         missing_streaks: Mutex::new(HashMap::new()),
         prev_statuses: Mutex::new(HashMap::new()),
+        earlier_statuses: Mutex::new(HashMap::new()),
         control: tokio::sync::Mutex::new(DaemonClient::new(DaemonClient::instance_socket_path())),
         stashed: std::sync::atomic::AtomicBool::new(false),
         attached: tokio::sync::Mutex::new(HashMap::new()),
