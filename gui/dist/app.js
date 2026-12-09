@@ -3651,23 +3651,111 @@ const THEMES = {
     label: "Dusk",
     dark: true,
     ui: {
-      bg: "#17131c",
-      "bg-sidebar": "#2a1838",
-      "bg-hover": "#36234a",
-      "bg-active": "#432c5a",
-      "bg-raised": "#211a29",
-      border: "#362a44",
-      fg: "#ece6f2",
-      "fg-dim": "#a596b6",
+      bg: "#251b31",
+      "bg-sidebar": "#2d1a40",
+      "bg-hover": "#402c58",
+      "bg-active": "#4f376c",
+      "bg-raised": "#302341",
+      border: "#4b3863",
+      fg: "#f0e8f5",
+      "fg-dim": "#b09fc2",
       accent: "#ff8a65",
       green: "#4cc38a",
       red: "#ff5c7a",
       blue: "#6cb6ff",
       purple: "#c792ea",
     },
-    gradient: { chrome: ["#2d1b4e", "#4a1d3f"], accent: ["#ff9a5a", "#ff5c8a"] },
-    selection: "#4b3560",
-    ansi: ["#2a2233", "#ff5c7a", "#4cc38a", "#ffc46b", "#6cb6ff", "#c792ea", "#5fd1c9", "#ddd3e6"],
+    gradient: { chrome: ["#301c54", "#541f47"], accent: ["#ff9a5a", "#ff5c8a"] },
+    selection: "#583f72",
+    ansi: ["#3e2f4e", "#ff5c7a", "#4cc38a", "#ffc46b", "#6cb6ff", "#c792ea", "#5fd1c9", "#e2d8ea"],
+  },
+  aurora: {
+    label: "Aurora",
+    dark: true,
+    ui: {
+      bg: "#112022",
+      "bg-sidebar": "#123432",
+      "bg-hover": "#1b403f",
+      "bg-active": "#245150",
+      "bg-raised": "#172a2c",
+      border: "#264244",
+      fg: "#e4f3f0",
+      "fg-dim": "#93b5af",
+      accent: "#5eead4",
+      green: "#4ade80",
+      red: "#f87171",
+      blue: "#60a5fa",
+      purple: "#a78bfa",
+    },
+    gradient: { chrome: ["#0f3d3b", "#1f1d4d"], accent: ["#34d399", "#22d3ee"] },
+    selection: "#2a5052",
+    ansi: ["#25393b", "#f87171", "#4ade80", "#facc15", "#60a5fa", "#a78bfa", "#2dd4bf", "#d7e9e5"],
+  },
+  nebula: {
+    label: "Nebula",
+    dark: true,
+    ui: {
+      bg: "#17152b",
+      "bg-sidebar": "#1f1b3d",
+      "bg-hover": "#2b2550",
+      "bg-active": "#382f63",
+      "bg-raised": "#1f1c37",
+      border: "#332e52",
+      fg: "#ebe9f8",
+      "fg-dim": "#9d99c2",
+      accent: "#7dd3fc",
+      green: "#6ee7b7",
+      red: "#fb7185",
+      blue: "#818cf8",
+      purple: "#f0abfc",
+    },
+    gradient: { chrome: ["#1f1c4e", "#4c1a45"], accent: ["#38bdf8", "#c084fc"] },
+    selection: "#3d3669",
+    ansi: ["#2c2848", "#fb7185", "#6ee7b7", "#fcd34d", "#818cf8", "#f0abfc", "#67e8f9", "#dfdcf2"],
+  },
+  sunset: {
+    label: "Sunset",
+    dark: true,
+    ui: {
+      bg: "#211618",
+      "bg-sidebar": "#3a1722",
+      "bg-hover": "#47212b",
+      "bg-active": "#572b35",
+      "bg-raised": "#2b1c1f",
+      border: "#47292e",
+      fg: "#f7ebe6",
+      "fg-dim": "#bc9e98",
+      accent: "#ff9f5a",
+      green: "#7bd88f",
+      red: "#ff6b6b",
+      blue: "#7ab8ff",
+      purple: "#e29bd0",
+    },
+    gradient: { chrome: ["#4c1528", "#5c2c14"], accent: ["#ffc24b", "#ff5f6d"] },
+    selection: "#5e353c",
+    ansi: ["#382529", "#ff6b6b", "#7bd88f", "#ffd166", "#7ab8ff", "#e29bd0", "#6fd6c8", "#eedfda"],
+  },
+  glacier: {
+    label: "Glacier",
+    dark: true,
+    ui: {
+      bg: "#111c27",
+      "bg-sidebar": "#10283b",
+      "bg-hover": "#17344d",
+      "bg-active": "#1f425f",
+      "bg-raised": "#162330",
+      border: "#21374b",
+      fg: "#e4eef7",
+      "fg-dim": "#90a9c0",
+      accent: "#7dd3fc",
+      green: "#5fd39a",
+      red: "#ff7a8a",
+      blue: "#93c5fd",
+      purple: "#c4b5fd",
+    },
+    gradient: { chrome: ["#0c2036", "#0e3e52"], accent: ["#7dd3fc", "#a5b4fc"] },
+    selection: "#234866",
+    ansi: ["#1f2e3d", "#ff7a8a", "#5fd39a", "#f5cf6b", "#93c5fd", "#c4b5fd", "#67e8f9", "#d7e4f0"],
   },
   "high-contrast-dark": {
     label: "High Contrast Dark",
@@ -3751,6 +3839,90 @@ const THEMES = {
     gradient: { chrome: ["#fbeee6", "#efe4f6"], accent: ["#f08a3c", "#e0457b"] },
     ansi: ["#3b3040", "#c62f45", "#23854a", "#a0700f", "#2a6fd1", "#8a45c9", "#16808a", "#f0e0da"],
   },
+  sorbet: {
+    label: "Sorbet",
+    dark: false,
+    ui: {
+      bg: "#fcfbf8",
+      "bg-sidebar": "#eef6f0",
+      "bg-hover": "#e2eee6",
+      "bg-active": "#d5e6da",
+      "bg-raised": "#ffffff",
+      border: "#dce6de",
+      fg: "#24302b",
+      "fg-dim": "#6a7a72",
+      accent: "#e0526b",
+      green: "#1f8a5b",
+      red: "#c8324a",
+      blue: "#2b6fc9",
+      purple: "#8b4cc7",
+    },
+    gradient: { chrome: ["#e3f5ec", "#fde8da"], accent: ["#fb7185", "#f472b6"] },
+    ansi: ["#2f3a35", "#c8324a", "#1f8a5b", "#9a6a00", "#2b6fc9", "#8b4cc7", "#157f86", "#e2eee6"],
+  },
+  lavender: {
+    label: "Lavender",
+    dark: false,
+    ui: {
+      bg: "#fbfaff",
+      "bg-sidebar": "#efebfb",
+      "bg-hover": "#e5dff7",
+      "bg-active": "#d9d0f2",
+      "bg-raised": "#ffffff",
+      border: "#ddd6f0",
+      fg: "#27233a",
+      "fg-dim": "#6f6888",
+      accent: "#7c4ddb",
+      green: "#1f8455",
+      red: "#c42f4f",
+      blue: "#2f6fd6",
+      purple: "#9a3fc4",
+    },
+    gradient: { chrome: ["#ebe4fb", "#e0eefc"], accent: ["#8b5cf6", "#3b82f6"] },
+    ansi: ["#2f2a45", "#c42f4f", "#1f8455", "#946a00", "#2f6fd6", "#9a3fc4", "#13808c", "#e5dff7"],
+  },
+  seafoam: {
+    label: "Seafoam",
+    dark: false,
+    ui: {
+      bg: "#f8fcfc",
+      "bg-sidebar": "#e8f5f4",
+      "bg-hover": "#d9eeed",
+      "bg-active": "#cae5e4",
+      "bg-raised": "#ffffff",
+      border: "#d3e5e5",
+      fg: "#1e2f33",
+      "fg-dim": "#637a7f",
+      accent: "#0f8a80",
+      green: "#1b7f4c",
+      red: "#c0354a",
+      blue: "#2563c7",
+      purple: "#7d48c2",
+    },
+    gradient: { chrome: ["#dcf4f1", "#e0eafa"], accent: ["#14b8a6", "#3b82f6"] },
+    ansi: ["#2a3a3e", "#c0354a", "#1b7f4c", "#93690a", "#2563c7", "#7d48c2", "#0f7f86", "#d9eeed"],
+  },
+  blossom: {
+    label: "Blossom",
+    dark: false,
+    ui: {
+      bg: "#fffafb",
+      "bg-sidebar": "#fbecf1",
+      "bg-hover": "#f5dee6",
+      "bg-active": "#eed0db",
+      "bg-raised": "#ffffff",
+      border: "#efd9e1",
+      fg: "#33222a",
+      "fg-dim": "#806a73",
+      accent: "#d63a64",
+      green: "#23804f",
+      red: "#c0283f",
+      blue: "#2d6bcc",
+      purple: "#a03cc0",
+    },
+    gradient: { chrome: ["#fde3ec", "#fdf1dc"], accent: ["#f43f5e", "#c026d3"] },
+    ansi: ["#3a2a31", "#c0283f", "#23804f", "#9a6800", "#2d6bcc", "#a03cc0", "#147f8a", "#f5dee6"],
+  },
   "high-contrast-light": {
     label: "High Contrast Light",
     dark: false,
@@ -3772,6 +3944,23 @@ const THEMES = {
     ansi: ["#000000", "#b00020", "#006b2e", "#7a5600", "#0047b3", "#6a1b9a", "#00616b", "#5a5a5a"],
   },
 };
+
+/// The theme picker's groups: Dark, Light, then Gradient (dark ones first).
+/// Each alphabetical, the two clash themes pinned to the top of theirs.
+function themeGroups(themes) {
+  const rank = (id) => (id.startsWith("clash-") ? 0 : 1);
+  const ids = Object.keys(themes).sort(
+    (a, b) =>
+      Number(!!themes[b].dark) - Number(!!themes[a].dark) ||
+      rank(a) - rank(b) ||
+      themes[a].label.localeCompare(themes[b].label)
+  );
+  return [
+    { label: "Dark", ids: ids.filter((id) => themes[id].dark && !themes[id].gradient) },
+    { label: "Light", ids: ids.filter((id) => !themes[id].dark && !themes[id].gradient) },
+    { label: "Gradient", ids: ids.filter((id) => themes[id].gradient) },
+  ];
+}
 
 /// The gradient custom properties of a theme. A theme without `gradient`
 /// gets its flat colours, so the rules that read them look exactly as before.
@@ -17144,7 +17333,7 @@ async function pickShareExportTheme() {
     items: [
       { label: `${THEMES[current].label} — the theme clash is using`, value: current },
       { label: "Follow the reader's system", detail: "Light or dark, with a toggle on the page", value: "system" },
-      ...others.map((id) => ({ label: THEMES[id].label, detail: THEMES[id].dark ? "dark" : "light", value: id })),
+      ...others.map((id) => ({ label: THEMES[id].label, detail: `${THEMES[id].dark ? "dark" : "light"}${THEMES[id].gradient ? " gradient" : ""}`, value: id })),
     ],
   });
   if (picked === null || picked === "system") return picked;
@@ -27324,21 +27513,18 @@ function syncSettingsUi() {
   syncLayoutNote();
   const theme = $("set-theme");
   if (theme) {
-    // Built once, from the theme table — dark first, then light, each group
-    // alphabetical, with the two clash themes pinned to the top of theirs.
+    // Built once, from the theme table, in the groups of `themeGroups`.
     if (!theme.options.length) {
-      const rank = (id) => (id.startsWith("clash-") ? 0 : 1);
-      const entries = Object.entries(THEMES).sort(
-        (a, b) =>
-          Number(b[1].dark) - Number(a[1].dark) ||
-          rank(a[0]) - rank(b[0]) ||
-          a[1].label.localeCompare(b[1].label)
-      );
-      for (const [id, t] of entries) {
-        const o = document.createElement("option");
-        o.value = id;
-        o.textContent = `${t.label} ${t.dark ? "◐" : "◑"}`;
-        theme.appendChild(o);
+      for (const g of themeGroups(THEMES)) {
+        const og = document.createElement("optgroup");
+        og.label = g.label;
+        for (const id of g.ids) {
+          const o = document.createElement("option");
+          o.value = id;
+          o.textContent = g.label === "Gradient" ? `${THEMES[id].label} ${THEMES[id].dark ? "◐" : "◑"}` : THEMES[id].label;
+          og.appendChild(o);
+        }
+        theme.appendChild(og);
       }
     }
     theme.value = s.theme;

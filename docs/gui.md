@@ -1170,28 +1170,36 @@ Theme and terminal settings are the GUI's own (`gui-state.json`), because the
 TUI can't apply them. Everything else lives in the shared
 [`config.toml`](config-file.md), so the TUI agrees.
 
-**Themes** recolor the chrome and the terminals together:
+**Themes** recolor the chrome and the terminals together. The picker groups
+them as Dark, Light and Gradient (`themeGroups`; a gradient theme is marked ◐
+dark or ◑ light):
 
-| Dark | Light |
-|---|---|
-| clash dark *(default)* · Tokyo Night · Catppuccin Mocha · Nord · Dracula · One Dark · Gruvbox Dark · Solarized Dark · Aubergine · Dusk · Ember · Forest · Deep Sea · Midnight · High Contrast Dark | clash light · Catppuccin Latte · Solarized Light · GitHub Light · Paper · Mint · Daybreak · High Contrast Light |
+| Dark | Light | Gradient |
+|---|---|---|
+| clash dark *(default)* · Tokyo Night · Catppuccin Mocha · Nord · Dracula · One Dark · Gruvbox Dark · Solarized Dark · Ember · Forest · Deep Sea · Midnight · High Contrast Dark | clash light · Catppuccin Latte · Solarized Light · GitHub Light · Paper · Mint · High Contrast Light | dark: Aubergine · Aurora · Dusk · Glacier · Nebula · Sunset — light: Blossom · Daybreak · Lavender · Seafoam · Sorbet |
 
 The two **High Contrast** themes use pure black or white with strong borders,
 for bright rooms, projectors and low vision. In every theme a waiting session
 is the theme's own terminal yellow, so it never shares a colour with a thinking
 one.
 
-**Aubergine**, **Dusk** and **Daybreak** are gradient themes. In Aubergine the
-sidebars, the workspace rail and the tab bar fade from deep purple to plum, and
-every filled accent (primary buttons, the selected row, the active tab's
-underline, chips) fades from yellow to orange; Dusk fades indigo to wine with a
-coral-to-pink accent, Daybreak peach to lavender with an orange-to-rose one. Terminals and documents stay flat, so they stay readable. An `.html`
-export in that theme carries the same gradients on its top bar and its
-selected buttons. A theme opts in with a `gradient: { chrome, accent }` pair of
-colour stops in `THEMES` (`gui/dist/app.js`); `themeGradients` turns it into the
-`--grad-*` variables, and gives every theme without one its flat colours. Its
-id must also be in `THEMES` in `src/infrastructure/config/schema.rs`; a test
-checks both lists match.
+In a **gradient theme** the sidebars, the Inspector and Files panels, the
+workspace rail and the tab bar fade between two chrome colours, and every
+filled accent (primary buttons, the selected row, the active tab's underline,
+chips) fades between two accent colours: Aubergine purple to plum with yellow
+to orange, Dusk indigo to wine with coral to pink, Aurora teal to indigo with
+green to cyan, Nebula navy to magenta with sky to violet, Sunset burgundy to
+rust with amber to red, Glacier deep blue to teal with ice blue to periwinkle;
+Daybreak peach to lavender, Sorbet mint to peach, Lavender lavender to sky,
+Seafoam aqua to light blue, Blossom pink to cream. Terminals and documents stay
+flat for readability, on a base tinted with the theme's hue rather than
+near-black, so no surface falls out of the palette. An `.html` export in that
+theme carries the same gradients on its top bar and its selected buttons. A
+theme opts in with a `gradient: { chrome, accent }` pair of colour stops in
+`THEMES` (`gui/dist/app.js`); `themeGradients` turns it into the `--grad-*`
+variables, and gives every theme without one its flat colours. Its id must
+also be in `THEMES` in `src/infrastructure/config/schema.rs`; a test checks
+both lists match.
 
 The **font picker** lists the installed families, each previewed in its own
 face and tagged *mono* or *proportional*. *Monospace only* is on by default, and

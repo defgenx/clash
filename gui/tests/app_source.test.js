@@ -1539,3 +1539,20 @@ test("the window's / shortcut leaves every text field alone, the composer's text
   const guard = APP.slice(APP.lastIndexOf("const inInput", at), at);
   for (const field of ['"TEXTAREA"', '"INPUT"', '"SELECT"', "isContentEditable"]) assert.ok(guard.includes(field), field);
 });
+
+test("the theme picker groups Dark, Light and Gradient, and every theme lands in exactly one", () => {
+  const themeGroups = new Function(`${extractFunction(APP, "themeGroups")}; return themeGroups;`)();
+  const table = APP.slice(APP.indexOf("const THEMES = {"), APP.indexOf("/// The theme picker's groups"));
+  const THEMES = new Function(`${table}; return THEMES;`)();
+  const groups = themeGroups(THEMES);
+  assert.deepEqual(groups.map((g) => g.label), ["Dark", "Light", "Gradient"]);
+  const all = groups.flatMap((g) => g.ids);
+  assert.deepEqual([...all].sort(), Object.keys(THEMES).sort(), "each theme once");
+  assert.equal(groups[0].ids[0], "clash-dark");
+  assert.equal(groups[1].ids[0], "clash-light");
+  const grad = groups[2].ids;
+  assert.ok(grad.every((id) => THEMES[id].gradient), "only gradient themes in Gradient");
+  const firstLight = grad.findIndex((id) => !THEMES[id].dark);
+  assert.ok(firstLight > 0 && grad.slice(firstLight).every((id) => !THEMES[id].dark), "dark gradients first");
+  for (const id of ["dusk", "aurora", "nebula", "sunset", "glacier", "sorbet", "lavender", "seafoam", "blossom"]) assert.ok(grad.includes(id), id);
+});

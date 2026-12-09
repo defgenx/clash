@@ -202,10 +202,18 @@ const THEMES: &[&str] = &[
     "deep-sea",
     "midnight",
     "dusk",
+    "aurora",
+    "nebula",
+    "sunset",
+    "glacier",
     "high-contrast-dark",
     "paper",
     "mint",
     "daybreak",
+    "sorbet",
+    "lavender",
+    "seafoam",
+    "blossom",
     "high-contrast-light",
 ];
 
