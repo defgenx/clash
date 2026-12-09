@@ -39,11 +39,56 @@ fn claude_mode(lines: &[String]) -> Option<String> {
 #[cfg(test)]
 pub const ALL: [AgentKind; 3] = [AgentKind::Claude, AgentKind::Omp, AgentKind::Hermes];
 
-/// A key that cycles an agent's mode, with the words its button uses.
+/// The status line at the foot of a screen, as its ` · ` separated parts.
+/// `None` when the last line is not one (a dialog covers it).
+fn status_parts(lines: &[String]) -> Option<Vec<&str>> {
+    let last = lines.iter().rev().find(|l| !l.trim().is_empty())?;
+    let parts: Vec<&str> = last.split(" · ").map(str::trim).collect();
+    (parts.len() >= 3).then_some(parts)
+}
+
+/// OMP's mode, from its status line: a `🗺 Plan` part while plan mode is on
+/// (`🗺 Plan ⏸` while paused), none otherwise.
+fn omp_mode(lines: &[String]) -> Option<String> {
+    let plan = status_parts(lines)?.into_iter().find_map(|part| {
+        let mut words = part.split_whitespace().skip(1);
+        (words.next() == Some("Plan")).then(|| words.next().is_some())
+    });
+    let name = match plan {
+        Some(true) => "plan paused",
+        Some(false) => "plan mode",
+        None => "default",
+    };
+    Some(name.to_string())
+}
+
+/// Hermes' approval mode, from its status bar: a `⚠ YOLO` part while every
+/// command is approved for it.
+fn hermes_mode(lines: &[String]) -> Option<String> {
+    let yolo = status_parts(lines)?
+        .into_iter()
+        .any(|part| part.split_whitespace().any(|w| w == "YOLO"));
+    Some(if yolo { "YOLO" } else { "asks first" }.to_string())
+}
+
+/// How a mode switch reaches the agent.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
-pub struct ModeKey {
+#[serde(rename_all = "lowercase")]
+pub enum ModeVia {
     /// A name from `application::remote::key_bytes`.
-    pub key: &'static str,
+    Key(&'static str),
+    /// A slash command of the console, sent as a message.
+    Command(&'static str),
+}
+
+/// What changes an agent's mode, with the words its button uses.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub struct ModeSwitch {
+    #[serde(flatten)]
+    pub via: ModeVia,
+    /// The keys that run it from the composer: modifiers then a
+    /// `KeyboardEvent.code`, joined by `+`. The agent's own where it has one.
+    pub chord: &'static str,
     pub label: &'static str,
     pub title: &'static str,
 }
@@ -112,7 +157,7 @@ pub struct Capabilities {
     /// How: `"type"` (typed as is) or `"command"` (through a slash command);
     /// `null` where it is not taken.
     pub interject_via: Option<&'static str>,
-    pub mode: Option<ModeKey>,
+    pub mode: Option<ModeSwitch>,
     /// How its model is switched, when it can be.
     pub model_switch: Option<ModelSwitch>,
     /// How its reasoning effort is set, when it can be.
@@ -151,8 +196,8 @@ pub trait AgentConsole: Sync {
         DialogShape::of(self.choice_markers())
     }
 
-    /// The mode the screen says the agent is in, for a console whose mode
-    /// key cycles one (`mode`). `None` when the screen does not say.
+    /// The mode the screen says the agent is in, for a console that switches
+    /// one (`mode`). `None` when the screen does not say.
     fn mode_on_screen(&self, _lines: &[String]) -> Option<String> {
         None
     }
@@ -168,8 +213,8 @@ pub trait AgentConsole: Sync {
         None
     }
 
-    /// The key that cycles the agent's mode, when it has one.
-    fn mode(&self) -> Option<ModeKey> {
+    /// What switches the agent's mode, when it has one.
+    fn mode(&self) -> Option<ModeSwitch> {
         None
     }
 
@@ -249,9 +294,10 @@ impl AgentConsole for Claude {
         Interjection::Typed
     }
 
-    fn mode(&self) -> Option<ModeKey> {
-        Some(ModeKey {
-            key: "shift-tab",
+    fn mode(&self) -> Option<ModeSwitch> {
+        Some(ModeSwitch {
+            via: ModeVia::Key("shift-tab"),
+            chord: "shift+Tab",
             label: "⇧⇥ Mode",
             title: "Cycle Claude Code's mode (Shift+Tab): ask, accept edits, plan…",
         })
@@ -315,6 +361,21 @@ impl AgentConsole for Omp {
         OMP
     }
 
+    /// Alt+Shift+P toggles plan mode; Shift+Tab is its thinking level, which
+    /// `effort_switch` sets by name.
+    fn mode(&self) -> Option<ModeSwitch> {
+        Some(ModeSwitch {
+            via: ModeVia::Key("alt-shift-p"),
+            chord: "alt+shift+KeyP",
+            label: "⌥⇧P Mode",
+            title: "Toggle OMP's plan mode (Alt+Shift+P): it plans before it changes anything",
+        })
+    }
+
+    fn mode_on_screen(&self, lines: &[String]) -> Option<String> {
+        omp_mode(lines)
+    }
+
     /// `/model <selector>` switches at once (fuzzy ids, `provider/id`); the
     /// bare command opens OMP's own picker, which the conversation never shows.
     fn model_switch(&self) -> Option<ModelSwitch> {
@@ -340,6 +401,21 @@ impl AgentConsole for Hermes {
 
     fn builtins(&self) -> &'static [(&'static str, &'static str)] {
         HERMES
+    }
+
+    /// `/yolo` toggles approvals for the session; the chat CLI binds no key
+    /// to it, so the composer borrows the one Hermes' own TUI uses.
+    fn mode(&self) -> Option<ModeSwitch> {
+        Some(ModeSwitch {
+            via: ModeVia::Command("yolo"),
+            chord: "shift+Tab",
+            label: "⇧⇥ Mode",
+            title: "Toggle Hermes' YOLO mode (/yolo): every command approved without asking",
+        })
+    }
+
+    fn mode_on_screen(&self, lines: &[String]) -> Option<String> {
+        hermes_mode(lines)
     }
 
     /// `/steer` injects a message after the next tool call, and the CLI
@@ -571,13 +647,59 @@ mod tests {
     }
 
     #[test]
+    fn omp_and_hermes_modes_are_read_from_their_status_lines() {
+        let screen = |last: &str| vec!["some output".to_string(), last.to_string()];
+        let omp = |last: &str| console(AgentKind::Omp).mode_on_screen(&screen(last));
+        assert_eq!(
+            omp(" π · 🖥 host · ◉ GLM 5.3 · 🗺 Plan · 🗑 …/modes · 🆔 01a2").as_deref(),
+            Some("plan mode")
+        );
+        assert_eq!(
+            omp(" π · 🖥 host · ◉ GLM 5.3 · 🗺 Plan ⏸ · 🗑 …/modes").as_deref(),
+            Some("plan paused")
+        );
+        assert_eq!(
+            omp(" π · 🖥 host · ◉ GLM 5.3 · 🗑 …/My Plan · 🆔 01a2").as_deref(),
+            Some("default"),
+            "a folder named Plan is not the mode"
+        );
+        assert_eq!(omp("    ❯ 2 Notify me"), None, "no status line on screen");
+        let hermes = |last: &str| console(AgentKind::Hermes).mode_on_screen(&screen(last));
+        assert_eq!(
+            hermes(" ☤ opus · ctx -- · 20s · ⚠ YOLO · …/modes  / commands · @ files").as_deref(),
+            Some("YOLO")
+        );
+        assert_eq!(
+            hermes(" ☤ opus · ctx -- · 54s · …/modes  / commands · @ files").as_deref(),
+            Some("asks first")
+        );
+    }
+
+    #[test]
+    fn every_console_switches_its_mode_by_a_key_or_a_command_it_has() {
+        for kind in ALL {
+            let c = console(kind);
+            let mode = c.mode().expect("every console has a mode");
+            match mode.via {
+                ModeVia::Key(key) => assert!(key_bytes(key).is_some(), "{kind:?}"),
+                ModeVia::Command(name) => {
+                    assert!(c.builtins().iter().any(|(n, _)| *n == name), "{kind:?}")
+                }
+            }
+            let code = mode.chord.rsplit('+').next().unwrap();
+            assert!(code == "Tab" || code.starts_with("Key"), "{kind:?}");
+            assert!(
+                mode.chord.contains("shift+"),
+                "{kind:?}: never a key that types"
+            );
+        }
+    }
+
+    #[test]
     fn every_key_a_console_names_is_one_a_device_may_press() {
         for kind in ALL {
             let c = console(kind);
             assert!(key_bytes(c.stop_key()).is_some(), "{kind:?} stop key");
-            if let Some(mode) = c.mode() {
-                assert!(key_bytes(mode.key).is_some(), "{kind:?} mode key");
-            }
         }
     }
 
@@ -598,8 +720,11 @@ mod tests {
                 );
             }
         }
-        // `/effort <level>` replaced the blind Shift+Tab cycle of OMP's thinking.
-        assert!(console(AgentKind::Omp).mode().is_none());
+        // OMP's Shift+Tab cycles its thinking blind; its mode key is another.
+        assert_ne!(
+            console(AgentKind::Omp).mode().map(|m| m.via),
+            Some(ModeVia::Key("shift-tab"))
+        );
     }
 
     #[test]
@@ -607,7 +732,7 @@ mod tests {
         let c = console(AgentKind::Claude).capabilities();
         assert!(c.interject);
         assert_eq!(c.stop_key, "esc");
-        assert_eq!(c.mode.map(|m| m.key), Some("shift-tab"));
+        assert_eq!(c.mode.map(|m| m.via), Some(ModeVia::Key("shift-tab")));
         assert_eq!(c.command_sources, ["builtin", "command", "skill", "plugin"]);
         let folders = console(AgentKind::Claude).command_folders(Path::new("/c"), "/w");
         assert_eq!(
@@ -649,7 +774,13 @@ mod tests {
         }
         assert_eq!(console(AgentKind::Omp).capabilities().stop_key, "esc");
         assert_eq!(console(AgentKind::Hermes).capabilities().stop_key, "ctrl-c");
-        assert!(console(AgentKind::Hermes).capabilities().mode.is_none());
+        assert_eq!(
+            console(AgentKind::Hermes)
+                .capabilities()
+                .mode
+                .map(|m| m.via),
+            Some(ModeVia::Command("yolo"))
+        );
     }
 
     #[test]

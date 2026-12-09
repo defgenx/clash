@@ -588,20 +588,49 @@
       return det;
     }
 
+    /// The outline is a rail of ticks along the thread's edge, one per turn,
+    /// and a panel of the same turns by their prompts that the rail opens:
+    /// on hover or focus, or pinned by its button. It takes no column.
     function convPaintOutline(ctl) {
       const rows = convOutline(ctl.views || []);
-      ctl.outline.replaceChildren(keeperEl("div", "conv-outline-head", `TURNS · ${(ctl.data && ctl.data.total) || 0}`));
-      for (const r of rows) {
-        const b = keeperEl("button", `conv-outline-row ${r.status}`);
-        b.type = "button";
-        b.dataset.key = r.key;
-        b.title = r.label;
-        b.appendChild(keeperEl("span", "conv-outline-n", `${r.number}`));
-        b.appendChild(keeperEl("span", "conv-outline-label", r.label));
-        b.appendChild(keeperEl("span", "conv-outline-glyph", r.glyph));
-        b.onclick = () => convJump(ctl, r.key);
-        ctl.outline.appendChild(b);
-      }
+      const pin = keeperEl("button", "conv-outline-pin", "≡");
+      pin.type = "button";
+      pin.title = "Keep the list of turns open";
+      pin.setAttribute("aria-label", "Turns");
+      pin.onclick = () => convOutlinePin(ctl, !ctl.outlinePinned);
+      const rail = keeperEl("div", "conv-rail");
+      const panel = keeperEl("div", "conv-outline-panel");
+      panel.appendChild(keeperEl("div", "conv-outline-head", `TURNS · ${(ctl.data && ctl.data.total) || 0}`));
+      ctl.outlineEls = rows.map((r) => {
+        const tick = keeperEl("button", `conv-tick ${r.status}`);
+        tick.type = "button";
+        tick.tabIndex = -1;
+        tick.title = r.label;
+        tick.onclick = () => convJump(ctl, r.key);
+        rail.appendChild(tick);
+        const row = keeperEl("button", `conv-outline-row ${r.status}`);
+        row.type = "button";
+        row.dataset.key = r.key;
+        row.title = r.label;
+        row.appendChild(keeperEl("span", "conv-outline-n", `${r.number}`));
+        row.appendChild(keeperEl("span", "conv-outline-label", r.label));
+        row.appendChild(keeperEl("span", "conv-outline-at", r.clock || ""));
+        row.appendChild(keeperEl("span", "conv-outline-glyph", r.glyph));
+        row.onclick = () => {
+          convJump(ctl, r.key);
+          // Over a narrow thread the panel covers what was jumped to.
+          if (ctl.main.clientWidth < OUTLINE_OVERLAY_PX) convOutlinePin(ctl, false);
+        };
+        panel.appendChild(row);
+        return { key: r.key, tick, row };
+      });
+      ctl.outline.replaceChildren(pin, rail, panel);
+      convOutlinePin(ctl, !!ctl.outlinePinned);
+    }
+
+    function convOutlinePin(ctl, pinned) {
+      ctl.outlinePinned = pinned;
+      ctl.outline.classList.toggle("open", pinned);
     }
 
     function convJump(ctl, key) {
@@ -612,7 +641,7 @@
       ctl.main.scrollTop = hit.el.offsetTop - ctl.main.offsetTop - 8;
     }
 
-    /// Light the outline row of the first turn in view.
+    /// Light the outline's tick and row of the first turn in view.
     function convMarkActive(ctl) {
       const top = ctl.main.scrollTop + 12;
       let active = null;
@@ -622,7 +651,11 @@
           if (!active || el.offsetTop < active.el.offsetTop) active = { el, view };
         }
       }
-      for (const row of ctl.outline.querySelectorAll(".conv-outline-row")) row.classList.toggle("active", !!active && row.dataset.key === active.view.key);
+      for (const o of ctl.outlineEls || []) {
+        const on = !!active && o.key === active.view.key;
+        o.row.classList.toggle("active", on);
+        o.tick.classList.toggle("active", on);
+      }
     }
 
     /// Hide the turns that do not hold every word searched for.
@@ -634,9 +667,11 @@
         el.classList.toggle("hidden", !hit);
         if (hit) shown++;
       }
-      for (const row of ctl.outline.querySelectorAll(".conv-outline-row")) {
-        const hit = ctl.cardEls.get(row.dataset.key);
-        row.classList.toggle("hidden", !!hit && hit.el.classList.contains("hidden"));
+      for (const o of ctl.outlineEls || []) {
+        const hit = ctl.cardEls.get(o.key);
+        const out = !!hit && hit.el.classList.contains("hidden");
+        o.row.classList.toggle("hidden", out);
+        o.tick.classList.toggle("hidden", out);
       }
       ctl.hits.textContent = q ? `${shown} of ${ctl.cardEls.size} turn${ctl.cardEls.size === 1 ? "" : "s"}` : "";
     }
@@ -912,7 +947,7 @@
         ctl.altBtn.disabled = !mode.canSend || !hasText || !!ctl.sending;
         ctl.altBtn.title = altTitle(ctl.mode, caps);
       }
-      ctl.keysEl.textContent = keyHints(caps, mode, { canStop: ctl.canStop, empty: !hasText, paletteOpen: !!ctl.pal });
+      ctl.keysEl.textContent = keyHints(caps, mode, { canStop: ctl.canStop, empty: !hasText, paletteOpen: !!ctl.pal, modeChord: convModeChord(ctl) });
       const note = mode.note;
       ctl.noteEl.textContent = note;
       ctl.noteEl.classList.toggle("hidden", !note);
@@ -927,6 +962,7 @@
       const sel = ta.selectionStart !== ta.selectionEnd;
       const pal = ctl.pal;
       const act = keyAction(e, {
+        modeChord: convModeChord(ctl),
         paletteOpen: !!pal,
         paletteHasItems: !!(pal && pal.items.length),
         onFirstLine: !sel && !ta.value.slice(0, caret).includes("\n"),
@@ -947,6 +983,7 @@
         return;
       }
       e.preventDefault();
+      if (act === "mode") return busyButton(ctl.stripEls.mode, () => convCycleMode(ctl));
       if (act === "send" || act === "send-alt") return convSendClick(ctl, act === "send-alt");
       if (act === "stop") return convStopClick(ctl, ctl.sendBtn);
       if (act === "palette-close") {
@@ -1048,18 +1085,30 @@
       }
     }
 
-    /// Cycle the agent's mode with its key (Claude Code: Shift+Tab).
+    /// The keys that switch the agent's mode from the field: its console's
+    /// chord while the mode chip is offered, "" otherwise.
+    function convModeChord(ctl) {
+      const mode = convCaps(ctl).mode;
+      return mode && ctl.canCycle ? mode.chord || "" : "";
+    }
+
+    /// Switch the agent's mode the way its console does: a key (Claude Code's
+    /// Shift+Tab, OMP's Alt+Shift+P) or a command (Hermes' /yolo).
     async function convCycleMode(ctl) {
       const mode = convCaps(ctl).mode;
       if (!mode) return;
       try {
-        await invoke("conversation_key", { sessionId: ctl.src.sessionId, key: mode.key });
+        const sent = mode.command
+          ? await invoke("conversation_send", { sessionId: ctl.src.sessionId, text: `/${mode.command}`, when: "auto" })
+          : await invoke("conversation_key", { sessionId: ctl.src.sessionId, key: mode.key });
+        const outcome = (sent && sent.outcome) || "";
+        if (outcome === "queued" || outcome === "started") await refreshQueuedPrompts({ repaint: false });
         // The agent redraws its footer; then the chip says where it landed.
         await new Promise((done) => setTimeout(done, MODE_SETTLE_MS));
         const was = ctl.modeName;
         await convPollScreen(ctl);
         if (ctl.stopped) return;
-        flashToast(ctl.modeName && ctl.modeName !== was ? `Mode: ${ctl.modeName}` : "Mode key sent");
+        flashToast(modeNotice({ was, now: ctl.modeName, outcome }));
         convLiveTick(ctl, Date.now());
       } catch (e) {
         flashToast(refusal(e).text || `Could not change the mode: ${e}`);
@@ -1631,6 +1680,7 @@
       }
       const cycles = !!caps.mode && !caps.blocked && ctl.mode.canSend && (v.tone === "working" || v.tone === "waiting");
       els.mode.classList.toggle("hidden", !cycles);
+      ctl.canCycle = cycles;
       if (cycles) {
         els.mode.textContent = modeLabel(caps.mode, ctl.modeName);
         els.mode.title = caps.mode.title;

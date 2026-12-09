@@ -603,6 +603,7 @@ pub fn key_bytes(name: &str) -> Option<&'static [u8]> {
         "ctrl-c" => b"\x03",
         "tab" => b"\t",
         "shift-tab" => b"\x1b[Z",
+        "alt-shift-p" => b"\x1bP",
         "up" => b"\x1b[A",
         "down" => b"\x1b[B",
         "left" => b"\x1b[D",

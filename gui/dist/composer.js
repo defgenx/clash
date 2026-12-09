@@ -13,6 +13,8 @@
   const CONV_TICK_MS = 1000;
   /// How long an agent takes to redraw its footer after its mode key.
   const MODE_SETTLE_MS = 300;
+  /// The thread width under which the outline's panel covers the turns.
+  const OUTLINE_OVERLAY_PX = 640;
   /// How long a dialog takes to redraw after a key, before it is read again.
   const DIALOG_SETTLE_MS = 250;
   /// How often a turn's "N min ago" is rewritten with nothing else changing.
@@ -163,15 +165,27 @@
 
   // ── Keys ───────────────────────────────────────────────────────
 
-  /// What a key in the composer means. `ev`: key, shiftKey, metaKey, ctrlKey,
-  /// altKey, isComposing. `c`: paletteOpen, paletteHasItems, onFirstLine,
+  /// Whether a key event is `chord`: modifiers then a `KeyboardEvent.code`,
+  /// joined by `+` (`shift+Tab`, `alt+shift+KeyP`). Every modifier must match,
+  /// and the code rather than the character, which ⌥ changes.
+  function chordMatches(chord, ev) {
+    const parts = String(chord || "").split("+");
+    const code = parts.pop();
+    if (!code || ev.code !== code) return false;
+    return ["shift", "alt", "ctrl", "meta"].every((m) => !!ev[`${m}Key`] === parts.includes(m));
+  }
+
+  /// What a key in the composer means. `ev`: key, code, shiftKey, metaKey,
+  /// ctrlKey, altKey, isComposing. `c`: modeChord (the agent's mode keys, ""
+  /// while its mode cannot be switched), paletteOpen, paletteHasItems, onFirstLine,
   /// onLastLine, browsing (the history is being walked), canStop (Stop is
   /// available now), empty (the field holds nothing). One of `none` (the
   /// field's own behaviour: a character, a new line, the caret moving),
   /// `send`, `send-alt`, `stop` (Esc in an empty field while Stop is
-  /// available), `palette-next|prev|accept|close`, `history-prev|next`.
+  /// available), `mode`, `palette-next|prev|accept|close`, `history-prev|next`.
   function keyAction(ev, c) {
     if (ev.isComposing || ev.keyCode === 229) return "none";
+    if (chordMatches(c.modeChord, ev)) return "mode";
     const k = ev.key;
     const plain = !ev.shiftKey && !ev.metaKey && !ev.ctrlKey && !ev.altKey;
     if (c.paletteOpen) {
@@ -307,8 +321,20 @@
   /// The mode chip: the mode's name once the screen gave one (`⇧⇥ auto mode`),
   /// else the key's own label.
   function modeLabel(mode, name) {
-    const key = String((mode && mode.label) || "").split(" ")[0];
+    const key = modeKeys(mode);
     return name ? `${key} ${name}`.trim() : (mode && mode.label) || "";
+  }
+
+  /// The keys of a mode switch, as its label draws them (`⇧⇥`).
+  function modeKeys(mode) {
+    return String((mode && mode.label) || "").split(" ")[0];
+  }
+
+  /// What a mode switch says once sent: the mode the screen then names, else
+  /// how it left (`outcome`: `conversation_send`'s, for a switch by command).
+  function modeNotice({ was, now, outcome = "" }) {
+    if (outcome === "queued" || outcome === "started") return "The mode changes when the session is next idle";
+    return now && now !== was ? `Mode: ${now}` : "Mode switch sent";
   }
 
   function effortLabel(current) {
@@ -378,6 +404,7 @@
     if (mode && !mode.canType) return "";
     const hints = ["↵ send", "⇧↵ new line", "/ commands", "@ files", "↑ earlier prompts"];
     if (mode && mode.alt && caps.interject) hints.splice(2, 0, mode.alt.kind === "queue" ? "⌥↵ queue" : "⌥↵ interject");
+    if (c && c.modeChord) hints.push(`${modeKeys(caps.mode)} mode`);
     if (escStops(c)) hints.push("Esc stop");
     return hints.join(" · ");
   }
@@ -710,6 +737,7 @@
     CONV_TICK_MS,
     MODE_SETTLE_MS,
     DIALOG_SETTLE_MS,
+    OUTLINE_OVERLAY_PX,
     WHEN_TICK_MS,
     POLL_FAST_MS,
     POLL_IDLE_MS,
@@ -760,6 +788,8 @@
     effortRows,
     effortLabel,
     modeLabel,
+    modeNotice,
+    chordMatches,
     awaitsAnswer,
     effortNotice,
     escStops,

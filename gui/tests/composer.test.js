@@ -7,9 +7,9 @@ const path = require("node:path");
 
 // What the backend reports for each agent (the `caps` of `get_session_turns`).
 const REPORTED = {
-  claude: { label: "Claude Code", interject: true, interjectVia: "type", blocked: null, mode: { key: "shift-tab", label: "⇧⇥ Mode", title: "Cycle the mode" }, stopKey: "esc" },
-  omp: { label: "OMP", interject: false, interjectVia: null, blocked: null, mode: null, stopKey: "esc" },
-  hermes: { label: "Hermes", interject: true, interjectVia: "command", blocked: null, mode: null, stopKey: "ctrl-c", stopGuardMs: 2000 },
+  claude: { label: "Claude Code", interject: true, interjectVia: "type", blocked: null, mode: { key: "shift-tab", chord: "shift+Tab", label: "⇧⇥ Mode", title: "Cycle the mode" }, stopKey: "esc" },
+  omp: { label: "OMP", interject: false, interjectVia: null, blocked: null, mode: { key: "alt-shift-p", chord: "alt+shift+KeyP", label: "⌥⇧P Mode", title: "Toggle plan mode" }, stopKey: "esc" },
+  hermes: { label: "Hermes", interject: true, interjectVia: "command", blocked: null, mode: { command: "yolo", chord: "shift+Tab", label: "⇧⇥ Mode", title: "Toggle YOLO mode" }, stopKey: "ctrl-c", stopGuardMs: 2000 },
 };
 const caps = (agent) => c.agentCaps(agent, REPORTED[agent]);
 
@@ -477,6 +477,29 @@ test("the send mode follows the reported capability, not the agent's name", () =
   const omp = { ...REPORTED.omp, interject: true };
   assert.ok(c.sendMode({ session: sess({ status: "Thinking", agent: "omp" }), caps: c.agentCaps("omp", omp) }).alt);
   assert.equal(c.sendMode({ session: sess({ status: "Thinking" }), caps: c.agentCaps("claude", { ...REPORTED.claude, interject: false }) }).alt, null);
+});
+
+test("a mode chord is its modifiers and its key code, exactly", () => {
+  const ev = (o) => ({ code: "", shiftKey: false, altKey: false, ctrlKey: false, metaKey: false, ...o });
+  assert.equal(c.chordMatches("shift+Tab", ev({ code: "Tab", shiftKey: true })), true);
+  assert.equal(c.chordMatches("shift+Tab", ev({ code: "Tab" })), false, "Tab alone moves the focus");
+  assert.equal(c.chordMatches("shift+Tab", ev({ code: "Tab", shiftKey: true, ctrlKey: true })), false, "another modifier is another key");
+  assert.equal(c.chordMatches("alt+shift+KeyP", ev({ code: "KeyP", shiftKey: true, altKey: true })), true, "by code: Option changes the character");
+  assert.equal(c.chordMatches("alt+shift+KeyP", ev({ code: "KeyP", shiftKey: true })), false, "a capital P is typed");
+  assert.equal(c.chordMatches("", ev({ code: "" })), false);
+  const key = (o, ctx) => c.keyAction({ key: "Tab", ...ev(o) }, { modeChord: "shift+Tab", ...ctx });
+  assert.equal(key({ code: "Tab", shiftKey: true }), "mode");
+  assert.equal(key({ code: "Tab", shiftKey: true }, { paletteOpen: true, paletteHasItems: true }), "mode", "the palette takes plain Tab only");
+  assert.equal(key({ code: "Tab", shiftKey: true }, { modeChord: "" }), "none", "no switch while the mode cannot change");
+  assert.equal(key({ code: "Tab", shiftKey: true, isComposing: true }), "none");
+});
+
+test("a mode switch says where it landed, or that it waits", () => {
+  assert.equal(c.modeNotice({ was: "auto mode", now: "plan mode" }), "Mode: plan mode");
+  assert.equal(c.modeNotice({ was: "plan mode", now: "plan mode" }), "Mode switch sent");
+  assert.equal(c.modeNotice({ was: "", now: "" }), "Mode switch sent", "a screen that names no mode");
+  assert.equal(c.modeNotice({ was: "asks first", now: "asks first", outcome: "queued" }), "The mode changes when the session is next idle");
+  assert.match(c.keyHints(caps("omp"), c.sendMode({ session: sess({ agent: "omp" }), caps: caps("omp") }), { modeChord: "alt+shift+KeyP" }), /⌥⇧P mode/);
 });
 
 test("key hints name only the keys that do something here", () => {

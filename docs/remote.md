@@ -730,7 +730,7 @@ its address in **Public address**.
   driving an agent that runs commands as you; turning it on asks to confirm.
   What stays out of reach without `remote.control` is *typing*: the keys
   route accepts a fixed list (`1`–`9`, `enter`, `esc`, `ctrl-c`, `ctrl-d`,
-  `ctrl-l`, `tab`, `shift-tab`, the arrows, `backspace`, `space`), and a
+  `ctrl-l`, `tab`, `shift-tab`, `alt-shift-p`, the arrows, `backspace`, `space`), and a
   follow-up goes through the prompt queue — delivered only at the session's
   idle prompt, as a bracketed paste with control bytes stripped. Only
   `remote.control` (confirmed too) opens the `input` route, which types any

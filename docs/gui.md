@@ -480,9 +480,13 @@ the **Terminal** button in the conversation's header. The new-session dialog's
   failures and the time span. *Expand all steps* opens every group.
   **Follow** keeps the newest turn in view as it grows; scrolling up stops
   following and scrolling back to the end starts again.
-- **Outline.** One row per turn, the prompt's first line. It lights the turn
-  on screen and jumps to the one you click. It is hidden below 820 px of tab
-  width.
+- **Outline.** A rail of ticks along the thread's right edge, one per turn
+  (blue while working, red when failed, longer for the turn on screen), so
+  the thread keeps the whole width. Hovering or focusing the rail opens a
+  panel listing the turns by their prompt, start time and outcome; **≡** pins
+  it open. A tick or a row jumps to its turn; on a thread narrower than
+  640 px a row's click also closes the panel it would cover the turn with.
+  Same on the phone, where ≡ is the way in.
 - **Search.** A turn stays only if it holds every word, in its prompt, a
   text or a step. Enter goes to the next match and ⇧Enter to the previous one.
 - **Paging.** The newest 30 turns come first, and *Show earlier turns* adds 30
@@ -634,7 +638,10 @@ section of `app.js` wires it (`gui/tests/conversation_smoke.test.js`).
   mirrors: whether it takes a prompt while it works and how (`interjectVia` is
   `type` for Claude Code, where ↵ then sends into the turn, `command` for
   Hermes's `/steer`, behind *Interject now*, none for OMP), a
-  key that cycles its mode (Claude Code's **⇧⇥ Mode** button in the toolbar),
+  what switches its mode (`mode`, the **mode chip** in the toolbar: a key or a
+  command, and the `chord` that runs it from the field — Claude Code's
+  Shift+Tab cycles its modes, OMP's Alt+Shift+P toggles plan mode, and Hermes'
+  `/yolo`, which its chat CLI binds to no key, borrows Shift+Tab),
   the command that switches its model (`modelSwitch`, the **model chip**, below),
   the command that sets its reasoning effort and the levels it takes
   (`effortSwitch`, the **effort chip**, below),
@@ -731,14 +738,19 @@ inside the text cannot end the paste.
   screen (`screen_prompt`) once, with the screen's fingerprint and the agent's
   `mode` as its screen names it (`AgentConsole::mode_on_screen`: Claude Code's
   footer, `⏵⏵ auto mode on (shift+tab to cycle)`, or `default` when it shows
-  `? for shortcuts`). The composer's mode chip shows that name (`⇧⇥ auto
-  mode`), read when the chip appears, when the session changes state and
-  after each press, which also says where the mode landed. The frontend
+  `? for shortcuts`; OMP's status line, `🗺 Plan` or `🗺 Plan ⏸`; Hermes'
+  status bar, `⚠ YOLO` or not). The composer's mode chip shows that name
+  (`⇧⇥ auto mode`), read when the chip appears, when the session changes
+  state and after each switch, which also says where the mode landed. The
+  agent's own keys switch it from the field while the chip is shown (the
+  hints under the field name them); a switch by command on a working session
+  waits in the prompt queue, and the toast says so. The frontend
   polls it about once a second while the session is prompting. Refused
   `foreign:` or `stopped:` for a session with no PTY of this clash's.
 - **`conversation_key(sessionId, key, shown)`** presses one named key from the
   phone's list (`key_bytes`): `1`–`9` answer a question, `esc` interrupts,
-  `shift-tab` cycles Claude Code's mode. Nothing else can be sent as a key.
+  `shift-tab` cycles Claude Code's mode, `alt-shift-p` toggles OMP's plan
+  mode. Nothing else can be sent as a key.
   `shown` is the question the card displayed (the `prompt` of
   `conversation_screen`, or `null`). The pure `key_plan` checks it against the
   screen read just before the write: a digit goes only while that same
@@ -784,7 +796,8 @@ capabilities all ask it, so a capability one CLI lacks is the trait's default:
 |---|---|---|---|
 | Input while working (`interject`) | yes, typed as is | no | yes, as `/steer <text>` (injected after the next tool call) |
 | Stop key (`stopKey`) | `esc` | `esc` | `ctrl-c` |
-| Mode key | `shift-tab` (mode) | none | none |
+| Mode (`mode`) | key `shift-tab`: cycles ask, accept edits, plan, auto | key `alt-shift-p`: plan mode on/off | command `/yolo`: approvals on/off |
+| Mode keys in the field (`chord`) | ⇧⇥ | ⌥⇧P | ⇧⇥ |
 | Effort command (`effortSwitch`) | `/effort <level>` | `/effort <level>` (thinking level) | `/reasoning <level>` |
 | Custom command files, plugins | yes | no | no |
 
