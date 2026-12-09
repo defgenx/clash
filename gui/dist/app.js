@@ -4607,6 +4607,7 @@ function mountConversation(box, src) {
     convTick(ctl);
   }, CONV_TICK_MS);
   convLoad(ctl, true);
+  if (ctl.ta) convLoadCaps(ctl);
   if (ctl.ta) {
     // The tab was opened to talk: give the composer the keyboard, unless this
     // is a restore and another tab is the one on screen.
@@ -5212,6 +5213,17 @@ function convCaps(ctl) {
   return agentCaps(sess && sess.agent, ctl.reportedCaps);
 }
 
+/// What the backend says the session's agent can do, once per tab; the
+/// table in composer.js answers until it does (or when it cannot).
+async function convLoadCaps(ctl) {
+  try {
+    const caps = await invoke("conversation_caps", { sessionId: ctl.src.sessionId });
+    if (caps && typeof caps === "object") ctl.reportedCaps = caps;
+  } catch (e) {
+    dlog(`conversation_caps failed: ${e}`);
+  }
+}
+
 /// Stop: the agent's own interrupt key, as in its terminal.
 async function convInterrupt(ctl) {
   try {
@@ -5496,7 +5508,7 @@ function convLiveTick(ctl, now) {
   els.queued.textContent = `${v.queued} queued`;
   els.queued.classList.toggle("hidden", !v.queued);
   els.stop.classList.toggle("hidden", v.tone !== "working");
-  els.stop.title = `Interrupt the agent (sends ${caps.stopKey} to its terminal)`;
+  els.stop.title = stopTitle(caps);
   const cycles = !!caps.mode && (v.tone === "working" || v.tone === "waiting");
   els.mode.classList.toggle("hidden", !cycles);
   if (cycles) {

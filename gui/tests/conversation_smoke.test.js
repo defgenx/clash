@@ -42,6 +42,7 @@ const FUNCTIONS = [
   "convCaps",
   "convInterrupt",
   "convCycleMode",
+  "convLoadCaps",
   "convCommands",
   "convPaletteRefresh",
   "convPaletteSet",
@@ -520,11 +521,29 @@ test("Claude Code keeps every control; OMP and Hermes simply lack the ones they 
   for (const agent of ["omp", "hermes"]) {
     const other = await open({ session: { status: "Thinking", agent } });
     assert.ok(names(other.root).includes(agent === "omp" ? "OMP" : "Hermes"), "its own name in the strip");
-    assert.equal(descendants(other.root).find((e) => String(e.className || "").includes("conv-mode")).className.includes("hidden"), true, "no mode key to cycle");
+    const mode = descendants(other.root).find((e) => String(e.className || "").includes("conv-mode"));
+    assert.equal(mode.className.includes("hidden"), agent === "hermes", "only an agent with a mode key shows one");
+    if (agent === "omp") assert.equal(mode.textContent, "⇧⇥ Thinking");
     assert.equal(button(other.root, "Interject now").className.includes("hidden"), true, "no interject");
     assert.ok(!names(other.root).some((x) => x.includes("⌥↵")));
     assert.ok(names(other.root).includes("Queue"), "it still queues");
   }
+});
+
+test("what the backend reports about the agent wins over the table", async () => {
+  const hermes = await open({ session: { status: "Thinking", agent: "hermes" } });
+  assert.ok(hermes.calls.some(([c, a]) => c === "conversation_caps" && a.sessionId === "s1"));
+  await button(hermes.root, "■ Stop").onclick();
+  assert.ok(hermes.calls.some(([c, a]) => c === "conversation_key" && a.key === "ctrl-c"), "Hermes interrupts on Ctrl+C");
+  const reported = await open({
+    session: { status: "Thinking", agent: "hermes" },
+    replies: { conversation_caps: { label: "Hermes 2", interject: false, mode: null, stopKey: "esc", commandSources: ["builtin"] } },
+  });
+  await settle();
+  reported.timers[0].fn();
+  assert.ok(texts(reported.root).includes("Hermes 2"));
+  await button(reported.root, "■ Stop").onclick();
+  assert.ok(reported.calls.some(([c, a]) => c === "conversation_key" && a.key === "esc"));
 });
 
 test("the palette lists only the command sources the agent has", async () => {

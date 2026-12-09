@@ -3,6 +3,14 @@ const { test } = require("node:test");
 const assert = require("node:assert/strict");
 const c = require("../dist/composer.js");
 
+test("Hermes stops on Ctrl+C and says what a second press does; OMP cycles thinking", () => {
+  assert.equal(c.agentCaps("hermes").stopKey, "ctrl-c");
+  assert.match(c.stopTitle(c.agentCaps("hermes")), /ctrl-c once/);
+  assert.doesNotMatch(c.stopTitle(c.agentCaps("claude")), /once/);
+  assert.equal(c.agentCaps("omp").mode.label, "⇧⇥ Thinking");
+  assert.equal(c.agentCaps("hermes").mode, null);
+});
+
 test("a slash token exists only at the start of the message", () => {
   assert.deepEqual(c.activeToken("/re", 3), { kind: "slash", query: "re", from: 0, to: 3 });
   assert.deepEqual(c.activeToken("/", 1), { kind: "slash", query: "", from: 0, to: 1 });
@@ -307,10 +315,7 @@ test("one descriptor says what each agent can do", () => {
   const claude = c.agentCaps("claude");
   assert.deepEqual([claude.label, claude.interject, claude.mode.key, claude.stopKey], ["Claude Code", true, "shift-tab", "esc"]);
   assert.equal(c.agentCaps(undefined).label, "Claude Code", "a row without an agent is Claude Code");
-  for (const a of ["omp", "hermes"]) {
-    const caps = c.agentCaps(a);
-    assert.deepEqual([caps.interject, caps.mode], [false, null], a);
-  }
+  for (const a of ["omp", "hermes"]) assert.equal(c.agentCaps(a).interject, false, a);
   const odd = c.agentCaps("future-cli");
   assert.deepEqual([odd.label, odd.interject, odd.mode], ["future-cli", false, null], "an unknown agent can only be prompted");
   assert.equal(c.agentCaps("omp", { interject: true }).interject, true, "what the backend reports wins");

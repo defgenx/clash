@@ -219,8 +219,14 @@
       stopKey: "esc",
       commandSources: ["builtin", "command", "skill", "plugin"],
     },
-    omp: { label: "OMP", interject: false, mode: null, stopKey: "esc", commandSources: ["builtin", "skill"] },
-    hermes: { label: "Hermes", interject: false, mode: null, stopKey: "esc", commandSources: ["builtin", "skill"] },
+    omp: {
+      label: "OMP",
+      interject: false,
+      mode: { key: "shift-tab", label: "⇧⇥ Thinking", title: "Cycle OMP's thinking level (Shift+Tab)" },
+      stopKey: "esc",
+      commandSources: ["builtin", "skill"],
+    },
+    hermes: { label: "Hermes", interject: false, mode: null, stopKey: "ctrl-c", commandSources: ["builtin", "skill"] },
   };
 
   /// The capabilities of `agent` (a session's `agent`; absent means Claude
@@ -230,6 +236,13 @@
   function agentCaps(agent, reported) {
     const base = AGENT_CAPS[agent || "claude"] || { label: String(agent), interject: false, mode: null, stopKey: "esc", commandSources: ["builtin", "skill"] };
     return { ...base, ...(reported && typeof reported === "object" ? reported : {}) };
+  }
+
+  /// The tooltip of Stop: the agent's own interrupt key. Hermes interrupts on
+  /// Ctrl+C, which clears a typed draft first and exits on a second press.
+  function stopTitle(caps) {
+    const note = caps.stopKey === "ctrl-c" ? " once: a second press within 2 s exits the agent" : "";
+    return `Interrupt the agent (sends ${caps.stopKey}${note} to its terminal)`;
   }
 
   /// The hints under the field: what the keys do for this agent in this state.
@@ -423,6 +436,7 @@
     keyAction,
     isWorkingStatus,
     AGENT_CAPS,
+    stopTitle,
     agentCaps,
     keyHints,
     commandsFor,

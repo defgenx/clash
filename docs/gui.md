@@ -496,11 +496,13 @@ section of `app.js` wires it (`gui/tests/conversation_smoke.test.js`).
   is no longer listed or is a shell terminal.
 - **Per agent.** What differs between Claude Code, OMP and Hermes is one
   descriptor, `AGENT_CAPS` in `composer.js` (read through `agentCaps`; the
-  backend's own answer, when it gives one, wins), never a test of the agent's
+  answer of `conversation_caps`, loaded once per tab, wins), never a test of the agent's
   name: whether it takes a prompt while it works (*Interject now*, ⌥↵), a key
   that cycles its mode (Claude Code's **⇧⇥ Mode** button in the strip), the key
   that interrupts it (Stop), the sources of its slash commands and the key
-  hints under the field. A control an agent lacks is hidden. Keep the table in
+  hints under the field. A control an agent lacks is hidden (Hermes has no
+  mode key and stops on Ctrl+C, pressed once; OMP's mode key cycles its thinking
+  level). Keep the table in
   step with `application::conversation_input`.
 
 ### Prompting
