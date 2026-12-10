@@ -924,7 +924,8 @@ body.layout-dock .section-label:has(.icon-btn) { flex-wrap: wrap; column-gap: 2p
   min-width: min(110px, calc(100% - 34px));
   flex-shrink: 1;
 }
-.tab-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+/* The label takes a short tab's spare width, keeping ⋯ and ✕ at its end. */
+.tab-label { min-width: 0; flex-grow: 1; overflow: hidden; text-overflow: ellipsis; }
 .tab.active { color: var(--fg); background: var(--grad-tab); }
 .tab .close { display: inline-flex; align-items: center; opacity: 0.5; }
 .tab .close:hover { opacity: 1; color: var(--red); }

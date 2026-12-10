@@ -41,6 +41,12 @@ const SCENES = {
   board: () => openWorkflowBoardTab(),
   keepers: () => openKeepersTab(),
   keeper: () => openKeeperTab("ci"),
+  // A strip with a short title beside a long one, the short one inactive.
+  tabs: () => {
+    openViewTab("view:harness-short", "$ zsh", () => {});
+    openViewTab("view:harness-long", "A tab whose title is far too long to fit", () => {});
+    openInboxTab();
+  },
   // Both sidebars at the narrowest their resizers allow.
   narrow: () => {
     for (const [id, w] of [["sidebar", 180], ["sidebar-right", 220]]) {
@@ -190,6 +196,37 @@ async function spills(page) {
   });
 }
 
+/// Tabs whose ⋯ and ✕ overlap or leave the tab, checked on each tab hovered
+/// (the hover is what shows an inactive tab's ⋯).
+async function tabClashes(page) {
+  const out = [];
+  const tabs = page.locator("#tabs .tab:not(.new-tab)");
+  const count = await tabs.count();
+  for (let i = 0; i < count; i++) {
+    const tab = tabs.nth(i);
+    if (!(await tab.isVisible())) continue;
+    await tab.hover();
+    const bad = await tab.evaluate((t) => {
+      const box = (sel) => {
+        const el = t.querySelector(sel);
+        const r = el && el.getBoundingClientRect();
+        return r && r.width ? r : null;
+      };
+      const tr = t.getBoundingClientRect();
+      const more = box(".tab-more");
+      const close = box(".close");
+      const name = t.querySelector(".tab-label")?.textContent || "";
+      const issues = [];
+      if (more && close && more.right > close.left + 0.5 && close.right > more.left + 0.5) issues.push("⋯ overlaps ✕");
+      for (const [what, r] of [["⋯", more], ["✕", close]])
+        if (r && (r.left < tr.left - 0.5 || r.right > tr.right + 0.5)) issues.push(`${what} is outside the tab`);
+      return issues.map((x) => `tab "${name}": ${x}`);
+    });
+    out.push(...bad);
+  }
+  return out;
+}
+
 async function renderScene(browser, base, { theme, layout, scene }) {
   const booted = await bootPage(browser, base, { theme, layout });
   if (!booted.errors.length) {
@@ -252,6 +289,7 @@ async function check(browser, base, opts, catalogue) {
         for (const e of errors) problems.push(`${where}: ${e}`);
         for (const b of await unstyledButtons(page)) problems.push(`${where}: unstyled button ${b}`);
         for (const s of await spills(page)) problems.push(`${where}: ${s}`);
+        for (const s of await tabClashes(page)) problems.push(`${where}: ${s}`);
         // Settings is many pages behind one scene: every page gets looked at.
         if (scene === "settings")
           for (const id of await page.evaluate(() => settingsPages().map((p) => p.id))) {

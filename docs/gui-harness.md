@@ -37,7 +37,7 @@ node scripts/gui-shot.mjs serve                                  # the harness o
 |---|---|---|
 | `--theme` | a `THEMES` id (`gui/dist/app/terminals.js`) or `all` | `clash-dark` |
 | `--layout` | a `SidebarLayout` id (`gui/dist/layout.js`) or `all` | `classic` |
-| `--scene` | `main`, `settings` (Appearance), `inbox`, `workflow` (an item at diff review), `board`, `keepers`, `keeper` (one keeper's page), `narrow` (both sidebars at their resizers' minimum), or `all` | `main` |
+| `--scene` | `main`, `settings` (Appearance), `inbox`, `workflow` (an item at diff review), `board`, `keepers`, `keeper` (one keeper's page), `tabs` (a short and a long tab title), `narrow` (both sidebars at their resizers' minimum), or `all` | `main` |
 | `--out` | a directory | `./gui-shots` (git-ignored) |
 
 Files are named `<theme>--<layout>--<scene>.png`, 1440×900. Each scene boots a
@@ -53,7 +53,9 @@ exits 1 on:
   background and border as a bare button in a shadow root, which no app rule
   reaches. On the Settings scene, every Settings page is checked;
 - an element that sticks out of a sidebar with no clipping box between them,
-  i.e. painted over the panes (the `narrow` scene is where that shows).
+  i.e. painted over the panes (the `narrow` scene is where that shows);
+- a tab whose ⋯ and ✕ overlap or leave the tab, each tab checked while hovered
+  (the hover is what shows an inactive tab's ⋯).
 
 It also lists the commands the fake answered with `null`, which is where a
 screen is emptier than it would be in clash.
