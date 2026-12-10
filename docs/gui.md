@@ -1352,10 +1352,10 @@ what it does, and every terminal setting applies live.
 | | **Folders** | default session directory · workspace · scratches · workflow items |
 | | **Notifications** | desktop notifications · attention count in the window title · announce decisions in a channel |
 | **Agents** | **Sessions** | default agent (Claude Code / OMP / Hermes) · default shell · refresh interval · confirm before killing a session |
-| | **Claude Code** | `claude` binary · workflow models: lead, subagents, review sizing, small review lead, large review subagents · experimental: agent teams ([Teams](#teams)) |
-| | **OMP** | OMP binary · lead model · subagent model |
-| | **Hermes** | Hermes binary (clash enables its status plugin at startup; a note with the `hermes plugins enable clash-status` command appears only if that failed or you disabled the plugin) · lead model (its subagents follow Hermes's own `delegation.model`) |
-| **Automation** | **Workflows** | workflow agent (ask / Claude Code / OMP / Hermes) · next-step assist (suggest / autopilot / off) · explanation detail · subagents (let the agent delegate to subagents / one agent; not agent teams) · PR stacking · skills you edited |
+| | **Claude Code** | `claude` binary · experimental: agent teams ([Teams](#teams)) |
+| | **OMP** | OMP binary |
+| | **Hermes** | Hermes binary (clash enables its status plugin at startup; a note with the `hermes plugins enable clash-status` command appears only if that failed or you disabled the plugin) |
+| **Automation** | **Workflows** | every workflow setting: workflow agent (ask / Claude Code / OMP / Hermes) · next-step assist (suggest / autopilot / off) · explanation detail · subagents (let the agent delegate to subagents / one agent; not agent teams) · models per agent CLI — Claude Code: lead, subagents, review sizing, small review lead, large review subagents; OMP: lead, subagents; Hermes: lead (its subagents follow Hermes's own `delegation.model`) · PR stacking · skills you edited · *Also for workflows*: the items folder, the workspace, the forge, the PR skill, the primary tracker and decision announcements, each with its value and a link to the page that holds it |
 | | **Keepers** | use keepers · calls a day · sleep when idle for · your keepers — [keepers.md](keepers.md) |
 | | **Teams** | whether agent teams are on · the team presets, with their install state — [teams.md](teams.md#settings) |
 | | **Insights** | use Insights · look back (3–60 days) · analyze automatically (every N days, or only when you ask) · folders left out · the agent that writes the suggestions — [insights.md](insights.md#settings) |

@@ -514,7 +514,7 @@
               </div>
             </div>
           </section>
-          <section class="settings-tab" data-tab="claude" data-label="Claude Code" data-group="Agents" data-agent="claude" data-about="The claude program, the models workflow sessions run on, and experimental features.">
+          <section class="settings-tab" data-tab="claude" data-label="Claude Code" data-group="Agents" data-agent="claude" data-about="The claude program and experimental features.">
             <div class="settings-set">
               <div class="settings-group">Program</div>
               <div class="settings-card">
@@ -527,28 +527,7 @@
               </div>
             </div>
             <div class="settings-set">
-              <div class="settings-group">Workflow models</div>
-              <p class="settings-note">Applied when a workflow session starts, and again every time it resumes.</p>
-              <div class="settings-card">
-                <label class="setting-row" data-key="workflows.lead_model"><span class="setting-label">Lead model</span><span class="setting-hint">Plans, reviews and verifies the work. Empty uses the default.</span>
-                  <input id="set-wf-lead-model" type="text" placeholder="claude-opus-5-5" autocomplete="off" spellcheck="false" />
-                </label>
-                <label class="setting-row" id="set-wf-subagent-row" data-key="workflows.subagent_model"><span class="setting-label">Subagent model</span><span class="setting-hint">Forced on the lead's subagents while it may delegate to them.</span>
-                  <input id="set-wf-subagent-model" type="text" placeholder="claude-sonnet-5-5" autocomplete="off" spellcheck="false" />
-                </label>
-                <label class="setting-row inline" data-key="workflows.review_sizing"><span class="setting-label">Review sizing</span><span class="setting-hint">Pick the models of a code review by the size of the change.</span>
-                  <select id="set-wf-review-sizing">
-                    <option value="auto">By change size</option>
-                    <option value="off">Off</option>
-                  </select>
-                </label>
-                <label class="setting-row" id="set-wf-small-review-row" data-key="workflows.small_review_model"><span class="setting-label">Small review · lead</span><span class="setting-hint">For changes up to 150 lines and 5 files, in one PR.</span>
-                  <input id="set-wf-small-review-model" type="text" placeholder="claude-sonnet-5-5" autocomplete="off" spellcheck="false" />
-                </label>
-                <label class="setting-row" id="set-wf-large-review-row" data-key="workflows.large_review_subagent_model"><span class="setting-label">Large review · subagents</span><span class="setting-hint">For changes of 800 lines or 25 files and more.</span>
-                  <input id="set-wf-large-review-subagent-model" type="text" placeholder="claude-opus-5-5" autocomplete="off" spellcheck="false" />
-                </label>
-              </div>
+              <p class="settings-note">The models workflow sessions run on here are set with the other workflow settings: <a class="settings-link" data-open="workflows" href="#">Automation › Workflows</a>.</p>
             </div>
             <div class="settings-set">
               <div class="settings-group">Experimental</div>
@@ -559,7 +538,7 @@
               <p class="settings-note">Team presets and their roles: <a class="settings-link" data-open="teams" href="#">Automation › Teams</a>.</p>
             </div>
           </section>
-          <section class="settings-tab" data-tab="omp" data-label="OMP" data-group="Agents" data-agent="omp" data-about="The omp program and the models workflow sessions run on.">
+          <section class="settings-tab" data-tab="omp" data-label="OMP" data-group="Agents" data-agent="omp" data-about="The omp program.">
             <div class="settings-set">
               <div class="settings-group">Program</div>
               <div class="settings-card">
@@ -572,19 +551,10 @@
               </div>
             </div>
             <div class="settings-set">
-              <div class="settings-group">Workflow models</div>
-              <p class="settings-note">Names are matched by omp, against the providers you set up there. Applied at every start and resume.</p>
-              <div class="settings-card">
-                <label class="setting-row" data-key="workflows.omp_model"><span class="setting-label">Lead model</span><span class="setting-hint">Empty uses omp's own default model.</span>
-                  <input id="set-wf-omp-model" type="text" placeholder="omp's default" autocomplete="off" spellcheck="false" />
-                </label>
-                <label class="setting-row" id="set-wf-omp-subagent-row" data-key="workflows.omp_subagent_model"><span class="setting-label">Subagent model</span><span class="setting-hint">The lead's subagents while it may delegate to them. Empty keeps omp's.</span>
-                  <input id="set-wf-omp-subagent-model" type="text" placeholder="omp's task model" autocomplete="off" spellcheck="false" />
-                </label>
-              </div>
+              <p class="settings-note">The models workflow sessions run on here are set with the other workflow settings: <a class="settings-link" data-open="workflows" href="#">Automation › Workflows</a>.</p>
             </div>
           </section>
-          <section class="settings-tab" data-tab="hermes" data-label="Hermes" data-group="Agents" data-agent="hermes" data-about="The hermes program and the model workflow sessions run on.">
+          <section class="settings-tab" data-tab="hermes" data-label="Hermes" data-group="Agents" data-agent="hermes" data-about="The hermes program.">
             <div class="settings-set">
               <div class="settings-group">Program</div>
               <div class="settings-card">
@@ -598,16 +568,10 @@
               </div>
             </div>
             <div class="settings-set">
-              <div class="settings-group">Workflow model</div>
-              <div class="settings-card">
-                <label class="setting-row" data-key="workflows.hermes_model"><span class="setting-label">Lead model</span><span class="setting-hint">A provider-prefixed name, like anthropic/claude-opus-4.6.</span>
-                  <input id="set-wf-hermes-model" type="text" placeholder="Hermes's default" autocomplete="off" spellcheck="false" />
-                </label>
-              </div>
-              <p class="settings-note">Hermes subagents follow <code>delegation.model</code> in Hermes's own <code>config.yaml</code>, which clash leaves alone.</p>
+              <p class="settings-note">The models workflow sessions run on here are set with the other workflow settings: <a class="settings-link" data-open="workflows" href="#">Automation › Workflows</a>.</p>
             </div>
           </section>
-          <section class="settings-tab" data-tab="workflows" data-label="Workflows" data-group="Automation" data-icon="pr" data-about="How workflow items run: their agents, their pull requests and the skills clash installs.">
+          <section class="settings-tab" data-tab="workflows" data-label="Workflows" data-group="Automation" data-icon="pr" data-about="Everything about workflow items in one place: their agent and models, their pull requests, the skills clash installs, and links to what other pages hold for them.">
             <div class="settings-set">
               <div class="settings-group">Agents</div>
               <div class="settings-card">
@@ -640,7 +604,51 @@
                   </select>
                 </label>
               </div>
-              <p class="settings-note">Models are set per agent: <a class="settings-link" data-open="claude" href="#">Claude Code</a>, <a class="settings-link" data-open="omp" href="#">OMP</a>, <a class="settings-link" data-open="hermes" href="#">Hermes</a>.</p>
+            </div>
+            <div class="settings-set">
+              <div class="settings-group">Models · Claude Code</div>
+              <p class="settings-note">Applied when a workflow session starts, and again every time it resumes.</p>
+              <div class="settings-card">
+                <label class="setting-row" data-key="workflows.lead_model"><span class="setting-label">Lead model</span><span class="setting-hint">Plans, reviews and verifies the work. Empty uses the default.</span>
+                  <input id="set-wf-lead-model" type="text" placeholder="claude-opus-5-5" autocomplete="off" spellcheck="false" />
+                </label>
+                <label class="setting-row" id="set-wf-subagent-row" data-key="workflows.subagent_model"><span class="setting-label">Subagent model</span><span class="setting-hint">Forced on the lead's subagents while it may delegate to them.</span>
+                  <input id="set-wf-subagent-model" type="text" placeholder="claude-sonnet-5-5" autocomplete="off" spellcheck="false" />
+                </label>
+                <label class="setting-row inline" data-key="workflows.review_sizing"><span class="setting-label">Review sizing</span><span class="setting-hint">Pick the models of a code review by the size of the change.</span>
+                  <select id="set-wf-review-sizing">
+                    <option value="auto">By change size</option>
+                    <option value="off">Off</option>
+                  </select>
+                </label>
+                <label class="setting-row" id="set-wf-small-review-row" data-key="workflows.small_review_model"><span class="setting-label">Small review · lead</span><span class="setting-hint">For changes up to 150 lines and 5 files, in one PR.</span>
+                  <input id="set-wf-small-review-model" type="text" placeholder="claude-sonnet-5-5" autocomplete="off" spellcheck="false" />
+                </label>
+                <label class="setting-row" id="set-wf-large-review-row" data-key="workflows.large_review_subagent_model"><span class="setting-label">Large review · subagents</span><span class="setting-hint">For changes of 800 lines or 25 files and more.</span>
+                  <input id="set-wf-large-review-subagent-model" type="text" placeholder="claude-opus-5-5" autocomplete="off" spellcheck="false" />
+                </label>
+              </div>
+            </div>
+            <div class="settings-set">
+              <div class="settings-group">Models · OMP</div>
+              <p class="settings-note">Names are matched by omp, against the providers you set up there. Applied at every start and resume.</p>
+              <div class="settings-card">
+                <label class="setting-row" data-key="workflows.omp_model"><span class="setting-label">Lead model</span><span class="setting-hint">Empty uses omp's own default model.</span>
+                  <input id="set-wf-omp-model" type="text" placeholder="omp's default" autocomplete="off" spellcheck="false" />
+                </label>
+                <label class="setting-row" id="set-wf-omp-subagent-row" data-key="workflows.omp_subagent_model"><span class="setting-label">Subagent model</span><span class="setting-hint">The lead's subagents while it may delegate to them. Empty keeps omp's.</span>
+                  <input id="set-wf-omp-subagent-model" type="text" placeholder="omp's task model" autocomplete="off" spellcheck="false" />
+                </label>
+              </div>
+            </div>
+            <div class="settings-set">
+              <div class="settings-group">Models · Hermes</div>
+              <div class="settings-card">
+                <label class="setting-row" data-key="workflows.hermes_model"><span class="setting-label">Lead model</span><span class="setting-hint">A provider-prefixed name, like anthropic/claude-opus-4.6.</span>
+                  <input id="set-wf-hermes-model" type="text" placeholder="Hermes's default" autocomplete="off" spellcheck="false" />
+                </label>
+              </div>
+              <p class="settings-note">Hermes subagents follow <code>delegation.model</code> in Hermes's own <code>config.yaml</code>, which clash leaves alone.</p>
             </div>
             <div class="settings-set">
               <div class="settings-group">Pull requests</div>
@@ -665,6 +673,11 @@
                   </select>
                 </label>
               </div>
+            </div>
+            <div class="settings-set">
+              <div class="settings-group">Also for workflows</div>
+              <p class="settings-note">Set on the page each belongs to, shown here so nothing is out of sight.</p>
+              <div class="settings-card wf-elsewhere" id="set-wf-elsewhere"></div>
             </div>
           </section>
           <section class="settings-tab" data-tab="keepers" data-label="Keepers" data-group="Automation" data-switch="set-keepers-enabled" data-icon="radar" data-about="Long-lived sessions with a job, which clash wakes on a schedule, on a signal or when called.">

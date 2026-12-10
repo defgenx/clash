@@ -278,6 +278,45 @@ function showSettingsTab(tab) {
   if ($("settings-filter").value) $("settings-filter").value = "";
   filterSettings("");
   $("settings-pane").scrollTop = 0;
+  if (tab === "workflows") paintWorkflowElsewhere();
+}
+
+/// The workflow settings that live on another page, as Settings › Workflows
+/// lists them: each one's label and value read from its own row, and a link
+/// to it there.
+const WORKFLOW_ELSEWHERE = ["paths.workflows_dir", "workflows.workspace_dir", "workflows.forge", "workflows.pr_skill", "trackers.primary", "workflows.notify_webhook"];
+function paintWorkflowElsewhere() {
+  const box = $("set-wf-elsewhere");
+  if (!box) return;
+  box.replaceChildren();
+  for (const key of WORKFLOW_ELSEWHERE) {
+    const row = document.querySelector(`#settings-pane [data-key="${key}"]`);
+    if (!row) continue;
+    const sec = row.closest(".settings-tab");
+    const label = row.querySelector(".setting-label");
+    const control = row.querySelector("select, input:not([type=hidden])");
+    const value =
+      !control
+        ? ""
+        : control.tagName === "SELECT"
+          ? (control.selectedOptions[0] || {}).textContent || control.value
+          : control.type === "checkbox"
+            ? control.checked
+              ? "On"
+              : "Off"
+            : control.type === "password"
+              ? control.value ? "set" : "not set"
+              : control.value || control.placeholder || "";
+    const line = keeperEl("div", "wf-elsewhere-row");
+    line.appendChild(keeperEl("span", "wf-elsewhere-label", label ? label.firstChild.textContent.trim() : key));
+    line.appendChild(keeperEl("span", "wf-elsewhere-value", value || "—"));
+    const link = keeperEl("a", "settings-link", `${sec ? sec.dataset.label : ""} ›`);
+    link.href = "#";
+    link.dataset.open = key;
+    link.title = `Change it on its page (${key})`;
+    line.appendChild(link);
+    box.appendChild(line);
+  }
 }
 
 function settingsOpen() {
@@ -918,6 +957,8 @@ function modelFieldPicker(input) {
 const MODEL_FIELDS = [
   ["set-wf-lead-model", "claude"],
   ["set-wf-subagent-model", "claude"],
+  ["set-wf-small-review-model", "claude"],
+  ["set-wf-large-review-subagent-model", "claude"],
   ["set-wf-omp-model", "omp"],
   ["set-wf-omp-subagent-model", "omp"],
   ["set-wf-hermes-model", "hermes"],

@@ -61,7 +61,7 @@
       ompModel: "",
       hermesModel: "",
       leadModel: "",
-      delegation: "auto",
+      delegation: "subagents",
       assist: "suggest",
       explainDetail: "critical",
       subagentModel: "",

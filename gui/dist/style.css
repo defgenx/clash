@@ -793,6 +793,13 @@ body.ws-dragging, body.ws-dragging * { cursor: grabbing !important; user-select:
 }
 .setting-row select:focus { border-color: var(--accent); }
 
+/* Settings › Workflows: the workflow settings other pages hold, one line each. */
+.wf-elsewhere { padding: 6px 14px; }
+.wf-elsewhere-row { display: flex; align-items: baseline; gap: 12px; padding: 5px 0; font-size: 12px; }
+.wf-elsewhere-row + .wf-elsewhere-row { border-top: 1px solid var(--border); }
+.wf-elsewhere-label { flex: none; color: var(--fg); }
+.wf-elsewhere-value { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--fg-dim); text-align: right; font-family: var(--mono, ui-monospace, monospace); font-size: 11.5px; }
+
 /* The model picker (app/model-picker.js): a field-like button, and a list by
    provider under it with a filter on top. */
 button.model-pick-btn { display: inline-flex; align-items: center; justify-content: space-between; gap: 8px; min-width: 0; max-width: 100%; padding: 5px 8px; border: 1px solid var(--border); border-radius: 4px; background: var(--bg); color: var(--fg); font: inherit; font-size: 12px; text-align: left; cursor: pointer; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
