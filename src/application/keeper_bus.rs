@@ -651,6 +651,20 @@ pub fn parse_start(json: &str) -> Result<StartRequest, String> {
     Ok(s)
 }
 
+/// `req` as `k`'s setting lets it run: a keeper set to one session per job
+/// starts a team request's prompt as one plain session, and refuses one with
+/// no prompt.
+pub fn as_setting_allows(k: &Keeper, mut req: StartRequest) -> Result<StartRequest, String> {
+    if req.team.is_empty() || !k.start_team.is_empty() {
+        return Ok(req);
+    }
+    if req.prompt.is_empty() {
+        return Err("this keeper starts one session per job, never a team".into());
+    }
+    req.team.clear();
+    Ok(req)
+}
+
 /// How many of `k`'s started sessions may work at once; `None` is no limit.
 pub fn parallel_limit(k: &Keeper) -> Option<u32> {
     match k.parallel_starts {
@@ -885,10 +899,9 @@ pub struct TeamChoice {
     pub roles: Vec<String>,
 }
 
-/// The team presets a keeper may start instead of one session — only when
-/// its charter or the call asks for a team, as the team it starts its
-/// sessions as (`start_team`), or by its own choice per job (`AUTO_TEAM`):
-/// a team costs a session per role.
+/// What a call says about teams, from the keeper's setting alone: one plain
+/// session per job (empty), the team it starts its sessions as
+/// (`start_team`), or its own choice per job (`AUTO_TEAM`).
 fn teams_text(teams: &[TeamChoice], start_team: &str) -> String {
     if start_team == AUTO_TEAM {
         if teams.is_empty() {
@@ -928,21 +941,9 @@ fn teams_text(teams: &[TeamChoice], start_team: &str) -> String {
             ),
         };
     }
-    if teams.is_empty() {
-        return "Agent teams are on, but no team preset exists: start plain sessions.\n".into();
-    }
-    let mut out = String::from(
-        "Only when your charter or this call asks for a team: instead of one session you may \
-         start an agent team — a lead and its teammates, one session each — by naming a preset: \
-         \"team\": \"<id>\" (\"prompt\" optional, no skill). Never start one on your own \
-         initiative. A charter that says to start a team for a kind of job is that ask: start one \
-         each time such a job comes, within any limit your charter or notebook sets. A team's \
-         lead stays up until its teammates are done and its review or report is posted; clash \
-         never stops it before. Asked for a team without a name, pick the preset whose roles fit \
-         the job:\n",
-    );
-    push_presets(&mut out, teams);
-    out
+    "Each job gets one plain session: your settings start one session per job, so never \
+     name a team in a start request, even where your charter or a call mentions one.\n"
+        .into()
 }
 
 fn push_presets(out: &mut String, teams: &[TeamChoice]) {
@@ -1632,34 +1633,35 @@ mod tests {
     }
 
     #[test]
-    fn a_keeper_that_may_start_sessions_is_told_the_teams_it_can_use() {
-        let teams = [
-            TeamChoice {
-                id: "review-board".into(),
-                about: "Reviewers for security, performance and tests.".into(),
-                roles: vec!["security".into(), "performance".into(), "tests".into()],
-            },
-            TeamChoice {
-                id: "spike".into(),
-                about: String::new(),
-                roles: vec!["explorer".into()],
-            },
-        ];
+    fn a_keeper_set_to_one_session_per_job_never_starts_a_team() {
+        let teams = [TeamChoice {
+            id: "review-board".into(),
+            about: "Reviewers for security and tests.".into(),
+            roles: vec!["security".into(), "tests".into()],
+        }];
         let mut k = keeper();
         // Without the right to start sessions, a team is not its to start.
         assert_eq!(abilities_text(&k, "/h", Some(&teams)), "");
         k.may_start = true;
         let t = abilities_text(&k, "/h", Some(&teams));
-        assert!(t.contains(
-            "- review-board — Reviewers for security, performance and tests. (roles: security, performance, tests)\n"
-        ));
-        assert!(t.contains("- spike (roles: explorer)\n"));
-        // Only when asked for.
-        assert!(t.contains("Never start one on your own initiative"));
-        // A charter's standing ask holds for every such job, not the first one.
-        assert!(t.contains("start one each time such a job comes"));
-        let none = abilities_text(&k, "/h", Some(&[]));
-        assert!(none.contains("no team preset exists"));
+        // The setting wins over a charter that asks for a team, and no
+        // preset is offered.
+        assert!(t.contains("never name a team in a start request, even where your charter"));
+        assert!(!t.contains("review-board"));
+        // A team request it writes anyway runs its prompt as one session.
+        let req =
+            parse_start(r#"{"cwd":"/w","team":"review-board","prompt":"/clash-pr-review u"}"#)
+                .unwrap();
+        let plain = as_setting_allows(&k, req.clone()).unwrap();
+        assert!(plain.team.is_empty());
+        assert_eq!(plain.prompt, "/clash-pr-review u");
+        let bare = parse_start(r#"{"cwd":"/w","team":"review-board"}"#).unwrap();
+        assert!(as_setting_allows(&k, bare.clone()).is_err());
+        // Set to a team or to choosing, the request stands.
+        k.start_team = AUTO_TEAM.into();
+        assert_eq!(as_setting_allows(&k, bare).unwrap().team, "review-board");
+        k.start_team = "review-board".into();
+        assert_eq!(as_setting_allows(&k, req).unwrap().team, "review-board");
     }
 
     #[test]

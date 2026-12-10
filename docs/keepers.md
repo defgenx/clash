@@ -257,15 +257,15 @@ no other:
 | May propose workflow items | *Ticket triage* |
 | May delete files to free disk space | *Release disk space* |
 
-**Teams, when one fits.** Two presets ask for an [agent team](teams.md) in
-their steps, which is what lets a keeper start one (see [Starting
-sessions](#sessions-and-keepers)): *Review requests* starts your review team
-for a **deep** review — its lead runs `clash-pr-review` with its teammates as
-reviewers and posts the one review — and *CI watcher* starts your debugging
-team when a real failure's cause is still unclear after the log and the diff.
-Both only when agent teams are on and such a preset is installed (*Review
-panel*, *Debug squad*); otherwise the first starts a single session and the
-second says what it ruled out.
+**Teams, when one fits.** Two presets come set to *alone or as a team, the
+keeper decides* (see [Starting sessions](#sessions-and-keepers)): *Review
+requests* may run a **deep** review as your review team — its lead runs
+`clash-pr-review` with its teammates as reviewers and posts the one review —
+and *CI watcher* may start your debugging team when a real failure's cause is
+still unclear after the log and the diff. Both only when agent teams are on
+and such a preset is installed (*Review panel*, *Debug squad*); otherwise the
+first starts a single session and the second says what it ruled out. Set
+either to *one session per job* and it never starts a team.
 
 Every preset runs at **Auto**. Its wakes fire with nobody watching, and below
 Auto the session stops at its first command and waits in the Inbox. Autonomy
@@ -1128,31 +1128,28 @@ Two outputs, both off by default:
   keeps none of the first launch's flags; a keeper since removed leaves its
   sessions to resume in the agent's default mode.
 
-  **Teams, only when asked.** While `teams.enabled` is on, a request may name
-  a [team preset](teams.md) instead (`"team": "<id>"`, no `skill`): clash
-  starts that team's Claude Code lead in `cwd`, its optional `prompt`
+  **Teams, by the keeper's setting.** While `teams.enabled` is on, a request
+  may name a [team preset](teams.md) instead (`"team": "<id>"`, no `skill`):
+  clash starts that team's Claude Code lead in `cwd`, its optional `prompt`
   replacing the preset's first prompt, at the same capped autonomy and on the
-  roles' own models — counted like any start. Every call lists the presets
-  that exist (id, what each is for, its roles) and tells the keeper to start
-  one **only when its charter or the call asks for a team**, never on its own
-  initiative — a team costs a session per role. A charter that says to start
-  a team for a kind of job is a standing ask: the call tells the keeper to
-  start one every time such a job comes (within any limit its charter or
-  notebook sets), and that a lead stays up until its teammates are done and
-  its review or report is posted. Asked for a team without a name, it picks
-  the preset whose roles fit. So a team is something you ask
-  for: in the call (*review this with the review board*), or as a line in the
-  charter. With teams off, or without *May start sessions*, a call says
-  nothing about teams. A session a keeper starts without naming a team never
-  runs with agent teams.
+  roles' own models — counted like any start. Whether a keeper may is the
+  editor's pick under *May start sessions* (`startTeam`), and that pick
+  alone: a charter or a call that mentions a team does not override it. With
+  teams off, or without *May start sessions*, a call says nothing about
+  teams. A session a keeper starts without naming a team never runs with
+  agent teams.
 
-  **Start them as a team.** The editor's pick under *May start sessions*
-  (shown while teams are on) makes a team the keeper's default: with
-  `startTeam: "<id>"` every call tells it to name that preset in each start
-  request unless the charter or the call asks for one plain session — your
-  standing ask, set once. A preset deleted since reads as *start plain
-  sessions*; with teams off the field is kept and ignored. Claude Code only,
-  since a team is.
+  **One session per job** (the default, `startTeam` empty): every call tells
+  the keeper never to name a team, and lists no preset. A team request it
+  writes anyway starts its `prompt` as one plain session; one with no
+  `prompt` is refused (`keeper_bus::as_setting_allows`).
+
+  **Start them as a team.** The pick *as the <id> team*
+  (`startTeam: "<id>"`) makes a team the keeper's default: every call tells
+  it to name that preset in each start request unless the charter or the
+  call asks for one plain session. A preset deleted since reads as *start
+  plain sessions*; with teams off the field is kept and ignored. Claude Code
+  only, since a team is.
 
   **Let it decide.** The pick *alone or as a team, the keeper decides*
   (`startTeam: "auto"`) hands the choice to the keeper, per job: every call

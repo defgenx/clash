@@ -216,18 +216,14 @@ move to…* — naming each lead's teammates; nothing stops until you confirm.
   prompt, and a team start runs no `skill`. It takes one of the keeper's
   `parallelStarts` slots like any start, is registered `started_by: keeper:<id>`, and the lead's
   prompt opens with `[started by keeper <name>]`. The keeper's autonomy maps
-  to the lead's permission flag; its model does not apply. Each call lists
-  the presets that exist (id, what it is for, roles) and tells the keeper to
-  start one only when its charter or the call asks for a team, never on its
-  own initiative. A charter line asking for a team for a kind of job holds
-  for every such job, not only the first. Asked without a name, it picks the
-  preset whose roles fit. A keeper's `startTeam` (the editor's *start them
-  as* pick) makes one preset its default for every job it starts; `auto`
-  lets the keeper choose per job, alone or as a team, and say why in its
-  report (`auto` is reserved, never a preset id).
-  So *hand this failing build to the debug squad*, in a call or as a charter
-  line, is how a CI keeper gets one (`docs/keepers.md` → *Sessions and
-  keepers*).
+  to the lead's permission flag; its model does not apply. Whether a keeper
+  may name a team is its `startTeam` (the editor's *start them as* pick)
+  alone: empty is one session per job — no preset offered, and a team
+  request it writes anyway starts its prompt as one plain session — a preset
+  id makes that team its default for every job it starts, and `auto` lets
+  the keeper choose per job, alone or as a team, and say why in its report
+  (`auto` is reserved, never a preset id). A charter or call that mentions a
+  team does not override it (`docs/keepers.md` → *Sessions and keepers*).
 - **Workflows** — an implement round may run *as a team* on an item that
   opts in (`meta.team: <preset id>`, ⚙ Settings), while `teams.enabled` is
   on and the item runs on Claude Code; otherwise the round runs solo. The

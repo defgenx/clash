@@ -1822,6 +1822,7 @@ async fn start_one<H: KeeperHost>(
 ) -> bool {
     let checked = bus::may_start(k)
         .and_then(|()| bus::parse_start(&entry.text))
+        .and_then(|req| bus::as_setting_allows(k, req))
         .and_then(|req| {
             if Path::new(&req.cwd).is_dir() {
                 Ok(req)
