@@ -1005,6 +1005,31 @@ function themeFx(t) {
   };
 }
 
+/// The theme in force: the fixed `theme`, or while `themeFollow` is on the
+/// dark or light pick for the system's appearance. Unknown ids fall back.
+function themeFor(s, systemDark) {
+  if (!s.themeFollow) return THEMES[s.theme] ? s.theme : "clash-dark";
+  const id = systemDark ? s.themeDark : s.themeLight;
+  return THEMES[id] ? id : systemDark ? "clash-dark" : "clash-light";
+}
+
+/// The system's light/dark, as the webview reports it.
+const SYSTEM_DARK = typeof matchMedia === "function" ? matchMedia("(prefers-color-scheme: dark)") : null;
+
+function currentTheme() {
+  return themeFor(state.settings, !SYSTEM_DARK || SYSTEM_DARK.matches);
+}
+
+/// Repaint in the theme in force. Terminal colours change under the WebGL
+/// renderer's texture atlas, so its cached glyphs go too.
+function paintTheme() {
+  applyTheme(currentTheme());
+  for (const entry of state.open.values()) {
+    if (entry.term) entry.term.clearTextureAtlas?.();
+  }
+}
+if (SYSTEM_DARK) SYSTEM_DARK.addEventListener("change", () => state.settings.themeFollow && paintTheme());
+
 /// The page's backdrop layers and their tempo (backdrop.js), made on first use.
 let themeBackdrop = null;
 
@@ -1012,7 +1037,7 @@ let themeBackdrop = null;
 /// theme with `backdropLive` on; plain tempo otherwise.
 function syncBackdrop() {
   if (!themeBackdrop) themeBackdrop = Backdrop.create(document);
-  const t = THEMES[state.settings.theme] || THEMES["clash-dark"];
+  const t = THEMES[currentTheme()];
   const live = !!(t.gradient && t.gradient.fx) && state.settings.backdropLive !== false;
   themeBackdrop.update(live ? Backdrop.backdropMood(state.sessions) : null);
   themeBackdrop.refresh();
@@ -1114,7 +1139,7 @@ function pushRemoteAppearance() {
   const s = state.settings;
   invoke("set_remote_appearance", {
     appearance: {
-      theme: s.theme,
+      theme: currentTheme(),
       light: root.classList.contains("theme-light"),
       backdropLive: s.backdropLive !== false,
       vars,

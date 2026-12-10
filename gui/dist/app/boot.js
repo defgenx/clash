@@ -18,7 +18,7 @@ function restartSessionPoll() {
   listenForConfigReload();
   // Theme and mono font before the first render, so the window never flashes
   // the default palette on the way to the chosen one.
-  applyTheme(state.settings.theme);
+  applyTheme(currentTheme());
   applyMonoFont();
   restoreBrowserTabs(); // entries only — webviews materialize on first visibility
   $("default-cwd").value = state.settings.defaultCwd;
@@ -153,7 +153,7 @@ function restartSessionPoll() {
   // blank or half-drawn window and a log that looks perfectly healthy.
   dlog(
     `frontend booted: ${state.workspaces.length} workspace(s), ` +
-      `${state.sessions.length} session(s), theme ${state.settings.theme} ` +
+      `${state.sessions.length} session(s), theme ${currentTheme()} ` +
       `(bg ${getComputedStyle(document.documentElement).getPropertyValue("--bg").trim()}), ` +
       `font "${state.settings.fontFamily}" ${state.settings.fontSize}px, ` +
       `refresh ${state.settings.refreshSecs}s`

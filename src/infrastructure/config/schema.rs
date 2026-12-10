@@ -1045,6 +1045,31 @@ pub const PROPS: &[Prop] = &[
     .gui("theme")
     .local(),
     Prop::new(
+        "appearance.theme_follow",
+        Kind::Bool,
+        Val::Bool(false),
+        "Follow the system's light and dark appearance: `appearance.theme_dark` while it is \
+         dark, `appearance.theme_light` while it is light, instead of `appearance.theme`.",
+    )
+    .gui("themeFollow")
+    .local(),
+    Prop::new(
+        "appearance.theme_dark",
+        Kind::Enum(THEMES),
+        Val::Str("clash-dark"),
+        "The theme while the system is dark, with `appearance.theme_follow` on.",
+    )
+    .gui("themeDark")
+    .local(),
+    Prop::new(
+        "appearance.theme_light",
+        Kind::Enum(THEMES),
+        Val::Str("clash-light"),
+        "The theme while the system is light, with `appearance.theme_follow` on.",
+    )
+    .gui("themeLight")
+    .local(),
+    Prop::new(
         "appearance.backdrop_live",
         Kind::Bool,
         Val::Bool(true),
@@ -1743,6 +1768,9 @@ mod tests {
             "workflowView",
             "browserSignins",
             "backdropLive",
+            "themeFollow",
+            "themeDark",
+            "themeLight",
         ];
         for key in ADDED_LOCAL {
             let p = prop_by_gui_key(key).unwrap_or_else(|| panic!("{} has no schema entry", key));

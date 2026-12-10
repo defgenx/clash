@@ -40,6 +40,9 @@ const state = {
   // Esc (Meta) in terminals; off = ⌥ always composes characters.
   settings: {
     theme: "clash-dark", // key into THEMES — drives the chrome and the terminals
+    themeFollow: false, // follow the system's light/dark with themeDark / themeLight instead
+    themeDark: "clash-dark",
+    themeLight: "clash-light",
     layout: "classic", // a SidebarLayout id (layout.js) — how the sidebar is arranged
     railStack: false, // Rail's Stack option: the right sidebar stacks its views
     workflowView: "workbench", // a WfOutline item view (wf-outline.js) — how an item tab is laid out

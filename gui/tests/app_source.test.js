@@ -57,7 +57,7 @@ test("settings are resolved from the backend before the first paint", () => {
   // applyTheme and syncSettingsUi both read state.settings; loading settings
   // after them would flash the default palette.
   const loadSettings = APP.indexOf("await loadSettings();");
-  const applyTheme = APP.indexOf("applyTheme(state.settings.theme);\n  applyMonoFont();");
+  const applyTheme = APP.indexOf("applyTheme(currentTheme());\n  applyMonoFont();");
   assert.ok(loadSettings > 0, "boot must await loadSettings()");
   assert.ok(applyTheme > 0, "boot must apply the theme");
   assert.ok(loadSettings < applyTheme, "loadSettings() must precede applyTheme()");
@@ -1586,4 +1586,20 @@ test("an animated theme moves a backdrop the stylesheet knows, and every other t
   const grads = new Function(`${extractFunction(APP, "themeGradients")}; return themeGradients;`)();
   assert.match(grads(THEMES["lava-lamp"])["grad-chrome"], /#3a12308c, #4a1a128c/);
   assert.match(grads(THEMES.vaporwave)["grad-chrome"], /#3a1c6e, #0f4a5c\)/);
+});
+
+test("the theme follows the system's light and dark only when asked, and falls back on an unknown pick", () => {
+  const table = APP.slice(APP.indexOf("const THEMES = {"), APP.indexOf("/// The theme picker's groups"));
+  const themeFor = new Function(`${table}; ${extractFunction(APP, "themeFor")}; return themeFor;`)();
+  const s = { theme: "nord", themeFollow: false, themeDark: "synthwave", themeLight: "unicorn" };
+  assert.equal(themeFor(s, true), "nord");
+  assert.equal(themeFor(s, false), "nord");
+  assert.equal(themeFor({ ...s, themeFollow: true }, true), "synthwave");
+  assert.equal(themeFor({ ...s, themeFollow: true }, false), "unicorn");
+  assert.equal(themeFor({ ...s, theme: "gone" }, true), "clash-dark");
+  assert.equal(themeFor({ ...s, themeFollow: true, themeDark: "gone", themeLight: "gone" }, true), "clash-dark");
+  assert.equal(themeFor({ ...s, themeFollow: true, themeDark: "gone", themeLight: "gone" }, false), "clash-light");
+  // Everything that paints or names the theme in force reads it through one path.
+  assert.doesNotMatch(APP, /applyTheme\(state\.settings\.theme\)/);
+  assert.match(APP, /SYSTEM_DARK\.addEventListener\("change", \(\) => state\.settings\.themeFollow && paintTheme\(\)\)/);
 });

@@ -405,7 +405,7 @@ async function wfShareDialog(item) {
 /// screen first), or the reader's OS light/dark. Resolves to a
 /// `shareThemePalette` result, "system", or null when cancelled.
 async function pickShareExportTheme() {
-  const current = THEMES[state.settings.theme] ? state.settings.theme : "clash-dark";
+  const current = currentTheme();
   const others = Object.keys(THEMES).filter((id) => id !== current);
   const picked = await uiListChoice({
     message: "Colours of the saved page?",

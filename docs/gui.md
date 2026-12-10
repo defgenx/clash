@@ -1348,6 +1348,16 @@ animated theme is marked ◐ dark or ◑ light):
 
 Animated: Disco · Jellyfish · Lava Lamp · Northern Lights · Synthwave (dark) and Unicorn (light).
 
+**Follow the system's light and dark** (Settings → Appearance,
+`appearance.theme_follow`) switches between two themes with the system's
+appearance: one while macOS (or your Linux desktop) is dark
+(`appearance.theme_dark`, clash dark by default), one while it is light
+(`appearance.theme_light`, clash light), the moment the system changes —
+Synthwave by night and Unicorn by day, say. While it is on, the Theme picker
+shows the theme on screen; picking one there makes it *the* theme and stops
+following, with a toast saying so. The phone page gets whichever is on screen.
+The rule is `themeFor` (`gui/dist/app/terminals.js`).
+
 The two **High Contrast** themes use pure black or white with strong borders,
 for bright rooms, projectors and low vision. In every theme a waiting session
 is the theme's own terminal yellow, so it never shares a colour with a thinking

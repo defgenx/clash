@@ -49,6 +49,37 @@ async function loadScratchDir() {
   }
 }
 
+/// Fill a theme picker from the theme table, in the groups of `themeGroups`,
+/// with the themes `keep` accepts.
+function fillThemeSelect(select, keep) {
+  for (const g of themeGroups(THEMES)) {
+    const ids = g.ids.filter(keep);
+    if (!ids.length) continue;
+    const og = document.createElement("optgroup");
+    og.label = g.label;
+    for (const id of ids) {
+      const o = document.createElement("option");
+      o.value = id;
+      o.textContent = g.label === "Gradient" || g.label === "Animated" ? `${THEMES[id].label} ${THEMES[id].dark ? "◐" : "◑"}` : THEMES[id].label;
+      og.appendChild(o);
+    }
+    select.appendChild(og);
+  }
+}
+
+/// The dark and light pickers show only while the theme follows the system.
+function syncThemeFollowRows() {
+  for (const row of document.querySelectorAll(".theme-follow-row")) row.classList.toggle("hidden", !state.settings.themeFollow);
+}
+
+/// Repaint after a theme setting changed, and show the pickers what is in force.
+function themeChanged() {
+  syncThemeFollowRows();
+  paintTheme();
+  $("set-theme").value = currentTheme();
+  syncQuickSettings();
+}
+
 /// Reflect persisted settings into the footer controls.
 function syncSettingsUi() {
   const s = state.settings;
@@ -60,22 +91,18 @@ function syncSettingsUi() {
   syncLayoutNote();
   const theme = $("set-theme");
   if (theme) {
-    // Built once, from the theme table, in the groups of `themeGroups`.
-    if (!theme.options.length) {
-      for (const g of themeGroups(THEMES)) {
-        const og = document.createElement("optgroup");
-        og.label = g.label;
-        for (const id of g.ids) {
-          const o = document.createElement("option");
-          o.value = id;
-          o.textContent = g.label === "Gradient" || g.label === "Animated" ? `${THEMES[id].label} ${THEMES[id].dark ? "◐" : "◑"}` : THEMES[id].label;
-          og.appendChild(o);
-        }
-        theme.appendChild(og);
-      }
-    }
-    theme.value = s.theme;
+    if (!theme.options.length) fillThemeSelect(theme, () => true);
+    // While following, it shows the theme on screen.
+    theme.value = currentTheme();
   }
+  if ($("set-theme-follow")) $("set-theme-follow").checked = !!s.themeFollow;
+  const dark = $("set-theme-dark");
+  const light = $("set-theme-light");
+  if (dark && !dark.options.length) fillThemeSelect(dark, (id) => THEMES[id].dark);
+  if (light && !light.options.length) fillThemeSelect(light, (id) => !THEMES[id].dark);
+  if (dark) dark.value = themeFor({ ...s, themeFollow: true }, true);
+  if (light) light.value = themeFor({ ...s, themeFollow: true }, false);
+  syncThemeFollowRows();
   $("set-fontfamily").value = s.fontFamily;
   $("set-fontsize").value = s.fontSize;
   $("set-font-weight").value = s.fontWeight;
@@ -677,15 +704,20 @@ function bindChoiceSetting(id, key, { option = null, refit = false, onChange = n
 }
 
 // Appearance
+// Theme: a theme picked by hand is the theme, so it stops following the system.
 bindChoiceSetting("set-theme", "theme", {
   onChange: (id) => {
-    applyTheme(id);
-    // Terminal colours changed under the WebGL renderer's texture atlas.
-    for (const entry of state.open.values()) {
-      if (entry.term) entry.term.clearTextureAtlas?.();
+    if (state.settings.themeFollow) {
+      state.settings.themeFollow = false;
+      $("set-theme-follow").checked = false;
+      flashToast(`${THEMES[id].label} — no longer following the system's light and dark`);
     }
+    themeChanged();
   },
 });
+bindChoiceSetting("set-theme-follow", "themeFollow", { onChange: themeChanged });
+bindChoiceSetting("set-theme-dark", "themeDark", { onChange: themeChanged });
+bindChoiceSetting("set-theme-light", "themeLight", { onChange: themeChanged });
 // Living backdrop: the tempo follows the sessions, and the phone follows suit.
 bindChoiceSetting("set-backdrop-live", "backdropLive", {
   onChange: () => {
