@@ -53,6 +53,14 @@
       history.replaceState(null, "", location.pathname);
     } catch (_) {}
   }
+  // A notification's tap opens `#open=<id>`: that session, on this page's own machine.
+  let pendingOpen = openFromHash(location.hash);
+  if (pendingOpen) {
+    try {
+      history.replaceState(null, "", location.pathname);
+    } catch (_) {}
+    if (machines.some((x) => x.url === location.origin)) selected = location.origin;
+  }
   if (!selected && machines.length) selected = machines[0].url;
 
   const current = () => machines.find((x) => x.url === selected);
@@ -143,6 +151,11 @@
       hash: typeof r.body.hash === "string" && /^[0-9a-f]{1,32}$/.test(r.body.hash) ? r.body.hash : "",
       at: Date.now(),
     };
+    if (pendingOpen && m.url === location.origin && data.sessions.some((x) => x.id === pendingOpen)) {
+      const id = pendingOpen;
+      pendingOpen = null;
+      setTimeout(() => open({ kind: "session", id }), 0);
+    }
   }
 
   async function pollSelected() {
@@ -419,7 +432,108 @@
         renderView(true);
       });
       note.append(another);
+      renderPush(note);
     }
+  }
+
+  // ── Notifications (Web Push, docs/remote.md → Notifications) ──────────
+  // Only the machine serving this page can notify it: a subscription is
+  // bound to one origin's service worker and one Mac's key.
+
+  let pushInfo = null; // the page's own machine's GET /api/push
+  let pushBusy = false;
+  const ownMachine = () => machines.find((x) => x.url === location.origin);
+
+  function pushFacts() {
+    const ua = navigator.userAgent || "";
+    return {
+      here: !!ownMachine(),
+      secure: !!window.isSecureContext,
+      worker: "serviceWorker" in navigator,
+      push: "PushManager" in window,
+      ios: /iPhone|iPad|iPod/.test(ua),
+      standalone: navigator.standalone === true || matchMedia("(display-mode: standalone)").matches,
+      permission: "Notification" in window ? Notification.permission : "default",
+      server: pushInfo,
+    };
+  }
+
+  async function refreshPush() {
+    const m = ownMachine();
+    if (!m) return;
+    const r = await call(m, "/api/push");
+    pushInfo = r.ok && r.body ? r.body : null;
+    if (document.body.classList.contains("drawer-open")) renderDrawer();
+  }
+
+  async function pushRegistration() {
+    await navigator.serviceWorker.register("sw.js", { scope: "./" });
+    return navigator.serviceWorker.ready;
+  }
+
+  async function pushOn() {
+    const m = ownMachine();
+    if ((await Notification.requestPermission()) !== "granted") return "Notifications were not allowed.";
+    const reg = await pushRegistration();
+    const old = await reg.pushManager.getSubscription();
+    if (old) await old.unsubscribe();
+    const sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: keyBytes(pushInfo.key) });
+    const r = await call(m, "/api/push/subscribe", sub.toJSON());
+    return r.ok ? "" : r.message || r.error;
+  }
+
+  async function pushOff() {
+    const reg = await navigator.serviceWorker.getRegistration("./");
+    const sub = reg && (await reg.pushManager.getSubscription());
+    if (sub) await sub.unsubscribe();
+    const r = await call(ownMachine(), "/api/push/unsubscribe", {});
+    return r.ok ? "" : r.message || r.error;
+  }
+
+  function renderPush(box) {
+    const v = pushView(pushFacts());
+    if (!v) return;
+    const block = el("div", "r-push");
+    block.append(el("div", "r-push-head", "🔔 Notifications"), el("div", "r-push-text", v.text));
+    const act = async (fn, done) => {
+      if (pushBusy) return;
+      pushBusy = true;
+      let why;
+      try {
+        why = await fn();
+      } catch (e) {
+        why = (e && e.message) || "it did not work";
+      }
+      pushBusy = false;
+      flash(why ? `Notifications: ${why}` : done);
+      await refreshPush();
+    };
+    const row = el("div", "r-push-actions");
+    if (v.action === "on") row.append(button("Turn on", "r-btn sm", () => act(pushOn, "Notifications on")));
+    if (v.action === "off") {
+      row.append(
+        button("Send a test", "r-btn ghost sm", () =>
+          act(async () => {
+            const r = await call(ownMachine(), "/api/push/test", {}, 15000);
+            return r.ok ? "" : r.message || r.error;
+          }, "Test sent")
+        ),
+        button("Turn off", "r-btn ghost sm", () => act(pushOff, "Notifications off"))
+      );
+    }
+    if (row.childNodes.length) block.append(row);
+    box.append(block);
+  }
+
+  if ("serviceWorker" in navigator) {
+    navigator.serviceWorker.addEventListener("message", (e) => {
+      const id = e.data && typeof e.data.clashOpen === "string" ? openFromHash(new URL(e.data.clashOpen).hash) : null;
+      if (!id) return;
+      if (selected !== location.origin && ownMachine()) {
+        pendingOpen = id;
+        switchTo(location.origin);
+      } else open({ kind: "session", id });
+    });
   }
 
   /// Top bar, tab bar and badges: where you are, and what waits on you.
@@ -3267,6 +3381,7 @@
 
   const openDrawer = () => {
     renderDrawer();
+    refreshPush();
     document.body.classList.add("drawer-open");
   };
   const closeDrawer = () => document.body.classList.remove("drawer-open");

@@ -316,6 +316,44 @@ item as the GUI last listed it (`application::remote_workflow::plan`), and a
 refusal comes back with its reason, which the phone shows as is. The work
 then runs through the same commands as the desktop's buttons.
 
+## Notifications
+
+The phone can be told when a session needs you, with the page closed and the
+phone locked. Turn on **Send notifications to paired devices** in Settings →
+Remote access (`remote.push`, off by default), then open the machines drawer
+on the phone (tap the machine's name) and tap **🔔 Notifications → Turn on**.
+**Send a test** checks the whole way.
+
+- **What notifies**: a session that starts waiting for your answer, one that
+  errors, and a turn of yours that ends — the changes that raise the
+  desktop's own notification, and only while the clash window is not in
+  front. A keeper's turns, and those of the sessions it started, end all
+  day: they notify only for a question or an error. A tap opens that
+  session on the phone.
+- **Where it works**: Web Push needs a secure page. Open the page at an
+  https address — `tailscale serve`, a Cloudflare or ngrok tunnel, or your
+  own server (*From anywhere*) — not `http://<LAN address>`. On an iPhone or
+  iPad (iOS 16.4 or later), add the page to the Home Screen (Share → Add to
+  Home Screen) and open it from there; Safari in a tab has no notifications.
+  Android browsers and desktop browsers subscribe from a tab.
+- **Which machine**: a subscription belongs to the address the page is
+  opened at, so a page notifies only for the clash that serves it. A phone
+  watching two Macs turns notifications on in each Mac's own page.
+- **What leaves the Mac**: the notification (session name, what happened,
+  the page path to open) goes from clash to the phone's push service —
+  Apple's, Google's, Mozilla's or Microsoft's, whichever the browser uses —
+  encrypted for that phone alone (RFC 8291): the push service sees who it
+  is for and when, never what it says. clash posts only to those services'
+  addresses, so a device cannot make clash post anywhere else.
+- **Turning it off**: **Turn off** on the phone, unlinking the device, or
+  the setting. A subscription the push service reports gone (the app
+  removed, permission withdrawn) is dropped at the next send. Settings →
+  Remote access marks a device that turned them on with 🔔.
+
+clash signs its pushes with its own key (VAPID, RFC 8292), made on first use
+and kept in `<clash data>/remote-push.json` (0600). Removing that file makes
+a new key, and every device then turns notifications on again.
+
 ## Answering a paired clash from the desktop
 
 The Machines view does what the phone does, for every clash paired with this
@@ -773,6 +811,12 @@ its address in **Public address**.
   so prefer Tailscale; the pairing panel warns when its address is not one.
   An HTTPS tunnel in front of it (*From anywhere*) encrypts the way there;
   the panel then warns that the address may be public instead.
+- **Notifications go only to push services.** A device can ask for
+  notifications to itself and nothing else; the push routes need the token
+  and `remote.push`, never `remote.actions`. A subscription naming any
+  address but Apple's, Google's, Mozilla's or Microsoft's push service is
+  refused (`web_push::endpoint_allowed`), and the payload is encrypted for
+  the phone (*Notifications*).
 - **CORS is open (`*`).** A phone page served by one instance polls the
   others, so the API answers any origin. The bearer token, never a cookie, is
   what authorizes a call, so a foreign page gains nothing without it — at
@@ -782,8 +826,12 @@ its address in **Public address**.
 
 | Route | Auth | Answer |
 |---|---|---|
-| `GET /remote/` (+ `remote.js`, `remote-model.js`, `remote-wf.js`, `attention.js`, `status-info.js`, `wf-decisions.js`, `wf-pipeline.js`, `wf-prs.js`, `keepers.js`, `conversation.js`, `composer.js`, `conv-view.js`, `icons.js`, `marked.js`, `purify.js`, `style.css`, `xterm.js`, `xterm.css`, `logo.svg`, `icon.png`, `manifest.webmanifest`) | none | the remote page, the desktop's own assets it uses, and what installs it as an app |
+| `GET /remote/` (+ `remote.js`, `remote-model.js`, `remote-wf.js`, `attention.js`, `status-info.js`, `wf-decisions.js`, `wf-pipeline.js`, `wf-prs.js`, `keepers.js`, `conversation.js`, `composer.js`, `conv-view.js`, `icons.js`, `marked.js`, `purify.js`, `style.css`, `xterm.js`, `xterm.css`, `logo.svg`, `icon.png`, `manifest.webmanifest`, `sw.js`) | none | the remote page, the desktop's own assets it uses, what installs it as an app, and the service worker that shows notifications |
 | `POST /api/pair` | none — the code | `{ "code": "424242", "name": "iPhone", "device": "<page id>" }` → `{ token, name, host }`; a wrong code is 403 (`wrong code — N tries left`), no open window 410, a full device list 409 (`remote.max_devices`), a blocked device 429 (the third wrong code in a row included) |
+| `GET /api/push` | token | `{ enabled, key, subscribed }`: whether this clash sends notifications (`remote.push`), the key a subscription is made with (base64url), and whether the calling device has one |
+| `POST /api/push/subscribe` | token + push | the browser's `PushSubscription` as JSON (`{ endpoint, keys: { p256dh, auth } }`) → 204; an endpoint that is not a known push service, or a key that is not a P-256 point, is 400; `remote.push` off is 403 |
+| `POST /api/push/unsubscribe` | token | 204: the calling device's subscription dropped (works with `remote.push` off) |
+| `POST /api/push/test` | token + push | 204 once a test notification is accepted by the push service; 409 when this device has none, 502 with the reason when the service refused |
 | `GET /api/appearance` | token | the look the desktop last pushed: `{ theme, light, vars, terminal }` (`{}` before the first) |
 | `GET /api/status` | token | `{ app: "clash", hostname, version, pid, startedAt, now, sessionsRunning, needsYou }` |
 | `GET /api/state` | token | `{ status, sessions, workflows, workspaces, allow, hash }`: the lists the GUI last built, its workspaces' names and owned session ids (`{ list, active }`, nothing else of gui-state.json), what this device may do (`allow: { actions, control, teams }`) and the state's fingerprint. With `?after=<hash>&wait=<s>` the answer is held until the state differs from that one, up to `wait` seconds (10 by default, 15 at most); past 16 held watches, 429 |
@@ -881,6 +929,15 @@ the GUI's own refresh.
 - `gui/dist/status-info.js`: the status vocabulary and relative times
   (`agoWords`) both the desktop and the page use.
 - `pushRemoteAppearance` in `gui/dist/app/terminals.js`: what the desktop pushes.
+- `src/application/web_push.rs`: notifications, pure — which status change
+  notifies and its words (`session_notice`), the payload encryption
+  (`encrypt`, RFC 8291, pinned by the RFC's own test vector), the VAPID
+  authorization (`vapid_authorization`) and the push services allowed
+  (`endpoint_allowed`); `infrastructure::web_push` posts one with `curl`
+  (endpoint and token in a 0600 config file); `gui/src-tauri/src/push.rs`
+  holds the key and sends from the session refresh; `pushView` in
+  `remote-model.js` is the phone's control, `gui/dist/remote/sw.js` the
+  service worker.
 - `gui/dist/remote/`: the remote page.
 - `gui/dist/app/machines.js`: the desktop view.
 
@@ -890,6 +947,7 @@ the GUI's own refresh.
   and readying PRs, posting verdicts. They stay on the Mac.
 - **"Not running" vs "asleep"**: an always-on helper (a launchd agent) that
   answers when clash is closed and offers ▶ Start clash.
-- **A native iOS app** with push notifications.
+- **A native iOS app.** Notifications come through the Home Screen web app
+  (*Notifications*).
 - **A relay of clash's own** for reaching an instance without Tailscale, a
   third-party tunnel or a server of yours.

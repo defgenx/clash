@@ -56,6 +56,7 @@ mod test_script;
 pub mod tui;
 pub mod tunnel_proc;
 pub mod update;
+pub mod web_push;
 pub mod webhook;
 pub mod windowing;
 pub mod workspace;

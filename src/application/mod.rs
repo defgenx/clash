@@ -53,6 +53,7 @@ pub mod trackers;
 pub mod tunnel;
 pub mod tunnel_services;
 pub mod waves;
+pub mod web_push;
 pub mod wild;
 pub mod workflow;
 pub mod workflow_run;

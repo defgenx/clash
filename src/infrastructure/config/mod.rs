@@ -242,6 +242,8 @@ pub struct Remote {
     pub actions: bool,
     /// Whether a paired device may type freely into a session (any text).
     pub control: bool,
+    /// Whether paired devices that asked for them get Web Push notifications.
+    pub push: bool,
     /// Most devices paired at once.
     pub max_devices: u32,
     /// Where devices reach this clash through a tunnel or proxy; empty: the bind.
@@ -274,6 +276,7 @@ impl Default for Remote {
             bind: default_str("remote.bind"),
             actions: default_bool("remote.actions"),
             control: default_bool("remote.control"),
+            push: default_bool("remote.push"),
             max_devices: default_int("remote.max_devices") as u32,
             public_url: default_str("remote.public_url"),
             tunnel: default_str("remote.tunnel"),

@@ -164,6 +164,40 @@
     return `${Math.floor(h / 24)} d ${h % 24} h`;
   }
 
+  /// The notifications control for the machine this page is served from
+  /// (Web Push is per page origin, so only it can notify): `null` for any
+  /// other machine, else `{ state, text, action }` where `action` is `on`,
+  /// `off` or null. `facts`: `{ here, secure, worker, push, ios, standalone,
+  /// permission, server: null | { enabled, subscribed, key } }`.
+  function pushView(facts) {
+    const f = facts || {};
+    if (!f.here) return null;
+    const say = (state, text, action = null) => ({ state, text, action });
+    if (!f.secure) return say("insecure", "Notifications need this page over https — open it at your tunnel's address.");
+    if (f.ios && !f.standalone) return say("install", "To get notifications, add clash to your Home Screen (Share → Add to Home Screen) and open it from there.");
+    if (!f.worker || !f.push) return say("unsupported", "This browser can't show notifications from a web page.");
+    if (!f.server) return say("checking", "Checking…");
+    if (!f.server.enabled) return say("off-mac", "Notifications are off on the Mac: Settings → Remote access → Send notifications.");
+    if (!f.server.key) return say("no-key", "The Mac has no notification key yet — try again in a moment.");
+    if (f.permission === "denied") return say("denied", "Notifications are blocked for this page in this device's settings.");
+    if (f.server.subscribed) return say("on", "On: this device hears from the Mac when a session needs you.", "off");
+    return say("off", "Off. Turn them on to hear when a session waits for your answer, errors or finishes.", "on");
+  }
+
+  /// A base64url key as the bytes `pushManager.subscribe` wants.
+  function keyBytes(b64url) {
+    const s = String(b64url || "").replace(/-/g, "+").replace(/_/g, "/");
+    const pad = s + "=".repeat((4 - (s.length % 4)) % 4);
+    const raw = typeof atob === "function" ? atob(pad) : Buffer.from(pad, "base64").toString("binary");
+    return Uint8Array.from(raw, (c) => c.charCodeAt(0));
+  }
+
+  /// The session a notification's tap asks for (`#open=<id>`), or null.
+  function openFromHash(hash) {
+    const m = /(?:^#|&)open=([A-Za-z0-9._:-]{1,128})(?:&|$)/.exec(String(hash || ""));
+    return m ? m[1] : null;
+  }
+
   /// What is said about one instance:
   /// - `connected` — the last poll answered;
   /// - `reconnecting` — it answered before, and the last one or two did not;
@@ -606,6 +640,9 @@
     nextNeedingYou,
     remoteAgo,
     remoteDuration,
+    pushView,
+    keyBytes,
+    openFromHash,
   };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   else Object.assign(window, api);

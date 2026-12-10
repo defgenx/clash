@@ -1178,6 +1178,7 @@ function renderRemoteInfo(info) {
   $("set-remote-enabled").checked = !!info.enabled;
   $("set-remote-actions").checked = !!info.actions;
   $("set-remote-control").checked = !!info.control;
+  $("set-remote-push").checked = !!info.push;
   $("set-remote-control").closest(".setting-check").classList.toggle("setting-inactive", !info.actions);
   renderRemoteDevices(info.devices || []);
   renderRemoteBlocked(info.blocked || []);
@@ -1331,6 +1332,7 @@ $("set-remote-actions").addEventListener("change", async () => {
   }
   setRemote({ actions: on });
 });
+$("set-remote-push").addEventListener("change", () => setRemote({ push: $("set-remote-push").checked }));
 $("set-remote-control").addEventListener("change", async () => {
   const on = $("set-remote-control").checked;
   if (
@@ -1371,6 +1373,7 @@ function renderRemoteDevices(devices) {
       d.kind,
       d.createdAt ? `paired ${agoWords(d.createdAt)}` : "",
       d.lastSeenAt ? `last seen ${agoWords(d.lastSeenAt)}` : "never seen",
+      d.push ? "🔔 notifications on" : "",
     ]
       .filter(Boolean)
       .join(" · ");

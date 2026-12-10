@@ -418,6 +418,14 @@ pub const PROPS: &[Prop] = &[
          commands, so unlink any device you lose (Settings → Remote access → Paired devices).",
     ),
     Prop::new(
+        "remote.push",
+        Kind::Bool,
+        Val::Bool(false),
+        "Send notifications to the paired devices that turned them on: a session waiting for \
+         your answer, an error, a turn of yours that ended — while this window is not in front. \
+         Web Push, end-to-end encrypted; the page must be opened over https. See docs/remote.md.",
+    ),
+    Prop::new(
         "remote.max_devices",
         Kind::Int { min: 1, max: 50 },
         Val::Int(5),

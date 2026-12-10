@@ -254,7 +254,7 @@ fn new_token() -> std::io::Result<String> {
 }
 
 /// Write `body` owner-only, whole or not at all: these files hold tokens.
-fn write_private(path: &Path, body: &[u8]) -> Result<(), String> {
+pub(crate) fn write_private(path: &Path, body: &[u8]) -> Result<(), String> {
     clash::infrastructure::fs::atomic::write_atomic_private(path, body).map_err(|e| e.to_string())
 }
 
@@ -302,6 +302,31 @@ fn update_devices(
     save_devices(&next)?;
     *held = next;
     Ok(())
+}
+
+/// Every device's push subscription, by device id (`push::send_all`).
+pub(crate) fn push_subscriptions() -> Vec<(String, clash::application::web_push::Subscription)> {
+    DEVICES
+        .lock()
+        .unwrap()
+        .iter()
+        .filter_map(|d| d.push.clone().map(|p| (d.id.clone(), p)))
+        .collect()
+}
+
+/// Set or drop device `id`'s push subscription; false when there is no such
+/// device (unlinked meanwhile) or the list could not be saved.
+pub(crate) fn set_device_push(
+    id: &str,
+    push: Option<clash::application::web_push::Subscription>,
+) -> bool {
+    let done = update_devices(|list| {
+        core::set_push(list, id, push).ok_or_else(|| "no such device".to_string())
+    });
+    if let Err(e) = &done {
+        tracing::warn!("push: could not record the subscription: {e}");
+    }
+    done.is_ok()
 }
 
 fn stop_running() {
@@ -469,6 +494,7 @@ fn fail(msg: String) {
 
 const PAGE: &str = include_str!("../../dist/remote/index.html");
 const PAGE_JS: &str = include_str!("../../dist/remote/remote.js");
+const SW_JS: &str = include_str!("../../dist/remote/sw.js");
 const MODEL_JS: &str = include_str!("../../dist/remote-model.js");
 const ATTENTION_JS: &str = include_str!("../../dist/attention.js");
 // The desktop's own stylesheet, status vocabulary, decision model and terminal:
@@ -550,6 +576,8 @@ struct Source {
     stash: Act<(), ()>,
     /// `remote.control`, read on every call: may a device type freely.
     control: std::sync::Arc<dyn Fn() -> bool + Send + Sync>,
+    /// `remote.push`, read on every call: may a device ask for notifications.
+    push: std::sync::Arc<dyn Fn() -> bool + Send + Sync>,
     /// `remote.max_devices`, read on every pairing.
     max_devices: std::sync::Arc<dyn Fn() -> u32 + Send + Sync>,
     /// A caller was just blocked for wrong codes: tell the desktop (its kind).
@@ -639,6 +667,7 @@ fn gui_source(app: AppHandle) -> Source {
     let for_workflow = app.clone();
     let for_doc = app.clone();
     let for_control = app.clone();
+    let for_push = app.clone();
     let for_max = app.clone();
     let for_blocked = app.clone();
     let for_input = app.clone();
@@ -825,6 +854,7 @@ fn gui_source(app: AppHandle) -> Source {
             let r = for_control.state::<GuiState>().config.get().remote;
             r.actions && r.control
         }),
+        push: std::sync::Arc::new(move || for_push.state::<GuiState>().config.get().remote.push),
         max_devices: std::sync::Arc::new(move || {
             for_max.state::<GuiState>().config.get().remote.max_devices
         }),
@@ -1173,6 +1203,17 @@ fn router(source: Source) -> Router {
             "/remote/manifest.webmanifest",
             get(|| async { page(MANIFEST, "application/manifest+json") }),
         )
+        .route("/remote/sw.js", get(|| async { service_worker() }))
+        .route("/api/push", get(api_push).options(preflight))
+        .route(
+            "/api/push/subscribe",
+            post(api_push_subscribe).options(preflight),
+        )
+        .route(
+            "/api/push/unsubscribe",
+            post(api_push_unsubscribe).options(preflight),
+        )
+        .route("/api/push/test", post(api_push_test).options(preflight))
         .route("/api/appearance", get(api_appearance).options(preflight))
         .route(
             "/api/workflows/{project}/{slug}/decisions/{id}",
@@ -1358,6 +1399,18 @@ fn authorized(headers: &HeaderMap) -> bool {
     true
 }
 
+/// The id of the device whose token `headers` carry (after `authorized`).
+fn calling_device(headers: &HeaderMap) -> Option<String> {
+    let presented = core::bearer(
+        headers
+            .get(header::AUTHORIZATION)
+            .and_then(|v| v.to_str().ok()),
+    )
+    .unwrap_or("");
+    let held = DEVICES.lock().unwrap();
+    core::find_device(&held, presented).map(|i| held[i].id.clone())
+}
+
 fn unauthorized() -> Response {
     cors((StatusCode::UNAUTHORIZED, "pairing token required").into_response())
 }
@@ -1430,6 +1483,134 @@ async fn api_appearance(headers: HeaderMap) -> Response {
     }
     let look = APPEARANCE.lock().unwrap().clone();
     cors(axum::Json(look.unwrap_or_else(|| serde_json::json!({}))).into_response())
+}
+
+// ── Notifications (Web Push) ─────────────────────────────────────────
+// Read-only to the Mac: a device may only ask for notifications to itself,
+// so these need the token and `remote.push`, never `remote.actions`.
+
+/// The service worker that shows a notification; scope `/remote/`.
+fn service_worker() -> Response {
+    let mut r = page(SW_JS, JS);
+    r.headers_mut().insert(
+        header::CACHE_CONTROL,
+        header::HeaderValue::from_static("no-cache"),
+    );
+    r
+}
+
+/// `{ enabled, key, subscribed }` for the calling device: whether this Mac
+/// sends notifications, the key to subscribe with, and whether it has.
+async fn api_push(AxState(src): AxState<Source>, headers: HeaderMap) -> Response {
+    if !authorized(&headers) {
+        return unauthorized();
+    }
+    let id = calling_device(&headers).unwrap_or_default();
+    let subscribed = push_subscriptions().iter().any(|(d, _)| *d == id);
+    let key = crate::push::vapid_key().map(|k| clash::application::web_push::public_key(&k));
+    cors(
+        axum::Json(serde_json::json!({
+            "enabled": (src.push)(),
+            "key": key.ok(),
+            "subscribed": subscribed,
+        }))
+        .into_response(),
+    )
+}
+
+#[derive(serde::Deserialize, Default)]
+#[serde(default)]
+struct PushKeys {
+    p256dh: String,
+    auth: String,
+}
+
+#[derive(serde::Deserialize)]
+struct PushBody {
+    endpoint: String,
+    #[serde(default)]
+    keys: PushKeys,
+}
+
+/// Why a push route refused (the token, then `remote.push`), or `None`.
+fn refuse_push(src: &Source, headers: &HeaderMap) -> Option<Response> {
+    if !authorized(headers) {
+        return Some(unauthorized());
+    }
+    if !(src.push)() {
+        return Some(cors(
+            (
+                StatusCode::FORBIDDEN,
+                "notifications are off on this clash (Settings → Remote access → Send notifications)",
+            )
+                .into_response(),
+        ));
+    }
+    None
+}
+
+/// Keep the calling device's subscription (the browser's `PushSubscription`).
+async fn api_push_subscribe(
+    AxState(src): AxState<Source>,
+    headers: HeaderMap,
+    body: axum::extract::Json<PushBody>,
+) -> Response {
+    if let Some(r) = refuse_push(&src, &headers) {
+        return r;
+    }
+    let Some(id) = calling_device(&headers) else {
+        return unauthorized();
+    };
+    let sub = match clash::application::web_push::subscription(
+        &body.endpoint,
+        &body.keys.p256dh,
+        &body.keys.auth,
+        now_ms(),
+    ) {
+        Ok(s) => s,
+        Err(e) => return cors((StatusCode::BAD_REQUEST, e).into_response()),
+    };
+    if !set_device_push(&id, Some(sub)) {
+        return failed("could not record the subscription".into());
+    }
+    cors(StatusCode::NO_CONTENT.into_response())
+}
+
+/// Drop the calling device's subscription. Allowed with `remote.push` off:
+/// turning notifications off must always work.
+async fn api_push_unsubscribe(headers: HeaderMap) -> Response {
+    if !authorized(&headers) {
+        return unauthorized();
+    }
+    match calling_device(&headers) {
+        Some(id) if set_device_push(&id, None) => cors(StatusCode::NO_CONTENT.into_response()),
+        _ => failed("could not drop the subscription".into()),
+    }
+}
+
+/// Send a test notification to the calling device.
+async fn api_push_test(AxState(src): AxState<Source>, headers: HeaderMap) -> Response {
+    if let Some(r) = refuse_push(&src, &headers) {
+        return r;
+    }
+    let Some(id) = calling_device(&headers) else {
+        return unauthorized();
+    };
+    let Some((_, sub)) = push_subscriptions().into_iter().find(|(d, _)| *d == id) else {
+        return cors(
+            (
+                StatusCode::CONFLICT,
+                "this device has not turned notifications on",
+            )
+                .into_response(),
+        );
+    };
+    let notice = clash::application::web_push::test_notice(&hostname());
+    match tokio::task::spawn_blocking(move || crate::push::send_to(&id, &sub, &notice)).await {
+        Ok(Ok(())) => cors(StatusCode::NO_CONTENT.into_response()),
+        Ok(Err(e)) => failed(e),
+        Err(e) => failed(e.to_string()),
+    }
 }
 
 /// What an action acts on: a session, a workflow item `<project>/<slug>`, or
@@ -2334,6 +2515,8 @@ pub(crate) struct DeviceRow {
     kind: String,
     created_at: i64,
     last_seen_at: i64,
+    /// Whether it turned notifications on.
+    push: bool,
 }
 
 #[derive(Serialize)]
@@ -2343,6 +2526,8 @@ pub(crate) struct RemoteInfo {
     bind: String,
     actions: bool,
     control: bool,
+    /// `remote.push`: notifications to the devices that turned them on.
+    push: bool,
     max_devices: u32,
     /// `remote.public_url` as typed; `page_url` is what the QR code shows.
     public_url: String,
@@ -2455,6 +2640,7 @@ fn info(app: &AppHandle) -> RemoteInfo {
             kind: d.kind.clone(),
             created_at: d.created_at,
             last_seen_at: d.last_seen_at,
+            push: d.push.is_some(),
         })
         .collect();
     let page_url = listening.map(|a| device_url(&cfg, &a));
@@ -2487,6 +2673,7 @@ fn info(app: &AppHandle) -> RemoteInfo {
         bind: cfg.bind,
         actions: cfg.actions,
         control: cfg.control,
+        push: cfg.push,
         listening: listening.map(|a| a.to_string()),
         error: LAST_ERROR.lock().unwrap().clone(),
         choices: core::bind_choices(&ipv4_interfaces(), port),
@@ -2554,6 +2741,7 @@ pub(crate) struct RemotePatch {
     bind: Option<String>,
     actions: Option<bool>,
     control: Option<bool>,
+    push: Option<bool>,
     max_devices: Option<u32>,
     public_url: Option<String>,
     tunnel: Option<String>,
@@ -2580,6 +2768,7 @@ pub(crate) fn set_remote_settings(
         bind,
         actions,
         control,
+        push,
         max_devices,
         public_url,
         tunnel,
@@ -2654,6 +2843,9 @@ pub(crate) fn set_remote_settings(
     }
     if let Some(c) = control {
         patch.push(("remote.control", serde_json::Value::Bool(c)));
+    }
+    if let Some(p) = push {
+        patch.push(("remote.push", serde_json::Value::Bool(p)));
     }
     if let Some(b) = bind {
         let b = b.trim().to_string();
@@ -3107,6 +3299,62 @@ mod tests {
         assert!(svg.contains("<svg") && svg.contains("</svg>"));
     }
 
+    /// A device asks for notifications to itself only: the token, then
+    /// `remote.push`, then a subscription to a push service clash knows.
+    /// Turning them off works with `remote.push` off. Nothing here posts.
+    #[tokio::test]
+    async fn notifications_need_the_token_remote_push_and_a_known_push_service() {
+        let token = core::encode_token(&[3; core::TOKEN_BYTES]);
+        pair_for_tests(&token);
+        let on = serve(test_actions(true)).await;
+        let off = serve(test_actions(false)).await;
+        assert_eq!(raw(&on, "GET", "/api/push", "", "").await.0, 401);
+        let (code, body) = raw(&on, "GET", "/api/push", &token, "").await;
+        assert_eq!(code, 200);
+        let v: serde_json::Value = serde_json::from_str(&body).unwrap();
+        assert_eq!(v["enabled"], true);
+        assert!(v["key"].as_str().is_some_and(|k| k.len() == 87), "{v}");
+        let sub = |endpoint: &str| {
+            format!(
+                r#"{{"endpoint":"{endpoint}","keys":{{"p256dh":"BCVxsr7N_eNgVRqvHtD0zTZsEc6-VV-JvLexhqUzORcxaOzi6-AYWXvTBHm4bjyPjs7Vd8pZGH6SRpkNtoIAiw4","auth":"BTBZMqHH6r4Tts7J_aSIgg"}}}}"#
+            )
+        };
+        let apple = sub("https://web.push.apple.com/QF1test");
+        assert_eq!(
+            raw(&off, "POST", "/api/push/subscribe", &token, &apple)
+                .await
+                .0,
+            403
+        );
+        let evil = sub("https://evil.example/x");
+        assert_eq!(
+            raw(&on, "POST", "/api/push/subscribe", &token, &evil)
+                .await
+                .0,
+            400
+        );
+        assert_eq!(
+            raw(&on, "POST", "/api/push/subscribe", &token, &apple)
+                .await
+                .0,
+            204
+        );
+        assert!(push_subscriptions()
+            .iter()
+            .any(|(_, s)| s.endpoint == "https://web.push.apple.com/QF1test"));
+        assert_eq!(
+            raw(&off, "POST", "/api/push/unsubscribe", &token, "{}")
+                .await
+                .0,
+            204
+        );
+        assert!(!push_subscriptions()
+            .iter()
+            .any(|(_, s)| s.endpoint == "https://web.push.apple.com/QF1test"));
+        assert_eq!(raw(&on, "POST", "/api/push/test", "", "{}").await.0, 401);
+        assert_eq!(http_get(&on, "/remote/sw.js", "").await.unwrap().0, 200);
+    }
+
     /// The server and the peer client against each other over a real socket:
     /// the token is required on every API route and the page is public.
     #[tokio::test]
@@ -3249,6 +3497,7 @@ mod tests {
                 })
             }),
             control: Arc::new(move || on),
+            push: Arc::new(move || on),
             start: Arc::new(|id, ()| {
                 LOG.lock().unwrap().push(format!("start {id}"));
                 Box::pin(async { Ok(()) })

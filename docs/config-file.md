@@ -85,6 +85,7 @@ enabled = false            # serve it from the GUI
 bind = "127.0.0.1:7878"    # host:port; loopback = this machine only, a Tailscale address = your tailnet
 actions = false            # let a paired device watch, answer, start, resume, stash, reload and kill sessions (it drives agents as you)
 control = false            # also let it type freely into a session (any text and key); needs actions
+push = false               # send Web Push notifications to the paired devices that turned them on (the page must be opened over https)
 max_devices = 5            # most devices paired at once (1–50); a full list refuses a new pairing, lowering it unlinks nothing
 public_url = ""            # address devices open when a tunnel/proxy fronts clash (https://host[/path]); empty = the bind address
 tunnel = "off"             # off | tailscale (clash runs `tailscale serve`: your tailnet only) | cloudflare (clash runs cloudflared) | ngrok (clash runs ngrok; its address wins over public_url) | ssh (clash keeps an ssh tunnel to your own server, which serves public_url)

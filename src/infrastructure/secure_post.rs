@@ -22,6 +22,11 @@ pub fn private_temp(what: &str, ext: &str) -> std::path::PathBuf {
 /// The file must not exist yet: a file or link already at the path is
 /// refused rather than written through.
 pub fn write_private(path: &std::path::Path, content: &str) -> Result<(), String> {
+    write_private_bytes(path, content.as_bytes())
+}
+
+/// `write_private` for bytes.
+pub fn write_private_bytes(path: &std::path::Path, content: &[u8]) -> Result<(), String> {
     use std::io::Write;
     let mut opts = std::fs::OpenOptions::new();
     opts.write(true).create_new(true);
@@ -31,7 +36,7 @@ pub fn write_private(path: &std::path::Path, content: &str) -> Result<(), String
         opts.mode(0o600);
     }
     let mut f = opts.open(path).map_err(|e| e.to_string())?;
-    f.write_all(content.as_bytes()).map_err(|e| e.to_string())
+    f.write_all(content).map_err(|e| e.to_string())
 }
 
 /// POST the JSON in `body_file` to `url`, with curl options (`user = …`,

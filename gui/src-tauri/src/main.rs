@@ -34,6 +34,7 @@ mod keepers_outside;
 mod pasteboard;
 mod proposals;
 mod pty_outbox;
+mod push;
 mod remote;
 mod resources;
 mod teams;
@@ -404,12 +405,22 @@ async fn list_sessions(
         .get_webview_window("main")
         .and_then(|w| w.is_focused().ok())
         .unwrap_or(false);
+    let mut phone = Vec::new();
     {
         let mut prev_statuses = state.prev_statuses.lock().unwrap();
         for s in &sessions {
             let was = prev_statuses.get(s.id.as_str());
             if s.status.needs_attention() && was.is_some_and(|w| !w.needs_attention()) {
                 let name = s.display_name().to_string();
+                let keepers = s.keeper.is_some()
+                    || s.started_by
+                        .as_deref()
+                        .is_some_and(|b| b.starts_with("keeper:"));
+                if !focused {
+                    phone.extend(clash::application::web_push::session_notice(
+                        &s.id, &name, &s.status, keepers,
+                    ));
+                }
                 let _ = app.emit(
                     "session-attention",
                     SessionAttention {
@@ -431,6 +442,7 @@ async fn list_sessions(
             }
         }
         *prev_statuses = sessions.iter().map(|s| (s.id.clone(), s.status)).collect();
+        push::send_all(&app, std::mem::take(&mut phone));
         state
             .sampled_at
             .store(sampled_at, std::sync::atomic::Ordering::Relaxed);

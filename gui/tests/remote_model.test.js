@@ -480,3 +480,29 @@ test("without free typing a device never writes into a turn in progress", () => 
   assert.deepEqual(m.deviceCaps(caps, false), { ...caps, interject: false, interjectVia: null });
   assert.equal(m.deviceCaps(null, false), null);
 });
+
+test("notifications are offered only where the page can receive them", () => {
+  const base = { here: true, secure: true, worker: true, push: true, ios: true, standalone: true, permission: "default" };
+  const server = { enabled: true, subscribed: false, key: "BAAA" };
+  assert.equal(m.pushView({ ...base, here: false, server }), null, "another machine cannot notify this page");
+  assert.equal(m.pushView({ ...base, secure: false, server }).state, "insecure");
+  assert.equal(m.pushView({ ...base, standalone: false, server }).state, "install");
+  assert.equal(m.pushView({ ...base, ios: false, standalone: false, server }).state, "off", "outside iOS a tab can subscribe");
+  assert.equal(m.pushView({ ...base, push: false, server }).state, "unsupported");
+  assert.equal(m.pushView({ ...base, server: null }).state, "checking");
+  assert.equal(m.pushView({ ...base, server: { ...server, enabled: false } }).state, "off-mac");
+  assert.equal(m.pushView({ ...base, permission: "denied", server }).state, "denied");
+  assert.deepEqual(
+    [m.pushView({ ...base, server }).action, m.pushView({ ...base, server: { ...server, subscribed: true } }).action],
+    ["on", "off"]
+  );
+});
+
+test("a push key decodes from base64url and a tap's hash names its session", () => {
+  assert.deepEqual(Array.from(m.keyBytes("BP8")), [4, 255]);
+  assert.deepEqual(Array.from(m.keyBytes("-_8")), [251, 255]);
+  assert.equal(m.openFromHash("#open=3f2a-b"), "3f2a-b");
+  assert.equal(m.openFromHash("#x=1&open=abc"), "abc");
+  assert.equal(m.openFromHash("#open=<img>"), null);
+  assert.equal(m.openFromHash(""), null);
+});

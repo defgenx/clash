@@ -296,6 +296,9 @@ pub struct PairedDevice {
     pub last_seen_at: i64,
     /// What it said it is (`device_kind` of its User-Agent), when seen.
     pub kind: String,
+    /// Its Web Push subscription, while it wants notifications.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub push: Option<crate::application::web_push::Subscription>,
 }
 
 /// How often a device's last-seen time is rewritten at most.
@@ -367,6 +370,36 @@ pub fn rename_device(devices: &[PairedDevice], id: &str, name: &str) -> Option<V
                     d.name.clone()
                 },
                 ..d.clone()
+            })
+            .collect(),
+    )
+}
+
+/// Device `id` with its push subscription set (`Some`) or dropped (`None`);
+/// `None` when there is no such device. An endpoint belongs to one device: a
+/// phone paired again as a new device would otherwise be notified twice.
+pub fn set_push(
+    devices: &[PairedDevice],
+    id: &str,
+    push: Option<crate::application::web_push::Subscription>,
+) -> Option<Vec<PairedDevice>> {
+    if !devices.iter().any(|d| d.id == id) {
+        return None;
+    }
+    let endpoint = push.as_ref().map(|p| p.endpoint.clone());
+    Some(
+        devices
+            .iter()
+            .map(|d| {
+                let mut d = d.clone();
+                if d.id == id {
+                    d.push = push.clone();
+                } else if endpoint.is_some()
+                    && d.push.as_ref().map(|p| &p.endpoint) == endpoint.as_ref()
+                {
+                    d.push = None;
+                }
+                d
             })
             .collect(),
     )
@@ -1544,6 +1577,33 @@ mod tests {
     }
 
     use super::*;
+    #[test]
+    fn a_push_endpoint_belongs_to_one_device() {
+        let sub = |e: &str| crate::application::web_push::Subscription {
+            endpoint: e.into(),
+            ..Default::default()
+        };
+        let list = add_device(
+            &add_device(&[], "a", "Phone", "t1", 1),
+            "b",
+            "Phone",
+            "t2",
+            2,
+        );
+        let list = set_push(&list, "a", Some(sub("https://web.push.apple.com/1"))).unwrap();
+        let list = set_push(&list, "b", Some(sub("https://web.push.apple.com/1"))).unwrap();
+        assert!(
+            list[0].push.is_none(),
+            "the old device lets go of the endpoint"
+        );
+        assert_eq!(
+            list[1].push.as_ref().unwrap().endpoint,
+            "https://web.push.apple.com/1"
+        );
+        let list = set_push(&list, "b", None).unwrap();
+        assert!(list.iter().all(|d| d.push.is_none()));
+        assert!(set_push(&list, "nobody", None).is_none());
+    }
 
     #[test]
     fn a_turns_query_is_bounded_and_names_only_plain_ids() {
