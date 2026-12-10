@@ -31,6 +31,8 @@ static STARTED_AT: OnceLock<i64> = OnceLock::new();
 static RUNNING: Mutex<Option<Running>> = Mutex::new(None);
 /// Why the last start failed, shown in Settings.
 static LAST_ERROR: Mutex<Option<String>> = Mutex::new(None);
+/// Why the server listens elsewhere than `remote.bind` (`tunnel::server_addr`).
+static BIND_NOTE: Mutex<Option<String>> = Mutex::new(None);
 /// The paired devices; every `/api/*` call must present one's token. Empty =
 /// nobody. Mirrors `remote-devices.json`.
 static DEVICES: Mutex<Vec<core::PairedDevice>> = Mutex::new(Vec::new());
@@ -360,6 +362,8 @@ fn apply_server(app: &AppHandle) {
         Ok(a) => a,
         Err(e) => return fail(e),
     };
+    let (addr, note) = clash::application::tunnel::server_addr(addr, &cfg.tunnel);
+    *BIND_NOTE.lock().unwrap() = note;
     // With no device paired, every API call is refused: the page serves, and
     // nothing behind it answers until something pairs.
     *DEVICES.lock().unwrap() = load_devices();
@@ -2571,6 +2575,8 @@ pub(crate) struct RemoteInfo {
     page_url: Option<String>,
     /// The address actually listening, when the server runs.
     listening: Option<String>,
+    /// Why that is not `bind`, when it is not.
+    bind_note: Option<String>,
     tunnel: TunnelInfo,
     error: Option<String>,
     /// Addresses `bind` could take on this machine, for one-click picking.
@@ -2714,6 +2720,7 @@ fn info(app: &AppHandle) -> RemoteInfo {
         helper_supported: cfg!(target_os = "macos"),
         helper_error: crate::remote_helper::last_error(),
         listening: listening.map(|a| a.to_string()),
+        bind_note: listening.and(BIND_NOTE.lock().unwrap().clone()),
         error: LAST_ERROR.lock().unwrap().clone(),
         choices: core::bind_choices(&ipv4_interfaces(), port),
         devices,

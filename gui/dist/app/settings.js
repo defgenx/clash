@@ -1270,7 +1270,7 @@ function renderRemoteInfo(info) {
   $("remote-status").textContent = info.error
     ? `Not serving: ${info.error}`
     : info.listening
-      ? `Serving on ${info.listening}. Pair a device below: it opens this page and types the code shown here.`
+      ? `Serving on ${info.listening}${info.bindNote ? ` — ${info.bindNote}` : ""}. Pair a device below: it opens this page and types the code shown here.`
       : "Off.";
   $("remote-pair").disabled = !info.listening || full;
   $("remote-pair").title = full

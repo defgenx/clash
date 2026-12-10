@@ -415,8 +415,9 @@ off, not paired, session gone).
    - **Tailscale** (`100.x.y.z:7878`): every device on your tailnet, including
      your phone with the Tailscale app connected, over plain HTTP. It is
      offered only while Tailscale is up. For HTTPS (phone notifications need
-     it) pick **This Mac only** and *Reach this clash through Tailscale*
-     instead ([Tailscale](#tailscale)), which refuses this address.
+     it) use *Reach this clash through Tailscale* instead
+     ([Tailscale](#tailscale)); while it is on, the page listens on this
+     Mac's loopback whichever address is picked here.
    - **Local network** (the Wi-Fi address on `en0`, e.g. `10.0.0.12:7878`):
      your phone on the same Wi-Fi. Anyone else on that network can try the
      token too, and traffic is not encrypted (see below). Office and guest
@@ -505,15 +506,14 @@ still serves the page (a dropped tailnet reads as *reconnecting*, and the
 page is served again when it is back), and turns it off when the tunnel
 stops — only while it is still clash's page that is served.
 
-- **Listen on this Mac only.** Tailscale forwards to the page on loopback,
-  so `remote.bind` must be `127.0.0.1:<port>` (or `0.0.0.0`): with any other
-  address the tunnel refuses to start and says so
-  (`tunnel::loopback_upstream`, shared with the SSH tunnel). The Mac app's
-  network extension never answers a proxy to the machine's own tailnet
-  address — the HTTPS address took the connection and then hung — and a
-  tunnelled request must arrive from loopback for the pairing guard to read
-  who sent it. The phone reaches the page at the `ts.net` address, not at
-  `100.x.y.z:7878`.
+- **The page listens on this Mac's loopback.** Tailscale forwards to the
+  page there, so while the Tailscale (or SSH) tunnel is on, the server
+  listens on `127.0.0.1:<port>` whatever `remote.bind` names, and Settings'
+  status line says so (`tunnel::server_addr`): the Mac app's network
+  extension never answers a proxy to the machine's own tailnet address — the
+  HTTPS address took the connection and then hung, pairing included — and a
+  tunnelled request must arrive from loopback for the pairing guard to tell
+  callers apart. Devices open the `ts.net` address, not `100.x.y.z:7878`.
 - **Serve is private.** Without Funnel only devices signed in to your
   tailnet open the page, so it is not confirmed as public. The phone needs
   the Tailscale app, signed in to the same account.
@@ -635,7 +635,8 @@ While the remote page is on, clash runs
 `ssh -N -R 127.0.0.1:<remote port>:127.0.0.1:<bind port> <server>`: the
 server's loopback port (`remote.ssh_remote_port`, 7878) leads back to this
 clash, and a reverse proxy on the server serves the domain over HTTPS to that
-port. The tunnel follows the remote server like ngrok's does (starts with it,
+port. While it is on, the page listens on this Mac's loopback whatever
+`remote.bind` names ([Tailscale](#tailscale) says why). The tunnel follows the remote server like ngrok's does (starts with it,
 moves with the bind, stops with it or with clash). A dropped connection is
 retried by itself, waiting 2, 4, 8… up to 60 seconds; a failure a retry
 cannot fix (the key refused, the host key changed, the port taken by
