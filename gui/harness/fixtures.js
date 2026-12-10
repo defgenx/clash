@@ -84,7 +84,8 @@
       "auth-refactor",
       "Auth refactor",
       "diff-review",
-      { openAnnotations: 2, historyIterations: [1], hasReview: true },
+      // What Jev answered for it (its strip under the next-step card).
+      { openAnnotations: 2, historyIterations: [1], hasReview: true, jev: { threshold: 0.9, risk: 1.6, deep: true, askedAt: NOW - 2 * 60 * MIN } },
       {
         iteration: 2,
         pr: { url: "https://github.com/acme/clash/pull/12", number: 12, draft: true, state: "OPEN" },

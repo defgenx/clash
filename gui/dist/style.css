@@ -5841,6 +5841,9 @@ button.wf-chip:hover, a.wf-chip:hover {
   box-shadow: 0 1px 0 color-mix(in srgb, var(--fg) 4%, transparent) inset, var(--shadow-sm, 0 2px 10px rgba(0, 0, 0, 0.18));
 }
 .wf-bench .wf-actions > * { flex: none; }
+/* The Jev strip and its unfolded details are bands too: inset like the rest. */
+.wf-bench .wf-actions > .wf-jev-strip { padding: 8px 20px; }
+.wf-bench .wf-actions > .wf-jev-rows { padding: 2px 20px 10px; }
 .wf-bench .wf-actions > .wf-next { order: 0; }
 .wf-bench .wf-actions > .wf-actions-advance { order: 1; }
 .wf-bench .wf-actions > .wf-actions-step { order: 2; }
