@@ -748,6 +748,11 @@ a session or an address still opens it.
 
 ## Following a keeper
 
+While a keeper's own session holds a question — a tool call to approve, a
+question it asked you — its page shows the question card under its headline,
+answered there exactly as in its conversation ([gui.md → Attention
+inbox](gui.md#attention-inbox)); the inbox shows it under the keeper's row.
+
 A call being *sent* only says it reached the keeper's terminal. What it led
 to is read back from the keeper's transcript — Claude Code's
 `projects/<cwd>/<id>.jsonl`, or OMP's session file; every id its

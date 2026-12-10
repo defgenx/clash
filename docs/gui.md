@@ -984,6 +984,18 @@ Each row carries the actions its reason calls for, beside the row itself:
 | item with failing CI or unanswered PR threads | **Open PR** (only the PRs the row is about) |
 | every row | **Snooze ▾** |
 
+**A session holding a question** — a tool call waiting for approval, an
+agent's multiple-choice question, a dialog — gets the Conversation view's
+question card right under its row: the question, a button per option, a
+field for an answer of your own, *Back* / *Next* / *Submit* for a dialog of
+several steps. Answering there is answering in the session: the same screen
+read, the same keys sent, refused when the screen changed in between, never
+answered for you. The card goes when the session stops asking; when its
+options cannot be read off the screen it says so and offers the session.
+A keeper's page shows the same card in its hero while the keeper waits for
+you (`mountQuestion` in `gui/dist/conv-view.js`, one card per page and
+session in `questionCardFor`, `gui/dist/app/conversation.js`).
+
 **Snooze** hides a row *until it changes* — a new status, new activity, a new
 reason — or *for an hour*, whichever comes first, and the badge drops with it:
 snoozing is how a finished turn you will get to later stops counting. The

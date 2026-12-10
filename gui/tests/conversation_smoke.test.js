@@ -12,7 +12,7 @@ const APP = require("./app-src").appSource();
 const dist = (f) => fs.readFileSync(path.join(__dirname, "..", "dist", f), "utf8");
 
 /// The desktop's wiring of the view: every function of app.js's section.
-const WIRING = ["sessionConversation", "openSubagentsTab", "conversationView", "mountConversation", "buildSubagentsView"];
+const WIRING = ["sessionConversation", "openSubagentsTab", "conversationView", "mountConversation", "buildSubagentsView", "questionCardFor", "pruneQuestionCards"];
 /// Every function of the shared view, gui/dist/conv-view.js.
 const FUNCTIONS = [
   "mountConversation",
@@ -67,6 +67,7 @@ const FUNCTIONS = [
   "convAttachPaint",
   "convPollScreen",
   "convQuestionPaint",
+  "mountQuestion",
   "convOutlinePin",
   "convModeChord", "convScreenLines", "convPanelOpen", "convPanelWatch", "convPanelExpect", "convPanelsSync", "convTitleSync", "convChipSend", "convPanelEl",
   "convAnswer",
@@ -181,7 +182,7 @@ function sandboxFor(opts = {}) {
   };
   vm.createContext(sandbox);
   vm.runInContext(dist("conv-view.js"), sandbox);
-  vm.runInContext("let convView = null;", sandbox);
+  vm.runInContext("let convView = null; const questionCards = new Map();", sandbox);
   for (const fn of [...WIRING, ...HELPERS]) vm.runInContext(extractFunction(APP, fn), sandbox);
   // A drop's paths, as the desktop's `droppedPaths` would answer them.
   if (opts.dropped) sandbox.droppedPaths = async () => opts.dropped;
@@ -1414,4 +1415,36 @@ test("a renamed session shows its new name in the open conversation", async () =
   h.timers.filter((t) => !t.cleared).forEach((t) => t.fn());
   await settle();
   assert.equal(title(), "Auth refactor");
+});
+
+test("a question card away from the conversation answers the same way, and goes when the session stops asking", async () => {
+  const screen = { prompt: { question: "Run the migration?", choices: [{ key: "1", label: "Yes" }, { key: "2", label: "No" }] }, hash: "h1" };
+  const { sb, calls, timers, session } = sandboxFor({ session: { status: "Prompting" }, replies: { conversation_screen: screen } });
+  const el = sb.questionCardFor(session.id, "inbox");
+  assert.ok(el, "a prompting session gets a card");
+  assert.equal(sb.questionCardFor(session.id, "inbox"), el, "the same card across repaints");
+  assert.notEqual(sb.questionCardFor(session.id, "keeper"), el, "one card per page");
+  el.isConnected = true;
+  timers[timers.length - 1].fn();
+  await settle();
+  await settle();
+  assert.ok(texts(el).includes("Run the migration?") && texts(el).includes("Yes"));
+  assert.ok(!String(el.className).includes("hidden"));
+  const yes = descendants(el).find((e) => e.tagName === "BUTTON" && texts(e).includes("Yes"));
+  yes.onclick();
+  await settle();
+  assert.deepEqual(plain(calls.filter(([c]) => c === "conversation_key").map(([, a]) => a)), [{ sessionId: "s1", key: "1", shown: screen.prompt }]);
+  // Answered: the session works again, and its cards stop.
+  session.status = "Thinking";
+  sb.pruneQuestionCards();
+  assert.equal(vm.runInContext("questionCards.size", sb), 0);
+  assert.equal(sb.questionCardFor(session.id, "inbox"), null);
+  const stopped = timers.filter((t) => t.cleared).length;
+  assert.ok(stopped >= 2, "both cards' polls stopped");
+});
+
+test("the inbox and the keeper page place the card under what is waiting", () => {
+  assert.match(APP, /const ask = r\.kind === "session" \? questionCardFor\(r\.sessionId, "inbox"\) : null;/);
+  assert.match(APP, /questionCardFor\(card\.rowId, "keeper"\)/);
+  assert.match(APP, /function syncInbox\(\) \{\n  pruneQuestionCards\(\);/);
 });

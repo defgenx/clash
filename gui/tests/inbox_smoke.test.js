@@ -44,6 +44,9 @@ function sandboxFor(state) {
     statusInfo: () => ({ cls: "waiting", icon: "◉", label: "WAITING" }),
     wfStatusInfo: () => ({ cls: "wf-review", icon: "◆", label: "PLAN REVIEW" }),
     openSession: () => {},
+    // The question card is the Conversation view's (conversation_smoke.test.js).
+    questionCardFor: () => null,
+    pruneQuestionCards: () => {},
     openWorkflowTab: () => {},
     openInsightsTab: () => (sandbox.__insightsOpened = true),
     openKeeperTab: (id, opts) => (sandbox.__keeperOpened = [id, opts]),

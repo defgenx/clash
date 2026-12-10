@@ -1588,7 +1588,7 @@
         const screen = await invoke("conversation_screen", { sessionId: ctl.src.sessionId });
         if (ctl.stopped) return;
         if (screen && screen.mode) ctl.modeName = String(screen.mode).slice(0, 40);
-        convPanelsSync(ctl, screen);
+        if (!ctl.standalone) convPanelsSync(ctl, screen);
         if (!asks) return;
         const view = questionView(screen);
         const key = view ? view.key : "-";
@@ -1599,7 +1599,7 @@
           ctl.questionKey = key;
           // The composer's state follows the card: a question found on a
           // session that reads as working blocks sending like any other.
-          convComposerSync(ctl);
+          if (!ctl.standalone) convComposerSync(ctl);
           convQuestionPaint(ctl);
         }
       } catch (e) {
@@ -1746,7 +1746,7 @@
       try {
         await invoke(command, { sessionId: ctl.src.sessionId, ...args, shown: asked.shown });
         // The card gave the keyboard up on its own; give it back to the field.
-        if (held) ctl.ta.focus();
+        if (held && ctl.ta) ctl.ta.focus();
         refreshSessions();
         await new Promise((done) => setTimeout(done, DIALOG_SETTLE_MS));
         if (!ctl.stopped) await convPollScreen(ctl);
@@ -1758,6 +1758,29 @@
         convPollScreen(ctl);
         return false;
       }
+    }
+
+    /// A session's question card away from its conversation (the inbox, a
+    /// keeper's page): the same card and answers, read from its screen every
+    /// CONV_POLL_MS while the card is on the page and the window shows, and
+    /// shown only while a question is read. `src`: `{ sessionId, openSession,
+    /// openLabel }`. The caller places `el` and calls `stop` when done with it.
+    function mountQuestion(src) {
+      const ctl = { src, question: null, questionKey: "", standalone: true, stopped: false };
+      ctl.mode = { get state() { return ctl.question ? "question" : ""; } };
+      ctl.questionEl = keeperEl("div", "conv-question conv-question-alone hidden");
+      const tick = () => {
+        if (!ctl.stopped && ctl.questionEl.isConnected && !document.hidden) convPollScreen(ctl);
+      };
+      const timer = setInterval(tick, CONV_POLL_MS);
+      setTimeout(tick, 0);
+      return {
+        el: ctl.questionEl,
+        stop() {
+          ctl.stopped = true;
+          clearInterval(timer);
+        },
+      };
     }
 
     // ── The thread's end: pending, working and queued ───────────────
@@ -1979,7 +2002,7 @@
       load();
     }
 
-    return { mountConversation, buildSubagentsView };
+    return { mountConversation, buildSubagentsView, mountQuestion };
   }
 
   root.ConvView = { create, HOST };

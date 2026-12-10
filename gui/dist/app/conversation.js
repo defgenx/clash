@@ -167,6 +167,35 @@ function conversationView() {
 function mountConversation(box, src) {
   return conversationView().mountConversation(box, src);
 }
+
+/// The question cards shown away from a conversation, by `<page>:<session>`,
+/// kept across repaints so an answer being typed survives them.
+const questionCards = new Map();
+
+/// The question card of session `sid` on `page` (`inbox`, `keeper`), or null
+/// while the session holds no question for you.
+function questionCardFor(sid, page) {
+  const s = state.sessions.find((x) => x.id === sid);
+  if (!s || !s.is_running || s.status !== "Prompting") return null;
+  const key = `${page}:${sid}`;
+  let card = questionCards.get(key);
+  if (!card) {
+    card = conversationView().mountQuestion({ sessionId: sid, openSession: () => openSession(sid, displayName(s)), openLabel: "Open session" });
+    questionCards.set(key, card);
+  }
+  return card.el;
+}
+
+/// Stop the cards of sessions that no longer wait on you.
+function pruneQuestionCards() {
+  for (const [key, card] of questionCards) {
+    const sid = key.slice(key.indexOf(":") + 1);
+    const s = state.sessions.find((x) => x.id === sid);
+    if (s && s.is_running && s.status === "Prompting") continue;
+    card.stop();
+    questionCards.delete(key);
+  }
+}
 function buildSubagentsView(el, s, key, pick) {
   return conversationView().buildSubagentsView(el, s, key, pick);
 }

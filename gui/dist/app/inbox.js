@@ -308,6 +308,9 @@ function renderInbox(el) {
         openInboxRow(r);
       };
       body.appendChild(row);
+      // A session holding a question: answered right here, as in its conversation.
+      const ask = r.kind === "session" ? questionCardFor(r.sessionId, "inbox") : null;
+      if (ask) body.appendChild(ask);
     }
   }
 }
@@ -333,6 +336,7 @@ function renderInboxBadge() {
 /// Repaint the badge, and the tab when it is open. One call after anything
 /// that can change what the inbox holds.
 function syncInbox() {
+  pruneQuestionCards();
   renderInboxBadge();
   syncWaveLive();
   const entry = state.open.get("view:inbox");

@@ -628,6 +628,7 @@ function renderKeeperTab(el, id) {
   el.replaceChildren();
   const hero = keeperHero(view, card, settings);
   el._nowBox = hero._now;
+  el._askBox = hero._ask;
   el.appendChild(hero);
   paintKeeperHeadline(el, card);
   const tab = keeperPageTab();
@@ -728,6 +729,9 @@ function keeperHero(view, card, settings) {
   // Painted on its own (paintKeeperHeadline).
   hero._now = keeperEl("div", "keeper-hero-now");
   main.appendChild(hero._now);
+  // The question its session holds, answered here (paintKeeperHeadline).
+  hero._ask = keeperEl("div", "keeper-hero-ask");
+  main.appendChild(hero._ask);
   const where = keeperEl("div", "keeper-hero-where hint", `works in ${card.cwd}`);
   where.title = `Charter and notebook in ${card.home}`;
   main.appendChild(where);
@@ -756,6 +760,8 @@ function keeperHero(view, card, settings) {
 function paintKeeperHeadline(page, card) {
   const box = page._nowBox;
   if (!box) return;
+  const ask = page._askBox && card.state.id === "blocked" && card.rowId ? questionCardFor(card.rowId, "keeper") : null;
+  if (page._askBox && page._askBox.firstChild !== ask) page._askBox.replaceChildren(...(ask ? [ask] : []));
   const run = card.run;
   const needs = card.needs.length;
   const text =

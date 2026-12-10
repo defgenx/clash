@@ -2418,6 +2418,9 @@ button.conv-send.busy::after { color: var(--on-accent); }
 .conv-keys { padding: 0 8px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: center; font-size: 11px; color: var(--fg-dim); }
 .conv-question { display: flex; flex-direction: column; gap: 12px; padding: 16px 18px; border: 1px solid color-mix(in srgb, var(--st-prompting) 45%, var(--border)); border-radius: 20px; background: var(--bg-raised); box-shadow: var(--shadow-soft); animation: conv-rise 0.22s ease-out; }
 .conv-question:focus { outline: none; }
+/* The card away from its conversation: under its inbox row, in a keeper's hero. */
+.inbox > .conv-question-alone { margin: 2px 14px 12px 34px; }
+.keeper-hero-ask > .conv-question-alone { margin-top: 10px; max-width: 760px; }
 .conv-question-head { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
 .conv-question-text { min-width: 0; font-size: 14px; line-height: 1.5; color: var(--fg); overflow-wrap: anywhere; white-space: pre-wrap; }
 .conv-question-hint { font-size: 11.5px; color: var(--fg-dim); }
