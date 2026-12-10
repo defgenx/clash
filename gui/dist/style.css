@@ -2547,10 +2547,13 @@ button.conv-pal-row.active { background: var(--bg-active); }
   .conv-toolbar > .conv-state-text { flex: 1 1 auto; }
   .conv-chip.queued, .conv-chip-name { display: none; }
 }
-/* Stop and send are a finger's size on a touch screen. */
+/* Stop and send are a finger's size on a touch screen. Attach keeps its
+   size beside the chips and takes a finger through an invisible margin. */
 @media (pointer: coarse) {
-  button.conv-stop, button.conv-send, button.conv-attach-btn { width: 38px; height: 38px; }
+  button.conv-stop, button.conv-send { width: 38px; height: 38px; }
   button.conv-alt { min-height: 38px; }
+  button.conv-attach-btn { position: relative; }
+  button.conv-attach-btn::before { content: ""; position: absolute; inset: -6px; }
 }
 @container conv (max-width: 900px) { .subs-body { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(160px, 38%) minmax(0, 1fr); } .subs-list { border-right: 0; border-bottom: 1px solid var(--border); } }
 
