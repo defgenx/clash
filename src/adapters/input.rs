@@ -5,6 +5,7 @@ use crossterm::event::{KeyCode, KeyEvent};
 use crate::application::actions::{
     Action, AgentAction, KeeperAction, KeeperFile, NavAction, ScratchAction, TableAction, UiAction,
 };
+use crate::application::keeper::Pause;
 use crate::application::nav::ViewKind;
 use crate::application::state::{visible_scratch_indices, AppState, InputMode};
 use crate::application::teams;
@@ -238,10 +239,10 @@ fn handle_keeper_key(key: KeyEvent, state: &AppState) -> Option<Action> {
         KeyCode::Char('a') => {
             id().map_or_else(none, |id| Action::Keeper(KeeperAction::Attach { id }))
         }
-        KeyCode::Char('p') => match keeper {
-            Some(k) => Action::Keeper(KeeperAction::SetPaused {
+        KeyCode::Char(c @ ('p' | 'h')) => match keeper {
+            Some(k) => Action::Keeper(KeeperAction::SetPause {
                 id: k.keeper.id.clone(),
-                paused: !k.keeper.paused,
+                pause: Pause::toggled(Pause::of(&k.keeper), c == 'h'),
             }),
             None => none(),
         },
@@ -1325,6 +1326,7 @@ mod tests {
             calls: vec![],
             calls_total: 0,
             calls_waiting: 1,
+            calls_skipped: 0,
             calls_today: 0,
             next: Default::default(),
             next_at: Default::default(),
@@ -1345,7 +1347,17 @@ mod tests {
         ));
         assert!(matches!(
             handle_key(press(KeyCode::Char('p')), &state),
-            Action::Keeper(KeeperAction::SetPaused { paused: true, .. })
+            Action::Keeper(KeeperAction::SetPause {
+                pause: Pause::Full,
+                ..
+            })
+        ));
+        assert!(matches!(
+            handle_key(press(KeyCode::Char('h')), &state),
+            Action::Keeper(KeeperAction::SetPause {
+                pause: Pause::Hold,
+                ..
+            })
         ));
         assert!(matches!(
             handle_key(press(KeyCode::Char('c')), &state),

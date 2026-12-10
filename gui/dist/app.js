@@ -8943,6 +8943,18 @@ function keeperViewById(id) {
   return (state.keeperViews || []).find((v) => v.keeper.id === id) || null;
 }
 
+/// Pause a keeper fully, hold its calls or resume it — `p` is one of
+/// `keeperPauseActions`.
+function setKeeperPause(id, p) {
+  return invoke("set_keeper_pause", { id, mode: p.mode }).then(
+    () => {
+      flashToast(p.done);
+      return syncKeepersView();
+    },
+    (e) => uiAlert(`${e}`)
+  );
+}
+
 function keeperMenu(e, id) {
   const view = keeperViewById(id);
   if (!view) return;
@@ -8952,10 +8964,7 @@ function keeperMenu(e, id) {
     { label: "Open", action: () => openKeeperTab(id) },
     { label: "Call…", action: () => callKeeperFlow(card) },
     ...(sid ? [{ label: "Open its session", action: () => openSession(sid) }] : []),
-    {
-      label: card.paused ? "Resume" : "Pause",
-      action: () => invoke("set_keeper_paused", { id, paused: !card.paused }).then(syncKeepersView, (e) => uiAlert(`${e}`)),
-    },
+    ...keeperPauseActions(view.keeper).map((p) => ({ label: p.label, action: () => setKeeperPause(id, p) })),
     ...(keeperClearPlan(view, keeperRow(state.sessions, id)).choices.length ? [{ label: "Clear what is waiting…", action: () => clearKeeperFlow(id) }] : []),
     { label: "Edit…", action: () => editKeeperFlow(view) },
     null,
@@ -9481,9 +9490,7 @@ function keeperHero(view, card, settings) {
   btn("▶ Call…", "Ask it something now — delivered at its next prompt, waking it if it sleeps", () => callKeeperFlow(card), "primary");
   const sid = card.rowId || k.sessionId;
   btn("Open session", "Attach to its terminal (resumes it if it sleeps)", async () => openSession(sid)).disabled = !sid;
-  btn(card.paused ? "Resume" : "Pause", card.paused ? "Let its wakes call it again" : "Hold its wakes; your own calls still go through", () =>
-    invoke("set_keeper_paused", { id: card.id, paused: !card.paused }).then(syncKeepersView, (e) => uiAlert(`${e}`))
-  );
+  for (const p of keeperPauseActions(k)) btn(p.label, p.title, () => setKeeperPause(card.id, p));
   btn("Edit…", "Name, folder, agent, model, autonomy, limits and wakes", () => editKeeperFlow(view));
   btn("Remove…", "Delete this keeper and stop its session", () => removeKeeperFlow(card, view), "danger");
   hero.appendChild(acts);
@@ -9684,7 +9691,7 @@ function keeperTimelineEl(view, now) {
   const lanes = timelineLanes(view, now, 24);
   const n = lanes.reduce((t, l) => t + l.marks.length, 0);
   head.appendChild(
-    keeperEl("span", "hint", n ? `${n} wake${n === 1 ? "" : "s"} on their own` : view.keeper.paused ? "paused" : "nothing scheduled — it waits for signals and calls")
+    keeperEl("span", "hint", n ? `${n} wake${n === 1 ? "" : "s"} on their own` : view.keeper.paused ? "paused — nothing wakes it" : "nothing scheduled — it waits for signals and calls")
   );
   box.appendChild(head);
   if (!lanes.length) return box;
@@ -9822,7 +9829,7 @@ function paintKeeperFeed(page, live) {
   if (clear.choices.length) {
     const b = keeperEl("button", "mini-btn", "Clear…");
     b.type = "button";
-    b.title = clear.running ? "Clear every waiting call, start request and result that needs you, or stop its run too" : "Clear every waiting call, start request and result that needs you — paused or not";
+    b.title = clear.running ? "Clear every waiting call, start request, result that needs you and skipped call, or stop its run too" : "Clear every waiting call, start request, result that needs you and skipped call — paused or not";
     b.onclick = () => clearKeeperFlow(card.id);
     head.appendChild(b);
   }

@@ -20,8 +20,12 @@ impl KeeperFile {
 pub enum KeeperAction {
     /// Call it yourself: delivered at its next idle prompt, waking it first.
     Call { id: String, text: String },
-    /// Hold or release its wakes; your own calls still go through.
-    SetPaused { id: String, paused: bool },
+    /// Pause it fully, hold its calls, or resume it; your own calls still
+    /// go through.
+    SetPause {
+        id: String,
+        pause: crate::application::keeper::Pause,
+    },
     /// Drop the call it would get next.
     CancelNext { id: String },
     /// Drop every call still waiting, paused or not; with `stop`, also stop

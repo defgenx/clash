@@ -332,16 +332,17 @@ fn reduce_keeper(state: &mut AppState, action: KeeperAction) -> Vec<Effect> {
         KeeperAction::Call { id, text } => {
             vec![Effect::CallKeeper { id, text }, Effect::RefreshKeepers]
         }
-        KeeperAction::SetPaused { id, paused } => {
-            state.toast = Some(if paused {
-                "Paused — its wakes are held; your own calls still go through".to_string()
-            } else {
-                "Resumed".to_string()
-            });
-            vec![
-                Effect::SetKeeperPaused { id, paused },
-                Effect::RefreshKeepers,
-            ]
+        KeeperAction::SetPause { id, pause } => {
+            use crate::application::keeper::Pause;
+            state.toast = Some(
+                match pause {
+                    Pause::Full => "Paused — nothing wakes it; your own calls still go through",
+                    Pause::Hold => "Holding its calls — they wait until you resume it",
+                    Pause::Off => "Resumed",
+                }
+                .to_string(),
+            );
+            vec![Effect::SetKeeperPause { id, pause }, Effect::RefreshKeepers]
         }
         KeeperAction::CancelNext { id } => {
             // Calls are listed newest first: the next one is the oldest pending.
@@ -369,11 +370,12 @@ fn reduce_keeper(state: &mut AppState, action: KeeperAction) -> Vec<Effect> {
                 return vec![];
             };
             let results = crate::application::keeper::results_waiting(&k.outcomes);
-            let waiting = k.calls_waiting + k.starts_waiting + results;
+            let waiting = k.calls_waiting + k.starts_waiting + results + k.calls_skipped;
             let words = crate::application::keeper::waiting_words(
                 k.calls_waiting,
                 k.starts_waiting,
                 results,
+                k.calls_skipped,
             );
             let live = state
                 .store
@@ -4003,6 +4005,7 @@ mod tests {
             ],
             calls_total: 3,
             calls_waiting: 2,
+            calls_skipped: 0,
             calls_today: 1,
             next: Default::default(),
             next_at: Default::default(),
@@ -4126,6 +4129,14 @@ mod tests {
             Some("Cleared 3 results that need you")
         );
         state.store.keepers[0].outcomes.clear();
+        // And the skipped calls in its feed.
+        state.store.keepers[0].calls_skipped = 50;
+        assert!(matches!(
+            clear(&mut state, false).first(),
+            Some(Effect::ClearKeeperCalls { .. })
+        ));
+        assert_eq!(state.toast.as_deref(), Some("Cleared 50 skipped calls"));
+        state.store.keepers[0].calls_skipped = 0;
         assert!(clear(&mut state, true).is_empty(), "nothing to do");
         assert_eq!(
             state.toast.as_deref(),

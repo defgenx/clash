@@ -602,7 +602,7 @@ struct Source {
 #[derive(Debug, Clone)]
 enum KeeperOp {
     Call(String),
-    Pause(bool),
+    Pause(clash::application::keeper::Pause),
     /// Drop every waiting call; `true` also stops the run in progress.
     Clear(bool),
 }
@@ -779,8 +779,8 @@ fn gui_source(app: AppHandle) -> Source {
                     KeeperOp::Call(text) => {
                         crate::keepers::call_keeper(app.clone(), app.state::<GuiState>(), id, text)
                     }
-                    KeeperOp::Pause(paused) => {
-                        crate::keepers::set_keeper_paused(app.clone(), id, paused)
+                    KeeperOp::Pause(pause) => {
+                        crate::keepers::set_keeper_pause(app.clone(), id, pause.as_str().into())
                     }
                     KeeperOp::Clear(stop) => crate::keepers::clear_keeper_calls(
                         app.clone(),
@@ -2096,7 +2096,8 @@ async fn api_keeper_call(
 
 #[derive(serde::Deserialize)]
 struct PauseBody {
-    paused: bool,
+    /// `full` | `hold` | `off` (`keeper::Pause`).
+    mode: String,
 }
 
 async fn api_keeper_pause(
@@ -2108,7 +2109,10 @@ async fn api_keeper_pause(
     if let Some(r) = refuse(&src, &headers, Target::New) {
         return r;
     }
-    match (src.keeper)(id, KeeperOp::Pause(body.paused)).await {
+    let Some(pause) = clash::application::keeper::Pause::parse(&body.mode) else {
+        return cors((StatusCode::BAD_REQUEST, "unknown pause").into_response());
+    };
+    match (src.keeper)(id, KeeperOp::Pause(pause)).await {
         Ok(()) => cors(StatusCode::NO_CONTENT.into_response()),
         Err(e) => cors((StatusCode::BAD_REQUEST, e).into_response()),
     }

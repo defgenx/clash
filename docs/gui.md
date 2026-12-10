@@ -1046,7 +1046,7 @@ keeper stands (*finished* or *failed* once a run ends, never just idle) and
 its second line what it is doing right now, what its last run did (`reviewed
 3 PRs · 1 needs you`), or what comes next, with a count of the results that
 wait for you; the badge counts keepers, or
-those waiting for you when any are, and a right-click offers call, open session, pause, edit and
+those waiting for you when any are, and a right-click offers call, open session, hold its calls or pause it (or resume it), clear what is waiting, edit and
 remove. **＋** makes a keeper (*Assisted*: say what you want and an agent designs it with you; *Manual*: an empty editor; or a preset); **⊞** opens the
 overview: figures (working, waiting for you, next wake, calls today), a tile
 per keeper with those waiting for you first, and the latest calls across all

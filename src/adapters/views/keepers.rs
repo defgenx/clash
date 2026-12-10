@@ -45,7 +45,7 @@ fn state_color(state: &str) -> ratatui::style::Color {
         "awake, idle" | "finished" => theme::STATUS_RUNNING,
         "failed" => theme::ERROR_COLOR,
         "proposed" => theme::STATUS_STARTING,
-        "waiting for you" | "paused" => theme::STATUS_PROMPTING,
+        "waiting for you" | "paused" | "holding calls" => theme::STATUS_PROMPTING,
         "call due" | "waking up" => theme::STATUS_WAITING,
         _ => theme::STATUS_IDLE,
     }
@@ -103,13 +103,14 @@ pub fn keeper_keys(list: bool) -> Vec<Keybinding> {
     keys.extend([
         Keybinding::new("c", "Call it (delivered at its next idle prompt)"),
         Keybinding::new("a", "Attach to its session"),
-        Keybinding::new("p", "Pause / resume its wakes"),
+        Keybinding::new("p", "Pause / resume: nothing wakes it"),
+        Keybinding::new("h", "Hold its calls / resume: they wait for you"),
         Keybinding::new("x", "Cancel its next waiting call"),
         Keybinding::new(
             "X",
-            "Clear every waiting call, start request and result that needs you",
+            "Clear every waiting call, start request, result that needs you and skipped call",
         ),
-        Keybinding::new("S", "Stop its run and cancel every waiting call"),
+        Keybinding::new("S", "Stop its run and clear what is waiting"),
         Keybinding::new("r", "Run its failed or stopped call again"),
         Keybinding::new("e", "Edit its charter"),
         Keybinding::new("E", "Open its notebook"),

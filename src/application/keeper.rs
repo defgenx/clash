@@ -949,8 +949,66 @@ pub fn calls_today(calls: &[Call], day_start: i64) -> usize {
         .count()
 }
 
+/// How a keeper is paused: not at all, holding its calls (its wakes listen,
+/// their calls wait), or fully (nothing wakes it). Your own calls go
+/// through either way. `keeperPause` in `gui/dist/keepers.js`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Pause {
+    Off,
+    Hold,
+    Full,
+}
+
+impl Pause {
+    pub fn of(k: &Keeper) -> Self {
+        if k.paused {
+            Pause::Full
+        } else if k.holding {
+            Pause::Hold
+        } else {
+            Pause::Off
+        }
+    }
+
+    /// `off` | `hold` | `full`; anything else is not a pause.
+    pub fn parse(s: &str) -> Option<Self> {
+        match s {
+            "off" => Some(Pause::Off),
+            "hold" => Some(Pause::Hold),
+            "full" => Some(Pause::Full),
+            _ => None,
+        }
+    }
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Pause::Off => "off",
+            Pause::Hold => "hold",
+            Pause::Full => "full",
+        }
+    }
+
+    /// What a pause key does from `self`: `hold` picks holding, else the
+    /// full pause; pressing the key of the pause it is in resumes it.
+    pub fn toggled(self, hold: bool) -> Self {
+        let pick = if hold { Pause::Hold } else { Pause::Full };
+        if self == pick {
+            Pause::Off
+        } else {
+            pick
+        }
+    }
+
+    /// Set on `k`; the two flags are never both on.
+    pub fn apply(self, k: &mut Keeper) {
+        k.paused = self == Pause::Full;
+        k.holding = self == Pause::Hold;
+    }
+}
+
 /// Whether a new call may be delivered, or why it is skipped. Your own
-/// calls are neither held back by a pause nor by the day's limit.
+/// calls are neither held back by a pause nor by the day's limit. A held
+/// keeper admits its calls: they wait (`next_deliverable`).
 pub fn admit(
     k: &Keeper,
     call: &Call,
@@ -1006,26 +1064,31 @@ pub fn trim_calls(calls: &mut Vec<Call>, keep: usize) -> bool {
     calls.len() != before
 }
 
-/// Drop every call still waiting for delivery, paused or not — what you
-/// cancel one at a time with ✕, at once. Delivered calls are left alone:
-/// a run in progress is stopped at its terminal, not here. How many went.
-pub fn clear_pending(calls: &mut [Call]) -> usize {
-    let mut n = 0;
-    for c in calls.iter_mut().filter(|c| c.state == CallState::Pending) {
-        c.state = CallState::Skipped;
-        c.note = "cancelled".into();
-        n += 1;
-    }
-    n
+/// Remove every call still waiting for delivery, held or not — what you
+/// cancel one at a time with ✕, at once — and every skipped call, which
+/// nothing will deliver either. Delivered calls are left alone: a run in
+/// progress is stopped at its terminal, not here. How many of each went:
+/// `(waiting, skipped)`.
+pub fn clear_pending(calls: &mut Vec<Call>) -> (usize, usize) {
+    let waiting = calls
+        .iter()
+        .filter(|c| c.state == CallState::Pending)
+        .count();
+    let skipped = calls
+        .iter()
+        .filter(|c| c.state == CallState::Skipped)
+        .count();
+    calls.retain(|c| !matches!(c.state, CallState::Pending | CallState::Skipped));
+    (waiting, skipped)
 }
 
 /// What a clear drops, in words: waiting calls, the start requests waiting
-/// for a free slot, and the results that need the user.
+/// for a free slot, the results that need the user and the skipped calls.
 /// `keeperWaitingWords` in `gui/dist/keepers.js`.
-pub fn waiting_words(calls: usize, starts: usize, results: usize) -> String {
+pub fn waiting_words(calls: usize, starts: usize, results: usize, skipped: usize) -> String {
     let n = |n: usize, what: &str| format!("{n} {what}{}", if n == 1 { "" } else { "s" });
     let mut parts = Vec::new();
-    if calls > 0 || (starts == 0 && results == 0) {
+    if calls > 0 || (starts == 0 && results == 0 && skipped == 0) {
         parts.push(n(calls, "waiting call"));
     }
     if starts > 0 {
@@ -1040,6 +1103,9 @@ pub fn waiting_words(calls: usize, starts: usize, results: usize) -> String {
         0 => {}
         1 => parts.push("1 result that needs you".to_string()),
         _ => parts.push(format!("{results} results that need you")),
+    }
+    if skipped > 0 {
+        parts.push(n(skipped, "skipped call"));
     }
     match parts.split_last() {
         Some((last, rest)) if !rest.is_empty() => format!("{} and {last}", rest.join(", ")),
@@ -1076,11 +1142,13 @@ pub fn working_call(calls: &[Call]) -> Option<&Call> {
         .max_by_key(|c| c.sent_at)
 }
 
-/// The oldest call still waiting for delivery.
-pub fn next_pending(calls: &[Call]) -> Option<&Call> {
+/// The call `k` gets next: the oldest waiting one, or while it holds its
+/// calls the oldest of your own.
+pub fn next_deliverable<'a>(k: &Keeper, calls: &'a [Call]) -> Option<&'a Call> {
     calls
         .iter()
         .filter(|c| c.state == CallState::Pending)
+        .filter(|c| !k.holding || c.source == "you")
         .min_by_key(|c| c.at)
 }
 
@@ -1830,7 +1898,7 @@ pub fn keeper_rows(
             KeeperRow {
                 id: k.id.clone(),
                 name: k.name.clone(),
-                state: state_label(enabled, k.paused, pending, row, status),
+                state: state_label(enabled, Pause::of(k), pending, row, status),
                 agent: AgentKind::parse(&k.agent).as_str().to_string(),
                 wakes: if v.wakes.is_empty() {
                     "when called".to_string()
@@ -1858,7 +1926,7 @@ pub fn keeper_rows(
 /// failed or been stopped — never just "idle".
 pub fn state_label(
     enabled: bool,
-    paused: bool,
+    pause: Pause,
     pending: bool,
     row: Option<(bool, SessionStatus)>,
     run: Option<&str>,
@@ -1866,8 +1934,14 @@ pub fn state_label(
     if !enabled {
         return "keepers are off";
     }
-    if paused {
-        return "paused";
+    match (pause, row) {
+        (Pause::Full, _) => return "paused",
+        (Pause::Hold, Some((true, SessionStatus::Prompting))) => return "waiting for you",
+        (Pause::Hold, Some((true, s))) if s != SessionStatus::Waiting || run == Some("working") => {
+            return "working"
+        }
+        (Pause::Hold, _) => return "holding calls",
+        _ => {}
     }
     match row {
         Some((true, SessionStatus::Prompting)) => "waiting for you",
@@ -2312,7 +2386,10 @@ mod tests {
             );
         }
         assert_eq!(calls.len(), MAX_CALLS);
-        assert_eq!(next_pending(&calls).map(|c| c.id.as_str()), Some("p"));
+        assert_eq!(
+            next_deliverable(&Keeper::default(), &calls).map(|c| c.id.as_str()),
+            Some("p")
+        );
         assert!(trim_calls(&mut calls, 3));
         let ids: Vec<&str> = calls.iter().map(|c| c.id.as_str()).collect();
         assert_eq!(ids, ["p", "1003", "1004"], "the pending one and the newest");
@@ -3374,52 +3451,77 @@ mod tests {
     fn a_keeper_state_reads_like_the_desktop_card() {
         use SessionStatus::*;
         assert_eq!(
-            state_label(false, false, true, None, None),
+            state_label(false, Pause::Off, true, None, None),
             "keepers are off"
         );
         assert_eq!(
-            state_label(true, true, true, Some((true, Waiting)), None),
+            state_label(true, Pause::Full, true, Some((true, Waiting)), None),
             "paused"
         );
-        assert_eq!(state_label(true, false, false, None, None), "asleep");
-        assert_eq!(state_label(true, false, true, None, None), "waking up");
         assert_eq!(
-            state_label(true, false, true, Some((true, Waiting)), None),
-            "call due"
+            state_label(true, Pause::Hold, true, None, None),
+            "holding calls"
         );
         assert_eq!(
-            state_label(true, false, false, Some((true, Waiting)), None),
-            "awake, idle"
+            state_label(
+                true,
+                Pause::Hold,
+                true,
+                Some((true, Waiting)),
+                Some("finished")
+            ),
+            "holding calls"
         );
         assert_eq!(
-            state_label(true, false, false, Some((true, Prompting)), None),
-            "waiting for you"
-        );
-        assert_eq!(
-            state_label(true, false, false, Some((true, Thinking)), None),
+            state_label(true, Pause::Hold, false, Some((true, Thinking)), None),
             "working"
         );
         assert_eq!(
-            state_label(true, false, false, Some((false, Thinking)), None),
+            state_label(true, Pause::Hold, false, Some((true, Prompting)), None),
+            "waiting for you"
+        );
+        assert_eq!(state_label(true, Pause::Off, false, None, None), "asleep");
+        assert_eq!(state_label(true, Pause::Off, true, None, None), "waking up");
+        assert_eq!(
+            state_label(true, Pause::Off, true, Some((true, Waiting)), None),
+            "call due"
+        );
+        assert_eq!(
+            state_label(true, Pause::Off, false, Some((true, Waiting)), None),
+            "awake, idle"
+        );
+        assert_eq!(
+            state_label(true, Pause::Off, false, Some((true, Prompting)), None),
+            "waiting for you"
+        );
+        assert_eq!(
+            state_label(true, Pause::Off, false, Some((true, Thinking)), None),
+            "working"
+        );
+        assert_eq!(
+            state_label(true, Pause::Off, false, Some((false, Thinking)), None),
             "asleep"
         );
         // Its latest run says how it ended; a silent turn is still working.
         let w = Some((true, Waiting));
         assert_eq!(
-            state_label(true, false, false, w, Some("finished")),
+            state_label(true, Pause::Off, false, w, Some("finished")),
             "finished"
         );
-        assert_eq!(state_label(true, false, false, w, Some("failed")), "failed");
         assert_eq!(
-            state_label(true, false, false, w, Some("stopped")),
+            state_label(true, Pause::Off, false, w, Some("failed")),
+            "failed"
+        );
+        assert_eq!(
+            state_label(true, Pause::Off, false, w, Some("stopped")),
             "stopped"
         );
         assert_eq!(
-            state_label(true, false, false, w, Some("working")),
+            state_label(true, Pause::Off, false, w, Some("working")),
             "working"
         );
         assert_eq!(
-            state_label(true, false, true, w, Some("finished")),
+            state_label(true, Pause::Off, true, w, Some("finished")),
             "call due"
         );
     }
@@ -3488,7 +3590,7 @@ mod tests {
     }
 
     #[test]
-    fn clearing_drops_every_waiting_call_and_nothing_else() {
+    fn clearing_removes_every_waiting_and_skipped_call_and_nothing_else() {
         let at = |id: &str, state: CallState| Call {
             id: id.into(),
             state,
@@ -3499,19 +3601,50 @@ mod tests {
             at("b", CallState::Pending),
             at("c", CallState::Skipped),
             at("d", CallState::Pending),
+            at("e", CallState::Missed),
         ];
-        assert_eq!(clear_pending(&mut calls), 2);
-        let states: Vec<_> = calls.iter().map(|c| (c.state, c.note.as_str())).collect();
+        assert_eq!(clear_pending(&mut calls), (2, 1));
+        let ids: Vec<_> = calls.iter().map(|c| c.id.as_str()).collect();
+        assert_eq!(ids, ["a", "e"]);
+        assert_eq!(clear_pending(&mut calls), (0, 0));
+    }
+
+    #[test]
+    fn a_held_keeper_gets_only_your_calls_and_a_paused_one_admits_only_yours() {
+        let call = |id: &str, at, source: &str| Call {
+            id: id.into(),
+            at,
+            source: source.into(),
+            state: CallState::Pending,
+            ..Default::default()
+        };
+        let calls = vec![call("w", 10, "schedule"), call("y", 20, "you")];
+        let mut k = Keeper::default();
         assert_eq!(
-            states,
-            [
-                (CallState::Sent, ""),
-                (CallState::Skipped, "cancelled"),
-                (CallState::Skipped, ""),
-                (CallState::Skipped, "cancelled"),
-            ]
+            next_deliverable(&k, &calls).map(|c| c.id.as_str()),
+            Some("w")
         );
-        assert_eq!(clear_pending(&mut calls), 0);
+        Pause::Hold.apply(&mut k);
+        assert_eq!(
+            next_deliverable(&k, &calls).map(|c| c.id.as_str()),
+            Some("y")
+        );
+        assert_eq!(next_deliverable(&k, &calls[..1]), None);
+        assert!(admit(&k, &calls[0], &[], 0, 0).is_ok(), "a held call waits");
+        Pause::Full.apply(&mut k);
+        assert!(k.paused && !k.holding);
+        assert_eq!(admit(&k, &calls[0], &[], 0, 0).unwrap_err(), "paused");
+        assert!(admit(&k, &calls[1], &[], 0, 0).is_ok());
+        Pause::Off.apply(&mut k);
+        assert_eq!(Pause::of(&k), Pause::Off);
+        for p in [Pause::Off, Pause::Hold, Pause::Full] {
+            assert_eq!(Pause::parse(p.as_str()), Some(p));
+        }
+        assert_eq!(Pause::Off.toggled(true), Pause::Hold);
+        assert_eq!(Pause::Hold.toggled(true), Pause::Off);
+        assert_eq!(Pause::Hold.toggled(false), Pause::Full);
+        assert_eq!(Pause::Full.toggled(false), Pause::Off);
+        assert_eq!(Pause::parse("paused"), None);
     }
 
     #[test]
@@ -3555,22 +3688,23 @@ mod tests {
 
     #[test]
     fn what_a_clear_drops_is_said_in_words() {
-        assert_eq!(waiting_words(0, 0, 0), "0 waiting calls");
-        assert_eq!(waiting_words(1, 0, 0), "1 waiting call");
-        assert_eq!(waiting_words(0, 2, 0), "2 waiting start requests");
+        assert_eq!(waiting_words(0, 0, 0, 0), "0 waiting calls");
+        assert_eq!(waiting_words(1, 0, 0, 0), "1 waiting call");
+        assert_eq!(waiting_words(0, 2, 0, 0), "2 waiting start requests");
         assert_eq!(
-            waiting_words(2, 1, 0),
+            waiting_words(2, 1, 0, 0),
             "2 waiting calls and 1 start request"
         );
-        assert_eq!(waiting_words(0, 0, 1), "1 result that needs you");
+        assert_eq!(waiting_words(0, 0, 1, 0), "1 result that needs you");
         assert_eq!(
-            waiting_words(1, 0, 3),
+            waiting_words(1, 0, 3, 0),
             "1 waiting call and 3 results that need you"
         );
         assert_eq!(
-            waiting_words(2, 1, 4),
-            "2 waiting calls, 1 start request and 4 results that need you"
+            waiting_words(2, 1, 4, 50),
+            "2 waiting calls, 1 start request, 4 results that need you and 50 skipped calls"
         );
+        assert_eq!(waiting_words(0, 0, 0, 1), "1 skipped call");
         let outcome = |attention, failed| crate::domain::activity::Outcome {
             attention,
             failed,

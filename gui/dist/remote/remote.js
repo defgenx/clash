@@ -2821,17 +2821,19 @@
       if (may) {
         acts.append(
           button("▶ Call…", "r-btn primary", () => keeperCallSheet(card)),
-          button(card.paused ? "Resume" : "Pause", "r-btn", async (e) => {
-            const b = e.currentTarget;
-            b.disabled = true;
-            const r = await call(current(), `/api/keepers/${encodeURIComponent(card.id)}/pause`, { paused: !card.paused });
-            b.disabled = false;
-            flash(r.ok ? (card.paused ? "Resumed" : "Paused — your own calls still go through") : r.message || r.error);
-            if (!r.ok) return;
-            closeSheet();
-            await pollKeepers();
-            renderView(false, true);
-          })
+          ...keeperPauseActions(v.keeper).map((p) =>
+            button(p.label, "r-btn", async (e) => {
+              const b = e.currentTarget;
+              b.disabled = true;
+              const r = await call(current(), `/api/keepers/${encodeURIComponent(card.id)}/pause`, { mode: p.mode });
+              b.disabled = false;
+              flash(r.ok ? p.done : r.message || r.error);
+              if (!r.ok) return;
+              closeSheet();
+              await pollKeepers();
+              renderView(false, true);
+            })
+          )
         );
         // Everything waiting: calls, start requests, results that need you — and its run, when one is going.
         const plan = keeperClearPlan(v, data ? keeperRow(data.sessions, card.id) : null);
@@ -2840,7 +2842,7 @@
             twoTap(c.label, c.danger ? "r-btn danger" : "r-btn", "Tap again to confirm", async () => {
               const stop = c.value === "stop";
               const r = await call(current(), `/api/keepers/${encodeURIComponent(card.id)}/clear`, { stop });
-              flash(r.ok ? keeperClearedLine({ cleared: plan.calls, starts: plan.starts, results: plan.results, stopped: stop && plan.running }) : r.message || r.error);
+              flash(r.ok ? keeperClearedLine({ cleared: plan.calls, starts: plan.starts, results: plan.results, skipped: plan.skipped, stopped: stop && plan.running }) : r.message || r.error);
               if (!r.ok) return;
               closeSheet();
               await pollKeepers();

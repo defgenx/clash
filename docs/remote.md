@@ -304,7 +304,7 @@ wake, autonomy, today's calls — and its badge counts the keepers waiting for
 you. A tap opens a keeper's page as a sheet: its wakes with their next times
 and skills, where its work goes, its recent calls, the sessions it started
 and **Open session** for its terminal. With actions on, a keeper can be called
-or paused from there (`docs/keepers.md` → *On the phone*).
+or paused or held from there (`docs/keepers.md` → *On the phone*).
 
 Each keeper tile shows its last run's one line and, when results of its runs are waiting for you, an **n need you** badge. The keeper's sheet lists **What it did**: one card per thing the run acted on, with its outcome (done, needs you, failed, in progress), the reason, the PR as a link that opens outside the page (https only), and the session started for it, which opens on the phone. The calls list has an **All / Needs you** filter. A keeper with results waiting for you also has a row in the Inbox, which opens the keeper on that filter. The phone reads all of this from `GET /api/keepers` (`outcomes`) through the desktop's own model (`gui/dist/keepers.js`); it adds no action.
 
@@ -808,8 +808,8 @@ its address in **Public address**.
 | `GET /api/workflows/{project}/{slug}/docs/{name}` | token | the markdown of one of the seven named documents; any other name, or one not written yet, is 404 |
 | `GET /api/keepers` | token | `{ settings, keepers }`: the desktop's keeper list with each keeper's last 10 calls, folders left out |
 | `POST /api/keepers/{id}/call` | token + actions | `{ "text": "…" }` → 204: a call, as if typed on the desktop; empty, over 4000 characters, keepers off or an unknown keeper is 400 |
-| `POST /api/keepers/{id}/pause` | token + actions | `{ "paused": true }` → 204 |
-| `POST /api/keepers/{id}/clear` | token + actions | `{ "stop": false }` → 204: every waiting call and waiting start request cancelled, paused or not, and every result that needs you marked done; `"stop": true` also stops the run in progress with its agent's stop key |
+| `POST /api/keepers/{id}/pause` | token + actions | `{ "mode": "full" \| "hold" \| "off" }` → 204: pause it fully, hold its calls, or resume it (`docs/keepers.md` → *Pausing and holding*) |
+| `POST /api/keepers/{id}/clear` | token + actions | `{ "stop": false }` → 204: every waiting call (held or not), every waiting start request and every skipped call removed, and every result that needs you marked done; `"stop": true` also stops the run in progress with its agent's stop key |
 | `POST /api/keepers/{id}/hook` | none — the signature | a keeper's [webhook](keepers.md#webhook): 202, or 401 (bad signature), 404 (`keepers.webhooks` off, or no such webhook), 409 (already delivered) |
 
 Action routes answer 403 while `remote.actions` is off, 404 for a session or

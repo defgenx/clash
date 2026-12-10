@@ -1590,10 +1590,10 @@ impl App {
                         self.state.toast = Some(format!("Could not stop its run: {e}"));
                     }
                 }
-                Effect::SetKeeperPaused { id, paused } => {
+                Effect::SetKeeperPause { id, pause } => {
                     let root = crate::infrastructure::keepers::root();
                     if let Err(e) =
-                        crate::infrastructure::keeper_driver::set_paused(&root, &id, paused)
+                        crate::infrastructure::keeper_driver::set_pause(&root, &id, pause)
                     {
                         self.state.toast = Some(e);
                     }

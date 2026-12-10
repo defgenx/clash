@@ -30,7 +30,7 @@ Keepers run in whichever clash drives them, the desktop app or the TUI (see
 
 | | Sections |
 |---|---|
-| Start | [Quick start](#quick-start) · [Using keepers](#using-keepers) (sidebar, overview, a keeper's page, presets, the editor) |
+| Start | [Quick start](#quick-start) · [Using keepers](#using-keepers) (sidebar, overview, a keeper's page, presets, the editor) · [Pausing and holding](#pausing-and-holding) |
 | Set one up | [Autonomy](#autonomy) · [Reviews](#reviews) · [Agent and model](#agent-and-model) · [Charter and notebook](#charter-and-notebook) · [Wakes](#wakes) · [Skills](#skills) |
 | Know what it did | [Calls](#calls) · [What a run did](#what-a-run-did) · [Following a keeper](#following-a-keeper) · [Sleep](#sleep) |
 | Connect it | [From outside](#from-outside) (webhook, GitHub, notifications, trackers, Slack) · [Replies and the outbox](#replies-and-the-outbox) · [Keepers and workflows](#keepers-and-workflows) · [Sessions and keepers](#sessions-and-keepers) · [Proposed by a session](#proposed-by-a-session) |
@@ -48,6 +48,7 @@ Keepers run in whichever clash drives them, the desktop app or the TUI (see
 | How do I see what it did, and what needs me? | [What a run did](#what-a-run-did) |
 | How do I watch it work without opening its terminal? | [Following a keeper](#following-a-keeper) |
 | Why did it not wake, or why was a call skipped? | [When something does not happen](#when-something-does-not-happen) |
+| How do I stop it waking, or keep its requests for later? | [Pausing and holding](#pausing-and-holding) |
 | Why does it stop and wait for me? | [Autonomy](#autonomy) — it needs **Auto** to finish alone |
 | Can it approve, merge or post on its own? | [What clash enforces](#what-clash-enforces); reviews: [Reviews](#reviews) |
 | How does it review pull requests by itself? | [Reviews](#reviews), and the *Review requests* preset in [Using keepers](#using-keepers) |
@@ -142,9 +143,10 @@ link to a run always open **Activity**.
   (a click filters the calls to them), the folder it works in, and
   the actions: **▶ Call…** (ask it something now, or leave the text empty to
   run it as its charter says — the phone and the TUI's `c` too; pause and the
-  daily limit don't apply), **Open session** (attach; resumes it if it sleeps), **Pause**
-  (its wakes stop calling it; your own calls still go through), **Edit…** and
-  **Remove…** (deletes the folder and kills the session).
+  daily limit don't apply), **Open session** (attach; resumes it if it sleeps),
+  **Hold calls** and **Pause** (see [Pausing and holding](#pausing-and-holding);
+  **Resume** while either holds), **Edit…** and **Remove…** (deletes the folder
+  and kills the session).
 - **Activity** — what it did:
   - **The run panel**: what it is doing now, or what its latest run did — one
     card per PR, issue or session it acted on, with how each went — see
@@ -157,10 +159,11 @@ link to a run always open **Activity**.
     delivered one says what its run did, one line per result, names the
     sessions it started, and a click shows that run. **Needs you** keeps only
     the results waiting for you. **Clear…** in its header (also *Clear
-    what is waiting…* in the keeper's right-click menu) cancels every call
-    still waiting at once, paused or not — a pause holds the calls back, it
-    does not drop them — however old (the count is every waiting call on
-    disk, `callsWaiting`, not only those the feed has loaded), together with
+    what is waiting…* in the keeper's right-click menu) removes every call
+    still waiting at once, held or not, however old (the count is every
+    waiting call on disk, `callsWaiting`, not only those the feed has
+    loaded), and every skipped call in its feed (`callsSkipped`: nothing
+    delivers those either), together with
     the start requests waiting in its outbox for a free slot (moved to
     `outbox/cancelled/`, so they start no session) and with the results that
     need you: every `attention` or `failed` result of the runs the page
@@ -168,7 +171,7 @@ link to a run always open **Activity**.
     asking for you in the sidebar, the inbox and its tile — and, while a run
     is in progress, offers to stop that
     run too: its agent's stop key, as ■ in its conversation, pressed after
-    the calls are cancelled so the keeper does not pick up the next one.
+    the calls are removed so the keeper does not pick up the next one.
   - **Sessions it started**: what each was started for, how it stands now,
     **Open**, and *from <call>* — the call whose run started it; a click
     shows that run.
@@ -346,6 +349,23 @@ Keeper sessions are never listed under UNASSIGNED: you reach one through its
 keeper (**Open session**, or its row's menu). When a keeper finishes a turn, it
 shows up in the inbox and notifications the way every session does, which is
 how it reports back.
+
+## Pausing and holding
+
+A keeper is paused in one of two ways, from its page's hero, its
+right-click menu, the TUI (`p`, `h`) or the phone:
+
+| | Its wakes | What they raise | Your own calls |
+|---|---|---|---|
+| **Hold calls** | listen as usual: its schedule fires, polls run, signals and webhooks arrive | wait in its feed, oldest first, until you **Resume** (delivered then) or **Clear…** them | go through |
+| **Pause** | nothing fires, polls or records anything; a webhook is answered `409` | nothing | go through |
+
+Hold when you want the requests kept for later, pause when you want none of
+them. After a pause, the first poll of each outside wake is a baseline again,
+so what arrived meanwhile never fires. A scheduled wake still raises one call
+at most while the last one waits, held or not. **Pause fully** turns a hold
+into a pause; the calls it held stay waiting. Holding shows as *holding
+calls*, unless a run is still going or asks for you.
 
 ## Autonomy
 
@@ -1071,7 +1091,7 @@ under a folder. The status hook appends these events to
 (`events/.on`), so nothing is recorded otherwise; files older than two days
 are deleted. A wake fires at most once per session every 5 minutes, ignores
 events older than 10 minutes (clash was not running), raises nothing while
-the keeper is paused, and adds what happened and in which session to the
+the keeper is paused (a held one's call waits), and adds what happened and in which session to the
 call. OMP and Hermes sessions send no such
 events.
 
@@ -1180,10 +1200,11 @@ the last run did (`reviewed 3 PRs · 1 needs you`).
 | `Enter` | Open the keeper's details |
 | `c` | Call it (the text is delivered at its next idle prompt) |
 | `a` | Attach to its session |
-| `p` | Pause / resume its wakes |
+| `p` | Pause / resume: nothing wakes it ([Pausing and holding](#pausing-and-holding)) |
+| `h` | Hold its calls / resume: they wait until you resume it |
 | `x` | Drop the call it would get next |
-| `X` | Clear everything waiting: every call and start request, paused or not, and every result that needs you (marked done) |
-| `S` | Stop its run in progress and drop every waiting call (asks first) |
+| `X` | Clear everything waiting: every call (held or not) and start request, every result that needs you (marked done), and the skipped calls in its feed |
+| `S` | Stop its run in progress and clear what is waiting, as `X` does (asks first) |
 | `r` | Run its latest call again when that run failed or stopped |
 | `e` / `E` | Open its charter / notebook in an editor |
 
@@ -1214,7 +1235,7 @@ sessions it started, and **Open session** for its terminal. Each keeper
 it serves carries its newest eight outcomes (`outcomes`, see
 [What a run did](#what-a-run-did)). A keeper's session and the sessions it started are not listed under
 UNASSIGNED on the phone either. With `remote.actions` on, the sheet can also
-call the keeper, pause it, and cancel its waiting calls (stopping its run in
+call the keeper, pause it or hold its calls, and clear what is waiting (stopping its run in
 progress too, with two taps). Nothing else about a keeper can be changed from
 the phone.
 
@@ -1267,7 +1288,8 @@ The charter is advice to the agent. These are rules clash itself enforces:
   and merges, closes or deletes nothing. Files on disk are deleted only with
   [May delete files to free disk space](#freeing-disk-space).
 - **Tools follow its [autonomy](#autonomy)**, launched as the agent's own flag.
-- **Paused means paused** for its wakes. **Limits are per day** and recorded.
+- **Paused means paused**: nothing wakes it, and a held keeper delivers none
+  of its wakes' calls until you resume it. **Limits are per day** and recorded.
   Neither holds back a call you make yourself.
 - **Outside calls are opt-in, admitted, and only calls.** Nothing outside
   reaches a keeper unless it has a wake for it. A webhook needs the secret's
@@ -1363,7 +1385,8 @@ written by a newer clash reads as unknown and never fires.
 | `cwd` | — | The folder its session starts in |
 | `model` | the agent's default | See [Agent and model](#agent-and-model) |
 | `autonomy` | `ask` | `look` \| `ask` \| `edits` \| `auto` \| `full` — see [Autonomy](#autonomy) |
-| `paused` | `false` | Its wakes raise nothing; your own calls still go through |
+| `paused` | `false` | Paused fully: nothing wakes, polls or records anything; your own calls still go through |
+| `holding` | `false` | Holding its calls: they wait until it is resumed or cleared. Never set with `paused` |
 | `dailyCalls` | `0` = `keepers.daily_calls` | Calls its wakes get a day; `4294967295` = no limit |
 | `keepCalls` | `0` = `keepers.keep_calls` | Calls it keeps (50–1000) |
 | `wakes` | `[]` | Up to 16, below |
@@ -1433,7 +1456,7 @@ Three commands, usable from any terminal and by any agent session
 
 | Command | Does |
 |---|---|
-| `clash keeper list [--json]` | Every keeper: id, name, *(paused)*, what it is for |
+| `clash keeper list [--json]` | Every keeper: id, name, *(paused)* or *(holding calls)*, what it is for |
 | `clash keeper call <id> <text…> [--from "<who>"]` | Raises a call. From a clash session the reply comes back into that session as a follow-up; from your own terminal the call is yours. Exits 1 with the reason when the keeper refuses it (not one it takes calls from, paused, the day's calls used up, past 3 hops). Says so when keepers are off: the call then waits |
 | `clash keeper propose <draft.json \| ->` | Files a proposal for you to review and create in the desktop app — see [Proposed by a session](#proposed-by-a-session) |
 
@@ -1455,8 +1478,8 @@ the wake itself did not fire.
   wakes nothing — see [What clash enforces](#what-clash-enforces).
 - The TUI is showing a session inline (`a`): keeper work waits until you
   detach.
-- The keeper is paused: its wakes raise nothing, only your own calls go
-  through.
+- The keeper is paused (its wakes raise nothing) or holding its calls (they
+  wait in its feed until you **Resume**): only your own calls go through.
 
 **A wake did not fire**
 
@@ -1466,16 +1489,16 @@ the wake itself did not fire.
 | When clash sees… | The first time clash sees an item or a session is a baseline. Workflow signals exist only while the desktop app drives keepers. `ci-failing` and `new-threads` follow the PR poll |
 | When a session… | Claude Code sessions only, never a keeper's own. At most once per session every 5 minutes; an event older than 10 minutes is ignored |
 | GitHub, notifications, tracker | The first poll is a baseline. Each wake is polled at its own **looks every** (5 minutes unless changed). `gh` must be signed in, the tracker's credentials set (Settings → Connections, or `clash connections --test`). A `/keeper` comment from someone not in **from** is recorded as skipped; a notification whose reason or repository the wake does not list is ignored |
-| Webhook | `404`: keepers or `keepers.webhooks` are off, or the keeper has no enabled webhook wake. `401`: the signature does not match the secret. `409`: that delivery was already taken. No answer at all: the remote server is off or not reachable from the sender |
+| Webhook | `404`: keepers or `keepers.webhooks` are off, or the keeper has no enabled webhook wake. `401`: the signature does not match the secret. `409`: that delivery was already taken, or the keeper is paused. No answer at all: the remote server is off or not reachable from the sender |
 | Slack | The call is raised on time, but the keeper reads Slack with its own tools: without a Slack MCP or Claude in Chrome in its session it finds nothing, and says so in its answer |
 
 **A call is `skipped`** — its note says why:
 
 | Note | Means |
 |---|---|
-| `paused` | The keeper was paused when a wake or a session called it |
+| `paused` | A wake called it while it was paused, before a pause stopped recording anything (**Clear…** removes these) |
 | `today's N calls are used up` | Its daily limit (*At most* in the editor, else `keepers.daily_calls`). Your own calls are never counted or held back |
-| `cancelled` | You dropped it (✕, **Clear…**, or the TUI's `x` / `X` / `S`) |
+| `cancelled` | You dropped it (✕ or the TUI's `x`; **Clear…**, `X` and `S` remove calls instead) |
 | `claude not found (…)` and the like | The agent's binary is not installed or not on the PATH clash sees |
 | `… is not a folder` | Its **Works in** folder is gone |
 | `not delivered: …` | Writing to its terminal failed |

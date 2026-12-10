@@ -34,6 +34,9 @@ pub(crate) fn accept_hook(
     }
     let root = store::root();
     let k = store::load(&root, id).ok_or(NOT_FOUND)?;
+    if k.paused {
+        return Err((409, "paused"));
+    }
     let w = k
         .wakes
         .iter()

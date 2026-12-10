@@ -525,7 +525,13 @@ fn run_keeper(action: KeeperCmd) -> Result<()> {
                 println!("No keepers.");
             } else {
                 for k in &all {
-                    let paused = if k.paused { " (paused)" } else { "" };
+                    let paused = if k.paused {
+                        " (paused)"
+                    } else if k.holding {
+                        " (holding calls)"
+                    } else {
+                        ""
+                    };
                     let about = if k.about.is_empty() {
                         String::new()
                     } else {

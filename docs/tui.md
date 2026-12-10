@@ -191,10 +191,11 @@ the desktop app.
 | `Enter` | Open the keeper's details |
 | `c` | Call it (the text is delivered at its next idle prompt; empty runs it as its charter says) |
 | `a` | Attach to its session |
-| `p` | Pause / resume its wakes |
+| `p` | Pause / resume: nothing wakes it, polls or records anything; your own calls still go through |
+| `h` | Hold its calls / resume: its wakes still listen, and their calls wait until you resume it (or clear them) |
 | `x` | Drop the call it would get next |
-| `X` | Clear everything waiting: every call and start request, paused or not, and every result that needs you (marked done) |
-| `S` | Stop its run in progress and drop every waiting call (asks first) |
+| `X` | Clear everything waiting: every call (held or not) and start request, every result that needs you (marked done), and the skipped calls in its feed |
+| `S` | Stop its run in progress and clear what is waiting, as `X` does (asks first) |
 | `r` | Run its latest call again when that run failed or stopped |
 | `e` / `E` | Open its charter / notebook in an editor |
 

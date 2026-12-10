@@ -491,13 +491,16 @@ pub(crate) fn remove_keeper(app: tauri::AppHandle, id: String) -> Result<(), Str
     Ok(())
 }
 
+/// Pause `id` fully, hold its calls, or resume it: `mode` is `full` |
+/// `hold` | `off` (`rules::Pause`).
 #[tauri::command]
-pub(crate) fn set_keeper_paused(
+pub(crate) fn set_keeper_pause(
     app: tauri::AppHandle,
     id: String,
-    paused: bool,
+    mode: String,
 ) -> Result<(), String> {
-    driver::set_paused(&store::root(), &id, paused)?;
+    let pause = rules::Pause::parse(&mode).ok_or_else(|| format!("Unknown pause: {mode}"))?;
+    driver::set_pause(&store::root(), &id, pause)?;
     changed(&app);
     Ok(())
 }
@@ -558,11 +561,14 @@ pub(crate) struct Cleared {
     starts: usize,
     /// Results that needed the user, now marked handled.
     results: usize,
+    /// Skipped calls removed from its feed.
+    skipped: usize,
     stopped: bool,
 }
 
-/// Drop everything waiting for `id`: its calls, paused or not, its start
-/// requests, and the results that need the user (marked handled); with
+/// Drop everything waiting for `id`: its calls, held or not, its start
+/// requests, its skipped calls, and the results that need the user (marked
+/// handled); with
 /// `stop`, also stop the run in progress (`rules::run_in_progress`) with its
 /// agent's stop key, through the Conversation view's own `press` so its
 /// guard applies. The calls go first: a stopped keeper is back at its
@@ -577,6 +583,7 @@ pub(crate) async fn clear_keeper_calls(
     let driver::Cleared {
         calls: cleared,
         starts,
+        skipped,
     } = driver::clear_calls(&store::root(), &id)?;
     let dirs = TranscriptDirs::from_config(&state.config.get());
     let sessions = state.previous.lock().unwrap().clone();
@@ -600,6 +607,7 @@ pub(crate) async fn clear_keeper_calls(
         cleared,
         starts,
         results,
+        skipped,
         stopped,
     };
     let Some(row) =

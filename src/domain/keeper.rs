@@ -40,7 +40,14 @@ pub struct Keeper {
     pub autonomy: String,
     /// Its clash session id, minted on the first wake.
     pub session_id: String,
+    /// Paused fully: no wake fires, polls or records anything; your own
+    /// calls still go through. Never set with `holding`
+    /// (`application::keeper::Pause`).
     pub paused: bool,
+    /// Holding its calls: its wakes still listen, and what they raise waits
+    /// until it is resumed or cleared; your own calls still go through.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub holding: bool,
     /// Calls a day; 0 = the `keepers.daily_calls` setting, [`NO_CALL_LIMIT`]
     /// = no limit.
     pub daily_calls: u32,
@@ -391,6 +398,9 @@ pub struct KeeperView {
     pub calls_total: usize,
     /// Every call still waiting for delivery, whether `calls` holds it or not.
     pub calls_waiting: usize,
+    /// Every call it skipped (paused before, cancelled, over the day's
+    /// limit, refused): what a clear removes from its feed.
+    pub calls_skipped: usize,
     pub calls_today: usize,
     /// `HH:MM` per scheduled wake id, local time.
     pub next: BTreeMap<String, String>,

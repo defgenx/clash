@@ -208,10 +208,10 @@ pub enum Effect {
         session_id: String,
         agent: crate::domain::entities::AgentKind,
     },
-    /// Hold or release a keeper's wakes.
-    SetKeeperPaused {
+    /// Pause a keeper fully, hold its calls, or resume it.
+    SetKeeperPause {
         id: String,
-        paused: bool,
+        pause: crate::application::keeper::Pause,
     },
 
     // ── IDE effects ────────────────────────────────────────────

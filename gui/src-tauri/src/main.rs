@@ -4178,7 +4178,7 @@ fn main() {
             keepers::keeper_cli_hint,
             keepers::keeper_calls_page,
             keepers::remove_keeper,
-            keepers::set_keeper_paused,
+            keepers::set_keeper_pause,
             keepers::call_keeper,
             keepers::cancel_keeper_call,
             keepers::clear_keeper_calls,

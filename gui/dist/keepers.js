@@ -238,6 +238,11 @@
     const rs = keeperRunStatus(keeperLatestRun(view), row);
     if (!enabled) return { id: "off", label: "keepers are off", cls: "" };
     if (view.keeper.paused) return { id: "paused", label: "paused", cls: "wf-changes" };
+    if (view.keeper.holding) {
+      if (row && row.is_running && row.status === "Prompting") return { id: "blocked", label: "waiting for you", cls: "wf-changes" };
+      if (row && row.is_running && (rs === "working" || row.status !== "Waiting")) return { id: "working", label: "working", cls: "wf-review" };
+      return { id: "holding", label: "holding calls", cls: "wf-changes" };
+    }
     if (!row || !row.is_running)
       return pending
         ? { id: "waking", label: "waking up", cls: "wf-active" }
@@ -266,6 +271,40 @@
     return run.end;
   }
 
+  /// How a keeper is paused: `off`, `hold` (its wakes listen, their calls
+  /// wait) or `full` (nothing wakes it) — `Pause` in application/keeper.rs.
+  function keeperPause(k) {
+    return k && k.paused ? "full" : k && k.holding ? "hold" : "off";
+  }
+
+  /// The pause buttons a keeper offers from where it stands: `mode` is what
+  /// `set_keeper_pause` sets, `done` the line said once it did.
+  function keeperPauseActions(k) {
+    const resume = (title) => ({ mode: "off", label: "Resume", title, done: "Resumed" });
+    const full = (label) => ({
+      mode: "full",
+      label,
+      title: "Nothing wakes it: no schedule, poll, signal or webhook; your own calls still go through",
+      done: "Paused — nothing wakes it; your own calls still go through",
+    });
+    switch (keeperPause(k)) {
+      case "full":
+        return [resume("Let its wakes call it again; what came while it was paused does not fire")];
+      case "hold":
+        return [resume("Deliver the calls it held, oldest first, and let its wakes call it again"), full("Pause fully")];
+      default:
+        return [
+          {
+            mode: "hold",
+            label: "Hold calls",
+            title: "It keeps listening; what its wakes raise waits until you resume it, or clear it. Your own calls still go through",
+            done: "Holding its calls — they wait until you resume it",
+          },
+          full("Pause"),
+        ];
+    }
+  }
+
   /// Every call still waiting for delivery: the view's count of all of them,
   /// else (an older peer) those among the calls it carries.
   function keeperWaitingCalls(view) {
@@ -273,12 +312,13 @@
   }
 
   /// What a clear drops, in words — `waiting_words` in application/keeper.rs.
-  function keeperWaitingWords(calls, starts, results = 0) {
+  function keeperWaitingWords(calls, starts, results = 0, skipped = 0) {
     const n = (n, what) => `${n} ${what}${n === 1 ? "" : "s"}`;
     const parts = [];
-    if (calls || (!starts && !results)) parts.push(n(calls, "waiting call"));
+    if (calls || (!starts && !results && !skipped)) parts.push(n(calls, "waiting call"));
     if (starts) parts.push(n(starts, calls ? "start request" : "waiting start request"));
     if (results) parts.push(results === 1 ? "1 result that needs you" : `${results} results that need you`);
+    if (skipped) parts.push(n(skipped, "skipped call"));
     return parts.length > 1 ? `${parts.slice(0, -1).join(", ")} and ${parts[parts.length - 1]}` : parts[0];
   }
 
@@ -289,8 +329,9 @@
   }
 
   /// What *Clear…* offers for a keeper: clear everything still waiting —
-  /// its calls (paused or not), the start requests waiting for a free slot
-  /// and the results that need you (marked done) — and, while a run is in
+  /// its calls (held or not), the start requests waiting for a free slot,
+  /// the results that need you (marked done) and the skipped calls in its
+  /// feed — and, while a run is in
   /// progress, stop it too. A run is in progress while its session lives and
   /// is not at its idle prompt, or its latest run is still working —
   /// `run_in_progress` in application/keeper.rs.
@@ -299,9 +340,10 @@
     const starts = view.startsWaiting || 0;
     const calls = keeperWaitingCalls(view);
     const results = keeperResultsWaiting(view);
-    const waiting = calls + starts + results;
+    const skipped = view.callsSkipped || 0;
+    const waiting = calls + starts + results + skipped;
     const running = !!(row && row.is_running && (row.status !== "Waiting" || keeperRunStatus(keeperLatestRun(view), row) === "working"));
-    const words = keeperWaitingWords(calls, starts, results);
+    const words = keeperWaitingWords(calls, starts, results, skipped);
     const choices = [];
     if (waiting) choices.push({ value: "waiting", label: `Clear ${words}`, primary: true });
     if (running) choices.push({ value: "stop", label: waiting ? "Clear them and stop its run" : "Stop its run", danger: true });
@@ -313,12 +355,12 @@
           ? `Stop ${name}'s run in progress?`
           : "Nothing is waiting and no run is in progress.";
     const detail = [
-      calls ? "Cleared calls stay in its feed as skipped; paused or not, none of them is delivered." : "",
+      calls || skipped ? "Cleared and skipped calls leave its feed; none of them is delivered." : "",
       starts ? "A cleared start request starts no session." : "",
       results ? "Results are marked done: they stay in the feed and stop asking for you." : "",
       running ? "Stopping presses its agent's stop key, as ■ in its conversation does: the turn ends where it is." : "",
     ].filter(Boolean).join(" ");
-    return { waiting, calls, starts, results, running, choices, message, detail };
+    return { waiting, calls, starts, results, skipped, running, choices, message, detail };
   }
 
   /// The toast after *Clear…*: `r` is `clear_keeper_calls`'s answer.
@@ -326,7 +368,8 @@
     const n = (r && r.cleared) || 0;
     const starts = (r && r.starts) || 0;
     const results = (r && r.results) || 0;
-    const calls = n + starts + results ? `Cleared ${keeperWaitingWords(n, starts, results)}` : "";
+    const skipped = (r && r.skipped) || 0;
+    const calls = n + starts + results + skipped ? `Cleared ${keeperWaitingWords(n, starts, results, skipped)}` : "";
     if (r && r.stopped) return calls ? `${calls} and stopped its run` : "Stopped its run";
     return calls || "Nothing was waiting";
   }
@@ -761,6 +804,7 @@
       cwd: k.cwd,
       home: view.home,
       paused: !!k.paused,
+      pause: keeperPause(k),
       state: keeperState(view, row, !!settings.enabled),
       rowId: row ? row.id : "",
       today: limit ? `${view.callsToday || 0}/${limit} calls today` : `${view.callsToday || 0} calls today · no limit`,
@@ -1019,6 +1063,7 @@
       failed: "orb-failed",
       stopped: "orb-asleep",
       paused: "orb-paused",
+      holding: "orb-paused",
       asleep: "orb-asleep",
       off: "orb-asleep",
     };
@@ -1080,7 +1125,7 @@
 
   /// The All keepers page: the tiles, the ones that need you first, and the
   /// figures over them.
-  const OVERVIEW_RANK = { blocked: 0, failed: 1, working: 2, waking: 2, due: 2, finished: 3, idle: 3, stopped: 4, asleep: 4, paused: 5, off: 5 };
+  const OVERVIEW_RANK = { blocked: 0, failed: 1, working: 2, waking: 2, due: 2, finished: 3, idle: 3, stopped: 4, asleep: 4, paused: 5, holding: 5, off: 5 };
   function keepersOverview(views, sessions, settings, now) {
     const tiles = (views || []).map((v) => ({ v, card: keeperCard(v, sessions, settings, now) }));
     const asks = (c) => c.state.id === "blocked" || c.state.id === "failed" || c.needs.length > 0;
@@ -1089,7 +1134,7 @@
     const cards = tiles.map((t) => t.card);
     const working = cards.filter((c) => c.state.id === "working" || c.state.id === "waking").length;
     const needing = cards.filter(asks).length;
-    const paused = cards.filter((c) => c.paused).length;
+    const paused = cards.filter((c) => c.pause !== "off").length;
     let soonest = null;
     for (const { v } of tiles) {
       const m = timelineMarks(v, now, 24 * 8)[0];
@@ -1695,6 +1740,8 @@
     keeperLatestRun,
     keeperRunStatus,
     keeperClearPlan,
+    keeperPause,
+    keeperPauseActions,
     keeperWaitingWords,
     keeperResultsWaiting,
     keeperClearedLine,

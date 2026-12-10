@@ -87,9 +87,10 @@ pub trait KeeperHost {
 
 // ── Calls ────────────────────────────────────────────────────────────
 
-/// Record a call for `k`: pending when it may be delivered, skipped (with
-/// the reason) when the keeper is paused or out of calls for the day. A
-/// call nothing outside asked for replies where the keeper reports to.
+/// Record a call for `k`: pending when it may be delivered (held ones too),
+/// skipped (with the reason) when it is out of calls for the day. A paused
+/// keeper records nothing but your own calls. A call nothing outside asked
+/// for replies where the keeper reports to.
 pub fn raise(root: &Path, k: &Keeper, mut call: Call, limit: u32) -> Call {
     if call.id.is_empty() {
         call.id = uuid::Uuid::now_v7().to_string();
@@ -102,6 +103,9 @@ pub fn raise(root: &Path, k: &Keeper, mut call: Call, limit: u32) -> Call {
         if let Err(why) = rules::admit(k, &call, calls, limit, day_start(call.at)) {
             call.state = CallState::Skipped;
             call.note = why;
+            if k.paused {
+                return;
+            }
         }
         rules::push_call(calls, call.clone());
     });
@@ -194,11 +198,22 @@ pub fn recall(root: &Path, id: &str, call_id: &str, enabled: bool) -> Result<(),
     .ok_or_else(|| "That call is no longer listed".to_string())
 }
 
-pub fn set_paused(root: &Path, id: &str, paused: bool) -> Result<(), String> {
+/// Pause `id` fully, hold its calls, or resume it. Out of a full pause its
+/// polls forget when they last ran, so the first one is a baseline and
+/// nothing raised meanwhile fires.
+pub fn set_pause(root: &Path, id: &str, pause: rules::Pause) -> Result<(), String> {
     store::checked_id(id)?;
-    store::update(root, id, |k| k.paused = paused)
-        .map_err(|e| e.to_string())?
-        .ok_or_else(|| "That keeper no longer exists".to_string())
+    let was = store::update(root, id, |k| {
+        let was = rules::Pause::of(k);
+        pause.apply(k);
+        was
+    })
+    .map_err(|e| e.to_string())?
+    .ok_or_else(|| "That keeper no longer exists".to_string())?;
+    if was == rules::Pause::Full && pause != rules::Pause::Full {
+        store::update_private(root, id, |pv| pv.polled.clear()).map_err(|e| e.to_string())?;
+    }
+    Ok(())
 }
 
 /// Drop a call still waiting for delivery.
@@ -216,15 +231,15 @@ pub fn cancel_call(root: &Path, id: &str, call: &str) -> Result<(), String> {
     found.ok_or_else(|| "That call is no longer waiting".to_string())
 }
 
-/// Drop every call still waiting for delivery (`rules::clear_pending`),
-/// paused or not. How many went.
+/// Remove every call still waiting for delivery, held or not, and every
+/// skipped call (`rules::clear_pending`). How many went.
 pub fn clear_calls(root: &Path, id: &str) -> Result<Cleared, String> {
     store::checked_id(id)?;
     if store::load(root, id).is_none() {
         return Err("That keeper no longer exists".to_string());
     }
-    let calls = store::update_calls(root, id, |calls| rules::clear_pending(calls))
-        .map_err(|e| e.to_string())?;
+    let (calls, skipped) =
+        store::update_calls(root, id, rules::clear_pending).map_err(|e| e.to_string())?;
     let starts = store::outbox_starts(root, id, i64::MAX);
     for entry in &starts {
         store::archive(root, id, entry, "cancelled");
@@ -232,15 +247,18 @@ pub fn clear_calls(root: &Path, id: &str) -> Result<Cleared, String> {
     Ok(Cleared {
         calls,
         starts: starts.len(),
+        skipped,
     })
 }
 
-/// What a clear dropped: waiting calls, and the start requests that were
-/// waiting in the outbox for a free slot (kept in `outbox/cancelled/`).
+/// What a clear dropped: waiting calls, the start requests that were
+/// waiting in the outbox for a free slot (kept in `outbox/cancelled/`), and
+/// the skipped calls it removed from the feed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Cleared {
     pub calls: usize,
     pub starts: usize,
+    pub skipped: usize,
 }
 
 /// Mark every result of `view` that needs the user as handled
@@ -505,7 +523,7 @@ impl KeeperDriver {
                 rules::trim_calls(&mut calls, keep);
             }
             let row = keeper_row(sessions, &k.id);
-            if let Some(call) = rules::next_pending(&calls).cloned() {
+            if let Some(call) = rules::next_deliverable(k, &calls).cloned() {
                 match row {
                     Some(row) => {
                         let busy = delivered_now.contains(&row.id) || host.queued(&row.id) > 0;
@@ -620,7 +638,7 @@ impl KeeperDriver {
             return false;
         };
         let settled = self.settled(row, sleep);
-        let pending = rules::next_pending(calls).is_some() || host.queued(&row.id) > 0;
+        let pending = rules::next_deliverable(k, calls).is_some() || host.queued(&row.id) > 0;
         let attached = host.attached(&row.id).await;
         if !rules::should_sleep(settled, sleep.now, sleep.delay, pending, attached) {
             return false;
@@ -683,7 +701,7 @@ impl KeeperDriver {
         let key = |k: &Keeper, w: &Wake| format!("{}/{}", k.id, w.id);
         let mut due: Vec<(Keeper, Vec<String>)> = Vec::new();
         let mut live = Vec::new();
-        for k in keepers {
+        for k in keepers.iter().filter(|k| !k.paused) {
             let mut ids = Vec::new();
             for w in k.wakes.iter().filter(|w| w.enabled) {
                 let Some(every) = rules::poll_every(&w.on) else {
@@ -1159,9 +1177,9 @@ fn file_proposal<H: KeeperHost>(
 
 // ── Polls ────────────────────────────────────────────────────────────
 
-/// Blocking: one keeper's outside polls. Paused keepers poll too — their
-/// requests are recorded as skipped, and nothing old fires on resume.
-/// Poll `k`'s wakes `due` (wake ids).
+/// Blocking: one keeper's outside polls, `due` being wake ids. A paused
+/// keeper polls nothing (`maybe_poll`); `set_pause` makes its first poll
+/// after a resume a baseline.
 fn poll_keeper(root: &Path, k: &Keeper, due: &[String], cfg: &Config, now: i64) -> bool {
     let mut raised = false;
     let limit = cfg.keepers.daily_calls;
@@ -1439,6 +1457,7 @@ pub struct Listing {
     pub about: String,
     pub accepts: Vec<String>,
     pub paused: bool,
+    pub holding: bool,
 }
 
 /// Every keeper, for `clash keeper list`.
@@ -1451,6 +1470,7 @@ pub fn cli_list(root: &Path) -> Vec<Listing> {
             name: k.name,
             accepts: k.accepts,
             paused: k.paused,
+            holding: k.holding,
         })
         .collect()
 }
@@ -2078,6 +2098,10 @@ fn view_of(
         .iter()
         .filter(|c| c.state == CallState::Pending)
         .count();
+    let calls_skipped = calls
+        .iter()
+        .filter(|c| c.state == CallState::Skipped)
+        .count();
     calls.reverse();
     let calls = window.of(calls);
     let last_fired = store::load_state(root, &k.id).last_fired;
@@ -2129,6 +2153,7 @@ fn view_of(
         calls,
         calls_total,
         calls_waiting,
+        calls_skipped,
         calls_today,
         keeper: k,
     }
@@ -2357,8 +2382,56 @@ mod tests {
             (blank.text.as_str(), blank.reason.as_str()),
             ("", rules::RUN_NOW)
         );
-        set_paused(&root, "ci", false).unwrap();
+        set_pause(&root, "ci", rules::Pause::Off).unwrap();
         assert!(!store::load(&root, "ci").unwrap().paused);
+    }
+
+    #[test]
+    fn a_paused_keeper_records_nothing_and_resumes_on_a_baseline() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("keepers");
+        let k = Keeper {
+            id: "ci".into(),
+            name: "CI".into(),
+            ..Default::default()
+        };
+        store::save(&root, &k).unwrap();
+        store::update_private(&root, "ci", |pv| {
+            pv.polled.insert("ci/w1".into(), 5);
+        })
+        .unwrap();
+        let wake = |source: &str| Call {
+            source: source.into(),
+            text: "x".into(),
+            ..Default::default()
+        };
+        set_pause(&root, "ci", rules::Pause::Full).unwrap();
+        let paused = store::load(&root, "ci").unwrap();
+        assert_eq!(raise(&root, &paused, wake("github"), 0).note, "paused");
+        assert!(
+            store::load_calls(&root, "ci").is_empty(),
+            "nothing recorded"
+        );
+        raise(&root, &paused, wake("you"), 0);
+        assert_eq!(
+            store::load_calls(&root, "ci").len(),
+            1,
+            "your own call goes in"
+        );
+        set_pause(&root, "ci", rules::Pause::Hold).unwrap();
+        let held = store::load(&root, "ci").unwrap();
+        assert!(held.holding && !held.paused);
+        assert!(
+            store::load_private(&root, "ci").polled.is_empty(),
+            "the first poll after a full pause is a baseline"
+        );
+        raise(&root, &held, wake("github"), 0);
+        let calls = store::load_calls(&root, "ci");
+        assert_eq!(calls[1].state, CallState::Pending, "a held call waits");
+        assert_eq!(
+            rules::next_deliverable(&held, &calls).map(|c| c.source.as_str()),
+            Some("you")
+        );
     }
 
     #[test]
@@ -2378,22 +2451,24 @@ mod tests {
         std::fs::create_dir_all(&start).unwrap();
         std::fs::write(start.join("a.json"), "{}").unwrap();
         assert_eq!(store::outbox_starts(&root, "ci", i64::MAX).len(), 1);
+        cancel_call(&root, "ci", &store::load_calls(&root, "ci")[0].id).unwrap();
+        call(&root, "ci", "three", true).unwrap();
         let none = Cleared {
             calls: 0,
             starts: 0,
+            skipped: 0,
         };
         assert_eq!(
             clear_calls(&root, "ci").unwrap(),
             Cleared {
                 calls: 2,
-                starts: 1
+                starts: 1,
+                skipped: 1,
             }
         );
         assert!(store::outbox_starts(&root, "ci", i64::MAX).is_empty());
         assert!(store::outbox(&root, "ci").join("cancelled/a.json").exists());
-        assert!(store::load_calls(&root, "ci")
-            .iter()
-            .all(|c| c.state == CallState::Skipped && c.note == "cancelled"));
+        assert!(store::load_calls(&root, "ci").is_empty());
         assert_eq!(clear_calls(&root, "ci").unwrap(), none);
         assert!(clear_calls(&root, "nope").is_err());
         assert!(clear_calls(&root, "../x").is_err());
@@ -3054,7 +3129,7 @@ mod tests {
         assert!(err.contains("refuses"), "{err}");
         assert_eq!(store::inbox_requests(&root, "ci").len(), 1);
         // Paused: your own call still goes in.
-        set_paused(&root, "ci", true).unwrap();
+        set_pause(&root, "ci", rules::Pause::Full).unwrap();
         assert_eq!(cli_call(&root, "ci", "look", "", "", "", 0).unwrap(), "CI");
         let listed = cli_list(&root);
         assert_eq!(listed.len(), 1);

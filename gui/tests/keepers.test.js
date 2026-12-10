@@ -27,6 +27,32 @@ test("a keeper's state reads its session and its calls", () => {
   assert.equal(k.keeperState(view({}, pending), row("Waiting"), true).id, "due");
   assert.equal(k.keeperState(view(), row("Prompting"), true).id, "blocked");
   assert.equal(k.keeperState(view(), row("Thinking"), true).id, "working");
+  // Holding its calls: held, unless its run is still going or asks for you.
+  const held = view({ holding: true }, pending);
+  assert.equal(k.keeperState(held, null, true).label, "holding calls");
+  assert.equal(k.keeperState(held, row("Waiting"), true).id, "holding");
+  assert.equal(k.keeperState(held, row("Thinking"), true).id, "working");
+  assert.equal(k.keeperState(held, row("Prompting"), true).id, "blocked");
+});
+
+test("a keeper is paused fully, holds its calls, or runs, and offers the way out of each", () => {
+  assert.equal(k.keeperPause({}), "off");
+  assert.equal(k.keeperPause({ holding: true }), "hold");
+  assert.equal(k.keeperPause({ paused: true }), "full");
+  const acts = (keeper) => k.keeperPauseActions(keeper).map((p) => `${p.label}:${p.mode}`);
+  assert.deepEqual(acts({}), ["Hold calls:hold", "Pause:full"]);
+  assert.deepEqual(acts({ holding: true }), ["Resume:off", "Pause fully:full"]);
+  assert.deepEqual(acts({ paused: true }), ["Resume:off"]);
+  for (const p of k.keeperPauseActions({})) assert.ok(p.title && p.done, p.mode);
+  assert.match(k.keeperPauseActions({})[1].title, /Nothing wakes it/);
+  // The desktop and the phone set it through the same modes.
+  const app = fs.readFileSync(path.join(__dirname, "..", "dist", "app.js"), "utf8");
+  const phone = fs.readFileSync(path.join(__dirname, "..", "dist", "remote", "remote.js"), "utf8");
+  assert.match(app, /invoke\("set_keeper_pause", \{ id, mode: p\.mode \}\)/);
+  assert.match(phone, /\/pause`, \{ mode: p\.mode \}/);
+  assert.doesNotMatch(app + phone, /set_keeper_paused|paused: !card\.paused/);
+  const rs = fs.readFileSync(path.join(__dirname, "..", "..", "src", "application", "keeper.rs"), "utf8");
+  for (const m of ["off", "hold", "full"]) assert.match(rs, new RegExp(`Pause::\\w+ => "${m}"`), m);
 });
 
 test("a keeper says what it is for, on its card and its sidebar row", () => {
@@ -1005,6 +1031,12 @@ test("clearing offers every waiting call, paused or not, and a run in progress",
   assert.equal(k.keeperClearPlan({ ...asking, callsWaiting: 2, startsWaiting: 1 }, null).message, "Clear CI watcher's 2 waiting calls, 1 start request and 4 results that need you?");
   assert.equal(k.keeperWaitingWords(0, 0, 1), "1 result that needs you");
   assert.equal(k.keeperWaitingWords(1, 0, 1), "1 waiting call and 1 result that needs you");
+  // Skipped calls nothing will deliver leave the feed with a clear.
+  const skipped = k.keeperClearPlan({ ...done, callsSkipped: 50 }, null);
+  assert.deepEqual([skipped.waiting, skipped.skipped], [50, 50]);
+  assert.equal(skipped.choices[0].label, "Clear 50 skipped calls");
+  assert.match(skipped.detail, /leave its feed/);
+  assert.equal(k.keeperWaitingWords(2, 1, 4, 50), "2 waiting calls, 1 start request, 4 results that need you and 50 skipped calls");
 });
 
 test("the toast after clearing says what went", () => {
@@ -1015,4 +1047,5 @@ test("the toast after clearing says what went", () => {
   assert.equal(k.keeperClearedLine({ cleared: 2, starts: 1, stopped: false }), "Cleared 2 waiting calls and 1 start request");
   assert.equal(k.keeperClearedLine({ cleared: 0, starts: 4, stopped: true }), "Cleared 4 waiting start requests and stopped its run");
   assert.equal(k.keeperClearedLine({ cleared: 0, starts: 0, results: 5, stopped: false }), "Cleared 5 results that need you");
+  assert.equal(k.keeperClearedLine({ cleared: 1, skipped: 50, stopped: false }), "Cleared 1 waiting call and 50 skipped calls");
 });
