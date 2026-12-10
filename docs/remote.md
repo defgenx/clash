@@ -427,7 +427,15 @@ off, not paired, session gone).
    VM bridges and other VPN interfaces aren't offered, since a phone can't
    reach them. Any other `host:port` can still be typed in.
 3. Pair, like a TV: **Pair a new device…** shows a **6-digit code** for two
-   minutes, with this machine's address (and a QR code of it). On the device:
+   minutes, with the address devices reach this clash at (and a QR code of
+   it). That address follows the connection that runs
+   (`remote::device_address`): with a tunnel chosen, the tunnel's own address
+   once it is up — never the Public address or this Mac's, which belong to
+   other routes; with none, the Public address when set, else the address
+   the page listens on. Until a device can reach it (a tunnel still
+   starting, a page on this Mac only), *Pair* is off and Settings says why;
+   an address that moves while the code shows (the tunnel comes up) moves
+   the panel's address and QR code with it. On the device:
    - **a phone**: open the address (scan the QR code with the Camera app, or
      type it), then type the code (and a name for the phone, if you like).
      *Add to Home Screen* installs it as an app.
@@ -460,7 +468,8 @@ Settings or by hand in `config.toml`. No restart is needed.
 Your phone can reach this clash away from its network through a tunnel or a
 reverse proxy that forwards to `remote.bind`. Set **Public address**
 (`remote.public_url`, `https://host[/path]`) to the address the tunnel gives
-you, and the pairing QR code and address show it instead of the bind's. Only
+you, and with no tunnel of clash's chosen the pairing QR code and address
+show it instead of the bind's (a tunnel clash runs shows its own). Only
 an origin and a path prefix are taken: credentials, a query or a fragment are
 refused, since the QR code is on screen. The server checks no `Host` header,
 so it answers whatever name the tunnel forwards under; the bind can stay on
@@ -556,7 +565,7 @@ With **Reach this clash from anywhere through ngrok** (`remote.tunnel =
 "ngrok"`, off by default and confirmed when turned on), clash runs ngrok
 itself: it starts with the remote server, follows it to a new bind, and stops
 with it, with clash's quit, or when the setting goes off. Its `https://`
-address goes in the pairing QR code and address, ahead of
+address goes in the pairing QR code and address, in place of
 `remote.public_url` (the Public address field is disabled meanwhile).
 Its card in Settings → Connections says whether ngrok was found (and its
 version) and what the tunnel is doing: starting, online at its address,

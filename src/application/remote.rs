@@ -134,6 +134,48 @@ pub fn bind_choices(ifaces: &[(String, Ipv4Addr)], port: u16) -> Vec<BindChoice>
     out
 }
 
+/// The address a device opens to pair, from the connection that is running:
+/// with a tunnel chosen (`remote.tunnel`), the tunnel's own address once it
+/// is up (`tunnel_url`) and nothing else — `public_url` and this Mac's
+/// addresses belong to other routes; with none, `public_url` (a proxy of
+/// your own), else the address the page listens on, unless only this Mac
+/// can reach it. `Err` says why no device can reach it yet.
+pub fn device_address(
+    tunnel: &str,
+    tunnel_url: Option<&str>,
+    public_url: &str,
+    listening: &SocketAddr,
+    ifaces: &[(String, Ipv4Addr)],
+    hostname: &str,
+) -> Result<String, String> {
+    let name = match tunnel.trim() {
+        "" => None,
+        "tailscale" => Some("Tailscale"),
+        "cloudflare" => Some("Cloudflare"),
+        "ngrok" => Some("ngrok"),
+        "ssh" => Some("SSH"),
+        other => Some(other),
+    };
+    if let Some(name) = name {
+        return tunnel_url
+            .map(|origin| format!("{}/remote/", origin.trim_end_matches('/')))
+            .ok_or_else(|| {
+                format!("the {name} tunnel is not up yet: pair once its card says it is connected")
+            });
+    }
+    if let Some(url) = public_page_url(public_url)? {
+        return Ok(url);
+    }
+    if listening.ip().is_loopback() {
+        return Err(
+            "the page listens on this Mac only: pick an address under “Listen on”, or reach it \
+             through a tunnel"
+                .to_string(),
+        );
+    }
+    Ok(page_url(listening, ifaces, hostname))
+}
+
 /// The remote page's address: what the pairing QR code carries — and only
 /// that, since pairing needs the code shown on this machine's screen. An
 /// unspecified bind (`0.0.0.0`) is not an address a device can open, so one
@@ -1597,6 +1639,48 @@ mod tests {
     }
 
     use super::*;
+
+    #[test]
+    fn a_device_pairs_through_the_connection_that_runs() {
+        let at = |s: &str| s.parse::<SocketAddr>().unwrap();
+        let ifaces = [("utun4".to_string(), Ipv4Addr::new(100, 101, 102, 103))];
+        let addr = |tunnel, url, public, listening| {
+            device_address(tunnel, url, public, &at(listening), &ifaces, "mac")
+        };
+        let ts = "https://mac.tailnet.ts.net";
+        // A tunnel chosen: its address once up, never the public_url of another route.
+        assert_eq!(
+            addr(
+                "tailscale",
+                Some(ts),
+                "https://clash.example.com",
+                "127.0.0.1:7878"
+            )
+            .unwrap(),
+            "https://mac.tailnet.ts.net/remote/"
+        );
+        let down = addr(
+            "tailscale",
+            None,
+            "https://clash.example.com",
+            "127.0.0.1:7878",
+        )
+        .unwrap_err();
+        assert!(down.contains("Tailscale tunnel is not up yet"), "{down}");
+        assert!(addr("ssh", None, "https://clash.example.com", "127.0.0.1:7878").is_err());
+        // No tunnel: your own proxy, else the address it listens on.
+        assert_eq!(
+            addr("", None, "https://clash.example.com", "127.0.0.1:7878").unwrap(),
+            "https://clash.example.com/remote/"
+        );
+        assert_eq!(
+            addr("", None, "", "100.101.102.103:7878").unwrap(),
+            "http://100.101.102.103:7878/remote/"
+        );
+        assert!(addr("", None, "", "127.0.0.1:7878")
+            .unwrap_err()
+            .contains("this Mac only"));
+    }
     #[test]
     fn a_push_endpoint_belongs_to_one_device() {
         let sub = |e: &str| crate::application::web_push::Subscription {

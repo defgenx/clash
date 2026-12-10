@@ -2571,8 +2571,12 @@ pub(crate) struct RemoteInfo {
     max_devices: u32,
     /// `remote.public_url` as typed; `page_url` is what the QR code shows.
     public_url: String,
-    /// The page's address a device opens: the public one when set, else the bind's.
+    /// The page's address a device opens (`device_url`), from the connection
+    /// that runs; `unreachable` says why there is none.
     page_url: Option<String>,
+    unreachable: Option<String>,
+    /// While a pairing window is open: the QR code of `page_url`.
+    pairing_qr: Option<String>,
     /// The address actually listening, when the server runs.
     listening: Option<String>,
     /// Why that is not `bind`, when it is not.
@@ -2645,7 +2649,7 @@ pub(crate) struct PairingState {
 pub(crate) fn origin(app: &AppHandle) -> Option<String> {
     let cfg = app.state::<GuiState>().config.get().remote;
     let listening = RUNNING.lock().unwrap().as_ref().map(|r| r.addr)?;
-    let page = device_url(&cfg, &listening);
+    let page = device_url(&cfg, &listening).ok()?;
     Some(
         page.trim_end_matches('/')
             .trim_end_matches("/remote")
@@ -2685,7 +2689,15 @@ fn info(app: &AppHandle) -> RemoteInfo {
             push: d.push.is_some(),
         })
         .collect();
-    let page_url = listening.map(|a| device_url(&cfg, &a));
+    let reach = listening.map(|a| device_url(&cfg, &a));
+    let page_url = reach.clone().and_then(Result::ok);
+    let unreachable = reach.and_then(Result::err);
+    // The open pairing window's address follows the connection: its QR
+    // code is redrawn when the address moves.
+    let pairing_qr = page_url
+        .as_ref()
+        .filter(|_| PAIRING.lock().unwrap().is_some())
+        .and_then(|u| qr_svg(u));
     let found = crate::tunnel::detect(&cfg.ngrok_path);
     let tunnel = TunnelInfo {
         mode: cfg.tunnel.clone(),
@@ -2709,6 +2721,8 @@ fn info(app: &AppHandle) -> RemoteInfo {
     RemoteInfo {
         tunnel,
         page_url,
+        unreachable,
+        pairing_qr,
         enabled: cfg.enabled,
         max_devices: cfg.max_devices,
         public_url: cfg.public_url.clone(),
@@ -2764,19 +2778,20 @@ pub(crate) fn get_remote_info(app: AppHandle) -> RemoteInfo {
 /// The page's address a device opens: the tunnel's while it is up,
 /// else `remote.public_url` when it is set (a tunnel or proxy in front of
 /// this clash), else the listening address.
+/// The page's address for a device, from the connection that runs
+/// (`remote::device_address`); `Err` says why none reaches it yet.
 fn device_url(
     cfg: &clash::infrastructure::config::Remote,
     listening: &std::net::SocketAddr,
-) -> String {
-    if matches!(cfg.tunnel.as_str(), "ngrok" | "tailscale" | "cloudflare") {
-        if let Some(origin) = crate::tunnel::online_url() {
-            return format!("{origin}/remote/");
-        }
-    }
-    core::public_page_url(&cfg.public_url)
-        .ok()
-        .flatten()
-        .unwrap_or_else(|| core::page_url(listening, &ipv4_interfaces(), &hostname()))
+) -> Result<String, String> {
+    core::device_address(
+        &cfg.tunnel,
+        crate::tunnel::online_url().as_deref(),
+        &cfg.public_url,
+        listening,
+        &ipv4_interfaces(),
+        &hostname(),
+    )
 }
 
 /// The `[remote]` settings a Settings change names; the rest stay as they are.
@@ -2993,11 +3008,13 @@ pub(crate) fn open_remote_pairing(app: AppHandle) -> Result<PairingView, String>
     }
     let cfg = app.state::<GuiState>().config.get().remote;
     core::room_to_pair(DEVICES.lock().unwrap().len(), cfg.max_devices)?;
+    // Before a code exists: a window no device can reach is no window.
+    let url = device_url(&cfg, &addr)
+        .map_err(|why| format!("No device can reach this page yet: {why}."))?;
     let random = random_u64().map_err(|e| format!("could not draw a code: {e}"))?;
     let window = core::open_pairing(random, now_ms());
     let (code, expires_at) = (window.code.clone(), window.expires_at);
     *PAIRING.lock().unwrap() = Some(window);
-    let url = device_url(&cfg, &addr);
     Ok(PairingView {
         info: info(&app),
         code,

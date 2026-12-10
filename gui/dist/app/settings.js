@@ -1270,12 +1270,17 @@ function renderRemoteInfo(info) {
   $("remote-status").textContent = info.error
     ? `Not serving: ${info.error}`
     : info.listening
-      ? `Serving on ${info.listening}${info.bindNote ? ` — ${info.bindNote}` : ""}. Pair a device below: it opens this page and types the code shown here.`
+      ? `Serving on ${info.listening}${info.bindNote ? ` — ${info.bindNote}` : ""}. ` +
+        (info.pageUrl
+          ? `Devices open ${info.pageUrl} — pair one below: it opens that page and types the code shown here.`
+          : `No device can reach it yet: ${info.unreachable}.`)
       : "Off.";
-  $("remote-pair").disabled = !info.listening || full;
+  $("remote-pair").disabled = !info.listening || full || !info.pageUrl;
   $("remote-pair").title = full
     ? `${paired} of ${info.maxDevices} devices are paired: unlink one, or raise “Devices at most”, to pair another.`
-    : "Pair a phone, tablet or another clash: this Mac shows a 6-digit code for two minutes, and the device types it.";
+    : !info.pageUrl && info.listening
+      ? `No device can reach this page yet: ${info.unreachable}.`
+      : "Pair a phone, tablet or another clash: this Mac shows a 6-digit code for two minutes, and the device types it.";
   renderRemoteTunnel(info);
   scheduleConnRefresh();
   const choices = $("remote-choices");
@@ -1562,6 +1567,12 @@ async function watchPairing() {
   }
   if (remotePairing !== p) return;
   renderRemoteInfo(info);
+  // The address follows the connection that runs: a tunnel coming up (or
+  // going) while the code shows moves it, and its QR code with it.
+  if (info.pageUrl && info.pageUrl !== p.url) {
+    p.url = info.pageUrl;
+    showPairingAddress(p.url, info.pairingQr);
+  }
   const fresh = (info.devices || []).find((d) => !p.known.has(d.id));
   const state = $("remote-pairing-state");
   if (fresh) {
@@ -1581,6 +1592,16 @@ async function watchPairing() {
   const secs = Math.max(0, Math.round((info.pairing.expiresAt - Date.now()) / 1000));
   state.textContent = `Valid for ${Math.floor(secs / 60)}:${String(secs % 60).padStart(2, "0")} · ${info.pairing.attemptsLeft} tries left`;
 }
+/// The pairing panel's address, its QR code (an SVG the backend drew from
+/// it) and the notes on how open it is.
+function showPairingAddress(url, qr) {
+  $("remote-qr").innerHTML = qr || "";
+  $("remote-pairing-url").textContent = url;
+  const open = reachOf(url) === "network";
+  $("remote-pairing-warn").hidden = !open || /^https:/i.test(url);
+  $("remote-pairing-public").hidden = !open || !/^https:/i.test(url);
+}
+
 $("remote-pair").onclick = async () => {
   try {
     const p = await invoke("open_remote_pairing");
@@ -1588,11 +1609,7 @@ $("remote-pair").onclick = async () => {
     renderRemoteInfo(p.info);
     remotePairing = { url: p.url, known: new Set((p.info.devices || []).map((d) => d.id)), timer: null };
     $("remote-code").textContent = showCode(p.code);
-    $("remote-qr").innerHTML = p.qr || ""; // an SVG the backend drew from the page's address
-    $("remote-pairing-url").textContent = p.url;
-    const open = reachOf(p.url) === "network";
-    $("remote-pairing-warn").hidden = !open || /^https:/i.test(p.url);
-    $("remote-pairing-public").hidden = !open || !/^https:/i.test(p.url);
+    showPairingAddress(p.url, p.qr);
     $("remote-pairing").hidden = false;
     remotePairing.timer = setInterval(watchPairing, 1000);
     watchPairing();
