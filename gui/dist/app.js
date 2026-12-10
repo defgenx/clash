@@ -9822,7 +9822,7 @@ function paintKeeperFeed(page, live) {
   if (clear.choices.length) {
     const b = keeperEl("button", "mini-btn", "Clear…");
     b.type = "button";
-    b.title = clear.running ? "Cancel every waiting call and start request, or stop its run too" : "Cancel every waiting call and start request — paused or not";
+    b.title = clear.running ? "Clear every waiting call, start request and result that needs you, or stop its run too" : "Clear every waiting call, start request and result that needs you — paused or not";
     b.onclick = () => clearKeeperFlow(card.id);
     head.appendChild(b);
   }
