@@ -17,16 +17,18 @@ const { appParts, DIST } = require("./app-src");
 /// Returns the errors, one line per failing file.
 function loadInOrder(files) {
   const srcs = files.map((f) => fs.readFileSync(path.join(DIST, f), "utf8"));
-  const ours = new Set();
-  for (const s of srcs) {
-    for (const m of s.matchAll(/^(?:async\s+)?function\s*\*?\s*([A-Za-z_$][\w$]*)/gm)) ours.add(m[1]);
-    for (const m of s.matchAll(/^(?:const|let|var|class)\s+([A-Za-z_$][\w$]*)/gm)) ours.add(m[1]);
+  // name → index of the first part declaring it
+  const ours = new Map();
+  srcs.forEach((s, i) => {
+    const add = (n) => ours.has(n) || ours.set(n, i);
+    for (const m of s.matchAll(/^(?:async\s+)?function\s*\*?\s*([A-Za-z_$][\w$]*)/gm)) add(m[1]);
+    for (const m of s.matchAll(/^(?:const|let|var|class)\s+([A-Za-z_$][\w$]*)/gm)) add(m[1]);
     for (const m of s.matchAll(/^(?:const|let|var)\s*\{([^}]*)\}/gm))
       for (const p of m[1].split(",")) {
         const n = p.split(":").pop().trim();
-        if (n) ours.add(n);
+        if (n) add(n);
       }
-  }
+  });
   const realm = vm.runInNewContext("globalThis");
   const intrinsics = new Set(Object.getOwnPropertyNames(realm));
   // Absorbs every call, read and write; a never-settling thenable, so the
@@ -45,7 +47,7 @@ function loadInOrder(files) {
   });
   const defined = {};
   const early = new Set(); // names read before the part declaring them ran
-  let running = "";
+  let running = -1; // index of the part running
   const global = new Proxy(defined, {
     // undefined = not intercepted: the name resolves as in a real page —
     // where reading it is a ReferenceError, which vm would not raise.
@@ -53,8 +55,10 @@ function loadInOrder(files) {
       if (p in t) return t[p];
       if (intrinsics.has(p)) return realm[p];
       if (typeof p === "symbol") return undefined;
+      // Only a later part's name counts: some Node versions also read a
+      // part's own names while declaring them.
       if (ours.has(p)) {
-        early.add(`${running}: ${p} is not defined yet`);
+        if (ours.get(p) > running) early.add(`${files[running]}: ${p} is not defined yet`);
         return undefined;
       }
       return stub;
@@ -72,7 +76,7 @@ function loadInOrder(files) {
   const ctx = vm.createContext(global);
   const errors = [];
   files.forEach((f, i) => {
-    running = f;
+    running = i;
     try {
       vm.runInContext(srcs[i], ctx, { filename: f });
     } catch (e) {
