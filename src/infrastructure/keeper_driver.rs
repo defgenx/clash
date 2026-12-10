@@ -198,6 +198,36 @@ pub fn recall(root: &Path, id: &str, call_id: &str, enabled: bool) -> Result<(),
     .ok_or_else(|| "That call is no longer listed".to_string())
 }
 
+/// Move `id` to `agent` (on that agent's default model) after its run
+/// stopped on its provider's usage limit, and put the call it was working on
+/// back in line — the same call, so its reply still goes where it came from.
+/// Its charter and notebook carry over; its session does not, so the next
+/// delivery starts a new one. Returns the session it left, for the caller to
+/// stop.
+pub fn switch_agent(root: &Path, id: &str, agent: &str) -> Result<Option<String>, String> {
+    store::checked_id(id)?;
+    let agent = AgentKind::parse(agent).as_str().to_string();
+    let left = store::update(root, id, |k| {
+        if k.agent == agent {
+            return Err(format!("{} already runs on {agent}", k.name));
+        }
+        k.agent = agent.clone();
+        k.model = String::new();
+        Ok(std::mem::take(&mut k.session_id))
+    })
+    .map_err(|e| e.to_string())?
+    .ok_or("That keeper no longer exists")??;
+    store::update_calls(root, id, |calls| {
+        let working = rules::working_call(calls).map(|c| c.id.clone());
+        if let Some(c) = calls.iter_mut().find(|c| Some(&c.id) == working.as_ref()) {
+            c.state = CallState::Pending;
+            c.sent_at = 0;
+        }
+    })
+    .map_err(|e| e.to_string())?;
+    Ok(Some(left).filter(|s| !s.is_empty()))
+}
+
 /// Pause `id` fully, hold its calls, or resume it. Out of a full pause its
 /// polls forget when they last ran, so the first one is a baseline and
 /// nothing raised meanwhile fires.
@@ -2554,6 +2584,56 @@ mod tests {
             ),
             ("w-daily", "you", "daily 09:00", CallState::Pending)
         );
+    }
+
+    #[test]
+    fn a_keeper_moved_to_another_agent_gets_its_call_again() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("keepers");
+        store::save(
+            &root,
+            &Keeper {
+                id: "ci".into(),
+                name: "CI".into(),
+                agent: "claude".into(),
+                model: "claude-opus-5-5".into(),
+                session_id: "s-old".into(),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        let sent = |id: &str, at: i64| Call {
+            id: id.into(),
+            source: "github".into(),
+            state: CallState::Sent,
+            sent_at: at,
+            ..Default::default()
+        };
+        store::update_calls(&root, "ci", |calls| {
+            calls.push(sent("c1", 1));
+            calls.push(sent("c2", 2));
+        })
+        .unwrap();
+        assert_eq!(
+            switch_agent(&root, "ci", "omp").unwrap().as_deref(),
+            Some("s-old")
+        );
+        let k = store::load(&root, "ci").unwrap();
+        assert_eq!(
+            (k.agent.as_str(), k.model.as_str(), k.session_id.as_str()),
+            ("omp", "", "")
+        );
+        // The call it was on waits again, the same call; the older one stays.
+        let calls = store::load_calls(&root, "ci");
+        let state = |id: &str| calls.iter().find(|c| c.id == id).unwrap().state;
+        assert_eq!(
+            (state("c1"), state("c2")),
+            (CallState::Sent, CallState::Pending)
+        );
+        assert_eq!(calls.len(), 2);
+        // Already there: nothing to move.
+        assert!(switch_agent(&root, "ci", "omp").is_err());
+        assert!(switch_agent(&root, "gone", "omp").is_err());
     }
 
     /// A host that records what the engine asks of it.

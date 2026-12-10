@@ -990,6 +990,30 @@ async function pickWfAgent(item, job) {
   });
 }
 
+/// The agent a round stopped on its usage limit goes on with: any installed
+/// one but the agent it ran on. Null when dismissed.
+async function pickOtherWfAgent(item, job) {
+  const settings = await wfAgentSettings();
+  const from = item.meta.agent || "claude";
+  const choices = wfAgentChoices(settings).filter((c) => c.value !== from);
+  if (!choices.some((c) => c.available)) {
+    uiAlert("No other agent CLI is installed — install OMP or Hermes, or set its binary in Settings → Connections.");
+    return null;
+  }
+  const first = choices.find((c) => c.available);
+  return uiChoice({
+    message: `Continue ${wfSessionName(item, job)} on which agent?`,
+    detail: "The stopped session ends; a new one on this agent carries on from what it did.",
+    choices: choices.map((c) => ({
+      label: c.available ? c.label : `${c.label} (not installed)`,
+      value: c.value,
+      primary: c === first,
+      disabled: !c.available,
+      title: c.reason,
+    })),
+  });
+}
+
 /// The change-request composer's agent row: a <select> whose unavailable
 /// agents are disabled options carrying the reason. Availability arrives
 /// async; a pick made before it lands is kept unless that agent turned out to
@@ -1126,6 +1150,8 @@ async function launchWfAgent(item, phase, root, branch = null, opts = {}) {
       // A multi-wave item's round: the waves picked for it. Null keeps the
       // current scope (a change round, a relaunch).
       waves: opts.waves || null,
+      // The round's last agent stopped on its usage limit: the new one carries on.
+      takeover: opts.takeover || null,
       cols: 120,
       rows: 40,
     });

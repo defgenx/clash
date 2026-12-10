@@ -15,6 +15,8 @@
 (function () {
   "use strict";
   const pipe = () => (typeof module !== "undefined" && module.exports ? require("./wf-pipeline.js") : window);
+  const limitOf = (s) =>
+    (typeof module !== "undefined" && module.exports ? require("./status-info.js") : window).usageLimit(s);
 
   // Mirrors WorkflowStatus::needs_attention — kept local so the module stays
   // loadable without app.js (node tests).
@@ -94,6 +96,10 @@
     if (s.status !== "Errored" && !s.is_running) return null;
     if (s.status === "Prompting") return { band: BAND.prompting, text: "needs your approval" };
     if (s.status === "Errored") return { band: BAND.errored, text: "errored" };
+    // Stopped on its provider's usage limit: nothing moves until the reset, or
+    // another agent carries the work on.
+    const limit = limitOf(s);
+    if (limit) return { band: BAND.errored, text: `stopped on its usage limit — ${limit.message}`, limited: true };
     // clash's own sessions — a keeper, the Insights analyst — wait on nobody
     // when they finish: their outcome is the keeper's row and page, and the
     // Insights row. A held approval or an error still is news.
@@ -243,6 +249,7 @@
         bands: reasons.map((r) => r.band),
         reasons: reasons.map((r) => r.text),
         team: !!(teams && (teams[s.id] || []).length && s.is_running),
+        limited: !!(own && own.limited),
         since: parseStamp(s.last_modified),
         unread: !!(unread && unread.has(s.id)),
       });
@@ -416,7 +423,8 @@
     if (row.kind === "session") {
       if (row.team) out.push("open-team");
       if (running && row.band === BAND.waiting) out.push("followup", "stash");
-      if (row.band === BAND.errored) out.push("reload");
+      // Reloading a session held by its usage limit restarts the same wait.
+      if (row.band === BAND.errored && !row.limited) out.push("reload");
     } else if (hasPr && (bands.includes(BAND.ciFailing) || bands.includes(BAND.prComments))) {
       out.push("open-pr");
     }

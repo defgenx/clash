@@ -5,6 +5,44 @@ function wfSid(item, sid) {
   return (sid && item.sessionRows && item.sessionRows[sid]) || sid;
 }
 
+/// The usage limit the item's agent stopped on, while it holds; null otherwise.
+function wfAgentLimit(item) {
+  const sid = item.meta.sessionId && wfSid(item, item.meta.sessionId);
+  return sid ? usageLimit(state.sessions.find((s) => s.id === sid)) : null;
+}
+
+/// Carry the round in flight on another agent after its own stopped on its
+/// usage limit: stop the stuck session, then the same phase (an executor) or
+/// the same review round, told it takes over (`Taking over:`).
+async function wfContinueElsewhere(item, root) {
+  item = wfItem(item.project, item.slug) || item;
+  const reviewing = item.meta.status === "reviewing";
+  const r = item.meta.review || {};
+  const phase = recordedPhase(item.meta, item.meta.status === "planning" ? "plan" : "implement");
+  const job = reviewing ? wfRoundJob(r.target, r.publish) : phase;
+  const agent = await pickOtherWfAgent(item, job);
+  if (!agent) return;
+  const home = ws();
+  const owner = item.meta.sessionId ? wfSid(item, item.meta.sessionId) : null;
+  try {
+    if (owner) {
+      await invoke("stash_session", { sessionId: owner, wait: true });
+      dropTerminal(owner);
+    }
+    if (!reviewing) return await launchWfAgent(item, phase, root, null, { agent, takeover: true, home });
+    showProgress(`Setting up ${wfSessionName(item, job)}…`);
+    const sid = await invoke("continue_workflow_review", { project: item.project, slug: item.slug, agent });
+    await refreshSessions();
+    await openSession(sid, wfSessionName(item, job), { home });
+  } catch (e) {
+    uiAlert(`Could not continue on ${agent}: ${e}`);
+  } finally {
+    hideProgress();
+  }
+  await refreshWorkflows();
+  if (root) buildWorkflowView(root, item.project, item.slug);
+}
+
 /// What an item's agent affordances (■ Stop agent, ⚠ Relaunch) are drawn from.
 function wfAgentSig(item) {
   return `${item.agentAlive}|${item.agentResumable}|${wfLiveAgents(item).sort().join(",")}`;
@@ -1294,6 +1332,21 @@ function renderWfActions(bar, root, item) {
     s.textContent = text;
     zones[zone].btns.appendChild(s);
   };
+  // The round's agent stopped on its provider's usage limit: going on with
+  // another agent is the way forward, so it leads.
+  const limited = wfAgentLimit(item);
+  const limitButton = () => {
+    if (!limited) return;
+    note(`The agent stopped on its usage limit: ${limited.message}`, "step");
+    add(
+      "↻ Continue on another agent…",
+      "primary",
+      () => wfContinueElsewhere(item, root),
+      "Stop this session and carry the round on with another agent CLI (OMP, Hermes, Claude Code) — it is told what was already done",
+      "step",
+      "continue-elsewhere"
+    );
+  };
   // The waves of a multi-wave item, at every parked code stage: sign off the
   // round in review (and start the next), or start the next when nothing
   // waits. Wave approvals come before the stage's own. An unreadable
@@ -1611,6 +1664,7 @@ function renderWfActions(bar, root, item) {
       // agent finishing, ending the round, or abandoning the item.
       const r = item.meta.review || {};
       const via = r.returnStatus ? wfStatusInfo(r.returnStatus).label : "where it started";
+      limitButton();
       if (item.agentResumable) {
         add("▶ Resume reviewer", "primary", () => openSession(wfSid(item, item.meta.sessionId)),
           "The reviewer was stopped — resume its session where it left off", "step",
@@ -1619,7 +1673,7 @@ function renderWfActions(bar, root, item) {
         add("⚠ End review round", "primary", () => cancelWfReview(item, root),
           "The reviewer session is gone — unlock the item", "step", "end-round");
       } else if (item.meta.sessionId) {
-        add("Open review session", "primary", () => openSession(wfSid(item, item.meta.sessionId)),
+        add("Open review session", limited ? "" : "primary", () => openSession(wfSid(item, item.meta.sessionId)),
           `Review round ${r.round || 1} — ${r.depth || "standard"} ${r.target || ""}`.trim(), "step",
           "open-session");
       }
@@ -1630,6 +1684,7 @@ function renderWfActions(bar, root, item) {
 
     case "planning":
     case "implementing":
+      limitButton();
       if (item.agentResumable) {
         add(
           "▶ Resume agent",
@@ -1667,7 +1722,7 @@ function renderWfActions(bar, root, item) {
       } else if (item.meta.sessionId) {
         add(
           "Open agent session",
-          "primary",
+          limited ? "" : "primary",
           () => openSession(wfSid(item, item.meta.sessionId)),
           "Open the running agent's terminal — watch it work or answer its questions",
           "step",

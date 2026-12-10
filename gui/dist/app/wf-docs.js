@@ -36,6 +36,7 @@ function wfRenderNextStep(bar, item) {
     prs: itemPrs(item.meta, null, item.prNames),
     hasPlan: ctx.hasPlan,
     agentStatus: wfAgentStatus(item),
+    limit: wfAgentLimit(item),
   });
   if (!step) return null;
 

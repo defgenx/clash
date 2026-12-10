@@ -2359,6 +2359,9 @@ pub(crate) async fn start_workflow_agent(
     // The waves an `implement` round covers, on a multi-wave item. `None`
     // keeps the current scope (a change round, a relaunch).
     waves: Option<Vec<String>>,
+    // The round's last agent stopped on its usage limit: the new one is told
+    // to carry on from its work (`workflow::takeover_clause`).
+    takeover: Option<bool>,
     cols: u16,
     rows: u16,
 ) -> Result<String, String> {
@@ -2384,6 +2387,13 @@ pub(crate) async fn start_workflow_agent(
     if meta.repo_path.trim().is_empty() {
         return Err("This item has no repository path — set repoPath in meta.json".to_string());
     }
+    let takeover_clause = if takeover == Some(true) {
+        clash::application::workflow::takeover_clause(clash::domain::entities::AgentKind::parse(
+            &meta.agent,
+        ))
+    } else {
+        String::new()
+    };
     launch_agent(&state, agent.as_deref(), &mut meta)?;
     // A multi-wave item implements the waves the human picked, and nothing
     // else — checked before the worktree exists, so a refusal costs nothing.
@@ -2634,6 +2644,7 @@ pub(crate) async fn start_workflow_agent(
                 + &repos_clause
                 + &setup_clause
                 + &decisions_clause
+                + &takeover_clause
                 + &state.config.get().ticket_links_clause()
         },
     )
@@ -3567,6 +3578,130 @@ pub(crate) async fn launch_review(
         return Err(e);
     }
 
+    Ok(session_id)
+}
+
+/// Carry on the review round in flight on `agent`, after its reviewer stopped
+/// on its provider's usage limit: the same round (target, depth, scope,
+/// number) under a new session, told it takes over (`workflow::takeover_clause`).
+/// The item stays `reviewing`, so a check run waiting on the round sees it
+/// finish. The caller stops the old session first; a team round goes on as
+/// one reviewer.
+#[tauri::command]
+pub(crate) async fn continue_workflow_review(
+    app: tauri::AppHandle,
+    state: State<'_, GuiState>,
+    project: String,
+    slug: String,
+    agent: String,
+) -> Result<String, String> {
+    let state = &*state;
+    let _claim = claim_launch(state, &project, &slug)?;
+    let key = item_key(&project, &slug);
+    crate::launch_stage(&app, &key, "read", None);
+    let mut meta = state
+        .backend
+        .load_workflow_meta(&project, &slug)
+        .map_err(e2s)?;
+    let Some(mut review) = meta
+        .review
+        .clone()
+        .filter(|_| meta.status == WorkflowStatus::Reviewing)
+    else {
+        return Err("No review round is in flight on this item".to_string());
+    };
+    let previous = clash::domain::entities::AgentKind::parse(&meta.agent);
+    launch_agent(state, Some(&agent), &mut meta)?;
+    let agent_kind = clash::domain::entities::AgentKind::parse(&meta.agent);
+    review.team = String::new();
+    let cfg = state.config.get();
+    let round_models = clash::application::review_size::models_for_round(
+        agent_kind,
+        review.size,
+        &cfg.review_sizing(),
+    );
+    let cwd = meta
+        .worktree
+        .clone()
+        .filter(|w| !w.is_empty())
+        .unwrap_or_else(|| meta.repo_path.clone());
+    let session_id = uuid::Uuid::now_v7().to_string();
+    crate::launch_stage(&app, &key, "record", None);
+    let agent_name = meta.agent.clone();
+    let mut meta = fresh_meta(state, &project, &slug, WorkflowStatus::Reviewing)?;
+    let rollback = meta.clone();
+    meta.agent = agent_name;
+    meta.session_id = Some(session_id.clone());
+    meta.review = Some(review.clone());
+    state
+        .backend
+        .write_workflow_meta(&project, &slug, &meta)
+        .map_err(e2s)?;
+    seed_local(state, &project, &slug, meta.status);
+
+    let waves_clause = if matches!(
+        review.target,
+        ReviewTarget::Diff | ReviewTarget::SelfReview | ReviewTarget::Drift
+    ) {
+        wave_review_clause(state, &project, &slug, &meta, review.target)
+    } else {
+        String::new()
+    };
+    let repos_clause = repos_clause(
+        &meta,
+        &slug,
+        &state.backend.workflows_dir().join(&project).join(&slug),
+    );
+    let decisions_clause = decisions_kickoff(state, &project, &slug, meta.iteration).0;
+    let takeover_clause = clash::application::workflow::takeover_clause(previous);
+    let ticket_links = cfg.ticket_links_clause();
+    crate::launch_stage(&app, &key, "spawn", None);
+    let spawned = spawn_item_session(
+        state,
+        ItemSessionSpawn {
+            project: &project,
+            slug: &slug,
+            session_id: &session_id,
+            name: &clash::application::workflow::workflow_session_name(
+                &meta,
+                &slug,
+                &clash::application::workflow::review_job(&review),
+            ),
+            meta: &meta,
+            cwd: &cwd,
+            cols: 120,
+            rows: 40,
+            round: round_models.clone(),
+            team: None,
+        },
+        |item_dir| {
+            clash::application::workflow::build_review_prompt(
+                item_dir,
+                &review,
+                meta.mode,
+                &cfg.workflow_delegation(agent_kind)
+                    .with_subagent(round_models.subagent.as_deref()),
+            ) + &waves_clause
+                + &repos_clause
+                + &decisions_clause
+                + &takeover_clause
+                + &ticket_links
+        },
+    )
+    .await;
+    if let Err(e) = spawned {
+        let mut restored = reload_meta(state, &project, &slug).unwrap_or_else(|_| meta.clone());
+        restored.session_id = rollback.session_id;
+        restored.agent = rollback.agent;
+        restored.review = rollback.review;
+        if let Err(e2) = state
+            .backend
+            .write_workflow_meta(&project, &slug, &restored)
+        {
+            tracing::warn!("takeover rollback write failed for {project}/{slug}: {e2}");
+        }
+        return Err(e);
+    }
     Ok(session_id)
 }
 

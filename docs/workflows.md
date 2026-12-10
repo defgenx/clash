@@ -2300,6 +2300,30 @@ without an `Authorization` header (it may authorize it itself, e.g. a local
 proxy), and a refusal then says no key was sent.
 *Test the connection* asks one harmless question.
 
+## Usage limits — carrying a round on another agent
+
+A round whose agent stops on its provider's usage limit (`docs/sessions.md` →
+*Usage limits*) does not have to wait for the reset. While the item's recorded
+session is held by one, the action bar says so and leads with **↻ Continue on
+another agent…** (the recommender's `continue-elsewhere`), which asks for any
+installed agent CLI but the one that stopped, stops the stuck session, and:
+
+- **at `planning` / `implementing`**: relaunches the round's recorded phase
+  (`meta.phase`) on the picked agent through `start_workflow_agent` with
+  `takeover`, like ⚠ Relaunch agent;
+- **at `reviewing`**: restarts the same review round in place
+  (`continue_workflow_review`): same target, depth, publish, PRs, focus and
+  round number, a new session on the picked agent, the item still
+  `reviewing` — so a check run waiting on the round sees it finish. A team
+  round goes on as one reviewer.
+
+Either kickoff carries `Taking over:` (`workflow::takeover_clause`): which
+agent stopped, and that its work is on disk — `handoff.md`, `annotations.json`,
+`git status` and `git log` — to carry on from, never to redo or write twice.
+The item records the new agent (`meta.agent`), so later relaunches stay on it.
+Explainers, dives and discussions park nothing, so they are simply launched
+again.
+
 ## Lead and subagents
 
 Every workflow session runs on one pinned **lead model** per harness —

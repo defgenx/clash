@@ -84,6 +84,11 @@ gives:
   (`decisions.json`). An answered one is decided: judge the code against the
   answer, never re-raise it. An open one is still the human's: do not report
   it as a finding — note in the round when the code depends on it.
+- **Taking over** — optional: another agent CLI started this round and
+  stopped on its provider's usage limit before it finished. Read what it left
+  — `agent-review.md` holds no section for this round yet, but
+  `annotations.json` may hold its findings (`"author": "agent"`) and the PR
+  may hold comments it posted — and never write or post any of them twice.
 - **PR** — optional; the PR this round is about, or **several** separated by
   `, ` (also in `meta.review.prUrls`). Absent means "the item's own change":
   the local diff for a code review, the primary `meta.pr.url` for a verdict.

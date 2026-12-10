@@ -447,3 +447,20 @@ test("a keeper's results that need you are one row; a result whose session has a
   const again = A.attentionRows({ sessions: [], workflows: [], keepers: [{ ...keepers[0], items: [{ ...keepers[0].items[1], text: "tried o/r#3 — still no checkout" }] }] });
   assert.notEqual(A.rowSignature(keeper), A.rowSignature(again[0]));
 });
+
+test("a session stopped on its usage limit needs you now, a keeper's too", () => {
+  const limit = { message: "You've hit your 5-hour limit · resets 9pm", resetsAt: 0 };
+  for (const extra of [{}, { keeper: "ci" }]) {
+    const r = sessionReason(sess({ status: "Waiting", limit, ...extra }));
+    assert.equal(r.band, BAND.errored);
+    assert.match(r.text, /usage limit — You've hit your 5-hour limit/);
+  }
+  // Past its reset: a finished turn again, and a keeper's is nobody's.
+  const past = { ...limit, resetsAt: 1 };
+  assert.equal(sessionReason(sess({ status: "Waiting", limit: past })).band, BAND.waiting);
+  assert.equal(sessionReason(sess({ status: "Waiting", keeper: "ci", limit: past })), null);
+  // Its row offers no Reload: that would restart the same wait.
+  const row = { kind: "session", band: BAND.errored, limited: true };
+  assert.deepEqual(rowActions(row, { running: true }), []);
+  assert.deepEqual(rowActions({ ...row, limited: false }), ["reload"]);
+});

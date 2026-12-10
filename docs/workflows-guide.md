@@ -481,6 +481,11 @@ reviews** (`agent-review.md`).
 - While a round runs, approval and the comment editor are locked. **End round**
   always unlocks them, so a crashed reviewer can't wedge an item; a dead
   executor gets **⚠ Relaunch agent**.
+- An agent that stops on its provider's usage limit (*You've hit your 5-hour
+  limit*) doesn't have to wait for the reset: **↻ Continue on another agent…**
+  stops it and carries the same round on with OMP, Hermes or Claude Code,
+  telling the new agent what was already done (`docs/workflows.md` → *Usage
+  limits*).
 - **■ Stop agent** stops any agent running on the item (executor, reviewer or
   explainer) and keeps the conversation, so **▶ Resume agent** carries on
   where it left off. While the agent is planning, implementing or reviewing,

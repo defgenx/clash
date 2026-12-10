@@ -55,3 +55,13 @@ test("a session at its prompt with work still running reads BACKGROUND, and says
   assert.equal(SI.backgroundWords({ shells: 0, tasks: 3, teammates: 0 }), "3 background tasks");
   assert.equal(SI.backgroundWords(undefined), "");
 });
+
+test("a usage limit counts until its reset time, or until an answer clears it", () => {
+  const { usageLimit } = require("../dist/status-info.js");
+  const limit = { message: "You've hit your 5-hour limit · resets 9pm", resetsAt: 2000 };
+  assert.equal(usageLimit({ limit }, 1999), limit);
+  assert.equal(usageLimit({ limit }, 2000), null);
+  assert.deepEqual(usageLimit({ limit: { message: "Usage limit reached", resetsAt: 0 } }, 1e15).message, "Usage limit reached");
+  assert.equal(usageLimit({}, 0), null);
+  assert.equal(usageLimit(null), null);
+});

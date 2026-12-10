@@ -55,6 +55,9 @@ The kickoff prompt gives you:
   (`decisions.json`). An answered one is decided: judge the plan against the
   answer, never re-raise it. An open one is still the human's: do not report
   it as a finding — note in the round when the plan depends on it.
+- **Taking over** — optional: another agent CLI started this round and
+  stopped on its provider's usage limit before it finished. `agent-review.md`
+  holds no section for this round yet; write the whole round, once.
 - **Interactive** — optional; see the opening question below.
 - **Delegation** — `subagents` (also what an absent field or `team` means) or
   `solo`, optionally naming their model: `subagents (on <model>)`. See

@@ -962,7 +962,8 @@ has waited:
 
 1. sessions holding a tool-approval prompt;
 2. workflow agents that died mid-round;
-3. errored sessions;
+3. errored sessions, and sessions stopped on their provider's usage limit,
+   keepers' included ([sessions.md → Usage limits](sessions.md#usage-limits));
 4. workflow items parked on a decision, or with a change round recorded and
    not launched (never one a check run is working, nor a finished item); a
    keeper whose results need you — one row per keeper, among the errors (3)

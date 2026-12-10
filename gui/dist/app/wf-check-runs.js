@@ -366,6 +366,7 @@ async function wfComposeChecks(item, { preselect = null } = {}) {
     prs: itemPrs(item.meta, null, item.prNames),
     hasPlan: ctx.hasPlan,
     agentStatus: wfAgentStatus(item),
+    limit: wfAgentLimit(item),
   });
   // A recommended verdict is the code review row with "post a verdict"
   // picked — never ticked for you, since it posts.

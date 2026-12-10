@@ -153,6 +153,8 @@ function sandboxFor(views, calls, settingsPatch = {}) {
     "keeperHookRow",
     "renderKeepersList",
     "keeperHarnessOptions",
+    "keeperLimit",
+    "continueKeeperFlow",
     "keeperSegmented",
     "keeperDialog",
     "pickKeeperTemplate",
@@ -567,4 +569,34 @@ test("a Slack wake's editor offers the apps it can read, and toggles them", () =
   const linear = descendants(row).find((e) => e.textContent === "Linear" && e.onclick);
   linear.onclick();
   assert.equal(JSON.stringify(d.apps), JSON.stringify(["github", "linear"]));
+});
+
+test("a keeper stopped on its usage limit offers to go on with another agent", async () => {
+  const calls = [];
+  const sb = sandboxFor([view], calls);
+  sb.refreshSessions = async () => {};
+  sb.state.sessions[0].limit = { message: "You've hit your 5-hour limit · resets 9pm", resetsAt: 0 };
+  sb.keeperHarness = [...HARNESS, { agent: "omp", label: "OMP", installed: true, models: [], autonomy: [] }];
+  const root = stubEl();
+  sb.renderKeeperTab(root, "ci");
+  const go = descendants(root).find((e) => e.textContent === "↻ Continue on another agent…");
+  assert.ok(go, "the button");
+  assert.equal(go.className, "primary");
+  assert.notEqual(descendants(root).find((e) => e.textContent === "▶ Call…").className, "primary");
+  assert.ok(descendants(root).some((e) => /Stopped on its usage limit: You've hit your 5-hour limit/.test(e.textContent || "")));
+  let offered = null;
+  sb.uiChoice = async (o) => {
+    offered = o.choices;
+    return "omp";
+  };
+  await go.onclick();
+  // Only the other agents, the one not installed disabled.
+  assert.deepEqual(offered.map((c) => [c.value, !!c.disabled]), [["hermes", true], ["omp", false]]);
+  const sent = calls.find(([c]) => c === "continue_keeper_elsewhere");
+  assert.deepEqual({ ...sent[1] }, { id: "ci", agent: "omp" });
+  // Without a limit: no such button.
+  delete sb.state.sessions[0].limit;
+  const again = stubEl();
+  sb.renderKeeperTab(again, "ci");
+  assert.ok(!descendants(again).some((e) => e.textContent === "↻ Continue on another agent…"));
 });

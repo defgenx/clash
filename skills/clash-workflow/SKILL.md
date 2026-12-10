@@ -49,6 +49,12 @@ The kickoff prompt gives you:
   "Waves" below.
 - **Decisions** — optional: the questions earlier hand-offs asked the human,
   and their answers. See "Decisions" under the hand-off note below.
+- **Taking over** — optional: another agent CLI started this round and
+  stopped on its provider's usage limit before it finished. Its work is on
+  disk: read `handoff.md` if it wrote one, `annotations.json`, and `git status`
+  and `git log` where you work, then carry on from there. Never redo, revert
+  or commit again what it already did, unless it is wrong — and say so in
+  *Done*.
 - **Interactive** — optional; see the opening question below
 - **Delegation** — `subagents` (also what an absent field or `team` means) or
   `solo`, optionally naming their model: `subagents (on <model>)`. See

@@ -135,6 +135,14 @@
     return step.detail || "";
   }
 
+  /// The provider usage limit `s` stopped on, while it holds at `now`; null
+  /// otherwise. `usage_limit::active` in src/application/usage_limit.rs.
+  function usageLimit(s, now = Date.now()) {
+    const l = s && s.limit;
+    if (!l || !l.message) return null;
+    return !l.resetsAt || l.resetsAt > now ? l : null;
+  }
+
   /// Text made safe for HTML, in element content and in attribute values
   /// alike. The one escaper of both pages.
   function escapeHtml(s) {
@@ -146,7 +154,7 @@
       .replaceAll("'", "&#39;");
   }
 
-  const api = { statusInfo, statusClass, backgroundWords, sectionOf, displayName, wfStatusInfo, agoWords, runDuration, stepLine, stepAside, escapeHtml, AGENT_BADGES };
+  const api = { statusInfo, statusClass, backgroundWords, sectionOf, displayName, wfStatusInfo, agoWords, runDuration, stepLine, stepAside, usageLimit, escapeHtml, AGENT_BADGES };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   else Object.assign(window, api);
 })();

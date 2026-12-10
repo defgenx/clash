@@ -523,6 +523,39 @@ pub(crate) fn call_keeper(
     Ok(())
 }
 
+/// Move a keeper whose run stopped on its provider's usage limit to another
+/// installed agent, its interrupted call put back in line
+/// (`driver::switch_agent`); its old session stops.
+#[tauri::command]
+pub(crate) async fn continue_keeper_elsewhere(
+    app: tauri::AppHandle,
+    id: String,
+    agent: String,
+) -> Result<(), String> {
+    let installed = {
+        let check = app.clone();
+        let agent = agent.clone();
+        tokio::task::spawn_blocking(move || {
+            harness_options(&check.state::<GuiState>())
+                .iter()
+                .any(|o| o.agent == agent && o.installed)
+        })
+        .await
+        .map_err(|e| e.to_string())?
+    };
+    if !installed {
+        return Err(format!("{agent} is not installed"));
+    }
+    let left = driver::switch_agent(&store::root(), &id, &agent)?;
+    if let Some(sid) = left {
+        if let Err(e) = crate::stash_session(app.state::<GuiState>(), sid, Some(true)).await {
+            tracing::warn!("keeper {id}: could not stop its old session: {e}");
+        }
+    }
+    changed(&app);
+    Ok(())
+}
+
 /// Raise one of the keeper's calls again (`driver::recall`).
 #[tauri::command]
 pub(crate) fn recall_keeper_call(

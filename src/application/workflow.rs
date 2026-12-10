@@ -1692,6 +1692,19 @@ pub fn build_agent_prompt(item_dir: &str, kickoff: &ExecutorKickoff) -> String {
     prompt
 }
 
+/// The kickoff field of a round that takes over from `previous`, an agent
+/// that stopped mid-round on its provider's usage limit (`Taking over:`,
+/// `docs/workflows.md` → *Usage limits*).
+pub fn takeover_clause(previous: crate::domain::entities::AgentKind) -> String {
+    format!(
+        " Taking over: a {} session started this round and stopped before it finished \
+         (its provider's usage limit). What it did is on disk — read handoff.md if it wrote \
+         one, annotations.json, and git status and git log where you work — and carry on \
+         from there: do not redo or repeat what it already did.",
+        crate::application::harness::agent_label(previous)
+    )
+}
+
 /// Pure: the PRs a round is about — `pr_urls`, falling back to the legacy
 /// single `pr_url` for a round recorded before the field was a list.
 ///
@@ -2006,6 +2019,13 @@ pub fn fold_pr_view(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_round_taken_over_names_the_agent_that_stopped() {
+        let c = takeover_clause(crate::domain::entities::AgentKind::Claude);
+        assert!(c.starts_with(" Taking over: a Claude Code session"));
+        assert!(c.contains("usage limit") && c.contains("do not redo"));
+    }
     use crate::application::diff::parse_file_diffs;
     use crate::domain::workflow::AnnotationStatus;
 

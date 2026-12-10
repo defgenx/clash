@@ -309,6 +309,21 @@ pub struct Session {
     /// no daemon PTY backs it. Never on disk.
     #[serde(skip)]
     pub spawned_at: i64,
+    /// The provider usage limit its last turn stopped on, while nothing has
+    /// answered since (`application::usage_limit::latest`). Computed from
+    /// its transcript, never on disk.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub limit: Option<UsageLimit>,
+}
+
+/// A provider usage limit an agent stopped on: what it said, and when the
+/// limit resets (epoch ms; 0 when it did not say).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UsageLimit {
+    pub message: String,
+    #[serde(default)]
+    pub resets_at: i64,
 }
 
 /// The first `max` characters of an id (ids are UUIDs and hashes).

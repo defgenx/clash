@@ -69,6 +69,10 @@ The kickoff prompt gives you:
   (`decisions.json`). A divergence that follows an answered decision is
   `AGREED`, whatever `plan.md` still says; one that hinges on an open
   decision is not a `FIX` yet — name the decision id in its entry.
+- **Taking over** — optional: another agent CLI started this round and
+  stopped on its provider's usage limit before it finished. Read what it left
+  (`drift.md`, `drift.html`, `annotations.json` entries with
+  `"author": "agent"`) and never write any of it twice.
 - **PR** — optional; one URL or several. Several is the cross-repo case and it
   is **one** change: a plan split across an API repo and the web repo that
   consumes it drifts *between* the repos as often as inside one, so read every

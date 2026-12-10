@@ -23,7 +23,7 @@ const ALL = new Set([
   "apply-review", "plan-review", "code-review", "drift", "request-changes",
   "answer-comments", "approve-plan", "approve-pr-draft", "approve-done",
   "create-pr", "pr-is-ready", "mark-ready", "attach-pr", "mark-done", "open-prs",
-  "self-review", "approve-waves", "start-waves",
+  "self-review", "approve-waves", "start-waves", "continue-elsewhere",
 ]);
 
 const item = (status, extra = {}, meta = {}) => ({
@@ -447,4 +447,17 @@ test("a waved item compares each wave with the plan, then the whole project", ()
   );
   const later = wfNextStep(after, facts());
   assert.notEqual(later.id, "drift", JSON.stringify(later));
+});
+
+test("a round stopped on its usage limit is carried on by another agent", () => {
+  const limit = { message: "You've hit your 5-hour limit · resets 9pm", resetsAt: 0 };
+  for (const st of ["planning", "implementing", "reviewing"]) {
+    const step = wfNextStep(item(st), facts({ limit }));
+    assert.equal(step.id, "continue-elsewhere", st);
+    assert.match(step.reason, /usage limit/);
+    assert.equal(wfNextStep(item(st), facts()).id, "open-session", st);
+  }
+  // Not offered by the bar: never recommended.
+  const bar = new Set([...ALL].filter((a) => a !== "continue-elsewhere"));
+  assert.equal(wfNextStep(item("implementing"), facts({ limit, available: bar })).id, "open-session");
 });

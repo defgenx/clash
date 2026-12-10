@@ -59,6 +59,31 @@ judge it by its transcript as before. The parsing is
 `backgroundWords` (`gui/dist/status-info.js`). OMP and Hermes show no such
 footer, so their sessions never read BACKGROUND.
 
+### Usage limits
+
+An agent whose provider refuses its turn for a usage limit stops at its
+prompt, and nothing moves until the limit resets. clash reads that from the
+session's transcript (`application::usage_limit::latest`, carried as
+`Session.limit`: the message and, when the provider says, the reset time):
+
+- **Claude Code**: the answer it writes instead of a reply, flagged
+  `apiError: "usage_limit_reached"` (or `error: "rate_limit"`), whose text is
+  the line the terminal shows (*You've hit your 5-hour limit · resets 9pm*),
+  with `resetsAt`; and the *Usage limit reached · set to continue
+  automatically* notice it writes while it waits.
+- **OMP**: an assistant message that ended in an error the provider gave for
+  a limit — HTTP 429 or 402, or an error saying *rate limit*, *usage limit*,
+  *quota*, *insufficient credits* or *too many requests*.
+- **Hermes** keeps its sessions in a database with no such record, so its
+  limits are not detected.
+
+The limit holds until something answers after it, or its reset time passes
+(`usageLimit` in `gui/dist/status-info.js`). Meanwhile the inbox lists the
+session under *Needs you now* (*stopped on its usage limit — …*), keepers'
+included, and a workflow round or a keeper stopped by one offers to go on with
+another agent CLI: `docs/workflows.md` → *Usage limits*, `docs/keepers.md` →
+*Agent and model*.
+
 ## Session sources
 
 Each row in the sessions list may carry a single-character prefix indicating

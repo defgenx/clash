@@ -515,6 +515,7 @@ impl FsBackend {
         let meta = omp::parse_meta(head.iter().map(String::as_str));
         let tail = omp::read_tail(path, 16384);
         let status = omp::detect_status(tail.iter().map(String::as_str));
+        let limit = crate::application::usage_limit::latest(tail.iter().map(String::as_str));
         let last_modified = path
             .metadata()
             .ok()
@@ -544,6 +545,7 @@ impl FsBackend {
             status,
             worktree,
             worktree_project,
+            limit,
             ..Session::default()
         }
     }
@@ -587,7 +589,14 @@ impl FsBackend {
         let file_meta = jsonl_path.metadata().ok();
         let file_mtime = file_meta.as_ref().and_then(|m| m.modified().ok());
 
-        let status = Self::detect_session_status(jsonl_path);
+        let tail = Self::read_tail(jsonl_path);
+        let status = tail.as_deref().map_or(
+            crate::domain::entities::SessionStatus::Stashed,
+            Self::status_from_tail,
+        );
+        let limit = tail
+            .as_deref()
+            .and_then(|t| crate::application::usage_limit::latest(t.lines()));
         let is_running = !matches!(status, crate::domain::entities::SessionStatus::Stashed);
 
         // Format last_modified from actual file mtime for accuracy
@@ -676,6 +685,7 @@ impl FsBackend {
             source: crate::domain::entities::SessionSource::default(),
             wild_pid: None,
             spawned_at: 0,
+            limit,
         }
     }
 
@@ -1461,22 +1471,25 @@ impl FsBackend {
     /// This heuristic never returns Idle — only hooks (SessionEnd) or manual
     /// drop should set a session to idle.
     fn detect_session_status(jsonl_path: &Path) -> crate::domain::entities::SessionStatus {
-        use crate::domain::entities::SessionStatus;
+        Self::read_tail(jsonl_path)
+            .map_or(crate::domain::entities::SessionStatus::Stashed, |tail| {
+                Self::status_from_tail(&tail)
+            })
+    }
+
+    /// The last 16 KB of a transcript; `None` when it cannot be read.
+    fn read_tail(jsonl_path: &Path) -> Option<String> {
         use std::io::{Read, Seek, SeekFrom};
-
-        let mut file = match std::fs::File::open(jsonl_path) {
-            Ok(f) => f,
-            Err(_) => return SessionStatus::Stashed,
-        };
-
+        let mut file = std::fs::File::open(jsonl_path).ok()?;
         let file_len = file.metadata().map(|m| m.len()).unwrap_or(0);
-        let seek_pos = file_len.saturating_sub(16384);
-        let _ = file.seek(SeekFrom::Start(seek_pos));
-
+        let _ = file.seek(SeekFrom::Start(file_len.saturating_sub(16384)));
         let mut tail = String::new();
-        if file.read_to_string(&mut tail).is_err() {
-            return SessionStatus::Stashed;
-        }
+        file.read_to_string(&mut tail).ok()?;
+        Some(tail)
+    }
+
+    fn status_from_tail(tail: &str) -> crate::domain::entities::SessionStatus {
+        use crate::domain::entities::SessionStatus;
 
         // Track the last meaningful entry's type and metadata
         let mut last_type = "";

@@ -199,6 +199,42 @@ function keeperViewById(id) {
 
 /// Pause a keeper fully, hold its calls or resume it — `p` is one of
 /// `keeperPauseActions`.
+/// The usage limit a keeper's run stopped on, while it holds; null otherwise.
+function keeperLimit(card) {
+  return card.rowId ? usageLimit(state.sessions.find((s) => s.id === card.rowId)) : null;
+}
+
+/// Move a keeper stopped by its provider's usage limit to another installed
+/// agent; the call it was on is delivered again there (`switch_agent`).
+async function continueKeeperFlow(card, view) {
+  const from = view.keeper.agent || "claude";
+  const options = (await keeperHarnessOptions()).filter((o) => o.agent !== from);
+  if (!options.some((o) => o.installed)) {
+    uiAlert("No other agent CLI is installed — install OMP or Hermes, or set its binary in Settings → Connections.");
+    return;
+  }
+  const first = options.find((o) => o.installed);
+  const agent = await uiChoice({
+    message: `Continue ${card.name} on which agent?`,
+    detail: "Its session stops; the call it was on is delivered again to a new session on this agent, on its default model. Its charter and notebook carry over.",
+    choices: options.map((o) => ({
+      label: o.installed ? o.label : `${o.label} (not installed)`,
+      value: o.agent,
+      primary: o === first,
+      disabled: !o.installed,
+    })),
+  });
+  if (!agent) return;
+  try {
+    await invoke("continue_keeper_elsewhere", { id: card.id, agent });
+    flashToast(`${card.name} goes on with ${options.find((o) => o.agent === agent).label}`);
+  } catch (e) {
+    uiAlert(`${e}`);
+  }
+  await refreshSessions();
+  return syncKeepersView();
+}
+
 function setKeeperPause(id, p) {
   return invoke("set_keeper_pause", { id, mode: p.mode }).then(
     () => {
@@ -612,6 +648,7 @@ function renderKeeperTab(el, id) {
     settings,
     card.state,
     card.rowId,
+    !!keeperLimit(card),
     proposals.map((p) => [p.slug, p.meta.status]),
     keeperPageTab(),
     Math.floor(now / 60000),
@@ -745,7 +782,10 @@ function keeperHero(view, card, settings) {
     acts.appendChild(b);
     return b;
   };
-  btn("▶ Call…", "Ask it something now — delivered at its next prompt, waking it if it sleeps", () => callKeeperFlow(card), "primary");
+  const limited = keeperLimit(card);
+  if (limited)
+    btn("↻ Continue on another agent…", "Its run stopped on its usage limit — move it to another agent CLI and run that call again", () => continueKeeperFlow(card, view), "primary");
+  btn("▶ Call…", "Ask it something now — delivered at its next prompt, waking it if it sleeps", () => callKeeperFlow(card), limited ? "" : "primary");
   const sid = card.rowId || k.sessionId;
   btn("Open session", "Attach to its terminal (resumes it if it sleeps)", async () => openSession(sid)).disabled = !sid;
   for (const p of keeperPauseActions(k)) btn(p.label, p.title, () => setKeeperPause(card.id, p));
@@ -764,10 +804,13 @@ function paintKeeperHeadline(page, card) {
   if (page._askBox && page._askBox.firstChild !== ask) page._askBox.replaceChildren(...(ask ? [ask] : []));
   const run = card.run;
   const needs = card.needs.length;
+  const limited = keeperLimit(card);
   const text =
     card.state.id === "blocked"
       ? "Waiting for your answer in its session"
-      : run && run.status === "working"
+      : limited
+        ? `Stopped on its usage limit: ${limited.message}`
+        : run && run.status === "working"
         ? run.line
         : run
           ? `${run.line} · ${run.when.split(" · ")[0]}`

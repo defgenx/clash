@@ -190,6 +190,13 @@
         : live === "waiting"
           ? `The ${who} finished its turn and is at its prompt — read what it said, or give it the next instruction`
           : fallback;
+    // Its provider's usage limit stopped the round: another agent carries it on.
+    const limitCheck = (who) => ({
+      id: "continue-elsewhere",
+      fires: !!facts.limit,
+      reason: `The ${who} stopped on its usage limit — carry the round on with another agent`,
+      settled: `the ${who} is not held by a usage limit`,
+    });
     const open = item.openAnnotations || 0;
     const unanswered = prs.reduce((n, p) => n + (p.unanswered > 0 ? p.unanswered : 0), 0);
     const health = healthProblems(prs);
@@ -241,6 +248,7 @@
       case "planning":
       case "implementing":
         return [
+          limitCheck("agent"),
           {
             id: "relaunch",
             fires: item.agentAlive === false && !item.agentResumable,
@@ -257,6 +265,7 @@
         ];
       case "reviewing":
         return [
+          limitCheck("reviewer"),
           {
             id: "end-round",
             fires: item.agentAlive === false && !item.agentResumable,
@@ -571,7 +580,8 @@
   ///   conflict checks (their `params.prefill` is the change request's note);
   /// - `hasPlan` — the item has a plan phase and a written plan;
   /// - `agentStatus` — the live status of the item's recorded session
-  ///   (`Thinking`, `Prompting`, `Waiting`…), when one is listed.
+  ///   (`Thinking`, `Prompting`, `Waiting`…), when one is listed;
+  /// - `limit` — the usage limit that session stopped on (`usageLimit`).
   function wfNextStep(item, facts) {
     if (!item || !item.meta) return null;
     const available = (facts && facts.available) || new Set();

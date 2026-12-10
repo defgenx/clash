@@ -655,6 +655,7 @@ fn adopt_conversation_content(survivor: &mut Session, from: &Session) {
     survivor.last_modified = from.last_modified.clone();
     survivor.has_subagents = from.has_subagents;
     survivor.subagent_count = from.subagent_count;
+    survivor.limit = from.limit.clone();
     if !from.git_branch.is_empty() {
         survivor.git_branch = from.git_branch.clone();
     }

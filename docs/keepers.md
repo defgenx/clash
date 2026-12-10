@@ -492,6 +492,17 @@ itself lists:
 
 The editor groups them by provider under clash's presets, with a search.
 
+**When a provider's limit stops it.** A keeper whose session stopped on its
+usage limit (`docs/sessions.md` → *Usage limits*) says so on its page
+(*Stopped on its usage limit: …*) and in the inbox, and its page leads with
+**↻ Continue on another agent…**: pick any other installed agent CLI, and
+`continue_keeper_elsewhere` (`keeper_driver::switch_agent`) moves the keeper
+there on that agent's default model, stops its old session, and puts the call
+it was working on back in line — the same call, so its reply still goes where
+the call came from. The next delivery starts a session on the new agent; the
+charter and notebook carry over. Sessions the keeper started stay on the
+agent they started on.
+
 ## Charter and notebook
 
 `charter.md` is who the keeper is and what it may do; `notebook.md` is the

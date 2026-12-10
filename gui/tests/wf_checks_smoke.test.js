@@ -37,6 +37,7 @@ function sandbox(over = {}) {
     wfApplyRun: (...args) => calls.push(["apply", ...args]),
     openSession: (...args) => calls.push(["open", ...args]),
     uiConfirm: async () => true,
+    usageLimit: () => null,
     ...over,
   };
   box.window = box;
@@ -55,6 +56,7 @@ function sandbox(over = {}) {
     "wfRunStrip",
     "wfRenderNextStep",
     "wfAgentStatus",
+    "wfAgentLimit",
     "wfSid",
   ]) {
     vm.runInContext(extractFunction(APP, fn), box);
