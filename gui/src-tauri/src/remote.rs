@@ -548,15 +548,24 @@ const LOGO_SVG: &str = include_str!("../../dist/logo.svg");
 /// The app's own icon and a web manifest, so the page installs to a phone's
 /// home screen as an app of its own (standalone, no browser bars).
 const ICON_PNG: &[u8] = include_bytes!("../icons/icon.png");
+/// Its shortcuts' `#tab=` must be tabs the page knows (`tabFromHash`, a test).
 const MANIFEST: &str = r##"{
+  "id": "/remote/",
   "name": "clash remote",
   "short_name": "clash",
+  "description": "Your Mac's clash sessions, inbox and workflows.",
   "start_url": "/remote/",
   "scope": "/remote/",
   "display": "standalone",
+  "orientation": "any",
   "background_color": "#141414",
   "theme_color": "#1b1b1d",
-  "icons": [{ "src": "icon.png", "sizes": "1024x1024", "type": "image/png", "purpose": "any" }]
+  "icons": [{ "src": "icon.png", "sizes": "1024x1024", "type": "image/png", "purpose": "any" }],
+  "shortcuts": [
+    { "name": "Inbox", "url": "/remote/#tab=inbox" },
+    { "name": "Sessions", "url": "/remote/#tab=sessions" },
+    { "name": "New session", "url": "/remote/#tab=new" }
+  ]
 }"##;
 
 type Fut<T> = std::pin::Pin<Box<dyn std::future::Future<Output = T> + Send>>;
@@ -3401,6 +3410,12 @@ pub(crate) mod tests {
         assert_eq!(m["scope"], "/remote/");
         assert_eq!(m["display"], "standalone");
         assert_eq!(m["icons"][0]["src"], "icon.png");
+        for sc in m["shortcuts"].as_array().unwrap() {
+            assert!(
+                sc["url"].as_str().unwrap().starts_with("/remote/#tab="),
+                "{sc}"
+            );
+        }
         assert!(super::ICON_PNG.starts_with(b"\x89PNG"));
         let html = super::PAGE;
         assert!(html.contains(r#"rel="manifest" href="manifest.webmanifest""#));

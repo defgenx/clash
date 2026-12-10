@@ -63,6 +63,90 @@
   }
   if (!selected && machines.length) selected = machines[0].url;
 
+  // ── The page as an app (docs/remote.md → An app on the home screen) ──
+  const TAB_KEY = "clash-remote-tab";
+  const INSTALL_KEY = "clash-remote-install-dismissed";
+  let installPrompt = null; // the browser's install dialog, held until asked for
+  function appFacts() {
+    const ua = navigator.userAgent || "";
+    const touch = "ontouchend" in document;
+    return {
+      standalone: navigator.standalone === true || matchMedia("(display-mode: standalone), (display-mode: fullscreen)").matches,
+      ios: /iPhone|iPad|iPod/.test(ua) || (/Macintosh/.test(ua) && touch),
+      macSafari: /Macintosh/.test(ua) && !touch && /Safari\//.test(ua) && !/Chrome|Chromium|Edg|Firefox/.test(ua),
+      canPrompt: !!installPrompt,
+    };
+  }
+  document.body.classList.toggle("r-installed", appFacts().standalone);
+  // A home-screen shortcut names a tab; an installed app reopens where it was.
+  {
+    const named = tabFromHash(location.hash);
+    if (named) {
+      try {
+        history.replaceState(null, "", location.pathname);
+      } catch (_) {}
+    }
+    const kept = appFacts().standalone && store ? store.getItem(TAB_KEY) : null;
+    const first = named || (!pendingOpen && APP_TABS.includes(kept) ? kept : null);
+    if (first) {
+      tab = first;
+      view = { kind: first };
+    }
+  }
+  window.addEventListener("beforeinstallprompt", (e) => {
+    e.preventDefault();
+    installPrompt = e;
+    renderInstall();
+  });
+  window.addEventListener("appinstalled", () => {
+    installPrompt = null;
+    renderInstall();
+  });
+  async function installNow() {
+    const p = installPrompt;
+    if (!p) return;
+    installPrompt = null;
+    p.prompt();
+    try {
+      await p.userChoice;
+    } catch (_) {}
+    renderInstall();
+  }
+  /// The install block: `banner` (dismissible, at the top of a list) or the
+  /// drawer's card, which stays.
+  function installBlock(v, banner) {
+    const block = el("div", banner ? "r-install" : "r-push");
+    const head = el("div", "r-push-head r-install-head");
+    head.append(el("span", null, "📱 Get the app"));
+    if (banner) {
+      const close = button("✕", "icon-btn r-install-x", () => {
+        try {
+          if (store) store.setItem(INSTALL_KEY, "1");
+        } catch (_) {}
+        renderInstall();
+      });
+      close.setAttribute("aria-label", "Not now");
+      head.append(close);
+    }
+    const text = el("div", "r-push-text", v.text);
+    const row = el("div", "r-push-actions");
+    if (v.offer === "prompt") row.append(button("Install", "r-btn sm", installNow));
+    block.append(head, text);
+    if (row.childNodes.length) block.append(row);
+    return block;
+  }
+  function renderInstall() {
+    const box = $("r-install");
+    if (!box) return;
+    const v = appView(appFacts());
+    const dismissed = !!(store && store.getItem(INSTALL_KEY));
+    const show = v.offer && !dismissed && !isDeep(view);
+    box.replaceChildren();
+    box.classList.toggle("hidden", !show);
+    if (show) box.append(installBlock(v, true));
+    if (document.body.classList.contains("drawer-open")) renderDrawer();
+  }
+
   const current = () => machines.find((x) => x.url === selected);
   const buzz = (ms = 8) => {
     try {
@@ -323,6 +407,9 @@
     buzz(5);
     if (isTab(next.kind)) {
       tab = next.kind;
+      try {
+        if (store) store.setItem(TAB_KEY, tab);
+      } catch (_) {}
       if (tab === "keepers") pollKeepers().then(() => renderView(false));
       if (wide() && isDeep(view)) {
         renderView(false, true);
@@ -432,6 +519,8 @@
         renderView(true);
       });
       note.append(another);
+      const app = appView(appFacts());
+      if (app.offer) note.append(installBlock(app, false));
       renderPush(note);
     }
   }
@@ -596,6 +685,7 @@
     // the item a terminal was opened from.
     $("r-back").classList.toggle("hidden", !(deep && (!wide() || view.from)) && !(view.kind === "pairing" && pairingAnother));
     $("r-mark").classList.toggle("hidden", !$("r-back").classList.contains("hidden") || view.kind === "pairing");
+    renderInstall();
     document.body.classList.toggle("r-deep", deep);
     document.body.classList.toggle("r-session", view.kind === "session");
     document.body.classList.toggle("r-onboard", view.kind === "pairing");

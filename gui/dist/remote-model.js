@@ -206,6 +206,28 @@
     return m ? m[1] : null;
   }
 
+  /// A tab named by the address (`#tab=<name>`: a home-screen shortcut), or null.
+  const APP_TABS = ["inbox", "sessions", "workflows", "keepers", "new"];
+  function tabFromHash(hash) {
+    const m = /(?:^#|&)tab=([a-z]{1,16})(?:&|$)/.exec(String(hash || ""));
+    return m && APP_TABS.includes(m[1]) ? m[1] : null;
+  }
+
+  /// The page as an app: `installed` when it runs from the home screen (or as
+  /// an installed desktop app), else how this browser installs it — `offer`
+  /// `prompt` (the browser's own install dialog, Chrome and Android), `ios`
+  /// (Safari's Share sheet), `dock` (Safari on a Mac) or null — with the words.
+  /// `facts`: `{ standalone, ios, macSafari, canPrompt }`.
+  function appView(facts) {
+    const f = facts || {};
+    if (f.standalone) return { installed: true, offer: null, text: "" };
+    const say = (offer, text) => ({ installed: false, offer, text });
+    if (f.canPrompt) return say("prompt", "Install clash as an app: full screen, its own icon, and notifications on this device.");
+    if (f.ios) return say("ios", "Install clash as an app: tap Share, then Add to Home Screen. Open it from its icon and pair it there — the app keeps a pairing of its own.");
+    if (f.macSafari) return say("dock", "Install clash as an app: File → Add to Dock.");
+    return say(null, "");
+  }
+
   /// What is said about one instance:
   /// - `connected` — the last poll answered;
   /// - `reconnecting` — it answered before, and the last one or two did not;
@@ -657,6 +679,9 @@
     startOffer,
     keyBytes,
     openFromHash,
+    APP_TABS,
+    tabFromHash,
+    appView,
   };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   else Object.assign(window, api);

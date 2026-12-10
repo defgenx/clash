@@ -35,9 +35,18 @@ The phone page is the desktop GUI laid out for a phone, not a page of its own:
   buttons are finger-sized, inputs use 16px so iOS doesn't zoom, lists pull
   to refresh, and taps give a short vibration where the phone supports it.
 - **An app on the home screen.** The page has a web manifest and clash's
-  icon (`/remote/manifest.webmanifest`, `/remote/icon.png`): *Add to Home
-  Screen* opens it standalone, without browser bars, and the icon carries the
-  inbox count where the phone supports app badges.
+  icon (`/remote/manifest.webmanifest`, `/remote/icon.png`): installed, it
+  opens standalone, without browser bars, and the icon carries the inbox
+  count where the phone supports app badges. In a browser the page offers the
+  install (the pure `appView`): a **Get the app** card at the top of the lists
+  until dismissed, and in the machines drawer for good — the browser's own
+  *Install* where Chrome or Android offer one, the Share → *Add to Home
+  Screen* steps on iOS, *File → Add to Dock* in Safari on a Mac. On iOS the
+  installed app keeps its own storage, so it is paired from the app itself.
+  Installed (`body.r-installed`), the page reopens on the tab it was left on,
+  the composer clears the home indicator, and a long press on a control is a
+  press, not a text callout. The icon's long-press shortcuts open Inbox,
+  Sessions and New session (`#tab=<name>`, read by `tabFromHash`).
 
 ## The model: instances
 

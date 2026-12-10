@@ -520,3 +520,28 @@ test("a machine whose helper answers reads as closed, with a start when actions 
   assert.ok(m.startOffer(ind, { actions: false }).hint.includes("Allow actions"));
   assert.equal(m.startOffer(m.connectionIndicator(m.instanceView(inst, m.recordPoll(m.emptyPoll(), { ok: true, status: status() }, 1000), 2000)), { actions: true }), null);
 });
+
+test("a shortcut names a tab, and nothing else", () => {
+  assert.equal(m.tabFromHash("#tab=sessions"), "sessions");
+  assert.equal(m.tabFromHash("#open=x&tab=new"), "new");
+  assert.equal(m.tabFromHash("#tab=settings"), null, "not a tab");
+  assert.equal(m.tabFromHash("#tab=<b>"), null);
+  assert.equal(m.tabFromHash(""), null);
+});
+
+test("an installed page offers nothing; a browser says how it installs", () => {
+  assert.deepEqual(m.appView({ standalone: true, ios: true, canPrompt: true }), { installed: true, offer: null, text: "" });
+  assert.equal(m.appView({ canPrompt: true, ios: false }).offer, "prompt");
+  assert.equal(m.appView({ ios: true }).offer, "ios");
+  assert.match(m.appView({ ios: true }).text, /Share.*Add to Home Screen/);
+  assert.equal(m.appView({ macSafari: true }).offer, "dock");
+  assert.deepEqual(m.appView({}), { installed: false, offer: null, text: "" }, "a browser with no install says nothing");
+  assert.equal(m.appView(null).offer, null);
+});
+
+test("the shortcuts in the manifest open tabs the page knows", () => {
+  const rs = fs.readFileSync(path.join(__dirname, "../src-tauri/src/remote.rs"), "utf8");
+  const urls = [...rs.matchAll(/"url": "\/remote\/(#tab=[a-z]+)"/g)].map((x) => x[1]);
+  assert.ok(urls.length >= 2, "the manifest lists shortcuts");
+  for (const u of urls) assert.ok(m.tabFromHash(u), u);
+});

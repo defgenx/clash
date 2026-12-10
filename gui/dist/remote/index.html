@@ -7,6 +7,7 @@
 <meta id="theme-color" name="theme-color" content="" />
 <meta name="apple-mobile-web-app-capable" content="yes" />
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+<meta name="apple-mobile-web-app-title" content="clash" />
 <meta name="mobile-web-app-capable" content="yes" />
 <title>clash remote</title>
 <!-- The desktop's own stylesheet: the phone page is the desktop laid out for a
@@ -51,6 +52,13 @@
   body.remote #sidebar .mx-card.r-selected { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent) inset; }
   .r-side-note { padding: 10px 16px 0; line-height: 1.5; }
   .r-side-link { display: block; margin: 12px 12px 0; }
+  #r-install { flex: none; padding: 8px 10px 0; }
+  #r-install.hidden { display: none; }
+  .r-install-head { display: flex; align-items: center; gap: 8px; }
+  .r-install-head > span { flex: 1; }
+  button.r-install-x { flex: none; width: 28px; height: 28px; margin: -6px -6px -6px 0; font-size: 13px; color: var(--fg-dim); }
+  .r-install .r-push-text { margin-top: 2px; font-size: 12.5px; }
+  .r-install { padding: 8px 12px 10px; border-radius: 12px; border: 1px solid color-mix(in srgb, var(--accent) 45%, var(--border)); background: var(--bg-raised); }
   .r-push { margin: 14px 0 0; padding: 12px; border-radius: 12px; border: 1px solid var(--border); background: var(--bg-raised); }
   .r-push-head { font-weight: 600; color: var(--fg); }
   .r-push-text { margin-top: 4px; color: var(--fg-dim); font-size: 13px; }
@@ -243,6 +251,11 @@
   .r-conv { flex: 1; min-height: 0; }
   /* The page's own bars already carry the title, the status and the switch. */
   .r-conv .conv-head-top { display: none; }
+  /* The composer is the screen's foot here: it clears the home indicator. */
+  body.r-session .r-conv .conv-dock { padding-bottom: calc(8px + env(safe-area-inset-bottom)); }
+  body.r-keyboard .r-conv .conv-dock { padding-bottom: 8px; }
+  /* Installed, the page is the app: a long press on its controls is a press. */
+  body.r-installed button, body.r-installed .r-tab { -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; }
   @media (pointer: coarse) { .r-conv .conv-keys { display: none; } .r-conv button.conv-pal-row { padding: 10px; } }
   /* A phone keeps the status and the tools; the folder is in the ⋯ sheet. */
   @media (max-width: 599px) {
@@ -640,6 +653,7 @@
         <button id="r-machine" class="r-machine" type="button" aria-label="Machines"><span id="r-machine-ring" class="status-ring done"></span><span id="r-machine-name" class="r-machine-name">clash</span><span class="r-caret">▾</span></button>
       </header>
       <div id="r-conn" class="r-conn hidden" role="status" aria-live="polite"></div>
+      <div id="r-install" class="hidden"></div>
       <div id="r-panes">
         <section id="r-list-pane"><div id="r-ptr" class="r-ptr" aria-hidden="true">↻</div><div id="r-view"></div></section>
         <section id="r-detail-pane"><div id="r-detail"></div><div id="r-dock" class="hidden"></div></section>
