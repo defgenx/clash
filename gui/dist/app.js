@@ -4965,7 +4965,8 @@ function sessionConversation(el, sid, name, toTerminal) {
     project: s ? s.project : "",
     sessionId: sid,
     agentId: null,
-    title: s ? displayName(s) : name,
+    // Read on every tick: a rename shows without reopening the tab.
+    title: () => (find() ? displayName(find()) : name),
     kind: "Conversation",
     live: () => !!find() && !!find().is_running,
     session: find,
@@ -9874,8 +9875,8 @@ function paintKeeperFeed(page, live) {
   paintKeeperStarted(page, view);
 }
 
-/// Cancel every call and start request waiting for keeper `id`, paused or not, and stop its run
-/// in progress when asked. Model: keeperClearPlan.
+/// Clear everything waiting for keeper `id` (calls, start requests, results that need you)
+/// and stop its run in progress when asked. Model: keeperClearPlan.
 async function clearKeeperFlow(id) {
   const view = keeperViewById(id);
   if (!view) return;

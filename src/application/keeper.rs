@@ -1019,19 +1019,39 @@ pub fn clear_pending(calls: &mut [Call]) -> usize {
     n
 }
 
-/// What a clear drops, in words: waiting calls and the start requests
-/// waiting for a free slot. `keeperWaitingWords` in `gui/dist/keepers.js`.
-pub fn waiting_words(calls: usize, starts: usize) -> String {
+/// What a clear drops, in words: waiting calls, the start requests waiting
+/// for a free slot, and the results that need the user.
+/// `keeperWaitingWords` in `gui/dist/keepers.js`.
+pub fn waiting_words(calls: usize, starts: usize, results: usize) -> String {
     let n = |n: usize, what: &str| format!("{n} {what}{}", if n == 1 { "" } else { "s" });
-    match (calls, starts) {
-        (_, 0) => n(calls, "waiting call"),
-        (0, _) => n(starts, "waiting start request"),
-        _ => format!(
-            "{} and {}",
-            n(calls, "waiting call"),
-            n(starts, "start request")
-        ),
+    let mut parts = Vec::new();
+    if calls > 0 || (starts == 0 && results == 0) {
+        parts.push(n(calls, "waiting call"));
     }
+    if starts > 0 {
+        let what = if calls > 0 {
+            "start request"
+        } else {
+            "waiting start request"
+        };
+        parts.push(n(starts, what));
+    }
+    match results {
+        0 => {}
+        1 => parts.push("1 result that needs you".to_string()),
+        _ => parts.push(format!("{results} results that need you")),
+    }
+    match parts.split_last() {
+        Some((last, rest)) if !rest.is_empty() => format!("{} and {last}", rest.join(", ")),
+        _ => parts.concat(),
+    }
+}
+
+/// The results that need the user (`attention` or `failed`), over every run
+/// the view holds: what a clear marks handled. `keeperResultsWaiting` in
+/// `gui/dist/keepers.js`.
+pub fn results_waiting(outcomes: &[crate::domain::activity::Outcome]) -> usize {
+    outcomes.iter().map(|o| o.attention + o.failed).sum()
 }
 
 /// Whether a keeper has a run to stop: its session lives and is not at its
@@ -3531,5 +3551,34 @@ mod tests {
             &done,
             Some(&row(true, SessionStatus::Waiting))
         ));
+    }
+
+    #[test]
+    fn what_a_clear_drops_is_said_in_words() {
+        assert_eq!(waiting_words(0, 0, 0), "0 waiting calls");
+        assert_eq!(waiting_words(1, 0, 0), "1 waiting call");
+        assert_eq!(waiting_words(0, 2, 0), "2 waiting start requests");
+        assert_eq!(
+            waiting_words(2, 1, 0),
+            "2 waiting calls and 1 start request"
+        );
+        assert_eq!(waiting_words(0, 0, 1), "1 result that needs you");
+        assert_eq!(
+            waiting_words(1, 0, 3),
+            "1 waiting call and 3 results that need you"
+        );
+        assert_eq!(
+            waiting_words(2, 1, 4),
+            "2 waiting calls, 1 start request and 4 results that need you"
+        );
+        let outcome = |attention, failed| crate::domain::activity::Outcome {
+            attention,
+            failed,
+            ..Default::default()
+        };
+        assert_eq!(
+            results_waiting(&[outcome(2, 1), outcome(0, 0), outcome(1, 0)]),
+            4
+        );
     }
 }

@@ -26,6 +26,8 @@
   // A command's panel is read often while it draws, then slowly, and not for ever.
   const PANEL_SETTLE_MS = 6000;
   const PANEL_WATCH_MS = 120000;
+  /// How often the screen is read for a panel while none shows.
+  const PANEL_POLL_MS = 2000;
   /// A sent prompt the transcript does not show yet is marked late after this
   /// long and dropped after the second figure (a slash command may never
   /// become a turn).
@@ -295,6 +297,42 @@
       });
   }
 
+  /// The commands a chip sent (model, effort): kept so their turns stay out
+  /// of the thread, as the switch does in the terminal. The latest few.
+  const SILENT_KEPT = 20;
+  const SILENT_WINDOW_MS = 10 * 60 * 1000;
+  function silentAdd(list, text, now = Date.now()) {
+    return [...(list || []), { text: String(text || "").trim(), at: now }].slice(-SILENT_KEPT);
+  }
+
+  /// `turns` without what a chip sent: a turn whose prompt is one of
+  /// `silent`'s commands and began after it (a little before, for clocks),
+  /// and a message typed into a turn under way the same way. Each sent
+  /// command hides one. Returns `turns` itself when nothing is hidden.
+  function withoutSilent(turns, silent) {
+    if (!silent || !silent.length || !turns || !turns.length) return turns;
+    const left = silent.map((s) => ({ ...s, used: false }));
+    const take = (text, at) => {
+      const s = left.find((x) => !x.used && x.text === String(text || "").trim() && (at || 0) >= x.at - 5000 && (at || 0) <= x.at + SILENT_WINDOW_MS);
+      if (s) s.used = true;
+      return !!s;
+    };
+    let changed = false;
+    const out = [];
+    for (const t of turns) {
+      if (take(t.prompt, t.startedAt) && !(t.tools || 0) && !(t.steps || []).some((st) => st.kind !== "you")) {
+        changed = true;
+        continue;
+      }
+      const steps = (t.steps || []).filter((st) => !(st.kind === "you" && take(st.detail || st.what, st.at)));
+      if (steps.length !== (t.steps || []).length) {
+        changed = true;
+        out.push({ ...t, steps });
+      } else out.push(t);
+    }
+    return changed ? out : turns;
+  }
+
   /// What a model switch says once sent: `outcome` is `conversation_send`'s.
   function modelNotice(outcome, name) {
     const later = outcome === "queued" || outcome === "started";
@@ -536,10 +574,40 @@
     return { panel, list: [...kept, panel].slice(-PANELS_KEPT) };
   }
 
-  /// The panels the transcript does not tell: one whose command became a
-  /// turn (it printed, or an agent answered it) is the turn's to show.
+  /// The panels once the transcript has moved on. A panel read by diffing
+  /// the screen is dropped when its command became a turn (the turn tells it).
+  /// One the terminal drew in place of its input box is in no transcript: it
+  /// stays, after the turn its command became.
   function panelsSettle(panels, turns) {
-    return (panels || []).filter((p) => !(turns || []).some((t) => String(t.prompt || "").trim() === p.text && (t.startedAt || 0) >= p.at - 5000));
+    const out = [];
+    for (const p of panels || []) {
+      const turn = (turns || []).find((t) => String(t.prompt || "").trim() === p.text && (t.startedAt || 0) >= p.at - 5000);
+      if (!turn) out.push(p);
+      else if (p.screen && p.lines.length) out.push(p.after === `t${turn.startedAt}` ? p : { ...p, after: `t${turn.startedAt}` });
+    }
+    return out;
+  }
+
+  const PANEL_NAMELESS = "On the terminal";
+
+  /// The panels after one read of the screen. `lines` is the panel the
+  /// terminal holds in place of its input box (empty: none). A new one gets a
+  /// card named after `command` (the slash command just sent, if any); the one
+  /// being followed takes the new text; one that left the screen keeps what it
+  /// showed, and follows again if the same panel comes back. Returns `panels`
+  /// itself when nothing changed.
+  function panelsFollow(panels, lines, { after = "", command = "", now = Date.now() } = {}) {
+    const list = panels || [];
+    const text = (lines || []).slice(0, PANEL_LINES);
+    const live = list.find((p) => p.live && p.screen);
+    if (!text.length) return live ? list.map((p) => (p === live ? { ...p, live: false } : p)) : list;
+    const same = (p) => p.lines.join("\n") === text.join("\n");
+    if (live) return same(live) ? list : list.map((p) => (p === live ? { ...p, lines: text } : p));
+    // Opened again unchanged: the card it has follows the screen again.
+    const last = list[list.length - 1];
+    if (last && last.screen && same(last)) return list.map((p) => (p === last ? { ...p, live: true } : p));
+    const added = panelAdd(list, command || PANEL_NAMELESS, after, now);
+    return added.list.map((p) => (p === added.panel ? { ...p, screen: true, lines: text } : p));
   }
 
   /// A panel as its card shows it.
@@ -550,7 +618,8 @@
       text,
       note: lines.length ? (p.live ? "On the terminal now" : "What the terminal showed") : p.live ? "Reading the terminal…" : "The terminal showed nothing new",
       // A panel that stays open says how to leave it.
-      closable: !!p.live && /\besc\b[^\n]*\b(close|cancel|exit|dismiss|go back)\b/i.test(text),
+      // A panel in place of the input box leaves on Esc; another says so.
+      closable: !!p.live && (!!p.screen || /\besc\b[^\n]*\b(close|cancel|exit|dismiss|go back)\b/i.test(text)),
     };
   }
 
@@ -887,11 +956,15 @@
     whenFor,
     PANEL_SETTLE_MS,
     PANEL_WATCH_MS,
+    PANEL_POLL_MS,
     builtinCommand,
     panelLines,
     panelAdd,
     panelsSettle,
     panelView,
+    panelsFollow,
+    silentAdd,
+    withoutSilent,
     weavePanels,
     pendingAdd,
     reconcilePending,

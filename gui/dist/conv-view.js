@@ -59,9 +59,9 @@
       const head = keeperEl("div", "conv-head");
       const top = keeperEl("div", "conv-head-top");
       top.appendChild(keeperEl("span", "conv-kind", src.kind));
-      const title = keeperEl("h2", "conv-title", src.title);
-      title.title = src.title;
-      top.appendChild(title);
+      ctl.titleEl = keeperEl("h2", "conv-title");
+      convTitleSync(ctl);
+      top.appendChild(ctl.titleEl);
       ctl.badge = keeperEl("span", "conv-live hidden", "◐ Working");
       top.appendChild(ctl.badge);
       top.appendChild(keeperEl("span", "spacer"));
@@ -186,10 +186,22 @@
       return ctl;
     }
 
+    /// The head's title: `src.title` as given, or what it answers now (a
+    /// session's name changes under an open view).
+    function convTitleSync(ctl) {
+      const t = String((typeof ctl.src.title === "function" ? ctl.src.title() : ctl.src.title) || "");
+      if (t === ctl.titleText) return;
+      ctl.titleText = t;
+      ctl.titleEl.textContent = t;
+      ctl.titleEl.title = t;
+    }
+
     /// One second of the tab's clock: read the transcript when it is due, and
-    /// keep the composer, the strip, the live line and the question in step.
+    /// keep the title, the composer, the strip, the live line and the question
+    /// in step.
     function convTick(ctl) {
       const now = Date.now();
+      convTitleSync(ctl);
       const sess = ctl.src.session ? ctl.src.session() : null;
       if (pollDue(ctl.lastRead, now, convBusy(ctl, sess))) convLoad(ctl, false);
       // A session that stopped mid-turn writes nothing: its last card must
@@ -219,8 +231,12 @@
       // that one, so the screen is asked. While a card shows, it keeps asking.
       const turns = ctl.data ? ctl.data.turns : [];
       const asks = !!sess && sess.is_running && !convCaps(ctl).blocked && (sess.status === "Prompting" || !!ctl.question || awaitsAnswer(turns[turns.length - 1]));
-      if (asks) convPollScreen(ctl);
-      else if (ctl.question || ctl.questionKey) {
+      // A panel is nobody's to report either: the screen is read for one,
+      // every second while one shows.
+      const live = (ctl.mem.panels || []).some((p) => p.live && p.screen);
+      const panels = !!sess && sess.is_running && !convCaps(ctl).blocked && !!convCaps(ctl).screenPanels && (live || now - (ctl.screenAt || 0) >= PANEL_POLL_MS);
+      if (asks || panels) convPollScreen(ctl, asks);
+      if (!asks && (ctl.question || ctl.questionKey)) {
         ctl.question = null;
         ctl.questionKey = "";
         convQuestionPaint(ctl);
@@ -278,7 +294,8 @@
           const capsChanged = !!reported && JSON.stringify(reported) !== JSON.stringify(ctl.reportedCaps || null);
           if (reported) ctl.reportedCaps = reported;
           if (Array.isArray(t.turns)) {
-            ctl.data = t;
+            // A model or effort switch from its chip is no message of yours.
+            ctl.data = ctl.mem && ctl.mem.silent ? { ...t, turns: withoutSilent(t.turns, ctl.mem.silent) } : t;
             const wantsCards = ctl.src.openSubagent && t.turns.some((r) => (r.steps || []).some((st) => st.done === "Asked a subagent to"));
             if (wantsCards) {
               ctl.cards = subagentList(await invoke("get_subagent_cards", { project: ctl.src.project, sessionId: ctl.src.sessionId }).catch(() => []));
@@ -1062,9 +1079,12 @@
       ctl.sending = true;
       convComposerSync(ctl);
       try {
-        // A built-in draws its answer on the terminal: read the screen first,
-        // to tell afterwards what the command added.
-        const before = builtinCommand(text, ctl.cmds && ctl.cmds.list) ? await convScreenLines(ctl) : null;
+        // A built-in draws its answer on the terminal, not in the transcript.
+        // Where the console's panels are read by their rule, the screen poll
+        // shows it; elsewhere the screen is read first, to tell what it added.
+        const builtin = /^\s*\//.test(text) && builtinCommand(text, await convCommands(ctl));
+        const ruled = !!convCaps(ctl).screenPanels;
+        const before = builtin && !ruled ? await convScreenLines(ctl) : null;
         const r = await invoke("conversation_send", { sessionId: sid, text, when });
         ctl.sentAt = Date.now();
         // ↑ recalls the words, not the paths of files that are no longer attached.
@@ -1078,6 +1098,7 @@
         // `started` enqueued the text too: the queue shows it, not a second bubble.
         if (r && (r.outcome === "queued" || r.outcome === "started")) await refreshQueuedPrompts({ repaint: false });
         else if (before && r && r.outcome === "sent") convPanelOpen(ctl, text, before);
+        else if (builtin && ruled && r && r.outcome === "sent") convPanelExpect(ctl, text);
         else ctl.mem.pending = pendingAdd(ctl.mem.pending, text, Date.now(), files.length ? typed : null);
         ctl.follow = true;
         convSyncFollow(ctl);
@@ -1109,6 +1130,33 @@
       } catch (e) {
         return null;
       }
+    }
+
+    /// A built-in was sent to a console whose panels are read by their rule:
+    /// the panel that shows next is named after it. Read the screen often
+    /// for a moment, the tick's pace being too slow for a command just sent.
+    async function convPanelExpect(ctl, text) {
+      ctl.lastCommand = { text: text.trim(), at: Date.now() };
+      for (const wait of [300, 500, 800, 1200]) {
+        await new Promise((done) => setTimeout(done, wait));
+        if (ctl.stopped || !ctl.lastCommand) return;
+        await convPollScreen(ctl, false);
+      }
+    }
+
+    /// The panel the terminal holds in place of its input box, as a card in
+    /// the thread: whoever opened it, from here or in the terminal. A
+    /// question on screen is the question card's.
+    function convPanelsSync(ctl, screen) {
+      if (!ctl.mem) return;
+      const lines = screen && !screen.prompt && Array.isArray(screen.panel) ? screen.panel : [];
+      const sent = ctl.lastCommand && Date.now() - ctl.lastCommand.at < PANEL_SETTLE_MS ? ctl.lastCommand.text : "";
+      const after = ctl.views && ctl.views.length ? ctl.views[ctl.views.length - 1].key : "";
+      const next = panelsFollow(ctl.mem.panels, lines, { after, command: sent });
+      if (next === ctl.mem.panels) return;
+      if (lines.length) ctl.lastCommand = null;
+      ctl.mem.panels = next;
+      if (ctl.data) convPaint(ctl);
     }
 
     /// A card for the command just sent, after the last turn, and a watch on
@@ -1248,13 +1296,20 @@
       convPaletteSet(ctl, { kind: "model", items: rows, active: Math.max(0, rows.findIndex((r) => r.current)) });
     }
 
+    /// Send a switch from a chip: the console's own command, which stays out
+    /// of the thread (`withoutSilent`) — the chip and its toast tell it.
+    async function convChipSend(ctl, text) {
+      if (ctl.mem) ctl.mem.silent = silentAdd(ctl.mem.silent, text);
+      return invoke("conversation_send", { sessionId: ctl.src.sessionId, text, when: "auto" });
+    }
+
     /// Send the agent's model command with `row`'s model.
     async function convModelSend(ctl, row) {
       const sw = convCaps(ctl).modelSwitch;
       const text = modelCommand(sw, row.value);
       if (!text) return flashToast(`${row.name} cannot be named in a command`);
       try {
-        const r = await invoke("conversation_send", { sessionId: ctl.src.sessionId, text, when: "auto" });
+        const r = await convChipSend(ctl, text);
         const outcome = r ? r.outcome : "";
         if (outcome === "queued" || outcome === "started") await refreshQueuedPrompts({ repaint: false });
         flashToast(modelNotice(outcome, row.name));
@@ -1280,7 +1335,7 @@
       const text = effortCommand(convCaps(ctl).effortSwitch, row.value);
       if (!text) return;
       try {
-        const r = await invoke("conversation_send", { sessionId: ctl.src.sessionId, text, when: "auto" });
+        const r = await convChipSend(ctl, text);
         const outcome = r ? r.outcome : "";
         if (outcome === "queued" || outcome === "started") await refreshQueuedPrompts({ repaint: false });
         flashToast(effortNotice(outcome, row.name));
@@ -1523,14 +1578,18 @@
 
     // ── The question card ───────────────────────────────────────────
 
-    /// Read the screen while a question is on it; repaint the card when it changed.
-    async function convPollScreen(ctl) {
+    /// Read the screen: its panel goes to the thread, and with `asks` its
+    /// question to the card, repainted when it changed.
+    async function convPollScreen(ctl, asks = true) {
       if (ctl.screenBusy) return;
       ctl.screenBusy = true;
+      ctl.screenAt = Date.now();
       try {
         const screen = await invoke("conversation_screen", { sessionId: ctl.src.sessionId });
         if (ctl.stopped) return;
         if (screen && screen.mode) ctl.modeName = String(screen.mode).slice(0, 40);
+        convPanelsSync(ctl, screen);
+        if (!asks) return;
         const view = questionView(screen);
         const key = view ? view.key : "-";
         const answering = ctl.answered && Date.now() - ctl.answered.at < ANSWER_SETTLE_MS;

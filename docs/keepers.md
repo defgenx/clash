@@ -162,8 +162,11 @@ link to a run always open **Activity**.
     does not drop them — however old (the count is every waiting call on
     disk, `callsWaiting`, not only those the feed has loaded), together with
     the start requests waiting in its outbox for a free slot (moved to
-    `outbox/cancelled/`, so they start no session) — and, while a run is in
-    progress, offers to stop that
+    `outbox/cancelled/`, so they start no session) and with the results that
+    need you: every `attention` or `failed` result of the runs the page
+    holds is marked done, as **Done** does one at a time, so the keeper stops
+    asking for you in the sidebar, the inbox and its tile — and, while a run
+    is in progress, offers to stop that
     run too: its agent's stop key, as ■ in its conversation, pressed after
     the calls are cancelled so the keeper does not pick up the next one.
   - **Sessions it started**: what each was started for, how it stands now,
@@ -1179,7 +1182,7 @@ the last run did (`reviewed 3 PRs · 1 needs you`).
 | `a` | Attach to its session |
 | `p` | Pause / resume its wakes |
 | `x` | Drop the call it would get next |
-| `X` | Drop every call and start request still waiting, paused or not |
+| `X` | Clear everything waiting: every call and start request, paused or not, and every result that needs you (marked done) |
 | `S` | Stop its run in progress and drop every waiting call (asks first) |
 | `r` | Run its latest call again when that run failed or stopped |
 | `e` / `E` | Open its charter / notebook in an editor |

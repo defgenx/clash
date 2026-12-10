@@ -691,3 +691,50 @@ test("only a built-in command gets a panel, and a panel the transcript tells is 
   assert.equal(c.panelView({ ...one.panel, live: false, lines: ["esc to close"] }).closable, false);
   assert.equal(c.panelView({ ...one.panel, lines: ["Warning: no usage data"] }).closable, false);
 });
+
+test("a panel read off the screen follows it, keeps what it showed, and survives its command's turn", () => {
+  const usage = ["  Settings  Usage", "", "  8% used"];
+  assert.deepEqual(c.panelsFollow([], [], {}), []);
+  const none = [];
+  assert.equal(c.panelsFollow(none, [], {}), none, "nothing changed: the same list");
+  const one = c.panelsFollow([], usage, { after: "t3", command: "/usage", now: 100000 });
+  assert.deepEqual([one[0].text, one[0].after, one[0].live, one[0].screen, one[0].lines], ["/usage", "t3", true, true, usage]);
+  assert.equal(c.panelsFollow(one, usage, { command: "/other" }), one);
+  const moved = c.panelsFollow(one, [...usage, "  25% used"], {});
+  assert.deepEqual([moved.length, moved[0].lines.length], [1, 4]);
+  const gone = c.panelsFollow(moved, [], {});
+  assert.deepEqual([gone[0].live, gone[0].lines.length], [false, 4]);
+  assert.equal(c.panelsFollow(gone, [], {}), gone);
+  // The same panel again: its card follows again; another one is a new card.
+  const back = c.panelsFollow(gone, moved[0].lines, {});
+  assert.deepEqual([back.length, back[0].live], [1, true]);
+  const other = c.panelsFollow(gone, ["  MCP servers"], { after: "t4", now: 200000 });
+  assert.deepEqual(other.map((p) => p.text), ["/usage", "On the terminal"]);
+  assert.equal(c.panelsFollow([], Array.from({ length: 400 }, (_, i) => `l${i}`), {})[0].lines.length, 120);
+
+  // Dismissed: the command's turn says nothing of what it showed.
+  const kept = c.panelsSettle(gone, [{ prompt: "/usage", startedAt: 100500 }]);
+  assert.deepEqual([kept.length, kept[0].after, kept[0].lines.length], [1, "t100500", 4]);
+  assert.equal(c.panelsSettle(kept, [{ prompt: "/usage", startedAt: 100500 }])[0], kept[0]);
+  assert.equal(c.panelView(one[0]).closable, true, "Esc leaves a panel that took the input box");
+  assert.equal(c.panelView(gone[0]).closable, false);
+});
+
+test("a switch a chip sent stays out of the thread", () => {
+  const silent = c.silentAdd([], " /model opus ", 100000);
+  assert.deepEqual(silent, [{ text: "/model opus", at: 100000 }]);
+  assert.equal(c.silentAdd(Array.from({ length: 30 }, () => ({ text: "x", at: 1 })), "/y").length, 20);
+  const turns = [
+    { prompt: "/model opus", startedAt: 50000, steps: [] },
+    { prompt: "fix it", startedAt: 90000, tools: 2, steps: [{ kind: "you", detail: "/model opus", at: 100500 }, { kind: "tool", what: "Read" }] },
+    { prompt: "/model opus", startedAt: 101000, steps: [] },
+  ];
+  const got = c.withoutSilent(turns, silent);
+  // The earlier switch was typed by you; the chip's one hid in the turn under way.
+  assert.deepEqual(got.map((t) => t.prompt), ["/model opus", "fix it", "/model opus"]);
+  assert.deepEqual(got[1].steps.map((s) => s.kind), ["tool"]);
+  const two = c.silentAdd(silent, "/model opus", 101000);
+  assert.deepEqual(c.withoutSilent(turns, two).map((t) => t.prompt), ["/model opus", "fix it"]);
+  assert.equal(c.withoutSilent(turns, []), turns);
+  assert.equal(c.withoutSilent(turns, [{ text: "/effort max", at: 1 }]), turns, "nothing hidden: the same list");
+});

@@ -556,14 +556,17 @@ pub(crate) struct Cleared {
     cleared: usize,
     /// Start requests that were waiting for a free slot.
     starts: usize,
+    /// Results that needed the user, now marked handled.
+    results: usize,
     stopped: bool,
 }
 
-/// Drop every call still waiting for `id`, paused or not; with `stop`, also
-/// stop the run in progress (`rules::run_in_progress`) with its agent's stop
-/// key, through the Conversation view's own `press` so its guard applies.
-/// The calls go first: a stopped keeper is back at its prompt, where the
-/// next waiting call would be delivered.
+/// Drop everything waiting for `id`: its calls, paused or not, its start
+/// requests, and the results that need the user (marked handled); with
+/// `stop`, also stop the run in progress (`rules::run_in_progress`) with its
+/// agent's stop key, through the Conversation view's own `press` so its
+/// guard applies. The calls go first: a stopped keeper is back at its
+/// prompt, where the next waiting call would be delivered.
 #[tauri::command]
 pub(crate) async fn clear_keeper_calls(
     app: tauri::AppHandle,
@@ -575,42 +578,40 @@ pub(crate) async fn clear_keeper_calls(
         calls: cleared,
         starts,
     } = driver::clear_calls(&store::root(), &id)?;
-    changed(&app);
-    if !stop {
-        return Ok(Cleared {
-            cleared,
-            starts,
-            stopped: false,
-        });
-    }
     let dirs = TranscriptDirs::from_config(&state.config.get());
     let sessions = state.previous.lock().unwrap().clone();
     let row = sessions
         .iter()
         .find(|s| s.is_running && s.keeper.as_deref() == Some(id.as_str()))
         .cloned();
-    let view = tauri::async_runtime::spawn_blocking(move || {
-        driver::view(&store::root(), &dirs, &sessions, &id)
+    let (view, results) = tauri::async_runtime::spawn_blocking(move || {
+        let root = store::root();
+        let view = driver::view(&root, &dirs, &sessions, &id);
+        let results = view
+            .as_ref()
+            .map_or(Ok(0), |v| driver::settle_waiting(&root, v));
+        (view, results)
     })
     .await
     .map_err(|e| e.to_string())?;
-    let Some(row) = row.filter(|r| view.is_some_and(|v| rules::run_in_progress(&v.runs, Some(r))))
+    let results = results?;
+    changed(&app);
+    let done = |stopped| Cleared {
+        cleared,
+        starts,
+        results,
+        stopped,
+    };
+    let Some(row) =
+        row.filter(|r| stop && view.is_some_and(|v| rules::run_in_progress(&v.runs, Some(r))))
     else {
-        return Ok(Cleared {
-            cleared,
-            starts,
-            stopped: false,
-        });
+        return Ok(done(false));
     };
     let key = clash::application::agent_console::console(row.agent).stop_key();
     crate::conversation::press(&state, &row.id, key, None)
         .await
         .map_err(|e| format!("Could not stop its run: {e}"))?;
-    Ok(Cleared {
-        cleared,
-        starts,
-        stopped: true,
-    })
+    Ok(done(true))
 }
 
 /// Mark a result that needs you as handled.

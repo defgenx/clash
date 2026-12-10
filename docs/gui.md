@@ -570,6 +570,12 @@ section of `app.js` wires it (`gui/tests/conversation_smoke.test.js`).
   - stashed or ended: **Resume and send**, which wakes the session with your
     message;
   - a question on screen: sending is blocked until you answer it.
+
+  One of the console's own commands (`/usage`, `/model opus`, anything its
+  built-in list names: `conversation_input::console_command`) is answered by
+  the CLI, not the agent, so it never waits for the turn to end where the
+  console takes typing mid-turn (Claude Code): `conversation_input::hurry`
+  sends it at once, as the terminal does, instead of queueing it.
   A queued prompt waits at the end of the thread as a dashed bubble,
   cancelable, and goes in through the prompt queue when the session is next
   idle. A prompt that went in shows at once as a bubble until the transcript
@@ -658,8 +664,12 @@ section of `app.js` wires it (`gui/tests/conversation_smoke.test.js`).
   take the model after `/model`. The chip opens a menu of the agent's models
   (`conversation_models`, the list the keeper editor offers: OMP's from
   `omp models --json`), the session's own marked *current*, and a pick sends
-  `/model <id>` as a message, at once at an idle prompt and queued otherwise;
-  a toast says which. The switch never leaves the conversation: OMP's bare
+  `/model <id>`, at once at an idle prompt or mid-turn on Claude Code
+  (`hurry`), queued otherwise; a toast says which. The switch is not a
+  message: the command the chip sent and the turn the CLI records for it are
+  left out of the thread (`silentAdd`/`withoutSilent` in `composer.js`), as
+  in the terminal, where the switch only changes the model shown — the chip
+  says the new one. The same holds for the effort chip. The switch never leaves the conversation: OMP's bare
   `/model` would open its own picker in the terminal, so the chip never sends
   it. The text is composed by the pure `modelCommand` in `composer.js`, which
   sends nothing for a value that is not one plain token.
@@ -800,25 +810,41 @@ inside the text cannot end the paste.
     holds under `TRANSCRIPT_CAPS` only; a keeper's runs (`RUN_CAPS`) never
     count a command as a run. It survives a restart, like every turn.
   - *The screen.* A panel the CLI draws on the terminal and writes nowhere
-    (`/usage`) is read off the screen. `conversation_screen` carries the
-    screen's text as `lines` (`conversation_input::screen_text`: trailing
-    blanks dropped, 200 lines of 400 characters at most). When the text sent
-    names a command the `/` menu lists as `builtin` (`builtinCommand`), the
-    view reads the screen just before the send and again afterwards (every
-    half second for six seconds, then every two, for two minutes), and
-    `panelLines` keeps what the command added: the lines the earlier screen
-    did not hold, up to the rule that opens the input box, frames and the
-    echoed command left out. The result is a card after the last turn — the
-    command, *On the terminal now*, the text — in place of a pending bubble,
-    since no transcript line will ever confirm the message. A panel that says
-    Esc leaves it gets **Close**, which presses Esc in the session
-    (`conversation_key`); when the terminal moves on, the card keeps what it
-    read and says *What the terminal showed*. A command whose answer the
-    transcript tells drops its card (`panelsSettle`), so nothing shows twice.
-    Cards live in the page's memory for the session (the last 12,
-    `ctl.mem.panels`): they survive a tab switch and a repaint, not a restart
-    of clash. All of it is pure in `gui/dist/composer.js`; skills and custom
-    commands are prompts and keep their bubble.
+    (`/usage`, `/status`, `/config`, `/mcp`, `/help`) is read off the screen,
+    one of two ways, chosen by the console (`AgentConsole::panel_rule`, told
+    to the view as `caps.screenPanels`):
+    - *By its rule* (Claude Code). Every panel that takes the place of the
+      input box stands under a full-width `▔` rule, so `conversation_screen`
+      answers `panel`: the lines under the last such rule
+      (`conversation_input::screen_panel`), empty when there is none. The
+      view reads the screen every two seconds while the session runs (every
+      second while a panel shows, and a few times right after a built-in is
+      sent), and `panelsFollow` keeps one card for it: named after the
+      command just sent, else *On the terminal* — so a panel opened in the
+      terminal, from the phone, or before the view was opened shows too. The
+      card follows the panel while it moves (another tab of the dialog) and
+      keeps the last text once it closes. Closing `/usage` makes Claude Code
+      record the command with nothing but *Settings dialog dismissed*: that
+      turn shows, and the card stays, moved after it (`panelsSettle`). A
+      numbered question on screen is the question card's, never a panel.
+    - *By difference* (consoles with no rule). `conversation_screen` carries
+      the screen's text as `lines` (`conversation_input::screen_text`: 200
+      lines of 400 characters at most). When the text sent names a command
+      the `/` menu lists as `builtin` (`builtinCommand`; the send loads the
+      list if the palette never did), the view reads the screen just before
+      the send and again afterwards (every half second for six seconds, then
+      every two, for two minutes), and `panelLines` keeps what the command
+      added. A card read this way is dropped when the transcript tells its
+      command, so nothing shows twice.
+
+    Either way the card sits in the thread in place of a pending bubble —
+    the command, *On the terminal now*, the text — with **Close**, which
+    presses Esc in the session (`conversation_key`), while the panel is up;
+    afterwards it says *What the terminal showed*. Cards live in the page's
+    memory for the session (the last 12, `ctl.mem.panels`): they survive a
+    tab switch and a repaint, not a restart of clash. All of it is pure in
+    `gui/dist/composer.js`; skills and custom commands are prompts and keep
+    their bubble.
 
 What differs between the CLIs is one interface, `application::agent_console`'s
 `AgentConsole`, with one implementation per agent kind (`console(kind)` is the

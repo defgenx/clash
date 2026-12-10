@@ -1609,7 +1609,7 @@
         project: row.project || "",
         sessionId: id,
         agentId: null,
-        title: displayName(row),
+        title: () => displayName(sessionRowOf(id) || row),
         kind: "Conversation",
         live: () => !!(sessionRowOf(id) || {}).is_running,
         session: () => sessionRowOf(id) || null,
@@ -2833,14 +2833,14 @@
             renderView(false, true);
           })
         );
-        // Every waiting call, paused or not — and its run, when one is going.
+        // Everything waiting: calls, start requests, results that need you — and its run, when one is going.
         const plan = keeperClearPlan(v, data ? keeperRow(data.sessions, card.id) : null);
         for (const c of plan.choices)
           acts.append(
             twoTap(c.label, c.danger ? "r-btn danger" : "r-btn", "Tap again to confirm", async () => {
               const stop = c.value === "stop";
               const r = await call(current(), `/api/keepers/${encodeURIComponent(card.id)}/clear`, { stop });
-              flash(r.ok ? keeperClearedLine({ cleared: plan.waiting - plan.starts, starts: plan.starts, stopped: stop && plan.running }) : r.message || r.error);
+              flash(r.ok ? keeperClearedLine({ cleared: plan.calls, starts: plan.starts, results: plan.results, stopped: stop && plan.running }) : r.message || r.error);
               if (!r.ok) return;
               closeSheet();
               await pollKeepers();

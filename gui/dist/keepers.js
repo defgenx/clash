@@ -273,48 +273,60 @@
   }
 
   /// What a clear drops, in words — `waiting_words` in application/keeper.rs.
-  function keeperWaitingWords(calls, starts) {
-    const n = (k, what) => `${k} ${what}${k === 1 ? "" : "s"}`;
-    if (!starts) return n(calls, "waiting call");
-    if (!calls) return n(starts, "waiting start request");
-    return `${n(calls, "waiting call")} and ${n(starts, "start request")}`;
+  function keeperWaitingWords(calls, starts, results = 0) {
+    const n = (n, what) => `${n} ${what}${n === 1 ? "" : "s"}`;
+    const parts = [];
+    if (calls || (!starts && !results)) parts.push(n(calls, "waiting call"));
+    if (starts) parts.push(n(starts, calls ? "start request" : "waiting start request"));
+    if (results) parts.push(results === 1 ? "1 result that needs you" : `${results} results that need you`);
+    return parts.length > 1 ? `${parts.slice(0, -1).join(", ")} and ${parts[parts.length - 1]}` : parts[0];
   }
 
-  /// What *Clear…* offers for a keeper: cancel everything still waiting —
-  /// its calls (paused or not) and the start requests waiting for a free
-  /// slot — and, while a run is in progress, stop it too. A run is
-  /// in progress while its session lives and is not at its idle prompt, or
-  /// its latest run is still working — `run_in_progress` in
-  /// application/keeper.rs.
+  /// The results that need you, over every run the view holds: what a clear
+  /// marks done — `results_waiting` in application/keeper.rs.
+  function keeperResultsWaiting(view) {
+    return ((view && view.outcomes) || []).reduce((n, o) => n + (o.attention || 0) + (o.failed || 0), 0);
+  }
+
+  /// What *Clear…* offers for a keeper: clear everything still waiting —
+  /// its calls (paused or not), the start requests waiting for a free slot
+  /// and the results that need you (marked done) — and, while a run is in
+  /// progress, stop it too. A run is in progress while its session lives and
+  /// is not at its idle prompt, or its latest run is still working —
+  /// `run_in_progress` in application/keeper.rs.
   function keeperClearPlan(view, row) {
     const name = (view.keeper && view.keeper.name) || "it";
     const starts = view.startsWaiting || 0;
-    const waiting = keeperWaitingCalls(view) + starts;
+    const calls = keeperWaitingCalls(view);
+    const results = keeperResultsWaiting(view);
+    const waiting = calls + starts + results;
     const running = !!(row && row.is_running && (row.status !== "Waiting" || keeperRunStatus(keeperLatestRun(view), row) === "working"));
-    const calls = keeperWaitingWords(waiting - starts, starts);
+    const words = keeperWaitingWords(calls, starts, results);
     const choices = [];
-    if (waiting) choices.push({ value: "waiting", label: `Cancel ${calls}`, primary: true });
-    if (running) choices.push({ value: "stop", label: waiting ? "Cancel them and stop its run" : "Stop its run", danger: true });
+    if (waiting) choices.push({ value: "waiting", label: `Clear ${words}`, primary: true });
+    if (running) choices.push({ value: "stop", label: waiting ? "Clear them and stop its run" : "Stop its run", danger: true });
     const message = waiting && running
-      ? `${name} has ${calls} and a run in progress.`
+      ? `${name} has ${words} and a run in progress.`
       : waiting
-        ? `Cancel ${name}'s ${calls}?`
+        ? `Clear ${name}'s ${words}?`
         : running
           ? `Stop ${name}'s run in progress?`
           : "Nothing is waiting and no run is in progress.";
     const detail = [
-      waiting - starts ? "Cancelled calls stay in its feed as skipped; paused or not, none of them is delivered." : "",
-      starts ? "A cancelled start request starts no session." : "",
+      calls ? "Cleared calls stay in its feed as skipped; paused or not, none of them is delivered." : "",
+      starts ? "A cleared start request starts no session." : "",
+      results ? "Results are marked done: they stay in the feed and stop asking for you." : "",
       running ? "Stopping presses its agent's stop key, as ■ in its conversation does: the turn ends where it is." : "",
     ].filter(Boolean).join(" ");
-    return { waiting, starts, running, choices, message, detail };
+    return { waiting, calls, starts, results, running, choices, message, detail };
   }
 
   /// The toast after *Clear…*: `r` is `clear_keeper_calls`'s answer.
   function keeperClearedLine(r) {
     const n = (r && r.cleared) || 0;
     const starts = (r && r.starts) || 0;
-    const calls = n + starts ? `Cancelled ${keeperWaitingWords(n, starts)}` : "";
+    const results = (r && r.results) || 0;
+    const calls = n + starts + results ? `Cleared ${keeperWaitingWords(n, starts, results)}` : "";
     if (r && r.stopped) return calls ? `${calls} and stopped its run` : "Stopped its run";
     return calls || "Nothing was waiting";
   }
@@ -1684,6 +1696,7 @@
     keeperRunStatus,
     keeperClearPlan,
     keeperWaitingWords,
+    keeperResultsWaiting,
     keeperClearedLine,
     keeperOutcomeOf,
     resultView,

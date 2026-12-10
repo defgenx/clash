@@ -368,9 +368,13 @@ fn reduce_keeper(state: &mut AppState, action: KeeperAction) -> Vec<Effect> {
                 state.toast = Some("That keeper no longer exists".to_string());
                 return vec![];
             };
-            let waiting = k.calls_waiting + k.starts_waiting;
-            let words =
-                crate::application::keeper::waiting_words(k.calls_waiting, k.starts_waiting);
+            let results = crate::application::keeper::results_waiting(&k.outcomes);
+            let waiting = k.calls_waiting + k.starts_waiting + results;
+            let words = crate::application::keeper::waiting_words(
+                k.calls_waiting,
+                k.starts_waiting,
+                results,
+            );
             let live = state
                 .store
                 .sessions
@@ -383,8 +387,8 @@ fn reduce_keeper(state: &mut AppState, action: KeeperAction) -> Vec<Effect> {
                 (0, None) if stop => "Nothing is waiting and no run is in progress".to_string(),
                 (0, None) => "Nothing is waiting".to_string(),
                 (0, Some(_)) => "Stopping its run".to_string(),
-                (_, None) => format!("Cancelled {words}"),
-                (_, Some(_)) => format!("Cancelled {words} and stopping its run"),
+                (_, None) => format!("Cleared {words}"),
+                (_, Some(_)) => format!("Cleared {words} and stopping its run"),
             });
             let mut effects = Vec::new();
             // Cleared first: a stopped keeper is back at its prompt, where the
@@ -4070,7 +4074,7 @@ mod tests {
         assert!(
             matches!(fx.as_slice(), [Effect::ClearKeeperCalls { id }, Effect::RefreshKeepers] if id == "ci")
         );
-        assert_eq!(state.toast.as_deref(), Some("Cancelled 2 waiting calls"));
+        assert_eq!(state.toast.as_deref(), Some("Cleared 2 waiting calls"));
         state.store.sessions = vec![Session {
             id: "s-live".into(),
             keeper: Some("ci".into()),
@@ -4104,9 +4108,24 @@ mod tests {
         ));
         assert_eq!(
             state.toast.as_deref(),
-            Some("Cancelled 1 waiting start request")
+            Some("Cleared 1 waiting start request")
         );
         state.store.keepers[0].starts_waiting = 0;
+        // So are the results of earlier runs that still ask for the user.
+        state.store.keepers[0].outcomes = vec![crate::domain::activity::Outcome {
+            attention: 2,
+            failed: 1,
+            ..Default::default()
+        }];
+        assert!(matches!(
+            clear(&mut state, false).first(),
+            Some(Effect::ClearKeeperCalls { .. })
+        ));
+        assert_eq!(
+            state.toast.as_deref(),
+            Some("Cleared 3 results that need you")
+        );
+        state.store.keepers[0].outcomes.clear();
         assert!(clear(&mut state, true).is_empty(), "nothing to do");
         assert_eq!(
             state.toast.as_deref(),

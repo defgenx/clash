@@ -193,7 +193,7 @@ the desktop app.
 | `a` | Attach to its session |
 | `p` | Pause / resume its wakes |
 | `x` | Drop the call it would get next |
-| `X` | Drop every call and start request still waiting, paused or not |
+| `X` | Clear everything waiting: every call and start request, paused or not, and every result that needs you (marked done) |
 | `S` | Stop its run in progress and drop every waiting call (asks first) |
 | `r` | Run its latest call again when that run failed or stopped |
 | `e` / `E` | Open its charter / notebook in an editor |

@@ -799,7 +799,7 @@ its address in **Public address**.
 | `POST /api/sessions/{id}/conv-dialog` | token + actions | `{ "op": { "kind": "type", "key": "3", "text": "…" }, "shown": { … } }` → 204: an action on the dialog the question card showed, beyond a digit (`conversation_dialog`): `type` (a typed answer, one line), `submit` (a checkbox list's confirming row), `back` / `next` (the dialog's questions). Refused with `screen-changed:` (409) when the screen shows another dialog. |
 | `GET /api/sessions/{id}/commands` | token + actions | `[{ name, description, source }]` (`name` without the slash): the `/` menu of the session's agent (built-ins, skills, custom commands) |
 | `GET /api/sessions/{id}/models` | token + actions | `[{ value, label, detail, group }]`: the models the session's agent can be switched to with its model command (`caps.modelSwitch`); empty where the agent has none |
-| `GET /api/sessions/{id}/question` | token + actions | `{ prompt, hash, mode, lines }`: the numbered question on the session's screen now (`null` when none), and the screen's text (`lines`, bounded), which the view reads around a built-in command to keep its answer; `foreign:` or `stopped:` is 409 |
+| `GET /api/sessions/{id}/question` | token + actions | `{ prompt, hash, mode, lines, panel }`: the numbered question on the session's screen now (`null` when none), the screen's text (`lines`, bounded) and the panel it holds in place of the input box (`panel`, empty when none), which the view reads to keep a built-in command's answer; `foreign:` or `stopped:` is 409 |
 | `GET /api/sessions/{id}/queued` | token + actions | `{ queued: ["…"] }`: the follow-ups waiting for this session, oldest first |
 | `POST /api/sessions/{id}/queued/cancel` | token + actions | `{ "index": 0 }` → `{ queued }`, the count left; a position a delivery has moved is 409 |
 | `POST /api/sessions/{id}/stash` | token + actions | 204 |
@@ -809,7 +809,7 @@ its address in **Public address**.
 | `GET /api/keepers` | token | `{ settings, keepers }`: the desktop's keeper list with each keeper's last 10 calls, folders left out |
 | `POST /api/keepers/{id}/call` | token + actions | `{ "text": "…" }` → 204: a call, as if typed on the desktop; empty, over 4000 characters, keepers off or an unknown keeper is 400 |
 | `POST /api/keepers/{id}/pause` | token + actions | `{ "paused": true }` → 204 |
-| `POST /api/keepers/{id}/clear` | token + actions | `{ "stop": false }` → 204: every waiting call and waiting start request cancelled, paused or not; `"stop": true` also stops the run in progress with its agent's stop key |
+| `POST /api/keepers/{id}/clear` | token + actions | `{ "stop": false }` → 204: every waiting call and waiting start request cancelled, paused or not, and every result that needs you marked done; `"stop": true` also stops the run in progress with its agent's stop key |
 | `POST /api/keepers/{id}/hook` | none — the signature | a keeper's [webhook](keepers.md#webhook): 202, or 401 (bad signature), 404 (`keepers.webhooks` off, or no such webhook), 409 (already delivered) |
 
 Action routes answer 403 while `remote.actions` is off, 404 for a session or

@@ -210,7 +210,7 @@ pub const TOUR_STEPS: &[TourStep] = &[
             ("a", "Attach to its session"),
             ("p", "Pause / resume its wakes"),
             ("x", "Cancel its next waiting call"),
-            ("X", "Cancel every waiting call and start request"),
+            ("X", "Clear every waiting call, start request and result that needs you"),
             ("S", "Stop its run and cancel every waiting call"),
             ("r", "Run its failed or stopped call again"),
             ("e / E", "Edit its charter / open its notebook"),

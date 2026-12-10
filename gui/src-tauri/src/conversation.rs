@@ -89,7 +89,8 @@ pub(crate) async fn send(
     let text = input::prepare(text).map_err(|r| r.message())?;
     let mut control = state.control.lock().await;
     let (session, earlier, queued) = listed(state, session_id)?;
-    let mut plan = input::decide(&session, earlier, queued, when).map_err(|r| r.message())?;
+    let plan = input::decide(&session, earlier, queued, when).map_err(|r| r.message())?;
+    let mut plan = input::hurry(plan, &session, &text);
     if plan.writes() {
         let shown = live_prompt(session_id, session.agent).await?;
         plan = input::confirm_screen(plan, when, shown.is_some()).map_err(|r| r.message())?;
@@ -154,6 +155,9 @@ pub(crate) struct ConversationScreen {
     /// The screen's text, for what a command draws there and no transcript
     /// records (`panelLines` in composer.js).
     lines: Vec<String>,
+    /// The panel the screen holds in place of the input box, if any
+    /// (`conversation_input::screen_panel`).
+    panel: Vec<String>,
 }
 
 /// The numbered question a session shows right now, if any. One read, no
@@ -181,6 +185,7 @@ pub(crate) async fn screen(
         mode: console.mode_on_screen(&lines),
         hash,
         lines: clash::application::conversation_input::screen_text(&lines),
+        panel: clash::application::conversation_input::screen_panel(&lines, console.panel_rule()),
     })
 }
 
@@ -493,6 +498,7 @@ mod tests {
             "stopKey",
             "stopGuardMs",
             "commandSources",
+            "screenPanels",
             "blocked",
         ] {
             assert!(v.get(field).is_some(), "{field}");

@@ -68,7 +68,7 @@ const FUNCTIONS = [
   "convPollScreen",
   "convQuestionPaint",
   "convOutlinePin",
-  "convModeChord", "convScreenLines", "convPanelOpen", "convPanelWatch", "convPanelEl",
+  "convModeChord", "convScreenLines", "convPanelOpen", "convPanelWatch", "convPanelExpect", "convPanelsSync", "convTitleSync", "convChipSend", "convPanelEl",
   "convAnswer",
   "convChoice",
   "convTypedChoice",
@@ -1024,6 +1024,12 @@ test("the model chip lists the agent's models and a pick sends its command", asy
   assert.ok(h.calls.some(([c, a]) => c === "conversation_send" && a.text === "/model opus" && a.when === "auto"));
   assert.ok(h.seen.toasts.includes("Switching to Opus"), h.seen.toasts.join("|"));
   assert.equal(classed(h.root, "conv-pal-row").length, 0);
+  // Claude Code records the switch as a command turn: the thread leaves it out.
+  h.replies.get_session_turns = { ...TURNS, stamp: "m2", model: "claude-opus-5-5", turns: [...TURNS.turns, { startedAt: h.clock.now + 100, endedAt: h.clock.now + 100, prompt: "/model opus", end: "finished", tools: 0, files: [], todos: [], started: [], answer: "Set model to Opus", steps: [] }] };
+  h.clock.now += 5000;
+  h.timers.filter((t) => !t.cleared).forEach((t) => t.fn());
+  for (let i = 0; i < 4; i++) await settle();
+  assert.ok(!descendants(h.root).some((e) => e.textContent === "Set model to Opus" || e.textContent === "/model opus"), "no /model in the thread");
 });
 
 for (const agent of ["omp", "hermes"]) {
@@ -1344,4 +1350,68 @@ test("a built-in command's panel is read off the terminal into the thread, and s
     // The watch ends on its own clock: no screen read outlives the test.
     h.clock.now += 10 * 60 * 1000;
   }
+});
+
+test("a panel the terminal draws in place of its input box is a card, whoever opened it, and outlives its dismissal", async () => {
+  const usage = ["  Settings  Status   Config   Usage   Stats", "", "  Current session", "  8% used"];
+  let panel = [];
+  const turns = { ...TURNS };
+  const h = await open({
+    caps: { ...REPORTED.claude, screenPanels: true },
+    replies: {
+      conversation_commands: [{ name: "usage", description: "Plan limits", source: "builtin" }],
+      conversation_screen: () => ({ prompt: null, hash: String(panel.length), mode: null, lines: [], panel }),
+      conversation_key: () => ((panel = []), null),
+      conversation_send: () => ((panel = usage), { outcome: "sent", queued: 0 }),
+      get_session_turns: (a) => (a.stamp === turns.stamp ? { caps: { ...REPORTED.claude, screenPanels: true } } : { ...turns, caps: { ...REPORTED.claude, screenPanels: true } }),
+    },
+  });
+  const panels = () => descendants(h.root).filter((e) => String(e.className || "").startsWith("conv-panel") && e.tagName === "SECTION");
+  const tick = async () => {
+    h.clock.now += h.sb.PANEL_POLL_MS;
+    h.timers.filter((t) => !t.cleared).forEach((t) => t.fn());
+    for (let i = 0; i < 4; i++) await settle();
+  };
+  // Sent before the palette ever loaded its commands: the send loads them.
+  h.ta.value = "/usage";
+  keydown(h.ta, "Escape");
+  emit(h.ta, "input");
+  for (let i = 0; i < 3; i++) await settle();
+  keydown(h.ta, "Enter");
+  for (let i = 0; i < 3; i++) await settle();
+  if (h.ta.value.trim()) keydown(h.ta, "Enter");
+  for (let i = 0; i < 12; i++) await settle();
+  assert.equal(panels().length, 1, "one card");
+  let text = texts(panels()[0]).join("\n");
+  assert.ok(text.includes("/usage") && text.includes("8% used") && text.includes("On the terminal now"), text);
+  assert.equal(descendants(h.root).filter((e) => String(e.className || "").startsWith("conv-prompt pending")).length, 0);
+  // The panel moves (another tab of the dialog): the card follows.
+  panel = [...usage, "  Current week", "  25% used"];
+  await tick();
+  assert.ok(texts(panels()[0]).join("\n").includes("25% used"));
+  // Dismissed: Claude Code records the command as a turn that says only so.
+  panel = [];
+  Object.assign(turns, { stamp: "c9", turns: [...TURNS.turns, { startedAt: h.clock.now, endedAt: h.clock.now, prompt: "/usage", end: "finished", tools: 0, files: [], todos: [], started: [], answer: "Settings dialog dismissed", steps: [] }] });
+  await tick();
+  h.root && (await tick());
+  assert.equal(panels().length, 1, "the card stays although its command became a turn");
+  text = texts(panels()[0]).join("\n");
+  assert.ok(text.includes("25% used") && text.includes("What the terminal showed"), text);
+  // Opened in the terminal, by nobody here: a card all the same.
+  panel = ["  MCP servers", "  49 servers"];
+  await tick();
+  assert.equal(panels().length, 2);
+  assert.ok(texts(panels()[1]).join("\n").includes("On the terminal") && texts(panels()[1]).join("\n").includes("49 servers"));
+  const close = descendants(panels()[1]).find((e) => e.tagName === "BUTTON" && e.textContent === "Close");
+  assert.ok(close, "a panel in place of the input box offers Close");
+});
+
+test("a renamed session shows its new name in the open conversation", async () => {
+  const h = await open();
+  const title = () => descendants(h.root).find((e) => e.className === "conv-title").textContent;
+  assert.equal(title(), "Feature work");
+  h.session.name = "Auth refactor";
+  h.timers.filter((t) => !t.cleared).forEach((t) => t.fn());
+  await settle();
+  assert.equal(title(), "Auth refactor");
 });

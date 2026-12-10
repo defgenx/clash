@@ -1572,7 +1572,11 @@ impl App {
                 }
                 Effect::ClearKeeperCalls { id } => {
                     let root = crate::infrastructure::keepers::root();
-                    if let Err(e) = crate::infrastructure::keeper_driver::clear_calls(&root, &id) {
+                    use crate::infrastructure::keeper_driver as driver;
+                    let view = self.state.store.keepers.iter().find(|k| k.keeper.id == id);
+                    let done = driver::clear_calls(&root, &id)
+                        .and_then(|_| view.map_or(Ok(0), |v| driver::settle_waiting(&root, v)));
+                    if let Err(e) = done {
                         self.state.toast = Some(e);
                     }
                 }

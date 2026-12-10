@@ -243,6 +243,40 @@ pub struct Cleared {
     pub starts: usize,
 }
 
+/// Mark every result of `view` that needs the user as handled
+/// (`rules::results_waiting`). How many went.
+pub fn settle_waiting(root: &Path, view: &KeeperView) -> Result<usize, String> {
+    let keys: Vec<String> = view
+        .outcomes
+        .iter()
+        .flat_map(|o| {
+            o.results
+                .iter()
+                .filter(|r| matches!(r.outcome.as_str(), "attention" | "failed"))
+                .map(|r| {
+                    let thing = if r.reference.is_empty() {
+                        &r.title
+                    } else {
+                        &r.reference
+                    };
+                    report::settle_key(&o.call_id, &r.kind, thing)
+                })
+        })
+        .collect();
+    if keys.is_empty() {
+        return Ok(0);
+    }
+    let n = keys.len();
+    store::update_private(root, &view.keeper.id, |pv| {
+        pv.settled.retain(|k| !keys.contains(k));
+        pv.settled.extend(keys);
+        let extra = pv.settled.len().saturating_sub(report::MAX_SETTLED);
+        pv.settled.drain(..extra);
+    })
+    .map_err(|e| e.to_string())?;
+    Ok(n)
+}
+
 /// Mark a result that needs the user as handled. `thing` is its reference,
 /// else its title.
 pub fn settle_result(
@@ -2363,6 +2397,50 @@ mod tests {
         assert_eq!(clear_calls(&root, "ci").unwrap(), none);
         assert!(clear_calls(&root, "nope").is_err());
         assert!(clear_calls(&root, "../x").is_err());
+    }
+
+    #[test]
+    fn a_clear_marks_every_result_that_needs_the_user_as_handled() {
+        use crate::domain::activity::{Outcome, RunResult};
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("keepers");
+        let k = keeper(&root, vec![]);
+        store::save(&root, &k).unwrap();
+        let result = |reference: &str, title: &str, outcome: &str| RunResult {
+            kind: "pr".into(),
+            reference: reference.into(),
+            title: title.into(),
+            outcome: outcome.into(),
+            ..Default::default()
+        };
+        let view = KeeperView {
+            keeper: k,
+            outcomes: vec![
+                Outcome {
+                    call_id: "c1".into(),
+                    results: vec![result("o/r#1", "", "attention"), result("o/r#2", "", "ok")],
+                    ..Default::default()
+                },
+                Outcome {
+                    call_id: "c2".into(),
+                    results: vec![result("", "No checkout", "failed")],
+                    ..Default::default()
+                },
+            ],
+            ..Default::default()
+        };
+        assert_eq!(settle_waiting(&root, &view).unwrap(), 2);
+        assert_eq!(
+            store::load_private(&root, "ci").settled,
+            [
+                report::settle_key("c1", "pr", "o/r#1"),
+                report::settle_key("c2", "pr", "No checkout")
+            ]
+        );
+        // Again: nothing is listed twice.
+        settle_waiting(&root, &view).unwrap();
+        assert_eq!(store::load_private(&root, "ci").settled.len(), 2);
+        assert_eq!(settle_waiting(&root, &KeeperView::default()).unwrap(), 0);
     }
 
     #[test]

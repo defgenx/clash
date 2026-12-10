@@ -976,11 +976,11 @@ test("clearing offers every waiting call, paused or not, and a run in progress",
   assert.equal(asleep.waiting, 2);
   assert.equal(asleep.running, false);
   assert.deepEqual(asleep.choices.map((c) => c.value), ["waiting"]);
-  assert.equal(asleep.message, "Cancel CI watcher's 2 waiting calls?");
+  assert.equal(asleep.message, "Clear CI watcher's 2 waiting calls?");
   const working = k.keeperClearPlan(paused, row("Thinking"));
   assert.deepEqual(working.choices.map((c) => [c.value, c.label]), [
-    ["waiting", "Cancel 2 waiting calls"],
-    ["stop", "Cancel them and stop its run"],
+    ["waiting", "Clear 2 waiting calls"],
+    ["stop", "Clear them and stop its run"],
   ]);
   assert.match(working.detail, /stop key/);
   // A silent turn is still a run; at its prompt with nothing going, there is none.
@@ -994,15 +994,25 @@ test("clearing offers every waiting call, paused or not, and a run in progress",
   const deep = { ...done, callsWaiting: 57, startsWaiting: 3 };
   const plan = k.keeperClearPlan(deep, null);
   assert.deepEqual([plan.waiting, plan.starts], [60, 3]);
-  assert.equal(plan.choices[0].label, "Cancel 57 waiting calls and 3 start requests");
-  assert.equal(k.keeperClearPlan({ ...done, startsWaiting: 1 }, null).message, "Cancel CI watcher's 1 waiting start request?");
+  assert.equal(plan.choices[0].label, "Clear 57 waiting calls and 3 start requests");
+  assert.equal(k.keeperClearPlan({ ...done, startsWaiting: 1 }, null).message, "Clear CI watcher's 1 waiting start request?");
+  // Results of earlier runs that still ask for you are waiting as well.
+  const asking = { ...done, outcomes: [{ attention: 2, failed: 1 }, { attention: 0, failed: 0 }, { attention: 1 }] };
+  const piled = k.keeperClearPlan(asking, null);
+  assert.deepEqual([piled.waiting, piled.results, piled.calls], [4, 4, 0]);
+  assert.equal(piled.choices[0].label, "Clear 4 results that need you");
+  assert.match(piled.detail, /marked done/);
+  assert.equal(k.keeperClearPlan({ ...asking, callsWaiting: 2, startsWaiting: 1 }, null).message, "Clear CI watcher's 2 waiting calls, 1 start request and 4 results that need you?");
+  assert.equal(k.keeperWaitingWords(0, 0, 1), "1 result that needs you");
+  assert.equal(k.keeperWaitingWords(1, 0, 1), "1 waiting call and 1 result that needs you");
 });
 
 test("the toast after clearing says what went", () => {
-  assert.equal(k.keeperClearedLine({ cleared: 1, stopped: false }), "Cancelled 1 waiting call");
-  assert.equal(k.keeperClearedLine({ cleared: 3, stopped: true }), "Cancelled 3 waiting calls and stopped its run");
+  assert.equal(k.keeperClearedLine({ cleared: 1, stopped: false }), "Cleared 1 waiting call");
+  assert.equal(k.keeperClearedLine({ cleared: 3, stopped: true }), "Cleared 3 waiting calls and stopped its run");
   assert.equal(k.keeperClearedLine({ cleared: 0, stopped: true }), "Stopped its run");
   assert.equal(k.keeperClearedLine({ cleared: 0, stopped: false }), "Nothing was waiting");
-  assert.equal(k.keeperClearedLine({ cleared: 2, starts: 1, stopped: false }), "Cancelled 2 waiting calls and 1 start request");
-  assert.equal(k.keeperClearedLine({ cleared: 0, starts: 4, stopped: true }), "Cancelled 4 waiting start requests and stopped its run");
+  assert.equal(k.keeperClearedLine({ cleared: 2, starts: 1, stopped: false }), "Cleared 2 waiting calls and 1 start request");
+  assert.equal(k.keeperClearedLine({ cleared: 0, starts: 4, stopped: true }), "Cleared 4 waiting start requests and stopped its run");
+  assert.equal(k.keeperClearedLine({ cleared: 0, starts: 0, results: 5, stopped: false }), "Cleared 5 results that need you");
 });

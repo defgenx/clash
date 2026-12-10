@@ -6,7 +6,7 @@
 //! rules themselves are `prompt_queue`'s: a prompt never answers a question on
 //! screen, and a queued one waits for an idle session.
 
-use crate::application::agent_console::console;
+use crate::application::agent_console::{console, Interjection};
 use crate::application::prompt_queue;
 use crate::application::remote::{actable, key_bytes, ScreenPrompt};
 use crate::domain::entities::{Session, SessionSource, SessionStatus};
@@ -211,6 +211,35 @@ pub fn decide(
     }
 }
 
+/// Whether `text` is one of the console's own commands (`/usage`, `/model
+/// opus`): answered by the CLI, never by the agent.
+pub fn console_command(text: &str, agent: crate::domain::entities::AgentKind) -> bool {
+    let Some(rest) = text.trim_start().strip_prefix('/') else {
+        return false;
+    };
+    let name = rest.split_whitespace().next().unwrap_or("");
+    !name.is_empty() && console(agent).builtins().iter().any(|(n, _)| *n == name)
+}
+
+/// A console command meant to wait for a working agent goes in now instead,
+/// where the console takes typed input mid-turn: the CLI answers it at once,
+/// as it does in its terminal, and it never reaches the agent.
+pub fn hurry(plan: Plan, session: &Session, text: &str) -> Plan {
+    let working = matches!(
+        session.status,
+        SessionStatus::Running | SessionStatus::Thinking
+    );
+    if plan == Plan::Queue
+        && working
+        && console(session.agent).interjection() == Interjection::Typed
+        && console_command(text, session.agent)
+    {
+        Plan::Interject
+    } else {
+        plan
+    }
+}
+
 /// The last check before a plan writes: the screen read just now, which is
 /// fresher than the session list, must show no question (a dialog's shape,
 /// `remote::screen_prompt`). A message sent as `auto` that meets one waits in
@@ -408,6 +437,28 @@ pub fn screen_text(lines: &[String]) -> Vec<String> {
         .collect()
 }
 
+/// The panel a screen holds in place of the input box: the lines under its
+/// last full-width `rule`, without the blank ones around them. Empty when
+/// the screen has no such rule.
+pub fn screen_panel(lines: &[String], rule: Option<char>) -> Vec<String> {
+    let Some(rule) = rule else { return Vec::new() };
+    let is_rule = |l: &String| {
+        let t = l.trim();
+        t.chars().count() >= PANEL_RULE_MIN && t.chars().all(|c| c == rule)
+    };
+    let Some(at) = lines.iter().rposition(is_rule) else {
+        return Vec::new();
+    };
+    let body = screen_text(&lines[at + 1..]);
+    let first = body.iter().position(|l| !l.trim().is_empty());
+    let last = body.iter().rposition(|l| !l.trim().is_empty());
+    match (first, last) {
+        (Some(a), Some(b)) => body[a..=b].to_vec(),
+        _ => Vec::new(),
+    }
+}
+
+const PANEL_RULE_MIN: usize = 20;
 const SCREEN_TEXT_LINES: usize = 200;
 const SCREEN_TEXT_COLS: usize = 400;
 
@@ -925,5 +976,68 @@ mod tests {
         assert_eq!(text.len(), SCREEN_TEXT_LINES);
         assert_eq!(text[0], "  usage");
         assert_eq!(text[1].chars().count(), SCREEN_TEXT_COLS);
+    }
+
+    #[test]
+    fn a_panel_is_what_stands_under_the_last_rule() {
+        let rule = "▔".repeat(60);
+        let screen: Vec<String> = [
+            "❯ /model",
+            "  ⎿  Kept model as Fable 5.2",
+            "",
+            rule.as_str(),
+            "  Settings  Status   Config   Usage   Stats   ",
+            "",
+            "  Current session",
+            "  ████    8% used",
+            "",
+        ]
+        .iter()
+        .map(|l| l.to_string())
+        .collect();
+        assert_eq!(
+            screen_panel(&screen, Some('▔')),
+            [
+                "  Settings  Status   Config   Usage   Stats",
+                "",
+                "  Current session",
+                "  ████    8% used"
+            ]
+        );
+        // The input box's rule is another character; a short run is no rule.
+        let idle: Vec<String> =
+            ["─".repeat(60), "❯ ".into(), "─".repeat(60), "▔▔▔ x".into()].to_vec();
+        assert!(screen_panel(&idle, Some('▔')).is_empty());
+        assert!(screen_panel(&screen, None).is_empty());
+        assert!(screen_panel(&[rule], Some('▔')).is_empty());
+    }
+
+    #[test]
+    fn a_console_command_does_not_wait_for_a_working_agent_that_takes_typing() {
+        use crate::domain::entities::AgentKind;
+        assert!(console_command("/usage", AgentKind::Claude));
+        assert!(console_command("  /model opus", AgentKind::Claude));
+        assert!(!console_command("/clash-pr-review 12", AgentKind::Claude));
+        assert!(!console_command("what does /usage say", AgentKind::Claude));
+        assert!(!console_command("/", AgentKind::Claude));
+        let on = |agent, status| Session {
+            agent,
+            status,
+            is_running: true,
+            ..Default::default()
+        };
+        let busy = on(AgentKind::Claude, SessionStatus::Thinking);
+        assert_eq!(hurry(Plan::Queue, &busy, "/usage"), Plan::Interject);
+        assert_eq!(hurry(Plan::Queue, &busy, "fix the test"), Plan::Queue);
+        assert_eq!(hurry(Plan::Queue, &busy, "/clash-workflow x"), Plan::Queue);
+        // Queued behind a question or at an idle prompt: the queue's to deliver.
+        let idle = on(AgentKind::Claude, SessionStatus::Waiting);
+        assert_eq!(hurry(Plan::Queue, &idle, "/usage"), Plan::Queue);
+        // A console that takes no typed input mid-turn keeps the queue.
+        let omp = on(AgentKind::Omp, SessionStatus::Thinking);
+        assert_eq!(hurry(Plan::Queue, &omp, "/usage"), Plan::Queue);
+        for plan in [Plan::Paste, Plan::Start] {
+            assert_eq!(hurry(plan, &busy, "/usage"), plan);
+        }
     }
 }
