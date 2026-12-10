@@ -685,6 +685,7 @@ impl FsBackend {
             source: crate::domain::entities::SessionSource::default(),
             wild_pid: None,
             spawned_at: 0,
+            at_prompt: false,
             limit,
         }
     }

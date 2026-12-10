@@ -21,6 +21,9 @@
   /// awaits its turn, and this often otherwise.
   const POLL_FAST_MS = 1000;
   const POLL_IDLE_MS = 2500;
+  /// Just after a send: this often, for this long (`convHotPoll`).
+  const HOT_POLL_MS = 300;
+  const HOT_POLL_FOR_MS = 20000;
   /// How long the screen's old question is ignored after it was answered.
   const ANSWER_SETTLE_MS = 3000;
   // A command's panel is read often while it draws, then slowly, and not for ever.
@@ -898,6 +901,8 @@
     DIALOG_SETTLE_MS,
     WHEN_TICK_MS,
     POLL_FAST_MS,
+    HOT_POLL_MS,
+    HOT_POLL_FOR_MS,
     POLL_IDLE_MS,
     ANSWER_SETTLE_MS,
     PENDING_LATE_MS,

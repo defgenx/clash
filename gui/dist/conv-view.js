@@ -167,6 +167,7 @@
       ctl.stop = () => {
         ctl.stopped = true;
         clearInterval(ctl.timer);
+        clearTimeout(ctl.hotTimer);
         if (ctl.sizes) ctl.sizes.disconnect();
       };
       ctl.reload = (fresh) => convLoad(ctl, fresh);
@@ -1078,11 +1079,24 @@
       const sid = ctl.src.sessionId;
       ctl.sending = true;
       convComposerSync(ctl);
+      // The message leaves the field and shows as sending at once; a refusal
+      // puts it back. Waiting on the round trip read as a slow composer.
+      const slash = /^\s*\//.test(text);
+      const shown = !slash ? pendingAdd(ctl.mem.pending, text, Date.now(), files.length ? typed : null) : null;
+      if (shown) {
+        ctl.mem.pending = shown;
+        ctl.ta.value = "";
+        ctl.mem.draft = "";
+        ctl.follow = true;
+        convSyncFollow(ctl);
+        convTailPaint(ctl);
+      }
+      const mine = shown && shown[shown.length - 1];
       try {
         // A built-in draws its answer on the terminal, not in the transcript.
         // Where the console's panels are read by their rule, the screen poll
         // shows it; elsewhere the screen is read first, to tell what it added.
-        const builtin = /^\s*\//.test(text) && builtinCommand(text, await convCommands(ctl));
+        const builtin = slash && builtinCommand(text, await convCommands(ctl));
         const ruled = !!convCaps(ctl).screenPanels;
         const before = builtin && !ruled ? await convScreenLines(ctl) : null;
         const r = await invoke("conversation_send", { sessionId: sid, text, when });
@@ -1090,22 +1104,35 @@
         // ↑ recalls the words, not the paths of files that are no longer attached.
         ctl.mem.history = { items: pushHistory(ctl.mem.history.items, typed), index: -1, stash: "" };
         ctl.mem.draft = "";
-        ctl.ta.value = "";
+        if (ctl.ta.value === text || !shown) ctl.ta.value = "";
         convDetachSent(ctl, files);
         // A view of this session mounted meanwhile shows the draft just sent.
         ctl.mem.sends = (ctl.mem.sends || 0) + 1;
         ctl.seenSends = ctl.mem.sends;
+        const later = r && (r.outcome === "queued" || r.outcome === "started");
+        // Queued: the queue shows it, not a sending bubble.
+        if (later && mine) ctl.mem.pending = ctl.mem.pending.filter((p) => p !== mine);
         // `started` enqueued the text too: the queue shows it, not a second bubble.
-        if (r && (r.outcome === "queued" || r.outcome === "started")) await refreshQueuedPrompts({ repaint: false });
+        if (later) await refreshQueuedPrompts({ repaint: false });
         else if (before && r && r.outcome === "sent") convPanelOpen(ctl, text, before);
         else if (builtin && ruled && r && r.outcome === "sent") convPanelExpect(ctl, text);
-        else ctl.mem.pending = pendingAdd(ctl.mem.pending, text, Date.now(), files.length ? typed : null);
+        else if (!mine) ctl.mem.pending = pendingAdd(ctl.mem.pending, text, Date.now(), files.length ? typed : null);
         ctl.follow = true;
         convSyncFollow(ctl);
         convTailPaint(ctl);
         convLoad(ctl, true);
+        convHotPoll(ctl);
         refreshSessions();
       } catch (e) {
+        // Not sent: the bubble goes and the words come back to the field.
+        if (mine) {
+          ctl.mem.pending = ctl.mem.pending.filter((p) => p !== mine);
+          if (!ctl.ta.value) {
+            ctl.ta.value = typed;
+            ctl.mem.draft = typed;
+          }
+          convTailPaint(ctl);
+        }
         const r = refusal(e);
         flashToast(r.text || `Could not send it: ${e}`);
         if (r.code) refreshSessions();
@@ -1114,6 +1141,22 @@
         convGrow(ctl);
         convComposerSync(ctl);
       }
+    }
+
+    /// Just after a send, the transcript is read every HOT_POLL_MS for
+    /// HOT_POLL_FOR_MS, not at the tick's pace: the prompt and the first of
+    /// the answer show as soon as the agent writes them. A read whose stamp
+    /// is current costs nothing.
+    function convHotPoll(ctl) {
+      // Counted, not timed: a clock that stands still never ends it.
+      let left = Math.ceil(HOT_POLL_FOR_MS / HOT_POLL_MS);
+      clearTimeout(ctl.hotTimer);
+      const step = () => {
+        if (ctl.stopped || left-- <= 0) return;
+        if (!document.hidden) convLoad(ctl, false);
+        ctl.hotTimer = setTimeout(step, HOT_POLL_MS);
+      };
+      ctl.hotTimer = setTimeout(step, HOT_POLL_MS);
     }
 
     /// What the session's agent can do (`agentCaps` in composer.js, from the caps

@@ -309,6 +309,12 @@ pub struct Session {
     /// no daemon PTY backs it. Never on disk.
     #[serde(skip)]
     pub spawned_at: i64,
+    /// Its agent is surely at its prompt: the daemon sees its input box, or
+    /// its status hook reported the turn over after the transcript's last
+    /// write (`session_list::mark_at_prompt`). One such sample is enough to
+    /// type into it (`prompt_queue::is_ready`). Never on disk.
+    #[serde(skip)]
+    pub at_prompt: bool,
     /// The provider usage limit its last turn stopped on, while nothing has
     /// answered since (`application::usage_limit::latest`). Computed from
     /// its transcript, never on disk.

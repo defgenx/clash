@@ -171,12 +171,14 @@ pub struct Due {
 /// Whether this session can take a queued prompt right now.
 ///
 /// Deliberately narrow: a live PTY this clash owns, sitting at the free-form
-/// input prompt, and already sitting there at the previous refresh.
+/// input prompt, and already sitting there at the previous refresh — unless
+/// it is surely at its prompt now (`Session::at_prompt`), when one sample is
+/// enough: a second is only there because a long silence reads as waiting.
 pub fn is_ready(prev: Option<SessionStatus>, session: &Session) -> bool {
     session.is_running
         && matches!(session.source, SessionSource::Daemon)
         && session.status == SessionStatus::Waiting
-        && prev == Some(SessionStatus::Waiting)
+        && (prev == Some(SessionStatus::Waiting) || session.at_prompt)
 }
 
 /// How long after a write a status sample still says nothing about it.
@@ -381,6 +383,20 @@ mod tests {
         assert!(!is_ready(Some(SessionStatus::Thinking), &s));
         assert!(!is_ready(None, &s));
         assert!(is_ready(Some(SessionStatus::Waiting), &s));
+        // Unless it is surely at its prompt: its input box seen, or its hook
+        // reported the turn over. Then the first sample delivers.
+        let sure = Session {
+            at_prompt: true,
+            ..s.clone()
+        };
+        assert!(is_ready(Some(SessionStatus::Thinking), &sure));
+        assert!(is_ready(None, &sure));
+        // Still never into a question.
+        let asked = Session {
+            status: SessionStatus::Prompting,
+            ..sure
+        };
+        assert!(!is_ready(Some(SessionStatus::Waiting), &asked));
     }
 
     #[test]

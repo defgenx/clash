@@ -17,6 +17,7 @@ const WIRING = ["sessionConversation", "openSubagentsTab", "conversationView", "
 const FUNCTIONS = [
   "mountConversation",
   "convModelPalette",
+  "convHotPoll",
   "convModelFilter",
   "convLoad",
   "convRead",

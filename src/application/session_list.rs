@@ -229,10 +229,51 @@ pub fn build_session_list(input: &RefreshInput<'_>) -> Vec<Session> {
     // Phase 7.7: a running lead's live teammates; nothing else has any.
     stamp_teammates(&mut sessions, &input.registry, &input.team_configs);
 
+    // Phase 7.8: which waiting sessions are surely at their prompt.
+    mark_at_prompt(
+        &mut sessions,
+        &input.daemon_infos,
+        &input.hook_statuses,
+        &input.jsonl_mtimes,
+    );
+
     // Phase 8: Sort by section (Active/Done/Fail/External) then name
     sort_sessions_by_section(&mut sessions);
 
     sessions
+}
+
+// ── Phase 7.8: Surely at its prompt ──────────────────────────────
+
+/// A waiting session whose agent is surely at its prompt, not in a silence
+/// the screen detector reads as waiting: the daemon sees its input box
+/// (`SessionInfo::at_prompt`, Claude Code's), or its status hook said
+/// `waiting` — the turn's end, for every agent — no earlier than its
+/// transcript's last write.
+fn mark_at_prompt(
+    sessions: &mut [Session],
+    daemon_infos: &Option<Vec<SessionInfo>>,
+    hook_statuses: &HashMap<String, (SessionStatus, Option<SystemTime>)>,
+    jsonl_mtimes: &HashMap<(String, String), SystemTime>,
+) {
+    for s in sessions.iter_mut() {
+        if s.status != SessionStatus::Waiting || !s.is_running {
+            s.at_prompt = false;
+            continue;
+        }
+        let boxed = daemon_infos
+            .as_deref()
+            .unwrap_or(&[])
+            .iter()
+            .any(|i| i.session_id == s.id && i.at_prompt);
+        let hooked = match hook_statuses.get(&s.id) {
+            Some((SessionStatus::Waiting, Some(at))) => jsonl_mtimes
+                .get(&(s.project.clone(), s.id.clone()))
+                .is_none_or(|written| at >= written),
+            _ => false,
+        };
+        s.at_prompt = boxed || hooked;
+    }
 }
 
 // ── Phase 7.6: Demote rows with no live process ───────────────────
@@ -1479,6 +1520,49 @@ fn path_last_component(path: &str) -> &str {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_waiting_session_is_surely_at_its_prompt_by_its_box_or_its_hook() {
+        let t = |secs| SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(secs);
+        let row = |id: &str| Session {
+            id: id.into(),
+            project: "p".into(),
+            status: SessionStatus::Waiting,
+            is_running: true,
+            ..Default::default()
+        };
+        let mut sessions = vec![row("boxed"), row("hooked"), row("stale"), row("silent")];
+        sessions.push(Session {
+            status: SessionStatus::Thinking,
+            ..row("working")
+        });
+        let infos = Some(vec![SessionInfo {
+            session_id: "boxed".into(),
+            at_prompt: true,
+            ..Default::default()
+        }]);
+        let hooks: HashMap<String, (SessionStatus, Option<SystemTime>)> = [
+            ("hooked".to_string(), (SessionStatus::Waiting, Some(t(20)))),
+            // The transcript moved after the hook: the agent went on working.
+            ("stale".to_string(), (SessionStatus::Waiting, Some(t(10)))),
+            ("working".to_string(), (SessionStatus::Waiting, Some(t(20)))),
+        ]
+        .into_iter()
+        .collect();
+        let mtimes: HashMap<(String, String), SystemTime> = [
+            (("p".to_string(), "hooked".to_string()), t(15)),
+            (("p".to_string(), "stale".to_string()), t(15)),
+        ]
+        .into_iter()
+        .collect();
+        mark_at_prompt(&mut sessions, &infos, &hooks, &mtimes);
+        let sure: Vec<&str> = sessions
+            .iter()
+            .filter(|s| s.at_prompt)
+            .map(|s| s.id.as_str())
+            .collect();
+        assert_eq!(sure, ["boxed", "hooked"]);
+    }
 
     #[test]
     fn a_killed_session_stays_out_for_the_guard_time_whatever_the_cadence() {

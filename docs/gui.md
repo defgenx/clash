@@ -761,8 +761,16 @@ inside the text cannot end the paste.
   (20 follow-ups already wait; checked before a stashed session is started). A queued message is an ordinary
   queued follow-up (`list_queued_prompts` / `cancel_queued_prompt`), so it
   keeps the queue's rules: two consecutive `Waiting` samples (at least a
-  second apart: refreshes run back to back are one look), never over a
-  question, and it is lost, not retried, if its write fails.
+  second apart: refreshes run back to back are one look) — or one, when the
+  agent is surely at its prompt (`Session.at_prompt`: the daemon sees its
+  input box, or its status hook reported the turn over after its transcript's
+  last write) — never over a question, and it is lost, not retried, if its
+  write fails.
+- **Sending feels instant.** The message leaves the field and shows as
+  *Sending…* the moment you press Enter, and comes back to the field if the
+  send is refused; for 20 s after a send the transcript is read every 300 ms
+  (`convHotPoll`, `HOT_POLL_MS`), not at the tick's pace, so the prompt and
+  the answer show as soon as the agent writes them.
 - **`conversation_screen(sessionId)`** reads the numbered question on the
   screen (`screen_prompt`) once, with the screen's fingerprint and the agent's
   `mode` as its screen names it (`AgentConsole::mode_on_screen`: Claude Code's
@@ -1049,8 +1057,9 @@ TUI) to review or cancel one.
 
 It is safe to leave running:
 
-- delivery waits for two consecutive idle samples and never goes to a
-  tool-approval question;
+- delivery waits for two consecutive idle samples, or one when the agent is
+  surely at its prompt (its input box on screen, or its hook reporting the
+  turn over), and never goes to a tool-approval question;
 - the text arrives as one bracketed paste plus one Enter;
 - each session holds at most 20 queued prompts;
 - the queue is in memory for that clash instance;
