@@ -548,7 +548,7 @@ section of `gui/dist/app/conversation.js` wires it (`gui/tests/conversation_smok
   else its image saved under `<clash data>/drops/` as `clipboard.png`; text
   wins over an image, so a copied paragraph still pastes as words). On Linux,
   Ctrl+V is the page's own paste, which carries the files itself. On the
-  phone page a pasted or picked file is sent to the Mac (`/upload`, see
+  phone page a pasted or picked file is sent to the desktop (`/upload`, see
   `docs/remote.md`) and attached by the path it is kept at there.
 - **The card.** The field lives in one elevated card docked under the thread
   (`--bg-raised`, `--shadow-*`). Like every view tab, the thread and the card fill
@@ -1482,8 +1482,8 @@ so you can tell from the corner of your eye:
 A session at its prompt whose background shells, tasks or teammates still run
 counts as at work. A change of speed eases in over a second or two, and the
 layers never jump. Under *Reduce motion* nothing moves and the glow holds
-still. The phone page follows the same rule with its Mac's sessions while that
-Mac has the setting on. The rule is the pure `backdropMood` in
+still. The phone page follows the same rule with its machine's sessions while that
+machine has the setting on. The rule is the pure `backdropMood` in
 `gui/dist/backdrop.js`, shared by both pages; the tempo is the layers' Web
 Animations `playbackRate`, so it changes without restarting them.
 

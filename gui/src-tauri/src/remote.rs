@@ -157,6 +157,24 @@ fn update_blocks<T>(change: impl FnOnce(&[guard::Offender]) -> (Vec<guard::Offen
 #[derive(Clone, Copy)]
 struct Peer(SocketAddr, Option<SocketAddr>);
 
+/// The MAC this machine's neighbour table holds for `ip`: Linux's
+/// `/proc/net/arp` (many distributions ship no `arp`), else `arp -n`.
+fn neighbour_mac(ip: std::net::Ipv4Addr) -> Option<String> {
+    #[cfg(target_os = "linux")]
+    {
+        let table = std::fs::read_to_string("/proc/net/arp").ok()?;
+        guard::parse_proc_arp(&table, &ip.to_string())
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        let out = std::process::Command::new("/usr/sbin/arp")
+            .args(["-n", &ip.to_string()])
+            .output()
+            .ok()?;
+        guard::parse_arp_mac(&String::from_utf8_lossy(&out.stdout))
+    }
+}
+
 /// A pairing caller's marks: its address (a local proxy's `X-Forwarded-For`
 /// counts), the id its page keeps, and the MAC when this machine's ARP table
 /// knows the address — only for a device on this network.
@@ -169,17 +187,11 @@ async fn pair_caller(peer: Option<Peer>, headers: &HeaderMap, device: &str) -> g
     );
     let mac = match ip.parse::<std::net::IpAddr>() {
         Ok(std::net::IpAddr::V4(v4)) if v4.is_private() || v4.is_link_local() => {
-            tokio::task::spawn_blocking(move || {
-                let out = std::process::Command::new("/usr/sbin/arp")
-                    .args(["-n", &v4.to_string()])
-                    .output()
-                    .ok()?;
-                guard::parse_arp_mac(&String::from_utf8_lossy(&out.stdout))
-            })
-            .await
-            .ok()
-            .flatten()
-            .unwrap_or_default()
+            tokio::task::spawn_blocking(move || neighbour_mac(v4))
+                .await
+                .ok()
+                .flatten()
+                .unwrap_or_default()
         }
         _ => String::new(),
     };
@@ -196,7 +208,7 @@ pub(crate) fn hostname() -> String {
     // on success (and we cap at the buffer either way).
     let rc = unsafe { libc::gethostname(buf.as_mut_ptr().cast(), buf.len()) };
     if rc != 0 {
-        return "this Mac".to_string();
+        return "this computer".to_string();
     }
     let end = buf.iter().position(|&b| b == 0).unwrap_or(buf.len());
     String::from_utf8_lossy(&buf[..end]).into_owned()
@@ -553,7 +565,7 @@ const MANIFEST: &str = r##"{
   "id": "/remote/",
   "name": "clash remote",
   "short_name": "clash",
-  "description": "Your Mac's clash sessions, inbox and workflows.",
+  "description": "Your clash sessions, inbox and workflows.",
   "start_url": "/remote/",
   "scope": "/remote/",
   "display": "standalone",
@@ -1861,7 +1873,7 @@ async fn api_pair(
                 return blocked;
             }
             let msg = if left == 0 {
-                "wrong code — pairing is closed now; start it again on the Mac".to_string()
+                "wrong code — pairing is closed now; start it again on the desktop".to_string()
             } else {
                 format!("wrong code — {left} tries left")
             };
@@ -1876,7 +1888,7 @@ async fn api_pair(
             cors(
                 (
                     StatusCode::GONE,
-                    "no pairing is open: on the Mac, Settings → Remote access → Pair a new device",
+                    "no pairing is open: on the desktop, Settings → Remote access → Pair a new device",
                 )
                     .into_response(),
             )
@@ -1921,7 +1933,7 @@ async fn count_wrong_code(
     Some(cors(
         (
             StatusCode::TOO_MANY_REQUESTS,
-            "too many wrong codes — this device is blocked for an hour; the Mac can unlock it (Settings → Remote access)",
+            "too many wrong codes — this device is blocked for an hour; the desktop can unlock it (Settings → Remote access)",
         )
             .into_response(),
     ))
@@ -3077,10 +3089,9 @@ pub(crate) struct PairingView {
 /// window already open.
 #[tauri::command]
 pub(crate) fn open_remote_pairing(app: AppHandle) -> Result<PairingView, String> {
-    let addr =
-        RUNNING.lock().unwrap().as_ref().map(|r| r.addr).ok_or(
-            "Turn on “Serve the remote page” first: the device reaches this Mac through it.",
-        )?;
+    let addr = RUNNING.lock().unwrap().as_ref().map(|r| r.addr).ok_or(
+        "Turn on “Serve the remote page” first: the device reaches this computer through it.",
+    )?;
     if DEVICES.lock().unwrap().is_empty() {
         *DEVICES.lock().unwrap() = load_devices();
     }
@@ -3207,8 +3218,9 @@ pub(crate) async fn pair_remote_peer(
     address: String,
     code: String,
 ) -> Result<Vec<PeerRow>, String> {
-    let url = core::parse_origin(&address)
-        .ok_or("That is not an address — type it as shown on the other Mac (100.64.1.2:7878).")?;
+    let url = core::parse_origin(&address).ok_or(
+        "That is not an address — type it as shown on the other machine (100.64.1.2:7878).",
+    )?;
     let body = serde_json::json!({ "code": core::normalize_code(&code), "name": format!("clash on {}", hostname()) });
     let (status, bytes) =
         http_request(&url, "POST", "/api/pair", "", Some(body.to_string())).await?;
@@ -4279,7 +4291,7 @@ pub(crate) mod tests {
         assert!(raw(&base, "POST", "/api/pair", "", right)
             .await
             .1
-            .contains("blocked on the Mac"));
+            .contains("blocked on the desktop"));
         update_blocks(|l| (guard::unlock(l, &id), ()));
         let (code, body) = raw(&base, "POST", "/api/pair", "", right).await;
         assert_eq!(code, 200, "{body}");

@@ -64,7 +64,7 @@ pub fn ngrok_domain(raw: &str) -> Result<Option<String>, String> {
 }
 
 /// The config clash adds over the user's own: no local agent API. ngrok
-/// otherwise serves one on 127.0.0.1:4040, where any process on this Mac can
+/// otherwise serves one on 127.0.0.1:4040, where any process on this computer can
 /// list and open tunnels.
 pub const NGROK_OVERLAY: &str = "version: \"3\"\nagent:\n  web_addr: false\n";
 
@@ -260,7 +260,7 @@ pub fn ssh_remote_port(port: u32) -> Result<u16, String> {
 }
 
 /// Where the remote server listens: `bind`, except that a tunnel which
-/// forwards to this Mac's loopback (Tailscale, SSH — `loopback_upstream`)
+/// forwards to this computer's loopback (Tailscale, SSH — `loopback_upstream`)
 /// needs it there, so with such a tunnel on, any other address is listened
 /// on as `127.0.0.1:<its port>`, and the second half says why. The two
 /// settings then never collide into a tunnel that cannot reach the page.
@@ -276,13 +276,13 @@ pub fn server_addr(bind: SocketAddr, tunnel: &str) -> (SocketAddr, Option<String
     }
     let addr = SocketAddr::from(([127, 0, 0, 1], bind.port()));
     let why = format!(
-        "listening on {addr}, not {bind}: the {name} tunnel forwards to this Mac's loopback, \
+        "listening on {addr}, not {bind}: the {name} tunnel forwards to this computer's loopback, \
          and devices open the tunnel's address"
     );
     (addr, Some(why))
 }
 
-/// Where a tunnel that runs on this Mac forwards to: its loopback, so the
+/// Where a tunnel that runs on this computer forwards to: its loopback, so the
 /// remote server must be reachable there (a loopback or unspecified bind).
 /// Every tunnelled request then arrives from 127.0.0.1, and
 /// `pair_guard::caller_ip` reads the proxy's `X-Forwarded-For`. The SSH
@@ -294,7 +294,7 @@ pub fn loopback_upstream(listening: &SocketAddr) -> Result<String, String> {
         Ok(ngrok_upstream(listening))
     } else {
         Err(format!(
-            "the tunnel needs the remote page on this Mac's loopback: set “Listen on” to \
+            "the tunnel needs the remote page on this computer's loopback: set “Listen on” to \
              127.0.0.1:{} (it is {listening})",
             listening.port()
         ))
@@ -1655,7 +1655,7 @@ mod tests {
         assert_eq!(addr, at("127.0.0.1:7878"));
         assert!(why
             .unwrap()
-            .contains("the Tailscale tunnel forwards to this Mac's loopback"));
+            .contains("the Tailscale tunnel forwards to this computer's loopback"));
         assert_eq!(
             server_addr(at("192.168.1.5:7000"), "ssh").0,
             at("127.0.0.1:7000")

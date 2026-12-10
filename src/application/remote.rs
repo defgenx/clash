@@ -100,20 +100,27 @@ pub const MAX_DECISION_ANSWER: usize = 4000;
 pub struct BindChoice {
     pub bind: String,
     pub label: String,
-    /// `this-mac` | `tailnet` | `lan`: who can reach it.
+    /// `this-machine` | `tailnet` | `lan`: who can reach it.
     pub reach: &'static str,
+}
+
+/// A wired or Wi-Fi interface: macOS names them `en0`, `en1`…; Linux
+/// `eth0`, `enp3s0`, `wlan0`, `wlp2s0`. Bridges, VPNs, Docker and VM
+/// interfaces (`bridge100`, `utun4`, `docker0`, `virbr0`, `veth…`) are not.
+fn physical_iface(name: &str) -> bool {
+    ["en", "eth", "wl"].iter().any(|p| name.starts_with(p))
 }
 
 /// The addresses worth offering for `remote.bind`, from this machine's IPv4
 /// interfaces: loopback first, then Tailscale (100.64.0.0/10), then private
-/// addresses on a physical interface (`en*`). VM bridges, other VPNs and
+/// addresses on a physical interface (`physical_iface`). VM bridges, other VPNs and
 /// public addresses are left out: a phone can't reach the first two, and the
 /// last would expose the token to the internet.
 pub fn bind_choices(ifaces: &[(String, Ipv4Addr)], port: u16) -> Vec<BindChoice> {
     let mut out = vec![BindChoice {
         bind: format!("127.0.0.1:{port}"),
-        label: "This Mac only".into(),
-        reach: "this-mac",
+        label: "This computer only".into(),
+        reach: "this-machine",
     }];
     let tailnet = |ip: &Ipv4Addr| ip.octets()[0] == 100 && (ip.octets()[1] & 0xc0) == 64;
     let mut lan = Vec::new();
@@ -125,7 +132,7 @@ pub fn bind_choices(ifaces: &[(String, Ipv4Addr)], port: u16) -> Vec<BindChoice>
         };
         if tailnet(ip) {
             out.push(choice(format!("Tailscale ({ip})"), "tailnet"));
-        } else if ip.is_private() && name.starts_with("en") {
+        } else if ip.is_private() && physical_iface(name) {
             lan.push(choice(format!("Local network, {name} ({ip})"), "lan"));
         }
     }
@@ -136,9 +143,9 @@ pub fn bind_choices(ifaces: &[(String, Ipv4Addr)], port: u16) -> Vec<BindChoice>
 
 /// The address a device opens to pair, from the connection that is running:
 /// with a tunnel chosen (`remote.tunnel`), the tunnel's own address once it
-/// is up (`tunnel_url`) and nothing else — `public_url` and this Mac's
+/// is up (`tunnel_url`) and nothing else — `public_url` and this machine's
 /// addresses belong to other routes; with none, `public_url` (a proxy of
-/// your own), else the address the page listens on, unless only this Mac
+/// your own), else the address the page listens on, unless only this machine
 /// can reach it. `Err` says why no device can reach it yet.
 pub fn device_address(
     tunnel: &str,
@@ -168,7 +175,7 @@ pub fn device_address(
     }
     if listening.ip().is_loopback() {
         return Err(
-            "the page listens on this Mac only: pick an address under “Listen on”, or reach it \
+            "the page listens on this computer only: pick an address under “Listen on”, or reach it \
              through a tunnel"
                 .to_string(),
         );
@@ -185,7 +192,7 @@ pub fn page_url(addr: &SocketAddr, ifaces: &[(String, Ipv4Addr)], hostname: &str
     let host = if addr.ip().is_unspecified() {
         bind_choices(ifaces, addr.port())
             .into_iter()
-            .find(|c| c.reach != "this-mac")
+            .find(|c| c.reach != "this-machine")
             .and_then(|c| c.bind.rsplit_once(':').map(|(h, _)| h.to_string()))
             .unwrap_or_else(|| hostname.to_string())
     } else if addr.is_ipv6() {
@@ -246,7 +253,7 @@ pub fn room_to_pair(paired: usize, max: u32) -> Result<(), String> {
     } else {
         Err(format!(
             "device-limit: this clash already has {paired} paired device{} (the most it allows \
-             is {max}): unlink one on the Mac — Settings → Remote access → Paired devices — or raise \
+             is {max}): unlink one on the desktop — Settings → Remote access → Paired devices — or raise \
              the limit",
             if paired == 1 { "" } else { "s" }
         ))
@@ -844,8 +851,8 @@ pub const DEVICE_ACTIVE_MS: i64 = 45_000;
 
 /// Should the server rebuild a list a device reads? Only while a device is
 /// watching and only when the desktop's own refresh has gone quiet for
-/// `stale_ms` — a hidden or locked Mac's webview stops polling, and a phone
-/// would otherwise read the list as it was when the Mac was left.
+/// `stale_ms` — a hidden or locked desktop's webview stops polling, and a phone
+/// would otherwise read the list as it was when the desktop was left.
 pub fn heartbeat_due(now: i64, device_at: i64, refreshed_at: i64, stale_ms: i64) -> bool {
     device_at > 0 && now - device_at < DEVICE_ACTIVE_MS && now - refreshed_at >= stale_ms
 }
@@ -1721,7 +1728,7 @@ mod tests {
         );
         assert!(addr("", None, "", "127.0.0.1:7878")
             .unwrap_err()
-            .contains("this Mac only"));
+            .contains("this computer only"));
     }
     #[test]
     fn a_push_endpoint_belongs_to_one_device() {
@@ -1806,9 +1813,32 @@ mod tests {
         assert_eq!(
             got,
             [
-                ("127.0.0.1:7878".to_string(), "this-mac"),
+                ("127.0.0.1:7878".to_string(), "this-machine"),
                 ("100.101.102.103:7878".to_string(), "tailnet"),
                 ("10.33.59.96:7878".to_string(), "lan"),
+            ]
+        );
+        // Linux: Wi-Fi is wl…, wired eth…/en…; Docker, libvirt and veth stay out.
+        let linux = [
+            ("lo".to_string(), ip("127.0.0.1")),
+            ("docker0".to_string(), ip("172.17.0.1")),
+            ("virbr0".to_string(), ip("192.168.122.1")),
+            ("veth1a2b".to_string(), ip("10.9.0.2")),
+            ("tailscale0".to_string(), ip("100.70.1.2")),
+            ("wlp2s0".to_string(), ip("192.168.1.20")),
+            ("eth0".to_string(), ip("10.0.0.5")),
+        ];
+        let got: Vec<_> = bind_choices(&linux, 7878)
+            .into_iter()
+            .map(|c| c.bind)
+            .collect();
+        assert_eq!(
+            got,
+            [
+                "127.0.0.1:7878",
+                "100.70.1.2:7878",
+                "192.168.1.20:7878",
+                "10.0.0.5:7878"
             ]
         );
         // 100.128.x is outside the tailnet range (100.64.0.0/10).

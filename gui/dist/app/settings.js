@@ -1280,7 +1280,7 @@ function renderRemoteInfo(info) {
     ? `${paired} of ${info.maxDevices} devices are paired: unlink one, or raise “Devices at most”, to pair another.`
     : !info.pageUrl && info.listening
       ? `No device can reach this page yet: ${info.unreachable}.`
-      : "Pair a phone, tablet or another clash: this Mac shows a 6-digit code for two minutes, and the device types it.";
+      : "Pair a phone, tablet or another clash: this computer shows a 6-digit code for two minutes, and the device types it.";
   renderRemoteTunnel(info);
   scheduleConnRefresh();
   const choices = $("remote-choices");

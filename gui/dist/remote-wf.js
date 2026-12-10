@@ -85,7 +85,7 @@
   }
 
   /// What this device may do on an item: `actions` (each with its wire `op`,
-  /// or a `sheet` that composes one) and `notes` (why something is left to the Mac).
+  /// or a `sheet` that composes one) and `notes` (why something is left to the desktop).
   function itemActions(item) {
     const m = meta(item);
     const s = m.status;
@@ -102,11 +102,11 @@
         done: "Agent launched",
       });
     } else if (phase) {
-      notes.push("This round opens a pull request — launch it on the Mac.");
+      notes.push("This round opens a pull request — launch it on the desktop.");
     }
     if (s === "plan-review") {
       if (wavesHold(item)) {
-        notes.push("This plan ships in waves — pick the ones to start on the Mac.");
+        notes.push("This plan ships in waves — pick the ones to start on the desktop.");
       } else {
         actions.push({
           id: "approve-plan",
@@ -131,7 +131,7 @@
     }
     if (CLOSABLE.includes(s)) {
       if (wavesHold(item)) {
-        notes.push("Waves are still open — sign them off on the Mac.");
+        notes.push("Waves are still open — sign them off on the desktop.");
       } else {
         actions.push({
           id: "approve-done",
@@ -361,7 +361,7 @@
   }
 
   /// Jev's picks on the open decisions (`item.jev.decisions`, already
-  /// thresholded by the Mac), each matched to the option it names; a pick
+  /// thresholded by the desktop), each matched to the option it names; a pick
   /// naming no option shows nowhere. Answered only by an explicit tap.
   function jevPicks(item, open) {
     const picks = (item && item.jev && item.jev.decisions) || {};

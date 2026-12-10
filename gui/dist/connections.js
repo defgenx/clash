@@ -109,9 +109,9 @@
     ],
     remote: ["Turn on “Serve the remote page” in Remote access, pick an address, then pair your phone with the 6-digit code."],
     tailscale: [
-      "Install Tailscale from tailscale.com/download and sign in, on this Mac and on your phone, with the same account.",
+      "Install Tailscale from tailscale.com/download and sign in, on this computer and on your phone, with the same account.",
       "In the admin console (login.tailscale.com → DNS), turn on MagicDNS and HTTPS certificates.",
-      "Switch it on below: Tailscale serves the page at this Mac's tailnet address, for your devices only. Funnel makes it public, if your tailnet's policy allows it.",
+      "Switch it on below: Tailscale serves the page at this computer's tailnet address, for your devices only. Funnel makes it public, if your tailnet's policy allows it.",
     ],
     cloudflare: [
       "Install cloudflared: `brew install cloudflared`",

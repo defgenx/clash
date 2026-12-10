@@ -137,7 +137,7 @@ fn recorded_phase(item: &WorkflowItem, fallback: &'static str) -> Result<&'stati
         .iter()
         .copied()
         .find(|p| *p == phase)
-        .ok_or_else(|| "this round opens a pull request — launch it on the Mac".to_string())
+        .ok_or_else(|| "this round opens a pull request — launch it on the desktop".to_string())
 }
 
 fn at(status: WorkflowStatus) -> String {
@@ -187,7 +187,7 @@ pub fn plan(op: DeviceOp, item: &WorkflowItem) -> Result<Step, String> {
                 ));
             }
             if waves_hold(item) {
-                return Err("this plan is in waves — pick the ones to start on the Mac".into());
+                return Err("this plan is in waves — pick the ones to start on the desktop".into());
             }
             Ok(Step::Move {
                 to: Implementing,
@@ -200,7 +200,7 @@ pub fn plan(op: DeviceOp, item: &WorkflowItem) -> Result<Step, String> {
                 return Err(format!("it cannot be closed — {}", at(status)));
             }
             if waves_hold(item) {
-                return Err("waves are still open — sign them off on the Mac first".into());
+                return Err("waves are still open — sign them off on the desktop first".into());
             }
             Ok(Step::Move {
                 to: Done,

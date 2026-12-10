@@ -138,7 +138,7 @@ pub fn session_notice(
 pub fn test_notice(host: &str) -> Notice {
     Notice {
         title: clip(&format!("clash on {host}"), TITLE_MAX),
-        body: "Notifications work. You'll hear from this Mac when a session needs you.".into(),
+        body: "Notifications work. You'll hear from clash when a session needs you.".into(),
         tag: "test".into(),
         url: "/remote/".into(),
     }

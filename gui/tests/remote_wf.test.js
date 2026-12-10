@@ -42,7 +42,7 @@ test("a pr phase is left to the Mac, with the reason said", () => {
   const i = item("changes-requested", {}, { phase: "pr" });
   const { actions, notes } = w.itemActions(i);
   assert.deepEqual(actions, []);
-  assert.match(notes[0], /launch it on the Mac/);
+  assert.match(notes[0], /launch it on the desktop/);
 });
 
 test("waves hold the approvals and say so", () => {

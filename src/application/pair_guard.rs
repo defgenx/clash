@@ -1,5 +1,5 @@
 //! Who may try a pairing code: a device that types a wrong code
-//! [`FAILS_TO_BLOCK`] times is held off for [`BLOCK_MS`], and the Mac can
+//! [`FAILS_TO_BLOCK`] times is held off for [`BLOCK_MS`], and the desktop can
 //! unlock it early or block it for good. A caller is recognised by any of
 //! three marks — its IP, the id its page keeps, the MAC this machine's ARP
 //! table gives that IP — so clearing one does not lift a block. Pure: the
@@ -34,7 +34,7 @@ pub struct Offender {
     pub last_failure_at: i64,
     /// Epoch ms; 0 = not held off.
     pub blocked_until: i64,
-    /// Blocked until the Mac lifts it.
+    /// Blocked until the desktop lifts it.
     pub banned: bool,
 }
 
@@ -99,7 +99,26 @@ pub fn clean_device_id(raw: &str) -> String {
 /// on en0 ifscope [ethernet]`. An incomplete entry is none.
 pub fn parse_arp_mac(out: &str) -> Option<String> {
     let after = out.split(" at ").nth(1)?;
-    let mac = after.split_whitespace().next()?;
+    clean_mac(after.split_whitespace().next()?)
+}
+
+/// The MAC of `ip` in Linux's `/proc/net/arp` (`IP address  HW type  Flags
+/// HW address  Mask  Device`, one row per neighbour). An incomplete row (flags
+/// `0x0`, an all-zero address) is none.
+pub fn parse_proc_arp(table: &str, ip: &str) -> Option<String> {
+    let row = table
+        .lines()
+        .skip(1)
+        .find(|l| l.split_whitespace().next() == Some(ip))?;
+    let cols: Vec<&str> = row.split_whitespace().collect();
+    if cols.get(2) == Some(&"0x0") {
+        return None;
+    }
+    clean_mac(cols.get(3)?).filter(|m| m != "00:00:00:00:00:00")
+}
+
+/// Six hex pairs, lowercased and zero-padded; anything else is none.
+fn clean_mac(mac: &str) -> Option<String> {
     let parts: Vec<&str> = mac.split(':').collect();
     let ok = parts.len() == 6
         && parts
@@ -118,12 +137,12 @@ pub fn parse_arp_mac(out: &str) -> Option<String> {
 pub fn refusal(list: &[Offender], c: &Caller, now: i64) -> Option<String> {
     let o = list.iter().find(|o| o.is(c) && o.blocking(now))?;
     Some(if o.banned {
-        "this device is blocked on the Mac — it can be unblocked in Settings → Remote access"
+        "this device is blocked on the desktop — it can be unblocked in Settings → Remote access"
             .to_string()
     } else {
         let mins = ((o.blocked_until - now) as f64 / 60_000.0).ceil().max(1.0) as i64;
         format!(
-            "too many wrong codes — try again in {mins} min, or unlock this device on the Mac (Settings → Remote access)"
+            "too many wrong codes — try again in {mins} min, or unlock this device on the desktop (Settings → Remote access)"
         )
     })
 }
@@ -181,12 +200,12 @@ pub fn record_success(list: &[Offender], c: &Caller) -> Vec<Offender> {
         .collect()
 }
 
-/// The Mac lifts a block or a ban: the record goes, count and all.
+/// The desktop lifts a block or a ban: the record goes, count and all.
 pub fn unlock(list: &[Offender], id: &str) -> Vec<Offender> {
     list.iter().filter(|o| o.id != id).cloned().collect()
 }
 
-/// The Mac blocks a caller for good.
+/// The desktop blocks a caller for good.
 pub fn ban(list: &[Offender], id: &str) -> Vec<Offender> {
     list.iter()
         .cloned()
@@ -305,7 +324,9 @@ mod tests {
         let c = caller("1.2.3.4", "dev-aaaaaaaa");
         let l = record_failure(&[], &c, "", "r1", 0).0;
         let l = ban(&l, "r1");
-        assert!(refusal(&l, &c, 0).unwrap().contains("blocked on the Mac"));
+        assert!(refusal(&l, &c, 0)
+            .unwrap()
+            .contains("blocked on the desktop"));
         assert_eq!(
             record_success(&l, &c).len(),
             1,
@@ -418,5 +439,14 @@ mod tests {
             parse_arp_mac("192.168.1.23 (192.168.1.23) -- no entry"),
             None
         );
+        let table = "IP address       HW type     Flags       HW address            Mask     Device\n\
+                     192.168.1.23     0x1         0x2         A4:83:E7:01:02:03     *        wlp2s0\n\
+                     192.168.1.30     0x1         0x0         00:00:00:00:00:00     *        wlp2s0\n";
+        assert_eq!(
+            parse_proc_arp(table, "192.168.1.23").as_deref(),
+            Some("a4:83:e7:01:02:03")
+        );
+        assert_eq!(parse_proc_arp(table, "192.168.1.30"), None);
+        assert_eq!(parse_proc_arp(table, "192.168.1.2"), None);
     }
 }

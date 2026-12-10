@@ -30,7 +30,7 @@
     } catch (_) {
       return "network";
     }
-    if (host === "localhost" || host === "::1" || /^127\./.test(host)) return "this-mac";
+    if (host === "localhost" || host === "::1" || /^127\./.test(host)) return "this-machine";
     const m = /^100\.(\d+)\./.exec(host);
     if (m && (Number(m[1]) & 0xc0) === 64) return "tailnet";
     if (/\.ts\.net$/i.test(host)) return "tailnet";
@@ -67,7 +67,7 @@
     return String(text || "").replace(/\D/g, "");
   }
 
-  /// The six digits as the Mac shows them: `424 242`.
+  /// The six digits as the desktop shows them: `424 242`.
   function showCode(code) {
     const c = pairCode(code);
     return c.length === 6 ? `${c.slice(0, 3)} ${c.slice(3)}` : c;
@@ -165,11 +165,11 @@
   }
 
   /// What the page offers for a closed clash: a start (`{ start: true }`)
-  /// when the Mac allows actions, else why not (`{ hint }`); null otherwise.
+  /// when the desktop allows actions, else why not (`{ hint }`); null otherwise.
   function startOffer(ind, allow) {
     if (!ind || ind.state !== "closed") return null;
     if (allow && allow.actions) return { start: true };
-    return { hint: "Allow actions on the Mac (Settings → Remote access) to start it from here." };
+    return { hint: "Allow actions in clash on that machine (Settings → Remote access) to start it from here." };
   }
 
   /// The notifications control for the machine this page is served from
@@ -185,10 +185,10 @@
     if (f.ios && !f.standalone) return say("install", "To get notifications, add clash to your Home Screen (Share → Add to Home Screen) and open it from there.");
     if (!f.worker || !f.push) return say("unsupported", "This browser can't show notifications from a web page.");
     if (!f.server) return say("checking", "Checking…");
-    if (!f.server.enabled) return say("off-mac", "Notifications are off on the Mac: Settings → Remote access → Send notifications.");
-    if (!f.server.key) return say("no-key", "The Mac has no notification key yet — try again in a moment.");
+    if (!f.server.enabled) return say("off-mac", "Notifications are off on that machine: Settings → Remote access → Send notifications.");
+    if (!f.server.key) return say("no-key", "That machine has no notification key yet — try again in a moment.");
     if (f.permission === "denied") return say("denied", "Notifications are blocked for this page in this device's settings.");
-    if (f.server.subscribed) return say("on", "On: this device hears from the Mac when a session needs you.", "off");
+    if (f.server.subscribed) return say("on", "On: this device hears from that machine when a session needs you.", "off");
     return say("off", "Off. Turn them on to hear when a session waits for your answer, errors or finishes.", "on");
   }
 

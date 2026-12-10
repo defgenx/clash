@@ -542,7 +542,7 @@ permission prompt.
 
 | Kind | Fires | Notes |
 |---|---|---|
-| At a time | `HH:MM`, local time, on the days ticked (all ticked = every day); the editor picks the hour and the minute (in fives) from a grid, and the days as Weekdays / Every day / Weekend or one by one | A time that passed more than 30 minutes ago (clash wasn't running, the Mac slept) is recorded as **missed**, not delivered: a 09:00 brief at 15:00 is noise. |
+| At a time | `HH:MM`, local time, on the days ticked (all ticked = every day); the editor picks the hour and the minute (in fives) from a grid, and the days as Weekdays / Every day / Weekend or one by one | A time that passed more than 30 minutes ago (clash wasn't running, the computer slept) is recorded as **missed**, not delivered: a 09:00 brief at 15:00 is noise. |
 | Every… | every N minutes (5–1440), counted from the last call in real time (a clock change does not stretch or shrink it) | Catches up once, never in a burst. |
 | When clash sees… | one of the signals below, on any project, one workflow project or one workflow item | The event's facts are appended to the wake's prompt. |
 | When a session… | another session finishes a turn, has a tool fail, asks for permission, ends or starts, optionally under a folder | See [Hook wakes](#hook-wakes). Claude Code sessions only. |
@@ -1498,7 +1498,7 @@ the wake itself did not fire.
 
 | Wake | Check |
 |---|---|
-| At a time, Every… | A wake just added, switched back on or rescheduled counts from that moment. A time that passed more than 30 minutes ago (clash closed, the Mac asleep) is recorded as `missed`, not delivered late |
+| At a time, Every… | A wake just added, switched back on or rescheduled counts from that moment. A time that passed more than 30 minutes ago (clash closed, the computer asleep) is recorded as `missed`, not delivered late |
 | When clash sees… | The first time clash sees an item or a session is a baseline. Workflow signals exist only while the desktop app drives keepers. `ci-failing` and `new-threads` follow the PR poll |
 | When a session… | Claude Code sessions only, never a keeper's own. At most once per session every 5 minutes; an event older than 10 minutes is ignored |
 | GitHub, notifications, tracker | The first poll is a baseline. Each wake is polled at its own **looks every** (5 minutes unless changed). `gh` must be signed in, the tracker's credentials set (Settings → Connections, or `clash connections --test`). A `/keeper` comment from someone not in **from** is recorded as skipped; a notification whose reason or repository the wake does not list is ignored |

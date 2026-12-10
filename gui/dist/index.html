@@ -308,7 +308,7 @@
             <div class="settings-set">
               <div class="settings-group">Text</div>
               <div class="settings-card">
-                <label class="setting-row" data-key="terminal.font_family"><span class="setting-label">Font family</span><span class="setting-hint">Choose from the fonts installed on this Mac, or type a CSS font stack.</span>
+                <label class="setting-row" data-key="terminal.font_family"><span class="setting-label">Font family</span><span class="setting-hint">Choose from the fonts installed on this computer, or type a CSS font stack.</span>
                   <span class="input-with-btn">
                     <input id="set-fontfamily" type="text" placeholder="SF Mono, Menlo, monospace" autocomplete="off" spellcheck="false" readonly />
                     <button id="set-fontfamily-pick" class="icon-btn" title="Choose a font" type="button"></button>
@@ -468,7 +468,7 @@
           </section>
           <section class="settings-tab" data-tab="notifications" data-label="Notifications" data-group="clash" data-icon="bell" data-about="What clash tells you when something needs you, and where.">
             <div class="settings-set">
-              <div class="settings-group">On this Mac</div>
+              <div class="settings-group">On this computer</div>
               <div class="settings-card">
                 <label class="setting-check" data-key="notifications.enabled"><span class="setting-label">Desktop notifications</span><span class="setting-hint">When a session needs your attention.</span><input id="set-notify" type="checkbox" /></label>
                 <label class="setting-check" data-key="notifications.title_attention"><span class="setting-label">Count in the window title</span><span class="setting-hint">How many sessions wait on you, as “clash (2!)”.</span><input id="set-title-attention" type="checkbox" /></label>
@@ -746,7 +746,7 @@
                   <input id="set-insights-model" type="text" placeholder="Default" autocomplete="off" spellcheck="false" />
                 </label>
               </div>
-              <p class="settings-note">What is read stays on this Mac. The agent sees a digest — counts and a few short examples with keys, tokens and e-mail addresses removed — never whole conversations.</p>
+              <p class="settings-note">What is read stays on this computer. The agent sees a digest — counts and a few short examples with keys, tokens and e-mail addresses removed — never whole conversations.</p>
             </div>
           </section>
           <section class="settings-tab" data-tab="decisions" data-label="Decisions" data-group="Automation" data-switch="set-jev-enabled" data-icon="target" data-about="Jev, TypeSafe's decision model, advises workflows. It can hold an automatic step back, never start one.">
@@ -967,13 +967,13 @@
                   <div class="conn-head"></div>
                   <div class="conn-body setting-sub">
                     <div class="conn-guide"></div>
-                    <label class="setting-check" data-key="remote.tunnel"><span class="setting-label">Reach this clash through Tailscale</span><span class="setting-hint tunnel-found">clash has Tailscale serve the remote page at this Mac's tailnet address, over HTTPS.</span><input class="tunnel-on" type="checkbox" /></label>
+                    <label class="setting-check" data-key="remote.tunnel"><span class="setting-label">Reach this clash through Tailscale</span><span class="setting-hint tunnel-found">clash has Tailscale serve the remote page at this computer's tailnet address, over HTTPS.</span><input class="tunnel-on" type="checkbox" /></label>
                     <div class="setting-row inline remote-tunnel-state"><span class="setting-label">Tunnel</span><span class="setting-hint tunnel-status" role="status"></span>
                       <span class="setting-actions"><button class="act-btn tunnel-link" type="button" hidden>Open the admin page</button><button class="act-btn tunnel-retry" type="button" hidden>Retry</button></span>
                     </div>
                     <div class="conn-advanced setting-sub tunnel-fields">
                       <label class="setting-check" data-key="remote.tailscale_funnel"><span class="setting-label">Public, through Funnel</span><span class="setting-hint">Off: only devices signed in to your tailnet can open the page. On: anyone with its address can reach it (your tailnet's policy must allow Funnel).</span><input data-patch="tailscaleFunnel" type="checkbox" /></label>
-                      <label class="setting-row" data-key="remote.tailscale_path"><span class="setting-label">tailscale binary</span><span class="setting-hint">Empty: the first tailscale on PATH, then the Mac app's own.</span>
+                      <label class="setting-row" data-key="remote.tailscale_path"><span class="setting-label">tailscale binary</span><span class="setting-hint">Empty: the first tailscale on PATH, then, on macOS, the Tailscale app's own.</span>
                         <span class="input-with-btn">
                           <input id="set-remote-tailscale-path" data-patch="tailscalePath" type="text" placeholder="found on PATH" autocomplete="off" spellcheck="false" />
                           <button id="set-remote-tailscale-path-browse" class="icon-btn" title="Choose the tailscale program" type="button"></button>
@@ -1112,7 +1112,7 @@
                 <label class="setting-check" data-key="remote.control"><span class="setting-label">Let paired devices type into sessions</span><span class="setting-hint">Any text and key, as at this keyboard.</span><input id="set-remote-control" type="checkbox" /></label>
                 <label class="setting-check" data-key="remote.push"><span class="setting-label">Send notifications to paired devices</span><span class="setting-hint">Only to those that turned them on, while this window is not in front: a session waiting for your answer, an error, a turn of yours that ended. The page must be opened over https.</span><input id="set-remote-push" type="checkbox" /></label>
                 <label class="setting-check" data-key="remote.helper"><span class="setting-label">Answer while clash is closed</span><span class="setting-hint" id="remote-helper-hint">A small helper keeps the page up when clash is not running: paired devices see that it is closed and, with actions allowed, can start it.</span><input id="set-remote-helper" type="checkbox" /></label>
-                <label class="setting-row" data-key="remote.bind"><span class="setting-label">Listen on</span><span class="setting-hint">127.0.0.1 is this Mac only. Pick an address to reach it from your phone.</span>
+                <label class="setting-row" data-key="remote.bind"><span class="setting-label">Listen on</span><span class="setting-hint">127.0.0.1 is this computer only. Pick an address to reach it from your phone.</span>
                   <input id="set-remote-bind" type="text" placeholder="127.0.0.1:7878" autocomplete="off" spellcheck="false" />
                   <span id="remote-choices" class="remote-choices"></span>
                 </label>

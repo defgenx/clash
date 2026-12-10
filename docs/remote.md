@@ -16,14 +16,14 @@ The phone page is the desktop GUI laid out for a phone, not a page of its own:
   Decisions cards. The status vocabulary and relative times
   (`status-info.js`), the backdrop (`backdrop.js`), the decision model (`wf-decisions.js`) and the PR model
   (`wf-prs.js`) are the desktop's modules, served as-is.
-- **Your Mac's theme, always.** Whenever the desktop applies a theme or
+- **The desktop's theme, always.** Whenever the desktop applies a theme or
   changes the terminal font, it pushes its look (`set_remote_appearance`: the
   theme's CSS custom properties exactly as `applyTheme` set them, light or
   dark, the xterm palette and font). The page reads it from `/api/appearance`
   on every poll and repaints. It never follows the phone's own light/dark
   setting. A test fails if the page's CSS carries a colour of its own. In an
-  animated theme with the Mac's *Living backdrop* on (`backdropLive` in the
-  look), the backdrop follows that Mac's sessions as its window does
+  animated theme with the desktop's *Living backdrop* on (`backdropLive` in the
+  look), the backdrop follows that machine's sessions as its window does
   (`backdrop.js`, [gui.md → Living backdrop](gui.md#living-backdrop)).
 - **Laid out as a phone app.** A tab bar at the bottom — **Inbox**,
   **Sessions**, **Workflows**, **New** — each with its badge (the inbox
@@ -90,7 +90,7 @@ Each instance shows as:
 
 **Pairing is a screen of its own**, shown only while there is nothing to talk
 to: no machine yet, or the selected machine refuses this device (it was
-unlinked there). Six code boxes take the code the Mac shows and pair as soon
+unlinked there). Six code boxes take the code the desktop shows and pair as soon
 as the sixth digit is typed; a wrong code shakes the boxes. Once paired the
 page never shows a pairing form: the drawer says *This device is paired*, and
 *＋ Pair another machine* opens the same screen with an address field.
@@ -138,7 +138,7 @@ what it shows changed, so a search field keeps its focus.
 The lists are **streamed, not polled**: each `GET /api/state` names the
 state the page already shows (`?after=<hash>`) and the machine answers as
 soon as it differs (checked every 300 ms, held up to 12 s), so a status
-flips on the phone when it flips on the Mac. The machine keeps its own lists
+flips on the phone when it flips on the desktop. The machine keeps its own lists
 fresh while a device is listening: a heartbeat re-runs the desktop's session
 and workflow refresh while a paired device called in the last 45 s, so the
 phone is right even with the desktop window in the background. An older clash
@@ -179,7 +179,7 @@ the inbox or the Sessions tab:
 - **Its screen, live**, on the Terminal side of the switch: drawn by the desktop's terminal (xterm) with your
   terminal palette and font, filling the pane with its latest line at the
   bottom — it stays there when the dock grows or the keyboard opens. Each
-  request names the screen the phone already shows and the Mac answers as
+  request names the screen the phone already shows and the machine answers as
   soon as it changes (checked every 60 ms, held up to 12 s), so output
   appears as it comes. **Sized to be read**: the session is laid out for the
   device ([Fit to the phone](#fit-to-the-phone)) and the text is fitted to
@@ -332,10 +332,10 @@ With actions on, the phone can, depending on the stage:
 | **Run checks** | plan review (plan review, plan explanation); a diff stage (code review, plan vs changes, change explanation); never while a check run is in flight |
 | **End the round** | while a review round runs |
 
-Each takes a second tap. Some things are left to the Mac: anything that
+Each takes a second tap. Some things are left to the desktop: anything that
 posts to a forge (opening, readying or commenting on a PR, verdicts),
 picking or signing off waves, a round that opens a PR, moving an item back,
-abandoning or deleting one. When a stage leaves something to the Mac, the
+abandoning or deleting one. When a stage leaves something to the desktop, the
 page says why.
 
 The **Keepers** tab lists the desktop's keepers as its tiles — state, next
@@ -347,7 +347,7 @@ or paused or held from there (`docs/keepers.md` → *On the phone*).
 
 Each keeper tile shows its last run's one line and, when results of its runs are waiting for you, an **n need you** badge. The keeper's sheet lists **What it did**: one card per thing the run acted on, with its outcome (done, needs you, failed, in progress), the reason, the PR as a link that opens outside the page (https only), and the session started for it, which opens on the phone. The calls list has an **All / Needs you** filter. A keeper with results waiting for you also has a row in the Inbox, which opens the keeper on that filter. The phone reads all of this from `GET /api/keepers` (`outcomes`) through the desktop's own model (`gui/dist/keepers.js`); it adds no action.
 
-The Mac decides, not the page. Every action is one `op` checked against the
+The desktop decides, not the page. Every action is one `op` checked against the
 item as the GUI last listed it (`application::remote_workflow::plan`), and a
 refusal comes back with its reason, which the phone shows as is. The work
 then runs through the same commands as the desktop's buttons.
@@ -374,8 +374,8 @@ on the phone (tap the machine's name) and tap **🔔 Notifications → Turn on**
   Android browsers and desktop browsers subscribe from a tab.
 - **Which machine**: a subscription belongs to the address the page is
   opened at, so a page notifies only for the clash that serves it. A phone
-  watching two Macs turns notifications on in each Mac's own page.
-- **What leaves the Mac**: the notification (session name, what happened,
+  watching two machines turns notifications on in each machine's own page.
+- **What leaves the machine**: the notification (session name, what happened,
   the page path to open) goes from clash to the phone's push service —
   Apple's, Google's, Mozilla's or Microsoft's, whichever the browser uses —
   encrypted for that phone alone (RFC 8291): the push service sees who it
@@ -392,7 +392,7 @@ a new key, and every device then turns notifications on again.
 
 ## When clash is closed
 
-A paired phone that finds no answer cannot tell a closed clash from a Mac
+A paired phone that finds no answer cannot tell a closed clash from a computer
 that is asleep or off the network. Turn on **Answer while clash is closed**
 in Settings → Remote access (`remote.helper`, off by default, macOS only) and
 a small helper takes the page over whenever clash is not running: the phone
@@ -445,16 +445,16 @@ off, not paired, session gone).
 1. On the machine whose clash you want to see: **Settings → Remote access**, tick
    **Serve the remote page**.
 2. Choose the address it listens on (`remote.bind`). Settings lists the ones
-   this Mac has, one click each:
-   - **This Mac only** (`127.0.0.1:7878`, the default). Another clash on the
+   this computer has, one click each:
+   - **This computer only** (`127.0.0.1:7878`, the default). Another clash on the
      same machine can pair with it; your phone cannot reach it.
    - **Tailscale** (`100.x.y.z:7878`): every device on your tailnet, including
      your phone with the Tailscale app connected, over plain HTTP. It is
      offered only while Tailscale is up. For HTTPS (phone notifications need
      it) use *Reach this clash through Tailscale* instead
      ([Tailscale](#tailscale)); while it is on, the page listens on this
-     Mac's loopback whichever address is picked here.
-   - **Local network** (the Wi-Fi address on `en0`, e.g. `10.0.0.12:7878`):
+     computer's loopback whichever address is picked here.
+   - **Local network** (a wired or Wi-Fi address — `en0` on macOS, `eth0`/`wlp2s0` on Linux — e.g. `10.0.0.12:7878`):
      your phone on the same Wi-Fi. Anyone else on that network can try the
      token too, and traffic is not encrypted (see below). Office and guest
      networks often block one device from reaching another, and then the page
@@ -466,10 +466,10 @@ off, not paired, session gone).
    minutes, with the address devices reach this clash at (and a QR code of
    it). That address follows the connection that runs
    (`remote::device_address`): with a tunnel chosen, the tunnel's own address
-   once it is up — never the Public address or this Mac's, which belong to
+   once it is up — never the Public address or this computer's, which belong to
    other routes; with none, the Public address when set, else the address
    the page listens on. Until a device can reach it (a tunnel still
-   starting, a page on this Mac only), *Pair* is off and Settings says why;
+   starting, a page on this computer only), *Pair* is off and Settings says why;
    an address that moves while the code shows (the tunnel comes up) moves
    the panel's address and QR code with it. On the device:
    - **a phone**: open the address (scan the QR code with the Camera app, or
@@ -484,7 +484,7 @@ off, not paired, session gone).
 
 **Paired devices** lists every device — at most **Devices at most** of them
 (`remote.max_devices`, 5 by default, up to 50). A full list refuses a new
-pairing, on the Mac and at `/api/pair` (409, before the code is tried, so it
+pairing, on the desktop and at `/api/pair` (409, before the code is tried, so it
 costs the window no attempt), until one is unlinked or the limit raised;
 lowering the limit unlinks nobody. Each row shows its name, what it is (*iPhone ·
 Safari*, *clash*), when it was paired and last seen. **Rename** it, or
@@ -537,7 +537,7 @@ relays the traffic, screens and keys included, decrypted at its edge. Prefer
 Tailscale; keep `remote.control` off over a public tunnel unless you need it.
 
 A device keeps the address it paired with: pair over the public address to
-use it from anywhere (the same Mac can be paired twice, once per address).
+use it from anywhere (the same machine can be paired twice, once per address).
 
 #### Tailscale
 
@@ -551,10 +551,10 @@ still serves the page (a dropped tailnet reads as *reconnecting*, and the
 page is served again when it is back), and turns it off when the tunnel
 stops — only while it is still clash's page that is served.
 
-- **The page listens on this Mac's loopback.** Tailscale forwards to the
+- **The page listens on this computer's loopback.** Tailscale forwards to the
   page there, so while the Tailscale (or SSH) tunnel is on, the server
   listens on `127.0.0.1:<port>` whatever `remote.bind` names, and Settings'
-  status line says so (`tunnel::server_addr`): the Mac app's network
+  status line says so (`tunnel::server_addr`): the macOS Tailscale app's network
   extension never answers a proxy to the machine's own tailnet address — the
   HTTPS address took the connection and then hung, pairing included — and a
   tunnelled request must arrive from loopback for the pairing guard to tell
@@ -570,7 +570,7 @@ stops — only while it is still clash's page that is served.
   printed.
 - **Nothing of yours is replaced.** Another page already served at the
   machine's HTTPS address refuses the start, naming it.
-- **The binary.** `tailscale` on `PATH`, else the Mac app's own CLI
+- **The binary.** `tailscale` on `PATH`, else, on macOS, the Tailscale app's own CLI
   (`/Applications/Tailscale.app/Contents/MacOS/Tailscale`); `remote.tailscale_path`
   names another.
 
@@ -680,7 +680,7 @@ While the remote page is on, clash runs
 `ssh -N -R 127.0.0.1:<remote port>:127.0.0.1:<bind port> <server>`: the
 server's loopback port (`remote.ssh_remote_port`, 7878) leads back to this
 clash, and a reverse proxy on the server serves the domain over HTTPS to that
-port. While it is on, the page listens on this Mac's loopback whatever
+port. While it is on, the page listens on this computer's loopback whatever
 `remote.bind` names ([Tailscale](#tailscale) says why). The tunnel follows the remote server like ngrok's does (starts with it,
 moves with the bind, stops with it or with clash). A dropped connection is
 retried by itself, waiting 2, 4, 8… up to 60 seconds; a failure a retry
@@ -816,14 +816,14 @@ its address in **Public address**.
   again). Nothing secret is ever put in a URL, a QR code or the clipboard.
 - **Three wrong codes block a device for an hour.** It is recognized by
   three marks, any one of which matches: its address, the random id the
-  page keeps for itself, and on this Mac's own network its MAC address
-  (read from `arp`). Behind ngrok, the address is the last
+  page keeps for itself, and on this computer's own network its MAC address
+  (read from `arp`, or `/proc/net/arp` on Linux). Behind ngrok, the address is the last
   `X-Forwarded-For` entry, which ngrok appends. The header is trusted only
-  from a connection made by this Mac itself (loopback, or its own address).
+  from a connection made by this computer itself (loopback, or its own address).
   A code sent while no window is open counts as a wrong one, so a device
   polling for the next window is blocked before it opens and cannot spend
   its tries. A blocked device is refused before its code is tried, so it
-  costs the window nothing, and the Mac shows a notification. **Settings → Remote access → Wrong pairing codes** lists these
+  costs the window nothing, and the desktop shows a notification. **Settings → Remote access → Wrong pairing codes** lists these
   devices: **Unlock** lifts a block, **Block for good** keeps one out
   until it is unlocked. The list is kept in `~/.claude/clash/remote-blocks.json`
   (0600; at most 200 entries, and a block is never dropped to make room).
@@ -1039,7 +1039,7 @@ the GUI's own refresh.
 ## Not yet
 
 - **Waves and PRs from the phone**: picking and signing off waves, opening
-  and readying PRs, posting verdicts. They stay on the Mac.
+  and readying PRs, posting verdicts. They stay on the desktop.
 - **The closed-clash helper on Linux** (a systemd user unit); it is macOS only.
 - **A native iOS app.** Notifications come through the Home Screen web app
   (*Notifications*).

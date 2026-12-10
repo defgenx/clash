@@ -21,8 +21,8 @@ const status = (extra = {}) => ({
 });
 
 test("an address says who can reach it", () => {
-  assert.equal(m.reachOf("http://127.0.0.1:7878/remote/"), "this-mac");
-  assert.equal(m.reachOf("http://[::1]:9/remote/"), "this-mac");
+  assert.equal(m.reachOf("http://127.0.0.1:7878/remote/"), "this-machine");
+  assert.equal(m.reachOf("http://[::1]:9/remote/"), "this-machine");
   assert.equal(m.reachOf("http://100.70.1.2:7878/remote/"), "tailnet");
   assert.equal(m.reachOf("http://mac.tail1234.ts.net:7878/"), "tailnet");
   assert.equal(m.reachOf("http://100.200.1.2:7878/"), "network", "outside 100.64/10");

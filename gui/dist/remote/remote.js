@@ -1,5 +1,5 @@
 // The phone remote page (docs/remote.md): the desktop's inbox, sessions and
-// workflow decisions as a phone app, painted with the Mac's own look.
+// workflow decisions as a phone app, painted with the desktop's own look.
 // Decisions live in remote-model.js, attention.js (the inbox),
 // status-info.js and wf-decisions.js — the same modules the desktop runs.
 (function () {
@@ -14,7 +14,7 @@
     }
   })();
 
-  /// This page's own random id, sent with a pairing code so the Mac can hold
+  /// This page's own random id, sent with a pairing code so the desktop can hold
   /// off a device that guesses (`pair_guard`). Not a secret, not a token.
   function deviceId() {
     const key = "clash-remote-device";
@@ -36,7 +36,7 @@
   let data = null; // { url, sessions, workflows, workspaces, allow, at } of the selected machine
   let lookKey = ""; // the last look applied, as JSON
   let termLook = null; // the desktop terminal's palette and font
-  let backdropLive = false; // the Mac's animated theme follows its agents
+  let backdropLive = false; // the desktop's animated theme follows its agents
   const backdrop = Backdrop.create(document);
   // inbox | sessions | workflows | new | pairing | { kind: "session", id } | { kind: "item", key }
   let view = { kind: "inbox" };
@@ -252,7 +252,7 @@
 
   /// The selected machine's lists, live: each request names the state shown
   /// and the machine answers as soon as it changes, so a status flips on the
-  /// phone when it flips on the Mac. One loop; `watchState()` restarts it.
+  /// phone when it flips on the desktop. One loop; `watchState()` restarts it.
   let stateSeq = 0;
   function watchState() {
     stateSeq += 1;
@@ -298,7 +298,7 @@
     renderView(false);
   }
 
-  // ── The Mac's look ──────────────────────────────────────────────────
+  // ── The desktop's look ──────────────────────────────────────────────
 
   /// Paint the page with the selected machine's theme, exactly as its window
   /// shows it: the same custom properties on the same stylesheet.
@@ -468,7 +468,7 @@
     syncBackdrop();
   }
 
-  /// The backdrop's tempo from the selected Mac's sessions, as its window shows it.
+  /// The backdrop's tempo from the selected machine's sessions, as its window shows it.
   function syncBackdrop() {
     const live = backdropLive && data && data.url === selected;
     backdrop.update(live ? Backdrop.backdropMood(data.sessions) : null);
@@ -530,7 +530,7 @@
 
   // ── Notifications (Web Push, docs/remote.md → Notifications) ──────────
   // Only the machine serving this page can notify it: a subscription is
-  // bound to one origin's service worker and one Mac's key.
+  // bound to one origin's service worker and one machine's key.
 
   let pushInfo = null; // the page's own machine's GET /api/push
   let pushBusy = false;
@@ -1599,7 +1599,7 @@
     if (!v || !v.ansi || !window.Terminal) return;
     const { cols, rows: rowsN } = termSize(v);
     if (!term) {
-      // Before the Mac's palette arrives, the page's own colours — never
+      // Before the desktop's palette arrives, the page's own colours — never
       // xterm's black, which would frame the screen in another colour.
       const css = (k) => getComputedStyle(document.documentElement).getPropertyValue(k).trim();
       const theme = (termLook && termLook.theme) || { background: css("--bg"), foreground: css("--fg"), cursor: css("--accent") };
@@ -1609,7 +1609,7 @@
         disableStdin: true,
         cursorBlink: false,
         scrollback: 0,
-        // The Mac's font first; a phone may not have it under that name.
+        // The desktop's font first; a phone may not have it under that name.
         fontFamily: `${(termLook && termLook.fontFamily) || "SF Mono"}, Menlo, "SF Mono", ui-monospace, monospace`,
         fontSize: (termLook && termLook.fontSize) || 13,
         fontWeight: (termLook && termLook.fontWeight) || "normal",
@@ -2563,7 +2563,7 @@
       for (const a of actions) grid.append(actionButton(item, a));
       if (actions.length) card.append(grid);
       for (const n of notes) card.append(el("p", "hint r-card-note", n));
-      if (!actionsOn()) card.append(el("p", "hint r-card-note", "Actions are off on this Mac — turn on Settings › Remote access › Allow actions."));
+      if (!actionsOn()) card.append(el("p", "hint r-card-note", "Actions are off on that machine — turn on Settings › Remote access › Allow actions."));
       else if (!actions.length && !notes.length) card.append(el("p", "hint r-card-note", "Nothing to do here right now."));
       root.append(card);
     }
@@ -2778,7 +2778,7 @@
     }
   }
 
-  /// Markdown from the Mac, sanitized: no scripts, styles, forms or media,
+  /// Markdown from the desktop, sanitized: no scripts, styles, forms or media,
   /// and a link leaves only as an https tab of its own.
   function renderMd(target, text) {
     let html;
@@ -3399,7 +3399,7 @@
     renderView(false, true);
   }
 
-  // ── Pairing like a TV: the Mac shows a code, this device types it ──────
+  // ── Pairing like a TV: the desktop shows a code, this device types it ──────
 
   function renderPairing(host) {
     shell(host, (root) => {
@@ -3409,7 +3409,7 @@
       const unlinked = current() && !pairedHere();
       page.append(
         logo,
-        el("h2", null, unlinked ? "Pair this device again" : pairingAnother ? "Pair another machine" : "Pair with your Mac"),
+        el("h2", null, unlinked ? "Pair this device again" : pairingAnother ? "Pair another machine" : "Pair with your computer"),
         el(
           "p",
           null,
@@ -3420,7 +3420,7 @@
       );
       const steps = el("ol", "r-pair-steps");
       for (const [n, t] of [
-        ["1", "On the Mac, open Settings › Remote access › Pair a new device."],
+        ["1", "In clash on your computer, open Settings › Remote access › Pair a new device."],
         ["2", "Type the 6-digit code it shows. It works once, for 2 minutes."],
       ]) {
         const li = el("li");
