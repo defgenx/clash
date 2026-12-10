@@ -40,7 +40,7 @@ impl Provider for OwnServer {
             .ok_or_else(|| refuse("error", Some("name your domain (clash.example.com)".into())))?;
         let port = core::ssh_remote_port(cfg.ssh_remote_port.into())
             .map_err(|e| refuse("error", Some(e)))?;
-        let upstream = core::ssh_upstream(&listening).map_err(|e| refuse("error", Some(e)))?;
+        let upstream = core::loopback_upstream(&listening).map_err(|e| refuse("error", Some(e)))?;
         let bin = ssh::find(&cfg.ssh_path).ok_or_else(|| refuse("missing", None))?;
         let creds = ssh_credentials(&host);
         let args = core::ssh_args(&host, port, &upstream, creds.login());

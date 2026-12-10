@@ -259,11 +259,13 @@ pub fn ssh_remote_port(port: u32) -> Result<u16, String> {
     }
 }
 
-/// The server's loopback forwards only to this machine's loopback: the
-/// remote server must be reachable there (a loopback or unspecified bind), so
-/// every tunnelled request arrives from 127.0.0.1 and `pair_guard::caller_ip`
-/// reads the proxy's `X-Forwarded-For`.
-pub fn ssh_upstream(listening: &SocketAddr) -> Result<String, String> {
+/// Where a tunnel that runs on this Mac forwards to: its loopback, so the
+/// remote server must be reachable there (a loopback or unspecified bind).
+/// Every tunnelled request then arrives from 127.0.0.1, and
+/// `pair_guard::caller_ip` reads the proxy's `X-Forwarded-For`. The SSH
+/// tunnel's server forwards only to loopback; Tailscale's Mac network
+/// extension never answers a proxy to the machine's own tailnet address.
+pub fn loopback_upstream(listening: &SocketAddr) -> Result<String, String> {
     let ip = listening.ip();
     if ip.is_loopback() || ip.is_unspecified() {
         Ok(ngrok_upstream(listening))
@@ -1615,7 +1617,7 @@ mod tests {
             ["--", "me@vps"],
             "the host comes last"
         );
-        let up = |s: &str| ssh_upstream(&s.parse().unwrap());
+        let up = |s: &str| loopback_upstream(&s.parse().unwrap());
         assert_eq!(up("127.0.0.1:7878").unwrap(), "127.0.0.1:7878");
         assert_eq!(up("0.0.0.0:7000").unwrap(), "127.0.0.1:7000");
         assert!(up("100.101.102.103:7878")

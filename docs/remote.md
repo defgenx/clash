@@ -413,8 +413,10 @@ off, not paired, session gone).
    - **This Mac only** (`127.0.0.1:7878`, the default). Another clash on the
      same machine can pair with it; your phone cannot reach it.
    - **Tailscale** (`100.x.y.z:7878`): every device on your tailnet, including
-     your phone with the Tailscale app connected. It is offered only while
-     Tailscale is up.
+     your phone with the Tailscale app connected, over plain HTTP. It is
+     offered only while Tailscale is up. For HTTPS (phone notifications need
+     it) pick **This Mac only** and *Reach this clash through Tailscale*
+     instead ([Tailscale](#tailscale)), which refuses this address.
    - **Local network** (the Wi-Fi address on `en0`, e.g. `10.0.0.12:7878`):
      your phone on the same Wi-Fi. Anyone else on that network can try the
      token too, and traffic is not encrypted (see below). Office and guest
@@ -503,6 +505,15 @@ still serves the page (a dropped tailnet reads as *reconnecting*, and the
 page is served again when it is back), and turns it off when the tunnel
 stops — only while it is still clash's page that is served.
 
+- **Listen on this Mac only.** Tailscale forwards to the page on loopback,
+  so `remote.bind` must be `127.0.0.1:<port>` (or `0.0.0.0`): with any other
+  address the tunnel refuses to start and says so
+  (`tunnel::loopback_upstream`, shared with the SSH tunnel). The Mac app's
+  network extension never answers a proxy to the machine's own tailnet
+  address — the HTTPS address took the connection and then hung — and a
+  tunnelled request must arrive from loopback for the pairing guard to read
+  who sent it. The phone reaches the page at the `ts.net` address, not at
+  `100.x.y.z:7878`.
 - **Serve is private.** Without Funnel only devices signed in to your
   tailnet open the page, so it is not confirmed as public. The phone needs
   the Tailscale app, signed in to the same account.

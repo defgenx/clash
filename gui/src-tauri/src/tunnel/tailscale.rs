@@ -28,7 +28,8 @@ impl Provider for Tailscale {
 
     fn prepare(&self, cfg: &Remote, listening: SocketAddr) -> Result<Prepared, Refusal> {
         let bin = tailscale::find(&cfg.tailscale_path).ok_or_else(|| refuse("missing", None))?;
-        let target = services::tailscale_target(&core::ngrok_upstream(&listening));
+        let upstream = core::loopback_upstream(&listening).map_err(|e| refuse("error", Some(e)))?;
+        let target = services::tailscale_target(&upstream);
         let funnel = cfg.tailscale_funnel;
         let args = services::tailscale_serve_args(funnel, &target);
         Ok(Prepared {
