@@ -222,6 +222,7 @@ html.fx-needs #fx-backdrop > .fx-glow { opacity: 0.5; animation: fx-glow 2.4s ea
 
 /* ── Sidebar ─────────────────────────────────────── */
 #sidebar {
+  container: sidebar / inline-size;
   width: 270px;
   min-width: 270px;
   background: var(--grad-chrome);
@@ -241,13 +242,22 @@ html.fx-needs #fx-backdrop > .fx-glow { opacity: 0.5; animation: fx-glow 2.4s ea
 #sidebar-header > .badge,
 #sidebar-header > .mode-switch,
 #sidebar-header > .header-tools { flex-shrink: 0; }
-#sidebar-header > .logo { min-width: 0; flex-shrink: 1; }
+/* Squeezed, the logo crops to its mark (`preserveAspectRatio` slice). */
+#sidebar-header > .logo { min-width: 24px; flex-shrink: 1; }
 #sidebar-header > .logo + .mode-switch { margin-left: 4px; }
 /* Dock's column has no room for both halves: the logo stays readable and
    the switch keeps only its TUI launcher. */
 body.layout-dock #sidebar-header > .badge,
 body.layout-dock #mode-switch > .mode-gui { display: none; }
 body.layout-dock #mode-switch { grid-template-columns: auto; }
+/* A sidebar dragged narrow drops the same half (its resizer goes down to 180px). */
+@container sidebar (max-width: 260px) {
+  #sidebar-header { padding-inline: 8px; gap: 2px; }
+  #sidebar-header > .logo + .mode-switch { margin-left: 0; }
+  #sidebar-header > .badge,
+  #mode-switch > .mode-gui { display: none; }
+  #mode-switch { grid-template-columns: auto; }
+}
 
 /* The header's tools, one group. */
 .header-tools {

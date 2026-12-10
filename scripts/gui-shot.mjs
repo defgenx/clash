@@ -41,6 +41,14 @@ const SCENES = {
   board: () => openWorkflowBoardTab(),
   keepers: () => openKeepersTab(),
   keeper: () => openKeeperTab("ci"),
+  // Both sidebars at the narrowest their resizers allow.
+  narrow: () => {
+    for (const [id, w] of [["sidebar", 180], ["sidebar-right", 220]]) {
+      const el = document.getElementById(id);
+      el.style.width = el.style.minWidth = `${w}px`;
+    }
+    fitAll();
+  },
 };
 
 function parseArgs(argv) {
@@ -156,6 +164,32 @@ async function unstyledButtons(page) {
   });
 }
 
+/// Visible elements that stick out of their sidebar with nothing between them
+/// and it to clip them — content painted over the panes.
+async function spills(page) {
+  return page.evaluate(() => {
+    const out = [];
+    for (const bar of document.querySelectorAll("#sidebar, #sidebar-right")) {
+      const edge = bar.getBoundingClientRect();
+      if (!edge.width || !bar.checkVisibility()) continue;
+      const clipped = (el) => {
+        for (let a = el.parentElement; a && a !== bar; a = a.parentElement)
+          if (getComputedStyle(a).overflowX !== "visible") return true;
+        return false;
+      };
+      for (const el of bar.querySelectorAll("*")) {
+        const r = el.getBoundingClientRect();
+        if (!r.width || !r.height || !el.checkVisibility({ visibilityProperty: true })) continue;
+        if (r.right <= edge.right + 1 && r.left >= edge.left - 1) continue;
+        if (clipped(el)) continue;
+        const where = el.id ? `#${el.id}` : `${el.tagName.toLowerCase()}.${String(el.getAttribute("class") || "").trim().split(/\s+/).join(".")}`;
+        out.push(`${where} spills out of #${bar.id} by ${Math.round(Math.max(r.right - edge.right, edge.left - r.left))}px`);
+      }
+    }
+    return out;
+  });
+}
+
 async function renderScene(browser, base, { theme, layout, scene }) {
   const booted = await bootPage(browser, base, { theme, layout });
   if (!booted.errors.length) {
@@ -217,6 +251,7 @@ async function check(browser, base, opts, catalogue) {
         const { page, errors } = await renderScene(browser, base, { theme, layout, scene });
         for (const e of errors) problems.push(`${where}: ${e}`);
         for (const b of await unstyledButtons(page)) problems.push(`${where}: unstyled button ${b}`);
+        for (const s of await spills(page)) problems.push(`${where}: ${s}`);
         // Settings is many pages behind one scene: every page gets looked at.
         if (scene === "settings")
           for (const id of await page.evaluate(() => settingsPages().map((p) => p.id))) {

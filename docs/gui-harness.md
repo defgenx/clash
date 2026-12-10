@@ -37,7 +37,7 @@ node scripts/gui-shot.mjs serve                                  # the harness o
 |---|---|---|
 | `--theme` | a `THEMES` id (`gui/dist/app/terminals.js`) or `all` | `clash-dark` |
 | `--layout` | a `SidebarLayout` id (`gui/dist/layout.js`) or `all` | `classic` |
-| `--scene` | `main`, `settings` (Appearance), `inbox`, `workflow` (an item at diff review), `board`, `keepers`, `keeper` (one keeper's page), or `all` | `main` |
+| `--scene` | `main`, `settings` (Appearance), `inbox`, `workflow` (an item at diff review), `board`, `keepers`, `keeper` (one keeper's page), `narrow` (both sidebars at their resizers' minimum), or `all` | `main` |
 | `--out` | a directory | `./gui-shots` (git-ignored) |
 
 Files are named `<theme>--<layout>--<scene>.png`, 1440×900. Each scene boots a
@@ -51,7 +51,9 @@ exits 1 on:
   one clash.log shows);
 - a visible `<button>` that looks like the browser's own: the same appearance,
   background and border as a bare button in a shadow root, which no app rule
-  reaches. On the Settings scene, every Settings page is checked.
+  reaches. On the Settings scene, every Settings page is checked;
+- an element that sticks out of a sidebar with no clipping box between them,
+  i.e. painted over the panes (the `narrow` scene is where that shows).
 
 It also lists the commands the fake answered with `null`, which is where a
 screen is emptier than it would be in clash.
