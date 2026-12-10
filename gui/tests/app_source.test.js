@@ -1572,7 +1572,7 @@ test("an animated theme moves a backdrop the stylesheet knows, and every other t
   for (const anim of Object.values(FX_MOTIONS).flat()) {
     assert.ok(css.includes(`@keyframes ${anim.split(" ")[0]} `), `${anim} has keyframes`);
   }
-  assert.match(css, /prefers-reduced-motion: reduce\) \{\s*body::before, body::after \{ animation: none; \}/);
+  assert.match(css, /prefers-reduced-motion: reduce\) \{\s*#fx-backdrop > div \{ animation: none !important; \}/);
   for (const [id, t] of Object.entries(THEMES)) {
     const vars = themeFx(t);
     if (!(t.gradient && t.gradient.fx)) {

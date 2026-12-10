@@ -64,6 +64,7 @@ const state = {
     optionMeta: true,
     bellToast: false, // surface a terminal bell as an in-app toast
     linkOpen: "ask", // ask | embedded | external — how terminal links open
+    backdropLive: true, // an animated theme's backdrop follows the agents (backdrop.js)
     browserSignins: "off", // off | auto — bring the default browser's sign-ins into clash's browser
     notifications: true,
     titleAttention: true, // "clash (2!)" window title when sessions need input
@@ -2165,6 +2166,7 @@ async function refreshSessionsOnce() {
     }
     renderTabs();
     syncInbox();
+    syncBackdrop();
     keepersTick();
     renderTeamsSidebar();
     if (state.detailsFor) renderDetails();
@@ -4289,6 +4291,19 @@ function themeFx(t) {
   };
 }
 
+/// The page's backdrop layers and their tempo (backdrop.js), made on first use.
+let themeBackdrop = null;
+
+/// Set the backdrop's tempo from the sessions: living only in an animated
+/// theme with `backdropLive` on; plain tempo otherwise.
+function syncBackdrop() {
+  if (!themeBackdrop) themeBackdrop = Backdrop.create(document);
+  const t = THEMES[state.settings.theme] || THEMES["clash-dark"];
+  const live = !!(t.gradient && t.gradient.fx) && state.settings.backdropLive !== false;
+  themeBackdrop.update(live ? Backdrop.backdropMood(state.sessions) : null);
+  themeBackdrop.refresh();
+}
+
 /// Mix `hex` toward white (amount > 0) or black (amount < 0) by that fraction.
 /// Used for the bright ANSI slots and hover tints — a straight linear mix, which
 /// is enough for palette variants and needs no colour-space machinery.
@@ -4349,6 +4364,7 @@ function applyTheme(id) {
     if (!u[key]) root.style.setProperty(`--${key}`, value);
   }
   for (const [key, value] of Object.entries({ ...themeGradients(t), ...themeFx(t) })) root.style.setProperty(`--${key}`, value);
+  syncBackdrop();
   // A few rules can't be expressed as a colour (icon filters, image blending).
   root.classList.toggle("theme-light", !t.dark);
 
@@ -4386,6 +4402,7 @@ function pushRemoteAppearance() {
     appearance: {
       theme: s.theme,
       light: root.classList.contains("theme-light"),
+      backdropLive: s.backdropLive !== false,
       vars,
       terminal: {
         theme: TERM_THEME,
@@ -27862,6 +27879,7 @@ function syncSettingsUi() {
   const s = state.settings;
   if ($("set-layout")) $("set-layout").value = SidebarLayout.layoutOf(s.layout).id;
   if ($("set-rail-stack")) $("set-rail-stack").checked = !!s.railStack;
+  if ($("set-backdrop-live")) $("set-backdrop-live").checked = s.backdropLive !== false;
   syncRailStackRow();
   if ($("set-wf-item-view")) $("set-wf-item-view").value = WfOutline.itemViewOf(s.workflowView).id;
   syncLayoutNote();
@@ -28491,6 +28509,13 @@ bindChoiceSetting("set-theme", "theme", {
     for (const entry of state.open.values()) {
       if (entry.term) entry.term.clearTextureAtlas?.();
     }
+  },
+});
+// Living backdrop: the tempo follows the sessions, and the phone follows suit.
+bindChoiceSetting("set-backdrop-live", "backdropLive", {
+  onChange: () => {
+    syncBackdrop();
+    pushRemoteAppearance();
   },
 });
 // Workflow item view: every open item tab is rebuilt in the chosen view.

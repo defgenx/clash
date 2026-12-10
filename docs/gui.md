@@ -1385,7 +1385,29 @@ compositor's work, no repaint) and stand still under the system's *Reduce
 motion*. A theme opts in with `gradient.fx: { motion, back, front }`: `motion`
 names an entry of `FX_MOTIONS`, `back` and `front` are the two layers'
 backgrounds, each under 200 characters so the phone page gets them too
-(`themeFx`; the rule and its keyframes are at the top of `style.css`).
+(`themeFx`; the rule and its keyframes are at the top of `style.css`; the
+layers themselves are made by `gui/dist/backdrop.js`).
+
+#### Living backdrop
+
+With **Living backdrop** on (Settings → Appearance, `appearance.backdrop_live`,
+on by default), an animated theme's backdrop shows what your agents are doing,
+so you can tell from the corner of your eye:
+
+| What the sessions are doing | The backdrop |
+|---|---|
+| Nothing at work (stashed, done, at their prompt) | drifts at a third of its speed |
+| One session thinking, running or starting | its normal speed |
+| More of them | a little faster for each one, up to about twice the speed |
+| A session waiting for your approval of a tool call | the window's edges glow in the theme's *prompting* colour, pulsing |
+
+A session at its prompt whose background shells, tasks or teammates still run
+counts as at work. A change of speed eases in over a second or two, and the
+layers never jump. Under *Reduce motion* nothing moves and the glow holds
+still. The phone page follows the same rule with its Mac's sessions while that
+Mac has the setting on. The rule is the pure `backdropMood` in
+`gui/dist/backdrop.js`, shared by both pages; the tempo is the layers' Web
+Animations `playbackRate`, so it changes without restarting them.
 
 The **font picker** lists the installed families, each previewed in its own
 face and tagged *mono* or *proportional*. *Monospace only* is on by default, and

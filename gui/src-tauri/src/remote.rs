@@ -475,6 +475,7 @@ const ATTENTION_JS: &str = include_str!("../../dist/attention.js");
 // the phone page is the desktop's look laid out for a phone, never a copy.
 const STYLE_CSS: &str = include_str!("../../dist/style.css");
 const STATUS_JS: &str = include_str!("../../dist/status-info.js");
+const BACKDROP_JS: &str = include_str!("../../dist/backdrop.js");
 const DECISIONS_JS: &str = include_str!("../../dist/wf-decisions.js");
 const PIPELINE_JS: &str = include_str!("../../dist/wf-pipeline.js");
 const PRS_JS: &str = include_str!("../../dist/wf-prs.js");
@@ -1124,6 +1125,10 @@ fn router(source: Source) -> Router {
         .route(
             "/remote/status-info.js",
             get(|| async { page(STATUS_JS, JS) }),
+        )
+        .route(
+            "/remote/backdrop.js",
+            get(|| async { page(BACKDROP_JS, JS) }),
         )
         .route(
             "/remote/wf-decisions.js",

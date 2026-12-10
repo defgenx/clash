@@ -36,6 +36,8 @@
   let data = null; // { url, sessions, workflows, workspaces, allow, at } of the selected machine
   let lookKey = ""; // the last look applied, as JSON
   let termLook = null; // the desktop terminal's palette and font
+  let backdropLive = false; // the Mac's animated theme follows its agents
+  const backdrop = Backdrop.create(document);
   // inbox | sessions | workflows | new | pairing | { kind: "session", id } | { kind: "item", key }
   let view = { kind: "inbox" };
   let tab = "inbox"; // the tab a session or item was opened from: Back returns there
@@ -213,6 +215,9 @@
     const bar = getComputedStyle(root).getPropertyValue("--bg-sidebar").trim();
     if (bar) $("theme-color").setAttribute("content", bar);
     termLook = (look && look.terminal) || null;
+    const fx = look && look.vars && look.vars["--fx-back"];
+    backdropLive = !!(look && look.backdropLive) && !!fx && fx !== "none";
+    syncBackdrop();
     if (term) {
       dropTerminal();
       if (view.kind === "session") renderSession();
@@ -357,6 +362,14 @@
     renderDrawer();
     renderChrome();
     renderView(false);
+    syncBackdrop();
+  }
+
+  /// The backdrop's tempo from the selected Mac's sessions, as its window shows it.
+  function syncBackdrop() {
+    const live = backdropLive && data && data.url === selected;
+    backdrop.update(live ? Backdrop.backdropMood(data.sessions) : null);
+    backdrop.refresh();
   }
 
   function rows() {

@@ -102,23 +102,36 @@ html, body, #app {
 
 #app { display: flex; }
 
-/* An animated theme's backdrop (themeFx in app.js): two soft layers behind the
-   translucent chrome, moved by transform only. Every other theme sets `none`.
-   Drawn small and scaled up, so the square covers the window at any angle
-   without a window-sized texture. */
-body::before, body::after {
-  content: "";
+/* An animated theme's backdrop (themeFx in app.js, layers made by backdrop.js):
+   two soft layers behind the translucent chrome, moved by transform only, and
+   a glow at the edges while a session waits for your approval. Every other
+   theme sets `none`. Drawn small and scaled up, so the square covers the
+   window at any angle without a window-sized texture. */
+#fx-backdrop {
   position: fixed;
+  inset: 0;
   z-index: -1;
+  overflow: hidden;
+  pointer-events: none;
+}
+#fx-backdrop > .fx-back, #fx-backdrop > .fx-front {
+  position: absolute;
   left: calc(50% - 38vmax);
   top: calc(50% - 38vmax);
   width: 76vmax;
   height: 76vmax;
   scale: 2;
-  pointer-events: none;
 }
-body::before { background: var(--fx-back, none); animation: var(--fx-motion-a, none); }
-body::after { background: var(--fx-front, none); animation: var(--fx-motion-b, none); }
+#fx-backdrop > .fx-back { background: var(--fx-back, none); animation: var(--fx-motion-a, none); }
+#fx-backdrop > .fx-front { background: var(--fx-front, none); animation: var(--fx-motion-b, none); }
+#fx-backdrop > .fx-glow {
+  position: absolute;
+  inset: 0;
+  background: radial-gradient(ellipse at center, transparent 40%, color-mix(in srgb, var(--st-prompting) 70%, transparent) 100%);
+  opacity: 0;
+  transition: opacity 1.2s ease;
+}
+html.fx-needs #fx-backdrop > .fx-glow { opacity: 0.5; animation: fx-glow 2.4s ease-in-out infinite alternate; }
 @keyframes fx-float {
   from { transform: translate(-12%, 9%) rotate(-18deg) scale(0.9); }
   to { transform: translate(12%, -10%) rotate(22deg) scale(1.12); }
@@ -132,8 +145,9 @@ body::after { background: var(--fx-front, none); animation: var(--fx-motion-b, n
   to { transform: translate(4%, -4%) scale(1.3); }
 }
 @keyframes fx-spin { to { transform: rotate(360deg); } }
+@keyframes fx-glow { from { opacity: 0.25; } to { opacity: 0.8; } }
 @media (prefers-reduced-motion: reduce) {
-  body::before, body::after { animation: none; }
+  #fx-backdrop > div { animation: none !important; }
 }
 .hidden { display: none !important; }
 .spacer { flex: 1; }

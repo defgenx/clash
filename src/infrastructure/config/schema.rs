@@ -1045,6 +1045,16 @@ pub const PROPS: &[Prop] = &[
     .gui("theme")
     .local(),
     Prop::new(
+        "appearance.backdrop_live",
+        Kind::Bool,
+        Val::Bool(true),
+        "In an animated theme, the backdrop follows the agents: it drifts slowly while \
+         nothing runs, speeds up as sessions work, and glows at the edges while one waits \
+         for your approval.",
+    )
+    .gui("backdropLive")
+    .local(),
+    Prop::new(
         "appearance.layout",
         Kind::Enum(&["classic", "rail", "tabbed", "dock", "split", "topbar"]),
         Val::Str("classic"),
@@ -1727,7 +1737,13 @@ mod tests {
         // GUI-local keys added after the migration — never in the legacy blob,
         // listed so the "nothing else claims a GUI key" check below stays a
         // deliberate decision.
-        const ADDED_LOCAL: &[&str] = &["layout", "railStack", "workflowView", "browserSignins"];
+        const ADDED_LOCAL: &[&str] = &[
+            "layout",
+            "railStack",
+            "workflowView",
+            "browserSignins",
+            "backdropLive",
+        ];
         for key in ADDED_LOCAL {
             let p = prop_by_gui_key(key).unwrap_or_else(|| panic!("{} has no schema entry", key));
             assert_eq!(p.scope, Scope::GuiLocal, "{} should be GUI-local", key);

@@ -14,14 +14,17 @@ The phone page is the desktop GUI laid out for a phone, not a page of its own:
   and builds the desktop's own markup: the sidebar's session rows and status
   sections, the WORKFLOWS rows, the inbox tab, the Machines cards and the
   Decisions cards. The status vocabulary and relative times
-  (`status-info.js`), the decision model (`wf-decisions.js`) and the PR model
+  (`status-info.js`), the backdrop (`backdrop.js`), the decision model (`wf-decisions.js`) and the PR model
   (`wf-prs.js`) are the desktop's modules, served as-is.
 - **Your Mac's theme, always.** Whenever the desktop applies a theme or
   changes the terminal font, it pushes its look (`set_remote_appearance`: the
   theme's CSS custom properties exactly as `applyTheme` set them, light or
   dark, the xterm palette and font). The page reads it from `/api/appearance`
   on every poll and repaints. It never follows the phone's own light/dark
-  setting. A test fails if the page's CSS carries a colour of its own.
+  setting. A test fails if the page's CSS carries a colour of its own. In an
+  animated theme with the Mac's *Living backdrop* on (`backdropLive` in the
+  look), the backdrop follows that Mac's sessions as its window does
+  (`backdrop.js`, [gui.md → Living backdrop](gui.md#living-backdrop)).
 - **Laid out as a phone app.** A tab bar at the bottom — **Inbox**,
   **Sessions**, **Workflows**, **New** — each with its badge (the inbox
   count, red while something is blocked on you; prompting sessions; open
