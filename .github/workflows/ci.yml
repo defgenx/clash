@@ -25,6 +25,38 @@ jobs:
       - run: cargo clippy -- -D warnings
       - run: node --test gui/tests/*.test.js
 
+  gui-render:
+    name: GUI render (optional)
+    runs-on: ubuntu-latest
+    # Informational for now: a flaky render must not block a release (docs/gui-harness.md).
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Install Playwright's WebKit
+        run: |
+          npm install --prefix "$RUNNER_TEMP/pw" playwright
+          "$RUNNER_TEMP/pw/node_modules/.bin/playwright" install --with-deps webkit
+      - name: Check every scene
+        run: node scripts/gui-shot.mjs check
+        env:
+          PLAYWRIGHT_PATH: ${{ runner.temp }}/pw/node_modules/playwright
+      - name: Screenshots
+        if: always()
+        run: |
+          node scripts/gui-shot.mjs shot --theme clash-dark --scene all --out gui-shots
+          node scripts/gui-shot.mjs shot --theme clash-light --scene all --out gui-shots
+        env:
+          PLAYWRIGHT_PATH: ${{ runner.temp }}/pw/node_modules/playwright
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: gui-shots
+          path: gui-shots
+          if-no-files-found: ignore
+
   fmt:
     name: Format
     runs-on: ubuntu-latest

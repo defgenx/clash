@@ -1,0 +1,259 @@
+#!/usr/bin/env node
+// Render the desktop GUI (gui/dist) in Playwright's WebKit against the fake
+// backend in gui/harness — no clash process — and take screenshots or check
+// every scene. docs/gui-harness.md.
+//
+//   node scripts/gui-shot.mjs shot [--theme <id>|all] [--layout <id>|all] [--scene <name>|all] [--out <dir>]
+//   node scripts/gui-shot.mjs check [--layout <id>|all]
+//   node scripts/gui-shot.mjs serve        # the harness on a local URL, for any browser
+import http from "node:http";
+import fs from "node:fs";
+import path from "node:path";
+import { createRequire } from "node:module";
+import { fileURLToPath, pathToFileURL } from "node:url";
+
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+const DIST = path.join(ROOT, "gui", "dist");
+const HARNESS = path.join(ROOT, "gui", "harness");
+const VIEWPORT = { width: 1440, height: 900 };
+const BOOT_TIMEOUT_MS = 20000;
+// Long enough for the boot's deferred timers and a scene's first repaint.
+const SETTLE_MS = 900;
+
+const TYPES = {
+  ".html": "text/html; charset=utf-8",
+  ".js": "text/javascript; charset=utf-8",
+  ".mjs": "text/javascript; charset=utf-8",
+  ".css": "text/css; charset=utf-8",
+  ".svg": "image/svg+xml",
+  ".png": "image/png",
+  ".json": "application/json",
+  ".woff2": "font/woff2",
+};
+const INJECT = '<script src="/__harness/fixtures.js"></script><script src="/__harness/fake-tauri.js"></script>';
+
+/// Scenes: what to open after boot, run in the page. Each name is a file name.
+const SCENES = {
+  main: () => {},
+  settings: () => openSettings("appearance"),
+  inbox: () => openInboxTab(),
+  workflow: () => openWorkflowTab(state.workflows.find((w) => w.slug === "auth-refactor")),
+  board: () => openWorkflowBoardTab(),
+  keepers: () => openKeepersTab(),
+  keeper: () => openKeeperTab("ci"),
+};
+
+function parseArgs(argv) {
+  const [cmd, ...rest] = argv;
+  const opts = {};
+  for (let i = 0; i < rest.length; i++) {
+    const m = /^--(\w+)$/.exec(rest[i]);
+    if (!m) fail(`unexpected argument: ${rest[i]}`);
+    opts[m[1]] = rest[++i];
+    if (opts[m[1]] === undefined) fail(`--${m[1]} needs a value`);
+  }
+  return { cmd, opts };
+}
+
+function fail(msg) {
+  console.error(`gui-shot: ${msg}`);
+  process.exit(2);
+}
+
+async function loadPlaywright() {
+  const tries = [];
+  if (process.env.PLAYWRIGHT_PATH) {
+    const req = createRequire(pathToFileURL(path.join(process.env.PLAYWRIGHT_PATH, "package.json")));
+    tries.push(() => req(process.env.PLAYWRIGHT_PATH));
+  }
+  tries.push(() => import("playwright"), () => import("playwright-core"));
+  for (const t of tries) {
+    try {
+      const pw = await t();
+      if (pw.webkit) return pw;
+    } catch (_) {
+      // next candidate
+    }
+  }
+  fail(
+    "Playwright not found: `npm install --prefix ~/.cache/clash-pw playwright && ~/.cache/clash-pw/node_modules/.bin/playwright install webkit`, " +
+      "then PLAYWRIGHT_PATH=~/.cache/clash-pw/node_modules/playwright (docs/gui-harness.md)"
+  );
+}
+
+/// The static server: gui/dist at `/`, gui/harness at `/__harness/`, and the
+/// harness scripts injected ahead of index.html's own.
+function startServer() {
+  const server = http.createServer((req, res) => {
+    const url = new URL(req.url, "http://x");
+    let rel = decodeURIComponent(url.pathname);
+    if (rel === "/") rel = "/index.html";
+    const [base, sub] = rel.startsWith("/__harness/") ? [HARNESS, rel.slice(11)] : [DIST, rel.slice(1)];
+    const file = path.resolve(base, sub);
+    if (!file.startsWith(base + path.sep) || !fs.existsSync(file) || !fs.statSync(file).isFile()) {
+      res.writeHead(404).end("not found");
+      return;
+    }
+    let body = fs.readFileSync(file);
+    if (file === path.join(DIST, "index.html")) {
+      body = body.toString("utf8").replace(/<script\b/, `${INJECT}\n  <script`);
+    }
+    res.writeHead(200, { "content-type": TYPES[path.extname(file)] || "application/octet-stream" });
+    res.end(body);
+  });
+  return new Promise((resolve) =>
+    server.listen(0, "127.0.0.1", () => resolve({ server, base: `http://127.0.0.1:${server.address().port}` }))
+  );
+}
+
+/// One booted window: a fresh page per scene, so no scene leaks into the next.
+async function bootPage(browser, base, { theme, layout }) {
+  const page = await browser.newPage({ viewport: VIEWPORT });
+  const errors = [];
+  // Uncaught errors and unhandled rejections both arrive here.
+  page.on("pageerror", (e) => errors.push(`page error: ${e.message}`));
+  const qs = new URLSearchParams({ theme, layout });
+  await page.goto(`${base}/index.html?${qs}`);
+  try {
+    await page.waitForFunction(
+      () => window.__HARNESS__.log.some((l) => l.startsWith("frontend booted:")),
+      null,
+      { timeout: BOOT_TIMEOUT_MS }
+    );
+  } catch (_) {
+    errors.push("no `frontend booted:` line — the boot did not finish");
+  }
+  return { page, errors };
+}
+
+/// Visible buttons that look like the browser's own: the same appearance,
+/// background and border as a bare <button> in a shadow root, where no app rule
+/// reaches but the page's inherited color-scheme still does.
+async function unstyledButtons(page) {
+  return page.evaluate(() => {
+    const look = (b) => {
+      const cs = getComputedStyle(b);
+      return [cs.appearance, cs.backgroundColor, cs.backgroundImage, cs.borderTopWidth, cs.borderTopStyle, cs.borderTopColor].join("|");
+    };
+    const host = document.body.appendChild(document.createElement("div"));
+    host.attachShadow({ mode: "open" }).innerHTML = "<button>x</button>";
+    const bare = look(host.shadowRoot.firstChild);
+    host.remove();
+    const describe = (b) => {
+      const cls = b.getAttribute("class");
+      const where = b.id ? `#${b.id}` : cls ? `button.${cls.trim().split(/\s+/).join(".")}` : "button";
+      const parent = b.parentElement;
+      const p = parent.id ? `#${parent.id}` : parent.className ? `.${String(parent.className).split(/\s+/)[0]}` : parent.tagName.toLowerCase();
+      return `${where} in ${p} "${(b.textContent || b.title || "").trim().slice(0, 40)}"`;
+    };
+    return [...document.querySelectorAll("button")]
+      .filter((b) => {
+        const r = b.getBoundingClientRect();
+        return r.width > 0 && r.height > 0 && b.checkVisibility({ visibilityProperty: true, opacityProperty: true });
+      })
+      .filter((b) => look(b) === bare)
+      .map(describe);
+  });
+}
+
+async function renderScene(browser, base, { theme, layout, scene }) {
+  const booted = await bootPage(browser, base, { theme, layout });
+  if (!booted.errors.length) {
+    try {
+      await booted.page.evaluate(`(${SCENES[scene].toString()})()`);
+    } catch (e) {
+      booted.errors.push(`scene ${scene}: ${e.message}`);
+    }
+    await booted.page.waitForTimeout(SETTLE_MS);
+  }
+  return booted;
+}
+
+/// The themes and layouts the app ships, read from the app itself.
+async function catalogueOf(browser, base) {
+  const { page } = await bootPage(browser, base, { theme: "clash-dark", layout: "classic" });
+  const out = await page.evaluate(() => ({
+    themes: Object.entries(THEMES).map(([id, t]) => ({ id, dark: !!t.dark })),
+    layouts: SidebarLayout.LAYOUTS.map((l) => l.id),
+  }));
+  await page.close();
+  return out;
+}
+
+function pick(value, all, what) {
+  if (!value) return null;
+  if (value === "all") return all;
+  if (!all.includes(value)) fail(`unknown ${what} "${value}" — one of: ${all.join(", ")}, all`);
+  return [value];
+}
+
+async function shot(browser, base, opts, catalogue) {
+  const themes = pick(opts.theme, catalogue.themes.map((t) => t.id), "theme") || ["clash-dark"];
+  const layouts = pick(opts.layout, catalogue.layouts, "layout") || ["classic"];
+  const scenes = pick(opts.scene, Object.keys(SCENES), "scene") || ["main"];
+  const out = path.resolve(opts.out || "gui-shots");
+  fs.mkdirSync(out, { recursive: true });
+  for (const theme of themes)
+    for (const layout of layouts)
+      for (const scene of scenes) {
+        const { page, errors } = await renderScene(browser, base, { theme, layout, scene });
+        const file = path.join(out, `${theme}--${layout}--${scene}.png`);
+        await page.screenshot({ path: file });
+        await page.close();
+        console.log(`${file}${errors.length ? `  (${errors.join("; ")})` : ""}`);
+      }
+}
+
+async function check(browser, base, opts, catalogue) {
+  const dark = catalogue.themes.find((t) => t.dark).id;
+  const light = catalogue.themes.find((t) => !t.dark).id;
+  const layouts = pick(opts.layout, catalogue.layouts, "layout") || ["classic"];
+  const problems = [];
+  const unknown = new Set();
+  for (const theme of [dark, light])
+    for (const layout of layouts)
+      for (const scene of Object.keys(SCENES)) {
+        const where = `${theme} / ${layout} / ${scene}`;
+        const { page, errors } = await renderScene(browser, base, { theme, layout, scene });
+        for (const e of errors) problems.push(`${where}: ${e}`);
+        for (const b of await unstyledButtons(page)) problems.push(`${where}: unstyled button ${b}`);
+        // Settings is many pages behind one scene: every page gets looked at.
+        if (scene === "settings")
+          for (const id of await page.evaluate(() => settingsPages().map((p) => p.id))) {
+            await page.evaluate((id) => showSettingsTab(id), id);
+            await page.waitForTimeout(150);
+            for (const b of await unstyledButtons(page)) problems.push(`${where} › ${id}: unstyled button ${b}`);
+          }
+        for (const c of await page.evaluate(() => [...window.__HARNESS__.unknown])) unknown.add(c);
+        await page.close();
+        console.log(`checked ${where}`);
+      }
+  if (unknown.size) console.log(`\ncommands the fake answered with null: ${[...unknown].sort().join(", ")}`);
+  if (problems.length) {
+    console.error(`\n${problems.length} problem(s):\n  ${problems.join("\n  ")}`);
+    return 1;
+  }
+  console.log("\ncheck passed");
+  return 0;
+}
+
+const { cmd, opts } = parseArgs(process.argv.slice(2));
+if (!["shot", "check", "serve"].includes(cmd)) fail("usage: gui-shot.mjs shot|check|serve [--theme id|all] [--layout id|all] [--scene name|all] [--out dir]");
+if (cmd === "serve") {
+  const { base } = await startServer();
+  console.log(`${base}/index.html?theme=clash-dark&layout=classic   (Ctrl+C to stop)`);
+} else {
+  const { webkit } = await loadPlaywright();
+  const { server, base } = await startServer();
+  const browser = await webkit.launch();
+  let code = 0;
+  try {
+    const catalogue = await catalogueOf(browser, base);
+    if (cmd === "shot") await shot(browser, base, opts, catalogue);
+    else code = await check(browser, base, opts, catalogue);
+  } finally {
+    await browser.close();
+    server.close();
+  }
+  process.exit(code);
+}

@@ -1,0 +1,175 @@
+// The made-up world the GUI harness shows: sessions in every status, a
+// workflow item, a keeper. Shapes follow the serde output of the Rust types
+// (`Session`, `WorkflowItem`, `KeeperView`); docs/gui-harness.md.
+(function (root) {
+  const NOW = Date.now();
+  const MIN = 60000;
+  const stamp = (ago) => {
+    const d = new Date(NOW - ago);
+    const p = (n) => String(n).padStart(2, "0");
+    return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`;
+  };
+  const session = (id, name, status, running, ago, extra = {}) => ({
+    id,
+    agent: "claude",
+    project: "-Users-dev-code-clash",
+    project_path: "/Users/dev/code/clash",
+    last_modified: stamp(ago),
+    summary: `${name} — fixture session`,
+    first_prompt: `Work on ${name.toLowerCase()}`,
+    has_subagents: false,
+    subagent_count: 0,
+    git_branch: "main",
+    is_running: running,
+    status,
+    worktree: null,
+    name,
+    cwd: "/Users/dev/code/clash",
+    source_branch: null,
+    preset_name: null,
+    teammates: 0,
+    ...extra,
+  });
+
+  const sessions = [
+    session("11111111-aaaa-4000-8000-000000000001", "Fix the sidebar resize", "Running", true, 1 * MIN),
+    session("22222222-bbbb-4000-8000-000000000002", "Approve the migration", "Prompting", true, 2 * MIN),
+    session("33333333-cccc-4000-8000-000000000003", "Release notes", "Waiting", true, 5 * MIN),
+    session("44444444-dddd-4000-8000-000000000004", "Explore the tunnel code", "Thinking", true, 1 * MIN, {
+      has_subagents: true,
+      subagent_count: 2,
+    }),
+    session("55555555-eeee-4000-8000-000000000005", "Retry dropped tunnels · implement", "Running", true, 3 * MIN, {
+      workflow_item: "clash/tunnel-retry",
+      git_branch: "feat/tunnel-retry",
+    }),
+    session("66666666-ffff-4000-8000-000000000006", "CI watcher", "Waiting", true, 20 * MIN, { keeper: "ci" }),
+    session("77777777-aaaa-4000-8000-000000000007", "Old spike", "idle", false, 3 * 24 * 60 * MIN),
+    session("88888888-bbbb-4000-8000-000000000008", "Crashed resume", "Errored", false, 40 * MIN),
+  ];
+
+  const forms = () => ({ md: false, html: false });
+  const item = (slug, title, status, extra = {}, meta = {}) => ({
+    project: "clash",
+    slug,
+    path: `/Users/dev/.claude/clash/workflows/clash/${slug}`,
+    meta: {
+      title,
+      status,
+      repoPath: "/Users/dev/code/clash",
+      branch: `feat/${slug}`,
+      iteration: 1,
+      createdAt: NOW - 2 * 24 * 60 * MIN,
+      updatedAt: NOW - 30 * MIN,
+      ...meta,
+    },
+    hasPlan: true,
+    hasReview: false,
+    hasAgentReview: false,
+    diffExplain: forms(),
+    planExplain: forms(),
+    driftReport: forms(),
+    openAnnotations: 0,
+    historyIterations: [],
+    agentAlive: false,
+    agentResumable: false,
+    autopilotSteps: 0,
+    prStacking: false,
+    teamMissing: false,
+    ...extra,
+  });
+
+  const workflows = [
+    item(
+      "auth-refactor",
+      "Auth refactor",
+      "diff-review",
+      { openAnnotations: 2, historyIterations: [1], hasReview: true },
+      {
+        iteration: 2,
+        pr: { url: "https://github.com/acme/clash/pull/12", number: 12, draft: true, state: "OPEN" },
+      }
+    ),
+    item(
+      "tunnel-retry",
+      "Retry dropped tunnels",
+      "implementing",
+      { agentAlive: true },
+      { sessionId: "55555555-eeee-4000-8000-000000000005", phase: "implement" }
+    ),
+    item("theme-picker", "Theme picker", "plan-review"),
+    item("old-cleanup", "Old cleanup", "done"),
+  ];
+
+  const keepers = [
+    {
+      keeper: {
+        id: "ci",
+        name: "CI watcher",
+        agent: "claude",
+        cwd: "/Users/dev/code/clash",
+        model: "",
+        autonomy: "auto",
+        sessionId: "66666666-ffff-4000-8000-000000000006",
+        paused: false,
+        dailyCalls: 20,
+        wakes: [
+          { id: "w1", on: { kind: "daily", at: "09:00", days: ["mon", "tue", "wed", "thu", "fri"] }, prompt: "Morning CI report", skill: "", enabled: true },
+          { id: "w2", on: { kind: "signal", signal: "ci-failing", project: "" }, prompt: "", skill: "", enabled: true },
+          { id: "w3", on: { kind: "every", minutes: 60 }, prompt: "Look at open PRs", skill: "", enabled: false },
+        ],
+        report: "",
+        skill: "",
+        propose: false,
+        about: "Watches CI on the open PRs and says why a job failed.",
+        accepts: [],
+        tell: "",
+        mayStart: false,
+      },
+      about: "Watches CI on the open PRs and says why a job failed.",
+      home: "/Users/dev/Library/Application Support/clash/keepers/ci",
+      calls: [
+        { id: "c2", at: NOW - 15 * MIN, wake: "w2", source: "signal", from: "", text: "PR #12: checks failing", state: "sent", sentAt: NOW - 14 * MIN },
+        { id: "c1", at: NOW - 3 * 60 * MIN, wake: "w1", source: "schedule", from: "", text: "Morning CI report", state: "sent", sentAt: NOW - 3 * 60 * MIN },
+      ],
+      callsTotal: 2,
+      callsWaiting: 0,
+      callsSkipped: 0,
+      callsToday: 2,
+      next: { w1: "tomorrow 09:00" },
+      nextAt: { w1: NOW + 12 * 60 * MIN },
+      lastFired: { w1: NOW - 3 * 60 * MIN, w2: NOW - 15 * MIN },
+      wakes: ["weekdays at 09:00", "when a PR's checks fail", "every hour"],
+      started: [],
+      startsRunning: 0,
+      startsWaiting: 0,
+      tellsToday: 0,
+      runs: [],
+      outcomes: [],
+    },
+  ];
+
+  /// Workflow item files by `<project>/<slug>`, then file name; a missing one reads empty.
+  const docs = {
+    "clash/auth-refactor": {
+      "plan.md": [
+        "# Auth refactor",
+        "",
+        "## Goal",
+        "Move token refresh out of the request path so a slow identity provider never stalls a page.",
+        "",
+        "## Steps",
+        "1. Add a `TokenCache` with a background refresher.",
+        "2. Route `fetch_user` through it; keep the old path behind a flag.",
+        "3. Cover expiry, refresh failure and concurrent callers with tests.",
+        "",
+        "```rust",
+        "pub struct TokenCache { token: RwLock<Option<Token>> }",
+        "```",
+      ].join("\n"),
+      "review.md": "## Iteration 1\n\nKeep the old path behind a flag until the next release.\n",
+    },
+  };
+
+  root.HarnessFixtures = { NOW, sessions, workflows, keepers, docs };
+})(typeof window !== "undefined" ? window : globalThis);

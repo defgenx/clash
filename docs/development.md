@@ -24,7 +24,12 @@ cargo test --all-targets            # Rust tests
 node --test "gui/tests/*.test.js"    # GUI frontend tests
 cargo clippy -- -D warnings         # Lint (as CI runs it)
 cargo fmt --check                   # Formatting
+node scripts/gui-shot.mjs check     # GUI rendered in WebKit, no clash (needs Playwright)
 ```
+
+The last one renders the frontend against a fake backend and fails on page
+errors and unstyled buttons; it also takes screenshots
+([gui-harness.md](gui-harness.md)).
 
 Some tests read the documentation: `tests/docs_consistency_test.rs` and the
 skills tests require README.md and [workflows.md](workflows.md) to keep naming

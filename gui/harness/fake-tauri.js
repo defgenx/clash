@@ -1,0 +1,137 @@
+// A fake Tauri backend for rendering gui/dist without clash: `window.__TAURI__`
+// answered from fixtures.js. Must load before every app script (gui-shot.mjs
+// injects both files into index.html). docs/gui-harness.md.
+//
+// Query parameters pick the look: `theme` (a THEMES id) and `layout` (a SidebarLayout id).
+(function (root) {
+  const F = root.HarnessFixtures;
+  const params = new URLSearchParams((root.location && root.location.search) || "");
+  const theme = params.get("theme") || "clash-dark";
+  const layout = params.get("layout") || "classic";
+  const ids = F.sessions.map((s) => s.id);
+
+  const guiState = {
+    workspaces: [{ name: "main", panes: [null], focused: 0, sessions: ids }],
+    active: 0,
+    // Seen, so neither the tour nor the setup checklist covers the window.
+    tour: { seen: true, itemSeen: true },
+    setup: { seen: true },
+    sidebar: { open: { wf: true, keepers: true } },
+  };
+
+  /// Every command the harness answers. The boot path's are pinned by
+  /// gui/tests/harness_fake.test.js; anything else answers `null` and is logged.
+  const commands = {
+    load_gui_state: () => JSON.stringify(guiState),
+    save_gui_state: () => null,
+    config_get: () => ({
+      settings: { layout },
+      guiLocal: { theme },
+      warnings: [],
+      issues: [],
+    }),
+    config_migrate_gui_blob: () => commands.config_get(),
+    gui_log: ({ msg }) => {
+      log.push(msg);
+      return null;
+    },
+    get_home_dir: () => "/Users/dev",
+    get_version: () => "0.0.0-harness",
+    get_claude_bin: () => "claude",
+    get_scratch_dir: () => "/Users/dev/.claude/clash/scratch",
+    get_workflows_dir: () => "/Users/dev/.claude/clash/workflows",
+    get_workflow_pr_skill: () => "none",
+    get_workflow_workspace: () => "/Users/dev/code",
+    get_workflow_forge: () => "auto",
+    get_workflow_pr_stacking: () => false,
+    get_update_check: () => false,
+    get_skills_update_mode: () => "ask",
+    get_skills_plan: () => ({ needsDecision: false, version: "0.0.0", locallyEdited: [], retiredEdited: [] }),
+    get_agent_settings: () => ({
+      ompBin: "omp",
+      hermesBin: "hermes",
+      defaultAgent: "claude",
+      workflowAgent: "claude",
+      ompModel: "",
+      hermesModel: "",
+      leadModel: "",
+      delegation: "auto",
+      assist: "suggest",
+      explainDetail: "critical",
+      subagentModel: "",
+      ompSubagentModel: "",
+      reviewSizing: "auto",
+      smallReviewModel: "",
+      largeReviewSubagentModel: "",
+    }),
+    get_remote_info: () => ({ enabled: false, actions: false, control: false, devices: [], blocked: [], bind: "", publicUrl: "" }),
+    set_remote_appearance: () => null,
+    set_notifications_enabled: () => null,
+    tui_running: () => false,
+    list_terminals: () => [],
+    list_shells: () => [],
+    list_sessions: () => F.sessions,
+    resolve_session_ids: ({ ids: asked }) => asked,
+    list_workflow_items: () => F.workflows,
+    get_workflow_doc: ({ project, slug, doc }) => (F.docs[`${project}/${slug}`] || {})[doc] || "",
+    list_workflow_plan_versions: () => [],
+    refresh_workflow_pr: () => null,
+    list_keepers: () => F.keepers,
+    list_scratch_notes: () => [],
+    get_keeper_settings: () => ({ enabled: true }),
+    list_proposals: () => [],
+    insights_status: () => ({ running: null }),
+    insights_list: () => null,
+    get_insights_settings: () => null,
+    teams_settings: () => ({ enabled: false }),
+    team_presets: () => [],
+    team_templates: () => [],
+    connections_status: () => ({ rows: [] }),
+    list_queued_prompts: () => ({}),
+    get_workflow_share_settings: () => ({}),
+    // No own server set up.
+    ssh_tunnel_info: () => null,
+    get_jev_settings: () => ({ enabled: false, provider: "openrouter", threshold: 0.9 }),
+    browser_signins_info: () => ({ supported: true, browser: "Chrome", lastImport: 0 }),
+    resources_snapshot: () => ({
+      totalBytes: 17179869184,
+      clashBytes: 268435456,
+      clashCpu: 3.5,
+      agentsBytes: 1610612736,
+      terminalsBytes: 134217728,
+      groups: [],
+      machineCpu: 22,
+      cpus: 10,
+    }),
+    connections_install_hooks: () => ({ rows: [] }),
+    connection_test: () => ({ view: { rows: [] }, result: { ok: true, message: "harness" } }),
+    apply_skills_decision: () => ({ updated: [], locallyEdited: [], kept: [], removed: [] }),
+    // The Files panel: every folder asked for is empty, and nothing is a git repo.
+    explorer_list: ({ dirs }) => Object.fromEntries(dirs.map((d) => [d, []])),
+    explorer_git_status: () => null,
+    explorer_reveal: () => null,
+    browser_set_visible: () => null,
+    // A long poll with nothing to say, ever: there are no terminals.
+    pty_drain: () => new Promise(() => {}),
+  };
+
+  const log = [];
+  const unknown = new Set();
+  async function invoke(cmd, args = {}) {
+    const answer = commands[cmd];
+    if (!answer) {
+      if (!unknown.has(cmd)) {
+        unknown.add(cmd);
+        console.warn(`[harness] unknown command: ${cmd}`);
+      }
+      return null;
+    }
+    return answer(args);
+  }
+
+  root.__TAURI__ = {
+    core: { invoke },
+    event: { listen: async () => () => {} },
+  };
+  root.__HARNESS__ = { commands: Object.keys(commands), log, unknown };
+})(typeof window !== "undefined" ? window : globalThis);

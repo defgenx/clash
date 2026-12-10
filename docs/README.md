@@ -25,3 +25,4 @@ Start with the project [README](../README.md). The guides below go into detail.
 | [configuration.md](configuration.md) | Configuration internals: the schema table, provenance, the write path, live reload, migrations |
 | [hooks.md](hooks.md) | How status hooks are registered (`claude --settings`), the events they record, and the OMP status extension |
 | [development.md](development.md) | Building, tests, lint, releases and the architecture |
+| [gui-harness.md](gui-harness.md) | Rendering the desktop GUI in WebKit without clash: screenshots of any theme, layout and scene, and a check for page errors and unstyled buttons |
