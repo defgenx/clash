@@ -1183,7 +1183,10 @@ body.pane-dragging, body.pane-dragging * { cursor: grabbing !important; user-sel
   overflow: hidden;
   text-overflow: ellipsis;
 }
-.pane .term-wrap { flex: 1; min-height: 0; padding: 4px 2px 4px 8px; }
+.pane .term-wrap { flex: 1; min-height: 0; padding: 4px 2px 4px 8px; position: relative; }
+/* The terminal's switch to the conversation: faint until pointed at. */
+.term-wrap > .term-face-btn { position: absolute; top: 6px; right: 16px; z-index: 5; opacity: 0.55; background: var(--bg-raised); }
+.term-wrap > .term-face-btn:hover, .term-wrap > .term-face-btn:focus-visible { opacity: 1; }
 .pane .term-wrap .xterm { height: 100%; }
 /* A session tab shown as its conversation: the terminal stays attached under it. */
 .pane .term-wrap.face-conv { position: relative; padding: 0; }

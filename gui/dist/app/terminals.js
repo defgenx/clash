@@ -1506,7 +1506,7 @@ async function openSession(sid, label, opts = {}) {
     },
   });
 
-  if (faceOf(sessionFaces, sid) === "conv") applySessionFace(sid);
+  applySessionFace(sid);
   if (!defer) focusTerm(sid);
 }
 

@@ -37,7 +37,7 @@ node scripts/gui-shot.mjs serve                                  # the harness o
 |---|---|---|
 | `--theme` | a `THEMES` id (`gui/dist/app/terminals.js`) or `all` | `clash-dark` |
 | `--layout` | a `SidebarLayout` id (`gui/dist/layout.js`) or `all` | `classic` |
-| `--scene` | `main`, `settings` (Appearance), `inbox`, `workflow` (an item at diff review), `board`, `keepers`, `keeper` (one keeper's page), `tabs` (a short and a long tab title), `narrow` (both sidebars at their resizers' minimum), or `all` | `main` |
+| `--scene` | `main`, `settings` (Appearance), `inbox`, `workflow` (an item at diff review), `board`, `keepers`, `keeper` (one keeper's page), `tabs` (a short and a long tab title), `terminal` (a session open as its terminal), `narrow` (both sidebars at their resizers' minimum), or `all` | `main` |
 | `--out` | a directory | `./gui-shots` (git-ignored) |
 
 Files are named `<theme>--<layout>--<scene>.png`, 1440×900. Each scene boots a

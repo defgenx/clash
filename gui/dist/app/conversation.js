@@ -39,8 +39,39 @@ function applySessionFace(sid) {
     entry.conv = null;
     entry.fitAddon.fit();
   }
+  syncFaceButton(sid, entry, conv);
   if (detailsShown() && state.detailsFor === sid) paintFaceSwitch(sid);
   renderTabs();
+}
+
+/// The terminal's switch to the conversation, at its top right like the
+/// conversation's own Terminal button. Not on a shell or a wild process.
+function syncFaceButton(sid, entry, conv) {
+  const s = state.sessions.find((x) => x.id === sid);
+  const wanted = !conv && !isShellTerm(sid) && !(s && s.source === "Wild");
+  if (!wanted) {
+    if (entry.faceBtn) entry.faceBtn.remove();
+    entry.faceBtn = null;
+    return;
+  }
+  if (entry.faceBtn) return;
+  const face = FACES.find((f) => f.id === "conv");
+  const b = keeperEl("button", "act-btn small conv-open term-face-btn");
+  b.type = "button";
+  b.innerHTML = svgIcon(face.icon, 12);
+  b.appendChild(keeperEl("span", "", face.label));
+  b.title = "Show this session as its conversation";
+  // A click must not take the terminal's focus or reach the agent as a mouse event.
+  b.onmousedown = (e) => {
+    e.preventDefault();
+    e.stopPropagation();
+  };
+  b.onclick = (e) => {
+    e.stopPropagation();
+    setSessionFace(sid, "conv");
+  };
+  entry.el.appendChild(b);
+  entry.faceBtn = b;
 }
 
 /// The Inspector's Terminal | Conversation switch for an agent session.

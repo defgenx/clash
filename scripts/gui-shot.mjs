@@ -47,6 +47,8 @@ const SCENES = {
     openViewTab("view:harness-long", "A tab whose title is far too long to fit", () => {});
     openInboxTab();
   },
+  // An agent session open as its terminal, with its switch to the conversation.
+  terminal: () => openSession(state.sessions.find((s) => s.is_running && s.source !== "Wild").id),
   // Both sidebars at the narrowest their resizers allow.
   narrow: () => {
     for (const [id, w] of [["sidebar", 180], ["sidebar-right", 220]]) {

@@ -433,8 +433,9 @@ A session tab has two faces over the one session: the agent's **terminal** and
 clash's **conversation**. Switch at any time, in either direction, from the
 Inspector's *Terminal / Conversation* switch, the *Show as conversation* /
 *Show as terminal* entry of the session's and the tab's `⋯` menus (the same
-menus open on right-click), or
-the **Terminal** button in the conversation's header. The new-session dialog's
+menus open on right-click), the **Terminal** button in the conversation's
+header, or the **Conversation** button at the terminal's top right (faint
+until pointed at; `syncFaceButton` in `gui/dist/app/conversation.js`). The new-session dialog's
 *Open as* picks the face a new session starts on, and remembers the last pick.
 
 - The terminal stays attached under the conversation, so switching back shows
