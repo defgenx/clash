@@ -185,7 +185,7 @@ These rules must be followed on every change:
 ## Testing
 
 - **Unit tests** (inline): reducer actions, serde parsing, navigation, input handling, atomic writes, CLI commands
-- **Integration tests** (`tests/`): `data_layer_test.rs` (fixtures → DataRepository), `full_cycle_test.rs` (action→state→effect cycles)
+- **Integration tests** (`tests/`): `data_layer_test.rs` (fixtures → DataRepository), `full_cycle_test.rs` (action→state→effect cycles), `keeper_engine_test.rs` (`KeeperDriver::tick` end to end over a fake host; its own binary because it moves `HOME` to a temp dir)
 - **Test fixtures** (`tests/fixtures/`): workflow items (a sample item with a history round, a malformed one)
 - **TestDataDir helper** (`tests/helpers/test_data_dir.rs`): copies fixtures to a temp dir for isolated tests
 

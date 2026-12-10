@@ -1593,6 +1593,7 @@ failed, every poll that failed and every stash.
 | Store and clock | `src/infrastructure/keepers.rs` |
 | Registry entry, relaunch flags | `registry::register_keeper` / `registered_keeper`, `agent::with_keeper` |
 | The engine: wakes, delivery, sleep, polls, outbox, replies (`KeeperDriver`, `KeeperHost`) | `src/infrastructure/keeper_driver.rs` |
+| The engine end to end (delivery, sleep, hold, pause, clear, trim over a fake host) | `tests/keeper_engine_test.rs` |
 | Autonomy levels and their per-agent flags | `src/application/autonomy.rs` |
 | The editor's agents, models and levels (`keeper_harness_options`) | `src/application/harness.rs` |
 | The skills an agent has, for the editor's pickers (`keeper_skills`) | `src/infrastructure/skill_catalog.rs` |
