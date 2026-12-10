@@ -1841,7 +1841,7 @@
       const last = ctl.data && ctl.data.turns.length ? ctl.data.turns[ctl.data.turns.length - 1] : null;
       const queued = queuedFor(ctl.src.sessionId).length;
       const caps = convCaps(ctl);
-      const v = stripView({ session: sess, mode: ctl.mode, agentName: sess ? caps.label : "", model: (ctl.data && ctl.data.model) || "", last, queued, now });
+      const v = stripView({ session: sess, mode: ctl.mode, agentName: sess ? caps.label : "", model: (ctl.data && (ctl.data.modelName || ctl.data.model)) || "", last, queued, now });
       const els = ctl.stripEls;
       const glyph = agentGlyph(caps);
       els.agentMark.textContent = glyph.mark;

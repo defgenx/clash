@@ -673,6 +673,16 @@ section of `gui/dist/app/conversation.js` wires it (`gui/tests/conversation_smok
   `/model` would open its own picker in the terminal, so the chip never sends
   it. The text is composed by the pure `modelCommand` in `composer.js`, which
   sends nothing for a value that is not one plain token.
+  The chip names the model the way the terminal does, by its name (*Opus
+  5.5*), and follows the same things: the pure `activity::latest_model` reads
+  the newest of a switch's output (`Set model to …` / `Kept model as …`,
+  typed in the terminal or sent by the chip), Claude Code's `model`
+  attachment and the last answer's model, so a switch shows before the next
+  answer. A Claude Code session with none of them yet (nothing sent) shows
+  the model it started on (`activity::claude_launch_model`): `--model` on its
+  command line, else `ANTHROPIC_MODEL`, else the `model` of its settings
+  (`.claude/settings.local.json`, `.claude/settings.json`, then
+  `~/.claude/settings.json`).
 - **The effort chip.** Beside the model chip, *Effort: high* names the
   reasoning effort the session runs at, as its transcript last records it
   (Claude Code's `output_config.effort` on each request, OMP's thinking-level

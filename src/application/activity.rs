@@ -482,21 +482,170 @@ pub fn run_line(run: &Run, session_running: bool) -> String {
 
 // ── Conversations ───────────────────────────────────────────────
 
-/// The model of the newest assistant message in `lines` (Claude Code and
-/// OMP both carry it as `message.model`). Placeholder names such as
+/// The model a conversation is on: its id and the name the agent shows.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct SeenModel {
+    pub id: String,
+    pub name: String,
+}
+
+/// The model the newest of these says the session is on, as the terminal
+/// shows it: a model switch (`Set model to \`X\`` / `Kept model as \`X\``),
+/// Claude Code's `model` attachment, or the newest assistant message's
+/// `message.model` (Claude Code and OMP). Placeholder names such as
 /// `<synthetic>`, which Claude Code gives its own error messages, are skipped.
-pub fn latest_model<'a>(lines: impl DoubleEndedIterator<Item = &'a str>) -> Option<String> {
-    lines.rev().find_map(|line| {
-        let v = serde_json::from_str::<Value>(line).ok()?;
-        let m = v
-            .pointer("/message/model")
-            .and_then(Value::as_str)
-            .map(str::trim)
-            .filter(|m| !m.is_empty() && !m.starts_with('<'))?;
-        let assistant = v.pointer("/message/role").and_then(Value::as_str) == Some("assistant")
-            || v.get("type").and_then(Value::as_str) == Some("assistant");
-        assistant.then(|| m.to_string())
+pub fn latest_model<'a>(lines: impl DoubleEndedIterator<Item = &'a str>) -> Option<SeenModel> {
+    let mut seen: Option<SeenModel> = None;
+    for line in lines.rev() {
+        let Some(found) = model_signal(line) else {
+            continue;
+        };
+        match seen.as_mut() {
+            None => seen = Some(found),
+            // An older attachment names the model the newest signal left out.
+            Some(s) => {
+                if s.id.is_empty() && found.name.eq_ignore_ascii_case(&s.name) {
+                    s.id = found.id;
+                } else if s.name.is_empty() && found.id == s.id {
+                    s.name = found.name;
+                }
+            }
+        }
+        let s = seen.as_mut()?;
+        if s.id.is_empty() {
+            s.id = super::harness::claude_model_id(&s.name)
+                .unwrap_or_default()
+                .to_string();
+        }
+        if s.name.is_empty() {
+            s.name = super::harness::claude_model_name(&s.id)
+                .unwrap_or_default()
+                .to_string();
+        }
+        if !s.id.is_empty() && !s.name.is_empty() {
+            break;
+        }
+    }
+    seen.map(|mut s| {
+        if s.name.is_empty() {
+            s.name = s.id.clone();
+        }
+        if s.id.is_empty() {
+            s.id = s.name.clone();
+        }
+        s
     })
+}
+
+/// The model Claude Code starts on before its transcript records one:
+/// `--model` on its command line `argv`, else `ANTHROPIC_MODEL`, else the
+/// first of its settings files (most local first) that sets `model`.
+pub fn claude_launch_model(
+    argv: &str,
+    env_model: Option<&str>,
+    settings: &[&str],
+) -> Option<SeenModel> {
+    let mut words = argv.split_whitespace();
+    let mut flag = None;
+    while let Some(w) = words.next() {
+        if w == "--model" {
+            flag = words.next();
+        } else if let Some(v) = w.strip_prefix("--model=") {
+            flag = Some(v);
+        }
+    }
+    let from_settings = || {
+        settings.iter().find_map(|t| {
+            let v = serde_json::from_str::<Value>(t).ok()?;
+            v.get("model").and_then(Value::as_str).map(str::to_string)
+        })
+    };
+    let id = flag
+        .map(str::to_string)
+        .or_else(|| env_model.map(str::to_string))
+        .or_else(from_settings)
+        .map(|m| m.trim().to_string())
+        .filter(|m| !m.is_empty())?;
+    let name = super::harness::claude_model_name(&id).map_or_else(|| id.clone(), str::to_string);
+    Some(SeenModel { id, name })
+}
+
+/// What one transcript line says about the model, if anything.
+fn model_signal(line: &str) -> Option<SeenModel> {
+    if !line.contains("model") {
+        return None;
+    }
+    let v = serde_json::from_str::<Value>(line).ok()?;
+    let real = |m: &str| {
+        let m = m.trim();
+        (!m.is_empty() && !m.starts_with('<')).then(|| m.to_string())
+    };
+    if v.pointer("/attachment/type").and_then(Value::as_str) == Some("model") {
+        let at = |k: &str| {
+            v.pointer(&format!("/attachment/identity/{k}"))
+                .and_then(Value::as_str)
+        };
+        let id = at("modelId").and_then(real).unwrap_or_default();
+        let name = at("marketingName").and_then(real).unwrap_or_default();
+        return (!id.is_empty() || !name.is_empty()).then_some(SeenModel { id, name });
+    }
+    let said = v
+        .pointer("/message/content")
+        .or_else(|| v.get("content"))
+        .and_then(Value::as_str)
+        .unwrap_or_default();
+    if let Some(name) = switched_to(said) {
+        return Some(SeenModel {
+            id: String::new(),
+            name,
+        });
+    }
+    let m = v
+        .pointer("/message/model")
+        .and_then(Value::as_str)
+        .and_then(real)?;
+    let assistant = v.pointer("/message/role").and_then(Value::as_str) == Some("assistant")
+        || v.get("type").and_then(Value::as_str) == Some("assistant");
+    assistant.then_some(SeenModel {
+        id: m,
+        name: String::new(),
+    })
+}
+
+/// The model a `/model` command's output names, without its terminal styling.
+fn switched_to(text: &str) -> Option<String> {
+    let out = text.trim().strip_prefix("<local-command-stdout>")?;
+    let plain: String = strip_ansi(out);
+    let rest = plain
+        .strip_prefix("Set model to ")
+        .or_else(|| plain.strip_prefix("Kept model as "))?;
+    let rest = rest.trim_start_matches('`');
+    let name = rest.split(['`', '\n', '<']).next()?.trim();
+    // `Default (Opus 5.5)`: the default names the model it is.
+    let name = name
+        .strip_suffix(')')
+        .and_then(|n| n.rsplit_once(" ("))
+        .map(|(_, inner)| inner)
+        .filter(|inner| super::harness::claude_model_id(inner).is_some())
+        .unwrap_or(name);
+    (!name.is_empty()).then(|| name.to_string())
+}
+
+fn strip_ansi(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    let mut chars = s.chars();
+    while let Some(c) = chars.next() {
+        if c == '\u{1b}' {
+            for n in chars.by_ref() {
+                if n.is_ascii_alphabetic() {
+                    break;
+                }
+            }
+        } else {
+            out.push(c);
+        }
+    }
+    out
 }
 
 /// The reasoning effort the session runs at, as its transcript last records
@@ -1259,19 +1408,119 @@ mod tests {
             r#"{"type":"assistant","message":{"role":"assistant","model":"<synthetic>","content":[]}}"#,
             "not json",
         ];
+        let seen = |id: &str, name: &str| {
+            Some(SeenModel {
+                id: id.into(),
+                name: name.into(),
+            })
+        };
+        // A model clash does not list is named by its id.
         assert_eq!(
             latest_model(lines.into_iter()),
-            Some("claude-sonnet-4".to_string())
+            seen("claude-sonnet-4", "claude-sonnet-4")
         );
         // OMP: `type: message`, the role inside.
         let omp =
             [r#"{"type":"message","message":{"role":"assistant","model":"z-ai/glm-5.3-flash"}}"#];
         assert_eq!(
             latest_model(omp.into_iter()),
-            Some("z-ai/glm-5.3-flash".to_string())
+            seen("z-ai/glm-5.3-flash", "z-ai/glm-5.3-flash")
         );
         assert_eq!(latest_model(["{}"].into_iter()), None);
         assert_eq!(latest_model(std::iter::empty::<&str>()), None);
+    }
+
+    #[test]
+    fn a_fresh_session_shows_the_model_claude_code_starts_on() {
+        let seen = |id: &str, name: &str| {
+            Some(SeenModel {
+                id: id.into(),
+                name: name.into(),
+            })
+        };
+        let user = r#"{"model":"claude-fable-5-2"}"#;
+        let project = r#"{"permissions":{}}"#;
+        // The command line wins, then the environment, then the settings.
+        assert_eq!(
+            claude_launch_model(
+                "claude --session-id x --model claude-opus-5-5",
+                Some("sonnet"),
+                &[project, user]
+            ),
+            seen("claude-opus-5-5", "Opus 5.5")
+        );
+        assert_eq!(
+            claude_launch_model("claude --model=haiku", None, &[]),
+            seen("haiku", "haiku")
+        );
+        assert_eq!(
+            claude_launch_model("claude", Some("sonnet"), &[user]),
+            seen("sonnet", "sonnet")
+        );
+        assert_eq!(
+            claude_launch_model("claude", None, &[project, user]),
+            seen("claude-fable-5-2", "Fable 5.2")
+        );
+        assert_eq!(
+            claude_launch_model("claude", None, &[project, "not json"]),
+            None
+        );
+    }
+
+    /// The chip follows a `/model` switch at once, as the terminal does, not
+    /// at the agent's next answer, and shows the name the terminal shows.
+    #[test]
+    fn a_model_switch_shows_before_the_next_answer() {
+        let reply = r#"{"type":"assistant","message":{"role":"assistant","model":"claude-opus-5-5","content":[]}}"#;
+        let seen = |id: &str, name: &str| {
+            Some(SeenModel {
+                id: id.into(),
+                name: name.into(),
+            })
+        };
+        assert_eq!(
+            latest_model([reply].into_iter()),
+            seen("claude-opus-5-5", "Opus 5.5")
+        );
+        // Claude Code's two spellings of a command's output.
+        let user = r#"{"type":"user","message":{"role":"user","content":"<local-command-stdout>Set model to `Fable 5.2` and saved as your default for new sessions</local-command-stdout>"}}"#;
+        let system = r#"{"type":"system","subtype":"local_command","content":"<local-command-stdout>Set model to \u001b[1mSonnet 5.5\u001b[22m</local-command-stdout>"}"#;
+        let kept = r#"{"type":"user","message":{"role":"user","content":"<local-command-stdout>Kept model as `Opus 5.5`</local-command-stdout>"}}"#;
+        assert_eq!(
+            latest_model([reply, user].into_iter()),
+            seen("claude-fable-5-2", "Fable 5.2")
+        );
+        assert_eq!(
+            latest_model([reply, system].into_iter()),
+            seen("claude-sonnet-5-5", "Sonnet 5.5")
+        );
+        assert_eq!(
+            latest_model([user, kept].into_iter()),
+            seen("claude-opus-5-5", "Opus 5.5")
+        );
+        let default = r#"{"type":"user","message":{"role":"user","content":"<local-command-stdout>Set model to `Default (Opus 5.5)`</local-command-stdout>"}}"#;
+        assert_eq!(
+            latest_model([default].into_iter()),
+            seen("claude-opus-5-5", "Opus 5.5")
+        );
+        // A cancelled picker says nothing.
+        let cancel = r#"{"type":"system","subtype":"local_command","content":"<local-command-stdout>Cancelled</local-command-stdout>","commandRun":{"command":"model"}}"#;
+        assert_eq!(
+            latest_model([reply, cancel].into_iter()),
+            seen("claude-opus-5-5", "Opus 5.5")
+        );
+        // The attachment Claude Code writes with the switch names both, even
+        // for a model clash does not list; an older one names a switch's id.
+        let attach = r#"{"type":"attachment","attachment":{"type":"model","identity":{"modelId":"claude-mythos-1","marketingName":"Mythos 1"}}}"#;
+        assert_eq!(
+            latest_model([reply, attach].into_iter()),
+            seen("claude-mythos-1", "Mythos 1")
+        );
+        let to_mythos = r#"{"type":"user","message":{"role":"user","content":"<local-command-stdout>Set model to `Mythos 1`</local-command-stdout>"}}"#;
+        assert_eq!(
+            latest_model([attach, reply, to_mythos].into_iter()),
+            seen("claude-mythos-1", "Mythos 1")
+        );
     }
 
     #[test]

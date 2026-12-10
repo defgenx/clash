@@ -157,8 +157,10 @@ pub struct Transcript {
     pub truncated: bool,
     /// Changes whenever the transcript does.
     pub stamp: String,
-    /// The model of the newest assistant message, when the transcript names one.
+    /// The model the session is on, when known
+    /// (`application::activity::latest_model`), and its name as the agent shows it.
     pub model: Option<String>,
+    pub model_name: Option<String>,
     /// The reasoning effort the transcript last records, when it records one.
     pub effort: Option<String>,
 }

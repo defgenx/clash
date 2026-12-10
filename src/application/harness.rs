@@ -74,6 +74,22 @@ const CLAUDE_MODELS: [(&str, &str); 4] = [
     ("claude-fable-5-2", "Fable 5.2"),
 ];
 
+/// The name Claude Code shows for one of its model ids, and the id of a
+/// name; `None` for a model clash does not list.
+pub fn claude_model_name(id: &str) -> Option<&'static str> {
+    CLAUDE_MODELS
+        .iter()
+        .find(|(v, _)| *v == id)
+        .map(|(_, l)| *l)
+}
+
+pub fn claude_model_id(name: &str) -> Option<&'static str> {
+    CLAUDE_MODELS
+        .iter()
+        .find(|(_, l)| l.eq_ignore_ascii_case(name))
+        .map(|(v, _)| *v)
+}
+
 pub fn agent_label(agent: AgentKind) -> &'static str {
     match agent {
         AgentKind::Claude => "Claude Code",

@@ -2565,6 +2565,7 @@ async fn session_turns(
     use clash::infrastructure::activity as io;
     let handle = app.clone();
     let id = session_id.clone();
+    let agent_id_is_none = agent_id.is_none();
     let turns = try_blocking(move || {
         let state = app.state::<GuiState>();
         let candidates = project_dir_candidates(&state, &project, &session_id);
@@ -2626,14 +2627,62 @@ async fn session_turns(
             truncated: false,
             stamp: now,
             model: None,
+            model_name: None,
             effort: None,
         }))
     })
     .await?;
+    let turns = match turns {
+        Some(t) if t.model.is_none() && agent_id_is_none => {
+            Some(with_launch_model(&handle, &id, t).await)
+        }
+        t => t,
+    };
     Ok(SessionTurns {
         transcript: turns,
         caps: conversation::caps_of(&handle.state::<GuiState>(), &id),
     })
+}
+
+/// `t` with the model a Claude Code session started on, while its transcript
+/// names none yet: the chip shows what the terminal does from the start.
+async fn with_launch_model(
+    app: &tauri::AppHandle,
+    session_id: &str,
+    mut t: clash::domain::activity::Transcript,
+) -> clash::domain::activity::Transcript {
+    let state = app.state::<GuiState>();
+    let Some((session, _)) = displayed_session(&state, session_id) else {
+        return t;
+    };
+    if session.agent != clash::domain::entities::AgentKind::Claude {
+        return t;
+    }
+    let pid = if session.is_running {
+        let mut control = state.control.lock().await;
+        ensure_connected(&mut control).await;
+        control
+            .list_sessions()
+            .await
+            .unwrap_or_default()
+            .into_iter()
+            .find(|i| i.session_id == session_id)
+            .map(|i| i.pid)
+    } else {
+        None
+    };
+    let cwd = session.cwd.clone().unwrap_or(session.project_path.clone());
+    let seen = tauri::async_runtime::spawn_blocking(move || {
+        clash::infrastructure::activity::claude_launch_model(pid, &cwd)
+    })
+    .await
+    .ok()
+    .flatten();
+    if let Some(m) = seen {
+        t.model = Some(m.id);
+        t.model_name = Some(m.name);
+    }
+    t
 }
 
 /// A session's subagents, each as a card: what it was asked, how it stands,

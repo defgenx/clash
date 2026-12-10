@@ -155,7 +155,7 @@ fn claude_transcript(projects: &Path, cwd: &str, id: &str) -> Option<PathBuf> {
 const TRANSCRIPT_BYTES: u64 = 8 * 1024 * 1024;
 
 /// A parsed transcript: its stamp, runs, model and effort.
-type CachedTranscript = (String, Vec<Run>, Option<String>, Option<String>);
+type CachedTranscript = (String, Vec<Run>, Option<rules::SeenModel>, Option<String>);
 static TRANSCRIPTS: Mutex<Option<HashMap<(PathBuf, bool), CachedTranscript>>> = Mutex::new(None);
 
 /// What changes whenever the file does: its size and time.
@@ -204,12 +204,14 @@ pub fn transcript(path: &Path, roots: &Roots, own: bool, count: usize) -> Transc
         (runs, model, effort)
     });
     let (turns, total) = rules::newest_turns(runs, count);
+    let (model, model_name) = model.map_or((None, None), |m| (Some(m.id), Some(m.name)));
     Transcript {
         turns,
         total,
         truncated: len > TRANSCRIPT_BYTES,
         stamp,
         model,
+        model_name,
         effort,
     }
 }
@@ -264,6 +266,34 @@ fn parsed(path: &Path, roots: &Roots, own: bool) -> Vec<Run> {
     };
     map.insert(path.to_path_buf(), (key.0, key.1, runs.clone()));
     runs
+}
+
+/// The model the Claude Code process `pid` started on, for a session whose
+/// transcript names none yet (`rules::claude_launch_model`).
+pub fn claude_launch_model(pid: Option<u32>, cwd: &str) -> Option<rules::SeenModel> {
+    let argv = pid
+        .and_then(|pid| {
+            let mut cmd = std::process::Command::new("ps");
+            cmd.args(["-o", "args=", "-p", &pid.to_string()]);
+            crate::infrastructure::connections::run_bounded(cmd, std::time::Duration::from_secs(2))
+                .ok()
+        })
+        .map(|ran| ran.stdout)
+        .unwrap_or_default();
+    let env = std::env::var("ANTHROPIC_MODEL").ok();
+    let home = dirs::home_dir().unwrap_or_default();
+    let cwd = Path::new(cwd);
+    let files = [
+        cwd.join(".claude/settings.local.json"),
+        cwd.join(".claude/settings.json"),
+        home.join(".claude/settings.json"),
+    ];
+    let texts: Vec<String> = files
+        .iter()
+        .filter_map(|f| std::fs::read_to_string(f).ok())
+        .collect();
+    let texts: Vec<&str> = texts.iter().map(String::as_str).collect();
+    rules::claude_launch_model(&argv, env.as_deref(), &texts)
 }
 
 #[cfg(test)]
