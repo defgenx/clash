@@ -250,21 +250,11 @@ fn fetch_etimes(pids: &[u32]) -> HashMap<u32, Duration> {
     out
 }
 
-/// IO: batch `ps -p <pids> -o pid=,ppid=` into a `pid → ppid` map.
-/// Used to recognize (and exclude) the claude PTYs clash's own daemon
-/// spawned — they are direct children of the clash process, not wild.
-/// Errors silently produce an empty map.
-fn fetch_ppids(pids: &[u32]) -> HashMap<u32, u32> {
-    if pids.is_empty() {
-        return HashMap::new();
-    }
-    let pid_arg = pids
-        .iter()
-        .map(|p| p.to_string())
-        .collect::<Vec<_>>()
-        .join(",");
+/// IO: every process's parent, `pid → ppid` (`ps -A -o pid=,ppid=`). Errors
+/// silently produce an empty map.
+fn fetch_ppids() -> HashMap<u32, u32> {
     let output = Command::new("ps")
-        .args(["-p", &pid_arg, "-o", "pid=,ppid="])
+        .args(["-A", "-o", "pid=,ppid="])
         .stdin(Stdio::null())
         .stderr(Stdio::null())
         .output();
@@ -285,10 +275,13 @@ fn fetch_ppids(pids: &[u32]) -> HashMap<u32, u32> {
     out
 }
 
-/// Drop processes that are direct children of `own_pid` — these are the
-/// claude PTYs clash's own daemon spawned, which must never be treated as
-/// wild/external (otherwise clash's own sessions bounce between the
-/// managed sections and EXTERNAL/UNASSIGNED as daemon correlation races).
+/// Drop the agent processes that are not sessions of their own: a direct
+/// child of `own_pid` is a PTY clash's daemon spawned (a managed session),
+/// and one with another agent process among its ancestors is that agent's
+/// subagent or worker (OMP and Hermes run some as processes) — it belongs to
+/// its parent's row, never a row of its own under UNASSIGNED. An agent
+/// started by hand in one of clash's shell terminals is kept. A process
+/// missing from `ppids` (a `ps` race) is kept.
 ///
 /// Pure so the ownership filter can be unit-tested without spawning `ps`.
 pub fn drop_own_children(
@@ -296,10 +289,27 @@ pub fn drop_own_children(
     ppids: &HashMap<u32, u32>,
     own_pid: u32,
 ) -> Vec<WildProcess> {
-    processes
-        .into_iter()
-        .filter(|w| ppids.get(&w.pid).copied() != Some(own_pid))
-        .collect()
+    let agents: std::collections::HashSet<u32> = processes.iter().map(|w| w.pid).collect();
+    let spawned = |pid: u32| {
+        let mut at = pid;
+        for step in 0..64 {
+            let Some(&parent) = ppids.get(&at) else {
+                return false;
+            };
+            if parent == own_pid {
+                return step == 0;
+            }
+            if agents.contains(&parent) {
+                return true;
+            }
+            if parent <= 1 || parent == at {
+                return false;
+            }
+            at = parent;
+        }
+        false
+    };
+    processes.into_iter().filter(|w| !spawned(w.pid)).collect()
 }
 
 /// Parse `lsof -F n` output. Each path appears on its own line prefixed
@@ -609,7 +619,7 @@ pub fn gather_wild_processes(probe: &impl FdProbe) -> Vec<WildProcess> {
         .lines()
         .filter_map(parse_ps_line)
         .collect();
-    let ppids = fetch_ppids(&pids);
+    let ppids = fetch_ppids();
     let parsed = drop_own_children(parsed, &ppids, std::process::id());
 
     let etimes = fetch_etimes(&pids);
@@ -984,20 +994,34 @@ mod tests {
     }
 
     #[test]
-    fn drop_own_children_excludes_only_direct_children() {
+    fn drop_own_children_excludes_clashs_sessions_and_agents_spawned_by_agents() {
         let own = 11759u32;
         let procs = vec![
             wild(11806, None, &[]),
             wild(67948, None, &[]),
             wild(500, None, &[]),
+            wild(901, None, &[]),
+            wild(902, None, &[]),
+            wild(950, None, &[]),
+            wild(960, None, &[]),
         ];
-        let mut ppids = HashMap::new();
-        ppids.insert(11806, own); // clash's own daemon PTY child
-        ppids.insert(67948, 67774); // IDE agent — different parent
-                                    // pid 500 absent from the ppid map (ps race) — kept conservatively.
+        let ppids: HashMap<u32, u32> = [
+            (11806, own),   // clash's own daemon PTY child
+            (67948, 67774), // IDE agent — different parent
+            (67774, 1),
+            // pid 500 absent from the map (ps race) — kept conservatively.
+            (901, 11806), // OMP's subagent of clash's session
+            (902, 880),   // …through a wrapper (bun, a shell)
+            (880, 11806),
+            (950, 940), // claude typed in one of clash's shell terminals
+            (940, own),
+            (960, 67948), // an outside agent's own subagent
+        ]
+        .into_iter()
+        .collect();
         let kept = drop_own_children(procs, &ppids, own);
         let kept_pids: Vec<u32> = kept.iter().map(|w| w.pid).collect();
-        assert_eq!(kept_pids, vec![67948, 500]);
+        assert_eq!(kept_pids, vec![67948, 500, 950]);
     }
 
     // ── fill_wild_process_io ──────────────────────────────────────

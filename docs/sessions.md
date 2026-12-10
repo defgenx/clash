@@ -111,6 +111,11 @@ conversation under the daemon (`--resume <id>`).
   the `.jsonl` held open as an fd), otherwise the **most recently modified
   conversation in the process's working directory**. The association is
   re-evaluated on every scan, so it always tracks the latest conversation.
+- An agent process another agent process started — a subagent or worker
+  that OMP or Hermes runs as a process of its own — is never a wild session:
+  it is part of its parent's row (`process_scan::drop_own_children` walks
+  each process's ancestors). Neither is a session clash's own daemon started;
+  an agent you start by hand in one of clash's shell terminals is.
 - Only a bare `claude` in a directory with no conversation on disk at all
   (typically the few seconds before a brand-new conversation's JSONL appears)
   shows as a PID-keyed row with takeover disabled.
