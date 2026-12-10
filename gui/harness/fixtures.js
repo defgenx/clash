@@ -171,5 +171,29 @@
     },
   };
 
-  root.HarnessFixtures = { NOW, sessions, workflows, keepers, docs };
+  // What each agent CLI offers (`keeper_harness_options`): the model pickers'
+  // lists, OMP's and Hermes's by provider.
+  const model = (value, label, group = "", detail = "") => ({ value, label, group, detail });
+  const autonomy = [{ level: "auto", label: "Auto", detail: "", native: "auto", exact: true }];
+  const harness = [
+    { agent: "claude", label: "Claude Code", installed: true, defaultModel: "", defaultAutonomy: "auto", autonomy, models: [model("", "Default"), model("claude-opus-5-5", "Opus 5.5"), model("claude-sonnet-5-5", "Sonnet 5.5"), model("claude-haiku-5-5", "Haiku 5.5")] },
+    {
+      agent: "omp",
+      label: "OMP",
+      installed: true,
+      defaultModel: "",
+      defaultAutonomy: "ask",
+      autonomy,
+      models: [
+        model("", "Default"),
+        model("opus", "opus"),
+        model("sonnet", "sonnet"),
+        ...["anthropic/claude-opus-5.5", "anthropic/claude-sonnet-5.5", "openai/gpt-5.2", "google/gemini-3-pro", "meta/llama-4-maverick", "z-ai/glm-5.3-flash", "qwen/qwen3-coder"].map((id) => model(`openrouter/${id}`, id, "openrouter")),
+        ...["anthropic.claude-opus-5-5", "anthropic.claude-haiku-5-5", "amazon.nova-pro"].map((id) => model(`amazon-bedrock/${id}`, id, "amazon-bedrock")),
+      ],
+    },
+    { agent: "hermes", label: "Hermes", installed: true, defaultModel: "", defaultAutonomy: "ask", autonomy, models: [model("", "Default"), ...["anthropic/claude-opus-5.5", "openai/gpt-5.2", "nous/hermes-5-405b"].map((id) => model(`openrouter:${id}`, id, "openrouter", `--provider openrouter --model ${id}`))] },
+  ];
+
+  root.HarnessFixtures = { NOW, sessions, workflows, keepers, docs, harness };
 })(typeof window !== "undefined" ? window : globalThis);

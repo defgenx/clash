@@ -1606,10 +1606,6 @@
     return id.split(/[-_]/).filter(Boolean).map((w) => w[0].toUpperCase() + w.slice(1)).join(" ");
   }
 
-  /// The model picker's groups: clash's presets first, then one per provider
-  /// in the catalog's order. `query` keeps the models whose name, value or
-  /// provider holds every word of it; the current model always stays, marked
-  /// "(now)" when nothing offers it any more.
   /// A keeper's model choices for one agent (`keeper_options`): its *Default*
   /// entry names the model clash's settings give that agent, which is what a
   /// keeper left on it runs on.
@@ -1620,8 +1616,14 @@
     return models.map((m) => (m.value === "" ? { ...m, label: `Default (${model})`, detail: "clash's model for this agent, from Settings → Workflows" } : m));
   }
 
-  function keeperModelGroups(models, current, query) {
-    const list = (models || []).slice();
+  /// Every model picker's groups (the keeper editor, Settings, the
+  /// conversation's model chip): clash's presets first, then one per provider
+  /// in the catalog's order. `query` keeps the models whose name, value or
+  /// provider holds every word of it; the current model always stays, marked
+  /// "(now)" when nothing offers it any more. A row's name is its `label`, or
+  /// its `name`.
+  function modelGroups(models, current, query) {
+    const list = (models || []).map((m) => ({ ...m, label: m.label || m.name || m.value }));
     if (current && !list.some((m) => m.value === current)) list.push({ value: current, label: `${current} (now)`, detail: "", group: "" });
     const words = String(query || "").toLowerCase().split(/\s+/).filter(Boolean);
     const groups = [];
@@ -1673,7 +1675,7 @@
     assistedKeeperPrompt,
     TEMPLATE_GROUPS,
     KEEP_PRESETS,
-    keeperModelGroups,
+    modelGroups,
     keeperModelChoices,
     DAY_PRESETS,
     dayPresetOf,

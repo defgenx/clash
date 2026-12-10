@@ -490,7 +490,7 @@ itself lists:
   file — never Hermes's `.env` or `auth.json`. A provider appears once Hermes
   has fetched its list.
 
-The editor groups them by provider under clash's presets, with a search.
+The editor lists them by provider under clash's presets, with a filter field (`docs/gui.md` → *Choosing a model*).
 
 **When a provider's limit stops it.** A keeper whose session stopped on its
 usage limit (`docs/sessions.md` → *Usage limits*) says so on its page

@@ -72,6 +72,11 @@ function stubEl(tag = "div") {
         return (_pos, html) => {
           t.__html = `${t.__html || ""}${html}`;
         };
+      // A node placed after this one is kept on it (`after`), for a test to find.
+      if (p === "after")
+        return (...cs) => {
+          t.followers = [...(t.followers || []), ...cs];
+        };
       if (p === "replaceChildren")
         return (...cs) => {
           t.children.length = 0;

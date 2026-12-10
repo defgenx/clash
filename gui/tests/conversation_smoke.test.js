@@ -16,6 +16,8 @@ const WIRING = ["sessionConversation", "openSubagentsTab", "conversationView", "
 /// Every function of the shared view, gui/dist/conv-view.js.
 const FUNCTIONS = [
   "mountConversation",
+  "convModelPalette",
+  "convModelFilter",
   "convLoad",
   "convRead",
   "convSyncFollow",
@@ -125,6 +127,7 @@ function sandboxFor(opts = {}) {
   vm.runInNewContext(dist("status-info.js"), { window: win });
   vm.runInNewContext(dist("conversation.js"), { window: win });
   vm.runInNewContext(dist("composer.js"), { window: win });
+  vm.runInNewContext(dist("keepers.js"), { window: win });
   vm.runInNewContext(dist("files.js"), { window: win, module: undefined });
   const calls = [];
   const timers = [];
@@ -1447,4 +1450,26 @@ test("the inbox and the keeper page place the card under what is waiting", () =>
   assert.match(APP, /const ask = r\.kind === "session" \? questionCardFor\(r\.sessionId, "inbox"\) : null;/);
   assert.match(APP, /questionCardFor\(card\.rowId, "keeper"\)/);
   assert.match(APP, /function syncInbox\(\) \{\n  pruneQuestionCards\(\);/);
+});
+
+test("a long model list comes by provider, and typing in its filter narrows it", async () => {
+  const models = [
+    { value: "openrouter/anthropic/claude-x", label: "anthropic/claude-x", group: "openrouter" },
+    { value: "openrouter/meta/llama-4", label: "meta/llama-4", group: "openrouter" },
+    { value: "amazon-bedrock/claude-haiku", label: "Claude Haiku", group: "amazon-bedrock" },
+  ];
+  const h = await open({ session: { agent: "omp" }, replies: { conversation_models: models } });
+  await classed(h.root, "model")[0].onclick();
+  await settle();
+  const heads = () => classed(h.root, "conv-pal-group").map((e) => e.textContent);
+  assert.deepEqual(heads(), ["OpenRouter", "Amazon Bedrock"]);
+  const filter = classed(h.root, "conv-pal-filter")[0];
+  assert.ok(filter, "the filter");
+  filter.value = "llama";
+  filter.oninput();
+  const rows = () => classed(h.root, "conv-pal-row").map((r) => r.children[0].textContent);
+  assert.deepEqual(rows(), ["meta/llama-4"]);
+  filter.onkeydown({ key: "Enter", preventDefault() {}, stopPropagation() {} });
+  await settle();
+  assert.ok(h.calls.some(([c, a]) => c === "conversation_send" && a.text === "/model openrouter/meta/llama-4"));
 });

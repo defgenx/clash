@@ -895,6 +895,43 @@ function syncHermesPluginNote(cfg) {
   note.append(copy);
 }
 
+/// A model setting's field shown as the model picker (`modelPickerEl`): the
+/// field stays, hidden, and is what the setting reads and saves.
+function modelFieldPicker(input) {
+  if (input._picker) return input._picker;
+  const p = modelPickerEl({
+    value: input.value,
+    free: true,
+    empty: input.placeholder || "Default",
+    onPick: (v) => {
+      input.value = v;
+      input.dispatchEvent(new Event("change"));
+    },
+  });
+  input.classList.add("hidden");
+  input.after(p);
+  input._picker = p;
+  return p;
+}
+
+/// The workflow model fields, each with its agent CLI's models.
+const MODEL_FIELDS = [
+  ["set-wf-lead-model", "claude"],
+  ["set-wf-subagent-model", "claude"],
+  ["set-wf-omp-model", "omp"],
+  ["set-wf-omp-subagent-model", "omp"],
+  ["set-wf-hermes-model", "hermes"],
+];
+async function syncModelFields() {
+  for (const [id] of MODEL_FIELDS) modelFieldPicker($(id)).setValue($(id).value);
+  const harness = await keeperHarnessOptions().catch(() => null);
+  if (!harness) return;
+  for (const [id, agent] of MODEL_FIELDS) {
+    const o = harness.find((h) => h.agent === agent);
+    if (o) modelFieldPicker($(id)).setModels(o.models);
+  }
+}
+
 /// Agent-CLI settings live in config.toml (shared with the TUI) and round trip
 /// through `set_agent_setting`, which validates and echoes the effective values.
 function syncAgentSettingsUi(cfg) {
@@ -927,6 +964,7 @@ function syncAgentSettingsUi(cfg) {
   const sizing = cfg.reviewSizing !== "off";
   $("set-wf-small-review-row").classList.toggle("setting-inactive", !sizing);
   $("set-wf-large-review-row").classList.toggle("setting-inactive", !sizing || cfg.delegation === "solo");
+  syncModelFields();
   syncQuickSettings();
 }
 for (const [id, key] of [
@@ -1040,27 +1078,14 @@ function syncInsightsSettingsUi(cfg) {
 /// The models the chosen agent CLI offers (the keeper editor's list, by
 /// provider), the saved one kept even when no longer offered.
 async function fillInsightsModels(cfg) {
-  const sel = $("set-insights-model");
-  const paint = (models) => {
-    sel.replaceChildren();
-    for (const g of keeperModelGroups(models, cfg.model || "", "").groups) {
-      const parent = g.group ? document.createElement("optgroup") : sel;
-      if (g.group) {
-        parent.label = g.label;
-        sel.appendChild(parent);
-      }
-      for (const m of g.models) {
-        const opt = new Option(m.label, m.value, false, m.value === (cfg.model || ""));
-        opt.title = m.detail || "";
-        parent.appendChild(opt);
-      }
-    }
-    sel.value = cfg.model || "";
-  };
-  paint([{ value: "", label: "Default", detail: "the agent's own default model", group: "" }]);
+  const field = $("set-insights-model");
+  field.value = cfg.model || "";
+  const pick = modelFieldPicker(field);
+  pick.setModels([{ value: "", label: "Default", detail: "the agent's own default model", group: "" }]);
+  pick.setValue(field.value);
   const harness = await keeperHarnessOptions().catch(() => null);
   const o = harness && harness.find((h) => h.agent === (cfg.agent || "claude"));
-  if (o && state.insightsSettings === cfg) paint(o.models);
+  if (o && state.insightsSettings === cfg) pick.setModels(o.models);
 }
 async function setInsightsSettings(patch) {
   try {

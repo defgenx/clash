@@ -453,7 +453,7 @@ test("the browser build publishes what app.js reads", () => {
   vm.runInNewContext(code, { window });
   const app = require("./app-src").appSource();
   // A rename here fails at click time, not at boot: pin every name app.js reads.
-  for (const name of ["keeperCard", "wakeDraft", "wakeFromDraft", "KEEPER_TEMPLATES", "KEEPER_SIGNALS", "KEEPER_AUTONOMY", "KEEPER_DAYS", "KEEPER_KINDS", "ITEM_SIGNALS", "EVERY_PRESETS", "SLACK_PRESETS", "DAILY_LIMITS", "SLEEP_PRESETS", "minutesLabel", "autonomyOf", "keeperOrb", "timelineLanes", "nextWake", "keeperWiring", "keeperProposals", "usage", "keeperSidebarLine", "keepersNeedingYouCount", "keeperReportChoices", "itemKeeperLines", "KEEPER_HOOK_EVENTS", "HOOK_TOOLS", "KEEPER_ACCEPTS", "KEEPER_TELL", "STARTS_PRESETS", "keeperStartedRows", "startedByKeeper", "keeperTemplatePicker", "assistedKeeperPrompt", "KEEP_PRESETS", "POLL_PRESETS", "keeperModelGroups", "keeperModelChoices", "DAY_PRESETS", "dayPresetOf", "timeGrid", "withTime"]) {
+  for (const name of ["keeperCard", "wakeDraft", "wakeFromDraft", "KEEPER_TEMPLATES", "KEEPER_SIGNALS", "KEEPER_AUTONOMY", "KEEPER_DAYS", "KEEPER_KINDS", "ITEM_SIGNALS", "EVERY_PRESETS", "SLACK_PRESETS", "DAILY_LIMITS", "SLEEP_PRESETS", "minutesLabel", "autonomyOf", "keeperOrb", "timelineLanes", "nextWake", "keeperWiring", "keeperProposals", "usage", "keeperSidebarLine", "keepersNeedingYouCount", "keeperReportChoices", "itemKeeperLines", "KEEPER_HOOK_EVENTS", "HOOK_TOOLS", "KEEPER_ACCEPTS", "KEEPER_TELL", "STARTS_PRESETS", "keeperStartedRows", "startedByKeeper", "keeperTemplatePicker", "assistedKeeperPrompt", "KEEP_PRESETS", "POLL_PRESETS", "modelGroups", "keeperModelChoices", "DAY_PRESETS", "dayPresetOf", "timeGrid", "withTime"]) {
     assert.ok(app.includes(name), `${name} is read by app.js`);
     assert.notEqual(window[name], undefined, `${name} is published`);
   }
@@ -480,18 +480,18 @@ test("the model picker groups by provider, presets first, and the search keeps t
     { value: "openrouter:meta/llama-4", label: "meta/llama-4", group: "openrouter" },
     { value: "amazon-bedrock/anthropic.claude-haiku", label: "Claude Haiku", group: "amazon-bedrock" },
   ];
-  const all = k.keeperModelGroups(models, "", "");
+  const all = k.modelGroups(models, "", "");
   assert.deepEqual(all.groups.map((g) => [g.label, g.models.length]), [["", 2], ["OpenRouter", 2], ["Amazon Bedrock", 1]]);
   assert.equal(all.catalog, true);
   assert.equal(all.total, 5);
 
-  const fable = k.keeperModelGroups(models, "opus", "router fable");
+  const fable = k.modelGroups(models, "opus", "router fable");
   assert.deepEqual(fable.groups.flatMap((g) => g.models.map((m) => m.value)), ["opus", "openrouter:anthropic/claude-fable-5.2"]);
 
-  const gone = k.keeperModelGroups(models, "old-model", "bedrock");
+  const gone = k.modelGroups(models, "old-model", "bedrock");
   assert.equal(gone.groups[0].group, "", "the current model's group stays first");
   assert.equal(gone.groups[0].models[0].label, "old-model (now)");
-  assert.equal(k.keeperModelGroups([{ value: "", label: "Default" }], "", "").catalog, false);
+  assert.equal(k.modelGroups([{ value: "", label: "Default" }], "", "").catalog, false);
   assert.equal(k.providerLabel("claude-subscription-directsdk"), "Claude Subscription Directsdk");
 });
 

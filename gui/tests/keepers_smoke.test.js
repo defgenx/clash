@@ -154,6 +154,8 @@ function sandboxFor(views, calls, settingsPatch = {}) {
     "renderKeepersList",
     "keeperHarnessOptions",
     "keeperLimit",
+    "modelPickerEl",
+    "openModelList",
     "continueKeeperFlow",
     "keeperSegmented",
     "keeperDialog",

@@ -37,6 +37,12 @@
     },
     get_home_dir: () => "/Users/dev",
     get_version: () => "0.0.0-harness",
+    keeper_harness_options: () => F.harness,
+    conversation_models: ({ sessionId }) => {
+      const s = F.sessions.find((x) => x.id === sessionId);
+      const h = F.harness.find((x) => x.agent === ((s && s.agent) || "claude"));
+      return h.models.filter((m) => m.value);
+    },
     get_claude_bin: () => "claude",
     get_scratch_dir: () => "/Users/dev/.claude/clash/scratch",
     get_workflows_dir: () => "/Users/dev/.claude/clash/workflows",

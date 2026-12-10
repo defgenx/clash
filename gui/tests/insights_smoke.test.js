@@ -41,7 +41,7 @@ const FUNCTIONS = [
   "insightsInstallSkill",
   "insightsAddInstruction",
 ];
-const HELPERS = ["keeperEl", "keeperDialog", "keeperField", "keeperSegmented", "skillFrontmatter", "syncInsightsSettingsUi", "fillInsightsModels", "setInsightsSettings"];
+const HELPERS = ["keeperEl", "keeperDialog", "keeperField", "keeperSegmented", "skillFrontmatter", "syncInsightsSettingsUi", "fillInsightsModels", "setInsightsSettings", "modelFieldPicker", "modelPickerEl", "openModelList"];
 
 const DAY = 86400000;
 const NOW = Date.now();
@@ -490,11 +490,11 @@ test("Settings → Insights fills in, and a change reaches the page", async () =
   // The model list is the chosen agent's, by provider, the saved one selected.
   sb.state.insightsSettings = { enabled: true, agent: "omp", model: "opus" };
   await sb.fillInsightsModels(sb.state.insightsSettings);
+  // The field stays (hidden) and the model picker beside it shows the saved one.
   const model = els["set-insights-model"];
   assert.equal(model.value, "opus");
-  assert.deepEqual(model.children.filter((c) => c.value !== undefined).map((c) => c.value), ["", "opus"]);
-  const group = model.children.find((c) => c.tagName === "OPTGROUP");
-  assert.ok(group && group.children.some((o) => o.value === "openrouter/glm-5"), "catalog models sit under their provider");
+  assert.equal(model.followers[0], model._picker);
+  assert.equal(model._picker.children[0].textContent, "opus");
   await sb.setInsightsSettings({ everyDays: 0 });
   assert.ok(calls.some(([c, a]) => c === "set_insights_settings" && a.everyDays === 0));
   assert.ok(calls.some(([c]) => c === "insights_status"), "the page follows the change");

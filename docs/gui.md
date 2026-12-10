@@ -677,7 +677,8 @@ section of `gui/dist/app/conversation.js` wires it (`gui/tests/conversation_smok
   says the new one. The same holds for the effort chip. The switch never leaves the conversation: OMP's bare
   `/model` would open its own picker in the terminal, so the chip never sends
   it. The text is composed by the pure `modelCommand` in `composer.js`, which
-  sends nothing for a value that is not one plain token.
+  sends nothing for a value that is not one plain token. A long list comes by
+  provider with a filter field on top ([Choosing a model](#choosing-a-model)).
   The chip names the model the way the terminal does, by its name (*Opus
   5.5*), and follows the same things: the pure `activity::latest_model` reads
   the newest of a switch's output (`Set model to …` / `Kept model as …`,
@@ -1321,6 +1322,20 @@ The same from a terminal:
 - `clash space [--root DIR] [--json]`: what the Disk space tab lists.
   It only lists; freeing is done from the dialog, or with
   `clash worktrees clean` for worktrees.
+
+## Choosing a model
+
+Every place a model is picked shows it the same way: the keeper editor, Settings
+(Insights, and each agent's workflow models) and the Conversation view's model
+chip. The list comes by provider — clash's presets first, then one section per
+provider the agent CLI lists (OpenRouter, Amazon Bedrock…) — under a filter
+field: type any part of a name, an id or a provider to narrow it, ↑↓ to move,
+Enter to pick, Esc to close. The current model is marked and always stays
+listed. In Settings, where the agent CLI resolves the name itself, Enter also
+takes a name no row lists, as you typed it. The grouping and filter are the pure
+`modelGroups` (`gui/dist/keepers.js`), the control `modelPickerEl`
+(`gui/dist/app/model-picker.js`); the chip's menu is the Conversation view's
+palette (`convModelPalette`).
 
 ## Settings
 

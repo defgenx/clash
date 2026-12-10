@@ -1293,7 +1293,43 @@
         convPaletteSet(ctl, null);
         return flashToast(`No model list for this agent: type /${sw.command} and its name`);
       }
-      convPaletteSet(ctl, { kind: "model", items: rows, active: Math.max(0, rows.findIndex((r) => r.current)) });
+      convModelPalette(ctl, rows, "");
+      if (ctl.palFilter && !(typeof matchMedia === "function" && matchMedia("(pointer: coarse)").matches)) ctl.palFilter.focus();
+    }
+
+    /// The model menu: its rows by provider (`modelGroups`), narrowed to
+    /// `query`, the current one first picked.
+    function convModelPalette(ctl, all, query) {
+      const view = modelGroups(all, "", query);
+      const items = view.groups.flatMap((g) => g.models.map((m) => ({ ...m, name: m.label, groupLabel: g.label })));
+      convPaletteSet(ctl, { kind: "model", all, query, filtered: view.catalog || all.length > 8, items, active: Math.max(0, items.findIndex((r) => r.current)) });
+    }
+
+    /// The model menu's filter field: kept across repaints, so typing never
+    /// loses it; ↑↓ Enter and Esc work from it as from the composer.
+    function convModelFilter(ctl) {
+      if (ctl.palFilter) return ctl.palFilter;
+      const f = Object.assign(document.createElement("input"), { type: "search", spellcheck: false });
+      f.className = "conv-pal-filter";
+      f.oninput = () => ctl.pal && ctl.pal.kind === "model" && convModelPalette(ctl, ctl.pal.all, f.value);
+      f.onkeydown = (e) => {
+        const pal = ctl.pal;
+        if (!pal) return;
+        if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+          e.preventDefault();
+          pal.active = paletteMove(pal.active, pal.items.length, e.key === "ArrowDown" ? 1 : -1);
+          convPaletteMark(ctl);
+        } else if (e.key === "Enter") {
+          e.preventDefault();
+          convPaletteAccept(ctl, pal.active);
+        } else if (e.key === "Escape") {
+          e.preventDefault();
+          e.stopPropagation();
+          convPaletteSet(ctl, null);
+          ctl.ta.focus();
+        }
+      };
+      return (ctl.palFilter = f);
     }
 
     /// Send a switch from a chip: the console's own command, which stays out
@@ -1411,9 +1447,18 @@
       ctl.pal = pal;
       const box = ctl.palette;
       box.classList.toggle("hidden", !pal);
-      if (!pal) return box.replaceChildren();
+      if (!pal) {
+        if (ctl.palFilter) ctl.palFilter.value = "";
+        return box.replaceChildren();
+      }
       if (pal.loading) return box.replaceChildren(keeperEl("div", "conv-pal-empty", pal.kind === "model" ? "Loading models…" : "Loading commands…"));
-      const rows = pal.items.map((it, i) => {
+      // A long model list gets its filter on top, the same node every repaint.
+      const filter = pal.kind === "model" && pal.filtered ? convModelFilter(ctl) : null;
+      if (filter) filter.placeholder = `Filter ${pal.all.length} models…`;
+      let group = null;
+      const rows = pal.items.flatMap((it, i) => {
+        const head = pal.kind === "model" && it.groupLabel && it.groupLabel !== group ? keeperEl("div", "conv-pal-group", it.groupLabel) : null;
+        if (pal.kind === "model") group = it.groupLabel;
         const b = keeperEl("button", "conv-pal-row");
         b.type = "button";
         b.setAttribute("role", "option");
@@ -1425,7 +1470,6 @@
           b.appendChild(keeperEl("span", "conv-pal-name", it.name));
           b.appendChild(keeperEl("span", "conv-pal-detail", it.detail));
           if (it.current) b.appendChild(keeperEl("span", "conv-pal-source current", "current"));
-          else if (it.group) b.appendChild(keeperEl("span", "conv-pal-source", it.group));
         } else {
           b.appendChild(keeperEl("span", "conv-pal-name", it.name));
           if (it.dir) b.appendChild(keeperEl("span", "conv-pal-detail", it.dir));
@@ -1439,9 +1483,15 @@
             convPaletteMark(ctl);
           }
         };
-        return b;
+        return head ? [head, b] : [b];
       });
-      box.replaceChildren(...rows);
+      if (filter && !rows.length) rows.push(keeperEl("div", "conv-pal-empty", "No model matches"));
+      // The filter stays in place, so typing in it keeps its focus.
+      if (filter) {
+        const list = ctl.palList || (ctl.palList = keeperEl("div", "conv-pal-list"));
+        if (box.children[0] !== filter) box.replaceChildren(filter, list);
+        list.replaceChildren(...rows);
+      } else box.replaceChildren(...rows);
       convPaletteMark(ctl);
     }
 
@@ -1449,7 +1499,8 @@
     function convPaletteMark(ctl) {
       const pal = ctl.pal;
       if (!pal) return;
-      [...ctl.palette.children].forEach((row, i) => {
+      const host = pal.filtered && ctl.palList ? ctl.palList : ctl.palette;
+      [...host.children].filter((c) => String(c.className || "").startsWith("conv-pal-row")).forEach((row, i) => {
         row.classList.toggle("active", i === pal.active);
         row.setAttribute("aria-selected", i === pal.active ? "true" : "false");
         if (i === pal.active) row.scrollIntoView({ block: "nearest" });
