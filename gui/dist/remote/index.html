@@ -261,6 +261,8 @@
   .r-conv { flex: 1; min-height: 0; }
   /* The page's own bars already carry the title, the status and the switch. */
   .r-conv .conv-head-top { display: none; }
+  .r-conv .conv-head.bare { display: none; }
+  @media (pointer: coarse) { .r-conv button.conv-outline-pin { width: 32px; height: 32px; font-size: 16px; } }
   /* The composer is the screen's foot here: it clears the home indicator. */
   body.r-session .r-conv .conv-dock { padding-bottom: calc(8px + env(safe-area-inset-bottom)); }
   body.r-keyboard .r-conv .conv-dock { padding-bottom: 8px; }

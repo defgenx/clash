@@ -22,6 +22,7 @@ const FUNCTIONS = [
   "convLoad",
   "convRead",
   "convSyncFollow",
+  "convShowTools",
   "convPaintStats",
   "convPaint",
   "convTurnEl",
@@ -251,7 +252,7 @@ test("the conversation lists its turns, figures, outline and subagent links", as
   const cls = (name) => descendants(root).filter((e) => String(e.className || "").split(" ").includes(name));
   assert.deepEqual([cls("conv-seg").length, cls("conv-outline-row").length], [2, 2]);
   const outline = cls("conv-outline")[0];
-  const pin = cls("conv-outline-pin")[0];
+  const pin = cls("conv-outline-pin").find((b) => b.textContent === "≡");
   pin.onclick();
   assert.ok(outline.className.includes("open"), "pinned open");
   pin.onclick();
@@ -265,6 +266,24 @@ test("the conversation lists its turns, figures, outline and subagent links", as
   pin.onclick();
   cls("conv-outline-row")[0].onclick();
   assert.ok(!outline.className.includes("open"), "a row jumps and closes the list");
+  // A jump leaves the end: the rail offers the way back, which follows again.
+  const end = cls("conv-end")[0];
+  assert.ok(!end.className.includes("hidden"), "away from the end, ⤓ shows");
+  end.onclick();
+  assert.ok(end.className.includes("hidden"), "following, ⤓ goes");
+  // 🔍 folds the head's bar and shows it again; folding drops the search.
+  const find = cls("conv-find")[0];
+  const bar = cls("conv-bar")[0];
+  const search = cls("conv-search")[0];
+  const has = (e, c) => String(e.className).split(" ").includes(c);
+  assert.ok(!has(bar, "hidden") && has(find, "on"));
+  search.value = "flaky";
+  search.oninput();
+  find.onclick();
+  assert.ok(has(bar, "hidden") && !has(find, "on"), "folded");
+  assert.equal(search.value, "", "folding empties the search");
+  find.onclick();
+  assert.ok(!bar.className.includes("hidden"), "shown again");
   await button(root, "Open subagent").onclick({ preventDefault() {} });
   assert.deepEqual(seen.subs, ["agent-1"]);
   const toTerm = descendants(root).find((e) => e.tagName === "BUTTON" && String(e.className || "").includes("conv-open"));

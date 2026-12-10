@@ -479,7 +479,12 @@ until pointed at; `syncFaceButton` in `gui/dist/app/conversation.js`). The new-s
 - **Header.** How many turns there are, the tool calls, the files changed, the
   failures and the time span. *Expand all steps* opens every group.
   **Follow** keeps the newest turn in view as it grows; scrolling up stops
-  following and scrolling back to the end starts again.
+  following and scrolling back to the end starts again. The rail's **🔍**
+  folds this bar away and brings it back with the search focused (Esc in an
+  empty search folds it too); folding empties the search, so no turn stays
+  hidden by a filter off screen, and the choice holds for the conversations
+  opened after it. The phone page opens with it folded (`tools: "hidden"`);
+  a subagent's thread, which has no rail, always shows it.
 - **Outline.** A slim rail down the thread's right edge, one segment per turn
   (`convOutline`), so the head holds only the title and the reading tools. A
   segment is as tall as the work its turn took (the log
@@ -489,7 +494,8 @@ until pointed at; `syncFaceButton` in `gui/dist/app/conversation.js`). The new-s
   you are — the last turn once the thread is at its end. Pointing at a
   segment shows its turn (prompt, start time, tool calls, duration) and a
   click jumps to it. **≡** lists the turns by prompt; a row jumps and closes
-  the list. A search dims the segments of the turns it hides. Same on the
+  the list. Away from the end, **⤓** at its foot goes back to the newest turn
+  and follows it. A search dims the segments of the turns it hides. Same on the
   phone.
 - **Search.** A turn stays only if it holds every word, in its prompt, a
   text or a step. Enter goes to the next match and ⇧Enter to the previous one.

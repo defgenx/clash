@@ -1891,6 +1891,8 @@
         openLabel: "Terminal",
         openTitle: "Show this session's terminal instead",
         openSession: () => setFace("term"),
+        // The page's bars carry the title and status; the rail's 🔍 opens the search.
+        tools: "hidden",
       });
     }
     if (convOpen && Date.now() - convQueuedAt > 3000) convRefreshQueued();

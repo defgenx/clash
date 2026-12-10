@@ -41,7 +41,8 @@ The phone page is the desktop GUI laid out for a phone, not a page of its own:
   install (the pure `appView`): a **Get the app** card at the top of the lists
   until dismissed, and in the machines drawer for good — the browser's own
   *Install* where Chrome or Android offer one, the Share → *Add to Home
-  Screen* steps on iOS, *File → Add to Dock* in Safari on a Mac. On iOS the
+  Screen* steps on iOS (with *Open as Web App* on: off, iOS's icon only opens
+  a Safari tab), *File → Add to Dock* in Safari on a Mac. On iOS the
   installed app keeps its own storage, so it is paired from the app itself.
   Installed (`body.r-installed`), the page reopens on the tab it was left on,
   the composer clears the home indicator, and a long press on a control is a
@@ -158,7 +159,12 @@ the inbox or the Sessions tab:
   the turns, the question card with its choices, the composer with the `/`
   menu, Stop, the mode key, the model and effort chips, the queued follow-ups
   and the card a built-in command's answer (`/usage`) is kept in — over
-  the Conversation routes below. A message sent while the agent works queues;
+  the Conversation routes below. The page's own bars carry the title, the
+  status and the switch, so the view's header starts folded: **🔍** on the
+  turn rail shows its search, figures and Follow. On a phone-width screen the
+  composer's tools sit on two rows — attach, agent, model, effort and mode,
+  then the state (*Working*, *Waiting*…) beside Stop and Send, which are one
+  size. A message sent while the agent works queues;
   sending into a turn under way is offered only with `remote.control`. The switch shows the
   terminal instead and back at any time; the phone remembers a switch to the
   terminal (`localStorage`, nothing else), and a wild session, which has a
@@ -927,7 +933,7 @@ its address in **Public address**.
 | `GET /api/sessions/{id}/question` | token + actions | `{ prompt, hash, mode, lines, panel }`: the numbered question on the session's screen now (`null` when none), the screen's text (`lines`, bounded) and the panel it holds in place of the input box (`panel`, empty when none), which the view reads to keep a built-in command's answer; `foreign:` or `stopped:` is 409 |
 | `GET /api/sessions/{id}/queued` | token + actions | `{ queued: ["…"] }`: the follow-ups waiting for this session, oldest first |
 | `POST /api/sessions/{id}/queued/cancel` | token + actions | `{ "index": 0 }` → `{ queued }`, the count left; a position a delivery has moved is 409 |
-| `POST /api/sessions/{id}/upload?name=<file name>` | token + actions | the file's bytes as the body (up to 25 MB, 120 s to arrive; every other body is 64 KB, 10 s) → `{ path }`: kept under `<clash data>/drops/` with the name reduced to `[A-Za-z0-9._-]`, as a file dropped on the desktop is (`drops::save_dropped_file`). The Conversation composer attaches pasted or picked files this way and sends their paths ahead of the message. An empty body is 400 |
+| `POST /api/sessions/{id}/upload?name=<file name>` | token + actions | the file's bytes as the body (up to 25 MB, 120 s to arrive; every other body is 64 KB, 10 s) → `{ path }`: kept under `<clash data>/drops/` with the name reduced to `[A-Za-z0-9._-]`, as a file dropped on the desktop is (`drops::save_dropped_file`). The Conversation composer attaches pasted or picked files this way and sends their paths ahead of the message; its thumbnail of the file is a `blob:` image, which the page's `img-src` allows. An empty body is 400 |
 | `POST /api/sessions/{id}/stash` | token + actions | 204 |
 | `POST /api/workflows/{project}/{slug}/decisions/{id}` | token + actions | `{ "answer": "a) …" }` → the item's decisions; empty or over 4000 characters is 400 |
 | `POST /api/workflows/{project}/{slug}/action` | token + actions | one op: `{"op":"launch"}`, `{"op":"approve-plan","launch":true}`, `{"op":"approve-done"}`, `{"op":"request-changes","note":"…","launch":true}`, `{"op":"end-round"}`, `{"op":"check","passes":["diff","drift"],"interactive":false}`, `{"op":"drop-decision","id":"D2"}` → `{}` (`{ session }` when it launched an agent); an unknown op or field is 400, one the stage does not allow is 409 with the reason |

@@ -2226,7 +2226,9 @@ button.busy:disabled { opacity: 1; }
 button.conv-outline-pin { flex: none; display: inline-flex; align-items: center; justify-content: center; width: 22px; height: 22px; padding: 0; border: 0; border-radius: var(--r-sm); background: transparent; color: var(--fg-dim); font: inherit; font-size: 13px; line-height: 1; cursor: pointer; }
 button.conv-outline-pin:hover { background: var(--bg-hover); color: var(--fg); }
 button.conv-outline-pin:focus-visible { outline: none; box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 45%, transparent); }
-.conv-outline.open .conv-outline-pin { background: var(--bg-active); color: var(--fg); }
+.conv-outline.open .conv-outline-pin:not(.conv-find):not(.conv-end), button.conv-find.on { background: var(--bg-active); color: var(--fg); }
+button.conv-find svg { display: block; }
+button.conv-end.hidden { display: none; }
 .conv-strip-track { position: relative; flex: 1; min-height: 0; width: 14px; }
 .conv-strip { display: flex; flex-direction: column; align-items: stretch; gap: 2px; height: 100%; }
 button.conv-seg { flex: 1 1 0; min-height: 2px; max-height: 56px; width: 100%; padding: 0; border: 0; background: transparent; cursor: pointer; display: flex; justify-content: center; }
@@ -2453,8 +2455,9 @@ button.conv-alt:disabled { opacity: 0.5; cursor: not-allowed; }
 button.conv-attach-btn { flex: none; display: inline-flex; align-items: center; justify-content: center; width: 28px; height: 28px; padding: 0; border: 0; border-radius: 50%; background: transparent; color: var(--fg-dim); cursor: pointer; transition: background 0.12s, color 0.12s; }
 button.conv-attach-btn:hover:not(:disabled) { background: var(--bg-hover); color: var(--fg); }
 button.conv-attach-btn:disabled { opacity: 0.4; cursor: not-allowed; }
-button.conv-stop { flex: none; display: inline-flex; align-items: center; justify-content: center; width: 28px; height: 28px; padding: 0; border: 1px solid var(--border); border-radius: 50%; background: transparent; color: var(--fg); cursor: pointer; transition: background 0.12s; }
-button.conv-stop:hover:not(:disabled) { background: var(--bg-hover); }
+/* The same stop as the send button's own (`.conv-send.stop`). */
+button.conv-stop { flex: none; display: inline-flex; align-items: center; justify-content: center; width: 34px; height: 34px; padding: 0; border: 0; border-radius: 50%; background: var(--fg); color: var(--bg); cursor: pointer; transition: opacity 0.12s; }
+button.conv-stop:hover:not(:disabled) { opacity: 0.85; }
 button.conv-stop:disabled { opacity: 0.5; cursor: not-allowed; }
 button.conv-stop svg rect { fill: currentColor; }
 button.conv-send { flex: none; display: inline-flex; align-items: center; justify-content: center; width: 34px; height: 34px; padding: 0; border: 0; border-radius: 50%; background: var(--grad-accent); color: var(--on-accent); cursor: pointer; transition: transform 0.12s, background 0.15s; }
@@ -2537,9 +2540,17 @@ button.conv-pal-row.active { background: var(--bg-active); }
   .conv-stats { flex: 1 1 100%; }
   .conv-search { flex: 1 1 100%; }
   .conv-hits + .act-btn { margin-left: auto; }
+  /* Two rows: who and how it talks (attach, agent, model, effort, mode),
+     then how it stands, beside stop and send. */
   .conv-toolbar { flex-wrap: wrap; row-gap: 6px; }
-  .conv-state-text, .conv-chip.queued, .conv-chip-name { display: none; }
-  .conv-toolbar > button:last-child { margin-left: auto; }
+  .conv-toolbar > .spacer { flex: 1 0 100%; height: 0; }
+  .conv-toolbar > .conv-state-text { flex: 1 1 auto; }
+  .conv-chip.queued, .conv-chip-name { display: none; }
+}
+/* Stop and send are a finger's size on a touch screen. */
+@media (pointer: coarse) {
+  button.conv-stop, button.conv-send, button.conv-attach-btn { width: 38px; height: 38px; }
+  button.conv-alt { min-height: 38px; }
 }
 @container conv (max-width: 900px) { .subs-body { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(160px, 38%) minmax(0, 1fr); } .subs-list { border-right: 0; border-bottom: 1px solid var(--border); } }
 

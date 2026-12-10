@@ -223,7 +223,7 @@
     if (f.standalone) return { installed: true, offer: null, text: "" };
     const say = (offer, text) => ({ installed: false, offer, text });
     if (f.canPrompt) return say("prompt", "Install clash as an app: full screen, its own icon, and notifications on this device.");
-    if (f.ios) return say("ios", "Install clash as an app: tap Share, then Add to Home Screen. Open it from its icon and pair it there — the app keeps a pairing of its own.");
+    if (f.ios) return say("ios", "Install clash as an app: tap Share, then Add to Home Screen, with Open as Web App on (off, the icon only opens a Safari tab). Open it from its icon and pair it there — the app keeps a pairing of its own.");
     if (f.macSafari) return say("dock", "Install clash as an app: File → Add to Dock.");
     return say(null, "");
   }
@@ -621,8 +621,6 @@
     return route ? route(args || {}) : null;
   }
 
-  /// What the agent can do, as this device may use it: writing into a turn
-  /// in progress is free typing, so without it a message only ever queues.
   // A bottom sheet dragged down: past a third of its height, or flicked, it
   // closes; otherwise it springs back.
   const SHEET_FLICK = 0.5; // px per ms
@@ -632,6 +630,8 @@
     return dy >= 24 && dy / Math.max(1, ms) >= SHEET_FLICK;
   }
 
+  /// What the agent can do, as this device may use it: writing into a turn
+  /// in progress is free typing, so without it a message only ever queues.
   function deviceCaps(caps, control) {
     if (!caps || control) return caps || null;
     return { ...caps, interject: false, interjectVia: null };

@@ -24,6 +24,8 @@
   function create(host) {
     for (const k of HOST) if (typeof host[k] !== "function") throw new Error(`ConvView host: ${k} is missing`);
     const { invoke, keeperEl, svgIcon, renderMarkdown, busyButton, flashToast, uiAlert, dlog, dragHasFiles, droppedPaths, imageUrl, refreshQueuedPrompts, refreshSessions, tabOpen, tabActive, queuedFor, memory } = host;
+    // The head's bar shown or folded, as last chosen on this page (null: the view's default).
+    let toolsPref = null;
 
     /// One conversation in `box`: a header (figures, search, steps, follow), an
     /// outline of its turns, the turns and, for a session (`src.composer`), the
@@ -32,6 +34,9 @@
     /// open and on screen, and repaints only the turns that changed.
     function mountConversation(box, src) {
       const ctl = {
+        // `src.tools`: "shown" (the default) or "hidden" until the rail's 🔍,
+        // or "always" for a view with no rail.
+        toolsShown: src.tools === "always" || (toolsPref === null ? src.tools !== "hidden" : toolsPref),
         src,
         count: CONV_PAGE,
         data: null,
@@ -57,6 +62,7 @@
       box.replaceChildren();
       const root = keeperEl("div", "conv");
       const head = keeperEl("div", "conv-head");
+      ctl.head = head;
       const top = keeperEl("div", "conv-head-top");
       top.appendChild(keeperEl("span", "conv-kind", src.kind));
       ctl.titleEl = keeperEl("h2", "conv-title");
@@ -83,12 +89,15 @@
       bar.appendChild(keeperEl("span", "spacer"));
       const search = Object.assign(document.createElement("input"), { type: "search", placeholder: "Search this conversation…", spellcheck: false });
       search.className = "conv-search";
+      ctl.searchEl = search;
       search.oninput = () => {
         ctl.query = search.value;
         convApplySearch(ctl);
       };
       search.onkeydown = (e) => {
         if (e.key === "Enter") convNextMatch(ctl, e.shiftKey ? -1 : 1);
+        // Esc empties the search, then folds the bar away.
+        else if (e.key === "Escape" && !search.value) convShowTools(ctl, false);
       };
       bar.appendChild(search);
       ctl.hits = keeperEl("span", "conv-hits");
@@ -113,8 +122,24 @@
       head.appendChild(bar);
       root.appendChild(head);
 
-      // The turns as a rail along the thread's right edge, out of the head.
+      // The turns as a rail along the thread's right edge, out of the head,
+      // with the search (which shows the head's bar) and a way back to the end.
       ctl.outline = keeperEl("nav", "conv-outline");
+      ctl.findBtn = keeperEl("button", "conv-outline-pin conv-find");
+      ctl.findBtn.type = "button";
+      ctl.findBtn.innerHTML = svgIcon("search", 12);
+      ctl.findBtn.title = "Search this conversation";
+      ctl.findBtn.setAttribute("aria-label", "Search");
+      ctl.findBtn.onclick = () => convShowTools(ctl, !ctl.toolsShown, true);
+      ctl.endBtn = keeperEl("button", "conv-outline-pin conv-end hidden", "⤓");
+      ctl.endBtn.type = "button";
+      ctl.endBtn.title = "Go to the newest turn and follow it";
+      ctl.endBtn.setAttribute("aria-label", "Newest turn");
+      ctl.endBtn.onclick = () => {
+        ctl.follow = true;
+        convSyncFollow(ctl);
+        ctl.main.scrollTop = ctl.main.scrollHeight;
+      };
       const body = keeperEl("div", "conv-body");
       ctl.col = keeperEl("div", "conv-col");
       ctl.main = keeperEl("div", "conv-main");
@@ -323,6 +348,22 @@
     function convSyncFollow(ctl) {
       ctl.followBtn.classList.toggle("on", ctl.follow);
       ctl.followBtn.textContent = ctl.follow ? "● Following" : "Follow";
+      ctl.endBtn.classList.toggle("hidden", ctl.follow);
+    }
+
+    /// Show or fold the head's bar (figures, search, steps, follow); the
+    /// choice holds for the views opened after it. Folded, nothing stays
+    /// filtered by a search no longer on screen.
+    function convShowTools(ctl, shown, focus = false) {
+      ctl.toolsShown = shown;
+      toolsPref = shown;
+      if (!shown && ctl.query) {
+        ctl.query = "";
+        ctl.searchEl.value = "";
+        convApplySearch(ctl);
+      }
+      convHeadSync(ctl);
+      if (shown && focus) ctl.searchEl.focus();
     }
 
     /// With no turn and nothing on its way the outline, the search and the
@@ -332,8 +373,11 @@
       if (!ctl.data) return;
       const v = headView({ turns: ctl.data.total || ctl.data.turns.length, pending: ctl.mem ? ctl.mem.pending.length : 0 });
       ctl.outline.classList.toggle("hidden", !v.outline);
-      ctl.bar.classList.toggle("hidden", !v.tools);
-      ctl.stats.classList.toggle("hidden", !v.tools);
+      const tools = v.tools && ctl.toolsShown;
+      ctl.bar.classList.toggle("hidden", !tools);
+      ctl.stats.classList.toggle("hidden", !tools);
+      ctl.head.classList.toggle("bare", !tools);
+      ctl.findBtn.classList.toggle("on", tools);
     }
 
     function convPaintStats(ctl) {
@@ -663,7 +707,7 @@
       });
       const track = keeperEl("div", "conv-strip-track");
       track.append(strip, card);
-      ctl.outline.replaceChildren(pin, track, panel);
+      ctl.outline.replaceChildren(ctl.findBtn, pin, track, ctl.endBtn, panel);
       convOutlinePin(ctl, !!ctl.outlinePinned);
     }
 
@@ -2044,6 +2088,7 @@
         const card = view.cards.find((c) => c.id === id);
         if (!card) return;
         view.detail = mountConversation(view.pane, {
+          tools: "always",
           tabKey: key,
           project: s.project,
           sessionId: s.id,
