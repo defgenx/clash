@@ -1474,3 +1474,23 @@ test("a long model list comes by provider, and typing in its filter narrows it",
   await settle();
   assert.ok(h.calls.some(([c, a]) => c === "conversation_send" && a.text === "/model openrouter/meta/llama-4"));
 });
+
+// The view is shared with the phone page, which loads fewer scripts: a global
+// only a desktop script defines is a ReferenceError there, at click time.
+test("the shared view calls no global the phone page does not load", () => {
+  const scripts = (html) => [...fs.readFileSync(path.join(__dirname, "..", "dist", html), "utf8").matchAll(/<script src="([^"]+)"/g)].map((m) => m[1].split("/").pop());
+  const phone = new Set(scripts("remote/index.html"));
+  const desktopOnly = scripts("index.html").filter((s) => !phone.has(s) && fs.existsSync(path.join(__dirname, "..", "dist", s)));
+  const src = dist("conv-view.js");
+  for (const file of desktopOnly) {
+    const window = {};
+    try {
+      vm.runInNewContext(dist(file), { window, document: undefined, console });
+    } catch {
+      continue; // a script that needs the page to load publishes nothing here
+    }
+    for (const name of Object.keys(window)) {
+      assert.ok(!new RegExp(`(?<![\\w.])${name}\\(`).test(src), `conv-view.js calls ${name}, which only ${file} (desktop) defines`);
+    }
+  }
+});

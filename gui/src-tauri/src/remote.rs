@@ -1380,10 +1380,11 @@ fn page(body: impl IntoResponse, kind: &'static str) -> Response {
         [
             (header::CONTENT_TYPE, kind),
             (header::CACHE_CONTROL, "no-cache"),
+            // `blob:` images: the composer's thumbnail of a file being attached.
             (
                 header::CONTENT_SECURITY_POLICY,
                 "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; \
-                 connect-src *; img-src 'self' data:; frame-ancestors 'none'",
+                 connect-src *; img-src 'self' data: blob:; frame-ancestors 'none'",
             ),
             (header::REFERRER_POLICY, "no-referrer"),
         ],

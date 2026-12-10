@@ -414,6 +414,17 @@
     return { list: out, dropped };
   }
 
+  /// What a terminal drop types: the paths, space-separated, each escaped the
+  /// way iTerm2/Terminal escape a Finder drop (a backslash before every
+  /// shell-special character), so an agent's image-path detection and a shell
+  /// both read it as one argument per file.
+  function dropPasteText(paths) {
+    return paths
+      .filter(Boolean)
+      .map((p) => String(p).replace(/[^A-Za-z0-9_\-.,:\/@%+=]/g, (c) => `\\${c}`))
+      .join(" ");
+  }
+
   /// The text that goes in: the attached paths (already quoted the way a
   /// terminal takes a drop), then the message, as a file dropped on the
   /// agent's terminal would have put them.
@@ -947,6 +958,7 @@
     ATTACH_MAX,
     attachmentOf,
     attachmentsAdd,
+    dropPasteText,
     withAttachments,
     effortRows,
     effortLabel,

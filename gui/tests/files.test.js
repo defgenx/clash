@@ -127,16 +127,6 @@ test("the browser branch publishes every helper app.js reads", () => {
   }
 });
 
-test("dropPasteText escapes like a terminal drop", () => {
-  const { dropPasteText } = require("../dist/files.js");
-  assert.equal(dropPasteText(["/tmp/a.png"]), "/tmp/a.png");
-  assert.equal(
-    dropPasteText(["/Users/me/Screen Shot (2).png", "/x/it's.jpg"]),
-    "/Users/me/Screen\\ Shot\\ \\(2\\).png /x/it\\'s.jpg",
-  );
-  assert.equal(dropPasteText(["", null, "/a"]), "/a");
-});
-
 test("fileUriPaths keeps local file URLs only", () => {
   const { fileUriPaths } = require("../dist/files.js");
   assert.deepEqual(

@@ -739,3 +739,13 @@ test("a switch a chip sent stays out of the thread", () => {
   assert.equal(c.withoutSilent(turns, []), turns);
   assert.equal(c.withoutSilent(turns, [{ text: "/effort max", at: 1 }]), turns, "nothing hidden: the same list");
 });
+
+test("dropPasteText escapes like a terminal drop", () => {
+  const { dropPasteText } = require("../dist/composer.js");
+  assert.equal(dropPasteText(["/tmp/a.png"]), "/tmp/a.png");
+  assert.equal(
+    dropPasteText(["/Users/me/Screen Shot (2).png", "/x/it's.jpg"]),
+    "/Users/me/Screen\\ Shot\\ \\(2\\).png /x/it\\'s.jpg",
+  );
+  assert.equal(dropPasteText(["", null, "/a"]), "/a");
+});

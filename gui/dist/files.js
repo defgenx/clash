@@ -195,17 +195,6 @@
     return ["", ...open.sort()];
   }
 
-  /// What a terminal drop types: the paths, space-separated, each escaped the
-  /// way iTerm2/Terminal escape a Finder drop (a backslash before every
-  /// shell-special character), so an agent's image-path detection and a shell
-  /// both read it as one argument per file.
-  function dropPasteText(paths) {
-    return paths
-      .filter(Boolean)
-      .map((p) => String(p).replace(/[^A-Za-z0-9_\-.,:\/@%+=]/g, (c) => `\\${c}`))
-      .join(" ");
-  }
-
   /// Local paths carried by a drop's `text/uri-list` (file:// URLs only;
   /// comment lines and other schemes are skipped).
   function fileUriPaths(uriList) {
@@ -236,7 +225,6 @@
     highlightMatch,
     formatSize,
     foldersToRefresh,
-    dropPasteText,
     fileUriPaths,
   };
 
