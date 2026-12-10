@@ -120,7 +120,7 @@ test("the browser branch publishes every helper app.js reads", () => {
   const ctx = { window: {} };
   vm.createContext(ctx);
   vm.runInContext(fs.readFileSync(path.join(__dirname, "../dist/files.js"), "utf8"), ctx);
-  const app = fs.readFileSync(path.join(__dirname, "../dist/app.js"), "utf8");
+  const app = require("./app-src").appSource();
   for (const name of Object.keys(require("../dist/files.js"))) {
     assert.equal(typeof ctx.window[name], "function", name);
     assert.ok(app.includes(`${name}(`), `app.js never calls ${name}`);

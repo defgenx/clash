@@ -8,7 +8,7 @@ const path = require("node:path");
 const vm = require("node:vm");
 const { extractFunction, stubEl, descendants } = require("./extract-fn.js");
 
-const APP = fs.readFileSync(path.join(__dirname, "..", "dist", "app.js"), "utf8");
+const APP = require("./app-src").appSource();
 const MODEL = fs.readFileSync(path.join(__dirname, "..", "dist", "insights.js"), "utf8");
 
 /// Every function of the Insights section, plus the helpers it borrows.

@@ -12,7 +12,7 @@ const path = require("node:path");
 
 const { extractFunction } = require("./extract-fn.js");
 
-const APP = fs.readFileSync(path.join(__dirname, "..", "dist", "app.js"), "utf8");
+const APP = require("./app-src").appSource();
 // eslint-disable-next-line no-new-func
 const launchStageLine = new Function(
   `${extractFunction(APP, "launchStageLine")}; return launchStageLine;`

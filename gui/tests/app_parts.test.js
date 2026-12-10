@@ -1,0 +1,95 @@
+// node --test gui/tests/ — the desktop's wiring is split into gui/dist/app/*.js,
+// classic scripts sharing one global scope. A function is hoisted only inside
+// its own file, so a part's top-level code must never call a function of a
+// part loaded after it: that would throw at boot in the webview, where the only
+// symptom is a blank window.
+const test = require("node:test");
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const path = require("node:path");
+const vm = require("node:vm");
+const { appParts, DIST } = require("./app-src");
+
+/// Run `files` in order in one context whose window, document and every other
+/// page global is an inert stub. The names the parts declare are left
+/// unresolved until declared, so one used too early throws as in the page.
+/// Returns the errors, one line per failing file.
+function loadInOrder(files) {
+  const srcs = files.map((f) => fs.readFileSync(path.join(DIST, f), "utf8"));
+  const ours = new Set();
+  for (const s of srcs) {
+    for (const m of s.matchAll(/^(?:async\s+)?function\s*\*?\s*([A-Za-z_$][\w$]*)/gm)) ours.add(m[1]);
+    for (const m of s.matchAll(/^(?:const|let|var|class)\s+([A-Za-z_$][\w$]*)/gm)) ours.add(m[1]);
+    for (const m of s.matchAll(/^(?:const|let|var)\s*\{([^}]*)\}/gm))
+      for (const p of m[1].split(",")) {
+        const n = p.split(":").pop().trim();
+        if (n) ours.add(n);
+      }
+  }
+  const realm = vm.runInNewContext("globalThis");
+  const intrinsics = new Set(Object.getOwnPropertyNames(realm));
+  // Absorbs every call, read and write; a never-settling thenable, so the
+  // boot's awaits park instead of spinning.
+  const stub = new Proxy(function () {}, {
+    get(_, p) {
+      if (p === Symbol.toPrimitive) return () => "";
+      if (p === Symbol.iterator) return function* () {};
+      if (p === "then") return () => stub;
+      if (p === "length") return 0;
+      return stub;
+    },
+    apply: () => stub,
+    construct: () => stub,
+    set: () => true,
+  });
+  const defined = {};
+  const global = new Proxy(defined, {
+    // undefined = not intercepted: the name resolves as in a real page.
+    get(t, p) {
+      if (p in t) return t[p];
+      if (intrinsics.has(p)) return realm[p];
+      if (typeof p === "symbol" || ours.has(p)) return undefined;
+      return stub;
+    },
+    set(t, p, v) {
+      t[p] = v;
+      return true;
+    },
+    defineProperty(t, p, d) {
+      Object.defineProperty(t, p, d);
+      return true;
+    },
+    getOwnPropertyDescriptor: (t, p) => Object.getOwnPropertyDescriptor(t, p),
+  });
+  const ctx = vm.createContext(global);
+  const errors = [];
+  files.forEach((f, i) => {
+    try {
+      vm.runInContext(srcs[i], ctx, { filename: f });
+    } catch (e) {
+      errors.push(`${f}: ${e && e.message}`);
+    }
+  });
+  return errors;
+}
+
+test("index.html loads every app part, each once, and nothing else lives in app/", () => {
+  const parts = appParts();
+  assert.ok(parts.length > 20, "the parts are listed");
+  assert.equal(new Set(parts).size, parts.length);
+  const onDisk = fs.readdirSync(path.join(DIST, "app")).map((f) => `app/${f}`).sort();
+  assert.deepEqual([...parts].sort(), onDisk);
+  assert.equal(parts[0], "app/core.js");
+  assert.equal(parts[parts.length - 1], "app/boot.js");
+});
+
+test("no part's top-level code reaches a function of a part loaded after it", () => {
+  assert.deepEqual(loadInOrder(appParts()), []);
+});
+
+test("the load check catches a part loaded too early", () => {
+  const parts = appParts();
+  const settings = parts.indexOf("app/settings.js");
+  const early = [parts[settings], ...parts.filter((_, i) => i !== settings)];
+  assert.ok(loadInOrder(early).some((e) => e.startsWith("app/settings.js:")));
+});

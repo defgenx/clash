@@ -151,7 +151,7 @@ test("the browser branch publishes every name app.js calls", () => {
 
   // Read by app.js, or by wf-checks.js (which labels the respond pass).
   const app =
-    fs.readFileSync(path.join(__dirname, "..", "dist", "app.js"), "utf8") +
+    require("./app-src").appSource() +
     fs.readFileSync(path.join(__dirname, "..", "dist", "wf-checks.js"), "utf8");
   const used = [
     "reviewRoundModel",
@@ -167,7 +167,7 @@ test("the browser branch publishes every name app.js calls", () => {
 
   const html = fs.readFileSync(path.join(__dirname, "..", "dist", "index.html"), "utf8");
   assert.ok(
-    html.indexOf("wf-review.js") < html.indexOf("app.js"),
+    html.indexOf("wf-review.js") < html.indexOf('src="app/'),
     "wf-review.js must be loaded before app.js"
   );
 });

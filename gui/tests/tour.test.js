@@ -78,7 +78,7 @@ test("browser branch publishes every global app.js reads", () => {
 
 test("the item tour resolves per view, with anchors the item view really renders", () => {
   const { ITEM_TOUR_STEPS, itemTourSteps } = require("../dist/tour.js");
-  const APP = require("node:fs").readFileSync(require("node:path").join(__dirname, "..", "dist", "app.js"), "utf8");
+  const APP = require("./app-src").appSource();
   const ids = new Set();
   for (const s of ITEM_TOUR_STEPS) {
     assert.ok(s.id && !ids.has(s.id), `duplicate/missing id ${s.id}`);

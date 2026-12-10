@@ -1,0 +1,340 @@
+// ── Attention inbox ─────────────────────────────────────────────
+// The one surface that answers "what is waiting on me". Everything it shows
+// is already signalled somewhere — a sidebar ring, a badge, a toast, the
+// board — which is exactly the problem it solves: with a dozen agents in
+// flight those signals live in five places and none of them is a list. The
+// ordering model is `attention.js`; this is the view.
+
+/// Open (or focus) the inbox. Singleton tab, like the board and the PR list.
+function openInboxTab() {
+  openViewTab("view:inbox", "◎ Inbox", async (el) => {
+    el.classList.add("wf-board-wrap");
+    el.innerHTML = "<p class='hint'>loading…</p>";
+    // Workflow items load lazily when the sidebar section is first opened.
+    // The inbox is global, so it must not silently omit them just because
+    // that section was never expanded.
+    if (!state.workflows.length) await refreshWorkflows();
+    renderInbox(el);
+  });
+}
+
+/// The rows, from live frontend state. Called on every session refresh and
+/// every workflow change while the tab is open — cheap (a fold over two
+/// arrays already in memory) and it has no text inputs to blur.
+function inboxRows() {
+  return attentionRows({
+    sessions: state.sessions,
+    workflows: state.workflows,
+    unread: state.unread,
+    wfUnread: state.wfUnread,
+    insights: state.insightsNew || null,
+    teams: teamNeeds(),
+    proposals: state.proposals || [],
+    keepers: keeperInboxRows(state.keeperViews, Date.now()),
+  });
+}
+
+/// The inbox's filter and search survive repaints; its snoozes are saved
+/// (gui-state.json `inbox.snoozes`, attention.js `normalizeSnoozes`), and
+/// `inboxSelected` is the keyboard's row.
+const inboxFilter = { filter: "all", query: "" };
+let inboxSnoozes = {};
+let inboxSelected = null;
+
+/// What the badge and the rail count: the inbox minus what is snoozed.
+function inboxActiveRows() {
+  return splitSnoozed(inboxRows(), inboxSnoozes, Date.now()).active;
+}
+
+function snoozeInboxRow(row, kind) {
+  inboxSnoozes = { ...inboxSnoozes, [row.key]: snoozeEntry(row, kind, Date.now()) };
+  saveWorkspaces();
+  syncInbox();
+}
+
+function unsnoozeInboxRow(row) {
+  const next = { ...inboxSnoozes };
+  delete next[row.key];
+  inboxSnoozes = next;
+  saveWorkspaces();
+  syncInbox();
+}
+
+/// The snooze choice for a row, at the pointer.
+function inboxSnoozeMenu(ev, row) {
+  showContextMenu(ev.clientX, ev.clientY, [
+    { label: "Snooze until it changes", icon: "pause", action: () => snoozeInboxRow(row, "change") },
+    { label: "Snooze for an hour", icon: "history", action: () => snoozeInboxRow(row, "hour") },
+  ]);
+}
+
+/// Open what a row is about: the session, the workflow item's tab, or Insights.
+function openInboxRow(r) {
+  if (r.kind === "session") {
+    openSession(r.sessionId, r.title);
+  } else if (r.kind === "insights") {
+    openInsightsTab();
+  } else if (r.kind === "proposal") {
+    reviewProposal(r.proposalId);
+  } else if (r.kind === "keeper") {
+    openKeeperTab(r.keeperId, { filter: "needs" });
+  } else {
+    const item = wfItem(r.project, r.slug);
+    if (item) openWorkflowTab(item);
+  }
+  // Jumping to a row is how you acknowledge it: the unread dot and the badge
+  // must drop on this click, not on the next poll tick.
+  syncInbox();
+}
+
+/// The buttons a row carries (attention.js `rowActions`), plus Snooze or,
+/// in the Snoozed filter, Unsnooze.
+function inboxRowButtons(r, snoozed) {
+  const sess = r.kind === "session" ? state.sessions.find((x) => x.id === r.sessionId) : null;
+  const item = r.kind === "workflow" ? wfItem(r.project, r.slug) : null;
+  const prUrls = item ? problemPrUrls(item.meta) : [];
+  const out = [];
+  const add = (label, title, onclick) => {
+    const b = document.createElement("button");
+    b.type = "button";
+    b.className = "inbox-action";
+    b.textContent = label;
+    b.title = title;
+    b.onclick = (ev) => {
+      ev.stopPropagation();
+      onclick(ev);
+    };
+    out.push(b);
+  };
+  for (const act of rowActions(r, { running: !!(sess && sess.is_running), hasPr: prUrls.length > 0 })) {
+    if (act === "followup") {
+      add("Queue follow-up…", "Type the next instruction now — delivered when this session is idle (f)", () =>
+        queueFollowUp(sess)
+      );
+    } else if (act === "stash") {
+      add("Stash", "Stop this session and keep it resumable", async () => {
+        if ((await teamGuard(sess, "stash")) === false) return;
+        await invoke("stash_session", { sessionId: sess.id }).catch(console.error);
+        dropTerminal(sess.id);
+        refreshSessions();
+      });
+    } else if (act === "open-team") {
+      add("Open team", "Its teammates, tasks and messages", () => openTeamTab(sess));
+    } else if (act === "reload") {
+      add("Reload", "Restart this session on the latest agent binary", () =>
+        reloadSessionInteractive(sess || { id: r.sessionId })
+      );
+    } else if (act === "open-pr") {
+      add(prUrls.length > 1 ? `Open ${prUrls.length} PRs` : "Open PR", "The pull requests this row is about", () =>
+        openLinks(prUrls)
+      );
+    }
+  }
+  if (snoozed) add("Unsnooze", "Bring this row back now", () => unsnoozeInboxRow(r));
+  else add("Snooze ▾", "Hide this row until it changes, or for an hour (z / ⇧Z)", (ev) => inboxSnoozeMenu(ev, r));
+  return out;
+}
+
+/// The tab's fixed parts — header, filter chips, search, body — built once
+/// and kept on the element, so a repaint never steals the search field's
+/// focus (the PR dashboard's pattern).
+function buildInboxShell(el) {
+  el.innerHTML = "";
+  el.classList.add("wf-board-view");
+  const head = document.createElement("div");
+  head.className = "wf-board-head inbox-head";
+  const top = document.createElement("div");
+  top.className = "wf-board-top";
+  const h = document.createElement("h2");
+  h.textContent = "Inbox";
+  const summary = document.createElement("div");
+  summary.className = "wf-board-summary";
+  const search = document.createElement("input");
+  search.type = "search";
+  search.className = "wf-board-search";
+  search.placeholder = "Filter by title, project or reason…  ( / )";
+  search.value = inboxFilter.query;
+  search.oninput = () => {
+    inboxFilter.query = search.value;
+    renderInbox(el);
+  };
+  top.append(h, summary, search);
+  const filters = document.createElement("div");
+  filters.className = "wf-waves-modes inbox-filters";
+  head.append(top, filters);
+  const body = document.createElement("div");
+  body.className = "inbox";
+  body.tabIndex = 0;
+  body.addEventListener("keydown", (e) => inboxKey(e, el));
+  search.addEventListener("keydown", (e) => {
+    if (e.key === "Escape" || e.key === "ArrowDown") {
+      e.preventDefault();
+      e.stopPropagation();
+      body.focus();
+    }
+  });
+  el.append(head, body);
+  return { summary, search, filters, body, keys: [], rows: new Map(), snoozed: false };
+}
+
+/// The inbox's keys while its list has focus: ↑/↓ or j/k move, Enter opens,
+/// z snoozes until the row changes, ⇧Z for an hour, f queues a follow-up, /
+/// searches. Handled keys stop here, before the window's own shortcuts.
+function inboxKey(e, el) {
+  if (e.metaKey || e.ctrlKey || e.altKey) return;
+  const shell = el._inbox;
+  const row = shell.rows.get(inboxSelected);
+  const move = { ArrowDown: 1, j: 1, ArrowUp: -1, k: -1 }[e.key];
+  if (move) {
+    inboxSelected = inboxMove(shell.keys, inboxSelected, move);
+    renderInbox(el);
+  } else if (e.key === "Enter" && row) {
+    openInboxRow(row);
+  } else if ((e.key === "z" || e.key === "Z") && row) {
+    if (shell.snoozed) unsnoozeInboxRow(row);
+    else snoozeInboxRow(row, e.key === "Z" ? "hour" : "change");
+  } else if (e.key === "f" && row && row.kind === "session") {
+    const sess = state.sessions.find((x) => x.id === row.sessionId);
+    if (sess && sess.is_running) queueFollowUp(sess);
+  } else if (e.key === "/") {
+    shell.search.focus();
+  } else {
+    return;
+  }
+  e.preventDefault();
+  e.stopPropagation();
+}
+
+function renderInbox(el) {
+  const rows = inboxRows();
+  const now = Date.now();
+  const kept = pruneSnoozes(inboxSnoozes, rows, now);
+  if (Object.keys(kept).length !== Object.keys(inboxSnoozes).length) {
+    inboxSnoozes = kept;
+    saveWorkspaces();
+  }
+  const v = inboxView(rows, { ...inboxFilter, snoozes: inboxSnoozes, now });
+  if (!el._inbox) el._inbox = buildInboxShell(el);
+  const shell = el._inbox;
+
+  shell.summary.textContent = v.total
+    ? `${v.total} waiting on you${v.blocking ? ` · ${v.blocking} blocked` : ""}`
+    : "all clear";
+  shell.filters.innerHTML = "";
+  const labels = { all: "All" };
+  for (const g of INBOX_GROUPS) labels[g.id] = g.label;
+  labels.snoozed = "Snoozed";
+  for (const id of INBOX_FILTERS) {
+    if (id === "snoozed" && !v.counts.snoozed && v.filter !== "snoozed") continue;
+    const b = document.createElement("button");
+    b.type = "button";
+    b.className = `wf-seg${v.filter === id ? " on" : ""}`;
+    b.innerHTML = `${escapeHtml(labels[id])} <span class="wf-seg-n">${v.counts[id]}</span>`;
+    b.onclick = () => {
+      inboxFilter.filter = id;
+      renderInbox(el);
+    };
+    shell.filters.appendChild(b);
+  }
+
+  const body = shell.body;
+  body.innerHTML = "";
+  shell.snoozed = v.filter === "snoozed";
+  shell.rows = new Map();
+  shell.keys = [];
+  if (!v.groups.length) {
+    const empty = document.createElement("p");
+    empty.className = "hint";
+    empty.textContent = inboxFilter.query.trim()
+      ? "nothing here matches the filter"
+      : v.filter === "snoozed"
+        ? "nothing is snoozed"
+        : v.total
+          ? "nothing in this section — the other filters still hold rows"
+          : "nothing is waiting on you — every session has been answered and no workflow item is parked on a decision";
+    body.appendChild(empty);
+    return;
+  }
+  // A selection whose row is briefly absent (a list reloading) is kept, not
+  // cleared: it highlights nothing until the row is back.
+  for (const g of v.groups) for (const r of g.rows) shell.keys.push(r.key);
+
+  for (const g of v.groups) {
+    const label = document.createElement("div");
+    label.className = "inbox-group";
+    label.innerHTML = `${escapeHtml(g.label)} <span class="wf-seg-n">${g.rows.length}</span>`;
+    body.appendChild(label);
+    for (const r of g.rows) {
+      shell.rows.set(r.key, r);
+      const row = document.createElement("div");
+      row.className = `inbox-row band-${r.band}${r.key === inboxSelected ? " selected" : ""}`;
+      const info =
+        r.kind === "session"
+          ? statusInfo(state.sessions.find((x) => x.id === r.sessionId) || { status: r.status })
+          : r.kind === "insights"
+            ? { cls: "insights", label: "INSIGHTS" }
+            : r.kind === "proposal"
+              ? { cls: "insights", label: "PROPOSED" }
+              : r.kind === "keeper"
+                ? { cls: r.status === "failed" ? "errored" : "wf-changes", label: r.status === "failed" ? "KEEPER · FAILED" : "KEEPER · NEEDS YOU" }
+                : wfStatusInfo(r.status);
+      const ringCls = r.kind === "session" ? "status-ring" : "status-ring wf-ring";
+      row.innerHTML =
+        `<span class="${ringCls} ${info.cls}" title="${info.label}"></span>` +
+        `<span class="inbox-main">` +
+        `<span class="inbox-title">${escapeHtml(r.title)}${
+          r.unread ? '<span class="unread-dot"></span>' : ""
+        }</span>` +
+        `<span class="inbox-sub">` +
+        `<span class="status-label ${info.cls}">${info.label}</span>` +
+        `<span class="dim">${escapeHtml(r.context)}</span>` +
+        `</span>` +
+        `<span class="inbox-why">${escapeHtml(r.reasons.join(" · "))}</span>` +
+        `</span>` +
+        `<span class="inbox-age dim">${escapeHtml(agoWords(r.since))}</span>`;
+      for (const b of inboxRowButtons(r, shell.snoozed)) row.appendChild(b);
+      row.title =
+        r.kind === "session"
+          ? "Open this session (Enter)"
+          : r.kind === "insights"
+            ? "Open Insights (Enter)"
+            : r.kind === "proposal"
+              ? "Review it in its editor (Enter) — nothing runs until you create it"
+              : r.kind === "keeper"
+                ? "Open this keeper on the results that need you (Enter)"
+                : "Open this workflow item (Enter)";
+      row.onclick = () => {
+        inboxSelected = r.key;
+        openInboxRow(r);
+      };
+      body.appendChild(row);
+    }
+  }
+}
+
+/// The sidebar-header button: icon plus a count pill, `hot` when something is
+/// actually blocked. Blocked and total are separate numbers because a long
+/// tail of finished-turn sessions would otherwise keep one number permanently
+/// high — a badge that never drops is a badge nobody reads.
+function renderInboxBadge() {
+  const btn = $("inbox-btn");
+  if (!btn) return;
+  const { total, blocking } = attentionSummary(inboxActiveRows());
+  btn.innerHTML =
+    svgIcon("inbox", 13) +
+    (total ? `<span class="inbox-pill${blocking ? " hot" : ""}">${total}</span>` : "");
+  btn.classList.toggle("has-attention", total > 0);
+  btn.title = total
+    ? `Inbox (⌘I) — ${total} waiting on you${blocking ? `, ${blocking} blocked` : ""}`
+    : "Inbox (⌘I) — nothing waiting on you";
+  if (typeof syncSidebarRail === "function") syncSidebarRail();
+}
+
+/// Repaint the badge, and the tab when it is open. One call after anything
+/// that can change what the inbox holds.
+function syncInbox() {
+  renderInboxBadge();
+  syncWaveLive();
+  const entry = state.open.get("view:inbox");
+  if (entry) renderInbox(entry.el);
+}

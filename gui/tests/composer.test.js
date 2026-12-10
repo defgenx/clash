@@ -321,7 +321,7 @@ test("the hint comes from the same rule: card or composer", () => {
 test("no choice of the question card leads, in the model or the styles", () => {
   const css = fs.readFileSync(path.join(__dirname, "../dist/style.css"), "utf8");
   assert.doesNotMatch(css, /\.conv-choice[^{]*\.primary|\.conv-choice\.primary/);
-  const app = fs.readFileSync(path.join(__dirname, "../dist/app.js"), "utf8");
+  const app = require("./app-src").appSource();
   assert.doesNotMatch(app.slice(app.indexOf("function convQuestionPaint"), app.indexOf("async function convAnswer")), /primary/);
 });
 
@@ -381,11 +381,12 @@ test("no name the composer publishes on window is published or declared by anoth
   const dir = path.join(__dirname, "..", "dist");
   const mine = Object.keys(c);
   const clash = [];
-  for (const f of fs.readdirSync(dir).filter((x) => x.endsWith(".js") && x !== "composer.js")) {
+  const appParts = fs.readdirSync(path.join(dir, "app")).map((x) => `app/${x}`);
+  for (const f of [...fs.readdirSync(dir).filter((x) => x.endsWith(".js") && x !== "composer.js"), ...appParts]) {
     const src = fs.readFileSync(path.join(dir, f), "utf8");
     // Another script's own globals: a top-level declaration or a window export.
     for (const n of mine) if (new RegExp(`^(?:async )?(?:function|const|let|var|class)\\s+${n}\\b`, "m").test(src)) clash.push(`${n} declared in ${f}`);
-    if (f === "app.js") continue;
+    if (f.startsWith("app/")) continue;
     const win = {};
     try {
       vm.runInNewContext(src, { window: win, module: undefined, document: undefined });
@@ -597,7 +598,7 @@ test("reported caps are normalised: no stop guard is 0, no block is null, no via
 });
 
 test("the frontend asks no command of its own for caps", () => {
-  const app = fs.readFileSync(path.join(__dirname, "../dist/app.js"), "utf8");
+  const app = require("./app-src").appSource();
   assert.doesNotMatch(app, /conversation_caps|convLoadCaps/);
 });
 

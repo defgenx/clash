@@ -17,7 +17,7 @@ const path = require("node:path");
 const vm = require("node:vm");
 const { extractFunction, stubEl, descendants } = require("./extract-fn.js");
 
-const APP = fs.readFileSync(path.join(__dirname, "..", "dist", "app.js"), "utf8");
+const APP = require("./app-src").appSource();
 
 /// The pair table, lifted out of app.js and evaluated on its own — the
 /// renderer reads it as a global.

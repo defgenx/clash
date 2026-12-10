@@ -239,13 +239,13 @@ const DIST = path.join(__dirname, "..", "dist");
 test("index.html loads pane-layout.js before app.js", () => {
   const html = fs.readFileSync(path.join(DIST, "index.html"), "utf8");
   const mod = html.indexOf('src="pane-layout.js"');
-  assert.ok(mod > 0 && mod < html.indexOf('src="app.js"'));
+  assert.ok(mod > 0 && mod < html.indexOf('src="app/'));
 });
 
 test("a drag in flight is never repainted out from under itself", () => {
   // Repainting detaches the dragged tab/title and the drop overlays, which
   // cancels the drag in WebKit; the session poll repaints the strip every tick.
-  const app = fs.readFileSync(path.join(DIST, "app.js"), "utf8");
+  const app = require("./app-src").appSource();
   for (const fn of ["function renderTabs() {", "function renderPanes() {"]) {
     const body = app.slice(app.indexOf(fn), app.indexOf(fn) + 400);
     assert.match(body, /if \(paneDrag\) \{\s*paneDrag\.dirty = true;\s*return;/, fn);

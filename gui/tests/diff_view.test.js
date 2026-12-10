@@ -170,7 +170,7 @@ test("the browser branch publishes DiffView", () => {
   vm.runInNewContext(fs.readFileSync(path.join(__dirname, "..", "dist", "diff-view.js"), "utf8"), sandbox);
   assert.equal(typeof sandbox.DiffView.splitRows, "function");
   const html = fs.readFileSync(path.join(__dirname, "..", "dist", "index.html"), "utf8");
-  assert.ok(html.indexOf('src="diff-view.js"') < html.indexOf('src="app.js"'), "loaded before app.js");
+  assert.ok(html.indexOf('src="diff-view.js"') < html.indexOf('src="app/'), "loaded before app.js");
 });
 
 test("a diff line maps to the line of the current file it stands for", () => {

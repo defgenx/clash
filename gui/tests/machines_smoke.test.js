@@ -9,7 +9,7 @@ const vm = require("node:vm");
 const { extractFunction, stubEl, descendants } = require("./extract-fn.js");
 
 const DIST = path.join(__dirname, "..", "dist");
-const APP = fs.readFileSync(path.join(DIST, "app.js"), "utf8");
+const APP = require("./app-src").appSource();
 
 function sandbox(replies) {
   const win = {};

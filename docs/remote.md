@@ -880,9 +880,9 @@ the GUI's own refresh.
   `sessionSections`).
 - `gui/dist/status-info.js`: the status vocabulary and relative times
   (`agoWords`) both the desktop and the page use.
-- `pushRemoteAppearance` in `gui/dist/app.js`: what the desktop pushes.
+- `pushRemoteAppearance` in `gui/dist/app/terminals.js`: what the desktop pushes.
 - `gui/dist/remote/`: the remote page.
-- The *Machines* section of `gui/dist/app.js`: the desktop view.
+- `gui/dist/app/machines.js`: the desktop view.
 
 ## Not yet
 

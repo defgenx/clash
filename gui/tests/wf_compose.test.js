@@ -279,7 +279,7 @@ test("the browser branch publishes every name app.js calls", () => {
   // No `module` in scope → the IIFE takes its browser branch.
   vm.runInNewContext(src, { window: win });
 
-  const app = fs.readFileSync(path.join(__dirname, "..", "dist", "app.js"), "utf8");
+  const app = require("./app-src").appSource();
   const used = [
     "changeRequestTemplate",
     "composerIntro",
@@ -307,7 +307,7 @@ test("the browser branch publishes every name app.js calls", () => {
   // And the script is actually loaded before app.js.
   const html = fs.readFileSync(path.join(__dirname, "..", "dist", "index.html"), "utf8");
   assert.ok(
-    html.indexOf("wf-compose.js") < html.indexOf("app.js"),
+    html.indexOf("wf-compose.js") < html.indexOf('src="app/'),
     "wf-compose.js must be loaded before app.js"
   );
 });

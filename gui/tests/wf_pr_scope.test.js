@@ -299,7 +299,7 @@ test("the browser branch publishes every name app.js calls", () => {
   // No `module` in scope → the IIFE takes its browser branch.
   vm.runInNewContext(src, { window: win });
 
-  const app = fs.readFileSync(path.join(__dirname, "..", "dist", "app.js"), "utf8");
+  const app = require("./app-src").appSource();
   for (const name of [
     "prScopeModel",
     "prScopeSelection",
@@ -322,7 +322,7 @@ test("the browser branch publishes every name app.js calls", () => {
     "wf-prs.js must be loaded before wf-pr-scope.js"
   );
   assert.ok(
-    html.indexOf("wf-pr-scope.js") < html.indexOf("app.js"),
+    html.indexOf("wf-pr-scope.js") < html.indexOf('src="app/'),
     "wf-pr-scope.js must be loaded before app.js"
   );
 });

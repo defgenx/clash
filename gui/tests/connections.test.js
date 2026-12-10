@@ -7,7 +7,7 @@ const path = require("node:path");
 const C = require("../dist/connections.js");
 
 const DIST = path.join(__dirname, "..", "dist");
-const APP = fs.readFileSync(path.join(DIST, "app.js"), "utf8");
+const APP = require("./app-src").appSource();
 const HTML = fs.readFileSync(path.join(DIST, "index.html"), "utf8");
 const RUST = fs.readFileSync(path.join(__dirname, "..", "..", "src", "application", "connections.rs"), "utf8");
 
@@ -268,7 +268,7 @@ test("the page has a card for every connection the backend lists", () => {
   }
   const groups = [...HTML.matchAll(/data-conn-group="([a-z]+)"/g)].map((m) => m[1]);
   assert.deepEqual(groups, C.CONN_GROUPS.map((g) => g.id));
-  assert.ok(HTML.indexOf('src="connections.js"') < HTML.indexOf('src="app.js"'));
+  assert.ok(HTML.indexOf('src="connections.js"') < HTML.indexOf('src="app/'));
 });
 
 test("a secret is only ever written, and a posting test asks first", () => {

@@ -13,7 +13,7 @@ const vm = require("node:vm");
 const { extractFunction, stubEl } = require("./extract-fn.js");
 const { named } = require("./pr-names.js");
 
-const APP = fs.readFileSync(path.join(__dirname, "..", "dist", "app.js"), "utf8");
+const APP = require("./app-src").appSource();
 const SCOPE = fs.readFileSync(path.join(__dirname, "..", "dist", "wf-pr-scope.js"), "utf8");
 const PRS = fs.readFileSync(path.join(__dirname, "..", "dist", "wf-prs.js"), "utf8");
 const CHECKS = fs.readFileSync(path.join(__dirname, "..", "dist", "wf-checks.js"), "utf8");

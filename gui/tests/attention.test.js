@@ -185,7 +185,7 @@ test("the browser branch publishes every name app.js calls", () => {
   // No `module` in scope → the IIFE takes its browser branch.
   vm.runInNewContext(src, { window: win });
 
-  const app = fs.readFileSync(path.join(__dirname, "..", "dist", "app.js"), "utf8");
+  const app = require("./app-src").appSource();
   for (const name of ["attentionRows", "attentionSummary"]) {
     assert.equal(typeof win[name], "function", `${name} must be on window`);
     assert.ok(app.includes(name), `app.js is expected to use ${name}`);
@@ -193,7 +193,7 @@ test("the browser branch publishes every name app.js calls", () => {
 
   const html = fs.readFileSync(path.join(__dirname, "..", "dist", "index.html"), "utf8");
   assert.ok(
-    html.indexOf("attention.js") < html.indexOf("app.js"),
+    html.indexOf("attention.js") < html.indexOf('src="app/'),
     "attention.js must be loaded before app.js"
   );
   // The button the badge renders into has to exist, or renderInboxBadge is a
@@ -204,7 +204,7 @@ test("the browser branch publishes every name app.js calls", () => {
 test("the inbox is wired into every path that can change it", () => {
   const fs = require("node:fs");
   const path = require("node:path");
-  const app = fs.readFileSync(path.join(__dirname, "..", "dist", "app.js"), "utf8");
+  const app = require("./app-src").appSource();
   // A count that only updates when you open the tab is a count nobody trusts:
   // both refresh paths (sessions poll, workflow list) must repaint it.
   assert.match(app, /renderTabs\(\);\s*syncInbox\(\);/);

@@ -123,7 +123,7 @@ test("the browser branch publishes every name app.js calls", () => {
   const win = {};
   vm.runInNewContext(src, { window: win });
 
-  const app = fs.readFileSync(path.join(__dirname, "..", "dist", "app.js"), "utf8");
+  const app = require("./app-src").appSource();
   for (const name of ["timelineModel"]) {
     assert.equal(typeof win[name], "function", `${name} must be on window`);
     assert.ok(app.includes(name), `app.js is expected to use ${name}`);
@@ -131,7 +131,7 @@ test("the browser branch publishes every name app.js calls", () => {
 
   const html = fs.readFileSync(path.join(__dirname, "..", "dist", "index.html"), "utf8");
   assert.ok(
-    html.indexOf("wf-timeline.js") < html.indexOf("app.js"),
+    html.indexOf("wf-timeline.js") < html.indexOf('src="app/'),
     "wf-timeline.js must be loaded before app.js"
   );
 });

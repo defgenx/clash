@@ -31,7 +31,7 @@ const {
   shareViewer,
 } = require("../dist/wf-share.js");
 const { extractFunction } = require("./extract-fn.js");
-const APP = fs.readFileSync(path.join(__dirname, "..", "dist", "app.js"), "utf8");
+const APP = require("./app-src").appSource();
 
 // A tree as `get_workflow_explain_tree` returns it: overview, part 1 opened,
 // its sub-part 1.1 opened, part 2 never opened.

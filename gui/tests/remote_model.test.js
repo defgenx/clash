@@ -138,7 +138,7 @@ test("the browser branch publishes every name the GUI and the phone page use", (
   const dist = path.join(__dirname, "..", "dist");
   const win = {};
   vm.runInNewContext(fs.readFileSync(path.join(dist, "remote-model.js"), "utf8"), { window: win });
-  const app = fs.readFileSync(path.join(dist, "app.js"), "utf8");
+  const app = require("./app-src").appSource();
   const page = fs.readFileSync(path.join(dist, "remote", "remote.js"), "utf8");
   for (const name of [
     "REMOTE_POLL_MS",
@@ -157,7 +157,7 @@ test("the browser branch publishes every name the GUI and the phone page use", (
     assert.ok(page.includes(name), `remote.js is expected to use ${name}`);
   }
   const html = fs.readFileSync(path.join(dist, "index.html"), "utf8");
-  assert.ok(html.indexOf("remote-model.js") > 0 && html.indexOf("remote-model.js") < html.indexOf('src="app.js"'));
+  assert.ok(html.indexOf("remote-model.js") > 0 && html.indexOf("remote-model.js") < html.indexOf('src="app/'));
   const phone = fs.readFileSync(path.join(dist, "remote", "index.html"), "utf8");
   for (const s of ["attention.js", "remote-model.js", "remote.js"]) assert.ok(phone.includes(`src="${s}"`), s);
   assert.ok(phone.indexOf("attention.js") < phone.indexOf('src="remote.js"'));
@@ -260,7 +260,7 @@ test("the phone page is the desktop's look: its stylesheet, tokens and component
   for (const cls of ["session-item", "status-ring", "status-label", "section-label", "inbox-row", "wf-decision-option", "mx-card"])
     assert.ok(page.includes(cls), cls);
   // The desktop pushes its look on every theme or terminal-font change.
-  const app = fs.readFileSync(path.join(dir, "app.js"), "utf8");
+  const app = require("./app-src").appSource();
   assert.match(app, /function applyTheme[\s\S]*?pushRemoteAppearance\(\);\n\}/);
   assert.match(app, /function applyTermOption[\s\S]*?pushRemoteAppearance\(\);/);
 });
@@ -358,7 +358,7 @@ test("a phone that sized a session always gives the desktop its size back", () =
   const fs = require("node:fs");
   const path = require("node:path");
   const page = fs.readFileSync(path.join(__dirname, "..", "dist", "remote", "remote.js"), "utf8");
-  const app = fs.readFileSync(path.join(__dirname, "..", "dist", "app.js"), "utf8");
+  const app = require("./app-src").appSource();
   // Leaving the session, or the page going to the background, releases it.
   assert.match(page, /function go\(next\) \{\n    if \(view\.kind === "session" && \(next\.kind !== "session" \|\| next\.id !== view\.id\)\) releaseFit\(\);/);
   assert.match(page, /if \(document\.visibilityState !== "visible"\) return releaseFit\(\);/);

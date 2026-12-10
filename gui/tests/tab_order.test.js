@@ -46,7 +46,7 @@ test("the persisted order goes first, newer or renamed tabs keep theirs after", 
 test("index.html loads tab-order.js before app.js", () => {
   const html = fs.readFileSync(path.join(__dirname, "..", "dist", "index.html"), "utf8");
   const mod = html.indexOf('src="tab-order.js"');
-  assert.ok(mod > 0 && mod < html.indexOf('src="app.js"'));
+  assert.ok(mod > 0 && mod < html.indexOf('src="app/'));
 });
 
 test("moveKey reorders objects by identity (the workspace list uses it)", () => {

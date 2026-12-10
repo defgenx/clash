@@ -190,7 +190,7 @@ test("a dialog that stops agents names the teammates they take with them", () =>
   assert.equal(T.teamStopNote([{ teammates: 3 }]), "Its 3 teammates stop and do not come back.", "one lead: its own line");
   assert.equal(T.teamStopNote([undefined, { teammates: 0 }]), "", "nobody leads a team");
   assert.equal(T.teamStopNote([{ teammates: 1 }, { teammates: 0 }]), "One of them leads a team: its teammate stops and does not come back.");
-  const APP = require("node:fs").readFileSync(require("node:path").join(__dirname, "..", "dist", "app.js"), "utf8");
+  const APP = require("./app-src").appSource();
   const body = (name) => APP.slice(APP.indexOf(`function ${name}(`), APP.indexOf("\n}\n", APP.indexOf(`function ${name}(`)));
   for (const name of ["wfStopAgents", "wfMoveBack"]) assert.ok(body(name).includes("teamStopNote("), `${name} says what a lead's stop costs`);
   const stashAll = APP.slice(APP.indexOf('$("stash-all-btn").onclick'), APP.indexOf("};", APP.indexOf('$("stash-all-btn").onclick')));

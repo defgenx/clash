@@ -14,7 +14,7 @@ const path = require("node:path");
 const vm = require("node:vm");
 const { extractFunction, stubEl } = require("./extract-fn.js");
 
-const APP = fs.readFileSync(path.join(__dirname, "..", "dist", "app.js"), "utf8");
+const APP = require("./app-src").appSource();
 const ATTENTION = fs.readFileSync(path.join(__dirname, "..", "dist", "attention.js"), "utf8");
 const PIPELINE = fs.readFileSync(path.join(__dirname, "..", "dist", "wf-pipeline.js"), "utf8");
 

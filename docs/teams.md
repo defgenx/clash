@@ -315,4 +315,4 @@ camelCase.
 | CLI | `src/main.rs` (`clash team`) |
 | TUI view and guards | `src/adapters/views/team_detail.rs`, `src/adapters/input.rs`, `src/application/reducer.rs` |
 | GUI commands | `gui/src-tauri/src/teams.rs`; workflow rounds in `gui/src-tauri/src/workflows.rs` |
-| GUI model / pages | `gui/dist/teams.js` (tests `gui/tests/teams.test.js`) / *Teams* section of `gui/dist/app.js` |
+| GUI model / pages | `gui/dist/teams.js` (tests `gui/tests/teams.test.js`) / `gui/dist/app/teams.js` |

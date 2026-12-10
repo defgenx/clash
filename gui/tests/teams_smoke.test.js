@@ -11,7 +11,7 @@ const path = require("node:path");
 const vm = require("node:vm");
 const { extractFunction, stubEl, descendants } = require("./extract-fn.js");
 
-const APP = fs.readFileSync(path.join(__dirname, "..", "dist", "app.js"), "utf8");
+const APP = require("./app-src").appSource();
 const MODEL = fs.readFileSync(path.join(__dirname, "..", "dist", "teams.js"), "utf8");
 const START = APP.indexOf("// ── Teams ──");
 const END = APP.indexOf("// ── Insights ──");

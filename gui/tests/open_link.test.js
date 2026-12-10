@@ -11,7 +11,7 @@ const path = require("node:path");
 const vm = require("node:vm");
 const { extractFunction } = require("./extract-fn.js");
 
-const APP = fs.readFileSync(path.join(__dirname, "..", "dist", "app.js"), "utf8");
+const APP = require("./app-src").appSource();
 
 /// Run the real openLink/openLinks against recording stubs.
 function sandboxFor({ linkOpen = "ask", answer = "embedded", open = new Map() } = {}) {

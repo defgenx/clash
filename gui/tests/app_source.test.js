@@ -10,9 +10,8 @@ const path = require("node:path");
 
 const { extractFunction } = require("./extract-fn.js");
 
-const APP_PATH = path.join(__dirname, "..", "dist", "app.js");
-const APP = fs.readFileSync(APP_PATH, "utf8");
-const APP_BYTES = fs.readFileSync(APP_PATH);
+const APP = require("./app-src").appSource();
+const APP_BYTES = Buffer.from(APP, "utf8");
 
 test("app.js contains no NUL bytes", () => {
   // A single NUL makes grep treat the whole file as binary: `grep -n BROWSE
@@ -474,7 +473,7 @@ test("the recommender owns the primary button and only autopilot acts on it", ()
   // The recommender and the catalogue are loaded before app.js reads them.
   const html = fs.readFileSync(path.join(__dirname, "../dist/index.html"), "utf8");
   for (const mod of ["wf-next.js", "wf-checks.js"])
-    assert.ok(html.indexOf(mod) > 0 && html.indexOf(mod) < html.indexOf("app.js"), mod);
+    assert.ok(html.indexOf(mod) > 0 && html.indexOf(mod) < html.indexOf('src="app/'), mod);
 });
 
 test("a session share hands off without leaking credentials or the payload's shape", () => {
@@ -1503,7 +1502,7 @@ test("the reload guard's mid-turn statuses are the core's", () => {
 });
 
 test("a session tab switches faces through one function, and reading never resumes", () => {
-  const src = fs.readFileSync(path.join(__dirname, "../dist/app.js"), "utf8");
+  const src = require("./app-src").appSource();
   const body = (name) => {
     const at = src.indexOf(`function ${name}(`);
     assert.ok(at >= 0, `${name} exists`);
@@ -1518,7 +1517,7 @@ test("a session tab switches faces through one function, and reading never resum
 });
 
 test("a tab's actions live behind one ⋯ that shows its right-click menu", () => {
-  const src = fs.readFileSync(path.join(__dirname, "../dist/app.js"), "utf8");
+  const src = require("./app-src").appSource();
   const body = (name) => {
     const at = src.indexOf(`function ${name}(`);
     assert.ok(at >= 0, `${name} exists`);

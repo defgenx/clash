@@ -62,7 +62,7 @@ test("both pages load the backdrop, and the phone is served it", () => {
   const rs = fs.readFileSync(path.join(__dirname, "..", "src-tauri", "src", "remote.rs"), "utf8");
   assert.match(rs, /"\/remote\/backdrop.js"/);
   // The desktop follows its sessions and the setting; the phone the Mac's flag.
-  assert.match(dist("app.js"), /Backdrop\.backdropMood\(state\.sessions\)/);
-  assert.match(dist("app.js"), /backdropLive: s\.backdropLive !== false/);
+  assert.match(require("./app-src").appSource(), /Backdrop\.backdropMood\(state\.sessions\)/);
+  assert.match(require("./app-src").appSource(), /backdropLive: s\.backdropLive !== false/);
   assert.match(dist("remote/remote.js"), /look\.backdropLive/);
 });

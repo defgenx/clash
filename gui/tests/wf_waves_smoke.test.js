@@ -12,7 +12,7 @@ const vm = require("node:vm");
 const { extractFunction } = require("./extract-fn.js");
 
 const dist = (f) => fs.readFileSync(path.join(__dirname, "..", "dist", f), "utf8");
-const APP = dist("app.js");
+const APP = require("./app-src").appSource();
 const BAR = extractFunction(APP, "renderWfActions");
 
 function extractArrow(source, name) {

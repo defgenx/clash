@@ -94,7 +94,7 @@ How it works: the app speaks in layout-neutral actions (show a view, toggle a
 section, fold the sidebar, repaint the rail), and each layout implements them.
 The catalogue of views and layouts and every decision about what shows live
 in the pure `gui/dist/layout.js` (tested by `gui/tests/layout.test.js`); the
-adapter in `app.js` (*Sidebar layout adapter*) applies them to the DOM. A layout
+adapter in `gui/dist/app/sidebar-layout.js` applies them to the DOM. A layout
 is described by where the sidebar sits (`place`: left, bottom, split, top) and
 how its sections behave (`sections`: collapsible, one at a time, all open);
 Split's and Rail's right-hand views are the same nodes moved into
@@ -448,7 +448,7 @@ the **Terminal** button in the conversation's header. The new-session dialog's
 - The view itself is `gui/dist/conv-view.js`, shared with the phone page: it
   reaches its frontend only through the host passed to `ConvView.create`
   (`ConvView.HOST` names every function), so the desktop (`conversationView()`
-  in app.js) and the phone (`remote.js`) each supply their own backend call
+  in `gui/dist/app/conversation.js`) and the phone (`remote.js`) each supply their own backend call
   and helpers. Below 520px of its own width (a split pane, a phone) the
   header and toolbar wrap and the secondary labels go.
 
@@ -516,7 +516,7 @@ messages: one turn per prompt, with no tool calls.
 The conversation face (not a Subagents tab) ends in a composer, for Claude Code,
 OMP and Hermes alike. Its pure model is `gui/dist/composer.js`
 (`gui/tests/composer.test.js`); the *Composer* part of the *Conversation view*
-section of `app.js` wires it (`gui/tests/conversation_smoke.test.js`).
+section of `gui/dist/app/conversation.js` wires it (`gui/tests/conversation_smoke.test.js`).
 
 - **Field.** It grows with its text. ↵ and ⌘↵ send, ⇧↵ is a new line, and ⌥↵
   sends the other way (see *Send modes*). The draft and the prompts you sent
@@ -1368,7 +1368,7 @@ flat for readability, on a base tinted with the theme's hue rather than
 near-black, so no surface falls out of the palette. An `.html` export in that
 theme carries the same gradients on its top bar and its selected buttons. A
 theme opts in with a `gradient: { chrome, accent }` pair of colour stops in
-`THEMES` (`gui/dist/app.js`); `themeGradients` turns it into the `--grad-*`
+`THEMES` (`gui/dist/app/terminals.js`); `themeGradients` turns it into the `--grad-*`
 variables, and gives every theme without one its flat colours. A list may
 hold more than two stops (Disco's and Unicorn's accents are rainbows). Its id must
 also be in `THEMES` in `src/infrastructure/config/schema.rs`; a test checks

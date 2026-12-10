@@ -130,7 +130,7 @@ test("freeing shows where it is: a row per place, a bar by bytes, and the time s
 });
 
 test("freeing shows its loader in the tab and on the topbar, and outlives the dialog", () => {
-  const app = require("node:fs").readFileSync(require("node:path").join(__dirname, "../dist/app.js"), "utf8");
+  const app = require("./app-src").appSource();
   const body = (name) => {
     const at = app.indexOf(`function ${name}(`);
     assert.ok(at >= 0, name);
@@ -269,7 +269,7 @@ test("every stage the scan reports has a row", () => {
 });
 
 test("the disk scan outlives the dialog: closing it neither stops nor forgets the scan", () => {
-  const app = require("node:fs").readFileSync(require("node:path").join(__dirname, "../dist/app.js"), "utf8");
+  const app = require("./app-src").appSource();
   const body = (name) => {
     const at = app.indexOf(`function ${name}(`);
     assert.ok(at >= 0, name);
@@ -385,7 +385,7 @@ test("a paused scan's clock stands still", () => {
 });
 
 test("the scan can be paused, stopped and sent to the background from the tab", () => {
-  const app = require("node:fs").readFileSync(require("node:path").join(__dirname, "../dist/app.js"), "utf8");
+  const app = require("./app-src").appSource();
   const rust = require("node:fs").readFileSync(require("node:path").join(__dirname, "../src-tauri/src/resources.rs"), "utf8");
   for (const action of ["pause", "resume", "stop"]) {
     assert.match(app, new RegExp(`resScanControl\\("${action}"\\)`), action);

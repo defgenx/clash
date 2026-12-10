@@ -311,7 +311,7 @@ test("the browser branch publishes every name app.js calls", () => {
   const src = fs.readFileSync(path.join(__dirname, "..", "dist", "wf-checks.js"), "utf8");
   const win = {};
   vm.runInNewContext(src, { window: win });
-  const app = fs.readFileSync(path.join(__dirname, "..", "dist", "app.js"), "utf8");
+  const app = require("./app-src").appSource();
   for (const name of [
     "availablePasses",
     "passSpec",
@@ -330,5 +330,5 @@ test("the browser branch publishes every name app.js calls", () => {
   for (const dep of ["wf-compose.js", "wf-plan.js", "wf-review.js", "wf-pr-scope.js"]) {
     assert.ok(html.indexOf(dep) < html.indexOf("wf-checks.js"), `${dep} must load before wf-checks.js`);
   }
-  assert.ok(html.indexOf("wf-checks.js") < html.indexOf("app.js"), "wf-checks.js must load before app.js");
+  assert.ok(html.indexOf("wf-checks.js") < html.indexOf('src="app/'), "wf-checks.js must load before app.js");
 });

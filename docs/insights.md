@@ -314,4 +314,4 @@ emits `insights-changed` when a run starts or settles and after an outcome.
 | the analyst skill | `skills/clash-insights/SKILL.md` |
 | CLI | `src/main.rs` (`clash insights`) |
 | GUI commands | `gui/src-tauri/src/insights.rs` |
-| GUI model / page | `gui/dist/insights.js` (tests `gui/tests/insights.test.js`) / *Insights* section of `gui/dist/app.js` |
+| GUI model / page | `gui/dist/insights.js` (tests `gui/tests/insights.test.js`) / `gui/dist/app/insights.js` |

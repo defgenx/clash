@@ -46,7 +46,7 @@ test("a keeper is paused fully, holds its calls, or runs, and offers the way out
   for (const p of k.keeperPauseActions({})) assert.ok(p.title && p.done, p.mode);
   assert.match(k.keeperPauseActions({})[1].title, /Nothing wakes it/);
   // The desktop and the phone set it through the same modes.
-  const app = fs.readFileSync(path.join(__dirname, "..", "dist", "app.js"), "utf8");
+  const app = require("./app-src").appSource();
   const phone = fs.readFileSync(path.join(__dirname, "..", "dist", "remote", "remote.js"), "utf8");
   assert.match(app, /invoke\("set_keeper_pause", \{ id, mode: p\.mode \}\)/);
   assert.match(phone, /\/pause`, \{ mode: p\.mode \}/);
@@ -451,7 +451,7 @@ test("the browser build publishes what app.js reads", () => {
   const code = fs.readFileSync(path.join(__dirname, "../dist/keepers.js"), "utf8");
   const window = {};
   vm.runInNewContext(code, { window });
-  const app = fs.readFileSync(path.join(__dirname, "../dist/app.js"), "utf8");
+  const app = require("./app-src").appSource();
   // A rename here fails at click time, not at boot: pin every name app.js reads.
   for (const name of ["keeperCard", "wakeDraft", "wakeFromDraft", "KEEPER_TEMPLATES", "KEEPER_SIGNALS", "KEEPER_AUTONOMY", "KEEPER_DAYS", "KEEPER_KINDS", "ITEM_SIGNALS", "EVERY_PRESETS", "SLACK_PRESETS", "DAILY_LIMITS", "SLEEP_PRESETS", "minutesLabel", "autonomyOf", "keeperOrb", "timelineLanes", "nextWake", "keeperWiring", "keeperProposals", "usage", "keeperSidebarLine", "keepersNeedingYouCount", "keeperReportChoices", "itemKeeperLines", "KEEPER_HOOK_EVENTS", "HOOK_TOOLS", "KEEPER_ACCEPTS", "KEEPER_TELL", "STARTS_PRESETS", "keeperStartedRows", "startedByKeeper", "keeperTemplatePicker", "assistedKeeperPrompt", "KEEP_PRESETS", "POLL_PRESETS", "keeperModelGroups", "keeperModelChoices", "DAY_PRESETS", "dayPresetOf", "timeGrid", "withTime"]) {
     assert.ok(app.includes(name), `${name} is read by app.js`);

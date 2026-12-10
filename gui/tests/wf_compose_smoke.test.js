@@ -18,7 +18,7 @@ const { extractFunction, stubEl } = require("./extract-fn.js");
 const COMPOSE = require("../dist/wf-compose.js");
 const pickPure = (...names) => Object.fromEntries(names.map((n) => [n, COMPOSE[n]]));
 
-const APP = fs.readFileSync(path.join(__dirname, "..", "dist", "app.js"), "utf8");
+const APP = require("./app-src").appSource();
 
 test("the change-request composer opens without throwing", async () => {
   const src = extractFunction(APP, "wfComposeChangeRequest");

@@ -25,8 +25,8 @@ test("a logo not laid out is left as it is", () => {
 test("both pages fit their header logo, and the mark's framing is the rings' centre", () => {
   const [x, y, w, h] = LOGO_VIEWBOX.mark.split(" ").map(Number);
   assert.deepEqual([x + w / 2, y + h / 2], [96, 100]);
-  for (const f of ["app.js", "remote/remote.js"]) {
-    const src = fs.readFileSync(path.join(__dirname, "..", "dist", f), "utf8");
+  for (const f of ["app", "remote/remote.js"]) {
+    const src = f === "app" ? require("./app-src").appSource() : fs.readFileSync(path.join(__dirname, "..", "dist", f), "utf8");
     assert.match(src, /fitLogo\(document\.querySelector\("#sidebar-header > \.logo"\)\)/, f);
   }
   for (const f of ["index.html", "remote/index.html"]) {

@@ -152,7 +152,7 @@ test("the browser branch publishes every name app.js calls", () => {
   const win = {};
   vm.runInNewContext(src, { window: win });
 
-  const app = fs.readFileSync(path.join(__dirname, "..", "dist", "app.js"), "utf8");
+  const app = require("./app-src").appSource();
   for (const name of ["wfPipelineModel", "wfRewindTargets", "wfStopTargets", "wfAllMoveTargets", "wfStageBlurb", "wfNodeRewindStatus"]) {
     assert.equal(typeof win[name], "function", `${name} must be on window`);
     assert.ok(app.includes(name), `app.js is expected to use ${name}`);
@@ -160,7 +160,7 @@ test("the browser branch publishes every name app.js calls", () => {
 
   const html = fs.readFileSync(path.join(__dirname, "..", "dist", "index.html"), "utf8");
   assert.ok(
-    html.indexOf("wf-pipeline.js") < html.indexOf("app.js"),
+    html.indexOf("wf-pipeline.js") < html.indexOf('src="app/'),
     "wf-pipeline.js must load before app.js"
   );
   assert.ok(html.indexOf("wf-pipeline.js") > 0, "index.html must include wf-pipeline.js");

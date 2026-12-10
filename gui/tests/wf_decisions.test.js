@@ -108,7 +108,7 @@ test("the browser build publishes what app.js reads, and app.js wires it", () =>
   const src = fs.readFileSync(path.join(__dirname, "..", "dist", "wf-decisions.js"), "utf8");
   const win = {};
   vm.runInNewContext(src, { window: win });
-  const app = fs.readFileSync(path.join(__dirname, "..", "dist", "app.js"), "utf8");
+  const app = require("./app-src").appSource();
   for (const name of [
     "openDecisions",
     "decisionsModel",
@@ -119,7 +119,7 @@ test("the browser build publishes what app.js reads, and app.js wires it", () =>
     assert.ok(app.includes(name), `${name} is no longer read by app.js`);
   }
   const html = fs.readFileSync(path.join(__dirname, "..", "dist", "index.html"), "utf8");
-  assert.ok(html.indexOf("wf-decisions.js") < html.indexOf("app.js"));
+  assert.ok(html.indexOf("wf-decisions.js") < html.indexOf('src="app/'));
   // The bar button carries the act id the recommender needs.
   assert.match(app, /"step",\s*"decisions"\s*\)/);
   // Both commands exist and are registered.
@@ -161,7 +161,7 @@ test("the header counts the decisions and offers the recommendations in one clic
 });
 
 test("the Decisions view renders its cards and wires every button", async () => {
-  const APP = fs.readFileSync(path.join(__dirname, "..", "dist", "app.js"), "utf8");
+  const APP = require("./app-src").appSource();
   const calls = [];
   const sandbox = {
     ...D,
@@ -225,7 +225,7 @@ test("a rule that sizes a classless button also sets its padding", () => {
 });
 
 test("a busy click gives a classless button back exactly as it was, even when it fails", async () => {
-  const src = fs.readFileSync(path.join(__dirname, "..", "dist", "app.js"), "utf8");
+  const src = require("./app-src").appSource();
   const fn = (name) => src.slice(src.indexOf(`function ${name}(`) - (name === "busyButton" ? 6 : 0)).split("\n}\n")[0] + "\n}";
   const vm = require("vm");
   const ctx = {};
@@ -267,7 +267,7 @@ test("a decision can be handed back to the agent, one at a time or all at once",
   assert.ok(m.settled.find((d) => d.id === "D9").delegated);
   assert.equal(D.decisionsSummary(m).delegated, 1);
   // The view offers it on every open card and once for all of them.
-  const APP = fs.readFileSync(path.join(__dirname, "..", "dist", "app.js"), "utf8");
+  const APP = require("./app-src").appSource();
   const calls = [];
   const sandbox = {
     ...D,

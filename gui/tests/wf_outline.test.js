@@ -88,7 +88,7 @@ test("the setting offers every view and the script loads before app.js", () => {
   assert.ok(at > 0, "Settings has the item view choice");
   const select = html.slice(at, html.indexOf("</select>", at));
   for (const v of O.WF_ITEM_VIEWS) assert.ok(select.includes(`value="${v.id}"`), v.id);
-  assert.ok(html.indexOf("wf-outline.js") < html.indexOf('src="app.js"'));
+  assert.ok(html.indexOf("wf-outline.js") < html.indexOf('src="app/'));
   const sandbox = {};
   sandbox.globalThis = sandbox;
   vm.runInNewContext(fs.readFileSync(path.join(__dirname, "..", "dist", "wf-outline.js"), "utf8"), sandbox);

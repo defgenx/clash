@@ -322,7 +322,7 @@ test("the browser branch publishes every name app.js calls", () => {
   const src = fs.readFileSync(path.join(__dirname, "..", "dist", "wf-plan.js"), "utf8");
   const win = {};
   vm.runInNewContext(src, { window: win });
-  const app = fs.readFileSync(path.join(__dirname, "..", "dist", "app.js"), "utf8");
+  const app = require("./app-src").appSource();
   for (const name of [
     "planVersionLabel",
     "planVersionCaption",
@@ -343,7 +343,7 @@ test("the browser branch publishes every name app.js calls", () => {
   }
   const html = fs.readFileSync(path.join(__dirname, "..", "dist", "index.html"), "utf8");
   assert.ok(
-    html.indexOf("wf-plan.js") < html.indexOf("app.js"),
+    html.indexOf("wf-plan.js") < html.indexOf('src="app/'),
     "wf-plan.js must be loaded before app.js"
   );
 });

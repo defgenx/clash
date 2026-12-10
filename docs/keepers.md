@@ -1581,7 +1581,7 @@ failed, every poll that failed and every stash.
 | Part | Where |
 |---|---|
 | Types | `src/domain/keeper.rs`; runs `src/domain/activity.rs` |
-| Proposals: drafts, limits, TUI rows (pure) | `src/application/proposals.rs`; store `src/infrastructure/proposals.rs`; `clash keeper propose` in `src/main.rs`; desktop `gui/src-tauri/src/proposals.rs` + the *Proposed keepers and teams* part of app.js |
+| Proposals: drafts, limits, TUI rows (pure) | `src/application/proposals.rs`; store `src/infrastructure/proposals.rs`; `clash keeper propose` in `src/main.rs`; desktop `gui/src-tauri/src/proposals.rs` + the *Proposed keepers and teams* part of `gui/dist/app/keepers.js` |
 | Runs from transcripts (pure: steps in words, outcomes, call pairing) | `src/application/activity.rs`; IO and cache `src/infrastructure/activity.rs` |
 | What a run did: report parsing, `gh` command reading, started-session follow-up, outcomes and their lines (pure) | `src/application/keeper_report.rs`; reports and refusals read by `infrastructure::keepers`, started sessions' runs by `infrastructure::activity::started_runs`, assembled in `keeper_driver::list_views` |
 | Rules (validation, schedules, signals, calls, sleep, launch flags) | `src/application/keeper.rs` |
@@ -1597,4 +1597,4 @@ failed, every poll that failed and every stash.
 | GitHub comments and notifications, tracker searches | `gh::api_get` / `api_post_comment`, `linear::search_label`, `jira::search_label` |
 | Webhook and item commands (desktop only) | `gui/src-tauri/src/keepers_outside.rs`; routes in `remote.rs` |
 | Phone view | the *Keepers* section of `gui/dist/remote/remote.js` |
-| View model | `gui/dist/keepers.js` (`gui/tests/keepers.test.js`), view in the *Keepers* section of app.js (`gui/tests/keepers_smoke.test.js`) |
+| View model | `gui/dist/keepers.js` (`gui/tests/keepers.test.js`), view in `gui/dist/app/keepers.js` (`gui/tests/keepers_smoke.test.js`) |

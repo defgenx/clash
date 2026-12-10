@@ -10,7 +10,7 @@ const path = require("node:path");
 const vm = require("node:vm");
 const { extractFunction, stubEl, descendants } = require("./extract-fn.js");
 
-const APP = fs.readFileSync(path.join(__dirname, "..", "dist", "app.js"), "utf8");
+const APP = require("./app-src").appSource();
 const FILES = fs.readFileSync(path.join(__dirname, "..", "dist", "files.js"), "utf8");
 const FILE_EDIT = fs.readFileSync(path.join(__dirname, "..", "dist", "file-edit.js"), "utf8");
 const STATUS = fs.readFileSync(path.join(__dirname, "..", "dist", "status-info.js"), "utf8");

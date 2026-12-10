@@ -52,5 +52,5 @@ test("only macOS function-key characters are filtered", () => {
 test("index.html loads field-keys.js before app.js", () => {
   const html = fs.readFileSync(path.join(__dirname, "../dist/index.html"), "utf8");
   const mod = html.indexOf('src="field-keys.js"');
-  assert.ok(mod !== -1 && mod < html.indexOf('src="app.js"'));
+  assert.ok(mod !== -1 && mod < html.indexOf('src="app/'));
 });
