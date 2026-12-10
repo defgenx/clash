@@ -225,6 +225,12 @@ Link every ticket you mention (`PS-12345`, `ENG-42`) wherever you write it — d
    check failing on the base branch too) is reported, not held against the
    change; pending checks are reported as pending.
 
+`gh` hygiene when capturing output: `gh pr view`/`gh pr checks` print hint
+banners (event-listen suggestions) even in `--json` mode — redirect only
+stdout (`> file`), never `> file 2>&1`, or the JSON you later `jq` is
+corrupted. And `gh search repos --json` has no `nameWithOwner` field — ask
+for `fullName`.
+
 **Always:**
 
 - The repository's own rules: `CLAUDE.md`, `AGENTS.md`, `CONTRIBUTING.md`. The
@@ -518,6 +524,18 @@ per PR, and say which PRs you read.
 
 Review the change, not the whole file — but read enough of each file to judge
 the change in context.
+
+**A diff claimed annotation-only or rewrap-only is verified mechanically,
+never by eye.** Fetch each changed file at the merge-base and at the head
+(`gh api repos/<o>/<r>/contents/<path>?ref=<sha>`), normalize whitespace, and
+diff the token streams (or diff `-w` and re-check the residue). A
+3,000-line re-wrap hides the one changed assertion, and eyeballing it is how
+it ships.
+
+**Spec-gate citation PRs** (tests annotated with rule ids, plus tracker YAML
+in two repos) follow a fixed cross-repo contract — read
+`references/spec-gate-citations.md` before judging a citation as proven,
+partial or missing.
 
 ### Where findings go in a workflow round
 
@@ -813,7 +831,10 @@ watches that tree and its files are a contract. It holds:
      repository or library, checked against `## Surroundings` (reading the
      ones it is missing, within what the human chose);
    - **clusters** — every verified finding is a pattern: look for the same
-     mistake elsewhere in the change;
+     mistake elsewhere in the change, and cross-check the change's metadata
+     (citations, tracker entries, config) against the counterpart files in
+     the other repository it is synced with — one mismatched entry is rarely
+     alone;
    - **adversarial inputs** — empty, huge, malformed, unicode, concurrent,
      retried, partially failed, absent optional fields, the error path of every
      fallible call;
@@ -1070,13 +1091,15 @@ say, and leave out every part that would be empty:
 | Generated code, lockfiles, a pure dependency bump | What you checked (changelog, breaking notes, the call sites that matter) in one or two lines. |
 
 Use headings only when there are more than about five items. Every summary
-starts with the hidden marker and ends with one disclosure line, in small text:
+starts with the hidden marker and ends with one disclosure line, in small text,
+naming the model that wrote the review — the model the agent CLI runs this
+reviewer on, as given in the run's environment (e.g. `z-ai/glm-5.3`):
 
 ```markdown
 <!-- clash-pr-review -->
 …the summary…
 
-<sub>🤖 Automated review by clash (`clash-pr-review`), launched by @<login> — <confirmed before posting | posted without confirmation>.</sub>
+<sub>🤖 Automated review by clash (`clash-pr-review`), launched by @<login>, reviewed with <model> — <confirmed before posting | posted without confirmation>.</sub>
 ```
 
 When a clash keeper started the run, the disclosure names it: your input
@@ -1084,14 +1107,16 @@ carries `[started by keeper <name>]`, or the run is the keeper's own call
 (`You are <name>, a clash keeper`). Then it reads:
 
 ```markdown
-<sub>🤖 Automated review by clash (`clash-pr-review`), run by the clash keeper **<name>** for @<login> — posted without confirmation.</sub>
+<sub>🤖 Automated review by clash (`clash-pr-review`), run by the clash keeper **<name>** for @<login>, reviewed with <model> — posted without confirmation.</sub>
 ```
 
 The disclosure is not optional: the account is a person's, and a reader must be
-able to tell this review was not written by them. A thread reply posted
-without confirmation (an unattended answer-threads run) ends with the same
-line, `Automated review` read `Automated answer`, and the keeper's name when
-one started the run.
+able to tell this review was not written by them. Neither is the model name: a
+review's weight depends on what judged the code, so every disclosure line ends
+with `reviewed with <model>`. A thread reply posted without confirmation (an
+unattended answer-threads run) ends with the same line, `Automated review` read
+`Automated answer`, the keeper's name when one started the run, and the model
+too.
 
 ### Check before posting — every time
 
