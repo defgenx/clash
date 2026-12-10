@@ -265,7 +265,10 @@ when disabled.
 | `on_session_finalize` | `idle` |
 
 `on_human_input_request` covers Hermes's clarify/sudo/secret prompts, which
-block on the human exactly like an approval does.
+block on the human exactly like an approval does. The status does not depend
+on the plugin alone: a clarify panel or an approval on screen reads as
+`prompting` from the daemon's screen detector too (`screen_prompt`), so the
+prompt queue never delivers into one.
 
 **Identity.** Hermes mints its own ids (`local-<hex>`) and stores sessions in
 SQLite (`~/.hermes/state.db`, which clash opens read-only — `immutable` when

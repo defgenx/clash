@@ -609,16 +609,24 @@ section of `gui/dist/app/conversation.js` wires it (`gui/tests/conversation_smok
   and offers *Open session*.
 
   The card answers every shape of the dialog, read by `screen_prompt` with
-  the agent's `AgentConsole::dialog` (`DialogShape`: selection markers, how
-  the typed option's label starts, the footer words for several questions
-  and for a cursor inside the typed option):
+  the agent's `AgentConsole::dialog` (`DialogShape`: selection markers, which
+  label is the typed option, the footer words for several questions and for a
+  cursor inside the typed option, the mark the question's line starts with,
+  and whether Enter confirms a checkbox list from any row). An option's
+  wrapped rest is read under its label, or two columns past the row's own
+  start, where Hermes puts it. Hermes draws its questions in a box —
+  `▸ question`, the options with the ticks before the numbers in a
+  multi-select, an *Other* row that takes text (known by its word in every
+  language Hermes ships) — and its dangerous-command approval as a numbered
+  list; the card reads both:
 
   | On screen | On the card | What is written |
   |---|---|---|
   | An option, with its description rows | A button: keycap, label, description | Its digit |
   | A checkbox option (`[✔]` / `[ ]`) | The same button with a tick; the card stays up | Its digit, which toggles |
-  | The option that takes text (*Type something…*) | A field with *Answer* (*Add* in a checkbox list); Enter sends | Its digit, the text as one line, Enter. A ticked one is reached with the arrows instead: its digit would untick it |
+  | The option that takes text (*Type something…*, Hermes' *Other*) | A field with *Answer* (*Add* in a checkbox list); Enter sends | Its digit, the text as one line, Enter. A ticked one is reached with the arrows instead: its digit would untick it. In a list Enter confirms (Hermes): ticked if it is not, Enter, the text, Enter |
   | The row under a checkbox list (*Submit*, *Next*) | A primary button with that label | ↓ from the cursor to that row, Enter |
+  | A checkbox list with no such row (Hermes) | *Submit* | Enter |
   | Several questions (`←/→ to switch`) | *‹ Back*, and *Next ›* when no row confirms | ← or → |
   | The review step (*Submit answers* / *Cancel*) | Its answers, then the two buttons | Its digit |
 

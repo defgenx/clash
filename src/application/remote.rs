@@ -1013,16 +1013,22 @@ pub struct ScreenPrompt {
 }
 
 /// How one agent CLI draws its dialogs (`AgentConsole::dialog`).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy)]
 pub struct DialogShape {
     /// The characters drawn before the highlighted option.
     pub markers: &'static [char],
-    /// How the label of the option that takes typed text starts.
-    pub typed: Option<&'static str>,
+    /// Whether an option's label says it takes typed text.
+    pub typed: Option<fn(&str) -> bool>,
     /// Footer words saying ←/→ move between the dialog's questions.
     pub steps: Option<&'static str>,
     /// Footer words shown while the cursor is in a typed option.
     pub editing: Option<&'static str>,
+    /// The character the question's line starts with; its wrapped rest
+    /// follows, indented.
+    pub question_mark: Option<char>,
+    /// A checkbox list with no confirming row: Enter confirms it from any
+    /// row, and the card calls that action this.
+    pub enter_confirms: Option<&'static str>,
 }
 
 impl DialogShape {
@@ -1033,6 +1039,8 @@ impl DialogShape {
             typed: None,
             steps: None,
             editing: None,
+            question_mark: None,
+            enter_confirms: None,
         }
     }
 }
@@ -1072,18 +1080,20 @@ fn checkbox(label: &str) -> (Option<bool>, &str) {
     (None, label)
 }
 
-/// `"❯ 2. Yes, and don't ask again"` → `(2, "Yes, and don't ask again")`.
-fn numbered(line: &str) -> Option<(u32, String)> {
+/// `"❯ 2. Yes, and don't ask again"` → `(2, None, "Yes, and don't ask again")`.
+/// A checkbox drawn before the number (`[x] 1. Apple`) is its state.
+fn numbered(line: &str) -> Option<(u32, Option<bool>, String)> {
     let t = unboxed(line)
         .trim_start_matches(['❯', '>', '›', '→'])
         .trim_start();
+    let (ticked, t) = checkbox(t);
     let (num, rest) = t.split_once(". ")?;
     if num.len() != 1 {
         return None;
     }
     let n = num.parse::<u32>().ok().filter(|n| (1..=9).contains(n))?;
     let label = rest.trim();
-    (!label.is_empty()).then(|| (n, label.to_string()))
+    (!label.is_empty()).then(|| (n, ticked, label.to_string()))
 }
 
 /// Whether a row opens with one of the agent's selection markers.
@@ -1092,6 +1102,18 @@ fn marked(line: &str, markers: &[char]) -> bool {
         .chars()
         .next()
         .is_some_and(|c| markers.contains(&c))
+}
+
+/// The characters a box's rules are drawn with.
+const RULE_CHARS: &str = "─━═╭╮╰╯┌┐└┘";
+
+/// The question whose line starts with `mark`, its wrapped rest joined:
+/// `above` holds the rows over the options, nearest first.
+fn marked_question(above: &[&str], mark: char) -> Option<String> {
+    let at = above.iter().position(|l| l.starts_with(mark))?;
+    let mut parts: Vec<&str> = above[..=at].iter().rev().copied().collect();
+    parts[0] = parts[0].trim_start_matches(mark).trim_start();
+    Some(parts.join(" "))
 }
 
 /// Rows and characters kept above a prompt's options as what it is about.
@@ -1129,7 +1151,7 @@ pub fn screen_prompt(lines: &[String], shape: &DialogShape) -> Option<ScreenProm
         let under = !run.choices.is_empty() && run.action.is_none() && !text.is_empty();
         let depth = indent(line, shape.markers);
         match numbered(line) {
-            Some((n, label)) if n as usize == run.choices.len() + 1 || n == 1 => {
+            Some((n, ticked, label)) if n as usize == run.choices.len() + 1 || n == 1 => {
                 if n == 1 {
                     if run.choices.len() >= 2 {
                         best = Some((i, std::mem::take(&mut run)));
@@ -1139,10 +1161,21 @@ pub fn screen_prompt(lines: &[String], shape: &DialogShape) -> Option<ScreenProm
                         ..Run::default()
                     };
                 }
-                let (checked, rest) = checkbox(&label);
+                let (checked, rest) = match ticked {
+                    Some(_) => (ticked, label.as_str()),
+                    None => checkbox(&label),
+                };
                 let boxes = label.chars().count() - rest.chars().count();
                 let dot = line.find(". ").map_or(0, |at| line[..at].chars().count());
-                run.col = dot + 2 + boxes;
+                // A wrapped label goes on under it, or two columns past the
+                // row's own start (Hermes); a list drawn `N. [ ] label` keeps
+                // its confirming row between the two.
+                let under_label = dot + 2 + boxes;
+                run.col = if boxes > 0 {
+                    under_label
+                } else {
+                    under_label.min(depth + 2)
+                };
                 if on_cursor {
                     run.cursor = Some(run.choices.len());
                 }
@@ -1151,7 +1184,7 @@ pub fn screen_prompt(lines: &[String], shape: &DialogShape) -> Option<ScreenProm
                     label: rest.to_string(),
                     detail: String::new(),
                     checked,
-                    typed: shape.typed.is_some_and(|t| rest.starts_with(t)),
+                    typed: shape.typed.is_some_and(|typed| typed(rest)),
                 });
             }
             // Under an option, indented to its label: the label's wrapped
@@ -1182,19 +1215,28 @@ pub fn screen_prompt(lines: &[String], shape: &DialogShape) -> Option<ScreenProm
     if run.choices.len() >= 2 {
         best = Some((tail.len(), run));
     }
-    let (end, run) = best?;
+    let (end, mut run) = best?;
+    // A titled rule (`╭─ Title ───╮`) is its title.
     let mut above: Vec<&str> = tail[..run.start]
         .iter()
         .rev()
-        .map(|l| unboxed(l))
-        .filter(|l| !l.is_empty() && !l.chars().all(|c| "─━═╭╮╰╯┌┐└┘".contains(c)))
+        .map(|l| unboxed(l).trim_matches(|c| RULE_CHARS.contains(c) || c == ' '))
+        .filter(|l| !l.is_empty())
         .take(ABOUT_ROWS)
         .collect();
-    let question = above
-        .first()
-        .filter(|l| l.ends_with('?'))
-        .map(|l| l.to_string());
+    let question = shape
+        .question_mark
+        .and_then(|mark| marked_question(&above, mark))
+        .or_else(|| {
+            above
+                .first()
+                .filter(|l| l.ends_with('?'))
+                .map(|l| l.to_string())
+        });
     above.reverse();
+    if run.action.is_none() && run.choices.iter().any(|c| c.checked.is_some()) {
+        run.action = shape.enter_confirms.map(str::to_string);
+    }
     let about: String = above.join("\n").chars().take(ABOUT_CHARS).collect();
     let footer = |words: Option<&str>| {
         words.is_some_and(|w| tail[end.min(tail.len())..].iter().any(|l| l.contains(w)))
@@ -2140,6 +2182,140 @@ mod tests {
         use crate::application::agent_console::console;
         let shape = console(crate::domain::entities::AgentKind::Claude).dialog();
         screen_prompt(&lines(rows), &shape).unwrap()
+    }
+
+    /// Hermes' panels, as its own renderer draws them.
+    const HERMES_CLARIFY: &str =
+        "╭─ Hermes Agent needs your input ──────────────────────────────────╮
+│ 1 question                                                       │
+│ ▸ Pour cette re-review de hivetests#1081 et #1086 : interactive  │
+│   ou autonome ?                                                  │
+│   ❯ 1. Interactif — on trie les findings ensemble, et je         │
+│       confirme avant de poster quoi que ce soit (Recommended)    │
+│     2. Autonome — je décide seul et je poste le verdict sans     │
+│       confirmation                                               │
+│     3. Other (type your answer)                                  │
+╰──────────────────────────────────────────────────────────────────╯";
+    const HERMES_MULTI: &str = "╭─ Hermes Agent needs your input ────────────────╮
+│ 1 question                                     │
+│ ▸ Which fruits should I add?                   │
+│     [x] 1. Apple                               │
+│   ❯ [ ] 2. Banana                              │
+│     [ ] 3. Cherry                              │
+│     [ ] 4. Other (type your answer)            │
+╰────────────────────────────────────────────────╯";
+    const HERMES_APPROVAL: &str = "╭────────────────────────────────────────────────╮
+│ ⚠️  Dangerous Command                           │
+│                                                │
+│ rm -rf build/                                  │
+│                                                │
+│ ❯ 1. Allow once                                │
+│   2. Allow for this session                    │
+│   3. Add to permanent allowlist                │
+│   4. Deny                                      │
+│                                                │
+│ recursive delete                               │
+╰────────────────────────────────────────────────╯";
+
+    fn hermes_dialog(rows: &str) -> ScreenPrompt {
+        use crate::application::agent_console::console;
+        let shape = console(crate::domain::entities::AgentKind::Hermes).dialog();
+        screen_prompt(&lines(rows), &shape).unwrap()
+    }
+
+    /// Its options wrap two columns past the row's start, short of the label.
+    #[test]
+    fn a_hermes_question_reads_its_wrapped_question_and_options() {
+        let p = hermes_dialog(HERMES_CLARIFY);
+        assert_eq!(
+            p.question.as_deref(),
+            Some("Pour cette re-review de hivetests#1081 et #1086 : interactive ou autonome ?")
+        );
+        let rows: Vec<_> = p
+            .choices
+            .iter()
+            .map(|c| (c.key.as_str(), c.label.as_str(), c.detail.as_str(), c.typed))
+            .collect();
+        assert_eq!(
+            rows,
+            [
+                (
+                    "1",
+                    "Interactif — on trie les findings ensemble, et je",
+                    "confirme avant de poster quoi que ce soit (Recommended)",
+                    false
+                ),
+                (
+                    "2",
+                    "Autonome — je décide seul et je poste le verdict sans",
+                    "confirmation",
+                    false
+                ),
+                ("3", "Other (type your answer)", "", true),
+            ]
+        );
+        assert_eq!((p.cursor, p.action), (Some(0), None));
+        assert!(p
+            .about
+            .starts_with("Hermes Agent needs your input\n1 question"));
+        // Any agent's screen reader finds it too: the daemon's status does.
+        assert!(screen_prompt(&lines(HERMES_CLARIFY), &DialogShape::of(MARKERS)).is_some());
+    }
+
+    #[test]
+    fn a_hermes_multi_select_reads_its_ticks_before_the_numbers() {
+        let p = hermes_dialog(HERMES_MULTI);
+        assert_eq!(p.question.as_deref(), Some("Which fruits should I add?"));
+        let rows: Vec<_> = p
+            .choices
+            .iter()
+            .map(|c| (c.label.as_str(), c.checked, c.typed))
+            .collect();
+        assert_eq!(
+            rows,
+            [
+                ("Apple", Some(true), false),
+                ("Banana", Some(false), false),
+                ("Cherry", Some(false), false),
+                ("Other (type your answer)", Some(false), true),
+            ]
+        );
+        // Enter confirms it from any row.
+        assert_eq!((p.cursor, p.action.as_deref()), (Some(1), Some("Submit")));
+    }
+
+    #[test]
+    fn a_hermes_approval_reads_its_command_and_options() {
+        let p = hermes_dialog(HERMES_APPROVAL);
+        let labels: Vec<&str> = p.choices.iter().map(|c| c.label.as_str()).collect();
+        assert_eq!(
+            labels,
+            [
+                "Allow once",
+                "Allow for this session",
+                "Add to permanent allowlist",
+                "Deny"
+            ]
+        );
+        assert_eq!((p.question, p.cursor), (None, Some(0)));
+        assert_eq!(p.about, "⚠️  Dangerous Command\nrm -rf build/");
+    }
+
+    #[test]
+    fn a_hermes_other_row_is_known_in_its_languages() {
+        let p = hermes_dialog(&HERMES_CLARIFY.replace(
+            "Other (type your answer)      ",
+            "Autre (saisissez votre réponse)",
+        ));
+        assert!(p.choices[2].typed);
+        let p = hermes_dialog(
+            &HERMES_CLARIFY.replace("Other (type your answer)", "Other: plum             "),
+        );
+        assert!(p.choices[2].typed);
+        let p = hermes_dialog(
+            &HERMES_CLARIFY.replace("Other (type your answer)", "Otherwise skip it       "),
+        );
+        assert!(!p.choices[2].typed);
     }
 
     #[test]

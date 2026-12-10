@@ -71,6 +71,39 @@ fn hermes_mode(lines: &[String]) -> Option<String> {
     Some(if yolo { "YOLO" } else { "asks first" }.to_string())
 }
 
+/// The word Hermes' clarify panel calls its typed option, in each language
+/// it ships (its `cli.tui.clarify_other_*` strings).
+const HERMES_OTHER: [&str; 16] = [
+    "Other",
+    "Altro",
+    "Ander",
+    "Autre",
+    "Diğer",
+    "Egyéb",
+    "Eile",
+    "Otra",
+    "Outro",
+    "Sonstiges",
+    "Інше",
+    "Другое",
+    "أخرى",
+    "その他",
+    "其他",
+    "기타",
+];
+
+/// Hermes' "Other" row: `Other (type your answer)`, `Other (type below)`, or
+/// `Other: <the answer typed earlier>`.
+fn hermes_other(label: &str) -> bool {
+    HERMES_OTHER.iter().any(|word| {
+        label.strip_prefix(word).is_some_and(|rest| {
+            [" (", "（", ":", " :", "："]
+                .iter()
+                .any(|sep| rest.starts_with(sep))
+        })
+    })
+}
+
 /// How a mode switch reaches the agent.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "lowercase")]
@@ -331,7 +364,7 @@ impl AgentConsole for Claude {
     /// question, and a footer that changes while the cursor is in the text.
     fn dialog(&self) -> DialogShape {
         DialogShape {
-            typed: Some("Type something"),
+            typed: Some(|label| label.starts_with("Type something")),
             steps: Some("←/→ to switch"),
             editing: Some("to edit in"),
             ..DialogShape::of(self.choice_markers())
@@ -441,6 +474,17 @@ impl AgentConsole for Hermes {
 
     fn mode_on_screen(&self, lines: &[String]) -> Option<String> {
         hermes_mode(lines)
+    }
+
+    /// Its clarify panel: `▸ question`, then the choices and an "Other" row
+    /// that takes typed text; a multi-select list is confirmed by Enter.
+    fn dialog(&self) -> DialogShape {
+        DialogShape {
+            typed: Some(hermes_other),
+            question_mark: Some('▸'),
+            enter_confirms: Some("Submit"),
+            ..DialogShape::of(self.choice_markers())
+        }
     }
 
     /// `/steer` injects a message after the next tool call, and the CLI

@@ -395,6 +395,9 @@ pub fn dialog_plan(
     };
     let key = |name: &str| key_bytes(name).map(<[u8]>::to_vec);
     let repeat = |name: &str, n: usize| std::iter::repeat_n(key(name), n).flatten();
+    // A checkbox list Enter confirms from any row (`DialogShape::enter_confirms`).
+    let enter_confirms = console(session.agent).dialog().enter_confirms.is_some()
+        && live.choices.iter().any(|c| c.checked.is_some());
     // Keys are text while the cursor is in a typed option: step out first.
     let leave = repeat("up", usize::from(live.editing));
     let writes: Vec<Vec<u8>> = match op {
@@ -408,8 +411,17 @@ pub fn dialog_plan(
             if line.is_empty() {
                 return Err(Refusal::Empty);
             }
-            // A ticked checkbox would be unticked by its digit: walk there.
-            let reach: Vec<Vec<u8>> = if live.choices[at].checked == Some(true) {
+            // A ticked checkbox's digit would untick it. Where Enter
+            // confirms the list, the option is ticked and Enter asks for its
+            // text; elsewhere the cursor walks to it.
+            let reach: Vec<Vec<u8>> = if enter_confirms {
+                let tick = live.choices[at].checked != Some(true);
+                tick.then(|| key(picked))
+                    .flatten()
+                    .into_iter()
+                    .chain(key("enter"))
+                    .collect()
+            } else if live.choices[at].checked == Some(true) {
                 let from = live.cursor.ok_or(Refusal::ScreenChanged)?;
                 repeat("up", from.saturating_sub(at))
                     .chain(repeat("down", at.saturating_sub(from)))
@@ -423,6 +435,7 @@ pub fn dialog_plan(
                 .chain(key("enter"))
                 .collect()
         }
+        DialogOp::Submit if enter_confirms => leave.chain(key("enter")).collect(),
         DialogOp::Submit => {
             let from = live.cursor.filter(|_| live.action.is_some());
             let from = from.ok_or(Refusal::ScreenChanged)?;
@@ -562,6 +575,33 @@ mod tests {
         assert_eq!(
             written(&DialogOp::Submit, &dialog(false)),
             Err(Refusal::ScreenChanged)
+        );
+    }
+
+    /// Hermes confirms a checkbox list with Enter from any row, and asks for
+    /// its "Other" text once that row is ticked and Enter pressed.
+    #[test]
+    fn a_hermes_checkbox_list_is_confirmed_by_enter() {
+        let s = session(SessionStatus::Prompting, AgentKind::Hermes);
+        let keys = |op: &DialogOp, live: &ScreenPrompt| {
+            dialog_plan(&s, op, Some(live), Some(live)).map(|keys| {
+                keys.iter()
+                    .map(|k| String::from_utf8_lossy(k).replace('\x1b', "^"))
+                    .collect::<Vec<_>>()
+            })
+        };
+        let mut live = dialog(true);
+        assert_eq!(keys(&DialogOp::Submit, &live).unwrap(), ["\r"]);
+        assert_eq!(
+            keys(&typed("Kiwi"), &live).unwrap(),
+            ["3", "\r", "Kiwi", "\r"]
+        );
+        live.choices[2].checked = Some(true);
+        assert_eq!(keys(&typed("Kiwi"), &live).unwrap(), ["\r", "Kiwi", "\r"]);
+        // A single choice's "Other" takes its text after its digit.
+        assert_eq!(
+            keys(&typed("Kiwi"), &dialog(false)).unwrap(),
+            ["3", "Kiwi", "\r"]
         );
     }
 

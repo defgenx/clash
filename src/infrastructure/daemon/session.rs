@@ -1190,6 +1190,11 @@ mod tests {
             "{rule}\n  Ask  Colour ✔   Fruits ✔   Submit\n\n  Colour:  Blue\n\n  ❯ 1. Submit answers\n    2. Cancel\n\n  ↑/↓ to navigate · Esc to cancel\n"
         );
         assert_eq!(detect_claude_status(&review, now - 60), "prompting");
+        // Hermes' clarify panel, its options wrapped short of their labels.
+        let hermes = format!(
+            "☤ Hermes\n╭─ Hermes Agent needs your input ─────────────╮\n│ 1 question                                  │\n│ ▸ Interactive or autonomous?                │\n│   ❯ 1. Interactive — we triage the findings │\n│       together (Recommended)                │\n│     2. Autonomous — I decide alone          │\n│     3. Other (type your answer)             │\n╰─────────────────────────────────────────────╯\n{rule} clash:01 ─\n❯ \n{rule}\n"
+        );
+        assert_eq!(detect_claude_status(&hermes, now - 60), "prompting");
         // A numbered list in a reply still being written is no dialog.
         let writing = "● Which do you prefer?\n  1. One\n  2. Two\n✳ Thinking… (3s)\n";
         assert_ne!(detect_claude_status(writing, now), "prompting");
