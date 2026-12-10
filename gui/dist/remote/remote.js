@@ -393,10 +393,13 @@
 
   const isTab = (k) => ["inbox", "sessions", "workflows", "keepers", "new"].includes(k);
   const isDeep = (v) => v.kind === "session" || v.kind === "item";
-  // A tablet (or a wide window): the list and what is open from it side by
-  // side (index.html), so a tab changes the list and leaves the open one.
-  const wideQuery = window.matchMedia("(min-width: 900px)");
+  // A tablet (or a wide window, tall enough): the list and what is open from
+  // it side by side, so a tab changes the list and leaves the open one. The
+  // tab bar is a rail on the left on a wider set of screens. Both queries
+  // are also index.html's.
+  const wideQuery = window.matchMedia("(min-width: 900px) and (min-height: 561px)");
   const wide = () => wideQuery.matches;
+  const railQuery = window.matchMedia("(min-width: 900px), (min-width: 600px) and (max-height: 560px)");
   const selectedKey = () => (view.kind === "session" ? `s:${view.id}` : view.kind === "item" ? `i:${view.key}` : "");
 
   /// Go to a tab, or open a session/item over (on a tablet: beside) it.
@@ -810,7 +813,7 @@
   /// What sits at the bottom of the screen (the tab bar, the dock), so the
   /// toast shows above it.
   function measureBottom() {
-    const tabs = $("r-tabs").offsetHeight && !wide() ? $("r-tabs").offsetHeight : 0;
+    const tabs = $("r-tabs").offsetHeight && !railQuery.matches ? $("r-tabs").offsetHeight : 0;
     const dock = $("r-dock");
     const d = !dock.classList.contains("hidden") && (wide() || isDeep(view)) ? dock.offsetHeight : 0;
     document.documentElement.style.setProperty("--r-bottom", `${tabs + d}px`);
@@ -3786,6 +3789,7 @@
     measureBottom();
   });
   wideQuery.addEventListener("change", () => renderView(false, true));
+  railQuery.addEventListener("change", measureBottom);
 
   render();
   tick();

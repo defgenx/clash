@@ -112,10 +112,16 @@ session. Switching on the phone never changes the desktop's own workspace.
 The page is two panes: a **list** (the tab) and **what is open from it** (a
 session or a workflow item). On a phone the open pane slides over the list
 like a pushed screen; **‹** or a swipe from the left edge goes back, and the
-list keeps its scroll and its search. From 900 px (an iPad in either
-orientation, a desktop window) the tab bar becomes a rail on the left and the
-two panes sit side by side, so a tab changes the list and leaves the open
-session where it is; with nothing open the right pane says so.
+list keeps its scroll and its search. From 900 px wide and 561 px tall (an
+iPad, a desktop window) the tab bar becomes a rail on the left and the two
+panes sit side by side, so a tab changes the list and leaves the open session
+where it is; with nothing open the right pane says so. A phone on its side
+(600 px wide or more, at most 560 px tall) gets the rail too, since a bottom
+bar would eat its height, but keeps the phone's pushed screens: side by side,
+an open session would be left a strip too narrow and too short for its
+thread. There the top bar is slimmer and the composer drops its hint line.
+The rail is as wide as the notch's inset more, and the content keeps clear of
+the right inset and the home indicator.
 
 The page fills the screen, and with the phone keyboard up it is exactly the
 part of `window.visualViewport` above the keyboard, so the composer sits on
