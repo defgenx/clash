@@ -575,8 +575,11 @@ section of `gui/dist/app/conversation.js` wires it (`gui/tests/conversation_smok
   One of the console's own commands (`/usage`, `/model opus`, anything its
   built-in list names: `conversation_input::console_command`) is answered by
   the CLI, not the agent, so it never waits for the turn to end where the
-  console takes typing mid-turn (Claude Code): `conversation_input::hurry`
-  sends it at once, as the terminal does, instead of queueing it.
+  console runs its commands mid-turn (`AgentConsole::commands_mid_turn`):
+  `conversation_input::hurry` sends it at once, as the terminal does, instead
+  of queueing it — typed on Claude Code, pasted and submitted on OMP, whose
+  editor runs a built-in command on submit even while it works (its model and
+  effort switches count, listed or not). Hermes queues it.
   A queued prompt waits at the end of the thread as a dashed bubble,
   cancelable, and goes in through the prompt queue when the session is next
   idle. A prompt that went in shows at once as a bubble until the transcript
@@ -665,8 +668,9 @@ section of `gui/dist/app/conversation.js` wires it (`gui/tests/conversation_smok
   take the model after `/model`. The chip opens a menu of the agent's models
   (`conversation_models`, the list the keeper editor offers: OMP's from
   `omp models --json`), the session's own marked *current*, and a pick sends
-  `/model <id>`, at once at an idle prompt or mid-turn on Claude Code
-  (`hurry`), queued otherwise; a toast says which. The switch is not a
+  `/model <id>`, at once at an idle prompt or mid-turn on Claude Code and OMP
+  (`hurry`), queued otherwise (Hermes mid-turn); a toast says which. The effort
+  chip sends the same way. The switch is not a
   message: the command the chip sent and the turn the CLI records for it are
   left out of the thread (`silentAdd`/`withoutSilent` in `composer.js`), as
   in the terminal, where the switch only changes the model shown — the chip

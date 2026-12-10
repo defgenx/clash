@@ -222,21 +222,31 @@ pub fn console_command(text: &str, agent: crate::domain::entities::AgentKind) ->
 }
 
 /// A console command meant to wait for a working agent goes in now instead,
-/// where the console takes typed input mid-turn: the CLI answers it at once,
-/// as it does in its terminal, and it never reaches the agent.
+/// where the console runs its commands mid-turn (`commands_mid_turn`): the
+/// CLI answers it at once, as it does in its terminal, and it never reaches
+/// the agent. Its model and effort switches count, listed or not.
 pub fn hurry(plan: Plan, session: &Session, text: &str) -> Plan {
     let working = matches!(
         session.status,
         SessionStatus::Running | SessionStatus::Thinking
     );
-    if plan == Plan::Queue
-        && working
-        && console(session.agent).interjection() == Interjection::Typed
-        && console_command(text, session.agent)
-    {
-        Plan::Interject
-    } else {
-        plan
+    let c = console(session.agent);
+    if plan != Plan::Queue || !working || !c.commands_mid_turn() {
+        return plan;
+    }
+    let name = text
+        .trim_start()
+        .strip_prefix('/')
+        .and_then(|r| r.split_whitespace().next())
+        .unwrap_or("");
+    let switch = c.model_switch().is_some_and(|m| m.command == name)
+        || c.effort_switch().is_some_and(|e| e.command == name);
+    if !(switch || console_command(text, session.agent)) {
+        return plan;
+    }
+    match c.interjection() {
+        Interjection::Typed => Plan::Interject,
+        _ => Plan::Paste,
     }
 }
 
@@ -1033,9 +1043,16 @@ mod tests {
         // Queued behind a question or at an idle prompt: the queue's to deliver.
         let idle = on(AgentKind::Claude, SessionStatus::Waiting);
         assert_eq!(hurry(Plan::Queue, &idle, "/usage"), Plan::Queue);
-        // A console that takes no typed input mid-turn keeps the queue.
+        // OMP runs its own commands mid-turn though it takes no typing then:
+        // they are pasted and submitted now, a message still waits.
         let omp = on(AgentKind::Omp, SessionStatus::Thinking);
-        assert_eq!(hurry(Plan::Queue, &omp, "/usage"), Plan::Queue);
+        assert_eq!(hurry(Plan::Queue, &omp, "/effort high"), Plan::Paste);
+        assert_eq!(hurry(Plan::Queue, &omp, "/model opus"), Plan::Paste);
+        assert_eq!(hurry(Plan::Queue, &omp, "/usage"), Plan::Paste);
+        assert_eq!(hurry(Plan::Queue, &omp, "fix the test"), Plan::Queue);
+        // Hermes takes neither.
+        let hermes = on(AgentKind::Hermes, SessionStatus::Thinking);
+        assert_eq!(hurry(Plan::Queue, &hermes, "/reasoning high"), Plan::Queue);
         for plan in [Plan::Paste, Plan::Start] {
             assert_eq!(hurry(plan, &busy, "/usage"), plan);
         }

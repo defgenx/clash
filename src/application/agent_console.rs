@@ -186,6 +186,12 @@ pub trait AgentConsole: Sync {
         Interjection::Never
     }
 
+    /// Its own commands run when submitted, even mid-turn, though other
+    /// typed text waits for its prompt.
+    fn commands_mid_turn(&self) -> bool {
+        self.interjection() == Interjection::Typed
+    }
+
     /// The characters a dialog draws before the highlighted option
     /// (`remote::screen_prompt` reads a numbered list as a question only with
     /// one, or a question line above it).
@@ -373,6 +379,11 @@ impl AgentConsole for Omp {
 
     fn builtins(&self) -> &'static [(&'static str, &'static str)] {
         OMP
+    }
+
+    /// Its editor runs a built-in slash command on submit, streaming or not.
+    fn commands_mid_turn(&self) -> bool {
+        true
     }
 
     /// Alt+Shift+P toggles plan mode; Shift+Tab is its thinking level, which
