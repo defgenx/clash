@@ -6,7 +6,9 @@
 <meta name="referrer" content="no-referrer" />
 <meta id="theme-color" name="theme-color" content="" />
 <meta name="apple-mobile-web-app-capable" content="yes" />
-<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+<!-- `default`, not `black-translucent`: under a translucent bar iOS 26 blurs
+     the top of an installed app whatever it draws there (docs/remote.md). -->
+<meta name="apple-mobile-web-app-status-bar-style" content="default" />
 <meta name="apple-mobile-web-app-title" content="clash" />
 <meta name="mobile-web-app-capable" content="yes" />
 <title>clash remote</title>
@@ -20,6 +22,11 @@
 <style>
   /* Phone layout only. Every colour is a desktop token (a test pins it). */
   html, body { height: 100%; overflow: hidden; overscroll-behavior: none; }
+  /* An installed app opened with a translucent status bar is given a viewport
+     short by that bar until the page is as tall as the screen. */
+  @media (display-mode: standalone) {
+    html { min-height: min(100lvh, calc(100% + env(safe-area-inset-top))); }
+  }
   body.remote { font-size: 14px; user-select: text; -webkit-text-size-adjust: 100%; -webkit-tap-highlight-color: transparent; }
   :root { --r-tabs-h: calc(56px + env(safe-area-inset-bottom)); --r-ease: cubic-bezier(0.2, 0.8, 0.2, 1); }
   /* The app fills the screen; with the keyboard up it is the part above the
@@ -66,7 +73,10 @@
 
   /* ── Top bar: which machine (tap for the drawer), where you are ── */
   body.remote #main { grid-area: main; min-width: 0; min-height: 0; display: flex; flex-direction: column; background: var(--bg); position: relative; }
+  /* Sticky, full width and opaque: iOS paints the status bar and Safari's
+     top edge in this bar's colour instead of blurring the page under them. */
   #r-top {
+    position: sticky; top: 0; z-index: 21;
     display: flex; align-items: center; gap: 8px; flex: none;
     padding: calc(6px + env(safe-area-inset-top)) 10px 6px;
     background: var(--bg-sidebar); border-bottom: 1px solid var(--border);
@@ -120,7 +130,7 @@
   .r-detail-empty b { color: var(--fg); font-size: 16px; }
 
   #r-tabs {
-    grid-area: tabs; position: relative; z-index: 20; height: var(--r-tabs-h);
+    grid-area: tabs; position: sticky; bottom: 0; z-index: 20; height: var(--r-tabs-h);
     display: grid; grid-template-columns: repeat(5, 1fr);
     padding-bottom: env(safe-area-inset-bottom);
     background: var(--bg-sidebar);
@@ -483,7 +493,9 @@
   }
   body.r-bsheet-open #r-bsheet { transform: none; visibility: visible; }
   body.r-keyboard #r-bsheet { padding-bottom: 10px; max-height: calc(var(--r-vv-h) - 24px); }
-  .r-grab { width: 40px; height: 4px; margin: 0 auto 10px; border-radius: 2px; background: var(--border); }
+  .r-grab { position: relative; width: 40px; height: 4px; margin: 0 auto 10px; border-radius: 2px; background: var(--border); }
+  .r-grab::before { content: ""; position: absolute; inset: -12px -60px; }
+  #r-bsheet.dragging { transition: none; }
   .r-bsheet-h { display: flex; align-items: center; gap: 8px; font-size: 17px; font-weight: 700; }
   .r-bsheet-h span { flex: 1; }
   .r-bsheet-sub { margin: 4px 0 10px; line-height: 1.45; }

@@ -623,6 +623,15 @@
 
   /// What the agent can do, as this device may use it: writing into a turn
   /// in progress is free typing, so without it a message only ever queues.
+  // A bottom sheet dragged down: past a third of its height, or flicked, it
+  // closes; otherwise it springs back.
+  const SHEET_FLICK = 0.5; // px per ms
+  function sheetDragCloses(dy, ms, height) {
+    if (dy <= 0) return false;
+    if (dy >= Math.min(140, height / 3)) return true;
+    return dy >= 24 && dy / Math.max(1, ms) >= SHEET_FLICK;
+  }
+
   function deviceCaps(caps, control) {
     if (!caps || control) return caps || null;
     return { ...caps, interject: false, interjectVia: null };
@@ -682,6 +691,7 @@
     APP_TABS,
     tabFromHash,
     appView,
+    sheetDragCloses,
   };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   else Object.assign(window, api);

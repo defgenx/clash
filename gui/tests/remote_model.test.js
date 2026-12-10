@@ -545,3 +545,12 @@ test("the shortcuts in the manifest open tabs the page knows", () => {
   assert.ok(urls.length >= 2, "the manifest lists shortcuts");
   for (const u of urls) assert.ok(m.tabFromHash(u), u);
 });
+
+test("a sheet dragged down closes past a third of it or on a flick, else springs back", () => {
+  assert.equal(m.sheetDragCloses(150, 900, 600), true);
+  assert.equal(m.sheetDragCloses(90, 900, 240), true);
+  assert.equal(m.sheetDragCloses(60, 900, 600), false);
+  assert.equal(m.sheetDragCloses(60, 80, 600), true);
+  assert.equal(m.sheetDragCloses(12, 10, 600), false);
+  assert.equal(m.sheetDragCloses(-80, 50, 600), false);
+});

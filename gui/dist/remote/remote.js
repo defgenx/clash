@@ -3540,6 +3540,53 @@
   fitLogo(document.querySelector("#sidebar-header > .logo"));
   $("r-scrim").onclick = closeDrawer;
   $("r-bscrim").onclick = closeSheet;
+  // A sheet dragged down by its handle or title, or with its content at the
+  // top, follows the finger and closes (remote-model.js sheetDragCloses).
+  // The move listener is not passive: it cancels iOS's own bounce.
+  const bsheet = $("r-bsheet");
+  let sheetDrag = null;
+  bsheet.addEventListener(
+    "touchstart",
+    (e) => {
+      const t = e.touches[0];
+      const handle = e.target.closest(".r-grab, .r-bsheet-h") && !e.target.closest("button");
+      const field = e.target.closest("textarea, input, select, [contenteditable]");
+      sheetDrag = e.touches.length === 1 && (handle || (bsheet.scrollTop <= 0 && !field)) ? { x: t.clientX, y: t.clientY, at: performance.now(), dy: 0, lock: false } : null;
+    },
+    { passive: true }
+  );
+  bsheet.addEventListener(
+    "touchmove",
+    (e) => {
+      if (!sheetDrag) return;
+      const dx = e.touches[0].clientX - sheetDrag.x;
+      const dy = e.touches[0].clientY - sheetDrag.y;
+      // The first move decides: mostly down is a drag; a scroll up or a
+      // sideways swipe on a strip of chips is left alone.
+      if (!sheetDrag.lock) {
+        if (dy <= 0 || Math.abs(dx) >= dy) {
+          sheetDrag = null;
+          return;
+        }
+        sheetDrag.lock = true;
+        bsheet.classList.add("dragging");
+      }
+      if (e.cancelable) e.preventDefault();
+      sheetDrag.dy = Math.max(0, dy);
+      bsheet.style.transform = `translateY(${sheetDrag.dy}px)`;
+    },
+    { passive: false }
+  );
+  const sheetDragEnd = (e) => {
+    const d = sheetDrag;
+    sheetDrag = null;
+    if (!d || !d.lock) return;
+    bsheet.classList.remove("dragging");
+    bsheet.style.removeProperty("transform");
+    if (e.type === "touchend" && sheetDragCloses(d.dy, performance.now() - d.at, bsheet.offsetHeight)) closeSheet();
+  };
+  bsheet.addEventListener("touchend", sheetDragEnd);
+  bsheet.addEventListener("touchcancel", sheetDragEnd);
   $("r-back").onclick = () => {
     if (view.kind === "pairing") {
       pairingAnother = false;

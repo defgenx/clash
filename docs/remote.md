@@ -47,6 +47,19 @@ The phone page is the desktop GUI laid out for a phone, not a page of its own:
   the composer clears the home indicator, and a long press on a control is a
   press, not a text callout. The icon's long-press shortcuts open Inbox,
   Sessions and New session (`#tab=<name>`, read by `tabFromHash`).
+  The status bar is iOS's `default` style, not `black-translucent`: under a
+  translucent bar iOS 26 blurs the top of an installed app, whatever it draws
+  there, while an opaque bar takes the colour of the top bar, which is sticky,
+  full width and opaque for that reason. iOS reads this style only when the
+  icon is added, so an icon added before it keeps the blur until it is removed
+  and added again. The same app opened under a translucent bar is given a
+  viewport short by the bar until the page is as tall as the screen, hence the
+  standalone `min-height` on `html` that keeps the tab bar on the bottom edge.
+- **Sheets close by a swipe down.** A bottom sheet (a change request, a
+  keeper's call, a check run) follows the finger dragged down by its handle or
+  title, or by its content when that is scrolled to the top, and closes past a
+  third of its height or on a flick (the pure `sheetDragCloses`), else springs
+  back; **✕** and a tap on the dimmed page close it too.
 
 ## The model: instances
 
