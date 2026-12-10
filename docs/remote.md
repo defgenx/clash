@@ -354,6 +354,34 @@ clash signs its pushes with its own key (VAPID, RFC 8292), made on first use
 and kept in `<clash data>/remote-push.json` (0600). Removing that file makes
 a new key, and every device then turns notifications on again.
 
+## When clash is closed
+
+A paired phone that finds no answer cannot tell a closed clash from a Mac
+that is asleep or off the network. Turn on **Answer while clash is closed**
+in Settings → Remote access (`remote.helper`, off by default, macOS only) and
+a small helper takes the page over whenever clash is not running: the phone
+then says *clash is closed on <machine>* and, with **Allow actions** on,
+offers **▶ Start clash**, which opens the app on the Mac as a click in the
+Dock would.
+
+- **What it is**: clash's own binary run as `clash-gui --remote-helper` by a
+  login item (a launchd agent, `~/Library/LaunchAgents/dev.clash.remote-helper.plist`),
+  written when the setting is turned on and removed when it is turned off.
+- **Who holds the port**: clash, whenever it runs. Before it binds
+  `remote.bind` it asks the helper to let go (over `<clash data>/remote-helper.sock`,
+  0600), and the helper stays off until that clash has exited; then it binds
+  the same address again within a couple of seconds.
+- **What it answers**: the page, `/api/status` and `/api/state` (with
+  `closed: true`, no sessions, no items), `/api/appearance` (the look the
+  desktop last pushed, kept in `<clash data>/remote-appearance.json`) and
+  `/api/launch`, to paired devices only — the same device file and the same
+  constant-time token check as clash's own server. Everything else is 503.
+- **Where it is reached**: at `remote.bind`. A tunnel clash runs stops with
+  clash, so from outside your network the closed state is seen only through
+  a proxy or tunnel you run yourself.
+- **A start** is refused with 403 while actions are off, and runs at most once
+  every 30 seconds (a second tap answers 202 and starts nothing).
+
 ## Answering a paired clash from the desktop
 
 The Machines view does what the phone does, for every clash paired with this
@@ -833,7 +861,8 @@ its address in **Public address**.
 | `POST /api/push/unsubscribe` | token | 204: the calling device's subscription dropped (works with `remote.push` off) |
 | `POST /api/push/test` | token + push | 204 once a test notification is accepted by the push service; 409 when this device has none, 502 with the reason when the service refused |
 | `GET /api/appearance` | token | the look the desktop last pushed: `{ theme, light, vars, terminal }` (`{}` before the first) |
-| `GET /api/status` | token | `{ app: "clash", hostname, version, pid, startedAt, now, sessionsRunning, needsYou }` |
+| `GET /api/status` | token | `{ app: "clash", hostname, version, pid, startedAt, now, sessionsRunning, needsYou }`, plus `closed: true` when the helper answers for a closed clash |
+| `POST /api/launch` | token + actions | helper only (*When clash is closed*): 202 once clash is being started (at most once per 30 s); 502 with the reason when it could not be |
 | `GET /api/state` | token | `{ status, sessions, workflows, workspaces, allow, hash }`: the lists the GUI last built, its workspaces' names and owned session ids (`{ list, active }`, nothing else of gui-state.json), what this device may do (`allow: { actions, control, teams }`) and the state's fingerprint. With `?after=<hash>&wait=<s>` the answer is held until the state differs from that one, up to `wait` seconds (10 by default, 15 at most); past 16 held watches, 429 |
 | `GET /api/sessions/{id}/screen` | token + actions | `{ lines, prompt, view, hash }`: the visible rows; `{ question, choices: [{ key, label }] }` when a numbered prompt is on screen (else `null`); `view`, the screen with its colours (`{ ansi, cols, rows, cursor, cursor_hidden }`, `ansi` = base64 of bytes that redraw it); and `hash`, its fingerprint. With `?after=<hash>&wait=<s>` the answer is held until the screen differs from that one, up to `wait` seconds (10 by default, 15 at most); past 16 held watches, 429 |
 | `POST /api/sessions` | token + actions | `{ "cwd": "/path", "name": "…", "agent": "claude" }` → `{ id }`: a new session there; not a folder is 400 |
@@ -938,6 +967,14 @@ the GUI's own refresh.
   holds the key and sends from the session refresh; `pushView` in
   `remote-model.js` is the phone's control, `gui/dist/remote/sw.js` the
   service worker.
+- `src/application/remote_helper.rs`: the closed-clash helper, pure — the
+  launch agent's plist (`plist`), the yield message, when the helper holds
+  the port (`should_listen`) and may start clash (`launch_due`), and its
+  `/api/state` (`closed_state`); `infrastructure::launch_agent` installs and
+  removes the agent (`launchctl bootstrap`/`bootout`);
+  `gui/src-tauri/src/remote_helper.rs` is both sides — the GUI's install and
+  yield, and the helper process with its routes. `startOffer` in
+  `remote-model.js` decides the phone's **▶ Start clash**.
 - `gui/dist/remote/`: the remote page.
 - `gui/dist/app/machines.js`: the desktop view.
 
@@ -945,8 +982,7 @@ the GUI's own refresh.
 
 - **Waves and PRs from the phone**: picking and signing off waves, opening
   and readying PRs, posting verdicts. They stay on the Mac.
-- **"Not running" vs "asleep"**: an always-on helper (a launchd agent) that
-  answers when clash is closed and offers ▶ Start clash.
+- **The closed-clash helper on Linux** (a systemd user unit); it is macOS only.
 - **A native iOS app.** Notifications come through the Home Screen web app
   (*Notifications*).
 - **A relay of clash's own** for reaching an instance without Tailscale, a

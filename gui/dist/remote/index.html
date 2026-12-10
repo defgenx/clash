@@ -78,6 +78,8 @@
   /* The machine stopped answering: said under the bar, on every screen. */
   .r-conn { flex: none; padding: 7px 14px; font-size: 12.5px; line-height: 1.4; color: var(--fg); background: color-mix(in srgb, var(--st-waiting) 16%, var(--bg-sidebar)); border-bottom: 1px solid var(--border); }
   .r-conn.lost { background: color-mix(in srgb, var(--red) 16%, var(--bg-sidebar)); }
+  .r-conn > button { margin-left: 6px; }
+  .r-conn-hint { margin-top: 2px; color: var(--fg-dim); }
 
   /* ── Two panes: a list, and what is open from it. On a phone they are
      stacked and the open one slides over the list like a pushed screen; on a

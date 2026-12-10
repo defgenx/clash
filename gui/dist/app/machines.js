@@ -124,7 +124,7 @@ function renderMachines(el) {
     const v = instanceView(inst, machinesPolls.get(instanceKey(inst)), now);
     const card = document.createElement("div");
     card.className = `mx-card mx-${v.state}`;
-    const chip = { connected: "wf-done", reconnecting: "wf-active", checking: "wf-active" }[v.state] || "mx-lost";
+    const chip = { connected: "wf-done", reconnecting: "wf-active", checking: "wf-active", closed: "" }[v.state] ?? "mx-lost";
     card.innerHTML =
       `<div class="mx-top"><span class="mx-name">${escapeHtml(v.name)}</span>` +
       `<span class="wf-chip ${chip}">${escapeHtml(v.kind === "local" ? "this clash" : v.state)}</span>` +

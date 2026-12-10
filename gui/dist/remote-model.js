@@ -164,6 +164,14 @@
     return `${Math.floor(h / 24)} d ${h % 24} h`;
   }
 
+  /// What the page offers for a closed clash: a start (`{ start: true }`)
+  /// when the Mac allows actions, else why not (`{ hint }`); null otherwise.
+  function startOffer(ind, allow) {
+    if (!ind || ind.state !== "closed") return null;
+    if (allow && allow.actions) return { start: true };
+    return { hint: "Allow actions on the Mac (Settings → Remote access) to start it from here." };
+  }
+
   /// The notifications control for the machine this page is served from
   /// (Web Push is per page origin, so only it can notify): `null` for any
   /// other machine, else `{ state, text, action }` where `action` is `on`,
@@ -219,10 +227,12 @@
     else if (!p.failures) state = "checking";
     else if (p.okAt && p.failures < REMOTE_LOST_AFTER) state = "reconnecting";
     else state = "unreachable";
+    // The closed-clash helper answered, not clash (`remote_helper`).
+    if (state === "connected" && st && st.closed === true) state = "closed";
     const local = inst.kind === "local";
     const name = String((st && st.hostname) || inst.name || inst.url || "").slice(0, 120);
     const facts = [];
-    if (st && state !== "unreachable") {
+    if (st && state !== "unreachable" && state !== "closed") {
       const running = num(st.sessionsRunning);
       facts.push(`v${String(st.version ?? "?").slice(0, 32)}`);
       facts.push(`up ${remoteDuration(num(st.now) - num(st.startedAt))}`);
@@ -230,6 +240,7 @@
     }
     const detail = {
       connected: local ? "this clash" : "clash is running",
+      closed: "clash is closed — its helper answers",
       checking: "checking…",
       reconnecting: `reconnecting… last answer ${remoteAgo(p.okAt, now)}`,
       unreachable: p.okAt
@@ -254,6 +265,7 @@
     if (!view) return { state: "none", text: "No instance paired" };
     if (view.state === "connected")
       return { state: "connected", text: view.kind === "local" ? `${view.name} · this clash` : `Connected to ${view.name}` };
+    if (view.state === "closed") return { state: "closed", text: `clash is closed on ${view.name}` };
     if (view.state === "reconnecting" || view.state === "checking")
       return { state: "reconnecting", text: `Reconnecting to ${view.name}…` };
     return { state: "lost", text: `Lost ${view.name}` };
@@ -265,6 +277,7 @@
     if (!ind || ind.state === "connected" || ind.state === "none") return "";
     const age = shownAt ? ` Showing what it said ${remoteAgo(shownAt, now)}.` : "";
     if (ind.state === "reconnecting") return `${ind.text}${age}`;
+    if (ind.state === "closed") return `${ind.text}.`;
     return `${ind.text} — is it awake and on the network?${age} Retrying…`;
   }
 
@@ -641,6 +654,7 @@
     remoteAgo,
     remoteDuration,
     pushView,
+    startOffer,
     keyBytes,
     openFromHash,
   };

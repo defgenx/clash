@@ -426,6 +426,14 @@ pub const PROPS: &[Prop] = &[
          Web Push, end-to-end encrypted; the page must be opened over https. See docs/remote.md.",
     ),
     Prop::new(
+        "remote.helper",
+        Kind::Bool,
+        Val::Bool(false),
+        "Keep a small helper running (a launch agent, macOS only) that answers at the page's \
+         address while clash is closed, so a phone says \"closed\" rather than \"unreachable\" \
+         and, with `remote.actions`, can start clash. See docs/remote.md.",
+    ),
+    Prop::new(
         "remote.max_devices",
         Kind::Int { min: 1, max: 50 },
         Val::Int(5),

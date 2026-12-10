@@ -188,7 +188,7 @@ async fn pair_caller(peer: Option<Peer>, headers: &HeaderMap, device: &str) -> g
     }
 }
 
-fn hostname() -> String {
+pub(crate) fn hostname() -> String {
     let mut buf = [0u8; 256];
     // SAFETY: the buffer is valid for its length; gethostname NUL-terminates
     // on success (and we cap at the buffer either way).
@@ -343,6 +343,7 @@ pub(crate) fn listening() -> Option<SocketAddr> {
 /// Make the server, and the tunnel in front of it, match the settings.
 /// Safe to call from any thread, any number of times.
 pub(crate) fn apply(app: &AppHandle) {
+    crate::remote_helper::apply(app);
     apply_server(app);
     crate::tunnel::apply(app, listening(), false);
 }
@@ -371,6 +372,7 @@ fn apply_server(app: &AppHandle) {
         return;
     }
     stop_running();
+    crate::remote_helper::ask_to_yield();
     // Bound synchronously so a taken port is reported now, not lost in a task.
     let listener = match std::net::TcpListener::bind(addr) {
         Ok(l) => l,
@@ -442,7 +444,7 @@ fn state_watch_slots() -> &'static std::sync::Arc<tokio::sync::Semaphore> {
 /// The accept loop. Not `axum::serve`: that one sets no hyper timer, so a
 /// client trickling its headers held a connection forever, and it caps nothing.
 /// Stopping drops the `JoinSet`, which aborts every open connection.
-async fn serve(
+pub(crate) async fn serve(
     listener: tokio::net::TcpListener,
     router: Router,
     mut stopped: tokio::sync::oneshot::Receiver<()>,
@@ -1134,7 +1136,9 @@ async fn run_workflow_step(
     }
 }
 
-fn router(source: Source) -> Router {
+/// The page and its assets: public, the same whether clash serves them or
+/// the closed-clash helper does (`remote_helper`).
+pub(crate) fn pages<S: Clone + Send + Sync + 'static>() -> Router<S> {
     Router::new()
         .route("/", get(|| async { redirect_to_page() }))
         .route("/remote", get(|| async { redirect_to_page() }))
@@ -1204,6 +1208,10 @@ fn router(source: Source) -> Router {
             get(|| async { page(MANIFEST, "application/manifest+json") }),
         )
         .route("/remote/sw.js", get(|| async { service_worker() }))
+}
+
+fn router(source: Source) -> Router {
+    pages()
         .route("/api/push", get(api_push).options(preflight))
         .route(
             "/api/push/subscribe",
@@ -1341,7 +1349,7 @@ fn page(body: impl IntoResponse, kind: &'static str) -> Response {
 
 /// A paired page polls every machine it knows, so the API answers any origin:
 /// the bearer token — never a cookie — is what authorizes a call.
-fn cors(mut r: Response) -> Response {
+pub(crate) fn cors(mut r: Response) -> Response {
     let h = r.headers_mut();
     h.insert(
         header::ACCESS_CONTROL_ALLOW_ORIGIN,
@@ -1363,7 +1371,7 @@ fn cors(mut r: Response) -> Response {
     r
 }
 
-async fn preflight() -> Response {
+pub(crate) async fn preflight() -> Response {
     cors(StatusCode::NO_CONTENT.into_response())
 }
 
@@ -1399,6 +1407,28 @@ fn authorized(headers: &HeaderMap) -> bool {
     true
 }
 
+/// Whether `headers` carry a paired device's token, read from the device
+/// file — the closed-clash helper's check, which holds no list in memory.
+pub(crate) fn paired_on_disk(headers: &HeaderMap) -> bool {
+    let presented = core::bearer(
+        headers
+            .get(header::AUTHORIZATION)
+            .and_then(|v| v.to_str().ok()),
+    )
+    .unwrap_or("");
+    let devices: Vec<core::PairedDevice> = std::fs::read_to_string(devices_path())
+        .ok()
+        .and_then(|raw| serde_json::from_str(&raw).ok())
+        .unwrap_or_default();
+    core::find_device(&devices, presented).is_some()
+}
+
+/// The look the desktop last pushed, as saved for the closed-clash helper.
+pub(crate) fn saved_appearance() -> Option<serde_json::Value> {
+    let raw = std::fs::read_to_string(data_dir().join("remote-appearance.json")).ok()?;
+    serde_json::from_str(&raw).ok()
+}
+
 /// The id of the device whose token `headers` carry (after `authorized`).
 fn calling_device(headers: &HeaderMap) -> Option<String> {
     let presented = core::bearer(
@@ -1411,7 +1441,7 @@ fn calling_device(headers: &HeaderMap) -> Option<String> {
     core::find_device(&held, presented).map(|i| held[i].id.clone())
 }
 
-fn unauthorized() -> Response {
+pub(crate) fn unauthorized() -> Response {
     cors((StatusCode::UNAUTHORIZED, "pairing token required").into_response())
 }
 
@@ -2528,6 +2558,11 @@ pub(crate) struct RemoteInfo {
     control: bool,
     /// `remote.push`: notifications to the devices that turned them on.
     push: bool,
+    /// `remote.helper`: the closed-clash helper; `helper_supported` is false
+    /// where it cannot run (anything but macOS), `helper_error` its last failure.
+    helper: bool,
+    helper_supported: bool,
+    helper_error: Option<String>,
     max_devices: u32,
     /// `remote.public_url` as typed; `page_url` is what the QR code shows.
     public_url: String,
@@ -2612,7 +2647,7 @@ pub(crate) fn origin(app: &AppHandle) -> Option<String> {
 }
 
 /// The address a parsed bind listens on; a host name is looked up here.
-fn resolve_bind(bind: core::Bind) -> Result<SocketAddr, String> {
+pub(crate) fn resolve_bind(bind: core::Bind) -> Result<SocketAddr, String> {
     use std::net::ToSocketAddrs;
     match bind {
         core::Bind::Addr(a) => Ok(a),
@@ -2674,6 +2709,9 @@ fn info(app: &AppHandle) -> RemoteInfo {
         actions: cfg.actions,
         control: cfg.control,
         push: cfg.push,
+        helper: cfg.helper,
+        helper_supported: cfg!(target_os = "macos"),
+        helper_error: crate::remote_helper::last_error(),
         listening: listening.map(|a| a.to_string()),
         error: LAST_ERROR.lock().unwrap().clone(),
         choices: core::bind_choices(&ipv4_interfaces(), port),
@@ -2742,6 +2780,7 @@ pub(crate) struct RemotePatch {
     actions: Option<bool>,
     control: Option<bool>,
     push: Option<bool>,
+    helper: Option<bool>,
     max_devices: Option<u32>,
     public_url: Option<String>,
     tunnel: Option<String>,
@@ -2769,6 +2808,7 @@ pub(crate) fn set_remote_settings(
         actions,
         control,
         push,
+        helper,
         max_devices,
         public_url,
         tunnel,
@@ -2847,6 +2887,12 @@ pub(crate) fn set_remote_settings(
     if let Some(p) = push {
         patch.push(("remote.push", serde_json::Value::Bool(p)));
     }
+    if let Some(h) = helper {
+        if h && !cfg!(target_os = "macos") {
+            return Err("the closed-clash helper runs on macOS only".into());
+        }
+        patch.push(("remote.helper", serde_json::Value::Bool(h)));
+    }
     if let Some(b) = bind {
         let b = b.trim().to_string();
         core::parse_bind(&b)?;
@@ -2899,7 +2945,18 @@ fn workspaces_of(blob: &serde_json::Value) -> serde_json::Value {
 /// so the phone page always matches this window.
 #[tauri::command]
 pub(crate) fn set_remote_appearance(appearance: serde_json::Value) {
-    *APPEARANCE.lock().unwrap() = Some(appearance);
+    let mut held = APPEARANCE.lock().unwrap();
+    if held.as_ref() == Some(&appearance) {
+        return;
+    }
+    // Kept for the closed-clash helper, which paints the page with it.
+    if let Ok(body) = serde_json::to_vec(&appearance) {
+        let path = data_dir().join("remote-appearance.json");
+        if let Err(e) = clash::infrastructure::fs::atomic::write_atomic(&path, &body) {
+            tracing::warn!("remote: could not save the look: {e}");
+        }
+    }
+    *held = Some(appearance);
 }
 
 /// An open pairing window, as the Settings panel shows it: the code to type
@@ -3241,7 +3298,7 @@ async fn http_request(
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     /// The page installs as an app: its manifest parses, stays inside the
     /// page's own scope, and names the icon the server serves.
     #[test]
@@ -4298,6 +4355,20 @@ mod tests {
 
     /// Pair one device holding `token` (the device list is process-wide, so
     /// every server test pairs the same one).
+    /// A device paired on disk, as the closed-clash helper reads them.
+    pub(crate) fn pair_on_disk() -> String {
+        let token = core::encode_token(&[5; core::TOKEN_BYTES]);
+        update_devices(|list| {
+            Ok(if core::find_device(list, &token).is_some() {
+                list.to_vec()
+            } else {
+                core::add_device(list, "helper-test", "helper", &token, 0)
+            })
+        })
+        .unwrap();
+        token
+    }
+
     fn pair_for_tests(token: &str) {
         let mut held = DEVICES.lock().unwrap();
         if core::find_device(&held, token).is_none() {
@@ -4306,7 +4377,13 @@ mod tests {
     }
 
     /// One raw HTTP/1.1 request; returns the status code and the body.
-    async fn raw(base: &str, method: &str, path: &str, token: &str, body: &str) -> (u16, String) {
+    pub(crate) async fn raw(
+        base: &str,
+        method: &str,
+        path: &str,
+        token: &str,
+        body: &str,
+    ) -> (u16, String) {
         use tokio::io::{AsyncReadExt, AsyncWriteExt};
         let addr = base.strip_prefix("http://").unwrap();
         let mut s = tokio::net::TcpStream::connect(addr).await.unwrap();

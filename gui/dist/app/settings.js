@@ -1179,6 +1179,17 @@ function renderRemoteInfo(info) {
   $("set-remote-actions").checked = !!info.actions;
   $("set-remote-control").checked = !!info.control;
   $("set-remote-push").checked = !!info.push;
+  const helper = $("set-remote-helper");
+  helper.checked = !!info.helper;
+  helper.disabled = !info.helperSupported;
+  helper.closest(".setting-check").classList.toggle("setting-inactive", !info.helperSupported);
+  const hint = $("remote-helper-hint");
+  hint.dataset.text = hint.dataset.text || hint.textContent;
+  hint.textContent = !info.helperSupported
+    ? "macOS only: it runs as a login item, which this system's clash does not install."
+    : info.helperError
+      ? `The helper could not be set up: ${info.helperError}`
+      : hint.dataset.text;
   $("set-remote-control").closest(".setting-check").classList.toggle("setting-inactive", !info.actions);
   renderRemoteDevices(info.devices || []);
   renderRemoteBlocked(info.blocked || []);
@@ -1333,6 +1344,7 @@ $("set-remote-actions").addEventListener("change", async () => {
   setRemote({ actions: on });
 });
 $("set-remote-push").addEventListener("change", () => setRemote({ push: $("set-remote-push").checked }));
+$("set-remote-helper").addEventListener("change", () => setRemote({ helper: $("set-remote-helper").checked }));
 $("set-remote-control").addEventListener("change", async () => {
   const on = $("set-remote-control").checked;
   if (

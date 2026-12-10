@@ -506,3 +506,17 @@ test("a push key decodes from base64url and a tap's hash names its session", () 
   assert.equal(m.openFromHash("#open=<img>"), null);
   assert.equal(m.openFromHash(""), null);
 });
+
+test("a machine whose helper answers reads as closed, with a start when actions are allowed", () => {
+  const inst = { kind: "remote", name: "studio", url: "https://studio.ts.net", token: TOKEN };
+  const poll = m.recordPoll(m.emptyPoll(), { ok: true, status: status({ closed: true, sessionsRunning: 0, needsYou: 0 }) }, 1000);
+  const v = m.instanceView(inst, poll, 2000);
+  assert.equal(v.state, "closed");
+  assert.deepEqual(v.facts, [], "no uptime or sessions for a closed clash");
+  const ind = m.connectionIndicator(v);
+  assert.equal(ind.state, "closed");
+  assert.equal(m.connectionBanner(ind, 1000, 2000), "clash is closed on studio.");
+  assert.deepEqual(m.startOffer(ind, { actions: true }), { start: true });
+  assert.ok(m.startOffer(ind, { actions: false }).hint.includes("Allow actions"));
+  assert.equal(m.startOffer(m.connectionIndicator(m.instanceView(inst, m.recordPoll(m.emptyPoll(), { ok: true, status: status() }, 1000), 2000)), { actions: true }), null);
+});

@@ -37,6 +37,7 @@ pub mod proposals;
 pub mod reducer;
 pub mod registry;
 pub mod remote;
+pub mod remote_helper;
 pub mod remote_workflow;
 pub mod resources;
 pub mod review_size;

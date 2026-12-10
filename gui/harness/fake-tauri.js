@@ -64,7 +64,7 @@
       smallReviewModel: "",
       largeReviewSubagentModel: "",
     }),
-    get_remote_info: () => ({ enabled: false, actions: false, control: false, devices: [], blocked: [], bind: "", publicUrl: "" }),
+    get_remote_info: () => ({ enabled: false, actions: false, control: false, helper: false, helperSupported: true, devices: [], blocked: [], bind: "", publicUrl: "" }),
     set_remote_appearance: () => null,
     set_notifications_enabled: () => null,
     tui_running: () => false,

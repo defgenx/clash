@@ -545,6 +545,25 @@ pub struct InstanceStatus {
     pub now: i64,
     pub sessions_running: usize,
     pub needs_you: usize,
+    /// Answered by the closed-clash helper: clash itself is not running.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub closed: bool,
+}
+
+/// What the closed-clash helper answers for this machine
+/// (`application::remote_helper`).
+pub fn closed_status(hostname: &str, version: &str, pid: u32, now: i64) -> InstanceStatus {
+    InstanceStatus {
+        app: "clash",
+        hostname: hostname.to_string(),
+        version: version.to_string(),
+        pid,
+        started_at: 0,
+        now,
+        sessions_running: 0,
+        needs_you: 0,
+        closed: true,
+    }
 }
 
 /// Facts about this process the status is built from.
@@ -570,6 +589,7 @@ pub fn instance_status(
         now: facts.now,
         sessions_running: sessions.iter().filter(|s| s.is_running).count(),
         needs_you: needs_you(sessions, items),
+        closed: false,
     }
 }
 

@@ -397,7 +397,7 @@
     for (const m of machines) {
       const v = instanceView(m, polls.get(m.url), now);
       const card = el("div", `mx-card mx-${v.state}${v.url === selected ? " r-selected" : ""}`);
-      const chip = { connected: "wf-done", reconnecting: "wf-active", checking: "wf-active" }[v.state] || "mx-lost";
+      const chip = { connected: "wf-done", reconnecting: "wf-active", checking: "wf-active", closed: "" }[v.state] ?? "mx-lost";
       const top = el("div", "mx-top");
       top.append(el("span", "mx-name", v.name), el("span", `wf-chip ${chip}`, v.state));
       if (v.needsYou != null) top.append(el("span", `mx-needs${v.needsYou ? " hot" : ""}`, `${v.needsYou} need you`));
@@ -536,6 +536,15 @@
     });
   }
 
+  /// Asks a closed machine's helper to open clash; the next poll finds it.
+  async function startClosed(m, name, btn) {
+    btn.disabled = true;
+    const r = await call(m, "/api/launch", {});
+    if (r.ok) flash(`Starting clash on ${name}…`);
+    else flash(r.message || `Could not start clash (${r.error}).`);
+    btn.disabled = false;
+  }
+
   /// Top bar, tab bar and badges: where you are, and what waits on you.
   function renderChrome() {
     const m = current();
@@ -547,7 +556,24 @@
     $("r-machine").title = ind.text;
     const banner = connectionBanner(ind, data && data.url === selected ? data.at : 0, Date.now());
     const conn = $("r-conn");
-    if (conn.textContent !== banner) conn.textContent = banner;
+    const offer = startOffer(ind, data && data.url === selected ? data.allow : null);
+    const key = JSON.stringify([banner, offer]);
+    if (conn.dataset.key !== key) {
+      conn.dataset.key = key;
+      conn.textContent = banner;
+      if (offer && offer.start) {
+        const go = document.createElement("button");
+        go.className = "primary";
+        go.textContent = "▶ Start clash";
+        go.onclick = () => startClosed(m, v.name, go);
+        conn.append(" ", go);
+      } else if (offer && offer.hint) {
+        const hint = document.createElement("div");
+        hint.className = "r-conn-hint";
+        hint.textContent = offer.hint;
+        conn.append(hint);
+      }
+    }
     conn.classList.toggle("hidden", !banner);
     conn.classList.toggle("lost", ind.state === "lost");
 

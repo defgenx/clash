@@ -36,6 +36,7 @@ mod proposals;
 mod pty_outbox;
 mod push;
 mod remote;
+mod remote_helper;
 mod resources;
 mod teams;
 mod tunnel;
@@ -3860,6 +3861,11 @@ fn main() {
         None => tracing_subscriber::fmt()
             .with_max_level(tracing::Level::INFO)
             .init(),
+    }
+    // A launch agent's helper process: no window, no daemon, nothing else.
+    if std::env::args().nth(1).as_deref() == Some(clash::application::remote_helper::FLAG) {
+        remote_helper::run();
+        return;
     }
     install_exit_diagnostics();
 

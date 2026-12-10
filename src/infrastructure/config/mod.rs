@@ -244,6 +244,8 @@ pub struct Remote {
     pub control: bool,
     /// Whether paired devices that asked for them get Web Push notifications.
     pub push: bool,
+    /// Whether the closed-clash helper's launch agent is installed (macOS).
+    pub helper: bool,
     /// Most devices paired at once.
     pub max_devices: u32,
     /// Where devices reach this clash through a tunnel or proxy; empty: the bind.
@@ -277,6 +279,7 @@ impl Default for Remote {
             actions: default_bool("remote.actions"),
             control: default_bool("remote.control"),
             push: default_bool("remote.push"),
+            helper: default_bool("remote.helper"),
             max_devices: default_int("remote.max_devices") as u32,
             public_url: default_str("remote.public_url"),
             tunnel: default_str("remote.tunnel"),
