@@ -28,9 +28,9 @@ The phone page is the desktop GUI laid out for a phone, not a page of its own:
 - **Laid out as a phone app.** A tab bar at the bottom — **Inbox**,
   **Sessions**, **Workflows**, **New** — each with its badge (the inbox
   count, red while something is blocked on you; prompting sessions; open
-  decisions). The top bar names where you are and carries the machine as a
-  pill (its connection dot and name); tapping it, or swiping in from the left
-  edge, opens the **machines drawer**. A session or a workflow item opens on
+  decisions). The top bar names where you are, after clash's mark, and
+  carries the machine as a pill (its connection dot and name); tapping
+  either, or swiping in from the left edge, opens the **machines drawer**. A session or a workflow item opens on
   top of its tab with a back chevron (or a swipe from the left edge). Rows and
   buttons are finger-sized, inputs use 16px so iOS doesn't zoom, lists pull
   to refresh, and taps give a short vibration where the phone supports it.
@@ -94,9 +94,11 @@ orientation, a desktop window) the tab bar becomes a rail on the left and the
 two panes sit side by side, so a tab changes the list and leaves the open
 session where it is; with nothing open the right pane says so.
 
-The whole page follows `window.visualViewport`: with the phone keyboard up
-it is exactly the part above the keyboard, so the composer sits on the
-keyboard and nothing is pushed off screen. Safe areas are padded, targets
+The page fills the screen, and with the phone keyboard up it is exactly the
+part of `window.visualViewport` above the keyboard, so the composer sits on
+the keyboard and nothing is pushed off screen. Only the keyboard (a focused
+field and a viewport over 120 px shorter) sizes it: iOS can report a
+shorter viewport with the keyboard down, which would leave a band empty. Safe areas are padded, targets
 are at least 44 px, and `prefers-reduced-motion` turns the transitions off.
 A poll never moves what you are touching: a repaint waits while a finger is
 down or a list still glides, and each part of a view is rebuilt only when
@@ -903,6 +905,7 @@ its address in **Public address**.
 | `GET /api/sessions/{id}/question` | token + actions | `{ prompt, hash, mode, lines, panel }`: the numbered question on the session's screen now (`null` when none), the screen's text (`lines`, bounded) and the panel it holds in place of the input box (`panel`, empty when none), which the view reads to keep a built-in command's answer; `foreign:` or `stopped:` is 409 |
 | `GET /api/sessions/{id}/queued` | token + actions | `{ queued: ["…"] }`: the follow-ups waiting for this session, oldest first |
 | `POST /api/sessions/{id}/queued/cancel` | token + actions | `{ "index": 0 }` → `{ queued }`, the count left; a position a delivery has moved is 409 |
+| `POST /api/sessions/{id}/upload?name=<file name>` | token + actions | the file's bytes as the body (up to 25 MB, 120 s to arrive; every other body is 64 KB, 10 s) → `{ path }`: kept under `<clash data>/drops/` with the name reduced to `[A-Za-z0-9._-]`, as a file dropped on the desktop is (`drops::save_dropped_file`). The Conversation composer attaches pasted or picked files this way and sends their paths ahead of the message. An empty body is 400 |
 | `POST /api/sessions/{id}/stash` | token + actions | 204 |
 | `POST /api/workflows/{project}/{slug}/decisions/{id}` | token + actions | `{ "answer": "a) …" }` → the item's decisions; empty or over 4000 characters is 400 |
 | `POST /api/workflows/{project}/{slug}/action` | token + actions | one op: `{"op":"launch"}`, `{"op":"approve-plan","launch":true}`, `{"op":"approve-done"}`, `{"op":"request-changes","note":"…","launch":true}`, `{"op":"end-round"}`, `{"op":"check","passes":["diff","drift"],"interactive":false}`, `{"op":"drop-decision","id":"D2"}` → `{}` (`{ session }` when it launched an agent); an unknown op or field is 400, one the stage does not allow is 409 with the reason |

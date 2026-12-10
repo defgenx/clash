@@ -414,12 +414,35 @@ const BODY_READ_TIMEOUT: std::time::Duration = if cfg!(test) {
     std::time::Duration::from_secs(10)
 };
 
+/// The largest file a device attaches to a message (`/upload`): a phone's
+/// photo, with room. It gets longer to arrive, over a phone's link.
+const MAX_UPLOAD_BYTES: usize = 25 * 1024 * 1024;
+const UPLOAD_READ_TIMEOUT: std::time::Duration = if cfg!(test) {
+    std::time::Duration::from_millis(300)
+} else {
+    std::time::Duration::from_secs(120)
+};
+
 /// Read the body within [`BODY_READ_TIMEOUT`] (and [`MAX_BODY_BYTES`]) before
 /// any route sees the request.
 async fn body_in_time(req: axum::extract::Request, next: axum::middleware::Next) -> Response {
+    read_in_time(req, next, MAX_BODY_BYTES, BODY_READ_TIMEOUT).await
+}
+
+/// [`body_in_time`] for `/upload`, with its own size and time.
+async fn upload_in_time(req: axum::extract::Request, next: axum::middleware::Next) -> Response {
+    read_in_time(req, next, MAX_UPLOAD_BYTES, UPLOAD_READ_TIMEOUT).await
+}
+
+async fn read_in_time(
+    req: axum::extract::Request,
+    next: axum::middleware::Next,
+    max: usize,
+    within: std::time::Duration,
+) -> Response {
     let (parts, body) = req.into_parts();
-    let read = axum::body::to_bytes(body, MAX_BODY_BYTES);
-    match tokio::time::timeout(BODY_READ_TIMEOUT, read).await {
+    let read = axum::body::to_bytes(body, max);
+    match tokio::time::timeout(within, read).await {
         Ok(Ok(bytes)) => {
             next.run(axum::extract::Request::from_parts(
                 parts,
@@ -1325,6 +1348,14 @@ fn router(source: Source) -> Router {
         )
         .layer(axum::extract::DefaultBodyLimit::max(MAX_BODY_BYTES))
         .layer(axum::middleware::from_fn(body_in_time))
+        // Added after the layers above, so only its own limits apply.
+        .route(
+            "/api/sessions/{id}/upload",
+            post(api_upload)
+                .layer(axum::extract::DefaultBodyLimit::max(MAX_UPLOAD_BYTES))
+                .layer(axum::middleware::from_fn(upload_in_time))
+                .options(preflight),
+        )
         .with_state(source)
 }
 
@@ -2127,6 +2158,43 @@ fn say_when_auto() -> String {
 /// Send a message as the desktop's composer does (`conversation_send`).
 /// `auto` needs `remote.actions` like the follow-up queue it rides; `now`
 /// interjects into a working session and needs `remote.control` too.
+#[derive(serde::Deserialize)]
+struct UploadQuery {
+    #[serde(default)]
+    name: String,
+}
+
+/// A file a device attaches to a message for session `id` (the body, raw):
+/// kept on this Mac with the files dropped on the desktop
+/// (`drops::save_dropped_file`), and its path answered, which the composer
+/// puts ahead of the message as it does a dropped file's.
+async fn api_upload(
+    AxState(src): AxState<Source>,
+    AxPath(id): AxPath<String>,
+    axum::extract::Query(q): axum::extract::Query<UploadQuery>,
+    headers: HeaderMap,
+    body: axum::body::Bytes,
+) -> Response {
+    if let Some(r) = refuse(&src, &headers, Target::Session(&id)) {
+        return r;
+    }
+    if body.is_empty() {
+        return cors((StatusCode::BAD_REQUEST, "an empty file").into_response());
+    }
+    let dir = data_dir().join("drops");
+    let saved = tokio::task::spawn_blocking(move || {
+        clash::infrastructure::drops::save_dropped_file(&dir, &q.name, &body)
+    })
+    .await;
+    match saved {
+        Ok(Ok(path)) => {
+            cors(axum::Json(serde_json::json!({ "path": path.to_string_lossy() })).into_response())
+        }
+        Ok(Err(e)) => cors((StatusCode::INTERNAL_SERVER_ERROR, e.to_string()).into_response()),
+        Err(e) => cors((StatusCode::INTERNAL_SERVER_ERROR, e.to_string()).into_response()),
+    }
+}
+
 async fn api_say(
     AxState(src): AxState<Source>,
     AxPath(id): AxPath<String>,
@@ -4333,6 +4401,38 @@ pub(crate) mod tests {
         let mut out = vec![0u8; 12];
         let _ = s.read_exact(&mut out).await;
         assert_eq!(&out[9..12], b"413", "{}", String::from_utf8_lossy(&out));
+    }
+
+    /// A device attaches a file through `/upload`: gated like the other
+    /// session routes, past the 64 KB every other body gets, kept under
+    /// `drops/` with a safe name, and its path answered.
+    #[tokio::test]
+    async fn an_upload_is_gated_kept_and_answered_with_its_path() {
+        let token = core::encode_token(&[21; core::TOKEN_BYTES]);
+        pair_for_tests(&token);
+        let on = serve(test_actions(true)).await;
+        let off = serve(test_actions(false)).await;
+        let photo = "x".repeat(MAX_BODY_BYTES * 2);
+        let path = "/api/sessions/s1/upload?name=my%20photo.png";
+        assert_eq!(raw(&on, "POST", path, "nope", &photo).await.0, 401);
+        assert_eq!(raw(&off, "POST", path, &token, &photo).await.0, 403);
+        let gone = path.replace("/s1/", "/zz/");
+        assert_eq!(raw(&on, "POST", &gone, &token, &photo).await.0, 404);
+        assert_eq!(raw(&on, "POST", path, &token, "").await.0, 400);
+
+        let (code, body) = raw(&on, "POST", path, &token, &photo).await;
+        assert_eq!(code, 200, "{body}");
+        let v: serde_json::Value = serde_json::from_str(&body).unwrap();
+        let saved = std::path::PathBuf::from(v["path"].as_str().unwrap());
+        assert!(
+            saved.starts_with(data_dir().join("drops")),
+            "{}",
+            saved.display()
+        );
+        let name = saved.file_name().unwrap().to_string_lossy().to_string();
+        assert!(name.ends_with(".png") && !name.contains(' '), "{name}");
+        assert_eq!(std::fs::read(&saved).unwrap().len(), photo.len());
+        let _ = std::fs::remove_file(saved);
     }
 
     /// A detached action finishes even when the request that started it is

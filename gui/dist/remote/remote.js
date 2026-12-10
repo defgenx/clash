@@ -595,6 +595,7 @@
     // On a tablet the list stays beside what is open: Back only returns to
     // the item a terminal was opened from.
     $("r-back").classList.toggle("hidden", !(deep && (!wide() || view.from)) && !(view.kind === "pairing" && pairingAnother));
+    $("r-mark").classList.toggle("hidden", !$("r-back").classList.contains("hidden") || view.kind === "pairing");
     document.body.classList.toggle("r-deep", deep);
     document.body.classList.toggle("r-session", view.kind === "session");
     document.body.classList.toggle("r-onboard", view.kind === "pairing");
@@ -1729,6 +1730,34 @@
     }
   }
 
+  /// Send each file to the open session's machine (`/upload`), which keeps it
+  /// beside the files dropped on the desktop and answers its path there.
+  async function uploadFiles(files) {
+    const m = current();
+    if (!m || !convOpen) throw new Error("no session open");
+    const paths = [];
+    for (const f of files) {
+      const ctl = new AbortController();
+      const timer = setTimeout(() => ctl.abort(), 120000);
+      try {
+        const res = await fetch(`${m.url}/api/sessions/${encodeURIComponent(convOpen.id)}/upload?name=${encodeURIComponent(f.name || "image")}`, {
+          method: "POST",
+          headers: { Authorization: `Bearer ${m.token}`, "ngrok-skip-browser-warning": "1", "Content-Type": "application/octet-stream" },
+          body: f,
+          signal: ctl.signal,
+        });
+        if (!res.ok) throw new Error(res.status === 403 ? "this device may not send to sessions" : (await refusal(res)) || `HTTP ${res.status}`);
+        const body = await res.json();
+        paths.push(String(body.path));
+      } catch (e) {
+        throw e && e.name === "AbortError" ? new Error("the upload timed out") : e;
+      } finally {
+        clearTimeout(timer);
+      }
+    }
+    return paths;
+  }
+
   const convView = ConvView.create({
     invoke: convInvoke,
     keeperEl: el,
@@ -1738,9 +1767,9 @@
     flashToast: flash,
     uiAlert: (text) => flash(String(text)),
     dlog: () => {},
-    // A phone drops no files on the page.
+    // A phone drops no files on the page; it pastes or picks them.
     dragHasFiles: () => false,
-    droppedPaths: async () => [],
+    droppedPaths: (dt) => uploadFiles([...((dt && dt.files) || [])]),
     imageUrl: async () => "",
     refreshQueuedPrompts: convRefreshQueued,
     refreshSessions: () => void tick(),
@@ -3412,6 +3441,11 @@
   };
   const closeDrawer = () => document.body.classList.remove("drawer-open");
   $("r-machine").onclick = openDrawer;
+  const mark = document.querySelector("#sidebar-header .logo").cloneNode(true);
+  mark.setAttribute("viewBox", LOGO_VIEWBOX.mark);
+  mark.removeAttribute("preserveAspectRatio");
+  $("r-mark").append(mark);
+  $("r-mark").onclick = openDrawer;
   $("r-close").onclick = closeDrawer;
   fitLogo(document.querySelector("#sidebar-header > .logo"));
   $("r-scrim").onclick = closeDrawer;
@@ -3583,17 +3617,20 @@
     }
     vvTallest = Math.max(vvTallest, vv.height);
     const root = document.documentElement.style;
-    // A pinch-zoom shrinks the visual viewport too; it is not a keyboard,
-    // and the app keeps the layout's size under it.
+    // Only the keyboard sizes the app. A pinch-zoom shrinks the visual
+    // viewport too, and iOS can report a stale, shorter one with the keyboard
+    // down: sized by it, the app left a band of the screen empty.
     const zoomed = vv.scale >= 1.05;
-    const open = !zoomed && vvTallest - vv.height > 120;
-    root.setProperty("--r-vv-bottom", `${Math.round(vv.offsetTop + vv.height)}px`);
-    if (zoomed) {
-      root.removeProperty("--r-vv-top");
-      root.removeProperty("--r-vv-h");
-    } else {
+    const field = document.activeElement && document.activeElement.matches("input, textarea, [contenteditable]");
+    const open = !zoomed && !!field && vvTallest - vv.height > 120;
+    if (open) {
+      root.setProperty("--r-vv-bottom", `${Math.round(vv.offsetTop + vv.height)}px`);
       root.setProperty("--r-vv-top", `${Math.round(vv.offsetTop)}px`);
       root.setProperty("--r-vv-h", `${Math.round(vv.height)}px`);
+    } else {
+      root.removeProperty("--r-vv-bottom");
+      root.removeProperty("--r-vv-top");
+      root.removeProperty("--r-vv-h");
     }
     const was = document.body.classList.contains("r-keyboard");
     document.body.classList.toggle("r-keyboard", open);

@@ -530,9 +530,9 @@ section of `gui/dist/app/conversation.js` wires it (`gui/tests/conversation_smok
   a new word. A command nobody lists is sent as typed.
 - **@ mentions.** `@` after a space searches the session's folder with the
   Files panel's fuzzy finder (`explorer_find`) and types `@path`.
-- **Attachments.** Dropping files on the tab, or pasting them (⌘V of a
-  screenshot, an image copied from a page or files copied in Finder),
-  attaches them to the message: a chip above the field for each — an image's
+- **Attachments.** Dropping files on the tab, pasting them (⌘V of a
+  screenshot, an image copied from a page or files copied in Finder) or
+  picking them with the toolbar's paperclip attaches them to the message: a chip above the field for each — an image's
   picture, else the file's icon and name — taken off by its ✕, or by ⌫ in an
   empty field; at most ten. Sending puts their paths ahead of the text, the
   way a drop on the agent's terminal types them, so Claude Code reads an image
@@ -541,7 +541,9 @@ section of `gui/dist/app/conversation.js` wires it (`gui/tests/conversation_smok
   field it first asks `clipboard_files` (macOS: the pasteboard's file URLs,
   else its image saved under `<clash data>/drops/` as `clipboard.png`; text
   wins over an image, so a copied paragraph still pastes as words). On Linux,
-  Ctrl+V is the page's own paste, which carries the files itself.
+  Ctrl+V is the page's own paste, which carries the files itself. On the
+  phone page a pasted or picked file is sent to the Mac (`/upload`, see
+  `docs/remote.md`) and attached by the path it is kept at there.
 - **The card.** The field lives in one elevated card docked under the thread
   (`--bg-raised`, `--shadow-*`). Like every view tab, the thread and the card fill
   the tab's width; only their side padding grows with it. The thread fades under

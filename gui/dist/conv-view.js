@@ -809,6 +809,22 @@
       els.mode.type = "button";
       els.mode.onclick = () => busyButton(els.mode, () => convCycleMode(ctl));
       ctl.stripEls = els;
+      // Files or photos to attach, as a drop or a paste would.
+      ctl.attachBtn = keeperEl("button", "conv-attach-btn");
+      ctl.attachBtn.type = "button";
+      ctl.attachBtn.innerHTML = svgIcon("paperclip", 15);
+      ctl.attachBtn.setAttribute("aria-label", "Attach files");
+      ctl.attachBtn.title = "Attach files or images";
+      const picker = document.createElement("input");
+      picker.type = "file";
+      picker.multiple = true;
+      picker.hidden = true;
+      picker.onchange = () => {
+        const files = [...(picker.files || [])];
+        picker.value = "";
+        if (files.length) convAttachFiles(ctl, { getData: () => "", files });
+      };
+      ctl.attachBtn.onclick = () => picker.click();
       ctl.stopBtn = keeperEl("button", "conv-stop hidden");
       ctl.stopBtn.type = "button";
       ctl.stopBtn.innerHTML = svgIcon("square", 12);
@@ -828,7 +844,7 @@
         ctl.hoverSend = false;
         convComposerSync(ctl);
       });
-      bar.append(els.agent, els.model, els.effort, els.mode, keeperEl("span", "spacer"), els.dot, els.text, els.queued, ctl.stopBtn, ctl.altBtn, ctl.sendBtn);
+      bar.append(ctl.attachBtn, picker, els.agent, els.model, els.effort, els.mode, keeperEl("span", "spacer"), els.dot, els.text, els.queued, ctl.stopBtn, ctl.altBtn, ctl.sendBtn);
       box.append(ctl.noteEl, ctl.palette, ctl.attachEl, ta, bar);
       convAttachPaint(ctl);
       inner.appendChild(box);
@@ -978,6 +994,7 @@
         ctl.stopBtn.title = stopTitle(caps);
       }
       ctl.ta.disabled = !mode.canType;
+      ctl.attachBtn.disabled = !mode.canType;
       ctl.ta.readOnly = !!ctl.sending;
       ctl.ta.placeholder = mode.canType ? (mode.state === "asleep" ? "Message the session: it wakes up to read it…" : "Message the session…") : "";
       const btn = ctl.sendBtn;
