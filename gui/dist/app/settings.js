@@ -846,7 +846,7 @@ listen("browser-signins", (ev) => {
 syncBrowserSigninsUi();
 bindNumberSetting("set-refresh-secs", "refreshSecs", { min: 1, max: 30 });
 // Second listener, after the bind above has validated and stored the value.
-$("set-refresh-secs").addEventListener("change", restartSessionPoll);
+$("set-refresh-secs").addEventListener("change", () => restartSessionPoll());
 bindChoiceSetting("set-term-shell", "termShell");
 bindChoiceSetting("set-tui-terminal", "tuiTerminal");
 

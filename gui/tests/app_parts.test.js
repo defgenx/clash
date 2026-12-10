@@ -12,7 +12,8 @@ const { appParts, DIST } = require("./app-src");
 
 /// Run `files` in order in one context whose window, document and every other
 /// page global is an inert stub. The names the parts declare are left
-/// unresolved until declared, so one used too early throws as in the page.
+/// unresolved until declared, so one used too early — called, or only read,
+/// as a listener passed by name is — is reported as the page would throw.
 /// Returns the errors, one line per failing file.
 function loadInOrder(files) {
   const srcs = files.map((f) => fs.readFileSync(path.join(DIST, f), "utf8"));
@@ -43,12 +44,19 @@ function loadInOrder(files) {
     set: () => true,
   });
   const defined = {};
+  const early = new Set(); // names read before the part declaring them ran
+  let running = "";
   const global = new Proxy(defined, {
-    // undefined = not intercepted: the name resolves as in a real page.
+    // undefined = not intercepted: the name resolves as in a real page —
+    // where reading it is a ReferenceError, which vm would not raise.
     get(t, p) {
       if (p in t) return t[p];
       if (intrinsics.has(p)) return realm[p];
-      if (typeof p === "symbol" || ours.has(p)) return undefined;
+      if (typeof p === "symbol") return undefined;
+      if (ours.has(p)) {
+        early.add(`${running}: ${p} is not defined yet`);
+        return undefined;
+      }
       return stub;
     },
     set(t, p, v) {
@@ -64,13 +72,14 @@ function loadInOrder(files) {
   const ctx = vm.createContext(global);
   const errors = [];
   files.forEach((f, i) => {
+    running = f;
     try {
       vm.runInContext(srcs[i], ctx, { filename: f });
     } catch (e) {
       errors.push(`${f}: ${e && e.message}`);
     }
   });
-  return errors;
+  return [...errors, ...early];
 }
 
 test("index.html loads every app part, each once, and nothing else lives in app/", () => {
