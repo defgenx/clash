@@ -1304,7 +1304,8 @@ function renderRemoteTunnel(info) {
   lastRemoteInfo = info;
   for (const card of document.querySelectorAll("[data-tunnel]")) {
     const v = tunnelCard(info, card.dataset.tunnel);
-    card.querySelector(".tunnel-on").checked = v.on;
+    const switchOn = card.querySelector(".tunnel-on");
+    if (!switchOn.dataset.asking) switchOn.checked = v.on;
     card.querySelector(".tunnel-found").textContent = v.found;
     card.querySelector(".tunnel-status").textContent = v.status;
     card.querySelector(".remote-tunnel-state").classList.toggle("hidden", !v.status);
@@ -1315,7 +1316,8 @@ function renderRemoteTunnel(info) {
     card.querySelector(".tunnel-fields").classList.toggle("setting-inactive", !v.on);
     for (const input of card.querySelectorAll("[data-patch]")) {
       const f = v.fields[input.dataset.patch] || {};
-      if (input.type === "checkbox") input.checked = !!f.checked;
+      // A box whose confirmation is open keeps the choice being confirmed.
+      if (input.type === "checkbox") input.checked = input.dataset.asking ? input.checked : !!f.checked;
       else if (document.activeElement !== input) input.value = f.value || "";
       if (f.placeholder !== undefined) input.placeholder = f.placeholder;
       input.disabled = !!f.disabled;
@@ -1333,12 +1335,14 @@ for (const card of document.querySelectorAll("[data-tunnel]")) {
   const id = card.dataset.tunnel;
   const on = card.querySelector(".tunnel-on");
   on.addEventListener("change", async () => {
-    const question = on.checked && tunnelConfirm(lastRemoteInfo, id);
-    if (question && !(await uiConfirm(question, `Use ${tunnelOf(id).name}`))) {
+    // Read before the question: a refresh meanwhile repaints the switch.
+    const want = on.checked;
+    const question = want && tunnelConfirm(lastRemoteInfo, id);
+    if (question && !(await askFor(on, question, `Use ${tunnelOf(id).name}`))) {
       on.checked = false;
       return;
     }
-    setRemote({ tunnel: on.checked ? id : "off" });
+    setRemote({ tunnel: want ? id : "off" });
   });
   card.querySelector(".tunnel-retry").onclick = async () => {
     try {
@@ -1353,19 +1357,30 @@ for (const card of document.querySelectorAll("[data-tunnel]")) {
     input.addEventListener("change", async () => {
       if (input.type === "checkbox") {
         // Turning a running tunnel public asks first, like turning it on.
+        const want = input.checked;
         const mode = ((lastRemoteInfo || {}).tunnel || {}).mode;
-        const question = input.checked && mode === id && tunnelConfirm(lastRemoteInfo, id, { [key]: true });
-        if (question && !(await uiConfirm(question, "Make it public"))) {
+        const question = want && mode === id && tunnelConfirm(lastRemoteInfo, id, { [key]: true });
+        if (question && !(await askFor(input, question, "Make it public"))) {
           input.checked = false;
           return;
         }
-        return setRemote({ [key]: input.checked });
+        return setRemote({ [key]: want });
       }
       const value = input.value;
       // Write-only: the backend says whether one is stored, never what it is.
       if (input.hasAttribute("data-secret")) input.value = "";
       setRemote({ [key]: value });
     });
+  }
+}
+/// `uiConfirm` for a switch: while the question is open the card's repaints
+/// leave the switch as the user set it (`data-asking`).
+async function askFor(input, question, yes) {
+  input.dataset.asking = "1";
+  try {
+    return await uiConfirm(question, yes);
+  } finally {
+    delete input.dataset.asking;
   }
 }
 async function setRemote(patch) {

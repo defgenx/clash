@@ -77,3 +77,14 @@ test("the reach line names whichever tunnel holds the public address", () => {
   const none = T.tunnelReach(info({ mode: "off" }, { publicUrl: "https://p.example.com" }));
   assert.deepEqual([none.publicTaken, none.line], [false, "Public address: https://p.example.com"]);
 });
+
+test("a tunnel switch keeps the choice it asks to confirm", () => {
+  // The card repaints from the saved setting whenever the remote info
+  // refreshes; a switch read after its question was read as it was before.
+  const js = require("./app-src.js").appSource();
+  const handlers = js.slice(js.indexOf("/// Every tunnel card's controls, bound once."), js.indexOf("async function setRemote("));
+  const asks = [...handlers.matchAll(/const want = (\w+)\.checked;[\s\S]*?askFor\(\1,/g)];
+  assert.equal(asks.length, 2, "both switches read their choice before asking");
+  assert.match(js, /input\.dataset\.asking \? input\.checked :/);
+  assert.match(js, /if \(!switchOn\.dataset\.asking\) switchOn\.checked = v\.on;/);
+});
