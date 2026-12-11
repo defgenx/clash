@@ -437,7 +437,7 @@ test("a check run's findings are applied through the one change-round mechanism"
 test("the recommender owns the primary button and only autopilot acts on it", () => {
   // One owner of "which button is primary": the bar renders, then the
   // recommender picks among what it rendered.
-  assert.match(APP, /const step = wfRenderNextStep\(bar, item\);\n\s+wfRenderJevStrip\(bar, item\);\n\s+return step;\n\}/);
+  assert.match(APP, /const step = wfRenderNextStep\(bar, item\);\n\s+wfRenderJevStrip\(bar, item\);\n\s+wfRenderMove\(bar, item\);\n\s+return step;\n\}/);
   const strip = extractFunction(APP, "wfRenderNextStep");
   assert.match(strip, /available: new Set\(buttons\.map\(\(b\) => b\.dataset\.act\)\)/);
   // The suggested action is the bar's own button, moved beside its reason —

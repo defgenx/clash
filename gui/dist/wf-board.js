@@ -72,15 +72,18 @@
     const jevBits = jv
       ? jv.rows.filter((r) => (r.id === "next" && r.sure) || (r.id === "risk" && r.value === "risky")).map((r) => (r.id === "next" ? `${r.value} ${r.pct}` : "risky"))
       : [];
+    const working = WORKING.includes(st) && item.agentAlive !== false;
     return {
       key: `${item.project}/${item.slug}`,
+      // Whose move the card is on: what needs you is yours, a working agent's theirs.
+      move: needs.length ? "you" : working ? "them" : "rest",
       title: meta.title || item.slug,
       project: item.project,
       status: st,
       stage: STAGE[st] || st,
       iteration: meta.iteration || 1,
       needs,
-      working: WORKING.includes(st) && item.agentAlive !== false,
+      working,
       gone: item.agentAlive === false,
       running: !!item.run,
       comments: item.openAnnotations || 0,
@@ -114,6 +117,8 @@
   }
 
   /// The whole board for `items`:
+  /// - `balance`: `{ you, them, oldest }`, cards on your move against the
+  ///   agents', and since when the oldest of yours waits;
   /// - `summary`: `{ needsYou, working, inPr, done, total }` over what the
   ///   filters keep (the header's counts);
   /// - `projects`: `[{ name, count }]`, every project, most items first;
@@ -144,7 +149,14 @@
       return { id: l.id, label: l.label, kind: l.kind, count, cards: list, hidden };
     });
     const lane = (id) => lanes.find((l) => l.id === id);
+    const yours = cards.filter((c) => c.move === "you");
     return {
+      // The header's balance (status-info.js `balanceOf`'s shape).
+      balance: {
+        you: yours.length,
+        them: cards.filter((c) => c.move === "them").length,
+        oldest: yours.reduce((m, c) => (c.updated && (!m || c.updated < m) ? c.updated : m), 0),
+      },
       summary: {
         needsYou: cards.filter((c) => c.needs.length).length,
         working: cards.filter((c) => c.working).length,

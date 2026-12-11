@@ -109,13 +109,28 @@ test("a row's move says who holds it: you, the agents, or nobody", () => {
   assert.equal(run("Thinking"), "them");
   assert.equal(run("Starting"), "them");
   assert.equal(SI.moveOf({ status: "idle" }), "rest");
+  assert.equal(SI.moveOf({ status: "Waiting", is_running: true, keeper: "ci" }), "rest", "a keeper at its prompt waits for a call");
+  assert.equal(SI.moveOf({ status: "Prompting", is_running: true, keeper: "ci" }), "you");
   assert.equal(SI.moveOf({ status: "done" }), "rest");
   const item = (status, agentAlive) => SI.wfMoveOf({ meta: { status }, agentAlive });
   assert.equal(item("plan-review"), "you");
   assert.equal(item("implementing"), "them");
   assert.equal(item("implementing", false), "you", "a lost agent is yours to relaunch");
+  assert.equal(item("changes-requested"), "you", "a queued round waits on your launch");
   assert.equal(item("pr-draft"), "rest");
   assert.equal(item("done"), "rest");
+  assert.deepEqual(SI.wfMoveLine({ meta: { status: "diff-review", updatedAt: 5000 } }), {
+    move: "you",
+    label: "Your move",
+    say: "Changes wait for your review",
+    since: 5000,
+  });
+  assert.deepEqual(SI.wfMoveLine({ meta: { status: "implementing", updatedAt: 5000 } }), {
+    move: "them",
+    label: "Their move",
+    say: "Being built",
+    since: 0,
+  });
 });
 
 test("a wait heats up over a quarter of an hour", () => {

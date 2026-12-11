@@ -153,7 +153,10 @@
   /// or `rest`. A session's comes from its `sessionLine` tone.
   const MOVE_OF_TONE = { ask: "you", err: "you", turn: "you", work: "them", think: "them", wild: "them", sleep: "rest", done: "rest", pr: "rest" };
   function moveOf(s, now = Date.now()) {
-    return MOVE_OF_TONE[sessionLine(s, now).tone] || "rest";
+    const tone = sessionLine(s, now).tone;
+    // A keeper at its prompt waits for its next call, not for you.
+    if (tone === "turn" && s.keeper) return "rest";
+    return MOVE_OF_TONE[tone] || "rest";
   }
 
   /// A sidebar's sessions by whose move they are, empty sections left out:
@@ -177,7 +180,17 @@
   /// flight is theirs, anything else rests.
   function wfMoveOf(item) {
     const t = wfLine(item).tone;
-    return t === "ask" || t === "err" ? "you" : t === "work" || t === "think" ? "them" : "rest";
+    // Queued changes wait on your click to launch the round (wf-board.js says the same).
+    if (t === "ask" || t === "err" || (item.meta && item.meta.status) === "changes-requested") return "you";
+    return t === "work" || t === "think" ? "them" : "rest";
+  }
+
+  /// The item page's "whose move" line: `move`, its `label`, the item's
+  /// sentence (`wfLine`) and, on your move, since when it waits (epoch ms).
+  function wfMoveLine(item) {
+    const move = wfMoveOf(item);
+    const label = { you: "Your move", them: "Their move", rest: "At rest" }[move];
+    return { move, label, say: wfLine(item).say, since: move === "you" ? stampOf(item.meta && item.meta.updatedAt) : 0 };
   }
 
   /// How hot a wait that began at `since` reads at `now`: 0.3 when it just
@@ -283,7 +296,7 @@
       .replaceAll("'", "&#39;");
   }
 
-  const api = { statusInfo, statusClass, backgroundWords, displayName, wfStatusInfo, sessionLine, wfLine, shortAgo, stampOf, moveOf, moveSections, wfMoveOf, heatOf, HEAT_FULL_MS, balanceOf, agoWords, runDuration, stepLine, stepAside, usageLimit, escapeHtml, AGENT_BADGES };
+  const api = { statusInfo, statusClass, backgroundWords, displayName, wfStatusInfo, sessionLine, wfLine, shortAgo, stampOf, moveOf, moveSections, MOVE_SECTIONS, wfMoveOf, wfMoveLine, heatOf, HEAT_FULL_MS, balanceOf, agoWords, runDuration, stepLine, stepAside, usageLimit, escapeHtml, AGENT_BADGES };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   else Object.assign(window, api);
 })();

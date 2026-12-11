@@ -108,7 +108,12 @@ it talks to is set once in Settings → Connections, not on the keeper.
 
 Keepers are **off by default** (`keepers.enabled`): once on, they start agent
 turns nobody clicked for. They live in the sidebar's **KEEPERS** section,
-beside WORKFLOWS. Each row is one keeper: an orb shows how it stands
+beside WORKFLOWS, ordered by whose move it is: keepers waiting for you
+first (their row's edge glows brighter the longer they wait), then those at
+work, then those at rest. A keeper is on **your move** while it is blocked on
+a prompt, failed, or holds results that need you; on **its move** while it
+works, wakes or has a call due; **at rest** otherwise — a keeper at its
+prompt waits for a call, not for you. Each row is one keeper: an orb shows how it stands
 (working, a call due, waiting for you, finished, failed, stopped, asleep,
 paused), and a line under the name says what it is doing right now
 (`Running \`gh search prs …\``), what its last run did (`reviewed 3 PRs ·
@@ -123,10 +128,12 @@ are listed under it, each saying in its tooltip what it was started for. **＋**
 keeper; **⊞** opens the overview.
 
 **The overview** says whether keepers are on, the daily call limit and the
-sleep rule (**Settings…** changes them), then five figures — keepers, working
-now, waiting for you (blocked on a prompt, failed, or with results that need
-you), the next wake and calls today — and a tile per keeper, those waiting for
-you first (a short *how it works* strip stands in until there is one): state,
+sleep rule (**Settings…** changes them), then the **balance** — how many
+keepers wait for you against how many are working, and how long the oldest
+has waited — beside the keepers, the next wake and calls today. The tiles sit
+in three columns side by side, **YOUR MOVE**, **THEIR MOVE** and **AT REST**
+(an empty one is left out; a short *how it works* strip stands in until there
+is a keeper), a waiting tile's edge glowing brighter as its wait grows. Each tile: state,
 what it is for, what it is doing now or what its last run did, its wakes, next
 wake, autonomy, today's calls against its limit, and **n need you** when
 results wait for you (a click opens the keeper on them). Under the tiles,
@@ -137,7 +144,8 @@ went; a row opens its keeper.
 tab you pick stays picked from one keeper to the next; **n need you** and a
 link to a run always open **Activity**.
 
-- **The hero**: state, agent, autonomy and model, what it is for (or *Say
+- **The hero**: whose move it is first — *Your move · waits 6m*, *Its move ·
+  working 2 min*, *At rest · next in 12 h* — then state, agent, autonomy and model, what it is for (or *Say
   what it is for…*, which opens the editor on that line, when neither it nor
   the charter says), one line saying what it is doing or what its last run did, **n need you** when results wait for you
   (a click filters the calls to them), the folder it works in, and
@@ -1239,7 +1247,8 @@ but does not wake them.
 ## On the phone
 
 The [remote page](remote.md) has a **Keepers** tab, its badge counting the
-keepers waiting for you. It lists them as the desktop's tiles: state orb, what it
+keepers waiting for you. It lists them as the desktop's tiles, grouped like the
+overview into YOUR MOVE, THEIR MOVE and AT REST: state orb, what it
 is for, what it is doing or how its last run went, next wake, autonomy, today's calls against
 the limit. A tap opens the keeper's page as a sheet — its run panel (kept
 current while the sheet is open), what wakes it (with each wake's next time

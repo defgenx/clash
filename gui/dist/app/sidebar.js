@@ -102,20 +102,21 @@ function moveNet() {
 
 /// Where the work is, above the list: how much waits on you, how much on the
 /// agents, and for how long the oldest of yours has waited. `balanceOf`.
-function moveBalance(sessions, items) {
-  const b = balanceOf(sessions, items);
+/// The balance of a list: `b.you` waiting on you against `b.them` at work
+/// (`themWord` names them), and how long the oldest of yours waits.
+function balanceBar(b, themWord) {
   const box = document.createElement("div");
   box.className = "move-balance";
   const total = b.you + b.them;
   const share = total ? Math.round((b.you / total) * 100) : 0;
   box.style.setProperty("--you", `${share}%`);
   box.title = total
-    ? `${b.you} waiting on you, ${b.them} with the agents${b.oldest ? `; the oldest of yours since ${shortAgo(b.oldest)} ago` : ""}`
-    : "Nothing waits on you and no agent is working";
+    ? `${b.you} waiting on you, ${b.them} at work${b.oldest ? `; the oldest of yours since ${shortAgo(b.oldest)} ago` : ""}`
+    : "Nothing waits on you and nothing is at work";
   box.innerHTML =
     `<span class="mb-you"><b>${b.you}</b> you</span>` +
     `<span class="mb-bar${total ? "" : " empty"}"><i></i><b></b></span>` +
-    `<span class="mb-them"><b>${b.them}</b> agents</span>` +
+    `<span class="mb-them"><b>${b.them}</b> ${escapeHtml(themWord)}</span>` +
     `<span class="mb-old">${b.oldest ? `oldest <b>${escapeHtml(shortAgo(b.oldest))}</b>` : total ? "nothing waits" : "all quiet"}</span>`;
   return box;
 }
@@ -160,7 +161,7 @@ function renderSidebar() {
     // workspace has claimed yet. Other workspaces' sessions live in
     // their own workspace (switch via chips / ⌘1-9 / search).
     const mine = managed.filter((s) => ws().sessions.includes(s.id));
-    list.appendChild(moveBalance(mine, state.workflows || []));
+    list.appendChild(balanceBar(balanceOf(mine, state.workflows || []), "agents"));
     // Keepers belong to clash rather than a workspace: unowned, they are
     // listed in the KEEPERS section, never as UNASSIGNED. (The Insights
     // analyst is claimed by the main workspace on every refresh.)
@@ -456,7 +457,7 @@ function readLiveSteps(sessions) {
       .catch(() => {})
       .finally(() => {
         entry.reading = false;
-        paintLive($("session-list"));
+        paintLive();
         syncInbox();
       });
   }
@@ -466,6 +467,13 @@ function readLiveSteps(sessions) {
 function liveStepOf(id) {
   const e = liveSteps.get(id);
   return (e && e.text) || "";
+}
+
+/// The agent of workflow item `key` (`<project>/<slug>`) that is working
+/// now, or null.
+function itemWorkingAgent(key) {
+  const now = Date.now();
+  return (state.sessions || []).find((x) => x.workflow_item === key && x.is_running && moveOf(x, now) === "them") || null;
 }
 
 /// Write every row's live step in place.

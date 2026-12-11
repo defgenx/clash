@@ -1128,7 +1128,7 @@
   const OVERVIEW_RANK = { blocked: 0, failed: 1, working: 2, waking: 2, due: 2, finished: 3, idle: 3, stopped: 4, asleep: 4, paused: 5, holding: 5, off: 5 };
   function keepersOverview(views, sessions, settings, now) {
     const tiles = (views || []).map((v) => ({ v, card: keeperCard(v, sessions, settings, now) }));
-    const asks = (c) => c.state.id === "blocked" || c.state.id === "failed" || c.needs.length > 0;
+    const asks = (c) => keeperMoveOf(c) === "you";
     const rank = (c) => (asks(c) ? Math.min(1, OVERVIEW_RANK[c.state.id] ?? 1) : (OVERVIEW_RANK[c.state.id] ?? 3));
     tiles.sort((a, b) => rank(a.card) - rank(b.card) || a.card.name.localeCompare(b.card.name));
     const cards = tiles.map((t) => t.card);
@@ -1151,7 +1151,54 @@
         : { id: "next", value: "—", label: "no wake scheduled" },
       { id: "calls", value: String(calls), label: `call${calls === 1 ? "" : "s"} today` },
     ];
-    return { tiles, stats };
+    const balance = { you: 0, them: 0, oldest: 0 };
+    for (const t of tiles) {
+      t.move = keeperMoveOf(t.card);
+      if (t.move === "you") {
+        balance.you++;
+        const at = keeperWaitSince(t.card, sessions);
+        if (at && (!balance.oldest || at < balance.oldest)) balance.oldest = at;
+      } else if (t.move === "them") balance.them++;
+    }
+    const sections = words()
+      .MOVE_SECTIONS.map(([move, label]) => ({ move, label, tiles: tiles.filter((t) => t.move === move) }))
+      .filter((s) => s.tiles.length);
+    return { tiles, stats, sections, balance };
+  }
+
+  /// Whose move a keeper is on: `you` while it waits for you (at a prompt,
+  /// a failed run, results that need you), `them` while it works or wakes,
+  /// `rest` otherwise — the sessions' moves (status-info.js `moveOf`).
+  function keeperMoveOf(card) {
+    const id = card.state.id;
+    if (id === "blocked" || id === "failed" || card.needs.length) return "you";
+    if (id === "working" || id === "waking" || id === "due") return "them";
+    return "rest";
+  }
+
+  /// The keeper page's eyebrow: whose move it is (`move`, `label`) and, in
+  /// words, since when it waits, how long it has worked or when it wakes next.
+  function keeperMoveLine(view, card, sessions, now) {
+    const move = keeperMoveOf(card);
+    if (move === "you") {
+      const at = keeperWaitSince(card, sessions);
+      const waited = at ? words().shortAgo(at, now) : "";
+      return { move, label: "Your move", detail: waited ? `waits ${waited === "now" ? "since just now" : waited}` : "" };
+    }
+    if (move === "them") return { move, label: "Its move", detail: card.run && card.run.status === "working" ? `working ${card.run.when}` : card.state.label };
+    const nw = nextWake(view, now);
+    return { move, label: "At rest", detail: nw ? `next ${nw}` : card.wakes.some((w) => w.enabled) ? "waits for a signal" : "only when called" };
+  }
+
+  /// Since when a keeper on your move waits (epoch millis, 0 when unknown):
+  /// its session's last activity at a prompt, else when its last run ended.
+  function keeperWaitSince(card, sessions) {
+    if (card.state.id === "blocked") {
+      const row = (sessions || []).find((s) => s.id === card.rowId);
+      const at = row ? words().stampOf(row.last_modified) : 0;
+      if (at) return at;
+    }
+    return (card.run && card.run.endedAt) || 0;
   }
 
   /// The latest calls across every keeper, newest first, each with how its
@@ -1286,12 +1333,15 @@
     const nw = nextWake(view, now);
     if (nw && !bits.length) bits.push(`next ${nw}`);
     if (!bits.length && run && card.state.id === "asleep") bits.push(`last run ${run.label.toLowerCase()} ${ago(run.endedAt, now)}`);
+    const move = keeperMoveOf(card);
     return {
       id: card.id,
       name: card.name,
       about: card.about,
       state: card.state,
       orb: keeperOrb(card.state),
+      move,
+      since: move === "you" ? keeperWaitSince(card, sessions) : 0,
       sub: bits.join(" · ") || card.state.label,
       needs,
       agent: card.agent,
@@ -1670,6 +1720,9 @@
   }
 
   const api = {
+    keeperMoveOf,
+    keeperMoveLine,
+    keeperWaitSince,
     keeperTemplateCards,
     keeperTemplatePicker,
     assistedKeeperPrompt,

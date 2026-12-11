@@ -337,10 +337,12 @@ desktop's last size per session to give back (`GuiState.desktop_size` /
 
 ### Workflows from your phone
 
-The **Workflows** tab lists the open items, the ones parked on you first
-(*Needs you* / *Open* / *All*, plus a search over title, project, branch and
-reason). Each card shows the item's status, its PRs, waves and questions, why
-it waits on you, and a bar for how far along the pipeline it is.
+The **Workflows** tab lists the open items by whose move they are on —
+**YOUR MOVE** (parked on you, the edge glowing brighter the longer it waits),
+**THEIR MOVE** (an agent works it) and **AT REST** — with *Needs you* /
+*Open* / *All* and a search over title, project, branch and reason. Each card
+shows the item's status, its PRs, waves and questions, why it waits on you,
+and a bar for how far along the pipeline it is.
 
 Tap an item for its page:
 
@@ -386,7 +388,8 @@ abandoning or deleting one. When a stage leaves something to the desktop, the
 page says why.
 
 The **Keepers** tab lists the desktop's keepers as its tiles — state, next
-wake, autonomy, today's calls — and its badge counts the keepers waiting for
+wake, autonomy, today's calls — grouped like the desktop's overview into YOUR
+MOVE, THEIR MOVE and AT REST, and its badge counts the keepers waiting for
 you. A tap opens a keeper's page as a sheet: its wakes with their next times
 and skills, where its work goes, its recent calls, the sessions it started
 and **Open session** for its terminal. With actions on, a keeper can be called

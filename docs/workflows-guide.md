@@ -95,6 +95,11 @@ the Item zone is its **More** menu):
 - **Continue · moves the item** — the decisions that advance the pipeline.
 - **Item · back, park, share** — the item as a whole.
 
+Its top line says whose move the item is on — **Your move** (with how long it
+has waited, its edge glowing brighter as the wait grows), **Their move** (with
+the agent at work and the step it is on; a click opens its session) or **At
+rest** — and the item's sentence (*Changes wait for your review*).
+
 Above the zones, a **Suggested next** strip says what to do now and why, along
 with what it already checked:
 
@@ -791,14 +796,16 @@ to open the PR, ⋯ (or right-click) for that PR's actions; merged and closed
 PRs fold behind one line while anything is open.
 
 The ⊞ **board** shows every item by stage, one lane per stage across the
-full width (an empty lane shrinks to a labelled strip). Its header counts
-what **needs you** (a decision, a fix round to launch, an agent gone, PR
-threads to answer — the inbox's rule; finished items never count), the
-agents working, what is in PR and what is done, with project chips and a
-search. Each card shows its stage and how long ago it moved, its project,
-wave progress, PRs and open comments, an accent edge and the reason when it
-waits on you, and a pulse while an agent works it; inside a lane, what needs
-you comes first. Done shows the latest eight (*Show older* for the rest).
+full width (an empty lane shrinks to a labelled strip). Its header is the
+**balance** — items on your move (a decision, a fix round to launch, an
+agent gone, PR threads to answer — the inbox's rule; finished items never
+count) against the agents working, and how long the oldest has waited —
+then what is in PR and what is done, with project chips and a search. Each
+card shows its stage and how long ago it moved, its project, wave progress,
+PRs and open comments. On your move it carries the reason and an accent edge
+that glows brighter the longer it waits; on the agents' move, a blue border
+and the step its agent is on (*Running cargo test*); at rest, neither. Inside
+a lane, what needs you comes first. Done shows the latest eight (*Show older* for the rest).
 
 ## PR stacks
 

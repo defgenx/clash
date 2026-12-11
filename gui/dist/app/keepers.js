@@ -95,7 +95,9 @@ function renderKeepersList() {
   const views = state.keeperViews || [];
   const settings = state.keeperSettings || {};
   const now = Date.now();
-  const lines = views.map((v) => keeperSidebarLine(v, state.sessions, settings, now));
+  // Whose move first, like the sessions above (a stable sort keeps their order).
+  const rank = { you: 0, them: 1, rest: 2 };
+  const lines = views.map((v) => keeperSidebarLine(v, state.sessions, settings, now)).sort((a, b) => rank[a.move] - rank[b.move]);
   const need = lines.filter((l) => l.state.id === "blocked").length;
   const badge = $("keepers-badge");
   badge.textContent = need ? String(need) : views.length ? String(views.length) : "";
@@ -131,7 +133,8 @@ function renderKeepersList() {
   }
   for (const l of lines) {
     const row = document.createElement("div");
-    row.className = "keeper-side-row" + (state.activeTab === `view:keeper:${l.id}` ? " active" : "");
+    row.className = `keeper-side-row move-${l.move}` + (state.activeTab === `view:keeper:${l.id}` ? " active" : "");
+    if (l.move === "you") row.style.setProperty("--heat", String(heatOf(l.since, now)));
     row.title = `${l.name} — ${l.state.label}${l.about ? `\n${l.about}` : ""}`;
     const orb = document.createElement("span");
     orb.className = `keeper-orb ${l.orb}`;
@@ -346,7 +349,7 @@ function renderKeepersView(el) {
     return;
   }
   const now = Date.now();
-  const { tiles, stats } = keepersOverview(views, state.sessions, settings, now);
+  const { tiles, stats, sections, balance } = keepersOverview(views, state.sessions, settings, now);
   const sig = JSON.stringify([views, settings, tiles.map((t) => t.card.state.id), Math.floor(now / 60000)]);
   if (el._keeperSig === sig || keeperEditing(el)) return;
   el._keeperSig = sig;
@@ -389,17 +392,29 @@ function renderKeepersView(el) {
     el.scrollTop = scroll;
     return;
   }
-  const figures = keeperEl("div", "team-stats keeper-stats");
-  for (const st of stats) {
-    const f = keeperEl("div", `team-stat${st.cls ? ` ${st.cls}` : ""}`);
+  // Whose move first, then the facts the balance does not say.
+  const figures = keeperEl("div", "keeper-balance");
+  figures.appendChild(balanceBar(balance, "working"));
+  const facts = keeperEl("div", "keeper-balance-facts");
+  for (const st of stats.filter((x) => x.id !== "working" && x.id !== "needs")) {
+    const f = keeperEl("span", "keeper-balance-fact");
     f.append(keeperEl("b", "", st.value), keeperEl("span", "", st.label));
-    f.title = st.label;
-    figures.appendChild(f);
+    facts.appendChild(f);
   }
+  figures.appendChild(facts);
   el.appendChild(figures);
-  const grid = keeperEl("div", "keeper-grid");
-  for (const { v, card } of tiles) grid.appendChild(keeperTile(v, card, settings, now));
-  el.appendChild(grid);
+  // The court: one column per move, each as wide as its tiles need.
+  const court = keeperEl("div", "keeper-court");
+  for (const sec of sections) {
+    const col = keeperEl("section", `keeper-court-side move-${sec.move}`);
+    col.style.setProperty("--tiles", String(sec.tiles.length));
+    col.appendChild(keeperEl("div", `section-label move-${sec.move} keeper-move-label`, sec.label));
+    const grid = keeperEl("div", "keeper-grid");
+    for (const { v, card, move } of sec.tiles) grid.appendChild(keeperTile(v, card, settings, now, move));
+    col.appendChild(grid);
+    court.appendChild(col);
+  }
+  el.appendChild(court);
   const recent = keepersRecent(views, state.sessions, now);
   if (recent.length) {
     const box = keeperEl("section", "keeper-recent");
@@ -449,8 +464,9 @@ function keepersHowItWorks(settings) {
   return box;
 }
 
-function keeperTile(view, card, settings, now) {
-  const tile = keeperEl("div", "keeper-tile");
+function keeperTile(view, card, settings, now, move) {
+  const tile = keeperEl("div", `keeper-tile move-${move}`);
+  if (move === "you") tile.style.setProperty("--heat", String(heatOf(keeperWaitSince(card, state.sessions), now)));
   tile.tabIndex = 0;
   tile.onclick = () => openKeeperTab(card.id);
   tile.onkeydown = (e) => {
@@ -666,6 +682,8 @@ function renderKeeperTab(el, id) {
   const hero = keeperHero(view, card, settings);
   el._nowBox = hero._now;
   el._askBox = hero._ask;
+  el._moveBox = hero._move;
+  el._heroEl = hero;
   el.appendChild(hero);
   paintKeeperHeadline(el, card);
   const tab = keeperPageTab();
@@ -742,6 +760,9 @@ function keeperHero(view, card, settings) {
   const hero = keeperEl("div", `keeper-hero ${keeperOrb(card.state)}`);
   hero.appendChild(keeperEl("span", `keeper-orb huge ${keeperOrb(card.state)}`));
   const main = keeperEl("div", "keeper-hero-main");
+  // Whose move it is (paintKeeperHeadline).
+  hero._move = keeperEl("div", "keeper-hero-move");
+  main.appendChild(hero._move);
   const line = keeperEl("div", "keeper-hero-line");
   line.appendChild(keeperEl("h3", "keeper-hero-name", card.name));
   line.appendChild(keeperEl("span", `wf-chip ${card.state.cls}`, card.state.label));
@@ -800,6 +821,16 @@ function keeperHero(view, card, settings) {
 function paintKeeperHeadline(page, card) {
   const box = page._nowBox;
   if (!box) return;
+  const view = keeperViewById(card.id);
+  if (view && page._moveBox) {
+    const ml = keeperMoveLine(view, card, state.sessions, Date.now());
+    page._heroEl.classList.remove("move-you", "move-them", "move-rest");
+    page._heroEl.classList.add(`move-${ml.move}`);
+    if (ml.move === "you") page._heroEl.style.setProperty("--heat", String(heatOf(keeperWaitSince(card, state.sessions))));
+    else page._heroEl.style.removeProperty("--heat");
+    const label = keeperEl("span", `keeper-hero-move-label move-${ml.move}`, ml.label);
+    page._moveBox.replaceChildren(label, ...(ml.detail ? [keeperEl("span", "keeper-hero-move-detail", ml.detail)] : []));
+  }
   const ask = page._askBox && card.state.id === "blocked" && card.rowId ? questionCardFor(card.rowId, "keeper") : null;
   if (page._askBox && page._askBox.firstChild !== ask) page._askBox.replaceChildren(...(ask ? [ask] : []));
   const run = card.run;
@@ -3024,12 +3055,11 @@ function renderWorkflowBoard(el) {
   }
   const m = boardModel(state.workflows, wfBoardFilter);
 
-  // Counts that say what the board is for: what waits on you, first.
+  // What the board is for: whose move each item is on, then the rest.
   const sum = head.querySelector(".wf-board-summary");
   sum.innerHTML = "";
+  sum.appendChild(balanceBar(m.balance, m.balance.them === 1 ? "agent" : "agents"));
   for (const [n, label, cls] of [
-    [m.summary.needsYou, m.summary.needsYou === 1 ? "needs you" : "need you", "you"],
-    [m.summary.working, m.summary.working === 1 ? "agent working" : "agents working", "agent"],
     [m.summary.inPr, "in PR", "pr"],
     [m.summary.done, "done", "done"],
   ]) {
@@ -3115,14 +3145,15 @@ function renderWorkflowBoard(el) {
 function buildWorkflowCard(item, c = boardCard(item)) {
   const card = document.createElement("div");
   card.className =
-    "wf-card" + (c.needs.length ? " needs-you" : "") + (c.working ? " working" : "") + (c.gone ? " gone" : "");
+    `wf-card move-${c.move}` + (c.needs.length ? " needs-you" : "") + (c.working ? " working" : "") + (c.gone ? " gone" : "");
+  if (c.move === "you") card.style.setProperty("--heat", String(heatOf(c.updated)));
   card.dataset.status = c.status;
   const top = document.createElement("div");
   top.className = "wf-card-top";
   top.innerHTML =
     `<span class="wf-card-stage st-${escapeHtml(c.status)}">${c.working ? '<i class="wf-card-pulse"></i>' : ""}${escapeHtml(
       c.stage
-    )}</span>` + `<span class="wf-card-ago">${escapeHtml(c.ago)}</span>`;
+    )}</span>` + `<span class="wf-card-ago">${escapeHtml(c.move === "you" ? shortAgo(c.updated) : c.ago)}</span>`;
   const title = document.createElement("div");
   title.className = "wf-card-title";
   title.textContent = c.title;
@@ -3130,6 +3161,13 @@ function buildWorkflowCard(item, c = boardCard(item)) {
   sub.className = "wf-card-sub";
   sub.textContent = `${c.project} · it.${c.iteration}`;
   card.append(top, title, sub);
+  // On the agents' move, the step its agent is on (`paintLive` keeps it current).
+  const agent = c.move === "them" ? itemWorkingAgent(c.key) : null;
+  if (agent) {
+    const live = keeperEl("div", "wf-card-live", liveStepOf(agent.id));
+    live.dataset.live = agent.id;
+    card.appendChild(live);
+  }
   if (c.waves) {
     const w = document.createElement("div");
     w.className = "wf-card-waves";

@@ -158,11 +158,15 @@ test("the list: filters, counts and search", () => {
   const reasonsOf = (i) => (i.meta.status === "diff-review" ? [{ text: "parked on your decision" }] : []);
   const needs = w.workflowList(items, { filter: "needs" }, reasonsOf);
   assert.deepEqual(needs.counts, { needs: 1, active: 2, all: 3 });
-  assert.deepEqual(needs.sections.map((s) => s.id), ["needs"]);
-  assert.deepEqual(w.workflowList(items, { filter: "active" }, reasonsOf).sections.map((s) => s.id), ["needs", "active"]);
+  assert.deepEqual(needs.sections.map((s) => s.id), ["you"]);
+  assert.deepEqual(w.workflowList(items, { filter: "active" }, reasonsOf).sections.map((s) => s.label), ["YOUR MOVE", "THEIR MOVE"]);
   const all = w.workflowList(items, { filter: "all" }, reasonsOf);
-  assert.deepEqual(all.sections.map((s) => s.id), ["needs", "active", "finished"]);
+  assert.deepEqual(all.sections.map((s) => s.id), ["you", "them", "finished"]);
   assert.equal(all.sections[1].cards[0].live, true);
+  assert.deepEqual(all.sections.map((s) => s.cards[0].move), ["you", "them", "finished"]);
+  // An open item no agent works on rests.
+  const resting = w.workflowList([item("pr-ready", { slug: "d" })], { filter: "active" }, () => []);
+  assert.deepEqual(resting.sections.map((s) => s.label), ["AT REST"]);
   const found = w.workflowList(items, { filter: "all", query: "parked bill" }, reasonsOf);
   assert.deepEqual(found.sections.flatMap((s) => s.cards.map((c) => c.key)), ["proj/a"]);
 });

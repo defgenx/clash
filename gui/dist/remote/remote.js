@@ -1203,7 +1203,8 @@
   /// A card of the Workflows tab: the desktop's row, with where it stands.
   function wfCard(c) {
     const info = wfStatusInfo(c.status);
-    const card = el("div", `session-item wf-item r-wf-card${c.reasons.length ? " needs" : ""}${c.status === "done" ? " done" : ""}${`i:${c.key}` === selectedKey() ? " selected" : ""}`);
+    const card = el("div", `session-item wf-item r-wf-card move-${c.move}${c.reasons.length ? " needs" : ""}${c.status === "done" ? " done" : ""}${`i:${c.key}` === selectedKey() ? " selected" : ""}`);
+    if (c.move === "you") card.style.setProperty("--heat", String(heatOf(c.since)));
     const top = el("div", "r-wf-top");
     top.append(el("span", `status-ring wf-ring ${info.cls}`), el("span", "session-name", c.title));
     if (c.live) top.append(el("span", "r-live-dot"));
@@ -1273,7 +1274,7 @@
     }
     sh.list.replaceChildren();
     for (const s of model.sections) {
-      const head = el("div", "section-label", s.label);
+      const head = el("div", `section-label move-${s.move}`, s.label);
       head.append(el("span", "count", String(s.cards.length)));
       sh.list.append(head);
       for (const c of s.cards) sh.list.append(wfCard(c));
@@ -3063,9 +3064,13 @@
     }
     if (!may) sh.list.append(el("p", "hint r-side-note", "Calling or pausing a keeper from here needs Settings › Remote access › Allow actions on the desktop."));
     const now = Date.now();
-    const grid = el("div", "keeper-grid");
-    for (const v of keepers.keepers) grid.append(keeperTileRemote(v, keeperCard(v, data.sessions, st, now), st, now, may));
-    sh.list.append(grid);
+    for (const sec of keepersOverview(keepers.keepers, data.sessions, st, now).sections) {
+      const head = el("div", `section-label move-${sec.move}`, sec.label);
+      head.append(el("span", "count", String(sec.tiles.length)));
+      const grid = el("div", "keeper-grid");
+      for (const t of sec.tiles) grid.append(keeperTileRemote(t.v, t.card, st, now, may, t.move));
+      sh.list.append(head, grid);
+    }
   }
 
   const autonomyLevel = (k) => KEEPER_AUTONOMY.find((a) => a.id === autonomyOf(k)) || KEEPER_AUTONOMY[1];
@@ -3080,8 +3085,9 @@
     return m;
   }
 
-  function keeperTileRemote(v, card, st, now, may) {
-    const tile = el("div", "keeper-tile");
+  function keeperTileRemote(v, card, st, now, may, move) {
+    const tile = el("div", `keeper-tile move-${move}`);
+    if (move === "you") tile.style.setProperty("--heat", String(heatOf(keeperWaitSince(card, data.sessions), now)));
     tile.onclick = () => keeperSheet(v, card, st, now, may);
     const top = el("div", "keeper-tile-top");
     top.append(el("span", `keeper-orb big ${keeperOrb(card.state)}`));

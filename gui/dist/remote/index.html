@@ -479,6 +479,12 @@
   /* ── Workflows: cards with where each item stands ── */
   .r-wf-card { display: block; margin: 0 6px 8px; padding: 12px; border-radius: 12px; border: 1px solid var(--border); background: var(--bg-sidebar); }
   .r-wf-card.needs { border-color: color-mix(in srgb, var(--accent) 45%, var(--border)); }
+  .r-wf-card { position: relative; }
+  .r-wf-card.move-you { background: linear-gradient(90deg, color-mix(in srgb, var(--accent) 8%, var(--bg-sidebar)), var(--bg-sidebar) 70%); }
+  .r-wf-card.move-you::before { content: ""; position: absolute; left: -1px; top: 10px; bottom: 10px; width: 3px; border-radius: 3px; background: var(--accent); opacity: var(--heat, 0.3); box-shadow: 0 0 calc(var(--heat, 0.3) * 12px) var(--accent); }
+  .r-wf-card.move-them { border-color: color-mix(in srgb, var(--blue) 40%, var(--border)); }
+  .r-wf-card.move-rest, .keepers-view .keeper-tile.move-rest { opacity: .88; }
+  .keepers-view .section-label { padding-left: 12px; }
   .r-wf-top { display: flex; align-items: center; gap: 8px; }
   .r-wf-top .status-ring { margin: 0; flex: none; }
   body.remote .r-wf-top .session-name { flex: 1; min-width: 0; white-space: normal; font-weight: 650; line-height: 1.3; }

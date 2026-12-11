@@ -66,6 +66,16 @@ test("lanes put what needs you first, then the most recently moved", () => {
   assert.deepEqual(lane.cards.map((c) => c.key), ["p/mine", "p/newer", "p/old"]);
 });
 
+test("a card is on your move when it needs you, on the agents' while one works", () => {
+  assert.equal(boardCard(it("a", "diff-review"), NOW).move, "you");
+  assert.equal(boardCard(it("b", "implementing"), NOW).move, "them");
+  assert.equal(boardCard(it("c", "implementing", { agentAlive: false }), NOW).move, "you", "an agent gone is yours");
+  assert.equal(boardCard(it("d", "pr-ready"), NOW).move, "rest");
+  const older = it("e", "plan-review", {}, { updatedAt: NOW - 7200000 });
+  const m = boardModel([it("a", "diff-review"), older, it("b", "implementing"), it("d", "pr-ready")], {}, NOW);
+  assert.deepEqual(m.balance, { you: 2, them: 1, oldest: NOW - 7200000 });
+});
+
 test("filters: project, search, and a Done lane that keeps its latest", () => {
   const items = [
     it("a", "diff-review", { project: "api" }, { branch: "feat/audit" }),

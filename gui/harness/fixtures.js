@@ -46,6 +46,8 @@
     session("66666666-ffff-4000-8000-000000000006", "CI watcher", "Waiting", true, 20 * MIN, { keeper: "ci" }),
     session("77777777-aaaa-4000-8000-000000000007", "Old spike", "idle", false, 3 * 24 * 60 * MIN),
     session("88888888-bbbb-4000-8000-000000000008", "Crashed resume", "Errored", false, 40 * MIN),
+    session("99999999-cccc-4000-8000-000000000009", "PR reviewer", "Prompting", true, 6 * MIN, { keeper: "rev" }),
+    session("aaaaaaaa-dddd-4000-8000-00000000000a", "Dependency bumps", "Running", true, 1 * MIN, { keeper: "deps" }),
   ];
 
   const forms = () => ({ md: false, html: false });
@@ -115,6 +117,41 @@
     item("old-cleanup", "Old cleanup", "done"),
   ];
 
+  // A run `ago` minutes old whose steps are `[doing, done, what]`.
+  const run = (callId, ago, end, steps) => ({
+    callId,
+    startedAt: NOW - ago * MIN,
+    endedAt: NOW - 30000,
+    prompt: "",
+    steps: steps.map(([doing, done, what], i) => ({ at: NOW - (ago * MIN * (steps.length - i)) / (steps.length + 1), kind: "tool", doing, done, what, detail: "", failed: false })),
+    skipped: 0,
+    end,
+    error: "",
+    answer: "",
+    todos: [],
+    files: [],
+    started: [],
+    tools: steps.length,
+  });
+  const other = (id, name, about, sessionId, extra) => ({
+    keeper: { id, name, agent: "claude", cwd: "/Users/dev/code/clash", model: "", autonomy: "auto", sessionId, paused: false, dailyCalls: 20, wakes: [], report: "", skill: "", propose: false, about, accepts: [], tell: "", mayStart: false },
+    about,
+    home: `/Users/dev/.clash/keepers/${id}`,
+    callsTotal: 1,
+    callsWaiting: 0,
+    callsSkipped: 0,
+    callsToday: 1,
+    next: {},
+    nextAt: {},
+    lastFired: {},
+    wakes: [],
+    started: [],
+    startsRunning: 0,
+    startsWaiting: 0,
+    tellsToday: 0,
+    outcomes: [],
+    ...extra,
+  });
   const keepers = [
     {
       keeper: {
@@ -161,6 +198,15 @@
       runs: [],
       outcomes: [],
     },
+    // One waiting on your answer, one at work: the overview's three moves.
+    other("rev", "PR reviewer", "Reviews the PRs you are asked to review and drafts the comments.", "99999999-cccc-4000-8000-000000000009", {
+      calls: [{ id: "r1", at: NOW - 8 * MIN, wake: "", source: "you", from: "", text: "Review clash#41", state: "sent", sentAt: NOW - 7 * MIN }],
+      runs: [run("r1", 7, "working", [["Reading", "Read", "src/infrastructure/ssh_tunnel.rs"], ["Asking", "Asked", "post 3 comments on clash#41?"]])],
+    }),
+    other("deps", "Dependency bumps", "Bumps outdated crates, runs the tests and opens a PR.", "aaaaaaaa-dddd-4000-8000-00000000000a", {
+      calls: [{ id: "d1", at: NOW - 3 * MIN, wake: "", source: "schedule", from: "", text: "Weekly bump", state: "sent", sentAt: NOW - 3 * MIN }],
+      runs: [run("d1", 3, "working", [["Editing", "Edited", "Cargo.toml"], ["Running", "Ran", "cargo test --workspace"]])],
+    }),
   ];
 
   /// Workflow item files by `<project>/<slug>`, then file name; a missing one reads empty.

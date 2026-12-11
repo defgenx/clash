@@ -200,7 +200,8 @@ elsewhere is described in [sessions.md](sessions.md).
 - **Status**: the sidebar sorts sessions by **whose move it is**. YOUR MOVE
   holds what waits on you — a held approval, then an error, then a finished
   turn, the longest waiting first; THEIR MOVE what an agent is working on;
-  AT REST what is asleep, done or stashed. A dashed line marks where your
+  AT REST what is asleep, done or stashed — and a keeper's session at its
+  prompt, which waits for a call, not for you. A dashed line marks where your
   move ends. Above the list, the **balance** counts your move (sessions and
   workflow items) against theirs, with how long the oldest has waited. Each
   tab gets a coloured dot. A row reads:

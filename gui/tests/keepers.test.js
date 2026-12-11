@@ -687,6 +687,46 @@ test("the overview puts keepers waiting for you first and counts them", () => {
   assert.deepEqual(k.keepersOverview([timed], [], settings, NOW).stats.find((s) => s.id === "next").label, "next wake · Timed");
 });
 
+test("the overview groups keepers by whose move it is and weighs the two sides", () => {
+  const settings = { enabled: true, dailyCalls: 24 };
+  const mk = (id, name, runs) => ({ ...view({ id, name }, calls), runs, callsToday: 1 });
+  const rows = [row("Waiting"), { ...row("Thinking"), id: "s2", keeper: "b" }, { ...row("Waiting"), id: "s3", keeper: "c" }];
+  const o = k.keepersOverview([mk("ci", "Zed", [finished]), mk("b", "Beta", [working]), mk("c", "Alpha", [failed])], rows, settings, NOW);
+  assert.deepEqual(
+    o.sections.map((s) => [s.move, s.label, s.tiles.map((t) => t.card.name)]),
+    [
+      ["you", "YOUR MOVE", ["Alpha"]],
+      ["them", "THEIR MOVE", ["Beta"]],
+      ["rest", "AT REST", ["Zed"]],
+    ]
+  );
+  assert.equal(o.balance.you, 1);
+  assert.equal(o.balance.them, 1);
+  assert.equal(o.balance.oldest, failed.endedAt, "a failed run waits since it ended");
+  const blocked = { state: { id: "blocked" }, needs: [], rowId: "s9", run: null };
+  assert.equal(k.keeperMoveOf(blocked), "you");
+  assert.equal(k.keeperWaitSince(blocked, [{ id: "s9", last_modified: "2026-09-01 10:00" }]), new Date(2026, 8, 1, 10, 0).getTime());
+  assert.equal(k.keeperMoveOf({ state: { id: "finished" }, needs: [{}] }), "you", "results that need you are yours");
+  assert.equal(k.keeperMoveOf({ state: { id: "due" }, needs: [] }), "them");
+  assert.equal(k.keeperMoveOf({ state: { id: "asleep" }, needs: [] }), "rest");
+});
+
+test("a keeper's page says whose move it is and since when", () => {
+  const settings = { enabled: true, dailyCalls: 24 };
+  const v = { ...view({ id: "c", name: "C" }, calls), runs: [failed] };
+  const card = k.keeperCard(v, [{ ...row("Waiting"), keeper: "c" }], settings, NOW);
+  const you = k.keeperMoveLine(v, card, [], NOW);
+  assert.equal(you.move, "you");
+  assert.equal(you.label, "Your move");
+  assert.match(you.detail, /^waits /);
+  const asleep = k.keeperCard({ ...view({ id: "z", name: "Z" }, []), runs: [] }, [], settings, NOW);
+  assert.deepEqual(k.keeperMoveLine({ ...view({ id: "z", name: "Z" }, []), runs: [] }, asleep, [], NOW), {
+    move: "rest",
+    label: "At rest",
+    detail: asleep.wakes.some((w) => w.enabled) ? "waits for a signal" : "only when called",
+  });
+});
+
 test("a tile shows three wakes and counts the rest; disabled ones are left out", () => {
   const card = { wakes: ["a", "b", "c", "d", "e"].map((text, i) => ({ text, kind: i ? "every" : "daily", enabled: i !== 1 })) };
   const w = k.keeperTileWakes(card);

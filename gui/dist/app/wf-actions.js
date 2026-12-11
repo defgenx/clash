@@ -2167,7 +2167,51 @@ function renderWfActions(bar, root, item) {
 
   const step = wfRenderNextStep(bar, item);
   wfRenderJevStrip(bar, item);
+  wfRenderMove(bar, item);
   return step;
+}
+
+/// The card's top band: whose move the item is on — how long it has waited
+/// on you, or which of its agents works it and the step it is on.
+function wfRenderMove(bar, item) {
+  const m = wfMoveLine(item);
+  bar.classList.remove("move-you", "move-them", "move-rest");
+  bar.classList.add(`move-${m.move}`);
+  if (m.move === "you") bar.style.setProperty("--heat", String(heatOf(m.since)));
+  else bar.style.removeProperty("--heat");
+  const band = document.createElement("div");
+  band.className = `wf-move move-${m.move}`;
+  const label = document.createElement("span");
+  label.className = "wf-move-label";
+  label.textContent = m.label;
+  const say = document.createElement("span");
+  say.className = "wf-move-say";
+  say.textContent = m.say;
+  band.append(label, say);
+  const agent = m.move === "them" ? itemWorkingAgent(`${item.project}/${item.slug}`) : null;
+  if (agent) {
+    const who = document.createElement("button");
+    who.type = "button";
+    who.className = "wf-move-agent";
+    who.title = "Open the agent's session";
+    who.onclick = () => openSession(agent.id, displayName(agent));
+    const name = document.createElement("b");
+    name.textContent = displayName(agent);
+    const live = document.createElement("span");
+    live.className = "wf-move-live";
+    live.dataset.live = agent.id;
+    live.textContent = liveStepOf(agent.id);
+    who.append(name, live);
+    band.appendChild(who);
+  }
+  const waited = m.since ? shortAgo(m.since) : "";
+  if (waited) {
+    const ago = document.createElement("span");
+    ago.className = "wf-move-ago";
+    ago.textContent = waited === "now" ? "just now" : `waits ${waited}`;
+    band.appendChild(ago);
+  }
+  bar.prepend(band);
 }
 
 /// Items whose 🧭 Jev details are unfolded under the strip (`<project>/<slug>`).

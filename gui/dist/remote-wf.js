@@ -283,6 +283,7 @@
       prCount: prs.length,
       waves: waves ? { done: waves.filter((w) => w.state === "done").length, total: waves.length } : null,
       comments: item.openAnnotations || 0,
+      since: m.updatedAt || 0,
     };
   }
 
@@ -313,15 +314,16 @@
     const counts = { needs: needs.length, active: live.length, all: rows.length };
     const q = String(query || "").trim();
     const pick = (list) => list.filter((r) => matches(r.item, r.reasons, q)).map((r) => card(r.item, r.reasons));
+    // Sections by whose move it is: yours, an agent's at work, at rest.
     const sections = [];
-    const add = (id, label, list) => {
-      const cards = pick(list);
-      if (cards.length) sections.push({ id, label, cards });
+    const add = (move, label, list) => {
+      const cards = pick(list).map((c) => ({ ...c, move }));
+      if (cards.length) sections.push({ id: move, move, label, cards });
     };
-    if (filter === "needs") add("needs", "NEEDS YOU", needs);
-    else {
-      add("needs", "NEEDS YOU", needs);
-      add("active", "IN PROGRESS", active);
+    add("you", "YOUR MOVE", needs);
+    if (filter !== "needs") {
+      add("them", "THEIR MOVE", active.filter((r) => working(r.item)));
+      add("rest", "AT REST", active.filter((r) => !working(r.item)));
       if (filter === "all") add("finished", "FINISHED", finished);
     }
     return { counts, sections };

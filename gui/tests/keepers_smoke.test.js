@@ -122,6 +122,7 @@ function sandboxFor(views, calls, settingsPatch = {}) {
   vm.createContext(sandbox);
   for (const fn of [
     "keeperEditing",
+    "balanceBar",
     "keeperEl",
     "keeperPresetSelect",
     "keeperStartTeamSelect",
@@ -223,7 +224,8 @@ test("the overview renders the switch and a tile per keeper", () => {
   assert.ok(!t.includes("Something wakes it"), "how keepers work is for the empty page");
   assert.ok(t.includes("CI watcher") && t.includes("call due"));
   assert.ok(t.includes("Auto"), "the tile names its autonomy");
-  assert.ok(t.includes("working now") && t.includes("call today"), "the figures over the tiles");
+  assert.ok(descendants(root).some((e) => e.className === "move-balance"), "the balance over the tiles");
+  assert.ok(t.includes("THEIR MOVE") && t.includes("call today"), "tiles grouped by move, the other figures beside the balance");
   assert.ok(t.includes("mon at 09:00") && t.includes("+3"), "the tile lists three wakes and counts the rest");
   assert.ok(t.includes("Recent calls"), "the latest calls across keepers");
   assert.ok(t.some((x) => x.includes(" · you · hi")), "a recent call says where it came from and what it asked");
