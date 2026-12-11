@@ -18,9 +18,12 @@
   const HOST = ["invoke", "decide", "session", "open", "newSession", "putOff", "bringBack", "actionsOn", "talkHint", "flash", "repaint", "refresh"];
   /// Optional: `question(sessionId, page)` — a card for a question buttons
   /// cannot answer, or null; `option(label, cls, run)` — a decision's answer
-  /// button (default: one click); `buzz(ms)`.
+  /// button (default: one click); `buzz(ms)`; `step(sessionId)` — the step a
+  /// working session is on, in words, when the host already reads it (else
+  /// the view reads it through `invoke`).
 
   const SWIPE_PX = 90;
+  const STEP_EVERY_MS = 5000; // how often a working session's step is read again
 
   function el(tag, cls, text) {
     const n = document.createElement(tag);
@@ -49,6 +52,7 @@
     let record = []; // what you did this visit, newest last
     let talkTo = null; // { id, name }: who the talk box writes to; null = a new session
     let sessionsSeen = [];
+    const steps = new Map(); // session id → { stamp, text, at, reading }: their move's live step
 
     const note = (tone, parts) => {
       record = [...record, { tone, parts }].slice(-12);
@@ -80,15 +84,57 @@
       }
     }
 
+    /// The step a working session is on, in words; "" while unknown. Read
+    /// through the host when it reads steps itself, else here, at most every
+    /// `STEP_EVERY_MS` (`get_session_turns` with the last stamp answers
+    /// without turns while the transcript has not moved).
+    function stepOf(id) {
+      if (host.step) return host.step(id) || "";
+      const e = steps.get(id);
+      return (e && e.text) || "";
+    }
+    function readSteps(them) {
+      if (host.step) return;
+      const now = Date.now();
+      const ids = new Set(them.map((o) => o.id));
+      for (const id of [...steps.keys()]) if (!ids.has(id)) steps.delete(id);
+      for (const o of them) {
+        const had = steps.get(o.id);
+        if (had && (had.reading || now - had.at < STEP_EVERY_MS)) continue;
+        const e = { ...(had || { stamp: null, text: "" }), at: now, reading: true };
+        steps.set(o.id, e);
+        const s = sessionsSeen.find((x) => x.id === o.id) || {};
+        host
+          .invoke("get_session_turns", { project: s.project || "", sessionId: o.id, count: 1, stamp: e.stamp })
+          .then((t) => {
+            if (!t || !Array.isArray(t.turns)) return;
+            const turn = t.turns[t.turns.length - 1];
+            const list = (turn && turn.steps) || [];
+            e.text = window.stepLine(list[list.length - 1], !!turn && turn.end === "working");
+            e.stamp = t.stamp || null;
+          })
+          .catch(() => {})
+          .finally(() => {
+            e.reading = false;
+            host.repaint();
+          });
+      }
+    }
+
     /// Mount a stream in `root`. `limit`: cards shown; `talk`: the talk box;
     /// `page`: names this mount to `host.question`; `more(n)`: what "and n
     /// more" does. Answers the mount, which `paint` takes.
     function mount(root, { limit = window.MAX_CARDS, talk = true, page = "stream", more = null } = {}) {
       root.classList.add("sv-root");
-      const orbs = el("div", "sv-orbs");
+      // The court: your move, the net with the ball, their move.
+      const court = el("div", "sv-court");
       const body = el("div", "sv-stream");
-      root.append(orbs, body);
-      const m = { root, orbs, body, limit, page, more, last: "", cards: [], sel: -1 };
+      const net = el("div", "sv-net");
+      net.append(el("span", "sv-ball"));
+      const them = el("aside", "sv-them");
+      court.append(body, net, them);
+      root.append(court);
+      const m = { root, court, them, body, limit, page, more, last: "", cards: [], sel: -1 };
       if (talk) {
         m.talk = talkBox();
         root.append(m.talk.box);
@@ -108,26 +154,37 @@
       const more = v.more + v.cards.length - shown.length;
       sessionsSeen = sessions;
       read(all.filter((r) => !window.isSnoozed(later, r, now)).slice(0, m.limit));
+      readSteps(v.them);
       if (m.talk) m.talk.sync();
       // A reply being typed is never repainted away; the next refresh paints.
       const f = document.activeElement;
       if (f && m.body.contains(f) && (f.tagName === "INPUT" || f.tagName === "TEXTAREA")) return;
-      const key = JSON.stringify([v, shown.length, Math.floor(now / 60000)]);
+      const live = v.them.map((o) => stepOf(o.id));
+      const key = JSON.stringify([v, live, shown.length, Math.floor(now / 60000)]);
       if (key === m.last) return;
       m.last = key;
-      paintOrbs(m, v.orbs);
+      m.court.classList.toggle("free", !shown.length);
+      paintThem(m, v.them, live, shown.length);
       paintBody(m, v, shown, more, all);
     }
 
-    function paintOrbs(m, orbs) {
-      m.orbs.replaceChildren();
-      m.orbs.classList.toggle("hidden", !orbs.length);
-      for (const o of orbs) {
-        const b = button("", `sv-orb-agent tone-${o.tone}`, () => host.open({ kind: "session", id: o.id }, null));
-        b.title = `${o.name} — ${o.doing}`;
-        b.append(el("span", "sv-orb", o.initial), el("span", "sv-orb-name", o.name), el("span", "sv-orb-doing", o.doing));
-        m.orbs.append(b);
-      }
+    /// Their move: each session an agent is on, what it is doing right now,
+    /// and for how long.
+    function paintThem(m, them, live, cards) {
+      const box = m.them;
+      box.replaceChildren();
+      box.append(el("div", "sv-side them", "Their move"));
+      box.append(el("div", "sv-them-lead", them.length ? `${them.length} working${cards ? "" : " — nothing waits on you"}.` : "No agent is working."));
+      them.forEach((o, i) => {
+        const b = button("", `sv-live tone-${o.tone}`, () => host.open({ kind: "session", id: o.id }, null));
+        const head = el("span", "sv-live-head");
+        head.append(el("span", "sv-dot"), el("b", "sv-live-name", o.name), el("span", "sv-ago", window.shortAgo ? window.shortAgo(o.since) : ""));
+        const now = el("span", "sv-live-now");
+        now.append(el("span", "sv-live-verb", live[i] ? `${o.doing.toLowerCase()} · ` : o.doing.toLowerCase()), document.createTextNode(live[i] || ""));
+        b.append(head, now);
+        b.title = `${o.name} — open it`;
+        box.append(b);
+      });
     }
 
     /// The sentence parts the briefing writes (strings and named refs).
@@ -145,7 +202,10 @@
       const box = m.body;
       box.replaceChildren();
       const head = el("div", `sv-head mood-${v.mood}`);
-      head.append(el("div", "sv-eyebrow", v.eyebrow), el("div", "sv-lead", v.headline));
+      const side = el("div", "sv-side you", "Your move");
+      if (v.oldest) side.append(el("span", "sv-oldest", `oldest waits ${window.shortAgo ? window.shortAgo(v.oldest) : ""}`));
+      side.append(el("span", "sv-eyebrow", v.eyebrow));
+      head.append(side, el("div", "sv-lead", v.headline));
       box.append(head);
       const selKey = m.sel >= 0 && m.cards[m.sel] ? m.cards[m.sel].c.key : null;
       m.cards = [];
@@ -158,11 +218,6 @@
       m.sel = selKey ? m.cards.findIndex((x) => x.c.key === selKey) : -1;
       if (m.sel >= 0) m.cards[m.sel].card.classList.add("selected");
       if (more > 0 && m.more) box.append(button(`And ${more} more — see them all`, "sv-more", () => m.more(more)));
-      if (v.still) {
-        const p = el("p", "sv-say");
-        p.append(words(v.still));
-        box.append(p);
-      }
       for (const line of v.record) {
         const d = el("div", `sv-done tone-${line.tone}`);
         d.append(words(line.parts));
@@ -224,6 +279,7 @@
     /// puts it off.
     function paintCard(m, c, row) {
       const card = el("article", `sv-card tone-${c.tone}`);
+      if (window.heatOf) card.style.setProperty("--heat", window.heatOf(c.since));
       const who = el("div", "sv-who");
       const opens = c.ref || row;
       who.append(el("span", "sv-dot"), opens ? button(c.title, "sv-title", () => host.open(c.ref, row)) : el("b", "sv-title", c.title), el("span", "sv-ago", ago(c.since)));

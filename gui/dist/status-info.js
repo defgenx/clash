@@ -44,13 +44,6 @@
     return statusInfo(s).cls;
   }
 
-  function sectionOf(s) {
-    if (s.is_running || s.status === "Starting") return "ACTIVE";
-    if (s.status === "Errored") return "FAILED";
-    if (s.status === "idle") return "STASHED";
-    return "DONE";
-  }
-
   function displayName(s) {
     return s.name || s.summary || s.first_prompt || s.id.slice(0, 8);
   }
@@ -82,6 +75,142 @@
       default:
         return { cls: "wf-draft", icon: "?", label: String(status || "?").toUpperCase() };
     }
+  }
+
+  /// A session's row in words: its tone (the orb's colour and motion) and a
+  /// sentence, `say` then `more`, saying where it stands. Both pages' rows.
+  function sessionLine(s, now = Date.now()) {
+    if (s.source === "Wild") return { tone: "wild", say: "Runs outside clash", more: "click to take over" };
+    if (s.is_running || s.status === "Starting") {
+      switch (s.status) {
+        case "Prompting":
+          return { tone: "ask", say: "Needs your answer", more: "" };
+        case "Thinking":
+          return { tone: "think", say: "Thinking", more: "" };
+        case "Starting":
+          return { tone: "work", say: "Starting up", more: "" };
+        case "Waiting": {
+          const bg = backgroundWords(s.background);
+          return { tone: "turn", say: "Your turn", more: bg ? `${bg} still running` : "" };
+        }
+        default:
+          return { tone: "work", say: "Working", more: "" };
+      }
+    }
+    if (s.status === "Errored") {
+      const l = usageLimit(s, now);
+      return { tone: "err", say: l ? "Hit its usage limit" : "Stopped on an error", more: l && l.resetsAt ? `resets ${new Date(l.resetsAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}` : "" };
+    }
+    if (s.status === "idle") return { tone: "sleep", say: "Asleep", more: "opening it resumes it" };
+    return { tone: "done", say: "Done", more: "" };
+  }
+
+  /// A workflow item's row in words, as [`sessionLine`]: whose move it is.
+  function wfLine(item) {
+    const status = item.meta && item.meta.status;
+    const working = ["planning", "implementing", "reviewing"].includes(status);
+    if (working && item.agentAlive === false) return { tone: "err", say: "Its agent is gone", more: "relaunch it from the item" };
+    const L = {
+      draft: ["sleep", "Not started"],
+      planning: ["work", "Being planned"],
+      "plan-review": ["ask", "Plan waits for your review"],
+      "changes-requested": ["turn", "Changes queued for the next round"],
+      implementing: ["work", "Being built"],
+      reviewing: ["think", "An agent is reviewing it"],
+      "diff-review": ["ask", "Changes wait for your review"],
+      "pr-draft": ["turn", "Draft PR open"],
+      "pr-ready": ["pr", "PR ready for review"],
+      done: ["done", "Done"],
+      abandoned: ["done", "Abandoned"],
+    }[status] || ["sleep", String(status || "unknown")];
+    return { tone: L[0], say: L[1], more: "" };
+  }
+
+  /// How long ago `at` was, for a narrow row: `now`, `4m`, `3h`, `2d`, `5mo`,
+  /// `1y`; "" when unknown. `at`: epoch millis, ISO, or a session's local
+  /// `YYYY-MM-DD HH:MM` (`Session.last_modified`).
+  function shortAgo(at, now = Date.now()) {
+    const t = stampOf(at);
+    if (!t) return "";
+    const m = Math.max(0, Math.floor((now - t) / 60000));
+    if (m < 1) return "now";
+    if (m < 60) return `${m}m`;
+    if (m < 1440) return `${Math.floor(m / 60)}h`;
+    const d = Math.floor(m / 1440);
+    if (d < 30) return `${d}d`;
+    if (d < 365) return `${Math.floor(d / 30)}mo`;
+    return `${Math.floor(d / 365)}y`;
+  }
+
+  /// `at` as epoch millis: epoch millis, ISO, or a session's local
+  /// `YYYY-MM-DD HH:MM` (`Session.last_modified`); 0 when unknown.
+  function stampOf(at) {
+    const t = typeof at === "number" ? at : Date.parse(String(at || "").replace(" ", "T"));
+    return Number.isFinite(t) && t > 0 ? t : 0;
+  }
+
+  /// Whose move a row is: `you` (it waits on you), `them` (an agent is on it)
+  /// or `rest`. A session's comes from its `sessionLine` tone.
+  const MOVE_OF_TONE = { ask: "you", err: "you", turn: "you", work: "them", think: "them", wild: "them", sleep: "rest", done: "rest", pr: "rest" };
+  function moveOf(s, now = Date.now()) {
+    return MOVE_OF_TONE[sessionLine(s, now).tone] || "rest";
+  }
+
+  /// A sidebar's sessions by whose move they are, empty sections left out:
+  /// YOUR MOVE (a question, then an error, then a finished turn; the longest
+  /// wait first inside each), THEIR MOVE, AT REST. Both pages' sidebars.
+  const YOUR_MOVE_ORDER = ["ask", "err", "turn"];
+  const MOVE_SECTIONS = [
+    ["you", "YOUR MOVE"],
+    ["them", "THEIR MOVE"],
+    ["rest", "AT REST"],
+  ];
+  function moveSections(sessions, now = Date.now()) {
+    const by = { you: [], them: [], rest: [] };
+    for (const s of sessions || []) by[moveOf(s, now)].push(s);
+    const rank = (s) => YOUR_MOVE_ORDER.indexOf(sessionLine(s, now).tone);
+    by.you.sort((a, b) => rank(a) - rank(b) || stampOf(a.last_modified) - stampOf(b.last_modified));
+    return MOVE_SECTIONS.filter(([m]) => by[m].length).map(([move, label]) => ({ move, label, rows: by[move] }));
+  }
+
+  /// A workflow item's move: a decision or a lost agent is yours, a round in
+  /// flight is theirs, anything else rests.
+  function wfMoveOf(item) {
+    const t = wfLine(item).tone;
+    return t === "ask" || t === "err" ? "you" : t === "work" || t === "think" ? "them" : "rest";
+  }
+
+  /// How hot a wait that began at `since` reads at `now`: 0.3 when it just
+  /// began, rising to 1 at `HEAT_FULL_MS`; 0.3 when unknown.
+  const HEAT_FULL_MS = 15 * 60000;
+  function heatOf(since, now = Date.now()) {
+    const t = stampOf(since);
+    if (!t) return 0.3;
+    return Math.round(Math.min(1, 0.3 + (0.7 * Math.max(0, now - t)) / HEAT_FULL_MS) * 100) / 100;
+  }
+
+  /// Where the work is: how many rows wait on you and on the agents, and
+  /// since when the oldest of yours waits (epoch millis, 0 for none). `items`:
+  /// workflow items, counted by `wfMoveOf` (their wait starts at `updatedAt`).
+  function balanceOf(sessions, items = [], now = Date.now()) {
+    let you = 0;
+    let them = 0;
+    let oldest = 0;
+    const mine = (t) => {
+      you++;
+      if (t && (!oldest || t < oldest)) oldest = t;
+    };
+    for (const s of sessions || []) {
+      const m = moveOf(s, now);
+      if (m === "you") mine(stampOf(s.last_modified));
+      else if (m === "them" && s.source !== "Wild") them++;
+    }
+    for (const i of items || []) {
+      const m = wfMoveOf(i);
+      if (m === "you") mine(stampOf(i.meta && i.meta.updatedAt));
+      else if (m === "them") them++;
+    }
+    return { you, them, oldest };
   }
 
   /// How each agent CLI (`Session.agent`) is named: the row badge, its
@@ -154,7 +283,7 @@
       .replaceAll("'", "&#39;");
   }
 
-  const api = { statusInfo, statusClass, backgroundWords, sectionOf, displayName, wfStatusInfo, agoWords, runDuration, stepLine, stepAside, usageLimit, escapeHtml, AGENT_BADGES };
+  const api = { statusInfo, statusClass, backgroundWords, displayName, wfStatusInfo, sessionLine, wfLine, shortAgo, stampOf, moveOf, moveSections, wfMoveOf, heatOf, HEAT_FULL_MS, balanceOf, agoWords, runDuration, stepLine, stepAside, usageLimit, escapeHtml, AGENT_BADGES };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   else Object.assign(window, api);
 })();

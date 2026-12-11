@@ -347,22 +347,36 @@
   }
 
   /// A session row, as the desktop's sidebar builds it.
+  /// The desktop's crew row (sessionItem): the agent's orb, its name, where
+  /// it stands in a sentence and how long since it moved, then the facts.
   function sessionRow(s) {
-    const item = el("div", "session-item");
-    item.append(el("div", `status-ring ${statusClass(s)}`));
+    const line = sessionLine(s);
+    const move = moveOf(s);
+    const needs = line.tone === "ask" || line.tone === "err";
+    const item = el("div", `session-item crew tone-${line.tone} move-${move}${needs ? " needs" : ""}`);
+    if (move === "you") item.style.setProperty("--heat", String(heatOf(s.last_modified)));
+    item.append(el("span", "row-mark"));
+    const badge = AGENT_BADGES[s.agent] || AGENT_BADGES.claude;
     const meta = el("div", "session-meta");
-    meta.append(el("div", "session-name", displayName(s)));
-    const sub = el("div", "session-sub");
-    sub.append(el("span", "agent-badge", (AGENT_BADGES[s.agent] || AGENT_BADGES.claude).short));
+    const name = el("div", "session-name", displayName(s));
+    if (s.agent && s.agent !== "claude") {
+      const tag = el("span", "agent-tag", badge.short);
+      tag.title = badge.title;
+      name.append(tag);
+    }
+    meta.append(name);
+    const say = el("div", "row-say");
+    say.append(el("b", "row-verb", line.say));
+    if (line.more) say.append(el("span", "row-more", `· ${line.more}`));
     const st = statusInfo(s);
-    const stLabel = el("span", `status-label ${st.cls}`, `${st.icon} ${st.label}`);
-    if (st.detail) stLabel.title = st.detail;
-    sub.append(stLabel);
+    if (st.detail) say.title = st.detail;
+    meta.append(say);
+    const sub = el("div", "session-sub");
     const mates = Number(s.teammates) || 0;
     if (mates > 0) sub.append(teamChip(mates));
     if (s.git_branch) sub.append(el("span", "branch", s.git_branch));
-    meta.append(sub);
-    item.append(meta);
+    if (sub.childNodes.length) meta.append(sub);
+    item.append(meta, el("span", "row-ago", shortAgo(s.last_modified)));
     if (view.kind === "session" && view.id === s.id) item.classList.add("selected");
     item.onclick = () => open({ kind: "session", id: s.id });
     return item;
@@ -1162,13 +1176,13 @@
     const byKeeper = (s) => !!s.keeper || /^keeper:/.test(s.started_by || "");
     const unassigned = owned ? sessions.filter((s) => !ownedAnywhere.has(s.id) && !byKeeper(s)) : [];
     sh.list.replaceChildren();
-    const section = (label, rowsOf) => {
-      const head = el("div", "section-label", label);
+    const section = (label, rowsOf, move) => {
+      const head = el("div", `section-label${move ? ` move-${move}` : ""}`, label);
       head.append(el("span", "count", String(rowsOf.length)));
       sh.list.append(head);
       for (const s of rowsOf) sh.list.append(sessionRow(s));
     };
-    for (const g of sessionSections(mine, sectionOf)) section(g.label, g.rows);
+    for (const g of moveSections(mine)) section(g.label, g.rows, g.move);
     if (unassigned.length) section("UNASSIGNED", unassigned);
     if (!mine.length && !unassigned.length) {
       const empty = el("div", "r-empty");

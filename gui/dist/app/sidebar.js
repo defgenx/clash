@@ -70,32 +70,54 @@ function sectionReloadAllButton(ids, what, title) {
   return btn;
 }
 
+/// The sessions by whose move they are (`moveSections`), the net between
+/// yours and theirs. Each header keeps a reload-all and a remove-all.
+const MOVE_NOUNS = { you: "waiting on you", them: "working", rest: "resting" };
 function renderStatusSections(list, items) {
-  const sections = { ACTIVE: [], FAILED: [], STASHED: [], DONE: [] };
-  for (const s of items) sections[sectionOf(s)].push(s);
-  for (const [label, group] of Object.entries(sections)) {
-    if (group.length === 0) continue;
+  const sections = moveSections(items);
+  sections.forEach(({ move, label, rows }, i) => {
+    if (i > 0 && sections[i - 1].move === "you") list.appendChild(moveNet());
     const header = document.createElement("div");
-    header.className = "section-label";
-    header.innerHTML = `${label}<span class="count">${group.length}</span>`;
-    // Every status section gets a kill-all on its header: one confirmation
-    // clears the whole group instead of one kebab menu per row.
-    const noun = label.toLowerCase();
-    const ids = group.map((s) => s.id);
-    const plural = `${noun} session${group.length === 1 ? "" : "s"}`;
+    header.className = `section-label move-${move}`;
+    header.innerHTML = `${label}<span class="count">${rows.length}</span>`;
+    const noun = MOVE_NOUNS[move];
+    const ids = rows.map((s) => s.id);
+    const plural = `session${rows.length === 1 ? "" : "s"} ${noun}`;
     header.appendChild(
-      sectionReloadAllButton(
-        ids,
-        plural,
-        `Reload all ${noun} sessions on the latest agent binary (skips any still working)`
-      )
+      sectionReloadAllButton(ids, plural, `Reload every session ${noun} on the latest agent binary (skips any still working)`)
     );
-    header.appendChild(
-      sectionKillAllButton(ids, plural, `Remove all ${noun} sessions`)
-    );
+    header.appendChild(sectionKillAllButton(ids, plural, `Remove every session ${noun}`));
     list.appendChild(header);
-    for (const s of group) list.appendChild(sessionItem(s));
-  }
+    for (const s of rows) list.appendChild(sessionItem(s));
+  });
+}
+
+/// The line between your move and theirs.
+function moveNet() {
+  const net = document.createElement("div");
+  net.className = "move-net";
+  net.innerHTML = `<span><em>▲ with you</em> · <u>with the agents ▼</u></span>`;
+  return net;
+}
+
+/// Where the work is, above the list: how much waits on you, how much on the
+/// agents, and for how long the oldest of yours has waited. `balanceOf`.
+function moveBalance(sessions, items) {
+  const b = balanceOf(sessions, items);
+  const box = document.createElement("div");
+  box.className = "move-balance";
+  const total = b.you + b.them;
+  const share = total ? Math.round((b.you / total) * 100) : 0;
+  box.style.setProperty("--you", `${share}%`);
+  box.title = total
+    ? `${b.you} waiting on you, ${b.them} with the agents${b.oldest ? `; the oldest of yours since ${shortAgo(b.oldest)} ago` : ""}`
+    : "Nothing waits on you and no agent is working";
+  box.innerHTML =
+    `<span class="mb-you"><b>${b.you}</b> you</span>` +
+    `<span class="mb-bar${total ? "" : " empty"}"><i></i><b></b></span>` +
+    `<span class="mb-them"><b>${b.them}</b> agents</span>` +
+    `<span class="mb-old">${b.oldest ? `oldest <b>${escapeHtml(shortAgo(b.oldest))}</b>` : total ? "nothing waits" : "all quiet"}</span>`;
+  return box;
 }
 
 function renderExternalSection(list, items) {
@@ -138,6 +160,7 @@ function renderSidebar() {
     // workspace has claimed yet. Other workspaces' sessions live in
     // their own workspace (switch via chips / ⌘1-9 / search).
     const mine = managed.filter((s) => ws().sessions.includes(s.id));
+    list.appendChild(moveBalance(mine, state.workflows || []));
     // Keepers belong to clash rather than a workspace: unowned, they are
     // listed in the KEEPERS section, never as UNASSIGNED. (The Insights
     // analyst is claimed by the main workspace on every refresh.)
@@ -180,13 +203,16 @@ function renderSidebar() {
   countEl.textContent = scoped !== null ? `${scoped} match${scoped === 1 ? "" : "es"}` : counts.text;
   countEl.title = scoped !== null ? "" : counts.title;
   countEl.classList.toggle("has-active", scoped === null && counts.active > 0);
+  paintLive(list);
 }
 
 function sessionItem(s) {
   const wild = s.source === "Wild";
+  const line = sessionLine(s);
   const item = document.createElement("div");
   item.className =
-    "session-item" +
+    `session-item crew tone-${line.tone}` +
+    (line.tone === "ask" || line.tone === "err" ? " needs" : "") +
     (s.id === state.activeTab ? " selected" : "") +
     (wild ? " wild" : "");
   // Wild claudes are owned by another process — clicking takes over
@@ -200,8 +226,13 @@ function sessionItem(s) {
         : adoptWild(s)
       : openSession(s.id);
 
-  const ring = document.createElement("div");
-  ring.className = "status-ring " + statusClass(s);
+  // Its mark at the left edge: a wait's heat on your move, a live dot on theirs.
+  const move = moveOf(s);
+  item.classList.add(`move-${move}`);
+  if (move === "you") item.style.setProperty("--heat", heatOf(s.last_modified));
+  const mark = document.createElement("span");
+  mark.className = "row-mark";
+  const badge = AGENT_BADGES[s.agent] || AGENT_BADGES.claude;
 
   const meta = document.createElement("div");
   meta.className = "session-meta";
@@ -239,25 +270,42 @@ function sessionItem(s) {
     setTimeout(() => input.focus(), 0);
   } else {
     name.textContent = displayName(s);
+    if (s.agent && s.agent !== "claude") {
+      const tag = document.createElement("span");
+      tag.className = "agent-tag";
+      tag.textContent = badge.short;
+      tag.title = badge.title;
+      name.appendChild(tag);
+    }
     name.ondblclick = (ev) => {
       ev.stopPropagation();
       startRename(s.id);
     };
   }
 
+  // Where it stands, in a sentence; on their move, the step it is on
+  // (`paintLive` fills it in place, from `liveSteps`).
+  const say = document.createElement("div");
+  say.className = "row-say";
+  const verb = document.createElement("b");
+  verb.className = "row-verb";
+  verb.textContent = line.say;
+  say.appendChild(verb);
+  const more = document.createElement("span");
+  more.className = "row-more";
+  if (line.more) more.textContent = `· ${line.more}`;
+  if (move === "them" && !wild) more.dataset.live = s.id;
+  say.appendChild(more);
+  const st = statusInfo(s);
+  if (st.detail) say.title = st.detail;
+  // How long since it last moved: on your move, how long it has waited.
+  const ago = document.createElement("span");
+  ago.className = "row-ago";
+  ago.textContent = shortAgo(s.last_modified);
+  ago.title = move === "you" ? "How long it has waited on you" : "Since it last moved";
+
   const sub = document.createElement("div");
   sub.className = "session-sub";
-  const st = statusInfo(s);
-  const stLabel = document.createElement("span");
-  stLabel.className = `status-label ${st.cls}`;
-  stLabel.textContent = `${st.icon} ${st.label}`;
-  if (st.detail) stLabel.title = st.detail;
-  const badge = AGENT_BADGES[s.agent] || AGENT_BADGES.claude;
-  const agentBadge = document.createElement("span");
-  agentBadge.className = "agent-badge";
-  agentBadge.textContent = badge.short;
-  agentBadge.title = badge.title;
-  sub.appendChild(agentBadge);
   if (s.keeper) {
     const kb = document.createElement("span");
     kb.className = "keeper-badge";
@@ -273,7 +321,6 @@ function sessionItem(s) {
     kb.title = `Started by the keeper ${(keeperViewById(startedBy) || { keeper: { name: startedBy } }).keeper.name}`;
     sub.appendChild(kb);
   }
-  sub.appendChild(stLabel);
   const mates = Number(s.teammates) || 0;
   if (mates > 0) sub.appendChild(teamCountChip(s, mates));
   // Queued follow-ups: the whole point is to be visible while the session is
@@ -321,11 +368,11 @@ function sessionItem(s) {
   }
   const proj = document.createElement("span");
   proj.className = "proj";
-  proj.textContent = s.worktree_project || s.project;
+  proj.textContent = s.worktree_project || folderName(s.cwd || s.project_path) || s.project;
+  proj.title = s.cwd || s.project_path || s.project;
   sub.appendChild(proj);
 
-  meta.appendChild(name);
-  meta.appendChild(sub);
+  meta.append(name, say, sub);
 
   if (state.unread.has(s.id)) {
     const dot = document.createElement("div");
@@ -367,10 +414,66 @@ function sessionItem(s) {
     sessionMenu(s, ev.clientX, ev.clientY);
   };
 
-  item.appendChild(ring);
+  item.appendChild(mark);
   item.appendChild(meta);
+  item.appendChild(ago);
   item.appendChild(actions);
   return item;
+}
+
+/// The last path component of `p`, for a row; "" without one.
+function folderName(p) {
+  return String(p || "").replace(/\/+$/, "").split("/").pop() || "";
+}
+
+// What each session on their move is doing: its newest step, read from its
+// transcript. Session id → { stamp, text, at }.
+const liveSteps = new Map();
+const LIVE_EVERY_MS = 5000;
+
+/// Read, at most every `LIVE_EVERY_MS`, the step each working session is on.
+/// `get_session_turns` with the last stamp answers without turns while the
+/// transcript has not moved.
+function readLiveSteps(sessions) {
+  const now = Date.now();
+  const working = sessions.filter((s) => s.source !== "Wild" && s.is_running && moveOf(s, now) === "them");
+  const ids = new Set(working.map((s) => s.id));
+  for (const id of [...liveSteps.keys()]) if (!ids.has(id)) liveSteps.delete(id);
+  for (const s of working) {
+    const had = liveSteps.get(s.id);
+    if (had && (had.reading || now - had.at < LIVE_EVERY_MS)) continue;
+    const entry = { ...(had || { stamp: null, text: "" }), at: now, reading: true };
+    liveSteps.set(s.id, entry);
+    invoke("get_session_turns", { project: s.project, sessionId: s.id, count: 1, stamp: entry.stamp })
+      .then((t) => {
+        if (t && Array.isArray(t.turns)) {
+          const turn = t.turns[t.turns.length - 1];
+          const steps = (turn && turn.steps) || [];
+          entry.text = stepLine(steps[steps.length - 1], turn && turn.end === "working");
+          entry.stamp = t.stamp || null;
+        }
+      })
+      .catch(() => {})
+      .finally(() => {
+        entry.reading = false;
+        paintLive($("session-list"));
+        syncInbox();
+      });
+  }
+}
+
+/// The step a working session is on, in words; "" while unknown.
+function liveStepOf(id) {
+  const e = liveSteps.get(id);
+  return (e && e.text) || "";
+}
+
+/// Write every row's live step in place.
+function paintLive(root = document) {
+  for (const el of root.querySelectorAll("[data-live]")) {
+    const text = liveStepOf(el.dataset.live);
+    if (el.textContent !== text) el.textContent = text;
+  }
 }
 
 /// Sidebar session action menu (kebab button / right-click on the row).
@@ -556,6 +659,7 @@ function sidebarKey() {
     state.workspaces.map((w) => w.sessions),
     state.activeWs,
     state.activeTab,
+    (state.workflows || []).map((i) => [wfMoveOf(i), i.meta && i.meta.updatedAt]),
   ]);
 }
 
@@ -573,6 +677,7 @@ async function refreshSessionsOnce() {
     document.title =
       attention > 0 && state.settings.titleAttention ? `clash (${attention}!)` : "clash";
     state.sessions = sessions;
+    readLiveSteps(sessions);
     await refreshQueuedPrompts({ repaint: false });
 
     // Prune workspace ownership of sessions gone from the list for 3
@@ -679,6 +784,7 @@ async function refreshSessionsOnce() {
       const key = sidebarKey();
       if (key !== sidebarPaintKey) renderSidebar();
     }
+    paintLive($("session-list"));
     renderTabs();
     syncInbox();
     syncBackdrop();

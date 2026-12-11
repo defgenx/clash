@@ -526,15 +526,6 @@
     return Math.min(TERM_FIT_MAX, Math.max(TERM_FIT_MIN_PX / fs, fit));
   }
 
-  /// The sidebar's status sections, in the desktop's order, empty ones left
-  /// out. `sectionOf` is status-info.js's.
-  function sessionSections(sessions, sectionOf) {
-    const order = ["ACTIVE", "FAILED", "STASHED", "DONE"];
-    const by = Object.fromEntries(order.map((k) => [k, []]));
-    for (const s of sessions || []) (by[sectionOf(s)] || by.DONE).push(s);
-    return order.filter((k) => by[k].length).map((label) => ({ label, rows: by[label] }));
-  }
-
   // ── Starting a team (docs/remote.md) ────────────────────────────────
   // This reads what another machine answered: untrusted, so
   // every field is coerced and capped before the page builds a node from it.
@@ -650,7 +641,6 @@
     lookVars,
     usedColumns,
     termScale,
-    sessionSections,
     ARM_MS,
     KEY_BAR,
     choiceButtons,

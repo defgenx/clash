@@ -104,11 +104,22 @@ test("past the cap the rest is a count", () => {
   assert.equal(v.more, 3);
 });
 
-test("the orbs put what needs you first", () => {
-  const sessions = [sess({ id: "a", name: "alpha", status: "Waiting" }), sess({ id: "b", name: "beta", status: "Thinking" }), sess({ id: "c", name: "gamma", status: "Prompting" }), sess({ id: "d", name: "off", is_running: false })];
+test("their move lists the sessions an agent is on, the longest at it first", () => {
+  const sessions = [
+    sess({ id: "a", name: "alpha", status: "Waiting" }),
+    sess({ id: "b", name: "beta", status: "Thinking", last_modified: "2026-09-01 11:58" }),
+    sess({ id: "c", name: "gamma", status: "Running", last_modified: "2026-09-01 11:40" }),
+    sess({ id: "d", name: "off", is_running: false }),
+    sess({ id: "w", name: "outside", status: "Running", source: "Wild" }),
+  ];
   const v = streamView({ sessions, now: NOW });
-  assert.deepEqual(v.orbs.map((o) => [o.name, o.tone, o.doing, o.initial]), [["gamma", "ask", "asking", "G"], ["beta", "think", "thinking", "B"], ["alpha", "idle", "at prompt", "A"]]);
-  assert.equal(v.still.map((p) => (typeof p === "string" ? p : p.text)).join(""), "beta is still working.");
+  assert.deepEqual(v.them.map((o) => [o.name, o.tone, o.doing]), [["gamma", "work", "Working"], ["beta", "think", "Thinking"]]);
+});
+
+test("the oldest wait on you is the stream's longest-standing row", () => {
+  const rows = [row({ key: "a", since: NOW - 5000 }), row({ key: "b", since: NOW - 60000 }), row({ key: "c", since: 0 })];
+  assert.equal(streamView({ rows, now: NOW }).oldest, NOW - 60000);
+  assert.equal(streamView({ rows: [], now: NOW }).oldest, 0);
 });
 
 test("@ in the talk box picks a running session by a word of its name", () => {

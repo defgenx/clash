@@ -11,7 +11,7 @@ stash it, or answer a workflow item's decisions.
 The phone page is the desktop GUI laid out for a phone, not a page of its own:
 
 - **The same stylesheet and components.** It loads the desktop's `style.css`
-  and builds the desktop's own markup: the sidebar's session rows and status
+  and builds the desktop's own markup: the sidebar's session rows and move
   sections, the WORKFLOWS rows, the inbox tab, the Machines cards and the
   Decisions cards. The status vocabulary and relative times
   (`status-info.js`), the backdrop (`backdrop.js`), the decision model (`wf-decisions.js`) and the PR model
@@ -118,9 +118,10 @@ decides every card and action. Both pages paint it with
 `gui/dist/stream-view.js`, through a host each gives it (`StreamView.HOST`,
 pinned for both by `gui/tests/stream_view.test.js`).
 
-- **Along the top**, one orb per running session, the ones that need you
-  first: it pulses while asking or errored, spins while thinking, breathes
-  while working, and is still at its prompt. A tap opens the session.
+- **Your move and their move.** The cards are your move, headed by how long
+  the oldest has waited. Their move lists each session an agent is working
+  on, the longest at it first, with the step it is on (`turns`, read every
+  5 s); a tap opens it. On the phone the two stack.
 - **The headline** says how long you were away (measured from your last
   visit, kept on the device) and what is on you: *2 things are stuck on you
   and 1 session finished.*

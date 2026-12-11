@@ -228,6 +228,7 @@
 
   // A conversation with pictures: one sent with the prompt, one a tool read.
   const step = (at, o) => ({ at: NOW - at, kind: "tool", doing: "", done: "", what: "", detail: "", failed: false, ...o });
+  const working = (at, prompt, steps) => ({ startedAt: NOW - at, endedAt: NOW - at, prompt, end: "working", tools: steps.length, files: [], todos: [], started: [], answer: "", steps });
   const conversations = {
     "11111111-aaaa-4000-8000-000000000001": [
       {
@@ -248,6 +249,18 @@
         ],
       },
       { startedAt: NOW - 1 * MIN, endedAt: NOW - 1 * MIN, prompt: "Now check the light theme too", end: "working", tools: 0, files: [], todos: [], started: [], answer: "", steps: [] },
+    ],
+    // Working turns, so "their move" has a live step to show.
+    "44444444-dddd-4000-8000-000000000004": [
+      working(1 * MIN, "Where does a dropped tunnel get retried?", [
+        step(40 * 1000, { doing: "Searching", done: "Searched", what: "reconnect in src/infrastructure" }),
+      ]),
+    ],
+    "55555555-eeee-4000-8000-000000000005": [
+      working(3 * MIN, "Implement wave 1", [
+        step(2 * MIN, { doing: "Editing", done: "Edited", what: "src/infrastructure/ssh_tunnel.rs" }),
+        step(30 * 1000, { doing: "Running", done: "Ran", what: "cargo test ssh_tunnel" }),
+      ]),
     ],
   };
 

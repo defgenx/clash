@@ -152,7 +152,7 @@ test("the browser branch publishes every name the GUI and the phone page use", (
     assert.ok(name in win, `${name} must be on window`);
     assert.ok(app.includes(name), `app.js is expected to use ${name}`);
   }
-  for (const name of ["termSize", "addInstance", "removeInstance", "loadInstances", "saveInstances", "recordPoll", "instanceView", "connectionIndicator", "lookVars", "usedColumns", "termScale", "sessionSections", "dockSignature"]) {
+  for (const name of ["termSize", "addInstance", "removeInstance", "loadInstances", "saveInstances", "recordPoll", "instanceView", "connectionIndicator", "lookVars", "usedColumns", "termScale", "dockSignature"]) {
     assert.ok(name in win, `${name} must be on window`);
     assert.ok(page.includes(name), `remote.js is expected to use ${name}`);
   }
@@ -226,20 +226,6 @@ test("a session's terminal fits the columns in use, readable, and pinches in bou
   assert.equal(m.termScale({ boxWidth: 400, fullWidth: 800, usedWidth: 300, fontSize: 13, zoom: 9 }), 3);
   assert.equal(m.termScale({ boxWidth: 400, fullWidth: 800, usedWidth: 300, fontSize: 13, zoom: 1.25 }), 1.25);
   assert.equal(m.termScale({ boxWidth: 0, fullWidth: 800 }), 1);
-});
-
-test("the phone's sidebar lists sessions in the desktop's sections and order", () => {
-  const { sectionOf } = require("../dist/status-info.js");
-  const rows = [
-    { id: "a", status: "done" },
-    { id: "b", is_running: true, status: "Waiting" },
-    { id: "c", status: "idle" },
-    { id: "d", status: "Errored" },
-  ];
-  assert.deepEqual(
-    m.sessionSections(rows, sectionOf).map((g) => [g.label, g.rows.map((r) => r.id)]),
-    [["ACTIVE", ["b"]], ["FAILED", ["d"]], ["STASHED", ["c"]], ["DONE", ["a"]]]
-  );
 });
 
 test("the phone page is the desktop's look: its stylesheet, tokens and components", () => {

@@ -65,3 +65,97 @@ test("a usage limit counts until its reset time, or until an answer clears it", 
   assert.equal(usageLimit({}, 0), null);
   assert.equal(usageLimit(null), null);
 });
+
+test("a row says where a session stands, in a tone and a sentence", () => {
+  const run = (status, extra = {}) => SI.sessionLine({ status, is_running: true, ...extra });
+  assert.deepEqual(run("Prompting"), { tone: "ask", say: "Needs your answer", more: "" });
+  assert.equal(run("Thinking").tone, "think");
+  assert.equal(run("Running").say, "Working");
+  assert.deepEqual(run("Waiting", { background: { shells: 1 } }), { tone: "turn", say: "Your turn", more: "1 shell still running" });
+  assert.equal(SI.sessionLine({ status: "idle" }).say, "Asleep");
+  assert.equal(SI.sessionLine({ status: "Errored" }).say, "Stopped on an error");
+  const limited = SI.sessionLine({ status: "Errored", limit: { message: "limit", resetsAt: Date.now() + 3600000 } });
+  assert.equal(limited.say, "Hit its usage limit");
+  assert.match(limited.more, /^resets /);
+  assert.equal(SI.sessionLine({ status: "Running", is_running: true, source: "Wild" }).tone, "wild");
+  assert.equal(SI.sessionLine({ status: "done" }).tone, "done");
+});
+
+test("a workflow row says whose move it is, and a gone agent first", () => {
+  const w = (status, agentAlive) => SI.wfLine({ meta: { status }, agentAlive });
+  assert.deepEqual(w("diff-review"), { tone: "ask", say: "Changes wait for your review", more: "" });
+  assert.equal(w("implementing").tone, "work");
+  assert.equal(w("implementing", false).say, "Its agent is gone");
+  assert.equal(w("diff-review", false).tone, "ask", "a parked item has no agent to lose");
+  assert.equal(w("mystery").say, "mystery");
+});
+
+test("a narrow row's age is short, and a session's local stamp reads", () => {
+  const now = new Date(2026, 11, 11, 12, 0).getTime();
+  assert.equal(SI.shortAgo(now - 20000, now), "now");
+  assert.equal(SI.shortAgo(now - 4 * 60000, now), "4m");
+  assert.equal(SI.shortAgo(now - 3 * 3600000, now), "3h");
+  assert.equal(SI.shortAgo(now - 2 * 86400000, now), "2d");
+  assert.equal(SI.shortAgo("2026-12-11 11:55", now), "5m");
+  assert.equal(SI.shortAgo("", now), "");
+});
+
+test("a row's move says who holds it: you, the agents, or nobody", () => {
+  const run = (status, extra = {}) => SI.moveOf({ status, is_running: true, ...extra });
+  assert.equal(run("Prompting"), "you");
+  assert.equal(run("Waiting"), "you", "a finished turn waits on you");
+  assert.equal(SI.moveOf({ status: "Errored" }), "you", "an error waits on you");
+  assert.equal(run("Running"), "them");
+  assert.equal(run("Thinking"), "them");
+  assert.equal(run("Starting"), "them");
+  assert.equal(SI.moveOf({ status: "idle" }), "rest");
+  assert.equal(SI.moveOf({ status: "done" }), "rest");
+  const item = (status, agentAlive) => SI.wfMoveOf({ meta: { status }, agentAlive });
+  assert.equal(item("plan-review"), "you");
+  assert.equal(item("implementing"), "them");
+  assert.equal(item("implementing", false), "you", "a lost agent is yours to relaunch");
+  assert.equal(item("pr-draft"), "rest");
+  assert.equal(item("done"), "rest");
+});
+
+test("a wait heats up over a quarter of an hour", () => {
+  const now = 100 * 60000;
+  assert.equal(SI.heatOf(now, now), 0.3);
+  assert.equal(SI.heatOf(now - SI.HEAT_FULL_MS / 2, now), 0.65);
+  assert.equal(SI.heatOf(now - SI.HEAT_FULL_MS * 3, now), 1);
+  assert.equal(SI.heatOf("", now), 0.3, "an unknown start reads as fresh");
+});
+
+test("the balance counts whose move it is and the oldest wait that is yours", () => {
+  const now = new Date(2026, 11, 11, 12, 0).getTime();
+  const b = SI.balanceOf(
+    [
+      { status: "Prompting", is_running: true, last_modified: "2026-12-11 11:48" },
+      { status: "Waiting", is_running: true, last_modified: "2026-12-11 11:55" },
+      { status: "Running", is_running: true },
+      { status: "Running", is_running: true, source: "Wild" },
+      { status: "idle" },
+    ],
+    [{ meta: { status: "diff-review", updatedAt: now - 60000 } }, { meta: { status: "implementing" } }],
+    now
+  );
+  assert.deepEqual(b, { you: 3, them: 2, oldest: new Date(2026, 11, 11, 11, 48).getTime() }, "an outside process is nobody's move here");
+  assert.deepEqual(SI.balanceOf([], [], now), { you: 0, them: 0, oldest: 0 });
+});
+
+test("a sidebar lists sessions by whose move they are, the longest wait on you first", () => {
+  const rows = [
+    { id: "a", status: "done" },
+    { id: "b", is_running: true, status: "Waiting", last_modified: "2026-12-11 11:30" },
+    { id: "c", status: "idle" },
+    { id: "d", status: "Errored", last_modified: "2026-12-11 11:59" },
+    { id: "e", is_running: true, status: "Running" },
+    { id: "f", is_running: true, status: "Prompting", last_modified: "2026-12-11 11:58" },
+    { id: "g", is_running: true, status: "Waiting", last_modified: "2026-12-11 11:10" },
+  ];
+  assert.deepEqual(
+    SI.moveSections(rows).map((g) => [g.move, g.label, g.rows.map((r) => r.id)]),
+    [["you", "YOUR MOVE", ["f", "d", "g", "b"]], ["them", "THEIR MOVE", ["e"]], ["rest", "AT REST", ["a", "c"]]]
+  );
+  assert.deepEqual(SI.moveSections([{ id: "x", status: "idle" }]).map((g) => g.label), ["AT REST"], "an empty section is left out");
+});

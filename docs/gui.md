@@ -197,12 +197,33 @@ TEAMS / SCRATCHES sections have a draggable divider and their own scrollbars.
 How clash finds sessions, detects their status and handles processes started
 elsewhere is described in [sessions.md](sessions.md).
 
-- **Status**: the sidebar shows status sections with animated status labels
-  (PROMPTING / THINKING / RUNNING / WAITING / STARTING / STASHED / ERRORED /
-  DONE), and each tab gets a colored dot. Every row carries a **CC** / **OMP** / **HM**
-  agent badge.
-  - STASHED means *resumable*: sessions are stashed when clash starts, because a
-    transcript can't say whether its process still lives.
+- **Status**: the sidebar sorts sessions by **whose move it is**. YOUR MOVE
+  holds what waits on you — a held approval, then an error, then a finished
+  turn, the longest waiting first; THEIR MOVE what an agent is working on;
+  AT REST what is asleep, done or stashed. A dashed line marks where your
+  move ends. Above the list, the **balance** counts your move (sessions and
+  workflow items) against theirs, with how long the oldest has waited. Each
+  tab gets a coloured dot. A row reads:
+  - a **mark** on its left edge — on your move a bar that glows brighter the
+    longer it waits (full after 15 minutes, `heatOf`), on theirs a dot that
+    breathes while working and pulses while thinking, at rest a dim dot;
+  - its name, with an **OMP** / **HM** tag for a non-Claude agent;
+  - **where it stands, in a sentence**: *Needs your answer*, *Stopped on an
+    error*, *Your turn* (· *2 still running* with background work), *Hit its
+    usage limit · resets 14:00*, *Asleep*; on their move, the **step it is on**
+    (`Running cargo test`), read from its transcript every 5 s;
+  - its badges, branch and folder, and on the right how long since it moved —
+    large on your move, where the wait is the point. A row that needs you is
+    tinted.
+  - The moves, sentences and heat are `gui/dist/status-info.js`
+    (`moveOf`, `moveSections`, `sessionLine`, `balanceOf`), shared with the
+    phone. Workflow items get the same row, their move from `wfMoveOf`, with
+    their pipeline as a strip of segments (done, current, to come) and their
+    stage in words (`wfLine`).
+  - Errored sessions are on your move; that section's ✕ removes them with the
+    rest. Stashed sessions are at rest. Stashed means *resumable*: sessions
+    are stashed when clash starts, because a transcript can't say whether its
+    process still lives.
   - Sessions whose conversation Claude Code has deleted (after ~30 days) stop
     being listed.
   - The sidebar footer, beside the version, counts the sessions that are
@@ -1073,8 +1094,11 @@ list).
 The inbox opens as the **stream** (*Stream | List* in its header, remembered
 as `gui-state.json` → `inbox.mode`): the same rows, as cards you answer where
 they stand — approve a tool call, reply to a finished turn, answer a workflow
-decision, resume or stash an errored session. The cards, their actions and
-the orbs along the top are the phone's, from one shared view
+decision, resume or stash an errored session. It is laid out as a court:
+your move on the left, the cards; their move on the right, one tile per
+working session with the step it is on; a dashed net between them. Under
+760 px of width the two stack. The cards, their actions and the two sides
+are the phone's, from one shared view
 (`gui/dist/stream-view.js`, its model `gui/dist/stream.js`); what each card
 does is [remote.md → The stream](remote.md#the-stream). On the desktop a
 decision is answered in one click, a question needing more than one button

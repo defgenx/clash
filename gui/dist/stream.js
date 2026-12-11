@@ -8,34 +8,24 @@
   const att = () => (node ? require("./attention.js") : window);
   const brief = () => (node ? require("./briefing.js") : window);
   const dec = () => (node ? require("./wf-decisions.js") : window);
+  const words = () => (node ? require("./status-info.js") : window);
 
   const MAX_CARDS = 8; // cards before "and N more", which opens the list
 
-  /// How a running session shows along the top: its tone (the orb's colour
-  /// and motion) and what it is doing, in a word.
-  const ORB = {
-    Prompting: ["ask", "asking"],
-    Thinking: ["think", "thinking"],
-    Errored: ["err", "errored"],
-    Waiting: ["idle", "at prompt"],
-    Starting: ["work", "starting"],
-  };
-  const ORB_ORDER = ["ask", "err", "think", "work", "idle"];
-
   const nameOf = (s) => s.name || s.summary || String(s.id || "").slice(0, 8);
-  function orbOf(s) {
-    const [tone, doing] = ORB[s.status] || ["work", String(s.status || "running").toLowerCase()];
-    const name = nameOf(s);
-    const initial = (name.match(/[\p{L}\p{N}]/u) || ["•"])[0].toUpperCase();
-    return { id: s.id, name, initial, tone, doing };
-  }
 
-  /// The orbs: every running session, the ones that need you first.
-  function orbs(sessions) {
+  /// Their move: every session an agent is on (`moveOf`), with its tone and
+  /// what it is doing in a word, the one at it longest first. Outside
+  /// processes are nobody's move here.
+  function theirMove(sessions, now = Date.now()) {
+    const w = words();
     return sessions
-      .filter((s) => s.is_running)
-      .map(orbOf)
-      .sort((a, b) => ORB_ORDER.indexOf(a.tone) - ORB_ORDER.indexOf(b.tone) || a.name.localeCompare(b.name));
+      .filter((s) => s.is_running && s.source !== "Wild" && w.moveOf(s, now) === "them")
+      .map((s) => {
+        const line = w.sessionLine(s, now);
+        return { id: s.id, name: nameOf(s), tone: line.tone, doing: line.say, since: w.stampOf(s.last_modified) };
+      })
+      .sort((a, b) => (a.since || Infinity) - (b.since || Infinity) || a.name.localeCompare(b.name));
   }
 
   const refOf = (r) =>
@@ -155,22 +145,23 @@
   /// The stream. `rows`: attentionRows; `later`: the rows put off
   /// (attention.js snoozes, by row key); `record`: what you did this visit
   /// (`{ tone, parts }`, newest last), shown as it is. See `cardOf` for the rest.
-  /// Answers `{ eyebrow, headline, mood, orbs, cards, more, later, still, record }`.
+  /// Answers `{ eyebrow, headline, mood, oldest, them, cards, more, later, record }`
+  /// (`oldest`: since when the longest wait on you runs, epoch millis or 0).
   function streamView({ rows = [], sessions = [], workflows = [], since = 0, now = Date.now(), later = {}, record = [], prompts = new Map(), answers = new Map(), actions = true } = {}) {
     const { active, snoozed } = att().splitSnoozed(rows, later, now);
     const b = brief().briefingView({ rows: active, sessions, since, now });
     const ctx = { prompts, answers, sessions, workflows, actions };
     const cards = active.slice(0, MAX_CARDS).map((r) => cardOf(r, ctx));
-    const work = b.lines.find((l) => l.tone === "work");
+    const oldest = active.reduce((m, r) => (r.since && (!m || r.since < m) ? r.since : m), 0);
     return {
       eyebrow: b.lead,
       headline: headline(active),
       mood: b.mood,
-      orbs: orbs(sessions),
+      oldest,
+      them: theirMove(sessions, now),
       cards,
       more: active.length - cards.length,
       later: snoozed.map((r) => ({ key: r.key, title: r.title })),
-      still: work ? work.parts : null,
       record,
     };
   }
@@ -186,7 +177,7 @@
     return hit ? { to: hit.id, name: nameOf(hit), text: m[2].trim() } : null;
   }
 
-  const api = { streamView, talkTarget, simplePrompt, MAX_CARDS };
+  const api = { streamView, theirMove, talkTarget, simplePrompt, MAX_CARDS };
   if (node) module.exports = api;
   else Object.assign(window, api);
 })();

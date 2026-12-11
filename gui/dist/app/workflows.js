@@ -260,9 +260,13 @@ function wfSelectedItems() {
 function buildWorkflowRow(item) {
   const key = wfKey(item.project, item.slug);
   const info = wfStatusInfo(item.meta.status);
+  const line = wfLine(item);
   const row = document.createElement("div");
-  // Same skeleton as session rows: status ring column + two-line meta.
-  row.className = "session-item wf-item";
+  // A session row's anatomy: its move's mark at the left edge, and where the
+  // item stands in its pipeline beside the stage.
+  const move = wfMoveOf(item);
+  row.className = `session-item crew wf-item tone-${line.tone} move-${move}${line.tone === "ask" || line.tone === "err" ? " needs" : ""}`;
+  if (move === "you") row.style.setProperty("--heat", heatOf(item.meta.updatedAt));
   const bits = [escapeHtml(item.project), `it.${item.meta.iteration || 1}`];
   // Review-only items never planned or implemented from scratch — say so, or
   // their empty plan looks like a stalled full workflow.
@@ -273,18 +277,18 @@ function buildWorkflowRow(item) {
     if (prs.length > 1) bits.push(`PR×${prs.length}`);
     else if (prs.length) bits.push(prs[0].draft ? "PR·draft" : "PR");
   }
-  const warn =
-    item.agentAlive === false
-      ? `<span class="wf-warn" title="agent session is gone — relaunch from the item tab">⚠</span>`
-      : "";
   const unread = state.wfUnread.has(key) ? `<span class="unread-dot"></span>` : "";
+  const title = item.meta.title || item.slug;
+  const stages = wfPipelineModel({ status: item.meta.status, mode: item.meta.mode || "full" });
+  const pipe = `<span class="row-pipe${stages.dead ? " dead" : ""}" title="${escapeHtml(stages.nodes.map((n) => `${n.label}${n.state === "current" ? " ←" : ""}`).join(" → "))}">${stages.nodes.map((n) => `<i class="${n.state}"></i>`).join("")}</span>`;
   row.innerHTML =
-    `<span class="status-ring wf-ring ${info.cls}" title="${info.label}"></span>` +
+    `<span class="row-mark"></span>` +
     `<span class="session-meta">` +
-    `<span class="session-name">${escapeHtml(item.meta.title || item.slug)}${warn}${unread}</span>` +
-    `<span class="session-sub"><span class="status-label ${info.cls}">${info.label}</span>` +
-    `<span class="dim">${bits.join(" · ")}</span></span>` +
-    `</span>`;
+    `<span class="session-name">${escapeHtml(title)}${unread}</span>` +
+    `<span class="row-say"><b class="row-verb">${escapeHtml(line.say)}</b>${line.more ? `<span class="row-more">· ${escapeHtml(line.more)}</span>` : ""}</span>` +
+    `<span class="session-sub">${pipe}<span class="row-stage">${escapeHtml(info.label.toLowerCase())}</span><span class="dim">${bits.join(" · ")}</span></span>` +
+    `</span>` +
+    `<span class="row-ago" title="${move === "you" ? "How long it has waited on you" : "Since it last changed"}">${escapeHtml(shortAgo(item.meta.updatedAt))}</span>`;
   row.title = `${item.meta.title || item.slug} — ${info.label} (⌘-click or ⇧-click to select)`;
   const picked = state.wfSelected.has(key);
   if (picked) row.classList.add("wf-picked");

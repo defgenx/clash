@@ -53,7 +53,10 @@ function stubEl(tag = "div") {
           contains: has,
         };
       }
-      if (p === "style" || p === "dataset" || p === "attrs") return t[p] || (t[p] = {});
+      // A style records custom properties set through `setProperty` as keys.
+      if (p === "style")
+        return t.style || (t.style = { setProperty(k, v) { this[k] = String(v); }, removeProperty(k) { delete this[k]; } });
+      if (p === "dataset" || p === "attrs") return t[p] || (t[p] = {});
       // Recorded rather than no-oped: `sandbox`, `role` and `aria-selected`
       // are load-bearing (an iframe that gains `allow-scripts` stops being
       // inert), so a test has to be able to read them back.

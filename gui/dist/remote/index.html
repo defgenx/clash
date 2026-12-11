@@ -236,8 +236,9 @@
   /* The stream: the inbox as cards answered in place (stream.js). */
   .r-seg.r-inbox-mode { margin: 10px 12px 0; }
   /* The stream (style.css) at a finger's size, its talk box stuck to the bottom. */
-  body.remote .sv-orbs { padding: 12px 14px 6px; }
-  body.remote .sv-orb { width: 42px; height: 42px; }
+  body.remote .sv-them { padding: 0 12px 12px; }
+  body.remote .sv-live-name { font-size: 14px; }
+  body.remote .sv-live-now { font-size: 12.5px; }
   body.remote .sv-stream { padding: 10px 12px 12px; }
   body.remote .sv-lead { font-size: 22px; }
   body.remote .sv-card { padding: 13px 14px 12px; border-radius: 18px; }
@@ -253,7 +254,7 @@
   body.remote button.sv-opt { padding: 10px 12px; border-radius: 13px; font-size: 14.5px; }
   body.remote .sv-reply input { min-height: 40px; padding: 8px 14px; font-size: 16px; }
   body.remote button.sv-send { width: 40px; height: 40px; font-size: 18px; }
-  body.remote button.sv-more, body.remote .sv-say, body.remote .sv-later, body.remote .sv-done { font-size: 14px; }
+  body.remote button.sv-more, body.remote .sv-later, body.remote .sv-done { font-size: 14px; }
   body.remote .sv-talk { bottom: calc(-16px - var(--r-pad-inset, 0px)); margin: auto 0 calc(-16px - var(--r-pad-inset, 0px)); padding: 8px 12px calc(26px + var(--r-pad-inset, 0px)); }
   body.remote .sv-talk-to { font-size: 12px; }
   body.remote .sv-talk-row input { min-height: 44px; padding: 10px 16px; font-size: 16px; }
@@ -283,6 +284,7 @@
   .r-list { padding: 0 6px; }
   .r-list .section-label { padding: 16px 10px 6px; }
   body.remote .session-item { padding: 11px 10px; border-radius: 10px; }
+  body.remote .session-item.crew { padding-left: 22px; }
   body.remote .session-name { font-size: 15px; }
   body.remote .session-sub { font-size: 12px; }
   body.remote input, body.remote textarea, body.remote select { font-size: 16px !important; }
