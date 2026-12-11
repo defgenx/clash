@@ -466,10 +466,7 @@ body.ws-dragging, body.ws-dragging * { cursor: grabbing !important; user-select:
   position: relative;
 }
 .session-item:hover { background: var(--bg-hover); }
-.session-item.selected {
-  background: var(--grad-select);
-  border-left-color: var(--accent);
-}
+.session-item.selected { background: linear-gradient(90deg, color-mix(in srgb, var(--accent) 24%, transparent), transparent 90%); }
 
 .status-ring {
   width: 9px;
@@ -578,8 +575,8 @@ body.ws-dragging, body.ws-dragging * { cursor: grabbing !important; user-select:
 .crew.move-you { background: linear-gradient(90deg, color-mix(in srgb, var(--accent) 8%, transparent), transparent 75%); }
 .crew.move-you.needs { background: linear-gradient(90deg, color-mix(in srgb, var(--accent) 15%, transparent), transparent 85%); }
 .crew.move-you:hover { background: color-mix(in srgb, var(--accent) 12%, var(--bg-hover)); }
-/* Selected, a row on your move keeps its look: a deeper tint, no grey card and no second edge. */
-.crew.move-you.selected { border-left-color: transparent; background: linear-gradient(90deg, color-mix(in srgb, var(--accent) 24%, transparent), transparent 90%); }
+/* Selected is one accent tint on every move and theme, never --grad-select's card. */
+.crew.selected, .crew.move-you.selected { background: linear-gradient(90deg, color-mix(in srgb, var(--accent) 24%, transparent), transparent 90%); }
 .row-mark { position: absolute; left: 5px; top: 50%; width: 6px; height: 6px; margin-top: -3px; border-radius: 50%; background: var(--c); opacity: 0.45; }
 .move-you > .row-mark { top: 8px; bottom: 8px; width: 3px; height: auto; margin-top: 0; border-radius: 3px; background: var(--accent); opacity: var(--heat, 0.3); box-shadow: 0 0 calc(var(--heat, 0.3) * 12px) var(--accent); }
 .move-them > .row-mark { width: 7px; height: 7px; margin-top: -3.5px; opacity: 1; box-shadow: 0 0 8px var(--c); }

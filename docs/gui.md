@@ -204,8 +204,9 @@ elsewhere is described in [sessions.md](sessions.md).
   prompt, which waits for a call, not for you. A dashed line marks where your
   move ends. Above the list, the **balance** counts your move (sessions and
   workflow items) against theirs, with how long the oldest has waited. Each
-  tab gets a coloured dot. The open session's row keeps its move's look — on
-  your move only its tint deepens. A row reads:
+  tab gets a coloured dot. The open session's row, whatever its move, is
+  tinted with the accent fading to the right, with no grey card and no second
+  edge. A row reads:
   - a **mark** on its left edge — on your move a bar that glows brighter the
     longer it waits (full after 15 minutes, `heatOf`), on theirs a dot that
     breathes while working and pulses while thinking, at rest a dim dot;
@@ -1513,7 +1514,7 @@ one.
 
 In a **gradient theme** the sidebars, the Inspector and Files panels, the
 workspace rail and the tab bar fade between two chrome colours, and every
-filled accent (primary buttons, the selected row, the active tab's underline,
+filled accent (primary buttons, the active tab's underline,
 chips) fades between two accent colours: Aubergine purple to plum with yellow
 to orange, Dusk indigo to wine with coral to pink, Aurora teal to indigo with
 green to cyan, Nebula navy to magenta with sky to violet, Sunset burgundy to
