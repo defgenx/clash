@@ -312,8 +312,14 @@ pub struct Session {
     /// Its agent is surely at its prompt: the daemon sees its input box, or
     /// its status hook reported the turn over after the transcript's last
     /// write (`session_list::mark_at_prompt`). One such sample is enough to
-    /// type into it (`prompt_queue::is_ready`). Never on disk.
-    #[serde(skip)]
+    /// type into it (`prompt_queue::is_ready`), and the Conversation view
+    /// stops calling its last turn working (`turnLive`). Sent to the
+    /// frontends, never read from disk.
+    #[serde(
+        default,
+        skip_deserializing,
+        skip_serializing_if = "std::ops::Not::not"
+    )]
     pub at_prompt: bool,
     /// The provider usage limit its last turn stopped on, while nothing has
     /// answered since (`application::usage_limit::latest`). Computed from

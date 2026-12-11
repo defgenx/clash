@@ -550,6 +550,14 @@ until pointed at; `syncFaceButton` in `gui/dist/app/conversation.js`). The new-s
   (`get_session_turns` takes the stamp the tab holds), so a quiet session
   costs no repaint, and only the cards that changed are rebuilt. Closing
   the tab stops it.
+- **When a turn is over.** A turn ends with the agent's last reply, an
+  interruption, or one of the lines Claude Code writes only once a turn is
+  over (`turn_duration`, the `away_summary` recap, an automatic continue that
+  gave up). A turn the transcript still leaves open stops reading as working
+  once the session sits at its prompt — clash saw the agent's input box with
+  no turn running (`Session.at_prompt`) — and the turn wrote nothing for 15 s
+  (`turnLive`): what the terminal shows wins over a transcript that never said
+  the turn ended (a prompt nothing answered, a notification the agent let pass).
 - **Subagents.** The calls that started subagents stand in a block of their
   own in the turn, never folded: one row per subagent with how it stands
   (starting, working, finished, failed, stopped), its description, type and

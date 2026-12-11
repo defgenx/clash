@@ -351,6 +351,21 @@ test("a turn is mid-way only while it wrote lately", () => {
   assert.equal(c.midTurn(null, NOW), false);
 });
 
+test("a turn the transcript leaves open is over once the agent sits at its prompt", () => {
+  const open = (quiet) => ({ end: "working", startedAt: NOW - 90000, endedAt: NOW - quiet });
+  const running = { is_running: true, status: "Waiting" };
+  const atPrompt = { ...running, at_prompt: true };
+  assert.equal(c.turnLive(running, open(600000), NOW), true, "no sighting of its prompt: the transcript decides");
+  assert.equal(c.turnLive(atPrompt, open(c.AT_PROMPT_SETTLE_MS), NOW), false, "at its prompt and quiet: not working");
+  assert.equal(c.turnLive(atPrompt, open(2000), NOW), true, "a prompt just sent may predate the sighting");
+  assert.equal(c.turnLive(atPrompt, null, NOW), false);
+  assert.equal(c.turnLive({ is_running: false }, open(0), NOW), false);
+  assert.equal(c.turnLive(null, open(0), NOW), false);
+  const strip = c.stripView({ session: atPrompt, last: open(20000), now: NOW });
+  assert.equal(strip.tone, "waiting", "the strip agrees: waiting for you, not working");
+  assert.equal(c.stripView({ session: atPrompt, last: open(5000), now: NOW }).tone, "working");
+});
+
 test("a running figure moves every second", () => {
   assert.equal(c.elapsed(0), "0 s");
   assert.equal(c.elapsed(42500), "42 s");

@@ -41,6 +41,10 @@
   const PENDING_COMMAND_MS = 8000;
   /// A turn under way whose last line is older than this is not trusted.
   const MID_TURN_MS = 60000;
+  /// The agent at its prompt (`Session.at_prompt`) outweighs a turn its
+  /// transcript still shows under way once that turn wrote nothing for this
+  /// long: the sighting may predate a prompt just sent.
+  const AT_PROMPT_SETTLE_MS = 15000;
   const HISTORY_MAX = 100;
   const PALETTE_MAX = 40;
   const MENTION_LIMIT = 8;
@@ -767,6 +771,17 @@
     return now - (last.endedAt || last.startedAt || 0) < MID_TURN_MS;
   }
 
+  /// Whether `last`, the newest turn, may still be at work: its session runs,
+  /// and is not at its prompt with that turn quiet. A turn can end with no
+  /// word of it in the transcript (a prompt nothing answered), and the
+  /// terminal is then the truth: Claude Code's input box with no turn running.
+  function turnLive(session, last, now = Date.now()) {
+    if (!session || !session.is_running) return false;
+    if (!session.at_prompt) return true;
+    const wrote = last ? last.endedAt || last.startedAt || 0 : 0;
+    return now - wrote < AT_PROMPT_SETTLE_MS;
+  }
+
   /// Whether the newest turn stands on a question the agent asked you and
   /// nothing has followed: its dialog should be on screen.
   function awaitsAnswer(last) {
@@ -793,7 +808,7 @@
     if (!session) return { ...base, tone: "gone", text: "Session ended" };
     if (!session.is_running) return { ...base, tone: session.status === "Errored" ? "error" : "asleep", text: session.status === "Errored" ? "Stopped with an error" : "Asleep: sending resumes it" };
     if (session.status === "Prompting" || (mode && mode.state === "question")) return { ...base, tone: "question", text: "Needs your answer" };
-    if (isWorkingStatus(session) || midTurn(last, now)) {
+    if (isWorkingStatus(session) || (midTurn(last, now) && turnLive(session, last, now))) {
       const since = last && (last.end || "working") === "working" && last.startedAt ? now - last.startedAt : 0;
       return { ...base, tone: "working", text: since > 0 ? `Working · ${elapsed(since)}` : "Working" };
     }
@@ -992,6 +1007,8 @@
     stripView,
     liveLine,
     midTurn,
+    turnLive,
+    AT_PROMPT_SETTLE_MS,
     elapsed,
     pollDue,
   };

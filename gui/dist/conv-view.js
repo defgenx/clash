@@ -231,7 +231,7 @@
       if (pollDue(ctl.lastRead, now, convBusy(ctl, sess))) convLoad(ctl, false);
       // A session that stopped mid-turn writes nothing: its last card must
       // stop saying "Working" all the same.
-      if (ctl.data && ctl.views && ctl.src.live() !== ctl.paintedLive) convPaint(ctl);
+      if (ctl.data && ctl.views && convLive(ctl) !== ctl.paintedLive) convPaint(ctl);
       else if (ctl.views && now - (ctl.whenAt || 0) >= WHEN_TICK_MS) {
         ctl.whenAt = now;
         ctl.views.forEach((v, i) => {
@@ -274,7 +274,17 @@
         const turns = ctl.data ? ctl.data.turns : [];
         return isWorkingStatus(sess) || ctl.mem.pending.length > 0 || midTurn(turns[turns.length - 1], Date.now()) || convCrewWorking(ctl) > 0;
       }
-      return (!!ctl.data && ctl.src.live() && convStats(ctl.data, true).working) || convCrewWorking(ctl) > 0;
+      return (!!ctl.data && convLive(ctl) && convStats(ctl.data, true).working) || convCrewWorking(ctl) > 0;
+    }
+
+    /// Whether the newest turn may still be at work (`turnLive`): a session's
+    /// view asks its row, a subagent's or a keeper's has only `live`.
+    function convLive(ctl) {
+      if (!ctl.src.live()) return false;
+      const sess = !ctl.src.agentId && ctl.src.session ? ctl.src.session() : null;
+      if (!sess) return true;
+      const turns = ctl.data ? ctl.data.turns : [];
+      return turnLive(sess, turns[turns.length - 1], Date.now());
     }
 
     /// How many of the session's subagents are at work, from their last read cards.
@@ -324,7 +334,7 @@
     /// card again when one is due, true when that changed what the thread shows.
     async function convCardsMoved(ctl) {
       if (ctl.src.agentId || !ctl.data) return false;
-      if (!cardsDue(ctl.data.turns, subagentList(ctl.rawCards || []), ctl.src.live())) return false;
+      if (!cardsDue(ctl.data.turns, subagentList(ctl.rawCards || []), convLive(ctl))) return false;
       return convReadCards(ctl, true);
     }
 
@@ -407,7 +417,7 @@
 
     function convPaintStats(ctl) {
       convHeadSync(ctl);
-      const live = ctl.src.live();
+      const live = convLive(ctl);
       const st = convStats(ctl.data, live);
       // Its subagents work on after its own turn ends: the badge says so.
       const crew = st.working ? 0 : convCrewWorking(ctl);
@@ -428,7 +438,7 @@
     /// reader where they were — at the bottom when following.
     function convPaint(ctl) {
       const data = ctl.data;
-      const live = ctl.src.live();
+      const live = convLive(ctl);
       ctl.paintedLive = live;
       ctl.whenAt = Date.now();
       const st = convPaintStats(ctl);

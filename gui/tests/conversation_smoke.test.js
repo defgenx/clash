@@ -24,6 +24,7 @@ const FUNCTIONS = [
   "convReadCards",
   "convCardsMoved",
   "convCrewWorking",
+  "convLive",
   "convAgentsEl",
   "convSyncFollow",
   "convShowTools",
@@ -376,6 +377,28 @@ test("a subagent at work shows in the thread after its turn ended, and its card 
   timers[0].fn();
   await settle();
   assert.equal(reads(), first + 1, "a finished subagent is not read again");
+});
+
+test("a turn left open in the transcript stops saying Working once the agent sits at its prompt", async () => {
+  const open = { ...TURNS, turns: [{ ...TURNS.turns[1], startedAt: Date.now() - 600000, endedAt: Date.now() - 600000 }], total: 1, stamp: "open" };
+  const { sb, session, timers } = sandboxFor({
+    replies: { get_session_turns: (args) => (args.stamp === "open" ? { caps: REPORTED.claude } : { ...open, caps: REPORTED.claude }) },
+  });
+  sb.openConversationTab(session);
+  await settle();
+  await settle();
+  const root = sb.state.open.get("s1").el;
+  root.isConnected = true;
+  const cls = (name) => descendants(root).filter((e) => String(e.className || "").split(" ").includes(name));
+  assert.ok(cards(root)[0].className.includes("working"), "seen by the transcript alone, it works");
+  assert.ok(!cls("conv-live")[0].className.includes("hidden"));
+  session.at_prompt = true;
+  timers[0].fn();
+  await settle();
+  assert.ok(cards(root)[0].className.includes("stopped"), "the agent at its prompt: the turn is over");
+  assert.ok(cls("conv-live")[0].className.includes("hidden"), "the head no longer says Working");
+  const line = descendants(root).find((e) => (e.children || []).some((k) => String(k.className || "") === "conv-live-text"));
+  assert.ok(line && line.className.includes("hidden"), "nor the line under the turn");
 });
 
 test("a poll with nothing new repaints nothing, and closing the tab stops it", async () => {

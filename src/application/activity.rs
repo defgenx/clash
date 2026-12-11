@@ -148,6 +148,14 @@ fn parse<'a>(
             }
             continue;
         }
+        if kind == "system" && (own || !sidechain) {
+            if let (Some(end), Some(r)) = (system_end(&v), runs.last_mut()) {
+                if r.end == RunEnd::Working {
+                    r.end = end(r);
+                }
+            }
+            continue;
+        }
         let Some(msg) = v.get("message") else {
             continue;
         };
@@ -1329,6 +1337,29 @@ fn notification_prompt(text: &str) -> String {
     }
 }
 
+/// A system line Claude Code writes only once its turn is over, and how it
+/// ends a run the transcript still shows at work: `turn_duration` closes
+/// every turn; an `away_summary` recap is written only at its prompt; and an
+/// automatic continue that gave up leaves the turn where it stood. A turn
+/// that ends with no stop reason (a prompt nothing answered, a notification
+/// the agent let pass) would otherwise read as working for ever.
+fn system_end(v: &Value) -> Option<fn(&Run) -> RunEnd> {
+    let content = v.get("content").and_then(Value::as_str).unwrap_or("");
+    match v.get("subtype").and_then(Value::as_str)? {
+        "turn_duration" | "away_summary" => Some(|r: &Run| {
+            if r.answer.is_empty() && !r.steps.iter().any(|s| s.kind == "say") {
+                RunEnd::Stopped
+            } else {
+                RunEnd::Finished
+            }
+        }),
+        "informational" if content.starts_with("Automatic continue stopped") => {
+            Some(|_: &Run| RunEnd::Stopped)
+        }
+        _ => None,
+    }
+}
+
 /// An interruption marker ends the run it interrupts.
 fn interruption(text: &str) -> Option<RunEnd> {
     text.trim_start()
@@ -1986,6 +2017,84 @@ mod tests {
             run_status(r, false),
             "stopped",
             "a working run whose session is gone stopped"
+        );
+    }
+
+    #[test]
+    fn a_turn_with_no_stop_reason_ends_on_claude_codes_idle_markers() {
+        let system = |at: &str, subtype: &str, content: &str| {
+            serde_json::json!({"type":"system","subtype":subtype,"timestamp":at,"content":content})
+                .to_string()
+        };
+        let sidechain = serde_json::json!({"type":"system","subtype":"turn_duration","isSidechain":true,"timestamp":"2026-12-04T10:00:01Z"}).to_string();
+        let ends = |lines: Vec<String>| {
+            parse_transcript(lines.iter().map(String::as_str), &roots(), false)
+                .iter()
+                .map(|r| r.end)
+                .collect::<Vec<_>>()
+        };
+        // A prompt nothing answered, then the recap of an idle session.
+        assert_eq!(
+            ends(vec![
+                user("2026-12-04T10:00:00Z", "cd"),
+                system(
+                    "2026-12-04T10:03:00Z",
+                    "away_summary",
+                    "I put together your daily."
+                ),
+            ]),
+            [RunEnd::Stopped]
+        );
+        // A turn whose last reply carried no stop reason, closed by its duration.
+        let open_say = serde_json::json!({"type":"assistant","timestamp":"2026-12-04T10:00:02Z","message":{"role":"assistant","content":[{"type":"text","text":"Done."}]}}).to_string();
+        assert_eq!(
+            ends(vec![
+                user("2026-12-04T10:00:00Z", "go"),
+                open_say,
+                system("2026-12-04T10:00:03Z", "turn_duration", ""),
+            ]),
+            [RunEnd::Finished]
+        );
+        // An automatic continue that gave up leaves its turn where it stood.
+        assert_eq!(
+            ends(vec![
+                user("2026-12-04T10:00:00Z", "go"),
+                tool(
+                    "2026-12-04T10:00:01Z",
+                    "a",
+                    "Bash",
+                    serde_json::json!({"command":"ls"})
+                ),
+                system(
+                    "2026-12-04T10:00:02Z",
+                    "informational",
+                    "Usage limit reached · set to continue automatically at 4:10pm"
+                ),
+            ]),
+            [RunEnd::Working],
+            "a continue still scheduled is no end"
+        );
+        assert_eq!(
+            ends(vec![
+                user("2026-12-04T10:00:00Z", "go"),
+                tool("2026-12-04T10:00:01Z", "a", "Bash", serde_json::json!({"command":"ls"})),
+                system("2026-12-04T10:20:00Z", "informational", "Automatic continue stopped · your login changed or ended · send a prompt to continue"),
+            ]),
+            [RunEnd::Stopped]
+        );
+        // A finished or interrupted turn keeps how it ended; a subagent's line is not its parent's.
+        assert_eq!(
+            ends(vec![
+                user("2026-12-04T10:00:00Z", "first"),
+                say("2026-12-04T10:00:01Z", "one", "end_turn"),
+                system("2026-12-04T10:00:02Z", "turn_duration", ""),
+                user("2026-12-04T10:00:03Z", "second"),
+                user("2026-12-04T10:00:04Z", "[Request interrupted by user]"),
+                system("2026-12-04T10:00:05Z", "away_summary", ""),
+                user("2026-12-04T10:00:06Z", "third"),
+                sidechain,
+            ]),
+            [RunEnd::Finished, RunEnd::Stopped, RunEnd::Working]
         );
     }
 
