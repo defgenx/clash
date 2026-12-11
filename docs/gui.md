@@ -204,7 +204,8 @@ elsewhere is described in [sessions.md](sessions.md).
   prompt, which waits for a call, not for you. A dashed line marks where your
   move ends. Above the list, the **balance** counts your move (sessions and
   workflow items) against theirs, with how long the oldest has waited. Each
-  tab gets a coloured dot. A row reads:
+  tab gets a coloured dot. The open session's row keeps its move's look — on
+  your move only its tint deepens. A row reads:
   - a **mark** on its left edge — on your move a bar that glows brighter the
     longer it waits (full after 15 minutes, `heatOf`), on theirs a dot that
     breathes while working and pulses while thinking, at rest a dim dot;

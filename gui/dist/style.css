@@ -578,7 +578,8 @@ body.ws-dragging, body.ws-dragging * { cursor: grabbing !important; user-select:
 .crew.move-you { background: linear-gradient(90deg, color-mix(in srgb, var(--accent) 8%, transparent), transparent 75%); }
 .crew.move-you.needs { background: linear-gradient(90deg, color-mix(in srgb, var(--accent) 15%, transparent), transparent 85%); }
 .crew.move-you:hover { background: color-mix(in srgb, var(--accent) 12%, var(--bg-hover)); }
-.crew.move-you.selected, .crew.move-you.needs.selected { background: var(--grad-select); }
+/* Selected, a row on your move keeps its look: a deeper tint, no grey card and no second edge. */
+.crew.move-you.selected { border-left-color: transparent; background: linear-gradient(90deg, color-mix(in srgb, var(--accent) 24%, transparent), transparent 90%); }
 .row-mark { position: absolute; left: 5px; top: 50%; width: 6px; height: 6px; margin-top: -3px; border-radius: 50%; background: var(--c); opacity: 0.45; }
 .move-you > .row-mark { top: 8px; bottom: 8px; width: 3px; height: auto; margin-top: 0; border-radius: 3px; background: var(--accent); opacity: var(--heat, 0.3); box-shadow: 0 0 calc(var(--heat, 0.3) * 12px) var(--accent); }
 .move-them > .row-mark { width: 7px; height: 7px; margin-top: -3.5px; opacity: 1; box-shadow: 0 0 8px var(--c); }
@@ -3935,7 +3936,8 @@ button.sv-name:hover, button.sv-name:active { color: var(--accent); }
   overflow: hidden;
   text-overflow: ellipsis;
 }
-.inbox-title .unread-dot { display: inline-block; vertical-align: middle; }
+.inbox-title .unread-dot, .session-name > .unread-dot { display: inline-block; vertical-align: middle; }
+.session-name > .unread-dot { margin: -2px 0 0 6px; }
 .inbox-sub { display: flex; align-items: baseline; gap: 8px; min-width: 0; }
 .inbox-sub .dim { font-size: 11px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .inbox-why { font-size: 11.5px; color: var(--fg); opacity: 0.85; }
@@ -6518,6 +6520,8 @@ a.wf-wave-ticket.wf-chip:hover { --chip: var(--accent); }
 .wf-flow-col .wf-wave .wf-wave-wait,
 .wf-flow-col .wf-wave .wf-wave-blockers,
 .wf-flow-col .wf-wave .wf-wave-actions-row { margin-left: 0; padding-left: 0; }
+/* The blockers are a box: they lose the indent, never their own padding. */
+.wf-flow-col .wf-wave .wf-wave-blockers { padding: 9px 12px 10px; gap: 4px; }
 .wf-flow-col .wf-wave .wf-tl-head .wf-tl-date { margin-left: 0; }
 .wf-flow-col .wf-wave .wf-wave-details { margin-left: auto; }
 /* List mode: a step's parallel waves share the row when there is room. */

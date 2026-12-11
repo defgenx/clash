@@ -376,7 +376,7 @@ function sessionItem(s) {
   meta.append(name, say, sub);
 
   if (state.unread.has(s.id)) {
-    const dot = document.createElement("div");
+    const dot = document.createElement("span");
     dot.className = "unread-dot";
     dot.title = "Needs attention";
     meta.querySelector(".session-name").appendChild(dot);
