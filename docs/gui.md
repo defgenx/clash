@@ -545,12 +545,24 @@ until pointed at; `syncFaceButton` in `gui/dist/app/conversation.js`). The new-s
 - **Paging.** The newest 30 turns come first, and *Show earlier turns* adds 30
   more each time. A transcript past 8 MB is read from its end, and a line
   above the first turn says the older turns are not read.
-- **Live.** An open tab reads the transcript again every second while its
-  session works or a prompt you sent is not in it yet, and every 2.5 s
-  otherwise, while it is on screen. The backend answers nothing when the file has not changed
-  (`get_session_turns` takes the stamp the tab holds), so a quiet session
-  costs no repaint, and only the cards that changed are rebuilt. Closing
-  the tab stops it.
+- **Live.** While it is on screen, an open tab keeps one read open that the
+  backend answers the moment the transcript changes: `get_session_turns`
+  takes the stamp the tab holds and `waitMs` (`TURNS_HOLD_MS`, 2.5 s; 5 s at
+  most, `MAX_TURNS_WAIT_MS`), and `wait_for_turns` looks at the file's size
+  and time every 50 ms, asking every half second which file is the
+  conversation's (a `/clear` moves it). A line therefore shows within tens of
+  milliseconds of the agent writing it, as fast as the terminal, and the read
+  is made again at once (`convHold`, `holdAgain`); a quick answer with nothing
+  new (an error, a backend that does not wait) falls back to the tick's pace,
+  every second while its session works or a prompt you sent is not in it yet
+  and every 2.5 s otherwise. A read that finds the stamp current answers the
+  caps alone, so a quiet session costs no repaint, and only the cards that
+  changed are rebuilt. A fresh or a wider read (*Show earlier turns*) never
+  waits behind a held one, and a held read's answer older than what is
+  painted is dropped. A turn that starts or ends asks for the session list
+  at once (`turnMoved`), so the composer's state follows the transcript, not
+  the next refresh. A conversation with no file (Hermes) is held a second at
+  most. Closing the tab stops it.
 - **When a turn is over.** A turn ends with the agent's last reply, an
   interruption, or one of the lines Claude Code writes only once a turn is
   over (`turn_duration`, the `away_summary` recap, an automatic continue that
@@ -566,7 +578,7 @@ until pointed at; `syncFaceButton` in `gui/dist/app/conversation.js`). The new-s
   its subagent by the call's id, which the subagent's `.meta.json` records as
   `toolUseId`, and a click opens it. While one works the cards are read again
   every 3 s (`CARDS_EVERY_MS`) even though the session's own transcript stands
-  still, and the conversation polls at its fast pace, so a subagent that
+  still (the held read then lasts half that), so a subagent that
   works on after its turn ended still shows: the head then says *A subagent
   is working*. The Subagents tab
   lists them, working first and then newest, with their type, model, task,
@@ -843,9 +855,9 @@ inside the text cannot end the paste.
   write fails.
 - **Sending feels instant.** The message leaves the field and shows as
   *Sending…* the moment you press Enter, and comes back to the field if the
-  send is refused; for 20 s after a send the transcript is read every 300 ms
-  (`convHotPoll`, `HOT_POLL_MS`), not at the tick's pace, so the prompt and
-  the answer show as soon as the agent writes them.
+  send is refused; a held read goes out with the send (`convHold`, see
+  *Live*), so the prompt and the answer show as soon as the agent writes
+  them.
 - **`conversation_screen(sessionId)`** reads the numbered question on the
   screen (`screen_prompt`) once, with the screen's fingerprint and the agent's
   `mode` as its screen names it (`AgentConsole::mode_on_screen`: Claude Code's

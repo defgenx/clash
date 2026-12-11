@@ -752,9 +752,16 @@ fn gui_source(app: AppHandle) -> Source {
                 let project = crate::displayed_session(&app.state::<GuiState>(), &id)
                     .map(|(s, _)| s.project)
                     .unwrap_or_default();
-                let turns =
-                    crate::session_turns(app, project, id, query.agent, query.count, query.stamp)
-                        .await?;
+                let turns = crate::session_turns(
+                    app,
+                    project,
+                    id,
+                    query.agent,
+                    query.count,
+                    query.stamp,
+                    query.wait_ms,
+                )
+                .await?;
                 serde_json::to_value(turns).map_err(|e| e.to_string())
             })
         }),

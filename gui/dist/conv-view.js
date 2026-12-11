@@ -29,9 +29,9 @@
 
     /// One conversation in `box`: a header (figures, search, steps, follow), an
     /// outline of its turns, the turns and, for a session (`src.composer`), the
-    /// composer docked under them. Reads again every second while its session
-    /// works or a prompt awaits, every POLL_IDLE_MS otherwise, while its tab is
-    /// open and on screen, and repaints only the turns that changed.
+    /// composer docked under them. While its tab is open and on screen it holds
+    /// a read the backend answers when the transcript changes (`convHold`), and
+    /// repaints only the turns that changed.
     function mountConversation(box, src) {
       const ctl = {
         // `src.tools`: "shown" (the default) or "hidden" until the rail's 🔍,
@@ -53,6 +53,10 @@
         stopped: false,
         timer: null,
         lastRead: 0,
+        box,
+        held: false,
+        reads: 0,
+        painted: 0,
         seen: null,
         tailSeen: new Set(),
         tone: "",
@@ -191,7 +195,6 @@
       ctl.stop = () => {
         ctl.stopped = true;
         clearInterval(ctl.timer);
-        clearTimeout(ctl.hotTimer);
         if (ctl.sizes) ctl.sizes.disconnect();
       };
       ctl.reload = (fresh) => convLoad(ctl, fresh);
@@ -228,7 +231,10 @@
       const now = Date.now();
       convTitleSync(ctl);
       const sess = ctl.src.session ? ctl.src.session() : null;
-      if (pollDue(ctl.lastRead, now, convBusy(ctl, sess))) convLoad(ctl, false);
+      if (!ctl.held && pollDue(ctl.lastRead, now, convBusy(ctl, sess))) {
+        if (ctl.data) convHold(ctl);
+        else convLoad(ctl, false);
+      }
       // A session that stopped mid-turn writes nothing: its last card must
       // stop saying "Working" all the same.
       if (ctl.data && ctl.views && convLive(ctl) !== ctl.paintedLive) convPaint(ctl);
@@ -338,18 +344,51 @@
       return convReadCards(ctl, true);
     }
 
-    /// One read of the turns, painted.
-    async function convRead(ctl, fresh) {
-      ctl.lastRead = Date.now();
+    /// Whether the view is open and on screen.
+    function convShown(ctl) {
+      return !ctl.stopped && ctl.box.isConnected && !document.hidden && (!ctl.src.tabKey || tabOpen(ctl.src.tabKey));
+    }
+
+    /// One read the backend holds until the transcript changes, TURNS_HOLD_MS
+    /// at most, so a line shows as soon as the agent writes it. Made again at
+    /// once while the view shows (`holdAgain`), else at the tick's pace. It
+    /// takes no turn in `convLoad`: a wider or a fresh read never waits for it.
+    async function convHold(ctl) {
+      if (ctl.held || !ctl.data || !convShown(ctl)) return;
+      ctl.held = true;
+      const sent = ctl.data.stamp;
+      // A working subagent writes elsewhere: its card is due every CARDS_EVERY_MS.
+      const hold = convCrewWorking(ctl) > 0 ? Math.min(TURNS_HOLD_MS, CARDS_EVERY_MS / 2) : TURNS_HOLD_MS;
+      const at = Date.now();
+      let reply = null;
+      try {
+        reply = await convRead(ctl, false, hold);
+      } finally {
+        ctl.held = false;
+        ctl.lastRead = Date.now();
+      }
+      if (convShown(ctl) && holdAgain(sent, reply, Date.now() - at, hold)) convHold(ctl);
+    }
+
+    /// One read of the turns, painted; `hold` asks the backend to wait that
+    /// long for a change. Answers the reply (null when it failed).
+    async function convRead(ctl, fresh, hold = 0) {
+      const seq = ++ctl.reads;
+      const count = ctl.count;
+      if (!hold) ctl.lastRead = Date.now();
       try {
         const t = await invoke("get_session_turns", {
           project: ctl.src.project,
           sessionId: ctl.src.sessionId,
           agentId: ctl.src.agentId,
-          count: ctl.count,
+          count,
           stamp: fresh || !ctl.data ? null : ctl.data.stamp,
+          waitMs: hold || null,
         });
-        if (ctl.stopped) return;
+        if (ctl.stopped) return t;
+        // A held read can come back after a newer or a wider one was painted.
+        if (t && Array.isArray(t.turns) && (seq < ctl.painted || count !== ctl.count)) return t;
+        if (t && Array.isArray(t.turns)) ctl.painted = seq;
         if (t) {
           // The caps ride every reply, a current stamp's too (without `turns`):
           // `blocked` is session state that moves with no transcript write.
@@ -357,8 +396,11 @@
           const capsChanged = !!reported && JSON.stringify(reported) !== JSON.stringify(ctl.reportedCaps || null);
           if (reported) ctl.reportedCaps = reported;
           if (Array.isArray(t.turns)) {
+            const had = ctl.data ? ctl.data.turns : null;
             // A model or effort switch from its chip is no message of yours.
             ctl.data = ctl.mem && ctl.mem.silent ? { ...t, turns: withoutSilent(t.turns, ctl.mem.silent) } : t;
+            // The composer's state is the session's: ask for it now, not at the next refresh.
+            if (ctl.src.composer && had && turnMoved(had, ctl.data.turns)) refreshSessions();
             if (!ctl.src.agentId && t.turns.some((r) => (r.steps || []).some(isAgentStep))) await convReadCards(ctl, false);
             convPaint(ctl);
           } else if (ctl.data) {
@@ -373,10 +415,12 @@
           if (await convCardsMoved(ctl)) convPaint(ctl);
           else convPaintStats(ctl);
         }
+        return t;
       } catch (e) {
         if (!ctl.data) {
           ctl.turns.replaceChildren(keeperEl("p", "hint conv-empty", `Could not read it: ${e}`));
         }
+        return null;
       }
     }
 
@@ -1303,7 +1347,7 @@
         convSyncFollow(ctl);
         convTailPaint(ctl);
         convLoad(ctl, true);
-        convHotPoll(ctl);
+        convHold(ctl);
         refreshSessions();
       } catch (e) {
         // Not sent: the bubble goes and the words come back to the field.
@@ -1323,22 +1367,6 @@
         convGrow(ctl);
         convComposerSync(ctl);
       }
-    }
-
-    /// Just after a send, the transcript is read every HOT_POLL_MS for
-    /// HOT_POLL_FOR_MS, not at the tick's pace: the prompt and the first of
-    /// the answer show as soon as the agent writes them. A read whose stamp
-    /// is current costs nothing.
-    function convHotPoll(ctl) {
-      // Counted, not timed: a clock that stands still never ends it.
-      let left = Math.ceil(HOT_POLL_FOR_MS / HOT_POLL_MS);
-      clearTimeout(ctl.hotTimer);
-      const step = () => {
-        if (ctl.stopped || left-- <= 0) return;
-        if (!document.hidden) convLoad(ctl, false);
-        ctl.hotTimer = setTimeout(step, HOT_POLL_MS);
-      };
-      ctl.hotTimer = setTimeout(step, HOT_POLL_MS);
     }
 
     /// What the session's agent can do (`agentCaps` in composer.js, from the caps

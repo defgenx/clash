@@ -21,9 +21,9 @@
   /// awaits its turn, and this often otherwise.
   const POLL_FAST_MS = 1000;
   const POLL_IDLE_MS = 2500;
-  /// Just after a send: this often, for this long (`convHotPoll`).
-  const HOT_POLL_MS = 300;
-  const HOT_POLL_FOR_MS = 20000;
+  /// How long the backend holds a read for the transcript to change
+  /// (`convHold`): a line shows the moment the agent writes it.
+  const TURNS_HOLD_MS = 2500;
   /// How long the screen's old question is ignored after it was answered.
   const ANSWER_SETTLE_MS = 3000;
   // A command's panel is read often while it draws, then slowly, and not for ever.
@@ -832,6 +832,24 @@
     return !last || now - last >= (busy ? POLL_FAST_MS : POLL_IDLE_MS);
   }
 
+  /// Whether the newest turn started or ended between two reads of the
+  /// turns: the session's status moves with it, sooner than its next refresh.
+  function turnMoved(before, after) {
+    const a = before && before.length ? before[before.length - 1] : null;
+    const b = after && after.length ? after[after.length - 1] : null;
+    if (!a || !b) return !!a !== !!b;
+    return a.startedAt !== b.startedAt || (a.end || "working") !== (b.end || "working");
+  }
+
+  /// Whether a read held up to `hold` ms is made again at once: the
+  /// transcript moved (a new stamp came back) or the backend held it most of
+  /// the wait. A quick answer with nothing new (a backend that does not hold,
+  /// an error) waits for the tick's pace instead.
+  function holdAgain(sent, reply, took, hold) {
+    if (reply && Array.isArray(reply.turns) && reply.stamp !== sent) return true;
+    return !!reply && took >= hold / 2;
+  }
+
   // ── The composer's look: one button, a tone, a welcome ─────────
 
   /// The tones the composer's card takes, from the strip's: the focus ring
@@ -927,8 +945,7 @@
     DIALOG_SETTLE_MS,
     WHEN_TICK_MS,
     POLL_FAST_MS,
-    HOT_POLL_MS,
-    HOT_POLL_FOR_MS,
+    TURNS_HOLD_MS,
     POLL_IDLE_MS,
     ANSWER_SETTLE_MS,
     PENDING_LATE_MS,
@@ -1011,6 +1028,8 @@
     AT_PROMPT_SETTLE_MS,
     elapsed,
     pollDue,
+    holdAgain,
+    turnMoved,
   };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   else Object.assign(window, api);

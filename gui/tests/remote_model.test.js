@@ -453,6 +453,8 @@ test("a session shows as its conversation unless the device chose the terminal",
 test("each conversation command is one of the machine's session routes", () => {
   assert.deepEqual(m.convRequest("get_session_turns", { sessionId: "s1", count: 30, stamp: null, agentId: null }), { path: "turns?count=30" });
   assert.deepEqual(m.convRequest("get_session_turns", { count: 60, stamp: "9:1", agentId: "agent a" }), { path: "turns?count=60&stamp=9%3A1&agent=agent%20a" });
+  // A held read: the desktop waits for the transcript to change before it answers.
+  assert.deepEqual(m.convRequest("get_session_turns", { count: 30, stamp: "9:1", agentId: null, waitMs: 2500 }), { path: "turns?count=30&stamp=9%3A1&wait=2500" });
   assert.deepEqual(m.convRequest("conversation_send", { sessionId: "s1", text: "hi", when: "now" }), { path: "say", body: { text: "hi", when: "now" } });
   assert.deepEqual(m.convRequest("conversation_send", { text: "hi" }).body.when, "auto");
   assert.deepEqual(m.convRequest("conversation_key", { key: "esc" }), { path: "conv-key", body: { key: "esc" } });

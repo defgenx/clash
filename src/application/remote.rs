@@ -761,6 +761,9 @@ pub const MAX_TURNS: usize = 300;
 /// Turns read when a device names no count.
 pub const DEFAULT_TURNS: usize = 30;
 
+/// The longest a turns read is held for a change of the transcript (`wait`).
+pub const MAX_TURNS_WAIT_MS: u64 = 5000;
+
 /// What `GET /api/sessions/{id}/turns` asks for.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TurnsQuery {
@@ -770,6 +773,9 @@ pub struct TurnsQuery {
     pub stamp: Option<String>,
     /// A subagent of the session, read instead of the session itself.
     pub agent: Option<String>,
+    /// With `stamp` current, how long to hold the read for the transcript to
+    /// change, in ms (0: answer at once).
+    pub wait_ms: u64,
 }
 
 /// A subagent id is joined into a file path: letters, digits, `-`, `_` and an
@@ -795,14 +801,15 @@ fn is_stamp(stamp: &str) -> bool {
             .all(|b| b.is_ascii_alphanumeric() || matches!(b, b':' | b'.' | b'-' | b'_'))
 }
 
-/// `?count=&stamp=&agent=` of a turns read. A count past [`MAX_TURNS`] is cut
-/// to it; a count that is not a number, or an agent id that cannot name a
-/// transcript, is refused.
+/// `?count=&stamp=&agent=&wait=` of a turns read. A count past [`MAX_TURNS`]
+/// or a wait past [`MAX_TURNS_WAIT_MS`] is cut to it; a count or a wait that is
+/// not a number, or an agent id that cannot name a transcript, is refused.
 pub fn turns_query(query: &str) -> Result<TurnsQuery, String> {
     let mut out = TurnsQuery {
         count: DEFAULT_TURNS,
         stamp: None,
         agent: None,
+        wait_ms: 0,
     };
     for pair in query.split('&') {
         match pair.split_once('=') {
@@ -811,6 +818,12 @@ pub fn turns_query(query: &str) -> Result<TurnsQuery, String> {
                     .parse::<usize>()
                     .map_err(|_| "count is a number of turns".to_string())?
                     .clamp(1, MAX_TURNS);
+            }
+            Some(("wait", v)) => {
+                out.wait_ms = v
+                    .parse::<u64>()
+                    .map_err(|_| "wait is a number of milliseconds".to_string())?
+                    .min(MAX_TURNS_WAIT_MS);
             }
             // The page percent-encodes the stamp's colon.
             Some(("stamp", v)) => {
@@ -1831,8 +1844,15 @@ mod tests {
                 count: DEFAULT_TURNS,
                 stamp: Some("123:456".into()),
                 agent: Some("agent-a1_b2.c".into()),
+                wait_ms: 0,
             }
         );
+        assert_eq!(turns_query("stamp=1:2&wait=2500").unwrap().wait_ms, 2500);
+        assert_eq!(
+            turns_query("wait=999999").unwrap().wait_ms,
+            MAX_TURNS_WAIT_MS
+        );
+        assert!(turns_query("wait=soon").is_err());
         assert_eq!(
             turns_query("stamp=9%3A1").unwrap().stamp.as_deref(),
             Some("9:1"),

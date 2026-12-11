@@ -2537,8 +2537,9 @@ struct SessionTurns {
 }
 
 /// The newest `count` turns of a session's conversation, or of one of its
-/// subagents (`agent_id`); only `caps` when its `stamp` is still `stamp`. A
-/// session with no transcript file (Hermes) is read from its messages.
+/// subagents (`agent_id`); only `caps` when its `stamp` is still `stamp`,
+/// after holding the read up to `wait_ms` for it to change. A session with
+/// no transcript file (Hermes) is read from its messages.
 #[tauri::command]
 async fn get_session_turns(
     app: tauri::AppHandle,
@@ -2547,8 +2548,64 @@ async fn get_session_turns(
     agent_id: Option<String>,
     count: usize,
     stamp: Option<String>,
+    wait_ms: Option<u64>,
 ) -> Result<SessionTurns, String> {
-    session_turns(app, project, session_id, agent_id, count, stamp).await
+    session_turns(
+        app,
+        project,
+        session_id,
+        agent_id,
+        count,
+        stamp,
+        wait_ms.unwrap_or(0),
+    )
+    .await
+}
+
+/// How often a held turns read looks at the transcript's stamp.
+const TURNS_WATCH_TICK_MS: u64 = 50;
+/// Every this many looks it asks again which file is the conversation's:
+/// a `/clear` moves a live session to a new one.
+const TURNS_RESOLVE_EVERY: u32 = 10;
+
+/// Hold a turns read until the transcript's stamp is no longer `stamp`, or
+/// `wait_ms` (capped) went by. A conversation with no file (Hermes) is
+/// held a second at most: its stamp is its messages, read by the caller.
+async fn wait_for_turns(
+    app: &tauri::AppHandle,
+    project: &str,
+    session_id: &str,
+    agent_id: Option<&str>,
+    stamp: &str,
+    wait_ms: u64,
+) {
+    use std::time::{Duration, Instant};
+    let wait = Duration::from_millis(wait_ms.min(clash::application::remote::MAX_TURNS_WAIT_MS));
+    let deadline = Instant::now() + wait;
+    let mut file = None;
+    for look in 0u32.. {
+        if look % TURNS_RESOLVE_EVERY == 0 {
+            let (app, project, id) = (app.clone(), project.to_string(), session_id.to_string());
+            let agent = agent_id.map(str::to_string);
+            file = blocking(move || {
+                let state = app.state::<GuiState>();
+                let candidates = project_dir_candidates(&state, &project, &id);
+                transcript_file(&state, &candidates, &id, agent.as_deref())
+            })
+            .await
+            .ok()
+            .flatten();
+        }
+        let left = deadline.saturating_duration_since(Instant::now());
+        match &file {
+            _ if left.is_zero() => return,
+            Some(f) if clash::infrastructure::activity::file_stamp(f) != stamp => return,
+            Some(_) => {
+                tokio::time::sleep(left.min(Duration::from_millis(TURNS_WATCH_TICK_MS))).await
+            }
+            None => return tokio::time::sleep(left.min(Duration::from_secs(1))).await,
+        }
+    }
 }
 
 /// What `get_session_turns` does, for the phone's route as well.
@@ -2559,10 +2616,22 @@ async fn session_turns(
     agent_id: Option<String>,
     count: usize,
     stamp: Option<String>,
+    wait_ms: u64,
 ) -> Result<SessionTurns, String> {
     use clash::application::activity::{self as rules, Roots};
     use clash::domain::ports::DataRepository;
     use clash::infrastructure::activity as io;
+    if let (Some(held), true) = (stamp.as_deref(), wait_ms > 0) {
+        wait_for_turns(
+            &app,
+            &project,
+            &session_id,
+            agent_id.as_deref(),
+            held,
+            wait_ms,
+        )
+        .await;
+    }
     let handle = app.clone();
     let id = session_id.clone();
     let agent_id_is_none = agent_id.is_none();

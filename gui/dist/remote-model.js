@@ -598,7 +598,7 @@
   /// `{ path, body }` (no body is a GET), or `{ value }` for a command a
   /// device has no route for and what it answers instead.
   const CONV_ROUTES = {
-    get_session_turns: (a) => ({ path: `turns${convQuery([["count", a.count], ["stamp", a.stamp], ["agent", a.agentId]])}` }),
+    get_session_turns: (a) => ({ path: `turns${convQuery([["count", a.count], ["stamp", a.stamp], ["agent", a.agentId], ["wait", a.waitMs]])}` }),
     get_session_image: (a) => ({ path: `image${convQuery([["image", a.image], ["agent", a.agentId]])}` }),
     conversation_send: (a) => ({ path: "say", body: { text: a.text, when: a.when || "auto" } }),
     conversation_key: (a) => ({ path: "conv-key", body: a.shown ? { key: a.key, shown: a.shown } : { key: a.key } }),

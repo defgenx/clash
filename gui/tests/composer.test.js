@@ -389,6 +389,25 @@ test("the transcript is read fast while busy and slowly otherwise", () => {
   assert.ok(c.POLL_FAST_MS < c.POLL_IDLE_MS);
 });
 
+test("a turn that starts or ends between two reads moves the session's state", () => {
+  const t = (startedAt, end) => ({ startedAt, end });
+  assert.equal(c.turnMoved([t(1, "finished")], [t(1, "finished"), t(9)]), true, "a new turn started");
+  assert.equal(c.turnMoved([t(1)], [t(1, "finished")]), true, "the turn under way ended");
+  assert.equal(c.turnMoved([t(1)], [t(1, "working")]), false, "still working: one more step is no move");
+  assert.equal(c.turnMoved([t(1, "finished")], [t(1, "finished")]), false);
+  assert.equal(c.turnMoved([], [t(1)]), true, "the first turn");
+  assert.equal(c.turnMoved([], []), false);
+});
+
+test("a held read is made again at once after a change or a full wait, else at the tick's pace", () => {
+  const hold = c.TURNS_HOLD_MS;
+  assert.equal(c.holdAgain("1:1", { turns: [], stamp: "2:2" }, 40, hold), true, "the transcript moved");
+  assert.equal(c.holdAgain("1:1", { caps: {} }, hold, hold), true, "held the whole wait: nothing changed");
+  assert.equal(c.holdAgain("1:1", { caps: {} }, 5, hold), false, "answered at once with nothing new");
+  assert.equal(c.holdAgain("1:1", { turns: [], stamp: "1:1" }, 5, hold), false, "the same stamp is no change");
+  assert.equal(c.holdAgain("1:1", null, hold, hold), false, "a failed read backs off");
+});
+
 test("no name the composer publishes on window is published or declared by another script", () => {
   const fs = require("node:fs");
   const path = require("node:path");

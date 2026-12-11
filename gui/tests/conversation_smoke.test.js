@@ -17,7 +17,8 @@ const WIRING = ["sessionConversation", "openSubagentsTab", "conversationView", "
 const FUNCTIONS = [
   "mountConversation",
   "convModelPalette",
-  "convHotPoll",
+  "convHold",
+  "convShown",
   "convModelFilter",
   "convLoad",
   "convRead",
@@ -427,16 +428,18 @@ test("a poll with nothing new repaints nothing, and closing the tab stops it", a
   assert.ok(poll.cleared, "a closed tab's poll stops");
 });
 
-test("Show earlier asked for during a poll is read once the poll is back", async () => {
+test("Show earlier is read at once while a held read waits, and the held read's late answer is not painted", async () => {
   let release = null;
   const reads = [];
   const { sb, session, clock, timers } = sandboxFor({
     replies: {
       get_session_turns: (args) => {
-        reads.push([args.count, args.stamp]);
+        reads.push([args.count, args.stamp, args.waitMs]);
         const reply = args.stamp === "c1" ? { caps: REPORTED.claude } : { ...TURNS, caps: REPORTED.claude };
-        // The second read (the poll) is held until the test lets it go.
-        return reads.length === 2 ? new Promise((done) => (release = () => done(reply))) : reply;
+        // The second read (the tick's held read) is held until the test lets
+        // it go, and then answers a narrower, newer transcript.
+        if (reads.length === 2) return new Promise((done) => (release = () => done({ ...TURNS, turns: TURNS.turns.slice(0, 1), stamp: "c2", caps: REPORTED.claude })));
+        return reply;
       },
     },
   });
@@ -448,19 +451,24 @@ test("Show earlier asked for during a poll is read once the poll is back", async
   clock.now += sb.POLL_IDLE_MS;
   timers[0].fn();
   await settle();
-  assert.equal(reads.length, 2, "a poll is in flight");
+  assert.equal(reads.length, 2, "a held read is in flight");
+  assert.deepEqual(reads[1], [reads[0][0], "c1", sb.TURNS_HOLD_MS], "it carries the stamp shown and how long to wait");
+  timers[0].fn();
+  await settle();
+  assert.equal(reads.length, 2, "the tick makes no second read while one is held");
   descendants(root)
     .find((e) => e.tagName === "BUTTON" && /^Show \d+ earlier/.test(e.textContent))
     .onclick();
   await settle();
-  assert.equal(reads.length, 2, "nothing overlaps the poll");
+  await settle();
+  assert.equal(reads.length, 3, "the wider read does not wait for the held one");
+  assert.ok(reads[2][0] > reads[0][0] && reads[2][1] === null && reads[2][2] === null, "in full, at once");
+  assert.equal(cards(root).length, 2);
   release();
   await settle();
   await settle();
-  const last = reads[reads.length - 1];
-  assert.equal(reads.length, 3);
-  assert.ok(last[0] > reads[0][0], "the wider read is made");
-  assert.equal(last[1], null, "in full: the file's stamp did not move");
+  assert.equal(cards(root).length, 2, "the held read's answer, older than the wider read's, is dropped");
+  assert.deepEqual(reads[3], [reads[2][0], "c1", sb.TURNS_HOLD_MS], "and the transcript moved: it is held again at once, for the wider count");
 });
 
 test("an agent's words reach the page without images or the app's classes", () => {
