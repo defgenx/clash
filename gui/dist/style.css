@@ -2711,7 +2711,10 @@ button.conv-pal-row.active { background: var(--bg-active); }
   color: var(--fg-dim);
   margin-bottom: 10px;
 }
-#new-session-modal input {
+/* Every field of the dialog shares one look: a field type left out renders as the browser's bare box. */
+#new-session-modal input,
+#new-session-modal textarea {
+  display: block;
   width: 100%;
   margin-top: 4px;
   background: var(--bg);
@@ -2722,7 +2725,9 @@ button.conv-pal-row.active { background: var(--bg-active); }
   font-size: 13px;
   outline: none;
 }
-#new-session-modal input:focus { border-color: var(--accent); }
+#new-session-modal input:focus,
+#new-session-modal textarea:focus { border-color: var(--accent); }
+#new-session-modal textarea { font-family: inherit; line-height: 1.4; min-height: 60px; resize: vertical; }
 #new-session-modal select {
   width: 100%;
   margin-top: 4px;

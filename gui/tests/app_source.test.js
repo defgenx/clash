@@ -1603,3 +1603,19 @@ test("the theme follows the system's light and dark only when asked, and falls b
   assert.doesNotMatch(APP, /applyTheme\(state\.settings\.theme\)/);
   assert.match(APP, /SYSTEM_DARK\.addEventListener\("change", \(\) => state\.settings\.themeFollow && paintTheme\(\)\)/);
 });
+
+test("every kind of field in the new-session dialog has the dialog's look", () => {
+  const html = fs.readFileSync(path.join(__dirname, "../dist/index.html"), "utf8");
+  const css = fs.readFileSync(path.join(__dirname, "../dist/style.css"), "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
+  const modal = html.slice(html.indexOf('<div id="new-session-modal">'), html.indexOf("<script"));
+  const kinds = new Set([...modal.matchAll(/<(input|textarea|select)\b([^>]*)>/g)]
+    .filter(([, , attrs]) => !/type="(radio|checkbox)"/.test(attrs))
+    .map(([, tag]) => tag));
+  assert.ok(kinds.has("textarea"), "the first message is a textarea");
+  for (const tag of kinds) {
+    const styled = [...css.matchAll(/([^{}]+)\{([^}]*)\}/g)].some(
+      ([, sel, body]) => sel.split(",").some((s) => s.trim() === `#new-session-modal ${tag}`) && /width:\s*100%/.test(body) && /background:/.test(body),
+    );
+    assert.ok(styled, `#new-session-modal ${tag} has no full-width themed rule`);
+  }
+});
