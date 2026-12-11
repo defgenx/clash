@@ -103,7 +103,8 @@ html, body, #app {
 #app { display: flex; }
 
 /* An animated theme's backdrop (themeFx in app.js, layers made by backdrop.js):
-   two soft layers behind the translucent chrome, moved by transform only, and
+   up to three soft layers behind the translucent chrome, moved by transform,
+   translate, rotate, scale and opacity only, and
    a glow at the edges while a session waits for your approval. Every other
    theme sets `none`. Drawn small and scaled up, so the square covers the
    window at any angle without a window-sized texture. */
@@ -114,7 +115,7 @@ html, body, #app {
   overflow: hidden;
   pointer-events: none;
 }
-#fx-backdrop > .fx-back, #fx-backdrop > .fx-front {
+#fx-backdrop > .fx-back, #fx-backdrop > .fx-mid, #fx-backdrop > .fx-front {
   position: absolute;
   left: calc(50% - 38vmax);
   top: calc(50% - 38vmax);
@@ -123,6 +124,7 @@ html, body, #app {
   scale: 2;
 }
 #fx-backdrop > .fx-back { background: var(--fx-back, none); animation: var(--fx-motion-a, none); }
+#fx-backdrop > .fx-mid { background: var(--fx-mid, none); animation: var(--fx-motion-m, none); }
 #fx-backdrop > .fx-front { background: var(--fx-front, none); animation: var(--fx-motion-b, none); }
 #fx-backdrop > .fx-glow {
   position: absolute;
@@ -168,6 +170,32 @@ html.fx-needs #fx-backdrop > .fx-glow { opacity: 0.5; animation: fx-glow 2.4s ea
   to { transform: translateY(1.5%) skewY(2deg); }
 }
 @keyframes fx-glow { from { opacity: 0.25; } to { opacity: 0.8; } }
+/* The motions below each drive one property, so a layer can run several at
+   once at different tempos. `translate` applies after the layer's `scale: 2`
+   and `transform` before it: a slide that must move a whole tile is a transform. */
+@keyframes fx-zoom { from { scale: 1.92; } to { scale: 2.14; } }
+@keyframes fx-drift { from { translate: -1.5% 1%; } to { translate: 1.5% -1%; } }
+@keyframes fx-bob { from { translate: 0 -0.6%; } to { translate: 0 0.6%; } }
+@keyframes fx-rock { from { rotate: -1.2deg; } to { rotate: 1.2deg; } }
+/* A quarter of the layer sideways per loop: seamless over tiles 25% wide. */
+@keyframes fx-slide { from { transform: translateX(-12.5%); } to { transform: translateX(12.5%); } }
+@keyframes fx-twinkle {
+  0%, 100% { opacity: 1; }
+  17% { opacity: 0.5; }
+  33% { opacity: 0.95; }
+  52% { opacity: 0.35; }
+  68% { opacity: 0.85; }
+  84% { opacity: 0.55; }
+}
+@keyframes fx-flicker {
+  0%, 100% { scale: 2; opacity: 0.9; }
+  11% { scale: 2.02; opacity: 1; }
+  23% { scale: 1.99; opacity: 0.78; }
+  37% { scale: 2.025; opacity: 0.97; }
+  52% { scale: 2; opacity: 0.84; }
+  66% { scale: 2.015; opacity: 1; }
+  81% { scale: 1.99; opacity: 0.8; }
+}
 @media (prefers-reduced-motion: reduce) {
   #fx-backdrop > div { animation: none !important; }
 }

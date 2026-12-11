@@ -1568,7 +1568,7 @@ test("an animated theme moves a backdrop the stylesheet knows, and every other t
   // The rule reads exactly the variables themeFx sets.
   const read = [...new Set([...css.matchAll(/var\(--(fx-[a-z-]+)/g)].map((m) => m[1]))].sort();
   assert.deepEqual(read, Object.keys(themeFx(THEMES["clash-dark"])).sort());
-  for (const anim of Object.values(FX_MOTIONS).flat()) {
+  for (const anim of Object.values(FX_MOTIONS).flat().flatMap((m) => m.split(", "))) {
     assert.ok(css.includes(`@keyframes ${anim.split(" ")[0]} `), `${anim} has keyframes`);
   }
   assert.match(css, /prefers-reduced-motion: reduce\) \{\s*#fx-backdrop > div \{ animation: none !important; \}/);
@@ -1579,8 +1579,13 @@ test("an animated theme moves a backdrop the stylesheet knows, and every other t
       continue;
     }
     assert.ok(FX_MOTIONS[t.gradient.fx.motion], `${id}: unknown motion`);
+    // The middle layer is optional, and moves exactly when it is drawn.
+    assert.equal(vars["fx-mid"] === "none", vars["fx-motion-m"] === "none", `${id}: a middle layer needs its motion, and only it`);
     // The phone takes the look through lookVars: short, plain values only.
-    for (const v of Object.values(vars)) assert.ok(v !== "none" && v.length < require("../dist/remote-model.js").LOOK_VAR_MAX && !/[;{}]/.test(v), `${id}: ${v}`);
+    for (const [k, v] of Object.entries(vars)) {
+      if ((k === "fx-mid" || k === "fx-motion-m") && v === "none") continue;
+      assert.ok(v !== "none" && v.length < require("../dist/remote-model.js").LOOK_VAR_MAX && !/[;{}]/.test(v), `${id}: ${v}`);
+    }
   }
   // The chrome is see-through only where a backdrop is behind it.
   const grads = new Function(`${extractFunction(APP, "themeGradients")}; return themeGradients;`)();

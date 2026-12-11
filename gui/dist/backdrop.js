@@ -1,5 +1,5 @@
 // The backdrop of an animated theme, shared by the desktop and the phone page:
-// two drifting layers and a glow. With the living backdrop on, its tempo follows
+// up to three drifting layers and a glow. With the living backdrop on, its tempo follows
 // what the agents are doing (docs/gui.md → *Living backdrop*).
 (function () {
   "use strict";
@@ -48,7 +48,7 @@
       root = doc.createElement("div");
       root.id = "fx-backdrop";
       root.setAttribute("aria-hidden", "true");
-      for (const cls of ["fx-back", "fx-front", "fx-glow"]) {
+      for (const cls of ["fx-back", "fx-mid", "fx-front", "fx-glow"]) {
         const layer = doc.createElement("div");
         layer.className = cls;
         root.appendChild(layer);
@@ -63,7 +63,7 @@
     // Changing the theme's motion restarts its animations at rate 1, so the
     // rate is set on whatever animations run now.
     const apply = () => {
-      for (const el of root.querySelectorAll(".fx-back, .fx-front")) {
+      for (const el of root.querySelectorAll(".fx-back, .fx-mid, .fx-front")) {
         for (const a of el.getAnimations ? el.getAnimations() : []) {
           if (a.updatePlaybackRate) a.updatePlaybackRate(rate);
           else a.playbackRate = rate;
