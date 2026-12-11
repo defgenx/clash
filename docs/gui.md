@@ -1540,7 +1540,7 @@ orange and pink blobs, Northern Lights sways green and violet curtains, Disco
 turns a rainbow wheel under mirror-ball rays, Jellyfish breathes blue and
 pink, Synthwave drifts a sunset, Unicorn drifts pastels, Blue Whale glides a
 whale and her calf through the sidebar, under swaying sun rays, over teal and
-indigo depths, with glossy bubbles wobbling up in streams,
+indigo depths, with soft, out-of-focus bubbles of light swaying up past it,
 Campfire flickers gold, ember and rose under rising sparks, Koi Pond circles
 orange, white, gold and red koi round a lotus and a ripple, Stardust turns
 violet, magenta and cyan nebulae under twinkling stars, Mirage shimmers heat
@@ -1548,7 +1548,8 @@ haze over an amber sun and a violet dusk, Sakura lets pink and white petals
 fall and flutter over peach and lavender light. Bubbles, sparks and petals
 are tiles that `fx-fall` (or `fx-flutter`) moves by a quarter of the layer each
 turn, so a tile a quarter or an eighth of the layer tall loops without a seam.
-Blue Whale's whales and bubbles are inline SVGs (`data:` URLs). Terminals and documents stay
+Blue Whale's whales are an inline SVG (`data:` URL); its bubbles, like
+Jellyfish's blobs, are blurred radial glows that read by their motion. Terminals and documents stay
 flat and opaque. The layers move by `transform` and `opacity` only (the
 compositor's work, no repaint) and stand still under the system's *Reduce
 motion*. A theme opts in with `gradient.fx: { motion, back, front }`: `motion`
