@@ -45,7 +45,11 @@
         ? { kind: "keeper", id: r.keeperId }
         : r.kind === "workflow"
           ? { kind: "item", key: `${r.project}/${r.slug}` }
-          : null;
+          : r.kind === "proposal"
+            ? { kind: "proposal", id: r.proposalId }
+            : r.kind === "insights"
+              ? { kind: "insights" }
+              : null;
   const OPEN = { label: "Open", op: { op: "open" } };
 
   /// A question the card can answer with one tap: numbered options only — no
@@ -79,6 +83,8 @@
           text: (p && p.question) || "is asking for your approval.",
           about: (p && p.about) || "",
           loading: can && !read,
+          // A question buttons cannot answer: the host's question card, where it has one.
+          rich: can && !!p && !one,
           choices,
           acts: one ? [OPEN] : [{ ...OPEN, label: "Answer it" }],
           primary: one ? choices[0] : { ...OPEN, label: "Answer it" },

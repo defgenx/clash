@@ -567,3 +567,11 @@ test("every script the phone page loads compiles", () => {
     assert.doesNotThrow(() => new vm.Script(fs.readFileSync(file, "utf8"), { filename: src }), src);
   }
 });
+
+test("the server has a route for every script the phone page loads", () => {
+  // A script with no route is a 404 the page cannot report: its globals are missing at click time.
+  const dist = path.join(__dirname, "..", "dist");
+  const html = fs.readFileSync(path.join(dist, "remote", "index.html"), "utf8");
+  const rs = fs.readFileSync(path.join(__dirname, "..", "src-tauri", "src", "remote.rs"), "utf8");
+  for (const [, src] of html.matchAll(/<script src="([^"]+)"/g)) assert.ok(rs.includes(`"/remote/${src}"`), `remote.rs serves no /remote/${src}`);
+});

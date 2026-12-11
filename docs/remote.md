@@ -110,9 +110,13 @@ session. Switching on the phone never changes the desktop's own workspace.
 ### The stream
 
 The phone's home: what happened while you were away, as cards you answer
-where they are. Its pure model is `gui/dist/stream.js` (tested in
-`gui/tests/stream.test.js`); it reads the inbox's rows, the briefing's
-sentences and the workflow decisions, and decides every card and action.
+where they are. The desktop shows the same stream in its Inbox and its empty
+pane ([gui.md → Stream and List](gui.md#stream-and-list)). Its pure model is
+`gui/dist/stream.js` (tested in `gui/tests/stream.test.js`); it reads the
+inbox's rows, the briefing's sentences and the workflow decisions, and
+decides every card and action. Both pages paint it with
+`gui/dist/stream-view.js`, through a host each gives it (`StreamView.HOST`,
+pinned for both by `gui/tests/stream_view.test.js`).
 
 - **Along the top**, one orb per running session, the ones that need you
   first: it pulses while asking or errored, spins while thinking, breathes
@@ -1076,7 +1080,8 @@ the GUI's own refresh.
   yield, and the helper process with its routes. `startOffer` in
   `remote-model.js` decides the phone's **▶ Start clash**.
 - `gui/dist/stream.js` and `gui/dist/briefing.js`: the Inbox's stream and
-  briefing, pure ([The stream](#the-stream)).
+  briefing, pure ([The stream](#the-stream)); `gui/dist/stream-view.js`
+  paints it, on this page and the desktop's.
 - `gui/dist/remote/`: the remote page.
 - `gui/dist/app/machines.js`: the desktop view.
 

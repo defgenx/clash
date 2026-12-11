@@ -43,6 +43,11 @@
       const h = F.harness.find((x) => x.agent === ((s && s.agent) || "claude"));
       return h.models.filter((m) => m.value);
     },
+    conversation_screen: ({ sessionId }) => ({ prompt: F.screens[sessionId] || null, lines: [] }),
+    get_session_turns: ({ sessionId }) => {
+      const answer = F.answers[sessionId];
+      return answer ? { stamp: "harness", turns: [{ prompt: "", answer, steps: [] }] } : null;
+    },
     get_claude_bin: () => "claude",
     get_scratch_dir: () => "/Users/dev/.clash/scratch",
     get_workflows_dir: () => "/Users/dev/.clash/workflows",

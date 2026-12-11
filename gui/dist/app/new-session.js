@@ -2,8 +2,11 @@
 
 let nsPresets = [];
 
-function showNewSessionModal() {
+/// `opts.firstMessage`: what the new session is told once it is ready (the
+/// stream's talk box). A click handler passes an event, which carries none.
+function showNewSessionModal(opts) {
   $("ns-error").classList.add("hidden");
+  $("ns-first").value = opts && typeof opts.firstMessage === "string" ? opts.firstMessage : "";
   // Native browser webviews paint over all DOM regardless of z-index — every
   // dialog must drop them or it opens invisibly behind one. fitAll() restores.
   hideBrowserWebviews();
@@ -180,10 +183,14 @@ async function createSession() {
         agent: selectedAgent(),
       });
     }
+    const first = $("ns-first").value.trim();
     hideNewSessionModal();
     $("ns-name").value = "";
     $("ns-worktree").checked = false;
+    $("ns-first").value = "";
     await refreshSessions();
+    // Queued behind the session's start: the prompt queue delivers it once it is ready.
+    if (first) invoke("conversation_send", { sessionId: sid, text: first, when: "auto" }).catch((e) => flashToast(`The first message was not sent: ${e}`));
     // The pick is kept for the next new session, and is this one's face.
     const face = document.querySelector('input[name="ns-face"]:checked').value;
     sessionFaces = withFace(withFreshFace(sessionFaces, face), sid, face);

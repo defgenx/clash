@@ -40,7 +40,7 @@ the terminal-native fallback, backed by the same core.
   line comments, repeatable agent review rounds, explanations, a suggested next
   step, multi-repo PRs, ticket links and sharing to Slack, Discord, Jira or
   Linear.
-- **Attention inbox** — one ordered list (`⌘I`) of everything waiting on you.
+- **Attention inbox** — everything waiting on you (`⌘I`), as cards you answer in place.
 - **Files panel** — a git-aware file explorer with fuzzy find, previews, a
   changed-files view, file history and blame.
 - **Diff viewer** — unified or side by side, changed words highlighted,
@@ -215,7 +215,8 @@ previews, and *Mention in session* to type `@path` into the agent.
   reorganized by drag and drop and opened in your editor of choice.
 - **Attention inbox** (`⌘I`) — blocked tool calls, dead workflow agents,
   errors, parked decisions, unanswered PR threads and finished turns, in that
-  order.
+  order, as a stream of cards you answer where they stand (approve, reply,
+  decide, resume) or as a list. An empty pane shows the same stream.
 
 ### Layouts, settings and updates
 

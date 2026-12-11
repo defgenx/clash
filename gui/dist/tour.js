@@ -80,9 +80,10 @@
       target: "inbox-btn",
       title: "Inbox",
       body:
-        "One list of everything waiting on you (⌘I) — sessions asking for approval or a " +
-        "next message, workflow items parked on a decision, PRs with unanswered comments. " +
-        "Blocked work first, oldest first. The count turns red when something is blocked. " +
+        "Everything waiting on you (⌘I) — sessions asking for approval or a next message, " +
+        "workflow items parked on a decision, PRs with unanswered comments — as cards you " +
+        "answer in place (or, switched to List, rows). Blocked work first. The count turns " +
+        "red when something is blocked; an empty pane shows the same cards. " +
         "The bulb beside it opens Insights: what you keep doing, and what could do it for you.",
     },
     {

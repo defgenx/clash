@@ -31,6 +31,7 @@ function sandboxFor(state) {
     inboxFilter: { filter: "all", query: "" },
     inboxSnoozes: {},
     inboxSelected: null,
+    inboxMode: "list",
     saveWorkspaces: () => {},
     syncInbox: () => {},
     showContextMenu: () => {},
@@ -151,7 +152,7 @@ test("the inbox renders every row kind without throwing", () => {
   sandbox.renderInbox(el);
   // Header, then the body: three sections (now, decisions, turns), each a
   // label over its rows — one row per attention source, all five of them.
-  const body = el.children[1];
+  const body = el._inbox.body;
   const labels = body.children.filter((c) => c.className === "inbox-group");
   const rows = body.children.filter((c) => String(c.className).startsWith("inbox-row"));
   assert.equal(labels.length, 3);
@@ -171,7 +172,7 @@ test("new Insights suggestions render as one row that opens the page", () => {
   const sandbox = sandboxFor(state);
   const el = stubEl();
   sandbox.renderInbox(el);
-  const body = el.children[1];
+  const body = el._inbox.body;
   assert.ok(body.children.some((c) => c.className === "inbox-group" && /Suggestions/.test(c.innerHTML)));
   const row = body.children.find((c) => String(c.className).startsWith("inbox-row"));
   assert.match(row.innerHTML, /5 new suggestions from Insights/);
@@ -189,7 +190,7 @@ test("a running session row offers the follow-up composer", () => {
   const sandbox = sandboxFor(state);
   const el = stubEl();
   sandbox.renderInbox(el);
-  const row = el.children[1].children[1];
+  const row = el._inbox.body.children[1];
   // Buttons are appended after the row's innerHTML, so they land as children.
   assert.deepEqual(
     row.children.map((b) => b.textContent),
@@ -205,13 +206,13 @@ test("a snoozed row leaves the list and the badge, and comes back on its own fil
   sandbox.inboxSnoozes = { [row.key]: sandbox.snoozeEntry(row, "change", Date.now()) };
   const el = stubEl();
   sandbox.renderInbox(el);
-  assert.equal(el.children[1].children[0].className, "hint", "nothing left to show");
+  assert.equal(el._inbox.body.children[0].className, "hint", "nothing left to show");
   sandbox.renderInboxBadge();
   assert.ok(!/inbox-pill/.test(sandbox.__button.innerHTML), "the badge drops with it");
   sandbox.inboxFilter.filter = "snoozed";
   sandbox.renderInbox(el);
   // The stub keeps children across `innerHTML = ""`, so the row is the last one.
-  const shown = el.children[1].children.at(-1);
+  const shown = el._inbox.body.children.at(-1);
   assert.equal(shown.children.at(-1).textContent, "Unsnooze");
 });
 

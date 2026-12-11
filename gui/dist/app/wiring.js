@@ -17,11 +17,12 @@ $("ns-browse").onclick = async () => {
 };
 $("ns-create").onclick = createSession;
 
-// Fresh workspace: the "no session" overlay is a quick-start surface — click
-// (or right-click) anywhere on it to open the unified new-tab menu and launch
-// a terminal, browser, or Claude session straight into the focused pane.
+// Fresh workspace: the "no session" overlay is home — the stream, and around
+// it a quick-start surface: a click (or right-click) outside the stream opens
+// the unified new-tab menu, whose pick lands in the focused pane.
 {
   const quickStart = (ev) => {
+    if (ev.target.closest("#home-stream")) return;
     ev.preventDefault();
     ev.stopPropagation();
     showNewTabMenu(ev.clientX, ev.clientY);

@@ -1004,7 +1004,7 @@
     }
   }
 
-  // ── The stream (stream.js decides every card) ────────────────────────
+  // ── The stream (stream.js decides every card, stream-view.js paints it) ──
 
   /// Rows put off with a swipe, per machine: attention.js snoozes that last
   /// until the row changes.
@@ -1022,386 +1022,91 @@
       if (store) store.setItem(LATER_KEY, JSON.stringify({ ...laterAll(), [url]: map }));
     } catch (_) {}
   }
-  const streamRecord = new Map(); // url → what you did this visit, newest last
-  function noteDone(tone, parts) {
-    const list = streamRecord.get(selected) || [];
-    streamRecord.set(selected, [...list, { tone, parts }].slice(-12));
-  }
-  // What the cards quote, read once per row state: the question on a
-  // session's screen, a finished turn's answer.
-  const streamPrompts = new Map(); // session id → { sig, prompt }
-  const streamAnswers = new Map(); // session id → { sig, text }
-  const streamReading = new Set();
-  const streamHandled = new Map(); // row key → its signature when you handled it
-  let talkTo = null; // { id, name }: who the talk box writes to; null = a new session
   let newFirstMessage = ""; // what the talk box hands the New tab
 
-  /// Read what a card quotes, when its row has moved since the last read.
-  function streamRead(rows) {
-    const B = BAND;
-    for (const r of rows) {
-      if (r.kind !== "session") continue;
-      const want = r.band === B.prompting ? streamPrompts : r.band === B.waiting ? streamAnswers : null;
-      const id = r.sessionId;
-      const sig = rowSignature(r);
-      if (!want || (want.get(id) && want.get(id).sig === sig) || streamReading.has(`${id}:${sig}`)) continue;
-      streamReading.add(`${id}:${sig}`);
-      const read =
-        want === streamPrompts
-          ? convInvoke("conversation_screen", { sessionId: id }).then((b) => ({ sig, prompt: (b && b.prompt) || null }))
-          : convInvoke("get_session_turns", { sessionId: id, count: 1 }).then((b) => {
-              const turns = (b && b.turns) || [];
-              return { sig, text: (turns.length && turns[turns.length - 1].answer) || "" };
-            });
-      read
-        .catch(() => (want === streamPrompts ? { sig, prompt: null } : { sig, text: "" }))
-        .then((v) => {
-          streamReading.delete(`${id}:${sig}`);
-          want.set(id, v);
-          if (tab === "inbox" && inboxMode === "stream") renderInbox($("r-view"));
-        });
+  const repaintStream = () => {
+    if (tab === "inbox" && inboxMode === "stream") renderInbox($("r-view"));
+  };
+  // The question cards of sessions whose question needs more than buttons.
+  const streamQuestions = new Map(); // session id → mountQuestion's card
+  function streamQuestion(sid) {
+    let q = streamQuestions.get(sid);
+    if (!q) {
+      try {
+        q = convView.mountQuestion({ sessionId: sid, openSession: () => open({ kind: "session", id: sid }), openLabel: "Open session" });
+      } catch (_) {
+        return null;
+      }
+      streamQuestions.set(sid, q);
+    }
+    return q.el;
+  }
+  function pruneStreamQuestions() {
+    for (const [sid, q] of streamQuestions) {
+      const s = data && data.sessions.find((x) => x.id === sid);
+      if (s && s.is_running && s.status === "Prompting") continue;
+      q.stop();
+      streamQuestions.delete(sid);
     }
   }
+  /// This page, as the stream's host (stream-view.js `HOST`).
+  const streamHost = {
+    invoke: convInvoke,
+    decide: async (op) => {
+      const r = await call(current(), decisionPath({ project: op.project, slug: op.slug }, op.id), { answer: op.answer });
+      if (!r.ok) throw r.message || actionError(r.status);
+      const item = data && data.workflows.find((i) => i.project === op.project && i.slug === op.slug);
+      if (item) item.decisions = r.body;
+    },
+    session: async (what, id) => {
+      const r = await call(current(), sessionPath(what, id), {}, 20000);
+      if (!r.ok) throw actionError(r.status);
+    },
+    open: (ref) => openRef(ref),
+    newSession: (text) => {
+      newFirstMessage = text;
+      $("r-view")._built = null;
+      open({ kind: "new" });
+    },
+    putOff: (row) => {
+      const map = { ...laterFor(selected), [row.key]: snoozeEntry(row, "change", Date.now()) };
+      saveLater(selected, pruneSnoozes(map, rows(), Date.now()));
+      repaintStream();
+    },
+    bringBack: (key) => {
+      const map = { ...laterFor(selected) };
+      delete map[key];
+      saveLater(selected, map);
+      repaintStream();
+    },
+    // Read at call time: `actionsOn` is declared further down.
+    actionsOn: () => actionsOn(),
+    talkHint: () => `Tell ${(current() && current().name) || "your computer"}…`,
+    flash,
+    repaint: repaintStream,
+    refresh: () => tick(),
+    question: (sid) => streamQuestion(sid),
+    option: (label, cls, run) => twoTap(label, cls, "Tap again to answer", run),
+    buzz,
+  };
+  const streams = new Map(); // machine url → its stream (what you did there is its own)
+  const streamFor = (url) => streams.get(url) || streams.set(url, StreamView.create(streamHost)).get(url);
 
   function renderStream(host) {
+    if (host._built && host._built.url !== selected) host._built = null;
     const sh = shell(host, (root) => {
       const top = el("div", "r-stream-top");
       top.append(inboxModeBar(host));
-      const orbs = el("div", "r-orbs");
-      const body = el("div", "r-stream");
-      const talk = talkBox();
-      root.classList.add("r-stream-root");
-      root.append(top, orbs, body, talk.box);
-      return { orbs, body, talk };
+      root.append(top);
+      return { url: selected, mount: streamFor(selected).mount(root, { page: "inbox", more: () => setInboxMode("list", host) }) };
     });
     if (!data || data.url !== selected) {
-      sh.body.replaceChildren(loading());
-      sh._keys = {};
+      sh.mount.body.replaceChildren(loading());
+      sh.mount.last = "";
       return;
     }
-    // A card you answered stays gone until its row moves (the machine's next poll).
-    const all = rows().filter((r) => streamHandled.get(r.key) !== rowSignature(r));
-    const later = laterFor(data.url);
-    const now = Date.now();
-    const pick = (m) => new Map([...m].map(([id, v]) => [id, "prompt" in v ? v.prompt : v.text]));
-    const v = streamView({
-      rows: all,
-      sessions: data.sessions,
-      workflows: data.workflows,
-      since: lastVisit(data.url),
-      now,
-      later,
-      record: streamRecord.get(data.url) || [],
-      prompts: pick(new Map([...streamPrompts].filter(([id, x]) => all.some((r) => r.sessionId === id && rowSignature(r) === x.sig)))),
-      answers: pick(new Map([...streamAnswers].filter(([id, x]) => all.some((r) => r.sessionId === id && rowSignature(r) === x.sig)))),
-      actions: actionsOn(),
-    });
-    streamRead(all.filter((r) => !isSnoozed(later, r, now)).slice(0, MAX_CARDS));
-    sh.talk.sync();
-    // A reply being typed is never repainted away; the next poll paints.
-    const f = document.activeElement;
-    if (f && sh.body.contains(f) && f.tagName === "INPUT") return;
-    if (!changed(sh, "all", v, minute())) return;
-    paintOrbs(sh.orbs, v.orbs);
-    paintStream(sh.body, v, all, host);
-  }
-
-  /// The sessions at work, along the top; a tap opens one.
-  function paintOrbs(box, orbs) {
-    box.replaceChildren();
-    box.classList.toggle("hidden", !orbs.length);
-    for (const o of orbs) {
-      const b = button("", `r-orb-agent tone-${o.tone}`, () => open({ kind: "session", id: o.id }));
-      b.title = `${o.name} — ${o.doing}`;
-      b.append(el("span", "r-orb", o.initial), el("span", "r-orb-name", o.name), el("span", "r-orb-doing", o.doing));
-      box.append(b);
-    }
-  }
-
-  /// The sentence parts the briefing writes (strings and named refs).
-  function words(parts) {
-    const p = el("span");
-    for (const part of parts) {
-      if (typeof part === "string") p.append(document.createTextNode(part));
-      else if (part.ref) p.append(button(part.text, "r-brief-name", () => openRef(part.ref)));
-      else p.append(el("b", null, part.text));
-    }
-    return p;
-  }
-
-  function paintStream(box, v, all, host) {
-    box.replaceChildren();
-    const head = el("div", `r-stream-head mood-${v.mood}`);
-    head.append(el("div", "r-stream-eyebrow", v.eyebrow), el("div", "r-stream-lead", v.headline));
-    box.append(head);
-    for (const c of v.cards) box.append(paintCard(c, all.find((r) => r.key === c.key)));
-    if (v.more) box.append(button(`And ${v.more} more — see them all as a list`, "r-stream-more", () => setInboxMode("list", host)));
-    if (v.still) {
-      const p = el("p", "r-stream-say");
-      p.append(words(v.still));
-      box.append(p);
-    }
-    for (const line of v.record) {
-      const d = el("div", `r-stream-done tone-${line.tone}`);
-      d.append(words(line.parts));
-      box.append(d);
-    }
-    if (v.later.length) {
-      const d = el("div", "r-stream-later");
-      d.append(document.createTextNode(`Put off: `));
-      v.later.forEach((l, i) => {
-        if (i) d.append(document.createTextNode(", "));
-        d.append(button(l.title, "r-brief-name", () => bringBack(l.key)));
-      });
-      d.append(document.createTextNode(" — tap one to bring it back."));
-      box.append(d);
-    }
-  }
-
-  function putOff(row) {
-    const map = { ...laterFor(selected), [row.key]: snoozeEntry(row, "change", Date.now()) };
-    saveLater(selected, pruneSnoozes(map, rows(), Date.now()));
-    noteDone("later", [{ text: row.title, ref: null }, " — put off until it changes."]);
-    renderInbox($("r-view"));
-  }
-  function bringBack(key) {
-    const map = { ...laterFor(selected) };
-    delete map[key];
-    saveLater(selected, map);
-    buzz(4);
-    renderInbox($("r-view"));
-  }
-
-  /// Run what a card's button (or its swipe) does. Answers true when done.
-  async function runCardOp(c, a) {
-    const op = a.op;
-    if (op.op === "open") {
-      openRef(c.ref);
-      return false;
-    }
-    const m = current();
-    if (!m) return false;
-    try {
-      if (op.op === "key") {
-        await convInvoke("conversation_key", { sessionId: c.sessionId, key: op.key, shown: op.shown });
-        noteDone("done", ["You answered ", { text: c.title, ref: c.ref }, `: “${a.label}”.`]);
-      } else if (op.op === "decide") {
-        const r = await call(m, decisionPath({ project: op.project, slug: op.slug }, op.id), { answer: op.answer });
-        if (!r.ok) throw r.message || actionError(r.status);
-        const item = data.workflows.find((i) => i.project === op.project && i.slug === op.slug);
-        if (item) item.decisions = r.body;
-        noteDone("done", ["You answered ", { text: c.title, ref: c.ref }, ` ${op.id}: “${a.label}”.`]);
-      } else if (op.op === "session") {
-        const r = await call(m, sessionPath(op.what, c.sessionId), {}, 20000);
-        if (!r.ok) throw actionError(r.status);
-        const did = { start: "You resumed ", reload: "You reloaded ", stash: "You stashed " }[op.what];
-        noteDone("done", [did, { text: c.title, ref: c.ref }, "."]);
-      } else if (op.op === "say") {
-        const r = await convInvoke("conversation_send", { sessionId: c.sessionId, text: op.text, when: "auto" });
-        const queued = r && (r.outcome === "queued" || r.outcome === "started");
-        noteDone("done", ["You told ", { text: c.title, ref: c.ref }, `: “${op.text}”${queued ? " — it waits for its turn." : "."}`]);
-      }
-    } catch (e) {
-      flash(String(e).replace(/^[a-z-]+:\s*/, "") || "That did not go through.");
-      return false;
-    }
-    buzz(15);
-    await tick();
-    return true;
-  }
-
-  /// One card. Swiping right does its primary action, left puts it off.
-  function paintCard(c, row) {
-    const card = el("article", `r-sc tone-${c.tone}`);
-    const who = el("div", "r-sc-who");
-    who.append(el("span", "r-sc-dot"), c.ref ? button(c.title, "r-sc-title", () => openRef(c.ref)) : el("b", "r-sc-title", c.title), el("span", "r-sc-ago", agoWords(c.since)));
-    card.append(who, el("div", "r-sc-msg", c.text));
-    if (c.about) card.append(el("pre", "r-sc-cmd", c.about));
-    if (c.quote) card.append(el("div", "r-sc-quote", c.quote));
-    if (c.loading) card.append(el("div", "r-sc-msg dim", "Reading the question…"));
-    if (c.note) card.append(el("div", "r-sc-msg dim", c.note));
-    const fold = (dir) => {
-      card.classList.add(dir === "right" ? "gone-right" : "gone-left");
-    };
-    const act = async (a, b) => {
-      if (b) b.disabled = true;
-      fold("right");
-      if (await runCardOp(c, a)) {
-        if (row) streamHandled.set(row.key, rowSignature(row));
-        renderInbox($("r-view"));
-      } else {
-        card.classList.remove("gone-right");
-        if (b) b.disabled = false;
-      }
-    };
-    if (c.choices && c.choices.length) {
-      const opts = el("div", "r-sc-acts");
-      c.choices.forEach((ch, i) => {
-        const b = button(ch.label, i ? "r-sc-btn" : "r-sc-btn go", () => act(ch, b));
-        opts.append(b);
-      });
-      card.append(opts);
-    }
-    if (c.options && c.options.length) {
-      const opts = el("div", "r-sc-opts");
-      for (const o of c.options) {
-        const b = twoTap(o.label, `r-sc-opt${o.recommended ? " rec" : ""}`, "Tap again to answer", () => act(o, b));
-        opts.append(b);
-      }
-      card.append(opts);
-    }
-    if (c.reply) {
-      const form = el("form", "r-sc-reply");
-      const input = el("input");
-      input.type = "text";
-      input.enterKeyHint = "send";
-      input.placeholder = `Reply to ${c.title}…`;
-      const send = button("↑", "r-sc-send", null);
-      send.type = "submit";
-      send.setAttribute("aria-label", "Send");
-      form.append(input, send);
-      form.onsubmit = (e) => {
-        e.preventDefault();
-        const text = input.value.trim();
-        if (text) act({ label: text, op: { op: "say", text } }, send);
-      };
-      card.append(form);
-    }
-    const acts = el("div", "r-sc-acts");
-    for (const a of c.acts) acts.append(button(a.label, a.op.op === "open" ? "r-sc-btn" : "r-sc-btn strong", (e) => act(a, e.currentTarget)));
-    if (acts.childNodes.length) card.append(acts);
-    if (row) {
-      const short = (t) => (t.length > 18 ? `${t.slice(0, 17).trimEnd()}…` : t);
-      const right = el("div", "r-sc-hint right", c.primary ? `${short(c.primary.label)} →` : "");
-      const left = el("div", "r-sc-hint left", "← Later");
-      right.setAttribute("aria-hidden", "true");
-      left.setAttribute("aria-hidden", "true");
-      card.append(right, left);
-      swipeCard(card, {
-        right: c.primary ? () => act(c.primary) : null,
-        left: () => {
-          fold("left");
-          setTimeout(() => putOff(row), 200);
-        },
-        hints: [right, left],
-      });
-    }
-    return card;
-  }
-
-  /// Horizontal swipe on a card: past SWIPE_PX it commits; a vertical move
-  /// scrolls the stream instead.
-  const SWIPE_PX = 90;
-  function swipeCard(card, { right, left, hints }) {
-    let x0 = null;
-    let y0 = 0;
-    let dx = 0;
-    let dragging = false;
-    const reset = () => {
-      card.classList.remove("dragging");
-      card.style.transform = "";
-      for (const h of hints) h.style.opacity = "";
-    };
-    card.addEventListener("pointerdown", (e) => {
-      if (e.target.closest("button, input, a, pre")) return;
-      x0 = e.clientX;
-      y0 = e.clientY;
-      dx = 0;
-      dragging = false;
-    });
-    card.addEventListener("pointermove", (e) => {
-      if (x0 == null) return;
-      dx = e.clientX - x0;
-      if (!dragging) {
-        if (Math.abs(e.clientY - y0) > 12 && Math.abs(e.clientY - y0) > Math.abs(dx)) {
-          x0 = null;
-          return;
-        }
-        if (Math.abs(dx) < 10) return;
-        dragging = true;
-        card.classList.add("dragging");
-        // A mouse drag starts a text selection before it reads as a swipe.
-        window.getSelection().removeAllRanges();
-        card.setPointerCapture(e.pointerId);
-      }
-      if (dx > 0 && !right) dx = Math.min(dx, 24);
-      card.style.transform = `translateX(${dx}px) rotate(${dx / 50}deg)`;
-      hints[0].style.opacity = String(Math.max(0, Math.min(1, dx / SWIPE_PX)));
-      hints[1].style.opacity = String(Math.max(0, Math.min(1, -dx / SWIPE_PX)));
-    });
-    const end = () => {
-      if (x0 == null) return;
-      x0 = null;
-      const was = dragging ? dx : 0;
-      dragging = false;
-      reset();
-      if (was > SWIPE_PX && right) right();
-      else if (was < -SWIPE_PX) left();
-    };
-    card.addEventListener("pointerup", end);
-    card.addEventListener("pointercancel", () => {
-      x0 = null;
-      dragging = false;
-      reset();
-    });
-  }
-
-  /// The one box at the bottom: `@name` writes to a session, anything else
-  /// starts a new one with it as the first message.
-  function talkBox() {
-    const box = el("form", "r-talk");
-    const to = el("div", "r-talk-to");
-    const row = el("div", "r-talk-row");
-    const input = el("input");
-    input.type = "text";
-    input.enterKeyHint = "send";
-    input.autocomplete = "off";
-    const send = button("↑", "r-talk-send", null);
-    send.type = "submit";
-    send.setAttribute("aria-label", "Send");
-    row.append(input, send);
-    box.append(to, row);
-    const machineName = () => (current() && current().name) || "your computer";
-    const paintTo = () => {
-      to.replaceChildren();
-      if (talkTo) {
-        to.append(document.createTextNode("To "), el("b", null, talkTo.name), document.createTextNode(" · "), button("a new session instead", "r-brief-name", () => {
-          talkTo = null;
-          paintTo();
-        }));
-      } else to.append(document.createTextNode("Starts a new session · type @ and a name to write to one"));
-      input.placeholder = talkTo ? `Tell ${talkTo.name}…` : `Tell ${machineName()}…`;
-    };
-    input.oninput = () => {
-      if (!/^@\S+\s/.test(input.value)) return;
-      const t = talkTarget(input.value, data ? data.sessions : []);
-      if (!t) return;
-      talkTo = { id: t.to, name: t.name };
-      input.value = t.text;
-      paintTo();
-    };
-    box.onsubmit = async (e) => {
-      e.preventDefault();
-      const text = input.value.trim();
-      if (!text || !actionsOn()) {
-        if (!actionsOn()) flash("Actions are off on that machine: turn on Settings › Remote access › Allow actions.");
-        return;
-      }
-      if (!talkTo) {
-        newFirstMessage = text;
-        input.value = "";
-        $("r-view")._built = null;
-        open({ kind: "new" });
-        return;
-      }
-      send.disabled = true;
-      const target = talkTo;
-      const ok = await runCardOp({ sessionId: target.id, title: target.name, ref: { kind: "session", id: target.id } }, { label: text, op: { op: "say", text } });
-      send.disabled = false;
-      if (ok) input.value = "";
-    };
-    paintTo();
-    return { box, sync: paintTo };
+    pruneStreamQuestions();
+    streamFor(selected).paint(sh.mount, { rows: rows(), sessions: data.sessions, workflows: data.workflows, since: lastVisit(data.url), later: laterFor(data.url) });
   }
 
   // ── Sessions: the desktop's sidebar, by workspace ───────────────────

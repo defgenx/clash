@@ -158,10 +158,28 @@ function buildInboxShell(el) {
     inboxFilter.query = search.value;
     renderInbox(el);
   };
-  top.append(h, summary, search);
+  const modes = document.createElement("div");
+  modes.className = "wf-waves-modes inbox-modes";
+  for (const [id, label, title] of [
+    ["stream", "Stream", "Cards you answer where they stand"],
+    ["list", "List", "Every row, by section, with filters"],
+  ]) {
+    const b = document.createElement("button");
+    b.type = "button";
+    b.className = "wf-seg";
+    b.dataset.mode = id;
+    b.textContent = label;
+    b.title = title;
+    b.onclick = () => setInboxMode(id, el);
+    modes.append(b);
+  }
+  top.append(h, modes, summary, search);
   const filters = document.createElement("div");
   filters.className = "wf-waves-modes inbox-filters";
   head.append(top, filters);
+  const stream = document.createElement("div");
+  stream.className = "inbox-stream";
+  stream.tabIndex = 0;
   const body = document.createElement("div");
   body.className = "inbox";
   body.tabIndex = 0;
@@ -173,8 +191,8 @@ function buildInboxShell(el) {
       body.focus();
     }
   });
-  el.append(head, body);
-  return { summary, search, filters, body, keys: [], rows: new Map(), snoozed: false };
+  el.append(head, stream, body);
+  return { summary, search, filters, modes, stream, mount: null, body, keys: [], rows: new Map(), snoozed: false };
 }
 
 /// The inbox's keys while its list has focus: ↑/↓ or j/k move, Enter opens,
@@ -220,6 +238,18 @@ function renderInbox(el) {
   shell.summary.textContent = v.total
     ? `${v.total} waiting on you${v.blocking ? ` · ${v.blocking} blocked` : ""}`
     : "all clear";
+  const streaming = inboxMode === "stream";
+  for (const b of shell.modes.children) b.classList.toggle("on", b.dataset.mode === inboxMode);
+  shell.search.classList.toggle("hidden", streaming);
+  shell.filters.classList.toggle("hidden", streaming);
+  shell.body.classList.toggle("hidden", streaming);
+  shell.stream.classList.toggle("hidden", !streaming);
+  if (streaming) {
+    // Mounted inside the scroll box: the stream's root grows with its cards.
+    if (!shell.mount) shell.mount = deskStream().mount(shell.stream.appendChild(document.createElement("div")), { page: "inbox", talk: false, more: () => setInboxMode("list", el) });
+    paintStream(shell.mount, rows);
+    return;
+  }
   shell.filters.innerHTML = "";
   const labels = { all: "All" };
   for (const g of INBOX_GROUPS) labels[g.id] = g.label;
@@ -315,6 +345,101 @@ function renderInbox(el) {
   }
 }
 
+// ── The stream (stream-view.js), on the desktop ─────────────────
+// The Inbox tab's Stream mode and the empty pane (home) paint the same
+// stream, so what you did shows in both. `inboxMode` is saved as gui-state
+// `inbox.mode`; `streamSeenAt` (`inbox.seenAt`) is when you last left the
+// window, and `streamSince` the moment the stream speaks from while you look.
+let inboxMode = "stream";
+let streamSeenAt = 0;
+let streamSince = 0;
+let homeMount = null;
+let deskStreamView = null;
+
+/// Away for less than this (a dialog, a quick look elsewhere) is not away.
+const STREAM_AWAY_MS = 2 * 60000;
+window.addEventListener("blur", () => {
+  streamSeenAt = Date.now();
+});
+window.addEventListener("focus", () => {
+  if (Date.now() - streamSeenAt >= STREAM_AWAY_MS) streamSince = streamSeenAt;
+  paintStreams();
+});
+
+function setInboxMode(mode, el) {
+  inboxMode = mode;
+  saveWorkspaces();
+  renderInbox(el);
+  if (mode === "stream" && el._inbox) el._inbox.stream.focus({ preventScroll: true });
+}
+
+/// Open what a card names when it has no inbox row (an orb, a name in a sentence).
+function openStreamRef(ref) {
+  if (!ref) return;
+  if (ref.kind === "session") {
+    const s = state.sessions.find((x) => x.id === ref.id);
+    openSession(ref.id, s ? displayName(s) : undefined);
+  } else if (ref.kind === "keeper") openKeeperTab(ref.id, { filter: "needs" });
+  else if (ref.kind === "proposal") reviewProposal(ref.id);
+  else if (ref.kind === "insights") openInsightsTab();
+  else if (ref.kind === "item") {
+    const cut = ref.key.lastIndexOf("/");
+    const item = wfItem(ref.key.slice(0, cut), ref.key.slice(cut + 1));
+    if (item) openWorkflowTab(item);
+  }
+}
+
+/// This window, as the stream's host (stream-view.js `HOST`).
+function deskStream() {
+  if (deskStreamView) return deskStreamView;
+  deskStreamView = StreamView.create({
+    invoke,
+    decide: async (op) => {
+      wfSelfWriteAt = Date.now();
+      await invoke("answer_workflow_decision", { project: op.project, slug: op.slug, id: op.id, answer: op.answer });
+    },
+    session: async (what, id) => {
+      const s = state.sessions.find((x) => x.id === id) || { id };
+      if (what === "stash") {
+        if ((await teamGuard(s, "stash")) === false) throw "Kept running.";
+        await invoke("stash_session", { sessionId: id });
+        dropTerminal(id);
+      } else if (what === "reload") await reloadSession(id);
+      else await openSession(id, displayName(s));
+    },
+    open: (ref, row) => (row ? openInboxRow(row) : openStreamRef(ref)),
+    newSession: (text) => showNewSessionModal({ firstMessage: text }),
+    putOff: (row) => snoozeInboxRow(row, "change"),
+    bringBack: (key) => unsnoozeInboxRow({ key }),
+    actionsOn: () => true,
+    talkHint: () => "What should a new session do?",
+    flash: flashToast,
+    repaint: paintStreams,
+    refresh: () => Promise.all([refreshSessions(), refreshWorkflows()]),
+    question: (sid, page) => questionCardFor(sid, page),
+  });
+  return deskStreamView;
+}
+
+function paintStream(mount, rows) {
+  deskStream().paint(mount, { rows, sessions: state.sessions, workflows: state.workflows, since: streamSince, later: inboxSnoozes });
+}
+
+/// Paint the home, while it shows (renderPanes shows it in a lone empty pane).
+function paintHomeStream() {
+  const box = $("home-stream");
+  if (!box || $("empty-state").style.display === "none") return;
+  if (!homeMount) homeMount = deskStream().mount(box, { page: "home", limit: 4, more: () => openInboxTab() });
+  paintStream(homeMount, inboxRows());
+}
+
+/// Both streams, after anything they read changed.
+function paintStreams() {
+  paintHomeStream();
+  const entry = state.open.get("view:inbox");
+  if (entry && inboxMode === "stream") renderInbox(entry.el);
+}
+
 /// The sidebar-header button: icon plus a count pill, `hot` when something is
 /// actually blocked. Blocked and total are separate numbers because a long
 /// tail of finished-turn sessions would otherwise keep one number permanently
@@ -341,4 +466,5 @@ function syncInbox() {
   syncWaveLive();
   const entry = state.open.get("view:inbox");
   if (entry) renderInbox(entry.el);
+  paintHomeStream();
 }

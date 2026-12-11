@@ -216,7 +216,15 @@ elsewhere is described in [sessions.md](sessions.md).
     the agent (Claude Code, OMP or Hermes; one whose binary doesn't resolve is greyed
     out);
   - pick what the tab opens as, the terminal or the conversation
-    (*Terminal or conversation*, below).
+    (*Terminal or conversation*, below);
+  - optionally write its **first message**, sent once the session is ready
+    (through the prompt queue, like a follow-up).
+- **Home**: a workspace with nothing open shows the [stream](#stream-and-list)
+  in its pane — the running sessions, a headline, the four cards most worth
+  answering, and a box that starts a session with what you type (the New
+  session dialog opens with it as the first message; `@name` writes to a
+  running session instead). A click outside the stream, or *＋ Start
+  something…*, opens the new-tab menu.
 - **Session actions**: each row's `⋯` menu (or right-click) offers rename,
   ⟳ reload, details, show as conversation / terminal, stash, remove (it stops and leaves clash; stash keeps it resumable), open PR, queue or cancel a follow-up, and take
   over (for wild rows).
@@ -1049,6 +1057,25 @@ until the row changes, `⇧Z` for an hour (`z` unsnoozes in the Snoozed view),
 `f` queues a follow-up, `/` jumps to the search box (`Esc` or `↓` back to the
 list).
 
+### Stream and List
+
+The inbox opens as the **stream** (*Stream | List* in its header, remembered
+as `gui-state.json` → `inbox.mode`): the same rows, as cards you answer where
+they stand — approve a tool call, reply to a finished turn, answer a workflow
+decision, resume or stash an errored session. The cards, their actions and
+the orbs along the top are the phone's, from one shared view
+(`gui/dist/stream-view.js`, its model `gui/dist/stream.js`); what each card
+does is [remote.md → The stream](remote.md#the-stream). On the desktop a
+decision is answered in one click, a question needing more than one button
+gets the conversation's question card, and the headline counts from when you
+last left the window for two minutes or more (`inbox.seenAt`). *And N more*
+switches to the List. What you answered shows in both the Inbox and home.
+
+With a card picked: `↓`/`↑` or `j`/`k` pick a card, `Enter` does its main
+action (else opens it), `1`–`9` its nth answer, `r` its reply field, `z` puts
+it off until it changes, `t` the talk box (home). A swipe or a drag works
+too: right does the main action, left puts it off.
+
 ## Machines
 
 **Machines** (the monitor icon beside the inbox) lists the clash instances you
@@ -1572,7 +1599,7 @@ top-level `setup.seen` of `gui-state.json`, like the tours.
 | `F7` / `⇧F7` | next / previous change in the diff viewer |
 | `⌘⇧B` | new browser tab |
 | `⌘F` or `/` | search |
-| `⌘I` | inbox (in the list: `↑`/`↓` `j`/`k` move, `Enter` open, `z`/`⇧Z` snooze, `f` follow-up, `/` search) |
+| `⌘I` | inbox (in the list: `↑`/`↓` `j`/`k` move, `Enter` open, `z`/`⇧Z` snooze, `f` follow-up, `/` search; in the stream: `j`/`k` pick, `Enter` main action, `1`–`9` answer, `r` reply, `z` put off, `t` talk) |
 | `⌘,` | settings |
 | `⌘K` | clear the terminal |
 | `⌘R` | reload the focused session (in a browser pane: reload the page) |

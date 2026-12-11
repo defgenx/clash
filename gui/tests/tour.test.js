@@ -110,7 +110,7 @@ test("the window tour speaks the layout: rail buttons, one-at-a-time panels, dra
   assert.match(body("rail", "files"), /one panel at a time/);
   assert.match(body("topbar", "files"), /drawer over the terminals/);
   assert.match(body("topbar", "sessions"), /drops down from the top bar/);
-  assert.match(body("topbar", "inbox"), /One list/, "a step with one text is the same everywhere");
+  assert.match(body("topbar", "inbox"), /cards you answer in place/, "a step with one text is the same everywhere");
   assert.match(body("dock", "sessions"), /panel under the terminals/);
   assert.match(body("split", "sessions"), /sidebar on the right/);
   assert.match(body("split", "workflows"), /right sidebar/);

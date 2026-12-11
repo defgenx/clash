@@ -98,7 +98,20 @@
       { agentAlive: true },
       { sessionId: "55555555-eeee-4000-8000-000000000005", phase: "implement" }
     ),
-    item("theme-picker", "Theme picker", "plan-review"),
+    item("theme-picker", "Theme picker", "plan-review", {
+      decisions: [
+        {
+          id: "D1",
+          status: "open",
+          text: "Should the picker preview a theme on hover, or only on click?",
+          recommended: "a",
+          options: [
+            { key: "a", text: "On hover, restored when the pointer leaves" },
+            { key: "b", text: "Only on click" },
+          ],
+        },
+      ],
+    }),
     item("old-cleanup", "Old cleanup", "done"),
   ];
 
@@ -196,5 +209,22 @@
     { agent: "hermes", label: "Hermes", installed: true, defaultModel: "", defaultAutonomy: "ask", autonomy, models: [model("", "Default"), ...["anthropic/claude-opus-5.5", "openai/gpt-5.2", "nous/hermes-5-405b"].map((id) => model(`openrouter:${id}`, id, "openrouter", `--provider openrouter --model ${id}`))] },
   ];
 
-  root.HarnessFixtures = { NOW, sessions, workflows, keepers, docs, harness };
+  // What a session's screen asks (`conversation_screen`) and its last answer
+  // (`get_session_turns`), for the stream's cards.
+  const screens = {
+    "22222222-bbbb-4000-8000-000000000002": {
+      question: "Do you want to run this command?",
+      about: "psql -d app -f migrations/0042_add_index.sql",
+      choices: [
+        { key: "1", label: "Yes" },
+        { key: "2", label: "Yes, and don't ask again for psql" },
+        { key: "3", label: "No, tell Claude what to do differently" },
+      ],
+    },
+  };
+  const answers = {
+    "33333333-cccc-4000-8000-000000000003": "The release notes for 1.274 are in CHANGELOG.md: the stream on the desktop, ~/.clash, and three fixes. Want me to open the PR?",
+  };
+
+  root.HarnessFixtures = { NOW, sessions, workflows, keepers, docs, harness, screens, answers };
 })(typeof window !== "undefined" ? window : globalThis);

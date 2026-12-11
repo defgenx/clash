@@ -155,9 +155,13 @@
       <div id="content">
         <div id="terminal-host">
           <div id="empty-state">
-            <div class="empty-logo">⌘</div>
-            <p>Select a session — or click to start one</p>
-            <p class="hint">/ search · ⌘T new session · ⌘D split · ⌘N workspace · ⌘1-9 switch</p>
+            <div class="home">
+              <div id="home-stream"></div>
+              <div class="home-start">
+                <button id="home-new" type="button">＋ Start something…</button>
+                <p class="hint">/ search · ⌘T new session · ⌘D split · ⌘N workspace · ⌘1-9 switch · ⌘I inbox</p>
+              </div>
+            </div>
           </div>
         </div>
         <div class="panel-resizer hidden" id="files-resizer" title="Drag to resize"></div>
@@ -1186,6 +1190,7 @@
       </label>
       <label>Name <input id="ns-name" type="text" placeholder="my-feature" autocomplete="off" spellcheck="false" /></label>
       <label class="check"><input id="ns-worktree" type="checkbox" /> Create git worktree (isolated branch)</label>
+      <label>First message <textarea id="ns-first" rows="3" placeholder="Optional: sent once the session is ready" spellcheck="true"></textarea></label>
       <div class="ns-face-row">
         <span class="ns-face-label" id="ns-face-label">Open as</span>
         <div class="ns-agent ns-face" role="radiogroup" aria-labelledby="ns-face-label">
@@ -1238,6 +1243,9 @@
   <script src="conv-view.js"></script>
   <script src="insights.js"></script>
   <script src="attention.js"></script>
+  <script src="briefing.js"></script>
+  <script src="stream.js"></script>
+  <script src="stream-view.js"></script>
   <script src="remote-model.js"></script>
   <script src="tunnels.js"></script>
   <script src="tour.js"></script>

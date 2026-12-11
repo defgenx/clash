@@ -49,8 +49,9 @@ function workspacesJson() {
     tour: { seen: tourSeen, itemSeen: itemTourSeen },
     // The first-launch setup checklist: shown once, reopened from Settings.
     setup: { seen: setupSeen },
-    // Inbox rows snoozed until they change or for an hour (attention.js).
-    inbox: { snoozes: inboxSnoozes },
+    // Inbox rows snoozed until they change or for an hour (attention.js), the
+    // Inbox tab's mode, and when you last left the window (the stream's "since").
+    inbox: { snoozes: inboxSnoozes, mode: inboxMode, seenAt: streamSeenAt },
     // Which sessions show as their conversation, and the new-session pick.
     faces: sessionFaces,
     // The Insights run whose suggestions were seen (its inbox row is gone).
@@ -197,7 +198,11 @@ function applyWorkspacesData(data, { migratable = false } = {}) {
   if (data.tour && data.tour.seen) tourSeen = true;
   if (data.tour && data.tour.itemSeen) itemTourSeen = true;
   if (data.setup && data.setup.seen) setupSeen = true;
-  if (data.inbox) inboxSnoozes = normalizeSnoozes(data.inbox.snoozes);
+  if (data.inbox) {
+    inboxSnoozes = normalizeSnoozes(data.inbox.snoozes);
+    if (data.inbox.mode === "stream" || data.inbox.mode === "list") inboxMode = data.inbox.mode;
+    if (Number.isFinite(data.inbox.seenAt) && data.inbox.seenAt > 0) streamSeenAt = streamSince = data.inbox.seenAt;
+  }
   if (data.faces) sessionFaces = normalizeFaces(data.faces);
   if (data.insights && typeof data.insights.seenRun === "string") insightsSeenRun = data.insights.seenRun;
   if (data.diffView) Object.assign(diffPrefs, DiffView.diffPrefsFrom(data.diffView));

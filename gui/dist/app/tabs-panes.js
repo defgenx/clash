@@ -472,6 +472,7 @@ function renderPanes() {
   // the per-pane placeholder is the surface instead.
   const soleEmpty = !anyAssigned && (w.zoomed || !multi);
   $("empty-state").style.display = soleEmpty ? "flex" : "none";
+  if (soleEmpty) paintHomeStream();
 
   const buildPane = (i) => {
     const sid = w.panes[i] ?? null;
