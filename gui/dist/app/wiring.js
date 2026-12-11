@@ -17,19 +17,6 @@ $("ns-browse").onclick = async () => {
 };
 $("ns-create").onclick = createSession;
 
-// Fresh workspace: the "no session" overlay is home — the stream, and around
-// it a quick-start surface: a click (or right-click) outside the stream opens
-// the unified new-tab menu, whose pick lands in the focused pane.
-{
-  const quickStart = (ev) => {
-    if (ev.target.closest("#home-stream")) return;
-    ev.preventDefault();
-    ev.stopPropagation();
-    showNewTabMenu(ev.clientX, ev.clientY);
-  };
-  $("empty-state").addEventListener("click", quickStart);
-  $("empty-state").addEventListener("contextmenu", quickStart);
-}
 wireBackdropDismiss($("modal-backdrop"), hideNewSessionModal);
 // Enter submits from ANY field in the modal (name, working directory, preset,
 // or the worktree checkbox) — not just the working-directory input, which was

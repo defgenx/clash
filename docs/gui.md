@@ -246,8 +246,8 @@ elsewhere is described in [sessions.md](sessions.md).
   in its pane — the running sessions, a headline, the four cards most worth
   answering, and a box that starts a session with what you type (the New
   session dialog opens with it as the first message; `@name` writes to a
-  running session instead). A click outside the stream, or *＋ Start
-  something…*, opens the new-tab menu.
+  running session instead). *＋ Start something…* opens the new-tab menu; a
+  click or right-click elsewhere on the page does nothing.
 - **Session actions**: each row's `⋯` menu (or right-click) offers rename,
   ⟳ reload, details, show as conversation / terminal, stash, remove (it stops and leaves clash; stash keeps it resumable), open PR, queue or cancel a follow-up, and take
   over (for wild rows).
