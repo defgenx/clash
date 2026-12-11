@@ -471,9 +471,20 @@ until pointed at; `syncFaceButton` in `gui/dist/app/conversation.js`). The new-s
   and a slash command shows as a command. A message you sent while the agent
   worked is a bubble of its own inside that turn, where it went in (Claude
   Code records it as a `queued_command` attachment, not a user line). A
-  compaction's summary starts no turn, a picture sent alone is the turn
-  `[image]`, and a background task's wake-up reads *A background task
+  compaction's summary starts no turn, a picture sent alone is a turn of its
+  own, and a background task's wake-up reads *A background task
   finished: …*, never its markup.
+- **Pictures.** A picture sent with a prompt shows in its bubble, and one a
+  tool answered with (a screenshot, an image it read) under that tool group,
+  folded or not; a click shows it at full width, another puts it back.
+  Claude Code's and OMP's transcripts both carry them; Hermes keeps none. The
+  turns name each picture by reference only (`images: [{ id, mime }]`, the id
+  being `<line id>:<n>`, `application::activity::pictures_of`), never its
+  bytes, so a poll stays small; the view reads each one once it scrolls into
+  sight through `get_session_image` (`infrastructure::activity::picture`, from
+  the same 8 MB the turns come from, PNG/JPEG/GIF/WebP, 12 MB at most) and
+  keeps the last 60 it read for the page's life. A picture older than what
+  clash reads says *no longer read*.
 - **Which transcript.** A `/clear` or a resume moves a live session to a new
   transcript while its row keeps the id its PTY started under, so the view
   reads, of every id the session's registry entry answers to, the transcript

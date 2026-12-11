@@ -2575,18 +2575,7 @@ async fn session_turns(
             cwd: &cwd,
             user: &user,
         };
-        let current = current_conversation(&state, &candidates, &session_id);
-        let file = match agent_id.as_deref() {
-            // A subagent belongs to the conversation that started it: the
-            // current one first, then any the session has been on.
-            Some(agent) => current
-                .iter()
-                .map(|(proj, id, _)| (proj.as_str(), id.as_str()))
-                .chain(candidates.iter().map(|p| (p.as_str(), session_id.as_str())))
-                .map(|(proj, id)| state.backend.subagent_file(proj, id, agent))
-                .find(|f| f.is_file()),
-            None => current.map(|(_, _, file)| file),
-        };
+        let file = transcript_file(&state, &candidates, &session_id, agent_id.as_deref());
         if let Some(file) = file {
             if stamp.as_deref() == Some(io::file_stamp(&file).as_str()) {
                 return Ok(None);
@@ -2642,6 +2631,69 @@ async fn session_turns(
         transcript: turns,
         caps: conversation::caps_of(&handle.state::<GuiState>(), &id),
     })
+}
+
+/// The transcript file of a session's current conversation, or of one of
+/// its subagents (`agent`); `None` for a session that keeps none (Hermes).
+fn transcript_file(
+    state: &GuiState,
+    candidates: &[String],
+    session_id: &str,
+    agent: Option<&str>,
+) -> Option<std::path::PathBuf> {
+    let current = current_conversation(state, candidates, session_id);
+    match agent {
+        // A subagent belongs to the conversation that started it: the
+        // current one first, then any the session has been on.
+        Some(agent) => current
+            .iter()
+            .map(|(proj, id, _)| (proj.as_str(), id.as_str()))
+            .chain(candidates.iter().map(|p| (p.as_str(), session_id)))
+            .map(|(proj, id)| state.backend.subagent_file(proj, id, agent))
+            .find(|f| f.is_file()),
+        None => current.map(|(_, _, file)| file),
+    }
+}
+
+/// A picture of a session's conversation, as `get_session_turns` named it.
+#[derive(serde::Serialize)]
+struct SessionPicture {
+    mime: String,
+    /// Base64.
+    data: String,
+}
+
+/// The picture `image` (a turn's or a step's `images[].id`) of a session's
+/// conversation, or of one of its subagents (`agent_id`).
+#[tauri::command]
+async fn get_session_image(
+    app: tauri::AppHandle,
+    project: String,
+    session_id: String,
+    agent_id: Option<String>,
+    image: String,
+) -> Result<SessionPicture, String> {
+    session_image(app, project, session_id, agent_id, image).await
+}
+
+/// What `get_session_image` does, for the phone's route as well.
+async fn session_image(
+    app: tauri::AppHandle,
+    project: String,
+    session_id: String,
+    agent_id: Option<String>,
+    image: String,
+) -> Result<SessionPicture, String> {
+    use clash::infrastructure::activity as io;
+    try_blocking(move || {
+        let state = app.state::<GuiState>();
+        let candidates = project_dir_candidates(&state, &project, &session_id);
+        let file = transcript_file(&state, &candidates, &session_id, agent_id.as_deref())
+            .ok_or("this conversation has no transcript")?;
+        let (mime, data) = io::picture(&file, &image).ok_or("this picture is gone")?;
+        Ok(SessionPicture { mime, data })
+    })
+    .await
 }
 
 /// `t` with the model a Claude Code session started on, while its transcript
@@ -4179,6 +4231,7 @@ fn main() {
             get_default_branch,
             get_home_dir,
             get_session_turns,
+            get_session_image,
             get_subagent_cards,
             list_scratch_notes,
             create_scratch_note,

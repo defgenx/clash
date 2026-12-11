@@ -458,6 +458,7 @@ test("each conversation command is one of the machine's session routes", () => {
   assert.deepEqual(m.convRequest("conversation_send", { text: "hi" }).body.when, "auto");
   assert.deepEqual(m.convRequest("conversation_key", { key: "esc" }), { path: "conv-key", body: { key: "esc" } });
   assert.deepEqual(m.convRequest("conversation_key", { key: "1", shown: { question: "q", choices: [] } }).body, { key: "1", shown: { question: "q", choices: [] } });
+  assert.deepEqual(m.convRequest("get_session_image", { image: "u-1:0", agentId: "a1" }), { path: "image?image=u-1%3A0&agent=a1" });
   assert.deepEqual(m.convRequest("conversation_commands", {}), { path: "commands" });
   assert.deepEqual(m.convRequest("conversation_models", { sessionId: "s1" }), { path: "models" });
   assert.deepEqual(m.convRequest("conversation_screen", {}), { path: "question" });

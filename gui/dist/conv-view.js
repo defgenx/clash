@@ -440,7 +440,7 @@
       ctl.seen = new Set(views.map((v) => v.key));
       for (const v of views) {
         keys.add(v.key);
-        const sig = JSON.stringify([v.blocks, v.status, v.prompt, v.todos, v.files, v.error, v.took, v.clock, ctl.openAll, [...ctl.toggled].filter(([k]) => k.startsWith(`${v.key}#`)), ctl.unfolded.has(v.key)]);
+        const sig = JSON.stringify([v.blocks, v.status, v.prompt, v.images, v.todos, v.files, v.error, v.took, v.clock, ctl.openAll, [...ctl.toggled].filter(([k]) => k.startsWith(`${v.key}#`)), ctl.unfolded.has(v.key)]);
         const had = ctl.cardEls.get(v.key);
         if (had && had.sig === sig) {
           had.view = v;
@@ -504,8 +504,8 @@
 
       const prompt = keeperEl("div", `conv-prompt${v.earlier ? " earlier" : ""}${v.command ? " command" : ""}`);
       prompt.appendChild(keeperEl("span", "conv-who", v.earlier ? "" : ctl.src.agentId ? "Its task" : ""));
-      const text = keeperEl("div", "conv-prompt-text", v.earlier ? "This turn began before what clash reads." : v.prompt);
-      prompt.appendChild(text);
+      if (!v.pictureOnly) prompt.appendChild(keeperEl("div", "conv-prompt-text", v.earlier ? "This turn began before what clash reads." : v.prompt));
+      if (v.images.length) prompt.appendChild(convPicturesEl(ctl, v.images, "A picture sent with the prompt"));
       if (v.foldPrompt && !ctl.unfolded.has(v.key)) {
         prompt.classList.add("folded");
         const more = keeperEl("button", "conv-unfold", "Show all");
@@ -537,6 +537,11 @@
           block.appendChild(keeperEl("span", "", b.text));
         } else {
           block = convToolsEl(ctl, v, b, bi);
+          if (b.images.length) {
+            const group = keeperEl("div", "conv-tools-wrap");
+            group.append(block, convPicturesEl(ctl, b.images, "A picture a tool answered with"));
+            block = group;
+          }
         }
         if (lead) {
           lead = false;
@@ -579,6 +584,59 @@
       if (v.error) card.appendChild(keeperEl("div", "keeper-run-error", v.error));
       else if (v.status === "stopped") card.appendChild(keeperEl("div", "keeper-run-error stopped", "Stopped before it finished — the session ended or was interrupted."));
       return card;
+    }
+
+    // Pictures read once per page and kept, the newest PICTURES_KEPT of them.
+    const pictures = new Map();
+    const PICTURES_KEPT = 60;
+
+    /// A picture's data URL, read by its reference (`images[].id`).
+    function convPicture(ctl, id) {
+      const key = `${ctl.src.sessionId}|${ctl.src.agentId || ""}|${id}`;
+      if (!pictures.has(key)) {
+        if (pictures.size >= PICTURES_KEPT) pictures.delete(pictures.keys().next().value);
+        const read = invoke("get_session_image", { project: ctl.src.project, sessionId: ctl.src.sessionId, agentId: ctl.src.agentId, image: id }).then((p) => `data:${p.mime};base64,${p.data}`);
+        read.catch(() => pictures.delete(key));
+        pictures.set(key, read);
+      }
+      return pictures.get(key);
+    }
+
+    /// A turn's pictures as thumbnails, each read once it scrolls into view;
+    /// a click shows it at full width, another puts it back.
+    function convPicturesEl(ctl, list, alt) {
+      const row = keeperEl("div", "conv-pictures");
+      for (const pic of list) {
+        const b = keeperEl("button", "conv-picture");
+        b.type = "button";
+        b.title = "Show larger";
+        const img = document.createElement("img");
+        img.alt = alt;
+        b.appendChild(img);
+        b.onclick = () => {
+          const big = b.classList.toggle("zoomed");
+          b.title = big ? "Show smaller" : "Show larger";
+        };
+        const load = () =>
+          convPicture(ctl, pic.id).then(
+            (url) => (img.src = url),
+            () => {
+              b.classList.add("gone");
+              b.disabled = true;
+              b.title = "This picture is no longer in the transcript clash reads";
+            },
+          );
+        if (typeof IntersectionObserver === "function") {
+          const seen = new IntersectionObserver((entries) => {
+            if (!entries.some((e) => e.isIntersecting)) return;
+            seen.disconnect();
+            load();
+          });
+          seen.observe(b);
+        } else load();
+        row.appendChild(b);
+      }
+      return row;
     }
 
     /// The mark standing for an agent in the thread, the toolbar and the welcome.

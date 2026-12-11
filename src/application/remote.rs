@@ -831,6 +831,44 @@ pub fn turns_query(query: &str) -> Result<TurnsQuery, String> {
     Ok(out)
 }
 
+/// What `/api/sessions/{id}/image` reads: one picture of the conversation
+/// (a turn's or a step's `images[].id`), or of one of its subagents.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ImageQuery {
+    pub image: String,
+    pub agent: Option<String>,
+}
+
+/// `?image=&agent=`, the picture id checked for its shape
+/// (`activity::is_picture_id`).
+pub fn image_query(query: &str) -> Result<ImageQuery, String> {
+    let mut image = None;
+    let mut agent = None;
+    for pair in query.split('&') {
+        match pair.split_once('=') {
+            // The page percent-encodes the id's colon.
+            Some(("image", v)) => {
+                let v = v.replace("%3A", ":").replace("%3a", ":");
+                if !crate::application::activity::is_picture_id(&v) {
+                    return Err("no such picture".to_string());
+                }
+                image = Some(v);
+            }
+            Some(("agent", v)) if !v.is_empty() => {
+                if !is_agent_id(v) {
+                    return Err("no such subagent".to_string());
+                }
+                agent = Some(v.to_string());
+            }
+            _ => {}
+        }
+    }
+    Ok(ImageQuery {
+        image: image.ok_or("which picture?")?,
+        agent,
+    })
+}
+
 /// How often a held `/api/state` watch re-reads the caches it serves.
 pub const STATE_WATCH_TICK_MS: u64 = 300;
 
@@ -1756,6 +1794,27 @@ mod tests {
         let list = set_push(&list, "b", None).unwrap();
         assert!(list.iter().all(|d| d.push.is_none()));
         assert!(set_push(&list, "nobody", None).is_none());
+    }
+
+    #[test]
+    fn an_image_query_names_one_picture_by_its_shape() {
+        assert_eq!(
+            image_query("image=u-1%3A2&agent=agent-a1").unwrap(),
+            ImageQuery {
+                image: "u-1:2".into(),
+                agent: Some("agent-a1".into()),
+            }
+        );
+        assert_eq!(image_query("image=u-1:0").unwrap().agent, None);
+        for bad in [
+            "",
+            "agent=a1",
+            "image=../x:0",
+            "image=u-1",
+            "image=u-1:0&agent=../x",
+        ] {
+            assert!(image_query(bad).is_err(), "{bad}");
+        }
     }
 
     #[test]

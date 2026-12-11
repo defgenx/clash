@@ -82,6 +82,8 @@ const FUNCTIONS = [
   "convTailPaint",
   "convLiveTick",
   "convGlyphEl",
+  "convPicture",
+  "convPicturesEl",
   "convEnter",
   "convHero",
 ];
@@ -290,6 +292,40 @@ test("the conversation lists its turns, figures, outline and subagent links", as
   assert.ok(texts(toTerm).includes("Terminal"));
   toTerm.onclick();
   assert.deepEqual(seen.opened, ["s1"]);
+});
+
+test("a turn's pictures show by reference, read once each, and zoom on a click", async () => {
+  const pictured = {
+    ...TURNS,
+    turns: [
+      {
+        ...TURNS.turns[0],
+        prompt: "[image]",
+        images: [{ id: "u-1:0", mime: "image/png" }],
+        steps: [step({ doing: "Reading", done: "Read", what: "shot.png", images: [{ id: "u-2:0", mime: "image/jpeg" }, { id: "u-2:1", mime: "image/png" }] })],
+      },
+    ],
+  };
+  const { sb, calls, session } = sandboxFor({
+    replies: {
+      get_session_turns: pictured,
+      get_session_image: (a) => (a.image === "u-2:1" ? Promise.reject(new Error("this picture is gone")) : { mime: "image/png", data: a.image === "u-1:0" ? "AAA" : "BBB" }),
+    },
+  });
+  sb.openConversationTab(session);
+  for (let i = 0; i < 4; i++) await settle();
+  const root = sb.state.open.get("s1").el;
+  const pics = descendants(root).filter((e) => e.tagName === "BUTTON" && String(e.className || "").startsWith("conv-picture"));
+  assert.equal(pics.length, 3, "the prompt's picture and the tool's two");
+  assert.ok(!texts(root).includes("[image]"), "a picture sent alone shows the picture, not its placeholder");
+  const asked = calls.filter(([c]) => c === "get_session_image").map(([, a]) => [a.sessionId, a.image]);
+  assert.deepEqual(asked, [["s1", "u-1:0"], ["s1", "u-2:0"], ["s1", "u-2:1"]]);
+  assert.equal(pics[0].children[0].src, "data:image/png;base64,AAA");
+  assert.ok(pics[2].className.includes("gone") && pics[2].disabled, "a picture no longer read says so");
+  pics[0].onclick();
+  assert.ok(pics[0].className.includes("zoomed"));
+  pics[0].onclick();
+  assert.ok(!pics[0].className.includes("zoomed"));
 });
 
 test("a poll with nothing new repaints nothing, and closing the tab stops it", async () => {

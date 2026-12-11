@@ -4,7 +4,7 @@
 //! keeper*.
 
 use crate::application::keeper_report::{self, Seen, MAX_OUTPUT};
-use crate::domain::activity::{AgentSummary, Run, RunEnd, Step, Todo};
+use crate::domain::activity::{AgentSummary, Picture, Run, RunEnd, Step, Todo};
 use crate::domain::keeper::{Call, CallState};
 use serde_json::Value;
 use std::collections::HashSet;
@@ -17,6 +17,10 @@ const MAX_ANSWER: usize = 4000;
 const MAX_PROMPT: usize = 1200;
 const MAX_WHAT: usize = 160;
 const MAX_FILES: usize = 30;
+/// Pictures kept per prompt and per tool call.
+const MAX_PICTURES: usize = 12;
+/// The picture types a page shows; any other is left out.
+const SHOWN_PICTURES: [&str; 4] = ["image/png", "image/jpeg", "image/gif", "image/webp"];
 
 /// How much of a transcript a parse keeps.
 #[derive(Debug, Clone, Copy)]
@@ -31,6 +35,8 @@ struct Caps {
     ids: bool,
     /// A slash command that printed something is a turn of its own.
     local: bool,
+    /// The pictures of prompts and tool results, by reference.
+    pictures: bool,
 }
 
 /// A keeper's or a teammate's runs: enough to follow it.
@@ -41,6 +47,7 @@ const RUN_CAPS: Caps = Caps {
     said: 0,
     ids: false,
     local: false,
+    pictures: false,
 };
 
 /// A conversation read in full: every word it wrote, the steps of a long turn.
@@ -51,6 +58,7 @@ const TRANSCRIPT_CAPS: Caps = Caps {
     said: 12_000,
     ids: true,
     local: true,
+    pictures: true,
 };
 
 /// Where paths are shortened from: the keeper's folder, the folder it works
@@ -161,14 +169,29 @@ fn parse<'a>(
                     continue;
                 }
                 let mut results = false;
+                // The line's pictures are numbered across its items, as
+                // `pictures_of` lists them.
+                let mut shown = 0;
                 if let Some(items) = content.as_array() {
                     for it in items {
-                        if it.get("type").and_then(Value::as_str) == Some("tool_result") {
-                            results = true;
-                            let id = it.get("tool_use_id").and_then(Value::as_str).unwrap_or("");
-                            let failed = it.get("is_error").and_then(Value::as_bool) == Some(true);
-                            let output = it.get("content").map(text_of).unwrap_or_default();
-                            settle(&mut runs, &mut seen, &calls, id, failed, &output);
+                        match it.get("type").and_then(Value::as_str) {
+                            Some("tool_result") => {
+                                results = true;
+                                let id =
+                                    it.get("tool_use_id").and_then(Value::as_str).unwrap_or("");
+                                let failed =
+                                    it.get("is_error").and_then(Value::as_bool) == Some(true);
+                                let inner = it.get("content").unwrap_or(&Value::Null);
+                                settle(&mut runs, &mut seen, &calls, id, failed, &text_of(inner));
+                                let found = pictures_of(inner);
+                                if caps.pictures {
+                                    let pics = refs(&v, &found, shown);
+                                    show_pictures(&mut runs, &calls, id, pics);
+                                }
+                                shown += found.len();
+                            }
+                            Some("image") => shown += usize::from(picture(it).is_some()),
+                            _ => {}
                         }
                     }
                 }
@@ -219,11 +242,17 @@ fn parse<'a>(
                     continue;
                 }
                 command = None;
+                let images = if caps.pictures {
+                    refs(&v, &pictures_of(content), 0)
+                } else {
+                    Vec::new()
+                };
                 seen.push(Vec::new());
                 runs.push(Run {
                     started_at: at,
                     ended_at: at,
                     prompt: clip(&prompt, caps.prompt),
+                    images,
                     ..Default::default()
                 });
             }
@@ -231,6 +260,10 @@ fn parse<'a>(
                 let id = msg.get("toolCallId").and_then(Value::as_str).unwrap_or("");
                 let failed = msg.get("isError").and_then(Value::as_bool) == Some(true);
                 settle(&mut runs, &mut seen, &calls, id, failed, &text_of(content));
+                if caps.pictures {
+                    let pics = refs(&v, &pictures_of(content), 0);
+                    show_pictures(&mut runs, &calls, id, pics);
+                }
                 touch(&mut runs, at);
             }
             "assistant" => {
@@ -358,6 +391,115 @@ fn parse<'a>(
         run.found = keeper_report::extract(seen);
     }
     runs
+}
+
+/// The pictures a message's content carries, in order: its image blocks,
+/// and those inside each tool result. Claude Code's `{source: {media_type,
+/// data}}` and OMP's `{mimeType, data}` both read; `(mime, base64 data)`.
+pub fn pictures_of(content: &Value) -> Vec<(&str, &str)> {
+    let mut out = Vec::new();
+    for it in content.as_array().into_iter().flatten() {
+        match it.get("type").and_then(Value::as_str) {
+            Some("image") => out.extend(picture(it)),
+            Some("tool_result") => {
+                out.extend(it.get("content").map(pictures_of).unwrap_or_default())
+            }
+            _ => {}
+        }
+    }
+    out
+}
+
+/// One image block's picture, when a page can show it.
+fn picture(it: &Value) -> Option<(&str, &str)> {
+    let src = match it.get("source") {
+        Some(src) if src.get("type").and_then(Value::as_str) != Some("base64") => return None,
+        Some(src) => src,
+        None => it,
+    };
+    let mime = src
+        .get("media_type")
+        .or_else(|| src.get("mimeType"))
+        .and_then(Value::as_str)?;
+    let data = src.get("data").and_then(Value::as_str)?;
+    (SHOWN_PICTURES.contains(&mime) && !data.is_empty()).then_some((mime, data))
+}
+
+/// A transcript line's own id: Claude Code's `uuid`, OMP's `id`.
+fn line_key(v: &Value) -> Option<&str> {
+    v.get("uuid")
+        .or_else(|| v.get("id"))
+        .and_then(Value::as_str)
+        .filter(|k| is_line_key(k))
+}
+
+fn is_line_key(k: &str) -> bool {
+    (1..=80).contains(&k.len())
+        && k.bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+}
+
+/// References to `found`, numbered from `from` within line `v`; none when the
+/// line has no id to find it by again.
+fn refs(v: &Value, found: &[(&str, &str)], from: usize) -> Vec<Picture> {
+    let Some(key) = line_key(v) else {
+        return Vec::new();
+    };
+    found
+        .iter()
+        .take(MAX_PICTURES)
+        .enumerate()
+        .map(|(i, (mime, _))| Picture {
+            id: format!("{key}:{}", from + i),
+            mime: mime.to_string(),
+        })
+        .collect()
+}
+
+/// The pictures a tool call answered with, on its step.
+fn show_pictures(
+    runs: &mut [Run],
+    calls: &[(String, usize, usize, Option<usize>)],
+    id: &str,
+    pictures: Vec<Picture>,
+) {
+    if pictures.is_empty() || id.is_empty() {
+        return;
+    }
+    let Some((_, r, s, _)) = calls.iter().find(|(c, _, _, _)| c == id) else {
+        return;
+    };
+    let step = runs.get_mut(*r).and_then(|run| {
+        let kept = s.checked_sub(run.skipped)?;
+        run.steps.get_mut(kept)
+    });
+    if let Some(step) = step {
+        step.images.extend(pictures);
+        step.images.truncate(MAX_PICTURES);
+    }
+}
+
+/// Whether `id` has a picture reference's shape (`<line id>:<n>`).
+pub fn is_picture_id(id: &str) -> bool {
+    id.rsplit_once(':').is_some_and(|(key, n)| {
+        is_line_key(key) && (1..=4).contains(&n.len()) && n.bytes().all(|b| b.is_ascii_digit())
+    })
+}
+
+/// The picture `id` names, when `line` holds it: `(mime, base64 data)`.
+pub fn picture_in(line: &str, id: &str) -> Option<(String, String)> {
+    let (key, n) = id.rsplit_once(':')?;
+    let n: usize = n.parse().ok()?;
+    if !line.contains(key) {
+        return None;
+    }
+    let v: Value = serde_json::from_str(line).ok()?;
+    if line_key(&v)? != key {
+        return None;
+    }
+    let content = v.pointer("/message/content")?;
+    let (mime, data) = *pictures_of(content).get(n)?;
+    Some((mime.to_string(), data.to_string()))
 }
 
 /// Tool calls kept per run for [`keeper_report::extract`].
@@ -813,7 +955,7 @@ fn describe(name: &str, input: &Value, roots: &Roots, at: i64) -> Step {
         what: clip(&what, MAX_WHAT),
         detail: clip(&detail, 400),
         failed: false,
-        id: String::new(),
+        ..Default::default()
     };
     let lower = name.to_ascii_lowercase();
     match lower.as_str() {
@@ -979,7 +1121,7 @@ fn write_step(path: &str, input: &Value, roots: &Roots, at: i64) -> Step {
         what: clip(&what, MAX_WHAT),
         detail: String::new(),
         failed: false,
-        id: String::new(),
+        ..Default::default()
     }
 }
 
@@ -2278,5 +2420,84 @@ mod tests {
         }
         let r = &parse(&lines)[0];
         assert_eq!((r.steps.len(), r.skipped), (MAX_STEPS, 5));
+    }
+
+    #[test]
+    fn a_conversation_names_its_pictures_and_never_carries_them() {
+        let png = serde_json::json!({"type":"base64","media_type":"image/png","data":"iVBORw0K"});
+        let prompt =
+            serde_json::json!({"type":"user","uuid":"u-1","timestamp":"2026-12-04T10:00:00Z",
+            "message":{"role":"user","content":[
+                {"type":"image","source":png},
+                {"type":"image","source":{"type":"base64","media_type":"image/tiff","data":"AAAA"}},
+                {"type":"text","text":"[Image #1] like this"}]}})
+            .to_string();
+        let call = serde_json::json!({"type":"assistant","timestamp":"2026-12-04T10:00:01Z",
+            "message":{"role":"assistant","content":[{"type":"tool_use","id":"c1","name":"Read","input":{"file_path":"/w/a.png"}}]}})
+        .to_string();
+        let result = serde_json::json!({"type":"user","uuid":"u-2","timestamp":"2026-12-04T10:00:02Z",
+            "message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"c1","content":[
+                {"type":"image","source":{"type":"base64","media_type":"image/jpeg","data":"/9j/4AAQ"}}]}]}})
+        .to_string();
+        let lines = [prompt.clone(), call, result.clone()];
+        let runs = parse_transcript(lines.iter().map(String::as_str), &Roots::default(), false);
+        assert_eq!(
+            runs[0].images,
+            vec![Picture {
+                id: "u-1:0".into(),
+                mime: "image/png".into()
+            }]
+        );
+        assert_eq!(runs[0].steps[0].images[0].id, "u-2:0");
+        let json = serde_json::to_string(&runs).unwrap();
+        assert!(
+            !json.contains("iVBORw0K") && !json.contains("/9j/4AAQ"),
+            "{json}"
+        );
+        // Fetched back by reference, from the line that holds it.
+        assert_eq!(
+            picture_in(&result, "u-2:0"),
+            Some(("image/jpeg".into(), "/9j/4AAQ".into()))
+        );
+        assert_eq!(picture_in(&prompt, "u-1:0").unwrap().0, "image/png");
+        assert_eq!(picture_in(&prompt, "u-1:1"), None, "a tiff is never listed");
+        assert_eq!(picture_in(&result, "u-1:0"), None, "another line's id");
+        // A keeper's runs keep no pictures.
+        let runs = parse_runs(lines.iter().map(String::as_str), &Roots::default());
+        assert!(runs[0].images.is_empty() && runs[0].steps[0].images.is_empty());
+    }
+
+    #[test]
+    fn omp_pictures_read_too() {
+        let lines = [
+            r#"{"type":"message","id":"m1","message":{"role":"user","content":[{"type":"image","data":"R0lG","mimeType":"image/gif"},{"type":"text","text":"see"}]}}"#,
+            r#"{"type":"message","id":"m2","message":{"role":"assistant","content":[{"type":"toolCall","id":"c","name":"read","arguments":{"path":"x.webp"}}],"stopReason":"toolUse"}}"#,
+            r#"{"type":"message","id":"m3","message":{"role":"toolResult","toolCallId":"c","content":[{"type":"image","data":"UklG","mimeType":"image/webp"}]}}"#,
+        ];
+        let runs = parse_transcript(lines, &Roots::default(), false);
+        assert_eq!(runs[0].images[0].id, "m1:0");
+        assert_eq!(runs[0].steps[0].images[0].id, "m3:0");
+        assert_eq!(
+            picture_in(lines[2], "m3:0"),
+            Some(("image/webp".into(), "UklG".into()))
+        );
+    }
+
+    #[test]
+    fn a_picture_id_is_a_line_id_and_a_number() {
+        assert!(is_picture_id("d0ccb669-44d6-432a-bf41-3f60f1d64f18:0"));
+        assert!(is_picture_id("m3:12"));
+        for bad in [
+            "",
+            "u-1",
+            ":0",
+            "u-1:",
+            "u 1:0",
+            "../x:0",
+            "u-1:x",
+            "u-1:12345",
+        ] {
+            assert!(!is_picture_id(bad), "{bad}");
+        }
     }
 }

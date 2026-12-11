@@ -108,12 +108,14 @@
         blocks.push({ kind: "ask", text: st.what || "", at: st.at || 0, current });
       } else {
         if (!group) {
-          group = { kind: "tools", steps: [], raw: [], failed: 0, current: false, at: st.at || 0 };
+          group = { kind: "tools", steps: [], raw: [], failed: 0, current: false, at: st.at || 0, images: [] };
           blocks.push(group);
         }
         const v = stepView(st, run.startedAt, current);
         group.steps.push(v);
         group.raw.push(st);
+        // What the calls answered in pictures shows under the group, folded or not.
+        group.images.push(...(st.images || []));
         if (v.failed) group.failed++;
         if (current) group.current = true;
       }
@@ -147,6 +149,7 @@
     const prompt = String(run.prompt || "");
     const took = run.endedAt > run.startedAt ? w.runDuration(run.endedAt - run.startedAt) : "";
     const lines = prompt.split("\n").length;
+    const images = run.images || [];
     return {
       number,
       // By its start, so a turn keeps its card when older ones leave the
@@ -156,6 +159,9 @@
       glyph: look.glyph,
       label: look.label,
       prompt,
+      images,
+      // A picture sent alone: its placeholder text says nothing the picture does not.
+      pictureOnly: images.length > 0 && prompt === "[image]",
       earlier: prompt === EARLIER_PROMPT,
       command: /^\/[\w:-]+/.test(prompt),
       foldPrompt: prompt.length > PROMPT_FOLD_CHARS || lines > PROMPT_FOLD_LINES,
@@ -214,7 +220,7 @@
     const rows = (views || []).map((v) => ({
       number: v.number,
       key: v.key,
-      label: firstLine(v.prompt, 70) || "(empty prompt)",
+      label: v.pictureOnly ? (v.images.length === 1 ? "A picture" : `${v.images.length} pictures`) : firstLine(v.prompt, 70) || "(empty prompt)",
       status: v.status,
       glyph: v.glyph,
       clock: v.clock,

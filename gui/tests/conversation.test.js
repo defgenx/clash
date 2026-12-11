@@ -175,3 +175,25 @@ test("the new-session pick is remembered apart from each session's face", () => 
   assert.equal(C.withFace(f, "s1", "term").fresh, "conv");
   assert.deepEqual(C.FACES.map((x) => x.id), ["term", "conv"]);
 });
+
+test("a turn carries its pictures: the prompt's on the turn, a tool's on its group", () => {
+  const pic = (id) => ({ id, mime: "image/png" });
+  const run = {
+    ...RUN,
+    prompt: "[image]",
+    images: [pic("u-1:0")],
+    steps: [
+      { at: 1, kind: "tool", doing: "Reading", done: "Read", what: "a.png", images: [pic("u-2:0")] },
+      { at: 2, kind: "tool", doing: "Reading", done: "Read", what: "b.png", images: [pic("u-3:0")] },
+    ],
+  };
+  const v = C.turnView(run, 1);
+  assert.equal(v.pictureOnly, true);
+  assert.deepEqual(v.images.map((p) => p.id), ["u-1:0"]);
+  const tools = v.blocks.find((b) => b.kind === "tools");
+  assert.deepEqual(tools.images.map((p) => p.id), ["u-2:0", "u-3:0"]);
+  assert.equal(C.convOutline([v])[0].label, "A picture");
+  // Words beside the picture stay.
+  assert.equal(C.turnView({ ...run, prompt: "[Image #1] like this" }, 1).pictureOnly, false);
+  assert.deepEqual(C.turnView(RUN, 1).images, [], "a turn with none");
+});

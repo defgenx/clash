@@ -216,6 +216,23 @@ pub fn transcript(path: &Path, roots: &Roots, own: bool, count: usize) -> Transc
     }
 }
 
+/// The largest picture handed to a page, as base64.
+const MAX_PICTURE: usize = 12 * 1024 * 1024;
+
+/// The picture `id` names in the conversation at `path`
+/// ([`rules::picture_in`]): `(mime, base64 data)`, read from the part of the
+/// file its turns come from.
+pub fn picture(path: &Path, id: &str) -> Option<(String, String)> {
+    if !rules::is_picture_id(id) {
+        return None;
+    }
+    omp::read_tail(path, TRANSCRIPT_BYTES)
+        .iter()
+        .rev()
+        .find_map(|line| rules::picture_in(line, id))
+        .filter(|(_, data)| data.len() <= MAX_PICTURE)
+}
+
 /// Each subagent's card, from its transcript and the `.meta.json` beside it.
 pub fn agent_summaries(subs: &[(Subagent, PathBuf)], roots: &Roots) -> Vec<AgentSummary> {
     subs.iter()

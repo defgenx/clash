@@ -226,5 +226,30 @@
     "33333333-cccc-4000-8000-000000000003": "The release notes for 1.274 are in CHANGELOG.md: the stream on the desktop, ~/.clash, and three fixes. Want me to open the PR?",
   };
 
-  root.HarnessFixtures = { NOW, sessions, workflows, keepers, docs, harness, screens, answers };
+  // A conversation with pictures: one sent with the prompt, one a tool read.
+  const step = (at, o) => ({ at: NOW - at, kind: "tool", doing: "", done: "", what: "", detail: "", failed: false, ...o });
+  const conversations = {
+    "11111111-aaaa-4000-8000-000000000001": [
+      {
+        startedAt: NOW - 9 * MIN,
+        endedAt: NOW - 7 * MIN,
+        prompt: "[Image #1] The sidebar's resizer overlaps the terminal here — can you fix it?",
+        images: [{ id: "u-1:0", mime: "image/png" }],
+        end: "finished",
+        tools: 2,
+        files: ["gui/dist/style.css"],
+        todos: [],
+        started: [],
+        answer: "The resizer now sits beside the terminal, not over it.",
+        steps: [
+          step(8.5 * MIN, { doing: "Reading", done: "Read", what: "after.png", images: [{ id: "u-2:0", mime: "image/png" }] }),
+          step(8 * MIN, { doing: "Editing", done: "Edited", what: "gui/dist/style.css" }),
+          step(7 * MIN, { kind: "say", doing: "Writing", done: "Said", what: "The resizer now sits beside the terminal, not over it.", detail: "The resizer now sits beside the terminal, not over it." }),
+        ],
+      },
+      { startedAt: NOW - 1 * MIN, endedAt: NOW - 1 * MIN, prompt: "Now check the light theme too", end: "working", tools: 0, files: [], todos: [], started: [], answer: "", steps: [] },
+    ],
+  };
+
+  root.HarnessFixtures = { NOW, sessions, workflows, keepers, docs, harness, screens, answers, conversations };
 })(typeof window !== "undefined" ? window : globalThis);

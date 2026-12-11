@@ -20,6 +20,16 @@ pub enum RunEnd {
     Stopped,
 }
 
+/// A picture in a conversation, by reference: its bytes stay in the
+/// transcript and are read on demand (`infrastructure::activity::picture`).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+pub struct Picture {
+    /// `<line id>:<n>`: the transcript line holding it, and its place among
+    /// that line's pictures (`application::activity::pictures_of`).
+    pub id: String,
+    pub mime: String,
+}
+
 /// One thing it did, in words: `doing` while it is the current step,
 /// `done` afterwards, about `what`.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
@@ -37,6 +47,10 @@ pub struct Step {
     /// `.meta.json` names the call that started it).
     #[serde(skip_serializing_if = "String::is_empty")]
     pub id: String,
+    /// What the tool call answered with in pictures (a screenshot, an image
+    /// it read); a conversation only.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub images: Vec<Picture>,
 }
 
 /// An entry of the plan it keeps (TodoWrite, or the Task tools).
@@ -58,6 +72,9 @@ pub struct Run {
     /// Its last line's time.
     pub ended_at: i64,
     pub prompt: String,
+    /// The pictures sent with the prompt; a conversation only.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub images: Vec<Picture>,
     /// The latest steps, oldest first; `skipped` older ones were dropped.
     pub steps: Vec<Step>,
     pub skipped: usize,

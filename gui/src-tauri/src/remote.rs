@@ -661,6 +661,8 @@ struct Source {
     team_start: Act<core::TeamStart, String>,
     /// The session's transcript turns and caps (`get_session_turns`).
     turns: Act<core::TurnsQuery, serde_json::Value>,
+    /// One picture of the conversation (`get_session_image`).
+    image: Act<core::ImageQuery, serde_json::Value>,
     /// A message from the Conversation composer (`conversation_send`).
     say: Act<(String, input::When), serde_json::Value>,
     /// A named key, with the question the card showed (`conversation_key`).
@@ -734,6 +736,7 @@ fn gui_source(app: AppHandle) -> Source {
     let for_teams = app.clone();
     let for_team_start = app.clone();
     let for_turns = app.clone();
+    let for_image = app.clone();
     let for_say = app.clone();
     let for_conv_key = app.clone();
     let for_conv_dialog = app.clone();
@@ -753,6 +756,17 @@ fn gui_source(app: AppHandle) -> Source {
                     crate::session_turns(app, project, id, query.agent, query.count, query.stamp)
                         .await?;
                 serde_json::to_value(turns).map_err(|e| e.to_string())
+            })
+        }),
+        image: std::sync::Arc::new(move |id, query| {
+            let app = for_image.clone();
+            Box::pin(async move {
+                let project = crate::displayed_session(&app.state::<GuiState>(), &id)
+                    .map(|(s, _)| s.project)
+                    .unwrap_or_default();
+                let picture =
+                    crate::session_image(app, project, id, query.agent, query.image).await?;
+                serde_json::to_value(picture).map_err(|e| e.to_string())
             })
         }),
         say: std::sync::Arc::new(move |id, (text, when)| {
@@ -1305,6 +1319,10 @@ fn router(source: Source) -> Router {
         .route(
             "/api/sessions/{id}/turns",
             get(api_turns).options(preflight),
+        )
+        .route(
+            "/api/sessions/{id}/image",
+            get(api_image).options(preflight),
         )
         .route("/api/sessions/{id}/say", post(api_say).options(preflight))
         .route(
@@ -2174,6 +2192,24 @@ async fn api_turns(
         Err(e) => return cors((StatusCode::BAD_REQUEST, e).into_response()),
     };
     conversation_answer((src.turns)(id, query).await)
+}
+
+/// One picture of a session's conversation (`get_session_image`):
+/// `?image=<id>&agent=`, gated like the turns that name it.
+async fn api_image(
+    AxState(src): AxState<Source>,
+    AxPath(id): AxPath<String>,
+    axum::extract::RawQuery(query): axum::extract::RawQuery,
+    headers: HeaderMap,
+) -> Response {
+    if let Some(r) = refuse(&src, &headers, Target::Session(&id)) {
+        return r;
+    }
+    let query = match core::image_query(query.as_deref().unwrap_or("")) {
+        Ok(q) => q,
+        Err(e) => return cors((StatusCode::BAD_REQUEST, e).into_response()),
+    };
+    conversation_answer((src.image)(id, query).await)
 }
 
 #[derive(serde::Deserialize)]
@@ -3790,6 +3826,11 @@ pub(crate) mod tests {
                     }))
                 })
             }),
+            image: Arc::new(|_, q| {
+                Box::pin(
+                    async move { Ok(serde_json::json!({ "mime": "image/png", "data": q.image })) },
+                )
+            }),
             say: Arc::new(|_, (text, when)| {
                 Box::pin(async move {
                     match text.as_str() {
@@ -3868,6 +3909,7 @@ pub(crate) mod tests {
         .await;
         let routes = [
             ("GET", "/api/sessions/s1/turns", ""),
+            ("GET", "/api/sessions/s1/image?image=u-1:0", ""),
             ("POST", "/api/sessions/s1/say", r#"{"text":"hi"}"#),
             ("POST", "/api/sessions/s1/conv-key", r#"{"key":"esc"}"#),
             (
@@ -3920,6 +3962,19 @@ pub(crate) mod tests {
         );
         for bad in ["count=x", "agent=../x", "agent=a%2Fb"] {
             let path = format!("/api/sessions/s1/turns?{bad}");
+            assert_eq!(raw(&on, "GET", &path, &token, "").await.0, 400, "{bad}");
+        }
+        let (code, body) = raw(
+            &on,
+            "GET",
+            "/api/sessions/s1/image?image=u-1%3A0",
+            &token,
+            "",
+        )
+        .await;
+        assert_eq!((code, body.contains("u-1:0")), (200, true), "{body}");
+        for bad in ["", "image=../x:0", "image=u-1:0&agent=../x"] {
+            let path = format!("/api/sessions/s1/image?{bad}");
             assert_eq!(raw(&on, "GET", &path, &token, "").await.0, 400, "{bad}");
         }
 

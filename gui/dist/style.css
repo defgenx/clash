@@ -2303,6 +2303,16 @@ button.conv-outline-row:focus-visible { outline: none; box-shadow: inset 0 0 0 2
 .conv-who { font-size: 10.5px; font-weight: 650; letter-spacing: 0.07em; text-transform: uppercase; color: var(--accent); }
 .conv-who:empty { display: none; }
 .conv-prompt-text { font-size: 13.5px; line-height: 1.55; color: var(--fg); white-space: pre-wrap; overflow-wrap: anywhere; }
+.conv-pictures { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
+.conv-prompt-text + .conv-pictures { margin-top: 10px; }
+button.conv-picture { display: block; margin: 0; padding: 0; border: 1px solid var(--border); border-radius: 10px; overflow: hidden; background: var(--bg); cursor: zoom-in; }
+button.conv-picture img { display: block; max-width: min(260px, 100%); max-height: 180px; min-width: 48px; min-height: 48px; object-fit: contain; }
+button.conv-picture.zoomed { flex-basis: 100%; cursor: zoom-out; }
+button.conv-picture.zoomed img { max-width: 100%; max-height: none; }
+button.conv-picture.gone { width: 96px; height: 64px; cursor: default; opacity: 0.6; }
+button.conv-picture.gone::after { content: "no longer read"; font-size: 11px; color: var(--fg-dim); }
+button.conv-picture.gone img { display: none; }
+.conv-tools-wrap > .conv-pictures { margin-left: 4px; }
 .conv-prompt.folded .conv-prompt-text { max-height: 9.5em; overflow: hidden; -webkit-mask-image: linear-gradient(to bottom, #000 60%, transparent); mask-image: linear-gradient(to bottom, #000 60%, transparent); }
 button.conv-unfold { align-self: flex-start; font-size: 11.5px; padding: 2px 8px; border-radius: var(--r-sm); border: 1px solid var(--border); background: var(--bg-hover); color: var(--fg); cursor: pointer; }
 button.conv-unfold:hover { background: var(--bg-active); }

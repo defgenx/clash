@@ -45,8 +45,25 @@
     },
     conversation_screen: ({ sessionId }) => ({ prompt: F.screens[sessionId] || null, lines: [] }),
     get_session_turns: ({ sessionId }) => {
+      const turns = F.conversations[sessionId];
+      if (turns) return { stamp: "harness", turns, total: turns.length, truncated: false, caps: null };
       const answer = F.answers[sessionId];
       return answer ? { stamp: "harness", turns: [{ prompt: "", answer, steps: [] }] } : null;
+    },
+    // A made-up screenshot, drawn here so the harness ships no image.
+    get_session_image: ({ image }) => {
+      const c = document.createElement("canvas");
+      [c.width, c.height] = [640, 400];
+      const g = c.getContext("2d");
+      g.fillStyle = "#1d2027";
+      g.fillRect(0, 0, 640, 400);
+      g.fillStyle = "#2a2e37";
+      g.fillRect(0, 0, 170, 400);
+      g.fillStyle = image === "u-1:0" ? "#e5534b" : "#57ab5a";
+      g.fillRect(image === "u-1:0" ? 160 : 170, 0, 6, 400);
+      g.fillStyle = "#adbac7";
+      for (let y = 40; y < 380; y += 26) g.fillRect(200, y, 160 + ((y * 7) % 220), 9);
+      return { mime: "image/png", data: c.toDataURL("image/png").split(",")[1] };
     },
     get_claude_bin: () => "claude",
     get_scratch_dir: () => "/Users/dev/.clash/scratch",

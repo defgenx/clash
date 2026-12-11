@@ -908,9 +908,9 @@ its address in **Public address**.
   idle prompt, as a bracketed paste with control bytes stripped. Only
   `remote.control` (confirmed too) opens the `input` route, which types any
   text, 16 KB at a time, into shells as well.
-- **The Conversation routes are the desktop's commands.** `turns`, `say`,
+- **The Conversation routes are the desktop's commands.** `turns`, `image`, `say`,
   `conv-key`, `conv-dialog`, `commands`, `models`, `question` and the queue's list and cancel run the
-  same functions as `get_session_turns` and the `conversation_*` commands
+  same functions as `get_session_turns`, `get_session_image` and the `conversation_*` commands
   (`gui/src-tauri/src/conversation.rs`), through `refuse` first. `say` with
   `when: auto` is the follow-up queue's rule (an idle prompt, nothing
   waiting ahead, no question on screen, else it waits), so it needs only
@@ -976,6 +976,7 @@ its address in **Public address**.
 | `POST /api/sessions/{id}/keys` | token + actions | `{ "key": "1" }` → 204; an unknown key is 400 |
 | `POST /api/sessions/{id}/fit` | token + actions | `{ "cols": 47, "rows": 34 }` → 204: size the session for the phone (outside 30–300 × 8–200 is 400); `{ "release": true }` gives the desktop its size back |
 | `POST /api/sessions/{id}/followup` | token + actions | `{ "text": "…" }` → `{ queued }` |
+| `GET /api/sessions/{id}/image` | token + actions | `?image=<id>&agent=` → what the desktop's `get_session_image` answers: `{ mime, data }`, one picture a turn names (`images[].id`), base64; an id that is not `<line id>:<n>` is 400 |
 | `GET /api/sessions/{id}/turns` | token + actions | `?count=&stamp=&agent=` → what the desktop's `get_session_turns` answers: `{ turns, total, truncated, stamp, model, caps }`, the transcript flattened into turns (the newest `count`, 30 by default, 300 at most) and `caps`, what the session's agent can do (`blocked` says no message or key can be sent: `foreign` or `stopped`); with `stamp` current, `{ caps }` alone. `agent` reads one of the session's subagents instead; an id that cannot name a transcript, or a count that is not a number, is 400 |
 | `POST /api/sessions/{id}/say` | token + actions (`now`: + control) | `{ "text": "…", "when": "auto" }` → `{ outcome, queued }` as the desktop's composer: `outcome` is `sent` (pasted now), `queued` (waits for an idle prompt) or `started` (a stashed session was started, then queued). `when` is `auto` (default; the follow-up queue's rule, so it never lands in a working session) or `now` (interjects into a working session: needs `remote.control`, else 403). Over 16 KB or an unknown `when` is 400; a refusal is 409 with its text, which leads with `empty:`, `prompting:`, `busy:`, `foreign:`, `stopped:` or `queue-full:` |
 | `POST /api/sessions/{id}/conv-key` | token + actions | `{ "key": "esc", "shown": { question, choices } }` → 204: one named key (the `keys` list) from the Conversation view; a digit is pressed only while the question in `shown` is still the one on screen, any other key but the agent's stop key only while none is. Refusals are 409 (`screen-changed:`, `prompting:`, `stop-again:`, `foreign:`, `stopped:`); an unknown key is 400 |

@@ -49,6 +49,8 @@ const SCENES = {
   },
   // An agent session open as its terminal, with its switch to the conversation.
   terminal: () => openSession(state.sessions.find((s) => s.is_running && s.source !== "Wild").id),
+  // A session read as its conversation, with a picture in a prompt and one a tool read.
+  conversation: () => setSessionFace(state.sessions.find((s) => s.is_running && s.source !== "Wild").id, "conv"),
   // Both sidebars at the narrowest their resizers allow.
   narrow: () => {
     for (const [id, w] of [["sidebar", 180], ["sidebar-right", 220]]) {
