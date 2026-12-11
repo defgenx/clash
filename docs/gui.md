@@ -549,8 +549,16 @@ until pointed at; `syncFaceButton` in `gui/dist/app/conversation.js`). The new-s
   (`get_session_turns` takes the stamp the tab holds), so a quiet session
   costs no repaint, and only the cards that changed are rebuilt. Closing
   the tab stops it.
-- **Subagents.** A call that started a subagent links to it (by the call's id,
-  which the subagent's `.meta.json` records as `toolUseId`). The Subagents tab
+- **Subagents.** The calls that started subagents stand in a block of their
+  own in the turn, never folded: one row per subagent with how it stands
+  (starting, working, finished, failed, stopped), its description, type and
+  model, the line it is on and its tool calls and time. A row is linked to
+  its subagent by the call's id, which the subagent's `.meta.json` records as
+  `toolUseId`, and a click opens it. While one works the cards are read again
+  every 3 s (`CARDS_EVERY_MS`) even though the session's own transcript stands
+  still, and the conversation polls at its fast pace, so a subagent that
+  works on after its turn ended still shows: the head then says *A subagent
+  is working*. The Subagents tab
   lists them, working first and then newest, with their type, model, task,
   last line, tool calls and duration (`get_subagent_cards`). The one you pick
   is read in full beside the list, with the same turn view. Below 900 px the

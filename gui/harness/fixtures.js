@@ -268,6 +268,13 @@
       ],
     },
   };
+  // The subagents those calls started (`get_subagent_cards`); the third has no card yet.
+  const subagentCards = {
+    "11111111-aaaa-4000-8000-000000000001": [
+      { id: "agent-h1", agentType: "general-purpose", description: "Compare every theme's sidebar", toolUseId: "toolu_h1", model: "sonnet", startedAt: NOW - 50 * 1000, endedAt: NOW - 2000, state: "working", task: "", line: "Reading gui/dist/app/terminals.js", tools: 7, files: 0, turns: 1 },
+      { id: "agent-h2", agentType: "Explore", description: "Find where the resizer is drawn", toolUseId: "toolu_h2", model: "haiku", startedAt: NOW - 45 * 1000, endedAt: NOW - 20 * 1000, state: "finished", task: "", line: "It is .panel-resizer in style.css.", tools: 4, files: 0, turns: 1 },
+    ],
+  };
   const answers = {
     "33333333-cccc-4000-8000-000000000003": "The release notes for 1.274 are in CHANGELOG.md: the stream on the desktop, ~/.clash, and three fixes. Want me to open the PR?",
   };
@@ -294,7 +301,12 @@
           step(7 * MIN, { kind: "say", doing: "Writing", done: "Said", what: "The resizer now sits beside the terminal, not over it.", detail: "The resizer now sits beside the terminal, not over it." }),
         ],
       },
-      { startedAt: NOW - 1 * MIN, endedAt: NOW - 1 * MIN, prompt: "Now check the light theme too", end: "working", tools: 0, files: [], todos: [], started: [], answer: "", steps: [] },
+      // Subagents at work: one still on it, one done, one just asked for.
+      working(1 * MIN, "Now check the light theme too", [
+        step(50 * 1000, { doing: "Asking a subagent to", done: "Asked a subagent to", what: "Compare every theme's sidebar", id: "toolu_h1" }),
+        step(45 * 1000, { doing: "Asking a subagent to", done: "Asked a subagent to", what: "Find where the resizer is drawn", id: "toolu_h2" }),
+        step(5 * 1000, { doing: "Asking a subagent to", done: "Asked a subagent to", what: "Check the light theme's contrast", id: "toolu_h3" }),
+      ]),
     ],
     // Working turns, so "their move" has a live step to show.
     "44444444-dddd-4000-8000-000000000004": [
@@ -310,5 +322,5 @@
     ],
   };
 
-  root.HarnessFixtures = { NOW, sessions, workflows, keepers, docs, harness, screens, answers, conversations };
+  root.HarnessFixtures = { NOW, sessions, workflows, keepers, docs, harness, screens, answers, conversations, subagentCards };
 })(typeof window !== "undefined" ? window : globalThis);

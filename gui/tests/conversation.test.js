@@ -51,17 +51,19 @@ test("a turn reads as texts, questions and the tool calls between them", () => {
   assert.equal(v.number, 3);
   assert.equal(v.clock, "14:05");
   assert.equal(v.took, "2 min");
-  assert.deepEqual(v.blocks.map((b) => b.kind), ["tools", "say", "tools", "say"]);
+  assert.deepEqual(v.blocks.map((b) => b.kind), ["tools", "say", "tools", "agents", "tools", "say"], "a subagent call stands apart from the calls around it");
   assert.equal(v.blocks[0].summary, "Read 2 files · ran 1 command");
   assert.equal(v.blocks[0].steps[2].text, "Run the tests", "a command by what it is for");
   assert.equal(v.blocks[0].steps[2].aside, "cargo test", "shown as code, without its backticks");
   assert.equal(v.blocks[0].steps[1].aside, "", "a read has nothing beside it");
   assert.equal(v.blocks[1].text, "Found it: a race.\nI will fix the lock.", "a text is kept whole");
   assert.ok(!v.blocks[1].final);
-  assert.equal(v.blocks[2].summary, "Changed 1 file · started 1 subagent · updated its plan");
+  assert.equal(v.blocks[2].summary, "Changed 1 file");
   assert.equal(v.blocks[2].failed, 1);
-  assert.ok(v.blocks[2].steps[1].agent && v.blocks[2].steps[1].id === "toolu_7");
-  assert.ok(v.blocks[3].final, "the last text of a finished turn is its answer");
+  assert.equal(v.blocks[3].agents.length, 1);
+  assert.ok(v.blocks[3].agents[0].agent && v.blocks[3].agents[0].id === "toolu_7");
+  assert.equal(v.blocks[4].summary, "Updated its plan");
+  assert.ok(v.blocks[5].final, "the last text of a finished turn is its answer");
   assert.ok(!v.blocks.some((b) => "raw" in b));
 });
 
@@ -134,12 +136,58 @@ test("subagents: working first, then newest, each linked to the call that starte
   assert.equal(list[3].state, "finished");
   assert.equal(list[3].title, "d");
   const v = C.turnView(RUN, 1);
-  const agentStep = v.blocks[2].steps[1];
+  const agentStep = v.blocks[3].agents[0];
   assert.equal(C.subagentFor(list, agentStep).id, "c");
   assert.equal(C.subagentFor(list, { ...agentStep, id: "" }).id, "c", "by description when the id is unknown");
   assert.equal(C.subagentFor(list, v.blocks[0].steps[0]), null);
   assert.equal(C.subagentCounts(list).line, "4 subagents · 1 working");
   assert.equal(C.subagentCounts([]).line, "0 subagents");
+});
+
+test("the subagents a turn started stand in one block, each row saying how it stands", () => {
+  const agent = (what, id) => step({ doing: "Asking a subagent to", done: "Asked a subagent to", what, id });
+  const run = { ...RUN, end: "working", steps: [read("a.rs"), agent("Map the API", "toolu_a"), agent("Check the tests", "toolu_b"), agent("Read the docs", "toolu_c")] };
+  const v = C.turnView(run, 1, { live: true, now: T0 + 61000 });
+  assert.deepEqual(v.blocks.map((b) => b.kind), ["tools", "agents"], "calls in a row are one block");
+  assert.ok(v.blocks[1].current, "the last call is the step under way");
+  const cards = C.subagentList(
+    [
+      { id: "x", description: "Map the API", toolUseId: "toolu_a", agentType: "Explore", model: "haiku", state: "working", startedAt: T0 + 1000, line: "Reading api.rs", tools: 3 },
+      { id: "y", description: "Check the tests", toolUseId: "toolu_b", state: "finished", startedAt: T0 + 1000, endedAt: T0 + 31000, tools: 1 },
+    ],
+    T0 + 61000,
+  );
+  const crew = C.agentRows(v.blocks[1], cards, v.status);
+  assert.deepEqual(crew.rows.map((r) => [r.sub, r.state, r.title]), [
+    ["x", "working", "Map the API"],
+    ["y", "finished", "Check the tests"],
+    ["", "starting", "Read the docs"],
+  ]);
+  assert.equal(crew.rows[0].kind, "Explore · haiku");
+  assert.equal(crew.rows[0].line, "Reading api.rs");
+  assert.equal(crew.rows[0].facts, "3 tool calls · for 1 min");
+  assert.equal(crew.rows[1].facts, "1 tool call · took 30 s");
+  assert.equal(crew.rows[2].line, "Starting…", "a call no card answers yet is starting");
+  assert.equal(crew.working, 2);
+  assert.equal(crew.line, "Started 3 subagents · 2 working");
+  const ended = C.agentRows(C.turnView({ ...run, end: "finished" }, 1).blocks[1], [], "finished");
+  assert.deepEqual(ended.rows.map((r) => r.state), ["finished", "finished", "finished"], "a finished turn's unanswered calls are not starting");
+  assert.equal(ended.line, "Started 3 subagents");
+  const one = C.agentRows({ agents: [v.blocks[1].agents[0]] }, cards, "working");
+  assert.equal(one.line, "Started a subagent · working");
+});
+
+test("the subagent cards are read again only while one may still move", () => {
+  const agent = step({ doing: "Asking a subagent to", done: "Asked a subagent to", what: "Map the API", id: "toolu_a" });
+  const working = [{ ...RUN, end: "working", steps: [agent] }];
+  const card = (state) => C.subagentList([{ id: "x", toolUseId: "toolu_a", description: "Map the API", state, startedAt: T0 }], T0);
+  assert.ok(C.cardsDue([RUN], card("working"), false), "a working subagent, whatever its turn");
+  assert.ok(C.cardsDue(working, [], true), "a live turn's call no card answers yet");
+  assert.ok(!C.cardsDue(working, card("finished"), true), "every call answered, none working");
+  assert.ok(!C.cardsDue(working, [], false), "the session is gone: nothing will start");
+  assert.ok(!C.cardsDue([RUN], [], true), "a finished turn starts nothing new");
+  assert.ok(!C.cardsDue([], [], true));
+  assert.ok(C.isAgentStep(agent) && !C.isAgentStep(read("a.rs")) && !C.isAgentStep(null));
 });
 
 test("the earlier-prompt marker matches the Rust parser's", () => {

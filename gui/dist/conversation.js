@@ -11,6 +11,9 @@
   const CONV_PAGE = 30;
   /// How often an open, live conversation is read again.
   const CONV_POLL_MS = 2500;
+  /// How often the subagent cards are read again while one works and the
+  /// transcript itself stands still.
+  const CARDS_EVERY_MS = 3000;
   /// A prompt past this many characters or lines opens folded.
   const PROMPT_FOLD_CHARS = 700;
   const PROMPT_FOLD_LINES = 10;
@@ -40,7 +43,6 @@
     { done: ["Ran"], one: "ran 1 command", many: (n) => `ran ${n} commands` },
     { done: ["Searched for", "Listed", "Searched the web for"], one: "searched once", many: (n) => `searched ${n} times` },
     { done: ["Fetched"], one: "fetched 1 page", many: (n) => `fetched ${n} pages` },
-    { done: ["Asked a subagent to"], one: "started 1 subagent", many: (n) => `started ${n} subagents` },
     { done: ["Called"], one: "called 1 connector tool", many: (n) => `called ${n} connector tools` },
   ];
 
@@ -82,22 +84,37 @@
       failed: !!st.failed,
       current,
       offset: startedAt && st.at ? `+${w.runDuration(st.at - startedAt)}` : "",
-      agent: st.done === "Asked a subagent to",
+      agent: isAgentStep(st),
       id: st.id || "",
       what: st.what || "",
     };
   }
 
+  /// A call that handed work to a subagent (the Task / Agent tool).
+  const isAgentStep = (st) => !!st && st.done === "Asked a subagent to";
+
   /// A turn's steps as blocks, in order: each text the agent wrote (`say`),
   /// each question it asked you (`ask`), each message you sent while it worked
-  /// (`you`), and the tool calls between them (`tools`, one group). The last text of a finished turn is its answer.
+  /// (`you`), the subagents it started (`agents`, never folded: they are work
+  /// under way) and the tool calls between them (`tools`, one group). The
+  /// last text of a finished turn is its answer.
   function turnBlocks(run, status) {
     const steps = (run && run.steps) || [];
     const blocks = [];
     let group = null;
+    let crew = null;
     steps.forEach((st, i) => {
       const current = status === "working" && i === steps.length - 1;
-      if (st.kind === "say") {
+      if (!isAgentStep(st)) crew = null;
+      if (isAgentStep(st)) {
+        group = null;
+        if (!crew) {
+          crew = { kind: "agents", agents: [], current: false, at: st.at || 0 };
+          blocks.push(crew);
+        }
+        crew.agents.push(stepView(st, run.startedAt, current));
+        if (current) crew.current = true;
+      } else if (st.kind === "say") {
         group = null;
         blocks.push({ kind: "say", text: st.detail || st.what || "", at: st.at || 0 });
       } else if (st.kind === "you") {
@@ -285,6 +302,38 @@
     return (step.id && list.find((c) => c.toolUseId === step.id)) || list.find((c) => c.description && c.description === step.what) || null;
   }
 
+  /// The rows of an `agents` block: each call with the subagent it started
+  /// (`cards` from `subagentList`), how that one stands and what it is
+  /// doing. A call no card answers yet is starting while its turn works.
+  function agentRows(block, cards, status) {
+    const rows = (block.agents || []).map((st) => {
+      const c = subagentFor(cards, st);
+      const state = c ? c.state : status === "working" ? "starting" : "finished";
+      const took = c && (state === "working" ? c.when : c.took ? `took ${c.took}` : "");
+      return {
+        sub: c ? c.id : "",
+        title: (c && c.description) || st.what || (c && c.title) || "A subagent",
+        kind: c ? [c.type, c.model].filter(Boolean).join(" · ") : "",
+        state,
+        line: c ? c.line : state === "starting" ? "Starting…" : "",
+        facts: c ? [c.tools ? `${c.tools} tool call${c.tools === 1 ? "" : "s"}` : "", took].filter(Boolean).join(" · ") : "",
+      };
+    });
+    const n = rows.length;
+    const working = rows.filter((r) => r.state === "working" || r.state === "starting").length;
+    const busy = !working ? "" : working === n ? (n === 1 ? " · working" : " · all working") : ` · ${working} working`;
+    return { rows, working, line: `${n === 1 ? "Started a subagent" : `Started ${n} subagents`}${busy}` };
+  }
+
+  /// Whether the subagent cards are worth reading again: one of them works,
+  /// or the live last turn started one no card answers yet.
+  function cardsDue(turns, cards, live) {
+    if ((cards || []).some((c) => c.state === "working")) return true;
+    const last = (turns || [])[(turns || []).length - 1];
+    if (!live || !last || (last.end || "working") !== "working") return false;
+    return (last.steps || []).some((st) => isAgentStep(st) && !subagentFor(cards, { agent: true, id: st.id || "", what: st.what || "" }));
+  }
+
   /// Counts for the Subagents header.
   function subagentCounts(list) {
     const n = (list || []).length;
@@ -331,6 +380,7 @@
     withFreshFace,
     CONV_PAGE,
     CONV_POLL_MS,
+    CARDS_EVERY_MS,
     EARLIER_PROMPT,
     turnStatus,
     toolSummary,
@@ -341,6 +391,9 @@
     turnMatches,
     subagentList,
     subagentFor,
+    agentRows,
+    cardsDue,
+    isAgentStep,
     subagentCounts,
   };
   if (typeof module !== "undefined" && module.exports) module.exports = api;

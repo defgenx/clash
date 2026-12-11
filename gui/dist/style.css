@@ -2409,6 +2409,31 @@ button.conv-unfold:hover { background: var(--bg-active); }
 .keeper-step.failed .conv-step-text { color: var(--red); }
 .keeper-step.current .conv-step-text { font-weight: 600; }
 .conv-step-aside { flex: 0 1 auto; min-width: 0; max-width: 55%; font-size: 11px; color: var(--fg-dim); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* The subagents a turn started (`agentRows`): never folded, each row lit by
+   how its subagent stands, so work under way shows without the terminal. */
+.conv-agents { display: flex; flex-direction: column; gap: 2px; padding: 6px; border: 1px solid var(--border); border-radius: var(--r-md); background: var(--bg-sidebar); }
+.conv-agents.working { border-color: color-mix(in srgb, var(--st-running) 40%, var(--border)); }
+.conv-agents-head { display: flex; align-items: center; gap: 8px; padding: 2px 6px 4px; font-size: 12px; color: var(--fg-dim); }
+.conv-agents-head .keeper-run-spin { width: 12px; height: 12px; }
+.conv-agent { --c: var(--fg-dim); display: flex; align-items: center; gap: 10px; width: 100%; padding: 6px 8px; border: none; border-radius: var(--r-sm); background: none; color: var(--fg); font: inherit; text-align: left; }
+button.conv-agent { cursor: pointer; }
+button.conv-agent:hover { background: var(--bg-hover); }
+.conv-agent.working { --c: var(--st-running); background: color-mix(in srgb, var(--st-running) 7%, transparent); }
+.conv-agent.starting { --c: var(--st-thinking); }
+.conv-agent.finished { --c: color-mix(in srgb, var(--green) 55%, var(--fg-dim)); }
+.conv-agent.failed { --c: var(--red); }
+.conv-agent-dot { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--c); }
+.conv-agent.working .conv-agent-dot { animation: row-breathe 2.2s ease-in-out infinite; }
+.conv-agent.starting .conv-agent-dot { animation: soft-pulse 1.4s ease-in-out infinite; }
+.conv-agent.stopped .conv-agent-dot { background: none; border: 1.5px solid var(--c); box-sizing: border-box; }
+.conv-agent-body { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
+.conv-agent-top { display: flex; align-items: baseline; gap: 8px; min-width: 0; }
+.conv-agent-title { min-width: 0; font-size: 12.5px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.conv-agent-kind { flex: none; font-size: 10.5px; color: var(--fg-dim); }
+.conv-agent-line { min-width: 0; font: 11px var(--mono); color: var(--fg-dim); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.conv-agent.working .conv-agent-line { color: var(--fg); opacity: 0.85; }
+.conv-agent-facts { flex: none; font-size: 11px; color: var(--fg-dim); font-variant-numeric: tabular-nums; }
+@media (prefers-reduced-motion: reduce) { .conv-agent-dot { animation: none !important; } }
 .conv-turn-foot { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 10px 18px; padding-top: 8px; border-top: 1px solid var(--border); }
 /* The agent's mark, in the gutter beside what it wrote first. */
 .conv-turn > :not(.conv-turn-head):not(.conv-prompt) { margin-left: 36px; }

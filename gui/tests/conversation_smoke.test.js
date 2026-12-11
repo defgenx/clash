@@ -21,6 +21,10 @@ const FUNCTIONS = [
   "convModelFilter",
   "convLoad",
   "convRead",
+  "convReadCards",
+  "convCardsMoved",
+  "convCrewWorking",
+  "convAgentsEl",
   "convSyncFollow",
   "convShowTools",
   "convPaintStats",
@@ -244,7 +248,7 @@ test("the conversation lists its turns, figures, outline and subagent links", as
   await settle();
   const root = sb.state.open.get("s1").el;
   const t = texts(root);
-  for (const want of ["Feature work", "Conversation", "40 turns", "2 tool calls", "1 file changed", "Fix the flaky test", "Now the docs", "Done.", "Show 30 earlier turns", "TURNS · 40", "Read 1 file · started 1 subagent"])
+  for (const want of ["Feature work", "Conversation", "40 turns", "2 tool calls", "1 file changed", "Fix the flaky test", "Now the docs", "Done.", "Show 30 earlier turns", "TURNS · 40", "Read 1 file", "Started a subagent", "Check the rest", "Explore · haiku", "Nothing else.", "4 tool calls · took 7 s"])
     assert.ok(t.includes(want), want);
   assert.equal(cards(root).length, 2);
   assert.ok(cards(root)[1].className.includes("working"), "the live session's last turn is working");
@@ -286,8 +290,10 @@ test("the conversation lists its turns, figures, outline and subagent links", as
   assert.equal(search.value, "", "folding empties the search");
   find.onclick();
   assert.ok(!bar.className.includes("hidden"), "shown again");
-  await button(root, "Open subagent").onclick({ preventDefault() {} });
-  assert.deepEqual(seen.subs, ["agent-1"]);
+  const row = descendants(root).find((e) => e.tagName === "BUTTON" && String(e.className || "").startsWith("conv-agent "));
+  assert.ok(row.className.includes("finished"), "the subagent's row says how it ended");
+  await row.onclick();
+  assert.deepEqual(seen.subs, ["agent-1"], "its row opens it");
   const toTerm = descendants(root).find((e) => e.tagName === "BUTTON" && String(e.className || "").includes("conv-open"));
   assert.ok(texts(toTerm).includes("Terminal"));
   toTerm.onclick();
@@ -326,6 +332,50 @@ test("a turn's pictures show by reference, read once each, and zoom on a click",
   assert.ok(pics[0].className.includes("zoomed"));
   pics[0].onclick();
   assert.ok(!pics[0].className.includes("zoomed"));
+});
+
+test("a subagent at work shows in the thread after its turn ended, and its card is read again", async () => {
+  const solo = { ...TURNS, turns: TURNS.turns.slice(0, 1), total: 1, stamp: "solo" };
+  let card = { ...CARDS[0], state: "working", endedAt: 0, line: "Reading src/b.rs" };
+  const { sb, calls, timers, session, clock } = sandboxFor({
+    replies: {
+      get_session_turns: (args) => (args.stamp === "solo" ? { caps: REPORTED.claude } : { ...solo, caps: REPORTED.claude }),
+      get_subagent_cards: () => [card],
+    },
+  });
+  sb.openConversationTab(session);
+  await settle();
+  await settle();
+  const root = sb.state.open.get("s1").el;
+  root.isConnected = true;
+  const cls = (name) => descendants(root).filter((e) => String(e.className || "").split(" ").includes(name));
+  const reads = () => calls.filter(([c]) => c === "get_subagent_cards").length;
+  assert.ok(cls("conv-agent")[0].className.includes("working"), "the row works while its subagent does");
+  assert.ok(texts(root).includes("Started a subagent · working"));
+  assert.ok(texts(root).includes("Reading src/b.rs"), "with what it is doing");
+  const badge = cls("conv-live")[0];
+  assert.equal(badge.textContent, "◐ A subagent is working", "the head says so though the turn is over");
+  assert.ok(!badge.className.includes("hidden"));
+  const first = reads();
+  // Each read answers new objects, as the backend's JSON does.
+  card = { ...card, state: "finished", endedAt: card.startedAt + 7000, line: "Nothing else." };
+  clock.now += 1000;
+  timers[0].fn();
+  await settle();
+  await settle();
+  assert.equal(reads(), first, "the cards are not read every second");
+  clock.now += sb.CARDS_EVERY_MS;
+  timers[0].fn();
+  await settle();
+  await settle();
+  assert.equal(reads(), first + 1, "a working subagent's card is read again though the transcript stands still");
+  assert.ok(cls("conv-agent")[0].className.includes("finished"), "and the thread follows it");
+  assert.ok(texts(root).includes("Started a subagent"));
+  assert.ok(cls("conv-live")[0].className.includes("hidden"), "nothing works any more");
+  clock.now += sb.CARDS_EVERY_MS + sb.POLL_IDLE_MS;
+  timers[0].fn();
+  await settle();
+  assert.equal(reads(), first + 1, "a finished subagent is not read again");
 });
 
 test("a poll with nothing new repaints nothing, and closing the tab stops it", async () => {

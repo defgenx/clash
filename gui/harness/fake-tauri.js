@@ -50,6 +50,7 @@
       const answer = F.answers[sessionId];
       return answer ? { stamp: "harness", turns: [{ prompt: "", answer, steps: [] }] } : null;
     },
+    get_subagent_cards: ({ sessionId }) => F.subagentCards[sessionId] || [],
     // A made-up screenshot, drawn here so the harness ships no image.
     get_session_image: ({ image }) => {
       const c = document.createElement("canvas");

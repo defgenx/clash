@@ -40,8 +40,7 @@
         src,
         count: CONV_PAGE,
         data: null,
-        cards: [],
-        cardsAsked: false,
+        rawCards: null,
         query: "",
         openAll: false,
         toggled: new Map(),
@@ -273,9 +272,14 @@
     function convBusy(ctl, sess) {
       if (ctl.src.composer) {
         const turns = ctl.data ? ctl.data.turns : [];
-        return isWorkingStatus(sess) || ctl.mem.pending.length > 0 || midTurn(turns[turns.length - 1], Date.now());
+        return isWorkingStatus(sess) || ctl.mem.pending.length > 0 || midTurn(turns[turns.length - 1], Date.now()) || convCrewWorking(ctl) > 0;
       }
-      return !!ctl.data && ctl.src.live() && convStats(ctl.data, true).working;
+      return (!!ctl.data && ctl.src.live() && convStats(ctl.data, true).working) || convCrewWorking(ctl) > 0;
+    }
+
+    /// How many of the session's subagents are at work, from their last read cards.
+    function convCrewWorking(ctl) {
+      return (ctl.rawCards || []).filter((c) => c.state === "working").length;
     }
 
     /// Read the turns again; `fresh` asks even when nothing changed.
@@ -301,6 +305,29 @@
       }
     }
 
+    /// Read the session's subagent cards; true when they changed. `throttle`
+    /// spaces the reads while the transcript itself stands still.
+    async function convReadCards(ctl, throttle) {
+      const now = Date.now();
+      if (throttle && now - (ctl.cardsAt || 0) < CARDS_EVERY_MS) return false;
+      ctl.cardsAt = now;
+      const raw = await invoke("get_subagent_cards", { project: ctl.src.project, sessionId: ctl.src.sessionId }).catch(() => null);
+      if (!Array.isArray(raw)) return false;
+      const sig = JSON.stringify(raw);
+      if (sig === ctl.cardsSig) return false;
+      ctl.cardsSig = sig;
+      ctl.rawCards = raw;
+      return true;
+    }
+
+    /// A subagent works while its parent's transcript stands still: read its
+    /// card again when one is due, true when that changed what the thread shows.
+    async function convCardsMoved(ctl) {
+      if (ctl.src.agentId || !ctl.data) return false;
+      if (!cardsDue(ctl.data.turns, subagentList(ctl.rawCards || []), ctl.src.live())) return false;
+      return convReadCards(ctl, true);
+    }
+
     /// One read of the turns, painted.
     async function convRead(ctl, fresh) {
       ctl.lastRead = Date.now();
@@ -322,13 +349,10 @@
           if (Array.isArray(t.turns)) {
             // A model or effort switch from its chip is no message of yours.
             ctl.data = ctl.mem && ctl.mem.silent ? { ...t, turns: withoutSilent(t.turns, ctl.mem.silent) } : t;
-            const wantsCards = ctl.src.openSubagent && t.turns.some((r) => (r.steps || []).some((st) => st.done === "Asked a subagent to"));
-            if (wantsCards) {
-              ctl.cards = subagentList(await invoke("get_subagent_cards", { project: ctl.src.project, sessionId: ctl.src.sessionId }).catch(() => []));
-            }
+            if (!ctl.src.agentId && t.turns.some((r) => (r.steps || []).some(isAgentStep))) await convReadCards(ctl, false);
             convPaint(ctl);
           } else if (ctl.data) {
-            if (capsChanged) convPaint(ctl);
+            if (capsChanged || (await convCardsMoved(ctl))) convPaint(ctl);
             else convPaintStats(ctl);
           }
           if (ctl.dock) {
@@ -336,7 +360,8 @@
             convLiveTick(ctl, Date.now());
           }
         } else if (ctl.data) {
-          convPaintStats(ctl);
+          if (await convCardsMoved(ctl)) convPaint(ctl);
+          else convPaintStats(ctl);
         }
       } catch (e) {
         if (!ctl.data) {
@@ -384,7 +409,10 @@
       convHeadSync(ctl);
       const live = ctl.src.live();
       const st = convStats(ctl.data, live);
-      ctl.badge.classList.toggle("hidden", !st.working);
+      // Its subagents work on after its own turn ends: the badge says so.
+      const crew = st.working ? 0 : convCrewWorking(ctl);
+      ctl.badge.textContent = st.working ? "◐ Working" : `◐ ${crew === 1 ? "A subagent is" : `${crew} subagents are`} working`;
+      ctl.badge.classList.toggle("hidden", !st.working && !crew);
       const chip = (text, cls = "") => keeperEl("span", `conv-stat ${cls}`.trim(), text);
       const chips = [chip(`${st.total} turn${st.total === 1 ? "" : "s"}`)];
       if (st.tools) chips.push(chip(`${st.tools} tool call${st.tools === 1 ? "" : "s"}`));
@@ -407,9 +435,10 @@
       ctl.allBtn.textContent = ctl.openAll ? "Collapse all steps" : "Expand all steps";
       const first = st.total - st.shown + 1;
       const now = Date.now();
+      const cards = subagentList(ctl.rawCards || [], now);
       const views = data.turns.map((run, i) => {
         const v = turnView(run, first + i, { live: live && i === data.turns.length - 1, now });
-        for (const b of v.blocks) if (b.kind === "tools") for (const s of b.steps) s.sub = (subagentFor(ctl.cards, s) || {}).id || "";
+        for (const b of v.blocks) if (b.kind === "agents") b.crew = agentRows(b, cards, v.status);
         v.run = run;
         return v;
       });
@@ -535,6 +564,8 @@
           block = keeperEl("div", `conv-ask${b.current ? " current" : ""}`);
           block.appendChild(keeperEl("span", "conv-ask-k", b.current ? "Asking you" : "Asked you"));
           block.appendChild(keeperEl("span", "", b.text));
+        } else if (b.kind === "agents") {
+          block = convAgentsEl(ctl, b);
         } else {
           block = convToolsEl(ctl, v, b, bi);
           if (b.images.length) {
@@ -700,20 +731,42 @@
         body.appendChild(keeperEl("span", "conv-step-text", s.text));
         if (s.aside) body.appendChild(keeperEl("code", "conv-step-aside", s.aside));
         li.appendChild(body);
-        if (s.sub) {
-          const open = keeperEl("button", "act-btn small", "Open subagent");
-          open.type = "button";
-          open.onclick = (e) => {
-            e.preventDefault();
-            ctl.src.openSubagent(s.sub);
-          };
-          li.appendChild(open);
-        }
         li.appendChild(keeperEl("span", "keeper-step-at", s.offset));
         list.appendChild(li);
       }
       det.appendChild(list);
       return det;
+    }
+
+    /// The subagents a turn started, never folded: each with how it stands,
+    /// what it is doing and, where the frontend can, a click that reads it.
+    function convAgentsEl(ctl, b) {
+      const crew = b.crew;
+      const box = keeperEl("div", `conv-agents${crew.working ? " working" : ""}`);
+      const head = keeperEl("div", "conv-agents-head");
+      head.appendChild(keeperEl("span", "conv-agents-line", crew.line));
+      if (crew.working) head.appendChild(keeperEl("span", "keeper-run-spin"));
+      box.appendChild(head);
+      for (const r of crew.rows) {
+        const opens = !!(r.sub && ctl.src.openSubagent);
+        const row = keeperEl(opens ? "button" : "div", `conv-agent ${r.state}`);
+        if (opens) {
+          row.type = "button";
+          row.title = "Read this subagent";
+          row.onclick = () => ctl.src.openSubagent(r.sub);
+        }
+        row.appendChild(keeperEl("span", "conv-agent-dot"));
+        const body = keeperEl("span", "conv-agent-body");
+        const top = keeperEl("span", "conv-agent-top");
+        top.appendChild(keeperEl("span", "conv-agent-title", r.title));
+        if (r.kind) top.appendChild(keeperEl("span", "conv-agent-kind", r.kind));
+        body.appendChild(top);
+        if (r.line) body.appendChild(keeperEl("span", "conv-agent-line", r.line));
+        row.appendChild(body);
+        if (r.facts) row.appendChild(keeperEl("span", "conv-agent-facts", r.facts));
+        box.appendChild(row);
+      }
+      return box;
     }
 
     /// The outline is a strip across the top of the thread: one segment per
