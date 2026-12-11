@@ -36,7 +36,7 @@ pub trait DataRepository: Send + Sync {
     ) -> Result<Vec<ConversationMessage>>;
 
     // ── Scratch notes ───────────────────────────────────────────
-    // Free-form text files and folders kept under `~/.claude/clash/scratch/`,
+    // Free-form text files and folders kept under `~/.clash/scratch/`,
     // organized as an IntelliJ-style tree. Entry ids are POSIX paths relative
     // to the scratch root (`""` denotes the root itself). These methods
     // list/create/rename/move/remove entries; the file *is* the note, so

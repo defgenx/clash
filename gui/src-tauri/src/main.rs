@@ -3911,6 +3911,8 @@ fn main() {
             .with_max_level(tracing::Level::INFO)
             .init(),
     }
+    // Before anything reads clash's folder: older versions kept it in ~/.claude.
+    clash::infrastructure::data_move::migrate(Some(&ConfigHandle::load().get()));
     // A launch agent's helper process: no window, no daemon, nothing else.
     if std::env::args().nth(1).as_deref() == Some(clash::application::remote_helper::FLAG) {
         remote_helper::run();
@@ -3937,8 +3939,8 @@ fn main() {
 
     let state = GuiState {
         backend: FsBackend::new(data_dir)
-            .with_scratch_dir(settings.paths.scratch_dir.clone())
-            .with_workflows_dir(settings.paths.workflows_dir.clone())
+            .with_scratch_dir(Some(settings.scratch_dir()))
+            .with_workflows_dir(Some(settings.workflows_dir()))
             .with_omp_dir(Some(settings.omp_dir()))
             .with_hermes_home(Some(settings.hermes_home())),
         config,

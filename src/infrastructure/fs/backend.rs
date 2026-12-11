@@ -258,17 +258,16 @@ pub fn encode_project_dir(cwd: &str) -> String {
 /// Production filesystem-based data repository.
 pub struct FsBackend {
     base_dir: PathBuf,
-    /// Where scratch notes are stored. Defaults to `<base_dir>/clash/scratch`
-    /// but can be overridden from config (`with_scratch_dir`) or changed at
-    /// runtime from the GUI Settings panel (`set_scratch_dir`). Interior
+    /// Where scratch notes are stored: both binaries set `Config::scratch_dir`
+    /// (`with_scratch_dir`), the GUI Settings panel changes it at runtime
+    /// (`set_scratch_dir`); `<base_dir>/clash/scratch` serves tests only. Interior
     /// mutability mirrors `session_cache`, so the `&self` port methods and the
     /// shared GUI state can both see updates without rebuilding the backend.
     scratch_dir: Mutex<PathBuf>,
     /// Where workflow items are stored. A dedicated root, deliberately
     /// independent of `scratch_dir` (scratches are free-form notes; workflows
-    /// are a structured store). Defaults to `<base_dir>/clash/workflows`,
-    /// overridable from config (`with_workflows_dir`) or at runtime from the
-    /// GUI Settings panel (`set_workflows_dir`). Same interior-mutability
+    /// are a structured store). Set like `scratch_dir`, from
+    /// `Config::workflows_dir` (`with_workflows_dir`, `set_workflows_dir`). Same interior-mutability
     /// rationale as `scratch_dir`.
     workflows_dir: Mutex<PathBuf>,
     /// Per-project session cache to avoid re-parsing unchanged projects.

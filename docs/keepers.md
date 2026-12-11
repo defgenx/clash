@@ -1375,7 +1375,7 @@ The private file and the inbox sit outside the keeper's folder on purpose:
 the keeper can write its own folder, and these say where clash posts and who
 called.
 
-`<clash data>` is `~/.claude/clash`. The id is the folder name, a slug of the
+`<clash data>` is `~/.clash`. The id is the folder name, a slug of the
 name, and never changes.
 
 What is yours to edit by hand: `charter.md` and `notebook.md` (the page edits

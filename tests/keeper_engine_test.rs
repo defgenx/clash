@@ -81,7 +81,7 @@ fn scenario<F: Future<Output = ()>>(body: impl FnOnce(&'static Env) -> F) {
     static SERIAL: Mutex<()> = Mutex::new(());
     let _serial = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
     let env = env();
-    for d in [".claude", "work", "base", "gh"] {
+    for d in [".claude", ".clash", "work", "base", "gh"] {
         let _ = std::fs::remove_dir_all(env.home.join(d));
     }
     tokio::runtime::Builder::new_current_thread()

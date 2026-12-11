@@ -13,7 +13,7 @@ What the GUI shows and how to use it is in the user guide,
 
 ## Layout
 
-Rooted at the workflows directory — default `~/.claude/clash/workflows`,
+Rooted at the workflows directory — default `~/.clash/workflows`,
 overridable via `workflows_dir` in `config.toml` or the GUI Settings panel.
 Deliberately independent of the scratch tree: scratches are free-form notes,
 workflows are a structured store.

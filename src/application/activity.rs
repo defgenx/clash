@@ -1337,7 +1337,7 @@ fn clip(s: &str, max: usize) -> String {
 mod tests {
     use super::*;
 
-    const HOME: &str = "/u/.claude/clash/keepers/rr";
+    const HOME: &str = "/u/.clash/keepers/rr";
     fn roots() -> Roots<'static> {
         Roots {
             home: HOME,

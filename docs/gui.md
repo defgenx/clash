@@ -264,7 +264,7 @@ elsewhere is described in [sessions.md](sessions.md).
   is typed into the session, escaped like iTerm2 does — Claude Code and OMP
   attach a dropped image. The window has native file drops off (in-app
   drag-and-drop needs it), so the page gets the file's bytes without its path:
-  clash stores a copy under `~/.claude/clash/drops/` (kept 7 days, 64 MB max)
+  clash stores a copy under `~/.clash/drops/` (kept 7 days, 64 MB max)
   and types that path instead.
 - **International layouts**: ⌥ composes characters (`{`, `[` on AZERTY).
   *⌥ sends Esc (Meta)* keeps ⌥+letter as Meta.
@@ -960,7 +960,7 @@ stays unified because line comments anchor to unified rows.
 Scratches are an IntelliJ-style **"Scratches and Consoles"** tree of free-form
 notes and folders, shared with the TUI (its keys are in
 [tui.md](tui.md#scratches)). They are plain files and folders under
-`~/.claude/clash/scratch/` by default; *Settings → Folders → Scratches*
+`~/.clash/scratch/` by default; *Settings → Folders → Scratches*
 writes `scratch_dir` in `config.toml`, so the TUI honours it too.
 
 - The collapsible **SCRATCHES** sidebar section renders the tree: folders sort

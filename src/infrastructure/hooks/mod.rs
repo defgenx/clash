@@ -4,7 +4,7 @@
 //! files.
 //!
 //! Everything clash needs lives in clash's own data directory
-//! (`~/.claude/clash/`): the status/name state files, the hook script, and
+//! (`~/.clash/`): the status/name state files, the hook script, and
 //! the settings file that registers it. Sessions get the hooks because the
 //! daemon passes `--settings <that file>` when it spawns `claude` — clash
 //! writes no file it does not own.
@@ -177,7 +177,7 @@ fn clash_data_dir() -> PathBuf {
 /// Install the clash hook script and the settings file that registers it.
 /// Safe to call multiple times — idempotent.
 ///
-/// Both go to clash's own data dir (`~/.claude/clash/hooks/`); the daemon
+/// Both go to clash's own data dir (`~/.clash/hooks/`); the daemon
 /// points `claude --settings` at the settings file. `claude_dir` is only
 /// read from, to clear the registration older versions left in
 /// `settings.local.json`.

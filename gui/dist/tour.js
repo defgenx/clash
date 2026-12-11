@@ -139,7 +139,7 @@
       title: "Scratches",
       body:
         "Free-form notes in a folder tree — drag to reorganize, right-click to copy a " +
-        "path or open one in your editor. They live in ~/.claude/clash/scratch as plain files.",
+        "path or open one in your editor. They live in ~/.clash/scratch as plain files.",
     },
     {
       id: "files",

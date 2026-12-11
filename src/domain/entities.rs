@@ -13,7 +13,7 @@ use serde::{Deserialize, Serialize};
 /// inside clash, IntelliJ "Scratches and Consoles" style.
 ///
 /// A scratch file is not stored as a structured JSON document: the file on
-/// disk (under `~/.claude/clash/scratch/`) *is* the note, so it can be opened
+/// disk (under `~/.clash/scratch/`) *is* the note, so it can be opened
 /// in any editor and edited externally too. This
 /// struct is a runtime view DTO built from the filesystem listing — none of
 /// its fields live in an on-disk JSON document, so it carries no serde

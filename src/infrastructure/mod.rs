@@ -10,6 +10,7 @@ pub mod config;
 /// What `application::connections` judges, and each connection's check.
 pub mod connections;
 pub mod daemon;
+pub mod data_move;
 pub mod detached;
 pub mod disk_space;
 pub mod drops;

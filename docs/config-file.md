@@ -64,8 +64,8 @@ debounce_ms = 200          # filesystem-watcher debounce
 claude_dir = ""            # empty = ~/.claude
 omp_dir = ""               # OMP agent dir; empty = ~/.omp/agent
 hermes_dir = ""            # Hermes home (state.db, plugins); empty = $HERMES_HOME, else ~/.hermes
-scratch_dir = ""           # empty = <claude_dir>/clash/scratch
-workflows_dir = ""         # empty = <claude_dir>/clash/workflows
+scratch_dir = ""           # empty = ~/.clash/scratch
+workflows_dir = ""         # empty = ~/.clash/workflows
 
 [sessions]
 default_cwd = ""           # prefill for a new session; empty = home

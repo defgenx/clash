@@ -18,7 +18,7 @@ clash reads directly from Claude Code's filesystem:
 OMP sessions are read from `~/.omp/agent/sessions/` (see
 [sessions.md → OMP sessions](sessions.md#omp-sessions)).
 
-Outside its own `~/.claude/clash/` directory, clash writes its embedded
+Outside its own `~/.clash/` directory, clash writes its embedded
 workflow skills under `~/.claude/skills/<name>/` (with a `.clash-skills.json`
 manifest; also under `~/.omp/agent/skills/` and `~/.hermes/skills/clash/` when
 those agent CLIs are installed, each folder holding the copy written for that
@@ -32,10 +32,11 @@ registers nothing in your Claude settings files; older versions' entry in
 
 ## clash's own state
 
-clash maintains its own state in `~/.claude/clash/`:
+clash maintains its own state in `~/.clash/`, and nothing of its own under
+`~/.claude` (Claude Code's folder).
 
 ```
-~/.claude/clash/
+~/.clash/
 ├── hooks/status-hook.sh               # Lifecycle hook script
 ├── hooks/settings.json                # Hook registration, passed to `claude --settings`
 ├── hooks/omp-status.js                # OMP status extension, loaded with `omp -e`
@@ -61,6 +62,31 @@ clash maintains its own state in `~/.claude/clash/`:
 
 Workflow item layout: [workflows-guide.md → Storage](workflows-guide.md#storage);
 the full file contract: [workflows.md](workflows.md).
+
+### Where clash keeps its files
+
+Versions before `~/.clash` kept all of this in `~/.claude/clash/`. At startup,
+before anything reads the folder, both binaries move it
+(`infrastructure::data_move`, decisions in `application::data_move`):
+
+- **Only the old folder exists:** it is renamed to `~/.clash` (one rename,
+  nothing copied), and `~/.claude/clash` becomes a link to it. The link is
+  for sessions already running: their status hook, a resumed agent's
+  workflow item and a keeper's folder still name the old path. Each is
+  given the new one at its next start.
+- **Both exist:** what `~/.clash` lacks is moved into it, entry by entry and
+  into folders both hold. Anything both hold is never overwritten: it stays
+  in `~/.claude/clash.left-<seconds>` beside the link.
+- **`~/.claude/clash` is your own link to somewhere else** (a synced folder):
+  nothing moves, and `~/.clash` links to the same place.
+- **`~/.claude` is on another volume:** the data stays there and `~/.clash`
+  links to it.
+- **`~/.clash` is a file:** nothing moves; clash.log says so.
+
+With `paths.claude_dir` set elsewhere, the scratch and workflow folders that
+followed it (`<claude_dir>/clash/scratch`, `…/workflows`) move to
+`~/.clash/scratch` and `~/.clash/workflows` the same way, unless
+`paths.scratch_dir` / `paths.workflows_dir` name folders of their own.
 
 ## Config and data directories
 

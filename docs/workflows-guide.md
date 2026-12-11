@@ -996,7 +996,7 @@ configured webhook. Your own clicks never post.
 
 ## Storage
 
-`~/.claude/clash/workflows/<project>/<item>/` (or `workflows_dir`) holds:
+`~/.clash/workflows/<project>/<item>/` (or `workflows_dir`) holds:
 
 - `meta.json` and `plan.md`, with `plan-history/` for its versions;
 - `review.md` (your decisions) and `agent-review.md` (the reviewers' rounds);

@@ -3742,7 +3742,7 @@ mod tests {
         state.store.scratch_notes = vec![crate::domain::entities::ScratchNote {
             id: "sql/q.md".to_string(),
             title: "q".to_string(),
-            path: "/home/u/.claude/clash/scratch/sql/q.md".to_string(),
+            path: "/home/u/.clash/scratch/sql/q.md".to_string(),
             parent: "sql".to_string(),
             depth: 1,
             ..Default::default()
@@ -3758,7 +3758,7 @@ mod tests {
         let values: Vec<&str> = picker.items.iter().map(|i| i.value.as_str()).collect();
         assert_eq!(
             values,
-            vec!["/home/u/.claude/clash/scratch/sql/q.md", "sql/q.md", "q.md"]
+            vec!["/home/u/.clash/scratch/sql/q.md", "sql/q.md", "q.md"]
         );
     }
 
@@ -3909,7 +3909,7 @@ mod tests {
         state.store.scratch_notes = vec![crate::domain::entities::ScratchNote {
             id: "a.md".to_string(),
             title: "a".to_string(),
-            path: "/home/u/.claude/clash/scratch/a.md".to_string(),
+            path: "/home/u/.clash/scratch/a.md".to_string(),
             ..Default::default()
         }];
         let effects = reduce(
@@ -3922,7 +3922,7 @@ mod tests {
         assert!(matches!(
             effects[0],
             Effect::DetectEditors { ref path }
-                if path == "/home/u/.claude/clash/scratch/a.md"
+                if path == "/home/u/.clash/scratch/a.md"
         ));
     }
 

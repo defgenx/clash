@@ -662,23 +662,23 @@ impl Config {
     }
 
     /// Effective scratch-notes directory: the configured override, or the
-    /// default `<claude_dir>/clash/scratch`.
+    /// default `~/.clash/scratch`.
     pub fn scratch_dir(&self) -> PathBuf {
         self.paths
             .scratch_dir
             .clone()
-            .unwrap_or_else(|| self.claude_dir().join("clash").join("scratch"))
+            .unwrap_or_else(|| Self::clash_data_dir().join("scratch"))
     }
 
     /// Effective workflow-items directory: the configured override, or the
-    /// default `<claude_dir>/clash/workflows`. A dedicated root, independent
+    /// default `~/.clash/workflows`. A dedicated root, independent
     /// of the scratch tree — scratches are free-form notes, workflows are a
     /// structured store.
     pub fn workflows_dir(&self) -> PathBuf {
         self.paths
             .workflows_dir
             .clone()
-            .unwrap_or_else(|| self.claude_dir().join("clash").join("workflows"))
+            .unwrap_or_else(|| Self::clash_data_dir().join("workflows"))
     }
 
     /// Watcher debounce as a `Duration`.
@@ -761,15 +761,13 @@ impl Config {
         (!s.is_empty() && !s.eq_ignore_ascii_case("none")).then(|| s.to_string())
     }
 
-    /// Clash's own data directory for all RW state: `~/.claude/clash/`.
-    ///
-    /// Everything clash writes (status, names, hooks, tour marker) goes here,
-    /// co-located with Claude Code's own data.
+    /// Clash's own data directory for all RW state: `~/.clash/`. Older
+    /// versions used `~/.claude/clash/`, which `infrastructure::data_move`
+    /// moves here at startup.
     pub fn clash_data_dir() -> PathBuf {
         dirs::home_dir()
             .unwrap_or_else(|| PathBuf::from("."))
-            .join(".claude")
-            .join("clash")
+            .join(".clash")
     }
 }
 
@@ -1484,7 +1482,7 @@ mod tests {
     // ── Path resolution (behaviour preserved from the flat config) ───
 
     #[test]
-    fn scratch_dir_defaults_under_claude_dir() {
+    fn scratch_dir_defaults_under_clash_dir_not_claude_dir() {
         let config = Config {
             paths: Paths {
                 claude_dir: Some(PathBuf::from("/tmp/fake-claude")),
@@ -1494,8 +1492,9 @@ mod tests {
         };
         assert_eq!(
             config.scratch_dir(),
-            PathBuf::from("/tmp/fake-claude/clash/scratch")
+            Config::clash_data_dir().join("scratch")
         );
+        assert!(Config::clash_data_dir().ends_with(".clash"));
     }
 
     #[test]
@@ -1525,7 +1524,7 @@ mod tests {
         };
         assert_eq!(
             config.workflows_dir(),
-            PathBuf::from("/tmp/fake-claude/clash/workflows")
+            Config::clash_data_dir().join("workflows")
         );
     }
 
@@ -1538,7 +1537,10 @@ mod tests {
         );
         let config = handle.get();
         assert_eq!(config.paths.scratch_dir, None);
-        assert_eq!(config.scratch_dir(), PathBuf::from("/tmp/c/clash/scratch"));
+        assert_eq!(
+            config.scratch_dir(),
+            Config::clash_data_dir().join("scratch")
+        );
     }
 
     // ── The two latent bugs ─────────────────────────────────────────

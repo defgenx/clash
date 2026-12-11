@@ -179,10 +179,7 @@ mod tests {
     fn roots() -> Vec<(Root, PathBuf)> {
         vec![
             (Root::Projects, PathBuf::from("/home/u/.claude/projects")),
-            (
-                Root::Scratch,
-                PathBuf::from("/home/u/.claude/clash/scratch"),
-            ),
+            (Root::Scratch, PathBuf::from("/home/u/.clash/scratch")),
             (Root::Config, PathBuf::from("/home/u/.config/clash")),
         ]
     }
@@ -211,15 +208,9 @@ mod tests {
     fn the_longest_matching_root_wins() {
         let roots = vec![
             (Root::Projects, PathBuf::from("/home/u/.claude")),
-            (
-                Root::Scratch,
-                PathBuf::from("/home/u/.claude/clash/scratch"),
-            ),
+            (Root::Scratch, PathBuf::from("/home/u/.clash/scratch")),
         ];
-        let grouped = route_paths(
-            &roots,
-            &[PathBuf::from("/home/u/.claude/clash/scratch/note.md")],
-        );
+        let grouped = route_paths(&roots, &[PathBuf::from("/home/u/.clash/scratch/note.md")]);
         assert_eq!(grouped.len(), 1);
         assert_eq!(*grouped[0].0, Root::Scratch);
     }

@@ -44,8 +44,8 @@
       return h.models.filter((m) => m.value);
     },
     get_claude_bin: () => "claude",
-    get_scratch_dir: () => "/Users/dev/.claude/clash/scratch",
-    get_workflows_dir: () => "/Users/dev/.claude/clash/workflows",
+    get_scratch_dir: () => "/Users/dev/.clash/scratch",
+    get_workflows_dir: () => "/Users/dev/.clash/workflows",
     get_workflow_pr_skill: () => "none",
     get_workflow_workspace: () => "/Users/dev/code",
     get_workflow_forge: () => "auto",

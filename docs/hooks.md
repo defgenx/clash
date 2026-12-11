@@ -23,12 +23,12 @@ The status icons and session sources as users see them are in
 Everything lives in clash's own data directory:
 
 ```
-~/.claude/clash/hooks/
+~/.clash/hooks/
 ├── status-hook.sh     # the script: reads the event JSON on stdin, writes ../status/<id>
 └── settings.json      # registers the script for 7 events
 ```
 
-The daemon appends `--settings ~/.claude/clash/hooks/settings.json` to every
+The daemon appends `--settings ~/.clash/hooks/settings.json` to every
 `claude` it spawns (`PtySession::spawn`). `--settings` **merges** with the
 settings Claude Code loads on its own rather than replacing them, so the
 user's own hooks, permissions and env are unaffected, and clash's file names
@@ -154,8 +154,8 @@ The positive signal is a status file that moves:
 ```sh
 id=$(uuidgen | tr 'A-Z' 'a-z')
 claude -p "say ok" --session-id "$id" \
-  --settings ~/.claude/clash/hooks/settings.json
-cat ~/.claude/clash/status/"$id"     # → {"status":"idle",...}
+  --settings ~/.clash/hooks/settings.json
+cat ~/.clash/status/"$id"     # → {"status":"idle",...}
 ```
 
 In the GUI, Settings → Connections → *Agent hooks & tools* says the same
@@ -176,7 +176,7 @@ event bus. clash's counterpart of the script + settings pair is one
 extension it owns outright:
 
 ```
-~/.claude/clash/hooks/omp-status.js   # written by install_hooks, only when its bytes change
+~/.clash/hooks/omp-status.js   # written by install_hooks, only when its bytes change
 ```
 
 The daemon **prepends** `-e <that file>` to every `omp` spawn (same

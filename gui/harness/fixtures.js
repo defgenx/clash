@@ -52,7 +52,7 @@
   const item = (slug, title, status, extra = {}, meta = {}) => ({
     project: "clash",
     slug,
-    path: `/Users/dev/.claude/clash/workflows/clash/${slug}`,
+    path: `/Users/dev/.clash/workflows/clash/${slug}`,
     meta: {
       title,
       status,

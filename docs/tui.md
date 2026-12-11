@@ -157,7 +157,7 @@ an expand/collapse caret. The GUI renders the same tree
 | `y` | Copy the entry's path to the clipboard (picker: absolute path, path relative to the scratch root, or file name) — IntelliJ-style "Copy Path/Reference…" |
 | `d` | Delete the selected entry (folders are removed recursively, with confirmation) |
 
-- Scratches are plain files and folders under `~/.claude/clash/scratch/` by
+- Scratches are plain files and folders under `~/.clash/scratch/` by
   default; override the location with `scratch_dir` in `config.toml` or the GUI
   **Scratch directory** setting (which writes the same key).
 - The tree **auto-refreshes** when the scratch directory changes on disk (a note

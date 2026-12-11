@@ -625,7 +625,7 @@ tunnel --no-autoupdate` with the remote server and supervises it like ngrok.
 - **A quick tunnel** (no token): no account, a `https://*.trycloudflare.com`
   address read from cloudflared's log. It changes at every start, so the
   status says when devices paired at the old one must pair again
-  (`~/.claude/clash/cloudflare-url` holds the last one).
+  (`~/.clash/cloudflare-url` holds the last one).
 - **A named tunnel** (`remote.cloudflare_token`, write-only, handed to
   cloudflared as `TUNNEL_TOKEN`, never on the command line; pasting the
   dashboard's whole install command keeps only its token): its public
@@ -634,7 +634,7 @@ tunnel --no-autoupdate` with the remote server and supervises it like ngrok.
   which goes in the QR code. The address is the same at every start.
 - **Status.** *Online* once cloudflared registers a connection to Cloudflare's
   edge; its error lines read as *reconnecting* (it retries on its own); an
-  exit says its last error. The pid is kept in `~/.claude/clash/cloudflared.pid`
+  exit says its last error. The pid is kept in `~/.clash/cloudflared.pid`
   so a crashed clash's cloudflared is stopped at the next start.
 
 #### ngrok
@@ -656,7 +656,7 @@ the reason.
   the authtoken was found (`ngrok.yml` or `NGROK_AUTHTOKEN`). Without a
   domain, ngrok uses the one it gives your account — on current accounts a
   static domain, the same at every start — and clash remembers it
-  (`~/.claude/clash/ngrok-url`) to show it before the tunnel runs. If a start
+  (`~/.clash/ngrok-url`) to show it before the tunnel runs. If a start
   ever lands on another address, the status says so: devices paired at the
   old one must pair again.
 - **Overrides.** `remote.ngrok_domain` (another domain reserved on your
@@ -666,7 +666,7 @@ the reason.
   `/opt/homebrew/bin` or `/usr/local/bin`).
 - **What clash turns off.** ngrok runs with `--inspect=false` (its inspector
   would record every request, device tokens included) and with a config
-  overlay clash writes to `~/.claude/clash/ngrok-clash.yml`, merged after your
+  overlay clash writes to `~/.clash/ngrok-clash.yml`, merged after your
   own `ngrok.yml`, that sets `web_addr: false`: no local agent API on
   `127.0.0.1:4040`, where any process could list or open tunnels. clash never
   edits your `ngrok.yml`.
@@ -677,7 +677,7 @@ the reason.
 - **The browser warning.** ngrok's free tier shows a warning page before the
   first visit to the page; continue once. The page's API calls send
   `ngrok-skip-browser-warning`, so they never get it.
-- **A crash.** clash records ngrok's pid in `~/.claude/clash/ngrok.pid`; the
+- **A crash.** clash records ngrok's pid in `~/.clash/ngrok.pid`; the
   next start stops an ngrok left behind, only if it is still an ngrok
   orphaned by its clash.
 
@@ -841,7 +841,7 @@ its address in **Public address**.
   address is loopback. A repository's `.clash/config.toml` can't turn it on:
   `remote.*` is not project-overridable.
 - **One token per device.** Each is 32 random bytes from the OS, made when
-  that device pairs, stored in `~/.claude/clash/remote-devices.json` with
+  that device pairs, stored in `~/.clash/remote-devices.json` with
   mode 0600, and never logged or shown on this machine. Every `/api/*` call
   but `/api/pair` must send `Authorization: Bearer <token>`, compared against
   every device's in constant time. The page itself (HTML/JS) is public; it
@@ -867,7 +867,7 @@ its address in **Public address**.
   its tries. A blocked device is refused before its code is tried, so it
   costs the window nothing, and the desktop shows a notification. **Settings → Remote access → Wrong pairing codes** lists these
   devices: **Unlock** lifts a block, **Block for good** keeps one out
-  until it is unlocked. The list is kept in `~/.claude/clash/remote-blocks.json`
+  until it is unlocked. The list is kept in `~/.clash/remote-blocks.json`
   (0600; at most 200 entries, and a block is never dropped to make room).
   None of these marks is proof of identity. A MAC is visible only on the
   local network (iPhones and Android phones use a private one per network),
@@ -881,7 +881,7 @@ its address in **Public address**.
 - **Unlink** one device when it is lost: that device reads *not paired* at
   once; the others are untouched.
 - **Peers' tokens stay in the backend.** The Machines view's paired instances
-  live in `~/.claude/clash/remote-peers.json` (0600). The webview only ever
+  live in `~/.clash/remote-peers.json` (0600). The webview only ever
   sees their names and URLs.
 - **A peer is untrusted input.** What a paired clash answers is rendered as
   text, its counts are coerced to numbers (`instanceView`) and its terminal

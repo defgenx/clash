@@ -13,7 +13,7 @@ new ones. Everything here applies to both frontends; the GUI's session UI is in
 
 ## Status detection
 
-At every launch, clash (re)writes its lifecycle hooks to `~/.claude/clash/hooks/`
+At every launch, clash (re)writes its lifecycle hooks to `~/.clash/hooks/`
 (plus the OMP status extension) for instant status detection. clash passes that
 hook file to every session it spawns (`claude --settings …`), so it registers
 nothing in your own settings files — see [hooks.md](hooks.md).
@@ -153,7 +153,7 @@ applies:
   exist), so the file's uuid is the session id exactly like
   `claude --session-id`. A resume reopens that file (omp appends in place — no
   fork to chase).
-- **Status.** A clash-owned extension (`~/.claude/clash/hooks/omp-status.js`,
+- **Status.** A clash-owned extension (`~/.clash/hooks/omp-status.js`,
   loaded with `omp -e`) writes the same status files as the Claude hook, from
   omp's own events — a tool-approval prompt or an `ask` question reads as
   *prompting*. `/new` and `/resume` inside omp re-key the row like `/clear`.

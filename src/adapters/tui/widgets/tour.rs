@@ -180,7 +180,7 @@ pub const TOUR_STEPS: &[TourStep] = &[
         body: &[
             "Press  :scratch  (or  :notes ) to open Scratches — an IntelliJ-style tree of free-form notes and folders kept inside clash.",
             "",
-            "Each note is a plain text file under ~/.claude/clash/scratch/ by default (configurable), so you can reopen it anytime or edit it outside clash too. Organize them into folders: 'A' makes a folder, new notes land in the selected folder, and Enter expands/collapses folders. Press 'm' to move the selected note or folder into another folder (or back to the root).",
+            "Each note is a plain text file under ~/.clash/scratch/ by default (configurable), so you can reopen it anytime or edit it outside clash too. Organize them into folders: 'A' makes a folder, new notes land in the selected folder, and Enter expands/collapses folders. Press 'm' to move the selected note or folder into another folder (or back to the root).",
             "",
             "Opening a note shows an editor picker — terminal editors (vim, nvim, emacs, nano…) open in a new pane, GUI editors (VS Code, Cursor, Zed…) launch alongside. (The GUI also reorganizes by drag-and-drop.)",
         ],
@@ -237,7 +237,7 @@ pub const TOUR_STEPS: &[TourStep] = &[
             "",
             "An item can also skip ahead: start it from a plan you already have (a file, a scratch note, pasted text), or review-only from an existing PR or branch — clash checks the branch out and gives you just the diff-review ⇄ changes-requested loop, no planning phase.",
             "",
-            "Items live as plain files under ~/.claude/clash/workflows/ (per-iteration history included), so everything stays consultable from a terminal too. The TUI will grow a read-only view; for now, launch the GUI to use Workflows.",
+            "Items live as plain files under ~/.clash/workflows/ (per-iteration history included), so everything stays consultable from a terminal too. The TUI will grow a read-only view; for now, launch the GUI to use Workflows.",
         ],
         keys: &[],
     },

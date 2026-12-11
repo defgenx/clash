@@ -149,7 +149,7 @@ regular desktop application, discoverable like any other app:
 5. For a piece of work you want planned, reviewed and turned into a PR, press
    `+` on the WORKFLOWS section (see [Workflows](#workflows)).
 
-At every launch, clash (re)writes its lifecycle hooks to `~/.claude/clash/hooks/`
+At every launch, clash (re)writes its lifecycle hooks to `~/.clash/hooks/`
 and passes them to every session it spawns (`claude --settings …`), so it
 registers nothing in your own settings files — see [hooks.md](docs/hooks.md).
 
@@ -211,7 +211,7 @@ previews, and *Mention in session* to type `@path` into the agent.
 
 ### Scratches and inbox
 
-- **Scratches** — a tree of notes and folders under `~/.claude/clash/scratch/`,
+- **Scratches** — a tree of notes and folders under `~/.clash/scratch/`,
   reorganized by drag and drop and opened in your editor of choice.
 - **Attention inbox** (`⌘I`) — blocked tool calls, dead workflow agents,
   errors, parked decisions, unanswered PR threads and finished turns, in that
@@ -243,7 +243,7 @@ installs until you click.
 
 A Workflow item takes one piece of work from idea to merged PR by Claude Code,
 OMP or Hermes agents, with you approving every step. Everything is plain files under
-`~/.claude/clash/workflows/`, so an item's history stays readable outside
+`~/.clash/workflows/`, so an item's history stays readable outside
 clash. Workflows are GUI-only.
 
 - **Three ways in**: a full workflow from an idea, from a plan you already

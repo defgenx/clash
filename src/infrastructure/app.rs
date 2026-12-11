@@ -78,8 +78,8 @@ impl App {
     ) -> Self {
         let settings = config.get();
         let backend = FsBackend::new(data_dir.clone())
-            .with_scratch_dir(settings.paths.scratch_dir.clone())
-            .with_workflows_dir(settings.paths.workflows_dir.clone())
+            .with_scratch_dir(Some(settings.scratch_dir()))
+            .with_workflows_dir(Some(settings.workflows_dir()))
             .with_omp_dir(Some(settings.omp_dir()))
             .with_hermes_home(Some(settings.hermes_home()));
         let mut agents = crate::infrastructure::agent::Agents::from_config(&settings);

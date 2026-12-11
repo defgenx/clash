@@ -119,9 +119,9 @@ written in): every list is capped as above.
 
 The **insights root** is `insights/` in clash's platform data directory
 (`~/Library/Application Support/clash/insights/` on macOS,
-`~/.local/share/clash/insights/` on Linux) — not `~/.claude/clash/`, because
-Claude Code treats every path under a `.claude` folder as sensitive and
-refuses an agent's write there even with edits allowed.
+`~/.local/share/clash/insights/` on Linux) — never under a `.claude`
+folder, because Claude Code treats every path there as sensitive and
+refuses an agent's write even with edits allowed.
 
 `<id>` is a sortable stamp (`20261204-0930`). clash writes:
 

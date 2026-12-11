@@ -21,7 +21,7 @@ pub struct DataStore {
     pub all_subagents: Vec<Subagent>,
     /// Cached presets (loaded from .clash/presets.json, global config, .superset/config.json).
     pub presets: Vec<Preset>,
-    /// Scratch notes (free-form text files under ~/.claude/clash/scratch/).
+    /// Scratch notes (free-form text files under ~/.clash/scratch/).
     pub scratch_notes: Vec<ScratchNote>,
     /// Keepers as the Keepers view lists them (`docs/keepers.md`).
     pub keepers: Vec<crate::domain::keeper::KeeperView>,

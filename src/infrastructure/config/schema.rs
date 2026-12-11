@@ -322,14 +322,14 @@ pub const PROPS: &[Prop] = &[
         "paths.scratch_dir",
         Kind::Path,
         Val::Str(""),
-        "Where scratch notes live. Empty means `<claude_dir>/clash/scratch`.",
+        "Where scratch notes live. Empty means `~/.clash/scratch`.",
     )
     .project(),
     Prop::new(
         "paths.workflows_dir",
         Kind::Path,
         Val::Str(""),
-        "Where workflow items live. Empty means `<claude_dir>/clash/workflows`.",
+        "Where workflow items live. Empty means `~/.clash/workflows`.",
     )
     .project(),
     // ── [sessions] ──────────────────────────────────────────────────
