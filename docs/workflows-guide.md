@@ -96,9 +96,10 @@ the Item zone is its **More** menu):
 - **Item · back, park, share** — the item as a whole.
 
 Its top line says whose move the item is on — **Your move** (with how long it
-has waited, its edge glowing brighter as the wait grows), **Their move** (with
-the agent at work and the step it is on; a click opens its session) or **At
-rest** — and the item's sentence (*Changes wait for your review*).
+has waited, its edge glowing brighter as the wait grows) or **Their move** (with
+the agent at work and the step it is on; a click opens its session) — and the
+item's sentence (*Changes wait for your review*). An item at rest has no such
+line: the header's stepper and chips already say where it stands.
 
 Above the zones, a **Suggested next** strip says what to do now and why, along
 with what it already checked:
