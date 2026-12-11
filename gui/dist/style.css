@@ -158,6 +158,11 @@ html.fx-needs #fx-backdrop > .fx-glow { opacity: 0.5; animation: fx-glow 2.4s ea
   75% { transform: translate(-3%, 6.25%); }
   100% { transform: translate(0, 12.5%); }
 }
+/* A slow glide: a little forward and back, rising and dipping. */
+@keyframes fx-glide {
+  from { transform: translate(-1.5%, 1%) rotate(-1.5deg); }
+  to { transform: translate(1.5%, -1%) rotate(1deg); }
+}
 @keyframes fx-shimmer {
   from { transform: translateY(-1.5%) skewY(-2deg); }
   to { transform: translateY(1.5%) skewY(2deg); }

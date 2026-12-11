@@ -795,31 +795,31 @@ const THEMES = {
     label: "Blue Whale",
     dark: true,
     ui: {
-      bg: "#0f1b27",
-      "bg-sidebar": "#0f2639",
-      "bg-hover": "#17344d",
-      "bg-active": "#1f425f",
-      "bg-raised": "#152230",
-      border: "#21374b",
-      fg: "#e4eef7",
-      "fg-dim": "#90a9c0",
-      accent: "#7dd3fc",
-      green: "#5fd39a",
+      bg: "#06182b",
+      "bg-sidebar": "#08233d",
+      "bg-hover": "#0f3354",
+      "bg-active": "#164369",
+      "bg-raised": "#0a2038",
+      border: "#163a5c",
+      fg: "#e3f1fb",
+      "fg-dim": "#8db3cf",
+      accent: "#38bdf8",
+      green: "#4ade9f",
       red: "#ff7a8a",
-      blue: "#93c5fd",
-      purple: "#c4b5fd",
+      blue: "#60a5fa",
+      purple: "#a5b4fc",
     },
     gradient: {
-      chrome: ["#0a2034", "#0c3a4e"],
-      accent: ["#7dd3fc", "#a5b4fc"],
+      chrome: ["#0b4a6e", "#07244a", "#16114a"],
+      accent: ["#38bdf8", "#2dd4bf", "#818cf8"],
       fx: {
-        motion: "cascade",
-        back: "radial-gradient(14% 62% at 28% 50%, #38bdf8d9, transparent 70%) 0 0 / 24% 25%, radial-gradient(11% 56% at 76% 50%, #818cf8cc, transparent 70%) 0 9vmax / 24% 25%",
-        front: "radial-gradient(8% 60% at 40% 50%, #e0f2feb3, transparent 70%) 0 0 / 17% 25%, radial-gradient(7% 50% at 85% 50%, #67e8f9b3, transparent 70%) 0 6vmax / 17% 25%",
+        motion: "whale",
+        back: "url(\"data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><defs><linearGradient id='g' x2='0' y2='1'><stop stop-color='%232f5f9e'/><stop offset='1' stop-color='%236a9fd4'/></linearGradient></defs><path fill='url(%23g)' transform='matrix(.3 0 0 .3 10 50.6)' d='M68 48C68 46 64 45.3 58 45.4C52 45.5 46 46 42 46.7l-1-1.3-.6 1.5L35 48.2l-4-2.2 1.6 2.7-1.6 2.7 4-2.2C48 50 58 51.6 66 50.2c1.5-.5 2-1.2 2-2.2z'/></svg>\"), radial-gradient(40% 9% at 50% 33%, #2dd4bf66, transparent 70%), radial-gradient(26% 12% at 64% 64%, #6366f177, transparent 70%)",
+        front: "radial-gradient(3% 3.5% at 30% 60%, #bae6fdb3, transparent 70%) 0 0 / 11% 12.5%, radial-gradient(2% 2.4% at 70% 20%, #99f6e499, transparent 70%) 0 3vmax / 7% 12.5%, radial-gradient(1.4% 1.6% at 50% 50%, #c7d2fe99, transparent 70%) 0 6vmax / 5% 12.5%",
       },
     },
-    selection: "#234866",
-    ansi: ["#1f2e3d", "#ff7a8a", "#5fd39a", "#f5cf6b", "#93c5fd", "#c4b5fd", "#67e8f9", "#d7e4f0"],
+    selection: "#1d4a73",
+    ansi: ["#12304a", "#ff7a8a", "#4ade9f", "#f5cf6b", "#60a5fa", "#a5b4fc", "#2dd4bf", "#d3e6f5"],
   },
   disco: {
     label: "Disco",
@@ -930,12 +930,12 @@ const THEMES = {
       purple: "#d6a2e8",
     },
     gradient: {
-      chrome: ["#2b0f0a", "#3d1a08"],
-      accent: ["#ffd166", "#ff6b35"],
+      chrome: ["#2e0f22", "#45170a", "#1c1030"],
+      accent: ["#ffd166", "#ff8a3d", "#ff4d6d"],
       fx: {
         motion: "rise",
-        back: "radial-gradient(30% 12% at 50% 64%, #ff5a1fcc, transparent 70%), radial-gradient(18% 9% at 40% 60%, #ffb03ab3, transparent 70%)",
-        front: "radial-gradient(5% 6% at 30% 40%, #ffd166e6, transparent 70%) 0 0 / 13% 12.5%, radial-gradient(6% 5.2% at 72% 80%, #ff7b39d9, transparent 70%) 0 4vmax / 9% 12.5%",
+        back: "radial-gradient(30% 12% at 50% 64%, #ff5a1fcc, transparent 70%), radial-gradient(16% 9% at 40% 60%, #ffc233b3, transparent 70%), radial-gradient(18% 10% at 62% 58%, #ff3d6eaa, transparent 70%), radial-gradient(30% 14% at 52% 36%, #7c3aed40, transparent 70%)",
+        front: "radial-gradient(5% 6% at 30% 40%, #ffd166e6, transparent 70%) 0 0 / 13% 12.5%, radial-gradient(6% 5.2% at 72% 80%, #ff7b39d9, transparent 70%) 0 4vmax / 9% 12.5%, radial-gradient(4% 4.5% at 50% 20%, #ff5d8fcc, transparent 70%) 0 8vmax / 17% 12.5%",
       },
     },
     selection: "#5a3226",
@@ -960,12 +960,12 @@ const THEMES = {
       purple: "#c3a6ff",
     },
     gradient: {
-      chrome: ["#0b2a22", "#123326"],
-      accent: ["#ff8c42", "#ffd6a5"],
+      chrome: ["#0b3a32", "#0d2a3e", "#1f1d45"],
+      accent: ["#ff8c42", "#ff5d73", "#ffd6a5"],
       fx: {
         motion: "orbit",
-        back: "radial-gradient(9% 4% at 36% 44%, #ff7a2ee6, transparent 70%), radial-gradient(8% 3.5% at 64% 58%, #fff1e0d9, transparent 70%)",
-        front: "radial-gradient(7% 3% at 58% 38%, #ffb347d9, transparent 70%), radial-gradient(16% 16% at 40% 62%, #3fbf8a59, transparent 70%)",
+        back: "radial-gradient(9% 4% at 36% 44%, #ff7a2ee6, transparent 70%), radial-gradient(8% 3.5% at 64% 58%, #fff1e0e6, transparent 70%), radial-gradient(7% 3% at 58% 36%, #ffc14dd9, transparent 70%), radial-gradient(7.5% 3.2% at 42% 62%, #ff4f6bd9, transparent 70%), radial-gradient(40% 30% at 50% 50%, #14b8a633, transparent 70%)",
+        front: "radial-gradient(14% 14% at 40% 62%, #3fbf8a66, transparent 70%), radial-gradient(5% 5% at 41% 61%, #f9a8d4cc, transparent 70%), radial-gradient(circle at 62% 42%, #0000 7%, #99f6e430 7.8%, #0000 9.4%), radial-gradient(12% 12% at 66% 60%, #a78bfa40, transparent 70%)",
       },
     },
     selection: "#2a4d42",
@@ -990,12 +990,12 @@ const THEMES = {
       purple: "#c084fc",
     },
     gradient: {
-      chrome: ["#120c33", "#0a1430"],
-      accent: ["#a78bfa", "#f0abfc"],
+      chrome: ["#1a0c42", "#0a1840", "#2e0b3e"],
+      accent: ["#a78bfa", "#f0abfc", "#67e8f9"],
       fx: {
         motion: "twinkle",
-        back: "radial-gradient(22% 12% at 38% 46%, #7c3aed99, transparent 70%), radial-gradient(18% 14% at 64% 56%, #db277780, transparent 70%)",
-        front: "radial-gradient(6% 6% at 20% 30%, #ffffff, transparent 70%) 0 0 / 9% 11%, radial-gradient(5% 5% at 70% 80%, #c7d2fe, transparent 70%) 0 3vmax / 7% 13%",
+        back: "radial-gradient(22% 12% at 38% 46%, #7c3aedaa, transparent 70%), radial-gradient(18% 14% at 64% 56%, #db277799, transparent 70%), radial-gradient(16% 9% at 56% 38%, #06b6d488, transparent 70%), radial-gradient(10% 8% at 30% 62%, #f59e0b55, transparent 70%)",
+        front: "radial-gradient(6% 6% at 20% 30%, #ffffff, transparent 70%) 0 0 / 9% 11%, radial-gradient(5% 5% at 70% 80%, #c7d2fe, transparent 70%) 0 3vmax / 7% 13%, radial-gradient(7% 7% at 40% 60%, #fde68a, transparent 70%) 0 5vmax / 23% 19%, radial-gradient(6% 6% at 60% 30%, #f0abfc, transparent 70%) 0 2vmax / 17% 23%",
       },
     },
     selection: "#352e63",
@@ -1020,12 +1020,12 @@ const THEMES = {
       purple: "#d0a0d8",
     },
     gradient: {
-      chrome: ["#3a200c", "#2a1a2e"],
-      accent: ["#ffcf70", "#e8735a"],
+      chrome: ["#3d1f0c", "#4d2118", "#2c1a40"],
+      accent: ["#ffcf70", "#ff9a62", "#e86a8a"],
       fx: {
         motion: "shimmer",
-        back: "radial-gradient(14% 14% at 62% 42%, #ffb347cc, transparent 70%), radial-gradient(34% 8% at 40% 62%, #e8735acc, transparent 70%)",
-        front: "repeating-linear-gradient(0deg, transparent 0 5%, #ffe1a812 7%, transparent 9%)",
+        back: "radial-gradient(13% 13% at 62% 42%, #ffc14dd9, transparent 70%), radial-gradient(34% 8% at 40% 63%, #e8735acc, transparent 70%), radial-gradient(30% 10% at 46% 34%, #b45cd666, transparent 70%), radial-gradient(22% 7% at 70% 66%, #ff8a5c99, transparent 70%)",
+        front: "repeating-linear-gradient(0deg, transparent 0 5%, #ffe1a814 7%, transparent 9%), radial-gradient(40% 6% at 50% 56%, #ffd9a033, transparent 70%)",
       },
     },
     selection: "#5c4022",
@@ -1050,12 +1050,12 @@ const THEMES = {
       purple: "#9b59b6",
     },
     gradient: {
-      chrome: ["#fde4ea", "#f3eadb"],
-      accent: ["#ff8fab", "#f6bd60"],
+      chrome: ["#fde2ea", "#fdf0e2", "#e8e6fb"],
+      accent: ["#ff8fab", "#f6bd60", "#b8a1ff"],
       fx: {
         motion: "petals",
-        back: "radial-gradient(9% 11% at 30% 40%, #ff9fb8e6, transparent 70%) 0 0 / 19% 12.5%, radial-gradient(7% 9% at 76% 80%, #ffc2d1e6, transparent 70%) 0 4vmax / 23% 12.5%",
-        front: "radial-gradient(8% 9% at 50% 50%, #f78fa7d9, transparent 70%) 0 0 / 15% 12.5%, radial-gradient(6% 7% at 20% 15%, #ffd6e0d9, transparent 70%) 0 3vmax / 11% 12.5%",
+        back: "radial-gradient(20% 18% at 30% 40%, #ffb3c6b3, transparent 70%), radial-gradient(18% 16% at 70% 60%, #c9b8ffa6, transparent 70%), radial-gradient(14% 12% at 56% 34%, #ffd6a5a6, transparent 70%)",
+        front: "radial-gradient(9% 11% at 30% 40%, #ff8fabe6, transparent 70%) 0 0 / 19% 12.5%, radial-gradient(7% 9% at 76% 80%, #ffc2d1e6, transparent 70%) 0 4vmax / 23% 12.5%, radial-gradient(8% 9% at 50% 50%, #f78fa7d9, transparent 70%) 0 2vmax / 15% 12.5%, radial-gradient(6% 7% at 20% 15%, #fff0f5f2, transparent 70%) 0 3vmax / 11% 12.5%",
       },
     },
     ansi: ["#3d2a30", "#c2255c", "#2f9e62", "#9a6800", "#3b7fe0", "#9b59b6", "#0c8599", "#f3e3e8"],
@@ -1169,17 +1169,17 @@ const FX_MOTIONS = {
   pulse: ["fx-breathe 4.5s ease-in-out infinite alternate", "fx-float 10s ease-in-out infinite alternate-reverse"],
   drift: ["fx-float 14s ease-in-out infinite alternate", "fx-sway 11s ease-in-out infinite alternate-reverse"],
   // fx-fall and fx-flutter move 25% of the layer: a tile 25% or 12.5% tall loops seamlessly.
-  cascade: ["fx-fall 9s linear infinite", "fx-fall 5.5s linear infinite"],
+  whale: ["fx-glide 16s ease-in-out infinite alternate", "fx-fall 12s linear infinite reverse"],
   rise: ["fx-breathe 2.6s ease-in-out infinite alternate", "fx-fall 7s linear infinite reverse"],
   orbit: ["fx-spin 70s linear infinite", "fx-spin 48s linear infinite reverse"],
   twinkle: ["fx-spin 160s linear infinite", "fx-glow 3.2s ease-in-out infinite alternate"],
   shimmer: ["fx-float 18s ease-in-out infinite alternate", "fx-shimmer 3.4s ease-in-out infinite alternate"],
-  petals: ["fx-fall 20s linear infinite", "fx-flutter 13s linear infinite"],
+  petals: ["fx-float 18s ease-in-out infinite alternate", "fx-flutter 14s linear infinite"],
 };
 
 /// The backdrop custom properties of a theme: the two layers and their
 /// motion for an animated one (`gradient.fx`), `none` for every other. Each
-/// value stays under the phone page's 200-character limit (`lookVars`).
+/// value stays under the phone page's `LOOK_VAR_MAX` (`lookVars`).
 function themeFx(t) {
   const fx = t.gradient && t.gradient.fx;
   const [a, b] = (fx && FX_MOTIONS[fx.motion]) || ["none", "none"];

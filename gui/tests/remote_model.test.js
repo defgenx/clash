@@ -206,6 +206,7 @@ test("the phone paints itself with the desktop's look, and nothing else", () => 
   const look = { vars: { "--bg": "#141414", "--accent": "#e8a33d", color: "red", "--x": "red; } body { display:none" } };
   assert.deepEqual(m.lookVars(look), [["--bg", "#141414"], ["--accent", "#e8a33d"]]);
   assert.deepEqual(m.lookVars(null), []);
+  assert.deepEqual(m.lookVars({ vars: { "--fx-back": "x".repeat(m.LOOK_VAR_MAX) } }), []);
 });
 
 test("a session's terminal fits the columns in use, readable, and pinches in bounds", () => {

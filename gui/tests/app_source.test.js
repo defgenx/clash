@@ -1580,7 +1580,7 @@ test("an animated theme moves a backdrop the stylesheet knows, and every other t
     }
     assert.ok(FX_MOTIONS[t.gradient.fx.motion], `${id}: unknown motion`);
     // The phone takes the look through lookVars: short, plain values only.
-    for (const v of Object.values(vars)) assert.ok(v !== "none" && v.length < 200 && !/[;{}]/.test(v), `${id}: ${v}`);
+    for (const v of Object.values(vars)) assert.ok(v !== "none" && v.length < require("../dist/remote-model.js").LOOK_VAR_MAX && !/[;{}]/.test(v), `${id}: ${v}`);
   }
   // The chrome is see-through only where a backdrop is behind it.
   const grads = new Function(`${extractFunction(APP, "themeGradients")}; return themeGradients;`)();

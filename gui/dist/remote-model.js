@@ -477,11 +477,13 @@
 
   /// The CSS custom properties of a pushed look (`set_remote_appearance`),
   /// as [name, value] pairs. Only `--token` names and plain values pass: the
-  /// look comes from another machine.
+  /// look comes from another machine. The cap is also checked against every
+  /// theme's backdrop (app_source.test.js).
+  const LOOK_VAR_MAX = 600;
   function lookVars(look) {
     const vars = (look && look.vars) || {};
     return Object.entries(vars).filter(
-      ([k, v]) => /^--[a-z0-9-]+$/.test(k) && typeof v === "string" && v.length < 200 && !/[;{}]/.test(v)
+      ([k, v]) => /^--[a-z0-9-]+$/.test(k) && typeof v === "string" && v.length < LOOK_VAR_MAX && !/[;{}]/.test(v)
     );
   }
 
@@ -639,6 +641,7 @@
     teamCostLine,
     teamStartBody,
     lookVars,
+    LOOK_VAR_MAX,
     usedColumns,
     termScale,
     ARM_MS,
