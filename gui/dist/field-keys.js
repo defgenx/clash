@@ -4,7 +4,8 @@
 // keyboard) reaches a WKWebView text field as the private-use character
 // U+F728 (NSDeleteFunctionKey). With no Edit menu (see handleInputClipboard in
 // app.js), nothing turns it into a deletion and the field inserts that
-// character instead. The other function keys share the U+F700–U+F8FF block.
+// character instead. The other function keys share the U+F700–U+F8FF block;
+// Home and End ("Fin") move nothing either, so they are done here too.
 //
 // Loaded before app.js (plain script, no build step) and unit-tested with
 // `node --test gui/tests/`.
@@ -45,7 +46,26 @@
     return { from: start, to };
   }
 
-  const api = { isFunctionKeyText, forwardDeleteRange };
+  /// The selection Home or End (`key`) leaves in `value`, with the selection
+  /// at [start, end) and its caret at the `direction` end: the caret goes to
+  /// the start or end of its line, or of the whole field with ⌘ or Ctrl;
+  /// with ⇧ the selection stretches from its anchor to there.
+  function lineEdgeSelection(value, start, end, direction, key, { shiftKey = false, metaKey = false, ctrlKey = false } = {}) {
+    const back = direction === "backward";
+    const caret = back ? start : end;
+    const anchor = back ? end : start;
+    let to;
+    if (metaKey || ctrlKey) to = key === "Home" ? 0 : value.length;
+    else if (key === "Home") to = value.lastIndexOf("\n", caret - 1) + 1;
+    else {
+      const nl = value.indexOf("\n", caret);
+      to = nl === -1 ? value.length : nl;
+    }
+    if (!shiftKey) return { start: to, end: to, direction: "none" };
+    return to < anchor ? { start: to, end: anchor, direction: "backward" } : { start: anchor, end: to, direction: "forward" };
+  }
+
+  const api = { isFunctionKeyText, forwardDeleteRange, lineEdgeSelection };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   else Object.assign(global, api);
 })(typeof window !== "undefined" ? window : globalThis);

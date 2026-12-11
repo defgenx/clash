@@ -337,6 +337,18 @@ function handleFieldForwardDelete(e) {
   el.dispatchEvent(new Event("input", { bubbles: true }));
 }
 document.addEventListener("keydown", handleFieldForwardDelete, true);
+
+/// Home / End (Début / Fin) by hand: the caret to the line's start or end,
+/// the field's with ⌘ or Ctrl, ⇧ selecting. See gui/dist/field-keys.js.
+function handleFieldLineEdge(e) {
+  if ((e.key !== "Home" && e.key !== "End") || e.altKey) return;
+  const el = editableTextField(document.activeElement);
+  if (!el) return;
+  e.preventDefault();
+  const r = lineEdgeSelection(el.value, el.selectionStart, el.selectionEnd, el.selectionDirection, e.key, e);
+  el.setSelectionRange(r.start, r.end, r.direction);
+}
+document.addEventListener("keydown", handleFieldLineEdge, true);
 // Every other function key (Home, End, F1…) arrives the same way — never type it.
 document.addEventListener(
   "beforeinput",

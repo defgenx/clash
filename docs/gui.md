@@ -1651,6 +1651,7 @@ top-level `setup.seen` of `gui-state.json`, like the tours.
 | `⌘L` · `⌘+`/`⌘-`/`⌘0` | browser: address bar · zoom |
 | `Esc` | close the new-session dialog / clear the search |
 
-Text fields support `⌘A` / `⌘C` / `⌘X` / `⌘V` and forward delete (fn+⌫; ⌥ =
-word, ⌘ = to end of line). Dialogs take Enter / Esc, and composers send with
+Text fields support `⌘A` / `⌘C` / `⌘X` / `⌘V`, forward delete (fn+⌫; ⌥ =
+word, ⌘ = to end of line) and Home / End (Début / Fin: the start or end of the
+line; ⌘ or Ctrl = of the whole field; ⇧ selects). Dialogs take Enter / Esc, and composers send with
 `⌘↵`.

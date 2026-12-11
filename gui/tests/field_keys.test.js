@@ -54,3 +54,26 @@ test("index.html loads field-keys.js before app.js", () => {
   const mod = html.indexOf('src="field-keys.js"');
   assert.ok(mod !== -1 && mod < html.indexOf('src="app/'));
 });
+
+test("Home and End move the caret to its line's start and end", () => {
+  const { lineEdgeSelection: edge } = require("../dist/field-keys.js");
+  const v = "first line\nsecond line\nthird";
+  const at = (start, end = start, direction = "none") => [start, end, direction];
+  const run = (sel, key, mods) => {
+    const r = edge(v, sel[0], sel[1], sel[2], key, mods);
+    return [r.start, r.end, r.direction];
+  };
+  assert.deepEqual(run(at(14), "End"), at(22), "the end of the second line, before its newline");
+  assert.deepEqual(run(at(14), "Home"), at(11), "its start, after the first newline");
+  assert.deepEqual(run(at(3), "Home"), at(0), "the first line starts the field");
+  assert.deepEqual(run(at(25), "End"), at(v.length), "the last line ends the field");
+  assert.deepEqual(run(at(22), "End"), at(22), "already at the end: it stays");
+  assert.deepEqual(run(at(11), "Home"), at(11), "already at the start: it stays");
+  assert.deepEqual(run(at(14), "End", { metaKey: true }), at(v.length), "⌘End: the end of the field");
+  assert.deepEqual(run(at(14), "Home", { ctrlKey: true }), at(0), "Ctrl+Home: its start");
+  assert.deepEqual(run(at(14), "End", { shiftKey: true }), [14, 22, "forward"], "⇧End selects to the end of the line");
+  assert.deepEqual(run(at(14), "Home", { shiftKey: true }), [11, 14, "backward"], "⇧Home selects back to its start");
+  assert.deepEqual(run(at(12, 16, "backward"), "End", { shiftKey: true }), [16, 22, "forward"], "from a backward selection, the caret moves past its anchor");
+  assert.deepEqual(run(at(12, 16, "forward"), "Home"), at(11), "without ⇧ a selection collapses at the line's edge");
+  assert.deepEqual(edge("", 0, 0, "none", "End"), { start: 0, end: 0, direction: "none" });
+});
