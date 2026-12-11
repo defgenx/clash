@@ -1291,7 +1291,7 @@ body.pane-dragging, body.pane-dragging * { cursor: grabbing !important; user-sel
   cursor: context-menu;
 }
 
-/* Home: the stream in a lone empty pane, the quick-start around it. */
+/* Home: the stream in a lone empty pane; only its own buttons act. */
 #empty-state {
   position: absolute;
   inset: 0;
@@ -1299,10 +1299,8 @@ body.pane-dragging, body.pane-dragging * { cursor: grabbing !important; user-sel
   flex-direction: column;
   overflow-y: auto;
   color: var(--fg-dim);
-  cursor: pointer;
 }
 #empty-state .home { width: 100%; margin: auto 0; padding: 18px 0 0; display: flex; flex-direction: column; gap: 6px; }
-#home-stream { cursor: auto; }
 #home-stream .sv-talk { background: var(--bg); }
 .home-start { display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 10px 18px 20px; }
 #home-new { padding: 6px 16px; border-radius: 999px; }
