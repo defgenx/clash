@@ -5469,8 +5469,8 @@ body.layout-topbar #rail-settings { left: auto; right: 12px; top: 52px; bottom: 
 
 /* The card's "whose move" band, like the session rows: your move's edge
    glows as the wait grows; on the agents' move, the step its agent is on. */
-.wf-move { flex: 0 0 100%; display: flex; align-items: baseline; gap: 10px; min-width: 0; font-size: 12px; }
-.wf-bench .wf-actions > .wf-move { padding: 12px 96px 0 20px; }
+.wf-move { flex: 0 0 100%; display: flex; align-items: center; gap: 10px; min-width: 0; font-size: 12px; }
+.wf-bench .wf-actions > .wf-move { padding: 12px 96px 12px 20px; }
 .wf-move-label { flex: none; font-size: 11px; font-weight: 700; letter-spacing: 0.12em; text-transform: uppercase; color: var(--fg-dim); }
 .wf-move.move-you .wf-move-label { color: var(--accent); }
 .wf-move.move-them .wf-move-label { color: var(--blue); }

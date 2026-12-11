@@ -2172,15 +2172,13 @@ function renderWfActions(bar, root, item) {
 }
 
 /// The card's top band: whose move the item is on — how long it has waited
-/// on you, or which of its agents works it and the step it is on. At rest it
-/// would only repeat the header's state, so there is none.
+/// on you, or which of its agents works it and the step it is on.
 function wfRenderMove(bar, item) {
   const m = wfMoveLine(item);
   bar.classList.remove("move-you", "move-them", "move-rest");
   bar.classList.add(`move-${m.move}`);
   if (m.move === "you") bar.style.setProperty("--heat", String(heatOf(m.since)));
   else bar.style.removeProperty("--heat");
-  if (m.move === "rest") return;
   const band = document.createElement("div");
   band.className = `wf-move move-${m.move}`;
   const label = document.createElement("span");
