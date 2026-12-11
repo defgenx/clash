@@ -538,6 +538,8 @@ const PAGE_JS: &str = include_str!("../../dist/remote/remote.js");
 const SW_JS: &str = include_str!("../../dist/remote/sw.js");
 const MODEL_JS: &str = include_str!("../../dist/remote-model.js");
 const ATTENTION_JS: &str = include_str!("../../dist/attention.js");
+const BRIEFING_JS: &str = include_str!("../../dist/briefing.js");
+const STREAM_JS: &str = include_str!("../../dist/stream.js");
 // The desktop's own stylesheet, status vocabulary, decision model and terminal:
 // the phone page is the desktop's look laid out for a phone, never a copy.
 const STYLE_CSS: &str = include_str!("../../dist/style.css");
@@ -1204,6 +1206,11 @@ pub(crate) fn pages<S: Clone + Send + Sync + 'static>() -> Router<S> {
             "/remote/attention.js",
             get(|| async { page(ATTENTION_JS, JS) }),
         )
+        .route(
+            "/remote/briefing.js",
+            get(|| async { page(BRIEFING_JS, JS) }),
+        )
+        .route("/remote/stream.js", get(|| async { page(STREAM_JS, JS) }))
         .route("/remote/style.css", get(|| async { page(STYLE_CSS, CSS) }))
         .route(
             "/remote/status-info.js",

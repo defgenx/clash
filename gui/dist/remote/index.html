@@ -216,6 +216,104 @@
   .r-hero.calm .r-hero-n { color: var(--green); }
   .r-hero-t { font-size: 16px; font-weight: 700; }
   .r-hero-s { font-size: 12.5px; color: var(--fg-dim); }
+  /* The inbox's briefing: what happened while you were away, in sentences
+     whose names open what they name (briefing.js). */
+  .r-brief { margin: 12px 12px 4px; padding: 12px 14px 4px; border-radius: 16px; border: 1px solid var(--border); background: var(--bg-sidebar); }
+  .r-brief.mood-blocked { border-color: color-mix(in srgb, var(--st-prompting) 45%, var(--border)); background: linear-gradient(160deg, color-mix(in srgb, var(--st-prompting) 10%, var(--bg-sidebar)), var(--bg-sidebar) 70%); }
+  .r-brief.mood-needs { background: linear-gradient(160deg, color-mix(in srgb, var(--accent) 10%, var(--bg-sidebar)), var(--bg-sidebar) 70%); }
+  .r-brief-lead { margin-bottom: 8px; font-size: 11.5px; font-weight: 650; letter-spacing: 0.06em; text-transform: uppercase; color: var(--fg-dim); }
+  .r-brief-line { position: relative; margin: 0 0 10px; padding-left: 14px; font-size: 15px; line-height: 1.45; color: var(--fg); }
+  .r-brief-line::before { content: ""; position: absolute; left: 0; top: 0.62em; width: 6px; height: 6px; border-radius: 50%; background: var(--fg-dim); }
+  .r-brief-line.tone-now::before { background: var(--st-prompting); }
+  .r-brief-line.tone-decide::before { background: var(--accent); }
+  .r-brief-line.tone-pr::before { background: var(--st-waiting); }
+  .r-brief-line.tone-done::before { background: var(--green); }
+  .r-brief-line.tone-work::before { background: var(--st-thinking); }
+  .r-brief-line.tone-quiet, .r-brief-line.tone-calm { color: var(--fg-dim); font-size: 14.5px; }
+  button.r-brief-name { display: inline; margin: 0; padding: 0; border: 0; border-radius: 0; background: none; font: inherit; font-weight: 650; color: var(--fg); text-decoration: underline; text-decoration-color: color-mix(in srgb, var(--accent) 60%, transparent); text-underline-offset: 3px; text-decoration-thickness: 1.5px; cursor: pointer; }
+  button.r-brief-name:active { color: var(--accent); }
+  button.r-brief-act { display: inline-flex; align-items: center; margin: 0 0 0 8px; padding: 2px 10px; border: 1px solid var(--accent); border-radius: 999px; background: color-mix(in srgb, var(--accent) 14%, transparent); color: var(--accent); font: inherit; font-size: 13px; font-weight: 650; line-height: 1.5; vertical-align: 1px; cursor: pointer; }
+  button.r-brief-act:active { background: var(--accent); color: var(--on-accent); }
+  /* The stream: the inbox as cards answered in place (stream.js). */
+  .r-seg.r-inbox-mode { margin: 10px 12px 0; }
+  .r-stream-root { display: flex; flex-direction: column; min-height: 100%; }
+  .r-orbs { display: flex; gap: 12px; margin: 12px 0 0; padding: 2px 14px 6px; overflow-x: auto; scrollbar-width: none; }
+  .r-orbs::-webkit-scrollbar { display: none; }
+  button.r-orb-agent { --c: var(--st-running); flex: none; width: 58px; display: flex; flex-direction: column; align-items: center; gap: 5px; margin: 0; padding: 4px 0 0; border: 0; background: none; color: var(--fg-dim); font: inherit; font-size: 11px; cursor: pointer; }
+  .r-orb-agent.tone-ask { --c: var(--st-prompting); }
+  .r-orb-agent.tone-err { --c: var(--st-error); }
+  .r-orb-agent.tone-think { --c: var(--st-thinking); }
+  .r-orb-agent.tone-idle { --c: var(--st-idle); }
+  .r-orb { position: relative; width: 42px; height: 42px; border-radius: 50%; display: grid; place-items: center; font-weight: 750; font-size: 15px; color: var(--fg); background: radial-gradient(circle at 35% 30%, color-mix(in srgb, var(--c) 50%, var(--bg-raised)), var(--bg-raised) 72%); box-shadow: 0 0 0 2px color-mix(in srgb, var(--c) 70%, transparent), 0 0 16px color-mix(in srgb, var(--c) 40%, transparent); }
+  .tone-work > .r-orb { animation: r-breathe 2.2s ease-in-out infinite; }
+  .tone-think > .r-orb::after { content: ""; position: absolute; inset: -5px; border-radius: 50%; border: 2px solid transparent; border-top-color: var(--c); animation: r-spin 1.1s linear infinite; }
+  .tone-ask > .r-orb, .tone-err > .r-orb { animation: r-beat 1s ease-in-out infinite; }
+  .tone-idle > .r-orb { box-shadow: 0 0 0 1px var(--border); background: var(--bg-raised); color: var(--fg-dim); }
+  @keyframes r-breathe { 50% { box-shadow: 0 0 0 2px color-mix(in srgb, var(--c) 70%, transparent), 0 0 28px color-mix(in srgb, var(--c) 65%, transparent); } }
+  @keyframes r-spin { to { transform: rotate(360deg); } }
+  @keyframes r-beat { 50% { transform: scale(1.08); } }
+  .r-orb-name { max-width: 58px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; color: var(--fg); }
+  .r-orb-doing { margin-top: -4px; font-size: 10px; color: var(--c); }
+  @media (prefers-reduced-motion: reduce) { .r-orb, .r-orb::after { animation: none !important; } }
+  .r-stream { flex: 1; display: flex; flex-direction: column; gap: 12px; padding: 10px 12px 12px; }
+  .r-stream-eyebrow { font-size: 11.5px; font-weight: 650; letter-spacing: 0.06em; text-transform: uppercase; color: var(--fg-dim); }
+  .r-stream-lead { margin-top: 2px; font-size: 22px; line-height: 1.25; font-weight: 750; letter-spacing: -0.01em; color: var(--fg); }
+  .r-stream-head { padding: 4px 4px 2px; }
+  .r-stream-head.mood-blocked .r-stream-lead { color: var(--st-prompting); }
+  .r-stream-head.mood-calm .r-stream-lead { color: var(--fg); }
+  .r-sc { --c: var(--accent); position: relative; padding: 13px 14px 12px; border-radius: 18px; border: 1px solid var(--border); background: var(--bg-sidebar); touch-action: pan-y; transition: transform 0.25s cubic-bezier(0.2, 0.8, 0.2, 1), opacity 0.25s; }
+  .r-sc.tone-ask { --c: var(--st-prompting); }
+  .r-sc.tone-err { --c: var(--st-error); }
+  .r-sc.tone-done { --c: var(--st-waiting); }
+  .r-sc.tone-pr { --c: var(--st-waiting); }
+  .r-sc.tone-keeper { --c: var(--purple); }
+  .r-sc.tone-quiet { --c: var(--fg-dim); }
+  .r-sc.dragging { transition: none; user-select: none; }
+  .r-sc.gone-right { opacity: 0; transform: translateX(40px); }
+  .r-sc.gone-left { opacity: 0; transform: translateX(-40px); }
+  .r-sc-who { display: flex; align-items: center; gap: 8px; min-width: 0; font-size: 13px; color: var(--fg-dim); }
+  .r-sc-dot { flex: none; width: 9px; height: 9px; border-radius: 50%; background: var(--c); box-shadow: 0 0 10px var(--c); }
+  .r-sc-title { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-size: 14px; font-weight: 700; color: var(--fg); }
+  button.r-sc-title { margin: 0; padding: 0; border: 0; background: none; font-family: inherit; text-align: left; cursor: pointer; }
+  .r-sc-ago { flex: none; margin-left: auto; font-size: 12px; }
+  .r-sc-msg { margin: 6px 0 0; font-size: 15.5px; line-height: 1.4; color: var(--fg); }
+  .r-sc-msg.dim { color: var(--fg-dim); font-size: 13.5px; }
+  pre.r-sc-cmd { margin: 8px 0 0; padding: 9px 11px; max-height: 9.5em; overflow: auto; border-radius: 11px; border: 1px solid var(--border); background: var(--bg); color: var(--fg); font: 12.5px/1.5 var(--mono); white-space: pre-wrap; word-break: break-word; }
+  .r-sc-quote { margin: 8px 0 0; padding: 2px 0 2px 11px; border-left: 3px solid var(--c); font-size: 14.5px; line-height: 1.45; color: var(--fg); display: -webkit-box; -webkit-line-clamp: 6; -webkit-box-orient: vertical; overflow: hidden; white-space: pre-wrap; }
+  .r-sc-acts { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 11px; }
+  button.r-sc-btn { min-height: 36px; margin: 0; padding: 7px 14px; border: 1px solid var(--border); border-radius: 999px; background: var(--bg-hover); color: var(--fg); font: inherit; font-size: 14px; font-weight: 650; cursor: pointer; }
+  button.r-sc-btn.strong { border-color: color-mix(in srgb, var(--c) 55%, var(--border)); }
+  button.r-sc-btn.go { border-color: var(--c); background: var(--c); color: var(--on-accent); }
+  button.r-sc-btn:active { transform: scale(0.96); }
+  button.r-sc-btn:disabled { opacity: 0.5; }
+  .r-sc-opts { display: grid; gap: 8px; margin-top: 10px; }
+  button.r-sc-opt { margin: 0; padding: 10px 12px; border: 1px solid var(--border); border-radius: 13px; background: var(--bg); color: var(--fg); font: inherit; font-size: 14.5px; text-align: left; cursor: pointer; }
+  button.r-sc-opt.rec { border-color: var(--c); box-shadow: inset 0 0 0 1px var(--c); }
+  button.r-sc-opt.rec::after { content: "suggested"; float: right; margin-left: 8px; font-size: 11px; font-weight: 700; color: var(--c); }
+  button.r-sc-opt.armed { background: color-mix(in srgb, var(--c) 18%, var(--bg)); }
+  .r-sc-reply { display: flex; gap: 8px; margin-top: 11px; }
+  .r-sc-reply input { flex: 1; min-width: 0; min-height: 40px; padding: 8px 14px; border: 1px solid var(--border); border-radius: 999px; background: var(--bg); color: var(--fg); font: inherit; font-size: 16px; outline: none; }
+  .r-sc-reply input:focus { border-color: var(--c); }
+  button.r-sc-send, button.r-talk-send { flex: none; width: 40px; height: 40px; margin: 0; padding: 0; border: 0; border-radius: 50%; background: var(--c, var(--accent)); color: var(--on-accent); font: inherit; font-size: 18px; font-weight: 800; cursor: pointer; }
+  button.r-sc-send:disabled, button.r-talk-send:disabled { opacity: 0.5; }
+  .r-sc-hint { position: absolute; top: 50%; translate: 0 -50%; font-size: 13.5px; font-weight: 750; white-space: nowrap; opacity: 0; pointer-events: none; }
+  .r-sc-hint.right { left: 10px; translate: -100% -50%; color: var(--green); }
+  .r-sc-hint.left { right: 10px; translate: 100% -50%; color: var(--fg-dim); }
+  button.r-stream-more { align-self: flex-start; margin: 0 4px; padding: 0; border: 0; background: none; color: var(--accent); font: inherit; font-size: 14px; font-weight: 650; cursor: pointer; }
+  .r-stream-say, .r-stream-later { margin: 0; padding: 0 4px; font-size: 14px; line-height: 1.45; color: var(--fg-dim); }
+  .r-stream-say b, .r-stream-say button.r-brief-name { color: var(--fg); }
+  .r-stream-done { display: flex; gap: 8px; padding: 0 4px; font-size: 14px; color: var(--fg-dim); animation: r-fade 0.3s; }
+  .r-stream-done::before { content: "✓"; font-weight: 750; color: var(--green); }
+  .r-stream-done.tone-later::before { content: "↷"; color: var(--fg-dim); }
+  .r-stream-done b { color: var(--fg); font-weight: 650; }
+  @keyframes r-fade { from { opacity: 0; transform: translateY(6px); } }
+  .r-talk { position: sticky; bottom: calc(-16px - var(--r-pad-inset, 0px)); z-index: 2; margin: auto 0 calc(-16px - var(--r-pad-inset, 0px)); padding: 8px 12px calc(26px + var(--r-pad-inset, 0px)); border-top: 1px solid var(--border); background: var(--bg); }
+  .r-talk-to { margin: 0 0 6px 6px; font-size: 12px; color: var(--fg-dim); }
+  .r-talk-to b { color: var(--accent); }
+  .r-talk-row { display: flex; gap: 8px; align-items: center; }
+  .r-talk-row input { flex: 1; min-width: 0; min-height: 44px; padding: 10px 16px; border: 1px solid var(--border); border-radius: 999px; background: var(--bg-sidebar); color: var(--fg); font: inherit; font-size: 16px; outline: none; }
+  .r-talk-row input:focus { border-color: var(--accent); }
+  button.r-talk-send { width: 44px; height: 44px; }
   .r-stats { display: flex; gap: 8px; margin: 10px 12px 0; overflow-x: auto; scrollbar-width: none; }
   .r-stats::-webkit-scrollbar { display: none; }
   .r-stat { flex: none; display: inline-flex; align-items: center; gap: 6px; padding: 6px 10px; border-radius: 999px; border: 1px solid var(--border); background: var(--bg-sidebar); font-size: 12px; color: var(--fg-dim); }
@@ -410,7 +508,8 @@
   .r-form select { min-height: 44px; width: 100%; -webkit-appearance: none; appearance: none; padding-right: 34px;
     background-image: linear-gradient(45deg, transparent 50%, var(--fg-dim) 50%), linear-gradient(135deg, var(--fg-dim) 50%, transparent 50%);
     background-position: calc(100% - 19px) 50%, calc(100% - 13px) 50%; background-size: 6px 6px; background-repeat: no-repeat; }
-  .r-form input, .r-form select { padding: 11px 12px; border-radius: 10px; border: 1px solid var(--border); background-color: var(--bg-sidebar); color: var(--fg); font: inherit; }
+  .r-form input, .r-form select, .r-form textarea { padding: 11px 12px; border-radius: 10px; border: 1px solid var(--border); background-color: var(--bg-sidebar); color: var(--fg); font: inherit; }
+  .r-form textarea { resize: vertical; min-height: 72px; font-size: 16px; line-height: 1.4; }
   .r-agents { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
   .r-agents .r-chip { justify-content: center; padding: 11px 8px; border-radius: 10px; }
   .r-form-go { margin-top: 14px; }
@@ -558,6 +657,9 @@
      nothing here adds a control the phone lacks. ── */
   @container list (min-width: 640px) {
     .r-enter > * { max-width: 1080px; margin-left: auto; margin-right: auto; }
+    /* A flex column would shrink auto-margined children: the stream is centred whole. */
+    .r-enter.r-stream-root { max-width: 1080px; margin: 0 auto; }
+    .r-enter.r-stream-root > * { max-width: none; margin-left: 0; margin-right: 0; }
     .r-wf-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(320px, 1fr)); gap: 0 10px; align-items: start; }
     .r-wf-list > .section-label, .r-wf-list > .r-empty { grid-column: 1 / -1; }
     .r-wf-list .r-wf-card { margin: 0 0 10px; }
@@ -592,6 +694,7 @@
     .r-conn { padding-right: calc(14px + env(safe-area-inset-right)); }
     #r-panes { padding-right: env(safe-area-inset-right); }
     #r-view, #r-detail { padding-bottom: calc(16px + env(safe-area-inset-bottom)); }
+    #r-view { --r-pad-inset: env(safe-area-inset-bottom); }
   }
   /* A short screen (a phone on its side): five tabs fit the rail only
      shorter, and the bars around an open session give way to its thread. */
@@ -600,6 +703,8 @@
     #r-top { padding-top: calc(3px + env(safe-area-inset-top)); padding-bottom: 3px; }
     #r-top h1 { font-size: 15px; }
     .r-conv .conv-compose-note { display: none; }
+    .r-talk-to { display: none; }
+    .r-talk { padding-top: 6px; }
   }
   /* A tablet (or a wide window, tall enough): the list and what is open
      from it sit side by side, like Mail. Same query as remote.js (wideQuery). */
@@ -699,7 +804,9 @@
   <script src="status-info.js"></script>
   <script src="backdrop.js"></script>
   <script src="attention.js"></script>
+  <script src="briefing.js"></script>
   <script src="wf-decisions.js"></script>
+  <script src="stream.js"></script>
   <script src="wf-pipeline.js"></script>
   <script src="keepers.js"></script>
   <script src="marked.js"></script>

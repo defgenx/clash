@@ -361,7 +361,7 @@ test("a phone that sized a session always gives the desktop its size back", () =
   const app = require("./app-src").appSource();
   // Leaving the session, or the page going to the background, releases it.
   assert.match(page, /function go\(next\) \{\n    if \(view\.kind === "session" && \(next\.kind !== "session" \|\| next\.id !== view\.id\)\) releaseFit\(\);/);
-  assert.match(page, /if \(document\.visibilityState !== "visible"\) return releaseFit\(\);/);
+  assert.match(page, /if \(document\.visibilityState !== "visible"\) \{\n\s*markVisited\(\);\n\s*return releaseFit\(\);/);
   assert.match(page, /\{ release: true \}/);
   // It only ever asks while it may act, for a running session.
   assert.match(page, /if \(!fitOn \|\| !actionsOn\(\) \|\| view\.kind !== "session" \|\| !parts\) return;/);
@@ -553,4 +553,17 @@ test("a sheet dragged down closes past a third of it or on a flick, else springs
   assert.equal(m.sheetDragCloses(60, 80, 600), true);
   assert.equal(m.sheetDragCloses(12, 10, 600), false);
   assert.equal(m.sheetDragCloses(-80, 50, 600), false);
+});
+
+test("every script the phone page loads compiles", () => {
+  // A redeclared name or a stray brace is a blank phone, with no log to say why.
+  const dist = path.join(__dirname, "..", "dist");
+  const html = fs.readFileSync(path.join(dist, "remote", "index.html"), "utf8");
+  const srcs = [...html.matchAll(/<script src="([^"]+)"/g)].map((x) => x[1]);
+  assert.ok(srcs.includes("remote.js") && srcs.includes("stream.js"));
+  for (const src of srcs) {
+    const file = [path.join(dist, "remote", src), path.join(dist, src), path.join(dist, "vendor", src)].find((f) => fs.existsSync(f));
+    assert.ok(file, `${src} is served from nowhere`);
+    assert.doesNotThrow(() => new vm.Script(fs.readFileSync(file, "utf8"), { filename: src }), src);
+  }
 });

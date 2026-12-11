@@ -95,10 +95,10 @@ as the sixth digit is typed; a wrong code shakes the boxes. Once paired the
 page never shows a pairing form: the drawer says *This device is paired*, and
 *＋ Pair another machine* opens the same screen with an address field.
 
-The **Inbox** opens on a headline — how many things need you now (the
-inbox's *Needs you now* section: a held prompt, a wedged agent, an error) or
-*All clear* — over the running sessions by
-state, then the desktop inbox's own rows (`attention.js`) with its filters.
+The **Inbox** is the **stream** (below) or, switched to **List**, the
+desktop inbox's own rows (`attention.js`) with its filters under a briefing
+of what happened since you last looked (`briefing.js`). The choice is kept
+on the device.
 
 **Sessions** has the desktop's **workspaces** as chips (from the GUI state
 the desktop last saved): each shows the sessions it owns, then UNASSIGNED —
@@ -106,6 +106,48 @@ the ones no workspace owns — as the desktop sidebar does; *All* lists every
 session. Switching on the phone never changes the desktop's own workspace.
 
 **Workflows** lists the open items, the ones parked on you first.
+
+### The stream
+
+The phone's home: what happened while you were away, as cards you answer
+where they are. Its pure model is `gui/dist/stream.js` (tested in
+`gui/tests/stream.test.js`); it reads the inbox's rows, the briefing's
+sentences and the workflow decisions, and decides every card and action.
+
+- **Along the top**, one orb per running session, the ones that need you
+  first: it pulses while asking or errored, spins while thinking, breathes
+  while working, and is still at its prompt. A tap opens the session.
+- **The headline** says how long you were away (measured from your last
+  visit, kept on the device) and what is on you: *2 things are stuck on you
+  and 1 session finished.*
+- **One card per inbox row**, in the inbox's order, at most eight (*And N
+  more* opens the list):
+  - a session asking for approval shows the question read off its screen
+    (`question`) and its numbered options; a tap presses that digit
+    (`conv-key`, sent with the question it answers, so a changed screen
+    refuses it). A question with checkboxes, a typed answer or several
+    steps opens the conversation instead;
+  - an errored session offers *Resume* (stopped) or *Reload* and *Stash it*
+    (still running); one stopped on its usage limit only opens;
+  - a finished turn quotes its last answer (`turns`) and takes a reply in
+    place (`say`, queued when the session is not ready);
+  - a workflow item with open decisions shows the first one with its
+    options, the recommended one marked, and *Let the agent decide*;
+    answering takes a second tap, as everywhere on the phone; a more
+    pressing reason the item also has is a note under it;
+  - anything else (a wedged agent, CI, PR threads, a keeper) opens.
+- **Swipe** a card right to do its main action (the first option, the
+  recommended answer, *Resume*; else *Open*), left to put it off. A card
+  put off is an `attention.js` snooze kept on the device: it is gone until
+  its row changes, and listed at the bottom to bring back.
+- **What you did** this visit is a line each under the cards, and a card
+  you answered stays gone until the machine's next poll moves its row.
+- **The box at the bottom** starts a new session with what you type: it
+  opens the New tab with the text as its *first message*, sent once the
+  session is ready. `@` and a word of a running session's name writes to
+  that session instead.
+
+Without **Allow actions** every card only opens what it names.
 
 ### Layout: a phone and a tablet
 
@@ -1033,6 +1075,8 @@ the GUI's own refresh.
   `gui/src-tauri/src/remote_helper.rs` is both sides — the GUI's install and
   yield, and the helper process with its routes. `startOffer` in
   `remote-model.js` decides the phone's **▶ Start clash**.
+- `gui/dist/stream.js` and `gui/dist/briefing.js`: the Inbox's stream and
+  briefing, pure ([The stream](#the-stream)).
 - `gui/dist/remote/`: the remote page.
 - `gui/dist/app/machines.js`: the desktop view.
 
