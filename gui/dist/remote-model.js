@@ -479,7 +479,7 @@
   /// as [name, value] pairs. Only `--token` names and plain values pass: the
   /// look comes from another machine. The cap is also checked against every
   /// theme's backdrop (app_source.test.js).
-  const LOOK_VAR_MAX = 600;
+  const LOOK_VAR_MAX = 1500;
   function lookVars(look) {
     const vars = (look && look.vars) || {};
     return Object.entries(vars).filter(

@@ -814,8 +814,8 @@ const THEMES = {
       accent: ["#38bdf8", "#2dd4bf", "#818cf8"],
       fx: {
         motion: "whale",
-        back: "url(\"data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><defs><linearGradient id='g' x2='0' y2='1'><stop stop-color='%232f5f9e'/><stop offset='1' stop-color='%236a9fd4'/></linearGradient></defs><path fill='url(%23g)' transform='matrix(.3 0 0 .3 10 50.6)' d='M68 48C68 46 64 45.3 58 45.4C52 45.5 46 46 42 46.7l-1-1.3-.6 1.5L35 48.2l-4-2.2 1.6 2.7-1.6 2.7 4-2.2C48 50 58 51.6 66 50.2c1.5-.5 2-1.2 2-2.2z'/></svg>\"), radial-gradient(40% 9% at 50% 33%, #2dd4bf66, transparent 70%), radial-gradient(26% 12% at 64% 64%, #6366f177, transparent 70%)",
-        front: "radial-gradient(3% 3.5% at 30% 60%, #bae6fdb3, transparent 70%) 0 0 / 11% 12.5%, radial-gradient(2% 2.4% at 70% 20%, #99f6e499, transparent 70%) 0 3vmax / 7% 12.5%, radial-gradient(1.4% 1.6% at 50% 50%, #c7d2fe99, transparent 70%) 0 6vmax / 5% 12.5%",
+        back: "url(\"data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><defs><linearGradient id='g' x2='0' y2='1'><stop stop-color='%232c5a96'/><stop offset='.55' stop-color='%234f86c4'/><stop offset='1' stop-color='%2392c1ea'/></linearGradient><g id='w'><path fill='url(%23g)' d='M68 48C68 46 64 45.3 58 45.4C52 45.5 46 46 42 46.7l-1-1.3-.6 1.5L35 48.2l-4-2.2 1.6 2.7-1.6 2.7 4-2.2C48 50 58 51.6 66 50.2c1.5-.5 2-1.2 2-2.2z'/><path fill='none' stroke='%23cfe8fb' stroke-opacity='.35' stroke-width='.22' d='M53 50.9h9M54 50.4h10M55 49.9h10'/><circle cx='64' cy='48.1' r='.42' fill='%23061a2e'/></g></defs><use href='%23w' transform='matrix(.3 0 0 .3 10 50.6)'/><use href='%23w' transform='matrix(.17 0 0 .17 19 59.3)' opacity='.85'/></svg>\"), repeating-conic-gradient(from 150deg at 38% 18%, #0000 0 4deg, #9be7ff0c 5deg 7deg, #0000 8deg 12deg), radial-gradient(40% 9% at 50% 33%, #2dd4bf66, transparent 70%), radial-gradient(26% 12% at 64% 64%, #6366f177, transparent 70%), radial-gradient(20% 10% at 30% 58%, #0ea5e955, transparent 70%)",
+        front: "url(\"data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 80 100'><defs><radialGradient id='b' fx='.32' fy='.28'><stop stop-color='%23ffffffd9'/><stop offset='.2' stop-color='%23ffffff00'/><stop offset='.72' stop-color='%23a5e4ff14'/><stop offset='.92' stop-color='%23d4f1ffa6'/><stop offset='1' stop-color='%23d4f1ff00'/></radialGradient></defs><g fill='url(%23b)'><circle cx='14' cy='92' r='3'/><circle cx='17' cy='74' r='2.1'/><circle cx='12.5' cy='59' r='1.5'/><circle cx='15.5' cy='47' r='1'/><circle cx='54' cy='38' r='2.5'/><circle cx='58' cy='22' r='1.7'/><circle cx='55' cy='9' r='1.1'/><circle cx='40' cy='80' r='1.3'/><circle cx='70' cy='64' r='.9'/></g></svg>\") 0 0 / 20% 25%, radial-gradient(1% 1% at 50% 50%, #c7d2fe66, transparent 70%) 0 2vmax / 6% 12.5%",
       },
     },
     selection: "#1d4a73",
@@ -1169,7 +1169,7 @@ const FX_MOTIONS = {
   pulse: ["fx-breathe 4.5s ease-in-out infinite alternate", "fx-float 10s ease-in-out infinite alternate-reverse"],
   drift: ["fx-float 14s ease-in-out infinite alternate", "fx-sway 11s ease-in-out infinite alternate-reverse"],
   // fx-fall and fx-flutter move 25% of the layer: a tile 25% or 12.5% tall loops seamlessly.
-  whale: ["fx-glide 16s ease-in-out infinite alternate", "fx-fall 12s linear infinite reverse"],
+  whale: ["fx-glide 16s ease-in-out infinite alternate", "fx-flutter 14s linear infinite reverse"],
   rise: ["fx-breathe 2.6s ease-in-out infinite alternate", "fx-fall 7s linear infinite reverse"],
   orbit: ["fx-spin 70s linear infinite", "fx-spin 48s linear infinite reverse"],
   twinkle: ["fx-spin 160s linear infinite", "fx-glow 3.2s ease-in-out infinite alternate"],
