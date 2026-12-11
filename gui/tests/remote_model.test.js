@@ -252,6 +252,18 @@ test("the phone page is the desktop's look: its stylesheet, tokens and component
   assert.match(app, /function applyTermOption[\s\S]*?pushRemoteAppearance\(\);/);
 });
 
+test("an installed iPhone app's top edge is a solid fill, never iOS's blur", () => {
+  const html = fs.readFileSync(path.join(__dirname, "..", "dist", "remote", "index.html"), "utf8");
+  // black-translucent puts the page under the bar, where iOS 26 blurs it.
+  assert.match(html, /name="apple-mobile-web-app-status-bar-style" content="default"/);
+  // The band WebKit's hit test lands on first, on every screen: the body's first child.
+  assert.match(html, /<body class="remote">\s*<div id="r-top-edge" aria-hidden="true"><\/div>/);
+  const rule = html.match(/#r-top-edge \{([^}]*)\}/)[1];
+  for (const d of [/position: fixed/, /top: 0; left: 0; right: 0/, /height: 12px/, /z-index: 2147483647/, /pointer-events: none/, /background-color: var\(--bg-sidebar\)/, /(^|[^-])background-clip: text/])
+    assert.match(rule, d);
+  assert.doesNotMatch(rule, /backdrop-filter|opacity|visibility/);
+});
+
 test("with typing allowed the key bar drives the terminal: the keys a message cannot type, none waits for a second tap", () => {
   const { keyBar, KEY_BAR } = require("../dist/remote-model.js");
   assert.equal(keyBar(false), KEY_BAR);

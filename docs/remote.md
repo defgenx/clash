@@ -50,10 +50,18 @@ The phone page is the desktop GUI laid out for a phone, not a page of its own:
   Sessions and New session (`#tab=<name>`, read by `tabFromHash`).
   The status bar is iOS's `default` style, not `black-translucent`: under a
   translucent bar iOS 26 blurs the top of an installed app, whatever it draws
-  there, while an opaque bar takes the colour of the top bar, which is sticky,
-  full width and opaque for that reason. iOS reads this style only when the
-  icon is added, so an icon added before it keeps the blur until it is removed
-  and added again. The same app opened under a translucent bar is given a
+  there. iOS reads this style only when the icon is added, so an icon added
+  before it keeps the blur until it is removed and added again. Even under an
+  opaque bar, iOS 26 blurs the top edge unless WebKit's hit test at the top
+  centre, 4px down, walks up to an opaque `fixed` or `sticky` box at least 90%
+  of the width and over 10px tall; it then fills the bar with that box's
+  `background-color` instead (`theme-color` is never read). The top bar alone
+  fails that in the rail layout (a phone on its side, a tablet), where it spans
+  only the main column, and while the machines drawer covers the top centre.
+  So the page's first element is `#r-top-edge`: a 12px band, fixed, full
+  width, above everything, ignoring taps, in the top bar's colour, painted
+  invisible by `background-clip: text`. Without a machine (pairing), where
+  there is no top bar, it takes the page's colour. The same app opened under a translucent bar is given a
   viewport short by the bar until the page is as tall as the screen, hence the
   standalone `min-height` on `html` that keeps the tab bar on the bottom edge.
 - **Sheets close by a swipe down.** A bottom sheet (a change request, a
