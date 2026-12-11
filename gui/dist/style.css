@@ -145,6 +145,23 @@ html.fx-needs #fx-backdrop > .fx-glow { opacity: 0.5; animation: fx-glow 2.4s ea
   to { transform: translate(4%, -4%) scale(1.3); }
 }
 @keyframes fx-spin { to { transform: rotate(360deg); } }
+/* 25% of the layer down per loop: seamless over tiles 25% or 12.5% tall (FX_MOTIONS). */
+@keyframes fx-fall {
+  from { transform: translateY(-12.5%); }
+  to { transform: translateY(12.5%); }
+}
+/* fx-fall with a sideways sway that ends where it began. */
+@keyframes fx-flutter {
+  0% { transform: translate(0, -12.5%); }
+  25% { transform: translate(3%, -6.25%); }
+  50% { transform: translate(0, 0); }
+  75% { transform: translate(-3%, 6.25%); }
+  100% { transform: translate(0, 12.5%); }
+}
+@keyframes fx-shimmer {
+  from { transform: translateY(-1.5%) skewY(-2deg); }
+  to { transform: translateY(1.5%) skewY(2deg); }
+}
 @keyframes fx-glow { from { opacity: 0.25; } to { opacity: 0.8; } }
 @media (prefers-reduced-motion: reduce) {
   #fx-backdrop > div { animation: none !important; }

@@ -1495,7 +1495,7 @@ animated theme is marked ◐ dark or ◑ light):
 |---|---|---|
 | clash dark *(default)* · Tokyo Night · Catppuccin Mocha · Nord · Dracula · One Dark · Gruvbox Dark · Solarized Dark · Ember · Forest · Deep Sea · Midnight · High Contrast Dark | clash light · Catppuccin Latte · Solarized Light · GitHub Light · Paper · Mint · High Contrast Light | dark: Aubergine · Aurora · Cyberpunk · Dusk · Glacier · Nebula · Sunset · Vaporwave — light: Blossom · Bubblegum · Daybreak · Lavender · Mango · Seafoam · Sorbet |
 
-Animated: Disco · Jellyfish · Lava Lamp · Northern Lights · Synthwave (dark) and Unicorn (light).
+Animated: Blue Whale · Campfire · Disco · Jellyfish · Koi Pond · Lava Lamp · Mirage · Northern Lights · Stardust · Synthwave (dark) and Sakura · Unicorn (light).
 
 **Follow the system's light and dark** (Settings → Appearance,
 `appearance.theme_follow`) switches between two themes with the system's
@@ -1538,8 +1538,14 @@ layers of colour drift behind the sidebars, the panels, the rail and the tab
 bar, whose chrome turns translucent to let them through. Lava Lamp floats
 orange and pink blobs, Northern Lights sways green and violet curtains, Disco
 turns a rainbow wheel under mirror-ball rays, Jellyfish breathes blue and
-pink, Synthwave drifts a sunset, Unicorn drifts pastels. Terminals and
-documents stay flat and opaque. The layers move by `transform` only (the
+pink, Synthwave drifts a sunset, Unicorn drifts pastels, Blue Whale streams
+Glacier's ice blues down like water off its back, Campfire flickers a glow
+under rising sparks, Koi Pond circles orange and white koi round a lily pad,
+Stardust turns violet nebulae under twinkling stars, Mirage shimmers heat haze
+over an amber sun, Sakura lets pink petals fall and flutter. Streams, sparks
+and petals are tiles that `fx-fall` (or `fx-flutter`) moves by a quarter of the
+layer each turn, so a tile a quarter or an eighth of the layer tall loops
+without a seam. Terminals and documents stay flat and opaque. The layers move by `transform` only (the
 compositor's work, no repaint) and stand still under the system's *Reduce
 motion*. A theme opts in with `gradient.fx: { motion, back, front }`: `motion`
 names an entry of `FX_MOTIONS`, `back` and `front` are the two layers'
