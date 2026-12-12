@@ -103,8 +103,8 @@ ssh_setup = "auto"         # auto (Linux servers only): "Set up my server" runs 
 ssh_email = ""             # email for certificate notices, written to the server's Caddyfile; empty = none given
 ssh_path = ""              # the ssh binary; empty = PATH, then /usr/bin
 
-[teams]                    # Claude Code agent teams (docs/teams.md); off by default
-enabled = false            # your Claude Code sessions run with agent teams (never workflow, keeper or Insights ones); presets and Start team appear
+[teams]                    # clash teams: a lead and one session per role, on any agent (docs/teams.md); off by default
+enabled = false            # presets, Start team, and keeper/workflow team rounds appear; off: no team starts and running ones get no deliveries
 
 [workflows]
 agent = "ask"              # agent CLI workflow sessions run on: ask | claude | omp | hermes (per-item override)

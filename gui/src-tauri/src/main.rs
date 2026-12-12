@@ -167,6 +167,8 @@ struct GuiState {
     /// The keeper engine (`clash::infrastructure::keeper_driver`), made on
     /// the first tick; a tick still running is skipped, not queued.
     keepers: tokio::sync::Mutex<Option<clash::infrastructure::keeper_driver::KeeperDriver>>,
+    /// Running clash teams: member starts and deliveries (`docs/teams.md`).
+    teams: tokio::sync::Mutex<clash::infrastructure::team_runs::TeamDriver>,
     /// Workflow-signal digests the keepers compare against.
     keeper_watch: Mutex<clash::infrastructure::keeper_driver::WorkflowWatch>,
 }
@@ -399,6 +401,7 @@ async fn list_sessions(
     {
         let prev = fresh_prev_statuses(&state);
         keepers::tick(&app, &state, &sessions, &prev, &delivered_now).await;
+        keepers::team_tick(&app, &state, &sessions, &prev, &delivered_now).await;
     }
     insights::tick(&app);
 
@@ -1359,7 +1362,7 @@ async fn create_new_session(
         "starting",
     );
 
-    let launch = state.agents().session(agent, &session_id, cwd);
+    let launch = state.agents().fresh(agent, &session_id, cwd);
     let mut control = state.control.lock().await;
     ensure_connected(&mut control).await;
     control
@@ -3105,7 +3108,7 @@ async fn create_worktree_session(
         "starting",
     );
 
-    let launch = state.agents().session(agent, &session_id, &wt_str);
+    let launch = state.agents().fresh(agent, &session_id, &wt_str);
     let mut control = state.control.lock().await;
     ensure_connected(&mut control).await;
     control
@@ -4142,6 +4145,7 @@ fn main() {
         sessions_gate: tokio::sync::Mutex::new(()),
         sessions_at: std::sync::atomic::AtomicI64::new(0),
         keepers: tokio::sync::Mutex::new(None),
+        teams: tokio::sync::Mutex::new(Default::default()),
         keeper_watch: Mutex::new(Default::default()),
     };
 
@@ -4452,6 +4456,7 @@ fn main() {
             teams::team_start,
             teams::team_live,
             teams::team_guard,
+            teams::team_send,
             keepers_outside::keeper_hook_info,
             keepers_outside::copy_keeper_hook_secret,
             keepers_outside::keepers_for_item,

@@ -306,6 +306,7 @@ listen("remote-session-started", (event) => {
   claimStartedElsewhere(id, workspace);
 });
 listen("keepers-changed", () => syncKeepersView());
+listen("teams-changed", () => teamsChanged());
 listen("insights-changed", () => syncInsights(true));
 listen("prompt-delivered", (event) => {
   const { name, remaining, error } = event.payload;

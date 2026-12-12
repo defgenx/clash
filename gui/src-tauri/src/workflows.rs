@@ -2274,8 +2274,16 @@ async fn spawn_item_session(
         Some(format!("{}/{}", project, slug).as_str()),
         &round,
     );
+    // A round run as a team: this session leads a clash team run, whose
+    // members clash starts as the lead hands them work.
     if let Some(t) = team {
         clash::infrastructure::hooks::registry::mark_team(session_id, &t.preset.id);
+        let how = clash::infrastructure::team_runs::Begin {
+            // The lead runs on the workflow's models, applied below.
+            lead_model: Some(""),
+            ..Default::default()
+        };
+        clash::infrastructure::team_runs::begin(&t.preset, session_id, cwd, how)?;
     }
     clash::infrastructure::hooks::save_session_name(
         state.backend.base_dir(),
@@ -2300,19 +2308,11 @@ async fn spawn_item_session(
 
     // The lead model (`--model`) and the subagent pin (env), per harness —
     // the same call every relaunch of this session makes, so a resume after a
-    // restart comes back on the same models. The prompt goes last.
-    // A team lead gets the lead model alone: the subagent pin would override
-    // every role's model.
+    // restart comes back on the same models. The prompt goes last. A team's
+    // members are sessions of their own, on their roles' models.
     let agents = state.agents();
     let fresh = agents.fresh(agent, session_id, cwd);
-    let launch = match team {
-        Some(t) => agents.team_lead(
-            agent,
-            agents.with_lead_model(agent, fresh, &round),
-            t.settings.as_deref(),
-        ),
-        None => agents.with_workflow_models(agent, fresh, &round),
-    };
+    let launch = agents.with_workflow_models(agent, fresh, &round);
     let args = clash::infrastructure::agent::with_prompt(agent, launch.args, &prompt);
     let env = launch.env;
     let mut control = state.control.lock().await;
@@ -2483,22 +2483,19 @@ pub(crate) async fn start_workflow_agent(
         String::new()
     };
     // An implement round on an item that names a team runs as its lead, the
-    // roles installed where the round works and kept out of its commits; a
-    // deleted preset runs the round solo (docs/teams.md).
+    // members started by clash as it hands them work; a deleted preset runs
+    // the round solo (docs/teams.md).
     let wants_team = clash::application::teams::workflow_round_is_team(
         state.config.get().teams.enabled,
-        clash::domain::entities::AgentKind::parse(&meta.agent)
-            == clash::domain::entities::AgentKind::Claude,
         &phase,
         &meta.team,
     );
     let team_missing = wants_team && team_preset_missing(&meta.team);
     let team = if wants_team && !team_missing {
         let agents = state.agents();
-        let claude_dir = state.config.get().claude_dir();
         let (id, dir) = (meta.team.clone(), cwd.clone());
         let ready = tauri::async_runtime::spawn_blocking(move || {
-            clash::infrastructure::teams::prepare_round(&agents, &claude_dir, &id, &dir)
+            clash::infrastructure::teams::prepare(&agents, &id, Some(&dir))
         })
         .await
         .map_err(|e| e.to_string())
@@ -3425,21 +3422,16 @@ pub(crate) async fn launch_review(
     let session_id = uuid::Uuid::now_v7().to_string();
 
     // A code review or verdict run as a team: the reviewer leads the preset's
-    // read-only roles, installed where it works; a deleted preset runs the
-    // round alone (docs/teams.md). Before anything is written.
+    // read-only roles; a deleted preset runs the round alone (docs/teams.md).
+    // Before anything is written.
     let team_id = team
         .map(|t| t.trim().to_ascii_lowercase())
         .unwrap_or_default();
-    let wants_team = clash::application::teams::review_round_is_team(
-        cfg.teams.enabled,
-        agent_kind == clash::domain::entities::AgentKind::Claude,
-        target,
-        &team_id,
-    );
+    let wants_team =
+        clash::application::teams::review_round_is_team(cfg.teams.enabled, target, &team_id);
     let team_missing = wants_team && team_preset_missing(&team_id);
     let team = if wants_team && !team_missing {
         let agents = state.agents();
-        let claude_dir = cfg.claude_dir();
         let (id, dir) = (team_id.clone(), cwd.clone());
         let prepared = tauri::async_runtime::spawn_blocking(move || {
             let root = clash::infrastructure::teams::root();
@@ -3449,7 +3441,7 @@ pub(crate) async fn launch_review(
             {
                 return Err(why);
             }
-            clash::infrastructure::teams::prepare_round(&agents, &claude_dir, &id, &dir)
+            clash::infrastructure::teams::prepare(&agents, &id, Some(&dir))
         })
         .await
         .map_err(|e| e.to_string())

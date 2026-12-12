@@ -176,6 +176,29 @@ pub(crate) async fn tick(
     }
 }
 
+/// Running clash teams, after the keepers: members started and messages
+/// delivered through this window's daemon. A tick still running is not
+/// queued behind.
+pub(crate) async fn team_tick(
+    app: &tauri::AppHandle,
+    state: &GuiState,
+    sessions: &[Session],
+    prev_status: &HashMap<String, SessionStatus>,
+    delivered_now: &HashSet<String>,
+) {
+    let Ok(mut engine) = state.teams.try_lock() else {
+        return;
+    };
+    let cfg = state.config.get();
+    let mut host = GuiHost { app, state };
+    if engine
+        .tick(&mut host, &cfg, sessions, prev_status, delivered_now)
+        .await
+    {
+        let _ = app.emit("teams-changed", ());
+    }
+}
+
 /// Workflow signals, from `list_workflow_items`.
 pub(crate) fn observe_workflows(
     app: &tauri::AppHandle,

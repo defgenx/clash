@@ -855,7 +855,9 @@ async function closeWorkspace(i = state.activeWs) {
       `Close workspace "${w.name}" and remove its ${sessions.length} session${
         sessions.length === 1 ? "" : "s"
       }? They are removed from clash, not moved to another workspace.${
-        teamBatchNote(sessions.map((sid) => byId.get(sid))) ? ` ${teamBatchNote(sessions.map((sid) => byId.get(sid)))}` : ""
+        teamBatchNote(sessions.map((sid) => byId.get(sid)), { removes: true })
+          ? ` ${teamBatchNote(sessions.map((sid) => byId.get(sid)), { removes: true })}`
+          : ""
       }`,
       "Close and remove"
     ))

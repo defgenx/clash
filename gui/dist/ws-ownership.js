@@ -209,6 +209,9 @@
     const home = (s) => {
       const item = s.workflow_item ? homeOf(s.workflow_item) : -1;
       if (valid(item)) return item;
+      // A clash team's member goes where its lead is.
+      const lead = /^team:(.+)$/.exec(s.started_by || "");
+      if (lead && owner.has(lead[1])) return owner.get(lead[1]);
       let best = -1;
       for (const [i, n] of held.get(projectOf(s)) || []) {
         if (best < 0 || n > held.get(projectOf(s)).get(best) || (n === held.get(projectOf(s)).get(best) && i < best)) best = i;

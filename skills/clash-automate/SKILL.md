@@ -1,6 +1,6 @@
 ---
 name: clash-automate
-description: Turn something the human keeps doing into a clash keeper (a long-lived bot session with a charter, woken on a schedule, by a clash signal, a GitHub/tracker/Slack request or a call) or a Claude Code agent team preset — designed with the human, then proposed with `clash keeper propose` / `clash team propose`. A proposal is only a draft: it shows in the clash desktop app, pre-filled in its editor, and nothing exists or runs until the human creates it there. Triggers on "make a keeper", "create a keeper for…", "automate this", "have something watch…", "every morning, do…", "set up a team for…", "a team that reviews…", or when the human asks for a standing job or a recurring routine.
+description: Turn something the human keeps doing into a clash keeper (a long-lived bot session with a charter, woken on a schedule, by a clash signal, a GitHub/tracker/Slack request or a call) or a clash team preset (a lead and one session per role, on Claude Code, OMP or Hermes) — designed with the human, then proposed with `clash keeper propose` / `clash team propose`. A proposal is only a draft: it shows in the clash desktop app, pre-filled in its editor, and nothing exists or runs until the human creates it there. Triggers on "make a keeper", "create a keeper for…", "automate this", "have something watch…", "every morning, do…", "set up a team for…", "a team that reviews…", or when the human asks for a standing job or a recurring routine.
 ---
 
 # clash-automate — proposing a keeper or a team
@@ -92,17 +92,23 @@ Keep it short enough to read in a minute; a long charter is skimmed.
 - **Two to five roles**, each with a one-line `description`, `instructions`,
   and what it `owns` (globs or prose): two teammates editing one file
   overwrite each other.
-- **Where its role files go**: `"user"` (every project — the default worth
+- **Where it is used**: `"user"` (every project — the default worth
   proposing, since one preset then serves every repository and a workflow
   round in any of them), or `scope: "project"` with an absolute `project`
-  folder (`.claude/agents/` there) for roles that only make sense in one.
+  folder for a team that only makes sense in one.
 - **Prompts** the lead is started with (`prompts`: `id`, `label`, `text`) —
   one per kind of job the team does.
-- Optional per role: `model`, `effort`, `color` (one of red, blue, green,
-  yellow, purple, orange, pink, cyan), `tools`; and `gate`: role → a command
-  run when that teammate completes a task (`cargo test`).
+- **Agents**: the lead runs on the preset's `agent` (`claude`, `omp` or
+  `hermes`; empty is Claude Code) with its `model`, and each role on its own
+  `agent`, else the lead's — a team may mix them. Name an agent only when the
+  human asks for it or has a reason (a cheaper model for a mechanical role).
+- Optional per role: `model` (`inherit` = the lead's, on the lead's agent),
+  `effort`, `color` (one of red, blue, green, yellow, purple, orange, pink,
+  cyan), `tools`; and `gate`: role → a command run when that teammate marks a
+  task done (`cargo test`). Claude Code enforces `tools` and
+  `disallowedTools`, OMP only `tools`; elsewhere they are asked of the member.
 
-Teams run on Claude Code only, and only while the human has agent teams on.
+Teams run only while the human has teams on (Settings › Teams).
 
 ## Proposing
 
@@ -203,9 +209,11 @@ prompt as its request.
   "about": "Three reviewers read a large PR from three angles",
   "scope": "project",
   "project": "/Users/me/work/app",
+  "agent": "",
+  "model": "",
   "roles": [
     { "name": "security", "description": "Looks for security holes", "instructions": "Read the diff for…", "owns": [], "color": "red" },
-    { "name": "tests", "description": "Checks the tests prove the change", "instructions": "…", "owns": [], "color": "green" }
+    { "name": "tests", "description": "Checks the tests prove the change", "instructions": "…", "owns": [], "color": "green", "agent": "omp" }
   ],
   "prompts": [{ "id": "review", "label": "Review a PR", "text": "Review <PR URL>: each teammate takes one angle…" }],
   "gate": {},

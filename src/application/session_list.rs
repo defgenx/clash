@@ -95,6 +95,8 @@ pub struct RefreshInput<'a> {
     /// Claude Code's team configs (`~/.claude/teams/*/config.json`), for the
     /// teammate count of each running lead.
     pub team_configs: Vec<crate::application::teams::TeamConfig>,
+    /// clash's own team runs, for the member count of each running lead.
+    pub team_runs: Vec<crate::application::team_run::TeamRun>,
     /// The cycle's wall clock, for the grace windows.
     pub now: SystemTime,
 }
@@ -227,7 +229,12 @@ pub fn build_session_list(input: &RefreshInput<'_>) -> Vec<Session> {
     );
 
     // Phase 7.7: a running lead's live teammates; nothing else has any.
-    stamp_teammates(&mut sessions, &input.registry, &input.team_configs);
+    stamp_teammates(
+        &mut sessions,
+        &input.registry,
+        &input.team_configs,
+        &input.team_runs,
+    );
 
     // Phase 7.8: which waiting sessions are surely at their prompt.
     mark_at_prompt(
@@ -1241,9 +1248,24 @@ fn stamp_teammates(
     sessions: &mut [Session],
     registry: &HashMap<String, ClashSession>,
     configs: &[crate::application::teams::TeamConfig],
+    runs: &[crate::application::team_run::TeamRun],
 ) {
+    let members: HashMap<String, u32> = runs
+        .iter()
+        .map(|r| {
+            (
+                r.id.clone(),
+                crate::application::team_run::running_members(r, sessions),
+            )
+        })
+        .collect();
     for s in sessions.iter_mut() {
-        s.teammates = if s.is_running && !configs.is_empty() {
+        s.team_resumes = members.contains_key(&s.id);
+        s.teammates = if !s.is_running {
+            0
+        } else if let Some(n) = members.get(&s.id) {
+            *n
+        } else if !configs.is_empty() {
             crate::application::teams::live_teammates(
                 crate::application::teams::config_for(configs, registry, &s.id),
                 true,
@@ -1659,6 +1681,7 @@ mod tests {
             wild_processes: Vec::new(),
             externally_opened: HashSet::new(),
             team_configs: Vec::new(),
+            team_runs: Vec::new(),
             now: SystemTime::now(),
         }
     }
@@ -1728,6 +1751,41 @@ mod tests {
         assert_eq!(lead.teammates, 2);
         input.daemon_infos = Some(Vec::new());
         assert!(build_session_list(&input).iter().all(|s| s.teammates == 0));
+    }
+
+    /// A clash team's lead counts its members whose sessions run.
+    #[test]
+    fn a_clash_team_lead_counts_its_running_members() {
+        let preset = crate::application::teams::TeamPreset {
+            id: "crew".into(),
+            roles: ["a", "b"]
+                .map(|n| crate::application::teams::Role {
+                    name: n.into(),
+                    ..Default::default()
+                })
+                .to_vec(),
+            ..Default::default()
+        };
+        let mut run = crate::application::team_run::new_run(&preset, "lead", "/w", 1);
+        run.member_mut("a").unwrap().session_id = "ma".into();
+        run.member_mut("b").unwrap().session_id = "mb".into();
+        let mut input = empty_input(&[]);
+        input.registry = HashMap::from([
+            (
+                "lead".to_string(),
+                make_registry_entry("lead", "Crew", "/w"),
+            ),
+            ("ma".to_string(), make_registry_entry("ma", "a", "/w")),
+            ("mb".to_string(), make_registry_entry("mb", "b", "/w")),
+        ]);
+        input.daemon_infos = Some(vec![
+            make_daemon_info("lead", "/w", "thinking", true),
+            make_daemon_info("ma", "/w", "thinking", true),
+        ]);
+        input.team_runs = vec![run];
+        let list = build_session_list(&input);
+        assert_eq!(list.iter().find(|s| s.id == "lead").unwrap().teammates, 1);
+        assert_eq!(list.iter().find(|s| s.id == "ma").unwrap().teammates, 0);
     }
 
     // ── Phase 5.8: registry fields on the row ────────────────────

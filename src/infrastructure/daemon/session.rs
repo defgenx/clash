@@ -891,12 +891,6 @@ pub fn agent_command(
     // puts it in env_vars): one inherited from clash's own environment
     // would mark every session as that keeper.
     cmd.env_remove("CLASH_KEEPER_ID");
-    // Agent teams are the launch's own (`Agents::session`, `team_lead`):
-    // inherited from clash's environment they would reach workflow, keeper
-    // and Insights sessions too (docs/teams.md).
-    if basename(bin) == Some("claude") {
-        cmd.env_remove(crate::application::teams::TEAMS_ENV);
-    }
     if crate::application::keeper_bus::session_env_applies(session_id) {
         cmd.env("CLASH_SESSION_ID", session_id);
     } else {
@@ -1011,7 +1005,7 @@ fn default_lc_ctype(
 #[cfg(test)]
 mod tests {
     /// A CLI spawn gets the daemon's scrub: one launch's ids never leak into
-    /// the next, and teams reach a session only through its own env.
+    /// the next.
     #[test]
     fn an_agent_command_scrubs_what_belongs_to_one_launch() {
         use std::ffi::OsStr;
@@ -1023,21 +1017,10 @@ mod tests {
         let mut cmd = Command::new("claude");
         let args = agent_command(&mut cmd, "sid-1", "claude", &[], &HashMap::new());
         assert_eq!(env(&cmd, "CLASH_KEEPER_ID"), Some(None));
-        assert_eq!(env(&cmd, crate::application::teams::TEAMS_ENV), Some(None));
         assert_eq!(env(&cmd, "CLASH_SESSION_ID"), Some(Some("sid-1".into())));
         assert_eq!(
             args.iter().any(|a| a == "--settings"),
             crate::infrastructure::hooks::hook_settings_path().is_file()
-        );
-        let lead = HashMap::from([(
-            crate::application::teams::TEAMS_ENV.to_string(),
-            "1".to_string(),
-        )]);
-        let mut cmd = Command::new("claude");
-        agent_command(&mut cmd, "sid-2", "claude", &[], &lead);
-        assert_eq!(
-            env(&cmd, crate::application::teams::TEAMS_ENV),
-            Some(Some("1".into()))
         );
     }
 

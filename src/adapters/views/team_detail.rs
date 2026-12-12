@@ -1,5 +1,6 @@
-//! The agent team a session leads: teammates, the shared task list and the
-//! message timeline, read-only from Claude Code's files (`docs/teams.md`).
+//! The team a session is in: members, the task board and the message
+//! timeline — a clash run, or read-only from Claude Code's files
+//! (`docs/teams.md`).
 
 use crate::adapters::views::{DetailView, Keybinding, Section};
 use crate::application::state::AppState;
@@ -40,6 +41,8 @@ fn team_sections(live: &TeamLive) -> Vec<Section> {
     for m in &live.members {
         let state = match (m.lead, m.is_active) {
             (true, _) => "lead",
+            // A clash member's `doing` already says it.
+            _ if m.backend_type == "clash" => "",
             (false, Some(true)) => "working",
             (false, Some(false)) => "idle",
             (false, None) => "",
@@ -102,8 +105,7 @@ impl DetailView for TeamDetailView {
         match &state.store.team {
             Some(live) => team_sections(live),
             None => {
-                vec![Section::new("Team")
-                    .row("", "This session leads no agent team (docs/teams.md)")]
+                vec![Section::new("Team").row("", "This session is in no team (docs/teams.md)")]
             }
         }
     }

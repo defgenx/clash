@@ -8,6 +8,7 @@ const T = require("../dist/teams.js");
 const { attentionRows, rowActions, BAND } = require("../dist/attention.js");
 
 const RUST = fs.readFileSync(path.join(__dirname, "..", "..", "src", "application", "teams.rs"), "utf8");
+const HARNESS = fs.readFileSync(path.join(__dirname, "..", "..", "src", "application", "team_harness.rs"), "utf8");
 
 const preset = (over = {}) => ({
   id: "feature-crew",
@@ -28,7 +29,8 @@ const preset = (over = {}) => ({
 test("the model's lists are the ones teams.rs validates against", () => {
   for (const c of T.TEAM_COLORS) assert.ok(RUST.includes(`"${c}"`), c);
   for (const m of T.TEAM_MODELS.map((x) => x.value).filter(Boolean)) assert.ok(RUST.includes(`"${m}"`), m);
-  for (const e of T.TEAM_EFFORTS.filter(Boolean)) assert.ok(RUST.includes(`"${e}"`), e);
+  for (const e of T.TEAM_EFFORTS.filter(Boolean)) assert.ok(HARNESS.includes(`"${e}"`), e);
+  for (const a of T.TEAM_AGENTS) assert.ok(RUST.includes(`"${a.value}"`), a.value);
   // InstallState is kebab-case on the wire.
   const variants = RUST.slice(RUST.indexOf("pub enum InstallState"), RUST.indexOf("}", RUST.indexOf("pub enum InstallState")));
   for (const s of Object.keys(T.TEAM_INSTALL_STATES)) {
@@ -40,10 +42,35 @@ test("the model's lists are the ones teams.rs validates against", () => {
 test("a listing entry carries its install state as words and a tone", () => {
   const r = T.teamPresetRow({ ...preset(), install: "outdated" });
   assert.equal(r.preset.id, "feature-crew");
-  assert.deepEqual([r.state, r.label, r.tone, r.action], ["outdated", "Update available", "warn", "Update"]);
+  assert.deepEqual([r.state, r.label, r.tone, r.action], ["outdated", "Export out of date", "warn", "Update export"]);
   assert.equal(T.teamPresetRow({ ...preset(), install: "installed" }).action, "", "nothing to do");
-  assert.equal(T.teamPresetRow(preset()).state, "not-installed", "no state reads as not installed");
-  assert.equal(T.teamPresetRow({ ...preset(), install: "edited" }).action, "Update…", "an edited file asks");
+  const plain = T.teamPresetRow(preset());
+  assert.deepEqual([plain.state, plain.label, plain.action], ["not-installed", "", ""], "a team needs no export");
+  assert.equal(T.teamPresetRow({ ...preset(), install: "edited" }).action, "Update export…", "an edited file asks");
+});
+
+test("each role picks its agent and a model that agent takes", () => {
+  const harness = [
+    { agent: "claude", installed: true, models: [{ value: "", label: "Default" }, { value: "opus", label: "Opus" }] },
+    { agent: "omp", installed: false, models: [{ value: "", label: "Default" }, { value: "gpt-5", label: "gpt-5" }] },
+  ];
+  assert.deepEqual(T.teamAgentChoices(harness).map((c) => c.label), ["Claude Code", "OMP (not installed)", "Hermes"]);
+  const role = T.teamAgentChoices(harness, { role: true, lead: "omp" });
+  assert.deepEqual(role[0], { value: "", label: "Same as the lead (OMP)" });
+  assert.deepEqual(T.teamModelChoices(harness, "omp", "").map((m) => m.value), ["", "gpt-5"]);
+  assert.deepEqual(T.teamModelChoices(harness, "omp", "", { role: true }).map((m) => m.value), ["", "inherit", "gpt-5"]);
+  assert.deepEqual(T.teamModelChoices(harness, "omp", "kept").pop(), { value: "kept", label: "kept" }, "a saved model stays listed");
+  assert.ok(!T.teamModelChoices([], "claude", "").some((m) => m.value === "inherit"), "the lead inherits from nobody");
+  const d = T.teamPresetDraft(preset({ agent: "hermes", roles: [{ name: "a", agent: "" }, { name: "b", agent: "omp" }] }), {});
+  assert.equal(T.teamRoleAgent(d, d.roles[0]), "hermes");
+  assert.equal(T.teamRoleAgent(d, d.roles[1]), "omp");
+  assert.equal(T.teamLeadAgent({}), "claude");
+  const saved = T.teamDraftPreset({ ...d, model: " m ", roles: [{ ...d.roles[1], model: " x " }] });
+  assert.deepEqual([saved.agent, saved.model, saved.roles[0].agent, saved.roles[0].model], ["hermes", "m", "omp", "x"]);
+  assert.match(T.teamToolsNote("claude"), /enforces both/);
+  assert.match(T.teamToolsNote("hermes"), /cannot enforce/);
+  for (const k of ["tools: true,\n            disallowed: true", "tools: true,\n            disallowed: false", "tools: false"])
+    assert.match(HARNESS, new RegExp(k), "the notes follow what each agent enforces");
 });
 
 test("a preset's line says its roles and where they go", () => {
@@ -188,6 +215,13 @@ test("a batch names how many teammates it ends", () => {
 
 test("a dialog that stops agents names the teammates they take with them", () => {
   assert.equal(T.teamStopNote([{ teammates: 3 }]), "Its 3 teammates stop and do not come back.", "one lead: its own line");
+  // A clash team's members pause, unless its lead is removed.
+  assert.equal(T.teamStopNote([{ teammates: 2, team_resumes: true }]), "Its 2 teammates stop with it and resume when the team has work again.");
+  assert.equal(T.teamBatchNote([{ teammates: 1, team_resumes: true }]), "One of them leads a team: its teammate stops with it and resumes when the team has work again.");
+  assert.equal(T.teamBatchNote([{ teammates: 1, team_resumes: true }], { removes: true }), "One of them leads a team: its teammate stops and does not come back.");
+  assert.equal(T.teamBatchNote([{ teammates: 1, team_resumes: true }, { teammates: 1 }]), "2 of them lead teams: 2 teammates stop and do not come back.", "a mix says the worse");
+  assert.equal(T.teamGuardQuestion("kill", "x", 2, true).detail, "Its 2 teammates stop and do not come back.");
+  assert.equal(T.teamResumeNotice({ team: "crew", is_running: false, team_resumes: true }), "", "nothing is lost");
   assert.equal(T.teamStopNote([undefined, { teammates: 0 }]), "", "nobody leads a team");
   assert.equal(T.teamStopNote([{ teammates: 1 }, { teammates: 0 }]), "One of them leads a team: its teammate stops and does not come back.");
   const APP = require("./app-src").appSource();
@@ -241,7 +275,6 @@ test("only read-only presets review, and a deep round defaults to the review pan
   assert.equal(g.defaultFor("standard"), "");
   assert.equal(T.reviewTeamGroup({ presets: [squad], enabled: true }).defaultFor("deep"), "debug-squad");
   assert.equal(T.reviewTeamGroup({ presets: [panel], enabled: false }), null);
-  assert.equal(T.reviewTeamGroup({ presets: [panel], enabled: true, claude: false }), null);
   assert.equal(T.reviewTeamGroup({ presets: [preset()], enabled: true }), null);
 });
 
@@ -259,27 +292,37 @@ test("a team is offered only where it pays, with the presets that can edit", () 
   assert.equal(offer.choices[0].primary, true);
   const multi = T.teamOffer({ item: item({ repos: [{}, {}, {}] }), presets: [preset()], enabled: true });
   assert.match(multi.detail, /changes 3 repositories/);
-  // Nothing to gain, already decided, or no way to run one: no question.
+  // Nothing to gain, already decided, teams off or no preset that edits: no question.
   for (const args of [
     { item: item(), picks: ["w2"] },
     { item: item({ meta: { team: "x" } }), picks: ["w2", "w3"] },
-    { item: item(), picks: ["w2", "w3"], agent: "omp" },
     { item: item(), picks: ["w2", "w3"], enabled: false },
     { item: item(), picks: ["w2", "w3"], presets: [ro] },
   ])
     assert.equal(T.teamOffer({ presets: [preset()], enabled: true, ...args }), null);
 });
 
-test("the switch's warning says where Claude Code's settings already set it", () => {
-  assert.equal(T.teamsDetectedWarning([]), "");
-  assert.equal(T.teamsDetectedWarning([{ where: "x", value: "1", meaning: "custom" }]), "x sets it to 1: custom.");
-  assert.equal(
-    T.teamsDetectedWarning([
-      { where: "a", value: "0", meaning: "it has no effect" },
-      { where: "b", value: "1", meaning: "" },
-    ]),
-    "a sets it to 0: it has no effect. b sets it to 1."
-  );
+test("a clash team: members not started yet, questions to you, and who a message can go to", () => {
+  const live = {
+    members: [
+      { name: "team-lead", lead: true, backendType: "clash", sessionId: "l" },
+      { name: "dev", backendType: "clash", sessionId: "" },
+      { name: "qa", backendType: "clash", sessionId: "q", isActive: true, doing: "waiting for your approval" },
+    ],
+    needsYou: [{ kind: "question", from: "dev", text: "Which API version?" }],
+  };
+  assert.ok(T.teamIsClash(live));
+  assert.ok(!T.teamIsClash({ members: [{ name: "x", backendType: "in-process" }] }));
+  assert.equal(T.teammateState(live.members[1]).label, "Not started");
+  assert.deepEqual(T.teammateNow(live.members[1], live), { text: "wrote to you: Which API version?", tone: "warn" });
+  assert.equal(T.teammateNow(live.members[2], live).tone, "warn", "an approval in its session waits on you");
+  const [note] = T.teamCardNotes(live, { team: "crew", is_running: true });
+  assert.deepEqual([note.kind, note.from, note.text], ["question", "dev", "dev: Which API version?"]);
+  assert.deepEqual(T.teamSendChoices(live).map((c) => c.value), ["all", "team-lead", "dev", "qa"]);
+  const TEAM_RUN = fs.readFileSync(path.join(__dirname, "..", "..", "src", "application", "team_run.rs"), "utf8");
+  assert.ok(TEAM_RUN.includes('S::Prompting => ("waiting for your approval"'), "the words teams.js waits on");
+  assert.ok(TEAM_RUN.includes('pub const ALL: &str = "all"'));
+  assert.deepEqual(T.teamTimeline([{ from: "dev", to: "team-lead", event: "done", text: "x" }])[0].label, "Task done");
 });
 
 test("a lead's team that waits on you is a reason on the lead's own row", () => {
@@ -333,8 +376,8 @@ test("the sidebar lists running teams, then the presets, badged by what waits on
   ]);
   assert.deepEqual(m.running[0].mates.map((x) => [x.name, x.color, x.state.id]), [["backend", "blue", "working"], ["reviewer", "purple", "idle"]]);
   assert.deepEqual(m.presets.map((p) => [p.id, p.name, p.label, p.tone, p.colors]), [
-    ["feature-crew", "Feature crew", "Update available", "warn", ["blue", "purple"]],
-    ["solo", "solo", "Not installed", "dim", []],
+    ["feature-crew", "Feature crew", "Export out of date", "warn", ["blue", "purple"]],
+    ["solo", "solo", "", "dim", []],
   ]);
   assert.equal(m.badge, 1);
   assert.equal(m.hot, true);

@@ -67,10 +67,10 @@ the terminal-native fallback, backed by the same core.
   evidence and a ready draft; one click starts it — a workflow item or a clash
   feature starts planning at once (`clash insights`).
   [docs/insights.md](docs/insights.md)
-- **Agent teams** (experimental, opt-in) — team presets whose roles clash
-  installs as `.claude/agents` files; start a Claude Code lead that spawns
-  them as teammates, watch its teammates, shared tasks and messages, and let
-  a keeper or a workflow implement round start one (`clash team`).
+- **Teams** (opt-in) — a lead and one session per role, each on Claude Code,
+  OMP or Hermes, mixed freely: clash keeps the task board and the messages,
+  delivers them at each member's prompt, and shows who does what; a keeper,
+  a workflow implement round or a code review can run as one (`clash team`).
   [docs/teams.md](docs/teams.md)
 - **Takeover of outside sessions** — `claude` processes started elsewhere show
   up as 🌿 Wild rows; one confirm moves their conversation under clash.
@@ -282,7 +282,7 @@ changes). Two more are not workflow skills: `clash-keepers`, through which
 any session reaches keepers (`clash keeper call <id> …`, the reply comes back
 into the session), `clash-insights`, the analyst behind
 [Insights](docs/insights.md), and `clash-automate`, which designs a keeper or
-an agent team with you and proposes it — clash opens it pre-filled in its
+a team with you and proposes it — clash opens it pre-filled in its
 editor, and nothing runs until you create it.
 
 The user guide is [docs/workflows-guide.md](docs/workflows-guide.md); the file

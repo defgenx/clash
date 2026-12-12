@@ -296,7 +296,7 @@ With actions on, the phone runs sessions as the desktop does:
 - **＋ New** (the last tab) starts one: a folder (the folders your sessions
   use are offered first, or type any folder on that machine), a name, and
   the agent (Claude Code, OMP or Hermes).
-- **＋ New → A team**, when [agent teams](teams.md) are on over there
+- **＋ New → A team**, when [teams](teams.md) are on over there
   (`teams.enabled`): pick a preset, see its roles, choose one of its first
   prompts (or edit the text), a folder (the preset's project first), and
   read what it costs — *3 teammates and the lead: each is a full Claude Code

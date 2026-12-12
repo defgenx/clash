@@ -327,7 +327,7 @@ async function wfStartWaves(item, root, opts = {}) {
   if (!picks) return;
   const agent = await pickWfAgent(item, "implement");
   if (agent === null) return;
-  const it = await wfOfferTeam(item, agent, picks);
+  const it = await wfOfferTeam(item, picks);
   if (!it) return;
   await launchWfAgent(it, "implement", root, null, { waves: picks, home, agent });
 }
@@ -338,7 +338,7 @@ const wfTeamDeclined = new Set();
 /// Offer to run an implement round as a team where one pays (`teamOffer`);
 /// a team picked is saved as the item's `meta.team`. Resolves to the item to
 /// launch, or null when the question was dismissed.
-async function wfOfferTeam(item, agent, picks = []) {
+async function wfOfferTeam(item, picks = []) {
   const key = wfKey(item.project, item.slug);
   if (wfTeamDeclined.has(key)) return item;
   if (!state.teamPresets || !state.teamsSettings) await loadTeams();
@@ -346,7 +346,6 @@ async function wfOfferTeam(item, agent, picks = []) {
     item,
     presets: state.teamPresets || [],
     enabled: teamsOn(),
-    agent: agent || item.meta.agent || "claude",
     picks,
   });
   if (!offer) return item;
@@ -1785,7 +1784,7 @@ function renderWfActions(bar, root, item) {
           if (go !== "go") return;
           const agent = await pickWfAgent(fresh, "implement");
           if (agent === null) return;
-          const it = await wfOfferTeam(fresh, agent);
+          const it = await wfOfferTeam(fresh);
           if (it) launchWfAgent(it, "implement", root, null, { agent });
         },
         "Accept plan.md as written — the item moves to implementation (you choose whether to launch the agent right away)",

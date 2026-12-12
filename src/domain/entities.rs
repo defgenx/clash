@@ -288,10 +288,13 @@ pub struct Session {
     /// Team preset this session leads (from clash registry).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub team: Option<String>,
-    /// Live teammates of a running lead, from Claude Code's team files;
-    /// 0 for every other session.
+    /// Live teammates of a running lead, from its clash team or Claude
+    /// Code's team files; 0 for every other session.
     #[serde(default)]
     pub teammates: u32,
+    /// It leads a clash team, whose members a stash or reload only pauses.
+    #[serde(default)]
+    pub team_resumes: bool,
     /// Work still going while it waits at its prompt (shells, background
     /// tasks, teammates), as its agent shows it; empty unless `Waiting`.
     #[serde(default, skip_serializing_if = "Background::is_empty")]

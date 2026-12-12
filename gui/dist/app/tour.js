@@ -18,7 +18,7 @@ function startGuiTour() {
   // The steps' text follows the layout: chips or rail buttons, docked panels
   // or drawers (tour.js windowTourSteps).
   return runTour(windowTourSteps(currentLayout().stacking ? "railstack" : currentLayout().id), {
-    // A step about a view turned off (Teams, while agent teams are off) is skipped.
+    // A step about a view turned off (Teams, while teams are off) is skipped.
     exists: (step) =>
       !!document.getElementById(step.target) &&
       !sidebarHidden().some((id) => SidebarLayout.viewOf(id).elements.includes(step.target)),

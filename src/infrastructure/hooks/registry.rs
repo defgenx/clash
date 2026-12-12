@@ -282,16 +282,15 @@ pub fn register_started(session_id: &str, name: &str, cwd: &str, agent: AgentKin
 
 /// Register the lead of team preset `team` (`docs/teams.md`), and who
 /// started it when not you.
-pub fn register_lead(session_id: &str, name: &str, cwd: &str, team: &str, by: Option<&str>) {
-    register_tagged(
-        session_id,
-        name,
-        cwd,
-        AgentKind::Claude,
-        None,
-        by,
-        Some(team),
-    );
+pub fn register_lead(
+    session_id: &str,
+    name: &str,
+    cwd: &str,
+    agent: AgentKind,
+    team: &str,
+    by: Option<&str>,
+) {
+    register_tagged(session_id, name, cwd, agent, None, by, Some(team));
 }
 
 fn register_tagged(

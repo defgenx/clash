@@ -1,12 +1,13 @@
-//! Agent teams in the GUI: presets, installing their roles, starting a lead,
-//! and the live view of a running team. Contract: `docs/teams.md`; the core
-//! is `clash::infrastructure::teams`.
+//! Teams in the GUI: presets, exporting their roles as Claude Code subagent
+//! files, starting a team, and the live view of a running one. Contract:
+//! `docs/teams.md`; the core is `clash::infrastructure::{teams, team_runs}`.
 
 use std::path::{Path, PathBuf};
 
 use clash::application::teams::{self as t, Adopted, TeamLive, TeamPreset};
 use clash::infrastructure::hooks::registry;
-use clash::infrastructure::teams::{self as store, Detected, InstallReport, Listed};
+use clash::infrastructure::team_runs as runs;
+use clash::infrastructure::teams::{self as store, InstallReport, Listed};
 use serde::Serialize;
 use tauri::State;
 
@@ -24,29 +25,14 @@ fn preset(id: &str) -> Result<TeamPreset, String> {
 #[serde(rename_all = "camelCase")]
 pub(crate) struct TeamsSettings {
     enabled: bool,
-    /// Claude Code settings files that set the teams variable themselves.
-    detected: Vec<Detected>,
 }
 
-/// `teams.enabled`, and where Claude Code's own settings already set the
-/// variable: `~/.claude/settings.json`, and the projects of every preset and
-/// registered session.
+/// `teams.enabled`.
 #[tauri::command]
-pub(crate) async fn teams_settings(state: State<'_, GuiState>) -> Result<TeamsSettings, String> {
-    let enabled = state.config.get().teams.enabled;
-    let dir = claude_dir(&state);
-    let detected = try_blocking(move || {
-        let mut projects: Vec<String> = store::list(&store::root())
-            .into_iter()
-            .map(|p| p.project)
-            .collect();
-        projects.extend(registry::load().into_values().map(|e| e.cwd));
-        projects.sort();
-        projects.dedup();
-        Ok(store::detect_flags(&dir, &projects))
-    })
-    .await?;
-    Ok(TeamsSettings { enabled, detected })
+pub(crate) fn teams_settings(state: State<'_, GuiState>) -> TeamsSettings {
+    TeamsSettings {
+        enabled: state.config.get().teams.enabled,
+    }
 }
 
 #[tauri::command]
@@ -129,8 +115,10 @@ pub(crate) struct Started {
     session_id: String,
 }
 
-/// Start a preset's lead in the daemon. `text` replaces the prompt's text
-/// (the start dialog's edit); `cwd` defaults to the preset's project.
+/// Start a preset's team: its lead in the daemon, on the preset's agent,
+/// and a run whose members clash starts as the lead hands them work. `text`
+/// replaces the prompt's text (the start dialog's edit); `cwd` defaults to
+/// the preset's project.
 #[tauri::command]
 pub(crate) async fn team_start(
     state: State<'_, GuiState>,
@@ -142,23 +130,29 @@ pub(crate) async fn team_start(
     rows: u16,
 ) -> Result<Started, String> {
     let agents = state.agents();
-    let bin = agents.bin(clash::domain::entities::AgentKind::Claude);
-    if !crate::bin_available(&bin) {
-        return Err(format!(
-            "claude not found ({bin}) — set its binary in Settings"
-        ));
-    }
-    let dir = claude_dir(&state);
     let ready = agents.clone();
-    let prepared = try_blocking(move || store::prepare(&ready, &dir, &id, cwd.as_deref())).await?;
+    let prepared = try_blocking(move || store::prepare(&ready, &id, cwd.as_deref())).await?;
     let first = prepared.prompt(prompt_id.as_deref(), text.as_deref())?;
     let session_id = uuid::Uuid::now_v7().to_string();
     let name = store::lead_name(&prepared.preset);
+    let run = runs::begin(
+        &prepared.preset,
+        &session_id,
+        &prepared.cwd,
+        runs::Begin::default(),
+    )?;
     let base = state.backend.base_dir();
-    registry::register_lead(&session_id, &name, &prepared.cwd, &prepared.preset.id, None);
+    registry::register_lead(
+        &session_id,
+        &name,
+        &prepared.cwd,
+        run.members[0].kind(),
+        &prepared.preset.id,
+        None,
+    );
     clash::infrastructure::hooks::save_session_name(base, &session_id, &name, Some(&prepared.cwd));
     clash::infrastructure::hooks::write_session_status(base, &session_id, "starting");
-    let launch = store::lead_launch(&agents, &session_id, &prepared, &first);
+    let launch = runs::lead_launch(&agents, &session_id, &run, &first);
     let mut control = state.control.lock().await;
     crate::ensure_connected(&mut control).await;
     control
@@ -178,31 +172,59 @@ pub(crate) async fn team_start(
     Ok(Started { session_id })
 }
 
-fn lead_running(state: &GuiState, session_id: &str) -> bool {
-    state
-        .previous
-        .lock()
-        .unwrap()
-        .iter()
-        .any(|s| s.id == session_id && s.is_running)
+fn sessions(state: &GuiState) -> Vec<clash::domain::entities::Session> {
+    state.previous.lock().unwrap().clone()
 }
 
-/// The team `sessionId` leads — teammates, tasks, messages, what it waits on
-/// you for — or `null` when it leads none.
+/// The team `sessionId` leads or belongs to — members, tasks, messages,
+/// what it waits on you for — or `null` when it is in none. A team Claude
+/// Code runs itself is read from its own files.
 #[tauri::command]
 pub(crate) async fn team_live(
     state: State<'_, GuiState>,
     session_id: String,
 ) -> Result<Option<TeamLive>, String> {
-    let running = lead_running(&state, &session_id);
+    let rows = sessions(&state);
     let dir = claude_dir(&state);
-    try_blocking(move || Ok(store::live(&dir, &registry::load(), &session_id, running))).await
+    try_blocking(move || {
+        if let Some((run, _)) = runs::find_by_session(&runs::root(), &session_id) {
+            return Ok(Some(clash::application::team_run::live_view(&run, &rows)));
+        }
+        let running = rows.iter().any(|s| s.id == session_id && s.is_running);
+        Ok(store::live(&dir, &registry::load(), &session_id, running))
+    })
+    .await
+}
+
+/// You message a member of `sessionId`'s team, or `all` of them.
+#[tauri::command]
+pub(crate) async fn team_send(session_id: String, to: String, text: String) -> Result<(), String> {
+    try_blocking(move || {
+        let root = runs::root();
+        let (run, _) =
+            runs::find_by_session(&root, &session_id).ok_or("this session is in no clash team")?;
+        let now = clash::infrastructure::clock::now_ms();
+        runs::update(&root, &run.id, |r| {
+            clash::application::team_run::send(
+                r,
+                clash::application::team_run::YOU,
+                &to,
+                &text,
+                now,
+            )
+        })
+        .map_err(|e| e.to_string())?
+        .ok_or("that team's run is gone")?
+    })
+    .await
 }
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct Guard {
     active_teammates: u32,
+    /// A clash team: a stash or reload only pauses its members.
+    resumes: bool,
 }
 
 /// Teammates a reload, stash, kill or take-over of `sessionId` would end;
@@ -212,13 +234,21 @@ pub(crate) async fn team_guard(
     state: State<'_, GuiState>,
     session_id: String,
 ) -> Result<Guard, String> {
-    let running = lead_running(&state, &session_id);
+    let rows = sessions(&state);
     let dir = claude_dir(&state);
     try_blocking(move || {
+        if let Some(run) = runs::load(&runs::root(), &session_id) {
+            return Ok(Guard {
+                active_teammates: clash::application::team_run::running_members(&run, &rows),
+                resumes: true,
+            });
+        }
+        let running = rows.iter().any(|s| s.id == session_id && s.is_running);
         let configs = store::load_configs(&dir);
         let cfg = clash::application::teams::config_for(&configs, &registry::load(), &session_id);
         Ok(Guard {
             active_teammates: t::live_teammates(cfg, running),
+            resumes: false,
         })
     })
     .await

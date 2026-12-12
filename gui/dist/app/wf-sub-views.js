@@ -461,8 +461,8 @@ async function renderWfSubView(body, root, item, ts) {
       const teamRow = setRow(
         "Implement rounds",
         teamsOn()
-          ? "As one agent, or as a Claude Code agent team led by the round's agent. A team costs several times a solo round; plan and explain rounds always run solo."
-          : "Agent teams are off (Settings › Claude Code), so rounds run solo whatever this says.",
+          ? "As one agent, or as a team led by the round's agent, each member a session on its role's agent. A team costs several times a solo round; plan and explain rounds always run solo."
+          : "Teams are off (Settings › Teams), so rounds run solo whatever this says.",
         teamSel
       );
       agents.appendChild(teamRow);

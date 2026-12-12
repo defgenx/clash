@@ -1,7 +1,8 @@
-//! Claude Code agent teams (`docs/teams.md`): presets and their validation,
-//! role files, the spawn line, a gated lead's settings, the install manifest's
-//! decisions, Claude Code's runtime files, matching a team to its lead, the
-//! guard and the attention signal. Pure.
+//! clash teams (`docs/teams.md`): presets and their validation, the briefs
+//! a lead and its members start with, the gate's failure text, and the
+//! optional export of roles as Claude Code subagent files with its manifest.
+//! Also the read-only view of a team Claude Code runs itself (its runtime
+//! files, matched to its lead). A run is `team_run`. Pure.
 
 use crate::application::ids::{slugify, valid_slug};
 use std::collections::{BTreeMap, BTreeSet};
@@ -9,16 +10,12 @@ use std::collections::{BTreeMap, BTreeSet};
 use serde::{Deserialize, Deserializer, Serialize};
 
 use crate::application::skill_template::content_hash;
+use crate::application::team_harness::{self, TeamHarness};
+use crate::domain::entities::AgentKind;
 
-/// Claude Code's switch for agent teams; also read from its settings files.
-pub const TEAMS_ENV: &str = "CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS";
-/// The Task tools the shared task list needs, whatever the model.
-pub const TODO_ENV: &str = "CLAUDE_CODE_ENABLE_TODO_TOOLS";
-/// Keeps teammates inside clash's terminal, never in tmux/iTerm2 panes.
-pub const TEAMMATE_MODE_ARGS: [&str; 2] = ["--teammate-mode", "in-process"];
 /// The lead's member name in `config.json`; never a role's.
 pub const LEAD_NAME: &str = "team-lead";
-/// The `TaskCompleted` hook's timeout, in seconds.
+/// How long a task's gate may run, in seconds.
 pub const GATE_TIMEOUT_SECS: u64 = 900;
 
 pub const MAX_ROLES: usize = 10;
@@ -29,7 +26,7 @@ pub const MAX_MESSAGES: usize = 200;
 pub const MATE_STEPS: usize = 12;
 
 pub const MODEL_ALIASES: &[&str] = &["sonnet", "opus", "haiku", "fable", "inherit"];
-pub const EFFORTS: &[&str] = &["low", "medium", "high", "xhigh", "max"];
+pub use crate::application::team_harness::EFFORTS;
 pub const COLORS: &[&str] = &[
     "red", "blue", "green", "yellow", "purple", "orange", "pink", "cyan",
 ];
@@ -54,6 +51,9 @@ pub enum Scope {
 pub struct Role {
     pub name: String,
     pub description: String,
+    /// The agent CLI it runs on (`claude`, `omp`, `hermes`); empty = the
+    /// preset's.
+    pub agent: String,
     pub model: String,
     pub effort: String,
     #[serde(deserialize_with = "list_or_csv")]
@@ -67,7 +67,7 @@ pub struct Role {
     pub instructions: String,
 }
 
-/// What the lead is asked; clash appends the spawn line.
+/// What the lead is asked; clash appends the team brief.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct TeamPrompt {
@@ -84,6 +84,10 @@ pub struct TeamPreset {
     pub name: String,
     pub about: String,
     pub scope: Scope,
+    /// The lead's agent CLI; empty = Claude Code.
+    pub agent: String,
+    /// The lead's model; empty = the agent's default.
+    pub model: String,
     /// The repository, for `project` scope; a start's default directory.
     pub project: String,
     pub roles: Vec<Role>,
@@ -129,6 +133,35 @@ pub fn valid_id(id: &str) -> bool {
 /// preset's id, so the two cannot be confused.
 pub const AUTO_TEAM: &str = "auto";
 
+/// The agents a preset or role may name; empty inherits.
+pub const AGENTS: &[&str] = &["claude", "omp", "hermes"];
+
+fn valid_agent(a: &str) -> bool {
+    a.is_empty() || AGENTS.contains(&a)
+}
+
+/// The agent the lead runs on.
+pub fn lead_kind(p: &TeamPreset) -> AgentKind {
+    AgentKind::parse(&p.agent)
+}
+
+/// The agent a role runs on: its own, else the lead's.
+pub fn role_kind(p: &TeamPreset, r: &Role) -> AgentKind {
+    if r.agent.is_empty() {
+        lead_kind(p)
+    } else {
+        AgentKind::parse(&r.agent)
+    }
+}
+
+fn lead_agent(p: &TeamPreset) -> &'static dyn TeamHarness {
+    team_harness::harness(lead_kind(p))
+}
+
+fn role_agent(p: &TeamPreset, r: &Role) -> &'static dyn TeamHarness {
+    team_harness::harness(role_kind(p, r))
+}
+
 fn valid_role_name(name: &str) -> bool {
     valid_slug(name, 30) && name != LEAD_NAME
 }
@@ -161,9 +194,12 @@ pub fn normalize(p: &TeamPreset) -> TeamPreset {
     out.name = out.name.trim().to_string();
     out.about = out.about.trim().to_string();
     out.project = out.project.trim().to_string();
+    out.agent = out.agent.trim().to_ascii_lowercase();
+    out.model = out.model.trim().to_string();
     for r in &mut out.roles {
         r.name = r.name.trim().to_ascii_lowercase();
         r.description = r.description.trim().to_string();
+        r.agent = r.agent.trim().to_ascii_lowercase();
         r.model = r.model.trim().to_string();
         if MODEL_ALIASES.contains(&r.model.to_ascii_lowercase().as_str()) {
             r.model = r.model.to_ascii_lowercase();
@@ -219,6 +255,11 @@ pub fn problems(p: &TeamPreset) -> Vec<String> {
     if p.scope == Scope::Project && !p.project.starts_with('/') {
         out.push("project: an absolute folder (project scope)".to_string());
     }
+    if !valid_agent(&p.agent) {
+        out.push(format!("agent: one of {}", AGENTS.join(", ")));
+    } else if !lead_agent(p).valid_model(&p.model) {
+        out.push(format!("model: {}", lead_agent(p).model_hint()));
+    }
     if p.roles.is_empty() {
         out.push("roles: at least one".to_string());
     }
@@ -241,11 +282,10 @@ pub fn problems(p: &TeamPreset) -> Vec<String> {
         {
             out.push(format!("{at}.description: one line, 1–1000 characters"));
         }
-        if !valid_model(&r.model) {
-            out.push(format!(
-                "{at}.model: {} or a model id",
-                MODEL_ALIASES.join(", ")
-            ));
+        if !valid_agent(&r.agent) {
+            out.push(format!("{at}.agent: one of {}", AGENTS.join(", ")));
+        } else if !role_agent(p, r).valid_model(&r.model) {
+            out.push(format!("{at}.model: {}", role_agent(p, r).model_hint()));
         }
         if !r.effort.is_empty() && !EFFORTS.contains(&r.effort.as_str()) {
             out.push(format!("{at}.effort: one of {}", EFFORTS.join(", ")));
@@ -444,19 +484,6 @@ pub fn desired_files(p: &TeamPreset, agents_dir: &str) -> BTreeMap<String, Strin
 
 // ── Starting ─────────────────────────────────────────────────────────
 
-/// The roles, as the lead must spawn them.
-pub fn spawn_line(p: &TeamPreset) -> String {
-    let mut out = String::from("Spawn these teammates, with exactly these names:");
-    for r in &p.roles {
-        out.push_str(&format!(
-            "\n- \"{}\" using the {} agent type",
-            r.name,
-            agent_type(&p.id, &r.name)
-        ));
-    }
-    out
-}
-
 /// The text a start asks: `text` when given (the start dialog's edit of a
 /// prompt), else the named prompt, else the first; `None` names no prompt
 /// on a preset that has none.
@@ -479,45 +506,124 @@ pub fn prompt_text(
             .prompts
             .first()
             .map(|pr| pr.text.clone())
-            .unwrap_or_else(|| format!("Create an agent team: the {} team.", team_label(p)))),
+            .unwrap_or_else(|| format!("Lead the {} team on this task.", team_label(p)))),
     }
 }
 
-/// The lead's first input: the prompt, then the spawn line.
+/// How a prompt runs clash's team command: the clash that started the
+/// session, else the one on `PATH`.
+pub const TEAM_CLI: &str = "\"${CLASH_BIN:-clash}\" team";
+/// The line every lead's team brief opens with.
+pub const LEAD_MARK: &str = "You lead the clash team ";
+/// The line every member's first prompt opens with.
+pub const MEMBER_MARK: &str = "You are a member of the clash team ";
+
+fn agent_label(kind: AgentKind) -> &'static str {
+    team_harness::harness(kind).label()
+}
+
+/// What a role owns, in a phrase.
+fn owns_phrase(r: &Role) -> String {
+    let owns: Vec<&str> = r
+        .owns
+        .iter()
+        .map(|o| owns_entry(o))
+        .filter(|o| !o.is_empty())
+        .collect();
+    match (owns.is_empty(), role_edits(r)) {
+        (false, _) => format!("owns: {}", owns.join("; ")),
+        (true, true) => "owns: none named — assign its files from the plan".to_string(),
+        (true, false) => "owns no files".to_string(),
+    }
+}
+
+/// The lead's brief: the teammates and how to lead them through clash.
+pub fn lead_brief(p: &TeamPreset) -> String {
+    let mut out = format!(
+        "{LEAD_MARK}{} ({}). Each teammate is its own agent session, which clash \
+         starts the first time you give it work; it sees only what you send it.\n\nTeammates:",
+        team_label(p),
+        p.id
+    );
+    for r in &p.roles {
+        let kind = role_kind(p, r);
+        let model = if r.model.is_empty() {
+            String::new()
+        } else {
+            format!(", {}", r.model)
+        };
+        out.push_str(&format!(
+            "\n- {} ({}{model}): {} — {}",
+            r.name,
+            agent_label(kind),
+            r.description.trim_end_matches('.'),
+            owns_phrase(r)
+        ));
+    }
+    out.push_str(&format!(
+        "\n\nLead them with these commands, in your shell:\n\
+         - `{TEAM_CLI} task add \"<subject>\" --to <name> --detail \"<what, where and why>\" \
+         [--after <id>,…]` gives a teammate work; it hears of it once the tasks it waits on are done.\n\
+         - `{TEAM_CLI} send <name|all|you> \"<text>\"` sends a message.\n\
+         - `{TEAM_CLI} board` shows the tasks, their results and the teammates.\n\
+         - `{TEAM_CLI} task done <id> --result \"<text>\"` closes a task yourself.\n\n\
+         Your teammates' reports and finished tasks arrive here as prompts that start with \
+         \"[clash team {} ·\". Hand the work out rather than doing a teammate's part, keep two \
+         teammates' files apart, and wait for their reports before you conclude.",
+        p.id
+    ));
+    out
+}
+
+/// The lead's first input: the prompt, then the team brief.
 pub fn lead_prompt(p: &TeamPreset, text: &str) -> String {
-    format!("{}\n\n{}", text.trim(), spawn_line(p))
+    format!("{}\n\n{}", text.trim(), lead_brief(p))
+}
+
+/// A member's first input, before the messages that started it.
+pub fn member_prompt(p: &TeamPreset, r: &Role) -> String {
+    let kind = role_kind(p, r);
+    let mut out = format!(
+        "{MEMBER_MARK}{} ({}), as \"{}\": {}. The lead is \"{LEAD_NAME}\"; you work on \
+         what it, or the human, gives you.",
+        team_label(p),
+        p.id,
+        r.name,
+        r.description.trim_end_matches('.')
+    );
+    out.push_str(&format!("\nYou {}.", owns_phrase(r)));
+    let can = team_harness::harness(kind).enforces();
+    if !can.tools && !r.tools.is_empty() {
+        out.push_str(&format!("\nUse only these tools: {}.", r.tools.join(", ")));
+    }
+    if !can.disallowed && !r.disallowed_tools.is_empty() {
+        out.push_str(&format!("\nNever use: {}.", r.disallowed_tools.join(", ")));
+    }
+    let body = r.instructions.trim();
+    if !body.is_empty() {
+        out.push_str("\n\n");
+        out.push_str(body);
+    }
+    out.push_str(&format!(
+        "\n\nWork with the team through these commands, in your shell:\n\
+         - `{TEAM_CLI} board` shows the tasks and who does what.\n\
+         - `{TEAM_CLI} task start <id>` when you begin a task.\n\
+         - `{TEAM_CLI} task done <id> --result \"<what you did, and where>\"` when it is \
+         finished; it runs the team's check first, and a failure is yours to fix before you try \
+         again.\n\
+         - `{TEAM_CLI} send {LEAD_NAME} \"<text>\"` to ask or report; `send you` reaches the \
+         human.\n\n\
+         Never commit, push or change git history unless your task says so. New work arrives \
+         as prompts that start with \"[clash team {} ·\".",
+        p.id
+    ));
+    out
 }
 
 /// The kickoff's `Team:` field for a round run as a team (an implement round,
-/// a code review or a verdict): the roles to spawn and what each owns.
+/// a code review or a verdict): the brief, with the round's agent as lead.
 pub fn kickoff_clause(p: &TeamPreset) -> String {
-    let roles: Vec<String> = p
-        .roles
-        .iter()
-        .map(|r| {
-            let owns: Vec<&str> = r
-                .owns
-                .iter()
-                .map(|o| owns_entry(o))
-                .filter(|o| !o.is_empty())
-                .collect();
-            let owns = match (owns.is_empty(), role_edits(r)) {
-                (false, _) => format!("owns: {}", owns.join("; ")),
-                (true, true) => "owns: none named — assign its files from the plan".to_string(),
-                (true, false) => "owns no files".to_string(),
-            };
-            format!(
-                "\"{}\" using the {} agent type ({owns})",
-                r.name,
-                agent_type(&p.id, &r.name)
-            )
-        })
-        .collect();
-    format!(
-        " Team: {} — you are its lead; spawn these teammates, with exactly these names: {}.",
-        p.id,
-        roles.join(", ")
-    )
+    format!(" Team: {} — you are its lead.\n\n{}\n", p.id, lead_brief(p))
 }
 
 /// The kickoff's `Team:` field when the item's preset no longer exists: the
@@ -539,23 +645,22 @@ fn owns_entry(o: &str) -> &str {
         .trim()
 }
 
-/// Whether an implement round runs as a team: a Claude Code item that names a
-/// preset, while teams are on. Code reviews are `review_round_is_team`; plan
-/// and explain rounds never do.
-pub fn workflow_round_is_team(enabled: bool, claude: bool, phase: &str, team: &str) -> bool {
-    enabled && claude && phase == "implement" && !team.trim().is_empty()
+/// Whether an implement round runs as a team: an item that names a preset,
+/// while teams are on, on any agent. Code reviews are `review_round_is_team`;
+/// plan and explain rounds never do.
+pub fn workflow_round_is_team(enabled: bool, phase: &str, team: &str) -> bool {
+    enabled && phase == "implement" && !team.trim().is_empty()
 }
 
-/// Whether a review round runs as a team: a code review or a verdict on a
-/// Claude Code item, with a preset picked at launch, while teams are on.
+/// Whether a review round runs as a team: a code review or a verdict with a
+/// preset picked at launch, while teams are on.
 pub fn review_round_is_team(
     enabled: bool,
-    claude: bool,
     target: crate::domain::workflow::ReviewTarget,
     team: &str,
 ) -> bool {
     use crate::domain::workflow::ReviewTarget as T;
-    enabled && claude && matches!(target, T::Diff | T::SelfReview) && !team.trim().is_empty()
+    enabled && matches!(target, T::Diff | T::SelfReview) && !team.trim().is_empty()
 }
 
 /// Tools that change files. Mirrored by `EDIT_TOOLS` in `gui/dist/teams.js`.
@@ -591,66 +696,9 @@ pub fn review_team_problem(p: &TeamPreset) -> Option<String> {
     })
 }
 
-// ── A gated lead's settings ──────────────────────────────────────────
+// ── The gate ─────────────────────────────────────────────────────────
 
-/// The lead's `--settings`: clash's own hooks registration (the daemon adds
-/// none once a caller passes `--settings`) plus the `TaskCompleted` gate.
-pub fn lead_settings(
-    clash_hooks: Option<serde_json::Value>,
-    gate_command: &str,
-) -> serde_json::Value {
-    let mut doc = match clash_hooks {
-        Some(serde_json::Value::Object(m)) => serde_json::Value::Object(m),
-        _ => serde_json::json!({}),
-    };
-    let root = doc.as_object_mut().expect("an object");
-    let hooks = root.entry("hooks").or_insert_with(|| serde_json::json!({}));
-    if !hooks.is_object() {
-        *hooks = serde_json::json!({});
-    }
-    hooks.as_object_mut().expect("an object").insert(
-        "TaskCompleted".to_string(),
-        serde_json::json!([{ "hooks": [{
-            "type": "command",
-            "command": gate_command,
-            "timeout": GATE_TIMEOUT_SECS,
-        }]}]),
-    );
-    doc
-}
-
-/// `'<bin>' team gate <id>` — the hook command.
-pub fn gate_hook_command(clash_bin: &str, team_id: &str) -> String {
-    format!("{} team gate {team_id}", shell_quote(clash_bin))
-}
-
-fn shell_quote(s: &str) -> String {
-    format!("'{}'", s.replace('\'', "'\\''"))
-}
-
-/// What a `TaskCompleted` hook hands the gate on stdin.
-#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
-#[serde(default)]
-pub struct GateInput {
-    pub teammate_name: String,
-    pub task_id: String,
-    pub task_subject: String,
-    pub cwd: String,
-}
-
-pub fn parse_gate_input(json: &str) -> GateInput {
-    serde_json::from_str(json).unwrap_or_default()
-}
-
-/// The command gating `teammate`'s tasks, if any.
-pub fn gate_command<'a>(p: &'a TeamPreset, teammate: &str) -> Option<&'a str> {
-    p.gate
-        .get(teammate)
-        .map(String::as_str)
-        .filter(|c| !c.trim().is_empty())
-}
-
-/// What a failing gate sends back to the teammate (the hook's stderr).
+/// What a failing gate tells the member closing the task.
 pub fn gate_failure(subject: &str, command: &str, code: Option<i32>, output: &str) -> String {
     let lines: Vec<&str> = output.lines().collect();
     let tail = lines[lines.len().saturating_sub(60)..].join("\n");
@@ -1156,6 +1204,7 @@ pub fn adopt(project: &str, files: &[(String, String)]) -> Adopted {
         let mut role = Role {
             name: role_name,
             description: strip_description_suffix(&a.field("description")),
+            agent: String::new(),
             model: a.field("model"),
             effort: a.field("effort").to_ascii_lowercase(),
             tools: a.list("tools"),
@@ -1199,9 +1248,8 @@ pub fn adopt(project: &str, files: &[(String, String)]) -> Adopted {
         prompts: vec![TeamPrompt {
             id: "start".into(),
             label: "Start".into(),
-            text: "Create an agent team for this task: <describe the task>. Split it into tasks \
-                   in the shared task list, by what each teammate owns, and wait for your \
-                   teammates."
+            text: "Lead the team on this task: <describe the task>. Split it into tasks on the \
+                   team's board, by what each teammate owns, and wait for your teammates."
                 .into(),
         }],
         local_only: true,
@@ -1296,13 +1344,13 @@ pub fn templates() -> Vec<TeamPreset> {
         prompts: vec![prompt(
             "build",
             "Build a change",
-            "Create an agent team for this change: <what to build, with the ticket link>.\n\n\
-             First, without spawning anyone, read the repository's instructions and the code the \
-             change touches, then write the work as tasks in the shared task list: 4 to 6 per \
-             implementer, each naming its files, and one reviewer task per implementer task, \
-             depending on it. Wait for your teammates instead of implementing tasks yourself. \
-             When every task is complete, run the test suite once, give me a summary per area \
-             and what the reviewer raised, then shut every teammate down.",
+            "Lead the team on this change: <what to build, with the ticket link>.\n\n\
+             First, before you hand anything out, read the repository's instructions and the \
+             code the change touches, then write the work as tasks on the team's board: 4 to 6 \
+             per implementer, each naming its files, and one reviewer task per implementer \
+             task, after it (`--after <id>`). Wait for your teammates instead of implementing \
+             tasks yourself. When every task is complete, run the test suite once and give me \
+             a summary per area and what the reviewer raised.",
         )],
         scope: Scope::User,
         ..TeamPreset::default()
@@ -1337,7 +1385,7 @@ pub fn templates() -> Vec<TeamPreset> {
              and the logs, give each investigator a different hypothesis. When they agree, or \
              after two rounds of rebuttals, give me the theory that survived with its evidence, \
              the ones ruled out and why, and the smallest fix with the test that would have \
-             caught the bug. Then shut the teammates down.",
+             caught the bug.",
         )],
         scope: Scope::User,
         ..TeamPreset::default()
@@ -1411,7 +1459,7 @@ pub fn templates() -> Vec<TeamPreset> {
              confidence, the verdict and the posting rules — and your teammates are its \
              reviewers, in place of the subagents it would launch. You never review in their \
              place, and you verify everything they send.\n\n\
-             1. Read the PR without spawning anyone: `gh pr view <url> --json \
+             1. Read the PR before you hand anything out: `gh pr view <url> --json \
              title,body,author,baseRefName,headRefName,headRefOid,additions,deletions,\
              changedFiles,files,isDraft`, and every review, review thread and comment it \
              already has. A thread already settled is respected, not raised again; a fix \
@@ -1427,8 +1475,8 @@ pub fn templates() -> Vec<TeamPreset> {
              folder>-worktrees/review-<n> FETCH_HEAD` (reuse it if it exists, after `git -C \
              <it> checkout --detach FETCH_HEAD`). Note the merge base with the PR's base \
              branch.\n\
-             4. Run the skill's loop with the team. Each pass: one task per teammate in the \
-             shared task list, naming the PR URL, the worktree, the base commit, the depth and \
+             4. Run the skill's loop with the team. Each pass: one task per teammate on the \
+             team's board, naming the PR URL, the worktree, the base commit, the depth and \
              what earlier passes found; wait for all three; verify every finding yourself \
              against the code at the PR's head, drop the refuted ones, merge duplicates and \
              record the rest in the ledger. Pass again until one finds nothing new, within the \
@@ -1438,8 +1486,8 @@ pub fn templates() -> Vec<TeamPreset> {
              (COMMENT, with the verdict stated, on a draft or on my own PR). Teammates never \
              post.\n\
              6. Tell me the verdict in one line, the depth and its reason, the passes it took \
-             and the findings by severity, every ticket and PR as a link. Then shut every \
-             teammate down and remove the worktree (`git worktree remove <it>`).",
+             and the findings by severity, every ticket and PR as a link. Then remove the \
+             worktree (`git worktree remove <it>`).",
         )],
         scope: Scope::User,
         ..TeamPreset::default()
@@ -1762,6 +1810,10 @@ pub struct TeamInfo {
 #[serde(rename_all = "camelCase")]
 pub struct MemberView {
     pub name: String,
+    /// The clash session it runs in, for a clash team; empty otherwise.
+    pub session_id: String,
+    /// Its agent CLI (`claude`, `omp`, `hermes`).
+    pub agent: String,
     pub agent_type: String,
     pub model: String,
     pub color: String,
@@ -1946,7 +1998,7 @@ pub struct MessageView {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct NeedsYou {
-    /// `plan` | `shutdown` | `idle`.
+    /// `plan` | `shutdown` | `idle`, or `question` (a clash team member wrote to you).
     pub kind: String,
     pub text: String,
     /// The teammate asking; empty when it is the whole team (`idle`).
@@ -2075,6 +2127,8 @@ pub fn live(
                 .unwrap_or_default(),
             run: acts.get(&m.name).and_then(|a| a.run.clone()),
             steps: acts.get(&m.name).map_or(0, |a| a.steps),
+            session_id: String::new(),
+            agent: "claude".into(),
         })
         .collect();
     let mut messages: Vec<MessageView> = inboxes
@@ -2166,53 +2220,36 @@ pub enum GuardAction {
 }
 
 /// The sentence saying `teammates` stop with their lead; `None` for none.
-pub fn teammates_lost(teammates: u32) -> Option<String> {
-    match teammates {
-        0 => None,
-        1 => Some("Its teammate stops and does not come back.".to_string()),
-        n => Some(format!("Its {n} teammates stop and do not come back.")),
+/// `resumes`: a clash team's members, which come back with work.
+pub fn teammates_lost(teammates: u32, resumes: bool) -> Option<String> {
+    match (teammates, resumes) {
+        (0, _) => None,
+        (1, false) => Some("Its teammate stops and does not come back.".to_string()),
+        (n, false) => Some(format!("Its {n} teammates stop and do not come back.")),
+        (1, true) => {
+            Some("Its teammate stops with it and resumes when the team has work again.".into())
+        }
+        (n, true) => Some(format!(
+            "Its {n} teammates stop with it and resume when the team has work again."
+        )),
     }
 }
 
 /// The question to ask before `action` on a lead with `teammates`, or `None`
-/// when nothing would be lost.
-pub fn guard_question(action: GuardAction, name: &str, teammates: u32) -> Option<String> {
+/// when nothing would be lost. A removed lead's clash team never resumes.
+pub fn guard_question(
+    action: GuardAction,
+    name: &str,
+    teammates: u32,
+    resumes: bool,
+) -> Option<String> {
     let verb = match action {
         GuardAction::Reload => "Reload",
         GuardAction::Stash => "Stash",
         GuardAction::Kill => "Remove",
     };
-    teammates_lost(teammates).map(|lost| format!("{verb} '{name}'? {lost}"))
-}
-
-// ── Claude Code's own settings ───────────────────────────────────────
-
-/// The teams variable a Claude Code settings file sets in its `env`, if any.
-pub fn settings_flag(settings_json: &str) -> Option<String> {
-    let v: serde_json::Value = serde_json::from_str(settings_json).ok()?;
-    match v.get("env")?.get(TEAMS_ENV)? {
-        serde_json::Value::String(s) => Some(s.clone()),
-        serde_json::Value::Number(n) => Some(n.to_string()),
-        serde_json::Value::Bool(b) => Some(b.to_string()),
-        _ => None,
-    }
-}
-
-/// How Claude Code reads an env flag's value.
-pub fn truthy(value: &str) -> bool {
-    matches!(
-        value.trim().to_ascii_lowercase().as_str(),
-        "1" | "true" | "yes" | "on"
-    )
-}
-
-/// What a settings-file value means for clash's own switch.
-pub fn flag_meaning(value: &str) -> &'static str {
-    if truthy(value) {
-        "teams are on in every session there, workflow and keeper ones included"
-    } else {
-        "a settings file wins over the environment: clash's 1 has no effect there"
-    }
+    let resumes = resumes && action != GuardAction::Kill;
+    teammates_lost(teammates, resumes).map(|lost| format!("{verb} '{name}'? {lost}"))
 }
 
 #[cfg(test)]
@@ -2378,13 +2415,30 @@ mod tests {
     }
 
     #[test]
-    fn the_spawn_line_names_every_role_and_its_agent_type() {
-        let p = preset();
-        assert_eq!(
-            lead_prompt(&p, "  Build it.  "),
-            "Build it.\n\nSpawn these teammates, with exactly these names:\n- \"core\" using the \
-             clash-core agent type\n- \"reviewer\" using the clash-reviewer agent type"
+    fn the_lead_is_briefed_on_every_teammate_and_its_agent() {
+        let mut p = preset();
+        p.roles[1].agent = "hermes".into();
+        let lead = lead_prompt(&p, "  Build it.  ");
+        assert!(lead.starts_with("Build it.\n\nYou lead the clash team clash (clash)."));
+        assert!(lead.contains(
+            "\n- core (Claude Code, sonnet): Owns the Rust code — owns: `src/**`; `tests/**`"
+        ));
+        assert!(
+            lead.contains("\n- reviewer (Hermes): Reviews: argues findings out — owns no files")
         );
+        assert!(lead.contains("\"${CLASH_BIN:-clash}\" team task add"));
+        assert!(lead.contains("\"[clash team clash ·\""));
+        // Hermes cannot hold a member to its tools, so its brief asks.
+        let reviewer = member_prompt(&p, &p.roles[1]);
+        assert!(reviewer.starts_with(
+            "You are a member of the clash team clash (clash), as \"reviewer\": Reviews: argues \
+             findings out. The lead is \"team-lead\""
+        ));
+        assert!(reviewer.contains("Use only these tools: Read, Grep."));
+        let core = member_prompt(&p, &p.roles[0]);
+        assert!(!core.contains("Use only these tools"));
+        assert!(core.contains("You are **core**."));
+        assert!(core.contains("task done <id>"));
         assert_eq!(prompt_text(&p, None, None).unwrap(), "Build <x>.");
         assert_eq!(prompt_text(&p, Some("build"), None).unwrap(), "Build <x>.");
         assert_eq!(
@@ -2402,22 +2456,16 @@ mod tests {
     #[test]
     fn code_reviews_and_verdicts_run_as_a_team_only_with_a_read_only_preset() {
         use crate::domain::workflow::ReviewTarget as T;
-        assert!(review_round_is_team(true, true, T::Diff, "review-panel"));
-        assert!(review_round_is_team(
-            true,
-            true,
-            T::SelfReview,
-            "review-panel"
-        ));
-        for (enabled, claude, target, team) in [
-            (false, true, T::Diff, "review-panel"),
-            (true, false, T::Diff, "review-panel"),
-            (true, true, T::Plan, "review-panel"),
-            (true, true, T::Drift, "review-panel"),
-            (true, true, T::ExplainDiff, "review-panel"),
-            (true, true, T::Diff, " "),
+        assert!(review_round_is_team(true, T::Diff, "review-panel"));
+        assert!(review_round_is_team(true, T::SelfReview, "review-panel"));
+        for (enabled, target, team) in [
+            (false, T::Diff, "review-panel"),
+            (true, T::Plan, "review-panel"),
+            (true, T::Drift, "review-panel"),
+            (true, T::ExplainDiff, "review-panel"),
+            (true, T::Diff, " "),
         ] {
-            assert!(!review_round_is_team(enabled, claude, target, team));
+            assert!(!review_round_is_team(enabled, target, team));
         }
         let all = templates();
         let by = |id: &str| all.iter().find(|t| t.id == id).unwrap();
@@ -2435,32 +2483,28 @@ mod tests {
     #[test]
     fn the_kickoff_names_roles_and_what_they_own() {
         let clause = kickoff_clause(&preset());
-        assert_eq!(
-            clause,
-            " Team: clash — you are its lead; spawn these teammates, with exactly these names: \
-             \"core\" using the clash-core agent type (owns: `src/**`; `tests/**`), \"reviewer\" \
-             using the clash-reviewer agent type (owns no files)."
-        );
+        assert!(clause.starts_with(
+            " Team: clash — you are its lead.\n\nYou lead the clash team clash (clash)."
+        ));
+        assert!(clause.contains("owns: `src/**`; `tests/**`"));
         // An editing role with nothing named is the lead's to assign.
         let mut open = preset();
         open.roles[0].owns = vec!["The UI code — name your paths here".into()];
-        assert!(kickoff_clause(&open).contains("(owns: The UI code)"));
+        assert!(kickoff_clause(&open).contains("— owns: The UI code"));
         open.roles[0].owns.clear();
         assert!(
-            kickoff_clause(&open).contains("(owns: none named — assign its files from the plan)")
+            kickoff_clause(&open).contains("— owns: none named — assign its files from the plan")
         );
-        assert!(kickoff_clause(&open)
-            .contains("\"reviewer\" using the clash-reviewer agent type (owns no files)"));
-        assert!(workflow_round_is_team(true, true, "implement", "clash"));
-        for (enabled, claude, phase, team) in [
-            (false, true, "implement", "clash"),
-            (true, false, "implement", "clash"),
-            (true, true, "plan", "clash"),
-            (true, true, "revise", "clash"),
-            (true, true, "pr", "clash"),
-            (true, true, "implement", " "),
+        assert!(kickoff_clause(&open).contains("argues findings out — owns no files"));
+        assert!(workflow_round_is_team(true, "implement", "clash"));
+        for (enabled, phase, team) in [
+            (false, "implement", "clash"),
+            (true, "plan", "clash"),
+            (true, "revise", "clash"),
+            (true, "pr", "clash"),
+            (true, "implement", " "),
         ] {
-            assert!(!workflow_round_is_team(enabled, claude, phase, team));
+            assert!(!workflow_round_is_team(enabled, phase, team));
         }
         let missing = missing_team_clause("gone");
         assert!(missing.starts_with(" Team: none") && missing.contains("gone"));
@@ -2468,32 +2512,7 @@ mod tests {
     }
 
     #[test]
-    fn a_gated_lead_keeps_clashs_hooks_and_adds_the_gate() {
-        let hooks = serde_json::json!({"hooks": {"Stop": [{"hooks": [{"type": "command", "command": "s"}]}]}});
-        let cmd = gate_hook_command("/Apps/It's/clash", "clash");
-        assert_eq!(cmd, "'/Apps/It'\\''s/clash' team gate clash");
-        let doc = lead_settings(Some(hooks), &cmd);
-        assert_eq!(doc["hooks"]["Stop"][0]["hooks"][0]["command"], "s");
-        let gate = &doc["hooks"]["TaskCompleted"][0]["hooks"][0];
-        assert_eq!(gate["command"], cmd.as_str());
-        assert_eq!(gate["timeout"], GATE_TIMEOUT_SECS);
-        // No hooks file: the gate alone.
-        let bare = lead_settings(None, "x");
-        assert_eq!(bare["hooks"].as_object().unwrap().len(), 1);
-    }
-
-    #[test]
-    fn the_gate_runs_the_closing_teammates_command() {
-        let p = preset();
-        let input = parse_gate_input(
-            r#"{"teammate_name":"core","task_subject":"Add X","cwd":"/w","task_id":"3"}"#,
-        );
-        assert_eq!(
-            gate_command(&p, &input.teammate_name),
-            Some("cargo fmt --check")
-        );
-        assert_eq!(gate_command(&p, "reviewer"), None);
-        assert_eq!(parse_gate_input("garbage"), GateInput::default());
+    fn a_failing_gate_shows_the_end_of_its_output() {
         let out: String = (1..=100).map(|i| format!("line {i}\n")).collect();
         let msg = gate_failure("Add X", "cargo fmt --check", Some(1), &out);
         assert!(
@@ -3065,33 +3084,25 @@ mod tests {
         assert_eq!(live_teammates(Some(&cfg), true), 2);
         assert_eq!(live_teammates(Some(&cfg), false), 0);
         assert_eq!(live_teammates(None, true), 0);
-        assert_eq!(guard_question(GuardAction::Stash, "lead", 0), None);
+        assert_eq!(guard_question(GuardAction::Stash, "lead", 0, false), None);
         assert_eq!(
-            guard_question(GuardAction::Reload, "lead", 3).unwrap(),
+            guard_question(GuardAction::Reload, "lead", 3, false).unwrap(),
             "Reload 'lead'? Its 3 teammates stop and do not come back."
         );
         assert_eq!(
-            guard_question(GuardAction::Kill, "lead", 1).unwrap(),
+            guard_question(GuardAction::Kill, "lead", 1, false).unwrap(),
             "Remove 'lead'? Its teammate stops and does not come back."
         );
-        assert_eq!(teammates_lost(0), None);
-    }
-
-    #[test]
-    fn claude_codes_settings_say_whether_the_flag_is_set() {
         assert_eq!(
-            settings_flag(r#"{"env":{"CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS":"0"}}"#).as_deref(),
-            Some("0")
+            guard_question(GuardAction::Stash, "lead", 2, true).unwrap(),
+            "Stash 'lead'? Its 2 teammates stop with it and resume when the team has work again."
         );
         assert_eq!(
-            settings_flag(r#"{"env":{"CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS":1}}"#).as_deref(),
-            Some("1")
+            guard_question(GuardAction::Kill, "lead", 2, true).unwrap(),
+            "Remove 'lead'? Its 2 teammates stop and do not come back.",
+            "a removed lead's team never resumes"
         );
-        assert_eq!(settings_flag(r#"{"env":{}}"#), None);
-        assert_eq!(settings_flag("broken"), None);
-        assert!(flag_meaning("1").contains("every session"));
-        assert!(flag_meaning("0").contains("no effect"));
-        assert!(truthy("TRUE") && !truthy("0") && !truthy(""));
+        assert_eq!(teammates_lost(0, true), None);
     }
 
     #[test]

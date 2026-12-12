@@ -5148,7 +5148,7 @@ body.layout-dock #wf-section { grid-column: 2; grid-row: 1 / -1; }
 body.layout-dock #keepers-section { grid-column: 3; grid-row: 1 / -1; }
 body.layout-dock #notes-section { grid-column: 4; grid-row: 1 / -1; }
 body.layout-dock #sidebar-footer { grid-column: 5; grid-row: 1 / -1; border-top: 0; min-height: 0; }
-/* Teams is a column of its own only while agent teams are on; Workflows keeps
+/* Teams is a column of its own only while teams are on; Workflows keeps
    the room its eight header buttons need, the footer gives some up. */
 body.layout-dock.layout-view-teams #sidebar {
   grid-template-columns: minmax(240px, 1.1fr) minmax(250px, 1.1fr) repeat(3, minmax(150px, 1fr)) minmax(160px, 0.6fr);

@@ -127,6 +127,6 @@ test("the item's own approvals wait while waves remain", () => {
   // Launches carry the pick to the backend, which validates it.
   assert.match(extractFunction(APP, "launchWfAgent"), /waves: opts\.waves \|\| null,/);
   // …after the team offer, which may save `meta.team` and hand back the fresh item.
-  assert.match(extractFunction(APP, "wfStartWaves"), /wfOfferTeam\(item, agent, picks\)/);
+  assert.match(extractFunction(APP, "wfStartWaves"), /wfOfferTeam\(item, picks\)/);
   assert.match(extractFunction(APP, "wfStartWaves"), /launchWfAgent\(it, "implement", root, null, \{ waves: picks, home, agent \}\)/);
 });

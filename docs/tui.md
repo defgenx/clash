@@ -68,11 +68,11 @@ Status icons and the `⊞` / 🌿 source prefixes are explained in
 | `A` | Cycle section filter (All/Active/Done/Fail/External; Fail is skipped under `:active`) |
 | `S` | Stash / unstash ALL sessions (with confirmation) |
 | `R` | Reload session: restart it on the newest agent binary, resuming its latest conversation (asks first when a turn may be in flight; also on the session detail view) |
-| `t` | The [agent team](teams.md) the session leads (also on the session detail view) |
+| `t` | The [team](teams.md) the session is in (also on the session detail view) |
 | `d` | Remove session (it stops and leaves clash; `s` stashes instead) |
 
-`R`, `s` and `d` on a lead with live teammates ask first: its teammates stop
-and do not come back.
+`R`, `s` and `d` on a lead with running members ask first: a reload or stash
+pauses them until the team has work again, a removal ends them.
 | `D` | Remove ALL sessions |
 
 Queued follow-ups behave as described in
@@ -99,15 +99,16 @@ is resized to fit above the bar.
 | `o` | Open in new pane / tab / window |
 | `w` | Spawn a session in a git worktree |
 | `e` | Open in IDE |
-| `t` | Its agent team |
+| `t` | Its team |
 | `d` | Remove |
 
 ## Team
 
-`t` on a session opens the [agent team](teams.md) it leads, read-only from
-Claude Code's files: the team and what it waits on you for, its teammates,
-the shared task list and the latest 30 messages, refreshed with the session
-list while open. A session that leads no team says so.
+`t` on a session opens the [team](teams.md) it leads or is a member of: the
+team and what it waits on you for, its members (agent, model, what each is
+doing), the task board and the latest 30 messages, refreshed with the session
+list while open. A Claude Code agent team clash did not start is read from
+Claude Code's files. A session in no team says so.
 
 | Key | Action |
 |-----|--------|

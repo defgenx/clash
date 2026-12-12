@@ -122,8 +122,8 @@ gives:
 - **Delegation** — `subagents` (also what an absent field or `team` means) or
   `solo`, optionally naming their model: `subagents (on <model>)`.
 <!-- clash:if claude -->
-- **Team** — optional; the round runs as a Claude Code agent team. See
-  "Running as a team lead".
+- **Team** — optional; the round runs as a clash team. See "Running as a
+  team lead".
 <!-- clash:end -->
 
 The round is a self-returning side trip: the human launches it, reads what you
@@ -383,37 +383,36 @@ How to delegate (the `delegate_task` tool):
   work was divided (or why it was not), and what verification dropped or
   changed.
 
-<!-- clash:if claude -->
 ## Running as a team lead — `Team:`
 
 A code review or verdict round the human launched with a review team names it
-in its kickoff (`Team: <id> — you are its lead; spawn these teammates…`). The
-round runs as a Claude Code agent team, and `Delegation:` does not apply:
+in its kickoff (`Team: <id> — you are its lead.`), followed by the team's
+brief: each teammate with its agent and model, and the
+`"${CLASH_BIN:-clash}" team` commands you lead them with. Every teammate is a
+clash session of its own, on whichever agent its role names. The round runs
+as that team, and `Delegation:` does not apply:
 
-- **Spawn exactly the teammates named**, with those names and agent types,
-  before the first pass — no others. They are this round's reviewers, in
-  place of the subagents "Lead and subagents" would launch; you never review
-  in their place.
-- **Each pass is one task per teammate** in the shared task list, naming the
-  change (the worktree and its base, or the PRs), the depth, the pass's angle
-  and the ledger's findings verbatim under "already found — do not report
-  these again". Wait for every teammate, then verify each finding yourself
-  against the code, as under *Verify*, before it reaches the ledger.
+- **The teammates are this round's reviewers**, in place of the subagents
+  "Lead and subagents" would launch; you never review in their place.
+- **Each pass is one task per teammate** (`team task add … --to <name>`) whose
+  `--detail` names the change (the worktree and its base, or the PRs), the
+  depth, the pass's angle and the ledger's findings verbatim under "already
+  found — do not report these again"; a teammate sees only what you send it.
+  End your turn while they work: their reports arrive as prompts starting
+  `[clash team <id> ·`, and `team board` shows the pass. Then verify each
+  finding yourself against the code, as under *Verify*, before it reaches the
+  ledger.
 - **You still own the round.** Teammates read and report; they never edit a
   file, run git that writes, post, or touch the item directory — say so in
   every task. The ledger, the report, annotations, posts and the status are
   yours.
-- **The role files are clash's.** `.claude/agents/<team>-*.md` were installed
-  for this round and are kept out of commits by `.git/info/exclude`.
-- **Shut the team down** before you hand the item back. Teammates do not
-  survive a relaunch: after one, finish the round yourself.
+- **A relaunch keeps the team**: read `team board` before the next pass.
 - **Report the split**: the teammates, the passes they took, and what
   verification dropped.
 
 `Team: none — … no longer exists; run this round solo.` means the preset was
 deleted: run the round on your own (`Delegation:` applies) and say so in the
 report.
-<!-- clash:end -->
 
 ## What "review" means here
 

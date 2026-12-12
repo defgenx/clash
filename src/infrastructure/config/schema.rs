@@ -762,16 +762,15 @@ pub const PROPS: &[Prop] = &[
         "Model the analyst runs on; empty uses the agent CLI's own default.",
     ),
     // ── [teams] ─────────────────────────────────────────────────────
-    // Claude Code agent teams (docs/teams.md). Off by default: experimental
-    // in Claude Code, and every teammate is a full session.
+    // clash teams (docs/teams.md). Off by default: every member is a full
+    // session.
     Prop::new(
         "teams.enabled",
         Kind::Bool,
         Val::Bool(false),
-        "Agent teams (experimental): every Claude Code session clash starts runs with \
-         CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS=1 and --teammate-mode in-process, and team presets \
-         and Start team appear. Workflow, keeper and Insights sessions never get it. See \
-         docs/teams.md.",
+        "Teams: a lead and one session per role, on Claude Code, OMP or Hermes, run by clash. \
+         On, team presets and Start team appear, and keepers and workflow rounds may run as a \
+         team; off, no team starts and running ones get no deliveries. See docs/teams.md.",
     ),
     // ── [workflows] ─────────────────────────────────────────────────
     Prop::new(
@@ -814,7 +813,7 @@ pub const PROPS: &[Prop] = &[
         "How workflow sessions split their work. `subagents` lets the lead fan \
          implementation, exploration and review passes out to parallel subagents — sized to \
          the round, so small work stays with the lead — and verify what they return; `solo` \
-         does everything in the one session. `team` means `subagents`; agent teams are a \
+         does everything in the one session. `team` means `subagents`; teams are a \
          separate choice, made per item.",
     ),
     Prop::new(

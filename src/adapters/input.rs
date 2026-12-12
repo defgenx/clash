@@ -178,7 +178,7 @@ fn handle_normal_mode(key: KeyEvent, state: &AppState) -> Action {
             Action::Noop
         }
         KeyCode::Char('t') => {
-            // On a session, `t` shows the agent team it leads.
+            // On a session, `t` shows the team it is in.
             if matches!(
                 state.current_view(),
                 ViewKind::Sessions | ViewKind::SessionDetail
@@ -508,7 +508,7 @@ fn handle_delete(state: &AppState) -> Action {
 /// Removing a lead ends its teammates; the question says so.
 fn drop_question(session: &crate::domain::entities::Session) -> String {
     let display = session.display_name();
-    teams::guard_question(teams::GuardAction::Kill, display, session.teammates)
+    teams::guard_question(teams::GuardAction::Kill, display, session.teammates, false)
         .unwrap_or_else(|| format!("Remove session '{}'?", display))
 }
 
@@ -575,7 +575,9 @@ fn handle_attach(state: &AppState) -> Action {
                             "Take over '{}' (PID {})? The outside claude is killed and its conversation resumes here.",
                             name, pid
                         );
-                        if let Some(lost) = teams::teammates_lost(session.teammates) {
+                        if let Some(lost) =
+                            teams::teammates_lost(session.teammates, session.team_resumes)
+                        {
                             message = format!("{message} {lost}");
                         }
                         Action::Ui(UiAction::ShowConfirm {
@@ -662,7 +664,12 @@ fn handle_s_key(state: &AppState) -> Action {
                     session_id: session.id.clone(),
                 });
                 let display = session.display_name();
-                match teams::guard_question(teams::GuardAction::Stash, display, session.teammates) {
+                match teams::guard_question(
+                    teams::GuardAction::Stash,
+                    display,
+                    session.teammates,
+                    session.team_resumes,
+                ) {
                     Some(message) if session.is_running => Action::Ui(UiAction::ShowConfirm {
                         message,
                         on_confirm: Box::new(stash),

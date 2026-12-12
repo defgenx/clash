@@ -681,7 +681,7 @@ function wfComposeReviewRound(item, { prUrls = null, target = null, refresh = []
     const depthGroup = model.depth ? buildGroup(model.depth, "wf-review-depth") : null;
     // A code review or verdict may run as a read-only team (docs/teams.md):
     // a deep round defaults to it, and the default follows the depth until
-    // the group is touched. Claude Code only, so it hides for other agents.
+    // the group is touched. Its members run on the agents the preset names.
     const teamModel =
       own === "diff" || own === "self-review"
         ? reviewTeamGroup({ presets: state.teamPresets || [], enabled: teamsOn() })
@@ -692,13 +692,9 @@ function wfComposeReviewRound(item, { prUrls = null, target = null, refresh = []
           "wf-review-team"
         )
       : null;
-    const isClaude = () => (agentGroup.value() || "claude") === "claude";
     if (teamGroup) {
       let touched = false;
       teamGroup.addEventListener("change", () => (touched = true));
-      const syncTeam = () => (teamGroup.hidden = !isClaude());
-      agentGroup.fs.addEventListener("change", syncTeam);
-      wfAgentSettings().then(syncTeam, () => {});
       if (depthGroup)
         depthGroup.addEventListener("change", () => {
           if (touched) return;
@@ -813,7 +809,7 @@ function wfComposeReviewRound(item, { prUrls = null, target = null, refresh = []
         interactive: interactiveParam(picked(interactionGroup, "ask")),
         autoApply: applyBox.checked,
         agent: agentGroup.value(),
-        team: teamGroup && !teamGroup.hidden && isClaude() ? picked(teamGroup, "") : "",
+        team: teamGroup ? picked(teamGroup, "") : "",
         // Empty = the item's own diff (no PR scope); URLs pin the round to
         // those PRs, however many. A verdict is always about PRs: the ticked
         // ones, else every open PR of the item.

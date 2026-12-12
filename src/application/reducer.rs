@@ -715,6 +715,7 @@ fn reduce_agent(state: &mut AppState, action: AgentAction) -> Vec<Effect> {
                 crate::application::teams::GuardAction::Reload,
                 &name,
                 s.teammates,
+                s.team_resumes,
             );
             if (s.status.is_mid_turn() || lost.is_some()) && !confirmed {
                 let message = match (s.status.is_mid_turn(), lost) {

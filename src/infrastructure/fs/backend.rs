@@ -688,6 +688,7 @@ impl FsBackend {
             started_by: None,
             team: None,
             teammates: 0,
+            team_resumes: false,
             background: Default::default(),
             repo_config: None,
             source: crate::domain::entities::SessionSource::default(),

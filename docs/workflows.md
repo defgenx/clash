@@ -136,7 +136,7 @@ title-prefixed default (`Auth refactor · implement`) to bare job names;
 disables); `meta.interactionDefault` (`interactive` | `autonomous`, absent =
 ask) pre-answers the skills' opening question for rounds launched without an
 explicit choice; `meta.team` (a [team preset](teams.md) id, absent = solo)
-runs the item's implement rounds as an agent team (*Lead and subagents* →
+runs the item's implement rounds as a clash team (*Lead and subagents* →
 *Implement rounds as a team*).
 
 ## Statuses
@@ -2414,71 +2414,79 @@ role).
 
 ### Implement rounds as a team
 
-An item with `meta.team` (set through `set_workflow_item_settings`'s `team`,
-which refuses a preset that does not exist) runs its **implement** rounds as
-a Claude Code agent team — only while `teams.enabled` is on and the item runs
-on Claude Code (the pure `workflow_round_is_team`); every other round, and
-every round otherwise, runs solo. Before the round's meta write clash
-installs the preset's roles into the item's worktree (`teams::prepare_round`,
-which always keeps those role files out of the round's commits — see
-[teams.md](teams.md) → *Installing roles*; a failure refuses the launch as
-`team <id>: …`), then launches the executor as
-the team's lead (`Agents::team_lead`): the teams env and flag, the Task
-tools, a gated preset's `--settings`, and the workflow lead model (`--model`)
-— never the subagent pin, which would override every role's model. The
-registry entry carries `team` beside `workflow: true`, so a relaunch
-re-applies the same.
+An item with `meta.team` (set through the `team` field of
+`set_workflow_item_settings`, which refuses a preset that does not exist)
+runs its **implement** rounds as a [clash team](teams.md) while
+`teams.enabled` is on, on any agent (the pure `workflow_round_is_team`).
+Every other round runs solo.
 
-The kickoff carries `Team: <id> — you are its lead; spawn these teammates,
-with exactly these names: "<role>" using the <id>-<role> agent type (owns:
-…), ….` (the pure `teams::kickoff_clause`, after the waves field). The
-`clash-workflow` skill's *Running as a team lead* section is the agent side:
-spawn exactly those teammates, split the work into tasks by `owns`, keep the
-item's files, git, PRs and `handoff.md` to the lead, verify each teammate's
-result, never commit `.claude/agents/<id>-*.md`, and shut the team down
-before handing back. Teammates do not survive a relaunch, so the lead
-finishes a relaunched round alone.
+How the round is launched:
 
-**clash offers a team where one pays.** Approving a plan (*Launch agent*) and
-starting waves pick the agent first and then, on Claude Code with teams on
-and no `meta.team`, ask *Implement this round as a team?* when the round
-covers two or more waves (the schedule already holds them to disjoint areas)
-or the item spans two or more repositories — offering every preset with a
-role that can edit, first one primary, and *One agent*. A team picked is
-saved as `meta.team`, so later implement rounds keep it; *One agent* is
-remembered for the rest of the app's run. Nothing is asked anywhere else (the
-pure `teamOffer` in `gui/dist/teams.js`).
+- The executor session is the team's lead. Its registry entry carries `team` beside `workflow: true`, and a run is recorded for it (`team_runs::begin`, in `spawn_item_session`) before it spawns.
+- The lead keeps the workflow's models (`Agents::with_workflow_models`, re-applied on every relaunch, the subagent pin included). The run records no lead model, so a role set to `inherit` runs on its agent's default.
+- The members are their own sessions on their roles' agents and models, started when the lead first gives them work, in the item's worktree.
+- No role file is written anywhere.
+
+The kickoff carries `Team: <id> — you are its lead.` followed by the team
+brief: each teammate with its agent, model and what it owns, and the
+`clash team` commands (the pure `teams::kickoff_clause`, after the waves
+field). The agent side is the *Running as a team lead* section of the
+`clash-workflow` skill. The lead:
+
+- hands each part out with `clash team task add … --to`, split by `owns`;
+- ends its turn and waits for the `[clash team <id> ·` reports, checking progress with `clash team board`;
+- verifies each result;
+- keeps the item's files, git, PRs and `handoff.md` to itself.
+
+A relaunch keeps the team: the run is keyed by the lead's session, so its
+members resume when they get work again.
+
+**clash offers a team where one pays.** Approving a plan (*Launch agent*)
+and starting waves pick the agent first. Then, with teams on and no
+`meta.team`, clash asks *Implement this round as a team?* in two cases:
+
+- the round covers two or more waves (the schedule already holds them to disjoint areas);
+- the item spans two or more repositories.
+
+It offers every preset with a role that can edit (the first one primary)
+and *One agent*. A team picked is saved as `meta.team`, so later implement
+rounds keep it. *One agent* is remembered for the rest of the app's run.
+Nothing is asked anywhere else (the pure `teamOffer` in
+`gui/dist/teams.js`).
 
 **A deleted preset never fails a launch.** When `meta.team` names a preset
 that no longer exists, the round runs solo and its kickoff says why
 (`Team: none — this item names the team preset <id>, which no longer exists;
-run this round solo.`, the pure `teams::missing_team_clause`); the item
+run this round solo.`, the pure `teams::missing_team_clause`). The item
 carries `teamMissing: true` (computed at list time), and its ⚙ Settings say
 so and offer *Run solo* (clears `meta.team`) or another preset.
-Full model: `docs/teams.md`.
 
 ### Code reviews as a team
 
 A code review or a verdict round may run as a **review team**, chosen per
-round: the composer's *Who reviews?* group (shown while `teams.enabled` is on
-and the round runs on Claude Code) lists *One reviewer* and every preset whose
-roles are all read-only — a reviewer never edits what it reviews, so a preset
-with a role that can edit is never offered, and `launch_review` refuses one
-by name (the pure `teams::review_team_problem`; `teams.reviewTeams` mirrors it
-in the composer). A deep round defaults to the review panel (else the first
-review team) and a standard one to one reviewer, until the group is touched.
-The pick rides the pass (`PassSpec.team` → `RunPass.team`, so a check run
-resumes it), is recorded as `meta.review.team` once the round really runs as
-one (the pure `review_round_is_team`: `diff`/`self-review`, Claude Code, teams
-on), and is launched exactly like an implement round's team — the roles
-installed where the reviewer works (`teams::prepare_round`, before the round's
-meta write), the reviewer as the lead (`Agents::team_lead`), and the same
-`Team:` field, or `Team: none — …` for a preset deleted since. The
-`clash-pr-review` skill's *Running as a team lead* section is the agent side:
-the teammates are the round's reviewers in place of its subagents, one task
-per teammate each pass, and the lead verifies every finding and owns the
-ledger, the report, every post and the status. Plan, drift and explain rounds
-run solo.
+round in the composer's *Who reviews?* group (shown while `teams.enabled`
+is on). The group lists *One reviewer* and every preset whose roles are all
+read-only. A reviewer never edits what it reviews, so a preset with a role
+that can edit is never offered, and `launch_review` refuses one by name (the
+pure `teams::review_team_problem`; `teams.reviewTeams` mirrors it in the
+composer). A deep round defaults to the review panel (else the first review
+team) and a standard one to one reviewer, until the group is touched.
+
+The pick rides the pass (`PassSpec.team` → `RunPass.team`), so a check run
+resumes it. It is recorded as `meta.review.team` once the round really runs
+as one (the pure `review_round_is_team`: `diff`/`self-review` with teams on).
+It is launched exactly like an implement round's team: the reviewer is the
+lead, and the kickoff carries the same `Team:` field, or `Team: none — …`
+for a preset deleted since.
+
+The agent side is the *Running as a team lead* section of the
+`clash-pr-review` skill:
+
+- the members are the round's reviewers, in place of its subagents;
+- each member gets one task each pass;
+- the lead verifies every finding and owns the ledger, the report, every post and the status.
+
+Plan, drift and explain rounds run solo.
 
 ### Sized review rounds
 

@@ -1272,7 +1272,7 @@ pub fn call_prompt(
 /// What a call says beyond the call itself.
 #[derive(Debug, Default)]
 pub struct CallContext<'a> {
-    /// The team presets the keeper may start; `None` while agent teams are off.
+    /// The team presets the keeper may start; `None` while teams are off.
     pub teams: Option<&'a [crate::application::keeper_bus::TeamChoice]>,
     /// `keeper_bus::in_progress_text`: the work it already handed off.
     pub in_progress: Option<String>,

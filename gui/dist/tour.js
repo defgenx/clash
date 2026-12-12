@@ -130,8 +130,8 @@
       target: "teams-section",
       title: "Teams",
       body:
-        "Claude Code agent teams, while you have them on: one lead session that starts teammates, " +
-        "hands them tasks and talks with them. Running teams show their teammates and anything " +
+        "Teams, while you have them on: a lead and one session per role, on Claude Code, OMP or " +
+        "Hermes, sharing a task board and messages. Running teams show their members and anything " +
         "waiting on you; click a preset to start one, ⊞ for templates and settings.",
     },
     {

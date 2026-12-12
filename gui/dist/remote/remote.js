@@ -2498,7 +2498,7 @@
         root.append(session);
         return;
       }
-      // Agent teams are on over there: a session alone, or a lead with its team.
+      // Teams are on over there: a session alone, or a lead with its team.
       const team = el("div", "r-form hidden");
       const seg = el("div", "r-seg r-new-seg");
       const kinds = [["session", "A session"], ["team", "A team"]].map(([k, label]) => {

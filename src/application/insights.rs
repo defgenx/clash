@@ -354,10 +354,11 @@ fn user_text(l: &Line) -> Option<String> {
 
 /// How a message another agent relayed into a session starts: Claude Code's
 /// relay prefix, or a bare team or subagent message.
-const AGENT_MARKS: [&str; 3] = [
+const AGENT_MARKS: [&str; 4] = [
     "Another Claude session sent a message",
     "<teammate-message",
     "<agent-message",
+    crate::application::team_run::MESSAGE_MARK,
 ];
 
 /// Who relayed `text`, when another agent did: the `teammate_id` of the
@@ -463,14 +464,16 @@ fn read_user(l: &Line, text: &str, at: i64, out: &mut Extract) {
 pub const KICKOFF_MARK: &str = "[clash insights run]";
 
 /// Lines that start a prompt one of clash's generators wrote.
-const LINE_MARKS: [(&str, &str); 6] = [
+const LINE_MARKS: [(&str, &str); 7] = [
     ("[clash keeper call · ", "keeper"),
     ("[reply from keeper ", "keeper"),
     ("[from keeper ", "keeper"),
     ("[started by keeper ", "keeper"),
     (KICKOFF_MARK, "insights"),
-    // `teams::spawn_line`, which ends every team lead's first prompt.
-    ("Spawn these teammates, with exactly these names:", "team"),
+    // `teams::lead_brief` and `teams::member_prompt`, in every team member's
+    // first prompt.
+    (crate::application::teams::LEAD_MARK, "team"),
+    (crate::application::teams::MEMBER_MARK, "team"),
 ];
 
 /// Which of clash's generators wrote `text`, if one did: workflow kickoffs,
@@ -3280,6 +3283,7 @@ mod tests {
             kickoff_prompt(AgentKind::Claude, "20261204-0930"),
             kickoff_prompt(AgentKind::Hermes, "20261204-0930"),
             teams::lead_prompt(&crew, "build the login page"),
+            teams::member_prompt(&crew, &crew.roles[0]),
             keeper_bus::team_start_prompt("CI", &teams::lead_prompt(&crew, "fix it"), false),
             keeper_bus::team_start_prompt("CI", &teams::lead_prompt(&crew, "fix it"), true),
         ];

@@ -71,6 +71,11 @@ pub fn gather_sync_input<'a>(
         } else {
             Vec::new()
         },
+        team_runs: if teams_enabled {
+            crate::infrastructure::team_runs::list(&crate::infrastructure::team_runs::root())
+        } else {
+            Vec::new()
+        },
         registry,
         now: SystemTime::now(),
     }

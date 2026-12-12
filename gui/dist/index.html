@@ -90,7 +90,7 @@
       <div class="section-resizer hidden" id="teams-resizer" title="Drag to resize"></div>
       <div id="teams-section" class="layout-off">
         <div class="section-label collapsible" id="teams-toggle">TEAMS <span id="teams-caret">▸</span><span id="teams-badge" class="wf-badge hidden"></span>
-          <button id="teams-overview-btn" class="icon-btn mini" title="All teams — presets, templates and the agent teams switch">⊞</button>
+          <button id="teams-overview-btn" class="icon-btn mini" title="All teams — presets, templates and the teams switch">⊞</button>
           <button id="new-team-btn" class="icon-btn mini" title="New team…">+</button>
         </div>
         <div id="teams-list" class="hidden"></div>
@@ -534,14 +534,6 @@
             <div class="settings-set">
               <p class="settings-note">The models workflow sessions run on here are set with the other workflow settings: <a class="settings-link" data-open="workflows" href="#">Automation › Workflows</a>.</p>
             </div>
-            <div class="settings-set">
-              <div class="settings-group">Experimental</div>
-              <div class="settings-card">
-                <label class="setting-check" data-key="teams.enabled"><span class="setting-label">Agent teams (experimental)</span><span class="setting-hint">Claude Code sessions clash starts can form a team of teammates. Each teammate is a full session, so a team costs several times one session.</span><input id="set-teams-enabled" type="checkbox" /></label>
-                <div id="set-teams-detected" class="setting-callout warn hidden" role="note"></div>
-              </div>
-              <p class="settings-note">Team presets and their roles: <a class="settings-link" data-open="teams" href="#">Automation › Teams</a>.</p>
-            </div>
           </section>
           <section class="settings-tab" data-tab="omp" data-label="OMP" data-group="Agents" data-agent="omp" data-about="The omp program.">
             <div class="settings-set">
@@ -602,7 +594,7 @@
                     <option value="full">Every part</option>
                   </select>
                 </label>
-                <label class="setting-row inline" data-key="workflows.delegation"><span class="setting-label">Subagents</span><span class="setting-hint">Whether the lead may hand steps to subagents running in parallel. Agent teams are a separate choice, made per item.</span>
+                <label class="setting-row inline" data-key="workflows.delegation"><span class="setting-label">Subagents</span><span class="setting-hint">Whether the lead may hand steps to subagents running in parallel. Teams are a separate choice, made per item.</span>
                   <select id="set-wf-delegation">
                     <option value="subagents">Let the agent delegate to subagents</option>
                     <option value="solo">One agent, no subagents</option>
@@ -711,13 +703,11 @@
               </div>
             </div>
           </section>
-          <section class="settings-tab" data-tab="teams" data-label="Teams" data-group="Automation" data-switch="set-teams-enabled" data-icon="users" data-about="Claude Code agent teams: presets of roles, installed for Claude Code and started from clash.">
+          <section class="settings-tab" data-tab="teams" data-label="Teams" data-group="Automation" data-switch="set-teams-enabled" data-icon="users" data-about="A lead and a session per role, on Claude Code, OMP or Hermes, sharing a task list and messages clash keeps.">
             <div class="settings-set">
-              <div class="settings-group">Agent teams</div>
+              <div class="settings-group">Teams</div>
               <div class="settings-card">
-                <div class="setting-row inline"><span class="setting-label">Agent teams</span><span class="setting-hint" id="set-teams-state">Off. Turn them on in Claude Code settings.</span>
-                  <span class="setting-actions"><button id="set-teams-goto" class="act-btn" type="button">Claude Code settings</button></span>
-                </div>
+                <label class="setting-check" data-key="teams.enabled"><span class="setting-label">Use teams</span><span class="setting-hint">A team is a lead and one session per role, each on the agent its role names. Every member is a full session, so a team costs several times one session.</span><input id="set-teams-enabled" type="checkbox" /></label>
               </div>
             </div>
             <div class="settings-set">

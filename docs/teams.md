@@ -1,18 +1,18 @@
-# Teams — Claude Code agent teams, defined, started and watched from clash
+# Teams — a lead and one session per role, on any agent, run by clash
 
-A Claude Code **agent team** is one session (the *lead*) that spawns other
-full Claude Code instances (*teammates*), hands them tasks from a shared task
-list and exchanges messages with them. Claude Code forms the team at runtime;
-what you can write ahead of time is the **roles** — subagent definitions in
-`.claude/agents/*.md` — and the prompt that starts the team. clash manages
-exactly that, starts the lead with teams switched on for that session only,
-and shows the running team. It never writes Claude Code's team, task or inbox
-files.
+A clash **team** is one session (the *lead*) plus one session per **role**
+(the *members*). Each member is an ordinary clash session on its own agent
+CLI: Claude Code, OMP or Hermes, mixed freely within one team. The task
+board and the messages between members belong to clash. Members read and
+write them with `clash team …` from their shell, and clash delivers what is
+due to each member at its prompt. No agent's own team feature is used, so
+every agent supported by clash can take part. The differences between
+agents are behind one interface, `TeamHarness`, covered in
+*Agents, models and tools*.
 
-Claude Code only. Agent teams are experimental in Claude Code
-(`CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS`); every teammate is a full session, so
-a team costs several times a single session — keep teams small (3–5) and give
-each teammate its own files.
+Every member is a full session, so a team costs several times a single
+session. Keep teams small (3–5 roles) and give each role its own files.
+Teams are off by default (`teams.enabled`, *Settings*).
 
 ## Team presets
 
@@ -20,264 +20,302 @@ A preset is clash's: `<clash data>/teams/<id>/team.json`.
 
 | Field | Meaning |
 |---|---|
-| `id` | `[a-z0-9-]{1,40}`; role files are named `<id>-<role>` |
+| `id` | `[a-z0-9-]{1,40}` |
 | `name`, `about` | shown in clash |
-| `scope` | `project` (`<project>/.claude/agents/`) or `user` (`~/.claude/agents/`, every project) |
-| `project` | the repository, for `project` scope; the default working directory of a start |
-| `roles[]` | `{ name, description, model, effort, tools, disallowedTools, color, owns, instructions }` — `owns` is the files the role may edit (prose or globs), `instructions` the markdown body |
-| `prompts[]` | `{ id, label, text }` — what the lead is asked; clash appends the spawn line naming every role |
-| `gate` | optional: `{ role → command }` run (`sh -c`, in the teammate's working directory) when that teammate completes a task; a failing command keeps the task open and sends the tail of its output back |
-| `localOnly` | project scope: list the role files in the repository's `info/exclude` so they never land in a commit (*Installing roles*) |
+| `agent`, `model` | the lead's agent (`claude` \| `omp` \| `hermes`; empty = Claude Code) and model (empty = that agent's default) |
+| `scope` | where exported role files go (*Exporting roles to Claude Code*): `project` or `user` |
+| `project` | the repository; the default working directory of a start |
+| `roles[]` | `{ name, description, agent, model, effort, tools, disallowedTools, color, owns, instructions }`. `agent` empty = the lead's. `owns` lists the files the role may edit (prose or globs). `instructions` is the markdown body of its brief. |
+| `prompts[]` | `{ id, label, text }`: what the lead is asked. clash adds the team brief after it. |
+| `gate` | optional: `{ role → command }`, run when that role marks a task done (*The gate*) |
+| `localOnly` | project scope: exported role files are kept out of commits |
 
-A preset is validated on save (ids, a model alias or id, `effort` one of
-`low|medium|high|xhigh|max`, `color` one of Claude Code's eight, at most 10
-roles and 20 prompts); a failed save names every field at fault.
+A preset is validated when it is saved:
 
-Templates: **Feature crew** (implementers by area + a reviewer), **Debug
-squad** (investigators testing competing hypotheses), **Review panel**
-(correctness, security and performance, tests: its lead runs the
-`clash-pr-review` skill with them as its reviewers, picks the depth —
-deep at 300 changed lines or 10 files, a `!` title, a risky area, or when it
-cannot tell — passes until one finds nothing new, and posts the review itself
-with its verdict, APPROVE or REQUEST CHANGES). Templates are `user` scope,
-so one preset serves every repository — a workflow round in any of them — and
-their `owns` are words, not paths: in a round, the lead turns them into paths
-from the plan, and assigns the files itself for an editing role that names
-none (the kickoff says `owns: none named — assign its files from the plan`).
-**Adopt** turns role files that already exist
-in a project's `.claude/agents/` into a draft preset — the id from the files'
-common name prefix, `owns` from a `## Your files` list in the body — and
-notes what it changed: a file without a `name` and `description` skipped,
-fields a teammate ignores dropped, a file that installing will rename. The
-original files are not clash's writes, so the first install of an adopted
-preset reads them as edited and asks before replacing them.
+- ids are checked;
+- a role's `agent` must be one of the three;
+- the model must suit the agent that runs it (Claude Code: an alias or an id; `inherit` on any role);
+- `effort` is one of `low|medium|high|xhigh|max`;
+- `color` is one of eight;
+- a role may not be named `team-lead`;
+- a preset has at most 10 roles and 20 prompts.
 
-## Installing roles
+A failed save names every field at fault.
 
-Each role renders to `<scope dir>/.claude/agents/<id>-<role>.md`:
-frontmatter `name: <id>-<role>`, `description` (always ending "Use only when
-the <team> team's spawn prompt names this agent type", so no session picks it
-for ad-hoc delegation), `model`, `effort`, `tools`, `disallowedTools`,
-`color`; the body is the role's instructions plus its `owns` list under
-`## Your files`.
+Templates:
 
-Only these fields are written because only they reach a teammate: a teammate
-ignores `skills` and has no per-role permission mode.
+- **Feature crew**: implementers by area plus a reviewer.
+- **Debug squad**: investigators who test competing hypotheses.
+- **Review panel**: correctness, security and performance, and tests. Its lead runs the `clash-pr-review` skill with them as its reviewers and picks the depth: deep at 300 changed lines or 10 files, a `!` title, a risky area, or when it cannot tell. It runs passes until one finds nothing new, then posts the review itself with its verdict, APPROVE or REQUEST CHANGES.
 
-A manifest (`teams/<id>/installed.json`: path → hash of what clash wrote)
-decides updates: a file still equal to clash's last write is replaced; a file
-edited since asks (keep / overwrite); a removed role's file is deleted only if
-unedited. Uninstall follows the same rule. A project-scope preset is also
-installed into every working directory it starts in (a worktree has its own
-`.claude/agents/`), keeping edits; the manifest records each directory, and
-later installs and uninstalls follow the ones whose project still exists.
-The install state shown is `not-installed`, `installed`, `outdated` (clash
-would write something else) or `edited`.
+Templates are `user` scope and their `owns` are words, not paths. In a
+workflow round, the lead turns them into paths from the plan. For an
+editing role that names no files, the lead assigns them (its brief says
+`owns: none named — assign its files from the plan`).
 
-**Keeping role files out of commits.** A directory's role files are excluded
-when the preset is `localOnly`, or when the directory is a workflow round's
-(`prepare_round`, recorded as `local` in the manifest so later installs keep
-it excluded while clash's files are there; the preset's own project still
-follows `localOnly`). clash asks git where the exclude file is
-(`git rev-parse --show-prefix --git-path info/exclude`) and writes one block
-per preset — `# clash team <id>` … `# end clash team <id>` — of patterns
-anchored at the repository's top level (`/apps/web/.claude/agents/<id>-<role>.md`
-for a project in a subfolder). A repository's worktrees share that file, so
-the block is the union of every excluded directory's patterns, and it also
-hides an untracked role file at the same path in the repository's other
-checkouts. Rewriting a block removes only lines clash writes (anchored
-`.claude/agents/<id>-*.md` patterns); anything else found inside it is
-kept.
+**Adopt** turns Claude Code subagent files that already exist in a
+project's `.claude/agents/` into a draft preset:
+
+- the id comes from the files' common name prefix;
+- `owns` comes from a `## Your files` list in the body;
+- the draft notes what it changed: a file without a `name` and `description` is skipped, fields a role ignores are dropped, and a file that exporting will rename is named.
+
+## How a team runs
+
+A run is `<clash data>/team-runs/<lead session id>/run.json` (pure model
+`application::team_run`, store and driver `infrastructure::team_runs`). It
+holds:
+
+- the members, as they were when the run started: a later edit of the preset changes the next run, never this one;
+- the task board: `{ id, subject, detail, owner, status, blockedBy, result }`, at most 200 tasks;
+- the messages: the last 400 delivered ones are kept, and undelivered ones are kept until delivered.
+
+Every edit is made under the run's lock.
+
+**Starting.** A start creates the run, then launches only the lead: a fresh
+session on the preset's agent with its model, named "<preset name> team" and
+registered `team: <id>`. The lead's first input is the prompt followed by
+the **team brief** (`teams::lead_brief`). The brief lists each teammate
+with its agent, model, description and files, then gives the commands:
+
+```
+"${CLASH_BIN:-clash}" team task add "<subject>" --to <name> --detail "<what, where and why>" [--after <id>,…]
+"${CLASH_BIN:-clash}" team send <name|all|you> "<text>"
+"${CLASH_BIN:-clash}" team board
+"${CLASH_BIN:-clash}" team task done <id> --result "<text>"
+```
+
+The brief also says that reports arrive as prompts starting with
+`[clash team <id> ·`, and asks the lead to hand the work out, keep members'
+files apart and wait for their reports.
+
+**Members start lazily.** A role has no session until its first message is
+due: a task given to it with nothing blocking it, or a message to it or to
+`all`. clash then starts it, named "<preset name> team · <role>" and
+registered `started_by: team:<lead id>`. Its first prompt is its brief
+(`teams::member_prompt`: who it is, what it owns, its instructions, the
+commands, and "never commit, push or change git history unless your task
+says so"), followed by the messages that started it. A role that is never
+given work never costs anything.
+
+**Delivery.** After each session refresh, and after the follow-up queue and
+the keepers have made their deliveries, the driver hands each member its
+undelivered messages as one prompt. Each message is headed
+`[clash team <id> · a task|a message|a finished task|a note from <sender>]`.
+Delivery follows the prompt queue's rules: only while the member is surely
+idle at its prompt (`prompt_queue::is_ready`), never while it is
+`Prompting`, never ahead of a follow-up you queued, and always as a
+bracketed paste plus one CR. A run is driven by the clash whose daemon holds
+the lead. Members start there, and no other clash can type into them, so no
+lock between instances is needed.
+
+**What clash says on its own.**
+
+- When a task's owner and blockers allow it, the owner gets "Task #N is yours" with how to start and finish it.
+- When a member finishes a task, the lead gets "<role> finished task #N" with its result, and every task that was waiting on it goes to its owner.
+- When a member ends a turn with a task still in progress, the lead gets a note ("… stopped with #N still in progress — ask it where it stands").
+
+**Who may do what.** Any member may add a task, assign one or message
+anyone. A task with an owner may be started or finished only by its owner
+or the lead, and a task with no owner becomes the property of whoever
+starts or finishes it. `send you` reaches you. You read those messages in
+the team tab, and the latest unanswered ones are the team's *needs you*.
+You message members from the team tab (*Message…*, *Answer…*).
+
+**Identity.** `clash team` finds the run and the member name from
+`CLASH_SESSION_ID`, which clash gives every agent session it starts. A
+shell outside a team is refused ("This session is in no clash team").
+
+**Relaunching.** A member's launch flags (model, effort, tool limits and a
+keeper's autonomy) are re-applied on every relaunch (`team_runs::relaunch_args`
+from `Agents::relaunch_with`), because a resume keeps none of them. A member
+whose session is gone is resumed when its next message is due, at most once
+every 30 s. A relaunched lead keeps its team: the run is keyed by the lead's
+session id.
+
+**Stopping.** When the lead stops (a stash, a reload, a quit), clash stops
+the members it runs and marks the run `stopped`. A stopped run comes back
+with its lead: the next time the lead runs, the run is driven again and a
+member resumes when it has work. A run whose lead stopped and that has seen
+no activity for 30 days is removed (checked at most once an hour).
+
+## Agents, models and tools
+
+`application::team_harness` holds one `TeamHarness` implementation per
+agent: its label, which models it accepts, and how a role's effort and
+tool limits become its flags (`member_args`). A new agent is one
+implementation and an entry in `teams::AGENTS`.
+
+| | Claude Code | OMP | Hermes |
+|---|---|---|---|
+| model | `--model` | `--model` | `--model` (`provider:model` adds `--provider`) |
+| effort | `--effort` | `--thinking=` | `--reasoning` |
+| `tools` | `--tools`, enforced | `--tools=`, enforced | stated in the brief |
+| `disallowedTools` | `--disallowedTools`, enforced | stated in the brief | stated in the brief |
+
+A limit the agent cannot enforce is written into the member's brief ("Use
+only these tools: …", "Never use: …"). The editor says which of the role's
+limits are only asked for.
+
+A role's model `inherit` means *same as the lead*. It resolves to the lead's
+model when the role runs on the lead's agent, and to the role's agent's own
+default otherwise (`team_run::set_lead_model`), so no member is launched
+with `--model inherit`.
+
+Before a start, every agent the preset names must be installed; otherwise
+the start is refused with the missing binary ("the reviewer role runs on
+OMP, which was not found").
+
+## The gate
+
+A preset's `gate` maps a role to a command. `clash team task done <id>` runs
+the command of the task owner's role before it accepts the task:
+
+- it runs `sh -c`, in the run's working directory, with no stdin;
+- it is bounded by `GATE_TIMEOUT_SECS` (15 minutes);
+- it runs outside the run's lock.
+
+On failure the task stays open, and the command exits 2 with
+`Task "<subject>" stays open: \`<command>\` exited N.` and the last 60 lines
+of output. The member's brief says a failure is its to fix before it tries
+again.
 
 ## Starting a team
 
-**Start team** (preset, prompt, working directory — the preset's project by
-default; offered only while `teams.enabled` is on) installs the roles into
-that directory, then launches a fresh Claude Code session named
-"<preset name> team" through `Agents`
-with, like every Claude Code session clash starts while teams are on,
-`CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS=1` in its environment and
-`--teammate-mode in-process` — teammates live inside the lead's terminal
-(↑/↓ pick a teammate, Enter opens it, Esc interrupts, `x` stops it, Ctrl+T
-shows the tasks). On top of that, for the lead only:
+A team is started in four ways:
 
-- `CLAUDE_CODE_ENABLE_TODO_TOOLS=1` in its environment — the shared task list
-  needs the Task tools;
-- when the preset has a gate, one `--settings` file clash composes
-  (`teams/<id>/settings.json`, rebuilt at every launch) from its own hooks
-  registration plus the `TaskCompleted` gate — one file, because a second
-  `--settings` would make the daemon skip clash's hooks and the session would
-  lose its status;
-- the prompt, followed by `Spawn these teammates, with exactly these names:`
-  and one line per role (`- "core" using the <id>-core agent type`).
+- **Start team…** in the GUI: a preset, a prompt that can be edited before it is sent, and a folder (the preset's project by default). Offered only while teams are on.
+- `clash team start <id>` from a terminal: it starts the lead in the running clash's daemon and attaches to it. Without a running clash it refuses and points to `clash team request`.
+- A keeper start request, or a workflow round (*With the rest of clash*).
+- From the phone, with `remote.actions` (`/api/teams/{id}/start`).
 
-The gate runs as `clash team gate <id>`, a `TaskCompleted` hook reading the
-hook's JSON on stdin: it finds the teammate's command, runs it, and exits 2
-with the failure so Claude Code keeps the task open.
+A session may ask for one with `clash team request <id> <text…>`. That files
+a start proposal, which the desktop's start dialog answers.
 
-The registry entry carries `team: <id>`, and every relaunch re-applies the
-env, the flag, the Task tools and a rebuilt gate (the `workflow: true`
-precedent); a preset since removed relaunches without its gate. A lead never
-gets `CLAUDE_CODE_SUBAGENT_MODEL_FORCE` — it would override every role's
-model — so teams are never started through the workflow model pinning.
-Teams are never switched on for workflow, keeper or Insights sessions, nor
-for a session a keeper starts without naming a team (with teams on, every
-named subagent becomes a teammate).
-
-`clash team start` and `clash insights run` spawn their agent the way the
-daemon does (`daemon::session::agent_command`): the parent's
-`CLASH_KEEPER_ID` and `CLASH_SESSION_ID` are replaced by the new session's
-own, the agent-teams variable is dropped unless the launch sets it (a lead
-does; the analyst never), and the status hooks' `--settings` is added when
-that file exists.
+Members share the run's working directory. A workflow round's members
+therefore work in the item's worktree.
 
 ## Watching a team
 
-Read-only, from Claude Code's own files:
-
-- `~/.claude/teams/<team>/config.json` (read by the session refresh only
-  while `teams.enabled` is on or a registered session is a lead) — the team
-  whose `leadSessionId` is
-  the lead's conversation id (or one of its lineage ids: a resume re-keys the
-  team); `members[]` (`name`, `agentType`, `model`, `color`, `isActive`,
-  `joinedAt`, …). The folder is deleted when the lead exits cleanly; a folder
-  left behind means the lead died.
-- `inboxes/<agent>.json` — messages `{ from, text, timestamp, read, summary }`;
-  protocol messages (JSON in `text`: idle, task assigned/completed, shutdown,
-  plan approval) are shown as events, not text.
-- `~/.claude/tasks/<team>/<id>.json` — `{ id, subject, owner, status,
-  blocks, blockedBy }`.
-- Each teammate's own transcript,
-  `~/.claude/projects/<project>/<leadSessionId>/subagents/agent-*.jsonl`,
-  found by its `.meta.json` (`teamName`, `name`). Claude Code no longer
-  writes `isActive`, so when a member has none, its state comes from there:
-  the transcript's last run (`application::activity::parse_agent_runs` →
-  `teams::mate_activity`) is *working* while its turn is open and the lead
-  runs, else idle, and `doing` says its current step (a command by the
-  description the agent gave it) or its last answer. The same transcript
-  gives the member its `task` (the `.meta.json` `description` the lead
-  spawned it with), `steps` (its tool calls over every run read) and `run`
-  (its latest run, the last 12 steps, the prompt without its
-  `<teammate-message>` wrapper).
-- The messages an **in-process** team sends each other: such a team writes
-  no inbox files, and Claude Code hands every message to its receiver as a
-  `<teammate-message teammate_id=… color=… summary=…>` block in the
-  receiver's transcript — the teammates' own and the lead's
-  (`projects/<project>/<leadSessionId>.jsonl`). `teams::heard_messages`
-  reads them from each transcript's last 2 MB (cached until the file
-  changes); protocol bodies become events like an inbox's (an idle with no
-  summary says its `result`). A message both an inbox and a transcript hold
-  is listed once.
-
-A team is matched to a session through `leadSessionId` against the
-session's whole lineage. Members a resume ended are marked `terminated` by
-Claude Code: they are left out of the teammates and counted as *gone*
-("2 teammates from an earlier run are gone; ask the lead to spawn new
-ones" — the lead may otherwise message them). Every session row carries
-`team` (its preset) and `teammates` (the live ones of a running lead, else
-0).
-
 The GUI lists running teams and presets in the sidebar's **TEAMS** section
-(a sidebar view, present only while teams are on — `docs/gui.md` → *Teams*),
-shows a **Team** card in the lead's Inspector and a team tab — one sentence
-saying where the team stands (`teamHeadline`), each teammate with what it is
-on (`teammateNow`: its task in progress, its next one and what blocks it,
-what it finished, or that it waits for you — `needsYou[].from` names who
-asks) and, a click away, its card (`teammateCard`: what it was last asked,
-its latest steps with the current one marked, its answer), the
-tasks (left out for a team that keeps no task list and whose teammates
-carry their assignments) and the message timeline, and **Stop team…** (a stash, through the
-guard) — polled every 2 s while visible (every 15 s for
-the other running leads, which feeds the section and the inbox); a lead's
-session row carries a teammate count. In the TUI, `t` on a session
-(Sessions or its detail) opens the **Team** view — teammates, tasks and the
-latest 30 messages, refreshed with the session list while open; `a` there
-attaches to the lead.
+(a sidebar view, present only while teams are on; `docs/gui.md` → *Teams*).
+The lead's Inspector has a **Team** card, and each running team has a tab:
+
+- a headline (`teamHeadline`);
+- each member with its agent and model and what it is on (`teammateNow`): *not started* until its first message, *working*, *at its prompt*, *waiting for your approval* (a warning), its task in progress, or "wrote to you: …";
+- an *Open <role>'s session* button per started member;
+- the task board and the message timeline;
+- **Message…** (to one member or all) and **Answer…** on a question;
+- **Stop team…** (a stash, through the guard).
+
+The tab is polled every 2 s while visible, and every 15 s for the other
+running leads, which feeds the section and the inbox. It is also refreshed
+when the driver changes a run (the `teams-changed` event). A lead's session
+row carries the count of its running members. A member's session is listed
+in its lead's workspace.
+
+In the TUI, `t` on a session (Sessions or its detail), whether lead or
+member, opens the **Team** view: members, tasks and the latest 30 messages,
+refreshed with the session list while open. `a` there attaches to the lead.
 
 ## Guards
 
-Teammates do not survive their lead: kill, stash, reload, quit, update and
-resume all end them, and a resumed lead does not get them back. Before a
-reload, stash, kill or take-over of a lead with live teammates, clash asks
-("Its 3 teammates stop and do not come back.") — the TUI on `R`, `s` and
-`d`, the GUI through `team_guard`; after a resume the team view says the
-earlier teammates are gone. The GUI asks the same before the bulk and
-workflow stops — *Stash all*, a workflow item's *Stop agent* and *Stop and
-move to…* — naming each lead's teammates; nothing stops until you confirm.
+A team's members are tied to its lead:
+
+- A **stash or reload** of the lead pauses them. clash asks first: "Its 3 teammates stop with it and resume when the team has work again."
+- A **kill or take-over** of the lead ends them, and a removed lead's members never resume. clash asks: "… stop and do not come back."
+
+The TUI asks on `R`, `s` and `d`, and the GUI through `team_guard`. The GUI
+also asks before the bulk and workflow stops (*Stash all*, closing a
+workspace, killing several sessions, a workflow item's *Stop agent* and
+*Stop and move to…*), naming each lead's members. Nothing stops until you
+confirm.
 
 ## With the rest of clash
 
-- **Inbox** — a lead waiting on you (a teammate's plan to approve, a
-  shutdown to confirm, the whole team idle with tasks open — `needsYou` of
-  the live view) is an attention row, like any session that needs you.
-- **Keepers** — a keeper allowed to start sessions may start a *team* while
-  `teams.enabled` is on: a `start/*.json` request names a preset
-  (`"team": "<id>"`); its optional `prompt` replaces the preset's first
-  prompt, and a team start runs no `skill`. It takes one of the keeper's
-  `parallelStarts` slots like any start, is registered `started_by: keeper:<id>`, and the lead's
-  prompt opens with `[started by keeper <name>]`. The keeper's autonomy maps
-  to the lead's permission flag; its model does not apply. Whether a keeper
-  may name a team is its `startTeam` (the editor's *start them as* pick)
-  alone: empty is one session per job — no preset offered, and a team
-  request it writes anyway starts its prompt as one plain session — a preset
-  id makes that team its default for every job it starts, and `auto` lets
-  the keeper choose per job, alone or as a team, and say why in its report
-  (`auto` is reserved, never a preset id). A charter or call that mentions a
-  team does not override it (`docs/keepers.md` → *Sessions and keepers*).
-- **Workflows** — an implement round may run *as a team* on an item that
-  opts in (`meta.team: <preset id>`, ⚙ Settings), while `teams.enabled` is
-  on and the item runs on Claude Code; otherwise the round runs solo. The
-  executor is the lead: its kickoff carries a `Team:` field naming each
-  teammate, its agent type and what it owns, and the `clash-workflow` skill
-  splits the work by `owns`, keeps the item files, git and the hand-off
-  itself, and shuts the team down before handing back. The roles share the
-  item's worktree, and their role files never go into the round's commits.
-  The lead keeps the workflow lead model (`--model`) and never the subagent
-  pin. A preset deleted since runs the round solo — the kickoff says so, the
-  item carries `teamMissing`, and its ⚙ Settings offer *Run solo* or another
-  preset ([workflows.md](workflows.md) → *Implement rounds as a team*). Two
-  honest limits: a relaunched round continues without its teammates, and the
-  round costs several times a solo one. clash *offers* a team when a plan is
-  approved or waves are started and one pays — two or more waves in the round,
-  or an item spanning two or more repositories (*clash offers a team where one
-  pays* there). A **code review or verdict** may run
-  as a review team too, picked per round in its composer (*Who reviews?*):
-  only presets whose roles are all read-only are offered, and a deep round
-  defaults to the review panel ([workflows.md](workflows.md) → *Code reviews
-  as a team*). Plan, drift and explain rounds never run as teams.
+- **Inbox.** A team waiting on you is an attention row, like any session that needs you. This covers a member's question to you (`needsYou`, kind `question`) and a member waiting for an approval.
+- **Keepers.** A keeper allowed to start sessions may start a team while teams are on:
+  - A `start/*.json` request names a preset (`"team": "<id>"`). Its optional `prompt` replaces the preset's first prompt, and a team start runs no `skill`.
+  - The team takes one of the keeper's `parallelStarts` slots, is registered `started_by: keeper:<id>`, and the lead's prompt opens with `[started by keeper <name>]`.
+  - The lead runs on the preset's agent, whatever the keeper's own.
+  - Every member gets the keeper's capped autonomy as its agent's flags (`keeper_bus::team_start_flags`), and its review allow rules on Claude Code when the keeper has `mayReview`.
+  - Whether a keeper may name a team at all is decided only by its `startTeam` (`docs/keepers.md` → *Sessions and keepers*).
+- **Workflows.**
+  - An implement round runs as a team on an item that opts in (`meta.team: <preset id>`, ⚙ Settings) while teams are on, on any agent.
+  - The round's agent is the lead. It keeps the workflow's lead model and its subagent pin (the run records an empty lead model, so `inherit` roles take their agent's default).
+  - Its kickoff carries a `Team:` field holding the team brief. The `clash-workflow` skill hands the work out with `clash team task add`, waits for the `[clash team` reports, and keeps the item files, git and the hand-off itself.
+  - A preset deleted since runs the round solo: the kickoff says `Team: none — …`, and the item carries `teamMissing` ([workflows.md](workflows.md) → *Implement rounds as a team*).
+  - A **code review or verdict** may run as a review team, picked per round in its composer (*Who reviews?*). Only presets whose roles are all read-only are offered ([workflows.md](workflows.md) → *Code reviews as a team*).
+  - Plan, drift and explain rounds never run as teams.
+
+## Exporting roles to Claude Code
+
+A team never needs role files. A preset's roles may still be exported as
+Claude Code subagent definitions, so that they can also be used outside a
+team (*Export roles to Claude Code*, `clash team install`).
+
+Each role renders to `<scope dir>/.claude/agents/<id>-<role>.md`:
+
+- the frontmatter has `name: <id>-<role>`, `description`, `model`, `effort`, `tools`, `disallowedTools` and `color`;
+- the `description` always ends "Use only when the <team> team's spawn prompt names this agent type", so no session picks the file for ad-hoc delegation;
+- the body is the role's instructions plus its `owns` list under `## Your files`.
+
+A manifest (`teams/<id>/installed.json`: path → hash of what clash wrote)
+decides updates:
+
+- a file still equal to clash's last write is replaced;
+- a file edited since asks (keep / overwrite);
+- a removed role's file is deleted only if unedited.
+
+Removing the export follows the same rule. The state shown is the export's:
+nothing (never exported), *Exported to Claude Code*, *Export out of date*
+or *Export edited outside clash*.
+
+A `localOnly` preset's exported files are listed in the repository's
+`info/exclude`, so they never land in a commit. clash writes one block per
+preset (`# clash team <id>` … `# end clash team <id>`) of patterns anchored
+at the repository's top level. Rewriting a block removes only the lines
+clash writes.
+
+## Claude Code's own agent teams
+
+clash never starts a Claude Code agent team: it sets neither
+`CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS` nor `--teammate-mode` (a source test
+in `agent.rs` pins it). A session that leads such a team anyway (the
+variable set in your environment or Claude Code's settings, or a session
+started outside clash) is shown read-only from Claude Code's own files:
+
+- `~/.claude/teams/<team>/config.json`, matched by `leadSessionId` against the session's lineage;
+- the inboxes;
+- `~/.claude/tasks/<team>/`;
+- each teammate's transcript under the lead's `subagents/`;
+- the `<teammate-message>` blocks in transcripts.
+
+Its members are counted on the lead's row and its guards say they do not
+come back. This read-only view is used only when the session is in no clash
+run.
 
 ## Settings
 
 | Key | Default | Meaning |
 |---|---|---|
-| `teams.enabled` | `false` | Settings → Claude Code → *Agent teams (experimental)*. On: every Claude Code session clash starts runs with `CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS=1` in its environment and `--teammate-mode in-process`, and the team presets, *Start team* and the integrations above appear. Off: none of it. |
-
-clash only sets the variable on the sessions it starts; it never edits
-Claude Code's settings files, so `claude` run outside clash is unaffected.
-Workflow, keeper and Insights sessions never get it — with teams on, every
-named subagent of a fan-out becomes a full teammate. `--teammate-mode
-in-process` keeps teammates inside clash's terminal instead of tmux or
-iTerm2 panes.
-
-Claude Code reads the variable from its settings files too, and a
-`settings.json` `env` entry wins over the environment. The row therefore
-says when the variable is already set there (`~/.claude/settings.json`, a
-project's `.claude/settings*.json`) and what that means: set to `0`, clash's
-`1` has no effect; set to `1`, teams are on in every session, workflow ones
-included.
+| `teams.enabled` | `false` | *Settings → Teams → Use teams*. On: presets, *Start team*, and the keeper and workflow integrations above. Off: no team starts, and running ones get no deliveries. |
 
 ## CLI
 
 | Command | Does |
 |---|---|
-| `clash team list [--json]` | presets, their scope and install state |
-| `clash team install <id> [--keep \| --overwrite]` / `uninstall <id>` | renders / removes the role files (manifest rules above); an install that meets an edited file writes nothing and lists it unless told which |
+| `clash team list [--json]` | presets, their scope and export state |
+| `clash team install <id> [--keep \| --overwrite]` / `uninstall <id>` | exports / removes the preset's roles as Claude Code subagent files (manifest rules above); an export that meets an edited file writes nothing and lists it unless told which to do |
 | `clash team adopt <dir>` | saves a preset adopted from `<dir>/.claude/agents/*.md` (refuses an id that exists) |
-| `clash team propose <draft.json \| ->` | proposes a preset (`team.json`'s fields + `why`) for you to review and create in the desktop app — the `clash-automate` skill's way in ([keepers.md → Proposed by a session](keepers.md#proposed-by-a-session)) |
-| `clash team request <id> <text…> [--cwd <dir>] [--why <line>]` | from a session: asks you to start the preset's team, its lead asked `<text>` — a proposal you start from the desktop app ([keepers.md → Proposed by a session](keepers.md#proposed-by-a-session)) |
-| `clash team start <id> [--prompt <prompt-id>] [--cwd <dir>]` | starts the lead in this terminal with teams on |
-
-`clash team gate <id>` is the hidden `TaskCompleted` hook command above.
+| `clash team propose <draft.json \| ->` | proposes a preset (`team.json`'s fields + `why`) for you to review and create in the desktop app ([keepers.md → Proposed by a session](keepers.md#proposed-by-a-session)) |
+| `clash team request <id> <text…> [--cwd <dir>] [--why <line>]` | from a session: asks you to start the preset's team with its lead asked `<text>`; a proposal you start from the desktop app |
+| `clash team start <id> [--prompt <prompt-id>] [--cwd <dir>]` | starts the team in the running clash and attaches to its lead |
+| `clash team board` | members only: the members, tasks and results |
+| `clash team send <name\|all\|you> <text…>` | members only: a message |
+| `clash team task add <subject> [--to <name>] [--detail <text>] [--after <id>,…]` | members only: a task, handed out once the tasks it waits on are done |
+| `clash team task assign <id> <name>` / `task start <id>` | members only: give a task / begin one |
+| `clash team task done <id> [--result <text>]` | members only: runs the gate, then closes the task (exit 2 when the gate fails) |
 
 ## GUI commands
 
@@ -286,29 +324,35 @@ camelCase.
 
 | Command | Answers |
 |---|---|
-| `teams_settings()` | `{ enabled, detected: [{ where, value, meaning }] }` — settings files that set the variable |
+| `teams_settings()` | `{ enabled }` |
 | `set_teams_enabled({ enabled })` | — |
-| `team_presets()` | every preset (fields above) plus `install` |
+| `team_presets()` | every preset (fields above) plus `install` (the export state: `not-installed` \| `installed` \| `outdated` \| `edited`) |
 | `team_templates()` | the three template presets |
 | `team_preset_save({ preset })` | the saved preset, or the validation errors |
 | `team_preset_delete({ id })` / `team_uninstall({ id })` | `{ needsDecision, edited, written, removed, kept }` |
-| `team_adopt({ project })` | `{ preset, notes }` — a draft, not saved |
-| `team_install({ id, overwriteEdited? })` | the same report; absent `overwriteEdited` writes nothing when a file was edited and answers `needsDecision` |
-| `team_start({ id, promptId?, text?, cwd?, cols, rows })` | `{ sessionId }`; `text` replaces the prompt's text |
-| `team_live({ sessionId })` | `null`, or `{ team: { name, leadSessionId, createdAt, preset }, members: [{ name, agentType, model, color, lead, isActive, joinedAt, backendType, doing, activeAt, task, steps, run }], tasks: [{ id, subject, description, activeForm, owner, status, blocks, blockedBy }], messages: [{ from, to, at, text, summary, read, event, color }], needsYou: [{ kind, text }], orphaned, gone }` |
-| `team_guard({ sessionId })` | `{ activeTeammates }` |
+| `team_adopt({ project })` | `{ preset, notes }`: a draft, not saved |
+| `team_install({ id, overwriteEdited? })` | the same report; without `overwriteEdited`, nothing is written when a file was edited and the answer is `needsDecision` |
+| `team_start({ id, promptId?, text?, cwd?, cols, rows })` | `{ sessionId }` (the lead); `text` replaces the prompt's text |
+| `team_live({ sessionId })` | `null`, or `{ team: { name, leadSessionId, createdAt, preset }, members: [{ name, sessionId, agent, agentType, model, color, lead, isActive, joinedAt, backendType, doing, task, … }], tasks, messages: [{ from, to, at, text, summary, read, event, color }], needsYou: [{ kind, text, from }], orphaned, gone }`; `backendType` is `"clash"` for a clash run |
+| `team_send({ sessionId, to, text })` | a message from you to a member or `all` |
+| `team_guard({ sessionId })` | `{ activeTeammates, resumes }`: `resumes` is true for a clash run, whose members a stash or reload only pauses |
 
-`set_workflow_item_settings` takes `team` (a preset id, `""` to clear).
+The `teams-changed` event fires when the driver started a member, delivered
+a message or changed a run. `set_workflow_item_settings` takes `team` (a
+preset id, `""` to clear).
 
 ## Code map
 
 | Part | Where |
 |---|---|
-| preset model, role rendering, spawn line, settings composition, runtime-file parsing, guard decisions (pure) | `src/application/teams.rs` |
-| preset store, install/manifest, runtime-file reads, gate, launch flags | `src/infrastructure/teams.rs`, `src/infrastructure/agent.rs` (`session`, `team_lead`) |
-| session `team` / `teammates` | `src/application/session_list.rs` |
+| preset model, briefs, export rendering, guard wording, native-team parsing (pure) | `src/application/teams.rs` |
+| per-agent flags and limits (`TeamHarness`) | `src/application/team_harness.rs` |
+| a run: members, board, messages, delivery, team view (pure) | `src/application/team_run.rs` |
+| run store, driver (`TeamDriver::tick` over `KeeperHost`), gate, prune | `src/infrastructure/team_runs.rs` |
+| preset store, export/manifest, start checks, native-team reads | `src/infrastructure/teams.rs` |
+| session `team` / `teammates` / `team_resumes` | `src/application/session_list.rs` |
 | keeper team starts | `src/application/keeper_bus.rs`, `src/infrastructure/keeper_driver.rs` |
 | CLI | `src/main.rs` (`clash team`) |
-| TUI view and guards | `src/adapters/views/team_detail.rs`, `src/adapters/input.rs`, `src/application/reducer.rs` |
-| GUI commands | `gui/src-tauri/src/teams.rs`; workflow rounds in `gui/src-tauri/src/workflows.rs` |
+| TUI driver, view and guards | `src/infrastructure/app.rs`, `src/adapters/views/team_detail.rs`, `src/adapters/input.rs`, `src/application/reducer.rs` |
+| GUI driver and commands | `gui/src-tauri/src/keepers.rs` (tick), `gui/src-tauri/src/teams.rs`; workflow rounds in `gui/src-tauri/src/workflows.rs` |
 | GUI model / pages | `gui/dist/teams.js` (tests `gui/tests/teams.test.js`) / `gui/dist/app/teams.js` |

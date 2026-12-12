@@ -47,6 +47,8 @@ pub mod skill_template;
 pub mod slash_commands;
 pub mod state;
 pub mod store;
+pub mod team_harness;
+pub mod team_run;
 pub mod teams;
 pub mod text;
 pub mod time_words;

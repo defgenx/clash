@@ -228,7 +228,7 @@ also runs by itself the first time you open an item).
 | **◫ Plan explained** / **◫ Changes explained** | the explainer's two documents (see [Explaining](#explaining)) |
 | **⇄ Plan vs changes** | the latest plan-vs-changes comparison |
 | **Timeline** | one newest-first feed of every change round (your note, the plan diff, the plan as it stood, the code diff) and every review round |
-| **⚙ Settings** | what this item sets for itself, in the Settings window's cards, each row with its explanation: *About this item* (title, what it is for), *Agents* (agent CLI, how rounds run, implement rounds as a [team](teams.md) while agent teams are on, session names), *Pull requests* (PR skill, PR stacking, diff base), *Sharing* (ticket), *Workspace* (work in the repository, plus the item's facts). The top line names what departs from clash's settings, the tab's label counts it, and a row that overrides a default shows that default, where it is set and *Use the default* |
+| **⚙ Settings** | what this item sets for itself, in the Settings window's cards, each row with its explanation: *About this item* (title, what it is for), *Agents* (agent CLI, how rounds run, implement rounds as a [team](teams.md) while teams are on, session names), *Pull requests* (PR skill, PR stacking, diff base), *Sharing* (ticket), *Workspace* (work in the repository, plus the item's facts). The top line names what departs from clash's settings, the tab's label counts it, and a row that overrides a default shows that default, where it is set and *Use the default* |
 
 Workflow sessions are named by item and job (`Auth refactor · implement`,
 `· plan review r2`, `· code review r1`, `· explain plan`, `· plan vs changes r1`,

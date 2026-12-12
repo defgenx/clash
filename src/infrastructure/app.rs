@@ -65,6 +65,8 @@ pub struct App {
     /// The keeper engine (`keeper_driver`), ticked after every session
     /// refresh, as the GUI's is.
     keepers: crate::infrastructure::keeper_driver::KeeperDriver,
+    /// Running clash teams (`docs/teams.md`).
+    teams: crate::infrastructure::team_runs::TeamDriver,
     /// When clash last wrote input into each session (`InputLog`).
     input_log: crate::application::prompt_queue::InputLog,
 }
@@ -267,6 +269,7 @@ impl App {
             wild_processes_rx,
             last_ui_json: None,
             input_log: Default::default(),
+            teams: Default::default(),
             keepers: crate::infrastructure::keeper_driver::KeeperDriver::new(std::sync::Arc::new(
                 || {},
             )),
@@ -295,13 +298,24 @@ impl App {
         self.needs_redraw = true;
     }
 
-    /// Reload the team `session_id` leads, for the Team view.
+    /// Reload the team `session_id` is in, for the Team view: its clash run,
+    /// else the Claude Code team it leads.
     fn refresh_team(&mut self, session_id: &str) {
         let running = self
             .state
             .store
             .find_session(session_id)
             .is_some_and(|s| s.is_running);
+        let root = crate::infrastructure::team_runs::root();
+        if let Some((run, _)) = crate::infrastructure::team_runs::find_by_session(&root, session_id)
+        {
+            self.state.store.team = Some(crate::application::team_run::live_view(
+                &run,
+                &self.state.store.sessions,
+            ));
+            self.needs_redraw = true;
+            return;
+        }
         self.state.store.team = crate::infrastructure::teams::live(
             self.backend.base_dir(),
             &self.registry_cache.get(),
@@ -1361,6 +1375,19 @@ impl App {
                     &delivered,
                 )
                 .await;
+            let teams_changed = self
+                .teams
+                .tick(
+                    &mut host,
+                    &cfg,
+                    &self.state.store.sessions,
+                    &prev_status,
+                    &delivered,
+                )
+                .await;
+            if teams_changed {
+                self.needs_redraw = true;
+            }
             let viewing = matches!(
                 self.state.current_view(),
                 ViewKind::Keepers | ViewKind::KeeperDetail
@@ -1829,7 +1856,7 @@ impl App {
                     // and Claude's resume forks so a stale conversation is
                     // never reopened.
                     let launch = match fresh {
-                        Some(agent) => self.agents.session(
+                        Some(agent) => self.agents.fresh(
                             agent,
                             &session_id,
                             resolved_cwd.as_deref().unwrap_or(""),
@@ -2176,7 +2203,7 @@ impl App {
                                 continue;
                             }
 
-                            let launch = self.agents.session(agent, &new_session_id, &wt_str);
+                            let launch = self.agents.fresh(agent, &new_session_id, &wt_str);
                             let size = terminal
                                 .size()
                                 .unwrap_or(ratatui::layout::Size::new(120, 40));

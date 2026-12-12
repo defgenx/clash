@@ -12,7 +12,7 @@
   /// view is dragged by to move it to the other sidebar; `openKey` is the
   /// `state` flag a collapsible section keeps (Classic collapses sections, the
   /// other layouts decide it themselves). A view the app turns off (Teams,
-  /// while agent teams are off) is passed as `hidden`: it shows nowhere and
+  /// while teams are off) is passed as `hidden`: it shows nowhere and
   /// keeps its place in a saved stack for when it comes back.
   const SIDEBAR_VIEWS = [
     { id: "sessions", label: "Sessions", icon: "terminal", elements: ["new-session-btn", "search-wrap", "session-list"], body: "session-list", min: 80 },

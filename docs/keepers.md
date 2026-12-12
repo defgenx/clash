@@ -270,7 +270,7 @@ keeper decides* (see [Starting sessions](#sessions-and-keepers)): *Review
 requests* may run a **deep** review as your review team — its lead runs
 `clash-pr-review` with its teammates as reviewers and posts the one review —
 and *CI watcher* may start your debugging team when a real failure's cause is
-still unclear after the log and the diff. Both only when agent teams are on
+still unclear after the log and the diff. Both only when teams are on
 and such a preset is installed (*Review panel*, *Debug squad*); otherwise the
 first starts a single session and the second says what it ruled out. Set
 either to *one session per job* and it never starts a team.
@@ -1149,14 +1149,15 @@ Two outputs, both off by default:
 
   **Teams, by the keeper's setting.** While `teams.enabled` is on, a request
   may name a [team preset](teams.md) instead (`"team": "<id>"`, no `skill`):
-  clash starts that team's Claude Code lead in `cwd`, its optional `prompt`
-  replacing the preset's first prompt, at the same capped autonomy and on the
-  roles' own models — counted like any start. Whether a keeper may is the
+  clash starts that team's lead in `cwd` on the preset's agent, its optional
+  `prompt` replacing the preset's first prompt. The lead and every member it
+  starts run at the same capped autonomy, each on its role's own agent and
+  model, and the team is counted like any start. Whether a keeper may is the
   editor's pick under *May start sessions* (`startTeam`), and that pick
   alone: a charter or a call that mentions a team does not override it. With
   teams off, or without *May start sessions*, a call says nothing about
-  teams. A session a keeper starts without naming a team never runs with
-  agent teams.
+  teams. A session a keeper starts without naming a team is one plain
+  session.
 
   **One session per job** (the default, `startTeam` empty): every call tells
   the keeper never to name a team, and lists no preset. A team request it

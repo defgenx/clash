@@ -87,7 +87,7 @@ enum Cmd {
         #[command(subcommand)]
         action: InsightsCmd,
     },
-    /// Agent team presets: list, install their roles, start a lead
+    /// Teams: presets, starting one, and the commands members use
     Team {
         #[command(subcommand)]
         action: TeamCmd,
@@ -96,13 +96,14 @@ enum Cmd {
 
 #[derive(Subcommand, Debug)]
 enum TeamCmd {
-    /// Presets, their scope and install state
+    /// Presets, their scope and export state
     List {
         /// Print JSON
         #[arg(long)]
         json: bool,
     },
-    /// Write a preset's role files (`.claude/agents/<id>-<role>.md`)
+    /// Export a preset's roles as Claude Code subagent files
+    /// (`.claude/agents/<id>-<role>.md`); a team never needs them
     Install {
         id: String,
         /// Overwrite role files edited since clash wrote them
@@ -112,7 +113,7 @@ enum TeamCmd {
         #[arg(long)]
         keep: bool,
     },
-    /// Remove a preset's role files (edited ones stay)
+    /// Remove a preset's exported role files (edited ones stay)
     Uninstall { id: String },
     /// Save a draft preset from a project's `.claude/agents/*.md`
     Adopt { project: std::path::PathBuf },
@@ -133,7 +134,7 @@ enum TeamCmd {
         #[arg(long, default_value = "")]
         why: String,
     },
-    /// Start the lead in this terminal, with agent teams on
+    /// Start a preset's team in the running clash and attach to its lead
     Start {
         id: String,
         /// The preset prompt to ask (default: its first)
@@ -143,9 +144,47 @@ enum TeamCmd {
         #[arg(long)]
         cwd: Option<String>,
     },
-    /// The `TaskCompleted` hook of a gated lead (reads the hook's JSON)
-    #[command(hide = true)]
-    Gate { id: String },
+    /// The team this session belongs to: members, tasks and results
+    Board,
+    /// Message a member, `all` of them, or `you` (the human)
+    Send {
+        to: String,
+        #[arg(required = true, trailing_var_arg = true)]
+        text: Vec<String>,
+    },
+    /// The team's task board
+    Task {
+        #[command(subcommand)]
+        action: TeamTaskCmd,
+    },
+}
+
+#[derive(Subcommand, Debug)]
+enum TeamTaskCmd {
+    /// Add a task; its owner hears of it once the tasks it waits on are done
+    Add {
+        subject: String,
+        /// The member who does it
+        #[arg(long)]
+        to: Option<String>,
+        /// What, where and why
+        #[arg(long, default_value = "")]
+        detail: String,
+        /// Task ids it waits on, comma-separated
+        #[arg(long, value_delimiter = ',')]
+        after: Vec<u32>,
+    },
+    /// Give a task to a member
+    Assign { id: u32, to: String },
+    /// Begin a task
+    Start { id: u32 },
+    /// Finish a task: runs the team's check for its owner first
+    Done {
+        id: u32,
+        /// What you did, and where
+        #[arg(long, default_value = "")]
+        result: String,
+    },
 }
 
 #[derive(Subcommand, Debug)]
@@ -308,7 +347,7 @@ async fn main() -> Result<()> {
             return run_insights(action).await;
         }
         Some(Cmd::Team { action }) => {
-            return run_team(action);
+            return run_team(action).await;
         }
         None => {}
     }
@@ -740,7 +779,7 @@ async fn run_insights(action: InsightsCmd) -> Result<()> {
 }
 
 /// `clash team …` (`docs/teams.md` → CLI).
-fn run_team(action: TeamCmd) -> Result<()> {
+async fn run_team(action: TeamCmd) -> Result<()> {
     use infrastructure::teams as store;
     let fail = |e: String| -> ! {
         eprintln!("{e}");
@@ -839,39 +878,152 @@ fn run_team(action: TeamCmd) -> Result<()> {
         }
         TeamCmd::Start { id, prompt, cwd } => {
             let agents = infrastructure::agent::Agents::from_config(&cfg);
-            let prepared = store::prepare(&agents, &claude_dir, &id, cwd.as_deref())
-                .unwrap_or_else(|e| fail(e));
+            let prepared = store::prepare(&agents, &id, cwd.as_deref()).unwrap_or_else(|e| fail(e));
             let first = prepared
                 .prompt(prompt.as_deref(), None)
                 .unwrap_or_else(|e| fail(e));
             let sid = uuid::Uuid::now_v7().to_string();
-            let launch = store::lead_launch(&agents, &sid, &prepared, &first);
-            let name = store::lead_name(&prepared.preset);
-            infrastructure::hooks::registry::register_lead(&sid, &name, &prepared.cwd, &id, None);
-            let mut cmd = std::process::Command::new(&launch.bin);
-            infrastructure::daemon::session::agent_command(
-                &mut cmd,
+            // Members start in the clash whose daemon holds the lead.
+            let mut daemon = None;
+            for path in infrastructure::daemon::client::DaemonClient::discover_socket_paths() {
+                let mut c = infrastructure::daemon::client::DaemonClient::new(path);
+                if c.connect().await.is_ok() {
+                    daemon = Some(c);
+                    break;
+                }
+            }
+            let Some(mut daemon) = daemon else {
+                fail(
+                    "a team runs inside clash: open the desktop app or `clash`, then start it \
+                     again (or ask for it with `clash team request`)"
+                        .into(),
+                );
+            };
+            let run = infrastructure::team_runs::begin(
+                &prepared.preset,
                 &sid,
-                &launch.bin,
-                &launch.args,
-                &launch.env,
+                &prepared.cwd,
+                infrastructure::team_runs::Begin::default(),
+            )
+            .unwrap_or_else(|e| fail(e));
+            let launch = infrastructure::team_runs::lead_launch(&agents, &sid, &run, &first);
+            let name = store::lead_name(&prepared.preset);
+            infrastructure::hooks::registry::register_lead(
+                &sid,
+                &name,
+                &prepared.cwd,
+                run.members[0].kind(),
+                &id,
+                None,
             );
-            let status = cmd.current_dir(&prepared.cwd).status();
-            if let Err(e) = status {
-                fail(format!("could not start {}: {e}", launch.bin));
-            }
+            let base = cfg.claude_dir();
+            infrastructure::hooks::save_session_name(&base, &sid, &name, Some(&prepared.cwd));
+            infrastructure::hooks::write_session_status(&base, &sid, "starting");
+            let (cols, rows) = crossterm::terminal::size().unwrap_or((120, 40));
+            daemon
+                .create_session(
+                    &sid,
+                    &launch.bin,
+                    &launch.args,
+                    Some(&prepared.cwd),
+                    Some(name),
+                    cols,
+                    rows,
+                    launch.env,
+                    launch.raw_startup,
+                )
+                .await
+                .unwrap_or_else(|e| fail(format!("could not start the lead: {e}")));
+            drop(daemon);
+            return infrastructure::windowing::attach::run_attach_client(sid).await;
         }
-        TeamCmd::Gate { id } => {
-            let mut input = String::new();
-            let _ = std::io::Read::read_to_string(&mut std::io::stdin(), &mut input);
-            let (code, msg) = store::run_gate(&root, &id, &input);
-            if !msg.is_empty() {
-                eprintln!("{msg}");
+        TeamCmd::Board => {
+            let (run, me) = my_team();
+            print!("{}", application::team_run::board_text(&run, &me));
+        }
+        TeamCmd::Send { to, text } => {
+            let (run, me) = my_team();
+            let now = infrastructure::clock::now_ms();
+            team_edit(&run, |r| {
+                application::team_run::send(r, &me, &to, &text.join(" "), now)
+            });
+            println!("Sent.");
+        }
+        TeamCmd::Task { action } => {
+            use application::team_run as tr;
+            let (run, me) = my_team();
+            let now = infrastructure::clock::now_ms();
+            match action {
+                TeamTaskCmd::Add {
+                    subject,
+                    to,
+                    detail,
+                    after,
+                } => {
+                    let owner = to.unwrap_or_default();
+                    let id = team_edit(&run, |r| {
+                        tr::add_task(r, &me, &subject, &detail, &owner, &after, now)
+                    });
+                    println!("Task #{id} added.");
+                }
+                TeamTaskCmd::Assign { id, to } => {
+                    team_edit(&run, |r| tr::assign(r, &me, id, &to, now));
+                    println!("Task #{id} is {to}'s.");
+                }
+                TeamTaskCmd::Start { id } => {
+                    team_edit(&run, |r| tr::start_task(r, &me, id, now));
+                    println!("Task #{id} started.");
+                }
+                TeamTaskCmd::Done { id, result } => {
+                    if run.task(id).is_none() {
+                        fail(format!("no task #{id}"));
+                    }
+                    // The check runs before the lock: it may take minutes.
+                    if let Err(why) = infrastructure::team_runs::run_gate(&run, id, &me) {
+                        eprintln!("{why}");
+                        std::process::exit(2);
+                    }
+                    team_edit(&run, |r| tr::complete_task(r, &me, id, &result, now));
+                    println!("Task #{id} done.");
+                }
             }
-            std::process::exit(code);
         }
     }
     Ok(())
+}
+
+/// The team run this session belongs to, and its member name there, from
+/// `CLASH_SESSION_ID` — the id clash gives every agent session it starts.
+fn my_team() -> (application::team_run::TeamRun, String) {
+    let sid = std::env::var("CLASH_SESSION_ID").unwrap_or_default();
+    match infrastructure::team_runs::find_by_session(&infrastructure::team_runs::root(), &sid) {
+        Some(found) => found,
+        None => {
+            eprintln!(
+                "This session is in no clash team (CLASH_SESSION_ID={}).",
+                if sid.is_empty() { "unset" } else { &sid }
+            );
+            std::process::exit(1);
+        }
+    }
+}
+
+/// Apply one `clash team` command to `run` under its lock; exit 1 with the
+/// refusal.
+fn team_edit<T>(
+    run: &application::team_run::TeamRun,
+    f: impl FnOnce(&mut application::team_run::TeamRun) -> Result<T, String>,
+) -> T {
+    let root = infrastructure::team_runs::root();
+    let out = match infrastructure::team_runs::update(&root, &run.id, f) {
+        Ok(Some(r)) => r,
+        Ok(None) => Err("that team's run is gone".to_string()),
+        Err(e) => Err(e.to_string()),
+    };
+    out.unwrap_or_else(|e| {
+        eprintln!("{e}");
+        std::process::exit(1);
+    })
 }
 
 /// The folder a cleanup scans: `--root`, else `workflows.workspace_dir`.

@@ -10,15 +10,13 @@ use std::time::SystemTime;
 use serde::Serialize;
 
 use crate::application::teams::{self as t, FileStep, InstallState, Manifest, TeamPreset};
-use crate::domain::entities::AgentKind;
-use crate::infrastructure::agent::{self, Agents, Launch};
+use crate::infrastructure::agent::Agents;
 use crate::infrastructure::config::Config;
 use crate::infrastructure::fs::atomic::write_atomic;
 use crate::infrastructure::hooks::registry::{self, ClashSession};
 
 const PRESET: &str = "team.json";
 const MANIFEST: &str = "installed.json";
-const SETTINGS: &str = "settings.json";
 
 /// `<clash data>/teams`.
 pub fn root() -> PathBuf {
@@ -398,47 +396,16 @@ pub fn adopt(project: &Path) -> Result<t::Adopted, String> {
 
 // ── Starting a lead ──────────────────────────────────────────────────
 
-/// A gated lead's `--settings`, rebuilt from clash's hooks registration and
-/// the gate; `None` for a preset without a gate.
-pub fn lead_settings(root: &Path, p: &TeamPreset) -> Result<Option<PathBuf>, String> {
-    if p.gate.is_empty() {
-        return Ok(None);
-    }
-    let cli = crate::infrastructure::keepers::cli_bin()
-        .ok_or("a task gate runs `clash team gate`, and no clash CLI was found")?;
-    let hooks = std::fs::read_to_string(crate::infrastructure::hooks::hook_settings_path())
-        .ok()
-        .and_then(|s| serde_json::from_str(&s).ok());
-    let doc = t::lead_settings(hooks, &t::gate_hook_command(&cli.to_string_lossy(), &p.id));
-    let path = dir(root, &p.id).join(SETTINGS);
-    let body = serde_json::to_vec_pretty(&doc).map_err(|e| e.to_string())?;
-    std::fs::create_dir_all(dir(root, &p.id)).map_err(|e| e.to_string())?;
-    write_atomic(&path, &body).map_err(|e| e.to_string())?;
-    Ok(Some(path))
-}
-
-/// [`lead_settings`] for a relaunch: a preset since removed, or a gate that
-/// cannot be built, costs the gate and never the session.
-pub fn relaunch_settings(id: &str) -> Option<PathBuf> {
-    let root = root();
-    let p = load(&root, id)?;
-    lead_settings(&root, &p).unwrap_or_else(|e| {
-        tracing::warn!("team {id}: lead relaunched without its gate: {e}");
-        None
-    })
-}
-
-/// A lead ready to launch: its preset, where it runs, its gate.
+/// A lead ready to launch: its preset and where it runs.
 #[derive(Debug, Clone)]
 pub struct Prepared {
     pub preset: TeamPreset,
     pub cwd: String,
-    pub settings: Option<PathBuf>,
 }
 
 impl Prepared {
     /// The lead's first input: the prompt (`text` replaces the named one's)
-    /// and the spawn line.
+    /// and the team brief.
     pub fn prompt(&self, prompt_id: Option<&str>, text: Option<&str>) -> Result<String, String> {
         Ok(t::lead_prompt(
             &self.preset,
@@ -447,37 +414,11 @@ impl Prepared {
     }
 }
 
-/// Check a start, install the roles where the lead runs (edits kept) and
-/// build the gate. `cwd` defaults to the preset's project.
-pub fn prepare(
-    agents: &Agents,
-    claude_dir: &Path,
-    id: &str,
-    cwd: Option<&str>,
-) -> Result<Prepared, String> {
-    prepare_in(agents, claude_dir, id, cwd, Extra::AsPreset)
-}
-
-/// [`prepare`] for a workflow round in `worktree`, whose role files never
-/// go into the round's commits.
-pub fn prepare_round(
-    agents: &Agents,
-    claude_dir: &Path,
-    id: &str,
-    worktree: &str,
-) -> Result<Prepared, String> {
-    prepare_in(agents, claude_dir, id, Some(worktree), Extra::LocalOnly)
-}
-
-fn prepare_in(
-    agents: &Agents,
-    claude_dir: &Path,
-    id: &str,
-    cwd: Option<&str>,
-    extra_files: Extra,
-) -> Result<Prepared, String> {
+/// Check a start: teams on, a valid preset, every agent it names installed,
+/// a working directory (`cwd`, else the preset's project).
+pub fn prepare(agents: &Agents, id: &str, cwd: Option<&str>) -> Result<Prepared, String> {
     if !agents.teams_enabled {
-        return Err("agent teams are off (Settings → Claude Code, or `[teams] enabled`)".into());
+        return Err("teams are off (Settings → Teams, or `[teams] enabled`)".into());
     }
     let root = root();
     let p = load(&root, id).ok_or_else(|| format!("no team preset {id}"))?;
@@ -491,33 +432,8 @@ fn prepare_in(
     if !Path::new(&cwd).is_dir() {
         return Err(format!("{cwd} is not a folder"));
     }
-    install(
-        &root,
-        claude_dir,
-        &p,
-        &[Path::new(&cwd)],
-        extra_files,
-        Some(false),
-    )?;
-    let settings = lead_settings(&root, &p)?;
-    Ok(Prepared {
-        preset: p,
-        cwd,
-        settings,
-    })
-}
-
-/// The lead's command line: a fresh Claude Code session with the lead's env
-/// and flags, and `first` (the prompt, perhaps framed) as its first input.
-pub fn lead_launch(agents: &Agents, session_id: &str, prepared: &Prepared, first: &str) -> Launch {
-    let kind = AgentKind::Claude;
-    let mut launch = agents.team_lead(
-        kind,
-        agents.fresh(kind, session_id, &prepared.cwd),
-        prepared.settings.as_deref(),
-    );
-    launch.args = agent::with_prompt(kind, launch.args, first);
-    launch
+    crate::infrastructure::team_runs::check_agents(agents, &p)?;
+    Ok(Prepared { preset: p, cwd })
 }
 
 /// The lead's session name.
@@ -526,50 +442,6 @@ pub fn lead_name(p: &TeamPreset) -> String {
         format!("{} team", p.id)
     } else {
         format!("{} team", p.name)
-    }
-}
-
-// ── The gate (`clash team gate <id>`) ────────────────────────────────
-
-/// Run the closing teammate's gate: `(exit code, stderr)`. Exit 2 keeps the
-/// task open; a missing preset, role or command lets it close.
-pub fn run_gate(root: &Path, id: &str, input_json: &str) -> (i32, String) {
-    let Some(p) = load(root, id) else {
-        return (0, String::new());
-    };
-    let input = t::parse_gate_input(input_json);
-    let Some(cmd) = t::gate_command(&p, &input.teammate_name) else {
-        return (0, String::new());
-    };
-    let cwd = [
-        input.cwd.clone(),
-        std::env::var("CLAUDE_PROJECT_DIR").unwrap_or_default(),
-    ]
-    .into_iter()
-    .find(|d| !d.is_empty() && Path::new(d).is_dir())
-    .unwrap_or_else(|| ".".into());
-    match std::process::Command::new("sh")
-        .args(["-c", cmd])
-        .current_dir(&cwd)
-        .stdin(std::process::Stdio::null())
-        .output()
-    {
-        Ok(out) if out.status.success() => (0, String::new()),
-        Ok(out) => {
-            let text = format!(
-                "{}{}",
-                String::from_utf8_lossy(&out.stdout),
-                String::from_utf8_lossy(&out.stderr)
-            );
-            (
-                2,
-                t::gate_failure(&input.task_subject, cmd, out.status.code(), &text),
-            )
-        }
-        Err(e) => (
-            2,
-            t::gate_failure(&input.task_subject, cmd, None, &e.to_string()),
-        ),
     }
 }
 
@@ -753,42 +625,6 @@ fn heard_messages(path: &Path, to: &str) -> Vec<t::MessageView> {
     let msgs = t::heard_messages(lines.iter().map(String::as_str), to);
     map.insert(path.to_path_buf(), (key.0, key.1, msgs.clone()));
     msgs
-}
-
-// ── Claude Code's own settings (read-only) ───────────────────────────
-
-/// A settings file that sets the teams variable.
-#[derive(Debug, Clone, PartialEq, Serialize)]
-pub struct Detected {
-    #[serde(rename = "where")]
-    pub location: String,
-    pub value: String,
-    pub meaning: String,
-}
-
-/// The teams variable in `~/.claude/settings.json` and in each project's
-/// `.claude/settings.json` / `.claude/settings.local.json`.
-pub fn detect_flags(claude_dir: &Path, projects: &[String]) -> Vec<Detected> {
-    let mut files = vec![claude_dir.join("settings.json")];
-    let mut seen = BTreeSet::new();
-    for project in projects.iter().filter(|p| p.starts_with('/')).take(200) {
-        if seen.insert(project.as_str()) {
-            let dot = Path::new(project).join(".claude");
-            files.push(dot.join("settings.json"));
-            files.push(dot.join("settings.local.json"));
-        }
-    }
-    files
-        .into_iter()
-        .filter_map(|f| {
-            let value = t::settings_flag(&std::fs::read_to_string(&f).ok()?)?;
-            Some(Detected {
-                location: f.to_string_lossy().into_owned(),
-                meaning: t::flag_meaning(&value).to_string(),
-                value,
-            })
-        })
-        .collect()
 }
 
 #[cfg(test)]
@@ -1045,29 +881,6 @@ mod tests {
     }
 
     #[test]
-    fn the_gate_keeps_a_failing_task_open() {
-        let root = tempfile::TempDir::new().unwrap();
-        let project = tempfile::TempDir::new().unwrap();
-        let mut p = preset(project.path());
-        p.gate.insert("backend".into(), "echo nope; exit 3".into());
-        save(root.path(), &p).unwrap();
-        let input = |who: &str| {
-            format!(
-                r#"{{"teammate_name":"{who}","task_subject":"S","cwd":"{}"}}"#,
-                project.path().display()
-            )
-        };
-        let (code, msg) = run_gate(root.path(), "feature-crew", &input("backend"));
-        assert_eq!(code, 2);
-        assert!(msg.contains("exited 3") && msg.contains("nope"));
-        assert_eq!(
-            run_gate(root.path(), "feature-crew", &input("reviewer")).0,
-            0
-        );
-        assert_eq!(run_gate(root.path(), "missing", &input("backend")).0, 0);
-    }
-
-    #[test]
     fn runtime_files_are_read_tolerantly() {
         let claude = tempfile::TempDir::new().unwrap();
         let team = claude.path().join("teams/session-abc");
@@ -1102,27 +915,5 @@ mod tests {
         assert_eq!(view.tasks.len(), 1);
         assert_eq!(view.messages.len(), 1);
         assert!(live(claude.path(), &registry, "other", true).is_none());
-    }
-
-    #[test]
-    fn settings_files_that_set_the_variable_are_found() {
-        let claude = tempfile::TempDir::new().unwrap();
-        let project = tempfile::TempDir::new().unwrap();
-        std::fs::write(
-            claude.path().join("settings.json"),
-            r#"{"env":{"CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS":"1"}}"#,
-        )
-        .unwrap();
-        std::fs::create_dir_all(project.path().join(".claude")).unwrap();
-        std::fs::write(
-            project.path().join(".claude/settings.local.json"),
-            r#"{"env":{"CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS":"0"}}"#,
-        )
-        .unwrap();
-        let p = project.path().to_string_lossy().into_owned();
-        let found = detect_flags(claude.path(), &[p.clone(), p]);
-        assert_eq!(found.len(), 2);
-        assert_eq!(found[1].value, "0");
-        assert!(found[1].location.ends_with("settings.local.json"));
     }
 }

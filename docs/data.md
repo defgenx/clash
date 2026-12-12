@@ -10,7 +10,7 @@ clash reads directly from Claude Code's filesystem:
 │   ├── sessions-index.json            # Session index with summaries
 │   ├── {session-id}.jsonl             # Conversation log
 │   └── {session-id}/subagents/        # Subagent transcripts
-├── teams/{team}/config.json           # A running agent team, read-only (teams.md)
+├── teams/{team}/config.json           # A Claude Code agent team clash did not start, read-only (teams.md)
 │   └── inboxes/{agent}.json           #   its messages
 └── tasks/{team}/{id}.json             #   its shared task list
 ```
@@ -22,10 +22,11 @@ Outside its own `~/.clash/` directory, clash writes its embedded
 workflow skills under `~/.claude/skills/<name>/` (with a `.clash-skills.json`
 manifest; also under `~/.omp/agent/skills/` and `~/.hermes/skills/clash/` when
 those agent CLIs are installed, each folder holding the copy written for that
-CLI — [workflows.md](workflows.md#skills-per-agent-cli)), and an installed
-team preset's role files as `.claude/agents/<preset>-<role>.md` in its project
-(or `~/.claude/agents/`), plus a marked block in the repository's
-`.git/info/exclude` for a `localOnly` preset ([teams.md](teams.md)). It
+CLI — [workflows.md](workflows.md#skills-per-agent-cli)), and, only when you
+export a team preset's roles to Claude Code, their files as
+`.claude/agents/<preset>-<role>.md` in its project (or `~/.claude/agents/`),
+plus a marked block in the repository's `.git/info/exclude` for a `localOnly`
+preset ([teams.md](teams.md)). It
 registers nothing in your Claude settings files; older versions' entry in
 `~/.claude/settings.local.json` is withdrawn at startup. See
 [hooks.md](hooks.md) for how status hooks are registered instead.

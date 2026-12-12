@@ -786,11 +786,14 @@ pub fn start_flags(agent: AgentKind, k: &Keeper, default_model: &str) -> Vec<Str
     out
 }
 
-/// A team lead's flags: the capped autonomy and the review posts — the roles
-/// carry their own models.
-pub fn team_start_flags(k: &Keeper) -> Vec<String> {
-    let mut out = autonomy::mapping(AgentKind::Claude, started_autonomy(k)).flags;
-    out.extend(review_allow(k));
+/// A team member's flags when a keeper started the team, lead included: the
+/// capped autonomy and, on Claude Code, the review posts — each member keeps
+/// its own model.
+pub fn team_start_flags(agent: AgentKind, k: &Keeper) -> Vec<String> {
+    let mut out = autonomy::mapping(agent, started_autonomy(k)).flags;
+    if agent == AgentKind::Claude {
+        out.extend(review_allow(k));
+    }
     out
 }
 
@@ -910,7 +913,7 @@ fn teams_text(teams: &[TeamChoice], start_team: &str) -> String {
                 .into();
         }
         let mut out = String::from(
-            "You choose, per job, whether a session you start runs alone or as an agent team — \
+            "You choose, per job, whether a session you start runs alone or as a team — \
              a lead and its teammates, one session each — by naming a preset: \"team\": \"<id>\" \
              (\"prompt\" optional, no skill). A team costs a session per role, so most jobs \
              run alone. Choose a team only when the job splits into parts several agents do \
@@ -1569,8 +1572,12 @@ mod tests {
         k.autonomy = "full".into();
         k.model = "some-omp-model".into();
         assert_eq!(
-            team_start_flags(&k),
+            team_start_flags(AgentKind::Claude, &k),
             autonomy::mapping(AgentKind::Claude, Autonomy::Auto).flags
+        );
+        assert_eq!(
+            team_start_flags(AgentKind::Hermes, &k),
+            autonomy::mapping(AgentKind::Hermes, Autonomy::Auto).flags
         );
         k.may_review = true;
         let flags = start_flags(AgentKind::Claude, &k, "");
@@ -1580,7 +1587,8 @@ mod tests {
             crate::application::keeper::claude_review_allow()[..],
             "last on the line"
         );
-        assert!(team_start_flags(&k).contains(&"--allowedTools".to_string()));
+        assert!(team_start_flags(AgentKind::Claude, &k).contains(&"--allowedTools".to_string()));
+        assert!(!team_start_flags(AgentKind::Omp, &k).contains(&"--allowedTools".to_string()));
         assert!(
             !start_flags(AgentKind::Omp, &k, "").contains(&"--allowedTools".to_string()),
             "Claude Code's rule syntax only"

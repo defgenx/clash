@@ -60,6 +60,14 @@ test("every session clash started finds a workspace; others stay unassigned", ()
   const rows = [{ id: "p", project: "k" }, { id: "q", project: "k" }, { id: "n", registered: true, project: "k" }];
   assert.deepEqual(startedSessionClaims(rows, tie), [["n", 0]], "a tie goes to the first workspace");
   assert.deepEqual(startedSessionClaims(rows, []), [], "no workspace, no claim");
+  assert.deepEqual(
+    startedSessionClaims(
+      [{ id: "m", registered: true, project: "k8s", started_by: "team:a" }],
+      workspaces
+    ),
+    [["m", 1]],
+    "a team member goes where its lead is, whatever its project"
+  );
 });
 
 test("a device's session is filed in the workspace it named, else the fallback", () => {

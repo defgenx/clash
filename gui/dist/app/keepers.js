@@ -317,7 +317,7 @@ function keeperPresetSelect(values, current, fmt, onChange) {
 }
 
 /// The keeper editor's "start them as" pick: one session per job, or a team
-/// preset. Null while agent teams are off (a saved pick stays on the keeper).
+/// preset. Null while teams are off (a saved pick stays on the keeper).
 function keeperStartTeamSelect(form) {
   if (!teamsOn()) return null;
   const sel = document.createElement("select");

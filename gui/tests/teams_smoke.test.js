@@ -65,7 +65,7 @@ const LIVE = {
   orphaned: false,
 };
 
-function sandboxFor({ settings = { enabled: true, detected: [] }, presets = [{ ...PRESET, install: "outdated" }], sessions = [LEAD], live = LIVE, fail = {}, choice = true, path: picked = "/w/app" } = {}) {
+function sandboxFor({ settings = { enabled: true }, presets = [{ ...PRESET, install: "outdated" }], sessions = [LEAD], live = LIVE, fail = {}, choice = true, path: picked = "/w/app" } = {}) {
   const win = {};
   vm.runInNewContext(fs.readFileSync(path.join(__dirname, "..", "dist", "status-info.js"), "utf8"), { window: win });
   vm.runInNewContext(MODEL, { window: win });
@@ -124,6 +124,10 @@ function sandboxFor({ settings = { enabled: true, detected: [] }, presets = [{ .
     syncSidebarRail: () => (seen.rails = (seen.rails || 0) + 1),
     saveWorkspaces: () => {},
     proposalsOf: () => [],
+    keeperHarnessOptions: async () => [
+      { agent: "claude", installed: true, models: [{ value: "", label: "Default" }, { value: "opus", label: "Opus" }] },
+      { agent: "omp", installed: true, models: [{ value: "", label: "Default" }, { value: "gpt-5", label: "gpt-5" }] },
+    ],
     appendProposalRows: () => {},
     setTimeout: (fn, ms) => (seen.timers.push(ms), seen.timers.length),
     openViewTab: (key, name, build) => {
@@ -151,6 +155,7 @@ function sandboxFor({ settings = { enabled: true, detected: [] }, presets = [{ .
       if (cmd === "team_start") return { sessionId: "s9" };
       if (cmd === "team_live") return live;
       if (cmd === "team_guard") return { activeTeammates: 3 };
+      if (cmd === "team_send") return null;
       return null;
     },
   };
@@ -183,11 +188,11 @@ test("the section declares functions and every one is wrapped", () => {
 });
 
 test("off, the page says so and points at the switch", async () => {
-  const { sb, seen } = sandboxFor({ settings: { enabled: false, detected: [] }, presets: [] });
+  const { sb, seen } = sandboxFor({ settings: { enabled: false }, presets: [] });
   sb.openTeamsTab();
   await flush();
   const root = page(sb);
-  assert.ok(texts(root).includes("Agent teams are off"));
+  assert.ok(texts(root).includes("Teams are off"));
   button(root, "Turn them on").onclick({ stopPropagation() {} });
   assert.deepEqual(seen.settings, ["teams.enabled"]);
   assert.equal(sb.teamsOn(), false);
@@ -213,48 +218,58 @@ test("on, the page lists running leads and presets with their state; templates w
   await flush();
   const root = page(sb);
   const t = texts(root);
-  for (const want of ["Running", "crew lead", "Presets", "Feature crew", "Update available", "＋ New team…"]) assert.ok(t.includes(want), want);
+  for (const want of ["Running", "crew lead", "Presets", "Feature crew", "Export out of date", "＋ New team…"]) assert.ok(t.includes(want), want);
   for (const gone of ["Blank team", "Adopt from a project", "Adopt…"]) assert.ok(!t.includes(gone), `${gone} is under New team… once there are presets`);
   assert.ok(button(root, "Start team…") && button(root, "Edit…") && button(root, "Open team"));
   // The Settings › Teams list mirrors the presets.
   assert.ok(texts(els["set-teams-presets"]).includes("Feature crew"));
-  assert.match(els["set-teams-state"].textContent, /^On\./);
-  // Update with an edited file asks, then keeps the edits.
-  await button(root, "Update").onclick({ stopPropagation() {} });
+  // Updating the export with an edited file asks, then keeps the edits.
+  await button(root, "Update export").onclick({ stopPropagation() {} });
   await flush();
   const installs = calls.filter(([c]) => c === "team_install").map(([, a]) => a.overwriteEdited);
   assert.deepEqual(installs, [null, true], "the answer picked is sent");
   assert.match(seen.choices[0].message, /edited outside clash/);
   assert.ok(seen.toasts.some((m) => typeof m === "string" && m.includes("1 role file written")));
-  // The ⋯ menu: duplicate, uninstall, delete.
+  // The ⋯ menu: duplicate, remove the export, delete.
   const more = descendants(root).find((e) => e.tagName === "BUTTON" && e.title === "More");
   more.getBoundingClientRect = () => ({ left: 0, bottom: 0 });
   more.onclick({ stopPropagation() {} });
   const items = seen.menus[0].filter(Boolean);
-  same(items.map((i) => i.label), ["Duplicate…", "Uninstall roles…", "Delete preset…"]);
+  same(items.map((i) => i.label), ["Duplicate…", "Remove the export…", "Delete preset…"]);
   await items[1].action();
   await items[2].action();
   assert.ok(calls.some(([c]) => c === "team_uninstall") && calls.some(([c]) => c === "team_preset_delete"));
   items[0].action();
+  await flush();
+  // A preset never exported offers the export instead.
+  const plain = sandboxFor({ presets: [PRESET] });
+  plain.sb.openTeamsTab();
+  await flush();
+  const more2 = descendants(page(plain.sb)).find((e) => e.tagName === "BUTTON" && e.title === "More");
+  more2.getBoundingClientRect = () => ({ left: 0, bottom: 0 });
+  more2.onclick({ stopPropagation() {} });
+  const export_ = plain.seen.menus[0].filter(Boolean)[1];
+  assert.equal(export_.label, "Export roles to Claude Code");
+  await export_.action();
+  assert.ok(plain.calls.some(([c]) => c === "team_install"));
 });
 
-test("the settings switch, the warning and the shortcuts", async () => {
-  const { sb, els, seen, calls } = sandboxFor({ settings: { enabled: true, detected: [{ where: "~/.claude/settings.json", value: "0", meaning: "" }] }, presets: [] });
+test("the settings switch and the shortcut to the page", async () => {
+  const { sb, els, seen, calls } = sandboxFor({ presets: [] });
   await sb.syncTeams();
-  assert.match(els["set-teams-detected"].textContent, /settings.json sets it to 0/);
+  assert.equal(els["set-teams-enabled"].checked, true);
   await sb.setTeamsEnabled(false);
   assert.equal(JSON.stringify(calls.find(([c]) => c === "set_teams_enabled")[1]), '{"enabled":false}');
   assert.equal(sb.teamsOn(), false, "the switch is read back from teams_settings");
-  els["set-teams-goto"].onclick();
   els["set-teams-open"].onclick();
-  assert.deepEqual(seen.settings, ["teams.enabled"]);
+  assert.deepEqual(seen.settings, []);
   assert.ok(sb.state.open.has("view:teams"));
 });
 
 test("the editor marks what is wrong, then saves the draft", async () => {
   const { sb, calls, body, seen } = sandboxFor();
   await sb.syncTeams();
-  sb.editTeamFlow({ name: "", roles: [] }, { isNew: true });
+  await sb.editTeamFlow({ name: "", roles: [] }, { isNew: true });
   const d = lastDialog(body);
   const save = button(d, "Create");
   await save.onclick();
@@ -277,6 +292,26 @@ test("the editor marks what is wrong, then saves the draft", async () => {
   removeRole.onclick({ stopPropagation() {} });
   button(d, "＋ Add prompt").onclick({ stopPropagation() {} });
   descendants(d).filter((e) => e.title === "Remove this prompt").pop().onclick({ stopPropagation() {} });
+  // The lead on OMP; the first role keeps following it, the second picks Claude Code.
+  const selects = () => descendants(d).filter((e) => e.tagName === "SELECT");
+  const leadAgent = selects()[0];
+  leadAgent.value = "omp";
+  leadAgent.onchange();
+  const leadModel = selects()[1];
+  same(leadModel.children.map((o) => o.value), ["", "gpt-5"], "the lead's models are OMP's");
+  leadModel.value = "gpt-5";
+  leadModel.onchange();
+  // The add/remove above left every role folded: open the first.
+  if (selects().length < 3) descendants(d).find((e) => (e.className || "").includes("team-role-head")).onclick();
+  const roleAgent = selects()[2];
+  assert.equal(roleAgent.children[0].textContent, "Same as the lead (OMP)");
+  roleAgent.value = "claude";
+  roleAgent.onchange();
+  const roleModel = selects()[3];
+  same(roleModel.children.map((o) => o.value), ["", "inherit", "opus"], "the role's models follow its own agent");
+  roleModel.value = "opus";
+  roleModel.onchange();
+  assert.ok(texts(d).some((t) => /Claude Code enforces both lists/.test(t)), "the tool note follows the agent");
   button(d, "Every project").onclick();
   button(d, "One project").onclick();
   const browse = descendants(d).find((e) => e.title === "Choose a folder");
@@ -286,6 +321,7 @@ test("the editor marks what is wrong, then saves the draft", async () => {
   assert.ok(saved, "saved once the draft is valid");
   assert.equal(saved[1].preset.id, "web-crew");
   assert.equal(saved[1].preset.project, "/w/picked");
+  same([saved[1].preset.agent, saved[1].preset.model, saved[1].preset.roles[0].agent, saved[1].preset.roles[0].model], ["omp", "gpt-5", "claude", "opus"]);
   same(seen.toasts.pop(), ["Web crew created", ["Start team…"]]);
 });
 
@@ -293,6 +329,7 @@ test("Adopt opens the editor on the project's roles, saying what was left out", 
   const { sb, body } = sandboxFor();
   await sb.syncTeams();
   await sb.adoptTeamFlow();
+  await flush();
   const d = lastDialog(body);
   assert.ok(texts(d).includes("Not carried over"));
   assert.ok(texts(d).includes("skills: a teammate ignores it"));
@@ -304,6 +341,7 @@ test("New team picks a template, Blank or Adopt", async () => {
   sb.newTeamFlow();
   const picker = lastDialog(body);
   descendants(picker).find((e) => e.tagName === "BUTTON" && (e.className || "") === "keeper-tpl").onclick();
+  await flush();
   assert.ok(texts(lastDialog(body)).includes("Roles"), "the editor opened on the template");
   sb.startTeamDraft("blank");
   sb.startTeamDraft(null);
@@ -314,7 +352,7 @@ test("Start team sends the preset, the prompt and the folder, and opens the lead
   await sb.syncTeams();
   await sb.startTeamFlow("feature-crew");
   const d = lastDialog(body);
-  assert.ok(texts(d).some((t) => /2 teammates and the lead/.test(t)), "the cost is said before the start");
+  assert.ok(texts(d).some((t) => /2 members and the lead/.test(t)), "the cost is said before the start");
   button(d, "Fix a bug").onclick();
   const sel = descendants(d).find((e) => e.tagName === "SELECT");
   sel.onchange();
@@ -472,7 +510,7 @@ test("the TEAMS sidebar section: running teams with their teammates, then the pr
   seen.menus.at(-1)[1].action();
   assert.equal(seen.opened.at(-1)[0], "s1");
   rows[1].oncontextmenu(ev);
-  same(seen.menus.at(-1).map((i) => i && i.label), ["Start team…", "Edit…", "Update roles", null, "Delete preset…"]);
+  same(seen.menus.at(-1).map((i) => i && i.label), ["Start team…", "Edit…", "Update export", null, "Delete preset…"]);
   rows[1].onclick();
   await flush();
   // Nothing yet: the section offers a first team.
@@ -481,9 +519,50 @@ test("the TEAMS sidebar section: running teams with their teammates, then the pr
   await fresh.sb.toggleTeams();
   assert.ok(button(fresh.els["teams-list"], "＋ New team…"));
   // Off: the view is hidden everywhere.
-  const off = sandboxFor({ settings: { enabled: false, detected: [] } });
+  const off = sandboxFor({ settings: { enabled: false } });
   await off.sb.syncTeams();
   same(off.sb.sidebarHidden(), ["teams"]);
+});
+
+test("a clash team: members on their own sessions, questions answered by message", async () => {
+  const live = {
+    ...LIVE,
+    members: [
+      { name: "team-lead", agentType: "Claude Code", lead: true, isActive: true, backendType: "clash", sessionId: "s1", doing: "working" },
+      { name: "dev", agentType: "OMP", model: "gpt-5", color: "blue", isActive: false, backendType: "clash", sessionId: "m1", doing: "at its prompt" },
+      { name: "qa", agentType: "Hermes", color: "purple", backendType: "clash", sessionId: "", doing: "not started" },
+    ],
+    needsYou: [{ kind: "question", text: "Which API version?", from: "dev" }],
+  };
+  const { sb, calls, seen, body } = sandboxFor({ live });
+  await sb.syncTeams();
+  sb.openTeamTab(LEAD);
+  await flush();
+  const root = page(sb, "view:team:s1");
+  const t = texts(root);
+  for (const want of ["Not started", "dev: Which API version?", "Message…"]) assert.ok(t.includes(want), want);
+  // A started member opens on its own session; the one not started has no button.
+  const open = descendants(root).filter((e) => e.tagName === "BUTTON" && /'s session$/.test(e.title || ""));
+  same(open.map((b) => b.title), ["Open dev's session"]);
+  open[0].onclick({ stopPropagation() {} });
+  assert.equal(seen.opened.at(-1)[0], "m1");
+  // Answer… writes back to whoever asked.
+  await button(root, "Answer…").onclick({ stopPropagation() {} });
+  const d = lastDialog(body);
+  const to = descendants(d).find((e) => e.tagName === "SELECT");
+  assert.equal(to.value, "dev");
+  const text = descendants(d).find((e) => e.tagName === "TEXTAREA");
+  await button(d, "Send").onclick();
+  assert.ok(!calls.some(([c]) => c === "team_send"), "an empty message is not sent");
+  text.value = "v2";
+  await button(d, "Send").onclick();
+  const [, args] = calls.find(([c]) => c === "team_send");
+  same(args, { sessionId: "s1", to: "dev", text: "v2" });
+  assert.equal(seen.toasts.at(-1), "Sent to dev");
+  // A change in the run reads the teams again at once.
+  const before = calls.filter(([c]) => c === "team_live").length;
+  await sb.teamsChanged();
+  assert.ok(calls.filter(([c]) => c === "team_live").length > before);
 });
 
 test("every function of the Teams section ran", () => {

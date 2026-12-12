@@ -619,38 +619,40 @@ How to delegate (the `delegate_task` tool):
   the work was divided (or why it was not), and what verification dropped
   or changed.
 
-<!-- clash:if claude -->
 ## Running as a team lead — `Team:`
 
 An implement round on an item that opted in names a team in its kickoff
-(`Team: <id> — you are its lead; spawn these teammates…`). The round then runs
-as a Claude Code agent team, and `Delegation:` does not apply:
+(`Team: <id> — you are its lead.`), followed by the team's brief: each
+teammate with its agent, model and the files it owns, and the
+`"${CLASH_BIN:-clash}" team` commands you lead them with. Every teammate is a
+clash session of its own, on whichever agent its role names, working in this
+worktree. The round runs as that team, and `Delegation:` does not apply:
 
-- **Spawn exactly the teammates named**, with those names and agent types,
-  before any work — no others.
-- **Split by what each owns.** Write the plan's work units as tasks in the
-  shared task list, each inside one teammate's files; a unit crossing owners
-  becomes one task per owner, the later one blocked by the earlier. An
-  `owns` in words ("the UI code and its tests") is yours to turn into this
-  repository's paths, and `owns: none named — assign its files from the
-  plan` means you choose them; either way, name the paths in every task and
-  keep two teammates' files disjoint.
+- **Hand out the plan's work units as tasks** with `team task add … --to
+  <name>`, each inside one teammate's files; a unit crossing owners becomes
+  one task per owner, the later one `--after` the earlier. An `owns` in words
+  ("the UI code and its tests") is yours to turn into this repository's paths,
+  and `owns: none named — assign its files from the plan` means you choose
+  them; either way, name the paths in every task's `--detail` and keep two
+  teammates' files disjoint. A teammate starts when its first task reaches
+  it and sees only what you send it, so each detail says what to change,
+  where and why.
 - **You still own the item.** Teammates edit code in the worktree only — no
   git, no item-directory writes, no status change; say so in every task. You
   commit, write `handoff.md` and hand the item back.
-- **Never commit the role files.** `.claude/agents/<team>-*.md` are clash's,
-  installed for this round and kept out by `.git/info/exclude`; never stage
-  them, even by path or with `git add -f`.
-- **Wait, then verify.** Do not implement tasks yourself while teammates work;
-  once every task is complete, run the plan's checks over the whole diff.
-- **Shut the team down** before you hand the item back. Teammates do not
-  survive a relaunch: after one, finish the round yourself.
+- **Wait, then verify.** Do not implement tasks yourself while teammates work,
+  and do not poll: end your turn. Their reports and finished tasks arrive as
+  prompts starting `[clash team <id> ·`; `team board` shows where the round
+  stands. Once every task is done, run the plan's checks over the whole diff,
+  and send a teammate what failed rather than fixing its part yourself.
+- **A relaunch keeps the team.** The task list and the teammates' sessions
+  outlive your session; after one, read `team board` before handing out
+  anything new.
 - **Report the split** as under `Delegation: subagents`.
 
 `Team: none — … no longer exists; run this round solo.` means the item's preset
 was deleted: run the round on your own (`Delegation:` applies) and say so in
 `handoff.md`.
-<!-- clash:end -->
 
 ## Phase: plan
 

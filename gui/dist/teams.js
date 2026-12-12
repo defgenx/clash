@@ -1,5 +1,5 @@
-// Agent teams — the pure half (docs/teams.md). Preset listings and the
-// editor's draft, the live view of a running team, and the guard's question.
+// Teams — the pure half (docs/teams.md). Preset listings and the editor's
+// draft, the live view of a running team, and the guard's question.
 // The pages, the Inspector card and the dialogs are the *Teams* section of
 // app.js.
 (function () {
@@ -7,6 +7,12 @@
   const words = () => (typeof module !== "undefined" && module.exports ? require("./status-info.js") : window);
 
   // The same lists are enforced by src/application/teams.rs (`problems`).
+  const TEAM_AGENTS = [
+    { value: "claude", label: "Claude Code" },
+    { value: "omp", label: "OMP" },
+    { value: "hermes", label: "Hermes" },
+  ];
+  /// Claude Code's models when the agent options are not loaded yet.
   const TEAM_MODELS = [
     { value: "", label: "Default" },
     { value: "inherit", label: "Same as the lead" },
@@ -20,12 +26,13 @@
   const LEAD_NAME = "team-lead";
   const MAX_ROLES = 10;
 
-  /// A listing's install state, as words and a tone (`ok` · `warn` · `dim`).
+  /// A listing's export state — its roles written as Claude Code subagent
+  /// files, which a team never needs — as words and a tone (`ok` · `warn`).
   const TEAM_INSTALL_STATES = {
-    "not-installed": { label: "Not installed", tone: "dim", action: "Install" },
-    installed: { label: "Installed", tone: "ok", action: "" },
-    outdated: { label: "Update available", tone: "warn", action: "Update" },
-    edited: { label: "Edited outside clash", tone: "warn", action: "Update…" },
+    "not-installed": { label: "", tone: "dim", action: "" },
+    installed: { label: "Exported to Claude Code", tone: "ok", action: "" },
+    outdated: { label: "Export out of date", tone: "warn", action: "Update export" },
+    edited: { label: "Export edited outside clash", tone: "warn", action: "Update export…" },
   };
 
   /// One listing entry: a preset with its `install` state flattened in.
@@ -58,10 +65,48 @@
       .replace(/-+$/, "");
   }
 
+  const teamAgentLabel = (a) => (TEAM_AGENTS.find((x) => x.value === a) || TEAM_AGENTS[0]).label;
+  /// The agent the lead runs on; empty is Claude Code.
+  const teamLeadAgent = (d) => (d && d.agent) || "claude";
+  /// The agent a role runs on: its own, else the lead's.
+  const teamRoleAgent = (d, r) => (r && r.agent) || teamLeadAgent(d);
+
+  /// The agent picker's choices from `options` (`keeper_harness_options`):
+  /// a role's first is the lead's agent; one not installed says so.
+  function teamAgentChoices(options, { role = false, lead = "claude" } = {}) {
+    const installed = (a) => {
+      const o = (options || []).find((x) => x.agent === a);
+      return !o || o.installed !== false;
+    };
+    const out = TEAM_AGENTS.map((a) => ({ value: a.value, label: installed(a.value) ? a.label : `${a.label} (not installed)` }));
+    return role ? [{ value: "", label: `Same as the lead (${teamAgentLabel(lead)})` }, ...out] : out;
+  }
+
+  /// The model picker's choices for `agent`: what clash offers for it, a
+  /// role's "Same as the lead", and `current` when it is none of those.
+  function teamModelChoices(options, agent, current = "", { role = false } = {}) {
+    const o = (options || []).find((x) => x.agent === agent);
+    let out = o ? (o.models || []).map((m) => ({ value: m.value, label: m.value ? m.label : "Default" })) : null;
+    if (!out) out = agent === "claude" ? TEAM_MODELS.filter((m) => m.value !== "inherit") : [{ value: "", label: "Default" }];
+    if (!out.some((m) => m.value === "")) out.unshift({ value: "", label: "Default" });
+    if (role) out.splice(1, 0, { value: "inherit", label: "Same as the lead" });
+    if (current && !out.some((m) => m.value === current)) out.push({ value: current, label: current });
+    return out;
+  }
+
+  /// How `agent` keeps a member to its tool lists; mirrors `enforces` in
+  /// application/team_harness.rs.
+  function teamToolsNote(agent) {
+    if (agent === "claude") return "Claude Code enforces both lists.";
+    if (agent === "omp") return "OMP enforces Tools; Never these tools is asked of the member in its brief.";
+    return `${teamAgentLabel(agent)} cannot enforce either list: the member is asked to keep to them in its brief.`;
+  }
+
   function teamEmptyRole(n = 1) {
     return {
       name: `role-${n}`,
       description: "",
+      agent: "",
       model: "",
       effort: "",
       tools: [],
@@ -80,6 +125,8 @@
       id: p.id || "",
       name: p.name || "",
       about: p.about || "",
+      agent: p.agent || "",
+      model: p.model || "",
       scope: p.scope === "user" ? "user" : "project",
       project: p.project || project,
       roles: (p.roles || []).map((r, i) => ({ ...teamEmptyRole(i + 1), ...r })),
@@ -143,12 +190,16 @@
       id: d.id,
       name: String(d.name || "").trim(),
       about: String(d.about || "").trim(),
+      agent: d.agent || "",
+      model: String(d.model || "").trim(),
       scope: d.scope === "user" ? "user" : "project",
       project: d.scope === "user" ? "" : String(d.project || "").trim(),
       roles: (d.roles || []).map((r) => ({
         ...r,
         name: String(r.name || "").trim(),
         description: String(r.description || "").trim(),
+        agent: r.agent || "",
+        model: String(r.model || "").trim(),
         tools: (r.tools || []).map((t) => t.trim()).filter(Boolean),
         disallowedTools: (r.disallowedTools || []).map((t) => t.trim()).filter(Boolean),
         owns: (r.owns || []).map((t) => t.trim()).filter(Boolean),
@@ -166,11 +217,17 @@
 
   // ── A running team ──────────────────────────────────────────────
 
+  /// What a clash team member's `doing` says while it waits on you; mirrors
+  /// `doing` in application/team_run.rs.
+  const WAITS_ON_YOU = "waiting for your approval";
+
   /// A member's state, as words, an id for its colour, and whether it is the
   /// lead. `isActive` is the config's, else read from the teammate's own
-  /// transcript by the backend; with neither it is "joined".
+  /// transcript by the backend; with neither it is "joined". A clash team's
+  /// member has no session until its first message.
   function teammateState(m) {
     if (m.lead) return { id: "lead", label: "Lead" };
+    if (m.backendType === "clash" && !m.sessionId) return { id: "idle", label: "Not started" };
     if (m.isActive === true) return { id: "working", label: "Working" };
     if (m.isActive === false) return { id: "idle", label: "Idle" };
     return { id: "joined", label: "Joined" };
@@ -230,8 +287,12 @@
       const open = tasks.filter((t) => t.status !== "completed").length;
       return { text: tasks.length ? (open ? `${open} of ${tasks.length} task${tasks.length === 1 ? "" : "s"} still open` : "every task is done") : "", tone: "dim" };
     }
-    const ask = ((live && live.needsYou) || []).find((n) => n.from && n.from === m.name);
-    if (ask) return { text: ask.kind === "plan" ? "waits for you to approve its plan" : "asks to shut down", tone: "warn" };
+    const ask = ((live && live.needsYou) || []).filter((n) => n.from && n.from === m.name).pop();
+    if (ask) {
+      const text = ask.kind === "question" ? `wrote to you: ${clipText(ask.text, 100)}` : ask.kind === "plan" ? "waits for you to approve its plan" : "asks to shut down";
+      return { text, tone: "warn" };
+    }
+    if (m.doing === WAITS_ON_YOU) return { text: "waits for your approval in its session", tone: "warn" };
     const mine = tasks.filter((t) => t.owner === m.name);
     const doing = mine.find((t) => t.status === "in_progress");
     if (doing) return { text: `${doing.activeForm || doing.subject || "working"} · #${doing.id}`, tone: "working" };
@@ -304,6 +365,8 @@
   /// A protocol event's label and tone; a plain message has none.
   const EVENTS = {
     idle: { label: "Idle", tone: "dim" },
+    task: { label: "Task", tone: "info" },
+    done: { label: "Task done", tone: "ok" },
     "task-assigned": { label: "Task assigned", tone: "info" },
     "task-completed": { label: "Task done", tone: "ok" },
     terminated: { label: "Stopped", tone: "dim" },
@@ -349,6 +412,17 @@
     return out;
   }
 
+  /// Whether `live` is a clash team (its members are clash sessions) rather
+  /// than Claude Code's own, read-only.
+  const teamIsClash = (live) => ((live && live.members) || []).some((m) => m.backendType === "clash");
+
+  /// The message dialog's recipients: everyone, then each member.
+  function teamSendChoices(live) {
+    const out = [{ value: "all", label: "Every member" }];
+    for (const m of (live && live.members) || []) out.push({ value: m.name, label: m.lead ? `${m.name} (the lead)` : m.name });
+    return out;
+  }
+
   /// "2 min ago" from an ISO stamp or epoch millis; "" when unknown.
   const teamAgo = (at, now = Date.now()) => words().agoWords(at, now);
 
@@ -357,18 +431,26 @@
   const GUARD_VERBS = { reload: "Reload", stash: "Stash", kill: "Remove", takeover: "Take over" };
 
   /// The question before `action` ends a lead's `teammates`, or null when
-  /// nothing would be lost. Mirrors `guard_question` in teams.rs.
-  function teamGuardQuestion(action, name, teammates) {
+  /// nothing would be lost; `resumes`: a clash team, which a stash or reload
+  /// only pauses. Mirrors `guard_question` in teams.rs.
+  function teamGuardQuestion(action, name, teammates, resumes = false) {
     const n = Number(teammates) || 0;
     if (n <= 0) return null;
-    const them = n === 1 ? "Its teammate stops and does not come back." : `Its ${n} teammates stop and do not come back.`;
+    const back = resumes && action !== "kill" && action !== "takeover";
+    const them = back
+      ? n === 1
+        ? "Its teammate stops with it and resumes when the team has work again."
+        : `Its ${n} teammates stop with it and resume when the team has work again.`
+      : n === 1
+        ? "Its teammate stops and does not come back."
+        : `Its ${n} teammates stop and do not come back.`;
     return { message: `${GUARD_VERBS[action] || "Stop"} “${name}”?`, detail: them, ok: GUARD_VERBS[action] || "Stop" };
   }
 
   /// The toast when a stopped lead is opened again: its earlier teammates do
   /// not come back with it. Empty for any other session.
   function teamResumeNotice(session) {
-    if (!session || !session.team || session.is_running) return "";
+    if (!session || !session.team || session.is_running || session.team_resumes) return "";
     return "Its earlier teammates are gone — the lead starts the team again when you ask it to.";
   }
 
@@ -384,23 +466,37 @@
   /// The Team card's notes, most pressing first: what the team waits on you
   /// for, then why teammates are gone.
   function teamCardNotes(live, session) {
-    const out = ((live && live.needsYou) || []).map((n) => ({ tone: n.kind === "idle" ? "info" : "warn", text: n.text }));
+    const out = ((live && live.needsYou) || []).map((n) => ({
+      tone: n.kind === "idle" ? "info" : "warn",
+      text: n.kind === "question" ? `${n.from}: ${clipText(n.text, 200)}` : n.text,
+      kind: n.kind,
+      from: n.from || "",
+    }));
     const gone = teamGoneNote(live && live.gone);
     if (gone) out.push({ tone: "dim", text: gone });
     if (live && live.orphaned) out.push({ tone: "dim", text: "The lead stopped before its team did, so these teammates are gone." });
     else if (session && session.team && !session.is_running)
-      out.push({ tone: "dim", text: "Stopped. Its teammates are gone; resuming the lead starts the team again." });
+      out.push({
+        tone: "dim",
+        text: teamIsClash(live)
+          ? "Stopped. Its teammates are paused and resume when the team has work again."
+          : "Stopped. Its teammates are gone; resuming the lead starts the team again.",
+      });
     return out;
   }
 
-  /// The line a batch reload or kill adds when some of `sessions` lead
-  /// teams; empty when none does.
-  function teamBatchNote(sessions) {
+  /// The line a batch reload, stash or removal (`removes`) adds when some
+  /// of `sessions` lead teams; empty when none does. Only clash teams
+  /// (`team_resumes`) that are not removed come back.
+  function teamBatchNote(sessions, { removes = false } = {}) {
     const leads = (sessions || []).filter((s) => (Number(s.teammates) || 0) > 0);
     if (!leads.length) return "";
     const n = leads.reduce((sum, s) => sum + Number(s.teammates), 0);
     const who = leads.length === 1 ? "One of them leads a team" : `${leads.length} of them lead teams`;
-    return `${who}: ${n === 1 ? "its teammate stops" : `${n} teammates stop`} and do${n === 1 ? "es" : ""} not come back.`;
+    const stop = n === 1 ? "its teammate stops" : `${n} teammates stop`;
+    if (!removes && leads.every((s) => s.team_resumes))
+      return `${who}: ${stop} with ${leads.length === 1 ? "it" : "them"} and resume${n === 1 ? "s" : ""} when the team has work again.`;
+    return `${who}: ${stop} and do${n === 1 ? "es" : ""} not come back.`;
   }
 
   /// What stopping `sessions` costs in teammates, for a dialog that already
@@ -408,7 +504,7 @@
   function teamStopNote(sessions) {
     const list = (sessions || []).filter(Boolean);
     if (list.length !== 1) return teamBatchNote(list);
-    const q = teamGuardQuestion("stash", "", list[0].teammates);
+    const q = teamGuardQuestion("stash", "", list[0].teammates, !!list[0].team_resumes);
     return q ? q.detail : "";
   }
 
@@ -443,11 +539,11 @@
   }
 
   /// The code-review composer's "Who reviews?" group, or null when there is
-  /// nothing to choose (teams off, another agent CLI, no read-only preset).
+  /// nothing to choose (teams off, no read-only preset).
   /// `defaultFor(depth)`: a deep round runs as the first review team (the
   /// review panel when there is one), a standard one alone.
-  function reviewTeamGroup({ presets = [], enabled = false, claude = true } = {}) {
-    if (!enabled || !claude) return null;
+  function reviewTeamGroup({ presets = [], enabled = false } = {}) {
+    if (!enabled) return null;
     const teams = reviewTeams(presets);
     if (!teams.length) return null;
     const first = (teams.find((p) => p.id === "review-panel") || teams[0]).id;
@@ -476,12 +572,11 @@
   /// Whether to offer running an implement round as a team, and how: only
   /// where one pays — two or more waves in this round (`picks`, which the
   /// schedule already holds to disjoint areas) or an item spanning two or
-  /// more repositories — on Claude Code, while teams are on and the item
-  /// names none. Offers the presets with a role that can edit. Null: ask
-  /// nothing.
-  function teamOffer({ item = null, presets = [], enabled = false, agent = "claude", picks = [] } = {}) {
+  /// more repositories — while teams are on and the item names none. Offers
+  /// the presets with a role that can edit. Null: ask nothing.
+  function teamOffer({ item = null, presets = [], enabled = false, picks = [] } = {}) {
     const meta = (item && item.meta) || {};
-    if (!enabled || agent !== "claude" || meta.team) return null;
+    if (!enabled || meta.team) return null;
     const crews = (presets || []).filter((p) => (p.roles || []).some(teamRoleEdits));
     if (!crews.length) return null;
     const waves = (item && item.waves && item.waves.waves) || [];
@@ -508,18 +603,6 @@
         { label: "One agent", value: "solo" },
       ],
     };
-  }
-
-  // ── Settings ────────────────────────────────────────────────────
-
-  /// The Agent teams row's warning: where Claude Code's own settings set the
-  /// variable, and what that does to clash's switch (`meaning`, worded by
-  /// `flag_meaning` in teams.rs).
-  function teamsDetectedWarning(detected) {
-    return (detected || [])
-      .filter((d) => d && d.where)
-      .map((d) => `${d.where} sets it to ${d.value}${d.meaning ? `: ${d.meaning}` : ""}.`)
-      .join(" ");
   }
 
   /// The sidebar's TEAMS section: each running lead (`leads`: `{ id, name,
@@ -567,7 +650,16 @@
 
   const api = {
     teamSidebarModel,
+    TEAM_AGENTS,
     TEAM_MODELS,
+    teamAgentLabel,
+    teamLeadAgent,
+    teamRoleAgent,
+    teamAgentChoices,
+    teamModelChoices,
+    teamToolsNote,
+    teamIsClash,
+    teamSendChoices,
     TEAM_EFFORTS,
     TEAM_COLORS,
     TEAM_INSTALL_STATES,
@@ -601,7 +693,6 @@
     reviewTeams,
     reviewTeamGroup,
     teamOffer,
-    teamsDetectedWarning,
   };
 
   if (typeof module !== "undefined" && module.exports) module.exports = api;

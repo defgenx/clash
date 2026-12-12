@@ -218,11 +218,11 @@ pub const TOUR_STEPS: &[TourStep] = &[
         ],
     },
     TourStep {
-        title: "Agent Teams",
+        title: "Teams",
         body: &[
-            "With  teams.enabled = true  in config.toml, the Claude Code sessions you start can lead an agent team: teammates that share a task list and message each other. A team preset names its roles; clash installs them as .claude/agents files.",
+            "With  teams.enabled = true  in config.toml, clash runs teams: a lead and one session per role, each on Claude Code, OMP or Hermes, sharing a task board and messages through  clash team . A team preset names its roles; members start when the lead first gives them work.",
             "",
-            "Start a preset's lead with  clash team start <id>  (clash team list shows them). On a session that leads a team, press  t  for its teammates, tasks and latest messages. Reloading, stashing or dropping a lead ends its teammates, so clash asks first. Presets are made and edited in the desktop app.",
+            "Start a preset's lead with  clash team start <id>  (clash team list shows them). On a lead or a member, press  t  for the members, tasks and latest messages. Stashing or reloading a lead pauses its members until the team has work again, and dropping it ends them, so clash asks first. Presets are made and edited in the desktop app.",
         ],
         keys: &[
             ("t", "The selected session's team (read-only)"),

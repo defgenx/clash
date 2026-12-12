@@ -91,8 +91,8 @@ test("links inside the modal open a page or a setting that exists", () => {
   for (const m of HTML.matchAll(/data-open="([^"]+)"/g)) assert.ok(settingsTarget(m[1], pages, keyPages), m[1]);
 });
 
-test("the agent teams switch is Claude Code's, and the Teams page points at it", () => {
-  assert.equal(keyPages["teams.enabled"], "claude");
+test("the teams switch lives on the Teams page, with its presets", () => {
+  assert.equal(keyPages["teams.enabled"], "teams");
   const teams = pane.slice(pane.indexOf('data-tab="teams"'), pane.indexOf('data-tab="insights"'));
-  for (const id of ["set-teams-state", "set-teams-goto", "set-teams-presets", "set-teams-open"]) assert.ok(teams.includes(`id="${id}"`), id);
+  for (const id of ["set-teams-enabled", "set-teams-presets", "set-teams-open"]) assert.ok(teams.includes(`id="${id}"`), id);
 });

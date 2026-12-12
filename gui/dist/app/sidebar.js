@@ -815,7 +815,7 @@ async function refreshSessionsOnce() {
 /// already-pluralized noun phrase shown in the confirm dialog.
 async function massKill(ids, what) {
   if (!ids.length) return;
-  const teams = teamBatchNote(ids.map((id) => state.sessions.find((s) => s.id === id)).filter(Boolean));
+  const teams = teamBatchNote(ids.map((id) => state.sessions.find((s) => s.id === id)).filter(Boolean), { removes: true });
   if (
     !(await uiConfirm(
       `Remove ${ids.length} ${what}? They stop and leave clash.${teams ? ` ${teams}` : ""}`,

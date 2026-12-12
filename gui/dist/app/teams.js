@@ -1,7 +1,7 @@
 // ── Teams ─────────────────────────────────────────────────────────────
-// Claude Code agent teams (docs/teams.md): the presets and their editor, the
-// start dialog, a running team's tab and Inspector card, and the question
-// before an action ends a lead's teammates. The model is teams.js.
+// clash teams (docs/teams.md): the presets and their editor, the start
+// dialog, a running team's tab and Inspector card, and the question before an
+// action ends a lead's teammates. The model is teams.js.
 
 const TEAM_POLL_MS = 2000;
 /// A lead nobody is looking at is read this often, for the inbox.
@@ -62,23 +62,17 @@ async function setTeamsEnabled(on) {
   try {
     await invoke("set_teams_enabled", { enabled: on });
   } catch (e) {
-    uiAlert(`Agent teams: ${e}`);
+    uiAlert(`Teams: ${e}`);
   }
   await syncTeams();
 }
 
-// Settings › Claude Code › Experimental and Settings › Teams.
+// Settings › Teams.
 function syncTeamsSettingsUi() {
   const cfg = state.teamsSettings;
   if (!cfg) return;
   const on = !!cfg.enabled;
   $("set-teams-enabled").checked = on;
-  const warn = teamsDetectedWarning(cfg.detected);
-  $("set-teams-detected").textContent = warn;
-  $("set-teams-detected").classList.toggle("hidden", !warn);
-  $("set-teams-state").textContent = on
-    ? "On. Start a team from a preset, or from the New tab menu."
-    : "Off. Turn them on in Claude Code settings.";
   const box = $("set-teams-presets");
   box.replaceChildren();
   const rows = teamPresetList();
@@ -98,18 +92,17 @@ function syncTeamsSettingsUi() {
     box.appendChild(row);
   };
   if (!rows.length) add("No presets yet", "Start from a template, or adopt the role files a project already has.", "New team…", newTeamFlow);
-  for (const r of rows) add(r.preset.name || r.preset.id, `${teamPresetSummary(r.preset)} · ${r.label}`, "Edit…", () => editTeamFlow(r.preset));
+  for (const r of rows) add(r.preset.name || r.preset.id, [teamPresetSummary(r.preset), r.label].filter(Boolean).join(" · "), "Edit…", () => editTeamFlow(r.preset));
   if (settingsOpen()) syncSettingsNavState();
 }
 $("set-teams-enabled").addEventListener("change", () => setTeamsEnabled($("set-teams-enabled").checked));
-$("set-teams-goto").onclick = () => openSettings("teams.enabled");
 $("set-teams-open").onclick = () => {
   closeSettings();
   openTeamsTab();
 };
 
 // ── The TEAMS sidebar section ──
-// A sidebar view like KEEPERS (layout.js), on screen only while agent teams
+// A sidebar view like KEEPERS (layout.js), on screen only while teams
 // are on: the running teams with their teammates, then the presets.
 
 /// The sidebar views turned off now (layout.js `hidden`).
@@ -144,7 +137,7 @@ function teamPresetMenu(ev, id) {
   showContextMenu(ev.clientX, ev.clientY, [
     { label: "Start team…", icon: "users", action: () => startTeamFlow(id) },
     { label: "Edit…", icon: "pencil", action: () => editTeamFlow(entry) },
-    ...(r.action ? [{ label: `${r.action.replace(/…$/, "")} roles${r.action.endsWith("…") ? "…" : ""}`, icon: "download", action: () => installTeam(entry) }] : []),
+    ...(r.action ? [{ label: r.action, icon: "download", action: () => installTeam(entry) }] : []),
     null,
     { label: "Delete preset…", icon: "x", danger: true, action: () => deleteTeam(entry) },
   ]);
@@ -211,7 +204,7 @@ function renderTeamsSidebar() {
     row.appendChild(text);
     if (r.needs) {
       const n = keeperEl("span", "wf-badge hot", String(r.needs));
-      n.title = "Waits on you — answer in the lead's terminal";
+      n.title = "Waits on you — open the team to answer";
       row.appendChild(n);
     }
     row.onclick = () => openTeamTab(s);
@@ -256,7 +249,7 @@ function renderTeamsSidebar() {
   }
 }
 
-/// Agent teams turned on or off: the section comes and goes in every layout.
+/// Teams turned on or off: the section comes and goes in every layout.
 let teamsShown = false;
 function syncTeamsSidebar() {
   if (teamsOn() !== teamsShown) {
@@ -296,13 +289,13 @@ function buildTeamsShell(el) {
   const head = keeperEl("div", "ins-head");
   const top = keeperEl("div", "ins-head-top");
   const pill = keeperEl("span", "keeper-pill hidden");
-  const settings = teamButton("Settings…", "", "Agent teams, and where Claude Code's own settings already set them", () => openSettings("teams"));
+  const settings = teamButton("Settings…", "", "Teams and their presets", () => openSettings("teams"));
   const add = teamButton("＋ New team…", "primary", "Start from a template, from a project's own role files, or from nothing", () => newTeamFlow());
   top.append(keeperEl("h2", "", "Teams"), pill, keeperEl("span", "spacer"), settings, add);
   const intro = keeperEl(
     "p",
     "ins-intro",
-    "A team is one Claude Code session — the lead — that starts teammates, hands them tasks from a shared list and talks with them. A preset names the roles; clash writes them for Claude Code and starts the lead with teams on for that session only."
+    "A team is a lead session and one session per role, each on the agent its role names — Claude Code, OMP or Hermes. clash keeps the task list and the messages, and delivers each to its member's prompt."
   );
   head.append(top, intro);
   const body = keeperEl("div", "teams-body");
@@ -343,11 +336,11 @@ function renderTeamsPage(el) {
   if (!on) {
     const card = teamsStateCard(
       "users",
-      "Agent teams are off",
-      "Agent teams are an experimental Claude Code feature. Every teammate is a full Claude Code session, so a team costs several times one session — keep teams small and give each teammate its own files.",
-      teamButton("Turn them on", "primary", "Settings › Claude Code › Experimental", () => openSettings("teams.enabled"))
+      "Teams are off",
+      "Every member of a team is a full session, so a team costs several times one session — keep teams small and give each member its own files.",
+      teamButton("Turn them on", "primary", "Settings › Teams", () => openSettings("teams.enabled"))
     );
-    const where = teamButton("Settings › Claude Code › Experimental", "", "Open the agent teams switch", () => openSettings("teams.enabled"));
+    const where = teamButton("Settings › Teams", "", "Open the teams switch", () => openSettings("teams.enabled"));
     where.className = "teams-state-where";
     card.appendChild(where);
     body.appendChild(card);
@@ -401,11 +394,14 @@ function teamRunRow(s) {
   // What it waits on you for, said on the row with the way to answer.
   const needs = ((got && got.live && got.live.needsYou) || []).filter((x) => x.kind !== "idle");
   if (needs.length) text.appendChild(keeperEl("span", "teams-run-needs", needs.map((x) => x.text).join(" · ")));
+  const asks = needs.find((x) => x.kind === "question");
   row.append(
     text,
-    needs.length
-      ? teamButton("Answer in the terminal", "small primary", "The lead's terminal, where the question waits", () => openSession(s.id))
-      : teamButton("Open session", "small", "The lead's terminal: teammates live inside it", () => openSession(s.id)),
+    asks
+      ? teamButton("Answer…", "small primary", `Write back to ${asks.from}`, () => teamSendFlow(s.id, asks.from))
+      : needs.length
+        ? teamButton("Answer in the terminal", "small primary", "The lead's terminal, where the question waits", () => openSession(s.id))
+        : teamButton("Open session", "small", "The lead's terminal", () => openSession(s.id)),
     teamButton("Open team", "small", "Its teammates, tasks and messages", () => openTeamTab(s)),
     teamButton("Stop…", "small", "Stash the lead: its teammates stop with it, and the lead stays resumable", (b) => busyButton(b, () => stopTeam(s.id)))
   );
@@ -416,31 +412,32 @@ function teamColorClass(color) {
   return TEAM_COLORS.includes(color) ? `team-c-${color}` : "team-c-none";
 }
 
-function teamRoleChips(roles) {
+/// `preset`: what names the agent a role inherits.
+function teamRoleChips(roles, preset = {}) {
   const box = keeperEl("div", "team-roles");
   for (const role of roles || []) {
     const c = keeperEl("span", `team-role-chip ${teamColorClass(role.color)}`);
     c.append(keeperEl("i", "team-dot"), document.createTextNode(role.name));
-    c.title = role.description || "";
+    c.title = [teamAgentLabel(teamRoleAgent(preset, role)), role.description].filter(Boolean).join(" — ");
     box.appendChild(c);
   }
   return box;
 }
 
 const TEAM_INSTALL_TITLES = {
-  "not-installed": "Write the role files for Claude Code now — starting the team writes them too",
-  outdated: "The preset changed since its role files were written",
-  edited: "A role file was edited outside clash: you choose what to keep",
+  outdated: "The preset changed since its roles were exported",
+  edited: "An exported role file was edited outside clash: you choose what to keep",
 };
 
 function teamPresetCard(r) {
   const p = r.preset;
   const card = keeperEl("article", "team-preset");
   const head = keeperEl("div", "team-preset-head");
-  head.append(keeperEl("h4", "", p.name || p.id), keeperEl("span", `team-state ${r.tone}`, r.label));
+  head.appendChild(keeperEl("h4", "", p.name || p.id));
+  if (r.label) head.appendChild(keeperEl("span", `team-state ${r.tone}`, r.label));
   card.appendChild(head);
   card.appendChild(keeperEl("p", `team-preset-about${p.about ? "" : " empty"}`, p.about || "No description yet — Edit… to say what it is for."));
-  card.appendChild(teamRoleChips(p.roles));
+  card.appendChild(teamRoleChips(p.roles, p));
   const facts = [teamPresetSummary(p)];
   const prompts = (p.prompts || []).length;
   if (prompts) facts.push(`${prompts} prompt${prompts === 1 ? "" : "s"}`);
@@ -450,15 +447,15 @@ function teamPresetCard(r) {
   const acts = keeperEl("div", "team-preset-actions");
   acts.appendChild(teamButton("Start team…", "primary small", "Choose the prompt and the folder, then start the lead", () => startTeamFlow(p.id)));
   if (r.action) acts.appendChild(teamButton(r.action, "small", TEAM_INSTALL_TITLES[r.state], (b) => busyButton(b, () => installTeam(p))));
-  acts.appendChild(teamButton("Edit…", "small", "Roles, prompts and where the role files go", () => editTeamFlow(p)));
+  acts.appendChild(teamButton("Edit…", "small", "The lead, the roles and the prompts", () => editTeamFlow(p)));
   acts.appendChild(keeperEl("span", "spacer"));
   const more = teamButton("", "small icon-only", "More", (b) => {
     const at = b.getBoundingClientRect();
     showContextMenu(at.left, at.bottom + 4, [
       { label: "Duplicate…", icon: "copy", action: () => editTeamFlow({ ...p, id: "", name: `${p.name || p.id} copy` }, { isNew: true }) },
-      ...(r.state === "not-installed"
-        ? []
-        : [{ label: "Uninstall roles…", icon: "minus", action: () => uninstallTeam(p) }]),
+      r.state === "not-installed"
+        ? { label: "Export roles to Claude Code", icon: "download", action: () => installTeam(p) }
+        : { label: "Remove the export…", icon: "minus", action: () => uninstallTeam(p) },
       null,
       { label: "Delete preset…", icon: "x", danger: true, action: () => deleteTeam(p) },
     ]);
@@ -551,24 +548,24 @@ async function installTeam(p) {
     const kept = rep.kept.length ? `, ${rep.kept.length} kept as you edited ${rep.kept.length === 1 ? "it" : "them"}` : "";
     flashToast(`${p.name || p.id}: ${rep.written.length} role file${rep.written.length === 1 ? "" : "s"} written${kept}`);
   } catch (e) {
-    uiAlert(`Install ${p.name || p.id}: ${e}`);
+    uiAlert(`Export ${p.name || p.id}: ${e}`);
   }
   await syncTeams();
 }
 
 async function uninstallTeam(p) {
-  if (!(await uiConfirm(`Remove ${p.name || p.id}'s role files? Files edited since clash wrote them are kept; the preset stays.`, "Uninstall"))) return;
+  if (!(await uiConfirm(`Remove the role files exported from ${p.name || p.id}? Files edited since clash wrote them are kept; the preset stays.`, "Remove"))) return;
   try {
     const rep = await invoke("team_uninstall", { id: p.id });
     flashToast(`${p.name || p.id}: ${rep.removed.length} removed${rep.kept.length ? `, ${rep.kept.length} edited file${rep.kept.length === 1 ? "" : "s"} kept` : ""}`);
   } catch (e) {
-    uiAlert(`Uninstall ${p.name || p.id}: ${e}`);
+    uiAlert(`Remove the export of ${p.name || p.id}: ${e}`);
   }
   await syncTeams();
 }
 
 async function deleteTeam(p) {
-  if (!(await uiConfirm(`Delete the ${p.name || p.id} preset? Its role files go too, except those edited since clash wrote them.`, "Delete"))) return;
+  if (!(await uiConfirm(`Delete the ${p.name || p.id} preset? Role files exported from it go too, except those edited since clash wrote them.`, "Delete"))) return;
   try {
     await invoke("team_preset_delete", { id: p.id });
     flashToast(`${p.name || p.id} deleted`);
@@ -597,10 +594,12 @@ function teamSelect(options, value) {
   return sel;
 }
 
-/// The preset editor: who the team is, where its role files go, its roles
+/// The preset editor: who the team is, its lead, where it is used, its roles
 /// and the prompts a start offers. Saves through `team_preset_save`.
-function editTeamFlow(source, opts = {}) {
+async function editTeamFlow(source, opts = {}) {
   const isNew = !!opts.isNew;
+  // The agents and their models; without them the pickers offer the basics.
+  const harness = await keeperHarnessOptions().catch(() => []);
   const taken = teamPresetList()
     .map((r) => r.preset.id)
     .filter((id) => isNew || id !== source.id);
@@ -647,7 +646,7 @@ function editTeamFlow(source, opts = {}) {
   const who = keeperSection(d.body, "The team", "the name the lead and the Teams page show");
   const name = keeperField(who, "Name", teamInput(draft.name, "Feature crew", { spell: true }));
   mark("name", name, name.parentNode);
-  const id = keeperField(who, "ID", teamInput(draft.id, "feature-crew"), "Role files are named after it (<id>-<role>.md). Fixed once saved.");
+  const id = keeperField(who, "ID", teamInput(draft.id, "feature-crew"), "Fixed once saved. Exported role files are named after it (<id>-<role>.md).");
   id.disabled = !isNew;
   mark("id", id, id.parentNode);
   name.oninput = () => {
@@ -666,7 +665,26 @@ function editTeamFlow(source, opts = {}) {
   const about = keeperField(who, "What it is for", teamInput(draft.about, "one line, e.g. “Implementers split by area, and a reviewer”", { spell: true }));
   about.oninput = () => (draft.about = about.value);
 
-  const where = keeperSection(d.body, "Where its roles go", "Claude Code reads them from a project's .claude/agents/, or from your own ~/.claude/agents/");
+  const leadSec = keeperSection(d.body, "The lead", "the session you talk to: it plans, hands out tasks and checks the work");
+  const leadRow = keeperEl("div", "team-two");
+  leadSec.appendChild(leadRow);
+  const paintLead = () => {
+    leadRow.replaceChildren();
+    const agent = keeperField(leadRow, "Agent", teamSelect(teamAgentChoices(harness), teamLeadAgent(draft)));
+    agent.onchange = () => {
+      draft.agent = agent.value;
+      draft.model = "";
+      paintLead();
+      paintRoles();
+    };
+    const model = keeperField(leadRow, "Model", teamSelect(teamModelChoices(harness, teamLeadAgent(draft), draft.model), draft.model));
+    model.onchange = () => {
+      draft.model = model.value;
+      paintRoles();
+    };
+  };
+
+  const where = keeperSection(d.body, "Where it is used", "a project's team is offered there and starts in it; exported roles go to its .claude/agents/");
   const scopeSlot = keeperEl("div");
   const projectSlot = keeperEl("div", "team-project");
   where.append(scopeSlot, projectSlot);
@@ -677,8 +695,8 @@ function editTeamFlow(source, opts = {}) {
       "Scope",
       keeperSegmented(
         [
-          { id: "project", label: "One project", title: "<project>/.claude/agents/ — the roles exist in that repository only" },
-          { id: "user", label: "Every project", title: "~/.claude/agents/ — the roles exist wherever you run Claude Code" },
+          { id: "project", label: "One project", title: "Offered in that repository, where a start runs by default" },
+          { id: "user", label: "Every project", title: "Offered everywhere; a start asks for the folder" },
         ],
         draft.scope,
         (v) => {
@@ -700,7 +718,7 @@ function editTeamFlow(source, opts = {}) {
     browse.title = "Choose a folder";
     browse.innerHTML = svgIcon("folder", 14);
     browse.onclick = async () => {
-      const picked = await pickDirectory(project.value, "The project the roles belong to");
+      const picked = await pickDirectory(project.value, "The project the team belongs to");
       if (picked) project.value = draft.project = picked;
     };
     rowEl.append(project, browse);
@@ -711,7 +729,7 @@ function editTeamFlow(source, opts = {}) {
     cb.type = "checkbox";
     cb.checked = draft.localOnly;
     cb.onchange = () => (draft.localOnly = cb.checked);
-    local.append(cb, document.createTextNode(" Keep the role files out of commits (listed in .git/info/exclude)"));
+    local.append(cb, document.createTextNode(" Keep exported role files out of commits (listed in .git/info/exclude)"));
     projectSlot.appendChild(local);
   };
   paintWhere();
@@ -737,7 +755,7 @@ function editTeamFlow(source, opts = {}) {
     rolesList.replaceChildren();
     draft.roles.forEach((role, i) => rolesList.appendChild(teamRoleEditor(role, i)));
     const n = draft.roles.length;
-    rolesCount.textContent = `${n} of 10 · teams of 3–5 work best; each teammate is a full session`;
+    rolesCount.textContent = `${n} of 10 · teams of 3–5 work best; each member is a full session`;
     addRole.disabled = n >= 10;
     for (const key of marks.keys()) paintMark(key);
   };
@@ -753,8 +771,10 @@ function editTeamFlow(source, opts = {}) {
         keeperEl("b", "", role.name || `role ${i + 1}`),
         keeperEl("span", "team-role-desc", role.description || "no description yet")
       );
-      const model = TEAM_MODELS.find((m) => m.value === role.model);
-      if (role.model) label.appendChild(keeperEl("span", "team-role-model", model ? model.label : role.model));
+      const agent = teamRoleAgent(draft, role);
+      const model = teamModelChoices(harness, agent, role.model, { role: true }).find((m) => m.value === role.model);
+      const tag = [role.agent ? teamAgentLabel(agent) : "", role.model ? (model ? model.label : role.model) : ""].filter(Boolean).join(" · ");
+      if (tag) label.appendChild(keeperEl("span", "team-role-model", tag));
     };
     preview();
     const chev = keeperEl("span", "team-role-chev");
@@ -806,41 +826,51 @@ function editTeamFlow(source, opts = {}) {
       };
       swatches.appendChild(s);
     }
-    keeperField(two, "Colour", swatches, "Its colour in the lead's terminal.");
+    keeperField(two, "Colour", swatches, "Its colour on the team's page.");
     body.appendChild(two);
-    const desc = keeperField(body, "What it does", teamInput(role.description, "Implements the server and core side of a change.", { spell: true }), "One line. Claude Code shows it, and the lead reads it to decide what to hand this teammate.");
+    const desc = keeperField(body, "What it does", teamInput(role.description, "Implements the server and core side of a change.", { spell: true }), "One line. The lead reads it to decide what to hand this member.");
     mark(`roles.${i}.description`, desc, desc.parentNode);
     desc.oninput = () => {
       role.description = desc.value;
       preview();
     };
+    const agentOf = () => teamRoleAgent(draft, role);
     const three = keeperEl("div", "team-two");
-    const model = keeperField(three, "Model", teamSelect(TEAM_MODELS, role.model));
+    const agent = keeperField(three, "Agent", teamSelect(teamAgentChoices(harness, { role: true, lead: teamLeadAgent(draft) }), role.agent || ""));
+    agent.onchange = () => {
+      role.agent = agent.value;
+      if (role.model !== "inherit") role.model = "";
+      paintRoles();
+    };
+    const model = keeperField(three, "Model", teamSelect(teamModelChoices(harness, agentOf(), role.model, { role: true }), role.model));
     model.onchange = () => {
       role.model = model.value;
       preview();
     };
-    const effort = keeperField(three, "Effort", teamSelect(TEAM_EFFORTS.map((e) => ({ value: e, label: e ? e[0].toUpperCase() + e.slice(1) : "Default" })), role.effort));
-    effort.onchange = () => (role.effort = effort.value);
     body.appendChild(three);
-    const owns = keeperField(body, "Files it owns", teamInput(teamListText(role.owns, { lines: true }), "src/server/**\nmigrations/", { multiline: true, rows: 3 }), "One per line — paths, globs or a sentence. Teammates share a checkout, so give each its own files.");
+    const effortRow = keeperEl("div", "team-two");
+    const effort = keeperField(effortRow, "Effort", teamSelect(TEAM_EFFORTS.map((e) => ({ value: e, label: e ? e[0].toUpperCase() + e.slice(1) : "Default" })), role.effort));
+    effort.onchange = () => (role.effort = effort.value);
+    body.appendChild(effortRow);
+    const owns = keeperField(body, "Files it owns", teamInput(teamListText(role.owns, { lines: true }), "src/server/**\nmigrations/", { multiline: true, rows: 3 }), "One per line — paths, globs or a sentence. Members share a checkout, so give each its own files.");
     owns.oninput = () => (role.owns = teamList(owns.value, { lines: true }));
-    const instr = keeperField(body, "Instructions", teamInput(role.instructions, "You are **backend**, an implementer on this team. …", { multiline: true, rows: 5, spell: true }), "What the teammate is told: the role file's body, in markdown.");
+    const instr = keeperField(body, "Instructions", teamInput(role.instructions, "You are **backend**, an implementer on this team. …", { multiline: true, rows: 5, spell: true }), "What the member is told when it starts, in markdown.");
     instr.oninput = () => (role.instructions = instr.value);
     const four = keeperEl("div", "team-two");
-    const tools = keeperField(four, "Tools", teamInput(teamListText(role.tools), "every tool the lead has"), "Comma-separated. Empty allows every tool.");
+    const tools = keeperField(four, "Tools", teamInput(teamListText(role.tools), "every tool"), `Comma-separated; empty allows every tool. ${teamToolsNote(agentOf())}`);
     tools.oninput = () => (role.tools = teamList(tools.value));
     const denied = keeperField(four, "Never these tools", teamInput(teamListText(role.disallowedTools), "e.g. WebFetch"), "Comma-separated.");
     denied.oninput = () => (role.disallowedTools = teamList(denied.value));
     body.appendChild(four);
-    const gate = keeperField(body, "Check before a task counts as done", teamInput(draft.gate[role.name] || "", "e.g. cargo test"), "Optional. Runs when this teammate completes a task; a failing command keeps the task open and sends it the output.");
+    const gate = keeperField(body, "Check before a task counts as done", teamInput(draft.gate[role.name] || "", "e.g. cargo test"), "Optional. Runs when this member marks a task done; a failing command keeps the task open and tells it why.");
     gate.oninput = () => (draft.gate[role.name] = gate.value);
     card.appendChild(body);
     return card;
   };
+  paintLead();
   paintRoles();
 
-  const promptsSec = keeperSection(d.body, "Prompts", "what the lead is asked at a start; clash adds the line naming each role");
+  const promptsSec = keeperSection(d.body, "Prompts", "what the lead is asked at a start; clash adds the brief naming each member");
   const promptList = keeperEl("div", "team-prompt-list");
   const addPrompt = teamButton("＋ Add prompt", "small", "", () => {
     draft.prompts.push({ id: "", label: "", text: "" });
@@ -851,7 +881,7 @@ function editTeamFlow(source, opts = {}) {
   promptsSec.append(promptList, addPrompt);
   const paintPrompts = () => {
     promptList.replaceChildren();
-    if (!draft.prompts.length) promptList.appendChild(keeperEl("p", "hint", "None: a start asks the lead to create the team, and you can write the task in the start dialog."));
+    if (!draft.prompts.length) promptList.appendChild(keeperEl("p", "hint", "None: write the task in the start dialog."));
     draft.prompts.forEach((pr, i) => {
       const card = keeperEl("div", "team-prompt-edit");
       const bar = keeperEl("div", "team-prompt-bar");
@@ -933,7 +963,7 @@ async function startTeamFlow(presetId, { cwd: seedCwd = "", text: seedText = "",
   const sel = keeperField(what, "Preset", teamSelect(rows.map((r) => ({ value: r.preset.id, label: r.preset.name || r.preset.id })), pick.preset.id));
   const roster = keeperEl("div", "team-start-roster");
   what.appendChild(roster);
-  const ask = keeperSection(d.body, "What the lead is asked", "edit it freely; clash adds the line naming each role");
+  const ask = keeperSection(d.body, "What the lead is asked", "edit it freely; clash adds the brief naming each member");
   const promptSlot = keeperEl("div");
   const text = teamInput(seedText, "", { multiline: true, rows: 6, spell: true });
   text.oninput = () => (edited = true);
@@ -952,12 +982,12 @@ async function startTeamFlow(presetId, { cwd: seedCwd = "", text: seedText = "",
     cwd.dataset.auto = ""; // a folder you chose survives a change of preset
   };
   cwdRow.append(cwd, browse);
-  keeperField(where, "Folder", cwdRow, "Its roles are written there too, if they are not yet.");
+  keeperField(where, "Folder", cwdRow, "Every member works there too.");
   const cost = keeperEl("p", "team-start-cost");
   d.body.appendChild(cost);
   const paint = () => {
     const p = pick.preset;
-    roster.replaceChildren(teamRoleChips(p.roles));
+    roster.replaceChildren(teamRoleChips(p.roles, p));
     const prompts = p.prompts || [];
     if (!prompts.some((x) => x.id === promptId)) promptId = prompts.length ? prompts[0].id : "";
     promptSlot.replaceChildren();
@@ -984,7 +1014,7 @@ async function startTeamFlow(presetId, { cwd: seedCwd = "", text: seedText = "",
       cwd.dataset.auto = "1";
     }
     const n = (p.roles || []).length;
-    cost.textContent = `${n} teammate${n === 1 ? "" : "s"} and the lead: each is a full Claude Code session, so this costs about ${n + 1}× one session.`;
+    cost.textContent = `${n} member${n === 1 ? "" : "s"} and the lead: each is a full session of its agent, so this costs up to ${n + 1}× one session. A member starts when it gets its first message.`;
   };
   cwd.oninput = () => (cwd.dataset.auto = "");
   sel.onchange = () => {
@@ -1054,6 +1084,15 @@ async function teamTick() {
   syncTeamPolling();
 }
 
+/// A clash team's run moved on (a delivery, a member started or stopped):
+/// read every team on screen or running again now, not at the next poll.
+async function teamsChanged() {
+  const due = teamWatched();
+  for (const s of teamLeads()) due.add(s.id);
+  await Promise.all([...due].map(fetchTeamLive));
+  paintTeamViews();
+}
+
 function paintTeamViews() {
   for (const [key, e] of state.open) if (key.startsWith("view:team:")) renderTeamTab(e.el, key.slice("view:team:".length));
   if (detailsShown() && state.detailsFor) {
@@ -1099,15 +1138,16 @@ function buildTeamTabShell(el, sid) {
   const title = keeperEl("h2", "", "Team");
   const preset = keeperEl("span", "ins-chip hidden");
   const live = keeperEl("span", "team-live");
-  const open = teamButton("Open session", "", "The lead's terminal: ↑/↓ pick a teammate, Enter opens it, Ctrl+T shows the tasks", () => openSession(sid));
-  const stop = teamButton("Stop team…", "hidden", "Stash the lead: its teammates stop with it, and the lead stays resumable", (b) => busyButton(b, () => stopTeam(sid)));
-  top.append(ring, title, preset, live, keeperEl("span", "spacer"), stop, open);
+  const open = teamButton("Open session", "", "The lead's terminal", () => openSession(sid));
+  const message = teamButton("Message…", "hidden", "Write to a member, or to all of them", () => teamSendFlow(sid));
+  const stop = teamButton("Stop team…", "hidden", "Stash the lead: its members stop with it, and the lead stays resumable", (b) => busyButton(b, () => stopTeam(sid)));
+  top.append(ring, title, preset, live, keeperEl("span", "spacer"), stop, message, open);
   head.appendChild(top);
   const now = keeperEl("div", "team-now hidden");
   head.appendChild(now);
   const body = keeperEl("div", "team-body");
   el.append(head, body);
-  return { ring, title, preset, live, open, stop, now, body, showAll: false, openMates: new Set(), openAsked: new Set() };
+  return { ring, title, preset, live, open, message, stop, now, body, showAll: false, openMates: new Set(), openAsked: new Set() };
 }
 
 function renderTeamTab(el, sid) {
@@ -1124,6 +1164,7 @@ function renderTeamTab(el, sid) {
   sh.live.className = `team-live${fresh && s && s.is_running ? " on" : ""}`;
   sh.live.textContent = !got ? "" : fresh && s && s.is_running ? "Live" : got.at ? `Read ${teamAgo(got.at)}` : "";
   sh.stop.classList.toggle("hidden", !(s && s.is_running));
+  sh.message.classList.toggle("hidden", !(s && s.is_running && teamIsClash(got && got.live)));
   const headline = teamHeadline(got && got.live, s);
   sh.now.textContent = headline.text;
   sh.now.className = `team-now ${headline.tone}${headline.text ? "" : " hidden"}`;
@@ -1154,8 +1195,8 @@ function renderTeamTab(el, sid) {
         "users",
         running ? "No team yet" : "The team stopped with its lead",
         running
-          ? "This session leads no team right now. A team forms when the lead spawns its teammates — ask it to create an agent team."
-          : "Teammates do not outlive their lead. Open the session to resume it, then ask the lead to start the team again.",
+          ? "This session is in no team. A team starts from a preset: Start team… on the Teams page."
+          : "This session is in no team any more. Start the preset again from the Teams page.",
         teamButton(running ? "Open session" : "Resume the lead", "primary", "", () => openSession(sid))
       )
     );
@@ -1217,8 +1258,34 @@ function renderTeamTab(el, sid) {
 function teamNote(n, sid) {
   const box = keeperEl("div", `team-note ${n.tone}`);
   box.appendChild(keeperEl("span", "", n.text));
-  if (n.tone === "warn") box.appendChild(teamButton("Answer in the terminal", "small", "The lead's terminal, where the question waits", () => openSession(sid)));
+  if (n.kind === "question") box.appendChild(teamButton("Answer…", "small", `Write back to ${n.from}`, () => teamSendFlow(sid, n.from)));
+  else if (n.tone === "warn") box.appendChild(teamButton("Answer in the terminal", "small", "The lead's terminal, where the question waits", () => openSession(sid)));
   return box;
+}
+
+/// **Message…**: write to one member of `sid`'s clash team, or to all of
+/// them; clash delivers it at the member's prompt (`team_send`).
+async function teamSendFlow(sid, to = "all") {
+  const live = (teamLive.get(sid) || {}).live;
+  const d = keeperDialog("Message the team");
+  d.save.textContent = "Send";
+  const sec = keeperSection(d.body, "The message", "delivered at each member's prompt, after what it is doing now");
+  const who = keeperField(sec, "To", teamSelect(teamSendChoices(live), to));
+  const text = keeperField(sec, "Message", teamInput("", "", { multiline: true, rows: 6, spell: true }));
+  d.save.onclick = () =>
+    busyButton(d.save, async () => {
+      if (!text.value.trim()) return d.fail("Write the message.");
+      try {
+        await invoke("team_send", { sessionId: sid, to: who.value, text: text.value });
+        d.close();
+        flashToast(who.value === "all" ? "Sent to every member" : `Sent to ${who.value}`);
+        await fetchTeamLive(sid);
+        paintTeamViews();
+      } catch (e) {
+        d.fail(`${e}`);
+      }
+    });
+  setTimeout(() => text.focus(), 0);
 }
 
 /// `meta`: a line beside its badge (the team tab's steps and time).
@@ -1237,6 +1304,13 @@ function teamMemberRow(m, live, meta = "") {
   row.append(keeperEl("i", "team-dot"), who);
   if (meta) row.appendChild(keeperEl("span", "team-member-meta", meta));
   row.append(keeperEl("span", `team-badge ${now.tone === "warn" ? "needs" : st.id}`, now.tone === "warn" ? "Needs you" : st.label));
+  // A clash team's member is a session of its own.
+  if (m.backendType === "clash" && m.sessionId && !m.lead) {
+    const go = teamButton("", "small icon-only", `Open ${m.name}'s session`, () => openSession(m.sessionId));
+    go.innerHTML = svgIcon("terminal", 12);
+    go.setAttribute("aria-label", `Open ${m.name}'s session`);
+    row.appendChild(go);
+  }
   const joined = teamAgo(m.joinedAt);
   const active = m.activeAt ? teamAgo(m.activeAt) : "";
   row.title = [type, joined ? `joined ${joined}` : "", active ? `last active ${active}` : ""].filter(Boolean).join(" · ");
@@ -1430,12 +1504,13 @@ function teamCountChip(s, n) {
 async function teamGuard(s, action) {
   if (!s || !(s.team || Number(s.teammates) > 0)) return null;
   let n = Number(s.teammates) || 0;
+  let resumes = !!s.team_resumes;
   try {
-    n = (await invoke("team_guard", { sessionId: s.id })).activeTeammates;
+    ({ activeTeammates: n, resumes } = await invoke("team_guard", { sessionId: s.id }));
   } catch (e) {
     console.error("team_guard failed:", e);
   }
-  const q = teamGuardQuestion(action, displayName(s), n);
+  const q = teamGuardQuestion(action, displayName(s), n, resumes);
   if (!q) return null;
   return (await uiChoice({ message: q.message, detail: q.detail, choices: [{ label: q.ok, value: true, danger: true }] })) === true;
 }

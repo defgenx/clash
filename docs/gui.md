@@ -46,7 +46,7 @@ tours → Workflow item tour*.
 How the sidebar is arranged is a setting (*Settings → Appearance → Sidebar layout*, also
 in the sidebar's quick settings). The features are the same in every layout;
 only their arrangement changes, live, without a restart. The **Teams** view
-is there only while *Agent teams* are on: off, it leaves every layout (its rail
+is there only while teams are on: off, it leaves every layout (its rail
 icon, tab, column and section go) and a stack that held it keeps its place for
 when it comes back.
 
@@ -1260,54 +1260,43 @@ header. Everything else is in [keepers.md](keepers.md).
 
 ## Teams
 
-With *Agent teams* on (*Settings → Claude Code → Experimental*), the sidebar
-has a **TEAMS** section, beside KEEPERS: each running team (its lead's state,
-a line like *3 teammates · 2 working · 1 of 5 tasks done*, a red count of what
-waits on you) with its teammates under it, then the presets with their roles'
-colours and an *Update* chip when their role files are behind. A team's row
-opens its team tab (right-click: the lead's terminal), a preset's row starts
-it (right-click: *Edit…*, *Install / Update roles*, *Delete preset…*), **+**
-makes a new team preset and **⊞** opens the **⚇ Teams** page. The header's badge counts
-what waits on you, else the running teams; the rail's icon counts what waits.
+With teams on (*Settings → Teams → Use teams*), the sidebar has a **TEAMS**
+section, beside KEEPERS. A [team](teams.md) is a lead plus one session per
+role, each on Claude Code, OMP or Hermes. The section lists:
 
-The **⚇ Teams** page (**⊞**, *Open Teams* in *Settings → Teams*, or the
-new-tab menu's *Start team…*) lists the running teams, then one card per team
-preset: its
-roles as coloured chips, whether they are installed, **Start team…**,
-**Install roles** / **Update roles**, **Edit…** and a menu with *Duplicate…*,
-*Uninstall roles…* and *Delete preset…*. **＋ New team…** starts a preset
-from a template, from blank, or by adopting a project's existing agent files;
-with no preset yet, the page lists those starting points itself.
+- each running team: its lead's state, a line like *3 teammates · 2 working · 1 of 5 tasks done*, and a red count of what waits on you, with its members under it;
+- the presets, with their roles' colours and an *Update* chip when their export to Claude Code is behind.
 
-- **The editor** holds the team (name, about), where its roles are installed
-  (one project or every project), each role (colour, model, effort, what it
-  owns, instructions, tools, a gate command) and its prompts. A problem is
-  marked on its field before saving.
-- **Start team…** picks the preset, the prompt (editable before it is sent)
-  and the folder, and says what the team costs (about one session per role
-  plus the lead). The lead opens like any session. A session's request
-  (`clash team request`, a *Start…* row in TEAMS and the inbox) opens it
-  too, filled in from it.
-- **The team tab** (a lead's row menu, or its Inspector card) opens on one
-  sentence saying where the team stands (*Working: 2 of 3 teammates, 1 of 5
-  tasks done*, *One teammate waits for you*, *Stalled…*, *Finished…*), then
-  the teammates with their state (lead, working, idle, joined, **needs you**)
-  and what each is on (*Writing the PDF export · #3*, *next: #4 … (waits on
-  #2)*, *finished #1 …*; with no task of its own, its transcript's current
-  step or *done: <its last answer>*), each with the assignment the lead gave
-  it, its step count and for how long it has worked. A click on a teammate
-  opens its card: what it was last asked, its latest steps (the current one
-  marked, each command under what it is for) and its answer. Then the tasks
-  by state — an in-process team keeps none, so its teammates' cards take the
-  width — and the message timeline (an in-process team's is read from the
-  transcripts), refreshed every 2 s while open. What the
-  lead waits on you for is a note on top, and a row in the inbox. **Stop
-  team…** stashes the lead after the guard's question.
-- **A running team's row** on the page says what it waits on you for and
-  offers **Answer in the terminal**, **Open team** and **Stop…**.
-- A lead's row and tab carry its live teammate count, and its Inspector has a
-  **Team** card. Reloading, stashing, killing, taking over or closing a lead
-  with live teammates asks first, because they do not come back.
+A team's row opens its team tab (right-click: the lead's terminal). A
+preset's row starts it (right-click: *Edit…*, *Update export* when behind,
+*Delete preset…*). **+** makes a new team preset and **⊞** opens the
+**⚇ Teams** page. The header's badge counts what waits on you, else the
+running teams; the rail's icon counts what waits.
+
+The **⚇ Teams** page (**⊞**, *Open Teams* in *Settings → Teams*, or
+*Start team…* in the new-tab menu) lists the running teams, then one card
+per team preset:
+
+- its roles as coloured chips (hover: the role's agent and description);
+- **Start team…** and **Edit…**;
+- the export's state and its action, when the roles were exported to Claude Code;
+- a menu with *Duplicate…*, *Export roles to Claude Code* or *Remove the export…*, and *Delete preset…*.
+
+**＋ New team…** starts a preset from a template, from blank, or by adopting
+a project's existing Claude Code agent files. With no preset yet, the page
+lists those starting points itself.
+
+- **The editor** holds the team (name, about), **the lead** (its agent and model), where an export goes (one project or every project), each role and its prompts. A role has its agent ("Same as the lead" or one of the three, an agent not installed marked so), a model from that agent's list (with *inherit*: same as the lead), effort, what it owns, instructions, tools (with a note saying which limits that agent only reads in its brief) and a gate command. Changing an agent resets the model unless it is *inherit*. A problem is marked on its field before saving.
+- **Start team…** picks the preset, the prompt (editable before it is sent) and the folder (every member works there too), and says what the team costs: each member is a full session of its agent, and a member starts when it gets its first message. The lead opens like any session. A session's request (`clash team request`, a *Start…* row in TEAMS and the inbox) opens it too, filled in from it.
+- **The team tab** (a lead's row menu, or its Inspector card) shows, in order:
+  - one sentence saying where the team stands (*Working: 2 of 3 teammates, 1 of 5 tasks done*, *One teammate waits for you*, *Stalled…*, *Finished…*);
+  - the members, each with its agent, model and state: *Not started* until its first message, working, at its prompt, waiting for your approval, or **needs you**;
+  - what each member is on (*Writing the PDF export · #3*, *next: #4 … (waits on #2)*, *finished #1 …*, *wrote to you: …*), with an *Open <role>'s session* button once it has started;
+  - the task board and the message timeline.
+
+  The tab refreshes every 2 s while open and whenever clash delivers to the team. **Message…** writes to one member or to all of them; a member's question to you is a note on top with **Answer…**, and a row in the inbox. **Stop team…** stashes the lead after the guard's question.
+- **A running team's row** on the page says what it waits on you for and offers **Answer…** (or **Answer in the terminal** for an approval), **Open team** and **Stop…**.
+- A lead's row and tab carry its running member count, and its Inspector has a **Team** card. Before anything stops a lead with running members, clash asks first. A reload or stash pauses them until the team has work again; a kill, a take-over, or closing a workspace or several sessions at once ends them.
 - A workflow item can run its implement rounds as a team (*⚙ Settings →
   Implement rounds*). The phone shows a lead's team card read-only.
 
@@ -1493,12 +1482,12 @@ what it does, and every terminal setting applies live.
 | | **Folders** | default session directory · workspace · scratches · workflow items |
 | | **Notifications** | desktop notifications · attention count in the window title · announce decisions in a channel |
 | **Agents** | **Sessions** | default agent (Claude Code / OMP / Hermes) · default shell · refresh interval · confirm before killing a session |
-| | **Claude Code** | `claude` binary · experimental: agent teams ([Teams](#teams)) |
+| | **Claude Code** | `claude` binary |
 | | **OMP** | OMP binary |
 | | **Hermes** | Hermes binary (clash enables its status plugin at startup; a note with the `hermes plugins enable clash-status` command appears only if that failed or you disabled the plugin) |
-| **Automation** | **Workflows** | every workflow setting: workflow agent (ask / Claude Code / OMP / Hermes) · next-step assist (suggest / autopilot / off) · explanation detail · subagents (let the agent delegate to subagents / one agent; not agent teams) · models per agent CLI — Claude Code: lead, subagents, review sizing, small review lead, large review subagents; OMP: lead, subagents; Hermes: lead (its subagents follow Hermes's own `delegation.model`) · PR stacking · skills you edited · *Also for workflows*: the items folder, the workspace, the forge, the PR skill, the primary tracker and decision announcements, each with its value and a link to the page that holds it |
+| **Automation** | **Workflows** | every workflow setting: workflow agent (ask / Claude Code / OMP / Hermes) · next-step assist (suggest / autopilot / off) · explanation detail · subagents (let the agent delegate to subagents / one agent; not teams) · models per agent CLI — Claude Code: lead, subagents, review sizing, small review lead, large review subagents; OMP: lead, subagents; Hermes: lead (its subagents follow Hermes's own `delegation.model`) · PR stacking · skills you edited · *Also for workflows*: the items folder, the workspace, the forge, the PR skill, the primary tracker and decision announcements, each with its value and a link to the page that holds it |
 | | **Keepers** | use keepers · calls a day · sleep when idle for · your keepers — [keepers.md](keepers.md) |
-| | **Teams** | whether agent teams are on · the team presets, with their install state — [teams.md](teams.md#settings) |
+| | **Teams** | use teams · the team presets — [teams.md](teams.md#settings) |
 | | **Insights** | use Insights · look back (3–60 days) · analyze automatically (every N days, or only when you ask) · folders left out · the agent that writes the suggestions — [insights.md](insights.md#settings) |
 | | **Decisions** | Jev: on/off, model, confidence, what it may do (its endpoint and key are under Connections › Models) — [workflows.md](workflows.md#jev) |
 | **Connections** | **Connections** | everything clash talks to, each with its state, a Test and its settings — [below](#connections) |
