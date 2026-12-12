@@ -188,16 +188,46 @@
       .map((s) => s.id);
   }
 
-  /// A workflow item's sessions that no workspace owns (a step started from
-  /// the phone, or by a tab nobody opened): each goes to the workspace its
-  /// item lives in, `homeOf(item key)` (an index, -1 for none), as
-  /// `[id, index]`. One the user moved is owned, and stays.
-  function workflowSessionClaims(sessions, workspaces, homeOf) {
-    const owned = new Set((workspaces || []).flatMap((w) => (w && w.sessions) || []));
+  /// Sessions clash started (`registered`) that no workspace owns, as
+  /// `[id, index]`: each goes to its workflow item's workspace (`homeOf(item
+  /// key)`, -1 for none), else the one holding most of its project's
+  /// sessions, else the main one. Keepers' and the Insights analyst's
+  /// sessions have homes of their own. One the user moved is owned, and stays.
+  function startedSessionClaims(sessions, workspaces, homeOf = () => -1) {
+    const ws = workspaces || [];
+    const owner = new Map();
+    ws.forEach((w, i) => ((w && w.sessions) || []).forEach((id) => owner.has(id) || owner.set(id, i)));
+    const projectOf = (s) => s.worktree_project || s.project || "";
+    const held = new Map();
+    for (const s of sessions || []) {
+      if (!s || !owner.has(s.id)) continue;
+      const by = held.get(projectOf(s)) || new Map();
+      by.set(owner.get(s.id), (by.get(owner.get(s.id)) || 0) + 1);
+      held.set(projectOf(s), by);
+    }
+    const valid = (i) => Number.isInteger(i) && i >= 0 && i < ws.length;
+    const home = (s) => {
+      const item = s.workflow_item ? homeOf(s.workflow_item) : -1;
+      if (valid(item)) return item;
+      let best = -1;
+      for (const [i, n] of held.get(projectOf(s)) || []) {
+        if (best < 0 || n > held.get(projectOf(s)).get(best) || (n === held.get(projectOf(s)).get(best) && i < best)) best = i;
+      }
+      return valid(best) ? best : mainWorkspaceIndex(ws);
+    };
+    if (!ws.length) return [];
     return (sessions || [])
-      .filter((s) => s && s.workflow_item && s.source !== "Wild" && !owned.has(s.id))
-      .map((s) => [s.id, homeOf(s.workflow_item)])
-      .filter(([, i]) => Number.isInteger(i) && i >= 0 && i < workspaces.length);
+      .filter(
+        (s) =>
+          s &&
+          s.registered &&
+          s.source !== "Wild" &&
+          !owner.has(s.id) &&
+          !s.keeper &&
+          !/^keeper:/.test(s.started_by || "") &&
+          s.started_by !== "insights"
+      )
+      .map((s) => [s.id, home(s)]);
   }
 
   /// The workspace a device named for a session it started (by name, first
@@ -209,7 +239,7 @@
   }
 
   const api = {
-    workflowSessionClaims,
+    startedSessionClaims,
     workspaceNamed,
     mainWorkspaceIndex,
     clashSessionClaims,

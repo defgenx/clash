@@ -162,18 +162,20 @@ function renderSidebar() {
     // their own workspace (switch via chips / ⌘1-9 / search).
     const mine = managed.filter((s) => ws().sessions.includes(s.id));
     list.appendChild(balanceBar(balanceOf(mine, state.workflows || []), "agents"));
-    // Keepers belong to clash rather than a workspace: unowned, they are
-    // listed in the KEEPERS section, never as UNASSIGNED. (The Insights
-    // analyst is claimed by the main workspace on every refresh.)
-    const unassigned = managed.filter(
-      (s) => !s.keeper && !startedByKeeper(s, state.keeperViews) && sessionWorkspace(s.id) === -1
-    );
+    // UNASSIGNED is for sessions started outside clash, while
+    // `sessions.list_unassigned` is on: clash's own are filed in a workspace
+    // (`claimStartedSessions`), and unowned keepers are in KEEPERS.
+    const unassigned = !state.settings.listUnassigned
+      ? []
+      : managed.filter(
+          (s) => !s.registered && !s.keeper && !startedByKeeper(s, state.keeperViews) && sessionWorkspace(s.id) === -1
+        );
     renderStatusSections(list, mine);
     if (unassigned.length) {
       const header = document.createElement("div");
       header.className = "section-label unassigned";
       header.innerHTML = `UNASSIGNED<span class="count">${unassigned.length}</span>`;
-      header.title = "Not in any workspace — opening one claims it for this workspace";
+      header.title = "Started outside clash, in no workspace — opening one claims it for this workspace";
       const ids = unassigned.map((s) => s.id);
       const plural = `unassigned session${unassigned.length === 1 ? "" : "s"}`;
       header.appendChild(
@@ -768,7 +770,7 @@ async function refreshSessionsOnce() {
       saveWorkspaces();
     }
     claimKeeperSessions(sessions);
-    claimWorkflowSessions(sessions);
+    claimStartedSessions(sessions);
 
     // Keep open-terminal labels (tabs, pane titles) in sync with the
     // authoritative names from the backend, so a rename made anywhere

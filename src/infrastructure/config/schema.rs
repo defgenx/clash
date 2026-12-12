@@ -354,6 +354,15 @@ pub const PROPS: &[Prop] = &[
     )
     .gui("confirmKill"),
     Prop::new(
+        "sessions.list_unassigned",
+        Kind::Bool,
+        Val::Bool(true),
+        "Desktop app: list sessions started outside clash that no workspace holds, under \
+         UNASSIGNED. Sessions clash starts always go to a workspace.",
+    )
+    .gui("listUnassigned")
+    .local(),
+    Prop::new(
         "sessions.refresh_secs",
         Kind::Int { min: 1, max: 30 },
         Val::Int(2),
@@ -1790,6 +1799,7 @@ mod tests {
             "workflowView",
             "browserSignins",
             "backdropLive",
+            "listUnassigned",
             "themeFollow",
             "themeDark",
             "themeLight",

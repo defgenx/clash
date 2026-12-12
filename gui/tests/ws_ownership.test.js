@@ -19,22 +19,47 @@ const {
   clashSessionClaims,
   keeperSessionClaims,
   keepersWorkspaceIndex,
-  workflowSessionClaims,
+  startedSessionClaims,
   workspaceNamed,
 } = require("../dist/ws-ownership.js");
 
-test("a workflow item's session nobody owns goes where its item lives", () => {
-  const workspaces = [{ name: "main", sessions: ["a"] }, { name: "Audit logs", sessions: ["view:workflow:audit/x"] }];
-  const sessions = [
-    { id: "a", workflow_item: "audit/x" },
-    { id: "r27", workflow_item: "audit/x" },
-    { id: "lost", workflow_item: "gone/y" },
-    { id: "plain" },
-    { id: "w", workflow_item: "audit/x", source: "Wild" },
+test("every session clash started finds a workspace; others stay unassigned", () => {
+  const workspaces = [
+    { name: "Audit logs", sessions: ["view:workflow:audit/x", "k1"] },
+    { name: "main", sessions: ["a"] },
+    { name: "Ops", sessions: ["k2", "k3"] },
   ];
-  const home = (key) => (key === "audit/x" ? 1 : -1);
-  assert.deepEqual(workflowSessionClaims(sessions, workspaces, home), [["r27", 1]], "owned, homeless, plain and wild rows stay");
-  assert.deepEqual(workflowSessionClaims(sessions, workspaces, () => 7), [], "an index past the list is no home");
+  const sessions = [
+    { id: "a", registered: true, project: "clash" },
+    { id: "k1", registered: true, project: "k8s" },
+    { id: "k2", registered: true, project: "k8s" },
+    { id: "k3", registered: true, project: "k8s" },
+    { id: "r27", registered: true, workflow_item: "audit/x", project: "audit" },
+    { id: "lost", registered: true, workflow_item: "gone/y", project: "gone" },
+    { id: "neon", registered: true, project: "k8s" },
+    { id: "wt", registered: true, project: "k8s-wt", worktree_project: "k8s" },
+    { id: "outside", project: "k8s" },
+    { id: "wild", registered: true, source: "Wild", project: "k8s" },
+    { id: "kp", registered: true, keeper: "ci" },
+    { id: "ks", registered: true, started_by: "keeper:ci" },
+    { id: "ins", registered: true, started_by: "insights" },
+  ];
+  const home = (key) => (key === "audit/x" ? 0 : -1);
+  assert.deepEqual(startedSessionClaims(sessions, workspaces, home), [
+    ["r27", 0],
+    ["lost", 1],
+    ["neon", 2],
+    ["wt", 2],
+  ], "item home, else the project's workspace, else main; outside, wild, keeper and Insights rows stay");
+  assert.deepEqual(
+    startedSessionClaims([{ id: "n", registered: true, workflow_item: "audit/x" }], workspaces, () => 7),
+    [["n", 1]],
+    "an index past the list is no home"
+  );
+  const tie = [{ name: "x", sessions: ["p"] }, { name: "main", sessions: [] }, { name: "y", sessions: ["q"] }];
+  const rows = [{ id: "p", project: "k" }, { id: "q", project: "k" }, { id: "n", registered: true, project: "k" }];
+  assert.deepEqual(startedSessionClaims(rows, tie), [["n", 0]], "a tie goes to the first workspace");
+  assert.deepEqual(startedSessionClaims(rows, []), [], "no workspace, no claim");
 });
 
 test("a device's session is filed in the workspace it named, else the fallback", () => {

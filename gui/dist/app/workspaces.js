@@ -668,11 +668,11 @@ function claimKeeperSessions(sessions) {
   saveWorkspaces();
 }
 
-/// A workflow item's session no workspace owns two refreshes running (a step
-/// started from the phone, by a keeper, or by a tab nobody opened) goes to the
-/// workspace its item lives in (`wfHomeWs`). The wait leaves a launch from
-/// the desktop to its own claim, in the workspace it was clicked in.
-function claimWorkflowSessions(sessions) {
+/// A session clash started that no workspace owns two refreshes running (from
+/// the phone, by a keeper, a tab nobody opened) is filed where
+/// `startedSessionClaims` says. The wait leaves a launch from the desktop to
+/// its own claim, in the workspace it was clicked in.
+function claimStartedSessions(sessions) {
   const home = (key) => {
     const at = key.indexOf("/");
     const w = at > 0 ? wfHomeWs(key.slice(0, at), key.slice(at + 1)) : null;
@@ -680,7 +680,7 @@ function claimWorkflowSessions(sessions) {
   };
   const strays = new Set();
   let claimed = false;
-  for (const [id, i] of workflowSessionClaims(sessions, state.workspaces, home)) {
+  for (const [id, i] of startedSessionClaims(sessions, state.workspaces, home)) {
     strays.add(id);
     const seen = (state.strayStreak.get(id) || 0) + 1;
     state.strayStreak.set(id, seen);

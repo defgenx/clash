@@ -281,6 +281,10 @@ pub struct Session {
     /// Who started it, when not you: `keeper:<id>` (from clash registry).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub started_by: Option<String>,
+    /// In clash's registry: clash started it (or took it over), so the
+    /// desktop files it in a workspace, never under UNASSIGNED.
+    #[serde(default)]
+    pub registered: bool,
     /// Team preset this session leads (from clash registry).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub team: Option<String>,

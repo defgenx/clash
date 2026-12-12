@@ -1231,6 +1231,7 @@ fn stamp_registered_agents(sessions: &mut [Session], registry: &HashMap<String, 
         s.keeper = crate::application::registry::registered_keeper(registry, &s.id);
         s.started_by = crate::application::registry::registered_started_by(registry, &s.id);
         s.team = crate::application::registry::registered_team(registry, &s.id);
+        s.registered = crate::application::registry::find_entry(registry, &s.id).is_some();
     }
 }
 

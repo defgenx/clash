@@ -664,6 +664,7 @@ impl FsBackend {
         };
 
         Session {
+            registered: false,
             id: session_id.to_string(),
             agent: crate::domain::entities::AgentKind::Claude,
             project: project_dir_name.to_string(),

@@ -127,15 +127,23 @@ Workspaces each own a pane layout *and* their sessions.
   workspace **removes its sessions** (after one confirm) and closes its other
   tabs — nothing is moved to another workspace. Sessions started outside clash
   are left running.
-- The sidebar is scoped to the active workspace, plus an **UNASSIGNED** group
-  for sessions no workspace has claimed (opening one claims it). Sessions
-  started where no tab opens them are claimed all the same: one the phone
-  page starts (a new session or a team) goes to the workspace picked in its
-  session list, by name, else the active one (`remote-session-started`,
-  `claimStartedElsewhere`), and a workflow item's session that no workspace
-  owns two refreshes running (a step started from the phone) goes to the
-  workspace its item lives in (`claimWorkflowSessions`, `wfHomeWs`; the
-  wait leaves a launch from the desktop to its own claim).
+- The sidebar is scoped to the active workspace. Every session clash starts
+  belongs to a workspace (`Session.registered`, from the registry):
+  - A launch from the desktop goes where it was clicked.
+  - One the phone page starts (a new session or a team) goes to the workspace
+    picked in its session list, by name, else the active one
+    (`remote-session-started`, `claimStartedElsewhere`).
+  - Any other that no workspace owns two refreshes running (a phone step, a
+    tab nobody opened) goes to its workflow item's workspace (`wfHomeWs`),
+    else to the one holding most of its project's sessions, else to main
+    (`startedSessionClaims`, `claimStartedSessions`). The wait leaves a desktop
+    launch to its own claim.
+
+  Keepers' sessions have their own home (*Keepers* below). Sessions started
+  outside clash that no workspace holds are listed under **UNASSIGNED**
+  (opening one claims it), while Settings → *List sessions started outside
+  clash* (`sessions.list_unassigned`, on by default) is on; off, only search
+  finds them.
 - Every tab — agent session, shell, browser, workflow item, inbox, board —
   belongs to exactly one workspace: the one it was opened in. Other workspaces
   never show it in their strip or panes; opening it again from elsewhere
