@@ -1,6 +1,6 @@
 [package]
 name = "clash-gui"
-version = "1.283.2"
+version = "1.283.3"
 edition = "2021"
 description = "clash GUI — the desktop app for Claude Code sessions, workflows and keepers"
 
