@@ -19,7 +19,30 @@ const {
   clashSessionClaims,
   keeperSessionClaims,
   keepersWorkspaceIndex,
+  workflowSessionClaims,
+  workspaceNamed,
 } = require("../dist/ws-ownership.js");
+
+test("a workflow item's session nobody owns goes where its item lives", () => {
+  const workspaces = [{ name: "main", sessions: ["a"] }, { name: "Audit logs", sessions: ["view:workflow:audit/x"] }];
+  const sessions = [
+    { id: "a", workflow_item: "audit/x" },
+    { id: "r27", workflow_item: "audit/x" },
+    { id: "lost", workflow_item: "gone/y" },
+    { id: "plain" },
+    { id: "w", workflow_item: "audit/x", source: "Wild" },
+  ];
+  const home = (key) => (key === "audit/x" ? 1 : -1);
+  assert.deepEqual(workflowSessionClaims(sessions, workspaces, home), [["r27", 1]], "owned, homeless, plain and wild rows stay");
+  assert.deepEqual(workflowSessionClaims(sessions, workspaces, () => 7), [], "an index past the list is no home");
+});
+
+test("a device's session is filed in the workspace it named, else the fallback", () => {
+  const workspaces = [{ name: "main" }, { name: "Saturn Core" }];
+  assert.equal(workspaceNamed(workspaces, "saturn core ", 0), 1);
+  assert.equal(workspaceNamed(workspaces, "Elsewhere", 0), 0);
+  assert.equal(workspaceNamed(workspaces, null, 1), 1);
+});
 
 // Mirrors app.js's isRealSessionId.
 const isSessionId = (id) =>

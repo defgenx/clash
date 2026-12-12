@@ -647,7 +647,8 @@ struct Source {
     /// Kill a session and remove it, as the desktop's ✕.
     kill: Act<(), ()>,
     /// Start a new session: `.0` = folder, `(name, agent)` → its id.
-    create: Act<(String, Option<String>), String>,
+    /// `cwd`, then the name, the agent and the desktop workspace to file it in.
+    create: Act<(String, Option<String>, Option<String>), String>,
     /// A keeper's webhook: `(signature, delivery id, body)`; an error is
     /// `"<status>:<why>"`.
     hook: Act<(String, Option<String>, Vec<u8>), ()>,
@@ -863,6 +864,7 @@ fn gui_source(app: AppHandle) -> Source {
                 )
                 .await
                 .and_then(|started| started_session_id(&started))
+                .inspect(|lead| started_here(&app, lead, None))
             })
         }),
         hook: std::sync::Arc::new(move |id, (sig, delivery, body)| {
@@ -918,10 +920,14 @@ fn gui_source(app: AppHandle) -> Source {
             let app = for_kill.clone();
             Box::pin(async move { crate::kill_session(app.state::<GuiState>(), id).await })
         }),
-        create: std::sync::Arc::new(move |cwd, (name, agent)| {
+        create: std::sync::Arc::new(move |cwd, (name, agent, workspace)| {
             let app = for_create.clone();
             Box::pin(async move {
-                crate::create_new_session(app.state::<GuiState>(), name, cwd, 120, 40, agent).await
+                let id =
+                    crate::create_new_session(app.state::<GuiState>(), name, cwd, 120, 40, agent)
+                        .await?;
+                started_here(&app, &id, workspace);
+                Ok(id)
             })
         }),
         control: std::sync::Arc::new(move || {
@@ -1068,6 +1074,16 @@ fn gui_source(app: AppHandle) -> Source {
         }),
     };
     detach_actions(source)
+}
+
+/// Tell the desktop a device started session `id`, to file it in
+/// `workspace` (a name; the active one when none matches): a session no
+/// desktop tab opened belongs to no workspace otherwise.
+fn started_here(app: &tauri::AppHandle, id: &str, workspace: Option<String>) {
+    let _ = app.emit(
+        "remote-session-started",
+        serde_json::json!({ "id": id, "workspace": workspace }),
+    );
 }
 
 /// Runs an action on a task of its own: a device that gives up on a request
@@ -2024,6 +2040,9 @@ struct CreateBody {
     name: String,
     #[serde(default)]
     agent: Option<String>,
+    /// The desktop workspace the device had picked, by name.
+    #[serde(default)]
+    workspace: Option<String>,
 }
 
 /// Start a new session in a folder of this machine, as the desktop's +.
@@ -2035,7 +2054,10 @@ async fn api_create(
     if let Some(r) = refuse(&src, &headers, Target::New) {
         return r;
     }
-    if body.cwd.trim().is_empty() || body.name.len() > 200 {
+    if body.cwd.trim().is_empty()
+        || body.name.len() > 200
+        || body.workspace.as_ref().is_some_and(|w| w.len() > 200)
+    {
         return cors(
             (
                 StatusCode::BAD_REQUEST,
@@ -2044,7 +2066,7 @@ async fn api_create(
                 .into_response(),
         );
     }
-    match (src.create)(body.cwd, (body.name, body.agent)).await {
+    match (src.create)(body.cwd, (body.name, body.agent, body.workspace)).await {
         Ok(id) => cors(axum::Json(serde_json::json!({ "id": id })).into_response()),
         Err(e) => cors((StatusCode::BAD_REQUEST, e).into_response()),
     }
@@ -3775,7 +3797,7 @@ pub(crate) mod tests {
                     }
                 })
             }),
-            create: Arc::new(|cwd, (name, _)| {
+            create: Arc::new(|cwd, (name, _, _)| {
                 Box::pin(async move {
                     if cwd == "/nope" {
                         Err(format!("Not a directory: {cwd}"))

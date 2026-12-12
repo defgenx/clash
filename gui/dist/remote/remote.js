@@ -2451,7 +2451,8 @@
       const cwd = folder.value();
       if (!cwd || !m) return;
       submitOnce(start, "Starting…", err, async () => {
-        const r = await call(m, "/api/sessions", { cwd, name: name.value.trim(), agent }, 20000);
+        const workspace = data && data.url === selected ? pickedWorkspace(data.workspaces, wsPick) : null;
+        const r = await call(m, "/api/sessions", { cwd, name: name.value.trim(), agent, workspace }, 20000);
         if (!r.ok) return r.status === 400 ? "That folder can't be used — is it a folder on that machine?" : actionError(r.status);
         // Queued behind the session's start: the prompt queue delivers it once it is ready.
         if (first.value.trim()) await call(m, sessionPath("say", r.body.id), { text: first.value.trim(), when: "auto" }, 15000);

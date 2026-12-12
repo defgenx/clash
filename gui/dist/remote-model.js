@@ -624,6 +624,17 @@
     return dy >= 24 && dy / Math.max(1, ms) >= SHEET_FLICK;
   }
 
+  /// The desktop workspace a session started here is filed in: the one picked
+  /// in the session list (`pick`; null: the desktop's active one), by name;
+  /// null with "All" picked or no workspaces.
+  function pickedWorkspace(workspaces, pick) {
+    const list = (workspaces && Array.isArray(workspaces.list) && workspaces.list) || [];
+    const at = pick == null ? Number(workspaces && workspaces.active) || 0 : pick;
+    const w = at >= 0 ? list[at] : null;
+    const name = w && typeof w.name === "string" ? w.name.trim() : "";
+    return name ? name.slice(0, 200) : null;
+  }
+
   /// What the agent can do, as this device may use it: writing into a turn
   /// in progress is free typing, so without it a message only ever queues.
   function deviceCaps(caps, control) {
@@ -637,6 +648,7 @@
     CONV_ROUTES,
     convRequest,
     deviceCaps,
+    pickedWorkspace,
     teamCards,
     teamCostLine,
     teamStartBody,

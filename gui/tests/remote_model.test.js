@@ -479,6 +479,12 @@ test("the view asks a device for nothing its routes do not cover", () => {
 test("without free typing a device never writes into a turn in progress", () => {
   const caps = { label: "Claude Code", interject: true, interjectVia: "type", stopKey: "esc" };
   assert.deepEqual(m.deviceCaps(caps, true), caps);
+  // A session started here is filed in the desktop workspace picked in the list.
+  const wss = { active: 1, list: [{ name: "main" }, { name: " Saturn Core " }] };
+  assert.equal(m.pickedWorkspace(wss, null), "Saturn Core", "nothing picked: the desktop's active one");
+  assert.equal(m.pickedWorkspace(wss, 0), "main");
+  assert.equal(m.pickedWorkspace(wss, -1), null, "All");
+  assert.equal(m.pickedWorkspace(null, null), null);
   assert.deepEqual(m.deviceCaps(caps, false), { ...caps, interject: false, interjectVia: null });
   assert.equal(m.deviceCaps(null, false), null);
 });

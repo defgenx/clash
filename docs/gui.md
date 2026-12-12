@@ -128,7 +128,14 @@ Workspaces each own a pane layout *and* their sessions.
   tabs — nothing is moved to another workspace. Sessions started outside clash
   are left running.
 - The sidebar is scoped to the active workspace, plus an **UNASSIGNED** group
-  for sessions no workspace has claimed (opening one claims it).
+  for sessions no workspace has claimed (opening one claims it). Sessions
+  started where no tab opens them are claimed all the same: one the phone
+  page starts (a new session or a team) goes to the workspace picked in its
+  session list, by name, else the active one (`remote-session-started`,
+  `claimStartedElsewhere`), and a workflow item's session that no workspace
+  owns two refreshes running (a step started from the phone) goes to the
+  workspace its item lives in (`claimWorkflowSessions`, `wfHomeWs`; the
+  wait leaves a launch from the desktop to its own claim).
 - Every tab — agent session, shell, browser, workflow item, inbox, board —
   belongs to exactly one workspace: the one it was opened in. Other workspaces
   never show it in their strip or panes; opening it again from elsewhere

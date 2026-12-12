@@ -36,6 +36,7 @@ const state = {
   queued: {},
   unread: new Set(), // session ids with unseen attention events
   missingStreak: new Map(), // session id -> consecutive refreshes absent (ownership prune)
+  strayStreak: new Map(), // workflow session id -> consecutive refreshes owned by no workspace
   // Persisted with workspaces in gui-state.json. optionMeta: ⌥ sends
   // Esc (Meta) in terminals; off = ⌥ always composes characters.
   settings: {

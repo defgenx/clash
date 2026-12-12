@@ -668,6 +668,38 @@ function claimKeeperSessions(sessions) {
   saveWorkspaces();
 }
 
+/// A workflow item's session no workspace owns two refreshes running (a step
+/// started from the phone, by a keeper, or by a tab nobody opened) goes to the
+/// workspace its item lives in (`wfHomeWs`). The wait leaves a launch from
+/// the desktop to its own claim, in the workspace it was clicked in.
+function claimWorkflowSessions(sessions) {
+  const home = (key) => {
+    const at = key.indexOf("/");
+    const w = at > 0 ? wfHomeWs(key.slice(0, at), key.slice(at + 1)) : null;
+    return w ? state.workspaces.indexOf(w) : -1;
+  };
+  const strays = new Set();
+  let claimed = false;
+  for (const [id, i] of workflowSessionClaims(sessions, state.workspaces, home)) {
+    strays.add(id);
+    const seen = (state.strayStreak.get(id) || 0) + 1;
+    state.strayStreak.set(id, seen);
+    if (seen < 2) continue;
+    state.workspaces[i].sessions.push(id);
+    claimed = true;
+  }
+  for (const id of [...state.strayStreak.keys()]) if (!strays.has(id) || sessionWorkspace(id) >= 0) state.strayStreak.delete(id);
+  if (claimed) saveWorkspaces();
+}
+
+/// A session a device (the phone page) started: filed in the workspace it
+/// named, else the active one, as a launch from here would be.
+function claimStartedElsewhere(id, workspace) {
+  if (!id || sessionWorkspace(id) >= 0) return;
+  claimSession(id, workspaceNamed(state.workspaces, workspace, state.activeWs));
+  renderSidebar();
+}
+
 /// Append an empty workspace and return its index (without switching to it).
 function createWorkspace() {
   state.workspaces.push({

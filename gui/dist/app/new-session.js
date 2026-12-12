@@ -301,6 +301,10 @@ listen("session-attention", (event) => {
 // the whole feedback loop for a delivery that happens while you are looking at
 // something else — the badge dropping on its own is not an answer to "did it
 // send?".
+listen("remote-session-started", (event) => {
+  const { id, workspace } = event.payload || {};
+  claimStartedElsewhere(id, workspace);
+});
 listen("keepers-changed", () => syncKeepersView());
 listen("insights-changed", () => syncInsights(true));
 listen("prompt-delivered", (event) => {

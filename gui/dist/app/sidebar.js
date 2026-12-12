@@ -768,6 +768,7 @@ async function refreshSessionsOnce() {
       saveWorkspaces();
     }
     claimKeeperSessions(sessions);
+    claimWorkflowSessions(sessions);
 
     // Keep open-terminal labels (tabs, pane titles) in sync with the
     // authoritative names from the backend, so a rename made anywhere

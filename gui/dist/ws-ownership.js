@@ -188,7 +188,29 @@
       .map((s) => s.id);
   }
 
+  /// A workflow item's sessions that no workspace owns (a step started from
+  /// the phone, or by a tab nobody opened): each goes to the workspace its
+  /// item lives in, `homeOf(item key)` (an index, -1 for none), as
+  /// `[id, index]`. One the user moved is owned, and stays.
+  function workflowSessionClaims(sessions, workspaces, homeOf) {
+    const owned = new Set((workspaces || []).flatMap((w) => (w && w.sessions) || []));
+    return (sessions || [])
+      .filter((s) => s && s.workflow_item && s.source !== "Wild" && !owned.has(s.id))
+      .map((s) => [s.id, homeOf(s.workflow_item)])
+      .filter(([, i]) => Number.isInteger(i) && i >= 0 && i < workspaces.length);
+  }
+
+  /// The workspace a device named for a session it started (by name, first
+  /// match), else `fallback`.
+  function workspaceNamed(workspaces, name, fallback) {
+    const want = String(name || "").trim().toLowerCase();
+    const i = want ? (workspaces || []).findIndex((w) => String((w && w.name) || "").trim().toLowerCase() === want) : -1;
+    return i >= 0 ? i : fallback;
+  }
+
   const api = {
+    workflowSessionClaims,
+    workspaceNamed,
     mainWorkspaceIndex,
     clashSessionClaims,
     KEEPERS_WORKSPACE,
