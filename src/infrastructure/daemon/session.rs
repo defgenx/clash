@@ -627,11 +627,12 @@ fn detect_claude_status(screen_text: &str, last_output_at: u64) -> &'static str 
 
     let lines = screen_rows(screen_text);
 
-    if at_input_box(&lines) {
-        return "waiting";
-    }
+    // A dialog first: Hermes keeps its input box on screen under one.
     if asks_a_question(screen_text, &lines) {
         return "prompting";
+    }
+    if at_input_box(&lines) {
+        return "waiting";
     }
 
     // Check the last few non-empty lines for patterns
@@ -693,19 +694,32 @@ fn screen_rows(screen_text: &str) -> Vec<&str> {
         .collect()
 }
 
-/// Claude Code's input box — a rule, then the `❯` line — with no working
-/// line above it: at its prompt, whatever the status line below it redraws
-/// (a redraw is output, which would otherwise read as work). Approval and
-/// question dialogs replace the box, so they never match.
+/// An agent's input box — a rule, then the `❯` line — with no turn running:
+/// at its prompt, whatever its status line redraws (a redraw is output, which
+/// would otherwise read as work; OMP's clock ticks every second). The rule may
+/// carry a label: OMP's counters, Hermes's session title.
 fn at_input_box(lines: &[&str]) -> bool {
-    let is_rule = |l: &str| l.chars().count() >= 10 && l.chars().all(|c| c == '─' || c == '━');
+    let is_rule = |l: &str| {
+        let rule = |c: char| c == '─' || c == '━';
+        l.chars().count() >= 10 && l.chars().take(2).all(rule) && l.ends_with(rule)
+    };
     let Some(i) = (1..lines.len())
         .rev()
         .find(|&i| lines[i].starts_with('❯') && is_rule(lines[i - 1]))
     else {
         return false;
     };
-    !lines[..i].iter().any(|l| is_working_line(l))
+    !lines[..i].iter().any(|l| is_working_line(l)) && !lines[i - 1..].iter().any(|l| spins(l))
+}
+
+/// A braille spinner frame standing as a word: OMP's footer (`⠙ 0s · …`) and
+/// Hermes's box rule (`── ⠏ Working… ──`) while a turn runs. Hermes's box
+/// during a turn is `☤ ❯ …`, so the box found above it is an echoed prompt.
+fn spins(line: &str) -> bool {
+    line.split_whitespace().any(|w| {
+        let mut c = w.chars();
+        matches!((c.next(), c.next()), (Some(g), None) if ('\u{2801}'..='\u{28FF}').contains(&g))
+    })
 }
 
 /// Claude Code's spinner line while a turn runs: `✳ Processing… (57s · ↓ 2.8k
@@ -1170,6 +1184,42 @@ mod tests {
             "{rule}\n Bash command\n   rm -rf build\n Do you want to proceed?\n ❯ 1. Yes\n   2. No\n"
         );
         assert_eq!(detect_claude_status(&dialog, now), "prompting");
+    }
+
+    /// OMP and Hermes, from screens they drew at 120 columns.
+    #[test]
+    fn omp_and_hermes_at_their_prompt_read_waiting_and_working_does_not() {
+        let now = SystemTime::now()
+            .duration_since(SystemTime::UNIX_EPOCH)
+            .unwrap()
+            .as_secs();
+        let full = "─".repeat(120);
+        let omp_rule = format!("{} ◫ 3.1%/1M ⟲ · ◫ 1M · ⏱ 14:18:31 ─", "─".repeat(86));
+        let omp_idle =
+            format!("  ok\n{omp_rule}\n❯\n{full}\n π · 🖥 host · ◉ GLM 5.3 · 🗑 work/k8s\n");
+        // The clock redrew a second ago.
+        assert_eq!(detect_claude_status(&omp_idle, now), "waiting");
+        assert!(at_input_box(&screen_rows(&omp_idle)));
+        let omp_working = format!(
+            " Reply with just the word ok.\n  ⎋ Working…\n{omp_rule}\n❯\n{full}\n ⠙ 0s · 🖥 host · ◉ GLM 5.3\n"
+        );
+        assert_ne!(detect_claude_status(&omp_working, now), "waiting");
+        let footer_only = omp_idle.replace(" π · 🖥", " ⠙ 0s · 🖥");
+        assert!(!at_input_box(&screen_rows(&footer_only)));
+
+        let title = format!("{} clash:01a26fff ─", "─".repeat(75));
+        let short = "─".repeat(40);
+        let hermes_idle = format!(
+            "{short}\n❯ Reply with just the word ok.\n{short}\n☤ Hermes\nok\n{short}\n{title}\n❯ Find and fix a failing test\n{full}\n ☤ opus · 18.2K/1M · ⏲ 1s\n"
+        );
+        assert_eq!(detect_claude_status(&hermes_idle, now), "waiting");
+        // Mid-turn the box above is the echoed prompt, under the working rule.
+        let hermes_working = format!(
+            "{short}\n❯ Reply with just the word ok.\n{short}\n── ⠸ ಠ_ಠ reflecting... · 1s {} clash:01a26fff ─\n☤ ❯ type to redirect this turn · Tab queues it for after\n{full}\n ☤ opus · ⏱ 0s  enter interrupt · tab queue\n",
+            "─".repeat(40)
+        );
+        assert!(!at_input_box(&screen_rows(&hermes_working)));
+        assert_ne!(detect_claude_status(&hermes_working, now), "waiting");
     }
 
     /// An agent's own question fires no hook: its dialog must read as

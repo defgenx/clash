@@ -42,17 +42,23 @@ def _row_id(session_id):
     except Exception:
         return None
     try:
+        # Hermes rewrites a `cli` row's source to `local` and keeps the surface
+        # in created_source, a column older stores lack (hermes::rows_sql).
+        cols = {r[1] for r in conn.execute("PRAGMA table_info(sessions)")}
+        created = "s.created_source" if "created_source" in cols else "NULL"
         sid = session_id
         for _ in range(256):
             row = conn.execute(
-                "SELECT s.title, s.source, s.parent_session_id, p.end_reason "
+                f"SELECT s.title, s.source, {created}, s.parent_session_id, p.end_reason "
                 "FROM sessions s LEFT JOIN sessions p ON p.id = s.parent_session_id "
                 "WHERE s.id = ?",
                 (sid,),
             ).fetchone()
             if row is None:
                 return None
-            title, source, parent, parent_end = row
+            title, source, created_source, parent, parent_end = row
+            if source == "local" and created_source == "cli":
+                source = "cli"
             if parent and parent_end == "compression":
                 sid = parent
                 continue

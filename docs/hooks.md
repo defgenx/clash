@@ -280,6 +280,11 @@ one, resolves the title to the live end of the conversation — so fresh start
 and resume are the same argv (`hermes::launch_args`). The registry key stays
 the clash id. A session clash did not name (taken over from a terminal) is
 listed under its Hermes id and resumed with `hermes chat --resume <id>`.
+clash lists terminal sessions only. Hermes rewrites a `cli` row's `source` to
+`local` and keeps where it was created in `created_source`, so a terminal row
+is `source = 'cli'`, or `local` with `created_source = 'cli'`
+(`hermes::rows_sql`; a store without that column has only the first kind).
+The plugin applies the same rule.
 
 **Compression.** A compression ends a session row with `end_reason =
 'compression'` and continues the conversation on a child row

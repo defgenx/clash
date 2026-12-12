@@ -27,6 +27,22 @@ clash detects session status through three layers (in priority order):
 3. **JSONL baseline** — conversation log heuristics (last entry type, stop
    reasons, timing).
 
+The daemon's reading (`detect_claude_status` in
+`src/infrastructure/daemon/session.rs`) takes a numbered dialog first, then
+the agent's **input box**: a rule, then the `❯` line, with no turn running.
+At the box a session is waiting, whatever its status line redraws. OMP's
+clock ticks every second, and output alone would otherwise read as work. The
+rule may carry a label: OMP's counters and clock, or Hermes's session title.
+A turn is running when one of these is on screen:
+
+- a spinner line above the box (`✳ Processing…`, OMP's `⎋ Working…`);
+- a braille spinner frame on or under the box (OMP's footer `⠙ 0s`,
+  Hermes's `── ⠏ Working… ──` rule).
+
+While Hermes works, its box line reads `☤ ❯ type to redirect this turn`. The
+box clash would find above it is the echoed prompt, which that spinner rules
+out. Past the box, silence decides: output in the last 2 s reads as running.
+
 | Icon | Status | Meaning |
 |------|--------|---------|
 | `◆◇` | Prompting | Claude needs tool approval — blinking diamond |
@@ -186,7 +202,9 @@ change-request composers) offers it.
   after (Hermes follows a compression to the live end of the conversation).
   Hermes keeps sessions in SQLite (`~/.hermes/state.db`), which clash only
   reads; a compression continues a conversation on a new row, and the list
-  shows the whole chain as one session. Renaming a clash-started session in
+  shows the whole chain as one session. Only sessions started in a terminal
+  are listed. Hermes stores those as `cli`, or as `local` once its gateway has
+  refreshed them ([hooks.md](hooks.md#hermes-sessions)). Renaming a clash-started session in
   Hermes (`/title`) breaks that link — the next resume starts a fresh session.
 - **Status.** At startup clash writes a status plugin into
   `~/.hermes/plugins/clash-status/` and, the first time, enables it by running

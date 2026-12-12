@@ -371,16 +371,34 @@ fn open(home: &Path) -> Option<rusqlite::Connection> {
     Some(conn)
 }
 
-/// Every terminal (`cli`) session row that is not archived or hidden. A
-/// schema this clash does not know reads as no sessions, never as an error.
+/// Pure: the query of every terminal session row that is not archived or
+/// hidden. Hermes rewrites a `cli` row's `source` to `local` and keeps the
+/// surface in `created_source`, a column older stores lack.
+pub fn rows_sql(has_created_source: bool) -> String {
+    let terminal = if has_created_source {
+        "(source = 'cli' OR (source = 'local' AND created_source = 'cli'))"
+    } else {
+        "source = 'cli'"
+    };
+    format!(
+        "SELECT id, parent_session_id, end_reason, title, COALESCE(cwd, ''), \
+         started_at, last_activity_at, ended_at, COALESCE(message_count, 0) \
+         FROM sessions WHERE {terminal} AND archived = 0 AND hidden = 0"
+    )
+}
+
+/// Every terminal session row (`rows_sql`). A schema this clash does not
+/// know reads as no sessions, never as an error.
 pub fn load_rows(home: &Path) -> Vec<Row> {
     let Some(conn) = open(home) else {
         return Vec::new();
     };
-    let sql = "SELECT id, parent_session_id, end_reason, title, COALESCE(cwd, ''), \
-               started_at, last_activity_at, ended_at, COALESCE(message_count, 0) \
-               FROM sessions WHERE source = 'cli' AND archived = 0 AND hidden = 0";
-    let rows = conn.prepare(sql).and_then(|mut stmt| {
+    let has_created_source = conn
+        .prepare("SELECT 1 FROM pragma_table_info('sessions') WHERE name = 'created_source'")
+        .and_then(|mut stmt| stmt.exists([]))
+        .unwrap_or(false);
+    let sql = rows_sql(has_created_source);
+    let rows = conn.prepare(&sql).and_then(|mut stmt| {
         stmt.query_map([], |r| {
             Ok(Row {
                 id: r.get(0)?,
@@ -726,5 +744,39 @@ mod tests {
         assert_eq!(msgs.len(), 2);
         assert_eq!(msgs[1].0, "assistant");
         assert!(load_conversations(&dir.path().join("missing")).is_empty());
+    }
+
+    /// A store that rewrote terminal rows to `source = 'local'`.
+    #[test]
+    fn terminal_rows_stored_as_local_are_read() {
+        let dir = tempfile::TempDir::new().unwrap();
+        let conn = rusqlite::Connection::open(dir.path().join("state.db")).unwrap();
+        conn.execute_batch(
+            "CREATE TABLE sessions (id TEXT PRIMARY KEY, source TEXT NOT NULL, \
+             created_source TEXT, parent_session_id TEXT, end_reason TEXT, title TEXT, \
+             cwd TEXT, started_at REAL NOT NULL, last_activity_at REAL, ended_at REAL, \
+             message_count INTEGER DEFAULT 0, archived INTEGER NOT NULL DEFAULT 0, \
+             hidden INTEGER NOT NULL DEFAULT 0);
+             INSERT INTO sessions (id, source, created_source, title, started_at) VALUES \
+               ('local-1', 'local', 'cli', 'clash:K', 1.0), \
+               ('local-2', 'cli', 'cli', 'still cli', 1.0), \
+               ('local-3', 'local', 'desktop', 'Desktop chat', 1.0), \
+               ('local-4', 'oneshot', 'oneshot', 'chat -q', 1.0);",
+        )
+        .unwrap();
+        drop(conn);
+        let mut ids: Vec<String> = load_conversations(dir.path())
+            .into_iter()
+            .map(|c| c.row_id)
+            .collect();
+        ids.sort();
+        assert_eq!(ids, ["K", "local-2"]);
+    }
+
+    #[test]
+    fn the_terminal_filter_follows_the_schema() {
+        assert!(rows_sql(false).contains("WHERE source = 'cli' AND"));
+        assert!(!rows_sql(false).contains("created_source"));
+        assert!(rows_sql(true).contains("(source = 'local' AND created_source = 'cli')"));
     }
 }
