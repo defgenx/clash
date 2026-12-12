@@ -140,10 +140,11 @@ Workspaces each own a pane layout *and* their sessions.
     launch to its own claim.
 
   Keepers' sessions have their own home (*Keepers* below). Sessions started
-  outside clash that no workspace holds are listed under **UNASSIGNED**
-  (opening one claims it), while Settings → *List sessions started outside
-  clash* (`sessions.list_unassigned`, on by default) is on; off, only search
-  finds them.
+  outside clash that no workspace holds are listed under **⚡ EXTERNAL** (a
+  process running in some terminal) and **UNASSIGNED** (the rest). Opening
+  one, or *Move to workspace…*, assigns it, and it stays in that workspace.
+  Settings → *Show sessions started outside clash* (`sessions.show_external`,
+  on by default) hides the unassigned ones, search included.
 - Every tab — agent session, shell, browser, workflow item, inbox, board —
   belongs to exactly one workspace: the one it was opened in. Other workspaces
   never show it in their strip or panes; opening it again from elsewhere

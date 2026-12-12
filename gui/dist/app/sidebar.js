@@ -145,7 +145,10 @@ function renderSidebar() {
   const list = $("session-list");
   list.innerHTML = "";
 
-  const visible = visibleSessions();
+  // Sessions started outside clash that no workspace holds, hidden while
+  // `sessions.show_external` is off. One moved into a workspace stays shown.
+  const outside = (s) => (s.source === "Wild" || !s.registered) && sessionWorkspace(s.id) === -1;
+  const visible = visibleSessions().filter((s) => state.settings.showExternal || !outside(s));
   // External (wild) claudes are segregated at the bottom, like the TUI's
   // EXTERNAL section — never interleaved with clash-managed rows.
   const wild = visible.filter((s) => s.source === "Wild");
@@ -162,14 +165,11 @@ function renderSidebar() {
     // their own workspace (switch via chips / ⌘1-9 / search).
     const mine = managed.filter((s) => ws().sessions.includes(s.id));
     list.appendChild(balanceBar(balanceOf(mine, state.workflows || []), "agents"));
-    // UNASSIGNED is for sessions started outside clash, while
-    // `sessions.list_unassigned` is on: clash's own are filed in a workspace
-    // (`claimStartedSessions`), and unowned keepers are in KEEPERS.
-    const unassigned = !state.settings.listUnassigned
-      ? []
-      : managed.filter(
-          (s) => !s.registered && !s.keeper && !startedByKeeper(s, state.keeperViews) && sessionWorkspace(s.id) === -1
-        );
+    // UNASSIGNED is for sessions started outside clash: clash's own are filed
+    // in a workspace (`claimStartedSessions`), unowned keepers are in KEEPERS.
+    const unassigned = managed.filter(
+      (s) => !s.registered && !s.keeper && !startedByKeeper(s, state.keeperViews) && sessionWorkspace(s.id) === -1
+    );
     renderStatusSections(list, mine);
     if (unassigned.length) {
       const header = document.createElement("div");

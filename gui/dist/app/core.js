@@ -73,7 +73,7 @@ const state = {
     notifications: true,
     titleAttention: true, // "clash (2!)" window title when sessions need input
     confirmKill: true, // confirm dialog before removing a session (never for stash)
-    listUnassigned: true, // list unowned sessions started outside clash under UNASSIGNED
+    showExternal: true, // show sessions started outside clash that no workspace holds (EXTERNAL, UNASSIGNED)
     refreshSecs: 2, // session-list poll cadence
     tuiTerminal: "", // last terminal picked for the TUI launcher ("" = auto)
     termShell: "", // last shell picked for in-app terminals ("" = $SHELL)

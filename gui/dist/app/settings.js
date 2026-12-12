@@ -127,7 +127,7 @@ function syncSettingsUi() {
   $("set-notify").checked = s.notifications;
   $("set-title-attention").checked = s.titleAttention;
   $("set-confirm-kill").checked = s.confirmKill;
-  $("set-list-unassigned").checked = s.listUnassigned;
+  $("set-show-external").checked = s.showExternal;
   $("set-refresh-secs").value = s.refreshSecs;
   syncPickerSelects();
   syncQuickSettings();
@@ -848,7 +848,7 @@ bindChoiceSetting("set-title-attention", "titleAttention", {
   onChange: () => refreshSessions(),
 });
 bindChoiceSetting("set-confirm-kill", "confirmKill");
-bindChoiceSetting("set-list-unassigned", "listUnassigned", { onChange: () => renderSidebar() });
+bindChoiceSetting("set-show-external", "showExternal", { onChange: () => renderSidebar() });
 bindChoiceSetting("set-browser-signins", "browserSignins");
 
 // ── Browser sign-ins (docs/gui.md → Browser sign-ins) ──
