@@ -112,7 +112,7 @@ clash reads from Claude Code's filesystem:
 └── teams/{team}/ + tasks/{team}/    # A running agent team's config, inboxes and tasks — read-only (docs/teams.md)
 ```
 
-and keeps its own files in `~/.clash/` (`Config::clash_data_dir`, "`<clash data>`" everywhere below: registry, status, hooks, scratches, workflows, keepers…), never under `~/.claude`. Older versions used `~/.claude/clash/`; `infrastructure::data_move` moves it at startup in both binaries and leaves the old name as a link, because sessions already running still name the old path (`docs/data.md` → *Where clash keeps its files*).
+and keeps its own files in `~/.clash/` (`Config::clash_data_dir`, "`<clash data>`" everywhere below: registry, status, hooks, scratches, workflows, keepers…), never under `~/.claude`, and nowhere else: nothing is read from or moved out of the old `~/.claude/clash/` (`docs/data.md` → *Where clash keeps its files*).
 
 All types use `#[serde(default)]` so missing fields get zero values, and `#[serde(flatten)]` captures unknown fields for forward compatibility.
 

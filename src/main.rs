@@ -270,9 +270,6 @@ async fn main() -> Result<()> {
         .with_max_level(max_level)
         .init();
 
-    // Before anything reads clash's folder: older versions kept it in ~/.claude.
-    infrastructure::data_move::migrate(Some(&infrastructure::config::ConfigHandle::load().get()));
-
     match args.command {
         Some(Cmd::Daemon) => {
             tracing::info!("Starting clash daemon");

@@ -4082,8 +4082,6 @@ fn main() {
             .with_max_level(tracing::Level::INFO)
             .init(),
     }
-    // Before anything reads clash's folder: older versions kept it in ~/.claude.
-    clash::infrastructure::data_move::migrate(Some(&ConfigHandle::load().get()));
     // A launch agent's helper process: no window, no daemon, nothing else.
     if std::env::args().nth(1).as_deref() == Some(clash::application::remote_helper::FLAG) {
         remote_helper::run();

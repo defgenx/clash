@@ -65,28 +65,10 @@ the full file contract: [workflows.md](workflows.md).
 
 ### Where clash keeps its files
 
-Versions before `~/.clash` kept all of this in `~/.claude/clash/`. At startup,
-before anything reads the folder, both binaries move it
-(`infrastructure::data_move`, decisions in `application::data_move`):
-
-- **Only the old folder exists:** it is renamed to `~/.clash` (one rename,
-  nothing copied), and `~/.claude/clash` becomes a link to it. The link is
-  for sessions already running: their status hook, a resumed agent's
-  workflow item and a keeper's folder still name the old path. Each is
-  given the new one at its next start.
-- **Both exist:** what `~/.clash` lacks is moved into it, entry by entry and
-  into folders both hold. Anything both hold is never overwritten: it stays
-  in `~/.claude/clash.left-<seconds>` beside the link.
-- **`~/.claude/clash` is your own link to somewhere else** (a synced folder):
-  nothing moves, and `~/.clash` links to the same place.
-- **`~/.claude` is on another volume:** the data stays there and `~/.clash`
-  links to it.
-- **`~/.clash` is a file:** nothing moves; clash.log says so.
-
-With `paths.claude_dir` set elsewhere, the scratch and workflow folders that
-followed it (`<claude_dir>/clash/scratch`, `…/workflows`) move to
-`~/.clash/scratch` and `~/.clash/workflows` the same way, unless
-`paths.scratch_dir` / `paths.workflows_dir` name folders of their own.
+Everything above lives in `~/.clash`, and clash reads its own files from
+nowhere else. Versions before it used `~/.claude/clash/`; clash no longer
+looks there or moves anything out of it, so data still in that folder must
+be moved to `~/.clash` by hand (with clash closed).
 
 ## Config and data directories
 

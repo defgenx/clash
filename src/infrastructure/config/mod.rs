@@ -761,9 +761,8 @@ impl Config {
         (!s.is_empty() && !s.eq_ignore_ascii_case("none")).then(|| s.to_string())
     }
 
-    /// Clash's own data directory for all RW state: `~/.clash/`. Older
-    /// versions used `~/.claude/clash/`, which `infrastructure::data_move`
-    /// moves here at startup.
+    /// Clash's own data directory for all RW state: `~/.clash/`, the only
+    /// place clash reads its own files from.
     pub fn clash_data_dir() -> PathBuf {
         dirs::home_dir()
             .unwrap_or_else(|| PathBuf::from("."))

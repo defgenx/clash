@@ -8,7 +8,6 @@ pub mod commands;
 /// `clash connections`). The check parsers serve the GUI's tests too.
 pub mod connections;
 pub mod conversation_input;
-pub mod data_move;
 pub mod decisions;
 pub mod design_pick;
 pub mod diff;
