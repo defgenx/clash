@@ -37,6 +37,37 @@ test("a peer's terminal size is bounded before xterm allocates it", () => {
   assert.deepEqual(m.termSize(null), { cols: 80, rows: 24 });
 });
 
+test("a history answer is bounded before xterm allocates its rows", () => {
+  assert.deepEqual(m.historyView({ ansi: "eA==", rows: 3, total: 900, cols: 45 }), { ansi: "eA==", rows: 3, total: 900, cols: 45 });
+  assert.deepEqual(m.historyView({ ansi: "eA==", rows: 1e9, total: 1e9, cols: 1e9 }), { ansi: "eA==", rows: 10000, total: 10000, cols: 500 });
+  // No bytes, no rows; a total under the rows sent is the rows sent.
+  assert.deepEqual(m.historyView({ rows: 50, total: 9 }), { ansi: "", rows: 0, total: 9, cols: 80 });
+  assert.deepEqual(m.historyView({ ansi: "eA==", rows: 50, total: 9, cols: 80 }).total, 50);
+  assert.deepEqual(m.historyView(null), { ansi: "", rows: 0, total: 0, cols: 80 });
+});
+
+test("the scrollback is asked for whole, a page at a time, and kept up with the screen", () => {
+  const at = { now: 10000, nearLatest: true, nearTop: false };
+  // Nothing loaded yet: the first page.
+  assert.deepEqual(m.historyAsk(null, at), { rows: m.HISTORY_PAGE, inMs: 0 });
+  const h = { want: 500, rows: 500, total: 3000, at: 9000, stale: false, busy: false, gone: false };
+  // Up to date: nothing.
+  assert.equal(m.historyAsk(h, at), null);
+  // Near the top of what is loaded, with more above: twice as many rows.
+  assert.deepEqual(m.historyAsk(h, { ...at, nearLatest: false, nearTop: true }), { rows: 1000, inMs: 0 });
+  assert.deepEqual(m.historyAsk({ ...h, want: 8000, rows: 8000, total: 10000 }, { ...at, nearTop: true }), { rows: 10000, inMs: 0 });
+  // Everything loaded: the top is the top.
+  assert.equal(m.historyAsk({ ...h, total: 500 }, { ...at, nearTop: true }), null);
+  // The screen moved on: the same rows again, once HISTORY_EVERY_MS has passed.
+  assert.deepEqual(m.historyAsk({ ...h, stale: true }, at), { rows: 500, inMs: 1000 });
+  assert.deepEqual(m.historyAsk({ ...h, stale: true, at: 7000 }, at), { rows: 500, inMs: 0 });
+  // ...but not under someone reading further up, whose text it would move.
+  assert.equal(m.historyAsk({ ...h, stale: true }, { ...at, nearLatest: false }), null);
+  // One request at a time, and none to a machine without the route.
+  assert.equal(m.historyAsk({ ...h, busy: true }, { ...at, nearTop: true }), null);
+  assert.equal(m.historyAsk({ ...h, gone: true }, { ...at, nearTop: true }), null);
+});
+
 test("pairing goes by address and code, the way the Rust side reads them", () => {
   assert.equal(m.parseOrigin("100.64.1.2:7878"), "http://100.64.1.2:7878");
   assert.equal(m.parseOrigin(" http://mac.tail.ts.net:7878/remote/#x "), "http://mac.tail.ts.net:7878");
@@ -326,6 +357,22 @@ test("the session view keeps its buttons in step, and types through its own inpu
   assert.match(wire, /"beforeinput"[\s\S]*e\.preventDefault\(\)/);
   const css = fs.readFileSync(path.join(__dirname, "..", "dist", "remote", "index.html"), "utf8");
   assert.match(css, /\.r-live-in \{[^}]*font-size: 16px/, "under 16px iOS zooms the page on focus");
+});
+
+test("the terminal shows the session's history above its screen, in its own read-only xterm", () => {
+  const page = fs.readFileSync(path.join(__dirname, "..", "dist", "remote", "remote.js"), "utf8");
+  const hist = page.slice(page.indexOf("function pumpHistory("), page.indexOf("function keepLatestInView("));
+  assert.match(hist, /historyAsk\(hist, \{/);
+  assert.match(hist, /sessionPath\("history"\) \+ `\?rows=\$\{want\}`/);
+  assert.match(hist, /historyView\(r\.body\)/, "the answer is bounded before xterm sees it");
+  assert.match(hist, /disableStdin: true/);
+  assert.match(hist, /setAttribute\("inputmode", "none"\)/);
+  assert.doesNotMatch(hist, /onData|\.reset\(\)/, "no input, and no blank frame between two paints");
+  // A new screen makes it stale, a scroll may ask for more, and leaving drops it.
+  const paint = page.slice(page.indexOf("function paintTerminal("), page.indexOf("function pumpHistory("));
+  assert.match(paint, /if \(hist\) hist\.stale = true;\s*pumpHistory\(\);/);
+  assert.match(page, /stuck = scroll\.scrollTop \+ scroll\.clientHeight >= scroll\.scrollHeight - 4;\s*pumpHistory\(\);/);
+  assert.match(page.slice(page.indexOf("function dropTerminal("), page.indexOf("let parts = null")), /dropHistory\(\)/);
 });
 
 test("live typing: what a key and an input event type", () => {

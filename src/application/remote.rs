@@ -1028,6 +1028,22 @@ pub fn watch_query(query: &str) -> (Option<String>, u64) {
     (after, wait)
 }
 
+/// Rows of scrollback a history read returns when it names none.
+pub const HISTORY_PAGE: usize = 500;
+
+/// `?rows=<n>` of a history read: how many of the newest rows above the
+/// screen to send ([`HISTORY_PAGE`] when absent or unreadable, at least 1).
+pub fn history_query(query: &str) -> usize {
+    query
+        .split('&')
+        .find_map(|pair| match pair.split_once('=') {
+            Some(("rows", v)) => v.parse::<usize>().ok(),
+            _ => None,
+        })
+        .unwrap_or(HISTORY_PAGE)
+        .max(1)
+}
+
 /// One option of a numbered prompt on screen.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, serde::Deserialize, Default)]
 pub struct PromptChoice {
@@ -1614,6 +1630,15 @@ mod device_tests {
         assert!(team_start(None, None, Some("~/code")).is_err());
         assert!(team_start(None, Some(&"x".repeat(MAX_TEAM_PROMPT + 1)), None).is_err());
         assert!(team_start(Some(&"p".repeat(101)), None, None).is_err());
+    }
+
+    #[test]
+    fn a_history_query_names_how_many_rows() {
+        assert_eq!(history_query("rows=2000"), 2000);
+        assert_eq!(history_query("x=1&rows=7"), 7);
+        assert_eq!(history_query(""), HISTORY_PAGE);
+        assert_eq!(history_query("rows=lots"), HISTORY_PAGE);
+        assert_eq!(history_query("rows=0"), 1);
     }
 
     #[test]

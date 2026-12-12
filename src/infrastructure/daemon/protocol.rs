@@ -81,6 +81,10 @@ pub enum Request {
     /// The session's visible screen as text, one entry per row.
     Screen { session_id: String },
 
+    /// The newest `rows` rows of scrollback above the session's screen
+    /// (`daemon::history`).
+    History { session_id: String, rows: usize },
+
     /// Ping (keepalive).
     Ping,
 
@@ -129,6 +133,12 @@ pub enum Event {
         #[serde(default)]
         view: ScreenView,
     },
+
+    /// Response to History.
+    History {
+        session_id: String,
+        view: HistoryView,
+    },
 }
 
 /// The visible screen as a terminal draws it: `ansi` is base64 of bytes that
@@ -146,6 +156,20 @@ pub struct ScreenView {
     pub cursor: (u16, u16),
     #[serde(default)]
     pub cursor_hidden: bool,
+}
+
+/// Scrollback above the screen: `ansi` is base64 of bytes that draw its
+/// `rows` rows on a blank terminal `cols` wide; `total` rows exist in all.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct HistoryView {
+    #[serde(default)]
+    pub ansi: String,
+    #[serde(default)]
+    pub rows: usize,
+    #[serde(default)]
+    pub total: usize,
+    #[serde(default)]
+    pub cols: u16,
 }
 
 pub use crate::domain::entities::SessionInfo;

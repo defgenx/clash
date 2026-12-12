@@ -765,6 +765,20 @@ pub(crate) async fn watch_screen(
     }
 }
 
+/// The newest `rows` rows of scrollback above a session's screen, on a
+/// connection of its own like `watch_screen`.
+pub(crate) async fn session_history(
+    session_id: String,
+    rows: usize,
+) -> Result<clash::infrastructure::daemon::protocol::HistoryView, String> {
+    let mut client = DaemonClient::new(DaemonClient::instance_socket_path());
+    client.connect().await.map_err(|e| e.to_string())?;
+    client
+        .history(&session_id, rows)
+        .await
+        .map_err(|e| e.to_string())
+}
+
 #[tauri::command]
 async fn open_session(
     app: tauri::AppHandle,

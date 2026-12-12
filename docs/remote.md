@@ -247,6 +247,17 @@ the inbox or the Sessions tab:
   the desktop's size. The zoom is remembered on this device; the page itself
   never zooms over the terminal. Without typing (below) a tap on the screen
   never raises the keyboard; with it, a tap types straight into the session.
+- **Its history, above the screen**: scroll up and the session's scrollback
+  is there, in the same look — what a desktop terminal opened on the session
+  now would show, rebuilt by the machine from the session's output history
+  (up to 4 MB of output, at most 10,000 rows, replayed at the session's
+  current size; a `/clear` starts it over, as on the desktop). It comes in
+  pages: the newest 500 rows when the screen opens, twice as many each time
+  you scroll near the top of what is loaded, until the whole history is
+  there. While output streams, the rows that scroll off the screen join the
+  history within two seconds whenever you are near the latest line; further
+  up, what you are reading stays still. A clash without the route shows the
+  screen alone.
 - **The next one that needs you**: while another session is blocked on a
   prompt, a line above the screen names it (*◆ api tests is asking · 1 more*)
   and one tap opens it — no trip back to the list.
@@ -979,6 +990,7 @@ its address in **Public address**.
 | `GET /api/status` | token | `{ app: "clash", hostname, version, pid, startedAt, now, sessionsRunning, needsYou }`, plus `closed: true` when the helper answers for a closed clash |
 | `POST /api/launch` | token + actions | helper only (*When clash is closed*): 202 once clash is being started (at most once per 30 s); 502 with the reason when it could not be |
 | `GET /api/state` | token | `{ status, sessions, workflows, workspaces, allow, hash }`: the lists the GUI last built, its workspaces' names and owned session ids (`{ list, active }`, nothing else of gui-state.json), what this device may do (`allow: { actions, control, teams }`) and the state's fingerprint. With `?after=<hash>&wait=<s>` the answer is held until the state differs from that one, up to `wait` seconds (10 by default, 15 at most); past 16 held watches, 429 |
+| `GET /api/sessions/{id}/history` | token + actions | `{ ansi, rows, total, cols }`: the newest `?rows=` rows (500 by default) of scrollback above the screen; `ansi` = base64 of bytes that draw them on a blank terminal `cols` wide and `rows` tall, `total` = rows there are (at most 10,000). Older rows come by asking for more, never as a page of their own |
 | `GET /api/sessions/{id}/screen` | token + actions | `{ lines, prompt, view, hash }`: the visible rows; `{ question, choices: [{ key, label }] }` when a numbered prompt is on screen (else `null`); `view`, the screen with its colours (`{ ansi, cols, rows, cursor, cursor_hidden }`, `ansi` = base64 of bytes that redraw it); and `hash`, its fingerprint. With `?after=<hash>&wait=<s>` the answer is held until the screen differs from that one, up to `wait` seconds (10 by default, 15 at most); past 16 held watches, 429 |
 | `POST /api/sessions` | token + actions | `{ "cwd": "/path", "name": "…", "agent": "claude", "workspace": "main" }` → `{ id }`: a new session there, filed in the desktop workspace of that name (the active one when none matches; the page sends the one picked in its session list); not a folder, or a name or a workspace past 200 characters, is 400 |
 | `POST /api/sessions/{id}/start` · `/reload` · `/kill` | token + actions | 204: start a stashed session (resume), restart it on the newest binary, stop and remove it (the route keeps its name) |
@@ -1033,7 +1045,14 @@ the GUI's own refresh.
   team preset and send to start one (`team_card`, `team_start`)).
 - The daemon's `Screen` request (`daemon/protocol.rs`, answered from the
   session's vt100 mirror): the screen as text, and as `ScreenView` (the same
-  screen with its colours).
+  screen with its colours). The mirror keeps no scrollback (a vt100 row of a
+  wide screen costs kilobytes); the daemon's `History` request rebuilds it on
+  demand instead: `daemon::history::scrollback` replays the session's output
+  history at its current size on the blocking pool (about 100 ms for 4 MB)
+  and keeps each row as it scrolls off, as bytes that draw it. The phone
+  draws them in an xterm of their own above the screen's
+  (`pumpHistory`/`paintHistory` in `remote.js`; what to ask for next is the
+  pure `historyAsk` in `remote-model.js`).
 - `gui/src-tauri/src/remote.rs`: the server (axum routes behind its own
   accept loop, `serve`, which holds the limits above), the device file, the
   settings commands, the Machines view's commands, and the plain-HTTP client

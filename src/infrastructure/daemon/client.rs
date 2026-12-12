@@ -45,7 +45,8 @@ fn is_reply(event: &Event) -> bool {
         | Event::Error { .. }
         | Event::Sessions { .. }
         | Event::Pong
-        | Event::Screen { .. } => true,
+        | Event::Screen { .. }
+        | Event::History { .. } => true,
         Event::Output { .. } | Event::Exited { .. } => false,
     }
 }
@@ -267,6 +268,24 @@ impl DaemonClient {
         }
     }
 
+    /// The newest `rows` rows of scrollback above the session's screen.
+    pub async fn history(
+        &mut self,
+        session_id: &str,
+        rows: usize,
+    ) -> std::io::Result<super::protocol::HistoryView> {
+        self.send(&Request::History {
+            session_id: session_id.to_string(),
+            rows,
+        })
+        .await?;
+        match self.recv_response().await? {
+            Event::History { view, .. } => Ok(view),
+            Event::Error { message } => Err(std::io::Error::other(message)),
+            _ => Ok(Default::default()),
+        }
+    }
+
     /// Create a new PTY session on the daemon.
     ///
     /// `raw_startup` selects the PTY's startup line discipline (see
@@ -371,6 +390,14 @@ mod tests {
         assert!(
             super::is_reply(&screen),
             "a Screen answer went to the output stream"
+        );
+        let history = Event::History {
+            session_id: "s".into(),
+            view: Default::default(),
+        };
+        assert!(
+            super::is_reply(&history),
+            "a History answer went to the output stream"
         );
         assert!(super::is_reply(&Event::Pong));
         assert!(super::is_reply(&Event::Error {

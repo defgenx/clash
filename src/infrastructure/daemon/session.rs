@@ -5,6 +5,7 @@
 //! - Runs output-reader thread that feeds a broadcast channel
 //! - Maintains a vt100 screen mirror for status detection
 //! - Accumulates raw output history (capped at 4 MB) for full replay on attach
+//!   and for the scrollback a remote terminal shows (`history.rs`)
 //! - Accepts input writes from any attached client
 
 use std::collections::HashMap;
@@ -363,6 +364,14 @@ impl PtySession {
             .ok()
             .map(|h| h.clone())
             .unwrap_or_default()
+    }
+
+    /// The screen mirror's size, `(rows, cols)`: the PTY's.
+    pub fn screen_size(&self) -> (u16, u16) {
+        self.screen
+            .lock()
+            .map(|p| p.screen().size())
+            .unwrap_or((STATUS_SCREEN_ROWS, STATUS_SCREEN_COLS))
     }
 
     /// Detect session status by analyzing the vt100 screen content.
@@ -1140,6 +1149,44 @@ mod tests {
         }
         assert!(!alive(), "the first child outlived its master");
         drop(second);
+    }
+
+    /// The screen a remote terminal is sent holds the visible rows only; what
+    /// scrolled off it is still in the output history, and comes back as the
+    /// scrollback the phone shows above the screen.
+    #[test]
+    fn output_scrolled_off_the_screen_comes_back_as_scrollback() {
+        let s = PtySession::spawn(
+            "scrollback".to_string(),
+            None,
+            "/bin/sh",
+            &[
+                "-c".to_string(),
+                "i=1; while [ $i -le 100 ]; do echo line $i; i=$((i+1)); done; sleep 30"
+                    .to_string(),
+            ],
+            None,
+            40,
+            10,
+            &HashMap::new(),
+            false,
+        )
+        .expect("spawn sh");
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        while !s.screen_lines().iter().any(|l| l == "line 100") {
+            assert!(std::time::Instant::now() < deadline, "no output");
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        assert!(!s.screen_lines().iter().any(|l| l == "line 1"));
+        let (rows, cols) = s.screen_size();
+        assert_eq!((rows, cols), (10, 40));
+        let sb = super::super::history::scrollback(&s.output_history(), rows, cols, usize::MAX);
+        let mut p = vt100::Parser::new(sb.rows as u16, cols, 0);
+        p.process(&sb.ansi);
+        let text = p.screen().contents();
+        let lines: Vec<&str> = text.lines().map(str::trim_end).collect();
+        assert_eq!(lines.first(), Some(&"line 1"));
+        assert!(lines.contains(&"line 90"));
     }
 
     #[test]

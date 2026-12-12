@@ -461,6 +461,38 @@ async fn handle_client(
                 };
                 send_event(&writer, &event).await;
             }
+
+            Request::History { session_id, rows } => {
+                let source = sessions
+                    .lock()
+                    .await
+                    .get(&session_id)
+                    .map(|s| (s.output_history(), s.screen_size()));
+                let event = match source {
+                    Some((bytes, (height, cols))) => {
+                        // A replay of up to the whole history: off the async
+                        // workers, which the daemon shares with the frontend.
+                        let sb = tokio::task::spawn_blocking(move || {
+                            super::history::scrollback(&bytes, height, cols, rows)
+                        })
+                        .await
+                        .unwrap_or_default();
+                        Event::History {
+                            session_id,
+                            view: protocol::HistoryView {
+                                ansi: protocol::encode_data(&sb.ansi),
+                                rows: sb.rows,
+                                total: sb.total,
+                                cols,
+                            },
+                        }
+                    }
+                    None => Event::Error {
+                        message: format!("Session {} not found", session_id),
+                    },
+                };
+                send_event(&writer, &event).await;
+            }
         }
     }
 
@@ -515,5 +547,70 @@ mod spawn_slot_tests {
         map.insert("a".into(), false);
         assert!(free_for_spawn(&mut map, "a", |v| *v));
         assert!(!map.contains_key("a"));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::infrastructure::daemon::client::DaemonClient;
+
+    /// The screen request answers with the visible rows only; what scrolled
+    /// off them comes back through the history request.
+    #[tokio::test]
+    async fn the_rows_above_the_screen_come_back_as_history() {
+        let dir = tempfile::tempdir().unwrap();
+        let socket = dir.path().join("daemon-test.sock");
+        let server = Arc::new(DaemonServer::new(socket.clone()));
+        let stop = server.shutdown_handle();
+        let running = server.clone();
+        let task = tokio::spawn(async move { running.run().await });
+
+        let mut client = DaemonClient::new(socket);
+        client.connect().await.unwrap();
+        let script = "i=1; while [ $i -le 60 ]; do echo row $i; i=$((i+1)); done; sleep 30";
+        client
+            .create_session(
+                "h1",
+                "/bin/sh",
+                &["-c".to_string(), script.to_string()],
+                None,
+                None,
+                30,
+                8,
+                HashMap::new(),
+                false,
+            )
+            .await
+            .unwrap();
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        loop {
+            let (lines, _) = client.screen("h1").await.unwrap();
+            if lines.iter().any(|l| l == "row 60") {
+                assert!(
+                    !lines.iter().any(|l| l == "row 1"),
+                    "the screen is the visible rows"
+                );
+                break;
+            }
+            assert!(std::time::Instant::now() < deadline, "no output");
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
+
+        let all = client.history("h1", usize::MAX).await.unwrap();
+        assert_eq!((all.rows, all.total, all.cols), (53, 53, 30));
+        let bytes = protocol::decode_data(&all.ansi).unwrap();
+        let mut p = vt100::Parser::new(all.rows as u16, all.cols, 0);
+        p.process(&bytes);
+        let text = p.screen().contents();
+        assert_eq!(text.lines().next(), Some("row 1"));
+        assert_eq!(text.lines().last(), Some("row 53"));
+
+        let newest = client.history("h1", 3).await.unwrap();
+        assert_eq!((newest.rows, newest.total), (3, 53));
+
+        let _ = client.kill_session("h1").await;
+        stop.notify_one();
+        let _ = task.await;
     }
 }

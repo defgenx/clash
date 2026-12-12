@@ -1303,6 +1303,9 @@
   let started = null;
   const justStarted = (id) => !!started && started.id === id && Date.now() - started.at < 20000;
   let term = null; // { t, cols, rows, ansi, used }
+  // The scrollback above the screen: its own xterm (`t`), sized to the rows
+  // loaded (remote-model.js historyAsk decides what to ask for).
+  let hist = null; // { key, t, want, rows, total, at, stale, busy, gone, timer }
   let stuck = true; // the screen is scrolled to its latest line
   // The terminal's zoom, kept per device: null fits the columns in use
   // (remote-model.js termScale), a number is the last pinch.
@@ -1474,6 +1477,13 @@
   function dropTerminal() {
     if (term) term.t.dispose();
     term = null;
+    dropHistory();
+  }
+
+  function dropHistory() {
+    if (hist && hist.t) hist.t.dispose();
+    if (hist) clearTimeout(hist.timer);
+    hist = null;
   }
 
   let parts = null; // the session view's DOM
@@ -1558,7 +1568,14 @@
         toggleZoom();
       } else lastTap = now;
     });
-    scroll.addEventListener("scroll", () => (stuck = scroll.scrollTop + scroll.clientHeight >= scroll.scrollHeight - 4), { passive: true });
+    scroll.addEventListener(
+      "scroll",
+      () => {
+        stuck = scroll.scrollTop + scroll.clientHeight >= scroll.scrollHeight - 4;
+        pumpHistory();
+      },
+      { passive: true }
+    );
     wirePinch(box);
     // The box changes height with the dock, the keyboard and a rotation:
     // the latest line stays the one in view.
@@ -1803,8 +1820,10 @@
         letterSpacing: (termLook && termLook.letterSpacing) || 0,
         theme,
       });
-      parts.scale.replaceChildren();
-      t.open(parts.scale);
+      const histHost = el("div", "r-term-hist hidden");
+      const screenHost = el("div");
+      parts.scale.replaceChildren(histHost, screenHost);
+      t.open(screenHost);
       // xterm focuses its hidden textarea on a tap, which would raise the
       // phone's keyboard over the screen for nothing.
       if (t.textarea) {
@@ -1813,10 +1832,12 @@
         t.textarea.setAttribute("inputmode", "none");
       }
       parts.box.style.background = theme.background || "";
-      term = { t, cols, rows: rowsN, ansi: "" };
+      term = { t, cols, rows: rowsN, ansi: "", histHost, screenHost, opts: { fontFamily: t.options.fontFamily, fontSize: t.options.fontSize, fontWeight: t.options.fontWeight, lineHeight: t.options.lineHeight, letterSpacing: t.options.letterSpacing, theme } };
     }
     if (term.cols !== cols || term.rows !== rowsN) {
       term.t.resize(cols, rowsN);
+      // Rows scrolled off a narrower or wider screen are another history.
+      if (term.cols !== cols) dropHistory();
       term.cols = cols;
       term.rows = rowsN;
       term.ansi = "";
@@ -1824,6 +1845,8 @@
     }
     if (term.ansi === v.ansi) return;
     term.ansi = v.ansi;
+    if (hist) hist.stale = true;
+    pumpHistory();
     const bin = atob(v.ansi);
     const bytes = new Uint8Array(bin.length);
     for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
@@ -1835,6 +1858,82 @@
       keepLatestInView();
     });
     syncFit();
+  }
+
+  /// Ask for the scrollback when historyAsk says so: its first page, more
+  /// rows near the top, and again as the screen moves on.
+  function pumpHistory() {
+    if (!term || !parts || view.kind !== "session" || document.visibilityState !== "visible") return;
+    const m = current();
+    if (!m) return;
+    const key = `${m.url} ${view.id}`;
+    if (hist && hist.key !== key) dropHistory();
+    const scroll = parts.scroll;
+    // How far under the view the history ends (the screen's top edge).
+    const junction = term.screenHost.getBoundingClientRect().top - scroll.getBoundingClientRect().bottom;
+    const ask = historyAsk(hist, { now: Date.now(), nearLatest: junction < scroll.clientHeight, nearTop: scroll.scrollTop < scroll.clientHeight });
+    if (!ask) return;
+    if (!hist) hist = { key, t: null, want: 0, rows: 0, total: 0, at: 0, stale: false, busy: false, gone: false, timer: 0 };
+    clearTimeout(hist.timer);
+    if (ask.inMs > 0) {
+      hist.timer = setTimeout(pumpHistory, ask.inMs);
+      return;
+    }
+    fetchHistory(m, hist, ask.rows);
+  }
+
+  async function fetchHistory(m, h, want) {
+    h.busy = true;
+    h.stale = false;
+    const r = await call(m, sessionPath("history") + `?rows=${want}`, undefined, 15000);
+    if (hist !== h) return;
+    h.busy = false;
+    h.at = Date.now();
+    h.want = want;
+    // An older clash has no such route: the screen alone, as before.
+    if (!r.ok) {
+      if (r.status === 404) h.gone = true;
+      else h.stale = true;
+      return;
+    }
+    const v = historyView(r.body);
+    if (!term || v.cols !== term.cols) {
+      h.stale = true;
+      return;
+    }
+    paintHistory(h, v);
+  }
+
+  /// The scrollback, drawn above the screen in the screen's own look. What
+  /// the view shows stays in place: the loaded rows grow upwards.
+  function paintHistory(h, v) {
+    h.rows = v.rows;
+    h.total = v.total;
+    term.histHost.classList.toggle("hidden", !v.rows);
+    if (!v.rows) return;
+    if (!h.t) {
+      h.t = new Terminal({ cols: term.cols, rows: v.rows, disableStdin: true, cursorBlink: false, scrollback: 0, ...term.opts });
+      h.t.open(term.histHost);
+      if (h.t.textarea) {
+        h.t.textarea.readOnly = true;
+        h.t.textarea.tabIndex = -1;
+        h.t.textarea.setAttribute("inputmode", "none");
+      }
+    }
+    const fromBottom = parts.scroll.scrollHeight - parts.scroll.scrollTop;
+    const bin = atob(v.ansi);
+    const bytes = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+    if (h.t.rows !== v.rows || h.t.cols !== term.cols) h.t.resize(term.cols, v.rows);
+    // Cleared and redrawn in one write, so no frame shows it blank.
+    h.t.write("\x1b[0m\x1b[H\x1b[2J\x1b[?25l");
+    h.t.write(bytes, () => {
+      if (hist !== h || !parts) return;
+      fitTerminal();
+      if (stuck) keepLatestInView();
+      else parts.scroll.scrollTop = parts.scroll.scrollHeight - fromBottom;
+      pumpHistory();
+    });
   }
 
   /// The latest line stays in view unless the screen was scrolled up to read.

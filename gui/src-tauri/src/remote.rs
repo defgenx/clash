@@ -638,6 +638,8 @@ struct Source {
     /// The screen once its `screen_hash` differs from `.0` (or at once for
     /// `None`), held up to `.1` seconds: `(lines, view, hash)`.
     watch: Act<(Option<String>, u64), Watched>,
+    /// The newest `.0` rows of scrollback above the session's screen.
+    history: Act<usize, clash::infrastructure::daemon::protocol::HistoryView>,
     /// Type these bytes into the session.
     input: Act<Vec<u8>, ()>,
     /// Start a stashed session in the daemon (resume its conversation).
@@ -950,6 +952,7 @@ fn gui_source(app: AppHandle) -> Source {
                 wait.min(core::MAX_WATCH_SECS),
             ))
         }),
+        history: std::sync::Arc::new(move |id, rows| Box::pin(crate::session_history(id, rows))),
         input: std::sync::Arc::new(move |id, bytes| {
             let app = for_input.clone();
             Box::pin(async move {
@@ -1338,6 +1341,10 @@ fn router(source: Source) -> Router {
         .route(
             "/api/sessions/{id}/screen",
             get(api_screen).options(preflight),
+        )
+        .route(
+            "/api/sessions/{id}/history",
+            get(api_history).options(preflight),
         )
         .route(
             "/api/sessions/{id}/turns",
@@ -1836,6 +1843,24 @@ async fn api_screen(
                     .into_response(),
             )
         }
+        Err(e) => failed(e),
+    }
+}
+
+/// The newest rows of scrollback above a session's screen (`?rows=<n>`), so
+/// a device shows the session's history above the live screen.
+async fn api_history(
+    AxState(src): AxState<Source>,
+    AxPath(id): AxPath<String>,
+    axum::extract::RawQuery(query): axum::extract::RawQuery,
+    headers: HeaderMap,
+) -> Response {
+    if let Some(r) = refuse(&src, &headers, Target::Session(&id)) {
+        return r;
+    }
+    let rows = core::history_query(query.as_deref().unwrap_or(""));
+    match (src.history)(id, rows).await {
+        Ok(view) => cors(axum::Json(view).into_response()),
         Err(e) => failed(e),
     }
 }
@@ -3751,6 +3776,16 @@ pub(crate) mod tests {
                     ))
                 })
             }),
+            history: Arc::new(|_, rows| {
+                Box::pin(async move {
+                    Ok(clash::infrastructure::daemon::protocol::HistoryView {
+                        ansi: "b2xk".into(),
+                        rows: rows.min(3),
+                        total: 3,
+                        cols: 80,
+                    })
+                })
+            }),
             control: Arc::new(move || on),
             push: Arc::new(move || on),
             start: Arc::new(|id, ()| {
@@ -4691,12 +4726,43 @@ pub(crate) mod tests {
             403
         );
 
+        assert_eq!(
+            raw(&off, "GET", "/api/sessions/s1/history", &token, "")
+                .await
+                .0,
+            403
+        );
+
         let on = serve(test_actions(true)).await;
         assert_eq!(
             raw(&on, "GET", "/api/sessions/s1/screen", "nope", "")
                 .await
                 .0,
             401
+        );
+        // The scrollback above the screen: as many of its newest rows as asked.
+        assert_eq!(
+            raw(&on, "GET", "/api/sessions/s1/history", "nope", "")
+                .await
+                .0,
+            401
+        );
+        assert_eq!(
+            raw(&on, "GET", "/api/sessions/zz/history", &token, "")
+                .await
+                .0,
+            404
+        );
+        let (code, body) = raw(&on, "GET", "/api/sessions/s1/history?rows=2", &token, "").await;
+        assert_eq!(code, 200);
+        let history: serde_json::Value = serde_json::from_str(&body).unwrap();
+        assert_eq!(
+            (&history["rows"], &history["total"], &history["ansi"]),
+            (
+                &serde_json::json!(2),
+                &serde_json::json!(3),
+                &serde_json::json!("b2xk")
+            )
         );
         assert_eq!(
             raw(&on, "GET", "/api/sessions/zz/screen", &token, "")
@@ -4904,6 +4970,7 @@ pub(crate) mod tests {
         }
         for handler in [
             "async fn api_screen(",
+            "async fn api_history(",
             "async fn api_keys(",
             "async fn api_fit(",
             "async fn api_followup(",

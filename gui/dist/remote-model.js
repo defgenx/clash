@@ -528,6 +528,37 @@
     return Math.min(TERM_FIT_MAX, Math.max(TERM_FIT_MIN_PX / fs, fit));
   }
 
+  // ── The scrollback above the screen (docs/remote.md → Its screen, live) ──
+
+  const HISTORY_PAGE = 500;
+  /// The most rows a machine keeps above a screen (`daemon::history`).
+  const HISTORY_MAX_ROWS = 10000;
+  /// How often the scrollback follows a screen that keeps moving.
+  const HISTORY_EVERY_MS = 2000;
+
+  /// A `GET …/history` answer, bounded: xterm allocates every row it is given.
+  function historyView(body) {
+    const count = (v) => (Number.isInteger(v) && v > 0 ? Math.min(v, HISTORY_MAX_ROWS) : 0);
+    const ansi = body && typeof body.ansi === "string" ? body.ansi : "";
+    const rows = ansi ? count(body.rows) : 0;
+    return { ansi, rows, total: Math.max(rows, count(body && body.total)), cols: termSize({ cols: body && body.cols }).cols };
+  }
+
+  /// What to ask for next, as `{ rows, inMs }`, or null. `h` is what the page
+  /// holds (`{ want, rows, total, at, stale, busy, gone }`, null before the
+  /// first answer): the first page; twice as many rows once the view nears
+  /// the top of what is loaded and more exists; the same again when the
+  /// screen moved on, at most every HISTORY_EVERY_MS, while the view is
+  /// within a screen of the latest line — the rows scrolled off meanwhile
+  /// land there, and a reader further up would see them push the text away.
+  function historyAsk(h, { now, nearLatest, nearTop }) {
+    if (!h) return { rows: HISTORY_PAGE, inMs: 0 };
+    if (h.busy || h.gone) return null;
+    if (nearTop && h.total > h.rows) return { rows: Math.min(HISTORY_MAX_ROWS, Math.max(HISTORY_PAGE, h.want * 2)), inMs: 0 };
+    if (h.stale && nearLatest) return { rows: h.want, inMs: Math.max(0, h.at + HISTORY_EVERY_MS - now) };
+    return null;
+  }
+
   // ── Starting a team (docs/remote.md) ────────────────────────────────
   // This reads what another machine answered: untrusted, so
   // every field is coerced and capped before the page builds a node from it.
@@ -671,6 +702,9 @@
     REMOTE_LOST_AFTER,
     REMOTE_STORAGE_KEY,
     termSize,
+    HISTORY_PAGE,
+    historyView,
+    historyAsk,
     reachOf,
     parseOrigin,
     pairCode,
