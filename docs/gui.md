@@ -1573,31 +1573,33 @@ soft layers drift behind the sidebars, the panels, the rail and the tab bar,
 whose chrome turns translucent to let them through. Lava Lamp floats orange and
 pink blobs, Northern Lights sways green and violet curtains, Disco turns a
 rainbow wheel under mirror-ball rays, Jellyfish breathes blue and pink,
-Synthwave drifts a sunset, Unicorn drifts pastels, Blue Whale glides a whale and
-her calf through the sidebar, under swaying sun rays, over teal and indigo
-depths, with soft, out-of-focus bubbles of light swaying up past it. Campfire
+Synthwave drifts a sunset, Unicorn drifts pastels, Blue Whale glides teal and
+indigo depths under swaying sun rays, with soft, out-of-focus bubbles of light
+swaying up through them. Campfire
 flickers flames at the foot of the sidebar, with embers drifting up and sparks
 darting past them. Koi Pond's orange, white, gold and red koi swim head first
 round the pond, under lily pads and a lotus. Stardust turns a ring of violet,
-magenta, cyan and amber nebulae under two star fields that turn at their own
-pace and twinkle out of step. Mirage sets an amber sun low over a violet dusk,
+magenta, cyan and amber nebulae under two fields of dots and soft glows that
+turn at their own pace and twinkle out of step. Mirage sets an amber sun low over a violet dusk,
 its reflection shimmering on the horizon under drifting heat haze. Sakura lets
 pink and white petals fall and flutter, near ones over far, blurred ones.
 
 The backdrop shows only where the chrome is (the main pane is opaque), which on
 a landscape window is about x 17–29 % and y 30–70 % of the layer for the left
 sidebar: a scene's subject goes there, or passes through it. Particles,
-petals, koi and stars are inline SVGs (`data:` URLs) laid out by hand or by a
+petals and koi are inline SVGs (`data:` URLs) laid out by hand or by a
 seeded scatter, in tiles large enough that the repeat does not show; a tile that
 falls or rises is a quarter or an eighth of the layer tall, so the quarter-layer
-step of `fx-fall` and `fx-flutter` loops without a seam. Blue Whale's bubbles,
-like Jellyfish's blobs, are blurred radial glows that read by their motion.
+step of `fx-fall` and `fx-flutter` loops without a seam. Stardust and Blue Whale
+draw no picture, no star shape and no whale: Stardust is dots and soft glows,
+and Blue Whale's light shafts and bubbles, like Jellyfish's blobs, are blurred
+radial glows that read by their motion.
 Terminals and documents stay flat and opaque.
 
 The layers move by `transform`, `translate`, `rotate`, `scale` and `opacity`
 only (the compositor's work, no repaint) and stand still under the system's
 *Reduce motion*. Each keyframe drives one property, so a layer runs several at
-once at different tempos (Stardust's stars turn and twinkle; a koi school
+once at different tempos (Stardust's dots turn and twinkle; a koi school
 circles and rocks). A theme opts in with `gradient.fx: { motion, back, mid?,
 front }`: `motion` names an entry of `FX_MOTIONS`, `[back, front, mid]`, each a
 comma list of animations; `back`, `mid` (optional) and `front` are the layers'
