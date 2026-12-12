@@ -769,9 +769,16 @@ section of `gui/dist/app/conversation.js` wires it (`gui/tests/conversation_smok
   The chip names the model the way the terminal does, by its name (*Opus
   5.5*), and follows the same things: the pure `activity::latest_model` reads
   the newest of a switch's output (`Set model to …` / `Kept model as …`,
-  typed in the terminal or sent by the chip), Claude Code's `model`
-  attachment and the last answer's model, so a switch shows before the next
-  answer. A Claude Code session with none of them yet (nothing sent) shows
+  typed in the terminal or sent by the chip), OMP's `model_change` line,
+  Claude Code's `model` attachment and the last answer's model (OMP's as
+  `provider/model`, its selector), so a switch shows before the next answer.
+  OMP's chip uses the model's own name from OMP's model list once it was
+  read (`model_catalog::omp_label`). Hermes writes no transcript: its chip
+  reads the model and provider of the conversation's live row in its store
+  (`hermes::session_model`, as `provider:model`), which its `/model`
+  rewrites, and the model is part of its stamp so a switch is read at once.
+  The menu marks the session's model alone when it is listed (`modelRows`;
+  a colon inside an id, as in Bedrock's `…-v1:0`, names no provider). A Claude Code session with none of them yet (nothing sent) shows
   the model it started on (`activity::claude_launch_model`): `--model` on its
   command line, else `ANTHROPIC_MODEL`, else the `model` of its settings
   (`.claude/settings.local.json`, `.claude/settings.json`, then

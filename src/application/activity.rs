@@ -750,14 +750,32 @@ fn model_signal(line: &str) -> Option<SeenModel> {
             name,
         });
     }
+    // OMP records every switch, and the model a session starts on, as its own line.
+    if v.get("type").and_then(Value::as_str) == Some("model_change") {
+        let id = v.get("model").and_then(Value::as_str).and_then(real)?;
+        return Some(SeenModel {
+            id,
+            name: String::new(),
+        });
+    }
     let m = v
         .pointer("/message/model")
         .and_then(Value::as_str)
         .and_then(real)?;
     let assistant = v.pointer("/message/role").and_then(Value::as_str) == Some("assistant")
         || v.get("type").and_then(Value::as_str) == Some("assistant");
+    // OMP names the model and its provider apart; its selector, as `/model`
+    // and its model list write it, is `provider/model`.
+    let id = match v
+        .pointer("/message/provider")
+        .and_then(Value::as_str)
+        .and_then(real)
+    {
+        Some(p) if !m.starts_with(&format!("{p}/")) => format!("{p}/{m}"),
+        _ => m,
+    };
     assistant.then_some(SeenModel {
-        id: m,
+        id,
         name: String::new(),
     })
 }
@@ -1598,6 +1616,27 @@ mod tests {
         assert_eq!(
             latest_model(omp.into_iter()),
             seen("z-ai/glm-5.3-flash", "z-ai/glm-5.3-flash")
+        );
+        // An answer that names its provider apart reads as OMP's selector.
+        let routed = [
+            r#"{"type":"message","message":{"role":"assistant","model":"z-ai/glm-5.3","provider":"openrouter"}}"#,
+        ];
+        assert_eq!(
+            latest_model(routed.into_iter()),
+            seen("openrouter/z-ai/glm-5.3", "openrouter/z-ai/glm-5.3")
+        );
+        // A `/model` switch is a line of its own, newer than the last answer.
+        let switched = [
+            r#"{"type":"model_change","model":"openrouter/z-ai/glm-5.3"}"#,
+            routed[0],
+            r#"{"type":"model_change","model":"openrouter/google/gemini-4-neon","role":"temporary"}"#,
+        ];
+        assert_eq!(
+            latest_model(switched.into_iter()),
+            seen(
+                "openrouter/google/gemini-4-neon",
+                "openrouter/google/gemini-4-neon"
+            )
         );
         assert_eq!(latest_model(["{}"].into_iter()), None);
         assert_eq!(latest_model(std::iter::empty::<&str>()), None);

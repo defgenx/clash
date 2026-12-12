@@ -653,6 +653,17 @@ test("the model menu marks the session's model and drops rows without a value", 
   assert.equal(c.modelRows(rows, "anthropic/claude-x")[1].current, true);
   assert.deepEqual(c.modelRows(null, "x"), []);
   assert.ok(c.modelRows([{ value: "opus" }], "").every((r) => !r.current));
+  // OMP's selectors: a colon inside the id is not a provider, and only the model itself is current.
+  const omp = [
+    { value: "amazon-bedrock/anthropic.claude-3-5-haiku-20241022-v1:0" },
+    { value: "amazon-bedrock/anthropic.claude-3-haiku-20240307-v1:0" },
+    { value: "openrouter/z-ai/glm-5.3" },
+    { value: "openrouter/z-ai/glm-5.3-flash" },
+  ];
+  assert.deepEqual(c.modelRows(omp, "openrouter/z-ai/glm-5.3").map((r) => r.current), [false, false, true, false]);
+  assert.deepEqual(c.modelRows(omp, "amazon-bedrock/anthropic.claude-3-haiku-20240307-v1:0").map((r) => r.current), [false, true, false, false]);
+  // Hermes reports `provider:model`, as its list names them.
+  assert.deepEqual(c.modelRows([{ value: "openrouter:z-ai/glm-5.3" }, { value: "anthropic:claude-opus-5-5" }], "openrouter:z-ai/glm-5.3").map((r) => r.current), [true, false]);
 });
 
 test("an effort change is the agent's own command with one of its levels, never the bare picker", () => {

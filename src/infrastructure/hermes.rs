@@ -421,6 +421,35 @@ pub fn first_prompt(home: &Path, root: &str) -> String {
         .unwrap_or_default()
 }
 
+/// The model the session row `id` runs on and its provider (`model_config`'s,
+/// else the one it was billed by; empty when neither is named). Hermes's
+/// `/model` rewrites both on the row.
+pub fn session_model(home: &Path, id: &str) -> Option<(String, String)> {
+    let conn = open(home)?;
+    let (model, config, billed) = conn
+        .query_row(
+            "SELECT model, model_config, billing_provider FROM sessions WHERE id = ?1",
+            [id],
+            |r| {
+                Ok((
+                    r.get::<_, Option<String>>(0)?,
+                    r.get::<_, Option<String>>(1)?,
+                    r.get::<_, Option<String>>(2)?,
+                ))
+            },
+        )
+        .ok()?;
+    let model = model
+        .map(|m| m.trim().to_string())
+        .filter(|m| !m.is_empty())?;
+    let provider = config
+        .and_then(|c| serde_json::from_str::<serde_json::Value>(&c).ok())
+        .and_then(|c| c["provider"].as_str().map(str::to_string))
+        .or(billed)
+        .unwrap_or_default();
+    Some((model, provider.trim().to_string()))
+}
+
 /// The user and assistant turns of a conversation, oldest first, as
 /// `(role, text, unix seconds)`.
 pub fn load_messages(home: &Path, chain: &[String]) -> Vec<(String, String, f64)> {
@@ -591,6 +620,39 @@ mod tests {
         let other = tempfile::TempDir::new().unwrap();
         assert!(enable_plugin(liar.to_str().unwrap(), other.path(), t).is_err());
         assert!(enable_plugin("/nonexistent/hermes", other.path(), t).is_err());
+    }
+
+    /// A `/model` switch rewrites the row's model and its provider: both are read back.
+    #[test]
+    fn a_session_runs_on_its_rows_model_and_provider() {
+        let dir = tempfile::TempDir::new().unwrap();
+        let db = rusqlite::Connection::open(dir.path().join("state.db")).unwrap();
+        db.execute_batch(
+            "CREATE TABLE sessions (id TEXT PRIMARY KEY, model TEXT, model_config TEXT, billing_provider TEXT);
+             INSERT INTO sessions VALUES ('a', 'z-ai/glm-5.3', '{\"provider\": \"openrouter\"}', 'anthropic');
+             INSERT INTO sessions VALUES ('b', 'opus', 'not json', 'anthropic');
+             INSERT INTO sessions VALUES ('c', ' ', '{}', NULL);
+             INSERT INTO sessions VALUES ('d', 'opus', NULL, NULL);",
+        )
+        .unwrap();
+        drop(db);
+        let read = |id| session_model(dir.path(), id);
+        assert_eq!(
+            read("a"),
+            Some(("z-ai/glm-5.3".into(), "openrouter".into()))
+        );
+        assert_eq!(
+            read("b"),
+            Some(("opus".into(), "anthropic".into())),
+            "billed by"
+        );
+        assert_eq!(read("c"), None, "no model named");
+        assert_eq!(read("d"), Some(("opus".into(), String::new())));
+        assert_eq!(read("missing"), None);
+        assert_eq!(
+            session_model(Path::new("/nonexistent/hermes-home"), "a"),
+            None
+        );
     }
 
     /// The regression: with Hermes's gateway gone (it exits when idle) its

@@ -296,12 +296,24 @@
   /// one the session's transcript reports (its id holds or ends the value).
   function modelRows(models, current) {
     const cur = String(current || "").toLowerCase();
-    return (Array.isArray(models) ? models : [])
+    // Hermes's `provider:model` names its model after the provider; a colon
+    // inside a model id (Bedrock's `…-v1:0`) is part of the id.
+    const idOf = (v) => {
+      const at = v.indexOf(":");
+      return at > 0 && !/[/.]/.test(v.slice(0, at)) ? v.slice(at + 1) : v;
+    };
+    const rows = (Array.isArray(models) ? models : [])
       .filter((m) => m && typeof m.value === "string" && m.value)
       .map((m) => {
-        const id = m.value.toLowerCase().split(":").pop();
-        return { value: m.value, name: String(m.label || m.value), detail: String(m.detail || ""), group: String(m.group || ""), current: !!cur && (cur === id || cur.includes(id) || id.endsWith(cur)) };
+        const value = m.value.toLowerCase();
+        const id = idOf(value);
+        const exact = !!cur && (cur === value || cur === id || idOf(cur) === id);
+        const near = !!cur && (exact || cur.includes(id) || id.endsWith(cur));
+        return { value: m.value, name: String(m.label || m.value), detail: String(m.detail || ""), group: String(m.group || ""), exact, current: near };
       });
+    // The model itself, when it is listed, is the only current one.
+    const exact = rows.some((r) => r.exact);
+    return rows.map(({ exact: isIt, ...r }) => ({ ...r, current: exact ? isIt : r.current }));
   }
 
   /// The commands a chip sent (model, effort): kept so their turns stay out

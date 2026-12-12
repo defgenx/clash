@@ -176,6 +176,18 @@ pub fn parse_hermes_models(json: &str) -> Vec<ModelOption> {
     out
 }
 
+/// Hermes's `model` on `provider` as its model list names it
+/// (`provider:model`, [`parse_hermes_models`]), or the model alone when the
+/// provider is not one a list could name.
+pub fn hermes_model_value(provider: &str, model: &str) -> String {
+    let (provider, model) = (provider.trim(), model.trim());
+    if provider_name(provider) && plain_token(model) {
+        format!("{provider}:{model}")
+    } else {
+        model.to_string()
+    }
+}
+
 /// The flags that run `model` on `agent`. A Hermes model may name its
 /// provider (`openrouter:anthropic/claude-…`, split at the first `:`), which
 /// becomes `--provider`; everything else is `--model <model>` as written.
@@ -442,6 +454,17 @@ mod tests {
             ""
         ));
         assert!(!model_allowed(&o, "omp", "openrouter/made/up", ""));
+    }
+
+    #[test]
+    fn a_hermes_model_is_named_as_its_list_names_it() {
+        assert_eq!(
+            hermes_model_value("openrouter", "z-ai/glm-5.3"),
+            "openrouter:z-ai/glm-5.3"
+        );
+        assert_eq!(hermes_model_value("", "opus"), "opus");
+        assert_eq!(hermes_model_value("../evil", "opus"), "opus");
+        assert_eq!(hermes_model_value("anthropic", "bad id"), "bad id");
     }
 
     #[test]

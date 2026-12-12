@@ -2670,10 +2670,16 @@ async fn session_turns(
             }
         }
         let pairs: Vec<(String, String)> = messages.into_iter().map(|m| (m.role, m.text)).collect();
+        // Hermes's `/model` writes no message: its model is part of the stamp.
+        let seen = state.backend.hermes_model(&session_id);
+        let value = seen.as_ref().map(|(model, provider)| {
+            clash::application::harness::hermes_model_value(provider, model)
+        });
         let now = format!(
-            "m{}:{}",
+            "m{}:{}:{}",
             pairs.len(),
-            pairs.last().map_or(0, |(_, t)| t.len())
+            pairs.last().map_or(0, |(_, t)| t.len()),
+            stamp_of(value.as_deref().unwrap_or(""))
         );
         if stamp.as_deref() == Some(now.as_str()) {
             return Ok(None);
@@ -2684,8 +2690,8 @@ async fn session_turns(
             total,
             truncated: false,
             stamp: now,
-            model: None,
-            model_name: None,
+            model: value,
+            model_name: seen.map(|(model, _)| model),
             effort: None,
         }))
     })
@@ -2694,6 +2700,7 @@ async fn session_turns(
         Some(t) if t.model.is_none() && agent_id_is_none => {
             Some(with_launch_model(&handle, &id, t).await)
         }
+        Some(t) => Some(with_catalog_name(&handle, &id, t)),
         t => t,
     };
     Ok(SessionTurns {
@@ -2763,6 +2770,35 @@ async fn session_image(
         Ok(SessionPicture { mime, data })
     })
     .await
+}
+
+/// A short, stable tag of `text`, for a stamp: letters and digits only.
+fn stamp_of(text: &str) -> String {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    text.hash(&mut h);
+    format!("{:x}", h.finish())
+}
+
+/// `t` with OMP's own name for its model (*GLM 5.3*, not its selector), when
+/// OMP's model list was read since launch: the name the model menu shows.
+fn with_catalog_name(
+    app: &tauri::AppHandle,
+    session_id: &str,
+    mut t: clash::domain::activity::Transcript,
+) -> clash::domain::activity::Transcript {
+    use clash::domain::entities::AgentKind;
+    let state = app.state::<GuiState>();
+    let omp = displayed_session(&state, session_id).is_some_and(|(s, _)| s.agent == AgentKind::Omp);
+    if let (true, Some(id)) = (omp, t.model.clone()) {
+        if t.model_name.as_deref().is_none_or(|n| n == id) {
+            let bin = state.agents().bin(AgentKind::Omp);
+            if let Some(label) = clash::infrastructure::model_catalog::omp_label(&bin, &id) {
+                t.model_name = Some(label);
+            }
+        }
+    }
+    t
 }
 
 /// `t` with the model a Claude Code session started on, while its transcript

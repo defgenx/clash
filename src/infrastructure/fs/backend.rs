@@ -316,6 +316,14 @@ impl FsBackend {
         crate::infrastructure::hermes::find(&convs, session_id).cloned()
     }
 
+    /// The model a Hermes conversation runs on now, and its provider
+    /// ([`crate::infrastructure::hermes::session_model`] of its live row).
+    pub fn hermes_model(&self, session_id: &str) -> Option<(String, String)> {
+        let home = self.hermes_home.as_deref()?;
+        let c = self.hermes_conversation(session_id)?;
+        crate::infrastructure::hermes::session_model(home, &c.tip)
+    }
+
     /// One Hermes conversation as a session row. Status is the most idle
     /// thing a store can say (`Waiting`); liveness is the pipeline's call.
     fn build_hermes_session(

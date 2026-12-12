@@ -38,6 +38,21 @@ pub fn omp_models(bin: &str) -> Vec<ModelOption> {
     models
 }
 
+/// OMP's own name for the model `id` (its selector), from the last list read
+/// for `bin`, however old: never runs OMP, so a turns read stays quick.
+pub fn omp_label(bin: &str, id: &str) -> Option<String> {
+    let cache = OMP_CACHE.lock().ok()?;
+    let (b, _, models) = cache.as_ref()?;
+    (b == bin)
+        .then(|| {
+            models
+                .iter()
+                .find(|m| m.value == id)
+                .map(|m| m.label.clone())
+        })
+        .flatten()
+}
+
 /// Hermes's models, from `<hermes home>/provider_models_cache.json`.
 pub fn hermes_models(home: &Path) -> Vec<ModelOption> {
     std::fs::read_to_string(home.join("provider_models_cache.json"))
