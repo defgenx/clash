@@ -160,6 +160,15 @@
 
   /// Fold one poll result into the record. `result` is `{ ok, status }`,
   /// `{ unauthorized: true }` or `{ error }`; `now` is this page's clock.
+  /// Is this page older than the clash that served it? `served` is the
+  /// version that clash first answered with; a later answer with another
+  /// one means clash was updated and the page's code is the old one. The
+  /// closed-clash helper answers for another binary: never a reason.
+  function pageStale(served, status) {
+    if (!served || !status || status.closed) return false;
+    return typeof status.version === "string" && status.version !== "" && status.version !== served;
+  }
+
   function recordPoll(poll, result, now) {
     if (result && result.ok && result.status && result.status.app === "clash") {
       return { status: result.status, okAt: now, failures: 0, unauthorized: false, error: "" };
@@ -736,6 +745,7 @@
     saveInstances,
     emptyPoll,
     recordPoll,
+    pageStale,
     instanceView,
     connectionIndicator,
     connectionBanner,

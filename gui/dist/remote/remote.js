@@ -219,6 +219,19 @@
     polls.set(machine.url, recordPoll(polls.get(machine.url), result, Date.now()));
   }
 
+  /// The version of the clash this page came from, as it first answered.
+  let servedVersion = "";
+  /// clash was updated under an open page: load its new code, once nothing
+  /// is being typed. Only the clash that served the page counts.
+  function reloadIfStale(m, status) {
+    if (m.url !== location.origin || !status || status.closed) return;
+    if (!servedVersion) servedVersion = typeof status.version === "string" ? status.version : "";
+    if (!pageStale(servedVersion, status)) return;
+    const at = document.activeElement;
+    if (at && ["INPUT", "TEXTAREA"].includes(at.tagName) && at.value) return;
+    location.reload();
+  }
+
   /// Fold one `/api/state` answer of machine `m` into what the page shows.
   function applyState(m, r) {
     if (!r.ok) {
@@ -226,6 +239,7 @@
       return;
     }
     polls.set(m.url, recordPoll(polls.get(m.url), { ok: true, status: r.body.status }, Date.now()));
+    reloadIfStale(m, r.body.status);
     setAgents(r.body.agents);
     data = {
       url: m.url,

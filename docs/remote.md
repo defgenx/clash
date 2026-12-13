@@ -206,6 +206,12 @@ and workflow refresh while a paired device called in the last 45 s, so the
 phone is right even with the desktop window in the background. An older clash
 (no `hash` in its answer) is polled every 5 s instead.
 
+**The page follows clash's version.** An open page keeps the code it loaded,
+so after clash updates it would talk to the new clash with the old page —
+and keep doing what the old one did (its own read list, say). When the
+clash that served the page answers with another version (`pageStale`), the
+page reloads itself, once nothing is being typed.
+
 The machine pill's dot is the connection (connected / reconnecting / lost).
 While the machine does not answer, a line under the top bar says so on every
 screen, with how old what you see is (*Reconnecting to studio… Showing what

@@ -644,3 +644,12 @@ test("a screen from another clash is read as untrusted", () => {
   const wild = m.screenFrame({ ansi, cursor: [-1, 1e9] });
   assert.deepEqual([wild.row, wild.col], [0, 500]);
 });
+
+test("a page is stale once the clash that served it answers with another version", () => {
+  assert.equal(m.pageStale("1.2.0", status({ version: "1.2.0" })), false);
+  assert.equal(m.pageStale("1.2.0", status({ version: "1.3.0" })), true);
+  // Nothing to compare with, or the closed-clash helper answering: not stale.
+  assert.equal(m.pageStale("", status({ version: "1.3.0" })), false);
+  assert.equal(m.pageStale("1.2.0", status({ version: "1.3.0", closed: true })), false);
+  assert.equal(m.pageStale("1.2.0", null), false);
+});

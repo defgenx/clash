@@ -2759,6 +2759,7 @@ async fn api_inbox_read(
     if !note_inbox_read(key, body.read) {
         return cors((StatusCode::BAD_REQUEST, "too many rows marked as read").into_response());
     }
+    tracing::info!("remote: a device marked {key} read={}", body.read);
     (src.inbox_read)(key.to_string(), body.read);
     cors(StatusCode::NO_CONTENT.into_response())
 }
