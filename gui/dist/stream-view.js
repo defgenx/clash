@@ -239,7 +239,7 @@
     }
 
     function putOff(row) {
-      note("later", [{ text: row.title, ref: null }, " — marked as read; back if it changes."]);
+      note("later", [{ text: row.title, ref: null }, " — marked as read."]);
       host.putOff(row);
     }
 
@@ -362,7 +362,7 @@
       // pointer that cannot swipe.
       if (row) {
         const done = button("Mark as read", "sv-btn sv-done", later);
-        done.title = "Nothing more to do — hidden until it changes (z)";
+        done.title = "Nothing more to do (z)";
         acts.append(done);
       }
       if (acts.children.length) foot.append(acts);
