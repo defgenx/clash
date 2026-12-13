@@ -621,7 +621,7 @@ fn heard_messages(path: &Path, to: &str) -> Vec<t::MessageView> {
             return msgs.clone();
         }
     }
-    let lines = crate::infrastructure::omp::read_tail(path, HEARD_TAIL_BYTES);
+    let lines = crate::infrastructure::fs::tail::read_tail(path, HEARD_TAIL_BYTES);
     let msgs = t::heard_messages(lines.iter().map(String::as_str), to);
     map.insert(path.to_path_buf(), (key.0, key.1, msgs.clone()));
     msgs

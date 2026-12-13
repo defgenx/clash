@@ -8,9 +8,9 @@ use crate::domain::entities::AgentKind;
 use crate::domain::entities::Subagent;
 use crate::domain::keeper::{Call, Keeper};
 use crate::infrastructure::config::Config;
+use crate::infrastructure::fs::tail::read_tail;
 use crate::infrastructure::harness;
 use crate::infrastructure::hooks::registry;
-use crate::infrastructure::omp;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
@@ -176,7 +176,7 @@ pub fn transcript(path: &Path, roots: &Roots, own: bool, count: usize) -> Transc
     let (runs, model, effort) = cached().unwrap_or_else(|| {
         // Read and parsed with the cache unlocked: a long conversation at
         // work must not hold up the read of another.
-        let lines = omp::read_tail(path, TRANSCRIPT_BYTES);
+        let lines = read_tail(path, TRANSCRIPT_BYTES);
         let all = || lines.iter().map(String::as_str);
         let runs = rules::parse_transcript(all(), roots, own);
         let model = rules::latest_model(all());
@@ -215,7 +215,7 @@ pub fn picture(path: &Path, id: &str) -> Option<(String, String)> {
     if !rules::is_picture_id(id) {
         return None;
     }
-    omp::read_tail(path, TRANSCRIPT_BYTES)
+    read_tail(path, TRANSCRIPT_BYTES)
         .iter()
         .rev()
         .find_map(|line| rules::picture_in(line, id))
@@ -263,7 +263,7 @@ fn parsed(path: &Path, roots: &Roots, own: bool) -> Vec<Run> {
             return runs.clone();
         }
     }
-    let lines = omp::read_tail(path, TAIL_BYTES);
+    let lines = read_tail(path, TAIL_BYTES);
     let lines = lines.iter().map(String::as_str);
     let runs = if own {
         rules::parse_agent_runs(lines, roots)

@@ -73,6 +73,15 @@ pub trait Runtime: Sync {
     fn reporting(&self, _s: &Settings, _found: bool) -> Option<Reporting> {
         None
     }
+    /// The transcripts in `home` written since `from_ms`, for Insights
+    /// (read by `Harness::insight_reader`).
+    fn insight_transcripts(&self, _home: &Path, _from_ms: i64) -> Vec<PathBuf> {
+        Vec::new()
+    }
+    /// An API key for `provider` (`openrouter`) the CLI keeps in `home`.
+    fn provider_key(&self, _home: &Path, _provider: &str) -> Option<String> {
+        None
+    }
     /// Write what registers clash's status hook for it (startup, and
     /// Connections' *Install*); a no-op where the CLI is not installed.
     fn install_status_hook(&self, _s: &Settings) -> std::io::Result<()> {

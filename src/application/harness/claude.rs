@@ -222,6 +222,15 @@ impl Harness for Claude {
             "Installed somewhere unusual? Name its binary in Settings › Claude Code.".into(),
         ]
     }
+    fn insight_reader(&self) -> Option<super::InsightReader> {
+        Some(crate::application::insights::read_line)
+    }
+    /// `<id>.jsonl`; an id never holds `_`, which OMP's names do.
+    fn transcript_session_id<'a>(&self, file_name: &'a str) -> Option<&'a str> {
+        file_name
+            .strip_suffix(".jsonl")
+            .filter(|id| !id.is_empty() && !id.contains('_'))
+    }
     /// By executable basename, so `/Users/foo/claude-experiments/runner` is not one.
     fn runs_command(&self, command: &str) -> bool {
         command

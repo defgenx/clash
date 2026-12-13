@@ -165,6 +165,11 @@ impl Harness for Omp {
             enable: None,
         })
     }
+    /// `<ts>_<id>.jsonl` → `<id>`.
+    fn transcript_session_id<'a>(&self, file_name: &'a str) -> Option<&'a str> {
+        let (_, id) = file_name.strip_suffix(".jsonl")?.split_once('_')?;
+        (!id.is_empty()).then_some(id)
+    }
     /// `omp`, or a JS runtime (`bun`/`node`) running an `omp` script — how
     /// omp's `#!/usr/bin/env bun` shebang shows up in `ps`.
     fn runs_command(&self, command: &str) -> bool {

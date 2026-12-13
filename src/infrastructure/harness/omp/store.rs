@@ -142,7 +142,7 @@ impl SessionStore for Store {
 fn build_session(path: &Path, session_id: &str, bucket: &str) -> Session {
     let head = omp::read_head(path, 50);
     let meta = omp::parse_meta(head.iter().map(String::as_str));
-    let tail = omp::read_tail(path, 16384);
+    let tail = crate::infrastructure::fs::tail::read_tail(path, 16384);
     let status = omp::detect_status(tail.iter().map(String::as_str));
     let limit = crate::application::usage_limit::latest(tail.iter().map(String::as_str));
     let last_modified = path
@@ -214,7 +214,7 @@ fn subagents(session_file: &Path, project: &str, session_id: &str) -> Vec<Subage
         .map(|(agent_id, path)| {
             let head = omp::read_head(&path, 50);
             let meta = omp::parse_meta(head.iter().map(String::as_str));
-            let tail = omp::read_tail(&path, 16384);
+            let tail = crate::infrastructure::fs::tail::read_tail(&path, 16384);
             let status = match omp::detect_status(tail.iter().map(String::as_str)) {
                 // Subagents don't wait for input: a settled one is done.
                 SessionStatus::Waiting | SessionStatus::Stashed => SessionStatus::Done,

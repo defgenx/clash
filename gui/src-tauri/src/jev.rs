@@ -61,7 +61,11 @@ async fn ask_and_store(
         return Ok(false);
     }
     let cfg = state.config.get();
-    let key = clash::infrastructure::jev::api_key(&cfg.jev.api_key, &s.provider)?;
+    let key = clash::infrastructure::jev::api_key(
+        &cfg.jev.api_key,
+        &s.provider,
+        &clash::infrastructure::harness::homes(&cfg),
+    )?;
     let settings = s.clone();
     let result = tauri::async_runtime::spawn_blocking(move || {
         let r = clash::infrastructure::jev::refresh(
@@ -252,7 +256,11 @@ fn view(state: &GuiState) -> JevSettingsView {
     let cfg = state.config.get();
     let s = cfg.jev();
     let configured = !cfg.jev.api_key.trim().is_empty();
-    let found = clash::infrastructure::jev::api_key_source(&cfg.jev.api_key, &s.provider);
+    let found = clash::infrastructure::jev::api_key_source(
+        &cfg.jev.api_key,
+        &s.provider,
+        &clash::infrastructure::harness::homes(&cfg),
+    );
     let key_source = match found {
         Ok(Some((_, source))) if !configured => Some(source),
         _ => None,
@@ -340,7 +348,7 @@ pub(crate) fn set_jev_settings(
     }
     text("jev.base_url", base_url);
     if let Some(k) = api_key.as_ref().filter(|k| !k.trim().is_empty()) {
-        clash::infrastructure::jev::api_key(k, "custom")?;
+        clash::infrastructure::jev::api_key(k, "custom", &[])?;
     }
     text("jev.api_key", api_key);
     if let Some(t) = threshold {

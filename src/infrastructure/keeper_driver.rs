@@ -642,7 +642,7 @@ impl KeeperDriver {
                 continue;
             }
             host.kill(&s.id).await;
-            hooks::write_session_status(&host.base_dir(), &s.id, "idle");
+            hooks::write_session_status(&s.id, "idle");
             self.screen_idle.remove(&s.id);
             tracing::info!(
                 "{}: started session {} done, stashed",
@@ -674,7 +674,7 @@ impl KeeperDriver {
             return false;
         }
         host.kill(&row.id).await;
-        hooks::write_session_status(&host.base_dir(), &row.id, "idle");
+        hooks::write_session_status(&row.id, "idle");
         self.screen_idle.remove(&row.id);
         tracing::info!("keeper {}: idle, stashed", k.id);
         true
@@ -937,7 +937,6 @@ async fn wake<H: KeeperHost>(
     if !Path::new(&k.cwd).is_dir() {
         return Err(format!("{} is not a folder", k.cwd));
     }
-    let base = host.base_dir();
     let reg = registry::load();
     let known = !k.session_id.is_empty()
         && registry::entry_for(&reg, &k.session_id)
@@ -954,11 +953,11 @@ async fn wake<H: KeeperHost>(
             .map_err(|e| e.to_string())?
             .ok_or("That keeper no longer exists")?;
         registry::register_keeper(&sid, &k.name, &k.cwd, kind, &k.id);
-        hooks::save_session_name(&base, &sid, &k.name, Some(&k.cwd));
+        hooks::save_session_name(&sid, &k.name, Some(&k.cwd));
         let launch = agents.with_keeper(kind, agents.fresh(kind, &sid, &k.cwd), k, root);
         (sid, launch)
     };
-    hooks::write_session_status(&base, &sid, "starting");
+    hooks::write_session_status(&sid, "starting");
     let mut launch = launch;
     launch.args = crate::application::harness::of(kind).with_prompt(launch.args, prompt);
     host.start(&sid, launch, &k.cwd, &k.name)
@@ -1933,10 +1932,9 @@ async fn start_session<H: KeeperHost>(
     if !agent::bin_available(&bin) {
         return Err(format!("{} not found ({bin})", kind.as_str()));
     }
-    let base = host.base_dir();
     registry::register_started(sid, name, &req.cwd, kind, &format!("keeper:{}", k.id));
-    hooks::save_session_name(&base, sid, name, Some(&req.cwd));
-    hooks::write_session_status(&base, sid, "starting");
+    hooks::save_session_name(sid, name, Some(&req.cwd));
+    hooks::write_session_status(sid, "starting");
     let mut launch = agents.fresh(kind, sid, &req.cwd);
     launch
         .args
@@ -1960,7 +1958,6 @@ async fn start_team<H: KeeperHost>(
     req: &bus::StartRequest,
 ) -> Result<(), String> {
     let agents = host.agents();
-    let base = host.base_dir();
     let prepared = {
         let (agents, team, cwd) = (agents.clone(), req.team.clone(), req.cwd.clone());
         tokio::task::spawn_blocking(move || teams::prepare(&agents, &team, Some(&cwd)))
@@ -1982,8 +1979,8 @@ async fn start_team<H: KeeperHost>(
         &req.team,
         Some(&format!("keeper:{}", k.id)),
     );
-    hooks::save_session_name(&base, sid, name, Some(&req.cwd));
-    hooks::write_session_status(&base, sid, "starting");
+    hooks::save_session_name(sid, name, Some(&req.cwd));
+    hooks::write_session_status(sid, "starting");
     let first = bus::team_start_prompt(&k.name, &lead_prompt, bus::works_unattended(k));
     let launch = team_runs::lead_launch(&agents, sid, &run, &first);
     host.start(sid, launch, &req.cwd, name)

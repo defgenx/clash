@@ -332,14 +332,14 @@ pub fn omp_extension_path() -> PathBuf {
 }
 
 /// Get the path to the status directory (for FS watcher).
-pub fn status_dir(_claude_dir: &Path) -> PathBuf {
+pub fn status_dir() -> PathBuf {
     clash_data_dir().join(STATUS_DIR)
 }
 
 /// Save a session name to disk so it survives daemon restarts.
 /// Also persists a project->name mapping so the hook script can inherit
 /// the name when `/clear` creates a new session in the same project.
-pub fn save_session_name(_claude_dir: &Path, session_id: &str, name: &str, cwd: Option<&str>) {
+pub fn save_session_name(session_id: &str, name: &str, cwd: Option<&str>) {
     let data_dir = clash_data_dir();
 
     let dir = data_dir.join(NAMES_DIR);
@@ -360,7 +360,7 @@ fn encode_cwd(cwd: &str) -> String {
 }
 
 /// Read all saved session names from disk.
-pub fn read_all_session_names(_claude_dir: &Path) -> HashMap<String, String> {
+pub fn read_all_session_names() -> HashMap<String, String> {
     let dir = clash_data_dir().join(NAMES_DIR);
     let mut names = HashMap::new();
     let entries = match std::fs::read_dir(&dir) {
@@ -387,7 +387,7 @@ pub fn read_all_session_names(_claude_dir: &Path) -> HashMap<String, String> {
 }
 
 /// Write a specific status for a session (e.g. "idle").
-pub fn write_session_status(_claude_dir: &Path, session_id: &str, status: &str) {
+pub fn write_session_status(session_id: &str, status: &str) {
     let dir = clash_data_dir().join(STATUS_DIR);
     let _ = std::fs::create_dir_all(&dir);
     let path = dir.join(session_id);
@@ -397,9 +397,7 @@ pub fn write_session_status(_claude_dir: &Path, session_id: &str, status: &str) 
 
 /// Read all session statuses from the status directory.
 /// Returns (status, mtime) so callers can compare freshness against JSONL files.
-pub fn read_all_statuses(
-    _claude_dir: &Path,
-) -> HashMap<String, (SessionStatus, Option<std::time::SystemTime>)> {
+pub fn read_all_statuses() -> HashMap<String, (SessionStatus, Option<std::time::SystemTime>)> {
     let dir = clash_data_dir().join(STATUS_DIR);
     let mut statuses = HashMap::new();
 
@@ -760,7 +758,7 @@ mod tests {
         )
         .unwrap();
 
-        let statuses = read_all_statuses(Path::new(""));
+        let statuses = read_all_statuses();
         assert_eq!(statuses[&test_id].0, SessionStatus::Thinking);
         assert!(statuses[&test_id].1.is_some()); // mtime should be present
 

@@ -37,9 +37,8 @@ pub fn sessions_root(agent_dir: &Path) -> PathBuf {
 /// The clash session id of a transcript file name (`<ts>_<id>.jsonl` → `<id>`).
 /// `None` for anything that is not a top-level session file.
 pub fn session_id_from_file_name(name: &str) -> Option<&str> {
-    let stem = name.strip_suffix(".jsonl")?;
-    let (_, id) = stem.split_once('_')?;
-    (!id.is_empty()).then_some(id)
+    use crate::application::harness::Harness;
+    crate::application::harness::omp::Omp.transcript_session_id(name)
 }
 
 /// omp's session-file name for a session created at `now`
@@ -370,26 +369,6 @@ pub fn read_head(path: &Path, n: usize) -> Vec<String> {
         .take(n)
         .map_while(Result::ok)
         .collect()
-}
-
-/// Complete lines in the last `bytes` of a file (status lives at the bottom).
-pub fn read_tail(path: &Path, bytes: u64) -> Vec<String> {
-    use std::io::{Read, Seek, SeekFrom};
-    let Ok(mut f) = std::fs::File::open(path) else {
-        return Vec::new();
-    };
-    let len = f.metadata().map(|m| m.len()).unwrap_or(0);
-    let start = len.saturating_sub(bytes);
-    let _ = f.seek(SeekFrom::Start(start));
-    // Lossy: the cut may land inside a multibyte character.
-    let mut raw = Vec::new();
-    let _ = f.read_to_end(&mut raw);
-    let buf = String::from_utf8_lossy(&raw);
-    let mut lines: Vec<String> = buf.lines().map(str::to_string).collect();
-    if start > 0 && !lines.is_empty() {
-        lines.remove(0); // partial first line
-    }
-    lines
 }
 
 /// Subagent transcripts: `<session file minus .jsonl>/<agent-id>.jsonl`.

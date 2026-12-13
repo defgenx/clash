@@ -17,7 +17,6 @@ pub fn ids_to_guard(session_id: &str) -> Vec<String> {
 /// alias, once the process is dead, so a dying agent's Stop hook cannot
 /// strand the row in Waiting.
 pub async fn finish_kill(
-    base_dir: std::path::PathBuf,
     session_id: String,
     mut aliases: Vec<String>,
     worktree: Option<String>,
@@ -40,7 +39,7 @@ pub async fn finish_kill(
         aliases.push(session_id);
     }
     for id in &aliases {
-        write_session_status(&base_dir, id, "idle");
+        write_session_status(id, "idle");
     }
 }
 

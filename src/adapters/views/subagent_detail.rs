@@ -67,7 +67,7 @@ impl DetailView for SubagentDetailView {
             }
         } else {
             for msg in state.store.conversation.iter().rev() {
-                let role_label = if msg.role == "user" { "USER" } else { "CLAUDE" };
+                let role_label = if msg.role == "user" { "USER" } else { "AGENT" };
                 conversation = conversation.row(role_label, &msg.text);
             }
         }

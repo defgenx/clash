@@ -7,6 +7,7 @@ use std::collections::{HashMap, HashSet};
 use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
 
+use crate::application::harness::InsightReader;
 use crate::application::insights::{
     self as ins, Context, Digest, Extract, InsightsState, ItemBrief, KeeperBrief, Note,
     OpenSuggestion, Outcome, OutcomeKind, RunRecord, RunStatus, SkillBrief, SuggestionKind,
@@ -135,8 +136,8 @@ fn modified_ms(path: &Path) -> Option<i64> {
     i64::try_from(d.as_millis()).ok()
 }
 
-/// One transcript, streamed line by line through the prefilter.
-pub fn extract_file(path: &Path) -> Extract {
+/// One transcript, streamed line by line through its harness's reader.
+pub fn extract_file(path: &Path, read: InsightReader) -> Extract {
     let mut out = Extract {
         session: path
             .file_stem()
@@ -155,10 +156,7 @@ pub fn extract_file(path: &Path) -> Extract {
             Ok(0) | Err(_) => break,
             Ok(_) => {}
         }
-        let line = String::from_utf8_lossy(&buf);
-        if ins::worth_parsing(&line) {
-            ins::read_line(&line, &mut out);
-        }
+        read(&String::from_utf8_lossy(&buf), &mut out);
     }
     out
 }
@@ -229,7 +227,18 @@ fn home_dir() -> String {
 pub fn digest(cfg: &Config, days: u32, now: i64) -> Digest {
     let days = days.clamp(1, 60);
     let from = now - i64::from(days) * 86_400_000;
-    let files = transcript_files(&cfg.claude_dir().join("projects"), from);
+    let files: Vec<(PathBuf, InsightReader)> = crate::infrastructure::harness::all()
+        .filter_map(|r| {
+            let read = crate::application::harness::of(r.kind()).insight_reader()?;
+            let home = r.settings(cfg).home;
+            Some(
+                r.insight_transcripts(&home, from)
+                    .into_iter()
+                    .map(move |p| (p, read)),
+            )
+        })
+        .flatten()
+        .collect();
     let extracts = extract_all(&files);
     let bots = bot_sessions(&registry::load());
     let home = home_dir();
@@ -257,7 +266,7 @@ pub fn digest(cfg: &Config, days: u32, now: i64) -> Digest {
 }
 
 /// Every file's extract, read on a few threads (the work is parsing).
-fn extract_all(files: &[PathBuf]) -> Vec<Extract> {
+fn extract_all(files: &[(PathBuf, InsightReader)]) -> Vec<Extract> {
     let threads = std::thread::available_parallelism()
         .map(|n| n.get())
         .unwrap_or(1)
@@ -270,8 +279,10 @@ fn extract_all(files: &[PathBuf]) -> Vec<Extract> {
                     let mut mine = Vec::new();
                     loop {
                         let i = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-                        let Some(path) = files.get(i) else { break };
-                        mine.push((i, extract_file(path)));
+                        let Some((path, read)) = files.get(i) else {
+                            break;
+                        };
+                        mine.push((i, extract_file(path, *read)));
                     }
                     mine
                 })
@@ -805,7 +816,7 @@ mod tests {
         });
         let noise = serde_json::json!({ "type": "progress", "data": "x".repeat(5000) });
         std::fs::write(&path, format!("{user}\n{noise}\nnot json\n{user}")).unwrap();
-        let e = extract_file(&path);
+        let e = extract_file(&path, crate::application::insights::read_line);
         assert_eq!(e.session, "abc");
         assert_eq!(e.cwd, "/w/app");
         assert_eq!(e.prompts.len(), 2);

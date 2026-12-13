@@ -121,7 +121,7 @@ fn render_conversation_section<'a>(
 
     for (role, text) in rows {
         let is_user = role == "USER";
-        let is_claude = role == "CLAUDE";
+        let is_agent = role == "AGENT";
 
         let (badge, badge_style) = if is_user {
             (
@@ -130,7 +130,7 @@ fn render_conversation_section<'a>(
                     .fg(theme::USER_COLOR)
                     .add_modifier(Modifier::BOLD),
             )
-        } else if is_claude {
+        } else if is_agent {
             (
                 " ✦ Agent ".to_string(),
                 Style::default()

@@ -2289,9 +2289,11 @@ created with `create_new`, never argv. The key is `jev.api_key`, else
 `OPENROUTER_API_KEY` / `JEV_API_KEY` from the environment — or from the login
 shell, read once at startup for a Finder/Dock launch and kept private to clash
 (children are not handed it) — else, for OpenRouter, the key another agent CLI
-already holds: Hermes's `OPENROUTER_API_KEY` in `<HERMES_HOME or ~/.hermes>/.env`,
-then OMP's enabled `openrouter` API-key credential in `~/.omp/agent/agent.db`
-(opened read-only; an OAuth login or a disabled key does not count). Those are
+already holds (`Runtime::provider_key`, the first agent in clash's order that
+has one): OMP's enabled `openrouter` API-key credential in its `agent.db`
+(`paths.omp_dir`, default `~/.omp/agent`; opened read-only; an OAuth login or
+a disabled key does not count), then Hermes's `OPENROUTER_API_KEY` in its
+`.env` (`paths.hermes_dir`, default `<HERMES_HOME or ~/.hermes>`). Those are
 read each time a key is needed, never copied into config.toml, and Settings
 names the source ("from Hermes's key"). The key never crosses into the webview.
 With no key anywhere, OpenRouter is not asked at all (it refuses every keyless request) and

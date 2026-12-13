@@ -9,6 +9,7 @@
 use crate::application::autonomy::Autonomy;
 use crate::application::teams::TeamPreset;
 use crate::application::{keeper, teams};
+use crate::domain::entities::AgentKind;
 use crate::domain::keeper::Keeper;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -230,7 +231,7 @@ pub fn keeper_row(p: &Proposal) -> keeper::KeeperRow {
         agent: p
             .keeper
             .as_ref()
-            .map_or_else(|| "claude".into(), |k| k.agent.clone()),
+            .map_or_else(|| AgentKind::default().as_str().into(), |k| k.agent.clone()),
         wakes: match p.kind.as_str() {
             "team" => "a team preset".into(),
             "start" => "a team start".into(),

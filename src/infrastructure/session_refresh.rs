@@ -43,8 +43,8 @@ pub fn gather_sync_input<'a>(
         tracing::warn!("session scan failed: {}", e);
         Vec::new()
     });
-    let hook_statuses = crate::infrastructure::hooks::read_all_statuses(backend.base_dir());
-    let saved_names = crate::infrastructure::hooks::read_all_session_names(backend.base_dir());
+    let hook_statuses = crate::infrastructure::hooks::read_all_statuses();
+    let saved_names = crate::infrastructure::hooks::read_all_session_names();
 
     // Pre-fetch JSONL mtimes for all disk sessions so hook freshness checks
     // can be done without IO inside the pure builder.

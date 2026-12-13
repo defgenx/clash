@@ -1,29 +1,28 @@
 //! API keys the agent CLIs on this machine already hold, read so clash's own
-//! requests (Jev) need no copy: Hermes's `.env` and OMP's `agent.db`. Read
-//! only, never written, never handed to a child or the webview. Order and
-//! fallbacks: `docs/workflows.md` → *Jev*.
+//! requests (Jev) need no copy (`Runtime::provider_key`: Hermes's `.env`,
+//! OMP's `agent.db`). Read only, never written, never handed to a child or
+//! the webview. Order and fallbacks: `docs/workflows.md` → *Jev*.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
-/// An OpenRouter key and where it was found, from the agent CLIs: Hermes
-/// first, then OMP.
-pub fn openrouter_from_agents() -> Option<(String, &'static str)> {
-    hermes_key(
-        &crate::infrastructure::hermes::default_home(),
-        "OPENROUTER_API_KEY",
-    )
-    .map(|k| (k, "Hermes"))
-    .or_else(|| {
-        omp_key(
-            &crate::infrastructure::omp::default_agent_dir(),
-            "openrouter",
-        )
-        .map(|k| (k, "OMP"))
+use crate::application::harness;
+use crate::domain::entities::AgentKind;
+
+/// A `provider` key and the label of the agent CLI holding it, the first in
+/// clash's order that does.
+pub fn from_agents(
+    homes: &[(AgentKind, PathBuf)],
+    provider: &str,
+) -> Option<(String, &'static str)> {
+    homes.iter().find_map(|(kind, home)| {
+        crate::infrastructure::harness::of(*kind)
+            .provider_key(home, provider)
+            .map(|k| (k, harness::of(*kind).label()))
     })
 }
 
-/// `NAME=value` from `<hermes home>/.env`, where `hermes setup` keeps keys.
-fn hermes_key(home: &Path, name: &str) -> Option<String> {
+/// `NAME=value` from `<home>/.env`.
+pub(crate) fn dotenv_key(home: &Path, name: &str) -> Option<String> {
     dotenv_value(&std::fs::read_to_string(home.join(".env")).ok()?, name)
 }
 
@@ -49,7 +48,7 @@ fn dotenv_value(text: &str, name: &str) -> Option<String> {
 /// An enabled API-key credential for `provider` in OMP's `agent.db`
 /// (`auth_credentials`: `provider`, `credential_type`, a JSON `data` holding
 /// `key`). A schema this clash does not know reads as no key.
-fn omp_key(agent_dir: &Path, provider: &str) -> Option<String> {
+pub(crate) fn omp_key(agent_dir: &Path, provider: &str) -> Option<String> {
     let db = agent_dir.join("agent.db");
     if !db.is_file() {
         return None;
@@ -142,11 +141,15 @@ mod tests {
     #[test]
     fn hermes_keeps_its_keys_in_its_home() {
         let dir = tempfile::tempdir().unwrap();
-        assert_eq!(hermes_key(dir.path(), "OPENROUTER_API_KEY"), None);
+        let homes = [
+            (AgentKind::Claude, dir.path().join("claude")),
+            (AgentKind::Hermes, dir.path().to_path_buf()),
+        ];
+        assert_eq!(from_agents(&homes, "openrouter"), None);
         std::fs::write(dir.path().join(".env"), "OPENROUTER_API_KEY=sk-or-h\n").unwrap();
         assert_eq!(
-            hermes_key(dir.path(), "OPENROUTER_API_KEY").as_deref(),
-            Some("sk-or-h")
+            from_agents(&homes, "openrouter"),
+            Some(("sk-or-h".to_string(), "Hermes"))
         );
     }
 

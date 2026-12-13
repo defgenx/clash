@@ -26,6 +26,11 @@ use crate::infrastructure::fs::watcher::FsWatcher;
 use crate::infrastructure::session_ops;
 use tokio::sync::mpsc;
 
+/// Where the TUI keeps "where we were" (`docs/data.md`).
+fn ui_state_path() -> PathBuf {
+    crate::infrastructure::config::Config::clash_data_dir().join("ui_state.json")
+}
+
 /// Main application coordinator.
 pub struct App {
     state: AppState,
@@ -142,7 +147,7 @@ impl App {
         });
 
         let (fs_tx, fs_rx) = tokio::sync::mpsc::unbounded_channel();
-        let status_dir = crate::infrastructure::hooks::status_dir(&data_dir);
+        let status_dir = crate::infrastructure::hooks::status_dir();
         // Ensure the scratch dir exists so the watcher attaches from the first
         // launch (FsWatcher skips non-existent paths) — mirrors the GUI's
         // start_scratch_watcher. Uses the effective dir (config override
@@ -190,7 +195,7 @@ impl App {
         }
 
         // Restore UI state from previous session (best-effort)
-        let ui_path = data_dir.join("clash/ui_state.json");
+        let ui_path = ui_state_path();
         if let Ok(content) = std::fs::read_to_string(&ui_path) {
             if let Ok(snapshot) =
                 serde_json::from_str::<crate::application::state::UiSnapshot>(&content)
@@ -312,7 +317,7 @@ impl App {
         if self.last_ui_json.as_deref() == Some(json.as_str()) {
             return;
         }
-        let path = self.backend.base_dir().join("clash/ui_state.json");
+        let path = ui_state_path();
         let _ = crate::infrastructure::fs::atomic::write_atomic(&path, json.as_bytes());
         self.last_ui_json = Some(json);
     }
@@ -1130,7 +1135,7 @@ impl App {
             crate::infrastructure::hooks::take_quit_stashed()
                 .into_iter()
                 .collect();
-        let statuses = crate::infrastructure::hooks::read_all_statuses(self.backend.base_dir());
+        let statuses = crate::infrastructure::hooks::read_all_statuses();
 
         // Re-write "idle" for quit-stashed sessions whose status was overwritten
         // by a dying Claude hook (e.g. "waiting") so the session refresh sees them
@@ -1142,11 +1147,7 @@ impl App {
                 .unwrap_or(true);
             if needs_repair {
                 tracing::info!("Repairing stash status for session {}", id);
-                crate::infrastructure::hooks::write_session_status(
-                    self.backend.base_dir(),
-                    id,
-                    "idle",
-                );
+                crate::infrastructure::hooks::write_session_status(id, "idle");
             }
         }
 
@@ -1169,11 +1170,7 @@ impl App {
                     id,
                     entry.name
                 );
-                crate::infrastructure::hooks::write_session_status(
-                    self.backend.base_dir(),
-                    id,
-                    "idle",
-                );
+                crate::infrastructure::hooks::write_session_status(id, "idle");
             }
         }
     }
@@ -1487,7 +1484,7 @@ impl App {
                 Effect::Quit => {
                     // Persist UI state for next startup
                     let snapshot = self.state.snapshot();
-                    let path = self.backend.base_dir().join("clash/ui_state.json");
+                    let path = ui_state_path();
                     if let Ok(json) = serde_json::to_string_pretty(&snapshot) {
                         let _ =
                             crate::infrastructure::fs::atomic::write_atomic(&path, json.as_bytes());
@@ -1730,12 +1727,7 @@ impl App {
                         .iter()
                         .find(|s| s.id == session_id)
                         .and_then(|s| s.cwd.as_deref());
-                    crate::infrastructure::hooks::save_session_name(
-                        self.backend.base_dir(),
-                        &session_id,
-                        &name,
-                        cwd,
-                    );
+                    crate::infrastructure::hooks::save_session_name(&session_id, &name, cwd);
                 }
                 Effect::ClearSessionRegistry => {
                     // Mark all current sessions as recently removed before clearing
@@ -1744,29 +1736,17 @@ impl App {
                     crate::infrastructure::hooks::registry::clear();
                 }
                 Effect::MarkSessionStarting { session_id } => {
-                    crate::infrastructure::hooks::write_session_status(
-                        self.backend.base_dir(),
-                        &session_id,
-                        "starting",
-                    );
+                    crate::infrastructure::hooks::write_session_status(&session_id, "starting");
                 }
                 Effect::MarkSessionIdle { session_id } => {
-                    crate::infrastructure::hooks::write_session_status(
-                        self.backend.base_dir(),
-                        &session_id,
-                        "idle",
-                    );
+                    crate::infrastructure::hooks::write_session_status(&session_id, "idle");
                 }
                 Effect::WriteQuitStash { session_ids } => {
                     crate::infrastructure::hooks::write_quit_stashed(&session_ids);
                 }
                 Effect::MarkAllSessionsIdle => {
                     for session in &self.state.store.sessions {
-                        crate::infrastructure::hooks::write_session_status(
-                            self.backend.base_dir(),
-                            &session.id,
-                            "idle",
-                        );
+                        crate::infrastructure::hooks::write_session_status(&session.id, "idle");
                     }
                 }
 
@@ -1792,7 +1772,6 @@ impl App {
                     // Save session name if provided (for new sessions)
                     if let Some(ref n) = name {
                         crate::infrastructure::hooks::save_session_name(
-                            self.backend.base_dir(),
                             &session_id,
                             n,
                             cwd.as_deref(),
@@ -1898,7 +1877,6 @@ impl App {
                     // Start a session in the daemon without entering passthrough.
                     if let Some(ref n) = name {
                         crate::infrastructure::hooks::save_session_name(
-                            self.backend.base_dir(),
                             &session_id,
                             n,
                             cwd.as_deref(),
@@ -1907,11 +1885,7 @@ impl App {
 
                     // Clear the stale "idle" hook status so the daemon's
                     // Starting/Running status can take effect in reconciliation.
-                    crate::infrastructure::hooks::write_session_status(
-                        self.backend.base_dir(),
-                        &session_id,
-                        "starting",
-                    );
+                    crate::infrastructure::hooks::write_session_status(&session_id, "starting");
 
                     if !self.daemon.is_connected() {
                         self.state.toast = Some("Daemon not connected".to_string());
@@ -2155,7 +2129,6 @@ impl App {
                             self.registry_cache.invalidate();
                             // Save session name
                             crate::infrastructure::hooks::save_session_name(
-                                self.backend.base_dir(),
                                 &new_session_id,
                                 &name,
                                 Some(&wt_str),
@@ -2253,14 +2226,12 @@ impl App {
                     worktree,
                     wild_pid,
                 } => {
-                    let base_dir = self.backend.base_dir().to_path_buf();
                     let aliases = session_ops::ids_to_guard(&session_id);
                     tokio::spawn(session_ops::finish_kill(
-                        base_dir, session_id, aliases, worktree, wild_pid, true,
+                        session_id, aliases, worktree, wild_pid, true,
                     ));
                 }
                 Effect::TerminateAllProcesses => {
-                    let base_dir = self.backend.base_dir().to_path_buf();
                     let sessions: Vec<(String, Option<String>, Option<u32>)> = self
                         .state
                         .store
@@ -2270,15 +2241,8 @@ impl App {
                         .collect();
                     tokio::spawn(async move {
                         for (id, worktree, wild_pid) in sessions {
-                            session_ops::finish_kill(
-                                base_dir.clone(),
-                                id,
-                                Vec::new(),
-                                worktree,
-                                wild_pid,
-                                false,
-                            )
-                            .await;
+                            session_ops::finish_kill(id, Vec::new(), worktree, wild_pid, false)
+                                .await;
                         }
                     });
                 }

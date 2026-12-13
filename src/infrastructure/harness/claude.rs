@@ -41,6 +41,9 @@ impl Runtime for Claude {
     fn status_hook(&self) -> Option<PathBuf> {
         Some(crate::infrastructure::hooks::hook_settings_path())
     }
+    fn insight_transcripts(&self, home: &Path, from_ms: i64) -> Vec<PathBuf> {
+        crate::infrastructure::insights::transcript_files(&home.join("projects"), from_ms)
+    }
     fn reporting(&self, _s: &Settings, _found: bool) -> Option<Reporting> {
         Some(Reporting::Installed(
             crate::infrastructure::hooks::hook_settings_path().is_file(),

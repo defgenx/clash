@@ -2130,7 +2130,8 @@ pub fn live(
             run: acts.get(&m.name).and_then(|a| a.run.clone()),
             steps: acts.get(&m.name).map_or(0, |a| a.steps),
             session_id: String::new(),
-            agent: "claude".into(),
+            // A native team is Claude Code's own feature.
+            agent: AgentKind::Claude.as_str().into(),
         })
         .collect();
     let mut messages: Vec<MessageView> = inboxes

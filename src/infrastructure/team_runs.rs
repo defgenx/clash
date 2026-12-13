@@ -335,7 +335,7 @@ impl TeamDriver {
                             let reg = registry::load();
                             let launch = host.relaunch(&reg, &sid, &run.cwd);
                             let label = member_name(&run, &name);
-                            hooks::write_session_status(&host.base_dir(), &sid, "starting");
+                            hooks::write_session_status(&sid, "starting");
                             if let Err(e) = host.start(&sid, launch, &run.cwd, &label).await {
                                 tracing::warn!("team {}: {name} not resumed: {e}", run.preset);
                             }
@@ -418,9 +418,8 @@ async fn start_member<H: KeeperHost>(
     }
     let name = member_name(run, &member.name);
     registry::register_started(sid, &name, &run.cwd, kind, &format!("team:{}", run.id));
-    let base = host.base_dir();
-    hooks::save_session_name(&base, sid, &name, Some(&run.cwd));
-    hooks::write_session_status(&base, sid, "starting");
+    hooks::save_session_name(sid, &name, Some(&run.cwd));
+    hooks::write_session_status(sid, "starting");
     let mut launch = agents.fresh(kind, sid, &run.cwd);
     launch.args.extend(member.args());
     launch.args = crate::application::harness::of(kind).with_prompt(launch.args, first);

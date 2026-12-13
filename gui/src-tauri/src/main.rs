@@ -511,7 +511,7 @@ fn resume_context(state: &GuiState, session_id: &str) -> (String, Option<String>
     // Unregistered (killed) but still on disk — e.g. a workflow item reopening
     // the agent it recorded. Re-register it, or the resumed PTY is never listed.
     if let Some((agent, cwd)) = state.backend.find_session(session_id) {
-        let name = clash::infrastructure::hooks::read_all_session_names(state.backend.base_dir())
+        let name = clash::infrastructure::hooks::read_all_session_names()
             .remove(session_id)
             .unwrap_or_else(|| format!("clash-{}", &session_id[..session_id.len().min(8)]));
         clash::infrastructure::hooks::registry::register(
@@ -625,11 +625,7 @@ pub(crate) async fn start_in_daemon(
         };
         // Clear the stale "idle" hook status so the daemon's Starting/Running
         // status can take effect in reconciliation (same as the TUI's resume).
-        clash::infrastructure::hooks::write_session_status(
-            state.backend.base_dir(),
-            &session_id,
-            "starting",
-        );
+        clash::infrastructure::hooks::write_session_status(&session_id, "starting");
         client
             .create_session(
                 &session_id,
@@ -998,11 +994,7 @@ async fn stash_session(
     if wait == Some(true) {
         wait_until_dead(&state, &session_id).await;
     }
-    clash::infrastructure::hooks::write_session_status(
-        state.backend.base_dir(),
-        &session_id,
-        "idle",
-    );
+    clash::infrastructure::hooks::write_session_status(&session_id, "idle");
     Ok(())
 }
 
@@ -1051,12 +1043,11 @@ async fn kill_session(state: State<'_, GuiState>, session_id: String) -> Result<
     // dying Claude's Stop hook overwrites it meanwhile. Written for every
     // alias, because the guard is keyed by the id the *daemon* reports.
     for id in &aliases {
-        clash::infrastructure::hooks::write_session_status(state.backend.base_dir(), id, "idle");
+        clash::infrastructure::hooks::write_session_status(id, "idle");
     }
 
-    let base_dir = state.backend.base_dir().to_path_buf();
     tauri::async_runtime::spawn(clash::infrastructure::session_ops::finish_kill(
-        base_dir, session_id, aliases, worktree, wild_pid, true,
+        session_id, aliases, worktree, wild_pid, true,
     ));
     Ok(())
 }
@@ -1110,11 +1101,7 @@ async fn reload_session(state: State<'_, GuiState>, session_id: String) -> Resul
     wait_until_dead(&state, &session_id).await;
     // Keep it resumable and clear stale status so the resume's Starting/Running
     // takes effect in reconciliation (mirrors `stash_session`).
-    clash::infrastructure::hooks::write_session_status(
-        state.backend.base_dir(),
-        &session_id,
-        "idle",
-    );
+    clash::infrastructure::hooks::write_session_status(&session_id, "idle");
     Ok(())
 }
 
@@ -1140,12 +1127,7 @@ fn rename_session(
                 .or_else(|| (!s.project_path.is_empty()).then(|| s.project_path.clone()))
         })
     };
-    clash::infrastructure::hooks::save_session_name(
-        state.backend.base_dir(),
-        &session_id,
-        name,
-        cwd.as_deref(),
-    );
+    clash::infrastructure::hooks::save_session_name(&session_id, name, cwd.as_deref());
     Ok(())
 }
 
@@ -1351,17 +1333,8 @@ async fn create_new_session(
         None,
         &Default::default(),
     );
-    clash::infrastructure::hooks::save_session_name(
-        state.backend.base_dir(),
-        &session_id,
-        &derived_name,
-        Some(cwd),
-    );
-    clash::infrastructure::hooks::write_session_status(
-        state.backend.base_dir(),
-        &session_id,
-        "starting",
-    );
+    clash::infrastructure::hooks::save_session_name(&session_id, &derived_name, Some(cwd));
+    clash::infrastructure::hooks::write_session_status(&session_id, "starting");
 
     let launch = state.agents().fresh(agent, &session_id, cwd);
     let mut control = state.control.lock().await;
@@ -3075,17 +3048,8 @@ async fn create_worktree_session(
         None,
         &Default::default(),
     );
-    clash::infrastructure::hooks::save_session_name(
-        state.backend.base_dir(),
-        &session_id,
-        &name,
-        Some(&wt_str),
-    );
-    clash::infrastructure::hooks::write_session_status(
-        state.backend.base_dir(),
-        &session_id,
-        "starting",
-    );
+    clash::infrastructure::hooks::save_session_name(&session_id, &name, Some(&wt_str));
+    clash::infrastructure::hooks::write_session_status(&session_id, "starting");
 
     let launch = state.agents().fresh(agent, &session_id, &wt_str);
     let mut control = state.control.lock().await;
@@ -3164,7 +3128,7 @@ async fn stash_all(state: State<'_, GuiState>) -> Result<usize, String> {
     }
     clash::infrastructure::hooks::write_quit_stashed(&ids);
     for id in &ids {
-        clash::infrastructure::hooks::write_session_status(state.backend.base_dir(), id, "idle");
+        clash::infrastructure::hooks::write_session_status(id, "idle");
     }
     for id in &ids {
         let _ = control.kill_session(id).await;
@@ -3954,11 +3918,7 @@ async fn stash_and_wait(state: &GuiState) {
         }
         clash::infrastructure::hooks::write_quit_stashed(&ids);
         for id in &ids {
-            clash::infrastructure::hooks::write_session_status(
-                state.backend.base_dir(),
-                id,
-                "idle",
-            );
+            clash::infrastructure::hooks::write_session_status(id, "idle");
         }
         for id in &ids {
             let _ = control.kill_session(id).await;
@@ -4032,12 +3992,12 @@ fn quit_stash(app: tauri::AppHandle) {
 /// resuming it fails. Mirrors the TUI's restore_sessions repair
 /// (src/infrastructure/app.rs). The marker is taken (read + deleted) so it
 /// only applies once.
-fn repair_quit_stashed(base_dir: &std::path::Path) {
+fn repair_quit_stashed() {
     let stashed = clash::infrastructure::hooks::take_quit_stashed();
     if stashed.is_empty() {
         return;
     }
-    let statuses = clash::infrastructure::hooks::read_all_statuses(base_dir);
+    let statuses = clash::infrastructure::hooks::read_all_statuses();
     for id in &stashed {
         let needs_repair = statuses
             .get(id.as_str())
@@ -4045,7 +4005,7 @@ fn repair_quit_stashed(base_dir: &std::path::Path) {
             .unwrap_or(true);
         if needs_repair {
             tracing::info!("Repairing quit-stash status for session {}", id);
-            clash::infrastructure::hooks::write_session_status(base_dir, id, "idle");
+            clash::infrastructure::hooks::write_session_status(id, "idle");
         }
     }
 }
@@ -4162,7 +4122,7 @@ fn main() {
         .setup(move |app| {
             // Repair any sessions whose quit "idle" status was clobbered by a
             // dying Claude hook on the previous exit, before the first refresh.
-            repair_quit_stashed(app.state::<GuiState>().backend.base_dir());
+            repair_quit_stashed();
             // One watcher over every root the GUI cares about:
             //   ~/.claude/projects  → session-cache invalidation. Without it the
             //     FsBackend cache goes stale after the first scan: sessions

@@ -730,7 +730,7 @@ async fn run_insights(action: InsightsCmd) -> Result<()> {
                 std::process::exit(1);
             });
             store::stop_elsewhere(&run).await;
-            infrastructure::hooks::write_session_status(&cfg.claude_dir(), &run.session_id, "idle");
+            infrastructure::hooks::write_session_status(&run.session_id, "idle");
             match run.status {
                 ins::RunStatus::Finished => println!(
                     "Run {} had finished: see `clash insights list`. Its analyst is stopped.",
@@ -916,9 +916,8 @@ async fn run_team(action: TeamCmd) -> Result<()> {
                 &id,
                 None,
             );
-            let base = cfg.claude_dir();
-            infrastructure::hooks::save_session_name(&base, &sid, &name, Some(&prepared.cwd));
-            infrastructure::hooks::write_session_status(&base, &sid, "starting");
+            infrastructure::hooks::save_session_name(&sid, &name, Some(&prepared.cwd));
+            infrastructure::hooks::write_session_status(&sid, "starting");
             let (cols, rows) = crossterm::terminal::size().unwrap_or((120, 40));
             daemon
                 .create_session(

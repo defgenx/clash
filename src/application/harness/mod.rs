@@ -56,6 +56,9 @@ pub struct Enforces {
 
 /// One agent CLI, as clash runs it. A method with a default is a capability
 /// the CLI may lack; the default is what clash does without it.
+/// One transcript line into an Insights extract.
+pub type InsightReader = fn(&str, &mut crate::application::insights::Extract);
+
 /// How a harness's sessions report their status to clash (Connections).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct StatusReport {
@@ -245,6 +248,15 @@ pub trait Harness: Sync {
     fn analyst_flags(&self) -> &'static [&'static str];
     /// Whether `command` (a `ps` command line) runs this CLI.
     fn runs_command(&self, command: &str) -> bool;
+    /// How Insights reads one line of its transcripts; `None`: it mines none.
+    fn insight_reader(&self) -> Option<InsightReader> {
+        None
+    }
+    /// The session id a transcript's file name gives; `None`: not one of its
+    /// top-level session files.
+    fn transcript_session_id<'a>(&self, _file_name: &'a str) -> Option<&'a str> {
+        None
+    }
     /// The session ids its own argv names, when it does not use
     /// `--resume`/`--session-id`; `None` reads those.
     fn argv_session_ids(&self, _command: &str) -> Option<Vec<String>> {
@@ -776,6 +788,24 @@ mod tests {
         }
         assert_eq!(named(" OMP "), Some(AgentKind::Omp));
         assert_eq!(named("codex"), None);
+    }
+
+    /// Exactly one harness reads a transcript's file name, so a wild
+    /// process's open transcript names one session.
+    #[test]
+    fn a_transcript_name_belongs_to_one_harness() {
+        fn ids(name: &str) -> Vec<(AgentKind, &str)> {
+            all()
+                .filter_map(|h| Some((h.kind(), h.transcript_session_id(name)?)))
+                .collect()
+        }
+        assert_eq!(ids("abc-123.jsonl"), [(AgentKind::Claude, "abc-123")]);
+        assert_eq!(
+            ids("2026-09-24T09-23-29-158Z_abc-123.jsonl"),
+            [(AgentKind::Omp, "abc-123")]
+        );
+        assert!(ids("abc-123.json").is_empty());
+        assert!(ids(".jsonl").is_empty());
     }
 
     /// Claude Code's `--settings` goes last, omp's `-e` first (a prompt is

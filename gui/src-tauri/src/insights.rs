@@ -120,9 +120,8 @@ async fn start(state: &GuiState, cols: u16, rows: u16) -> Result<RunRecord, Stri
     let cwd = root.to_string_lossy().into_owned();
     let name = ins::session_name(&run.id);
     store::register_session(&root, &run);
-    let base = state.backend.base_dir();
-    hooks::save_session_name(base, &run.session_id, &name, Some(&cwd));
-    hooks::write_session_status(base, &run.session_id, "starting");
+    hooks::save_session_name(&run.session_id, &name, Some(&cwd));
+    hooks::write_session_status(&run.session_id, "starting");
     let spawned = {
         let mut control = state.control.lock().await;
         crate::ensure_connected(&mut control).await;

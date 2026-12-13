@@ -36,6 +36,10 @@ impl Runtime for Omp {
     fn status_hook(&self) -> Option<PathBuf> {
         Some(crate::infrastructure::hooks::omp_extension_path())
     }
+    /// An enabled API-key credential in its `agent.db`.
+    fn provider_key(&self, home: &Path, provider: &str) -> Option<String> {
+        crate::infrastructure::provider_keys::omp_key(home, provider)
+    }
     fn reporting(&self, _s: &Settings, found: bool) -> Option<Reporting> {
         found.then(|| {
             Reporting::Installed(crate::infrastructure::hooks::omp_extension_path().is_file())

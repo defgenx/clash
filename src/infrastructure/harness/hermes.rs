@@ -74,6 +74,11 @@ impl Runtime for Hermes {
         }
         Ok(())
     }
+    /// `<PROVIDER>_API_KEY` in its `.env`, where `hermes setup` keeps keys.
+    fn provider_key(&self, home: &Path, provider: &str) -> Option<String> {
+        let name = format!("{}_API_KEY", provider.to_ascii_uppercase());
+        crate::infrastructure::provider_keys::dotenv_key(home, &name)
+    }
     fn reporting(&self, s: &Settings, _found: bool) -> Option<Reporting> {
         s.home
             .is_dir()

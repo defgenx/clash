@@ -908,7 +908,11 @@ pub(crate) fn set_workflow_item_settings(
     }
     if let Some(agent) = agent_setting {
         let agent = agent.trim().to_ascii_lowercase();
-        if !["", "claude", "omp", "hermes", "ask"].contains(&agent.as_str()) {
+        let known = ["", "ask"].contains(&agent.as_str())
+            || clash::application::harness::ALL
+                .iter()
+                .any(|k| k.as_str() == agent);
+        if !known {
             return Err(format!("Unknown agent '{}'", agent));
         }
         meta.agent_setting = agent;
@@ -2274,17 +2278,8 @@ async fn spawn_item_session(
         };
         clash::infrastructure::team_runs::begin(&t.preset, session_id, cwd, how)?;
     }
-    clash::infrastructure::hooks::save_session_name(
-        state.backend.base_dir(),
-        session_id,
-        &name,
-        Some(cwd),
-    );
-    clash::infrastructure::hooks::write_session_status(
-        state.backend.base_dir(),
-        session_id,
-        "starting",
-    );
+    clash::infrastructure::hooks::save_session_name(session_id, &name, Some(cwd));
+    clash::infrastructure::hooks::write_session_status(session_id, "starting");
 
     let item_dir = state
         .backend

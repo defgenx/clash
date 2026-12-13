@@ -42,13 +42,13 @@ pub enum SignalDecision {
 
 // ── Pure parsers ──────────────────────────────────────────────────
 
-/// The session id a `.jsonl` path names: an omp transcript is
-/// `<timestamp>_<id>.jsonl`, a Claude one `<id>.jsonl`.
+/// The session id a `.jsonl` path names, by whichever harness's transcript
+/// it is (`Harness::transcript_session_id`).
 fn session_id_of_jsonl(path: &std::path::Path) -> Option<String> {
     let name = path.file_name()?.to_str()?;
-    crate::infrastructure::omp::session_id_from_file_name(name)
+    crate::application::harness::all()
+        .find_map(|h| h.transcript_session_id(name))
         .map(str::to_string)
-        .or_else(|| name.strip_suffix(".jsonl").map(str::to_string))
 }
 
 /// Parse one row of `ps -p <pids> -o pid=,state=,command=` output.

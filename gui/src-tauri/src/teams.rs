@@ -141,7 +141,6 @@ pub(crate) async fn team_start(
         &prepared.cwd,
         runs::Begin::default(),
     )?;
-    let base = state.backend.base_dir();
     registry::register_lead(
         &session_id,
         &name,
@@ -150,8 +149,8 @@ pub(crate) async fn team_start(
         &prepared.preset.id,
         None,
     );
-    clash::infrastructure::hooks::save_session_name(base, &session_id, &name, Some(&prepared.cwd));
-    clash::infrastructure::hooks::write_session_status(base, &session_id, "starting");
+    clash::infrastructure::hooks::save_session_name(&session_id, &name, Some(&prepared.cwd));
+    clash::infrastructure::hooks::write_session_status(&session_id, "starting");
     let launch = runs::lead_launch(&agents, &session_id, &run, &first);
     let mut control = state.control.lock().await;
     crate::ensure_connected(&mut control).await;

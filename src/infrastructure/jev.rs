@@ -4,31 +4,38 @@
 //! asked and what an answer means is `application::jev`.
 
 use crate::application::jev::{self, Ask, JevSettings};
+use crate::domain::entities::AgentKind;
 use crate::domain::workflow::{JevAnswer, JevCache};
 use std::collections::BTreeMap;
+use std::path::PathBuf;
 
 /// The key requests carry: `jev.api_key`, else the provider's usual
 /// environment variable (this process's, or the login shell's), else — for
-/// OpenRouter — the key Hermes or OMP already holds. `None` sends the request
+/// OpenRouter — the key an agent CLI in `homes` already holds. `None` sends the request
 /// without one, for a custom endpoint that authorizes it itself (a local
 /// proxy). A key that could break out of the curl config line is refused
 /// rather than written there.
-pub fn api_key(configured: &str, provider: &str) -> Result<Option<String>, String> {
-    Ok(api_key_source(configured, provider)?.map(|(k, _)| k))
+pub fn api_key(
+    configured: &str,
+    provider: &str,
+    homes: &[(AgentKind, PathBuf)],
+) -> Result<Option<String>, String> {
+    Ok(api_key_source(configured, provider, homes)?.map(|(k, _)| k))
 }
 
 /// [`api_key`] and where it came from: `settings`, the variable's name,
-/// `Hermes` or `OMP`.
+/// or the label of the agent CLI holding it.
 pub fn api_key_source(
     configured: &str,
     provider: &str,
+    homes: &[(AgentKind, PathBuf)],
 ) -> Result<Option<(String, &'static str)>, String> {
     use crate::infrastructure::env_path::var;
     let from = |name: &'static str| var(name).map(|k| (k, name));
     let key = match configured.trim() {
         "" if provider == "openrouter" => from("OPENROUTER_API_KEY")
             .or_else(|| from("JEV_API_KEY"))
-            .or_else(crate::infrastructure::provider_keys::openrouter_from_agents),
+            .or_else(|| crate::infrastructure::provider_keys::from_agents(homes, provider)),
         "" => from("JEV_API_KEY"),
         k => Some((k.to_string(), "settings")),
     };
@@ -193,10 +200,10 @@ mod tests {
     #[test]
     fn a_configured_key_wins_and_a_hostile_one_is_refused() {
         assert_eq!(
-            api_key(" sk-or-1 ", "openrouter").unwrap().as_deref(),
+            api_key(" sk-or-1 ", "openrouter", &[]).unwrap().as_deref(),
             Some("sk-or-1")
         );
-        assert!(api_key("sk\"\nheader = x", "openrouter").is_err());
-        assert!(api_key("a\\b", "custom").is_err());
+        assert!(api_key("sk\"\nheader = x", "openrouter", &[]).is_err());
+        assert!(api_key("a\\b", "custom", &[]).is_err());
     }
 }

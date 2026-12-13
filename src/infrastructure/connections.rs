@@ -266,13 +266,17 @@ pub fn facts(cfg: &Config, live: &Live) -> Facts {
         .collect();
     let (j, l) = (&cfg.trackers.jira, &cfg.trackers.linear);
     let jev = cfg.jev();
-    let key_source = crate::infrastructure::jev::api_key_source(&cfg.jev.api_key, &jev.provider)
-        .ok()
-        .flatten()
-        .map(|(_, src)| match src {
-            "settings" => "config.toml".to_string(),
-            other => other.to_string(),
-        });
+    let key_source = crate::infrastructure::jev::api_key_source(
+        &cfg.jev.api_key,
+        &jev.provider,
+        &crate::infrastructure::harness::homes(cfg),
+    )
+    .ok()
+    .flatten()
+    .map(|(_, src)| match src {
+        "settings" => "config.toml".to_string(),
+        other => other.to_string(),
+    });
     let r = &cfg.remote;
     let (cached_tests, cached_mcp) = with_cache(|c| (c.tests.clone(), c.mcp.clone()));
     let mcp_checked = cached_mcp.is_some();
@@ -333,7 +337,7 @@ pub fn facts(cfg: &Config, live: &Live) -> Facts {
             ]),
         },
         hooks: HookFacts {
-            last_event_secs: newest_age_secs(&hooks::status_dir(&cfg.claude_dir())),
+            last_event_secs: newest_age_secs(&hooks::status_dir()),
         },
         keepers: KeeperFacts {
             enabled: cfg.keepers.enabled,
@@ -412,7 +416,11 @@ fn check_agent_route(cfg: &Config, id: &str, label: &str, skill: &str) -> Result
 fn check_jev(cfg: &Config) -> Result<String, String> {
     use crate::application::jev::Ask;
     let s = cfg.jev();
-    let key = crate::infrastructure::jev::api_key(&cfg.jev.api_key, &s.provider)?;
+    let key = crate::infrastructure::jev::api_key(
+        &cfg.jev.api_key,
+        &s.provider,
+        &crate::infrastructure::harness::homes(cfg),
+    )?;
     let ask = Ask {
         key: "probe".into(),
         fingerprint: String::new(),
