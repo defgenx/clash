@@ -160,6 +160,22 @@ A limit the agent cannot enforce is written into the member's brief ("Use
 only these tools: …", "Never use: …"). The editor says which of the role's
 limits are only asked for.
 
+### Read-only roles
+
+The built-in presets' read-only roles (the Review panel's reviewers, the
+other presets' explorers and reviewers) get `tools: Read, Grep, Glob, Bash`.
+They need the shell to read a diff, a PR or a test run, and a shell can also
+write. So they also get `disallowedTools` for the commands that commit, move
+a branch or post (`teams::READ_ONLY_DENIES`: `git commit`/`push`/`add`/
+`reset`/`checkout`…, `gh pr review`/`comment`/`merge`/`edit`…, `gh issue`
+writes, `gh api` with a writing method or a GraphQL mutation). Claude Code
+enforces the list; OMP and Hermes are told it in the brief.
+
+This stops the obvious, not everything: a shell can still write a file
+(`sed -i`, a redirect), and the brief is what forbids that. A preset made
+from a template before this list existed keeps its own roles — add the
+entries in the editor, or recreate it from the template.
+
 A role's model `inherit` means *same as the lead*. It resolves to the lead's
 model when the role runs on the lead's agent, and to the role's agent's own
 default otherwise (`team_run::set_lead_model`), so no member is launched

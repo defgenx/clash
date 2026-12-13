@@ -362,6 +362,10 @@ pub struct AppState {
     pub tour_len: usize,
     /// Agent the new-session flow pre-fills (`general.default_agent`).
     pub default_agent: crate::domain::entities::AgentKind,
+    /// What `:new` named before the flow asked: its agent and name steps
+    /// open on these.
+    pub new_session_agent: Option<crate::domain::entities::AgentKind>,
+    pub new_session_name: Option<String>,
     /// Pending session creation state (replaces old cwd/worktree fields).
     pub pending_session: Option<PendingSession>,
     /// Guided tour state: Some(step_index) when active, None when inactive.
@@ -433,6 +437,8 @@ impl AppState {
             config_path: String::new(),
             tour_len: 0,
             default_agent: crate::domain::entities::AgentKind::default(),
+            new_session_agent: None,
+            new_session_name: None,
             pending_session: None,
             tour_step: None,
             terminal_screen: None,

@@ -1296,11 +1296,49 @@ fn role(
     }
 }
 
+/// Shell commands a read-only role is denied: the ones that commit, move a
+/// branch or post. A shell is still a shell — this stops the obvious, and the
+/// brief says the rest. docs/teams.md → *Read-only roles*.
+pub const READ_ONLY_DENIES: &[&str] = &[
+    "Bash(git commit *)",
+    "Bash(git push *)",
+    "Bash(git add *)",
+    "Bash(git reset *)",
+    "Bash(git checkout *)",
+    "Bash(git switch *)",
+    "Bash(git restore *)",
+    "Bash(git merge *)",
+    "Bash(git rebase *)",
+    "Bash(git stash *)",
+    "Bash(git apply *)",
+    "Bash(git cherry-pick *)",
+    "Bash(git revert *)",
+    "Bash(git clean *)",
+    "Bash(gh pr review *)",
+    "Bash(gh pr comment *)",
+    "Bash(gh pr merge *)",
+    "Bash(gh pr close *)",
+    "Bash(gh pr edit *)",
+    "Bash(gh pr ready *)",
+    "Bash(gh issue comment *)",
+    "Bash(gh issue create *)",
+    "Bash(gh issue edit *)",
+    "Bash(gh issue close *)",
+    "Bash(gh api *--method POST*)",
+    "Bash(gh api *--method PUT*)",
+    "Bash(gh api *--method PATCH*)",
+    "Bash(gh api *--method DELETE*)",
+    "Bash(gh api *-X POST*)",
+    "Bash(gh api *-X PUT*)",
+    "Bash(gh api *-X PATCH*)",
+    "Bash(gh api *-X DELETE*)",
+    "Bash(gh api graphql *mutation*)",
+];
+
 fn read_only(mut r: Role) -> Role {
-    r.tools = ["Read", "Grep", "Glob", "Bash"]
-        .iter()
-        .map(|s| s.to_string())
-        .collect();
+    let list = |items: &[&str]| items.iter().map(|s| s.to_string()).collect();
+    r.tools = list(&["Read", "Grep", "Glob", "Bash"]);
+    r.disallowed_tools = list(READ_ONLY_DENIES);
     r
 }
 
@@ -2491,6 +2529,33 @@ mod tests {
         assert_eq!(review_team_problem(by("debug-squad")), None);
         let crew = review_team_problem(by("feature-crew")).unwrap();
         assert!(crew.contains("backend, frontend"), "{crew}");
+        // A read-only role keeps its shell and loses what commits or posts.
+        for t in &all {
+            for r in t.roles.iter().filter(|r| !role_edits(r)) {
+                assert!(r.tools.iter().any(|t| t == "Bash"), "{}", r.name);
+                for deny in [
+                    "Bash(git commit *)",
+                    "Bash(git push *)",
+                    "Bash(gh pr review *)",
+                ] {
+                    assert!(
+                        r.disallowed_tools.iter().any(|d| d == deny),
+                        "{} {deny}",
+                        r.name
+                    );
+                }
+            }
+        }
+        assert!(READ_ONLY_DENIES.iter().all(|d| valid_tool(d)));
+        // Reading stays possible: a diff, a PR, its review threads.
+        assert!(!READ_ONLY_DENIES.iter().any(|d| [
+            "Bash(git diff",
+            "Bash(gh pr view",
+            "Bash(gh pr diff",
+            "Bash(gh api graphql -f"
+        ]
+        .iter()
+        .any(|read| d.starts_with(read))));
         let mut r = by("review-panel").roles[0].clone();
         r.tools = Vec::new();
         assert!(role_edits(&r), "no tools list is every tool");

@@ -1112,7 +1112,15 @@ fn reduce_ui(state: &mut AppState, action: UiAction) -> Vec<Effect> {
             state.input = tui_input::Input::default();
             vec![]
         }
+        UiAction::EnterNewSessionWith { agent, name } => {
+            let effects = reduce(state, Action::Ui(UiAction::EnterNewSessionMode));
+            state.new_session_agent = agent;
+            state.new_session_name = name;
+            effects
+        }
         UiAction::EnterNewSessionMode => {
+            state.new_session_agent = None;
+            state.new_session_name = None;
             if !state.store.presets.is_empty() {
                 // Show preset picker
                 let mut items: Vec<crate::application::state::PickerItem> = state
@@ -1372,7 +1380,10 @@ fn reduce_ui(state: &mut AppState, action: UiAction) -> Vec<Effect> {
                         cwd
                     };
                     let uid = uuid::Uuid::now_v7().to_string();
-                    let default_name = default_session_name(&cwd, &uid);
+                    let default_name = state
+                        .new_session_name
+                        .take()
+                        .unwrap_or_else(|| default_session_name(&cwd, &uid));
                     state.pending_session = Some(crate::application::state::PendingSession {
                         cwd,
                         name: None,
@@ -1462,12 +1473,12 @@ fn reduce_ui(state: &mut AppState, action: UiAction) -> Vec<Effect> {
                         });
                     }
                     state.input_mode = InputMode::NewSessionAgent;
-                    state.input = tui_input::Input::new(state.default_agent.as_str().to_string());
+                    state.input = tui_input::Input::new(asked_agent(state).as_str().to_string());
                     vec![]
                 }
                 InputMode::NewSessionAgent => {
                     let Some(agent) =
-                        crate::application::state::parse_agent_answer(&input, state.default_agent)
+                        crate::application::state::parse_agent_answer(&input, asked_agent(state))
                     else {
                         state.toast = Some(format!(
                             "Unknown agent '{}' — type {}",
@@ -1476,9 +1487,10 @@ fn reduce_ui(state: &mut AppState, action: UiAction) -> Vec<Effect> {
                         ));
                         state.input_mode = InputMode::NewSessionAgent;
                         state.input =
-                            tui_input::Input::new(state.default_agent.as_str().to_string());
+                            tui_input::Input::new(asked_agent(state).as_str().to_string());
                         return vec![];
                     };
+                    state.new_session_agent = None;
                     let (cwd, name, worktree, preset) = match state.pending_session.take() {
                         Some(p) => (p.cwd, p.name, p.worktree, p.preset.map(|p| p.name)),
                         None => (state.default_cwd.clone(), None, false, None),
@@ -1838,6 +1850,12 @@ fn preset_setup(state: &AppState, preset: Option<&str>) -> Vec<String> {
         .unwrap_or_default()
 }
 
+/// The agent the new-session flow's agent step opens on: the one `:new`
+/// named, else the configured default.
+fn asked_agent(state: &AppState) -> crate::domain::entities::AgentKind {
+    state.new_session_agent.unwrap_or(state.default_agent)
+}
+
 /// Handle preset picker selection — either start from preset or fall through to manual.
 fn handle_preset_selection(
     state: &mut AppState,
@@ -1872,7 +1890,10 @@ fn handle_preset_selection(
         };
 
         let uid = uuid::Uuid::now_v7().to_string();
-        let default_name = format!("{}-{}", preset.name, &uid[..8]);
+        let default_name = state
+            .new_session_name
+            .take()
+            .unwrap_or_else(|| format!("{}-{}", preset.name, &uid[..8]));
 
         // If worktree is specified, skip the prompt
         if let Some(wants_worktree) = preset.worktree {
@@ -1886,7 +1907,7 @@ fn handle_preset_selection(
             // The worktree choice is pinned by the preset; the agent is not,
             // so the flow still asks for it.
             state.input_mode = InputMode::NewSessionAgent;
-            state.input = tui_input::Input::new(state.default_agent.as_str().to_string());
+            state.input = tui_input::Input::new(asked_agent(state).as_str().to_string());
             return vec![];
         }
 
@@ -2952,6 +2973,37 @@ mod tests {
         assert!(matches!(effects.as_slice(),
             [Effect::RunTeardownScripts { scripts, cwd, .. }]
                 if scripts == &["./teardown.sh"] && cwd == "/tmp/project"));
+    }
+
+    #[test]
+    fn test_new_session_flow_opens_on_what_the_command_named() {
+        use crate::domain::entities::AgentKind;
+        let mut state = test_state();
+        reduce(
+            &mut state,
+            Action::Ui(UiAction::EnterNewSessionWith {
+                agent: Some(AgentKind::Omp),
+                name: Some("Bot".into()),
+            }),
+        );
+        assert_eq!(state.input_mode, InputMode::NewSession);
+        reduce(
+            &mut state,
+            Action::Ui(UiAction::SubmitInput("/tmp/p".into())),
+        );
+        assert_eq!(state.input.value(), "Bot");
+        reduce(&mut state, Action::Ui(UiAction::SubmitInput("Bot".into())));
+        reduce(&mut state, Action::Ui(UiAction::SubmitInput("n".into())));
+        assert_eq!(state.input_mode, InputMode::NewSessionAgent);
+        assert_eq!(state.input.value(), "omp");
+        // An empty answer takes the named agent, not the configured default.
+        let effects = reduce(&mut state, Action::Ui(UiAction::SubmitInput(String::new())));
+        assert!(!effects.is_empty());
+        assert_eq!(state.new_session_agent, None);
+        // The plain flow forgets an earlier command's choice.
+        state.new_session_agent = Some(AgentKind::Omp);
+        reduce(&mut state, Action::Ui(UiAction::EnterNewSessionMode));
+        assert_eq!(state.new_session_agent, None);
     }
 
     #[test]

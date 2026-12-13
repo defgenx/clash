@@ -62,8 +62,12 @@ pub fn parse_command(cmd: &str) -> Action {
             _ => (rest, None),
         };
         if rest.is_empty() {
-            // No path — prompt for it (or show preset picker)
-            return Action::Ui(UiAction::EnterNewSessionMode);
+            // No path — prompt for it (or show preset picker), keeping what
+            // was already said.
+            return match (agent, name) {
+                (None, None) => Action::Ui(UiAction::EnterNewSessionMode),
+                (agent, name) => Action::Ui(UiAction::EnterNewSessionWith { agent, name }),
+            };
         }
         return Action::Agent(AgentAction::SpawnSession {
             cwd: rest.to_string(),
@@ -183,8 +187,28 @@ mod tests {
             Action::Ui(UiAction::Toast(_))
         ));
         assert!(matches!(
-            parse_command("new --name Bot"),
+            parse_command("new"),
             Action::Ui(UiAction::EnterNewSessionMode)
+        ));
+        // With no path the flow still asks for it, and keeps what was said.
+        match parse_command("new --name Bot") {
+            Action::Ui(UiAction::EnterNewSessionWith { agent: None, name }) => {
+                assert_eq!(name.as_deref(), Some("Bot"))
+            }
+            other => panic!("{other:?}"),
+        }
+        match parse_command("new --agent omp") {
+            Action::Ui(UiAction::EnterNewSessionWith { agent, name: None }) => {
+                assert_eq!(agent, Some(crate::domain::entities::AgentKind::Omp))
+            }
+            other => panic!("{other:?}"),
+        }
+        assert!(matches!(
+            parse_command("new --agent omp --name Bot"),
+            Action::Ui(UiAction::EnterNewSessionWith {
+                agent: Some(crate::domain::entities::AgentKind::Omp),
+                name: Some(_)
+            })
         ));
     }
 

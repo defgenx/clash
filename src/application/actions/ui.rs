@@ -13,6 +13,11 @@ pub enum UiAction {
     EnterFilterMode,
     /// Prompt for directory and spawn a new session.
     EnterNewSessionMode,
+    /// The new-session flow, with what `:new` already said pre-filled.
+    EnterNewSessionWith {
+        agent: Option<crate::domain::entities::AgentKind>,
+        name: Option<String>,
+    },
     /// Prompt for a title and create a new scratch note (Scratch view).
     /// The new note lands in the selected folder, the selected file's folder,
     /// or the root — resolved by the reducer from the current selection.
