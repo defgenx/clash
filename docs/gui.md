@@ -1570,23 +1570,23 @@ Synthwave drifts a sunset, Unicorn drifts pastels, Blue Whale glides teal and
 indigo depths under swaying sun rays, with soft, out-of-focus bubbles of light
 swaying up through them. Campfire
 flickers flames at the foot of the sidebar, with embers drifting up and sparks
-darting past them. Koi Pond's orange, white, gold and red koi swim head first
-round the pond, under lily pads and a lotus. Stardust turns a ring of violet,
+darting past them. Koi Pond's orange, white, gold and red glows circle the
+pond like koi, under the green glows of lily pads and a pink lotus. Stardust turns a ring of violet,
 magenta, cyan and amber nebulae under two fields of dots and soft glows that
 turn at their own pace and twinkle out of step. Mirage sets an amber sun low over a violet dusk,
 its reflection shimmering on the horizon under drifting heat haze. Sakura lets
-pink and white petals fall and flutter, near ones over far, blurred ones.
+soft pink and white dots fall and flutter like petals, near ones over far ones.
 
 The backdrop shows only where the chrome is (the main pane is opaque), which on
 a landscape window is about x 17–29 % and y 30–70 % of the layer for the left
-sidebar: a scene's subject goes there, or passes through it. Particles,
-petals and koi are inline SVGs (`data:` URLs) laid out by hand or by a
-seeded scatter, in tiles large enough that the repeat does not show; a tile that
-falls or rises is a quarter or an eighth of the layer tall, so the quarter-layer
-step of `fx-fall` and `fx-flutter` loops without a seam. Stardust and Blue Whale
-draw no picture, no star shape and no whale: Stardust is dots and soft glows,
-and Blue Whale's light shafts and bubbles, like Jellyfish's blobs, are blurred
-radial glows that read by their motion.
+sidebar: a scene's subject goes there, or passes through it. **No theme draws
+a picture** — no flame, fish, petal, star or whale shape. Every layer is CSS
+gradients: blurred radial glows that read by their motion, laid out by hand or
+repeated in tiles of differing widths so the repeat does not show. Stardust's
+two dot fields are the one inline SVG (`data:` URL), circles only. A tile that
+falls or rises is a quarter or an eighth of the layer tall, so the
+quarter-layer step of `fx-fall` and `fx-flutter` loops without a seam. A test
+fails a layer that holds a drawn shape or a tile of another height.
 Terminals and documents stay flat and opaque.
 
 The layers move by `transform`, `translate`, `rotate`, `scale` and `opacity`

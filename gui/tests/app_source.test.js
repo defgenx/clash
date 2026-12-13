@@ -1632,3 +1632,15 @@ test("every kind of field in the new-session dialog has the dialog's look", () =
     assert.ok(styled, `#new-session-modal ${tag} has no full-width themed rule`);
   }
 });
+
+test("no animated theme draws a picture", () => {
+  // A backdrop reads by its motion: glows and dots, never a drawn shape
+  // (a flame, a fish, a petal). Dots may be an inline SVG of circles.
+  const layers = APP.match(/^\s+(?:back|mid|front): ".*",$/gm) || [];
+  assert.ok(layers.length >= 12, "the animated themes' layers");
+  for (const l of layers) assert.doesNotMatch(l, /<path|<use|<ellipse|<polygon|<rect|<image/, l.slice(0, 80));
+  // Every tile that falls or rises is a quarter or an eighth of the layer tall.
+  for (const l of layers.filter((x) => !x.includes("data:image"))) {
+    for (const [, h] of l.matchAll(/ \/ [\d.]+% ([\d.]+)%/g)) assert.ok(["25", "12.5"].includes(h), `${h}% tile in ${l.slice(0, 60)}`);
+  }
+});
