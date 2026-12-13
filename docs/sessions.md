@@ -139,6 +139,9 @@ conversation under the daemon (`--resume <id>`).
   SIGKILL after 5s if still alive and still claude). The row also disappears on
   the next scan tick once the process exits, so closed/stopped claudes never
   linger.
+- Only that `d` stops one. Quitting, stashing all (`S`) and dropping all
+  leave wild sessions running and their status alone: they belong to the
+  terminal they run in, not to clash.
 - List the section in isolation with `:external` (TUI).
 
 ## OMP sessions
@@ -300,5 +303,6 @@ Setup scripts run before the agent starts, in the session's directory (its new
 worktree when it gets one), and receive `CLASH_ROOT_PATH` and `CLASH_SESSION_ID`
 env vars. The registry records the preset a session started from
 (`ClashSession.preset`), which is how dropping it finds the teardown. Each
-script has a 30s timeout. `setup`/`teardown` run from the TUI; the GUI applies a
-preset's directory, worktree and prompt.
+script has a 30s timeout, after which it is killed with everything it
+started. `setup`/`teardown` run from the TUI; the GUI applies a preset's
+directory, worktree and prompt.

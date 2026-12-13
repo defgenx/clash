@@ -1,4 +1,5 @@
-//! Text helpers: cutting for display on character boundaries, and `~` paths.
+//! Text helpers: cutting for display on character boundaries, `~` paths,
+//! and quoting a value into a shell word or an AppleScript string.
 
 /// `s` cut to at most `max_chars` characters, `suffix` included when cut.
 pub fn truncate(s: &str, max_chars: usize, suffix: &str) -> String {
@@ -18,9 +19,29 @@ pub fn expand_tilde(path: &str, home: &str) -> String {
     }
 }
 
+/// A path or word in single quotes for `sh`.
+pub fn sh_quote(text: &str) -> String {
+    format!("'{}'", text.replace('\'', "'\\''"))
+}
+
+/// `text` as an AppleScript string literal, quotes included.
+pub fn applescript_string(text: &str) -> String {
+    format!("\"{}\"", text.replace('\\', "\\\\").replace('"', "\\\""))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn values_are_quoted_as_data() {
+        assert_eq!(sh_quote("it's"), "'it'\\''s'");
+        assert_eq!(applescript_string("plain"), "\"plain\"");
+        assert_eq!(
+            applescript_string(r#"x" & (do shell script "id") & "\y"#),
+            r#""x\" & (do shell script \"id\") & \"\\y""#
+        );
+    }
 
     #[test]
     fn cuts_on_characters_with_the_suffix_counted() {

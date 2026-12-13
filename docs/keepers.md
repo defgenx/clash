@@ -739,7 +739,8 @@ at a permission prompt or was stopped, `failed` when it failed or errored
 session clash cannot follow (Hermes keeps no transcript) is done once it sits
 at its prompt. A start
 clash refused (`outbox/start/<name>.refused.txt`) is a `failed` result with
-clash's reason.
+clash's reason; that includes a start that failed, which clash withdraws
+(kills, in case it ran anyway, and unregisters) so nothing runs unrecorded.
 
 Each run reduces to an **outcome** (`KeeperView.outcomes`, newest first, 30
 kept): its results, its summary, and one line — `started a review of 3 PRs

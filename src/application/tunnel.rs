@@ -6,6 +6,7 @@
 //! lifecycle `gui/src-tauri/src/tunnel.rs`; the design is `docs/remote.md` →
 //! *From anywhere*.
 
+use crate::application::text::sh_quote;
 use std::net::SocketAddr;
 
 /// What one line of `ngrok … --log stdout --log-format json` reports.
@@ -1356,11 +1357,6 @@ pub fn parse_server_probe(stdout: &str) -> ServerProbe {
         listening,
         os,
     }
-}
-
-/// A path or word in single quotes for `sh`.
-fn sh_quote(text: &str) -> String {
-    format!("'{}'", text.replace('\'', "'\\''"))
 }
 
 /// The local script the setup terminal runs: one ssh that writes the server

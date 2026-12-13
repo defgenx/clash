@@ -572,12 +572,13 @@ fn reduce_agent(state: &mut AppState, action: AgentAction) -> Vec<Effect> {
         }
         AgentAction::DropAllSessions => {
             state.spinner = Some("Removing all sessions...".to_string());
+            let sessions = owned_running(state);
             state.store.sessions.clear();
             state.table_state.selected = 0;
             vec![
                 Effect::ClearSessionRegistry,
                 Effect::DaemonKillAll,
-                Effect::TerminateAllProcesses,
+                Effect::TerminateProcesses { sessions },
                 Effect::RefreshSessions,
             ]
         }
@@ -735,13 +736,7 @@ fn reduce_agent(state: &mut AppState, action: AgentAction) -> Vec<Effect> {
             ]
         }
         AgentAction::StashAllSessions => {
-            let running: Vec<_> = state
-                .store
-                .sessions
-                .iter()
-                .filter(|s| s.is_running)
-                .map(|s| s.id.clone())
-                .collect();
+            let running = owned_running(state);
             let idle: Vec<_> = state
                 .store
                 .sessions
@@ -754,7 +749,12 @@ fn reduce_agent(state: &mut AppState, action: AgentAction) -> Vec<Effect> {
 
             if !running.is_empty() {
                 // Stash all running sessions
-                for session in state.store.sessions.iter_mut().filter(|s| s.is_running) {
+                for session in state
+                    .store
+                    .sessions
+                    .iter_mut()
+                    .filter(|s| s.is_running && s.clash_owned())
+                {
                     session.status = crate::domain::entities::SessionStatus::Stashed;
                     session.is_running = false;
                 }
@@ -772,13 +772,14 @@ fn reduce_agent(state: &mut AppState, action: AgentAction) -> Vec<Effect> {
                 // Capture all IDs (running + already stashed) so the marker
                 // protects every session if the app crashes before status
                 // files are re-written.
-                let session_ids: Vec<String> =
-                    state.store.sessions.iter().map(|s| s.id.clone()).collect();
+                let session_ids = owned_ids(state);
                 vec![
-                    Effect::WriteQuitStash { session_ids },
+                    Effect::WriteQuitStash {
+                        session_ids: session_ids.clone(),
+                    },
                     Effect::DaemonKillAll,
-                    Effect::TerminateAllProcesses,
-                    Effect::MarkAllSessionsIdle,
+                    Effect::TerminateProcesses { sessions: running },
+                    Effect::MarkSessionsIdle { session_ids },
                     Effect::RefreshSessions,
                 ]
             } else if !idle.is_empty() {
@@ -1733,7 +1734,7 @@ fn reduce_ui(state: &mut AppState, action: UiAction) -> Vec<Effect> {
             effects
         }
         UiAction::Quit => {
-            let running = state.store.sessions.iter().filter(|s| s.is_running).count();
+            let running = owned_running(state).len();
             let message = if running > 0 {
                 format!(
                     "Quit? {} running session{} will be stashed.",
@@ -1751,7 +1752,8 @@ fn reduce_ui(state: &mut AppState, action: UiAction) -> Vec<Effect> {
             vec![]
         }
         UiAction::QuitConfirmed => {
-            let running = state.store.sessions.iter().filter(|s| s.is_running).count();
+            let sessions = owned_running(state);
+            let running = sessions.len();
             if running == 0 {
                 vec![Effect::Quit]
             } else {
@@ -1764,13 +1766,14 @@ fn reduce_ui(state: &mut AppState, action: UiAction) -> Vec<Effect> {
                 // events → refresh → sessions removed from store. Capturing IDs
                 // here (in the reducer, before any effects execute) guarantees
                 // the stash marker contains all sessions.
-                let session_ids: Vec<String> =
-                    state.store.sessions.iter().map(|s| s.id.clone()).collect();
+                let session_ids = owned_ids(state);
                 vec![
-                    Effect::WriteQuitStash { session_ids },
-                    Effect::MarkAllSessionsIdle,
+                    Effect::WriteQuitStash {
+                        session_ids: session_ids.clone(),
+                    },
+                    Effect::MarkSessionsIdle { session_ids },
                     Effect::DaemonKillAll,
-                    Effect::TerminateAllProcesses,
+                    Effect::TerminateProcesses { sessions },
                 ]
             }
         }
@@ -2081,6 +2084,29 @@ fn shutdown_spinner_msg(running: usize) -> String {
     )
 }
 
+/// The running sessions clash stops on quit, stash-all and drop-all, with
+/// their wild pids: never a process it only shows (`Session::clash_owned`).
+fn owned_running(state: &AppState) -> Vec<(String, Option<u32>)> {
+    state
+        .store
+        .sessions
+        .iter()
+        .filter(|s| s.is_running && s.clash_owned())
+        .map(|s| (s.id.clone(), s.wild_pid))
+        .collect()
+}
+
+/// Every session clash owns, running or stashed (`Session::clash_owned`).
+fn owned_ids(state: &AppState) -> Vec<String> {
+    state
+        .store
+        .sessions
+        .iter()
+        .filter(|s| s.clash_owned())
+        .map(|s| s.id.clone())
+        .collect()
+}
+
 /// Check shutdown progress on each tick; returns `Effect::Quit` when all sessions
 /// are dead or the timeout (~15 s) has elapsed.
 fn check_shutdown(state: &mut AppState) -> Vec<Effect> {
@@ -2091,7 +2117,7 @@ fn check_shutdown(state: &mut AppState) -> Vec<Effect> {
     if elapsed >= 15 * TICKS_PER_SEC {
         return vec![Effect::Quit];
     }
-    let running = state.store.sessions.iter().filter(|s| s.is_running).count();
+    let running = owned_running(state).len();
     if running == 0 {
         return vec![Effect::Quit];
     }
@@ -2354,12 +2380,66 @@ mod tests {
             assert!(session_ids.contains(&"s1".to_string()));
             assert!(session_ids.contains(&"s2".to_string()));
         }
-        // MarkAllSessionsIdle before DaemonKillAll
-        assert!(matches!(effects[1], Effect::MarkAllSessionsIdle));
+        // MarkSessionsIdle before DaemonKillAll
+        assert!(matches!(effects[1], Effect::MarkSessionsIdle { .. }));
         assert!(matches!(effects[2], Effect::DaemonKillAll));
-        assert!(matches!(effects[3], Effect::TerminateAllProcesses));
+        assert!(matches!(effects[3], Effect::TerminateProcesses { .. }));
         assert!(state.shutting_down.is_some());
         assert!(state.spinner.is_some());
+    }
+
+    /// A process running in a terminal of its own is listed, never stopped,
+    /// stashed or marked idle by quit, stash-all or drop-all.
+    #[test]
+    fn quit_stash_all_and_drop_all_leave_other_terminals_alone() {
+        use crate::domain::entities::{Session, SessionSource};
+        let sessions = || {
+            vec![
+                Session {
+                    id: "mine".to_string(),
+                    is_running: true,
+                    ..Default::default()
+                },
+                Session {
+                    id: "theirs".to_string(),
+                    is_running: true,
+                    source: SessionSource::Wild,
+                    wild_pid: Some(42),
+                    ..Default::default()
+                },
+            ]
+        };
+        let named = |effects: &[Effect]| -> Vec<String> {
+            effects
+                .iter()
+                .flat_map(|e| match e {
+                    Effect::WriteQuitStash { session_ids }
+                    | Effect::MarkSessionsIdle { session_ids } => session_ids.clone(),
+                    Effect::TerminateProcesses { sessions } => {
+                        sessions.iter().map(|(id, _)| id.clone()).collect()
+                    }
+                    _ => Vec::new(),
+                })
+                .collect()
+        };
+        for action in [
+            Action::Ui(UiAction::QuitConfirmed),
+            Action::Agent(AgentAction::StashAllSessions),
+            Action::Agent(AgentAction::DropAllSessions),
+        ] {
+            let mut state = test_state();
+            state.store.sessions = sessions();
+            let effects = reduce(&mut state, action);
+            let ids = named(&effects);
+            assert!(ids.iter().any(|id| id == "mine"), "{effects:?}");
+            assert!(!ids.iter().any(|id| id == "theirs"), "{effects:?}");
+        }
+
+        // Only another terminal's session running: quitting quits at once.
+        let mut state = test_state();
+        state.store.sessions = sessions().split_off(1);
+        let effects = reduce(&mut state, Action::Ui(UiAction::QuitConfirmed));
+        assert!(matches!(effects.as_slice(), [Effect::Quit]));
     }
 
     #[test]
@@ -2394,10 +2474,10 @@ mod tests {
         assert!(effects.iter().any(|e| matches!(e, Effect::DaemonKillAll)));
         assert!(effects
             .iter()
-            .any(|e| matches!(e, Effect::TerminateAllProcesses)));
+            .any(|e| matches!(e, Effect::TerminateProcesses { .. })));
         assert!(effects
             .iter()
-            .any(|e| matches!(e, Effect::MarkAllSessionsIdle)));
+            .any(|e| matches!(e, Effect::MarkSessionsIdle { .. })));
         assert!(effects.iter().any(|e| matches!(e, Effect::RefreshSessions)));
     }
 

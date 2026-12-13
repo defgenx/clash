@@ -104,6 +104,8 @@ struct Host {
     late_follow_up: bool,
     inputs: HashMap<String, i64>,
     attached: HashSet<String>,
+    /// Every start errors, as a daemon reply that timed out does.
+    fail_start: bool,
 }
 
 impl KeeperHost for Host {
@@ -133,6 +135,9 @@ impl KeeperHost for Host {
         _name: &str,
     ) -> Result<(), String> {
         self.started.push((sid.to_string(), launch.args));
+        if self.fail_start {
+            return Err("no reply in 10 s".into());
+        }
         Ok(())
     }
     async fn kill(&mut self, sid: &str) {
@@ -191,6 +196,7 @@ impl World {
             late_follow_up: false,
             inputs: HashMap::new(),
             attached: HashSet::new(),
+            fail_start: false,
         };
         Self {
             cfg,
@@ -805,5 +811,34 @@ fn trimming_drops_the_oldest_settled_calls_and_never_a_waiting_one() {
         kept.extend((10..57).map(|i| format!("s{i}")));
         assert_eq!(ids, kept, "the keeper's own keep_calls (50) wins over 200");
         assert!(w.delivered().is_empty());
+    });
+}
+
+/// A start the host reports failed may still have run (a reply that timed
+/// out): it is killed and unregistered, so nothing runs that no keeper
+/// records, and the request is refused.
+#[test]
+fn a_start_request_that_fails_leaves_no_session_behind() {
+    use SessionStatus::Waiting;
+    scenario(|env| async move {
+        let mut w = World::new(env, quiet());
+        let mut k = keeper(env, "starter", vec![]);
+        k.may_start = true;
+        store::save(&root(), &k).unwrap();
+        let dir = store::outbox(&root(), "starter").join("start");
+        std::fs::create_dir_all(&dir).unwrap();
+        let req = dir.join("review.json");
+        let body = serde_json::json!({"cwd": k.cwd, "prompt": "review it"});
+        std::fs::write(&req, body.to_string()).unwrap();
+        written_ago(&req, Duration::from_secs(60));
+
+        w.host.fail_start = true;
+        w.tick(&[], Waiting).await;
+        assert_eq!(w.host.started.len(), 1, "the request was tried");
+        let sid = w.host.started[0].0.clone();
+        assert_eq!(w.host.killed, [sid.as_str()]);
+        assert!(registry::entry_for(&registry::load(), &sid).is_none());
+        assert!(store::load_private(&root(), "starter").started.is_empty());
+        assert!(!req.exists(), "the request is settled, not retried");
     });
 }

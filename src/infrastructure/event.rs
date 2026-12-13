@@ -43,6 +43,31 @@ pub struct EventLoop {
     daemon_rx: Option<mpsc::UnboundedReceiver<crate::infrastructure::daemon::protocol::Event>>,
     update_rx: Option<mpsc::UnboundedReceiver<crate::application::state::UpdatePhase>>,
     tick_sleep: std::pin::Pin<Box<Sleep>>,
+    /// A daemon event found while draining output, returned by the next call.
+    pending: Option<Event>,
+}
+
+type DaemonEvent = crate::infrastructure::daemon::protocol::Event;
+
+/// The TUI event a daemon event becomes, if any.
+fn from_daemon(event: DaemonEvent) -> Option<Event> {
+    match event {
+        DaemonEvent::Output { .. } => Some(Event::DaemonOutput),
+        DaemonEvent::Exited { session_id, .. } => Some(Event::DaemonExited { session_id }),
+        _ => None,
+    }
+}
+
+/// Drains queued output after one `Output` and returns the first other event
+/// that matters, which must not be dropped with the output around it.
+fn drain_output(rx: &mut mpsc::UnboundedReceiver<DaemonEvent>) -> Option<Event> {
+    while let Ok(extra) = rx.try_recv() {
+        match from_daemon(extra) {
+            Some(Event::DaemonOutput) | None => continue,
+            other => return other,
+        }
+    }
+    None
 }
 
 impl EventLoop {
@@ -53,6 +78,7 @@ impl EventLoop {
             daemon_rx: None,
             update_rx: None,
             tick_sleep: Box::pin(tokio::time::sleep(tick_rate)),
+            pending: None,
         }
     }
 
@@ -96,6 +122,9 @@ impl EventLoop {
 
     /// Wait for the next event from any source.
     pub async fn next(&mut self) -> Option<Event> {
+        if let Some(event) = self.pending.take() {
+            return Some(event);
+        }
         loop {
             tokio::select! {
                 biased;
@@ -138,23 +167,12 @@ impl EventLoop {
                     }
                 } => {
                     self.reset_tick();
-                    match daemon_event {
-                        crate::infrastructure::daemon::protocol::Event::Output { .. } => {
-                            // Drain any queued output events to avoid backpressure
-                            if let Some(ref mut rx) = self.daemon_rx {
-                                while let Ok(extra) = rx.try_recv() {
-                                    if matches!(extra, crate::infrastructure::daemon::protocol::Event::Output { .. }) {
-                                        // discard — TUI mode doesn't render daemon output
-                                    }
-                                }
-                            }
-                            return Some(Event::DaemonOutput);
-                        }
-                        crate::infrastructure::daemon::protocol::Event::Exited { session_id, .. } => {
-                            return Some(Event::DaemonExited { session_id });
-                        }
-                        _ => continue,
+                    let Some(event) = from_daemon(daemon_event) else { continue };
+                    if matches!(event, Event::DaemonOutput) {
+                        // TUI mode doesn't render daemon output; drain the rest.
+                        self.pending = self.daemon_rx.as_mut().and_then(drain_output);
                     }
+                    return Some(event);
                 }
 
                 // Self-update progress
@@ -175,5 +193,35 @@ impl EventLoop {
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn output() -> DaemonEvent {
+        DaemonEvent::Output {
+            session_id: "s".into(),
+            data: String::new(),
+        }
+    }
+
+    #[test]
+    fn an_exit_queued_behind_output_is_kept() {
+        let (tx, mut rx) = mpsc::unbounded_channel();
+        tx.send(output()).unwrap();
+        tx.send(DaemonEvent::Exited {
+            session_id: "s".into(),
+            exit_code: Some(0),
+        })
+        .unwrap();
+        tx.send(output()).unwrap();
+        assert!(matches!(
+            drain_output(&mut rx),
+            Some(Event::DaemonExited { session_id }) if session_id == "s"
+        ));
+        assert!(rx.try_recv().is_ok(), "draining stops at the exit");
+        assert!(drain_output(&mut rx).is_none());
     }
 }

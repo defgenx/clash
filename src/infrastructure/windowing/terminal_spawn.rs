@@ -266,10 +266,11 @@ pub(crate) fn run_osascript(script: &str) -> eyre::Result<()> {
 /// `write text`. Each arg is wrapped in `quoted form of` so shells see
 /// it as a single token even when it contains spaces or special chars.
 pub(crate) fn applescript_command_expr(command: &str, args: &[&str]) -> String {
-    std::iter::once(format!("(quoted form of \"{}\")", command))
+    use crate::application::text::applescript_string;
+    std::iter::once(format!("(quoted form of {})", applescript_string(command)))
         .chain(
             args.iter()
-                .map(|a| format!("& \" \" & (quoted form of \"{}\")", a)),
+                .map(|a| format!("& \" \" & (quoted form of {})", applescript_string(a))),
         )
         .collect::<Vec<_>>()
         .join(" ")

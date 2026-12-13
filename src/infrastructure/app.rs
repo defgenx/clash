@@ -27,6 +27,27 @@ use crate::infrastructure::session_ops;
 use tokio::sync::mpsc;
 
 /// Where the TUI keeps "where we were" (`docs/data.md`).
+/// How long a session preset's setup or teardown script may run.
+const SCRIPT_TIMEOUT: Duration = Duration::from_secs(30);
+
+/// Run one setup/teardown script with `sh -c` in `cwd`; on timeout its whole
+/// process group is killed.
+async fn run_script(
+    script: &str,
+    cwd: &str,
+    env: &[(&str, &str)],
+    timeout: Duration,
+) -> Result<crate::infrastructure::connections::Ran, String> {
+    let mut cmd = std::process::Command::new("sh");
+    cmd.args(["-c", script]).current_dir(cwd);
+    cmd.envs(env.iter().copied());
+    tokio::task::spawn_blocking(move || {
+        crate::infrastructure::connections::run_bounded(cmd, timeout)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
 fn ui_state_path() -> PathBuf {
     crate::infrastructure::config::Config::clash_data_dir().join("ui_state.json")
 }
@@ -708,56 +729,33 @@ impl App {
         }
     }
 
-    /// Run the attached session loop — delegates to the shared `attach_loop`.
-    ///
-    /// crossterm is fully dead at this point. We are the sole reader on stdin.
-    /// Ctrl+B detaches. Everything else is forwarded to the daemon PTY.
     /// Run a session preset's setup scripts in `cwd`, stopping at the first
     /// failure; the outcome lands in the toast.
     async fn run_setup_scripts(&mut self, session_id: &str, scripts: &[String], cwd: &str) {
-        let mut failed = false;
         for script in scripts {
             tracing::debug!("Running setup script: {} in {}", script, cwd);
-            let result = tokio::time::timeout(
-                Duration::from_secs(30),
-                tokio::process::Command::new("sh")
-                    .args(["-c", script])
-                    .current_dir(cwd)
-                    .env("CLASH_ROOT_PATH", cwd)
-                    .env("CLASH_SESSION_ID", session_id)
-                    .output(),
-            )
-            .await;
-            match result {
-                Ok(Ok(out)) if out.status.success() => {
+            let env = [("CLASH_ROOT_PATH", cwd), ("CLASH_SESSION_ID", session_id)];
+            let error = match run_script(script, cwd, &env, SCRIPT_TIMEOUT).await {
+                Ok(ran) if ran.success => {
                     tracing::debug!("Setup script succeeded: {}", script);
+                    continue;
                 }
-                Ok(Ok(out)) => {
-                    let err = String::from_utf8_lossy(&out.stderr);
-                    self.state.toast = Some(format!("Setup script failed: {}", err.trim()));
-                    tracing::warn!("Setup script failed: {} — {}", script, err.trim());
-                    failed = true;
-                    break;
-                }
-                Ok(Err(e)) => {
-                    self.state.toast = Some(format!("Setup script error: {}", e));
-                    tracing::warn!("Setup script error: {} — {}", script, e);
-                    failed = true;
-                    break;
-                }
-                Err(_) => {
-                    self.state.toast = Some(format!("Setup script timed out: {}", script));
-                    tracing::warn!("Setup script timed out (30s): {}", script);
-                    failed = true;
-                    break;
-                }
-            }
+                Ok(ran) => format!("Setup script failed: {}", ran.stderr.trim()),
+                Err(e) => format!("Setup script error: {e}"),
+            };
+            tracing::warn!("{} ({})", error, script);
+            self.state.toast = Some(error);
+            return;
         }
-        if !failed && !scripts.is_empty() {
+        if !scripts.is_empty() {
             self.state.toast = Some("Setup scripts completed".to_string());
         }
     }
 
+    /// Run the attached session loop — delegates to the shared `attach_loop`.
+    ///
+    /// crossterm is fully dead at this point. We are the sole reader on stdin.
+    /// Ctrl+B detaches. Everything else is forwarded to the daemon PTY.
     async fn run_attached(
         &mut self,
         session_id: &str,
@@ -1795,9 +1793,9 @@ impl App {
                 Effect::WriteQuitStash { session_ids } => {
                     crate::infrastructure::hooks::write_quit_stashed(&session_ids);
                 }
-                Effect::MarkAllSessionsIdle => {
-                    for session in &self.state.store.sessions {
-                        crate::infrastructure::hooks::write_session_status(&session.id, "idle");
+                Effect::MarkSessionsIdle { session_ids } => {
+                    for id in &session_ids {
+                        crate::infrastructure::hooks::write_session_status(id, "idle");
                     }
                 }
 
@@ -2291,14 +2289,7 @@ impl App {
                     let aliases = session_ops::ids_to_guard(&session_id);
                     tokio::spawn(session_ops::finish_kill(session_id, aliases, wild_pid));
                 }
-                Effect::TerminateAllProcesses => {
-                    let sessions: Vec<(String, Option<u32>)> = self
-                        .state
-                        .store
-                        .sessions
-                        .iter()
-                        .map(|s| (s.id.clone(), s.wild_pid))
-                        .collect();
+                Effect::TerminateProcesses { sessions } => {
                     tokio::spawn(async move {
                         for (id, wild_pid) in sessions {
                             session_ops::finish_kill(id, Vec::new(), wild_pid).await;
@@ -2448,32 +2439,16 @@ impl App {
                 } => {
                     for script in &scripts {
                         tracing::debug!("Running teardown script: {} in {}", script, cwd);
-                        let result = tokio::time::timeout(
-                            Duration::from_secs(30),
-                            tokio::process::Command::new("sh")
-                                .args(["-c", script])
-                                .current_dir(&cwd)
-                                .output(),
-                        )
-                        .await;
-                        match result {
-                            Ok(Ok(out)) if out.status.success() => {
+                        match run_script(script, &cwd, &[], SCRIPT_TIMEOUT).await {
+                            Ok(ran) if ran.success => {
                                 tracing::debug!("Teardown script succeeded: {}", script);
                             }
-                            Ok(Ok(out)) => {
-                                let err = String::from_utf8_lossy(&out.stderr);
-                                tracing::warn!(
-                                    "Teardown script failed: {} — {}",
-                                    script,
-                                    err.trim()
-                                );
-                            }
-                            Ok(Err(e)) => {
-                                tracing::warn!("Teardown script error: {} — {}", script, e);
-                            }
-                            Err(_) => {
-                                tracing::warn!("Teardown script timed out (30s): {}", script);
-                            }
+                            Ok(ran) => tracing::warn!(
+                                "Teardown script failed: {} — {}",
+                                script,
+                                ran.stderr.trim()
+                            ),
+                            Err(e) => tracing::warn!("Teardown script error: {} — {}", script, e),
                         }
                     }
                     // Dispatch the follow-up action (e.g. DropSessionAfterTeardown)
@@ -2632,6 +2607,45 @@ impl crate::infrastructure::keeper_driver::KeeperHost for TuiKeeperHost<'_> {
 
 #[cfg(test)]
 mod tests {
+    #[tokio::test]
+    async fn a_script_past_its_time_is_killed_with_its_children() {
+        let dir = tempfile::tempdir().unwrap();
+        let cwd = dir.path().to_str().unwrap();
+        let started = std::time::Instant::now();
+        let ran = run_script(
+            "sleep 30 & echo $! > child; wait",
+            cwd,
+            &[],
+            Duration::from_millis(500),
+        )
+        .await;
+        assert!(ran.is_err());
+        assert!(started.elapsed() < Duration::from_secs(10));
+        let child: i32 = std::fs::read_to_string(dir.path().join("child"))
+            .unwrap()
+            .trim()
+            .parse()
+            .unwrap();
+        std::thread::sleep(Duration::from_millis(200));
+        let alive = nix::sys::signal::kill(nix::unistd::Pid::from_raw(child), None).is_ok();
+        assert!(!alive, "the script's child outlived its timeout");
+    }
+
+    #[tokio::test]
+    async fn a_script_sees_its_environment() {
+        let dir = tempfile::tempdir().unwrap();
+        let ran = run_script(
+            "printf %s \"$CLASH_SESSION_ID\"",
+            dir.path().to_str().unwrap(),
+            &[("CLASH_SESSION_ID", "abc")],
+            SCRIPT_TIMEOUT,
+        )
+        .await
+        .unwrap();
+        assert!(ran.success);
+        assert_eq!(ran.stdout, "abc");
+    }
+
     use super::*;
     use crate::infrastructure::daemon::protocol::SessionInfo;
     use std::collections::HashSet;

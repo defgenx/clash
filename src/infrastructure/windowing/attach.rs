@@ -846,7 +846,7 @@ fn close_via_term_program_iterm() -> bool {
             "  repeat with theWindow in windows\n",
             "    repeat with theTab in tabs of theWindow\n",
             "      repeat with theSession in sessions of theTab\n",
-            "        if (unique id of theSession as string) is \"{uuid}\" then\n",
+            "        if (unique id of theSession as string) is {uuid} then\n",
             "          tell theSession to close\n",
             "          return\n",
             "        end if\n",
@@ -855,7 +855,7 @@ fn close_via_term_program_iterm() -> bool {
             "  end repeat\n",
             "end tell",
         ),
-        uuid = uuid
+        uuid = crate::application::text::applescript_string(uuid)
     );
     run_silent("osascript", &["-e", &script])
 }

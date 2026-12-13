@@ -96,6 +96,28 @@ pub fn parse_ps_line(line: &str) -> Option<WildProcess> {
     })
 }
 
+/// Pure: the agent processes in `ps -A -o pid=,state=,command=` output whose
+/// argv names `session_id` — an agent binary (`parse_ps_line`) and the id as
+/// its session (`parse_argv_session_ids`), never a mere mention of it (a
+/// `tail -f` on its transcript). `own` is skipped.
+pub fn pids_of_session(ps_output: &str, session_id: &str, own: u32) -> Vec<u32> {
+    ps_output
+        .lines()
+        .filter_map(parse_ps_line)
+        .filter(|p| p.pid != own && p.argv_session_ids.iter().any(|id| id == session_id))
+        .map(|p| p.pid)
+        .collect()
+}
+
+/// Whether `pid` is still an agent process naming `session_id` (PID reuse
+/// defense before an escalation).
+pub fn still_runs_session(pid: u32, session_id: &str, probe: &impl ProcessProbe) -> bool {
+    matches!(should_signal(pid, probe), SignalDecision::Allow)
+        && probe
+            .cmdline(pid)
+            .is_some_and(|c| parse_argv_session_ids(&c).iter().any(|id| id == session_id))
+}
+
 /// Pull session ids out of a command line — looks for `--resume` and
 /// `--session-id` (and the `--resume=<id>` / `--session-id=<id>` forms).
 ///
@@ -1066,6 +1088,43 @@ mod tests {
         fn cmdline(&self, pid: u32) -> Option<String> {
             self.cmdlines.get(&pid).cloned()
         }
+    }
+
+    /// A kill stops the agents running the session, never a process that only
+    /// mentions its id or one that merely contains "omp" in a path.
+    #[test]
+    fn a_kill_finds_the_agents_running_the_session_only() {
+        let sid = "1f2e3d4c-aaaa-bbbb-cccc-000000000001";
+        let ps = format!(
+            " 10 S /usr/local/bin/claude --resume {sid}\n\
+             11 S tail -f /Users/thompson/.claude/projects/x/{sid}.jsonl\n\
+             12 S /Users/thompson/components/run {sid}\n\
+             13 S claude --resume 1f2e3d4c-aaaa-bbbb-cccc-000000000002\n\
+             14 Z claude --resume {sid}\n\
+             15 S claude --session-id={sid}\n"
+        );
+        assert_eq!(pids_of_session(&ps, sid, 999), vec![10, 15]);
+        assert_eq!(pids_of_session(&ps, sid, 10), vec![15]);
+    }
+
+    #[test]
+    fn an_escalation_rechecks_the_pid_still_runs_the_session() {
+        let sid = "1f2e3d4c-aaaa-bbbb-cccc-000000000001";
+        let probe = FakeProcessProbe {
+            alive: HashSet::from([1, 2, 3]),
+            cmdlines: HashMap::from([
+                (1, format!("claude --resume {sid}")),
+                (
+                    2,
+                    "claude --resume 1f2e3d4c-aaaa-bbbb-cccc-000000000009".to_string(),
+                ),
+                (3, "vim notes.txt".to_string()),
+            ]),
+        };
+        assert!(still_runs_session(1, sid, &probe));
+        assert!(!still_runs_session(2, sid, &probe));
+        assert!(!still_runs_session(3, sid, &probe));
+        assert!(!still_runs_session(4, sid, &probe));
     }
 
     #[test]

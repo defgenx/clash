@@ -211,6 +211,9 @@ pub struct TeamDriver {
     working: HashSet<String>,
     /// Member session → when this clash last started it.
     woken_at: HashMap<String, i64>,
+    /// `<run>/<member>` → when its first start last failed; retried after
+    /// `WAKE_GRACE_MS`, not on every refresh.
+    failed_at: HashMap<String, i64>,
     last_prune: i64,
 }
 
@@ -282,6 +285,14 @@ impl TeamDriver {
                 };
                 let ids: Vec<u64> = msgs.iter().map(|m| m.id).collect();
                 if member.session_id.is_empty() {
+                    let key = format!("{}/{name}", run.id);
+                    if self
+                        .failed_at
+                        .get(&key)
+                        .is_some_and(|t| now - t < WAKE_GRACE_MS)
+                    {
+                        continue;
+                    }
                     let sid = uuid::Uuid::now_v7().to_string();
                     let text = rules::first_prompt(&run, member, &msgs);
                     match start_member(host, &run, member, &sid, &text).await {
@@ -294,8 +305,12 @@ impl TeamDriver {
                                 rules::mark_delivered(r, &ids);
                             });
                             self.woken_at.insert(sid, now);
+                            self.failed_at.remove(&key);
                         }
-                        Err(e) => tracing::warn!("team {}: {name} not started: {e}", run.preset),
+                        Err(e) => {
+                            tracing::warn!("team {}: {name} not started: {e}", run.preset);
+                            self.failed_at.insert(key, now);
+                        }
                     }
                     dirty = true;
                     continue;
@@ -423,7 +438,8 @@ async fn start_member<H: KeeperHost>(
     let mut launch = agents.fresh(kind, sid, &run.cwd);
     launch.args.extend(member.args());
     launch.args = crate::application::harness::of(kind).with_prompt(launch.args, first);
-    host.start(sid, launch, &run.cwd, &name).await
+    crate::infrastructure::keeper_driver::start_or_withdraw(host, sid, launch, &run.cwd, &name)
+        .await
 }
 
 // ── The gate ─────────────────────────────────────────────────────────

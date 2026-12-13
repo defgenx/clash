@@ -63,57 +63,47 @@ pub async fn terminate_pid_if_safe(pid: u32) {
     }
 }
 
-/// Gracefully stop external Claude Code processes for a session.
+/// Gracefully stop the agent processes outside the daemon that run
+/// `session_id` (one opened in a terminal pane): SIGTERM, then SIGKILL after
+/// 5 s for those still running it (`process_scan::pids_of_session`).
 pub async fn terminate_claude_process(session_id: &str) {
-    let output = tokio::process::Command::new("pgrep")
-        .args(["-f", &format!("(claude|omp|hermes).*{}", session_id)])
+    use crate::infrastructure::process_scan::{pids_of_session, still_runs_session};
+    let Ok(output) = tokio::process::Command::new("ps")
+        .args(["-A", "-o", "pid=,state=,command="])
         .output()
-        .await;
-
-    if let Ok(output) = output {
-        if output.status.success() {
-            let stdout = String::from_utf8_lossy(&output.stdout);
-            for line in stdout.lines() {
-                if let Ok(pid) = line.trim().parse::<u32>() {
-                    let our_pid = std::process::id();
-                    if pid == our_pid {
-                        continue;
-                    }
-                    tracing::info!(
-                        "Sending SIGTERM to Claude process PID {} for session {}",
-                        pid,
-                        session_id
-                    );
-                    let _ = tokio::process::Command::new("kill")
-                        .args(["-TERM", &pid.to_string()])
-                        .output()
-                        .await;
-                }
-            }
-
-            // Escalate to SIGKILL after 5 seconds
-            tokio::time::sleep(std::time::Duration::from_secs(5)).await;
-            for line in stdout.lines() {
-                if let Ok(pid) = line.trim().parse::<u32>() {
-                    let our_pid = std::process::id();
-                    if pid == our_pid {
-                        continue;
-                    }
-                    let _ = tokio::process::Command::new("kill")
-                        .args(["-KILL", &pid.to_string()])
-                        .output()
-                        .await;
-                }
-            }
+        .await
+    else {
+        return;
+    };
+    let pids = pids_of_session(
+        &String::from_utf8_lossy(&output.stdout),
+        session_id,
+        std::process::id(),
+    );
+    if pids.is_empty() {
+        return;
+    }
+    for pid in &pids {
+        tracing::info!("SIGTERM to PID {} of session {}", pid, session_id);
+        signal(*pid, "-TERM").await;
+    }
+    tokio::time::sleep(std::time::Duration::from_secs(5)).await;
+    let probe = crate::infrastructure::process_scan::LiveProcessProbe;
+    for pid in pids {
+        if still_runs_session(pid, session_id, &probe) {
+            tracing::info!(
+                "SIGKILL escalation for PID {} of session {}",
+                pid,
+                session_id
+            );
+            signal(pid, "-KILL").await;
         }
     }
+}
 
-    let _ = tokio::process::Command::new("pkill")
-        .args([
-            "-TERM",
-            "-f",
-            &format!("(claude|omp|hermes).*{}", session_id),
-        ])
+async fn signal(pid: u32, sig: &str) {
+    let _ = tokio::process::Command::new("kill")
+        .args([sig, &pid.to_string()])
         .output()
         .await;
 }

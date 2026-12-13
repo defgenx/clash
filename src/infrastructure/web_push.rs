@@ -32,11 +32,14 @@ pub fn send(
     rand_core::RngCore::fill_bytes(&mut rand_core::OsRng, &mut salt);
     let body = push::encrypt(&push::payload(notice), sub, &local, &salt)?;
 
-    let quote = |s: &str| s.replace('\\', "\\\\").replace('"', "\\\"");
+    let quote = crate::infrastructure::secure_post::curl_config_string;
     let config = format!(
-        "url = \"{}\"\nheader = \"Authorization: {}\"\n",
+        "url = {}\nheader = {}\n",
         quote(&sub.endpoint),
-        quote(&push::vapid_authorization(&sub.endpoint, vapid, now_secs)),
+        quote(&format!(
+            "Authorization: {}",
+            push::vapid_authorization(&sub.endpoint, vapid, now_secs)
+        )),
     );
     let body_file = private_temp("push", "bin");
     let config_file = private_temp("push", "curl");

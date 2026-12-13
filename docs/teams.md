@@ -95,7 +95,9 @@ due: a task given to it with nothing blocking it, or a message to it or to
 registered `started_by: team:<lead id>`. Its first prompt is its brief
 (`teams::member_prompt`: who it is, what it owns, its instructions, the
 commands, and "never commit, push or change git history unless your task
-says so"), followed by the messages that started it. A role that is never
+says so"), followed by the messages that started it. A start that fails is
+withdrawn — the session killed, in case it ran anyway, and unregistered — and
+tried again 30 s later. A role that is never
 given work never costs anything.
 
 **Delivery.** After each session refresh, and after the follow-up queue and

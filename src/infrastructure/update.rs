@@ -47,7 +47,7 @@ async fn fetch_latest_tag(url: &str) -> Option<String> {
     // *response we receive*, not a thing curl chases. No -f either:
     // 302 is the success case here.
     let output = tokio::process::Command::new("curl")
-        .args(["-sSI", url])
+        .args(["-sSI", "--connect-timeout", "10", "--max-time", "30", url])
         .output()
         .await
         .ok()?;
@@ -168,15 +168,21 @@ async fn install_update(
     let (own_name, sibling_name) = binary_names(&current_exe);
     let own_target = resolve_install_target(&current_exe, own_name)?;
 
-    let tmpdir = std::env::temp_dir().join("clash-update");
-    let _ = std::fs::remove_dir_all(&tmpdir);
-    std::fs::create_dir_all(&tmpdir).map_err(|e| format!("Failed to create temp dir: {}", e))?;
+    let work = UpdateDir::create().map_err(|e| format!("Failed to create temp dir: {}", e))?;
+    let tmpdir = work.0.clone();
 
     let tarball = tmpdir.join("clash.tar.gz");
 
     // Download
     let status = tokio::process::Command::new("curl")
-        .args(["-fsSL", "-o"])
+        .args([
+            "-fsSL",
+            "--connect-timeout",
+            "10",
+            "--max-time",
+            "600",
+            "-o",
+        ])
         .arg(&tarball)
         .arg(download_url)
         .status()
@@ -236,10 +242,28 @@ async fn install_update(
         }
     }
 
-    // Cleanup
-    let _ = std::fs::remove_dir_all(&tmpdir);
-
     Ok(())
+}
+
+/// A fresh owner-only folder for one update, removed when dropped (every
+/// failure included). Its name is unguessable and it must not exist yet: in a
+/// shared temp dir, a fixed name could be taken over by another user between
+/// the extract and the install.
+struct UpdateDir(std::path::PathBuf);
+
+impl UpdateDir {
+    fn create() -> std::io::Result<Self> {
+        use std::os::unix::fs::DirBuilderExt;
+        let path = std::env::temp_dir().join(format!("clash-update-{}", uuid::Uuid::now_v7()));
+        std::fs::DirBuilder::new().mode(0o700).create(&path)?;
+        Ok(Self(path))
+    }
+}
+
+impl Drop for UpdateDir {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
 }
 
 /// Which release binary the running process is, and which one rides along.
@@ -483,6 +507,20 @@ fn is_newer(latest: &str, current: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_update_folder_is_private_fresh_and_removed() {
+        use std::os::unix::fs::PermissionsExt;
+        let a = UpdateDir::create().unwrap();
+        let b = UpdateDir::create().unwrap();
+        assert_ne!(a.0, b.0);
+        let mode = std::fs::metadata(&a.0).unwrap().permissions().mode();
+        assert_eq!(mode & 0o777, 0o700);
+        let path = a.0.clone();
+        std::fs::write(path.join("clash"), "x").unwrap();
+        drop(a);
+        assert!(!path.exists());
+    }
 
     #[test]
     fn test_is_newer() {

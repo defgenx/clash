@@ -174,10 +174,14 @@ pub fn open_window_in(terminal_id: &str, command: &str, args: &[&str]) -> eyre::
                 .ok_or_else(|| eyre::eyre!("HOME not set — cannot locate Warp config dir"))?;
             let dir = std::path::Path::new(&home).join(".warp/launch_configurations");
             std::fs::create_dir_all(&dir).wrap_err("Failed to create Warp config dir")?;
+            // One shell word per argument, then escaped for YAML's
+            // double-quoted string.
             let exec = std::iter::once(command)
                 .chain(args.iter().copied())
+                .map(crate::application::text::sh_quote)
                 .collect::<Vec<_>>()
                 .join(" ")
+                .replace('\\', "\\\\")
                 .replace('"', "\\\"");
             let yaml = format!(
                 concat!(

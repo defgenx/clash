@@ -351,6 +351,12 @@ pub fn short_id(id: &str, max: usize) -> &str {
 }
 
 impl Session {
+    /// Is this session clash's to stop or stash? Not a process running in
+    /// a terminal of its own (or another clash's), which only shows here.
+    pub fn clash_owned(&self) -> bool {
+        self.source != SessionSource::Wild
+    }
+
     /// What a session is called wherever it is named: its name, else the
     /// first 8 characters of its id.
     pub fn display_name(&self) -> &str {

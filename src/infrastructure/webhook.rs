@@ -89,13 +89,23 @@ pub fn send(kind: WebhookKind, url: &str, text: &str) -> Result<bool, String> {
         "json",
     );
     crate::infrastructure::secure_post::write_private(&tmp, &body)?;
-
-    let result = run_curl(url, &tmp);
+    // The URL is the webhook's secret: it rides a 0600 curl config, never
+    // argv, which every local user can read.
+    let config = crate::infrastructure::secure_post::private_temp("webhook", "curl");
+    let result = crate::infrastructure::secure_post::write_private(
+        &config,
+        &format!(
+            "url = {}\n",
+            crate::infrastructure::secure_post::curl_config_string(url)
+        ),
+    )
+    .and_then(|()| run_curl(&config, &tmp));
     let _ = std::fs::remove_file(&tmp);
+    let _ = std::fs::remove_file(&config);
     result.map(|_| truncated)
 }
 
-fn run_curl(url: &str, body_file: &std::path::Path) -> Result<(), String> {
+fn run_curl(config: &std::path::Path, body_file: &std::path::Path) -> Result<(), String> {
     let mut child = Command::new("curl")
         .arg("-sS")
         .arg("--max-time")
@@ -107,7 +117,8 @@ fn run_curl(url: &str, body_file: &std::path::Path) -> Result<(), String> {
         .arg("Content-Type: application/json")
         .arg("--data")
         .arg(format!("@{}", body_file.display()))
-        .arg(url)
+        .arg("-K")
+        .arg(config)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::piped())

@@ -88,8 +88,11 @@ pub enum Effect {
         session_id: String,
         wild_pid: Option<u32>,
     },
-    /// Find and terminate all external Claude processes for all sessions.
-    TerminateAllProcesses,
+    /// Terminate the processes of these sessions (id, wild pid), as
+    /// [`Effect::TerminateProcess`] does for one.
+    TerminateProcesses {
+        sessions: Vec<(String, Option<u32>)>,
+    },
 
     // ── Data refresh effects ────────────────────────────────────
     /// Reload the scratch-note list from disk into the store.
@@ -147,8 +150,10 @@ pub enum Effect {
     MarkSessionStarting {
         session_id: String,
     },
-    /// Mark all sessions as idle in their clash status files.
-    MarkAllSessionsIdle,
+    /// Mark these sessions idle in their clash status files.
+    MarkSessionsIdle {
+        session_ids: Vec<String>,
+    },
     /// Write the quit-stash marker with pre-captured session IDs.
     /// Must execute before DaemonKillAll to avoid the race where daemon
     /// kill → SessionExited → refresh removes sessions from store before

@@ -309,7 +309,15 @@ pub fn run(
                 };
                 on_pid(child.id());
                 let stderr = child.stderr.take();
-                *slot.lock().unwrap() = Some(child);
+                {
+                    let mut held = slot.lock().unwrap();
+                    // A stop that came while ssh was starting found no child
+                    // to signal: this one would run on unsupervised.
+                    if stopping.load(Ordering::SeqCst) {
+                        let _ = child.kill();
+                    }
+                    *held = Some(child);
+                }
                 let mut said: Vec<String> = Vec::new();
                 if let Some(err) = stderr {
                     for line in BufReader::new(err).lines().map_while(Result::ok) {

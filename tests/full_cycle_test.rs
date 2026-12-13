@@ -125,10 +125,10 @@ fn test_quit_confirmed_graceful_when_sessions_running() {
     assert!(effects.iter().any(|e| matches!(e, Effect::DaemonKillAll)));
     assert!(effects
         .iter()
-        .any(|e| matches!(e, Effect::TerminateAllProcesses)));
+        .any(|e| matches!(e, Effect::TerminateProcesses { .. })));
     assert!(effects
         .iter()
-        .any(|e| matches!(e, Effect::MarkAllSessionsIdle)));
+        .any(|e| matches!(e, Effect::MarkSessionsIdle { .. })));
     assert!(!effects.iter().any(|e| matches!(e, Effect::Quit)));
 }
 

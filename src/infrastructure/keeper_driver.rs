@@ -1943,9 +1943,27 @@ async fn start_session<H: KeeperHost>(
         launch.args,
         &bus::start_prompt(kind, &k.name, req, bus::works_unattended(k)),
     );
-    host.start(sid, launch, &req.cwd, name)
-        .await
-        .map_err(|e| format!("Failed to spawn session: {e}"))
+    start_or_withdraw(host, sid, launch, &req.cwd, name).await
+}
+
+/// Start session `sid`, registered just before. A start that errors may
+/// still have run (the daemon's reply timed out), so it is withdrawn: killed
+/// and unregistered, never left running with nothing recording it.
+pub(crate) async fn start_or_withdraw<H: KeeperHost>(
+    host: &mut H,
+    sid: &str,
+    launch: Launch,
+    cwd: &str,
+    name: &str,
+) -> Result<(), String> {
+    match host.start(sid, launch, cwd, name).await {
+        Ok(()) => Ok(()),
+        Err(e) => {
+            host.kill(sid).await;
+            registry::unregister(sid);
+            Err(format!("Failed to spawn session: {e}"))
+        }
+    }
 }
 
 /// Start a team for a keeper (`docs/teams.md` → With the rest of clash): its
@@ -1983,9 +2001,7 @@ async fn start_team<H: KeeperHost>(
     hooks::write_session_status(sid, "starting");
     let first = bus::team_start_prompt(&k.name, &lead_prompt, bus::works_unattended(k));
     let launch = team_runs::lead_launch(&agents, sid, &run, &first);
-    host.start(sid, launch, &req.cwd, name)
-        .await
-        .map_err(|e| format!("Failed to spawn session: {e}"))
+    start_or_withdraw(host, sid, launch, &req.cwd, name).await
 }
 
 // ── Listing ──────────────────────────────────────────────────────────

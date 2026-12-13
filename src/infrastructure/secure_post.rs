@@ -39,6 +39,18 @@ pub fn write_private_bytes(path: &std::path::Path, content: &[u8]) -> Result<(),
     f.write_all(content).map_err(|e| e.to_string())
 }
 
+/// `value` as a double-quoted string in a curl config file (`-K`): one
+/// line, so a newline in it cannot start an option of its own.
+pub fn curl_config_string(value: &str) -> String {
+    let escaped = value
+        .replace('\\', "\\\\")
+        .replace('"', "\\\"")
+        .replace('\n', "\\n")
+        .replace('\r', "\\r")
+        .replace('\t', "\\t");
+    format!("\"{escaped}\"")
+}
+
 /// POST the JSON in `body_file` to `url`, with curl options (`user = …`,
 /// `header = …`) read from `config_file`. Returns the response body. `label`
 /// names the service in errors.
@@ -106,5 +118,18 @@ fn finish(mut cmd: Command, label: &str, verb: &str) -> Result<String, String> {
             .take(300)
             .collect();
         Err(format!("{} {} failed: {}", label, verb, detail))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_config_value_cannot_add_an_option() {
+        assert_eq!(curl_config_string("https://x/y"), r#""https://x/y""#);
+        let quoted = curl_config_string("a\"\nheader = \"X: 1\\");
+        assert_eq!(quoted, r#""a\"\nheader = \"X: 1\\""#);
+        assert_eq!(quoted.lines().count(), 1);
     }
 }
