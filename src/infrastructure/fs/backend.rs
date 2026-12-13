@@ -1,14 +1,15 @@
 //! Filesystem implementation of the DataRepository port.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
+use std::sync::Mutex;
 
 use crate::adapters::format;
-use crate::domain::entities::{ScratchNote, Session, Subagent};
+use crate::domain::entities::{AgentKind, ConversationMessage, ScratchNote, Session, Subagent};
 use crate::domain::error::Result;
 use crate::domain::ports::DataRepository;
 use crate::infrastructure::fs::atomic::write_atomic;
+use crate::infrastructure::harness::{self, SessionStore};
 
 /// Allowed text extensions for scratch notes; anything else gets `.md` appended.
 const SCRATCH_TEXT_EXTS: &[&str] = &["md", "markdown", "txt", "text", "org", "rst"];
@@ -177,75 +178,6 @@ fn collect_scratch_tree(root: &Path, dir: &Path, out: &mut Vec<ScratchNote>) {
     }
 }
 
-/// Per-project cached session data with cheap shared ownership.
-struct SessionCache {
-    /// Cached sessions per project directory.
-    projects: HashMap<PathBuf, Arc<Vec<Session>>>,
-    /// Project directories that need re-scanning on next load.
-    dirty_projects: HashSet<PathBuf>,
-    /// Sessions to rebuild inside an otherwise cached project. A project
-    /// holds a hundred transcripts; one of them being written is no reason
-    /// to re-parse the other ninety-nine.
-    dirty_sessions: HashMap<PathBuf, HashSet<String>>,
-    /// Whether the cache has been populated at least once.
-    initialized: bool,
-}
-
-impl SessionCache {
-    fn new() -> Self {
-        Self {
-            projects: HashMap::new(),
-            dirty_projects: HashSet::new(),
-            dirty_sessions: HashMap::new(),
-            initialized: false,
-        }
-    }
-}
-
-/// What a change under `~/.claude/projects` means for the session list.
-#[derive(Debug, PartialEq, Eq)]
-pub enum ProjectChange {
-    /// Nothing the list reads: memory files, tool results, subagent metadata.
-    Ignore,
-    /// One session's row: its transcript, or its subagent transcripts.
-    Session { project: PathBuf, id: String },
-    /// The whole project (its index, or a file clash doesn't know).
-    Project(PathBuf),
-}
-
-/// Classify one changed path (pure). The rows are built from
-/// `<project>/<id>.jsonl`, `<project>/sessions-index.json` and the
-/// `.jsonl` count of `<project>/<id>/subagents/`, so only those count.
-pub fn classify_project_change(projects_dir: &Path, path: &Path) -> ProjectChange {
-    let Ok(rel) = path.strip_prefix(projects_dir) else {
-        return ProjectChange::Ignore;
-    };
-    let parts: Vec<&str> = rel.iter().filter_map(|c| c.to_str()).collect();
-    let project = |p: &str| projects_dir.join(p);
-    let is_jsonl = |f: &str| f.ends_with(".jsonl");
-    match parts.as_slice() {
-        [p] => ProjectChange::Project(project(p)),
-        [p, f] if is_jsonl(f) => ProjectChange::Session {
-            project: project(p),
-            id: f.trim_end_matches(".jsonl").to_string(),
-        },
-        [_, "memory"] => ProjectChange::Ignore,
-        // A session's own directory (`<id>/`, holding subagents and tool
-        // results) appearing changes nothing until a subagent lands in it.
-        [_, f] if !f.contains('.') => ProjectChange::Ignore,
-        [p, _] => ProjectChange::Project(project(p)),
-        [p, id, "subagents"] => ProjectChange::Session {
-            project: project(p),
-            id: id.to_string(),
-        },
-        [p, id, "subagents", f] if is_jsonl(f) => ProjectChange::Session {
-            project: project(p),
-            id: id.to_string(),
-        },
-        _ => ProjectChange::Ignore,
-    }
-}
-
 /// Claude Code's project-dir encoding: every non-alphanumeric byte becomes
 /// `-` (e.g. `/Users/x/alumni_connect` → `-Users-x-alumni-connect`). Used to
 /// locate a session's transcript directory under `~/.claude/projects/`.
@@ -261,8 +193,8 @@ pub struct FsBackend {
     /// Where scratch notes are stored: both binaries set `Config::scratch_dir`
     /// (`with_scratch_dir`), the GUI Settings panel changes it at runtime
     /// (`set_scratch_dir`); `<base_dir>/clash/scratch` serves tests only. Interior
-    /// mutability mirrors `session_cache`, so the `&self` port methods and the
-    /// shared GUI state can both see updates without rebuilding the backend.
+    /// mutability lets the `&self` port methods and the shared GUI state
+    /// both see updates without rebuilding the backend.
     scratch_dir: Mutex<PathBuf>,
     /// Where workflow items are stored. A dedicated root, deliberately
     /// independent of `scratch_dir` (scratches are free-form notes; workflows
@@ -270,143 +202,86 @@ pub struct FsBackend {
     /// `Config::workflows_dir` (`with_workflows_dir`, `set_workflows_dir`). Same interior-mutability
     /// rationale as `scratch_dir`.
     workflows_dir: Mutex<PathBuf>,
-    /// Per-project session cache to avoid re-parsing unchanged projects.
-    /// OMP buckets are cached in the same map, keyed by their own path.
-    session_cache: Mutex<SessionCache>,
-    /// OMP agent dir (`~/.omp/agent`) whose `sessions/` is listed alongside
-    /// Claude's projects. `None` lists Claude sessions only.
-    omp_dir: Option<PathBuf>,
-    /// Hermes home whose `state.db` is listed alongside, when set.
-    hermes_home: Option<PathBuf>,
+    /// One store per agent CLI whose sessions are listed, in
+    /// `harness::ALL` order.
+    stores: Vec<Box<dyn SessionStore>>,
 }
 
 impl FsBackend {
+    /// A backend over `base_dir`, the default agent's home, listing its
+    /// sessions only until [`with_homes`](Self::with_homes) names the others.
     pub fn new(base_dir: PathBuf) -> Self {
         let scratch_dir = base_dir.join("clash").join("scratch");
         let workflows_dir = base_dir.join("clash").join("workflows");
+        let stores = vec![harness::of(AgentKind::default()).store(&base_dir)];
         Self {
             base_dir,
             scratch_dir: Mutex::new(scratch_dir),
             workflows_dir: Mutex::new(workflows_dir),
-            session_cache: Mutex::new(SessionCache::new()),
-            omp_dir: None,
-            hermes_home: None,
+            stores,
         }
     }
 
-    /// Builder: also list OMP sessions from `dir` (its `sessions/` subtree).
-    pub fn with_omp_dir(mut self, dir: Option<PathBuf>) -> Self {
-        self.omp_dir = dir;
+    /// Builder: list the sessions of every agent CLI under its own home.
+    pub fn with_homes(mut self, homes: impl IntoIterator<Item = (AgentKind, PathBuf)>) -> Self {
+        self.stores = homes
+            .into_iter()
+            .map(|(kind, home)| harness::of(kind).store(&home))
+            .collect();
         self
     }
 
-    /// Builder: also list Hermes sessions from the store under `home`.
-    pub fn with_hermes_home(mut self, home: Option<PathBuf>) -> Self {
-        self.hermes_home = home;
-        self
+    /// The store that holds session `id` (listed under `project`).
+    fn owner(&self, project: &str, id: &str) -> Option<&dyn SessionStore> {
+        self.stores
+            .iter()
+            .map(AsRef::as_ref)
+            .find(|s| s.holds(project, id))
     }
 
-    /// The Hermes conversation of `session_id` (a clash id or any Hermes id).
-    fn hermes_conversation(
-        &self,
-        session_id: &str,
-    ) -> Option<crate::infrastructure::hermes::Conversation> {
-        let home = self.hermes_home.as_deref()?;
-        let convs = crate::infrastructure::hermes::load_conversations(home);
-        crate::infrastructure::hermes::find(&convs, session_id).cloned()
+    /// The directories sessions are written under, for the watchers.
+    pub fn session_roots(&self) -> Vec<PathBuf> {
+        self.stores.iter().filter_map(|s| s.root()).collect()
     }
 
-    /// The model a Hermes conversation runs on now, and its provider
-    /// ([`crate::infrastructure::hermes::session_model`] of its live row).
-    pub fn hermes_model(&self, session_id: &str) -> Option<(String, String)> {
-        let home = self.hermes_home.as_deref()?;
-        let c = self.hermes_conversation(session_id)?;
-        crate::infrastructure::hermes::session_model(home, &c.tip)
+    /// What a write at `path` is to the session list: `None` when it is
+    /// under no store's directory, else whether it can change a row.
+    pub fn session_change(&self, path: &Path) -> Option<bool> {
+        let store = self
+            .stores
+            .iter()
+            .find(|s| s.root().is_some_and(|r| path.starts_with(r)))?;
+        Some(store.changes(path))
     }
 
-    /// One Hermes conversation as a session row. Status is the most idle
-    /// thing a store can say (`Waiting`); liveness is the pipeline's call.
-    fn build_hermes_session(
-        home: &Path,
-        c: &crate::infrastructure::hermes::Conversation,
-    ) -> Session {
-        let first_prompt = crate::infrastructure::hermes::first_prompt(home, &c.root);
-        let summary = match c.title.as_deref() {
-            Some(t) => t.to_string(),
-            None => first_prompt
-                .lines()
-                .find(|l| !l.trim().is_empty())
-                .unwrap_or("")
-                .chars()
-                .take(80)
-                .collect(),
-        };
-        let last_modified = chrono::DateTime::from_timestamp(c.last_activity as i64, 0)
-            .map(|t| {
-                t.with_timezone(&chrono::Local)
-                    .format("%Y-%m-%d %H:%M")
-                    .to_string()
-            })
-            .unwrap_or_default();
-        let (worktree, worktree_project) = match Self::detect_worktree(&c.cwd) {
-            Some(info) => (Some(info.name), info.parent_project),
-            None => (None, None),
-        };
-        Session {
-            id: c.row_id.clone(),
-            agent: crate::domain::entities::AgentKind::Hermes,
-            project: encode_project_dir(&c.cwd),
-            project_path: c.cwd.clone(),
-            last_modified,
-            summary,
-            first_prompt,
-            git_branch: Self::detect_git_branch(&c.cwd),
-            is_running: true,
-            status: crate::domain::entities::SessionStatus::Waiting,
-            worktree,
-            worktree_project,
-            ..Session::default()
-        }
-    }
-
-    /// `<omp_dir>/sessions`, when OMP sessions are listed.
-    pub fn omp_sessions_dir(&self) -> Option<PathBuf> {
-        self.omp_dir
-            .as_deref()
-            .map(crate::infrastructure::omp::sessions_root)
-    }
-
-    /// The OMP transcript of `session_id`, if it is an OMP session.
-    fn omp_session_file(&self, session_id: &str) -> Option<PathBuf> {
-        crate::infrastructure::omp::find_session_file(self.omp_dir.as_deref()?, session_id)
-    }
-
-    /// The transcript file of a session (OMP's, else Claude Code's under
-    /// `project`), when it has one. Hermes keeps none.
+    /// The transcript file of a session, when it has one.
     pub fn transcript_file(&self, project: &str, session_id: &str) -> Option<PathBuf> {
-        if let Some(file) = self.omp_session_file(session_id) {
-            return Some(file);
-        }
-        let path = self
-            .base_dir
-            .join("projects")
-            .join(project)
-            .join(format!("{session_id}.jsonl"));
-        path.is_file().then_some(path)
+        self.owner(project, session_id)?
+            .transcript(project, session_id)
     }
 
     /// A subagent's transcript, and its `.meta.json` beside it.
-    pub fn subagent_file(&self, project: &str, session_id: &str, agent_id: &str) -> PathBuf {
-        match self.omp_session_file(session_id) {
-            Some(file) => file.with_extension("").join(format!("{agent_id}.jsonl")),
-            None => self
-                .base_dir
-                .join("projects")
-                .join(project)
-                .join(session_id)
-                .join("subagents")
-                .join(format!("{agent_id}.jsonl")),
-        }
+    pub fn subagent_file(
+        &self,
+        project: &str,
+        session_id: &str,
+        agent_id: &str,
+    ) -> Option<PathBuf> {
+        self.owner(project, session_id)?
+            .subagent_file(project, session_id, agent_id)
+    }
+
+    /// The model a session runs on now, where only its store says
+    /// (`SessionStore::live_model`): its chip value and its name.
+    pub fn live_model(&self, session_id: &str) -> Option<(String, String)> {
+        self.stores.iter().find_map(|s| s.live_model(session_id))
+    }
+
+    /// The agent and working directory of a session no registry entry names.
+    pub fn find_session(&self, session_id: &str) -> Option<(AgentKind, String)> {
+        self.stores
+            .iter()
+            .find_map(|s| Some((s.kind(), s.cwd_of(session_id)?)))
     }
 
     /// Builder: override the scratch directory from config. `None` keeps the
@@ -457,246 +332,37 @@ impl FsBackend {
         self.base_dir.join("projects")
     }
 
-    /// Mark what the changed paths affect for re-loading next time: one
-    /// session where a transcript changed, a whole project only for its
-    /// index (`classify_project_change`). Paths outside the projects tree
-    /// and the OMP sessions root are ignored.
+    /// Mark what the changed paths affect for re-loading next time; each
+    /// store reads only the paths under its own root.
     pub fn invalidate_session_cache(&self, changed_paths: &[PathBuf]) {
-        let projects_dir = self.projects_dir();
-        let omp_root = self.omp_sessions_dir();
-        if let Ok(mut cache) = self.session_cache.lock() {
-            for path in changed_paths {
-                // OMP: the bucket is the first component under the sessions root.
-                if let Some(root) = omp_root.as_deref() {
-                    if let Ok(rel) = path.strip_prefix(root) {
-                        if let Some(bucket) = rel.components().next() {
-                            cache.dirty_projects.insert(root.join(bucket));
-                        }
-                        continue;
-                    }
-                }
-                match classify_project_change(&projects_dir, path) {
-                    ProjectChange::Ignore => {}
-                    ProjectChange::Session { project, id } => {
-                        cache.dirty_sessions.entry(project).or_default().insert(id);
-                    }
-                    ProjectChange::Project(project) => {
-                        cache.dirty_projects.insert(project);
-                    }
-                }
+        for store in &self.stores {
+            let Some(root) = store.root() else { continue };
+            let mine: Vec<PathBuf> = changed_paths
+                .iter()
+                .filter(|p| p.starts_with(&root) && store.changes(p))
+                .cloned()
+                .collect();
+            if !mine.is_empty() {
+                store.invalidate(&mine);
             }
         }
     }
 
-    /// Force a full re-scan of all project directories on next load.
+    /// Force a full re-scan of every store on next load.
     pub fn invalidate_session_cache_all(&self) {
-        if let Ok(mut cache) = self.session_cache.lock() {
-            cache.initialized = false;
-            cache.projects.clear();
-            cache.dirty_projects.clear();
-            cache.dirty_sessions.clear();
+        for store in &self.stores {
+            store.invalidate_all();
         }
     }
 
-    /// Get the mtime of a session's JSONL file (for freshness comparison).
+    /// Get the mtime of a session's transcript (for freshness comparison).
     pub fn session_jsonl_mtime(
         &self,
         project: &str,
         session_id: &str,
     ) -> Option<std::time::SystemTime> {
-        if let Some(p) = self.omp_session_file(session_id) {
-            return p.metadata().ok().and_then(|m| m.modified().ok());
-        }
-        let path = self
-            .base_dir
-            .join("projects")
-            .join(project)
-            .join(format!("{}.jsonl", session_id));
-        path.metadata().ok().and_then(|m| m.modified().ok())
-    }
-
-    /// Build a Session from an OMP transcript (`<bucket>/<ts>_<id>.jsonl`).
-    fn build_omp_session(path: &Path, session_id: &str, bucket: &str) -> Session {
-        use crate::infrastructure::omp;
-        let head = omp::read_head(path, 50);
-        let meta = omp::parse_meta(head.iter().map(String::as_str));
-        let tail = omp::read_tail(path, 16384);
-        let status = omp::detect_status(tail.iter().map(String::as_str));
-        let limit = crate::application::usage_limit::latest(tail.iter().map(String::as_str));
-        let last_modified = path
-            .metadata()
-            .ok()
-            .and_then(|m| m.modified().ok())
-            .map(|mtime| {
-                let dt: chrono::DateTime<chrono::Local> = mtime.into();
-                dt.format("%Y-%m-%d %H:%M").to_string()
-            })
-            .unwrap_or_default();
-        let subagent_count = omp::subagent_files(path).len();
-        let (worktree, worktree_project) = match Self::detect_worktree(&meta.cwd) {
-            Some(info) => (Some(info.name), info.parent_project),
-            None => (None, None),
-        };
-        Session {
-            id: session_id.to_string(),
-            agent: crate::domain::entities::AgentKind::Omp,
-            project: bucket.to_string(),
-            project_path: meta.cwd.clone(),
-            last_modified,
-            summary: omp::display_summary(&meta),
-            first_prompt: meta.first_prompt.clone(),
-            has_subagents: subagent_count > 0,
-            subagent_count,
-            git_branch: Self::detect_git_branch(&meta.cwd),
-            is_running: true,
-            status,
-            worktree,
-            worktree_project,
-            limit,
-            ..Session::default()
-        }
-    }
-
-    /// Sessions of one OMP bucket directory.
-    fn scan_omp_bucket(bucket_path: &Path) -> Vec<Session> {
-        let Some(bucket) = bucket_path.file_name().and_then(|n| n.to_str()) else {
-            return Vec::new();
-        };
-        let Ok(entries) = std::fs::read_dir(bucket_path) else {
-            return Vec::new();
-        };
-        let mut out = Vec::new();
-        for e in entries.flatten() {
-            let path = e.path();
-            let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
-                continue;
-            };
-            if let Some(id) = crate::infrastructure::omp::session_id_from_file_name(name) {
-                out.push(Self::build_omp_session(&path, id, bucket));
-            }
-        }
-        out
-    }
-
-    /// Build a Session from metadata + filesystem checks.
-    #[allow(clippy::too_many_arguments)]
-    fn build_session(
-        jsonl_path: &Path,
-        session_id: &str,
-        project_dir_name: &str,
-        project_path_str: &str,
-        summary: &str,
-        first_prompt: &str,
-        git_branch: &str,
-        fallback_modified: &str,
-        project_dir: &Path,
-        _now: std::time::SystemTime,
-    ) -> Session {
-        // Detect status from JSONL tail content
-        let file_meta = jsonl_path.metadata().ok();
-        let file_mtime = file_meta.as_ref().and_then(|m| m.modified().ok());
-
-        let tail = Self::read_tail(jsonl_path);
-        let status = tail.as_deref().map_or(
-            crate::domain::entities::SessionStatus::Stashed,
-            Self::status_from_tail,
-        );
-        let limit = tail
-            .as_deref()
-            .and_then(|t| crate::application::usage_limit::latest(t.lines()));
-        let is_running = !matches!(status, crate::domain::entities::SessionStatus::Stashed);
-
-        // Format last_modified from actual file mtime for accuracy
-        let last_modified = file_mtime
-            .map(|mtime| {
-                let dt: chrono::DateTime<chrono::Local> = mtime.into();
-                dt.format("%Y-%m-%d %H:%M").to_string()
-            })
-            .unwrap_or_else(|| fallback_modified.to_string());
-
-        // Check for subagents
-        let subagents_dir = project_dir.join(session_id).join("subagents");
-        let has_subagents = subagents_dir.is_dir();
-        let subagent_count = if has_subagents {
-            std::fs::read_dir(&subagents_dir)
-                .map(|entries| {
-                    entries
-                        .filter_map(|e| e.ok())
-                        .filter(|e| {
-                            e.path()
-                                .file_name()
-                                .and_then(|n| n.to_str())
-                                .map(|n| n.ends_with(".jsonl"))
-                                .unwrap_or(false)
-                        })
-                        .count()
-                })
-                .unwrap_or(0)
-        } else {
-            0
-        };
-
-        // Use summary if available, fall back to first_prompt truncated
-        let display_summary = if !summary.is_empty() {
-            summary.to_string()
-        } else if !first_prompt.is_empty() {
-            let clean: String = first_prompt
-                .split_whitespace()
-                .collect::<Vec<_>>()
-                .join(" ");
-            format::truncate(&clean, 60, "...")
-        } else {
-            String::new()
-        };
-
-        // Resolve git branch: use provided value, or detect from project path
-        let resolved_branch = if !git_branch.is_empty() {
-            git_branch.to_string()
-        } else {
-            Self::detect_git_branch(project_path_str)
-        };
-
-        // Detect if running inside a git worktree
-        let wt_info = Self::detect_worktree(project_path_str);
-        let (worktree, worktree_project) = match wt_info {
-            Some(info) => (Some(info.name), info.parent_project),
-            None => (None, None),
-        };
-
-        Session {
-            registered: false,
-            id: session_id.to_string(),
-            agent: crate::domain::entities::AgentKind::Claude,
-            project: project_dir_name.to_string(),
-            project_path: project_path_str.to_string(),
-            last_modified,
-            summary: display_summary,
-            first_prompt: first_prompt.to_string(),
-            has_subagents,
-            subagent_count,
-            git_branch: resolved_branch,
-            is_running,
-            status,
-            worktree,
-            worktree_project,
-            name: None,
-            cwd: None,
-            source_branch: None,
-            preset_name: None,
-            workflow_item: None,
-            keeper: None,
-            started_by: None,
-            team: None,
-            teammates: 0,
-            team_resumes: false,
-            background: Default::default(),
-            repo_config: None,
-            source: crate::domain::entities::SessionSource::default(),
-            wild_pid: None,
-            spawned_at: 0,
-            at_prompt: false,
-            limit,
-        }
+        let file = self.transcript_file(project, session_id)?;
+        file.metadata().ok().and_then(|m| m.modified().ok())
     }
 
     /// Detect the current git branch from a project path by reading .git/HEAD.
@@ -744,95 +410,6 @@ impl FsBackend {
     pub fn detect_worktree(project_path: &str) -> Option<format::WorktreeInfo> {
         format::detect_worktree(project_path)
     }
-
-    /// Extract metadata (cwd, gitBranch, summary) from JSONL file in a single pass.
-    /// Reads only the first ~50 lines to stay fast.
-    fn extract_session_metadata(path: &Path) -> SessionMetadata {
-        use std::io::BufRead;
-
-        let mut meta = SessionMetadata::default();
-
-        let file = match std::fs::File::open(path) {
-            Ok(f) => f,
-            Err(_) => return meta,
-        };
-
-        let reader = std::io::BufReader::new(file);
-        for (i, line) in reader.lines().enumerate() {
-            if i > 50 {
-                break; // metadata is always near the top
-            }
-            let line = match line {
-                Ok(l) => l,
-                Err(_) => break,
-            };
-            if line.trim().is_empty() {
-                continue;
-            }
-            let parsed: serde_json::Value = match serde_json::from_str(&line) {
-                Ok(v) => v,
-                Err(_) => continue,
-            };
-
-            // Extract cwd and gitBranch from any entry that has them
-            if meta.cwd.is_empty() {
-                if let Some(cwd) = parsed.get("cwd").and_then(|v| v.as_str()) {
-                    if !cwd.is_empty() {
-                        meta.cwd = cwd.to_string();
-                    }
-                }
-            }
-            if meta.git_branch.is_empty() {
-                if let Some(branch) = parsed.get("gitBranch").and_then(|v| v.as_str()) {
-                    if !branch.is_empty() {
-                        meta.git_branch = branch.to_string();
-                    }
-                }
-            }
-
-            // Extract first user message as summary
-            if meta.summary.is_empty()
-                && parsed.get("type").and_then(|t| t.as_str()) == Some("user")
-            {
-                if let Some(msg) = parsed.get("message") {
-                    if let Some(content) = msg.get("content") {
-                        let text = if let Some(s) = content.as_str() {
-                            s.to_string()
-                        } else if let Some(arr) = content.as_array() {
-                            arr.iter()
-                                .filter_map(|item| item.get("text").and_then(|t| t.as_str()))
-                                .next()
-                                .unwrap_or("")
-                                .to_string()
-                        } else {
-                            String::new()
-                        };
-
-                        if !text.is_empty() {
-                            let clean: String =
-                                text.split_whitespace().collect::<Vec<_>>().join(" ");
-                            meta.summary = format::truncate(&clean, 60, "...");
-                        }
-                    }
-                }
-            }
-
-            // Early exit if we have everything
-            if !meta.cwd.is_empty() && !meta.git_branch.is_empty() && !meta.summary.is_empty() {
-                break;
-            }
-        }
-
-        meta
-    }
-}
-
-/// Metadata extracted from JSONL file header entries.
-#[derive(Default)]
-struct SessionMetadata {
-    cwd: String,
-    git_branch: String,
-    summary: String,
 }
 
 impl DataRepository for FsBackend {
@@ -973,430 +550,38 @@ impl DataRepository for FsBackend {
         Ok(())
     }
 
+    /// Every store's rows; a session two stores list is the first one's.
     fn load_sessions(&self) -> Result<Vec<Session>> {
-        let projects_dir = self.base_dir.join("projects");
-        let omp_root = self.omp_sessions_dir().filter(|d| d.is_dir());
-        // Read afresh every cycle: one indexed query, and the store is
-        // written by Hermes's gateway, which the watcher does not follow.
-        let hermes: Vec<Session> = match self.hermes_home.as_deref() {
-            Some(home) => crate::infrastructure::hermes::load_conversations(home)
-                .iter()
-                .map(|c| Self::build_hermes_session(home, c))
-                .collect(),
-            None => Vec::new(),
-        };
-        if !projects_dir.exists() && omp_root.is_none() {
-            return Ok(hermes);
-        }
-
-        // Determine which projects need re-scanning vs can use cached data
-        let (needs_full_scan, dirty_projects, dirty_sessions, cached_projects) = {
-            let mut cache = self.session_cache.lock().unwrap_or_else(|e| e.into_inner());
-            if !cache.initialized {
-                (true, HashSet::new(), HashMap::new(), HashMap::new())
-            } else {
-                (
-                    false,
-                    cache.dirty_projects.clone(),
-                    std::mem::take(&mut cache.dirty_sessions),
-                    cache.projects.clone(),
-                )
-            }
-        };
-
+        let mut seen = HashSet::new();
         let mut sessions = Vec::new();
-        let mut global_seen_ids = std::collections::HashSet::new();
-        let now = std::time::SystemTime::now();
-        let mut new_cache_entries: HashMap<PathBuf, Arc<Vec<Session>>> = HashMap::new();
-
-        let project_entries: Vec<PathBuf> = if projects_dir.exists() {
-            std::fs::read_dir(&projects_dir)?
-                .map(|e| e.map(|e| e.path()))
-                .collect::<std::io::Result<_>>()?
-        } else {
-            Vec::new()
-        };
-        for project_path in project_entries {
-            if !project_path.is_dir() {
-                continue;
-            }
-
-            // Check if we can use cached data for this project
-            let project_dirty = needs_full_scan || dirty_projects.contains(&project_path);
-            let rebuild = dirty_sessions.get(&project_path);
-            if !project_dirty && rebuild.is_none() {
-                if let Some(cached) = cached_projects.get(&project_path) {
-                    for s in cached.iter() {
-                        if global_seen_ids.insert(s.id.clone()) {
-                            sessions.push(s.clone());
-                        }
-                    }
-                    new_cache_entries.insert(project_path, Arc::clone(cached));
-                    continue;
+        for store in &self.stores {
+            for s in store.sessions() {
+                if seen.insert(s.id.clone()) {
+                    sessions.push(s);
                 }
-            }
-
-            // Cache miss or dirty — scan this project. When only some of its
-            // sessions changed, every other row is taken from the cache as is.
-            let reuse: HashMap<&str, &Session> = match (project_dirty, rebuild) {
-                (false, Some(ids)) => cached_projects
-                    .get(&project_path)
-                    .map(|c| {
-                        c.iter()
-                            .filter(|s| !ids.contains(&s.id))
-                            .map(|s| (s.id.as_str(), s))
-                            .collect()
-                    })
-                    .unwrap_or_default(),
-                _ => HashMap::new(),
-            };
-            let mut project_sessions = Vec::new();
-
-            let project_dir_name = match project_path.file_name().and_then(|n| n.to_str()) {
-                Some(n) => n.to_string(),
-                None => continue,
-            };
-
-            let decoded_project_path = format!(
-                "/{}",
-                project_dir_name.trim_start_matches('-').replace('-', "/")
-            );
-
-            // Track which session IDs we've already found from the index
-            let mut indexed_ids = std::collections::HashSet::new();
-
-            // Try sessions-index.json first (has pre-computed summaries)
-            let index_path = project_path.join("sessions-index.json");
-            if index_path.exists() {
-                if let Ok(index_content) = std::fs::read_to_string(&index_path) {
-                    if let Ok(index) = serde_json::from_str::<serde_json::Value>(&index_content) {
-                        if let Some(entries) = index.get("entries").and_then(|e| e.as_array()) {
-                            for entry in entries {
-                                let session_id = entry
-                                    .get("sessionId")
-                                    .and_then(|v| v.as_str())
-                                    .unwrap_or("")
-                                    .to_string();
-                                if session_id.is_empty() {
-                                    continue;
-                                }
-
-                                // Skip if we've already seen this session from another project
-                                if !global_seen_ids.insert(session_id.clone()) {
-                                    continue;
-                                }
-
-                                indexed_ids.insert(session_id.clone());
-
-                                if let Some(kept) = reuse.get(session_id.as_str()) {
-                                    project_sessions.push((*kept).clone());
-                                    continue;
-                                }
-
-                                let summary = entry
-                                    .get("summary")
-                                    .and_then(|v| v.as_str())
-                                    .unwrap_or("")
-                                    .to_string();
-                                let first_prompt = entry
-                                    .get("firstPrompt")
-                                    .and_then(|v| v.as_str())
-                                    .unwrap_or("")
-                                    .to_string();
-                                let index_project_path = entry
-                                    .get("projectPath")
-                                    .and_then(|v| v.as_str())
-                                    .unwrap_or("")
-                                    .to_string();
-                                let jsonl_path = project_path.join(format!("{}.jsonl", session_id));
-                                let index_git_branch = entry
-                                    .get("gitBranch")
-                                    .and_then(|v| v.as_str())
-                                    .unwrap_or("")
-                                    .to_string();
-                                let modified = entry
-                                    .get("modified")
-                                    .and_then(|v| v.as_str())
-                                    .unwrap_or("")
-                                    .to_string();
-
-                                // Read JSONL metadata for accurate cwd/gitBranch
-                                let jsonl_meta = Self::extract_session_metadata(&jsonl_path);
-
-                                // Priority: JSONL cwd > index projectPath > lossy decode
-                                let resolved_path = if !jsonl_meta.cwd.is_empty() {
-                                    jsonl_meta.cwd
-                                } else if !index_project_path.is_empty() {
-                                    index_project_path
-                                } else {
-                                    decoded_project_path.clone()
-                                };
-
-                                // Priority: JSONL gitBranch > index gitBranch
-                                let resolved_branch = if !jsonl_meta.git_branch.is_empty() {
-                                    jsonl_meta.git_branch
-                                } else {
-                                    index_git_branch
-                                };
-
-                                let session = Self::build_session(
-                                    &jsonl_path,
-                                    &session_id,
-                                    &project_dir_name,
-                                    &resolved_path,
-                                    &summary,
-                                    &first_prompt,
-                                    &resolved_branch,
-                                    &modified,
-                                    &project_path,
-                                    now,
-                                );
-                                project_sessions.push(session);
-                            }
-                        }
-                    }
-                }
-            }
-
-            // Scan for .jsonl files not covered by the index
-            if let Ok(dir_entries) = std::fs::read_dir(&project_path) {
-                for entry in dir_entries {
-                    let entry = match entry {
-                        Ok(e) => e,
-                        Err(_) => continue,
-                    };
-                    let path = entry.path();
-                    let fname = match path.file_name().and_then(|n| n.to_str()) {
-                        Some(n) if n.ends_with(".jsonl") => n.to_string(),
-                        _ => continue,
-                    };
-
-                    let session_id = fname.trim_end_matches(".jsonl").to_string();
-                    if indexed_ids.contains(&session_id) {
-                        continue;
-                    }
-                    // Skip if we've already seen this session from another project
-                    if !global_seen_ids.insert(session_id.clone()) {
-                        continue;
-                    }
-                    if let Some(kept) = reuse.get(session_id.as_str()) {
-                        project_sessions.push((*kept).clone());
-                        continue;
-                    }
-
-                    // Extract metadata from JSONL (cwd, gitBranch, summary)
-                    let meta = Self::extract_session_metadata(&path);
-                    let resolved_path = if !meta.cwd.is_empty() {
-                        meta.cwd
-                    } else {
-                        decoded_project_path.clone()
-                    };
-
-                    let session = Self::build_session(
-                        &path,
-                        &session_id,
-                        &project_dir_name,
-                        &resolved_path,
-                        &meta.summary,
-                        "",
-                        &meta.git_branch,
-                        "",
-                        &project_path,
-                        now,
-                    );
-                    project_sessions.push(session);
-                }
-            }
-
-            // Move project sessions to the main list and cache them.
-            // Pushed unconditionally: both discovery loops above already
-            // deduped through `global_seen_ids`, so re-checking the set here
-            // reports every scanned session as a duplicate and silently drops
-            // the whole project from this cycle's list.
-            let project_sessions = Arc::new(project_sessions);
-            sessions.extend(project_sessions.iter().cloned());
-            new_cache_entries.insert(project_path, project_sessions);
-        }
-
-        // OMP buckets, through the same cache.
-        if let Some(root) = omp_root.as_deref() {
-            for bucket in std::fs::read_dir(root)?.flatten() {
-                let bucket_path = bucket.path();
-                if !bucket_path.is_dir() {
-                    continue;
-                }
-                let bucket_sessions = match cached_projects.get(&bucket_path) {
-                    Some(c) if !needs_full_scan && !dirty_projects.contains(&bucket_path) => {
-                        Arc::clone(c)
-                    }
-                    _ => Arc::new(Self::scan_omp_bucket(&bucket_path)),
-                };
-                for s in bucket_sessions.iter() {
-                    if global_seen_ids.insert(s.id.clone()) {
-                        sessions.push(s.clone());
-                    }
-                }
-                new_cache_entries.insert(bucket_path, bucket_sessions);
             }
         }
-
-        // Update the session cache
-        {
-            let mut cache = self.session_cache.lock().unwrap_or_else(|e| e.into_inner());
-            cache.projects = new_cache_entries;
-            cache.dirty_projects.clear();
-            cache.initialized = true;
-        }
-
-        for s in hermes {
-            if global_seen_ids.insert(s.id.clone()) {
-                sessions.push(s);
-            }
-        }
-
         // No sorting here — session_list::build_session_list() sorts after
         // all status overlays are applied.
         Ok(sessions)
     }
 
     fn load_subagents(&self, project: &str, session_id: &str) -> Result<Vec<Subagent>> {
-        if let Some(file) = self.omp_session_file(session_id) {
-            return Ok(Self::load_omp_subagents(&file, project, session_id));
-        }
-        let subagents_dir = self
-            .base_dir
-            .join("projects")
-            .join(project)
-            .join(session_id)
-            .join("subagents");
-
-        if !subagents_dir.exists() {
-            return Ok(Vec::new());
-        }
-
-        let mut subagents = Vec::new();
-        let entries = std::fs::read_dir(&subagents_dir)?;
-
-        for entry in entries {
-            let entry = entry?;
-            let path = entry.path();
-
-            // Only process .jsonl files (skip .meta.json)
-            let fname = match path.file_name().and_then(|n| n.to_str()) {
-                Some(n) if n.ends_with(".jsonl") => n.to_string(),
-                _ => continue,
-            };
-
-            let agent_id = fname.trim_end_matches(".jsonl").to_string();
-
-            // Read agent type from .meta.json if it exists
-            let meta_path = subagents_dir.join(format!("{}.meta.json", agent_id));
-            let agent_type = if meta_path.exists() {
-                std::fs::read_to_string(&meta_path)
-                    .ok()
-                    .and_then(|s| serde_json::from_str::<serde_json::Value>(&s).ok())
-                    .and_then(|v| {
-                        v.get("agentType")
-                            .and_then(|t| t.as_str())
-                            .map(String::from)
-                    })
-                    .unwrap_or_default()
-            } else {
-                String::new()
-            };
-
-            let file_meta = path.metadata().ok();
-            let file_mtime = file_meta.as_ref().and_then(|m| m.modified().ok());
-
-            let last_modified = file_mtime
-                .map(|mtime| {
-                    let dt: chrono::DateTime<chrono::Local> = mtime.into();
-                    dt.format("%Y-%m-%d %H:%M").to_string()
-                })
-                .unwrap_or_else(|| "unknown".to_string());
-
-            let mut status = Self::detect_session_status(&path);
-            // Subagents don't wait for user input — a Waiting or Stashed
-            // subagent has finished its work.
-            if matches!(
-                status,
-                crate::domain::entities::SessionStatus::Waiting
-                    | crate::domain::entities::SessionStatus::Stashed
-            ) {
-                status = crate::domain::entities::SessionStatus::Done;
-            }
-            let is_running = !matches!(
-                status,
-                crate::domain::entities::SessionStatus::Done
-                    | crate::domain::entities::SessionStatus::Stashed
-            );
-
-            // Decode project name to path
-            let decoded_path = format!("/{}", project.trim_start_matches('-').replace('-', "/"));
-
-            // Extract metadata from JSONL in a single pass (summary + cwd)
-            let sub_meta = Self::extract_session_metadata(&path);
-            let summary = sub_meta.summary;
-            let sub_cwd = if !sub_meta.cwd.is_empty() {
-                sub_meta.cwd
-            } else {
-                decoded_path.clone()
-            };
-            let wt_info = Self::detect_worktree(&sub_cwd);
-            let (worktree, worktree_project) = match wt_info {
-                Some(info) => (Some(info.name), info.parent_project),
-                None => (None, None),
-            };
-
-            subagents.push(Subagent {
-                id: agent_id,
-                agent_type,
-                parent_session_id: session_id.to_string(),
-                project: project.to_string(),
-                last_modified,
-                summary,
-                file_path: sub_cwd,
-                is_running,
-                status,
-                worktree,
-                worktree_project,
-            });
-        }
-
-        subagents.sort_by(|a, b| b.last_modified.cmp(&a.last_modified).then(a.id.cmp(&b.id)));
-        Ok(subagents)
+        Ok(self
+            .owner(project, session_id)
+            .map(|s| s.subagents(project, session_id))
+            .unwrap_or_default())
     }
 
     fn load_conversation(
         &self,
         project: &str,
         session_id: &str,
-    ) -> Result<Vec<crate::domain::entities::ConversationMessage>> {
-        if let Some(file) = self.omp_session_file(session_id) {
-            return Ok(Self::parse_omp_conversation(&file));
-        }
-        let path = self
-            .base_dir
-            .join("projects")
-            .join(project)
-            .join(format!("{}.jsonl", session_id));
-        if !path.exists() {
-            if let (Some(home), Some(c)) = (
-                self.hermes_home.as_deref(),
-                self.hermes_conversation(session_id),
-            ) {
-                return Ok(crate::infrastructure::hermes::load_messages(home, &c.chain)
-                    .into_iter()
-                    .map(
-                        |(role, text, _)| crate::domain::entities::ConversationMessage {
-                            role,
-                            text,
-                        },
-                    )
-                    .collect());
-            }
-        }
-        Self::parse_conversation(&path)
+    ) -> Result<Vec<ConversationMessage>> {
+        Ok(self
+            .owner(project, session_id)
+            .map(|s| s.conversation(project, session_id))
+            .unwrap_or_default())
     }
 
     fn load_subagent_conversation(
@@ -1404,272 +589,11 @@ impl DataRepository for FsBackend {
         project: &str,
         session_id: &str,
         agent_id: &str,
-    ) -> Result<Vec<crate::domain::entities::ConversationMessage>> {
-        let path = self.subagent_file(project, session_id, agent_id);
-        if self.omp_session_file(session_id).is_some() {
-            return Ok(Self::parse_omp_conversation(&path));
-        }
-        Self::parse_conversation(&path)
-    }
-}
-
-impl FsBackend {
-    fn parse_omp_conversation(path: &Path) -> Vec<crate::domain::entities::ConversationMessage> {
-        let content = std::fs::read_to_string(path).unwrap_or_default();
-        crate::infrastructure::omp::parse_conversation(content.lines())
-    }
-
-    /// OMP subagents: task-tool children written beside the parent transcript.
-    fn load_omp_subagents(session_file: &Path, project: &str, session_id: &str) -> Vec<Subagent> {
-        use crate::domain::entities::SessionStatus;
-        use crate::infrastructure::omp;
-        let mut out: Vec<Subagent> = omp::subagent_files(session_file)
-            .into_iter()
-            .map(|(agent_id, path)| {
-                let head = omp::read_head(&path, 50);
-                let meta = omp::parse_meta(head.iter().map(String::as_str));
-                let tail = omp::read_tail(&path, 16384);
-                let status = match omp::detect_status(tail.iter().map(String::as_str)) {
-                    // Subagents don't wait for input: a settled one is done.
-                    SessionStatus::Waiting | SessionStatus::Stashed => SessionStatus::Done,
-                    s => s,
-                };
-                let last_modified = path
-                    .metadata()
-                    .ok()
-                    .and_then(|m| m.modified().ok())
-                    .map(|mtime| {
-                        let dt: chrono::DateTime<chrono::Local> = mtime.into();
-                        dt.format("%Y-%m-%d %H:%M").to_string()
-                    })
-                    .unwrap_or_default();
-                let (worktree, worktree_project) = match Self::detect_worktree(&meta.cwd) {
-                    Some(info) => (Some(info.name), info.parent_project),
-                    None => (None, None),
-                };
-                Subagent {
-                    id: agent_id,
-                    agent_type: String::new(),
-                    parent_session_id: session_id.to_string(),
-                    project: project.to_string(),
-                    last_modified,
-                    summary: omp::display_summary(&meta),
-                    file_path: meta.cwd,
-                    is_running: !matches!(status, SessionStatus::Done),
-                    status,
-                    worktree,
-                    worktree_project,
-                }
-            })
-            .collect();
-        out.sort_by(|a, b| b.last_modified.cmp(&a.last_modified).then(a.id.cmp(&b.id)));
-        out
-    }
-
-    /// Detect session status by reading the tail of the JSONL file.
-    ///
-    /// This is the **baseline** — hooks and daemon overlay on top.
-    ///
-    /// Key principle: **Idle means the session process is not running.**
-    /// A session at the REPL prompt is Waiting, not Idle.
-    /// We only mark Idle when we're confident the process has exited.
-    ///
-    /// - **Waiting**: turn completed, session is likely at the REPL prompt
-    /// - **Thinking**: Claude is mid-generation or processing
-    /// - **Running**: active tool output or very recent activity
-    ///
-    /// This heuristic never returns Idle — only hooks (SessionEnd) or manual
-    /// drop should set a session to idle.
-    fn detect_session_status(jsonl_path: &Path) -> crate::domain::entities::SessionStatus {
-        Self::read_tail(jsonl_path)
-            .map_or(crate::domain::entities::SessionStatus::Stashed, |tail| {
-                Self::status_from_tail(&tail)
-            })
-    }
-
-    /// The last 16 KB of a transcript; `None` when it cannot be read.
-    fn read_tail(jsonl_path: &Path) -> Option<String> {
-        use std::io::{Read, Seek, SeekFrom};
-        let mut file = std::fs::File::open(jsonl_path).ok()?;
-        let file_len = file.metadata().map(|m| m.len()).unwrap_or(0);
-        let _ = file.seek(SeekFrom::Start(file_len.saturating_sub(16384)));
-        let mut tail = String::new();
-        file.read_to_string(&mut tail).ok()?;
-        Some(tail)
-    }
-
-    fn status_from_tail(tail: &str) -> crate::domain::entities::SessionStatus {
-        use crate::domain::entities::SessionStatus;
-
-        // Track the last meaningful entry's type and metadata
-        let mut last_type = "";
-        let mut last_subtype = "";
-        let mut last_assistant_stop_reason = "";
-        let mut has_end_turn_in_current_turn = false;
-
-        for line in tail.lines() {
-            if line.trim().is_empty() {
-                continue;
-            }
-            let parsed: serde_json::Value = match serde_json::from_str(line) {
-                Ok(v) => v,
-                Err(_) => continue,
-            };
-
-            let msg_type = parsed.get("type").and_then(|t| t.as_str()).unwrap_or("");
-            if msg_type.is_empty() {
-                continue;
-            }
-
-            last_type = match msg_type {
-                "last-prompt" => "last-prompt",
-                "assistant" => "assistant",
-                "user" => "user",
-                "system" => "system",
-                "progress" => "progress",
-                "result" => "result",
-                "queue-operation" => "queue-operation",
-                "file-history-snapshot" => "file-history-snapshot",
-                _ => "other",
-            };
-
-            last_subtype = match parsed.get("subtype").and_then(|s| s.as_str()) {
-                Some("stop_hook_summary") => "stop_hook_summary",
-                Some("turn_duration") => "turn_duration",
-                Some("api_error") => "api_error",
-                Some("success") => "success",
-                _ => "",
-            };
-
-            if msg_type == "assistant" {
-                let sr = parsed
-                    .get("message")
-                    .and_then(|m| m.get("stop_reason"))
-                    .and_then(|s| s.as_str())
-                    .unwrap_or("");
-                last_assistant_stop_reason = match sr {
-                    "end_turn" => {
-                        has_end_turn_in_current_turn = true;
-                        "end_turn"
-                    }
-                    "tool_use" => "tool_use",
-                    _ => "",
-                };
-            } else if msg_type == "user" {
-                // User message means new turn — Claude is processing
-                has_end_turn_in_current_turn = false;
-                last_assistant_stop_reason = "";
-            }
-        }
-
-        // JSONL heuristics provide a baseline status from the conversation log.
-        // Hook statuses (from Claude Code lifecycle events) overlay these and are
-        // more authoritative. Only hooks (SessionEnd) or manual drop set idle —
-        // the JSONL heuristic never returns idle so stale sessions show their
-        // logical state rather than falsely appearing idle.
-
-        // 1. last-prompt → session is at the REPL prompt (waiting for user input)
-        if last_type == "last-prompt" {
-            return SessionStatus::Waiting;
-        }
-
-        // 2. result with subtype=success → turn completed, at REPL prompt
-        if last_type == "result" && last_subtype == "success" {
-            return SessionStatus::Waiting;
-        }
-
-        // 3. Turn completed (end_turn seen) + system bookkeeping after.
-        if has_end_turn_in_current_turn
-            && (last_type == "system" || last_type == "file-history-snapshot")
-        {
-            return SessionStatus::Waiting;
-        }
-
-        // 4. assistant with end_turn → turn finished, session is at REPL prompt
-        if last_type == "assistant" && last_assistant_stop_reason == "end_turn" {
-            return SessionStatus::Waiting;
-        }
-
-        // 5. assistant with tool_use → Claude invoked a tool, processing
-        if last_type == "assistant" && last_assistant_stop_reason == "tool_use" {
-            return SessionStatus::Thinking;
-        }
-
-        // 6. progress entries = tool is actively producing output
-        if last_type == "progress" {
-            return SessionStatus::Running;
-        }
-
-        // 7. user entry as last = Claude is processing the user's message
-        if last_type == "user" {
-            return SessionStatus::Thinking;
-        }
-
-        // 8. assistant mid-generation (no stop_reason yet) = actively thinking
-        if last_type == "assistant" && last_assistant_stop_reason.is_empty() {
-            return SessionStatus::Thinking;
-        }
-
-        // 9. No clear signal → default to waiting (hooks will set idle if session ended)
-        SessionStatus::Waiting
-    }
-
-    /// Parse conversation messages from a .jsonl file.
-    fn parse_conversation(
-        path: &Path,
-    ) -> Result<Vec<crate::domain::entities::ConversationMessage>> {
-        use std::io::BufRead;
-
-        if !path.exists() {
-            return Ok(Vec::new());
-        }
-
-        let file = std::fs::File::open(path)?;
-        let reader = std::io::BufReader::new(file);
-        let mut messages = Vec::new();
-
-        for line in reader.lines() {
-            let line = match line {
-                Ok(l) => l,
-                Err(_) => continue,
-            };
-            if line.trim().is_empty() {
-                continue;
-            }
-            let parsed: serde_json::Value = match serde_json::from_str(&line) {
-                Ok(v) => v,
-                Err(_) => continue,
-            };
-
-            let msg_type = match parsed.get("type").and_then(|t| t.as_str()) {
-                Some(t) if t == "user" || t == "assistant" => t.to_string(),
-                _ => continue,
-            };
-
-            if let Some(msg) = parsed.get("message") {
-                if let Some(content) = msg.get("content") {
-                    let text = if let Some(s) = content.as_str() {
-                        s.to_string()
-                    } else if let Some(arr) = content.as_array() {
-                        arr.iter()
-                            .filter_map(|item| item.get("text").and_then(|t| t.as_str()))
-                            .collect::<Vec<_>>()
-                            .join("\n")
-                    } else {
-                        continue;
-                    };
-
-                    if !text.is_empty() {
-                        messages.push(crate::domain::entities::ConversationMessage {
-                            role: msg_type,
-                            text,
-                        });
-                    }
-                }
-            }
-        }
-
-        Ok(messages)
+    ) -> Result<Vec<ConversationMessage>> {
+        Ok(self
+            .owner(project, session_id)
+            .map(|s| s.subagent_conversation(project, session_id, agent_id))
+            .unwrap_or_default())
     }
 }
 
@@ -2084,43 +1008,6 @@ mod tests {
             rescanned.len(),
             1,
             "re-scanned project must still be listed"
-        );
-    }
-
-    #[test]
-    fn a_changed_path_dirties_only_what_the_list_reads() {
-        let root = Path::new("/c/projects");
-        let p = root.join("-tmp-demo");
-        let id = "11111111-1111-1111-1111-111111111111";
-        let session = ProjectChange::Session {
-            project: p.clone(),
-            id: id.to_string(),
-        };
-        let at = |rel: &str| classify_project_change(root, &root.join(rel));
-        assert_eq!(at(&format!("-tmp-demo/{id}.jsonl")), session);
-        assert_eq!(
-            at(&format!("-tmp-demo/{id}/subagents/agent-a.jsonl")),
-            session
-        );
-        assert_eq!(at(&format!("-tmp-demo/{id}/subagents")), session);
-        assert_eq!(
-            at("-tmp-demo/sessions-index.json"),
-            ProjectChange::Project(p.clone())
-        );
-        assert_eq!(at("-tmp-demo"), ProjectChange::Project(p.clone()));
-        // Written all the time by busy sessions; none of them is in a row.
-        for noise in [
-            format!("-tmp-demo/{id}/subagents/agent-a.meta.json"),
-            format!("-tmp-demo/{id}/tool-results/toolu_1.txt"),
-            format!("-tmp-demo/{id}"),
-            "-tmp-demo/memory/MEMORY.md".to_string(),
-            "-tmp-demo/memory".to_string(),
-        ] {
-            assert_eq!(at(&noise), ProjectChange::Ignore, "{noise}");
-        }
-        assert_eq!(
-            classify_project_change(root, Path::new("/elsewhere/x.jsonl")),
-            ProjectChange::Ignore
         );
     }
 

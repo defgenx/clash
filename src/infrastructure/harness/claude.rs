@@ -1,8 +1,14 @@
 //! Claude Code's files: transcripts under `<home>/projects`.
 
-use super::{Runtime, Settings};
+pub mod store;
+
+use std::path::{Path, PathBuf};
+
+use super::{Runtime, SessionStore, Settings};
+use crate::application::activity::SeenModel;
 use crate::domain::entities::AgentKind;
 use crate::infrastructure::config::Config;
+use crate::infrastructure::fs::backend::encode_project_dir;
 
 pub struct Claude;
 
@@ -16,8 +22,71 @@ impl Runtime for Claude {
             home: cfg.claude_dir(),
             lead: cfg.workflows.lead_model.clone(),
             lead_setting: "workflows.lead_model",
-            subagent: cfg.workflows.subagent_model.clone(),
+            subagent: self.subagent_model(cfg).to_string(),
         }
+    }
+    fn subagent_model<'c>(&self, cfg: &'c Config) -> &'c str {
+        &cfg.workflows.subagent_model
+    }
+    /// Its data dir is always there: clash's own hooks live beside it.
+    fn skills_folder(&self, home: &Path) -> Option<PathBuf> {
+        Some(home.join("skills"))
+    }
+    /// The hook script and the settings file that registers it; `home` only
+    /// for withdrawing what older versions merged into its settings.
+    fn install_status_hook(&self, s: &Settings) -> std::io::Result<()> {
+        crate::infrastructure::hooks::install_hooks(&s.home)
+    }
+    /// `hooks/settings.json`, passed as `--settings`.
+    fn status_hook(&self) -> Option<PathBuf> {
+        Some(crate::infrastructure::hooks::hook_settings_path())
+    }
+    fn store(&self, home: &Path) -> Box<dyn SessionStore> {
+        Box::new(store::Store::new(home))
+    }
+    /// Under the cwd's project folder, else any project folder.
+    fn transcript(&self, home: &Path, cwd: &str, id: &str) -> Option<PathBuf> {
+        let projects = home.join("projects");
+        let name = format!("{id}.jsonl");
+        let direct = projects.join(encode_project_dir(cwd)).join(&name);
+        if direct.is_file() {
+            return Some(direct);
+        }
+        std::fs::read_dir(&projects)
+            .ok()?
+            .flatten()
+            .map(|d| d.path().join(&name))
+            .find(|p| p.is_file())
+    }
+    /// From its argv, `ANTHROPIC_MODEL` and the settings files it reads
+    /// (`activity::claude_launch_model`).
+    fn launch_model(&self, pid: Option<u32>, cwd: &str) -> Option<SeenModel> {
+        let argv = pid
+            .and_then(|pid| {
+                let mut cmd = std::process::Command::new("ps");
+                cmd.args(["-o", "args=", "-p", &pid.to_string()]);
+                crate::infrastructure::connections::run_bounded(
+                    cmd,
+                    std::time::Duration::from_secs(2),
+                )
+                .ok()
+            })
+            .map(|ran| ran.stdout)
+            .unwrap_or_default();
+        let env = std::env::var("ANTHROPIC_MODEL").ok();
+        let home = dirs::home_dir().unwrap_or_default();
+        let cwd = Path::new(cwd);
+        let files = [
+            cwd.join(".claude/settings.local.json"),
+            cwd.join(".claude/settings.json"),
+            home.join(".claude/settings.json"),
+        ];
+        let texts: Vec<String> = files
+            .iter()
+            .filter_map(|f| std::fs::read_to_string(f).ok())
+            .collect();
+        let texts: Vec<&str> = texts.iter().map(String::as_str).collect();
+        crate::application::activity::claude_launch_model(&argv, env.as_deref(), &texts)
     }
     /// A conversation resumes where a transcript holds it: `claude --resume`
     /// on a missing one exits into a dead terminal.
@@ -29,9 +98,8 @@ impl Runtime for Claude {
         known: &dyn Fn(&str) -> bool,
     ) -> Option<String> {
         let projects = s.home.join("projects");
-        (known(conversation)
-            || crate::infrastructure::agent::claude_transcript_exists(&projects, cwd, conversation))
-        .then(|| conversation.to_string())
+        (known(conversation) || transcript_exists(&projects, cwd, conversation))
+            .then(|| conversation.to_string())
     }
     /// `claude --resume` forks: the conversation moves to a new id.
     fn latest_conversation(&self, s: &Settings, cwd: &str, id: &str) -> Option<String> {
@@ -40,5 +108,45 @@ impl Runtime for Claude {
             cwd,
             id,
         ))
+    }
+}
+
+/// Whether a non-empty transcript of `session_id` is under the cwd's project
+/// folder, as given or resolved: `claude --resume` fails on an empty one.
+pub fn transcript_exists(projects: &Path, cwd: &str, session_id: &str) -> bool {
+    let mut dirs = Vec::new();
+    if !cwd.is_empty() {
+        dirs.push(encode_project_dir(cwd));
+        if let Ok(canon) = std::fs::canonicalize(cwd) {
+            let enc = encode_project_dir(&canon.to_string_lossy());
+            if !dirs.contains(&enc) {
+                dirs.push(enc);
+            }
+        }
+    }
+    dirs.iter().any(|d| {
+        let f = projects.join(d).join(format!("{session_id}.jsonl"));
+        std::fs::metadata(&f).map(|m| m.len() > 0).unwrap_or(false)
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_claude_transcript_is_resumable_only_when_non_empty() {
+        let dir = tempfile::TempDir::new().unwrap();
+        let cwd = "/Users/me/proj";
+        let sid = "019ed532-ade6-73a1-acfb-6a58581065c7";
+        let proj_dir = dir.path().join(encode_project_dir(cwd));
+        std::fs::create_dir_all(&proj_dir).unwrap();
+        assert!(!transcript_exists(dir.path(), cwd, sid));
+        let jsonl = proj_dir.join(format!("{sid}.jsonl"));
+        std::fs::write(&jsonl, b"").unwrap();
+        assert!(!transcript_exists(dir.path(), cwd, sid));
+        std::fs::write(&jsonl, b"{\"type\":\"user\"}\n").unwrap();
+        assert!(transcript_exists(dir.path(), cwd, sid));
+        assert!(!transcript_exists(dir.path(), "/other/dir", sid));
     }
 }

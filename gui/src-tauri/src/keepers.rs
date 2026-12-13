@@ -390,12 +390,12 @@ pub(crate) async fn keeper_skills(
     tokio::task::spawn_blocking(move || {
         let state = app.state::<GuiState>();
         let kind = clash::domain::entities::AgentKind::parse(&agent);
-        let claude = state.backend.base_dir().to_path_buf();
+        let home = state.agents().settings(kind).home.clone();
         crate::workflows::skill_folders(&state)
             .into_iter()
             .find(|(k, _)| *k == kind)
             .map(|(_, folder)| {
-                clash::infrastructure::skill_catalog::agent_skills(kind, &folder, &claude)
+                clash::infrastructure::skill_catalog::agent_skills(kind, &folder, &home)
             })
             .unwrap_or_default()
     })

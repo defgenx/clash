@@ -914,72 +914,36 @@ pub fn agent_command(
     args
 }
 
-/// Which status-hook registration a spawn gets, by the binary's basename.
-#[derive(Debug, PartialEq)]
-enum HookFlag {
-    /// `claude --settings <hooks/settings.json>`.
-    ClaudeSettings,
-    /// `omp -e <hooks/omp-status.js>`.
-    OmpExtension,
+/// Pure. The agent CLI `bin` is, by its basename: hooks are for the agent
+/// binaries themselves — a shell session (`shellterm-*`) has no use for them
+/// and would reject the flags.
+fn hooked_agent(bin: &str) -> Option<crate::domain::entities::AgentKind> {
+    let name = std::path::Path::new(bin).file_name()?.to_str()?;
+    crate::application::harness::ALL
+        .into_iter()
+        .find(|k| crate::application::harness::of(*k).runs_command(name))
 }
 
-fn basename(bin: &str) -> Option<&str> {
-    std::path::Path::new(bin)
-        .file_name()
-        .and_then(|n| n.to_str())
-}
-
-/// Pure. Hooks are for the agent binaries themselves — a shell session
-/// (`shellterm-*`) has no use for them and would reject the flags — and a
-/// caller that already passed its own `--settings` keeps it rather than
-/// handing claude the flag twice.
-fn wants_hook_flag(bin: &str, args: &[String]) -> Option<HookFlag> {
-    match basename(bin)? {
-        "claude"
-            if !args
-                .iter()
-                .any(|a| a == "--settings" || a.starts_with("--settings=")) =>
-        {
-            Some(HookFlag::ClaudeSettings)
-        }
-        "omp" => Some(HookFlag::OmpExtension),
-        _ => None,
-    }
-}
-
-/// `args` plus the agent's hook registration when that applies.
+/// `args` plus the agent's hook registration when that applies
+/// (`Harness::with_status_hook`).
 ///
 /// The existence check is the fail-safe half: claude refuses to start at all
 /// on a `--settings` path it cannot read ("Settings file not found"), so a
-/// missing hooks file must cost the status hooks, never the session. omp's
-/// `-e` is *prepended*: a caller's initial prompt is positional, and anything
-/// after a `--` in it would read as message text.
+/// missing hooks file must cost the status hooks, never the session.
 fn with_hook_settings<'a>(bin: &str, args: &'a [String]) -> std::borrow::Cow<'a, [String]> {
-    let Some(flag) = wants_hook_flag(bin, args) else {
+    let Some(kind) = hooked_agent(bin) else {
         return std::borrow::Cow::Borrowed(args);
     };
-    let path = match flag {
-        HookFlag::ClaudeSettings => crate::infrastructure::hooks::hook_settings_path(),
-        HookFlag::OmpExtension => crate::infrastructure::hooks::omp_extension_path(),
-    };
-    if !path.is_file() {
+    let Some(path) = crate::infrastructure::harness::of(kind)
+        .status_hook()
+        .filter(|p| p.is_file())
+    else {
         return std::borrow::Cow::Borrowed(args);
+    };
+    match crate::application::harness::of(kind).with_status_hook(args, &path.to_string_lossy()) {
+        Some(out) => std::borrow::Cow::Owned(out),
+        None => std::borrow::Cow::Borrowed(args),
     }
-    let path = path.to_string_lossy().to_string();
-    let out = match flag {
-        HookFlag::ClaudeSettings => {
-            let mut out = args.to_vec();
-            out.push("--settings".to_string());
-            out.push(path);
-            out
-        }
-        HookFlag::OmpExtension => {
-            let mut out = vec!["-e".to_string(), path];
-            out.extend_from_slice(args);
-            out
-        }
-    };
-    std::borrow::Cow::Owned(out)
 }
 
 /// The UTF-8 ctype to set for a PTY child, or `None` when a locale is already
@@ -1024,29 +988,20 @@ mod tests {
         );
     }
 
-    /// The flag is claude's alone: a shell session would reject it.
+    /// The flag is the agent binaries' alone: a shell session would reject it.
     #[test]
     fn hook_flags_are_for_the_agent_binaries_only() {
-        let none: Vec<String> = vec![];
+        use crate::domain::entities::AgentKind;
+        assert_eq!(hooked_agent("claude"), Some(AgentKind::Claude));
         assert_eq!(
-            wants_hook_flag("claude", &none),
-            Some(HookFlag::ClaudeSettings)
+            hooked_agent("/Users/me/.local/bin/claude"),
+            Some(AgentKind::Claude)
         );
-        assert_eq!(
-            wants_hook_flag("/Users/me/.local/bin/claude", &none),
-            Some(HookFlag::ClaudeSettings)
-        );
-        assert_eq!(
-            wants_hook_flag("/Users/me/.bun/bin/omp", &none),
-            Some(HookFlag::OmpExtension)
-        );
-        assert_eq!(wants_hook_flag("/bin/zsh", &none), None);
-        assert_eq!(wants_hook_flag("/opt/homebrew/bin/fish", &none), None);
+        assert_eq!(hooked_agent("/Users/me/.bun/bin/omp"), Some(AgentKind::Omp));
+        assert_eq!(hooked_agent("/bin/zsh"), None);
+        assert_eq!(hooked_agent("/opt/homebrew/bin/fish"), None);
         // A wrapper that merely mentions claude is not the binary.
-        assert_eq!(
-            wants_hook_flag("/usr/local/bin/claude-wrapper", &none),
-            None
-        );
+        assert_eq!(hooked_agent("/usr/local/bin/claude-wrapper"), None);
     }
 
     /// omp's extension flag goes first, so a positional prompt stays last.
@@ -1061,21 +1016,6 @@ mod tests {
         let installed = crate::infrastructure::hooks::omp_extension_path().is_file();
         assert_eq!(out.first().map(String::as_str) == Some("-e"), installed);
         assert_eq!(out.last().map(String::as_str), Some("hi"));
-    }
-
-    /// A caller that brought its own `--settings` keeps it, rather than
-    /// having claude handed the flag twice.
-    #[test]
-    fn a_caller_supplied_settings_flag_wins() {
-        let explicit = vec!["--settings".to_string(), "/tmp/mine.json".to_string()];
-        assert_eq!(wants_hook_flag("claude", &explicit), None);
-        let eq_form = vec!["--settings=/tmp/mine.json".to_string()];
-        assert_eq!(wants_hook_flag("claude", &eq_form), None);
-        let unrelated = vec!["--resume".to_string(), "abc".to_string()];
-        assert_eq!(
-            wants_hook_flag("claude", &unrelated),
-            Some(HookFlag::ClaudeSettings)
-        );
     }
 
     /// claude refuses to start on a `--settings` path it cannot read, so a

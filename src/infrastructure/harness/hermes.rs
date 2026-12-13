@@ -1,6 +1,10 @@
 //! Hermes's files: its SQLite store, read-only (`infrastructure::hermes`).
 
-use super::{Runtime, Settings};
+pub mod store;
+
+use std::path::{Path, PathBuf};
+
+use super::{Runtime, SessionStore, Settings};
 use crate::application::harness::ModelOption;
 use crate::domain::entities::AgentKind;
 use crate::infrastructure::config::Config;
@@ -12,15 +16,66 @@ impl Runtime for Hermes {
     fn kind(&self) -> AgentKind {
         AgentKind::Hermes
     }
-    /// Its subagents follow its own `delegation.model`: no setting pins them.
+    /// Its subagents follow its own `delegation.model`: no setting pins them
+    /// (`subagent_model` keeps its default).
     fn settings(&self, cfg: &Config) -> Settings {
         Settings {
             bin: cfg.general.hermes_bin.clone(),
             home: cfg.hermes_home(),
             lead: cfg.workflows.hermes_model.clone(),
             lead_setting: "workflows.hermes_model",
-            subagent: String::new(),
+            subagent: self.subagent_model(cfg).to_string(),
         }
+    }
+    /// Its `clash` category, which is also where Hermes's own setup imports
+    /// clash's skills from `~/.claude/skills`: Hermes treats two skills of
+    /// one name as ambiguous, so clash manages that folder.
+    fn skills_folder(&self, home: &Path) -> Option<PathBuf> {
+        home.is_dir().then(|| hermes::skills_dir(home))
+    }
+    /// Beside clash's category, which is clash's to rewrite.
+    fn user_skills_folder(&self, home: &Path) -> Option<PathBuf> {
+        home.is_dir().then(|| home.join("skills"))
+    }
+    /// Hermes nests its skills one category deep (`skills/<category>/<name>/`),
+    /// so they are walked from its skills root, not clash's category.
+    fn skill_roots(&self, folder: &Path) -> Vec<PathBuf> {
+        let root = folder.parent().map(Path::to_path_buf).unwrap_or_default();
+        std::iter::once(root.clone())
+            .chain(
+                std::fs::read_dir(&root)
+                    .into_iter()
+                    .flatten()
+                    .flatten()
+                    .map(|e| e.path())
+                    .filter(|p| p.is_dir()),
+            )
+            .collect()
+    }
+    /// Adopting what Hermes's setup imported (`skills::sync_adopting`).
+    fn sync_skills(&self, home: &Path) -> Option<crate::infrastructure::skills::SkillsReport> {
+        let dir = self.skills_folder(home)?;
+        Some(crate::infrastructure::skills::sync_adopting(
+            &dir,
+            self.kind(),
+        ))
+    }
+    /// Its hooks run in Hermes's shared gateway, so the status comes from a
+    /// plugin Hermes loads once `plugins.enabled` lists it
+    /// (`hooks::ensure_hermes_plugin`).
+    fn install_status_hook(&self, s: &Settings) -> std::io::Result<()> {
+        if let Some(hermes::PluginState::Disabled) =
+            crate::infrastructure::hooks::ensure_hermes_plugin(&s.home, &s.bin)?
+        {
+            tracing::info!(
+                "Hermes: clash's status plugin is disabled, so Hermes sessions show no live \
+                 status — `hermes plugins enable clash-status` turns it back on"
+            );
+        }
+        Ok(())
+    }
+    fn store(&self, home: &Path) -> Box<dyn SessionStore> {
+        Box::new(store::Store::new(home))
     }
     fn catalog(&self, s: &Settings) -> Vec<ModelOption> {
         crate::infrastructure::model_catalog::hermes_models(&s.home)

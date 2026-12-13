@@ -2245,24 +2245,13 @@ async fn spawn_item_session(
         team,
     } = spawn;
     let name = name.to_string();
-    let cfg = state.config.get();
     // Resolved and recorded by `launch_agent`, which every caller runs first.
     let agent = clash::domain::entities::AgentKind::parse(&meta.agent);
-    // Startup syncs the omp dir only when it already exists; an omp installed
-    // since then would otherwise start without the skills its kickoff names.
-    // Same for Hermes.
-    match agent {
-        clash::domain::entities::AgentKind::Omp => {
-            clash::infrastructure::skills::sync_unattended(
-                &cfg.omp_dir(),
-                clash::domain::entities::AgentKind::Omp,
-            );
-        }
-        clash::domain::entities::AgentKind::Hermes => {
-            clash::infrastructure::hermes::sync_skills(&cfg.hermes_home());
-        }
-        clash::domain::entities::AgentKind::Claude => {}
-    }
+    // Startup syncs an agent's skills only where it is installed; one
+    // installed since then would otherwise start without the skills its
+    // kickoff names.
+    let home = state.agents().settings(agent).home.clone();
+    clash::infrastructure::harness::of(agent).sync_skills(&home);
     clash::infrastructure::hooks::registry::register(
         session_id,
         &name,
@@ -5852,12 +5841,7 @@ pub(crate) struct SkillText {
 
 /// Each installed agent CLI with the folder clash installs its skills into.
 pub(crate) fn skill_folders(state: &GuiState) -> Vec<(AgentKind, std::path::PathBuf)> {
-    let cfg = state.config.get();
-    clash::infrastructure::skills::installed_folders(
-        state.backend.base_dir(),
-        &cfg.omp_dir(),
-        &cfg.hermes_home(),
-    )
+    clash::infrastructure::skills::installed_folders(&state.agents().homes())
 }
 
 /// Every skill of every installed agent CLI, grouped by name, managed first.
@@ -5944,7 +5928,7 @@ pub(crate) fn get_skill(
     if name.is_empty() || name.contains(['/', '\\', '\0']) || name == "." || name == ".." {
         return Err(format!("Invalid skill name: '{}'", name));
     }
-    let kind = AgentKind::parse(agent.as_deref().unwrap_or("claude"));
+    let kind = AgentKind::parse(agent.as_deref().unwrap_or_default());
     let folder = skill_folders(&state)
         .into_iter()
         .find(|(k, _)| *k == kind)

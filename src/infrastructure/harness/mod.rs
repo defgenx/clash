@@ -1,18 +1,21 @@
 //! The IO half of each harness (`application::harness` is the pure half): a
 //! [`Runtime`] per agent CLI, in its own file — where its settings, sessions,
-//! transcripts and model catalog live on this machine. A new agent CLI is
-//! one more implementation and one arm of [`of`].
+//! transcripts and model catalog live on this machine — and the
+//! [`SessionStore`] it lists its sessions from. A new agent CLI is one more
+//! implementation of each and one arm of [`of`].
 //! Adding a harness: `docs/harnesses.md`.
 
 pub mod claude;
 pub mod hermes;
 pub mod omp;
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
+use crate::application::activity::SeenModel;
 use crate::application::harness::ModelOption;
-use crate::domain::entities::AgentKind;
+use crate::domain::entities::{AgentKind, ConversationMessage, Session, Subagent};
 use crate::infrastructure::config::Config;
+use crate::infrastructure::skills::SkillsReport;
 
 /// The runtime of `kind`: the one place IO matches an agent kind.
 pub fn of(kind: AgentKind) -> &'static dyn Runtime {
@@ -26,6 +29,11 @@ pub fn of(kind: AgentKind) -> &'static dyn Runtime {
 /// Every runtime, in `harness::ALL` order.
 pub fn all() -> impl Iterator<Item = &'static dyn Runtime> {
     crate::application::harness::ALL.into_iter().map(of)
+}
+
+/// Every harness's home as `cfg` sets it, in `harness::ALL` order.
+pub fn homes(cfg: &Config) -> Vec<(AgentKind, PathBuf)> {
+    all().map(|r| (r.kind(), r.settings(cfg).home)).collect()
 }
 
 /// One harness's settings, read from config.
@@ -49,6 +57,62 @@ pub trait Runtime: Sync {
     fn kind(&self) -> AgentKind;
     /// Its settings, from `cfg`.
     fn settings(&self, cfg: &Config) -> Settings;
+    /// The setting its subagents are pinned to (`Settings::subagent`); empty
+    /// where none pins them.
+    fn subagent_model<'c>(&self, _cfg: &'c Config) -> &'c str {
+        ""
+    }
+    /// The file a spawn registers clash's status hook from
+    /// (`Harness::with_status_hook`); `None` where it is registered otherwise.
+    fn status_hook(&self) -> Option<PathBuf> {
+        None
+    }
+    /// Write what registers clash's status hook for it (startup, and
+    /// Connections' *Install*); a no-op where the CLI is not installed.
+    fn install_status_hook(&self, _s: &Settings) -> std::io::Result<()> {
+        Ok(())
+    }
+    /// The store its sessions are listed from, under `home`.
+    fn store(&self, home: &Path) -> Box<dyn SessionStore>;
+    /// The transcript file of session `id` started in `cwd`, under `home`;
+    /// `None` where the CLI keeps none.
+    fn transcript(&self, _home: &Path, _cwd: &str, _id: &str) -> Option<PathBuf> {
+        None
+    }
+    /// The display name its catalog gives model `id`, where its transcript
+    /// records only the id. Blocking: it may run the CLI.
+    fn model_label(&self, _s: &Settings, _id: &str) -> Option<String> {
+        None
+    }
+    /// The folder clash installs its skills into under `home`; `None` while
+    /// the CLI is not installed, since clash never creates its home.
+    fn skills_folder(&self, home: &Path) -> Option<PathBuf> {
+        home.is_dir().then(|| home.join("skills"))
+    }
+    /// Where a skill the user creates goes (`skills_folder` unless that
+    /// folder is clash's own).
+    fn user_skills_folder(&self, home: &Path) -> Option<PathBuf> {
+        self.skills_folder(home)
+    }
+    /// The folders whose subfolders are skills it runs, given its
+    /// `skills_folder`.
+    fn skill_roots(&self, folder: &Path) -> Vec<PathBuf> {
+        vec![folder.to_path_buf()]
+    }
+    /// Install and refresh clash's skills in `skills_folder`
+    /// (`skills::sync_unattended_in`); `None` where the CLI is not installed.
+    fn sync_skills(&self, home: &Path) -> Option<SkillsReport> {
+        let dir = self.skills_folder(home)?;
+        Some(crate::infrastructure::skills::sync_unattended_in(
+            &dir,
+            self.kind(),
+        ))
+    }
+    /// The model the process `pid` started on, for a session whose
+    /// transcript names none yet.
+    fn launch_model(&self, _pid: Option<u32>, _cwd: &str) -> Option<SeenModel> {
+        None
+    }
     /// The models its own catalog lists. Blocking: it may run the CLI.
     fn catalog(&self, _s: &Settings) -> Vec<ModelOption> {
         Vec::new()
@@ -76,5 +140,62 @@ pub trait Runtime: Sync {
     /// Whether it holds the session `id`, which no registry entry names.
     fn holds(&self, _s: &Settings, _id: &str) -> bool {
         false
+    }
+}
+
+/// One agent CLI's sessions on this machine, as `FsBackend` lists them.
+/// `project` is the key its own rows carry (`Session.project`); a lookup is
+/// only made of the store that [`holds`](SessionStore::holds) the session.
+pub trait SessionStore: Send + Sync {
+    fn kind(&self) -> AgentKind;
+    /// Every session row, its status read from its files only. Called on
+    /// every refresh: cache what has not changed.
+    fn sessions(&self) -> Vec<Session>;
+    /// The directory its sessions are written under, which both frontends
+    /// watch; `None` when no watcher can follow them (a database).
+    fn root(&self) -> Option<PathBuf> {
+        None
+    }
+    /// Whether a write at `path`, under `root`, can change a row; a file the
+    /// CLI rewrites on every append beside its transcripts cannot.
+    fn changes(&self, _path: &Path) -> bool {
+        true
+    }
+    /// Mark what the changed paths under `root` mean for the next `sessions`.
+    fn invalidate(&self, _paths: &[PathBuf]) {}
+    /// Forget every cached row.
+    fn invalidate_all(&self) {}
+    /// Whether session `id` (listed under `project`) is this store's.
+    fn holds(&self, project: &str, id: &str) -> bool;
+    /// Its transcript file; `None` where it keeps none.
+    fn transcript(&self, _project: &str, _id: &str) -> Option<PathBuf> {
+        None
+    }
+    /// The transcript of its subagent `agent_id`, with a `.meta.json`
+    /// beside it where the CLI writes one.
+    fn subagent_file(&self, _project: &str, _id: &str, _agent_id: &str) -> Option<PathBuf> {
+        None
+    }
+    fn subagents(&self, _project: &str, _id: &str) -> Vec<Subagent> {
+        Vec::new()
+    }
+    fn conversation(&self, project: &str, id: &str) -> Vec<ConversationMessage>;
+    fn subagent_conversation(
+        &self,
+        _project: &str,
+        _id: &str,
+        _agent_id: &str,
+    ) -> Vec<ConversationMessage> {
+        Vec::new()
+    }
+    /// The working directory of session `id`, which no registry entry names.
+    fn cwd_of(&self, _id: &str) -> Option<String> {
+        None
+    }
+    /// The model it runs on now, where only the store says (its transcript
+    /// records no switch): the value the composer's model chip sends, and
+    /// the model's name.
+    fn live_model(&self, _id: &str) -> Option<(String, String)> {
+        None
     }
 }

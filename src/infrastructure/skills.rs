@@ -364,24 +364,36 @@ pub fn apply_decision(root: &Path, kind: AgentKind, mode: ApplyMode) -> SkillsRe
     apply(&root.join("skills"), kind, mode, true)
 }
 
-/// Every installed agent CLI with the folder its rendering lives in: Claude
-/// Code always, OMP and Hermes only where installed (never created here).
-pub fn installed_folders(
-    claude_dir: &Path,
-    omp_dir: &Path,
-    hermes_home: &Path,
-) -> Vec<(AgentKind, PathBuf)> {
-    let mut out = vec![(AgentKind::Claude, claude_dir.join("skills"))];
-    if omp_dir.is_dir() {
-        out.push((AgentKind::Omp, omp_dir.join("skills")));
+/// Startup's sync for every installed agent CLI (`Runtime::sync_skills`),
+/// logging what each changed.
+pub fn sync_installed(homes: &[(AgentKind, PathBuf)]) {
+    for (kind, home) in homes {
+        let Some(synced) = crate::infrastructure::harness::of(*kind).sync_skills(home) else {
+            continue;
+        };
+        if !synced.updated.is_empty() || !synced.removed.is_empty() {
+            tracing::info!(
+                "{} skills synced (updated: {:?}, removed: {:?})",
+                kind.as_str(),
+                synced.updated,
+                synced.removed
+            );
+        }
     }
-    if hermes_home.is_dir() {
-        out.push((
-            AgentKind::Hermes,
-            crate::infrastructure::hermes::skills_dir(hermes_home),
-        ));
-    }
-    out
+}
+
+/// Every installed agent CLI with the folder its rendering lives in
+/// (`Runtime::skills_folder`), from each one's home.
+pub fn installed_folders(homes: &[(AgentKind, PathBuf)]) -> Vec<(AgentKind, PathBuf)> {
+    homes
+        .iter()
+        .filter_map(|(kind, home)| {
+            Some((
+                *kind,
+                crate::infrastructure::harness::of(*kind).skills_folder(home)?,
+            ))
+        })
+        .collect()
 }
 
 /// A skill name as the decision shows it: bare with one folder, else tagged
@@ -390,12 +402,7 @@ fn folder_label(name: &str, kind: AgentKind, folders: usize) -> String {
     if folders <= 1 {
         return name.to_string();
     }
-    let h = match kind {
-        AgentKind::Claude => "Claude Code",
-        AgentKind::Omp => "OMP",
-        AgentKind::Hermes => "Hermes",
-    };
-    format!("{name} ({h})")
+    format!("{name} ({})", crate::application::harness::of(kind).label())
 }
 
 /// The update decision across every folder: one question for all of them.
@@ -972,13 +979,15 @@ mod tests {
         );
         let kinds =
             |f: Vec<(AgentKind, PathBuf)>| f.into_iter().map(|(k, _)| k).collect::<Vec<_>>();
-        assert_eq!(
-            kinds(installed_folders(&cc, &omp, &hm)),
-            vec![AgentKind::Claude]
-        );
+        let homes = [
+            (AgentKind::Claude, cc),
+            (AgentKind::Omp, omp.clone()),
+            (AgentKind::Hermes, hm.clone()),
+        ];
+        assert_eq!(kinds(installed_folders(&homes)), vec![AgentKind::Claude]);
         std::fs::create_dir_all(&omp).unwrap();
         std::fs::create_dir_all(&hm).unwrap();
-        let all = installed_folders(&cc, &omp, &hm);
+        let all = installed_folders(&homes);
         assert_eq!(
             kinds(all.clone()),
             vec![AgentKind::Claude, AgentKind::Omp, AgentKind::Hermes]

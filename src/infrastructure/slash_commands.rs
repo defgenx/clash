@@ -17,16 +17,17 @@ const MAX_FILES: usize = 500;
 const READ_BYTES: u64 = 4096;
 
 /// Everything the `/` menu offers for a session of `kind` running in `cwd`.
-/// `skills` is the agent's skills folder (`None` when it has none).
+/// `home` is the agent CLI's home, `skills` its skills folder (`None` when
+/// it has none).
 pub fn for_session(
     kind: AgentKind,
-    claude_dir: &Path,
+    home: &Path,
     skills: Option<&Path>,
     cwd: &str,
 ) -> Vec<SlashCommand> {
     let console = console(kind);
     let skill_entries = skills
-        .map(|folder| skill_catalog::agent_skills(kind, folder, claude_dir))
+        .map(|folder| skill_catalog::agent_skills(kind, folder, home))
         .unwrap_or_default()
         .into_iter()
         .map(|s| SlashCommand {
@@ -40,12 +41,12 @@ pub fn for_session(
         })
         .collect();
     let mut commands: Vec<SlashCommand> = console
-        .command_folders(claude_dir, cwd)
+        .command_folders(home, cwd)
         .iter()
         .flat_map(|folder| commands_in(folder, None, "command"))
         .collect();
     if console.plugins() {
-        let file = |n: &str| std::fs::read_to_string(claude_dir.join(n)).unwrap_or_default();
+        let file = |n: &str| std::fs::read_to_string(home.join(n)).unwrap_or_default();
         for (plugin, root) in skill_catalog::enabled_plugin_roots(
             &file("plugins/installed_plugins.json"),
             &file("settings.json"),

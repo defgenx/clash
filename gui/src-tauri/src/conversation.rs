@@ -342,9 +342,10 @@ pub(crate) async fn commands(
             .into_iter()
             .find(|(k, _)| *k == kind)
             .map(|(_, folder)| folder);
+        let home = state.agents().settings(kind).home.clone();
         Ok(clash::infrastructure::slash_commands::for_session(
             kind,
-            state.backend.base_dir(),
+            &home,
             skills.as_deref(),
             &cwd,
         ))

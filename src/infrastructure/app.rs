@@ -79,31 +79,19 @@ impl App {
         config: crate::infrastructure::config::ConfigHandle,
     ) -> Self {
         let settings = config.get();
-        let backend = FsBackend::new(data_dir.clone())
-            .with_scratch_dir(Some(settings.scratch_dir()))
-            .with_workflows_dir(Some(settings.workflows_dir()))
-            .with_omp_dir(Some(settings.omp_dir()))
-            .with_hermes_home(Some(settings.hermes_home()));
         let mut agents = crate::infrastructure::agent::Agents::from_config(&settings);
         // `--data-dir` and `--claude-bin` are Claude Code's own.
         let claude = agents.settings_mut(crate::domain::entities::AgentKind::Claude);
         claude.bin = claude_bin;
         claude.home = data_dir.clone();
+        let backend = FsBackend::new(data_dir.clone())
+            .with_scratch_dir(Some(settings.scratch_dir()))
+            .with_workflows_dir(Some(settings.workflows_dir()))
+            .with_homes(agents.homes());
 
-        // Install Claude Code hooks for instant status detection
-        if let Err(e) = crate::infrastructure::hooks::install_hooks(&data_dir) {
+        // Every agent's status hook, for instant status detection.
+        if let Err(e) = crate::infrastructure::hooks::install_status_hooks(&agents) {
             tracing::warn!("Failed to install hooks: {}", e);
-        }
-        match crate::infrastructure::hooks::ensure_hermes_plugin(
-            &settings.hermes_home(),
-            &settings.general.hermes_bin,
-        ) {
-            Ok(Some(crate::infrastructure::hermes::PluginState::Disabled)) => tracing::info!(
-                "Hermes: clash's status plugin is disabled, so Hermes sessions show no live \
-                 status — `hermes plugins enable clash-status` turns it back on"
-            ),
-            Ok(_) => {}
-            Err(e) => tracing::warn!("Hermes status plugin not installed: {}", e),
         }
         // Skills: everything clash itself wrote is brought up to date at
         // startup — missing installs, refreshes of untouched files, retired
@@ -112,28 +100,11 @@ impl App {
         // automatically when `general.skills_update` is not `ask`, otherwise
         // left for the GUI's startup popup (the TUI has no dialog surface).
         {
-            use crate::domain::entities::AgentKind;
             use crate::infrastructure::skills;
-            let synced = skills::sync_unattended(&data_dir, AgentKind::Claude);
-            // OMP reads skills from `<omp_dir>/skills/` in the same layout;
-            // installed only where omp is (never creates `~/.omp`).
-            let omp_dir = settings.omp_dir();
-            let omp_root = omp_dir.is_dir().then_some(omp_dir);
-            if let Some(ref d) = omp_root {
-                skills::sync_unattended(d, AgentKind::Omp);
-            }
-            // Hermes reads them from its `clash` skills category.
-            let hermes_home = settings.hermes_home();
-            crate::infrastructure::hermes::sync_skills(&hermes_home);
-            if !synced.updated.is_empty() || !synced.removed.is_empty() {
-                tracing::info!(
-                    "skills synced (updated: {:?}, removed: {:?})",
-                    synced.updated,
-                    synced.removed
-                );
-            }
+            let homes = agents.homes();
+            skills::sync_installed(&homes);
             // One decision over every harness's folder: an edit in any copy asks.
-            let folders = skills::installed_folders(&data_dir, &settings.omp_dir(), &hermes_home);
+            let folders = skills::installed_folders(&homes);
             let plan = skills::plan_folders(&folders);
             if plan.needs_decision {
                 match skills::ApplyMode::parse(&settings.general.skills_update) {
@@ -184,14 +155,13 @@ impl App {
         // paths that don't exist yet.
         let config_dir = config.watch_dir();
         let _ = std::fs::create_dir_all(&config_dir);
-        let watch_paths = vec![
-            backend.projects_dir(),
-            crate::infrastructure::omp::sessions_root(&settings.omp_dir()),
+        let mut watch_paths = backend.session_roots();
+        watch_paths.extend([
             scratch_dir,
             status_dir,
             crate::infrastructure::hooks::registry::RegistryCache::watched_path(),
             config_dir,
-        ];
+        ]);
         let watcher = FsWatcher::new(&watch_paths, fs_tx, settings.debounce()).ok();
 
         let mut state = AppState::new();
@@ -487,15 +457,13 @@ impl App {
                     let mut needs_config_reload = false;
                     let mut changed_jsonl_paths: Vec<std::path::PathBuf> = Vec::new();
                     let scratch_dir = self.backend.scratch_dir();
-                    let omp_root = self.backend.omp_sessions_dir();
-                    let projects_dir = self.backend.projects_dir();
                     while let Ok(paths) = rx.try_recv() {
                         for p in &paths {
-                            // OMP's session tree: only transcripts matter —
-                            // omp writes lock and temp files beside them on
-                            // every append, and each would be a full reload.
-                            if omp_root.as_deref().is_some_and(|r| p.starts_with(r)) {
-                                if p.extension().and_then(|e| e.to_str()) == Some("jsonl") {
+                            // A store's own tree: it says which writes matter
+                            // (`SessionStore::changes`) — omp writes lock and
+                            // temp files beside its transcripts on every append.
+                            if let Some(relevant) = self.backend.session_change(p) {
+                                if relevant {
                                     changed_jsonl_paths.push(p.clone());
                                 }
                                 continue;
@@ -513,12 +481,7 @@ impl App {
                                 // scratch note may end in `.jsonl` and must not be
                                 // mistaken for a session log).
                                 needs_scratch_refresh = true;
-                            } else if p.starts_with(&projects_dir)
-                                || p.extension().and_then(|e| e.to_str()) == Some("jsonl")
-                            {
-                                // The cache decides what a projects-tree path
-                                // dirties (`classify_project_change`): tool
-                                // results and memory files dirty nothing.
+                            } else if p.extension().and_then(|e| e.to_str()) == Some("jsonl") {
                                 changed_jsonl_paths.push(p.clone());
                             } else if !self.is_config_sibling(p) {
                                 needs_full_refresh = true;

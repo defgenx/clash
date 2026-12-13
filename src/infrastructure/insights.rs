@@ -291,14 +291,10 @@ fn extract_all(files: &[PathBuf]) -> Vec<Extract> {
 /// The skills folder clash would install a skill for `agent` into, when
 /// that agent is installed.
 fn skills_folder(cfg: &Config, agent: AgentKind) -> Option<PathBuf> {
-    crate::infrastructure::skills::installed_folders(
-        &cfg.claude_dir(),
-        &cfg.omp_dir(),
-        &cfg.hermes_home(),
-    )
-    .into_iter()
-    .find(|(k, _)| *k == agent)
-    .map(|(_, folder)| folder)
+    crate::infrastructure::skills::installed_folders(&crate::infrastructure::harness::homes(cfg))
+        .into_iter()
+        .find(|(k, _)| *k == agent)
+        .map(|(_, folder)| folder)
 }
 
 /// `context.json`: the keepers, `agent`'s skills, the open workflow items
@@ -320,7 +316,8 @@ pub fn context(cfg: &Config, agent: AgentKind, state: &InsightsState) -> Context
         .collect();
     let skills = skills_folder(cfg, agent)
         .map(|folder| {
-            crate::infrastructure::skill_catalog::agent_skills(agent, &folder, &cfg.claude_dir())
+            let home = crate::infrastructure::harness::of(agent).settings(cfg).home;
+            crate::infrastructure::skill_catalog::agent_skills(agent, &folder, &home)
         })
         .unwrap_or_default()
         .into_iter()
@@ -624,11 +621,10 @@ pub fn install_skill(
     {
         return Err(format!("a skill named {name} already exists"));
     }
-    // Hermes's `clash` category is clash-managed; yours go beside it.
-    let folder = match agent {
-        AgentKind::Hermes => managed.parent().map(Path::to_path_buf).unwrap_or(managed),
-        AgentKind::Claude | AgentKind::Omp => managed,
-    };
+    let runtime = crate::infrastructure::harness::of(agent);
+    let folder = runtime
+        .user_skills_folder(&runtime.settings(cfg).home)
+        .unwrap_or(managed);
     std::fs::create_dir_all(&folder).map_err(|e| e.to_string())?;
     let dir = folder.join(name);
     std::fs::create_dir(&dir).map_err(|e| match e.kind() {

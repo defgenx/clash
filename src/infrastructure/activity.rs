@@ -8,7 +8,7 @@ use crate::domain::entities::AgentKind;
 use crate::domain::entities::Subagent;
 use crate::domain::keeper::{Call, Keeper};
 use crate::infrastructure::config::Config;
-use crate::infrastructure::fs::backend::encode_project_dir;
+use crate::infrastructure::harness;
 use crate::infrastructure::hooks::registry;
 use crate::infrastructure::omp;
 use std::collections::HashMap;
@@ -19,19 +19,20 @@ use std::time::SystemTime;
 /// How much of a transcript's end is read: enough for the latest runs.
 const TAIL_BYTES: u64 = 2 * 1024 * 1024;
 
-/// Where transcripts live: Claude Code's projects and OMP's agent folder.
+/// Where transcripts live: each agent CLI's home (`Runtime::transcript`
+/// finds a session's file under it), and the user's home for paths.
 #[derive(Debug, Clone, Default)]
 pub struct TranscriptDirs {
-    pub projects: PathBuf,
-    pub omp: PathBuf,
+    pub homes: HashMap<AgentKind, PathBuf>,
     pub user: PathBuf,
 }
 
 impl TranscriptDirs {
     pub fn from_config(cfg: &Config) -> Self {
         Self {
-            projects: cfg.claude_dir().join("projects"),
-            omp: cfg.omp_dir(),
+            homes: harness::all()
+                .map(|r| (r.kind(), r.settings(cfg).home))
+                .collect(),
             user: dirs::home_dir().unwrap_or_default(),
         }
     }
@@ -120,34 +121,22 @@ pub fn latest_transcript(
         .max_by_key(|p| std::fs::metadata(p).and_then(|m| m.modified()).ok())
 }
 
-/// Every transcript file the ids have: Claude Code's under the cwd's project
-/// folder (else any project folder), OMP's by its file name.
+/// Every transcript file the ids have (`Runtime::transcript`).
 fn transcripts(dirs: &TranscriptDirs, agent: AgentKind, cwd: &str, ids: &[String]) -> Vec<PathBuf> {
+    let Some(home) = dirs.homes.get(&agent) else {
+        return Vec::new();
+    };
+    let runtime = harness::of(agent);
     let mut out = Vec::new();
     for id in ids {
-        let found = match agent {
-            AgentKind::Claude => claude_transcript(&dirs.projects, cwd, id),
-            AgentKind::Omp => omp::find_session_file(&dirs.omp, id),
-            AgentKind::Hermes => None,
-        };
-        if let Some(p) = found.filter(|p| !out.contains(p)) {
+        if let Some(p) = runtime
+            .transcript(home, cwd, id)
+            .filter(|p| !out.contains(p))
+        {
             out.push(p);
         }
     }
     out
-}
-
-fn claude_transcript(projects: &Path, cwd: &str, id: &str) -> Option<PathBuf> {
-    let name = format!("{id}.jsonl");
-    let direct = projects.join(encode_project_dir(cwd)).join(&name);
-    if direct.is_file() {
-        return Some(direct);
-    }
-    std::fs::read_dir(projects)
-        .ok()?
-        .flatten()
-        .map(|d| d.path().join(&name))
-        .find(|p| p.is_file())
 }
 
 /// How much of a transcript the Conversation view reads: the newest turns
@@ -285,34 +274,6 @@ fn parsed(path: &Path, roots: &Roots, own: bool) -> Vec<Run> {
     runs
 }
 
-/// The model the Claude Code process `pid` started on, for a session whose
-/// transcript names none yet (`rules::claude_launch_model`).
-pub fn claude_launch_model(pid: Option<u32>, cwd: &str) -> Option<rules::SeenModel> {
-    let argv = pid
-        .and_then(|pid| {
-            let mut cmd = std::process::Command::new("ps");
-            cmd.args(["-o", "args=", "-p", &pid.to_string()]);
-            crate::infrastructure::connections::run_bounded(cmd, std::time::Duration::from_secs(2))
-                .ok()
-        })
-        .map(|ran| ran.stdout)
-        .unwrap_or_default();
-    let env = std::env::var("ANTHROPIC_MODEL").ok();
-    let home = dirs::home_dir().unwrap_or_default();
-    let cwd = Path::new(cwd);
-    let files = [
-        cwd.join(".claude/settings.local.json"),
-        cwd.join(".claude/settings.json"),
-        home.join(".claude/settings.json"),
-    ];
-    let texts: Vec<String> = files
-        .iter()
-        .filter_map(|f| std::fs::read_to_string(f).ok())
-        .collect();
-    let texts: Vec<&str> = texts.iter().map(String::as_str).collect();
-    rules::claude_launch_model(&argv, env.as_deref(), &texts)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -371,6 +332,7 @@ mod tests {
 
     #[test]
     fn a_keepers_runs_come_from_its_transcript_and_pair_with_its_calls() {
+        use crate::infrastructure::fs::backend::encode_project_dir;
         let tmp = tempfile::tempdir().unwrap();
         let projects = tmp.path().join("projects");
         let dir = projects.join(encode_project_dir("/w/repo"));
@@ -382,8 +344,7 @@ mod tests {
         let file = dir.join("k-1.jsonl");
         std::fs::write(&file, lines.join("\n")).unwrap();
         let dirs = TranscriptDirs {
-            projects: projects.clone(),
-            omp: tmp.path().join("omp"),
+            homes: [(AgentKind::Claude, tmp.path().to_path_buf())].into(),
             user: tmp.path().to_path_buf(),
         };
         let keeper = Keeper {

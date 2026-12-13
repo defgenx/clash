@@ -174,7 +174,30 @@ fn clash_data_dir() -> PathBuf {
     Config::clash_data_dir()
 }
 
-/// Install the clash hook script and the settings file that registers it.
+/// Install every agent CLI's status hook (`Runtime::install_status_hook`)
+/// into clash's own data dir, beside the status directories they write.
+/// Safe to call multiple times — idempotent. A failure is one agent's: the
+/// others are still installed, and the first error is returned.
+pub fn install_status_hooks(agents: &crate::infrastructure::agent::Agents) -> std::io::Result<()> {
+    let data_dir = clash_data_dir();
+    std::fs::create_dir_all(data_dir.join(STATUS_DIR))?;
+    std::fs::create_dir_all(data_dir.join(NAMES_DIR))?;
+    std::fs::create_dir_all(data_dir.join(PROJECT_NAMES_DIR))?;
+    let mut first = None;
+    for runtime in crate::infrastructure::harness::all() {
+        if let Err(e) = runtime.install_status_hook(agents.settings(runtime.kind())) {
+            tracing::warn!(
+                "{}: status hook not installed: {}",
+                runtime.kind().as_str(),
+                e
+            );
+            first.get_or_insert(e);
+        }
+    }
+    first.map_or(Ok(()), Err)
+}
+
+/// Install Claude Code's hook script and the settings file that registers it.
 /// Safe to call multiple times — idempotent.
 ///
 /// Both go to clash's own data dir (`~/.clash/hooks/`); the daemon
@@ -212,19 +235,27 @@ pub fn install_hooks(claude_dir: &Path) -> std::io::Result<()> {
         crate::infrastructure::fs::atomic::write_atomic(&settings_path, desired.as_bytes())?;
     }
 
-    // 4. The OMP extension, under the same only-when-changed rule.
-    let ext_path = omp_extension_path();
-    let desired = OMP_EXTENSION_TEMPLATE.replace("{DATA_DIR}", &data_dir.to_string_lossy());
-    if std::fs::read_to_string(&ext_path).unwrap_or_default() != desired {
-        crate::infrastructure::fs::atomic::write_atomic(&ext_path, desired.as_bytes())?;
-    }
-
-    // 5. Withdraw the registration older versions merged into
+    // 4. Withdraw the registration older versions merged into
     //    `~/.claude/settings.local.json`. Claude Code never reads it, so the
     //    entries are dead weight — and leaving them would have a downgraded
     //    clash silently depend on a file that does nothing.
     remove_legacy_hook_settings(claude_dir);
 
+    Ok(())
+}
+
+/// Write the status extension the daemon passes to `omp -e`, only when its
+/// bytes change (the hooks dir is watched).
+pub fn install_omp_extension() -> std::io::Result<()> {
+    let data_dir = clash_data_dir();
+    let ext_path = omp_extension_path();
+    if let Some(dir) = ext_path.parent() {
+        std::fs::create_dir_all(dir)?;
+    }
+    let desired = OMP_EXTENSION_TEMPLATE.replace("{DATA_DIR}", &data_dir.to_string_lossy());
+    if std::fs::read_to_string(&ext_path).unwrap_or_default() != desired {
+        crate::infrastructure::fs::atomic::write_atomic(&ext_path, desired.as_bytes())?;
+    }
     Ok(())
 }
 

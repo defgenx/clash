@@ -100,6 +100,12 @@ pub trait Harness: Sync {
     fn enforces(&self) -> Enforces {
         Enforces::default()
     }
+    /// `args` with clash's status hook registered from the file `hook` (the
+    /// runtime's `status_hook`); `None` where it takes none this way, or the
+    /// caller already passed its own.
+    fn with_status_hook(&self, _args: &[String], _hook: &str) -> Option<Vec<String>> {
+        None
+    }
     /// Permission rules (`Bash(gh pr view:*)`) the session may use without
     /// asking; empty where the CLI takes none.
     fn allow_args(&self, _rules: &[String]) -> Vec<String> {
@@ -142,6 +148,17 @@ pub trait Harness: Sync {
     }
     /// What [`Self::valid_model`] accepts, for an error message.
     fn model_hint(&self) -> &'static str;
+    /// Whether it writes a transcript clash can read runs from (a keeper's
+    /// runs, the sessions it started).
+    fn keeps_transcript(&self) -> bool {
+        false
+    }
+    /// Whether its transcript says when a turn is over and which background
+    /// jobs still run (`application::session_work`), so a keeper is put to
+    /// sleep by it rather than by its screen.
+    fn work_in_transcript(&self) -> bool {
+        false
+    }
     /// Whether review rounds are sized onto other models
     /// (`application::review_size`).
     fn sizes_reviews(&self) -> bool {
@@ -705,6 +722,32 @@ mod tests {
         }
         assert_eq!(named(" OMP "), Some(AgentKind::Omp));
         assert_eq!(named("codex"), None);
+    }
+
+    /// Claude Code's `--settings` goes last, omp's `-e` first (a prompt is
+    /// positional); a caller's own `--settings` keeps it; Hermes takes none.
+    #[test]
+    fn the_status_hook_rides_each_agent_s_own_flag() {
+        let args = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        let resume = args(&["--resume", "abc"]);
+        assert_eq!(
+            of(AgentKind::Claude).with_status_hook(&resume, "/h.json"),
+            Some(args(&["--resume", "abc", "--settings", "/h.json"]))
+        );
+        for own in [
+            args(&["--settings", "/mine.json"]),
+            args(&["--settings=/mine.json"]),
+        ] {
+            assert_eq!(
+                of(AgentKind::Claude).with_status_hook(&own, "/h.json"),
+                None
+            );
+        }
+        assert_eq!(
+            of(AgentKind::Omp).with_status_hook(&args(&["--resume", "/s.jsonl", "hi"]), "/x.js"),
+            Some(args(&["-e", "/x.js", "--resume", "/s.jsonl", "hi"]))
+        );
+        assert_eq!(of(AgentKind::Hermes).with_status_hook(&resume, "/h"), None);
     }
 
     #[test]

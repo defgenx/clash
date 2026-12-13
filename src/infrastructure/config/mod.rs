@@ -696,11 +696,7 @@ impl Config {
     ) -> crate::application::workflow::Delegation<'_> {
         crate::application::workflow::Delegation::from_settings(
             &self.workflows.delegation,
-            match agent {
-                crate::domain::entities::AgentKind::Claude => &self.workflows.subagent_model,
-                crate::domain::entities::AgentKind::Omp => &self.workflows.omp_subagent_model,
-                crate::domain::entities::AgentKind::Hermes => "",
-            },
+            crate::infrastructure::harness::of(agent).subagent_model(self),
         )
     }
 

@@ -73,6 +73,15 @@ impl Agents {
         self.harnesses.entry(agent).or_default()
     }
 
+    /// Every harness's home, in `harness::ALL` order: where `FsBackend`
+    /// lists its sessions from.
+    pub fn homes(&self) -> Vec<(AgentKind, std::path::PathBuf)> {
+        crate::application::harness::ALL
+            .into_iter()
+            .map(|k| (k, self.settings(k).home.clone()))
+            .collect()
+    }
+
     /// The model clash's settings name for `agent` (`Settings::lead`); empty
     /// = the agent CLI's own default.
     pub fn default_model(&self, agent: AgentKind) -> &str {
@@ -373,24 +382,6 @@ pub fn bin_available(bin: &str) -> bool {
     }
     std::env::var_os("PATH")
         .is_some_and(|path| std::env::split_paths(&path).any(|d| d.join(bin).is_file()))
-}
-
-pub fn claude_transcript_exists(projects: &Path, cwd: &str, session_id: &str) -> bool {
-    use crate::infrastructure::fs::backend::encode_project_dir;
-    let mut dirs = Vec::new();
-    if !cwd.is_empty() {
-        dirs.push(encode_project_dir(cwd));
-        if let Ok(canon) = std::fs::canonicalize(cwd) {
-            let enc = encode_project_dir(&canon.to_string_lossy());
-            if !dirs.contains(&enc) {
-                dirs.push(enc);
-            }
-        }
-    }
-    dirs.iter().any(|d| {
-        let f = projects.join(d).join(format!("{session_id}.jsonl"));
-        std::fs::metadata(&f).map(|m| m.len() > 0).unwrap_or(false)
-    })
 }
 
 /// The working directory recorded in a Claude transcript: the first entry
@@ -906,23 +897,6 @@ mod tests {
         assert_eq!(l.args, ["--resume", "wf", "--model", "claude-opus-5-5"]);
         assert_eq!(l.env["CLAUDE_CODE_SUBAGENT_MODEL"], "claude-opus-5-5");
         assert_eq!(l.env["CLAUDE_CODE_SUBAGENT_MODEL_FORCE"], "1");
-    }
-
-    #[test]
-    fn a_claude_transcript_is_resumable_only_when_non_empty() {
-        use crate::infrastructure::fs::backend::encode_project_dir;
-        let dir = tempfile::TempDir::new().unwrap();
-        let cwd = "/Users/me/proj";
-        let sid = "019ed532-ade6-73a1-acfb-6a58581065c7";
-        let proj_dir = dir.path().join(encode_project_dir(cwd));
-        std::fs::create_dir_all(&proj_dir).unwrap();
-        assert!(!claude_transcript_exists(dir.path(), cwd, sid));
-        let jsonl = proj_dir.join(format!("{sid}.jsonl"));
-        std::fs::write(&jsonl, b"").unwrap();
-        assert!(!claude_transcript_exists(dir.path(), cwd, sid));
-        std::fs::write(&jsonl, b"{\"type\":\"user\"}\n").unwrap();
-        assert!(claude_transcript_exists(dir.path(), cwd, sid));
-        assert!(!claude_transcript_exists(dir.path(), "/other/dir", sid));
     }
 
     #[test]

@@ -681,7 +681,8 @@ impl KeeperDriver {
     }
 
     /// Since when `s` has had nothing in flight (`rules::settled_since`),
-    /// read from its transcript when it is Claude Code's, else its screen.
+    /// read from its transcript where it says (`Harness::work_in_transcript`),
+    /// else its screen.
     fn settled(&mut self, s: &Session, sleep: &mut SleepCheck<'_>) -> Option<i64> {
         let screen = if s.status == SessionStatus::Waiting {
             Some(*self.screen_idle.entry(s.id.clone()).or_insert(sleep.now))
@@ -689,7 +690,7 @@ impl KeeperDriver {
             self.screen_idle.remove(&s.id);
             None
         };
-        let transcript = if s.agent == AgentKind::Claude {
+        let transcript = if crate::application::harness::of(s.agent).work_in_transcript() {
             let ids = crate::application::registry::session_aliases(loaded(sleep.reg), &s.id);
             let cwd = s.cwd.as_deref().unwrap_or(&s.project_path);
             crate::infrastructure::activity::latest_transcript(&sleep.dirs, s.agent, cwd, &ids)
@@ -2153,7 +2154,7 @@ fn view_of(
         refused: &store::start_refusals(root, &k.id),
         followed: &crate::infrastructure::activity::started_runs(dirs, &k, &started),
         live,
-        followable: AgentKind::parse(&k.agent) != AgentKind::Hermes,
+        followable: crate::application::harness::of(AgentKind::parse(&k.agent)).keeps_transcript(),
         settled: &pv.settled,
         now,
     });
@@ -2757,8 +2758,7 @@ mod tests {
         let mut reg = None;
         let mut sleep = SleepCheck {
             dirs: crate::infrastructure::activity::TranscriptDirs {
-                projects: projects.clone(),
-                omp: tmp.path().join("omp"),
+                homes: [(AgentKind::Claude, tmp.path().to_path_buf())].into(),
                 user: tmp.path().join("user"),
             },
             reg: &mut reg,

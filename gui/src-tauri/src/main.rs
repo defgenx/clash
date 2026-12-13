@@ -510,9 +510,7 @@ fn resume_context(state: &GuiState, session_id: &str) -> (String, Option<String>
     }
     // Unregistered (killed) but still on disk — e.g. a workflow item reopening
     // the agent it recorded. Re-register it, or the resumed PTY is never listed.
-    if let Some(cwd) =
-        clash::infrastructure::agent::find_transcript_cwd(&state.backend.projects_dir(), session_id)
-    {
+    if let Some((agent, cwd)) = state.backend.find_session(session_id) {
         let name = clash::infrastructure::hooks::read_all_session_names(state.backend.base_dir())
             .remove(session_id)
             .unwrap_or_else(|| format!("clash-{}", &session_id[..session_id.len().min(8)]));
@@ -521,7 +519,7 @@ fn resume_context(state: &GuiState, session_id: &str) -> (String, Option<String>
             &name,
             &cwd,
             None,
-            clash::domain::entities::AgentKind::Claude,
+            agent,
             None,
             &Default::default(),
         );
@@ -540,7 +538,7 @@ pub(crate) fn has_resumable_conversation(state: &GuiState, session_id: &str, cwd
     // like /tmp → /private/tmp, which Claude encodes from the resolved path).
     // Covers both the raw and canonicalized encodings of `cwd`.
     let projects = state.backend.projects_dir();
-    if clash::infrastructure::agent::claude_transcript_exists(&projects, cwd, session_id) {
+    if clash::infrastructure::harness::claude::transcript_exists(&projects, cwd, session_id) {
         return true;
     }
     // Fall back to dirs derived from the last-known session list (a daemon-only
@@ -1873,16 +1871,15 @@ fn explorer_reveal(path: String) -> Result<(), String> {
 /// The directories the GUI watches, and what a change in each means.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum WatchRoot {
-    /// `~/.claude/projects` — session transcripts. Invalidates the session cache.
-    Projects,
+    /// A session store's directory (`SessionStore::root`). Invalidates the
+    /// rows its writes change.
+    Sessions,
     /// The scratch tree. Emits `scratch-changed` so the notes tree re-lists.
     Scratch,
     /// The workflows root. Emits `workflows-changed`.
     Workflows,
     /// The config directory. Reloads `config.toml` and emits `config-changed`.
     Config,
-    /// `~/.omp/agent/sessions` — OMP transcripts. Invalidates their buckets.
-    OmpSessions,
 }
 
 /// Build (or rebuild) the single watcher covering every root.
@@ -1905,14 +1902,16 @@ fn rebuild_watcher(app: &tauri::AppHandle) {
     }
 
     let mut roots = vec![
-        (WatchRoot::Projects, state.backend.projects_dir()),
         (WatchRoot::Scratch, scratch),
         (WatchRoot::Workflows, workflows),
         (WatchRoot::Config, config_dir),
     ];
     // Only when omp is installed: watching it must not create `~/.omp`.
-    if let Some(omp) = state.backend.omp_sessions_dir().filter(|d| d.is_dir()) {
-        roots.push((WatchRoot::OmpSessions, omp));
+    // Only the stores' directories that exist: watching one must not create it.
+    for root in state.backend.session_roots() {
+        if root.is_dir() {
+            roots.push((WatchRoot::Sessions, root));
+        }
     }
 
     let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<(WatchRoot, Vec<PathBuf>)>();
@@ -1926,22 +1925,10 @@ fn rebuild_watcher(app: &tauri::AppHandle) {
         while let Some((root, paths)) = rx.recv().await {
             let state = handle.state::<GuiState>();
             match root {
-                WatchRoot::Projects => {
-                    // Each path dirties at most its session or project; tool
-                    // results, subagent metadata and memory files dirty nothing.
+                WatchRoot::Sessions => {
+                    // Each store reads only the writes that change a row: tool
+                    // results, memory files and omp's lock files dirty nothing.
                     state.backend.invalidate_session_cache(&paths);
-                }
-                WatchRoot::OmpSessions => {
-                    // Transcripts only: omp writes lock/temp siblings on every
-                    // append, and a full rescan per write would be pointless.
-                    let jsonl: Vec<PathBuf> = paths
-                        .iter()
-                        .filter(|p| p.extension().and_then(|e| e.to_str()) == Some("jsonl"))
-                        .cloned()
-                        .collect();
-                    if !jsonl.is_empty() {
-                        state.backend.invalidate_session_cache(&jsonl);
-                    }
                 }
                 WatchRoot::Scratch => {
                     let _ = handle.emit("scratch-changed", ());
@@ -2097,12 +2084,6 @@ fn set_path_setting(
     Ok(effective(&state.config.get()))
 }
 
-/// The OMP agent dir skills are mirrored into, when omp is installed.
-pub(crate) fn omp_skills_root(settings: &clash::infrastructure::config::Config) -> Option<PathBuf> {
-    let dir = settings.omp_dir();
-    dir.is_dir().then_some(dir)
-}
-
 /// Agent-CLI settings for the new-session dialog and Settings panel.
 #[derive(serde::Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -2142,9 +2123,7 @@ pub(crate) fn bin_available(bin: &str) -> bool {
 #[tauri::command]
 fn get_agent_settings(state: State<'_, GuiState>) -> AgentSettings {
     let cfg = state.config.get();
-    let subagents = cfg
-        .workflow_delegation(clash::domain::entities::AgentKind::Claude)
-        .subagents;
+    let subagents = cfg.workflow_delegation(cfg.default_agent()).subagents;
     let sizing = cfg.review_sizing().enabled();
     AgentSettings {
         default_agent: cfg.default_agent().as_str().to_string(),
@@ -2690,11 +2669,9 @@ async fn session_turns(
             }
         }
         let pairs: Vec<(String, String)> = messages.into_iter().map(|m| (m.role, m.text)).collect();
-        // Hermes's `/model` writes no message: its model is part of the stamp.
-        let seen = state.backend.hermes_model(&session_id);
-        let value = seen.as_ref().map(|(model, provider)| {
-            clash::application::harness::hermes::hermes_model_value(provider, model)
-        });
+        // A model switch the store alone records is part of the stamp.
+        let seen = state.backend.live_model(&session_id);
+        let value = seen.as_ref().map(|(value, _)| value.clone());
         let now = format!(
             "m{}:{}:{}",
             pairs.len(),
@@ -2711,7 +2688,7 @@ async fn session_turns(
             truncated: false,
             stamp: now,
             model: value,
-            model_name: seen.map(|(model, _)| model),
+            model_name: seen.map(|(_, name)| name),
             effort: None,
         }))
     })
@@ -2745,7 +2722,7 @@ fn transcript_file(
             .iter()
             .map(|(proj, id, _)| (proj.as_str(), id.as_str()))
             .chain(candidates.iter().map(|p| (p.as_str(), session_id)))
-            .map(|(proj, id)| state.backend.subagent_file(proj, id, agent))
+            .filter_map(|(proj, id)| state.backend.subagent_file(proj, id, agent))
             .find(|f| f.is_file()),
         None => current.map(|(_, _, file)| file),
     }
@@ -2800,20 +2777,22 @@ fn stamp_of(text: &str) -> String {
     format!("{:x}", h.finish())
 }
 
-/// `t` with OMP's own name for its model (*GLM 5.3*, not its selector), when
-/// OMP's model list was read since launch: the name the model menu shows.
+/// `t` with its agent's catalog name for its model (`Runtime::model_label`:
+/// OMP's *GLM 5.3*, not its selector): the name the model menu shows.
 fn with_catalog_name(
     app: &tauri::AppHandle,
     session_id: &str,
     mut t: clash::domain::activity::Transcript,
 ) -> clash::domain::activity::Transcript {
-    use clash::domain::entities::AgentKind;
     let state = app.state::<GuiState>();
-    let omp = displayed_session(&state, session_id).is_some_and(|(s, _)| s.agent == AgentKind::Omp);
-    if let (true, Some(id)) = (omp, t.model.clone()) {
+    let Some((session, _)) = displayed_session(&state, session_id) else {
+        return t;
+    };
+    if let Some(id) = t.model.clone() {
         if t.model_name.as_deref().is_none_or(|n| n == id) {
-            let bin = state.agents().bin(AgentKind::Omp);
-            if let Some(label) = clash::infrastructure::model_catalog::omp_label(&bin, &id) {
+            let agents = state.agents();
+            let runtime = clash::infrastructure::harness::of(session.agent);
+            if let Some(label) = runtime.model_label(agents.settings(session.agent), &id) {
                 t.model_name = Some(label);
             }
         }
@@ -2821,8 +2800,9 @@ fn with_catalog_name(
     t
 }
 
-/// `t` with the model a Claude Code session started on, while its transcript
-/// names none yet: the chip shows what the terminal does from the start.
+/// `t` with the model a session started on, while its transcript names none
+/// yet (`Runtime::launch_model`): the chip shows what the terminal does from
+/// the start.
 async fn with_launch_model(
     app: &tauri::AppHandle,
     session_id: &str,
@@ -2832,9 +2812,6 @@ async fn with_launch_model(
     let Some((session, _)) = displayed_session(&state, session_id) else {
         return t;
     };
-    if session.agent != clash::domain::entities::AgentKind::Claude {
-        return t;
-    }
     let pid = if session.is_running {
         let mut control = state.control.lock().await;
         ensure_connected(&mut control).await;
@@ -2849,12 +2826,11 @@ async fn with_launch_model(
         None
     };
     let cwd = session.cwd.clone().unwrap_or(session.project_path.clone());
-    let seen = tauri::async_runtime::spawn_blocking(move || {
-        clash::infrastructure::activity::claude_launch_model(pid, &cwd)
-    })
-    .await
-    .ok()
-    .flatten();
+    let runtime = clash::infrastructure::harness::of(session.agent);
+    let seen = tauri::async_runtime::spawn_blocking(move || runtime.launch_model(pid, &cwd))
+        .await
+        .ok()
+        .flatten();
     if let Some(m) = seen {
         t.model = Some(m.id);
         t.model_name = Some(m.name);
@@ -2897,9 +2873,9 @@ async fn get_subagent_cards(
             };
             let files: Vec<_> = subs
                 .into_iter()
-                .map(|sub| {
-                    let file = state.backend.subagent_file(&proj, &conversation, &sub.id);
-                    (sub, file)
+                .filter_map(|sub| {
+                    let file = state.backend.subagent_file(&proj, &conversation, &sub.id)?;
+                    Some((sub, file))
                 })
                 .collect();
             let mut cards = clash::infrastructure::activity::agent_summaries(&files, &roots);
@@ -4116,8 +4092,7 @@ fn main() {
         backend: FsBackend::new(data_dir)
             .with_scratch_dir(Some(settings.scratch_dir()))
             .with_workflows_dir(Some(settings.workflows_dir()))
-            .with_omp_dir(Some(settings.omp_dir()))
-            .with_hermes_home(Some(settings.hermes_home())),
+            .with_homes(clash::infrastructure::agent::Agents::from_config(&settings).homes()),
         config,
         previous: Mutex::new(Vec::new()),
         missing_streaks: Mutex::new(HashMap::new()),
@@ -4152,23 +4127,13 @@ fn main() {
         keeper_watch: Mutex::new(Default::default()),
     };
 
-    // Status hooks: write the hook script and the settings file the daemon
-    // hands to `claude --settings`. The GUI used to rely on the TUI having
-    // done this once, which left a GUI-only machine with no hook at all —
-    // and the spawn only passes `--settings` when the file is on disk, so a
-    // missing install now costs every session its status signals.
-    if let Err(e) = clash::infrastructure::hooks::install_hooks(state.backend.base_dir()) {
+    // Status hooks, every agent's (`Runtime::install_status_hook`). The GUI
+    // used to rely on the TUI having done this once, which left a GUI-only
+    // machine with no hook at all — and a spawn registers a hook only when
+    // its file is on disk, so a missing install costs every session its
+    // status signals.
+    if let Err(e) = clash::infrastructure::hooks::install_status_hooks(&state.agents()) {
         tracing::warn!("Failed to install hooks: {}", e);
-    }
-    // Hermes loads its plugin itself, once `plugins.enabled` lists it.
-    {
-        let cfg = state.config.get();
-        if let Err(e) = clash::infrastructure::hooks::ensure_hermes_plugin(
-            &cfg.hermes_home(),
-            &cfg.general.hermes_bin,
-        ) {
-            tracing::warn!("Hermes status plugin not installed: {}", e);
-        }
     }
 
     // Skills: everything clash itself wrote is synced at startup (missing
@@ -4176,26 +4141,7 @@ fn main() {
     // nothing there is worth a popup. Only a file hand-edited since clash
     // wrote it is a decision, and the frontend drives that at boot
     // (get_skills_plan → popup/setting → apply_skills_decision).
-    let synced = clash::infrastructure::skills::sync_unattended(
-        state.backend.base_dir(),
-        clash::domain::entities::AgentKind::Claude,
-    );
-    // OMP reads its rendering from `<omp_dir>/skills/`; only where omp is.
-    if let Some(omp) = omp_skills_root(&settings) {
-        clash::infrastructure::skills::sync_unattended(
-            &omp,
-            clash::domain::entities::AgentKind::Omp,
-        );
-    }
-    // Hermes reads them from its `clash` skills category; only where Hermes is.
-    clash::infrastructure::hermes::sync_skills(&settings.hermes_home());
-    if !synced.updated.is_empty() || !synced.removed.is_empty() {
-        tracing::info!(
-            "skills synced (updated: {:?}, removed: {:?})",
-            synced.updated,
-            synced.removed
-        );
-    }
+    clash::infrastructure::skills::sync_installed(&state.agents().homes());
     // Re-key registry entries whose conversation moved through resume forks
     // (claude --resume writes a NEW transcript while hooks keep reporting
     // the old id) so the session list, persisted pane ids, and the first

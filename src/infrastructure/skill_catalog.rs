@@ -1,5 +1,5 @@
 //! The skills an agent CLI can run, for pickers: the skills in its own
-//! folder and, for Claude Code, those of its enabled plugins
+//! folder and, where its console has plugins, those of its enabled plugins
 //! (`docs/keepers.md` → *Skills*).
 
 use std::path::{Path, PathBuf};
@@ -71,26 +71,10 @@ pub fn enabled_plugin_roots(installed_json: &str, settings_json: &str) -> Vec<(S
     out
 }
 
-/// Every `name → SKILL.md` an agent's skills folder holds. Hermes nests
-/// its skills one category deep (`skills/<category>/<name>/`), so it is
-/// walked from its skills root rather than from clash's category folder.
+/// Every `name → SKILL.md` an agent's skills folder holds, walked from its
+/// skill roots (`Runtime::skill_roots`).
 pub fn skill_files(kind: AgentKind, folder: &Path) -> Vec<(String, PathBuf)> {
-    let roots: Vec<PathBuf> = match kind {
-        AgentKind::Hermes => {
-            let root = folder.parent().map(Path::to_path_buf).unwrap_or_default();
-            std::iter::once(root.clone())
-                .chain(
-                    std::fs::read_dir(&root)
-                        .into_iter()
-                        .flatten()
-                        .flatten()
-                        .map(|e| e.path())
-                        .filter(|p| p.is_dir()),
-                )
-                .collect()
-        }
-        _ => vec![folder.to_path_buf()],
-    };
+    let roots = crate::infrastructure::harness::of(kind).skill_roots(folder);
     let mut out = Vec::new();
     for root in roots {
         for entry in std::fs::read_dir(&root).into_iter().flatten().flatten() {
@@ -103,9 +87,10 @@ pub fn skill_files(kind: AgentKind, folder: &Path) -> Vec<(String, PathBuf)> {
     out
 }
 
-/// The skills `kind` can run: its folder's (clash's own marked), then for
-/// Claude Code its enabled plugins' as `plugin:name`; sorted, one per name.
-pub fn agent_skills(kind: AgentKind, folder: &Path, claude_dir: &Path) -> Vec<SkillEntry> {
+/// The skills `kind` can run: its folder's (clash's own marked), then, where
+/// its console has plugins, its enabled plugins' as `plugin:name` (read from
+/// its `home`); sorted, one per name.
+pub fn agent_skills(kind: AgentKind, folder: &Path, home: &Path) -> Vec<SkillEntry> {
     let clash: Vec<&str> = crate::infrastructure::skills::SKILLS
         .iter()
         .map(|s| s.name)
@@ -123,8 +108,8 @@ pub fn agent_skills(kind: AgentKind, folder: &Path, claude_dir: &Path) -> Vec<Sk
             name,
         })
         .collect();
-    if kind == AgentKind::Claude {
-        let file = |n: &str| std::fs::read_to_string(claude_dir.join(n)).unwrap_or_default();
+    if crate::application::agent_console::console(kind).plugins() {
+        let file = |n: &str| std::fs::read_to_string(home.join(n)).unwrap_or_default();
         let roots = enabled_plugin_roots(
             &file("plugins/installed_plugins.json"),
             &file("settings.json"),

@@ -148,6 +148,12 @@ impl Harness for Claude {
     fn sizes_reviews(&self) -> bool {
         true
     }
+    fn keeps_transcript(&self) -> bool {
+        true
+    }
+    fn work_in_transcript(&self) -> bool {
+        true
+    }
 
     /// The model alone is only a fallback: a per-call `model`, agent
     /// frontmatter and the built-in Explore agent all beat it, so the force
@@ -180,6 +186,19 @@ impl Harness for Claude {
         ]
     }
     /// By executable basename, so `/Users/foo/claude-experiments/runner` is not one.
+    /// `--settings` merges over the user's own settings; a caller that
+    /// brought its own `--settings` keeps it rather than passing it twice.
+    fn with_status_hook(&self, args: &[String], hook: &str) -> Option<Vec<String>> {
+        if args
+            .iter()
+            .any(|a| a == "--settings" || a.starts_with("--settings="))
+        {
+            return None;
+        }
+        let mut out = args.to_vec();
+        out.extend(["--settings".to_string(), hook.to_string()]);
+        Some(out)
+    }
     fn runs_command(&self, command: &str) -> bool {
         command
             .split_whitespace()

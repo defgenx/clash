@@ -141,6 +141,9 @@ impl Harness for Omp {
         vec![(CONFIG_FILES_ENV.to_string(), value)]
     }
 
+    fn keeps_transcript(&self) -> bool {
+        true
+    }
     fn analyst_flags(&self) -> &'static [&'static str] {
         &[
             "--tools=read,write,edit,grep,glob,todo",
@@ -149,6 +152,13 @@ impl Harness for Omp {
     }
     /// `omp`, or a JS runtime (`bun`/`node`) running an `omp` script — how
     /// omp's `#!/usr/bin/env bun` shebang shows up in `ps`.
+    /// `-e` goes first: a caller's initial prompt is positional, and
+    /// anything after a `--` in it would read as message text.
+    fn with_status_hook(&self, args: &[String], hook: &str) -> Option<Vec<String>> {
+        let mut out = vec!["-e".to_string(), hook.to_string()];
+        out.extend_from_slice(args);
+        Some(out)
+    }
     fn runs_command(&self, command: &str) -> bool {
         let base = |t: &str| t.rsplit('/').next().unwrap_or(t).to_string();
         let mut tokens = command.split_whitespace();

@@ -97,17 +97,9 @@ pub(crate) async fn connections_install_hooks(
     app: AppHandle,
     state: State<'_, GuiState>,
 ) -> Result<ConnectionsView, String> {
-    let base = state.backend.base_dir().to_path_buf();
-    let cfg = state.config.get();
+    let agents = state.agents();
     tauri::async_runtime::spawn_blocking(move || {
-        clash::infrastructure::hooks::install_hooks(&base).map_err(|e| e.to_string())?;
-        if cfg.hermes_home().is_dir() {
-            clash::infrastructure::hooks::ensure_hermes_plugin(
-                &cfg.hermes_home(),
-                &cfg.general.hermes_bin,
-            )
-            .map_err(|e| e.to_string())?;
-        }
+        clash::infrastructure::hooks::install_status_hooks(&agents).map_err(|e| e.to_string())?;
         Ok(view(&app))
     })
     .await
