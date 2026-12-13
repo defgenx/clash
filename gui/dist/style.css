@@ -2486,6 +2486,7 @@ button.conv-agent:hover { background: var(--bg-hover); }
 .conv-lead { position: relative; min-width: 0; }
 .conv-lead > .conv-glyph { position: absolute; left: -36px; top: 2px; }
 .conv-glyph { --hue: var(--accent); flex: none; display: inline-flex; align-items: center; justify-content: center; width: 26px; height: 26px; box-sizing: border-box; border-radius: 50%; border: 1px solid color-mix(in srgb, var(--hue) 40%, var(--border)); background: color-mix(in srgb, var(--hue) 14%, var(--bg)); color: var(--hue); font-size: 13px; line-height: 1; user-select: none; }
+.conv-glyph-mark { display: inline-block; }
 .conv-glyph[data-hue="blue"] { --hue: var(--blue); }
 .conv-glyph[data-hue="green"] { --hue: var(--green); }
 .conv-glyph.small { width: 16px; height: 16px; font-size: 10px; }

@@ -237,6 +237,16 @@
     return { mark: (a && a.mark) || String((a && a.label) || id || "·")[0].toUpperCase(), hue };
   }
 
+  /// The move that puts a character's ink in the middle of its box, from a
+  /// canvas `TextMetrics`: a mark is centred by its advance and its font's
+  /// line, and the drawing itself rarely sits there. Same unit as `m`.
+  function inkShift(m) {
+    const n = (v) => (Number.isFinite(v) ? v : 0);
+    const dx = n(m.width) / 2 - (n(m.actualBoundingBoxRight) - n(m.actualBoundingBoxLeft)) / 2;
+    const dy = (n(m.actualBoundingBoxAscent) - n(m.actualBoundingBoxDescent)) / 2 - (n(m.fontBoundingBoxAscent) - n(m.fontBoundingBoxDescent)) / 2;
+    return { dx, dy };
+  }
+
   /// The theme colours a glyph may take: `style.css` has a `.conv-glyph`
   /// rule for each.
   const GLYPH_HUES = ["accent", "blue", "green"];
@@ -971,6 +981,7 @@
     keyAction,
     isWorkingStatus,
     agentMark,
+    inkShift,
     GLYPH_HUES,
     agentGlyph,
     stopTitle,

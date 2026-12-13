@@ -89,6 +89,8 @@ const FUNCTIONS = [
   "convTailPaint",
   "convLiveTick",
   "convGlyphEl",
+  "convGlyphSet",
+  "convInkShift",
   "convPicture",
   "convPicturesEl",
   "convEnter",

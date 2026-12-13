@@ -445,6 +445,17 @@ test("the composer works from what the backend reports, and offers nothing befor
   assert.equal(c.primaryAction({ mode: c.sendMode({ session: sess({ status: "Thinking" }) }), tone: "working", caps: early }).kind, "send", "no Stop before the key is known");
 });
 
+test("a mark is moved by how far its ink sits from the middle of its box", () => {
+  // Ink in the middle already: nothing to move.
+  const centred = { width: 10, actualBoundingBoxLeft: 0, actualBoundingBoxRight: 10, actualBoundingBoxAscent: 6, actualBoundingBoxDescent: -2, fontBoundingBoxAscent: 9, fontBoundingBoxDescent: 1 };
+  assert.deepEqual(c.inkShift(centred), { dx: 0, dy: 0 });
+  // Ink to the left and low: moved right and up.
+  const low = { ...centred, actualBoundingBoxRight: 6, actualBoundingBoxAscent: 4, actualBoundingBoxDescent: 0 };
+  assert.deepEqual(c.inkShift(low), { dx: 2, dy: -2 });
+  // A browser that reports no boxes moves nothing sideways.
+  assert.equal(c.inkShift({ width: 8, actualBoundingBoxRight: 8 }).dx, 0);
+});
+
 test("the accent hue is the glyph's own default; the others are painted", () => {
   const css = require("node:fs").readFileSync(require("node:path").join(__dirname, "..", "dist", "style.css"), "utf8");
   assert.match(css, /\.conv-glyph \{ --hue: var\(--accent\)/);

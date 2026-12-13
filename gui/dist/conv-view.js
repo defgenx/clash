@@ -726,10 +726,41 @@
 
     /// The mark standing for an agent in the thread, the toolbar and the welcome.
     function convGlyphEl(glyph, size = "") {
-      const el = keeperEl("span", `conv-glyph${size ? ` ${size}` : ""}`, glyph.mark);
-      el.dataset.hue = glyph.hue;
+      const el = keeperEl("span", `conv-glyph${size ? ` ${size}` : ""}`);
       el.setAttribute("aria-hidden", "true");
+      convGlyphSet(el, glyph);
       return el;
+    }
+
+    /// Put `glyph` in its circle, its ink in the middle: the mark is a
+    /// character, moved by what `inkShift` measures for it (in em, so one
+    /// measure serves every size).
+    function convGlyphSet(el, glyph) {
+      el.dataset.hue = glyph.hue;
+      if (el.dataset.mark === glyph.mark) return;
+      el.dataset.mark = glyph.mark;
+      const mark = keeperEl("span", "conv-glyph-mark", glyph.mark);
+      el.textContent = "";
+      el.appendChild(mark);
+      const shift = convInkShift(glyph.mark);
+      if (shift) mark.style.transform = `translate(${shift.dx.toFixed(3)}em, ${shift.dy.toFixed(3)}em)`;
+    }
+
+    const convInk = new Map();
+    function convInkShift(mark) {
+      if (!mark) return null;
+      if (convInk.has(mark)) return convInk.get(mark);
+      let shift = null;
+      try {
+        const ctx = document.createElement("canvas").getContext("2d");
+        ctx.font = `100px ${getComputedStyle(document.body).fontFamily}`;
+        const s = inkShift(ctx.measureText(mark));
+        shift = { dx: s.dx / 100, dy: s.dy / 100 };
+      } catch (_) {
+        // No canvas: the mark stays where the font puts it.
+      }
+      convInk.set(mark, shift);
+      return shift;
     }
 
     /// Fade a node in once. The class comes off when the animation ends: a
@@ -2148,8 +2179,7 @@
       const v = stripView({ session: sess, mode: ctl.mode, agentName: sess ? caps.label : "", model: (ctl.data && (ctl.data.modelName || ctl.data.model)) || "", last, queued, now });
       const els = ctl.stripEls;
       const glyph = agentGlyph(caps);
-      els.agentMark.textContent = glyph.mark;
-      els.agentMark.dataset.hue = glyph.hue;
+      convGlyphSet(els.agentMark, glyph);
       els.agentName.textContent = v.agent;
       els.agent.classList.toggle("hidden", !v.agent);
       const sw = caps.modelSwitch || null;
