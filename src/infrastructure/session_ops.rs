@@ -1,6 +1,6 @@
 //! Killing a session, once for both frontends: which ids to guard, and the
-//! clean-up after the daemon has been told (outside processes, tmux,
-//! worktree, the status file). The guard itself is
+//! clean-up after the daemon has been told (outside processes, the status
+//! file). A kill never touches the session's folder or worktree. The guard itself is
 //! `session_list::KillGuard`.
 
 use crate::infrastructure::hooks::{registry, write_session_status};
@@ -13,28 +13,15 @@ pub fn ids_to_guard(session_id: &str) -> Vec<String> {
 }
 
 /// After the daemon was told to kill `session_id`: stop the processes it
-/// does not own, its tmux session and worktree, then write `idle` for every
-/// alias, once the process is dead, so a dying agent's Stop hook cannot
-/// strand the row in Waiting.
-pub async fn finish_kill(
-    session_id: String,
-    mut aliases: Vec<String>,
-    worktree: Option<String>,
-    wild_pid: Option<u32>,
-    remove_worktree: bool,
-) {
+/// does not own, then write `idle` for every alias, once the process is
+/// dead, so a dying agent's Stop hook cannot strand the row in Waiting.
+pub async fn finish_kill(session_id: String, mut aliases: Vec<String>, wild_pid: Option<u32>) {
     // A wild or synthetic row is signalled by PID: the id-keyed pgrep below
     // misses `wild-pid-<pid>` rows entirely.
     if let Some(pid) = wild_pid {
         terminate_pid_if_safe(pid).await;
     }
     terminate_claude_process(&session_id).await;
-    if let Some(wt) = worktree {
-        kill_tmux_session(&wt).await;
-        if remove_worktree {
-            remove_git_worktree(&wt).await;
-        }
-    }
     if !aliases.contains(&session_id) {
         aliases.push(session_id);
     }
@@ -129,52 +116,6 @@ pub async fn terminate_claude_process(session_id: &str) {
         ])
         .output()
         .await;
-}
-
-/// Remove a git worktree if the path is one (`.git` is a file, not a directory).
-pub async fn remove_git_worktree(worktree_path: &str) {
-    let git_file = std::path::Path::new(worktree_path).join(".git");
-    if !git_file.is_file() {
-        return; // not a worktree
-    }
-    let result = tokio::process::Command::new("git")
-        .args(["worktree", "remove", "--force", worktree_path])
-        .output()
-        .await;
-    match result {
-        Ok(output) if output.status.success() => {
-            tracing::info!("Removed git worktree '{}'", worktree_path);
-        }
-        Ok(output) => {
-            tracing::debug!(
-                "git worktree remove failed: {}",
-                String::from_utf8_lossy(&output.stderr)
-            );
-        }
-        Err(e) => {
-            tracing::debug!("Failed to run git worktree remove: {}", e);
-        }
-    }
-}
-
-/// Kill a tmux session by worktree name.
-pub async fn kill_tmux_session(worktree: &str) {
-    // Claude creates tmux sessions named after the worktree
-    let result = tokio::process::Command::new("tmux")
-        .args(["kill-session", "-t", worktree])
-        .output()
-        .await;
-    match result {
-        Ok(output) if output.status.success() => {
-            tracing::info!("Killed tmux session '{}'", worktree);
-        }
-        Ok(_) => {
-            tracing::debug!("No tmux session '{}' found", worktree);
-        }
-        Err(e) => {
-            tracing::debug!("tmux not available: {}", e);
-        }
-    }
 }
 
 /// Whether the daemon holds a live process for `session_id`.

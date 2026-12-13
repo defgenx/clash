@@ -5,8 +5,8 @@
 //! and the correlation in `application::wild` — are exhaustively
 //! unit-tested. IO wrappers (`gather_wild_processes`, [`LinuxProcFs`],
 //! [`DarwinLsof`], [`LiveProcessProbe`]) are thin shells over the pure
-//! pieces, mirroring the `parse_gitdir_content` / `detect_worktree`
-//! precedent in CLAUDE.md.
+//! pieces, as `worktree::parse_gitdir_content` is to
+//! `FsBackend::detect_worktree`.
 //!
 //! Correlation is authoritative when the running process holds the
 //! session's `.jsonl` open as a file descriptor — the basename of that

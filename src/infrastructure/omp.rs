@@ -16,7 +16,6 @@
 
 use std::path::{Path, PathBuf};
 
-use crate::adapters::format;
 use crate::domain::entities::{ConversationMessage, SessionStatus};
 
 /// Default OMP agent directory (`~/.omp/agent`).
@@ -206,7 +205,7 @@ pub fn display_summary(meta: &OmpMeta) -> String {
     if !meta.title.is_empty() {
         meta.title.clone()
     } else {
-        format::truncate(&meta.first_prompt, 60, "...")
+        crate::application::text::truncate(&meta.first_prompt, 60, "...")
     }
 }
 

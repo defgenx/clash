@@ -642,7 +642,6 @@ fn reduce_agent(state: &mut AppState, action: AgentAction) -> Vec<Effect> {
                 }
                 Some(s) => {
                     // Stash: kill daemon PTY, terminate process, mark idle
-                    let worktree = s.worktree.clone();
                     let wild_pid = s.wild_pid;
                     // Update in-memory state immediately so the UI reflects the change
                     if let Some(session) =
@@ -660,7 +659,6 @@ fn reduce_agent(state: &mut AppState, action: AgentAction) -> Vec<Effect> {
                         },
                         Effect::TerminateProcess {
                             session_id: session_id.clone(),
-                            worktree,
                             wild_pid,
                         },
                         Effect::MarkSessionIdle { session_id },
@@ -1785,7 +1783,6 @@ fn reduce_ui(state: &mut AppState, action: UiAction) -> Vec<Effect> {
 fn drop_session_now(state: &mut AppState, session_id: String) -> Vec<Effect> {
     state.spinner = Some("Removing session...".to_string());
     let session = state.store.find_session(&session_id);
-    let worktree = session.and_then(|s| s.worktree.clone());
     // For wild/synthetic rows the only signal that actually terminates the
     // bare agent is its PID — the session-id-keyed pgrep finds nothing for
     // `wild-pid-<pid>`.
@@ -1806,7 +1803,6 @@ fn drop_session_now(state: &mut AppState, session_id: String) -> Vec<Effect> {
         },
         Effect::TerminateProcess {
             session_id,
-            worktree,
             wild_pid,
         },
         Effect::RefreshSessions,

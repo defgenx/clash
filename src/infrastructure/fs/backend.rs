@@ -4,7 +4,6 @@ use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
-use crate::adapters::format;
 use crate::domain::entities::{AgentKind, ConversationMessage, ScratchNote, Session, Subagent};
 use crate::domain::error::Result;
 use crate::domain::ports::DataRepository;
@@ -404,11 +403,16 @@ impl FsBackend {
         String::new()
     }
 
-    /// Detect if a project path is inside a git worktree.
-    ///
-    /// Delegates to `adapters::format::detect_worktree` — the shared implementation.
-    pub fn detect_worktree(project_path: &str) -> Option<format::WorktreeInfo> {
-        format::detect_worktree(project_path)
+    /// The linked git worktree `project_path` is, if it is one: its `.git`
+    /// is a file naming a repository's `worktrees/` entry.
+    pub fn detect_worktree(
+        project_path: &str,
+    ) -> Option<crate::application::worktree::WorktreeInfo> {
+        if project_path.is_empty() {
+            return None;
+        }
+        let content = std::fs::read_to_string(Path::new(project_path).join(".git")).ok()?;
+        crate::application::worktree::parse_gitdir_content(&content)
     }
 }
 

@@ -10,17 +10,19 @@ use crate::application::state::PickerDialog;
 
 /// Render a picker dialog overlay.
 pub fn render_picker_dialog(picker: &PickerDialog, frame: &mut Frame, area: Rect) {
-    // Scale height with item count: min 20%, max 60%
-    let item_lines = picker.items.len() as u16;
-    // +4 for border top/bottom, title, footer
-    let needed = item_lines + 4;
-    let percent_y = ((needed * 100) / area.height.max(1)).clamp(20, 60);
-    let popup_area = centered_rect(50, percent_y, area);
+    // Scale height with item count: min 20%, max 60%. +4 for the borders,
+    // the blank line and the footer.
+    let needed = picker.items.len().saturating_add(4);
+    let percent_y = (needed.saturating_mul(100) / usize::from(area.height.max(1))).clamp(20, 60);
+    let popup_area = centered_rect(50, percent_y as u16, area);
 
     frame.render_widget(Clear, popup_area);
 
+    // The items that fit, scrolled so the selected one is among them.
+    let rows = usize::from(popup_area.height.saturating_sub(4)).max(1);
+    let first = (picker.selected + 1).saturating_sub(rows);
     let mut lines = Vec::new();
-    for (i, item) in picker.items.iter().enumerate() {
+    for (i, item) in picker.items.iter().enumerate().skip(first).take(rows) {
         let is_selected = i == picker.selected;
         let prefix = if is_selected { "> " } else { "  " };
 
@@ -64,4 +66,46 @@ pub fn render_picker_dialog(picker: &PickerDialog, frame: &mut Frame, area: Rect
 
     let paragraph = Paragraph::new(lines).block(block);
     frame.render_widget(paragraph, popup_area);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::application::state::{PickerAction, PickerItem};
+    use ratatui::backend::TestBackend;
+    use ratatui::Terminal;
+
+    #[test]
+    fn a_long_list_scrolls_to_the_selected_item() {
+        let picker = PickerDialog {
+            title: "Move to".into(),
+            items: (0..1000)
+                .map(|i| PickerItem {
+                    label: format!("folder-{i}"),
+                    description: String::new(),
+                    value: i.to_string(),
+                })
+                .collect(),
+            selected: 999,
+            on_select_action: PickerAction::SelectPreset {
+                project_dir: String::new(),
+            },
+        };
+        let mut terminal = Terminal::new(TestBackend::new(80, 24)).unwrap();
+        terminal
+            .draw(|f| render_picker_dialog(&picker, f, f.area()))
+            .unwrap();
+        let screen: String = terminal
+            .backend()
+            .buffer()
+            .content()
+            .iter()
+            .map(|c| c.symbol())
+            .collect();
+        assert!(screen.contains("folder-999"), "the selection is on screen");
+        assert!(
+            !screen.contains("folder-0 "),
+            "the top of the list scrolled away"
+        );
+    }
 }

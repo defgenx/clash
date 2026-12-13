@@ -2286,26 +2286,22 @@ impl App {
                 }
                 Effect::TerminateProcess {
                     session_id,
-                    worktree,
                     wild_pid,
                 } => {
                     let aliases = session_ops::ids_to_guard(&session_id);
-                    tokio::spawn(session_ops::finish_kill(
-                        session_id, aliases, worktree, wild_pid, true,
-                    ));
+                    tokio::spawn(session_ops::finish_kill(session_id, aliases, wild_pid));
                 }
                 Effect::TerminateAllProcesses => {
-                    let sessions: Vec<(String, Option<String>, Option<u32>)> = self
+                    let sessions: Vec<(String, Option<u32>)> = self
                         .state
                         .store
                         .sessions
                         .iter()
-                        .map(|s| (s.id.clone(), s.worktree.clone(), s.wild_pid))
+                        .map(|s| (s.id.clone(), s.wild_pid))
                         .collect();
                     tokio::spawn(async move {
-                        for (id, worktree, wild_pid) in sessions {
-                            session_ops::finish_kill(id, Vec::new(), worktree, wild_pid, false)
-                                .await;
+                        for (id, wild_pid) in sessions {
+                            session_ops::finish_kill(id, Vec::new(), wild_pid).await;
                         }
                     });
                 }

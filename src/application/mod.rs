@@ -62,4 +62,5 @@ pub mod workflow;
 pub mod workflow_run;
 pub mod workflow_share;
 pub mod workspace;
+pub mod worktree;
 pub mod worktree_cleanup;

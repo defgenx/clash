@@ -6,7 +6,6 @@ use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
-use crate::adapters::format;
 use crate::domain::entities::{AgentKind, ConversationMessage, Session, Subagent};
 use crate::infrastructure::fs::backend::FsBackend;
 use crate::infrastructure::harness::SessionStore;
@@ -571,7 +570,7 @@ fn build_session(
             .split_whitespace()
             .collect::<Vec<_>>()
             .join(" ");
-        format::truncate(&clean, 60, "...")
+        crate::application::text::truncate(&clean, 60, "...")
     } else {
         String::new()
     };
@@ -687,7 +686,7 @@ fn extract_session_metadata(path: &Path) -> SessionMetadata {
 
                     if !text.is_empty() {
                         let clean: String = text.split_whitespace().collect::<Vec<_>>().join(" ");
-                        meta.summary = format::truncate(&clean, 60, "...");
+                        meta.summary = crate::application::text::truncate(&clean, 60, "...");
                     }
                 }
             }

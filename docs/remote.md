@@ -1025,8 +1025,10 @@ Action routes answer 403 while `remote.actions` is off, 404 for a session or
 workflow item the GUI does not list, and 502 when the daemon refused (a
 stashed session has no screen). Any body over 64 KB is 413.
 
-`needsYou` counts the inbox rows (`application::remote::needs_you` mirrors
-`attentionRows`). `/api/state` reads the GUI's caches: the session list
+`needsYou` counts the inbox's session and workflow rows
+(`application::remote::needs_you` mirrors `sessionReason` and
+`workflowReasons` of `attentionRows`); team, keeper-result, proposal and
+Insights rows are not in it. `/api/state` reads the GUI's caches: the session list
 `list_sessions` last merged and the workflow list `list_workflow_items` last
 returned. It never rebuilds them, so a phone poll can't run the session merge
 or drain the prompt queue. A source test pins that. The data is as fresh as

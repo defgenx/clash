@@ -2086,8 +2086,11 @@ async fn api_create(
         return r;
     }
     if body.cwd.trim().is_empty()
-        || body.name.len() > 200
-        || body.workspace.as_ref().is_some_and(|w| w.len() > 200)
+        || body.name.chars().count() > 200
+        || body
+            .workspace
+            .as_ref()
+            .is_some_and(|w| w.chars().count() > 200)
     {
         return cors(
             (
@@ -2672,7 +2675,7 @@ async fn api_decide(
         return r;
     }
     let answer = body.answer.trim().to_string();
-    if answer.is_empty() || answer.len() > core::MAX_DECISION_ANSWER {
+    if answer.is_empty() || answer.chars().count() > core::MAX_DECISION_ANSWER {
         return cors((StatusCode::BAD_REQUEST, "an answer of 1–4000 characters").into_response());
     }
     match (src.decide)(key, (id, answer)).await {

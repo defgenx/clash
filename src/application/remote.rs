@@ -6,6 +6,7 @@ use std::net::{Ipv4Addr, SocketAddr};
 
 use serde::Serialize;
 
+use crate::application::usage_limit;
 use crate::domain::entities::{Session, SessionStatus};
 use crate::domain::workflow::WorkflowItem;
 
@@ -92,7 +93,8 @@ pub fn is_loopback(addr: &SocketAddr) -> bool {
     addr.ip().is_loopback()
 }
 
-/// The longest decision answer the phone may send (a paragraph, not a file).
+/// The longest decision answer the phone may send, in characters (a
+/// paragraph, not a file).
 pub const MAX_DECISION_ANSWER: usize = 4000;
 
 /// One address `remote.bind` could listen on, as Settings offers it.
@@ -637,37 +639,67 @@ pub fn instance_status(
         started_at: facts.started_at,
         now: facts.now,
         sessions_running: sessions.iter().filter(|s| s.is_running).count(),
-        needs_you: needs_you(sessions, items),
+        needs_you: needs_you(sessions, items, facts.now),
         closed: false,
     }
 }
 
-/// How many inbox rows there are: the count of `attentionRows` in
-/// `gui/dist/attention.js`, which is the canonical rule — keep the two in step.
-pub fn needs_you(sessions: &[Session], items: &[WorkflowItem]) -> usize {
-    let session_rows = sessions
+/// How many session and workflow rows the inbox has: `sessionReason` and
+/// `workflowReasons` of `gui/dist/attention.js`, the canonical rule — keep
+/// the two in step. Rows built from what this count is not given (team
+/// needs, keeper results, proposals, Insights) are not in it.
+pub fn needs_you(sessions: &[Session], items: &[WorkflowItem], now: i64) -> usize {
+    sessions
         .iter()
-        .filter(|s| match s.status {
-            SessionStatus::Errored => true,
-            SessionStatus::Prompting | SessionStatus::Waiting => s.is_running,
-            _ => false,
-        })
-        .count();
-    let item_rows = items
-        .iter()
-        .filter(|it| {
-            let unanswered: u64 = it
-                .meta
-                .pr
-                .iter()
-                .chain(it.meta.linked_prs.iter())
-                .filter(|p| !p.url.is_empty())
-                .filter_map(|p| p.unanswered_comments)
-                .sum();
-            !it.agent_alive || it.meta.status.needs_attention() || unanswered > 0
-        })
-        .count();
-    session_rows + item_rows
+        .filter(|s| session_needs_you(s, now))
+        .count()
+        + items.iter().filter(|it| item_needs_you(it)).count()
+}
+
+/// `sessionReason`: a held approval or an error always; a finished turn
+/// unless the session is clash's own (a keeper, the Insights analyst) and
+/// not stopped on its usage limit at `now` (epoch ms).
+fn session_needs_you(s: &Session, now: i64) -> bool {
+    match s.status {
+        SessionStatus::Errored => true,
+        SessionStatus::Prompting => s.is_running,
+        SessionStatus::Waiting => {
+            s.is_running
+                && (s
+                    .limit
+                    .as_ref()
+                    .is_some_and(|l| !l.message.is_empty() && usage_limit::active(l, now))
+                    || (s.keeper.is_none()
+                        && s.started_by.as_deref()
+                            != Some(crate::application::insights::STARTED_BY)))
+        }
+        _ => false,
+    }
+}
+
+/// `workflowReasons`: any reason at all makes the item one row.
+fn item_needs_you(it: &WorkflowItem) -> bool {
+    use crate::domain::workflow::{DecisionStatus, WorkflowStatus};
+    let finished = it.meta.status.is_terminal();
+    let prs = || {
+        it.meta
+            .pr
+            .iter()
+            .chain(it.meta.linked_prs.iter())
+            .filter(|p| !p.url.is_empty())
+    };
+    let stalled = !it.agent_alive && !it.agent_resumable && !finished;
+    let decision = it.meta.status.needs_attention() && it.run.is_none();
+    let change_round = it.meta.status == WorkflowStatus::ChangesRequested;
+    let ci_failing = !finished
+        && prs().any(|p| p.state != "MERGED" && p.state != "CLOSED" && p.health.checks == "fail");
+    let decisions = it.meta.status.can_request_review()
+        && it
+            .decisions
+            .iter()
+            .any(|d| d.status == DecisionStatus::Open);
+    let unanswered = !finished && prs().filter_map(|p| p.unanswered_comments).sum::<u64>() > 0;
+    stalled || decision || change_round || ci_failing || decisions || unanswered
 }
 
 // ── Actions (`remote.actions`) ──────────────────────────────────────────
@@ -2189,7 +2221,7 @@ mod tests {
             item(WorkflowStatus::Implementing, true, Some(0)),
             item(WorkflowStatus::PrReady, true, Some(1)),
         ];
-        assert_eq!(needs_you(&sessions, &items), 3 + 4);
+        assert_eq!(needs_you(&sessions, &items, 0), 3 + 4);
         let st = instance_status(
             InstanceFacts {
                 hostname: "mac",
@@ -2204,6 +2236,49 @@ mod tests {
         assert_eq!(st.app, "clash");
         assert_eq!(st.sessions_running, 3);
         assert_eq!(st.needs_you, 7);
+    }
+
+    /// The cases attention.js leaves out, and the ones it adds.
+    #[test]
+    fn needs_you_follows_the_inbox_rule() {
+        use crate::domain::workflow::{DecisionRecord, DecisionStatus, RunBatch};
+        let keeper = Session {
+            keeper: Some("ci".into()),
+            ..session(SessionStatus::Waiting, true)
+        };
+        let analyst = Session {
+            started_by: Some(crate::application::insights::STARTED_BY.into()),
+            ..session(SessionStatus::Waiting, true)
+        };
+        assert_eq!(needs_you(&[keeper.clone(), analyst], &[], 0), 0);
+        let limited = Session {
+            limit: Some(crate::domain::entities::UsageLimit {
+                message: "resets at 3pm".into(),
+                resets_at: 10,
+            }),
+            ..keeper
+        };
+        assert_eq!(needs_you(std::slice::from_ref(&limited), &[], 5), 1);
+        assert_eq!(needs_you(&[limited], &[], 50), 0, "the limit has reset");
+
+        let none = |it: WorkflowItem| needs_you(&[], &[it], 0);
+        let mut resumable = item(WorkflowStatus::Implementing, false, None);
+        resumable.agent_resumable = true;
+        assert_eq!(none(resumable), 0);
+        assert_eq!(none(item(WorkflowStatus::Done, false, Some(3))), 0);
+        let mut checking = item(WorkflowStatus::DiffReview, true, None);
+        checking.run = Some(RunBatch::default());
+        assert_eq!(none(checking), 0);
+        assert_eq!(none(item(WorkflowStatus::ChangesRequested, true, None)), 1);
+        let mut red = item(WorkflowStatus::Implementing, true, Some(0));
+        red.meta.pr.as_mut().unwrap().health.checks = "fail".into();
+        assert_eq!(none(red), 1);
+        let mut asks = item(WorkflowStatus::PrReady, true, None);
+        asks.decisions = vec![DecisionRecord {
+            status: DecisionStatus::Open,
+            ..Default::default()
+        }];
+        assert_eq!(none(asks), 1);
     }
 
     #[test]

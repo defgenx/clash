@@ -14,7 +14,8 @@ pub fn render_input_bar(
     frame: &mut Frame,
     area: Rect,
 ) {
-    let (prefix, style) = match mode {
+    let agent_prompt;
+    let (prefix, style): (&str, Style) = match mode {
         InputMode::Command => (":", Style::default().fg(theme::COMMAND_COLOR)),
         InputMode::Filter => ("/", Style::default().fg(theme::FILTER_COLOR)),
         InputMode::NewSession => ("New session in: ", Style::default().fg(theme::PROMPT_COLOR)),
@@ -23,10 +24,14 @@ pub fn render_input_bar(
             "Start in worktree? (y/n): ",
             Style::default().fg(theme::PROMPT_COLOR),
         ),
-        InputMode::NewSessionAgent => (
-            "Agent (claude/omp/hermes): ",
-            Style::default().fg(theme::PROMPT_COLOR),
-        ),
+        InputMode::NewSessionAgent => {
+            let ids: Vec<&str> = crate::application::harness::ALL
+                .iter()
+                .map(|k| k.as_str())
+                .collect();
+            agent_prompt = format!("Agent ({}): ", ids.join("/"));
+            (&agent_prompt, Style::default().fg(theme::PROMPT_COLOR))
+        }
         InputMode::NewScratchTitle => ("Scratch title: ", Style::default().fg(theme::PROMPT_COLOR)),
         InputMode::NewScratchDir => (
             "New folder name: ",
@@ -48,5 +53,11 @@ pub fn render_input_bar(
     let paragraph = Paragraph::new(line);
     frame.render_widget(paragraph, area);
 
-    frame.set_cursor_position((area.x + prefix.len() as u16 + cursor_pos as u16, area.y));
+    // Kept inside the bar: a long input runs past its right edge.
+    let offset = prefix.chars().count().saturating_add(cursor_pos);
+    let x = area
+        .x
+        .saturating_add(u16::try_from(offset).unwrap_or(u16::MAX))
+        .min(area.right().saturating_sub(1));
+    frame.set_cursor_position((x, area.y));
 }

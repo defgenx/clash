@@ -417,7 +417,7 @@ pub fn register_session(root: &Path, run: &RunRecord) {
         &ins::session_name(&run.id),
         &root.to_string_lossy(),
         AgentKind::parse(&run.agent),
-        "insights",
+        ins::STARTED_BY,
     );
 }
 

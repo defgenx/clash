@@ -8,7 +8,7 @@
 use color_eyre::eyre::{self, Context};
 use tokio::sync::mpsc;
 
-use crate::adapters::format::short_id;
+use crate::domain::entities::short_id;
 use crate::infrastructure::daemon::client::DaemonClient;
 use crate::infrastructure::daemon::protocol;
 

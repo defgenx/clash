@@ -463,6 +463,9 @@ fn read_user(l: &Line, text: &str, at: i64, out: &mut Extract) {
 /// The line every analyst kickoff carries.
 pub const KICKOFF_MARK: &str = "[clash insights run]";
 
+/// `started_by` of the analyst's session; the GUI reads the same value.
+pub const STARTED_BY: &str = "insights";
+
 /// Lines that start a prompt one of clash's generators wrote.
 const LINE_MARKS: [(&str, &str); 7] = [
     ("[clash keeper call · ", "keeper"),

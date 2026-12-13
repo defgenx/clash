@@ -998,13 +998,12 @@ async fn stash_session(
 #[tauri::command]
 async fn kill_session(state: State<'_, GuiState>, session_id: String) -> Result<(), String> {
     let aliases = clash::infrastructure::session_ops::ids_to_guard(&session_id);
-    let (worktree, wild_pid) = {
+    let wild_pid = {
         let mut prev = state.previous.lock().unwrap();
-        let s = prev.iter().find(|s| s.id == session_id);
-        let extracted = (
-            s.and_then(|s| s.worktree.clone()),
-            s.and_then(|s| s.wild_pid),
-        );
+        let extracted = prev
+            .iter()
+            .find(|s| s.id == session_id)
+            .and_then(|s| s.wild_pid);
         // Purge from the merge input immediately — a killed session left in
         // `previous` as running gets resurrected by the empty-daemon
         // preservation branch of the refresh pipeline.
@@ -1040,7 +1039,7 @@ async fn kill_session(state: State<'_, GuiState>, session_id: String) -> Result<
     }
 
     tauri::async_runtime::spawn(clash::infrastructure::session_ops::finish_kill(
-        session_id, aliases, worktree, wild_pid, true,
+        session_id, aliases, wild_pid,
     ));
     Ok(())
 }

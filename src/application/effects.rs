@@ -86,7 +86,6 @@ pub enum Effect {
     /// id for the existing pgrep-by-id path to find.
     TerminateProcess {
         session_id: String,
-        worktree: Option<String>,
         wild_pid: Option<u32>,
     },
     /// Find and terminate all external Claude processes for all sessions.
