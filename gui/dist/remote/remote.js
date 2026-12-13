@@ -3109,6 +3109,7 @@
       const md = el("div", "wf-md");
       renderMd(md, s.text);
       box.append(md);
+      dressMd(md);
     }
     root.append(box);
     if (s && s.at && !s.loading) {
@@ -3117,6 +3118,81 @@
       const again = button("↻ Reload", "r-btn sm ghost", () => loadDoc(item, docPick));
       foot.append(again);
       root.append(foot);
+    }
+  }
+
+  // The desktop's diagram and code libraries, fetched the first time a
+  // document needs one; a failed load leaves the fence as readable code.
+  const libs = new Map();
+  function lib(src, there) {
+    if (there()) return Promise.resolve(true);
+    if (!libs.has(src)) {
+      libs.set(
+        src,
+        new Promise((resolve) => {
+          const s = document.createElement("script");
+          s.src = src;
+          s.onload = () => resolve(there());
+          s.onerror = () => resolve(false);
+          document.head.appendChild(s);
+        }),
+      );
+    }
+    return libs.get(src);
+  }
+
+  /// What the desktop adds to rendered markdown: code fences coloured, and
+  /// mermaid fences drawn (docs/remote.md → Security).
+  function dressMd(target) {
+    const fences = [...target.querySelectorAll("pre > code[class*='language-']")];
+    const code = fences.filter((c) => !c.classList.contains("language-mermaid"));
+    if (code.length) {
+      lib("highlight.js", () => typeof hljs !== "undefined").then((ok) => {
+        for (const c of ok ? code : []) {
+          const lang = (/language-([\w+#-]+)/.exec(c.className) || [])[1];
+          if (!lang || !hljs.getLanguage(lang) || !c.isConnected || c.textContent.length > 400000) continue;
+          try {
+            c.innerHTML = hljs.highlight(c.textContent, { language: lang, ignoreIllegals: true }).value;
+            c.classList.add("hljs");
+          } catch (_) {}
+        }
+      });
+    }
+    if (fences.length > code.length) drawDiagrams(target);
+  }
+
+  let diagramSeq = 0;
+  async function drawDiagrams(target) {
+    if (!(await lib("mermaid.js", () => typeof mermaid !== "undefined"))) return;
+    mermaid.initialize({
+      startOnLoad: false,
+      securityLevel: "strict",
+      theme: document.documentElement.classList.contains("theme-light") ? "default" : "dark",
+      // A syntax error otherwise draws mermaid's own error under the page.
+      suppressErrorRendering: true,
+    });
+    for (const code of target.querySelectorAll("pre > code.language-mermaid")) {
+      if (!target.isConnected) return;
+      const id = `r-mmd-${++diagramSeq}`;
+      const src = code.textContent || "";
+      const pre = code.closest("pre");
+      try {
+        if (!(await mermaid.parse(src, { suppressErrors: true }))) throw new Error("syntax");
+        const { svg } = await mermaid.render(id, src);
+        const fig = el("figure", "wf-mmd");
+        const holder = el("div", "wf-mermaid");
+        holder.innerHTML = svg;
+        fig.append(holder);
+        pre.replaceWith(fig);
+      } catch (_) {
+        pre.classList.add("wf-mermaid-bad");
+      } finally {
+        // mermaid stages its work in <body> and leaves it there on a throw.
+        for (const stray of [id, `d${id}`, `i${id}`]) {
+          const n = document.getElementById(stray);
+          if (n && n.parentNode === document.body) n.remove();
+        }
+      }
     }
   }
 
@@ -3132,11 +3208,16 @@
       `<style>body{margin:0;padding:14px;background:${v("--bg-sidebar", "#111")};color:${v("--fg", "#eee")};` +
       `font:14px/1.55 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif}a{color:${v("--accent", "#4a9")}}` +
       `svg{max-width:100%;height:auto}pre{overflow-x:auto}table{border-collapse:collapse}` +
-      `td,th{border:1px solid ${v("--border", "#333")};padding:4px 8px}</style>`;
+      `td,th{border:1px solid ${v("--border", "#333")};padding:4px 8px}` +
+      `code,pre{font-family:ui-monospace,SFMono-Regular,Menlo,monospace}` +
+      `.box,.node{border:1px solid ${v("--border", "#333")};border-radius:8px;padding:8px 10px;background:${v("--bg-raised", "#1a1a1a")}}` +
+      `a[href^="#node-"]{color:inherit;text-decoration:none}</style>`;
     const text = String(html || "");
-    const srcdoc = /<head(\s[^>]*)?>/i.test(text)
-      ? text.replace(/<head(\s[^>]*)?>/i, (m) => `${m}${head}`)
-      : `<!doctype html><html><head>${head}</head><body>${text}</body></html>`;
+    const srcdoc = withBreathingRoom(
+      /<head(\s[^>]*)?>/i.test(text)
+        ? text.replace(/<head(\s[^>]*)?>/i, (m) => `${m}${head}`)
+        : `<!doctype html><html><head>${head}</head><body>${text}</body></html>`,
+    );
     const frame = el("iframe", "r-doc-frame");
     frame.setAttribute("sandbox", "allow-same-origin");
     frame.srcdoc = srcdoc;
@@ -3153,6 +3234,7 @@
         if (restores++ < 3) frame.srcdoc = srcdoc;
         return;
       }
+      markWideDrawings(doc);
       doc.addEventListener(
         "click",
         (ev) => {

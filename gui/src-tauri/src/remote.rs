@@ -604,6 +604,9 @@ const COMPOSER_JS: &str = include_str!("../../dist/composer.js");
 const CONV_VIEW_JS: &str = include_str!("../../dist/conv-view.js");
 const MARKED_JS: &str = include_str!("../../dist/vendor/marked.js");
 const PURIFY_JS: &str = include_str!("../../dist/vendor/purify.js");
+const MERMAID_JS: &str = include_str!("../../dist/vendor/mermaid.min.js");
+const HIGHLIGHT_JS: &str = include_str!("../../dist/vendor/highlight.min.js");
+const WF_SHARE_JS: &str = include_str!("../../dist/wf-share.js");
 const REMOTE_WF_JS: &str = include_str!("../../dist/remote-wf.js");
 const XTERM_JS: &str = include_str!("../../dist/vendor/xterm.js");
 const XTERM_CSS: &str = include_str!("../../dist/vendor/xterm.css");
@@ -1361,6 +1364,16 @@ pub(crate) fn pages<S: Clone + Send + Sync + 'static>() -> Router<S> {
         )
         .route("/remote/marked.js", get(|| async { page(MARKED_JS, JS) }))
         .route("/remote/purify.js", get(|| async { page(PURIFY_JS, JS) }))
+        // Fetched the first time a document holds a diagram or a code fence.
+        .route("/remote/mermaid.js", get(|| async { page(MERMAID_JS, JS) }))
+        .route(
+            "/remote/highlight.js",
+            get(|| async { page(HIGHLIGHT_JS, JS) }),
+        )
+        .route(
+            "/remote/wf-share.js",
+            get(|| async { page(WF_SHARE_JS, JS) }),
+        )
         .route(
             "/remote/remote-wf.js",
             get(|| async { page(REMOTE_WF_JS, JS) }),
@@ -3828,7 +3841,11 @@ pub(crate) mod tests {
             .filter_map(|s| s.split('"').next())
             .collect();
         assert!(scripts.contains(&"remote-wf.js"), "{scripts:?}");
-        for asset in ["style.css", "xterm.css"].into_iter().chain(scripts) {
+        // The last two are fetched on demand, so the page names neither.
+        for asset in ["style.css", "xterm.css", "mermaid.js", "highlight.js"]
+            .into_iter()
+            .chain(scripts)
+        {
             let (code, _) = http_get(&base, &format!("/remote/{asset}"), "")
                 .await
                 .unwrap();

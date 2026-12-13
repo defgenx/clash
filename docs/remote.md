@@ -974,7 +974,11 @@ its address in **Public address**.
   `explain-plan.md`, `explain-diff.md`, `drift.md`, and the two drawn
   overviews `explain-plan.html` and `explain-diff.html`). The page renders
   the markdown through DOMPurify with no scripts, styles, forms, images or
-  frames, and a link opens only as an `https:` tab of its own. A drawn
+  frames, and a link opens only as an `https:` tab of its own. As on the
+  desktop, code fences are then coloured and `mermaid` fences drawn
+  (`securityLevel: "strict"`), with the desktop's own libraries, fetched
+  from this server the first time a document needs one; a fence that
+  cannot be drawn stays as code. A drawn
   overview is served as plain text and shown in an
   `<iframe sandbox="allow-same-origin" srcdoc>` with no `allow-scripts`, as
   the desktop does: nothing in it runs, it never enters the page's own
