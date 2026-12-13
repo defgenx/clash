@@ -863,7 +863,7 @@ const THEMES = {
       border: "#243862",
       fg: "#e6eeff",
       "fg-dim": "#8fa3cf",
-      accent: "#ff7ad9",
+      accent: "#c9a4f5",
       green: "#4be3a4",
       red: "#ff6b81",
       blue: "#5cc8ff",
@@ -871,7 +871,7 @@ const THEMES = {
     },
     gradient: {
       chrome: ["#0b1f4a", "#2a1150"],
-      accent: ["#5ce1ff", "#ff7ad9"],
+      accent: ["#5ce1ff", "#c9a4f5"],
       fx: {
         motion: "pulse",
         back: "radial-gradient(14% 17% at 26% 44%, #29b6ffcc, transparent 70%), radial-gradient(12% 15% at 72% 58%, #ff5ccdcc, transparent 70%)",

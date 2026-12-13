@@ -1577,7 +1577,7 @@ An **animated theme** is a gradient theme with a moving backdrop: two or three
 soft layers drift behind the sidebars, the panels, the rail and the tab bar,
 whose chrome turns translucent to let them through. Lava Lamp floats orange and
 pink blobs, Northern Lights sways green and violet curtains, Disco turns a
-rainbow wheel under mirror-ball rays, Jellyfish breathes blue and pink,
+rainbow wheel under mirror-ball rays, Jellyfish breathes blue and violet,
 Synthwave drifts a sunset, Unicorn drifts pastels, Blue Whale glides teal and
 indigo depths under swaying sun rays, with soft, out-of-focus bubbles of light
 swaying up through them. Campfire
