@@ -162,6 +162,43 @@ asked for changes, the suggestion stops proposing a fourth and hands you the
 decision instead, saying so. A round that finds nothing worth applying resets
 that count.
 
+## Letting items run: the drive, the queue and swarms
+
+**The drive** is how far one item goes without you (item ⚙ Settings → *How it
+moves*). Left alone it follows *Next-step assist*; set, it wins:
+
+| Drive | What clash does on its own |
+|---|---|
+| **Step by step** | Nothing. It suggests the next step. |
+| **Reviews on their own** | Runs the due reviews after each hand-back and applies what they find worth applying. |
+| **On its own** | Also starts the item when its turn comes, and builds the plan once a review of it finds nothing to change. |
+
+Code is never approved for you. An item on its own stops at code review with
+the diff, its reviews and its PR waiting, and nothing is posted or marked
+ready on the way.
+
+**Waits on** (same group) lists the items this one must not start before.
+It starts once each of them is done. If one is abandoned or removed the item
+says **Blocked** until you untick it. You can always start a waiting item
+yourself.
+
+**The queue.** Draft items on *On its own* sit in the board's **Queued**
+lane and start oldest first, as many at a time as *Settings → Workflows →
+Items working at once* allows (2 by default; items you started count). clash
+must be open for the queue to move.
+
+**A swarm** is the quick way to set all of that up: ⊞ board → **New swarm**.
+Give the goal, what every part should know, two to ten parts, and optionally
+a last item (integration, the release) that waits on every part. clash
+creates one item per part, on *On its own* unless you pick another drive, and
+they start as slots free up. Each part gets its own plan, reviews and PR —
+use [waves](#projects-in-waves) instead when the work needs a single plan.
+
+On **Hermes**, a round that splits its work runs it on Hermes Kanban, on a
+board named `clash` that clash creates. The cards show on the item
+(*Agent's board · 2/5*) and clash keeps them moving, so Hermes's gateway does
+not have to run. [Details](workflows.md#an-agents-own-board).
+
 ## Talking about an item
 
 Not everything is a change request. **💬 Discuss…** (in *This step*, at every

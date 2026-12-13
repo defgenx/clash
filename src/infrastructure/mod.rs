@@ -52,6 +52,7 @@ pub mod skills;
 pub mod slash_commands;
 pub mod ssh_tunnel;
 pub mod tailscale;
+pub mod task_board;
 pub mod team_runs;
 pub mod teams;
 #[cfg(test)]

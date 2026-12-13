@@ -113,6 +113,7 @@ hermes_model = ""          # -m for Hermes workflow sessions; "provider:model" a
 lead_model = "claude-opus-5-5"     # --model for every Claude workflow session (the lead)
 delegation = "subagents"   # subagents: lead fans work out to parallel subagents | solo ("team" = subagents)
 assist = "suggest"         # suggest: highlight the next step | autopilot: also start it when it decides nothing | off
+auto_limit = 2             # items with an agent working at once before clash starts no more on its own (1–8)
 explain_detail = "critical"  # how much an explanation writes up front: overview | critical | full
 subagent_model = "claude-sonnet-5-5" # model those subagents run on (Claude Code); empty = inherit the lead's
 omp_subagent_model = ""    # model those subagents run on (OMP); empty = omp's own task model

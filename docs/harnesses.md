@@ -17,6 +17,8 @@ adding a few config rows.
 | `Runtime` | `src/infrastructure/harness/` (IO) | Where it lives on this machine: its settings (binary, home, lead and subagent models, each with the config key it comes from), its session store, transcripts, model catalog and labels, skills folders and their sync, the status hook's install, how its status reporting stands (`reporting`), provider keys it holds, the transcripts Insights reads. |
 | `SessionStore` | `src/infrastructure/harness/<agent>/` (IO, returned by `Runtime::store`) | Its sessions: listing them, which watcher events change them, their conversation, subagents and cwd. `FsBackend` holds one store per agent CLI. |
 
+| `TaskBoard` | `src/application/harness/` (pure, returned by `Harness::task_board`, `None` by default) | A lasting task board of the CLI's own, for workflow rounds: the clause the kickoff names it by, the environment that selects it, the arguments that create it, list an item's cards and run one dispatcher pass, how a listing is parsed and which statuses are still open. The IO half is `infrastructure::task_board`. |
+
 A method with a default is one the CLI has nothing for. The defaults are the
 "cannot": no status hook, no transcript, no tool limits enforced, no
 subagent pin. A new CLI implements only what it has.

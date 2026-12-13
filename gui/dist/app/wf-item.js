@@ -1162,6 +1162,7 @@ async function launchWfAgent(item, phase, root, branch = null, opts = {}) {
     await openSession(sid, wfSessionName(item, phase), { home: opts.home });
     await refreshWorkflows();
     if (root) buildWorkflowView(root, item.project, item.slug);
+    return true;
   } catch (e) {
     // The launch is over on every branch below, so its status line goes now —
     // before the branch-name prompt appears over the top of a line claiming a
@@ -1171,6 +1172,11 @@ async function launchWfAgent(item, phase, root, branch = null, opts = {}) {
     // The default branch name (the slug) already exists in the repo — ask
     // what to call this workflow's branch and retry with it.
     const msg = String(e);
+    // Nobody clicked: say it once, never a dialog (`wfDispatch` backs off).
+    if (opts.quiet) {
+      flashToast(`${item.meta.title || item.slug}: could not start on its own — ${wfShort(msg, 160)}`);
+      return false;
+    }
     if (msg.startsWith("branch-exists:")) {
       const taken = msg.slice("branch-exists:".length);
       const next = await uiPrompt(

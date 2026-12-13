@@ -39,7 +39,9 @@ the terminal-native fallback, backed by the same core.
 - **Workflows** — plan → review → implement → diff review → (optional) PR, with
   line comments, repeatable agent review rounds, explanations, a suggested next
   step, multi-repo PRs, ticket links and sharing to Slack, Discord, Jira or
-  Linear.
+  Linear. Items can wait on each other and run on their own — a **swarm**
+  splits one goal into items that start as slots free up and stop at code
+  review; on Hermes, a round's parallel work runs on Hermes Kanban.
 - **Attention inbox** — everything waiting on you (`⌘I`), as cards you answer in place.
 - **Files panel** — a git-aware file explorer with fuzzy find, previews, a
   changed-files view, file history and blame.

@@ -13,12 +13,16 @@
   const words = () => (typeof module !== "undefined" && module.exports ? require("./status-info.js") : window);
 
   const node = typeof module !== "undefined" && module.exports;
-  const deps = node ? { ...require("./wf-prs.js"), ...require("./wf-waves.js"), ...require("./wf-jev.js") } : null;
+  const deps = node
+    ? { ...require("./wf-prs.js"), ...require("./wf-waves.js"), ...require("./wf-jev.js"), ...require("./wf-queue.js") }
+    : null;
   const dep = (name) => (deps ? deps[name] : typeof window !== "undefined" ? window[name] : undefined);
 
   /// The lanes, in pipeline order. `kind` colours a lane: `you` (it waits on
   /// a person), `agent` (an agent works it), `pr`, `done`.
   const BOARD_LANES = [
+    // Drafts that start on their own or wait on other items (`laneOf`).
+    { id: "queue", label: "Queued", kind: "queue", statuses: [] },
     { id: "planning", label: "Planning", kind: "agent", statuses: ["draft", "planning"] },
     { id: "plan-review", label: "Plan review", kind: "you", statuses: ["plan-review"] },
     // A review round is in flight like an implementation: an agent has it.
@@ -53,9 +57,12 @@
 
   /// What one card says. `needs` is why it waits on you (most urgent first),
   /// empty when it does not.
-  function boardCard(item, now = Date.now()) {
+  function boardCard(item, now = Date.now(), assist = "suggest") {
     const meta = item.meta || {};
     const st = meta.status;
+    const wait = st === "draft" ? dep("queueLine")(item, assist) : null;
+    const drive = dep("driveOf")(item, assist);
+    const cards = item.board || [];
     const prs = dep("itemPrs")(meta, item.prStack, item.prNames);
     const settled = (p) => p.state === "MERGED" || p.state === "CLOSED";
     const unanswered = prs.reduce((n, p) => n + (p.unanswered > 0 ? p.unanswered : 0), 0);
@@ -65,6 +72,7 @@
     if (!finished && item.agentAlive === false && !item.agentResumable) needs.push("agent gone");
     if (pipe().WF_DECISION_STATUSES.includes(st) && !item.run) needs.push("your decision");
     if (st === "changes-requested") needs.push("launch the fix round");
+    if (wait && wait.tone === "blocked") needs.push("blocked");
     if (!finished && unanswered) needs.push(`${unanswered} PR thread${unanswered === 1 ? "" : "s"}`);
     const w = dep("waveSummary") ? dep("waveSummary")(item) : null;
     // Only what Jev is sure of reaches the board; the item's strip has the rest.
@@ -97,6 +105,14 @@
         : null,
       waves: w ? { done: w.done.length, total: w.total, text: w.text } : null,
       jev: jevBits.length ? jevBits.join(" · ") : null,
+      // What a draft waits for, and whether it sits in the Queued lane.
+      wait,
+      queued: !!wait,
+      // How far it moves on its own, when further than step by step.
+      drive: !finished && drive !== "guided" ? drive : null,
+      swarm: meta.swarm || null,
+      // Its agent's own task board: cards done of all.
+      board: cards.length ? { done: cards.filter((c) => c.status === "done").length, total: cards.length } : null,
       updated: meta.updatedAt || meta.createdAt || 0,
       ago: ago(meta.updatedAt || meta.createdAt || 0, now),
     };
@@ -105,7 +121,7 @@
   function matches(item, q) {
     if (!q) return true;
     const meta = item.meta || {};
-    const hay = [meta.title, item.slug, item.project, meta.branch, meta.ticket]
+    const hay = [meta.title, item.slug, item.project, meta.branch, meta.ticket, meta.swarm]
       .filter(Boolean)
       .join(" ")
       .toLowerCase();
@@ -126,8 +142,15 @@
   ///   put what needs you first, then the most recently moved; the Done lane
   ///   keeps its latest `DONE_SHOWN` unless `showDone`, and says how many it
   ///   left out (`hidden`).
-  /// `filter` is `{ project, query, showDone }`.
-  function boardModel(items, { project = null, query = "", showDone = false } = {}, now = Date.now()) {
+  /// `filter` is `{ project, query, showDone, assist }`; `assist` is the
+  /// `workflows.assist` setting, which an item without a drive follows.
+  /// The lane a card sits in: a draft is Queued when it waits for something.
+  function laneOf(card) {
+    if (card.status === "draft") return card.queued ? "queue" : "planning";
+    return (BOARD_LANES.find((l) => l.statuses.includes(card.status)) || {}).id;
+  }
+
+  function boardModel(items, { project = null, query = "", showDone = false, assist = "suggest" } = {}, now = Date.now()) {
     const all = items || [];
     const counts = new Map();
     for (const it of all) counts.set(it.project, (counts.get(it.project) || 0) + 1);
@@ -135,10 +158,10 @@
       .map(([name, count]) => ({ name, count }))
       .sort((a, b) => b.count - a.count || a.name.localeCompare(b.name));
     const kept = all.filter((it) => (!project || it.project === project) && matches(it, query.trim()));
-    const cards = kept.map((it) => boardCard(it, now));
+    const cards = kept.map((it) => boardCard(it, now, assist));
     const lanes = BOARD_LANES.map((l) => {
       let list = cards
-        .filter((c) => l.statuses.includes(c.status))
+        .filter((c) => laneOf(c) === l.id)
         .sort((a, b) => Number(b.needs.length > 0) - Number(a.needs.length > 0) || b.updated - a.updated);
       const count = list.length;
       let hidden = 0;
@@ -169,7 +192,7 @@
     };
   }
 
-  const api = { BOARD_LANES, DONE_SHOWN, boardCard, boardModel };
+  const api = { BOARD_LANES, DONE_SHOWN, boardCard, boardModel, laneOf };
   if (node) module.exports = api;
   else Object.assign(window, api);
 })();

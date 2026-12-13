@@ -1483,6 +1483,18 @@ pub struct WorkflowMeta {
     /// Wave progress of a multi-wave item (`waves.json`). Clash-only.
     #[serde(default, skip_serializing_if = "WaveProgress::is_empty")]
     pub waves: WaveProgress,
+    /// Items (`project/slug`) this one waits on: it starts once each is
+    /// `done` (`application::workflow_queue`). Clash-only.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub after: Vec<String>,
+    /// How far the item moves without a click: empty (follow
+    /// `workflows.assist`), `guided`, `checks` or `auto`
+    /// (`application::workflow_queue::Drive`). Clash-only.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub drive: String,
+    /// The swarm this item was created in (its goal's title). Clash-only.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub swarm: String,
     /// Review iteration, starting at 1. Bumped only by clash on
     /// request-changes (never by the agent).
     #[serde(default)]
@@ -2089,6 +2101,36 @@ pub struct WorkflowItem {
     /// run solo. Computed by the GUI layer.
     #[serde(default)]
     pub team_missing: bool,
+    /// The items in `meta.after` that are not done yet. Computed by the GUI
+    /// layer (`application::workflow_queue::fill_waiting`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub waiting_on: Vec<Prerequisite>,
+    /// The cards its agent's own task board holds for it (`TaskBoard`).
+    /// Computed by the GUI layer.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub board: Vec<BoardCard>,
+}
+
+/// One card on an agent's own task board, as that agent reports it.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BoardCard {
+    pub id: String,
+    pub title: String,
+    /// The board's own word (`ready`, `running`, `done`…).
+    pub status: String,
+    pub assignee: String,
+}
+
+/// One item another item waits on, as it stands now.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Prerequisite {
+    /// `project/slug`.
+    pub key: String,
+    pub title: String,
+    /// `open` (still under way), `abandoned` or `missing` (no such item).
+    pub state: String,
 }
 
 // ── Jev ─────────────────────────────────────────────────────────────────

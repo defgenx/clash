@@ -59,6 +59,7 @@ pub mod waves;
 pub mod web_push;
 pub mod wild;
 pub mod workflow;
+pub mod workflow_queue;
 pub mod workflow_run;
 pub mod workflow_share;
 pub mod workspace;

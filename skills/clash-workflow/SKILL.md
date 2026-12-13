@@ -595,6 +595,37 @@ How to delegate (the `delegate_task` tool):
   `delegation.model` from Hermes's own config; `delegate_task` takes no model
   and clash pins none. Your own model is for splitting, integrating and
   judging.
+
+**A split worth a swarm runs on the board** — the kickoff's
+`Board: Hermes Kanban, board clash.` When the round splits into two or more
+independent parts that each take real work, run them as a Kanban swarm
+instead of `delegate_task`: every worker is a Hermes process of its own that
+survives a restart, a verifier checks all of them before anything is put
+together, and clash shows the cards on the item. Keep `delegate_task` for a
+short fact-check.
+
+- **The board is already chosen** (`HERMES_KANBAN_BOARD`). Never pass
+  `--board`, and never touch a card of another board.
+- **The tenant is this item**: `<project>/<slug>`, the last two folders of
+  the item directory. Every card carries it; a card without it is invisible
+  to clash.
+- **One command creates the swarm**, one `--worker` per part:
+  `hermes kanban swarm "<goal>" --worker "<profile>:<part title>" … --verifier <profile> --synthesizer <profile> --tenant "<project>/<slug>" --idempotency-key "<project>/<slug>:<phase>:<iteration>" --json`.
+  `hermes profile list` names the profiles; with only one, use it for every
+  role. The answer holds the card ids.
+- **Brief each worker on its card**, right after: `hermes kanban comment <worker id> "<brief>"`
+  — the brief of any subagent (below), plus the absolute path of the
+  directory to work in, since a card starts in a scratch folder of its own.
+- **clash runs the dispatcher.** Do not run `hermes kanban dispatch` and do
+  not start the gateway.
+- **Wait for the last card.** Look about once a minute
+  (`sleep 60; hermes kanban list --tenant "<project>/<slug>" --json`) until
+  the synthesizer's card is `done`. A `blocked` card is yours: read it
+  (`hermes kanban show <id>`), then fix what it names and
+  `hermes kanban unblock <id>`, or do that part yourself.
+- **Then read the result** (`hermes kanban show <synthesizer id>`) and treat
+  it as a claim, like any subagent's: you check it and you write the item's
+  files.
 <!-- clash:end -->
 - **Brief them as if they know nothing** — they see neither this skill, the
   kickoff nor the item's files unless you put them in the brief. Each brief

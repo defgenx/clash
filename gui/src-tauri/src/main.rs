@@ -2178,6 +2178,8 @@ struct AgentSettings {
     small_review_model: String,
     large_review_subagent_model: String,
     assist: String,
+    /// `workflows.auto_limit`.
+    auto_limit: u32,
     /// `overview` | `critical` | `full`: what an explain round writes up front.
     explain_detail: String,
 }
@@ -2209,6 +2211,7 @@ fn get_agent_settings(state: State<'_, GuiState>) -> AgentSettings {
             "autopilot" | "off" => cfg.workflows.assist.clone(),
             _ => "suggest".to_string(),
         },
+        auto_limit: cfg.workflows.auto_limit,
         explain_detail: clash::domain::workflow::ExplainDetail::parse(
             &cfg.workflows.explain_detail,
         )
@@ -2220,6 +2223,7 @@ fn get_agent_settings(state: State<'_, GuiState>) -> AgentSettings {
 /// Write one agent-CLI setting to the shared `config.toml`: an agent's own
 /// binary or model key (`agent_keys`), or one of `general.default_agent`,
 /// `workflows.agent`, `workflows.delegation`, `workflows.assist`,
+/// `workflows.auto_limit`,
 /// `workflows.explain_detail`, `workflows.review_sizing`,
 /// `workflows.small_review_model`, `workflows.large_review_subagent_model`. An
 /// empty value resets it to the default; an absolute binary path must exist,
@@ -2255,6 +2259,11 @@ fn set_agent_setting(
         {
             return Err(format!("Not an assist mode: {value}"));
         }
+        "workflows.auto_limit"
+            if !value.is_empty() && !value.parse::<u32>().is_ok_and(|n| (1..=8).contains(&n)) =>
+        {
+            return Err(format!("Not a number from 1 to 8: {value}"));
+        }
         "workflows.explain_detail"
             if !value.is_empty() && !["overview", "critical", "full"].contains(&value) =>
         {
@@ -2267,6 +2276,7 @@ fn set_agent_setting(
         | "workflows.agent"
         | "workflows.delegation"
         | "workflows.assist"
+        | "workflows.auto_limit"
         | "workflows.explain_detail"
         | "workflows.review_sizing"
         | "workflows.small_review_model"
@@ -2277,9 +2287,11 @@ fn set_agent_setting(
     let result = if value.is_empty() {
         state.config.reset_values(&[key.as_str()])
     } else {
-        state
-            .config
-            .set_json(&[(key.as_str(), serde_json::Value::String(value))])
+        let json = match value.parse::<u32>() {
+            Ok(n) if key == "workflows.auto_limit" => serde_json::Value::from(n),
+            _ => serde_json::Value::String(value),
+        };
+        state.config.set_json(&[(key.as_str(), json)])
     };
     result.map_err(|e| e.to_string())?;
     Ok(get_agent_settings(state))
@@ -4414,6 +4426,7 @@ fn main() {
             workflows::get_workflows_dir,
             workflows::set_workflows_dir,
             workflows::create_workflow_item,
+            workflows::create_workflow_swarm,
             workflows::create_workflow_review,
             workflows::list_repo_branches,
             workflows::update_workflow_status,

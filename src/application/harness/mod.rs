@@ -331,6 +331,31 @@ pub trait Harness: Sync {
     /// A skill template token's value (`docs/workflows.md` → *Skills per
     /// agent CLI*).
     fn skill_token(&self, name: &str) -> Option<&'static str>;
+    /// The task board of its own a workflow lead fans work out on, where
+    /// the CLI has one (`docs/workflows.md` → *An agent's own board*).
+    fn task_board(&self) -> Option<&'static dyn TaskBoard> {
+        None
+    }
+}
+
+/// An agent CLI's own task board, kept apart from the user's: clash names
+/// it, lists an item's cards and runs its dispatcher. Every `*_args` is the
+/// argv after the CLI's binary.
+pub trait TaskBoard: Sync {
+    /// What the kickoff calls it (`Board: <this>.`).
+    fn clause(&self) -> &'static str;
+    /// The env that points a session of the CLI at the board.
+    fn env(&self) -> Vec<(String, String)>;
+    /// Creates the board; safe to run when it exists.
+    fn ensure_args(&self) -> Vec<String>;
+    /// One dispatcher pass: starts the cards that are ready.
+    fn dispatch_args(&self) -> Vec<String>;
+    /// Lists the cards of `tenant` as JSON.
+    fn list_args(&self, tenant: &str) -> Vec<String>;
+    /// The cards in that listing; none when it cannot be read.
+    fn cards(&self, json: &str) -> Vec<crate::domain::workflow::BoardCard>;
+    /// Is a card in this status still to be worked?
+    fn is_open(&self, status: &str) -> bool;
 }
 
 /// The flags that run `model` on `kind`; none for an empty one.

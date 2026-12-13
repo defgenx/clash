@@ -26,7 +26,8 @@ function wfRenderNextStep(bar, item) {
     bar.prepend(wfRunStrip(item));
     return null;
   }
-  if ((state.wfAssist || "suggest") === "off") return null;
+  // An item with a drive of its own is advised whatever the default says.
+  if ((state.wfAssist || "suggest") === "off" && !item.meta.drive) return null;
   const buttons = [...bar.querySelectorAll("button[data-act]")];
   const ctx = wfChecksCtx(item);
   const step = wfNextStep(item, {
@@ -44,7 +45,7 @@ function wfRenderNextStep(bar, item) {
   strip.className = "wf-next";
   const cap = document.createElement("span");
   cap.className = "wf-actions-caption";
-  cap.textContent = state.wfAssist === "autopilot" && step.auto ? "Next · autopilot" : "Suggested next";
+  cap.textContent = runsChecks(item, state.wfAssist) && step.auto ? "Next · autopilot" : "Suggested next";
   const why = document.createElement("span");
   why.className = "wf-next-why";
   why.textContent = step.reason;

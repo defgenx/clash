@@ -174,6 +174,9 @@ impl Agents {
             overlay.as_deref(),
             &|k| std::env::var(k).ok(),
         ));
+        if let Some(board) = h.task_board() {
+            launch.env.extend(board.env());
+        }
         launch
     }
 
@@ -784,7 +787,9 @@ mod tests {
                 "anthropic/claude-opus-4.6"
             ]
         );
-        assert!(h.env.is_empty());
+        // No model pin for its subagents, only the board its lead fans out on.
+        assert_eq!(h.env.len(), 1);
+        assert_eq!(h.env["HERMES_KANBAN_BOARD"], "clash");
         let routed = agents_with(
             dir.path(),
             WorkflowModels {

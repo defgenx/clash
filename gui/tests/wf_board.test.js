@@ -34,6 +34,40 @@ test("every status lands in exactly one lane", () => {
     assert.equal(all.filter((s) => s === st).length, 1, st);
 });
 
+test("a draft that waits for something sits in the Queued lane", () => {
+  const open = { key: "p/x", title: "X", state: "open" };
+  const m = boardModel(
+    [
+      it("plain", "draft"),
+      it("auto", "draft", {}, { drive: "auto" }),
+      it("waits", "draft", { waitingOn: [open] }),
+      it("stuck", "draft", { waitingOn: [{ key: "p/z", title: "Z", state: "abandoned" }] }),
+      it("moving", "planning", {}, { drive: "auto" }),
+    ],
+    {},
+    NOW
+  );
+  const lane = (id) => m.lanes.find((l) => l.id === id).cards.map((c) => c.key);
+  // What needs you first: a prerequisite that can never finish.
+  assert.equal(lane("queue")[0], "p/stuck");
+  assert.deepEqual(lane("queue").sort(), ["p/auto", "p/stuck", "p/waits"]);
+  assert.deepEqual(lane("planning").sort(), ["p/moving", "p/plain"]);
+  const card = (slug) => m.lanes.flatMap((l) => l.cards).find((c) => c.key === `p/${slug}`);
+  assert.deepEqual(card("stuck").needs, ["blocked"]);
+  assert.equal(card("waits").wait.text, "Waits on X");
+  assert.equal(card("auto").drive, "auto");
+  assert.equal(card("plain").drive, null);
+});
+
+test("a card follows the assist setting unless the item has a drive, and counts its agent's cards", () => {
+  assert.equal(boardCard(it("a", "diff-review"), NOW, "autopilot").drive, "checks");
+  assert.equal(boardCard(it("a", "diff-review", {}, { drive: "guided" }), NOW, "autopilot").drive, null);
+  assert.equal(boardCard(it("a", "done", {}, { drive: "auto" }), NOW).drive, null);
+  const c = boardCard(it("a", "implementing", { board: [{ id: "1", status: "done" }, { id: "2", status: "running" }] }, { swarm: "Audit logs" }), NOW);
+  assert.deepEqual(c.board, { done: 1, total: 2 });
+  assert.equal(c.swarm, "Audit logs");
+});
+
 test("a card says its stage, its age and why it waits on you", () => {
   const c = boardCard(
     it("a", "diff-review", { openAnnotations: 2 }, { pr: { url: "u", number: 1, state: "OPEN", unansweredComments: 3 } }),

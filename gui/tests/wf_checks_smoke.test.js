@@ -22,6 +22,7 @@ const MODULES = [
   "wf-pr-scope.js",
   "wf-next.js",
   "wf-checks.js",
+  "wf-queue.js",
 ].map(dist);
 
 function sandbox(over = {}) {
@@ -55,6 +56,8 @@ function sandbox(over = {}) {
     "wfDefaultPrUrls",
     "wfRunStrip",
     "wfRenderNextStep",
+    "wfRenderQueueStrip",
+    "keeperEl",
     "wfAgentStatus",
     "wfAgentLimit",
     "wfSid",
@@ -159,4 +162,37 @@ test("findings waiting on you and a failed pass each get their button", async ()
   await apply.onclick();
   const [, project, slug, batch, opts] = calls.at(-1);
   assert.deepEqual([project, slug, batch.id, opts.human], ["p", "s", 5, true]);
+});
+
+test("a waiting draft and its agent's board each get a line of the bar", () => {
+  const { box } = sandbox();
+  const added = [];
+  const b = { appendChild: (el) => added.push(el) };
+  box.wfRenderQueueStrip(b, {
+    ...ITEM,
+    meta: { ...ITEM.meta, status: "draft", drive: "auto" },
+    waitingOn: [{ key: "p/api", title: "API", state: "open" }],
+    board: [
+      { id: "t1", title: "Schema", status: "done", assignee: "default" },
+      { id: "t2", title: "Routes", status: "running", assignee: "default" },
+    ],
+  });
+  assert.equal(added.length, 2);
+  assert.ok(texts(added[0]).includes("Waits on API"));
+  assert.ok(texts(added[1]).includes("Agent's board · 1/2"));
+  assert.ok(texts(added[1]).includes("Routes"));
+});
+
+test("an item waiting on nothing with no board adds nothing", () => {
+  const { box } = sandbox();
+  const added = [];
+  box.wfRenderQueueStrip({ appendChild: (el) => added.push(el) }, ITEM);
+  assert.equal(added.length, 0);
+});
+
+test("an item's own drive is advised even with the assist off", () => {
+  const { box } = sandbox();
+  box.state.wfAssist = "off";
+  assert.equal(box.wfRenderNextStep(bar(), ITEM), null);
+  assert.ok(box.wfRenderNextStep(bar(), { ...ITEM, meta: { ...ITEM.meta, drive: "checks" } }));
 });

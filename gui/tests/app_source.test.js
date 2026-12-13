@@ -437,7 +437,7 @@ test("a check run's findings are applied through the one change-round mechanism"
 test("the recommender owns the primary button and only autopilot acts on it", () => {
   // One owner of "which button is primary": the bar renders, then the
   // recommender picks among what it rendered.
-  assert.match(APP, /const step = wfRenderNextStep\(bar, item\);\n\s+wfRenderJevStrip\(bar, item\);\n\s+wfRenderMove\(bar, item\);\n\s+return step;\n\}/);
+  assert.match(APP, /const step = wfRenderNextStep\(bar, item\);\n\s+wfRenderJevStrip\(bar, item\);\n\s+wfRenderQueueStrip\(bar, item\);\n\s+wfRenderMove\(bar, item\);\n\s+return step;\n\}/);
   const strip = extractFunction(APP, "wfRenderNextStep");
   assert.match(strip, /available: new Set\(buttons\.map\(\(b\) => b\.dataset\.act\)\)/);
   // The suggested action is the bar's own button, moved beside its reason —
@@ -463,7 +463,15 @@ test("the recommender owns the primary button and only autopilot acts on it", ()
   // Autopilot is bounded by a budget kept on disk, starts only checks that
   // post nothing, never while a run is open, and a human click resets it.
   const auto = extractFunction(APP, "wfAutopilot");
-  assert.match(auto, /if \(!item \|\| item\.run\) return;/);
+  assert.match(auto, /if \(!item \|\| item\.run \|\| !runsChecks\(item, state\.wfAssist\)\) return;/);
+  // The one thing an item on its own does past its checks: build a plan its
+  // reviews agree on. Nothing here approves code, flips a PR or posts.
+  assert.match(auto, /const build = autoApproval\(item, step, state\.wfAssist\);/);
+  assert.match(auto, /await wfAutoLaunch\(item, "implement", build\.waves\);/);
+  assert.doesNotMatch(auto + extractFunction(APP, "wfDispatch") + extractFunction(APP, "wfAutoLaunch"), /wfTransition|update_workflow_status|approve_workflow_waves|mark_workflow_pr_ready|publish_workflow_review/);
+  // The dispatcher starts drafts on the plan phase only, quietly.
+  assert.match(extractFunction(APP, "wfDispatch"), /wfAutoLaunch\(it, "plan"\)/);
+  assert.match(extractFunction(APP, "wfAutoLaunch"), /quiet: true/);
   assert.match(auto, /if \(!step \|\| step\.kind !== "check"\) return;/);
   assert.match(auto, /autopilotSelection\(/);
   assert.match(auto, /\(item\.autopilotSteps \|\| 0\) >= WF_AUTOPILOT_BUDGET/);
@@ -472,7 +480,7 @@ test("the recommender owns the primary button and only autopilot acts on it", ()
   assert.match(APP, /invoke\("workflow_run_reset_autopilot"/);
   // The recommender and the catalogue are loaded before app.js reads them.
   const html = fs.readFileSync(path.join(__dirname, "../dist/index.html"), "utf8");
-  for (const mod of ["wf-next.js", "wf-checks.js"])
+  for (const mod of ["wf-next.js", "wf-checks.js", "wf-queue.js"])
     assert.ok(html.indexOf(mod) > 0 && html.indexOf(mod) < html.indexOf('src="app/'), mod);
 });
 

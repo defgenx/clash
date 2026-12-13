@@ -3050,7 +3050,13 @@ function renderWorkflowBoard(el) {
     add.className = "icon-btn wide";
     add.innerHTML = `${svgIcon("plus", 12)}<span>New item</span>`;
     add.onclick = () => $("new-wf-btn")?.click();
-    top.append(wfBoardSwitch("board"), h, sum, search, add);
+    const swarm = document.createElement("button");
+    swarm.type = "button";
+    swarm.className = "icon-btn wide";
+    swarm.title = "One goal split into parts that run side by side, with a last item that waits on all of them";
+    swarm.innerHTML = `${svgIcon("plus", 12)}<span>New swarm</span>`;
+    swarm.onclick = () => wfNewSwarm();
+    top.append(wfBoardSwitch("board"), h, sum, search, add, swarm);
     const projects = document.createElement("div");
     projects.className = "wf-board-projects";
     head.append(top, projects);
@@ -3058,7 +3064,7 @@ function renderWorkflowBoard(el) {
     lanesEl.className = "wf-board";
     el.append(head, lanesEl);
   }
-  const m = boardModel(state.workflows, wfBoardFilter);
+  const m = boardModel(state.workflows, { ...wfBoardFilter, assist: state.wfAssist });
 
   // What the board is for: whose move each item is on, then the rest.
   const sum = head.querySelector(".wf-board-summary");
@@ -3147,7 +3153,7 @@ function renderWorkflowBoard(el) {
 /// One board card (`c` is its `boardCard` model): stage and age, title,
 /// project, then what it carries — waves, PRs, comments — and why it waits
 /// on you, if it does.
-function buildWorkflowCard(item, c = boardCard(item)) {
+function buildWorkflowCard(item, c = boardCard(item, Date.now(), state.wfAssist)) {
   const card = document.createElement("div");
   card.className =
     `wf-card move-${c.move}` + (c.needs.length ? " needs-you" : "") + (c.working ? " working" : "") + (c.gone ? " gone" : "");
@@ -3182,7 +3188,17 @@ function buildWorkflowCard(item, c = boardCard(item)) {
     )}%"></i></span><span>${c.waves.done}/${c.waves.total} waves</span>`;
     card.appendChild(w);
   }
+  if (c.wait) card.appendChild(keeperEl("div", `wf-card-wait t-${c.wait.tone}`, c.wait.text));
   const facts = [];
+  if (c.swarm) facts.push(`<span class="wf-card-fact wf-card-swarm" title="Part of this swarm">⁂ ${escapeHtml(c.swarm)}</span>`);
+  if (c.drive)
+    facts.push(
+      `<span class="wf-card-fact wf-card-drive" title="${escapeHtml(DRIVES.find((d) => d.id === c.drive).hint)}">${
+        c.drive === "auto" ? "▶▶ on its own" : "▶ reviews on their own"
+      }</span>`
+    );
+  if (c.board)
+    facts.push(`<span class="wf-card-fact" title="Cards on its agent's own task board">▦ ${c.board.done}/${c.board.total} cards</span>`);
   if (c.prs)
     facts.push(
       `<span class="wf-card-fact" title="${c.prs.total} PRs · ${c.prs.merged} merged · ${c.prs.open} open">${svgIcon(

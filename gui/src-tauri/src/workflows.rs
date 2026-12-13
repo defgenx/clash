@@ -163,7 +163,53 @@ fn gather_workflow_items(app: &tauri::AppHandle) -> Result<Vec<WorkflowItem>, St
         // From the cache only: the network is asked by `workflow_jev_advise`.
         item.jev = crate::jev::advice_for(&state, item);
     }
+    fill_boards(&state, &mut items);
+    clash::application::workflow_queue::fill_waiting(&mut items);
     Ok(items)
+}
+
+/// Each open item's cards on its agent's own task board, where that agent
+/// has one: asked again while the item's agent works, and the dispatcher run
+/// while a card is still to be worked. An agent without a board costs nothing.
+fn fill_boards(state: &GuiState, items: &mut [WorkflowItem]) {
+    use clash::domain::entities::AgentKind;
+    let agents = state.agents();
+    let mut pending: Vec<AgentKind> = Vec::new();
+    // Each listing runs the agent's CLI: a few per pass, the rest next time.
+    let mut asks = 2;
+    for item in items.iter_mut() {
+        if item.meta.status.is_terminal() || item.meta.agent.is_empty() {
+            continue;
+        }
+        let agent = AgentKind::parse(&item.meta.agent);
+        let Some(board) = clash::application::harness::of(agent).task_board() else {
+            continue;
+        };
+        let bin = agents.bin(agent);
+        if !crate::bin_available(&bin) {
+            continue;
+        }
+        let tenant = item_key(&item.project, &item.slug);
+        let open = |cards: &[clash::domain::workflow::BoardCard]| {
+            cards.iter().any(|c| board.is_open(&c.status))
+        };
+        // Kept fresh while something can still move it.
+        let known = clash::infrastructure::task_board::cards(agent, &bin, &tenant, false);
+        let live = (item.meta.status.is_working() && item.agent_alive) || open(&known);
+        let ask = live && asks > 0 && clash::infrastructure::task_board::stale(agent, &tenant);
+        item.board = if ask {
+            asks -= 1;
+            clash::infrastructure::task_board::cards(agent, &bin, &tenant, true)
+        } else {
+            known
+        };
+        if open(&item.board) && !pending.contains(&agent) {
+            pending.push(agent);
+        }
+    }
+    for agent in pending {
+        clash::infrastructure::task_board::dispatch(agent, &agents.bin(agent));
+    }
 }
 
 /// List every workflow item, decorated with the agent-liveness cross-check,
@@ -857,6 +903,8 @@ fn team_preset_missing(id: &str) -> bool {
 /// - `work_in_place`: never create a worktree; refused once one exists,
 ///   since the recorded worktree is the item's checkout from then on.
 /// - `pr_stacking`: `on` | `off`; empty inherits `workflows.pr_stacking`.
+/// - `drive`: `guided` | `checks` | `auto`; empty follows `workflows.assist`.
+/// - `after`: the items (`project/slug`) this one waits on; a loop is refused.
 #[tauri::command]
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn set_workflow_item_settings(
@@ -874,7 +922,28 @@ pub(crate) fn set_workflow_item_settings(
     work_in_place: Option<bool>,
     pr_stacking: Option<String>,
     team: Option<String>,
+    drive: Option<String>,
+    after: Option<Vec<String>>,
 ) -> Result<clash::domain::workflow::WorkflowMeta, String> {
+    // Checked against every item before this one is read: nothing is held
+    // across the listing.
+    let after = match after {
+        Some(list) => {
+            let nodes: Vec<_> = state
+                .backend
+                .load_workflow_items()
+                .map_err(e2s)?
+                .iter()
+                .map(clash::application::workflow_queue::Node::of)
+                .collect();
+            Some(clash::application::workflow_queue::normalize_after(
+                &item_key(&project, &slug),
+                &list,
+                &nodes,
+            )?)
+        }
+        None => None,
+    };
     let mut meta = state
         .backend
         .load_workflow_meta(&project, &slug)
@@ -943,6 +1012,12 @@ pub(crate) fn set_workflow_item_settings(
             return Err(format!("No team preset '{}'", team));
         }
         meta.team = team;
+    }
+    if let Some(drive) = drive {
+        meta.drive = clash::application::workflow_queue::normalize_drive(&drive)?;
+    }
+    if let Some(after) = after {
+        meta.after = after;
     }
     state
         .backend
@@ -1056,28 +1131,7 @@ pub(crate) fn create_workflow_item(
     if mode.is_review_only() {
         return Err("review-only items are created by create_workflow_review".to_string());
     }
-    // No repository given: the item lives in the workspace, and the ticket
-    // and the plan decide which repositories change.
-    let repo_path = match repo_path.trim() {
-        "" => {
-            let ws = state
-                .config
-                .get()
-                .workflows
-                .workspace_dir
-                .trim()
-                .to_string();
-            if ws.is_empty() {
-                return Err("no-workspace: choose the folder that holds your repositories".into());
-            }
-            let dir = clash::infrastructure::home::expand(&ws);
-            if let Some(why) = clash::infrastructure::workspace::workspace_refusal(&dir) {
-                return Err(format!("no-workspace: {why}"));
-            }
-            dir.to_string_lossy().into_owned()
-        }
-        p => p.to_string(),
-    };
+    let repo_path = new_item_home(&state, &repo_path)?;
     let plan = read_plan_seed(plan, plan_file)?;
     if mode == WorkflowMode::FromPlan && plan.trim().is_empty() {
         return Err("A from-plan item needs a plan — the supplied plan is empty".to_string());
@@ -1096,6 +1150,138 @@ pub(crate) fn create_workflow_item(
         .map_err(e2s)?;
     seed_local(&state, &item.project, &item.slug, item.meta.status);
     Ok(item)
+}
+
+/// Where a new item lives: the repository given, or with none the workspace,
+/// where the ticket and the plan decide which repositories change.
+fn new_item_home(state: &GuiState, repo_path: &str) -> Result<String, String> {
+    Ok(match repo_path.trim() {
+        "" => {
+            let ws = state
+                .config
+                .get()
+                .workflows
+                .workspace_dir
+                .trim()
+                .to_string();
+            if ws.is_empty() {
+                return Err("no-workspace: choose the folder that holds your repositories".into());
+            }
+            let dir = clash::infrastructure::home::expand(&ws);
+            if let Some(why) = clash::infrastructure::workspace::workspace_refusal(&dir) {
+                return Err(format!("no-workspace: {why}"));
+            }
+            dir.to_string_lossy().into_owned()
+        }
+        p => p.to_string(),
+    })
+}
+
+/// One item of a swarm, as the dialog sends it.
+#[derive(serde::Deserialize)]
+pub(crate) struct SwarmPartInput {
+    title: String,
+    #[serde(default)]
+    description: String,
+}
+
+/// Create a swarm: one item per part, and a last item that waits on all of
+/// them (docs/workflows.md → *Queue, dependencies and swarms*). Everything is
+/// checked before the first item is made; a creation that fails halfway
+/// names the items already there.
+#[tauri::command]
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn create_workflow_swarm(
+    state: State<'_, GuiState>,
+    project: String,
+    repo_path: String,
+    goal: String,
+    brief: Option<String>,
+    parts: Vec<SwarmPartInput>,
+    last: Option<SwarmPartInput>,
+    drive: Option<String>,
+    agent_setting: Option<String>,
+) -> Result<Vec<WorkflowItem>, String> {
+    use clash::application::workflow_queue as queue;
+    let part = |p: SwarmPartInput| queue::SwarmPart {
+        title: p.title,
+        description: p.description,
+    };
+    let spec = queue::check_swarm(&queue::SwarmSpec {
+        goal,
+        brief: brief.unwrap_or_default(),
+        parts: parts.into_iter().map(part).collect(),
+        last: last.map(part),
+    })?;
+    let drive = queue::normalize_drive(drive.as_deref().unwrap_or("auto"))?;
+    let agent = agent_setting
+        .unwrap_or_default()
+        .trim()
+        .to_ascii_lowercase();
+    if !["", "ask"].contains(&agent.as_str())
+        && !clash::application::harness::ALL
+            .iter()
+            .any(|k| k.as_str() == agent)
+    {
+        return Err(format!("Unknown agent '{agent}'"));
+    }
+    let repo_path = new_item_home(&state, &repo_path)?;
+
+    let mut made: Vec<WorkflowItem> = Vec::new();
+    let create =
+        |made: &mut Vec<WorkflowItem>, title: &str, description: String, after: Vec<String>| {
+            let named = || {
+                let names: Vec<&str> = made.iter().map(|i| i.meta.title.as_str()).collect();
+                if names.is_empty() {
+                    String::new()
+                } else {
+                    format!(" — already created: {}", names.join(", "))
+                }
+            };
+            let mut item = state
+                .backend
+                .create_workflow_item(&clash::domain::workflow::NewWorkflowItem {
+                    project: project.clone(),
+                    title: title.to_string(),
+                    repo_path: repo_path.clone(),
+                    description,
+                    ..Default::default()
+                })
+                .map_err(|e| format!("{e}{}", named()))?;
+            item.meta.swarm = spec.goal.clone();
+            item.meta.drive = drive.clone();
+            item.meta.agent_setting = agent.clone();
+            item.meta.after = after;
+            state
+                .backend
+                .write_workflow_meta(&item.project, &item.slug, &item.meta)
+                .map_err(|e| format!("{e}{}", named()))?;
+            seed_local(&state, &item.project, &item.slug, item.meta.status);
+            made.push(item);
+            Ok::<(), String>(())
+        };
+    for (i, p) in spec.parts.iter().enumerate() {
+        create(
+            &mut made,
+            &p.title,
+            queue::part_description(&spec, i),
+            Vec::new(),
+        )?;
+    }
+    if let Some(last) = &spec.last {
+        let parts: Vec<(String, String)> = made
+            .iter()
+            .map(|i| (i.meta.title.clone(), i.path.clone()))
+            .collect();
+        let after = made.iter().map(|i| item_key(&i.project, &i.slug)).collect();
+        create(
+            &mut made,
+            &last.title,
+            queue::last_description(&spec, &parts),
+            after,
+        )?;
+    }
+    Ok(made)
 }
 
 /// Resolve the plan seed: a file's content when `plan_file` is given, else the

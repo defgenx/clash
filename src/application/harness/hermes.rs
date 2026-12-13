@@ -180,6 +180,73 @@ impl Harness for Hermes {
             _ => return None,
         })
     }
+    fn task_board(&self) -> Option<&'static dyn super::TaskBoard> {
+        Some(&Kanban)
+    }
+}
+
+/// Hermes Kanban, on a board of clash's own: a dispatcher pass there never
+/// starts a card of the user's boards.
+struct Kanban;
+
+/// The board's slug.
+const KANBAN_BOARD: &str = "clash";
+
+fn kanban(rest: &[&str]) -> Vec<String> {
+    ["kanban", "--board", KANBAN_BOARD]
+        .iter()
+        .chain(rest)
+        .map(|s| s.to_string())
+        .collect()
+}
+
+impl super::TaskBoard for Kanban {
+    fn clause(&self) -> &'static str {
+        "Hermes Kanban, board clash"
+    }
+    fn env(&self) -> Vec<(String, String)> {
+        vec![("HERMES_KANBAN_BOARD".into(), KANBAN_BOARD.into())]
+    }
+    fn ensure_args(&self) -> Vec<String> {
+        kanban(&[
+            "boards",
+            "create",
+            KANBAN_BOARD,
+            "--name",
+            "clash workflows",
+        ])
+    }
+    fn dispatch_args(&self) -> Vec<String> {
+        kanban(&["dispatch", "--json"])
+    }
+    fn list_args(&self, tenant: &str) -> Vec<String> {
+        kanban(&["list", "--tenant", tenant, "--json"])
+    }
+    fn cards(&self, json: &str) -> Vec<crate::domain::workflow::BoardCard> {
+        let text = |v: &serde_json::Value, key: &str| {
+            v.get(key)
+                .and_then(|x| x.as_str())
+                .unwrap_or_default()
+                .chars()
+                .take(200)
+                .collect::<String>()
+        };
+        serde_json::from_str::<Vec<serde_json::Value>>(json)
+            .unwrap_or_default()
+            .iter()
+            .take(100)
+            .map(|v| crate::domain::workflow::BoardCard {
+                id: text(v, "id"),
+                title: text(v, "title"),
+                status: text(v, "status"),
+                assignee: text(v, "assignee"),
+            })
+            .filter(|c| !c.id.is_empty())
+            .collect()
+    }
+    fn is_open(&self, status: &str) -> bool {
+        !matches!(status, "done" | "archived")
+    }
 }
 
 /// The session ids a Hermes chat names: `-c clash:<id>` is a session clash
@@ -417,6 +484,45 @@ const BUILTINS: &[(&str, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn kanban_cards_are_read_leniently_and_bounded() {
+        use crate::application::harness::TaskBoard;
+        let cards = Kanban.cards(
+            r#"[{"id":"t_1","title":"Schema","status":"done","assignee":"default","tenant":"p/s"},
+                {"id":"t_2","title":"Routes","status":"running"},
+                {"title":"no id"}, 7]"#,
+        );
+        assert_eq!(cards.len(), 2);
+        assert_eq!(cards[0].assignee, "default");
+        assert_eq!(cards[1].assignee, "");
+        assert!(!Kanban.is_open(&cards[0].status));
+        assert!(Kanban.is_open(&cards[1].status));
+        assert!(Kanban.is_open("blocked"));
+        // Anything that is not the list is no cards, never an error.
+        assert!(Kanban.cards("").is_empty());
+        assert!(Kanban.cards(r#"{"error":"no board"}"#).is_empty());
+        let long = format!(r#"[{{"id":"t","title":"{}"}}]"#, "x".repeat(500));
+        assert_eq!(Kanban.cards(&long)[0].title.chars().count(), 200);
+        let many = format!("[{}]", vec![r#"{"id":"t"}"#; 150].join(","));
+        assert_eq!(Kanban.cards(&many).len(), 100);
+    }
+
+    #[test]
+    fn kanban_commands_stay_on_clashs_board() {
+        use crate::application::harness::TaskBoard;
+        for args in [
+            Kanban.ensure_args(),
+            Kanban.dispatch_args(),
+            Kanban.list_args("p/s"),
+        ] {
+            assert_eq!(args[..3], ["kanban", "--board", "clash"]);
+        }
+        assert_eq!(
+            Kanban.list_args("p/s")[3..],
+            ["list", "--tenant", "p/s", "--json"]
+        );
+    }
 
     #[test]
     fn a_clash_title_round_trips_and_nothing_else_names_an_id() {

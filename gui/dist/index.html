@@ -579,6 +579,16 @@
                     <option value="off">Off</option>
                   </select>
                 </label>
+                <label class="setting-row inline" data-key="workflows.auto_limit"><span class="setting-label">Items working at once</span><span class="setting-hint">Past this, clash starts no more items on its own. The ones you start count too.</span>
+                  <select id="set-wf-auto-limit">
+                    <option value="1">1</option>
+                    <option value="2">2</option>
+                    <option value="3">3</option>
+                    <option value="4">4</option>
+                    <option value="6">6</option>
+                    <option value="8">8</option>
+                  </select>
+                </label>
                 <label class="setting-row inline" data-key="workflows.explain_detail"><span class="setting-label">Explanation detail</span><span class="setting-hint">How much an Explain round writes before you open its parts.</span>
                   <select id="set-wf-explain-detail">
                     <option value="critical">Critical parts</option>
@@ -1169,6 +1179,7 @@
   <script src="wf-jev.js"></script>
   <script src="wf-checks.js"></script>
   <script src="wf-waves.js"></script>
+  <script src="wf-queue.js"></script>
   <script src="wf-rail.js"></script>
   <script src="wf-board.js"></script>
   <script src="wf-agent.js"></script>

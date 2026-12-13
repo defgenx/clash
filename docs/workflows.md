@@ -2201,6 +2201,10 @@ there is nothing to apply; `WF_AUTOPILOT_BUDGET` (3 runs per item, counted in
 any click on the item's bar resets the budget. Autopilot never starts a run
 while one is open.
 
+The setting is the default for every item; an item's own **drive**
+(`meta.drive`) overrides it, `off` included — see *Queue, dependencies and
+swarms*.
+
 **A working agent's suggestion follows its live state.** At `planning`,
 `implementing` and `reviewing` the reason comes from the recorded session's
 status (`facts.agentStatus`, `wfAgentStatus`): *waiting for you — a question
@@ -2230,6 +2234,78 @@ record counts as stale). The rows are pre-ticked and join the run as explainer
 passes, and autopilot includes them without asking. They run **alongside**: the drift round never waits for them,
 because its ground truth is `plan.md` and the diff, and it adopts
 `explain-plan.md`'s numbering only when that explanation is current.
+
+## Queue, dependencies and swarms
+
+Three fields on an item (`meta.json`, written by clash only) turn a list of
+items into a board that works through itself. All three are optional and an
+item without them behaves as before.
+
+| Field | Values | Meaning |
+|---|---|---|
+| `drive` | `""` \| `guided` \| `checks` \| `auto` | How far the item moves without a click. Empty follows `workflows.assist` (`autopilot` = `checks`, anything else = `guided`). |
+| `after` | `["<project>/<slug>", …]` | The items this one waits on. At most 20. |
+| `swarm` | text | The goal of the swarm the item was created in. A label: the board shows it and search matches it. |
+
+**The drive is one dial** (item ⚙ Settings → *How it moves*):
+
+- `guided` — *Step by step*. clash suggests; every click is yours.
+- `checks` — *Reviews on their own*. Autopilot for this item: after each
+  hand-back the due checks that post nothing run and apply their findings,
+  within the autopilot budget.
+- `auto` — *On its own*. Everything `checks` does, and two things more: the
+  item **starts** when its turn comes, and a plan its reviews agree on is
+  **built** without a click.
+
+`auto` approves a plan only when all of this holds (`autoApproval` in
+`gui/dist/wf-queue.js`): the item is at `plan-review` with no run open, the
+recommender's own next step is *Approve the plan* (so no round waits to be
+applied, no comment is open, no decision is unanswered), an agent reviewed
+this very revision, the plan-review streak is under `REVIEW_LOOP_LIMIT`, and
+`waves.json` is usable — a waved plan starts its default first waves.
+**Nothing ever approves code**: an item on `auto` stops at `diff-review` like
+any other, and never flips a PR, signs off a wave or posts. A source test pins
+that the dispatcher and autopilot call none of those commands.
+
+**Prerequisites.** `after` is checked when saved (`normalize_after`, pure, in
+`application::workflow_queue`): an item cannot wait on itself, on an item
+that does not exist, or in a loop — the refusal names the path. A
+prerequisite is met only when it is `done`. Each listing fills
+`WorkflowItem.waitingOn` with the unmet ones (`key`, `title`, `state`:
+`open` | `abandoned` | `missing`); an abandoned or missing prerequisite never
+finishes, so the item reads **Blocked** and counts as needing you until you
+untick it. `after` gates only what clash starts on its own: *Start planning*
+still works on a waiting draft, because the click is the human saying it need
+not wait.
+
+**The dispatcher** (`wfDispatch`, run after every workflow refresh) starts
+the drafts on `auto` that wait on nothing, oldest first, on the `plan` phase,
+autonomously, with the item's own agent (`meta.agentSetting`, else
+`workflows.agent`; `ask` falls back to the agent used last). It starts no more
+than `workflows.auto_limit` (1–8, default 2) leaves free: **every** item with
+an agent working counts toward the limit, the ones you started included. A
+start that fails is told in a toast and retried after five minutes, not on
+every refresh. It lives in the desktop app, so nothing starts while clash is
+closed; when it opens again, the queue carries on from the files.
+
+The board shows the queue as its first lane, **Queued** (drafts on `auto`),
+and each card says what it waits on, its drive, its swarm and, where the
+agent keeps a board of its own, how many cards are done.
+
+**A swarm** (⊞ board → **New swarm**, `create_workflow_swarm`) is one goal
+split into 2–10 parts that run side by side, plus an optional last item that
+waits on all of them — integration, a final check, the release. Each part is
+an ordinary item with its own plan, reviews, branch and PR; the swarm is only
+their shared `swarm` label, their drive (default `auto`) and the last item's
+`after`. Each part's description carries the goal, the brief and the names of
+its sibling parts, so its planner knows what is not its job; the last item's
+names the parts and their item folders, so it can read what they built. A
+creation that fails halfway keeps the items already made and says which.
+
+A swarm differs from **waves** in what is shared: waves are releases of one
+plan, in one item, reviewed as one change; a swarm's parts are planned and
+reviewed separately and only meet in the last item. Work that needs one plan
+is a waved item, not a swarm.
 
 ## Jev
 
@@ -2413,6 +2489,37 @@ The lead alone writes the item's files, runs git, posts to PRs, asks the
 human and changes the status; every brief says so. An empty subagent model
 leaves the harness's own choice (Claude: inherit the lead's; omp: its `task`
 role).
+
+### An agent's own board
+
+An agent CLI that has a lasting task board of its own offers it through
+`Harness::task_board()` → `TaskBoard` (`docs/harnesses.md`); today that is
+Hermes, with **Hermes Kanban**. For such an agent:
+
+- Every workflow launch sets the board in the session's environment
+  (`HERMES_KANBAN_BOARD=clash`) and the kickoff's delegation clause ends with
+  `Board: Hermes Kanban, board clash.` The board is clash's own, created on
+  first use, so a dispatcher pass there never starts a card of the user's
+  boards.
+- A round that splits into independent parts runs them as one
+  `hermes kanban swarm` (workers, a verifier after all of them, a synthesizer
+  after the verifier) instead of `delegate_task`, every card carrying the
+  tenant `<project>/<slug>`. The lead still writes the item's files, runs git
+  and changes the status; workers report on their cards. The rules are the
+  Hermes block of `clash-workflow` → *A split worth a swarm runs on the
+  board*.
+- clash reads the item's cards (`kanban list --tenant … --json`, at most 100,
+  cached 15 s, asked again only while the item's agent works or a card is
+  open) into `WorkflowItem.board`, shown on the item's bar and its board
+  card. A listing that fails keeps the cards it had.
+- **clash runs the dispatcher**, because Hermes's own runs in its gateway,
+  which need not be up: while any item has an open card, one
+  `kanban dispatch` pass at most every 20 s. Hermes's gateway doing the same
+  is harmless — a card is claimed once.
+
+clash never writes a card, a comment or Hermes's database; everything on the
+board is the agent's. Workers run on Hermes profiles and count toward
+Hermes's own limits, not `workflows.auto_limit`.
 
 ### Implement rounds as a team
 

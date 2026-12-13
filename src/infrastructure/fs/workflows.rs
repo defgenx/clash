@@ -320,6 +320,10 @@ fn build_item(root: &Path, project: &str, slug: &str) -> Result<WorkflowItem> {
         pr_names: Default::default(),
         jev: Default::default(),
         team_missing: false,
+        // Needs every item at once: the GUI layer.
+        waiting_on: Vec::new(),
+        // Asked of the agent's own board: the GUI layer.
+        board: Vec::new(),
         meta,
     })
 }

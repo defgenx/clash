@@ -964,6 +964,8 @@ pub struct Delegation<'a> {
     pub subagents: bool,
     /// Model the subagents run on; empty = they inherit the lead's.
     pub subagent_model: &'a str,
+    /// The agent's own task board (`TaskBoard::clause`), where it has one.
+    pub board: Option<&'static str>,
 }
 
 impl<'a> Delegation<'a> {
@@ -974,6 +976,19 @@ impl<'a> Delegation<'a> {
         Self {
             subagents: !delegation.trim().eq_ignore_ascii_case("solo"),
             subagent_model: subagent_model.trim(),
+            board: None,
+        }
+    }
+
+    /// The same split on `agent`: a lead that may delegate is also told of
+    /// the task board its CLI has.
+    pub fn on(self, agent: crate::domain::entities::AgentKind) -> Self {
+        Self {
+            board: crate::application::harness::of(agent)
+                .task_board()
+                .filter(|_| self.subagents)
+                .map(|b| b.clause()),
+            ..self
         }
     }
 
@@ -988,10 +1003,14 @@ impl<'a> Delegation<'a> {
 
     /// The kickoff field. Always stated, so a skill never has to guess.
     fn clause(&self) -> String {
-        match (self.subagents, self.subagent_model) {
-            (false, _) => " Delegation: solo.".into(),
-            (true, "") => " Delegation: subagents.".into(),
+        let split = match (self.subagents, self.subagent_model) {
+            (false, _) => " Delegation: solo.".to_string(),
+            (true, "") => " Delegation: subagents.".to_string(),
             (true, m) => format!(" Delegation: subagents (on {}).", m),
+        };
+        match self.board {
+            Some(board) => format!("{split} Board: {board}."),
+            None => split,
         }
     }
 }
@@ -2254,6 +2273,22 @@ mod tests {
     fn delegation_clause_names_the_subagent_model() {
         let d = Delegation::from_settings("team", " claude-sonnet-5-5 ");
         assert_eq!(d.clause(), " Delegation: subagents (on claude-sonnet-5-5).");
+        // Only an agent with a board of its own is told of one, and only a
+        // lead that may delegate.
+        use crate::domain::entities::AgentKind;
+        assert_eq!(d.on(AgentKind::Claude).clause(), d.clause());
+        assert_eq!(
+            Delegation::from_settings("team", "")
+                .on(AgentKind::Hermes)
+                .clause(),
+            " Delegation: subagents. Board: Hermes Kanban, board clash."
+        );
+        assert_eq!(
+            Delegation::from_settings("solo", "")
+                .on(AgentKind::Hermes)
+                .clause(),
+            " Delegation: solo."
+        );
         assert_eq!(
             Delegation::from_settings("team", "").clause(),
             " Delegation: subagents."

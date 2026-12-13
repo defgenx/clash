@@ -304,6 +304,8 @@ async function renderWfSubView(body, root, item, ts) {
       workInPlace: !!item.meta.workInPlace,
       prStacking: item.meta.prStacking || "",
       team: item.meta.team || "",
+      drive: item.meta.drive || "",
+      after: item.meta.after || [],
     };
     const save = async (patch, revert) => {
       try {
@@ -503,6 +505,44 @@ async function renderWfSubView(body, root, item, ts) {
         `On: “${wfSessionName({ ...item, meta: { ...item.meta, bareSessionNames: false } }, "implement")}”. Off: “implement”. For sessions launched from now on.`,
         cb,
         { check: true }
+      )
+    );
+
+    // How far it moves without a click, and what it waits for.
+    const pace = setGroup(
+      "How it moves",
+      "clash never approves code for you: an item on its own stops at code review."
+    );
+    const follows = DRIVES.find((d) => d.id === driveOf({ meta: {} }, state.wfAssist)).label.toLowerCase();
+    const driveSel = pick([["", `Follow the default (${follows})`], ...DRIVES.map((d) => [d.id, d.label])], committed.drive);
+    const driveHint = () => (DRIVES.find((d) => d.id === driveSel.value) || { hint: "What Settings → Workflows → Next-step assist says" }).hint;
+    const driveRow = setRow("Drive", driveHint(), driveSel);
+    driveSel.onchange = () =>
+      saved({ drive: driveSel.value }, () => (driveSel.value = committed.drive)).then(() => {
+        driveRow.querySelector(".setting-hint > span").textContent = driveHint();
+      });
+    pace.appendChild(driveRow);
+    const others = afterChoices(item, state.workflows);
+    const waits = keeperEl("div", "wf-after");
+    if (!others.length) waits.appendChild(keeperEl("span", "hint", "No other open item to wait on."));
+    for (const o of others) {
+      const row = keeperEl("label", "wf-after-row");
+      const box = document.createElement("input");
+      box.type = "checkbox";
+      box.checked = o.checked;
+      box.onchange = () => {
+        const next = box.checked ? [...committed.after, o.key] : committed.after.filter((k) => k !== o.key);
+        saved({ after: next }, () => (box.checked = !box.checked));
+      };
+      row.append(box, keeperEl("span", "", o.label));
+      waits.appendChild(row);
+    }
+    pace.appendChild(
+      setRow(
+        "Waits on",
+        "It starts only once each ticked item is done. On its own, it then starts without a click.",
+        waits,
+        { wide: true }
       )
     );
 

@@ -329,3 +329,7 @@ one ended and a new session opened as a staircase. (Once prompt_toolkit runs
 it writes `\r\n` itself.) Hermes therefore starts on the default cooked
 termios a terminal window gives it; the choice is `Harness::raw_startup`,
 carried on every `Launch`.
+
+Workflow sessions on Hermes also get `HERMES_KANBAN_BOARD=clash`: rounds that
+split their work run it on Hermes Kanban, on a board clash creates and
+dispatches. See `docs/workflows.md` → *An agent's own board*.

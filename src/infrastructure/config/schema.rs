@@ -826,6 +826,14 @@ pub const PROPS: &[Prop] = &[
          an approval; `off` keeps the plain action bar.",
     ),
     Prop::new(
+        "workflows.auto_limit",
+        Kind::Int { min: 1, max: 8 },
+        Val::Int(2),
+        "How many workflow items may have an agent working at once before clash stops \
+         starting more on its own. Only items set to move on their own are started; the \
+         ones you start yourself count toward the limit.",
+    ),
+    Prop::new(
         "workflows.explain_detail",
         Kind::Enum(&["overview", "critical", "full"]),
         Val::Str("critical"),

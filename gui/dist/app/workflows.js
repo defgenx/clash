@@ -926,6 +926,147 @@ async function newWorkflowFlow() {
   }
 }
 
+/// ⁂ New swarm… — one goal split into parts that run side by side, each an
+/// ordinary item, plus an optional last item that waits on all of them.
+async function wfNewSwarm() {
+  const home = await pickWorkflowHome();
+  if (!home) return;
+  const spec = await wfSwarmDialog();
+  if (!spec) return;
+  try {
+    const made = await invoke("create_workflow_swarm", {
+      project: home.project,
+      repoPath: home.repoPath,
+      goal: spec.goal,
+      brief: spec.brief,
+      parts: spec.parts,
+      last: spec.last,
+      drive: spec.drive,
+      agentSetting: spec.agent,
+    });
+    await refreshWorkflows();
+    flashToast(`Swarm created: ${made.length} items`);
+    openWorkflowBoardTab();
+    wfScheduleRunDrives();
+  } catch (e) {
+    await refreshWorkflows();
+    uiAlert(`Could not create the swarm: ${e}`);
+  }
+}
+
+/// The swarm's form. Resolves to `swarmRequest`'s answer plus `drive` and
+/// `agent`, or null when cancelled.
+function wfSwarmDialog() {
+  return new Promise((resolve) => {
+    const backdrop = document.createElement("div");
+    backdrop.className = "dialog-backdrop";
+    const box = keeperEl("div", "dialog-box wf-swarm-box");
+    box.appendChild(keeperEl("p", "", "New swarm"));
+    box.appendChild(
+      keeperEl("p", "dialog-detail", "One goal, split into parts that run side by side. Each part is an item of its own, with its plan, reviews and PR.")
+    );
+    const field = (placeholder, tag = "input") => {
+      const el = document.createElement(tag);
+      if (tag === "input") el.type = "text";
+      el.placeholder = placeholder;
+      el.spellcheck = false;
+      return el;
+    };
+    const goal = field("The goal — what the whole swarm delivers");
+    const brief = field("What every part should know: scope, constraints, links (optional)", "textarea");
+    brief.rows = 3;
+    box.append(goal, brief);
+
+    box.appendChild(keeperEl("p", "dialog-detail", "Parts — at least two. They start together, as slots allow."));
+    const partsBox = keeperEl("div", "");
+    const rows = [];
+    const addPart = () => {
+      const row = keeperEl("div", "wf-swarm-part");
+      const title = field(`Part ${rows.length + 1} — title`);
+      const description = field("What this part does (optional)");
+      const drop = keeperEl("button", "icon-btn", "✕");
+      drop.type = "button";
+      drop.title = "Remove this part";
+      const entry = { title, description };
+      drop.onclick = () => {
+        if (rows.length <= 2) return;
+        rows.splice(rows.indexOf(entry), 1);
+        row.remove();
+      };
+      row.append(title, description, drop);
+      rows.push(entry);
+      partsBox.appendChild(row);
+    };
+    addPart();
+    addPart();
+    addPart();
+    const more = keeperEl("button", "", "＋ Add a part");
+    more.type = "button";
+    more.onclick = () => rows.length < 10 && addPart();
+    box.append(partsBox, more);
+
+    box.appendChild(keeperEl("p", "dialog-detail", "Last item — starts once every part is done (optional): integration, a final check, the release."));
+    const lastRow = keeperEl("div", "wf-swarm-part");
+    const lastTitle = field("Title — leave empty for none");
+    const lastDesc = field("What it does (optional)");
+    lastRow.append(lastTitle, lastDesc, keeperEl("span", ""));
+    box.appendChild(lastRow);
+
+    const select = (choices, value) => {
+      const sel = document.createElement("select");
+      for (const [v, l] of choices) sel.appendChild(new Option(l, v));
+      sel.value = value;
+      return sel;
+    };
+    const drive = select(DRIVES.map((d) => [d.id, `${d.label} — ${d.hint}`]), "auto");
+    const agent = select([["", "The default agent"], ...agentChoices().map((c) => [c.value, c.label])], "");
+    const driveRow = keeperEl("label", "wf-swarm-row");
+    driveRow.append(keeperEl("span", "", "Drive"), drive);
+    const agentRow = keeperEl("label", "wf-swarm-row");
+    agentRow.append(keeperEl("span", "", "Agent"), agent);
+    box.append(driveRow, agentRow);
+
+    const error = keeperEl("div", "wf-swarm-error");
+    box.appendChild(error);
+    const actions = keeperEl("div", "modal-actions");
+    const cancel = keeperEl("button", "", "Cancel");
+    const ok = keeperEl("button", "primary", "Create the swarm");
+    actions.append(cancel, ok);
+    box.appendChild(actions);
+    backdrop.appendChild(box);
+    if (typeof hideBrowserWebviews === "function") hideBrowserWebviews();
+    document.body.appendChild(backdrop);
+
+    const done = (val) => {
+      backdrop.remove();
+      resolve(val);
+      if (typeof fitAll === "function") fitAll();
+    };
+    const submit = () => {
+      const req = swarmRequest({
+        goal: goal.value,
+        brief: brief.value,
+        parts: rows.map((r) => ({ title: r.title.value, description: r.description.value })),
+        last: { title: lastTitle.value, description: lastDesc.value },
+      });
+      if (req.error) {
+        error.textContent = req.error;
+        return;
+      }
+      done({ ...req, drive: drive.value, agent: agent.value });
+    };
+    cancel.onclick = () => done(null);
+    ok.onclick = submit;
+    wireBackdropDismiss(backdrop, () => done(null));
+    backdrop.addEventListener("keydown", (e) => {
+      e.stopPropagation();
+      if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) submit();
+      else if (e.key === "Escape") done(null);
+    });
+    setTimeout(() => goal.focus(), 0);
+  });
+}
+
 /// Recreate a persisted workflow tab at boot (state.open entry + builder);
 /// the saved sub-view is restored so the relaunch lands where we were.
 /// Rebuild a saved view tab (`TabOrder.RESTORED_VIEWS`) from its key. Returns

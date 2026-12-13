@@ -2166,8 +2166,33 @@ function renderWfActions(bar, root, item) {
 
   const step = wfRenderNextStep(bar, item);
   wfRenderJevStrip(bar, item);
+  wfRenderQueueStrip(bar, item);
   wfRenderMove(bar, item);
   return step;
+}
+
+/// What the item waits for before it starts, and the cards its agent keeps
+/// on its own task board — each a line of the bar, absent when empty.
+function wfRenderQueueStrip(bar, item) {
+  const line = queueLine(item, state.wfAssist);
+  if (line) {
+    const strip = keeperEl("div", `wf-queue-strip t-${line.tone}`);
+    strip.append(keeperEl("span", "wf-actions-caption", line.tone === "blocked" ? "Blocked" : "Queue"), keeperEl("span", "wf-next-why", line.text));
+    bar.appendChild(strip);
+  }
+  const cards = item.board || [];
+  if (!cards.length) return;
+  const strip = keeperEl("div", "wf-queue-strip");
+  const done = cards.filter((c) => c.status === "done").length;
+  strip.appendChild(keeperEl("span", "wf-actions-caption", `Agent's board · ${done}/${cards.length}`));
+  const chips = keeperEl("span", "wf-next-chips");
+  for (const c of cards) {
+    const chip = keeperEl("span", `wf-board-card s-${c.status}`, c.title || c.id);
+    chip.title = [c.status, c.assignee, c.id].filter(Boolean).join(" · ");
+    chips.appendChild(chip);
+  }
+  strip.appendChild(chips);
+  bar.appendChild(strip);
 }
 
 /// The card's top band: whose move the item is on — how long it has waited

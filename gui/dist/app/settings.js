@@ -1064,6 +1064,8 @@ function syncAgentSettingsUi(cfg) {
   const assist = cfg.assist || "suggest";
   const repaint = state.wfAssist !== undefined && state.wfAssist !== assist;
   state.wfAssist = assist;
+  state.wfAutoLimit = cfg.autoLimit || 2;
+  $("set-wf-auto-limit").value = String(state.wfAutoLimit);
   if (repaint) rebuildOpenWorkflowTabs();
   $("set-wf-review-sizing").value = cfg.reviewSizing || "auto";
   $("set-wf-small-review-model").value = cfg.smallReviewModel || "";
@@ -1085,6 +1087,7 @@ for (const [id, key] of [
   ["set-wf-agent", "workflows.agent"],
   ["set-wf-delegation", "workflows.delegation"],
   ["set-wf-assist", "workflows.assist"],
+  ["set-wf-auto-limit", "workflows.auto_limit"],
   ["set-wf-explain-detail", "workflows.explain_detail"],
   ["set-wf-review-sizing", "workflows.review_sizing"],
   ["set-wf-small-review-model", "workflows.small_review_model"],
