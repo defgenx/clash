@@ -3834,7 +3834,8 @@ button.conv-pal-row.active { background: var(--bg-active); }
 .sv-net { position: relative; align-self: stretch; }
 .sv-net::before { content: ""; position: absolute; top: 14px; bottom: 14px; left: 50%; border-left: 1px dashed color-mix(in srgb, var(--fg-dim) 40%, transparent); }
 .sv-ball { position: absolute; left: 50%; top: 64px; width: 18px; height: 18px; margin-left: -9px; border-radius: 50%; background: radial-gradient(circle at 35% 35%, var(--fg), var(--accent) 62%); box-shadow: 0 0 18px var(--accent); transition: transform 0.6s cubic-bezier(0.3, 1.4, 0.5, 1), background 0.3s, box-shadow 0.3s; }
-.sv-court.free .sv-ball { transform: translateX(14px); background: radial-gradient(circle at 35% 35%, var(--fg), var(--blue) 62%); box-shadow: 0 0 18px var(--blue); }
+/* The net is 36px wide and the ball 18px: 6px keeps it clear of the tiles. */
+.sv-court.free .sv-ball { transform: translateX(6px); background: radial-gradient(circle at 35% 35%, var(--fg), var(--blue) 62%); box-shadow: 0 0 18px var(--blue); }
 .sv-side { display: flex; align-items: baseline; gap: 10px; font-size: 11px; font-weight: 700; letter-spacing: 0.12em; text-transform: uppercase; }
 .sv-side.you { color: var(--accent); }
 .sv-side.them { color: var(--blue); }
