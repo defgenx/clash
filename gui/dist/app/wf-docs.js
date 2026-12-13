@@ -295,7 +295,7 @@ async function renderWfPlanView(body, root, item, ts) {
   const md = document.createElement("div");
   md.className = "wf-md";
   if (text.trim()) {
-    renderMarkdown(md, text);
+    renderMarkdown(md, text, { agent: true });
     renderMermaidIn(md);
   } else {
     md.innerHTML =
@@ -473,7 +473,7 @@ async function renderWfRevisionsView(body, root, item, ts) {
   const md = document.createElement("div");
   md.className = "wf-md";
   if (text.trim()) {
-    renderMarkdown(md, text);
+    renderMarkdown(md, text, { agent: true });
     renderMermaidIn(md);
   } else {
     md.innerHTML = "<p class=\"hint\">this revision's text is missing from plan-history/</p>";
@@ -751,7 +751,7 @@ async function renderWfExplainView(body, root, item, ts, which) {
 
   const md = document.createElement("div");
   md.className = "wf-md wf-structure";
-  renderMarkdown(md, text);
+  renderMarkdown(md, text, { agent: true });
   renderMermaidIn(md);
   if (level) wfMarkExplainHeadings(md, root, item, ts, which, target, tree, level);
   if (ts.explainScrollTo) {

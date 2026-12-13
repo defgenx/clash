@@ -55,7 +55,8 @@ async function renderWfSubView(body, root, item, ts) {
     const md = document.createElement("div");
     md.className = "wf-md";
     if (text.trim()) {
-      renderMarkdown(md, text);
+      // review.md is your notes; the hand-off and the reviews are the agents'.
+      renderMarkdown(md, text, { agent: ts.subView !== "review" });
       if (ts.subView === "agentReview") wfDecorateConfidence(md);
       // Structure documents carry mermaid diagrams; other docs may too.
       renderMermaidIn(md);
@@ -1094,14 +1095,14 @@ function wfBuildThread(a, opts) {
   const bodyEl = document.createElement("div");
   bodyEl.className = "wf-thread-body wf-md";
   // The badge carries the grade; the body keeps only what follows it.
-  renderMarkdown(bodyEl, grade ? findingGrade(ann.body).text : ann.body || "");
+  renderMarkdown(bodyEl, grade ? findingGrade(ann.body).text : ann.body || "", { agent: ann.author !== "user" });
   t.appendChild(bodyEl);
   for (const r of ann.replies || []) {
     const rep = document.createElement("div");
     rep.className = "wf-reply";
     const repBody = document.createElement("span");
     repBody.className = "wf-md";
-    renderMarkdown(repBody, r.body || "");
+    renderMarkdown(repBody, r.body || "", { agent: r.author !== "user" });
     rep.innerHTML = `<span class="wf-ann-author">${escapeHtml(r.author || "")}</span>`;
     rep.appendChild(repBody);
     t.appendChild(rep);

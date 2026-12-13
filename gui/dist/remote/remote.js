@@ -247,8 +247,9 @@
     const m = current();
     if (!m) return;
     const [r, look] = await Promise.all([call(m, "/api/state"), call(m, "/api/appearance")]);
+    if (m.url !== selected) return;
     if (look.ok) applyLook(look.body);
-    if (m.url === selected) applyState(m, r);
+    applyState(m, r);
   }
 
   /// The selected machine's lists, live: each request names the state shown
@@ -1848,13 +1849,11 @@
     term.ansi = v.ansi;
     if (hist) hist.stale = true;
     pumpHistory();
-    const bin = atob(v.ansi);
-    const bytes = new Uint8Array(bin.length);
-    for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
-    const [cr, cc] = v.cursor || [0, 0];
+    const frame = screenFrame(v);
+    if (!frame) return;
     term.t.write("\x1b[0m\x1b[H\x1b[2J");
-    term.t.write(bytes);
-    term.t.write(`\x1b[${cr + 1};${cc + 1}H\x1b[?25${v.cursor_hidden ? "l" : "h"}`, () => {
+    term.t.write(frame.bytes);
+    term.t.write(`\x1b[${frame.row + 1};${frame.col + 1}H\x1b[?25${frame.hidden ? "l" : "h"}`, () => {
       fitTerminal();
       keepLatestInView();
     });
@@ -3003,7 +3002,12 @@
 
   // ── An item's documents: fetched on demand, drawn through DOMPurify ──
 
-  const docs = new Map(); // `${key}|${name}` → { name, text, at, error, loading }
+  const docs = new Map(); // `${machine} ${key}|${name}` → { name, text, at, error, loading }
+
+  /// A document's cache key: two machines may hold the same project/slug.
+  function docKey(m, name) {
+    return `${m ? m.url : ""} ${view.key}|${name}`;
+  }
   const DOC_FRESH_MS = 30000;
 
   function docState(item) {
@@ -3011,17 +3015,17 @@
     const list = RW.itemDocs(item);
     if (!list.some((d) => d.name === docPick)) docPick = list.length ? list[0].name : "";
     if (!docPick) return null;
-    const k = `${view.key}|${docPick}`;
+    const k = docKey(current(), docPick);
     const s = docs.get(k);
     if (!s || (!s.loading && Date.now() - s.at > DOC_FRESH_MS)) loadDoc(item, docPick);
     return docs.get(k);
   }
 
   async function loadDoc(item, name) {
-    const k = `${view.key}|${name}`;
+    const m = current();
+    const k = docKey(m, name);
     const prev = docs.get(k);
     docs.set(k, { ...(prev || { name, text: "", error: "" }), loading: true, at: Date.now() });
-    const m = current();
     const r = m ? await callText(m, `/api/workflows/${encodeURIComponent(item.project)}/${encodeURIComponent(item.slug)}/docs/${encodeURIComponent(name)}`) : { error: "no machine" };
     docs.set(k, {
       name,
@@ -3053,7 +3057,7 @@
       );
     }
     root.append(chips);
-    const s = docs.get(`${view.key}|${docPick}`);
+    const s = docs.get(docKey(current(), docPick));
     const box = el("article", "r-doc");
     if (!s || (s.loading && !s.text)) box.append(loading());
     else if (s.error && !s.text) box.append(el("p", "hint", s.error));

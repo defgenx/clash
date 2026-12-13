@@ -238,8 +238,9 @@ async function runFilesFind() {
       filesPanel.selected = res.matches[0]?.rel ?? null;
     }
   } catch (e) {
-    filesPanel.matches = [];
     dlog(`explorer_find failed: ${e}`);
+    if (root !== filesPanel.root || query !== filesPanel.query) return;
+    filesPanel.matches = [];
   }
   renderFilesPanel();
 }

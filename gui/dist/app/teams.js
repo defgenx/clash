@@ -1382,7 +1382,7 @@ function teamMateBlock(m, live, sh) {
   }
   if (card.answer) {
     const ans = keeperEl("div", `team-mate-answer wf-md${sh.openAsked.has(`${m.name}:answer`) ? " open" : ""}`);
-    renderMarkdown(ans, card.answer);
+    renderMarkdown(ans, card.answer, { agent: true });
     const all = keeperEl("button", "act-btn small team-mate-all", sh.openAsked.has(`${m.name}:answer`) ? "Show less" : "Show all");
     all.onclick = () => {
       const open = ans.classList.toggle("open");
@@ -1409,7 +1409,9 @@ async function stopTeam(sid) {
     await invoke("stash_session", { sessionId: sid });
     flashToast(`${displayName(s)} stopped — Resume the lead to start the team again`);
   } catch (e) {
+    // The lead still runs: its tab stays.
     uiAlert(`Could not stop the team: ${e}`);
+    return;
   }
   dropTerminal(sid);
   await refreshSessions();

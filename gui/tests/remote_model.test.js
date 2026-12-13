@@ -630,3 +630,17 @@ test("the server has a route for every script the phone page loads", () => {
   const rs = fs.readFileSync(path.join(__dirname, "..", "src-tauri", "src", "remote.rs"), "utf8");
   for (const [, src] of html.matchAll(/<script src="([^"]+)"/g)) assert.ok(rs.includes(`"/remote/${src}"`), `remote.rs serves no /remote/${src}`);
 });
+
+test("a screen from another clash is read as untrusted", () => {
+  const ansi = Buffer.from("hi").toString("base64");
+  const f = m.screenFrame({ ansi, cursor: [2, 5], cursor_hidden: true });
+  assert.deepEqual([...f.bytes], [104, 105]);
+  assert.deepEqual([f.row, f.col, f.hidden], [2, 5, true]);
+  assert.equal(m.screenFrame({ ansi: "%%%" }), null);
+  assert.equal(m.screenFrame({ ansi: 5 }), null);
+  assert.equal(m.screenFrame(null), null);
+  const odd = m.screenFrame({ ansi, cursor: 7 });
+  assert.deepEqual([odd.row, odd.col], [0, 0]);
+  const wild = m.screenFrame({ ansi, cursor: [-1, 1e9] });
+  assert.deepEqual([wild.row, wild.col], [0, 500]);
+});

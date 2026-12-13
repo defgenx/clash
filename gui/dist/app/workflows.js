@@ -48,8 +48,10 @@ async function refreshWorkflows() {
   try {
     state.workflows = await invoke("list_workflow_items");
   } catch (e) {
+    // One failed read keeps the list it had: an empty one would blank every
+    // workflow view and the inbox's rows until the next read.
     console.error("list_workflow_items failed:", e);
-    state.workflows = [];
+    return;
   }
   // An explainer finishes without a status change — it ran alongside the
   // item's other agents — so there is no workflow-attention event to say so.

@@ -640,15 +640,17 @@ function rebuildViewTab(key, entry) {
   const el = entry.el;
   const active = document.activeElement;
   const composer = el.querySelector(".wf-composer");
-  // Anywhere in an open comment composer (its buttons included — the draft
-  // lives in the textarea either way), or any focused text field on the tab.
+  // An open comment composer holding a draft (focused or not — the draft
+  // lives only in its textarea), or any focused text field on the tab.
+  const draft = composer && [...composer.querySelectorAll("textarea")].some((t) => t.value.trim());
   const editing =
-    !!active &&
-    ((composer && composer.contains(active)) ||
-      (el.contains(active) &&
-        (active.tagName === "INPUT" ||
-          active.tagName === "TEXTAREA" ||
-          active.isContentEditable)));
+    !!draft ||
+    (!!active &&
+      ((composer && composer.contains(active)) ||
+        (el.contains(active) &&
+          (active.tagName === "INPUT" ||
+            active.tagName === "TEXTAREA" ||
+            active.isContentEditable))));
   if (editing) {
     if (Date.now() - wfSelfWriteAt < 3000) return; // our own save echoing back
     if (!el.querySelector(".wf-stale-banner")) {

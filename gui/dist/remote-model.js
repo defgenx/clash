@@ -44,6 +44,23 @@
     return { cols: clamp(view && view.cols, 500, 80), rows: clamp(view && view.rows, 300, 24) };
   }
 
+  /// What a screen answer draws, read as untrusted (it comes from another
+  /// clash): its bytes and cursor, or null when it is not a screen.
+  function screenFrame(view) {
+    if (!view || typeof view.ansi !== "string" || !view.ansi) return null;
+    let bin;
+    try {
+      bin = atob(view.ansi);
+    } catch {
+      return null;
+    }
+    const bytes = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+    const at = (v, max) => (Number.isInteger(v) && v >= 0 ? Math.min(v, max) : 0);
+    const [row, col] = Array.isArray(view.cursor) ? view.cursor : [];
+    return { bytes, row: at(row, 300), col: at(col, 500), hidden: !!view.cursor_hidden };
+  }
+
   /// Another machine's address as typed (`100.64.1.2:7878`, or any URL of
   /// its page) → its origin, or null. Mirrors `parse_origin` in
   /// `application::remote`: no credentials, no other scheme.
@@ -702,6 +719,7 @@
     REMOTE_LOST_AFTER,
     REMOTE_STORAGE_KEY,
     termSize,
+    screenFrame,
     HISTORY_PAGE,
     historyView,
     historyAsk,

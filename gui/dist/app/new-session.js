@@ -191,21 +191,17 @@ async function createSession() {
     $("ns-worktree").checked = false;
     $("ns-first").value = "";
     await refreshSessions();
-    // Queued behind the session's start: the prompt queue delivers it once it is ready.
-    if (first) invoke("conversation_send", { sessionId: sid, text: first, when: "auto" }).catch((e) => flashToast(`The first message was not sent: ${e}`));
+    // Queued behind the session's start, the preset's prompt first: the prompt
+    // queue delivers each once the agent is ready, never into a dialog.
+    (async () => {
+      for (const text of [preset && preset.prompt, first].filter(Boolean)) {
+        await invoke("conversation_send", { sessionId: sid, text, when: "auto" });
+      }
+    })().catch((e) => flashToast(`The first message was not sent: ${e}`));
     // The pick is kept for the next new session, and is this one's face.
     const face = document.querySelector('input[name="ns-face"]:checked').value;
     sessionFaces = withFace(withFreshFace(sessionFaces, face), sid, face);
     await openSession(sid);
-    // Preset prompt: typed into the fresh session once the agent has started
-    if (preset && preset.prompt) {
-      setTimeout(() => {
-        invoke("send_input", {
-          sessionId: sid,
-          text: preset.prompt + "\r",
-        }).catch(console.error);
-      }, 3000);
-    }
   } catch (e) {
     const err = $("ns-error");
     err.textContent = String(e);

@@ -170,7 +170,8 @@ function peerRowsEl(peer) {
     return box;
   }
   const st = got.state || {};
-  const rows = attentionRows({ sessions: st.sessions || [], workflows: st.workflows || [] });
+  const list = (v) => (Array.isArray(v) ? v : []);
+  const rows = attentionRows({ sessions: list(st.sessions), workflows: list(st.workflows) });
   if (!rows.length) {
     box.innerHTML = '<p class="hint">Nothing waits on you there.</p>';
     return box;
@@ -186,7 +187,7 @@ function peerRowsEl(peer) {
       ev.stopPropagation();
       if (row.kind === "session") openPeerSession(peer, row.sessionId, row.title);
       else {
-        const item = (st.workflows || []).find((i) => i.project === row.project && i.slug === row.slug);
+        const item = list(st.workflows).find((i) => i.project === row.project && i.slug === row.slug);
         if (item) openPeerDecisions(peer, item);
       }
     };
@@ -269,14 +270,12 @@ function openPeerSession(peer, sessionId, title) {
         Object.assign(term, { cols, rows, ansi: "" });
       }
       if (term.ansi === v.ansi) return;
+      const frame = screenFrame(v);
+      if (!frame) return;
       term.ansi = v.ansi;
-      const bin = atob(v.ansi);
-      const bytes = new Uint8Array(bin.length);
-      for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
-      const [cr, cc] = v.cursor || [0, 0];
       term.t.write("\x1b[0m\x1b[H\x1b[2J");
-      term.t.write(bytes);
-      term.t.write(`\x1b[${cr + 1};${cc + 1}H\x1b[?25${v.cursor_hidden ? "l" : "h"}`);
+      term.t.write(frame.bytes);
+      term.t.write(`\x1b[${frame.row + 1};${frame.col + 1}H\x1b[?25${frame.hidden ? "l" : "h"}`);
     };
     const live = (id) => armed && armed.id === id && Date.now() - armed.at < ARM_MS;
     const press = async (b, id) => {
@@ -356,8 +355,13 @@ function openPeerSession(peer, sessionId, title) {
     // tab rebuilds it, so the previous build's loop is ended first.
     if (el._mxStop) el._mxStop();
     let watching = true;
+    const dispose = () => {
+      if (term) term.t.dispose();
+      term = null;
+    };
     el._mxStop = () => {
       watching = false;
+      dispose();
     };
     const nap = (ms) => new Promise((r) => setTimeout(r, ms));
     const watch = async () => {
@@ -375,10 +379,18 @@ function openPeerSession(peer, sessionId, title) {
           fail(e);
           await nap(1500);
         }
-        render();
+        // What that clash answered is untrusted: a bad answer is an error
+        // shown, never the end of this loop.
+        try {
+          render();
+        } catch (e) {
+          fail(e);
+        }
         // A clash too old to watch answers at once: pace it like before.
         if (!(screen && screen.hash)) await nap(1500);
       }
+      // The tab closed: its terminal goes with it.
+      if (watching) dispose();
     };
     send.onclick = () =>
       busyButton(send, async () => {

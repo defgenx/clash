@@ -295,10 +295,13 @@ function openKeepersTab() {
   });
 }
 
-/// True while a field inside `el` has focus: a repaint would eat the edit.
+/// True while a field inside `el` has focus, or, for a repaint nobody asked
+/// for (the deliberate ones clear `_keeperSig` first), while a charter or
+/// notebook edit is open there: a repaint would eat the edit.
 function keeperEditing(el) {
   const f = document.activeElement;
-  return !!(f && el.contains(f) && /^(INPUT|TEXTAREA|SELECT)$/.test(f.tagName));
+  if (f && el.contains(f) && /^(INPUT|TEXTAREA|SELECT)$/.test(f.tagName)) return true;
+  return el._keeperSig != null && !!el.querySelector("textarea.keeper-doc-edit");
 }
 
 function keeperEl(tag, cls, text) {
@@ -1394,7 +1397,7 @@ function paintKeeperRun(page, view) {
   if (rv.answer) {
     right.appendChild(keeperEl("div", "keeper-run-sub", "ITS ANSWER"));
     const ans = keeperEl("div", "keeper-run-answer wf-md");
-    renderMarkdown(ans, rv.answer);
+    renderMarkdown(ans, rv.answer, { agent: true });
     right.appendChild(ans);
   }
   const outcome = keeperEl("div", "keeper-run-facts");
@@ -1516,7 +1519,8 @@ function keeperFilesEl(card) {
       }
       body.replaceChildren();
       const view = keeperEl("div", "keeper-doc wf-md");
-      if (text.trim()) renderMarkdown(view, text);
+      // The keeper writes its folder's files itself.
+      if (text.trim()) renderMarkdown(view, text, { agent: true });
       else view.appendChild(keeperEl("p", "hint", file === "notebook.md" ? "Empty — it fills this in as it works." : "Empty."));
       body.appendChild(view);
       if (file === "charter.md") {
