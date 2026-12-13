@@ -239,7 +239,7 @@
     }
 
     function putOff(row) {
-      note("later", [{ text: row.title, ref: null }, " — put off until it changes."]);
+      note("later", [{ text: row.title, ref: null }, " — marked as read; back if it changes."]);
       host.putOff(row);
     }
 
@@ -358,11 +358,11 @@
       }
       const acts = el("div", "sv-acts");
       for (const a of c.acts) acts.append(button(a.label, a.op.op === "open" ? "sv-btn" : "sv-btn strong", (e) => act(a, e.currentTarget)));
-      // Done with it, nothing more to do: the same put-off as a swipe left,
-      // for a pointer that cannot swipe.
+      // Read, nothing more to do: the same put-off as a swipe left, for a
+      // pointer that cannot swipe.
       if (row) {
-        const done = button("Done", "sv-btn sv-done", later);
-        done.title = "Nothing more to do — hide it until it changes (z)";
+        const done = button("Mark as read", "sv-btn sv-done", later);
+        done.title = "Nothing more to do — hidden until it changes (z)";
         acts.append(done);
       }
       if (acts.children.length) foot.append(acts);

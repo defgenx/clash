@@ -151,7 +151,7 @@ pinned for both by `gui/tests/stream_view.test.js`).
   - anything else (a wedged agent, CI, PR threads, a keeper) opens.
 - **Swipe** a card right to do its main action (the first option, the
   recommended answer, *Resume*; else *Open*), left to put it off — or tap
-  its **Done** button, which puts it off too. A card
+  **Mark as read**, which puts it off too. A card
   put off is an `attention.js` snooze kept on the device: it is gone until
   its row changes, and listed at the bottom to bring back.
 - **What you did** this visit is a line each under the cards, and a card
