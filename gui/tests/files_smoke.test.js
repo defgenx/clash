@@ -41,6 +41,7 @@ const FUNCTIONS = [
 function sandboxFor({ replies = {}, sessions = [] } = {}) {
   const win = {};
   vm.runInNewContext(STATUS, { window: win });
+  vm.runInNewContext(fs.readFileSync(path.join(__dirname, "..", "dist", "loader.js"), "utf8"), { window: win });
   vm.runInNewContext(FILES, { window: win });
   vm.runInNewContext(FILE_EDIT, { window: win });
   const els = new Map();

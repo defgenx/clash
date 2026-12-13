@@ -131,7 +131,7 @@ function mountDiffViewer(el, spec, { embedded = false } = {}) {
 async function loadDiffViewer(v) {
   const seq = ++v.seq;
   const filesEl = v.el.querySelector(".dv-files");
-  if (!v.loaded) filesEl.innerHTML = "<p class='hint dv-pad'>loading…</p>";
+  if (!v.loaded) filesEl.innerHTML = loaderMarkup("Reading the changes…", { inline: true });
   const spec = v.spec;
   const request = (paths) =>
     invoke("diff_dir", {
@@ -484,7 +484,7 @@ async function openComparePicker(v, anchor) {
   v.el.querySelector(".dv-picker")?.remove();
   const pop = document.createElement("div");
   pop.className = "dv-picker";
-  pop.innerHTML = `<input type="search" placeholder="Branch, tag or commit…" autocomplete="off" spellcheck="false" /><div class="dv-picker-list"><p class="hint dv-pad">loading…</p></div>`;
+  pop.innerHTML = `<input type="search" placeholder="Branch, tag or commit…" autocomplete="off" spellcheck="false" /><div class="dv-picker-list">${loaderMarkup("Reading branches and commits…", { inline: true })}</div>`;
   const r = anchor.getBoundingClientRect();
   const host = v.el.getBoundingClientRect();
   pop.style.left = `${r.left - host.left}px`;
@@ -581,7 +581,7 @@ async function mountFileHistory(el, dir, rel) {
   el.innerHTML = `<div class="dv-history">
       <aside class="dv-commits">
         <div class="dv-commits-head">${svgIcon("history", 12)}<span title="${escapeHtml(rel)}">${escapeHtml(rel)}</span></div>
-        <div class="dv-commit-list"><p class="hint dv-pad">loading…</p></div>
+        <div class="dv-commit-list">${loaderMarkup("Reading the history…", { inline: true })}</div>
       </aside>
       <div class="dv-history-diff"></div>
     </div>`;

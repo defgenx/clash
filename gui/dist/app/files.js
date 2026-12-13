@@ -664,7 +664,7 @@ async function renderFilePreview(el, abs, opts = {}) {
       <span class="spacer"></span>
       <span class="file-view-actions"></span>
     </div>
-    <div class="file-view-body"><p class="hint">loading…</p></div>`;
+    <div class="file-view-body">${loaderMarkup("Opening the file…")}</div>`;
   const body = el.querySelector(".file-view-body");
   const actions = el.querySelector(".file-view-actions");
   const key = `view:file:${abs}`;

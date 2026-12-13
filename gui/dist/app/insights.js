@@ -177,7 +177,7 @@ function renderInsights(el) {
   const body = shell.body;
   body.innerHTML = "";
   if (!status) {
-    body.appendChild(keeperEl("p", "hint", "loading…"));
+    body.innerHTML = loaderMarkup("Reading Insights…");
     return;
   }
   if (!on) {

@@ -48,6 +48,7 @@ function sandboxFor(views, calls, settingsPatch = {}) {
   win.setAgents(AGENTS);
   vm.runInNewContext(fs.readFileSync(path.join(__dirname, "..", "dist", "status-info.js"), "utf8"), { window: win });
   vm.runInNewContext(MODEL, { window: win });
+  vm.runInNewContext(fs.readFileSync(path.join(__dirname, "..", "dist", "loader.js"), "utf8"), { window: win });
   const el = (tag) => {
     const e = stubEl(tag);
     e.add = (o) => (e.options = [...(e.options || []), o]);

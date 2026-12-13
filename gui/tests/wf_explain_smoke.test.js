@@ -72,6 +72,7 @@ function sandboxFor(docs, tree = []) {
   sandbox.waveName = (id) => id;
   sandbox.waveList = (ids) => ids.join(", ");
   sandbox.dlog = () => {};
+  sandbox.loaderMarkup = require("../dist/loader.js").loaderMarkup;
   sandbox.WF_DIVE_COST = "Spends tokens.";
   sandbox.dives = [];
   sandbox.wfDive = (...a) => sandbox.dives.push(a);

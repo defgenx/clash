@@ -141,6 +141,7 @@ function sandboxFor({ status = STATUS, list = LIST, keepersOn = true, dialog = n
   win.setAgents(AGENTS);
   vm.runInNewContext(fs.readFileSync(path.join(__dirname, "..", "dist", "status-info.js"), "utf8"), { window: win });
   vm.runInNewContext(MODEL, { window: win });
+  vm.runInNewContext(fs.readFileSync(path.join(__dirname, "..", "dist", "loader.js"), "utf8"), { window: win });
   vm.runInNewContext(fs.readFileSync(path.join(__dirname, "..", "dist", "keepers.js"), "utf8"), { window: win });
   const calls = [];
   const seen = { claimed: [], keeperFlow: null, launches: [], tabs: [], toasts: [], timers: [], opened: [], alerts: [], settings: [], homePicks: 0 };

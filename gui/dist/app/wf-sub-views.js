@@ -17,7 +17,7 @@ async function renderWfSubView(body, root, item, ts) {
         : ts.subView === "handoff"
           ? "handoff.md"
           : "agent-review.md";
-    body.innerHTML = "<p class='hint'>loading…</p>";
+    body.innerHTML = loaderMarkup(`Reading ${doc}…`);
     let text = "";
     try {
       text = await invoke("get_workflow_doc", { project, slug, doc });

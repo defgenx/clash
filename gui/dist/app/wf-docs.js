@@ -566,7 +566,7 @@ async function renderWfExplainView(body, root, item, ts, which) {
   const wave = ts.docWave[which] || "";
   wfFrozenDocView.set(root, wave);
 
-  body.innerHTML = "<p class='hint'>loading…</p>";
+  body.innerHTML = loaderMarkup("Reading the document…");
   // The tree is optional: an explanation written before drill-down existed
   // has no index, and is simply the overview.
   let tree = [];

@@ -9,7 +9,9 @@
 function openInboxTab() {
   openViewTab("view:inbox", "◎ Inbox", async (el) => {
     el.classList.add("wf-board-wrap");
-    el.innerHTML = "<p class='hint'>loading…</p>";
+    // A reopen empties the tab, so the shell built last time is gone with it.
+    el._inbox = null;
+    el.innerHTML = loaderMarkup("Gathering what needs you…", { rows: 4 });
     // Workflow items load lazily when the sidebar section is first opened.
     // The inbox is global, so it must not silently omit them just because
     // that section was never expanded.

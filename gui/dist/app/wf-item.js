@@ -8,7 +8,7 @@ async function buildWorkflowView(el, project, slug) {
   const ts = wfTabState.get(key) || { subView: null, iteration: null };
   wfTabState.set(key, ts);
   el.classList.add("wf-view");
-  el.innerHTML = "<p class='hint'>loading…</p>";
+  el.innerHTML = loaderMarkup("Opening the item…");
 
   let item = wfItem(project, slug);
   if (!item) {

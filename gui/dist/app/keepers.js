@@ -346,7 +346,7 @@ function renderKeepersView(el) {
   const views = state.keeperViews;
   const settings = state.keeperSettings;
   if (!views || !settings) {
-    el.innerHTML = "<p class='hint'>loading…</p>";
+    el.innerHTML = loaderMarkup("Reading your keepers…", { rows: 3 });
     return;
   }
   const now = Date.now();
@@ -644,7 +644,7 @@ function renderKeeperTab(el, id) {
   const view = keeperViewById(id);
   const settings = state.keeperSettings;
   if (!state.keeperViews || !settings) {
-    el.innerHTML = "<p class='hint'>loading…</p>";
+    el.innerHTML = loaderMarkup("Reading this keeper…");
     return;
   }
   if (!view) {
@@ -1506,7 +1506,7 @@ function keeperFilesEl(card) {
     const label = file === "charter.md" ? "Charter" : "Notebook";
     const show = async () => {
       tools.replaceChildren();
-      body.innerHTML = "<p class='hint'>loading…</p>";
+      body.innerHTML = loaderMarkup(`Reading the ${label.toLowerCase()}…`);
       let text = "";
       try {
         text = await invoke("read_keeper_file", { id: card.id, file });
@@ -2826,7 +2826,7 @@ let skillsViewerAgent = "";
 /// and marks what clash wrote for the selected one only.
 async function buildSkillsView(el, selectName) {
   el.classList.add("skills-view");
-  el.innerHTML = "<p class='hint'>loading…</p>";
+  el.innerHTML = loaderMarkup("Reading the skills…", { rows: 4 });
   let skills = [];
   let skillsVersion = "";
   try {
@@ -2872,7 +2872,7 @@ async function buildSkillsView(el, selectName) {
       content.innerHTML = "<p class='hint'>not installed for any agent CLI yet — clash installs it at the next start</p>";
       return;
     }
-    content.innerHTML = "<p class='hint'>loading…</p>";
+    content.innerHTML = loaderMarkup("Reading the skill…");
     let doc;
     try {
       doc = await invoke("get_skill", { name: skill.name, agent: pick });
@@ -3008,7 +3008,7 @@ function wfBoardSwitch(current) {
 function openWorkflowBoardTab() {
   openViewTab("view:wfboard", "⧉ Workflows", async (el) => {
     el.classList.add("wf-board-wrap");
-    el.innerHTML = "<p class='hint'>loading…</p>";
+    el.innerHTML = loaderMarkup("Reading the workflow items…", { rows: 4 });
     if (!state.workflows.length) await refreshWorkflows();
     renderWorkflowBoard(el);
   });
@@ -3217,7 +3217,7 @@ function buildWorkflowCard(item, c = boardCard(item)) {
 function openWorkflowPrDashboardTab() {
   openViewTab("view:wfprs", "⇄ PRs", async (el) => {
     el.classList.add("wf-board-wrap");
-    el.innerHTML = "<p class='hint'>loading…</p>";
+    el.innerHTML = loaderMarkup("Reading the pull requests…", { rows: 4 });
     if (!state.workflows.length) await refreshWorkflows();
     renderWorkflowPrDashboard(el);
   });
