@@ -6,7 +6,6 @@
 // gui/tests/composer.test.js exercises it. Behaviour: docs/gui.md →
 // *Conversation and subagents*.
 (function () {
-  const words = () => (typeof module !== "undefined" && module.exports ? require("./status-info.js") : window);
 
   /// The tab's clock: one tick a second repaints the live line and decides
   /// whether the transcript is due (`pollDue`).
@@ -813,23 +812,18 @@
   }
 
   /// The strip over the composer. `agentName`: `agentCaps(…).label`; `model` when
-  /// known; `last`: the newest turn (a `Run`) or null.
+  /// known; `last`: the newest turn (a `Run`) or null. `text` is said only where
+  /// the thread cannot say it (asleep, errored, ended): working has the live line,
+  /// a question its card, and waiting the last answer.
   function stripView({ session, mode, agentName, model, last, queued = 0, now = Date.now() }) {
-    const w = words();
-    const base = { agent: agentName || "", model: model || "", queued };
+    const base = { agent: agentName || "", model: model || "", queued, text: "" };
     if (!session) return { ...base, tone: "gone", text: "Session ended" };
     if (!session.is_running) return { ...base, tone: session.status === "Errored" ? "error" : "asleep", text: session.status === "Errored" ? "Stopped with an error" : "Asleep: sending resumes it" };
-    if (session.status === "Prompting" || (mode && mode.state === "question")) return { ...base, tone: "question", text: "Needs your answer" };
-    if (isWorkingStatus(session) || (midTurn(last, now) && turnLive(session, last, now))) {
-      const since = last && (last.end || "working") === "working" && last.startedAt ? now - last.startedAt : 0;
-      return { ...base, tone: "working", text: since > 0 ? `Working · ${elapsed(since)}` : "Working" };
-    }
-    if (last && last.end === "finished" && last.endedAt) return { ...base, tone: "waiting", text: `Finished ${w.agoWords(last.endedAt, now)} · waiting for you` };
-    return { ...base, tone: "waiting", text: "Waiting for you" };
+    if (session.status === "Prompting" || (mode && mode.state === "question")) return { ...base, tone: "question" };
+    if (isWorkingStatus(session) || (midTurn(last, now) && turnLive(session, last, now))) return { ...base, tone: "working" };
+    return { ...base, tone: "waiting" };
   }
 
-  /// The line under the last turn while the agent works: how long, and the
-  /// step it is on.
   function liveLine(view, now = Date.now()) {
     if (!view || view.status !== "working") return null;
     const since = view.run && view.run.startedAt ? now - view.run.startedAt : 0;

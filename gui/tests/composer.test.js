@@ -326,22 +326,24 @@ test("no choice of the question card leads, in the model or the styles", () => {
 });
 
 const NOW = 10_000_000;
-test("the strip names the agent, the model and what the session is doing", () => {
+test("the strip names the agent and the model, and says only what the thread cannot", () => {
   const last = { startedAt: NOW - 72000, end: "working" };
   const working = c.stripView({ session: sess({ status: "Thinking" }), agentName: "Claude Code", model: "opus", last, queued: 2, now: NOW });
-  assert.deepEqual([working.agent, working.model, working.tone, working.queued], ["Claude Code", "opus", "working", 2]);
-  assert.equal(working.text, "Working · 1 m 12 s");
-  assert.equal(c.stripView({ session: sess({ status: "Thinking" }), last: { end: "finished", startedAt: 1 }, now: NOW }).text, "Working", "no turn under way yet");
-  assert.equal(c.stripView({ session: sess({ status: "Prompting" }), now: NOW }).tone, "question");
+  assert.deepEqual([working.agent, working.model, working.tone, working.queued, working.text], ["Claude Code", "opus", "working", 2, ""]);
+  assert.equal(c.stripView({ session: sess({ status: "Thinking" }), last: { end: "finished", startedAt: 1 }, now: NOW }).tone, "working", "no turn under way yet");
+  const question = c.stripView({ session: sess({ status: "Prompting" }), now: NOW });
+  assert.deepEqual([question.tone, question.text], ["question", ""], "the question card says it");
   const mid = c.stripView({ session: sess(), last: { end: "working", startedAt: NOW - 30000, endedAt: NOW - 5000 }, now: NOW });
-  assert.deepEqual([mid.tone, mid.text], ["working", "Working · 30 s"], "the screen says waiting, the transcript says mid-turn");
+  assert.equal(mid.tone, "working", "the screen says waiting, the transcript says mid-turn");
   assert.equal(c.stripView({ session: sess(), last: { end: "working", startedAt: NOW - 900000, endedAt: NOW - 600000 }, now: NOW }).tone, "waiting", "an old unfinished turn is not trusted");
-  assert.equal(c.stripView({ session: sess(), last: { end: "finished", startedAt: NOW - 90000, endedAt: NOW - 60000 }, now: NOW }).tone, "waiting");
-  assert.match(c.stripView({ session: sess(), last: { end: "finished", startedAt: NOW - 90000, endedAt: NOW - 60000 }, now: NOW }).text, /^Finished .* · waiting for you$/);
-  assert.equal(c.stripView({ session: sess(), now: NOW }).text, "Waiting for you");
-  assert.equal(c.stripView({ session: sess({ is_running: false, status: "idle" }), now: NOW }).tone, "asleep");
-  assert.equal(c.stripView({ session: sess({ is_running: false, status: "Errored" }), now: NOW }).tone, "error");
-  assert.equal(c.stripView({ session: null, now: NOW }).tone, "gone");
+  const waiting = c.stripView({ session: sess(), last: { end: "finished", startedAt: NOW - 90000, endedAt: NOW - 60000 }, now: NOW });
+  assert.deepEqual([waiting.tone, waiting.text], ["waiting", ""], "the last answer says it");
+  const asleep = c.stripView({ session: sess({ is_running: false, status: "idle" }), now: NOW });
+  assert.deepEqual([asleep.tone, asleep.text], ["asleep", "Asleep: sending resumes it"]);
+  const errored = c.stripView({ session: sess({ is_running: false, status: "Errored" }), now: NOW });
+  assert.deepEqual([errored.tone, errored.text], ["error", "Stopped with an error"]);
+  const gone = c.stripView({ session: null, now: NOW });
+  assert.deepEqual([gone.tone, gone.text], ["gone", "Session ended"]);
 });
 
 test("a turn is mid-way only while it wrote lately", () => {

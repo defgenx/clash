@@ -543,7 +543,9 @@ test("the conversation has a composer, its strip, and no composer on a subagent"
   const { root, ta, sb, session } = await open();
   assert.ok(ta, "a field to type in");
   const t = texts(root);
-  for (const want of ["Claude Code", "Waiting for you"]) assert.ok(t.some((x) => x.startsWith(want)), want);
+  assert.ok(t.some((x) => x.startsWith("Claude Code")), "the agent chip");
+  const state = descendants(root).find((e) => (e.className || "").startsWith("conv-state-text"));
+  assert.ok(state.className.includes("hidden"), "waiting says nothing: the last answer says it");
   assert.deepEqual([roundKind(root), round(root).disabled], ["send", true], "nothing to send yet");
   type(ta, "hi");
   assert.equal(round(root).disabled, false);
@@ -797,15 +799,15 @@ test("a prompt waits as a bubble until the transcript holds it", async () => {
   assert.equal(pending(), 0, "settled by the turn");
 });
 
-test("the live line and the strip count the seconds while the agent works", async () => {
+test("the live line counts the seconds while the agent works, and the strip says nothing", async () => {
   const { root, timers, clock } = await open({ session: { status: "Thinking" } });
   const live = () => descendants(root).find((e) => e.className === "conv-live-text");
   assert.ok(live().textContent.startsWith("Working…"));
-  const before = texts(root).find((x) => x.startsWith("Working ·"));
+  const before = live().textContent;
   clock.now += 5000;
   timers[0].fn();
-  const after = texts(root).find((x) => x.startsWith("Working ·"));
-  assert.notEqual(after, before, "the figure moved");
+  assert.notEqual(live().textContent, before, "the figure moved");
+  assert.ok(!texts(root).some((x) => x.startsWith("Working ·")), "the live line is the one place it is said");
 });
 
 test("a question the agent asks shows its card though the status says working", async () => {
@@ -816,7 +818,7 @@ test("a question the agent asks shows its card though the status says working", 
   await settle();
   await settle();
   assert.ok(button(h.root, "Autonomous") || texts(h.root).some((x) => x.includes("Autonomous")), "the choices are offered");
-  assert.ok(texts(h.root).includes("Needs your answer"));
+  assert.equal(descendants(h.root).find((e) => (e.className || "").startsWith("conv-compose ")  || e.className === "conv-compose").dataset.tone, "question", "the card takes the question's tone");
   type(h.ta, "x");
   assert.equal(round(h.root).disabled, true, "nothing is sent over a question");
 });

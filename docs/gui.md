@@ -641,8 +641,8 @@ section of `gui/dist/app/conversation.js` wires it (`gui/tests/conversation_smok
   (`--bg-raised`, `--shadow-*`). Like every view tab, the thread and the card fill
   the tab's width; only their side padding grows with it. The thread fades under
   the card, with no border. Its toolbar holds the agent chip (the agent's glyph
-  and name), the model when known, the mode button, the state and the one round
-  button. The card's ring takes the state's colour while the field has focus
+  and name), the model when known, the mode button, the state when the thread
+  cannot show it (*State* below) and the one round button. The card's ring takes the state's colour while the field has focus
   (accent when idle, blue while it works, the *prompting* colour for a question,
   red for an error), chosen by `composeTone`.
 - **One round button.** It says what ↵ does, as an icon with the words as its
@@ -742,9 +742,11 @@ section of `gui/dist/app/conversation.js` wires it (`gui/tests/conversation_smok
   (`newKeys`), so a repaint of the same turn never replays it, and
   *Show earlier turns* paints still. Motion stops under `prefers-reduced-motion`.
   The *Working…* line shimmers while the agent works.
-- **State.** The toolbar shows the state: working with a running time,
-  *Finished … · waiting for you*, *Needs your answer*, asleep. While the agent
-  works, a *Working…* line with the time and the step under way ends the thread.
+- **State.** The thread says what the session is doing: while the agent works,
+  a *Working…* line with the time and the step under way ends it, a question
+  is its own card, and the last answer means it waits for you. The toolbar adds
+  a word only where the thread cannot say it: *Asleep: sending resumes it*,
+  *Stopped with an error*, *Session ended* (`stripView`).
 - **Off.** The field is disabled, with the reason above it, when the session
   is no longer listed or is a shell terminal.
 - **Per agent.** What differs between Claude Code, OMP and Hermes is one

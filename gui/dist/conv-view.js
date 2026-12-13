@@ -2165,8 +2165,9 @@
         els.effort.disabled = !ctl.mode.canSend;
         els.effort.title = `Set the reasoning effort (/${effort.command})`;
       }
-      els.dot.className = `conv-dot ${v.tone}`;
+      els.dot.className = `conv-dot ${v.tone}${v.text ? "" : " hidden"}`;
       els.text.textContent = v.text;
+      els.text.classList.toggle("hidden", !v.text);
       els.queued.textContent = `${v.queued} queued`;
       els.queued.classList.toggle("hidden", !v.queued);
       ctl.compose.dataset.tone = composeTone(v.tone);
