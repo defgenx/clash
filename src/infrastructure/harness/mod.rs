@@ -218,3 +218,113 @@ pub trait SessionStore: Send + Sync {
         None
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A harness's setting keys are config rows (docs/harnesses.md).
+    #[test]
+    fn every_setting_a_harness_names_is_a_config_row() {
+        let cfg = Config::default();
+        for r in all() {
+            let s = r.settings(&cfg);
+            assert!(
+                !s.bin_setting.is_empty(),
+                "{:?} names no binary setting",
+                r.kind()
+            );
+            for key in [s.bin_setting, s.lead_setting, s.subagent_setting] {
+                if !key.is_empty() {
+                    assert!(
+                        crate::infrastructure::config::schema::prop(key).is_some(),
+                        "{key} is not in PROPS"
+                    );
+                }
+            }
+        }
+    }
+
+    /// Code that differs per agent lives behind the harness interfaces, so a
+    /// new harness needs nothing elsewhere. Each line allowed here says why.
+    #[test]
+    fn no_code_outside_the_harnesses_names_an_agent() {
+        let allowed: &[(&str, usize, &str)] = &[
+            (
+                "src/infrastructure/config/schema.rs",
+                usize::MAX,
+                "each harness's config rows",
+            ),
+            (
+                "src/infrastructure/app.rs",
+                1,
+                "--data-dir and --claude-bin are Claude Code's",
+            ),
+            (
+                "gui/src-tauri/src/main.rs",
+                1,
+                "the backend's data dir is Claude Code's home",
+            ),
+            (
+                "src/application/teams.rs",
+                1,
+                "a native team is Claude Code's own feature",
+            ),
+        ];
+        let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+        let needles: Vec<String> = crate::application::harness::ALL
+            .iter()
+            .flat_map(|k| [format!("AgentKind::{k:?}"), format!("\"{}\"", k.as_str())])
+            .collect();
+        let mut files = Vec::new();
+        let mut stack = vec![root.join("src"), root.join("gui/src-tauri/src")];
+        while let Some(dir) = stack.pop() {
+            for e in std::fs::read_dir(&dir).unwrap().flatten() {
+                let p = e.path();
+                if p.is_dir() {
+                    stack.push(p);
+                } else if p.extension().is_some_and(|x| x == "rs") {
+                    files.push(p);
+                }
+            }
+        }
+        let mut found = Vec::new();
+        for p in files {
+            let rel = p
+                .strip_prefix(root)
+                .unwrap()
+                .to_string_lossy()
+                .replace('\\', "/");
+            if rel.contains("/harness/") || rel.starts_with("src/domain/") {
+                continue;
+            }
+            let src = std::fs::read_to_string(&p).unwrap();
+            let lines: Vec<&str> = src.lines().collect();
+            // Test modules sit at the end of a file.
+            let end = (0..lines.len())
+                .find(|&i| {
+                    lines[i].trim() == "#[cfg(test)]"
+                        && lines.get(i + 1).is_some_and(|l| l.contains("mod "))
+                })
+                .unwrap_or(lines.len());
+            let hits: Vec<String> = lines[..end]
+                .iter()
+                .enumerate()
+                .filter(|(_, l)| {
+                    !l.trim_start().starts_with("//")
+                        && needles.iter().any(|n| l.contains(n.as_str()))
+                })
+                .map(|(i, l)| format!("{rel}:{}: {}", i + 1, l.trim()))
+                .collect();
+            let cap = allowed.iter().find(|(f, ..)| *f == rel).map_or(0, |a| a.1);
+            if hits.len() > cap {
+                found.extend(hits);
+            }
+        }
+        assert!(
+            found.is_empty(),
+            "put this behind a harness interface (docs/harnesses.md):\n{}",
+            found.join("\n")
+        );
+    }
+}

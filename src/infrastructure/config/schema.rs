@@ -1702,6 +1702,28 @@ mod tests {
     use super::*;
     use std::collections::HashSet;
 
+    /// An agent setting offers every harness and nothing else, so a new
+    /// harness is a row edit away from being pickable (docs/harnesses.md).
+    #[test]
+    fn the_agent_settings_offer_every_harness() {
+        use crate::application::harness::ALL;
+        use crate::domain::entities::AgentKind;
+        let ids: Vec<&str> = ALL.iter().map(|k| k.as_str()).collect();
+        for (path, extra, default) in [
+            ("general.default_agent", None, AgentKind::default().as_str()),
+            ("insights.agent", None, AgentKind::default().as_str()),
+            ("workflows.agent", Some("ask"), "ask"),
+        ] {
+            let p = prop(path).unwrap();
+            let Kind::Enum(values) = p.kind else {
+                panic!("{path} is not an enum")
+            };
+            let want: Vec<&str> = extra.into_iter().chain(ids.iter().copied()).collect();
+            assert_eq!(values, want.as_slice(), "{path}");
+            assert_eq!(p.default, Val::Str(default), "{path}");
+        }
+    }
+
     /// The `--defaults` dump and a generated settings row both print the doc
     /// string, so an empty one ships a blank row.
     #[test]
