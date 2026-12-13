@@ -132,8 +132,8 @@ test("the Inbox tab in Stream mode paints one card per row, and reads what they 
   // The finished turn is read from the session's own project.
   const turns = calls.find(([c]) => c === "get_session_turns");
   assert.deepEqual(JSON.parse(JSON.stringify(turns[1])), { project: "-p", sessionId: "w", count: 1 });
-  // The Inbox tab has no talk box: home has it.
-  assert.equal(byClass(inboxEl, "sv-talk").length, 0);
+  // The Inbox page has the talk box too, as the phone's does.
+  assert.equal(byClass(inboxEl, "sv-talk").length, 1);
 });
 
 test("Mark as read hides a card until it changes, with nothing else done", async () => {

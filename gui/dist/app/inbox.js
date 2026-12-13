@@ -294,7 +294,7 @@ function renderInbox(el) {
   shell.stream.classList.toggle("hidden", !streaming);
   if (streaming) {
     // Mounted inside the scroll box: the stream's root grows with its cards.
-    if (!shell.mount) shell.mount = deskStream().mount(shell.stream.appendChild(document.createElement("div")), { page: "inbox", talk: false, more: () => setInboxMode("list", el) });
+    if (!shell.mount) shell.mount = deskStream().mount(shell.stream.appendChild(document.createElement("div")), { page: "inbox", more: () => setInboxMode("list", el) });
     paintStream(shell.mount, rows);
     return;
   }

@@ -1175,7 +1175,7 @@ switches to the List. What you answered shows in both the Inbox and home.
 
 With a card picked: `↓`/`↑` or `j`/`k` pick a card, `Enter` does its main
 action (else opens it), `1`–`9` its nth answer, `r` its reply field, `z` puts
-it off until it changes, `t` the talk box (home). A swipe or a drag works
+it off until it changes, `t` the talk box. A swipe or a drag works
 too: right does the main action, left puts it off. **Mark as read**, at a
 card's foot beside *Open*, is the same put-off as one click — nothing is
 sent or opened, and it comes back only if its row changes (it is listed
