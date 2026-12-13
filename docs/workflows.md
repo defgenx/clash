@@ -2468,8 +2468,11 @@ so and offer *Run solo* (clears `meta.team`) or another preset.
 A code review or a verdict round may run as a **review team**, chosen per
 round in the composer's *Who reviews?* group (shown while `teams.enabled`
 is on). The group lists *One reviewer* and every preset whose roles are all
-read-only. A reviewer never edits what it reviews, so a preset with a role
-that can edit is never offered, and `launch_review` refuses one by name (the
+read-only on the agent each runs on: a tool list that agent does not enforce
+is only asked of the member, so it does not count, and a patterned entry
+(`Edit(docs/**)`) is launched as its whole tool, so only a bare
+`disallowedTools` entry takes a tool away. A reviewer never edits what it
+reviews, so a preset with a role that can edit is never offered, and `launch_review` refuses one by name (the
 pure `teams::review_team_problem`; `teams.reviewTeams` mirrors it in the
 composer). A deep round defaults to the review panel (else the first review
 team) and a standard one to one reviewer, until the group is touched.

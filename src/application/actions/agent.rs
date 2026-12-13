@@ -10,6 +10,8 @@ pub enum AgentAction {
         name: Option<String>,
         /// `None` = the configured default agent.
         agent: Option<crate::domain::entities::AgentKind>,
+        /// Name of the session preset it starts from, whose setup scripts run.
+        preset: Option<String>,
     },
     /// Drop a session: kill daemon PTY, terminate Claude process,
     /// unregister from clash registry. Session disappears from UI.
@@ -28,6 +30,8 @@ pub enum AgentAction {
         cwd: String,
         name: Option<String>,
         agent: crate::domain::entities::AgentKind,
+        /// Name of the session preset it starts from, whose setup scripts run.
+        preset: Option<String>,
     },
     /// Stash a session: terminate the Claude process and mark idle, but keep
     /// it in the registry. If already idle, unstash by re-attaching.

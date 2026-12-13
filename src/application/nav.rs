@@ -152,6 +152,22 @@ impl NavigationStack {
             .collect();
     }
 
+    /// Pop the views of session `id` (its detail, subagents, diff) off the
+    /// top of the stack, as when that session is dropped.
+    pub fn leave_session(&mut self, id: &str) {
+        while self.stack.len() > 1 {
+            let top = self.current();
+            let shows_it = matches!(
+                top.view,
+                ViewKind::SessionDetail | ViewKind::Subagents | ViewKind::Diff
+            ) && top.context.as_deref() == Some(id);
+            if !shows_it {
+                break;
+            }
+            self.stack.pop();
+        }
+    }
+
     /// Get the current session ID from nav context.
     pub fn current_session(&self) -> Option<&str> {
         for entry in self.stack.iter().rev() {
@@ -170,6 +186,27 @@ impl NavigationStack {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn leaving_a_session_pops_only_its_own_views() {
+        let mut nav = NavigationStack::new();
+        nav.push(ViewKind::Keepers, None);
+        nav.push(ViewKind::Sessions, None);
+        nav.leave_session("s1");
+        assert_eq!(nav.current().view, ViewKind::Sessions, "a list view stays");
+
+        nav.push(ViewKind::SessionDetail, Some("s1".to_string()));
+        nav.push(ViewKind::Diff, Some("s1".to_string()));
+        nav.leave_session("s2");
+        assert_eq!(
+            nav.current().view,
+            ViewKind::Diff,
+            "another session's views stay"
+        );
+        nav.leave_session("s1");
+        assert_eq!(nav.current().view, ViewKind::Sessions);
+        assert_eq!(nav.entries().len(), 3);
+    }
+
     use super::*;
 
     #[test]

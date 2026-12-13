@@ -82,19 +82,11 @@ pub enum SectionFilter {
 }
 
 impl SectionFilter {
-    /// Cycle to the next filter. Skips `Fail` when session filter is `:active`
-    /// (since Fail sessions are already hidden in that mode). External is
-    /// always reachable via the cycle so users can drill in even when the
-    /// SessionFilter is the default `:active`.
+    /// Cycle to the next filter. `:active` keeps errored rows and running
+    /// rows of any status, so it reaches every section as `:all` does.
     pub fn next(self, session_filter: SessionFilter) -> Self {
         match session_filter {
-            SessionFilter::Active => match self {
-                Self::All => Self::Active,
-                Self::Active => Self::Done,
-                Self::Done | Self::Fail => Self::External,
-                Self::External => Self::All,
-            },
-            SessionFilter::All => match self {
+            SessionFilter::Active | SessionFilter::All => match self {
                 Self::All => Self::Active,
                 Self::Active => Self::Done,
                 Self::Done => Self::Fail,
@@ -325,6 +317,14 @@ pub struct ConfirmDialog {
     pub on_confirm: Action,
 }
 
+/// Milliseconds between two idle ticks of the TUI event loop; a tick fires
+/// only after that long without events, so tick counts are lower bounds.
+pub const TICK_MS: u64 = 10;
+/// Ticks in one second of idle time.
+pub const TICKS_PER_SEC: usize = (1000 / TICK_MS) as usize;
+/// How long a toast stays on screen.
+pub const TOAST_TICKS: usize = 3 * TICKS_PER_SEC;
+
 /// Main application state — everything the reducer and renderer need.
 pub struct AppState {
     pub nav: NavigationStack,
@@ -344,6 +344,9 @@ pub struct AppState {
     pub confirm_dialog: Option<ConfirmDialog>,
     pub picker_dialog: Option<PickerDialog>,
     pub tick: usize,
+    /// The toast on screen and the tick it first showed at, so each toast
+    /// stays for [`TOAST_TICKS`] whatever tick it was set on.
+    pub toast_shown: Option<(usize, String)>,
     pub session_filter: SessionFilter,
     pub section_filter: SectionFilter,
     /// Currently attached daemon session ID.
@@ -421,6 +424,7 @@ impl AppState {
             confirm_dialog: None,
             picker_dialog: None,
             tick: 0,
+            toast_shown: None,
             session_filter: SessionFilter::Active,
             section_filter: SectionFilter::default(),
             attached_session: None,
@@ -935,17 +939,17 @@ mod tests {
     }
 
     #[test]
-    fn test_section_filter_cycle_skips_fail_in_active_mode() {
-        // In :active mode, cycling skips Fail (Fail rows are already hidden
-        // by SessionFilter::Active) but External is reachable so users can
-        // drill into wild claude rows from the default filter.
+    fn test_section_filter_cycle_reaches_fail_in_active_mode() {
+        // :active keeps errored sessions, so Fail must be reachable there.
         let f = SectionFilter::All;
         let active_mode = SessionFilter::Active;
         let f = f.next(active_mode); // All -> Active
         assert_eq!(f, SectionFilter::Active);
         let f = f.next(active_mode); // Active -> Done
         assert_eq!(f, SectionFilter::Done);
-        let f = f.next(active_mode); // Done -> External (skips Fail)
+        let f = f.next(active_mode); // Done -> Fail
+        assert_eq!(f, SectionFilter::Fail);
+        let f = f.next(active_mode); // Fail -> External
         assert_eq!(f, SectionFilter::External);
         let f = f.next(active_mode); // External -> All
         assert_eq!(f, SectionFilter::All);

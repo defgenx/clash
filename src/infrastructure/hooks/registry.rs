@@ -263,6 +263,7 @@ pub fn register(
             keeper: None,
             started_by: None,
             team: None,
+            preset: None,
         },
     );
     save_checked(&registry, "register", false);
@@ -323,6 +324,7 @@ fn register_tagged(
             keeper: keeper.map(str::to_string),
             started_by: started_by.map(str::to_string),
             team: team.map(str::to_string),
+            preset: None,
         },
     );
     save_checked(&registry, "register", false);
@@ -578,6 +580,21 @@ pub fn rename(session_id: &str, new_name: &str) {
     save_checked(&registry, "rename", false);
 }
 
+/// Record the session preset `session_id` was started from.
+pub fn set_preset(session_id: &str, preset: &str) {
+    let Some(mut registry) = load_for_mutation("set_preset") else {
+        return;
+    };
+    let Some(key) = entry_key_for(&registry, session_id) else {
+        tracing::warn!("set_preset: no registry entry answers to {}", session_id);
+        return;
+    };
+    if let Some(entry) = registry.get_mut(&key) {
+        entry.preset = Some(preset.to_string());
+    }
+    save_checked(&registry, "set_preset", false);
+}
+
 /// Remove all sessions from the registry. The one operation allowed to empty
 /// the file, so it bypasses the shrink guard.
 pub fn clear() {
@@ -607,6 +624,7 @@ mod tests {
                 keeper: None,
                 started_by: None,
                 team: None,
+                preset: None,
                 lead_model: None,
                 subagent_model: None,
             },
@@ -636,6 +654,7 @@ mod tests {
             keeper: None,
             started_by: None,
             team: None,
+            preset: None,
             lead_model: None,
             subagent_model: None,
         };
@@ -688,6 +707,7 @@ mod tests {
             keeper: None,
             started_by: None,
             team: None,
+            preset: None,
             lead_model: None,
             subagent_model: None,
         }
@@ -832,6 +852,7 @@ mod tests {
                 keeper: None,
                 started_by: None,
                 team: None,
+                preset: None,
                 lead_model: None,
                 subagent_model: None,
             },
@@ -857,6 +878,7 @@ mod tests {
             keeper: None,
             started_by: None,
             team: None,
+            preset: None,
             lead_model: None,
             subagent_model: None,
         }

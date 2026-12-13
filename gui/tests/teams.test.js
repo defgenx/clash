@@ -2,7 +2,7 @@
 // rows of the attention inbox.
 const { test } = require("node:test");
 const assert = require("node:assert/strict");
-require("./agents-fixture.js");
+const { AGENTS } = require("./agents-fixture.js");
 const fs = require("node:fs");
 const path = require("node:path");
 const T = require("../dist/teams.js");
@@ -269,6 +269,17 @@ test("only read-only presets review, and a deep round defaults to the review pan
   assert.deepEqual(T.reviewTeams([preset(), squad, panel]).map((p) => p.id), ["debug-squad", "review-panel"]);
   assert.ok(T.teamRoleEdits({ tools: ["Read", "Edit"] }));
   assert.ok(!T.teamRoleEdits({ disallowedTools: ["Edit", "Write", "MultiEdit", "NotebookEdit"] }));
+  // A pattern is launched as the whole tool; only a bare deny removes it.
+  assert.ok(T.teamRoleEdits({ tools: ["Read", "Edit(docs/**)"] }));
+  assert.ok(T.teamRoleEdits({ tools: ["Edit(docs/**)"], disallowedTools: ["Edit(docs/**)"] }));
+  assert.ok(!T.teamRoleEdits({ tools: ["Edit(docs/**)"], disallowedTools: ["Edit"] }));
+  // A list the agent does not enforce limits nothing.
+  assert.ok(T.teamRoleEdits({ tools: ["Read"] }, { tools: false, disallowed: false }));
+  const lax = AGENTS.find((x) => !x.enforces.tools);
+  if (lax) {
+    const asked = preset({ id: "asked", roles: [{ name: "r", agent: lax.id, tools: ["Read"] }] });
+    assert.deepEqual(T.reviewTeams([asked]), [], "a read-only list only asked of the member is not read-only");
+  }
   for (const t of ["Edit", "Write", "MultiEdit", "NotebookEdit"]) assert.ok(RUST.includes(`"${t}"`), t);
 
   const g = T.reviewTeamGroup({ presets: [preset(), squad, panel], enabled: true });

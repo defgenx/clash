@@ -83,9 +83,13 @@ pub fn own_argv_session_ids(command: &str) -> Option<Vec<String>> {
 ///    re-evaluated on every scan, so it follows the newest conversation
 ///    as the wild claude writes new JSONLs.
 /// 3. Process with no `.jsonl` match and no cwd: no entry.
+///
+/// `owned` holds the ids a live clash PTY answers to: the cwd fallback never
+/// picks one, as a bare process is never the conversation clash runs.
 pub fn correlate_wild_to_sessions(
     wild: &[WildProcess],
     sessions: &[Session],
+    owned: &HashSet<String>,
 ) -> HashMap<String, u32> {
     let mut result = HashMap::new();
     let session_ids: HashSet<&str> = sessions.iter().map(|s| s.id.as_str()).collect();
@@ -108,7 +112,7 @@ pub fn correlate_wild_to_sessions(
 
         // 2. cwd fallback — latest conversation in that directory wins.
         if let Some(cwd) = &w.cwd {
-            if let Some(id) = latest_session_for_cwd(sessions, cwd) {
+            if let Some(id) = latest_session_for_cwd(sessions, cwd, owned) {
                 result.insert(id.to_string(), w.pid);
             }
             // Zero matches: leave the row Unknown.
@@ -121,14 +125,19 @@ pub fn correlate_wild_to_sessions(
 /// Pure: id of the session with the latest `last_modified` among those
 /// whose cwd or project_path equals `cwd`. `last_modified` strings are
 /// timestamp-prefixed (`YYYY-MM-DD HH:MM` or ISO 8601) so a plain
-/// lexicographic max picks the most recent conversation.
-pub fn latest_session_for_cwd<'a>(sessions: &'a [Session], cwd: &str) -> Option<&'a str> {
+/// lexicographic max picks the most recent conversation. Rows in `owned`
+/// (ids a live clash PTY answers to) are never picked.
+pub fn latest_session_for_cwd<'a>(
+    sessions: &'a [Session],
+    cwd: &str,
+    owned: &HashSet<String>,
+) -> Option<&'a str> {
     if cwd.is_empty() {
         return None;
     }
     sessions
         .iter()
-        .filter(|s| !s.is_synthetic_wild())
+        .filter(|s| !s.is_synthetic_wild() && !owned.contains(&s.id))
         .filter(|s| s.cwd.as_deref() == Some(cwd) || s.project_path == cwd)
         .max_by(|a, b| a.last_modified.cmp(&b.last_modified))
         .map(|s| s.id.as_str())
@@ -196,7 +205,7 @@ mod tests {
             session_with("sess-A", Some("/repo")),
             session_with("sess-B", Some("/repo")),
         ];
-        let map = correlate_wild_to_sessions(&wild, &sessions);
+        let map = correlate_wild_to_sessions(&wild, &sessions, &HashSet::new());
         assert_eq!(map.get("sess-A"), Some(&123));
         assert!(!map.contains_key("sess-B"));
     }
@@ -205,7 +214,7 @@ mod tests {
     fn correlate_cwd_unique_match_used_when_no_fd_match() {
         let wild = vec![wild(200, Some("/repo"), &[])];
         let sessions = vec![session_with("only-one", Some("/repo"))];
-        let map = correlate_wild_to_sessions(&wild, &sessions);
+        let map = correlate_wild_to_sessions(&wild, &sessions, &HashSet::new());
         assert_eq!(map.get("only-one"), Some(&200));
     }
 
@@ -218,7 +227,7 @@ mod tests {
         older.last_modified = "2026-06-10 09:00".to_string();
         let mut newer = session_with("b", Some("/repo"));
         newer.last_modified = "2026-06-11 14:30".to_string();
-        let map = correlate_wild_to_sessions(&wild, &[older, newer]);
+        let map = correlate_wild_to_sessions(&wild, &[older, newer], &HashSet::new());
         assert_eq!(
             map.get("b"),
             Some(&300),
@@ -234,21 +243,42 @@ mod tests {
         let mut s = session_with("disk", None);
         s.project_path = "/repo".to_string();
         s.last_modified = "2026-06-11 10:00".to_string();
-        assert_eq!(latest_session_for_cwd(&[s], "/repo"), Some("disk"));
+        assert_eq!(
+            latest_session_for_cwd(&[s], "/repo", &HashSet::new()),
+            Some("disk")
+        );
     }
 
     #[test]
     fn latest_session_for_cwd_skips_synthetic_rows() {
         let mut synth = session_with("wild-pid-300", Some("/repo"));
         synth.last_modified = "2026-06-11 23:59".to_string();
-        assert_eq!(latest_session_for_cwd(&[synth], "/repo"), None);
+        assert_eq!(
+            latest_session_for_cwd(&[synth], "/repo", &HashSet::new()),
+            None
+        );
+    }
+
+    #[test]
+    fn the_cwd_fallback_never_picks_a_row_clash_runs() {
+        let wild = vec![wild(600, Some("/repo"), &[])];
+        let mut daemon = session_with("daemon-row", Some("/repo"));
+        daemon.last_modified = "2026-06-11 23:59".to_string();
+        let owned = HashSet::from(["daemon-row".to_string()]);
+        let map = correlate_wild_to_sessions(&wild, std::slice::from_ref(&daemon), &owned);
+        assert!(map.is_empty(), "{map:?}");
+
+        let mut stashed = session_with("stashed", Some("/repo"));
+        stashed.last_modified = "2026-06-10 09:00".to_string();
+        let map = correlate_wild_to_sessions(&wild, &[daemon, stashed], &owned);
+        assert_eq!(map.get("stashed"), Some(&600));
     }
 
     #[test]
     fn correlate_no_cwd_no_fd_yields_no_entry() {
         let wild = vec![wild(400, None, &[])];
         let sessions = vec![session_with("a", Some("/repo"))];
-        let map = correlate_wild_to_sessions(&wild, &sessions);
+        let map = correlate_wild_to_sessions(&wild, &sessions, &HashSet::new());
         assert!(map.is_empty());
     }
 
@@ -258,7 +288,7 @@ mod tests {
         // in the list — that's not the session we're looking for.
         let wild = vec![wild(500, None, &["stale-id"])];
         let sessions = vec![session_with("abc", None)];
-        let map = correlate_wild_to_sessions(&wild, &sessions);
+        let map = correlate_wild_to_sessions(&wild, &sessions, &HashSet::new());
         assert!(map.is_empty());
     }
 
@@ -269,7 +299,7 @@ mod tests {
         // must succeed.
         let wild = vec![wild_argv(8601, None, &["sess-A"])];
         let sessions = vec![session_with("sess-A", Some("/repo"))];
-        let map = correlate_wild_to_sessions(&wild, &sessions);
+        let map = correlate_wild_to_sessions(&wild, &sessions, &HashSet::new());
         assert_eq!(map.get("sess-A"), Some(&8601));
     }
 
@@ -290,7 +320,7 @@ mod tests {
             session_with("sess-FD", None),
             session_with("sess-ARGV", None),
         ];
-        let map = correlate_wild_to_sessions(&wild, &sessions);
+        let map = correlate_wild_to_sessions(&wild, &sessions, &HashSet::new());
         assert_eq!(map.get("sess-FD"), Some(&99));
         assert!(!map.contains_key("sess-ARGV"));
     }
@@ -302,7 +332,7 @@ mod tests {
             session_with("s1", Some("/r1")),
             session_with("s2", Some("/r2")),
         ];
-        let map = correlate_wild_to_sessions(&wild, &sessions);
+        let map = correlate_wild_to_sessions(&wild, &sessions, &HashSet::new());
         assert_eq!(map.get("s1"), Some(&11));
         assert_eq!(map.get("s2"), Some(&22));
     }

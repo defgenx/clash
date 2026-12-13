@@ -8,7 +8,9 @@ use crate::application::actions::*;
 use crate::application::commands::parse_command;
 use crate::application::effects::Effect;
 use crate::application::nav::ViewKind;
-use crate::application::state::{visible_scratch_indices, AppState, ConfirmDialog, InputMode};
+use crate::application::state::{
+    visible_scratch_indices, AppState, ConfirmDialog, InputMode, TICKS_PER_SEC, TOAST_TICKS,
+};
 use crate::domain::entities::ScratchNote;
 
 /// Derive a human-meaningful default session name when the user didn't supply
@@ -345,12 +347,16 @@ fn reduce_keeper(state: &mut AppState, action: KeeperAction) -> Vec<Effect> {
             vec![Effect::SetKeeperPause { id, pause }, Effect::RefreshKeepers]
         }
         KeeperAction::CancelNext { id } => {
-            // Calls are listed newest first: the next one is the oldest pending.
+            // The call delivery would take next; on hold with none of yours
+            // waiting, the oldest held one, which goes first once resumed.
             let next = find(state, &id).and_then(|k| {
-                k.calls
-                    .iter()
-                    .rev()
-                    .find(|c| c.state == crate::domain::keeper::CallState::Pending)
+                crate::application::keeper::next_deliverable(&k.keeper, &k.calls)
+                    .or_else(|| {
+                        k.calls
+                            .iter()
+                            .filter(|c| c.state == crate::domain::keeper::CallState::Pending)
+                            .min_by_key(|c| c.at)
+                    })
                     .map(|c| c.id.clone())
             });
             match next {
@@ -490,20 +496,20 @@ fn reduce_agent(state: &mut AppState, action: AgentAction) -> Vec<Effect> {
             });
             effects
         }
-        AgentAction::SpawnSession { cwd, name, agent } => {
+        AgentAction::SpawnSession {
+            cwd,
+            name,
+            agent,
+            preset,
+        } => {
             let agent = agent.unwrap_or(state.default_agent);
             let session_id = uuid::Uuid::now_v7().to_string();
             state.input_mode = InputMode::Attached;
             state.attached_session = Some(session_id.clone());
+            state.pending_session = None;
 
             let session_name = name.unwrap_or_else(|| default_session_name(&cwd, &session_id));
-
-            // Check for preset with setup scripts
-            let pending_preset = state.pending_session.take().and_then(|p| p.preset);
-            let setup_scripts = pending_preset
-                .as_ref()
-                .map(|p| p.setup.clone())
-                .unwrap_or_default();
+            let setup_scripts = preset_setup(state, preset.as_deref());
 
             state.spinner = Some(format!(
                 "Starting {} session {}...",
@@ -511,28 +517,28 @@ fn reduce_agent(state: &mut AppState, action: AgentAction) -> Vec<Effect> {
                 session_name
             ));
             state.scroll_state.offset = 0;
-            let mut effects = vec![
-                Effect::RegisterSession {
-                    session_id: session_id.clone(),
-                    name: session_name.clone(),
-                    cwd: cwd.clone(),
-                    source_branch: None,
-                    agent,
-                },
-                Effect::DaemonAttach {
-                    session_id: session_id.clone(),
-                    fresh: Some(agent),
-                    cwd: Some(cwd.clone()),
-                    name: Some(session_name),
-                },
-            ];
+            // Setup runs before the agent starts, as in the worktree flow.
+            let mut effects = vec![Effect::RegisterSession {
+                session_id: session_id.clone(),
+                name: session_name.clone(),
+                cwd: cwd.clone(),
+                source_branch: None,
+                agent,
+                preset,
+            }];
             if !setup_scripts.is_empty() {
                 effects.push(Effect::RunSetupScripts {
-                    session_id,
+                    session_id: session_id.clone(),
                     scripts: setup_scripts,
-                    cwd,
+                    cwd: cwd.clone(),
                 });
             }
+            effects.push(Effect::DaemonAttach {
+                session_id,
+                fresh: Some(agent),
+                cwd: Some(cwd),
+                name: Some(session_name),
+            });
             effects
         }
         AgentAction::DropSession { session_id } => {
@@ -544,11 +550,9 @@ fn reduce_agent(state: &mut AppState, action: AgentAction) -> Vec<Effect> {
                         state.store.presets.iter().find(|p| &p.name == preset_name)
                     {
                         if !preset.teardown.is_empty() {
-                            let cwd = s
-                                .cwd
-                                .as_deref()
-                                .or(Some(&s.project_path))
-                                .filter(|p| !p.is_empty())
+                            let cwd = [s.cwd.as_deref().unwrap_or(""), &s.project_path]
+                                .into_iter()
+                                .find(|p| !p.is_empty())
                                 .unwrap_or(".")
                                 .to_string();
                             state.spinner = Some("Running teardown...".to_string());
@@ -564,34 +568,7 @@ fn reduce_agent(state: &mut AppState, action: AgentAction) -> Vec<Effect> {
                 }
             }
 
-            // No teardown — proceed with immediate drop
-            state.spinner = Some("Removing session...".to_string());
-            let worktree = session.as_ref().and_then(|s| s.worktree.clone());
-            // For wild/synthetic rows the only signal that actually
-            // terminates the bare claude is its PID — the existing
-            // session-id-keyed pgrep finds nothing for `wild-pid-<pid>`.
-            let wild_pid = session.as_ref().and_then(|s| s.wild_pid);
-            // Remove from store immediately so the UI doesn't show a stale entry
-            state.store.sessions.retain(|s| s.id != session_id);
-            clamp_session_selection(state);
-            state.nav.pop();
-            vec![
-                Effect::UnregisterSession {
-                    session_id: session_id.clone(),
-                },
-                Effect::MarkSessionIdle {
-                    session_id: session_id.clone(),
-                },
-                Effect::DaemonKill {
-                    session_id: session_id.clone(),
-                },
-                Effect::TerminateProcess {
-                    session_id: session_id.clone(),
-                    worktree,
-                    wild_pid,
-                },
-                Effect::RefreshSessions,
-            ]
+            drop_session_now(state, session_id)
         }
         AgentAction::DropAllSessions => {
             state.spinner = Some("Removing all sessions...".to_string());
@@ -630,6 +607,8 @@ fn reduce_agent(state: &mut AppState, action: AgentAction) -> Vec<Effect> {
                         new_session_id,
                         name,
                         agent,
+                        preset: None,
+                        setup: Vec::new(),
                     }]
                 }
                 None => {
@@ -837,7 +816,13 @@ fn reduce_agent(state: &mut AppState, action: AgentAction) -> Vec<Effect> {
                 vec![]
             }
         }
-        AgentAction::SpawnSessionInWorktree { cwd, name, agent } => {
+        AgentAction::SpawnSessionInWorktree {
+            cwd,
+            name,
+            agent,
+            preset,
+        } => {
+            let setup = preset_setup(state, preset.as_deref());
             let new_session_id = uuid::Uuid::now_v7().to_string();
             let short = &new_session_id[..8];
             let session_name = name.unwrap_or_else(|| format!("wt-{}", short));
@@ -851,6 +836,8 @@ fn reduce_agent(state: &mut AppState, action: AgentAction) -> Vec<Effect> {
                 new_session_id,
                 name: session_name,
                 agent,
+                preset,
+                setup,
             }]
         }
         AgentAction::TakeoverWild { session_id } => {
@@ -1027,33 +1014,7 @@ fn reduce_agent(state: &mut AppState, action: AgentAction) -> Vec<Effect> {
             }
             vec![]
         }
-        AgentAction::DropSessionAfterTeardown { session_id } => {
-            // Two-phase drop: teardown has completed — now do the actual kill/unregister
-            state.spinner = Some("Removing session...".to_string());
-            let session = state.store.find_session(&session_id);
-            let worktree = session.and_then(|s| s.worktree.clone());
-            let wild_pid = session.and_then(|s| s.wild_pid);
-            state.store.sessions.retain(|s| s.id != session_id);
-            clamp_session_selection(state);
-            state.nav.pop();
-            vec![
-                Effect::UnregisterSession {
-                    session_id: session_id.clone(),
-                },
-                Effect::MarkSessionIdle {
-                    session_id: session_id.clone(),
-                },
-                Effect::DaemonKill {
-                    session_id: session_id.clone(),
-                },
-                Effect::TerminateProcess {
-                    session_id: session_id.clone(),
-                    worktree,
-                    wild_pid,
-                },
-                Effect::RefreshSessions,
-            ]
-        }
+        AgentAction::DropSessionAfterTeardown { session_id } => drop_session_now(state, session_id),
         AgentAction::AttachAllNewWindows => {
             let ids: Vec<String> = state
                 .filtered_sessions()
@@ -1510,22 +1471,28 @@ fn reduce_ui(state: &mut AppState, action: UiAction) -> Vec<Effect> {
                         crate::application::state::parse_agent_answer(&input, state.default_agent)
                     else {
                         state.toast = Some(format!(
-                            "Unknown agent '{}' — type claude, omp or hermes",
-                            input.trim()
+                            "Unknown agent '{}' — type {}",
+                            input.trim(),
+                            crate::application::harness::ids_phrase()
                         ));
                         state.input_mode = InputMode::NewSessionAgent;
                         state.input =
                             tui_input::Input::new(state.default_agent.as_str().to_string());
                         return vec![];
                     };
-                    let (cwd, name, worktree) = match state.pending_session.take() {
-                        Some(p) => (p.cwd, p.name, p.worktree),
-                        None => (state.default_cwd.clone(), None, false),
+                    let (cwd, name, worktree, preset) = match state.pending_session.take() {
+                        Some(p) => (p.cwd, p.name, p.worktree, p.preset.map(|p| p.name)),
+                        None => (state.default_cwd.clone(), None, false, None),
                     };
                     if worktree {
                         reduce(
                             state,
-                            Action::Agent(AgentAction::SpawnSessionInWorktree { cwd, name, agent }),
+                            Action::Agent(AgentAction::SpawnSessionInWorktree {
+                                cwd,
+                                name,
+                                agent,
+                                preset,
+                            }),
                         )
                     } else {
                         reduce(
@@ -1534,6 +1501,7 @@ fn reduce_ui(state: &mut AppState, action: UiAction) -> Vec<Effect> {
                                 cwd,
                                 name,
                                 agent: Some(agent),
+                                preset,
                             }),
                         )
                     }
@@ -1743,14 +1711,12 @@ fn reduce_ui(state: &mut AppState, action: UiAction) -> Vec<Effect> {
         }
         UiAction::Tick => {
             state.tick = state.tick.wrapping_add(1);
-            if state.toast.is_some() && state.tick.is_multiple_of(300) {
-                state.toast = None;
-            }
-            // Auto-refresh diff every ~3s (12 ticks at 250ms) when session is active
+            expire_toast(state);
+            // Auto-refresh the diff of a running session every ~3s.
             let mut effects = check_shutdown(state);
             if state.current_view() == ViewKind::Diff
                 && !state.diff.loading
-                && state.tick.is_multiple_of(12)
+                && state.tick.is_multiple_of(3 * TICKS_PER_SEC)
             {
                 if let Some(ref session_id) = state.diff.session_id.clone() {
                     let is_active = state
@@ -1814,7 +1780,65 @@ fn reduce_ui(state: &mut AppState, action: UiAction) -> Vec<Effect> {
     }
 }
 
-/// Emit the appropriate effect for a picker selection.
+/// Remove a session from the list and stop everything it runs. Views that
+/// show it are left; any other view stays where it is.
+fn drop_session_now(state: &mut AppState, session_id: String) -> Vec<Effect> {
+    state.spinner = Some("Removing session...".to_string());
+    let session = state.store.find_session(&session_id);
+    let worktree = session.and_then(|s| s.worktree.clone());
+    // For wild/synthetic rows the only signal that actually terminates the
+    // bare agent is its PID — the session-id-keyed pgrep finds nothing for
+    // `wild-pid-<pid>`.
+    let wild_pid = session.and_then(|s| s.wild_pid);
+    // Remove from store immediately so the UI doesn't show a stale entry.
+    state.store.sessions.retain(|s| s.id != session_id);
+    clamp_session_selection(state);
+    state.nav.leave_session(&session_id);
+    vec![
+        Effect::UnregisterSession {
+            session_id: session_id.clone(),
+        },
+        Effect::MarkSessionIdle {
+            session_id: session_id.clone(),
+        },
+        Effect::DaemonKill {
+            session_id: session_id.clone(),
+        },
+        Effect::TerminateProcess {
+            session_id,
+            worktree,
+            wild_pid,
+        },
+        Effect::RefreshSessions,
+    ]
+}
+
+/// Clear the toast once it has been on screen for [`TOAST_TICKS`]; a new
+/// toast text starts its own count.
+fn expire_toast(state: &mut AppState) {
+    let Some(toast) = &state.toast else {
+        state.toast_shown = None;
+        return;
+    };
+    match &state.toast_shown {
+        Some((since, shown)) if shown == toast => {
+            if state.tick.wrapping_sub(*since) >= TOAST_TICKS {
+                state.toast = None;
+                state.toast_shown = None;
+            }
+        }
+        _ => state.toast_shown = Some((state.tick, toast.clone())),
+    }
+}
+
+/// The setup scripts of the session preset named `preset`.
+fn preset_setup(state: &AppState, preset: Option<&str>) -> Vec<String> {
+    preset
+        .and_then(|name| state.store.presets.iter().find(|p| p.name == name))
+        .map(|p| p.setup.clone())
+        .unwrap_or_default()
+}
+
 /// Handle preset picker selection — either start from preset or fall through to manual.
 fn handle_preset_selection(
     state: &mut AppState,
@@ -2068,8 +2092,7 @@ fn check_shutdown(state: &mut AppState) -> Vec<Effect> {
         return vec![];
     };
     let elapsed = state.tick.wrapping_sub(start_tick);
-    // Timeout: ~15s = 1500 ticks at 10ms/tick
-    if elapsed >= 1500 {
+    if elapsed >= 15 * TICKS_PER_SEC {
         return vec![Effect::Quit];
     }
     let running = state.store.sessions.iter().filter(|s| s.is_running).count();
@@ -2077,7 +2100,7 @@ fn check_shutdown(state: &mut AppState) -> Vec<Effect> {
         return vec![Effect::Quit];
     }
     // Update spinner message every ~1s
-    if elapsed.is_multiple_of(100) {
+    if elapsed.is_multiple_of(TICKS_PER_SEC) {
         state.spinner = Some(shutdown_spinner_msg(running));
     }
     vec![]
@@ -2750,6 +2773,112 @@ mod tests {
     }
 
     #[test]
+    fn a_toast_stays_its_full_time_whatever_tick_it_was_set_on() {
+        let mut state = test_state();
+        state.tick = TOAST_TICKS - 1;
+        state.toast = Some("Follow-up queued".to_string());
+        for _ in 0..TOAST_TICKS {
+            reduce(&mut state, Action::Ui(UiAction::Tick));
+        }
+        assert!(state.toast.is_some(), "cleared early");
+        reduce(&mut state, Action::Ui(UiAction::Tick));
+        assert!(state.toast.is_none());
+    }
+
+    #[test]
+    fn a_new_toast_restarts_the_count() {
+        let mut state = test_state();
+        state.toast = Some("first".to_string());
+        for _ in 0..TOAST_TICKS - 1 {
+            reduce(&mut state, Action::Ui(UiAction::Tick));
+        }
+        state.toast = Some("second".to_string());
+        for _ in 0..TOAST_TICKS - 1 {
+            reduce(&mut state, Action::Ui(UiAction::Tick));
+        }
+        assert_eq!(state.toast.as_deref(), Some("second"));
+    }
+
+    fn backend_preset() -> crate::domain::entities::Preset {
+        crate::domain::entities::Preset {
+            name: "backend".to_string(),
+            setup: vec!["./setup.sh".to_string()],
+            teardown: vec!["./teardown.sh".to_string()],
+            ..Default::default()
+        }
+    }
+
+    fn pending_from_preset(state: &mut AppState, worktree: bool) {
+        state.store.presets = vec![backend_preset()];
+        state.input_mode = InputMode::NewSessionAgent;
+        state.pending_session = Some(crate::application::state::PendingSession {
+            cwd: "/tmp/project".to_string(),
+            name: Some("api".to_string()),
+            worktree,
+            preset: Some(backend_preset()),
+        });
+    }
+
+    #[test]
+    fn a_preset_session_runs_its_setup_before_the_agent_starts() {
+        let mut state = test_state();
+        pending_from_preset(&mut state, false);
+        let effects = reduce(
+            &mut state,
+            Action::Ui(UiAction::SubmitInput("claude".to_string())),
+        );
+        let setup = effects
+            .iter()
+            .position(|e| {
+                matches!(e, Effect::RunSetupScripts { scripts, cwd, .. }
+                if scripts == &["./setup.sh"] && cwd == "/tmp/project")
+            })
+            .expect("setup scripts run");
+        let attach = effects
+            .iter()
+            .position(|e| matches!(e, Effect::DaemonAttach { .. }))
+            .expect("the agent starts");
+        assert!(setup < attach);
+        assert!(effects.iter().any(|e| matches!(e,
+            Effect::RegisterSession { preset: Some(p), .. } if p == "backend")));
+        assert!(state.pending_session.is_none());
+    }
+
+    #[test]
+    fn a_preset_worktree_session_carries_its_setup_to_the_worktree() {
+        let mut state = test_state();
+        pending_from_preset(&mut state, true);
+        let effects = reduce(
+            &mut state,
+            Action::Ui(UiAction::SubmitInput("claude".to_string())),
+        );
+        assert!(effects.iter().any(|e| matches!(e,
+            Effect::CreateWorktreeAndAttach { preset: Some(p), setup, .. }
+                if p == "backend" && setup == &["./setup.sh"])));
+    }
+
+    #[test]
+    fn dropping_a_preset_session_runs_its_teardown_first() {
+        let mut state = test_state();
+        state.store.presets = vec![backend_preset()];
+        state.store.sessions = vec![Session {
+            id: "s1".to_string(),
+            project_path: "/tmp/project".to_string(),
+            preset_name: Some("backend".to_string()),
+            ..Default::default()
+        }];
+        let effects = reduce(
+            &mut state,
+            Action::Agent(AgentAction::DropSession {
+                session_id: "s1".to_string(),
+            }),
+        );
+        assert!(matches!(effects.as_slice(),
+            [Effect::RunTeardownScripts { scripts, cwd, .. }]
+                if scripts == &["./teardown.sh"] && cwd == "/tmp/project"));
+    }
+
+    #[test]
     fn test_new_session_agent_step_rejects_an_unknown_agent() {
         let mut state = test_state();
         state.input_mode = InputMode::NewSessionAgent;
@@ -2913,6 +3042,7 @@ mod tests {
                 cwd: "/tmp/project".to_string(),
                 name: Some("my-wt".to_string()),
                 agent: crate::domain::entities::AgentKind::Claude,
+                preset: None,
             }),
         );
         assert!(effects
@@ -3990,16 +4120,19 @@ mod tests {
             calls: vec![
                 Call {
                     id: "c3".into(),
+                    at: 30,
                     state: CallState::Pending,
                     ..Default::default()
                 },
                 Call {
                     id: "c2".into(),
+                    at: 20,
                     state: CallState::Pending,
                     ..Default::default()
                 },
                 Call {
                     id: "c1".into(),
+                    at: 10,
                     state: CallState::Sent,
                     ..Default::default()
                 },
@@ -4046,6 +4179,23 @@ mod tests {
             matches!(empty.first(), Some(Effect::CallKeeper { .. })),
             "an empty call runs the keeper as its charter says"
         );
+    }
+
+    #[test]
+    fn cancelling_on_hold_drops_your_call_not_a_held_one() {
+        let mut state = keeper_state();
+        let k = &mut state.store.keepers[0];
+        k.keeper.holding = true;
+        k.calls[0].source = "you".into();
+        k.calls[1].source = "schedule".into();
+        let effects = reduce(
+            &mut state,
+            Action::Keeper(KeeperAction::CancelNext { id: "ci".into() }),
+        );
+        assert!(matches!(
+            effects.first(),
+            Some(Effect::CancelKeeperCall { call, .. }) if call == "c3"
+        ));
     }
 
     #[test]

@@ -668,15 +668,30 @@ pub fn review_round_is_team(
 /// Tools that change files. Mirrored by `EDIT_TOOLS` in `gui/dist/teams.js`.
 pub const EDIT_TOOLS: &[&str] = &["Edit", "Write", "MultiEdit", "NotebookEdit"];
 
-/// Whether a role can change files: no `tools` list means every tool.
+/// Whether a role asks for tools that change files: no `tools` list means
+/// every tool.
 pub fn role_edits(r: &Role) -> bool {
-    let allowed = |t: &str| !r.disallowed_tools.iter().any(|d| d == t);
-    if r.tools.is_empty() {
-        return EDIT_TOOLS.iter().any(|t| allowed(t));
-    }
-    r.tools
-        .iter()
-        .any(|t| EDIT_TOOLS.contains(&t.as_str()) && allowed(t))
+    role_edits_under(
+        r,
+        harness::Enforces {
+            tools: true,
+            disallowed: true,
+        },
+    )
+}
+
+/// Whether a role can change files on an agent that enforces `can`. A
+/// patterned entry (`Edit(docs/**)`) is launched as the whole tool, so it
+/// grants it; only a bare `disallowedTools` entry takes a tool away, and a
+/// list the agent does not enforce is only asked for, so it limits nothing.
+fn role_edits_under(r: &Role, can: harness::Enforces) -> bool {
+    let denied = |t: &str| can.disallowed && r.disallowed_tools.iter().any(|d| d.trim() == t);
+    let granted: Vec<&str> = if can.tools && !r.tools.is_empty() {
+        r.tools.iter().map(|t| harness::tool_name(t)).collect()
+    } else {
+        EDIT_TOOLS.to_vec()
+    };
+    granted.iter().any(|t| EDIT_TOOLS.contains(t) && !denied(t))
 }
 
 /// Why a preset cannot review: a reviewer never edits what it reviews, so
@@ -685,7 +700,7 @@ pub fn review_team_problem(p: &TeamPreset) -> Option<String> {
     let editors: Vec<&str> = p
         .roles
         .iter()
-        .filter(|r| role_edits(r))
+        .filter(|r| role_edits_under(r, harness::of(role_kind(p, r)).enforces()))
         .map(|r| r.name.as_str())
         .collect();
     (!editors.is_empty()).then(|| {
@@ -2481,6 +2496,34 @@ mod tests {
         assert!(role_edits(&r), "no tools list is every tool");
         r.disallowed_tools = EDIT_TOOLS.iter().map(|t| t.to_string()).collect();
         assert!(!role_edits(&r));
+    }
+
+    #[test]
+    fn a_review_role_is_judged_by_what_its_agent_launches() {
+        let all = templates();
+        let mut p = all.iter().find(|t| t.id == "review-panel").unwrap().clone();
+        assert_eq!(review_team_problem(&p), None);
+
+        // A pattern only narrows permission prompts: `--tools` gets the tool.
+        p.roles[0].tools.push("Edit(docs/**)".into());
+        assert!(review_team_problem(&p).is_some(), "a patterned Edit edits");
+        p.roles[0].disallowed_tools = vec!["Edit(docs/**)".into()];
+        assert!(
+            review_team_problem(&p).is_some(),
+            "a patterned deny keeps the rest"
+        );
+        p.roles[0].disallowed_tools = vec!["Edit".into()];
+        assert_eq!(review_team_problem(&p), None, "a bare deny takes it away");
+
+        // On an agent that enforces no tool list, a read-only list is only asked.
+        let mut p = all.iter().find(|t| t.id == "review-panel").unwrap().clone();
+        let lax = harness::ALL
+            .into_iter()
+            .find(|k| !harness::of(*k).enforces().tools);
+        if let Some(lax) = lax {
+            p.roles[0].agent = lax.as_str().into();
+            assert!(review_team_problem(&p).is_some());
+        }
     }
 
     #[test]

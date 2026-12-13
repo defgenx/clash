@@ -507,19 +507,27 @@
   /// Tools that change files; mirrors `EDIT_TOOLS` in `application/teams.rs`.
   const EDIT_TOOLS = ["Edit", "Write", "MultiEdit", "NotebookEdit"];
 
-  /// Whether a role can change files: no `tools` list means every tool.
-  function teamRoleEdits(role) {
+  /// Whether a role can change files on an agent that enforces `can`
+  /// (default: both lists); mirrors `role_edits_under` in
+  /// `application/teams.rs`. No `tools` list means every tool, a patterned
+  /// entry grants its whole tool, and only a bare deny takes one away.
+  function teamRoleEdits(role, can = { tools: true, disallowed: true }) {
     const r = role || {};
-    const denied = new Set(r.disallowedTools || []);
-    const tools = r.tools || [];
-    const pool = tools.length ? tools.filter((t) => EDIT_TOOLS.includes(t)) : EDIT_TOOLS;
+    const name = (t) => String(t).split("(")[0].trim();
+    const denied = new Set(can.disallowed ? (r.disallowedTools || []).map((t) => String(t).trim()) : []);
+    const tools = can.tools ? r.tools || [] : [];
+    const pool = tools.length ? tools.map(name).filter((t) => EDIT_TOOLS.includes(t)) : EDIT_TOOLS;
     return pool.some((t) => !denied.has(t));
   }
 
-  /// The presets that may review: every role read-only, since a reviewer
-  /// never edits what it reviews (the backend refuses the others).
+  /// The presets that may review: every role read-only on the agent it runs
+  /// on, since a reviewer never edits what it reviews (the backend refuses
+  /// the others).
   function reviewTeams(presets) {
-    return (presets || []).filter((p) => (p.roles || []).length && !(p.roles || []).some(teamRoleEdits));
+    const enforced = (p, r) => (reg().agentInfo(teamRoleAgent(p, r)) || {}).enforces || {};
+    return (presets || []).filter(
+      (p) => (p.roles || []).length && !(p.roles || []).some((r) => teamRoleEdits(r, enforced(p, r))),
+    );
   }
 
   /// The code-review composer's "Who reviews?" group, or null when there is
@@ -561,7 +569,7 @@
   function teamOffer({ item = null, presets = [], enabled = false, picks = [] } = {}) {
     const meta = (item && item.meta) || {};
     if (!enabled || meta.team) return null;
-    const crews = (presets || []).filter((p) => (p.roles || []).some(teamRoleEdits));
+    const crews = (presets || []).filter((p) => (p.roles || []).some((r) => teamRoleEdits(r)));
     if (!crews.length) return null;
     const waves = (item && item.waves && item.waves.waves) || [];
     const named = (id) => {

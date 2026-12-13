@@ -422,7 +422,8 @@ impl App {
 
         loop {
             // Create a fresh EventLoop for the TUI phase
-            let mut events = EventLoop::new(Duration::from_millis(10));
+            let mut events =
+                EventLoop::new(Duration::from_millis(crate::application::state::TICK_MS));
             if let Some(rx) = daemon_rx.take() {
                 events.set_daemon_rx(rx);
             }
@@ -711,6 +712,52 @@ impl App {
     ///
     /// crossterm is fully dead at this point. We are the sole reader on stdin.
     /// Ctrl+B detaches. Everything else is forwarded to the daemon PTY.
+    /// Run a session preset's setup scripts in `cwd`, stopping at the first
+    /// failure; the outcome lands in the toast.
+    async fn run_setup_scripts(&mut self, session_id: &str, scripts: &[String], cwd: &str) {
+        let mut failed = false;
+        for script in scripts {
+            tracing::debug!("Running setup script: {} in {}", script, cwd);
+            let result = tokio::time::timeout(
+                Duration::from_secs(30),
+                tokio::process::Command::new("sh")
+                    .args(["-c", script])
+                    .current_dir(cwd)
+                    .env("CLASH_ROOT_PATH", cwd)
+                    .env("CLASH_SESSION_ID", session_id)
+                    .output(),
+            )
+            .await;
+            match result {
+                Ok(Ok(out)) if out.status.success() => {
+                    tracing::debug!("Setup script succeeded: {}", script);
+                }
+                Ok(Ok(out)) => {
+                    let err = String::from_utf8_lossy(&out.stderr);
+                    self.state.toast = Some(format!("Setup script failed: {}", err.trim()));
+                    tracing::warn!("Setup script failed: {} — {}", script, err.trim());
+                    failed = true;
+                    break;
+                }
+                Ok(Err(e)) => {
+                    self.state.toast = Some(format!("Setup script error: {}", e));
+                    tracing::warn!("Setup script error: {} — {}", script, e);
+                    failed = true;
+                    break;
+                }
+                Err(_) => {
+                    self.state.toast = Some(format!("Setup script timed out: {}", script));
+                    tracing::warn!("Setup script timed out (30s): {}", script);
+                    failed = true;
+                    break;
+                }
+            }
+        }
+        if !failed && !scripts.is_empty() {
+            self.state.toast = Some("Setup scripts completed".to_string());
+        }
+    }
+
     async fn run_attached(
         &mut self,
         session_id: &str,
@@ -1701,6 +1748,7 @@ impl App {
                     cwd,
                     source_branch,
                     agent,
+                    preset,
                 } => {
                     crate::infrastructure::hooks::registry::register(
                         &session_id,
@@ -1711,6 +1759,9 @@ impl App {
                         None,
                         &Default::default(),
                     );
+                    if let Some(preset) = &preset {
+                        crate::infrastructure::hooks::registry::set_preset(&session_id, preset);
+                    }
                     self.registry_cache.invalidate();
                 }
                 Effect::UnregisterSession { session_id } => {
@@ -2032,6 +2083,8 @@ impl App {
                     new_session_id,
                     name,
                     agent,
+                    preset,
+                    setup,
                 } => {
                     // Resolve project_path and git_branch
                     let (project_path, git_branch) = if let Some(ref sid) = source_session_id {
@@ -2126,7 +2179,17 @@ impl App {
                                 None,
                                 &Default::default(),
                             );
+                            if let Some(preset) = &preset {
+                                crate::infrastructure::hooks::registry::set_preset(
+                                    &new_session_id,
+                                    preset,
+                                );
+                            }
                             self.registry_cache.invalidate();
+                            if !setup.is_empty() {
+                                self.run_setup_scripts(&new_session_id, &setup, &wt_str)
+                                    .await;
+                            }
                             // Save session name
                             crate::infrastructure::hooks::save_session_name(
                                 &new_session_id,
@@ -2380,45 +2443,7 @@ impl App {
                     scripts,
                     cwd,
                 } => {
-                    for script in &scripts {
-                        tracing::debug!("Running setup script: {} in {}", script, cwd);
-                        let result = tokio::time::timeout(
-                            Duration::from_secs(30),
-                            tokio::process::Command::new("sh")
-                                .args(["-c", script])
-                                .current_dir(&cwd)
-                                .env("CLASH_ROOT_PATH", &cwd)
-                                .env("CLASH_SESSION_ID", &session_id)
-                                .output(),
-                        )
-                        .await;
-                        match result {
-                            Ok(Ok(out)) if out.status.success() => {
-                                tracing::debug!("Setup script succeeded: {}", script);
-                            }
-                            Ok(Ok(out)) => {
-                                let err = String::from_utf8_lossy(&out.stderr);
-                                self.state.toast =
-                                    Some(format!("Setup script failed: {}", err.trim()));
-                                tracing::warn!("Setup script failed: {} — {}", script, err.trim());
-                                break;
-                            }
-                            Ok(Err(e)) => {
-                                self.state.toast = Some(format!("Setup script error: {}", e));
-                                tracing::warn!("Setup script error: {} — {}", script, e);
-                                break;
-                            }
-                            Err(_) => {
-                                self.state.toast =
-                                    Some(format!("Setup script timed out: {}", script));
-                                tracing::warn!("Setup script timed out (30s): {}", script);
-                                break;
-                            }
-                        }
-                    }
-                    if self.state.toast.is_none() && !scripts.is_empty() {
-                        self.state.toast = Some("Setup scripts completed".to_string());
-                    }
+                    self.run_setup_scripts(&session_id, &scripts, &cwd).await;
                 }
                 Effect::RunTeardownScripts {
                     scripts,

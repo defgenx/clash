@@ -43,6 +43,16 @@ pub fn named(s: &str) -> Option<AgentKind> {
         .map(|h| h.kind())
 }
 
+/// Every agent id for a message, in [`ALL`] order: "claude, omp or hermes".
+pub fn ids_phrase() -> String {
+    let ids: Vec<&str> = ALL.iter().map(|k| k.as_str()).collect();
+    match ids.split_last() {
+        Some((last, [])) => last.to_string(),
+        Some((last, rest)) => format!("{} or {last}", rest.join(", ")),
+        None => String::new(),
+    }
+}
+
 /// The efforts a team role may name; every harness takes all of them.
 pub const EFFORTS: &[&str] = &["low", "medium", "high", "xhigh", "max"];
 
@@ -360,7 +370,7 @@ pub(crate) fn model_token(m: &str) -> bool {
 }
 
 /// A tool entry's name: `Bash(git diff *)` → `Bash`.
-fn tool_name(t: &str) -> &str {
+pub(crate) fn tool_name(t: &str) -> &str {
     t.split('(').next().unwrap_or(t).trim()
 }
 
@@ -522,6 +532,15 @@ pub fn model_allowed(options: &[HarnessOptions], agent: &str, model: &str, previ
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn the_ids_phrase_names_every_agent() {
+        let phrase = super::ids_phrase();
+        for kind in super::ALL {
+            assert!(phrase.contains(kind.as_str()), "{phrase}");
+        }
+        assert!(phrase.contains(" or "));
+    }
+
     use super::*;
 
     /// The JS tests' registry is what the backend sends.

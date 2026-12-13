@@ -20,10 +20,7 @@ use std::path::PathBuf;
 use std::process::{Command, Stdio};
 use std::time::{Duration, SystemTime};
 
-pub use crate::application::wild::{
-    agent_of_command, correlate_wild_to_sessions, latest_session_for_cwd, own_argv_session_ids,
-    WildProcess,
-};
+pub use crate::application::wild::{agent_of_command, own_argv_session_ids, WildProcess};
 
 // ── Types ─────────────────────────────────────────────────────────
 

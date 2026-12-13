@@ -65,7 +65,7 @@ Status icons and the `⊞` / 🌿 source prefixes are explained in
 | `s` | Stash / unstash session (stop process, keep in registry) |
 | `w` | Spawn session in a git worktree |
 | `Tab` | Expand / collapse subagents |
-| `A` | Cycle section filter (All/Active/Done/Fail/External; Fail is skipped under `:active`) |
+| `A` | Cycle section filter (All/Active/Done/Fail/External) |
 | `S` | Stash / unstash ALL sessions (with confirmation) |
 | `R` | Reload session: restart it on the newest agent binary, resuming its latest conversation (asks first when a turn may be in flight; also on the session detail view) |
 | `t` | The [team](teams.md) the session is in (also on the session detail view) |

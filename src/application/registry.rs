@@ -65,6 +65,14 @@ pub fn registered_started_by(
     entry_for(registry, session_id).and_then(|(_, v)| v.started_by.clone())
 }
 
+/// The session preset `session_id` was started from, under any of its ids.
+pub fn registered_preset(
+    registry: &HashMap<String, ClashSession>,
+    session_id: &str,
+) -> Option<String> {
+    entry_for(registry, session_id).and_then(|(_, v)| v.preset.clone())
+}
+
 /// The team preset `session_id` leads, under any of its ids.
 pub fn registered_team(
     registry: &HashMap<String, ClashSession>,

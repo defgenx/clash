@@ -164,7 +164,13 @@ pub fn build_session_list(input: &RefreshInput<'_>) -> Vec<Session> {
     // `.jsonl` in append-and-close mode, so fd evidence is rare in
     // practice and argv parsing of `--resume` / `--session-id` is the
     // workhorse). The Phase 7 source overlay then badges them as Wild.
-    admit_wild_disk_sessions(&mut sessions, &input.disk_sessions, &input.wild_processes);
+    let owned = daemon_owned_ids(&input.registry, &input.daemon_infos);
+    admit_wild_disk_sessions(
+        &mut sessions,
+        &input.disk_sessions,
+        &input.wild_processes,
+        &owned,
+    );
 
     // Phase 5.75: one row per registry entry. A session's *conversation* id
     // changes under it (`/clear` re-keys the entry, `claude --resume` forks
@@ -202,6 +208,7 @@ pub fn build_session_list(input: &RefreshInput<'_>) -> Vec<Session> {
         &input.daemon_infos,
         &input.wild_processes,
         &input.externally_opened,
+        &owned,
     );
 
     // Phase 7.5: Synthesize PID-keyed rows for live wild claudes that
@@ -214,7 +221,7 @@ pub fn build_session_list(input: &RefreshInput<'_>) -> Vec<Session> {
     // to. When the process exits, the next scan tick stops emitting it
     // and the existing missing-streak removal sweeps it out — we never
     // surface stopped/closed bare claudes.
-    synthesize_orphan_wild_rows(&mut sessions, &input.wild_processes);
+    synthesize_orphan_wild_rows(&mut sessions, &input.wild_processes, &owned);
 
     // Phase 7.6: a row with nothing running behind it is not running.
     // The disk heuristic never reports a stashed session (it reads a
@@ -384,6 +391,7 @@ pub const SHELL_TERMINAL_ID_PREFIX: &str = "shellterm-";
 fn synthesize_orphan_wild_rows(
     sessions: &mut Vec<Session>,
     wild_processes: &[crate::application::wild::WildProcess],
+    owned: &HashSet<String>,
 ) {
     use crate::domain::entities::{SessionSource, SessionStatus};
 
@@ -397,7 +405,7 @@ fn synthesize_orphan_wild_rows(
     // cwd/project_path matching in `latest_session_for_cwd`.
     let matchable_dirs: HashSet<String> = sessions
         .iter()
-        .filter(|s| !s.is_synthetic_wild())
+        .filter(|s| !s.is_synthetic_wild() && !owned.contains(&s.id))
         .flat_map(|s| {
             s.cwd
                 .clone()
@@ -473,6 +481,7 @@ fn admit_wild_disk_sessions(
     sessions: &mut Vec<Session>,
     disk_sessions: &[Session],
     wild_processes: &[crate::application::wild::WildProcess],
+    owned: &HashSet<String>,
 ) {
     if wild_processes.is_empty() {
         return;
@@ -499,10 +508,13 @@ fn admit_wild_disk_sessions(
         };
         // Already associable: some admitted/registered session matches
         // this cwd, so Phase 7 will correlate without our help.
-        if crate::application::wild::latest_session_for_cwd(sessions, cwd).is_some() {
+        if crate::application::wild::latest_session_for_cwd(sessions, cwd, owned).is_some() {
             continue;
         }
-        if let Some(id) = crate::application::wild::latest_session_for_cwd(disk_sessions, cwd) {
+        if let Some(id) =
+            crate::application::wild::latest_session_for_cwd(disk_sessions, cwd, owned)
+                .filter(|id| !already.contains(*id))
+        {
             if let Some(disk) = disk_sessions.iter().find(|s| s.id == id) {
                 let mut admitted = disk.clone();
                 // Stamp the process cwd so the Phase 7 cwd correlation
@@ -513,6 +525,36 @@ fn admit_wild_disk_sessions(
             }
         }
     }
+}
+
+/// Every id a live clash PTY answers to: the PTY's own id and, through the
+/// registry, every conversation its entry has been through.
+fn daemon_owned_ids(
+    registry: &HashMap<String, ClashSession>,
+    daemon_infos: &Option<Vec<SessionInfo>>,
+) -> HashSet<String> {
+    let aliases = registry_alias_map(registry);
+    let live: Vec<&str> = daemon_infos
+        .as_deref()
+        .unwrap_or(&[])
+        .iter()
+        .filter(|i| i.is_alive)
+        .map(|i| i.session_id.as_str())
+        .collect();
+    let keys: HashSet<&str> = live
+        .iter()
+        .filter_map(|id| aliases.get(id).copied())
+        .collect();
+    live.iter()
+        .copied()
+        .chain(
+            aliases
+                .iter()
+                .filter(|(_, key)| keys.contains(*key))
+                .map(|(id, _)| *id),
+        )
+        .map(str::to_string)
+        .collect()
 }
 
 // ── Phase 5.75: One row per registry entry ────────────────────────
@@ -733,6 +775,7 @@ fn overlay_session_source(
     daemon_infos: &Option<Vec<SessionInfo>>,
     wild_processes: &[crate::application::wild::WildProcess],
     externally_opened: &HashSet<String>,
+    owned: &HashSet<String>,
 ) {
     use crate::domain::entities::SessionSource;
 
@@ -743,7 +786,8 @@ fn overlay_session_source(
         .map(|info| info.session_id.as_str())
         .collect();
 
-    let wild_pids = crate::application::wild::correlate_wild_to_sessions(wild_processes, sessions);
+    let wild_pids =
+        crate::application::wild::correlate_wild_to_sessions(wild_processes, sessions, owned);
 
     for session in sessions.iter_mut() {
         let wild_pid = wild_pids.get(&session.id).copied();
@@ -1238,6 +1282,7 @@ fn stamp_registered_agents(sessions: &mut [Session], registry: &HashMap<String, 
         s.keeper = crate::application::registry::registered_keeper(registry, &s.id);
         s.started_by = crate::application::registry::registered_started_by(registry, &s.id);
         s.team = crate::application::registry::registered_team(registry, &s.id);
+        s.preset_name = crate::application::registry::registered_preset(registry, &s.id);
         s.registered = crate::application::registry::find_entry(registry, &s.id).is_some();
     }
 }
@@ -1285,37 +1330,27 @@ fn resolve_names(
     daemon_infos: &Option<Vec<SessionInfo>>,
     saved_names: &HashMap<String, String>,
 ) {
-    // Apply daemon-reported names (matched by project path)
-    if let Some(infos) = daemon_infos {
-        for info in infos {
-            if info.session_id.starts_with(SHELL_TERMINAL_ID_PREFIX) {
-                continue; // a shell's name must never label a Claude session
-            }
-            if let Some(ref daemon_name) = info.name {
-                if info.cwd.is_empty() {
-                    continue;
-                }
-                let daemon_project = path_last_component(&info.cwd);
-                if daemon_project.is_empty() {
-                    continue;
-                }
-                for session in sessions.iter_mut() {
-                    if session.name.is_some() {
-                        continue;
-                    }
-                    if path_last_component(&session.project_path) == daemon_project {
-                        session.name = Some(daemon_name.clone());
-                    }
-                }
-            }
-        }
-    }
-
-    // Apply saved names from disk persistence
+    // A name the user saved for this very id comes first, then the name the
+    // daemon spawned the same id with. Both match by id only: two sessions
+    // in one folder are different sessions.
     for session in sessions.iter_mut() {
         if session.name.is_none() {
-            if let Some(name) = saved_names.get(&session.id) {
-                session.name = Some(name.clone());
+            session.name = saved_names.get(&session.id).cloned();
+        }
+    }
+    let Some(infos) = daemon_infos else {
+        return;
+    };
+    for info in infos {
+        if info.session_id.starts_with(SHELL_TERMINAL_ID_PREFIX) {
+            continue; // a shell's name must never label an agent session
+        }
+        let Some(daemon_name) = &info.name else {
+            continue;
+        };
+        for session in sessions.iter_mut() {
+            if session.name.is_none() && session.id == info.session_id {
+                session.name = Some(daemon_name.clone());
             }
         }
     }
@@ -1650,6 +1685,7 @@ mod tests {
             keeper: None,
             started_by: None,
             team: None,
+            preset: None,
             lead_model: None,
             subagent_model: None,
         }
@@ -1818,6 +1854,27 @@ mod tests {
         };
         assert_eq!(item("old-conv").as_deref(), Some("proj/auth"));
         assert_eq!(item("plain"), None);
+    }
+
+    /// Dropping the row runs the preset's teardown, found by this name.
+    #[test]
+    fn a_preset_session_row_names_its_preset() {
+        let mut entry = make_registry_entry("s1", "api", "/home/user/proj");
+        entry.preset = Some("backend".to_string());
+        let mut input = empty_input(&[]);
+        input.registry = HashMap::from([("s1".to_string(), entry)]);
+        input.disk_sessions = vec![
+            make_disk_session("s1", "proj", "from a preset"),
+            make_disk_session("plain", "proj", "no preset"),
+        ];
+        let list = build_session_list(&input);
+        let preset = |id: &str| {
+            list.iter()
+                .find(|s| s.id == id)
+                .and_then(|s| s.preset_name.clone())
+        };
+        assert_eq!(preset("s1").as_deref(), Some("backend"));
+        assert_eq!(preset("plain"), None);
     }
 
     // ── Phase 5.75: one row per registry entry ───────────────────
@@ -2626,23 +2683,21 @@ mod tests {
 
     #[test]
     fn test_name_resolution_single_pass() {
+        let in_project = |id: &str, name: Option<&str>| {
+            let mut s = make_session(id, SessionStatus::Running, true);
+            s.project_path = "/home/user/project".to_string();
+            s.name = name.map(str::to_string);
+            s
+        };
         let mut sessions = vec![
-            {
-                let mut s = make_session("s1", SessionStatus::Running, true);
-                s.project_path = "/home/user/project".to_string();
-                s
-            },
-            {
-                let mut s = make_session("s2", SessionStatus::Waiting, true);
-                s.name = Some("already-named".to_string());
-                s.project_path = "/home/user/project".to_string();
-                s
-            },
+            in_project("s1", None),
+            in_project("s2", Some("already-named")),
             make_session("s3", SessionStatus::Stashed, false),
+            in_project("s4", None),
         ];
 
         let daemon_infos = Some(vec![SessionInfo {
-            session_id: "d1".to_string(),
+            session_id: "s1".to_string(),
             pid: 100,
             is_alive: true,
             attached_clients: 0,
@@ -2658,12 +2713,20 @@ mod tests {
 
         resolve_names(&mut sessions, &daemon_infos, &saved);
 
-        // s1 gets daemon name (matched by project path)
+        // s1 gets the name its daemon PTY was spawned with
         assert_eq!(sessions[0].name.as_deref(), Some("daemon-name"));
+        // s4 only shares the folder: it is another session
+        assert_eq!(sessions[3].name, None);
         // s2 already had a name — not overwritten
         assert_eq!(sessions[1].name.as_deref(), Some("already-named"));
         // s3 gets saved name from disk
         assert_eq!(sessions[2].name.as_deref(), Some("saved-name"));
+
+        // A saved name beats the daemon's spawn-time one
+        let mut sessions = vec![in_project("s1", None)];
+        saved.insert("s1".to_string(), "renamed".to_string());
+        resolve_names(&mut sessions, &daemon_infos, &saved);
+        assert_eq!(sessions[0].name.as_deref(), Some("renamed"));
     }
 
     // ── Sort ─────────────────────────────────────────────────────
@@ -3430,6 +3493,30 @@ mod tests {
         assert!(
             !out.iter().any(|r| r.id == "disk-old"),
             "only the latest conversation is admitted"
+        );
+    }
+
+    #[test]
+    fn a_bare_claude_beside_a_running_clash_session_is_listed() {
+        // clash runs a session in /repo; the user starts `claude` by hand in
+        // the same folder. The clash row keeps its PTY, and the outside
+        // process still gets a row of its own.
+        let (mut ours, entry) = registered_session("ours", "/repo");
+        ours.last_modified = "2026-06-11 14:30".to_string();
+        let prev = vec![];
+        let mut input = empty_input(&prev);
+        input.disk_sessions = vec![ours];
+        input.registry = HashMap::from([("ours".to_string(), entry)]);
+        input.daemon_infos = Some(vec![make_daemon_info("ours", "/repo", "running", true)]);
+        input.wild_processes = vec![wild_bare(4242, "/repo")];
+
+        let out = build_session_list(&input);
+        let row = out.iter().find(|r| r.id == "ours").unwrap();
+        assert_eq!(row.source, crate::domain::entities::SessionSource::Daemon);
+        assert!(
+            out.iter().any(|r| r.wild_pid == Some(4242)),
+            "the outside process is listed: {:?}",
+            out.iter().map(|r| &r.id).collect::<Vec<_>>()
         );
     }
 

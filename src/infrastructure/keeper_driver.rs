@@ -2695,6 +2695,7 @@ mod tests {
             keeper: keeper.map(str::to_string),
             started_by: None,
             team: None,
+            preset: None,
         }
     }
 

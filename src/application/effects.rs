@@ -124,6 +124,8 @@ pub enum Effect {
         cwd: String,
         source_branch: Option<String>,
         agent: crate::domain::entities::AgentKind,
+        /// The session preset it was started from, recorded for teardown.
+        preset: Option<String>,
     },
     /// Remove a session from the clash session registry.
     UnregisterSession {
@@ -164,6 +166,10 @@ pub enum Effect {
         new_session_id: String,
         name: String,
         agent: crate::domain::entities::AgentKind,
+        /// The session preset it starts from, recorded for teardown.
+        preset: Option<String>,
+        /// The preset's setup scripts, run in the new worktree.
+        setup: Vec<String>,
     },
 
     /// Open a single session in a new pane/tab/window.

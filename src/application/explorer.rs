@@ -126,7 +126,9 @@ pub fn parse_status(out: &[u8], prefix: &str) -> GitSummary {
         if x == b'!' {
             continue;
         }
-        if matches!(x, b'R' | b'C') {
+        // A rename or copy on either side (` R` for an intent-to-add file
+        // renamed in the worktree) is followed by its source path.
+        if matches!(x, b'R' | b'C') || matches!(y, b'R' | b'C') {
             fields.next();
         }
         let Some(rel) = field[3..].strip_prefix(prefix) else {
@@ -459,6 +461,13 @@ mod tests {
         let s = parse_status(out, "gui/");
         let rels: Vec<_> = s.entries.iter().map(|e| e.rel.as_str()).collect();
         assert_eq!(rels, ["dist/app.js", "new/"]);
+    }
+
+    #[test]
+    fn a_worktree_rename_skips_its_source_path() {
+        let summary = parse_status(b" R src/new.rs\0src/old.rs\0 M lib.rs\0", "");
+        let rels: Vec<&str> = summary.entries.iter().map(|e| e.rel.as_str()).collect();
+        assert_eq!(rels, ["src/new.rs", "lib.rs"]);
     }
 
     #[test]

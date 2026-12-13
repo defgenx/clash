@@ -56,4 +56,8 @@ pub struct ClashSession {
     /// the lead's env and flags (`docs/teams.md`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub team: Option<String>,
+    /// Name of the session preset it was started from, so dropping it runs
+    /// that preset's teardown scripts (`docs/sessions.md`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub preset: Option<String>,
 }

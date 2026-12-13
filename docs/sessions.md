@@ -296,6 +296,9 @@ with the `setup` and `teardown` fields mapped directly.
 | `setup` | string[] | Scripts to run after session creation |
 | `teardown` | string[] | Scripts to run before session drop |
 
-Setup scripts receive `CLASH_ROOT_PATH` and `CLASH_SESSION_ID` env vars. Each
+Setup scripts run before the agent starts, in the session's directory (its new
+worktree when it gets one), and receive `CLASH_ROOT_PATH` and `CLASH_SESSION_ID`
+env vars. The registry records the preset a session started from
+(`ClashSession.preset`), which is how dropping it finds the teardown. Each
 script has a 30s timeout. `setup`/`teardown` run from the TUI; the GUI applies a
 preset's directory, worktree and prompt.

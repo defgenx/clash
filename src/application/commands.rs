@@ -32,16 +32,19 @@ pub fn parse_command(cmd: &str) -> Action {
                 preset_name: preset_name.to_string(),
             });
         }
-        // `new --agent <claude|omp|hermes> <path>` picks the agent; bare `new <path>`
-        // takes the configured default.
+        // `new --agent <id> <path>` picks the agent; bare `new <path>` takes
+        // the configured default.
         let (agent, rest) = match rest.strip_prefix("--agent") {
             Some(after) => {
                 let after = after.trim_start();
                 let (kind, path) = after.split_once(' ').unwrap_or((after, ""));
-                (
-                    Some(crate::domain::entities::AgentKind::parse(kind)),
-                    path.trim(),
-                )
+                let Some(agent) = crate::application::harness::named(kind) else {
+                    return Action::Ui(UiAction::Toast(format!(
+                        "Unknown agent '{kind}' — use {}",
+                        crate::application::harness::ids_phrase()
+                    )));
+                };
+                (Some(agent), path.trim())
             }
             None => (None, rest),
         };
@@ -66,6 +69,7 @@ pub fn parse_command(cmd: &str) -> Action {
             cwd: rest.to_string(),
             name,
             agent,
+            preset: None,
         });
     }
 
@@ -181,6 +185,21 @@ mod tests {
         assert!(matches!(
             parse_command("new --name Bot"),
             Action::Ui(UiAction::EnterNewSessionMode)
+        ));
+    }
+
+    #[test]
+    fn test_parse_command_new_refuses_an_unknown_agent() {
+        match parse_command("new --agent hermse /tmp/x") {
+            Action::Ui(UiAction::Toast(msg)) => assert!(msg.contains("hermse"), "{msg}"),
+            other => panic!("a typo must not start a session: {other:?}"),
+        }
+        assert!(matches!(
+            parse_command("new --agent h /tmp/x"),
+            Action::Agent(AgentAction::SpawnSession {
+                agent: Some(crate::domain::entities::AgentKind::Hermes),
+                ..
+            })
         ));
     }
 

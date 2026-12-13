@@ -914,7 +914,8 @@ pub fn parse_review_iterations(md: &str) -> Vec<crate::domain::workflow::ReviewI
             let end = starts.get(idx + 1).map(|&(s, _)| s).unwrap_or(lines.len());
             let rest = lines[start]
                 .strip_prefix("## Iteration ")
-                .unwrap_or_default();
+                .unwrap_or_default()
+                .trim_start();
             let tok = rest.split_whitespace().next().unwrap_or_default();
             let heading = rest[tok.len()..]
                 .trim_start()
@@ -3122,6 +3123,16 @@ Tighten the API.\n\n\
         assert_eq!(its[1].iteration, 2);
         assert!(its[1].note.contains("## What to change"));
         assert!(its[1].note.contains("## Out of scope"));
+
+        // A hand-edited heading with extra (or non-breaking) space parses too.
+        for md in ["## Iteration \u{a0}3 — x\n", "## Iteration  3 — x\n"] {
+            let its = parse_review_iterations(md);
+            assert_eq!(
+                (its[0].iteration, its[0].heading.as_str()),
+                (3, "x"),
+                "{md:?}"
+            );
+        }
         assert!(its[1].annotations.is_empty());
     }
 

@@ -512,6 +512,7 @@ mod tests {
                 keeper: None,
                 started_by: None,
                 team: None,
+                preset: None,
                 lead_model: None,
                 subagent_model: None,
             },
@@ -618,6 +619,7 @@ mod tests {
         };
         crate::infrastructure::keepers::save(dir.path(), &k).unwrap();
         let entry = |key: &str, started_by: &str, team: Option<&str>| ClashSession {
+            preset: None,
             session_id: key.into(),
             name: key.into(),
             cwd: "/p".into(),
@@ -841,6 +843,7 @@ mod tests {
             keeper: None,
             started_by: None,
             team: None,
+            preset: None,
             lead_model: None,
             subagent_model: None,
         };
@@ -884,6 +887,7 @@ mod tests {
             keeper: None,
             started_by: None,
             team: None,
+            preset: None,
         };
         let small: HashMap<String, ClashSession> =
             [("wf".to_string(), entry(Some("claude-sonnet-5-5"), None))].into();
