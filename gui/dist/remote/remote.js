@@ -232,6 +232,8 @@
       sessions: Array.isArray(r.body.sessions) ? r.body.sessions : [],
       workflows: Array.isArray(r.body.workflows) ? r.body.workflows : [],
       workspaces: r.body.workspaces || null,
+      // Rows the desktop hides as read; null from a clash that does not say.
+      read: Array.isArray(r.body.read) ? r.body.read.filter((k) => typeof k === "string") : null,
       allow: r.body.allow || { actions: false, control: false },
       hash: typeof r.body.hash === "string" && /^[0-9a-f]{1,32}$/.test(r.body.hash) ? r.body.hash : "",
       at: Date.now(),
@@ -1033,6 +1035,27 @@
     }
   }
   const laterFor = (url) => laterAll()[url] || {};
+  /// The desktop keeps the list of rows marked as read when it says so and
+  /// lets this device act; else the device keeps its own, as before.
+  const readShared = () => !!(data && data.url === selected && data.read && actionsOn());
+  /// What hides a card here: this device's own put-offs, and every row the
+  /// desktop hides as read, as a snooze of the row as it stands.
+  function laterNow() {
+    const own = laterFor(selected);
+    if (!data || data.url !== selected || !data.read) return own;
+    const out = { ...own };
+    const now = Date.now();
+    for (const row of rows()) if (data.read.includes(row.key)) out[row.key] = snoozeEntry(row, "change", now);
+    return out;
+  }
+  /// Tell the desktop a row is read (or not); shown here before it answers.
+  function shareRead(key, read) {
+    const m = current();
+    data.read = data.read.filter((k) => k !== key).concat(read ? [key] : []);
+    call(m, "/api/inbox/read", { key, read }).then((r) => {
+      if (!r.ok) flash(r.message || "Could not reach your computer — try again");
+    });
+  }
   function saveLater(url, map) {
     try {
       if (store) store.setItem(LATER_KEY, JSON.stringify({ ...laterAll(), [url]: map }));
@@ -1085,14 +1108,18 @@
       open({ kind: "new" });
     },
     putOff: (row) => {
-      const map = { ...laterFor(selected), [row.key]: snoozeEntry(row, "change", Date.now()) };
-      saveLater(selected, pruneSnoozes(map, rows(), Date.now()));
+      if (readShared()) shareRead(row.key, true);
+      else {
+        const map = { ...laterFor(selected), [row.key]: snoozeEntry(row, "change", Date.now()) };
+        saveLater(selected, pruneSnoozes(map, rows(), Date.now()));
+      }
       repaintStream();
     },
     bringBack: (key) => {
       const map = { ...laterFor(selected) };
       delete map[key];
       saveLater(selected, map);
+      if (readShared()) shareRead(key, false);
       repaintStream();
     },
     // Read at call time: `actionsOn` is declared further down.
@@ -1122,7 +1149,7 @@
       return;
     }
     pruneStreamQuestions();
-    streamFor(selected).paint(sh.mount, { rows: rows(), sessions: data.sessions, workflows: data.workflows, since: lastVisit(data.url), later: laterFor(data.url) });
+    streamFor(selected).paint(sh.mount, { rows: rows(), sessions: data.sessions, workflows: data.workflows, since: lastVisit(data.url), later: laterNow() });
   }
 
   // ── Sessions: the desktop's sidebar, by workspace ───────────────────

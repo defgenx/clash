@@ -62,6 +62,29 @@ function unsnoozeInboxRow(row) {
   syncInbox();
 }
 
+/// Tell the backend which rows are hidden as read, when that changed: the
+/// phone hides the same ones (`/api/state` → `read`, docs/remote.md).
+let inboxReadSent = null;
+function publishInboxRead() {
+  const keys = splitSnoozed(inboxRows(), inboxSnoozes, Date.now()).snoozed.map((r) => r.key).sort();
+  const sig = keys.join("\n");
+  if (sig === inboxReadSent) return;
+  inboxReadSent = sig;
+  invoke("set_remote_inbox_read", { keys }).catch(() => (inboxReadSent = null));
+}
+
+// A paired device marked a row read, or brought it back: done here, where
+// the list is kept, so every screen agrees.
+listen("remote-inbox-read", (ev) => {
+  const { key, read } = (ev && ev.payload) || {};
+  if (typeof key !== "string") return;
+  if (!read) return unsnoozeInboxRow({ key });
+  const row = inboxRows().find((r) => r.key === key);
+  // A row this window does not list has nothing to hide: drop the claim.
+  if (row) snoozeInboxRow(row, "change");
+  else (inboxReadSent = null), publishInboxRead();
+});
+
 /// The snooze choice for a row, at the pointer.
 function inboxSnoozeMenu(ev, row) {
   showContextMenu(ev.clientX, ev.clientY, [
@@ -465,6 +488,7 @@ function renderInboxBadge() {
 /// that can change what the inbox holds.
 function syncInbox() {
   pruneQuestionCards();
+  publishInboxRead();
   renderInboxBadge();
   syncWaveLive();
   const entry = state.open.get("view:inbox");

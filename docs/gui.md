@@ -1140,7 +1140,9 @@ reason — or *for an hour*, whichever comes first, and the badge drops with it:
 snoozing is how a finished turn you will get to later stops counting. The
 **Snoozed** chip (shown while anything is) lists them with **Unsnooze**. Snoozes
 are remembered across restarts (`gui-state.json` → `inbox.snoozes`) and
-forgotten once they no longer hide anything.
+forgotten once they no longer hide anything. A paired phone hides the same
+rows, and a row marked as read there is snoozed here
+([remote.md → The stream](remote.md#the-stream)).
 
 With the list focused: `↑`/`↓` or `j`/`k` move, `Enter` opens, `z` snoozes
 until the row changes, `⇧Z` for an hour (`z` unsnoozes in the Snoozed view),

@@ -45,6 +45,41 @@ static APPEARANCE: Mutex<Option<serde_json::Value>> = Mutex::new(None);
 /// last gui-state.json the frontend saved or loaded: the phone switches
 /// between them as the sidebar does.
 static WORKSPACES: Mutex<Option<serde_json::Value>> = Mutex::new(None);
+/// The keys of the Inbox rows the desktop hides as read, as its frontend
+/// last pushed them: every device hides the same cards. The desktop owns
+/// the list; a device asks through `/api/inbox/read`.
+static INBOX_READ: Mutex<Vec<String>> = Mutex::new(Vec::new());
+/// The most rows kept as read, and the longest key of one.
+const MAX_READ_ROWS: usize = 500;
+const MAX_ROW_KEY: usize = 300;
+
+/// The frontend's list of rows hidden as read, pushed whenever it changes.
+#[tauri::command]
+pub(crate) fn set_remote_inbox_read(keys: Vec<String>) {
+    let mut keys: Vec<String> = keys
+        .into_iter()
+        .filter(|k| !k.is_empty() && k.len() <= MAX_ROW_KEY)
+        .take(MAX_READ_ROWS)
+        .collect();
+    keys.sort();
+    keys.dedup();
+    *INBOX_READ.lock().unwrap() = keys;
+}
+
+/// A device marked `key` read (or not): shown at once to every device, and
+/// confirmed by the desktop's next push.
+fn note_inbox_read(key: &str, read: bool) -> bool {
+    let mut held = INBOX_READ.lock().unwrap();
+    held.retain(|k| k != key);
+    if read {
+        if held.len() >= MAX_READ_ROWS {
+            return false;
+        }
+        held.push(key.to_string());
+        held.sort();
+    }
+    true
+}
 
 struct Running {
     addr: SocketAddr,
@@ -648,6 +683,9 @@ struct Source {
     max_devices: std::sync::Arc<dyn Fn() -> u32 + Send + Sync>,
     /// A caller was just blocked for wrong codes: tell the desktop (its kind).
     pair_blocked: std::sync::Arc<dyn Fn(String) + Send + Sync>,
+    /// A device marked Inbox row `.0` read (`.1`) or brought it back: tell
+    /// the desktop, which owns the list.
+    inbox_read: std::sync::Arc<dyn Fn(String, bool) + Send + Sync>,
     /// The screen once its `screen_hash` differs from `.0` (or at once for
     /// `None`), held up to `.1` seconds: `(lines, view, hash)`.
     watch: Act<(Option<String>, u64), Watched>,
@@ -741,6 +779,7 @@ fn gui_source(app: AppHandle) -> Source {
     let for_push = app.clone();
     let for_max = app.clone();
     let for_blocked = app.clone();
+    let for_read = app.clone();
     let for_input = app.clone();
     let for_start = app.clone();
     let for_reload = app.clone();
@@ -966,6 +1005,12 @@ fn gui_source(app: AppHandle) -> Source {
         pair_blocked: std::sync::Arc::new(move |kind| {
             let _ = for_blocked.emit("remote-pair-blocked", kind);
         }),
+        inbox_read: std::sync::Arc::new(move |key, read| {
+            let _ = for_read.emit(
+                "remote-inbox-read",
+                serde_json::json!({ "key": key, "read": read }),
+            );
+        }),
         // A connection of its own, so a device watching a screen never
         // queues behind the desktop's use of the control connection.
         watch: std::sync::Arc::new(move |id, (after, wait)| {
@@ -1090,6 +1135,7 @@ fn gui_source(app: AppHandle) -> Source {
                 "sessions": *state.previous.lock().unwrap(),
                 "workflows": *state.last_workflows.lock().unwrap(),
                 "workspaces": WORKSPACES.lock().unwrap().clone(),
+                "read": INBOX_READ.lock().unwrap().clone(),
                 // What this device may do, so the page offers only that.
                 "allow": {
                     "actions": remote.actions,
@@ -1363,6 +1409,7 @@ fn router(source: Source) -> Router {
         )
         .route("/api/status", get(api_status).options(preflight))
         .route("/api/state", get(api_state).options(preflight))
+        .route("/api/inbox/read", post(api_inbox_read).options(preflight))
         .route(
             "/api/sessions/{id}/screen",
             get(api_screen).options(preflight),
@@ -2690,6 +2737,33 @@ async fn api_stash(
 }
 
 #[derive(serde::Deserialize)]
+struct ReadBody {
+    key: String,
+    read: bool,
+}
+
+/// Mark an Inbox row read, or bring it back, on the desktop and so on every
+/// device. Nothing is sent to a session; the row returns when it changes.
+async fn api_inbox_read(
+    AxState(src): AxState<Source>,
+    headers: HeaderMap,
+    axum::Json(body): axum::Json<ReadBody>,
+) -> Response {
+    if let Some(r) = refuse(&src, &headers, Target::New) {
+        return r;
+    }
+    let key = body.key.trim();
+    if key.is_empty() || key.len() > MAX_ROW_KEY {
+        return cors((StatusCode::BAD_REQUEST, "not an inbox row").into_response());
+    }
+    if !note_inbox_read(key, body.read) {
+        return cors((StatusCode::BAD_REQUEST, "too many rows marked as read").into_response());
+    }
+    (src.inbox_read)(key.to_string(), body.read);
+    cors(StatusCode::NO_CONTENT.into_response())
+}
+
+#[derive(serde::Deserialize)]
 struct DecideBody {
     answer: String,
 }
@@ -3784,6 +3858,9 @@ pub(crate) mod tests {
             actions: Arc::new(move || on),
             max_devices: Arc::new(|| 50),
             pair_blocked: Arc::new(|_| {}),
+            inbox_read: Arc::new(|key, read| {
+                LOG.lock().unwrap().push(format!("read {key} {read}"));
+            }),
             known: Arc::new(|id| {
                 (id == "s1").then_some(clash::domain::entities::AgentKind::Claude)
             }),
@@ -4868,6 +4945,23 @@ pub(crate) mod tests {
                 .0,
             204
         );
+        // A row marked as read is in the list every device reads; bringing
+        // it back takes it out.
+        let read = |body: &'static str| {
+            let (on, token) = (on.clone(), token.clone());
+            async move { raw(&on, "POST", "/api/inbox/read", &token, body).await.0 }
+        };
+        assert_eq!(read(r#"{"key":"session:t-read","read":true}"#).await, 204);
+        assert!(INBOX_READ
+            .lock()
+            .unwrap()
+            .contains(&"session:t-read".to_string()));
+        assert_eq!(read(r#"{"key":"session:t-read","read":false}"#).await, 204);
+        assert!(!INBOX_READ
+            .lock()
+            .unwrap()
+            .contains(&"session:t-read".to_string()));
+        assert_eq!(read(r#"{"key":" ","read":true}"#).await, 400);
         // A decision: only on an item the GUI lists, never an empty answer.
         let decide = |path: &'static str, body: &'static str| {
             let (on, token) = (on.clone(), token.clone());
@@ -5024,6 +5118,7 @@ pub(crate) mod tests {
             "async fn api_fit(",
             "async fn api_followup(",
             "async fn api_stash(",
+            "async fn api_inbox_read(",
             "async fn api_decide(",
             "async fn api_workflow_action(",
             "async fn api_team_start(",

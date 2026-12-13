@@ -151,9 +151,15 @@ pinned for both by `gui/tests/stream_view.test.js`).
   - anything else (a wedged agent, CI, PR threads, a keeper) opens.
 - **Swipe** a card right to do its main action (the first option, the
   recommended answer, *Resume*; else *Open*), left to put it off — or tap
-  **Mark as read**, which puts it off too. A card
-  put off is an `attention.js` snooze kept on the device: it is gone until
-  its row changes, and listed at the bottom to bring back.
+  **Mark as read**, which puts it off too. A card put off is gone until its
+  row changes, and listed at the bottom to bring back. **The desktop keeps
+  that list**, so a card marked as read on the phone goes on the desktop
+  and the other way round, at once: the desktop pushes the keys of the rows
+  it hides (`/api/state` → `read`, part of the fingerprint), and the phone
+  asks through `POST /api/inbox/read`, which the desktop applies as its own
+  snooze (`remote-inbox-read`). With actions off, or a clash that sends no
+  `read`, the phone keeps its own put-offs on the device as before, and
+  still hides what the desktop marked.
 - **What you did** this visit is a line each under the cards, and a card
   you answered stays gone until the machine's next poll moves its row.
 - **The box at the bottom** starts a new session with what you type: it
@@ -992,7 +998,7 @@ its address in **Public address**.
 | `GET /api/appearance` | token | the look the desktop last pushed: `{ theme, light, vars, terminal }` (`{}` before the first) |
 | `GET /api/status` | token | `{ app: "clash", hostname, version, pid, startedAt, now, sessionsRunning, needsYou }`, plus `closed: true` when the helper answers for a closed clash |
 | `POST /api/launch` | token + actions | helper only (*When clash is closed*): 202 once clash is being started (at most once per 30 s); 502 with the reason when it could not be |
-| `GET /api/state` | token | `{ status, sessions, workflows, workspaces, allow, hash }`: the lists the GUI last built, its workspaces' names and owned session ids (`{ list, active }`, nothing else of gui-state.json), what this device may do (`allow: { actions, control, teams }`) and the state's fingerprint. With `?after=<hash>&wait=<s>` the answer is held until the state differs from that one, up to `wait` seconds (10 by default, 15 at most); past 16 held watches, 429 |
+| `GET /api/state` | token | `{ status, sessions, workflows, workspaces, read, allow, hash }`: the lists the GUI last built, the keys of the Inbox rows the desktop hides as read (`read`), its workspaces' names and owned session ids (`{ list, active }`, nothing else of gui-state.json), what this device may do (`allow: { actions, control, teams }`) and the state's fingerprint. With `?after=<hash>&wait=<s>` the answer is held until the state differs from that one, up to `wait` seconds (10 by default, 15 at most); past 16 held watches, 429 |
 | `GET /api/sessions/{id}/history` | token + actions | `{ ansi, rows, total, cols }`: the newest `?rows=` rows (500 by default) of scrollback above the screen; `ansi` = base64 of bytes that draw them on a blank terminal `cols` wide and `rows` tall, `total` = rows there are (at most 10,000). Older rows come by asking for more, never as a page of their own |
 | `GET /api/sessions/{id}/screen` | token + actions | `{ lines, prompt, view, hash }`: the visible rows; `{ question, choices: [{ key, label }] }` when a numbered prompt is on screen (else `null`); `view`, the screen with its colours (`{ ansi, cols, rows, cursor, cursor_hidden }`, `ansi` = base64 of bytes that redraw it); and `hash`, its fingerprint. With `?after=<hash>&wait=<s>` the answer is held until the screen differs from that one, up to `wait` seconds (10 by default, 15 at most); past 16 held watches, 429 |
 | `POST /api/sessions` | token + actions | `{ "cwd": "/path", "name": "…", "agent": "claude", "workspace": "main" }` → `{ id }`: a new session there, filed in the desktop workspace of that name (the active one when none matches; the page sends the one picked in its session list); not a folder, or a name or a workspace past 200 characters, is 400 |
@@ -1015,6 +1021,7 @@ its address in **Public address**.
 | `POST /api/sessions/{id}/queued/cancel` | token + actions | `{ "index": 0 }` → `{ queued }`, the count left; a position a delivery has moved is 409 |
 | `POST /api/sessions/{id}/upload?name=<file name>` | token + actions | the file's bytes as the body (up to 25 MB, 120 s to arrive; every other body is 64 KB, 10 s) → `{ path }`: kept under `<clash data>/drops/` with the name reduced to `[A-Za-z0-9._-]`, as a file dropped on the desktop is (`drops::save_dropped_file`). The Conversation composer attaches pasted or picked files this way and sends their paths ahead of the message; its thumbnail of the file is a `blob:` image, which the page's `img-src` allows. An empty body is 400 |
 | `POST /api/sessions/{id}/stash` | token + actions | 204 |
+| `POST /api/inbox/read` | token + actions | `{ key, read }`: mark an Inbox row read, or bring it back, on the desktop and every device. 204; 400 for an empty or over-long key |
 | `POST /api/workflows/{project}/{slug}/decisions/{id}` | token + actions | `{ "answer": "a) …" }` → the item's decisions; empty or over 4000 characters is 400 |
 | `POST /api/workflows/{project}/{slug}/action` | token + actions | one op: `{"op":"launch"}`, `{"op":"approve-plan","launch":true}`, `{"op":"approve-done"}`, `{"op":"request-changes","note":"…","launch":true}`, `{"op":"end-round"}`, `{"op":"check","passes":["diff","drift"],"interactive":false}`, `{"op":"drop-decision","id":"D2"}` → `{}` (`{ session }` when it launched an agent); an unknown op or field is 400, one the stage does not allow is 409 with the reason |
 | `GET /api/workflows/{project}/{slug}/docs/{name}` | token | the markdown of one of the seven named documents; any other name, or one not written yet, is 404 |
