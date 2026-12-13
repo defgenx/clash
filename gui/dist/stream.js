@@ -166,18 +166,7 @@
     };
   }
 
-  /// Who the talk box writes to: `@name` at the start picks a running
-  /// session by a prefix of a word of its name. Answers `{ to, text }` (`to`:
-  /// a session id, or null for a new session) or null while `@` is unmatched.
-  function talkTarget(text, sessions) {
-    const m = /^@(\S+)\s*([\s\S]*)$/.exec(text || "");
-    if (!m) return { to: null, text: (text || "").trim() };
-    const q = m[1].toLowerCase();
-    const hit = sessions.find((s) => s.is_running && nameOf(s).toLowerCase().split(/[^\p{L}\p{N}]+/u).some((w) => w.startsWith(q)));
-    return hit ? { to: hit.id, name: nameOf(hit), text: m[2].trim() } : null;
-  }
-
-  const api = { streamView, theirMove, talkTarget, simplePrompt, MAX_CARDS };
+  const api = { streamView, theirMove, simplePrompt, MAX_CARDS };
   if (node) module.exports = api;
   else Object.assign(window, api);
 })();

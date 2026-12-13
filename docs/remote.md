@@ -164,8 +164,8 @@ pinned for both by `gui/tests/stream_view.test.js`).
   you answered stays gone until the machine's next poll moves its row.
 - **The box at the bottom** starts a new session with what you type: it
   opens the New tab with the text as its *first message*, sent once the
-  session is ready. `@` and a word of a running session's name writes to
-  that session instead.
+  session is ready. To write to a running session, reply on its card or
+  open it.
 
 Without **Allow actions** every card only opens what it names.
 

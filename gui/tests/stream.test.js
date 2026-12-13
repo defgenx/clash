@@ -1,7 +1,7 @@
 // node --test gui/tests/ — the stream's pure model.
 const { test } = require("node:test");
 const assert = require("node:assert/strict");
-const { streamView, talkTarget, simplePrompt } = require("../dist/stream.js");
+const { streamView, simplePrompt } = require("../dist/stream.js");
 const { BAND, snoozeEntry } = require("../dist/attention.js");
 
 const NOW = Date.parse("2026-09-01T12:00:00Z");
@@ -120,14 +120,6 @@ test("the oldest wait on you is the stream's longest-standing row", () => {
   const rows = [row({ key: "a", since: NOW - 5000 }), row({ key: "b", since: NOW - 60000 }), row({ key: "c", since: 0 })];
   assert.equal(streamView({ rows, now: NOW }).oldest, NOW - 60000);
   assert.equal(streamView({ rows: [], now: NOW }).oldest, 0);
-});
-
-test("@ in the talk box picks a running session by a word of its name", () => {
-  const sessions = [sess({ id: "r", name: "Release notes" }), sess({ id: "x", name: "Notes off", is_running: false })];
-  assert.deepEqual(talkTarget("open the PR", sessions), { to: null, text: "open the PR" });
-  assert.deepEqual(talkTarget("@not shorter please", sessions), { to: "r", name: "Release notes", text: "shorter please" });
-  assert.deepEqual(talkTarget("@rel", sessions), { to: "r", name: "Release notes", text: "" });
-  assert.equal(talkTarget("@nobody hi", sessions), null);
 });
 
 test("an item with open decisions gets its decision card whatever else it waits on", () => {

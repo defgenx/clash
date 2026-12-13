@@ -50,7 +50,6 @@
     // A card you answered stays gone until its row moves (the next refresh).
     const handled = new Map(); // row key → its signature when you handled it
     let record = []; // what you did this visit, newest last
-    let talkTo = null; // { id, name }: who the talk box writes to; null = a new session
     let sessionsSeen = [];
     const steps = new Map(); // session id → { stamp, text, at, reading }: their move's live step
 
@@ -470,11 +469,10 @@
       });
     }
 
-    /// The one box at the bottom: `@name` writes to a session, anything else
-    /// starts a new one with it as the first message.
+    /// The one box at the bottom: what you type starts a new session, as
+    /// its first message.
     function talkBox() {
       const box = el("form", "sv-talk");
-      const to = el("div", "sv-talk-to");
       const line = el("div", "sv-talk-row");
       const input = el("input");
       input.type = "text";
@@ -483,31 +481,11 @@
       input.spellcheck = true;
       const send = button("↑", "sv-send", null);
       send.type = "submit";
-      send.setAttribute("aria-label", "Send");
+      send.setAttribute("aria-label", "Start a new session");
       line.append(input, send);
-      box.append(to, line);
+      box.append(line);
       const sync = () => {
-        to.replaceChildren();
-        if (talkTo) {
-          to.append(
-            document.createTextNode("To "),
-            el("b", null, talkTo.name),
-            document.createTextNode(" · "),
-            button("a new session instead", "sv-name", () => {
-              talkTo = null;
-              sync();
-            })
-          );
-        } else to.append(document.createTextNode("Starts a new session · type @ and a name to write to one"));
-        input.placeholder = talkTo ? `Tell ${talkTo.name}…` : host.talkHint();
-      };
-      input.oninput = () => {
-        if (!/^@\S+\s/.test(input.value)) return;
-        const t = window.talkTarget(input.value, sessionsSeen);
-        if (!t) return;
-        talkTo = { id: t.to, name: t.name };
-        input.value = t.text;
-        sync();
+        input.placeholder = host.talkHint();
       };
       input.addEventListener("keydown", (e) => {
         if (e.key === "Escape") {
@@ -515,7 +493,7 @@
           input.blur();
         }
       });
-      box.onsubmit = async (e) => {
+      box.onsubmit = (e) => {
         e.preventDefault();
         const text = input.value.trim();
         if (!text) return;
@@ -523,19 +501,8 @@
           host.flash("Actions are off on that machine: turn on Settings › Remote access › Allow actions.");
           return;
         }
-        if (!talkTo) {
-          input.value = "";
-          host.newSession(text);
-          return;
-        }
-        send.disabled = true;
-        const target = talkTo;
-        const ok = await run({ sessionId: target.id, title: target.name, ref: { kind: "session", id: target.id } }, { label: text, op: { op: "say", text } }, null);
-        send.disabled = false;
-        if (ok) {
-          input.value = "";
-          host.repaint();
-        }
+        input.value = "";
+        host.newSession(text);
       };
       sync();
       return { box, sync, input };
