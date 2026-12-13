@@ -127,7 +127,7 @@ mod tests {
 
     #[test]
     fn every_cli_has_builtins_with_unique_names() {
-        for kind in crate::application::agent_console::ALL {
+        for kind in crate::application::harness::ALL {
             let list = builtins(console(kind));
             assert!(list.len() > 10, "{kind:?}");
             let mut names: Vec<&str> = list.iter().map(|c| c.name.as_str()).collect();

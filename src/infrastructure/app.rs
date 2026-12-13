@@ -85,8 +85,10 @@ impl App {
             .with_omp_dir(Some(settings.omp_dir()))
             .with_hermes_home(Some(settings.hermes_home()));
         let mut agents = crate::infrastructure::agent::Agents::from_config(&settings);
-        agents.claude_bin = claude_bin;
-        agents.claude_projects_dir = data_dir.join("projects");
+        // `--data-dir` and `--claude-bin` are Claude Code's own.
+        let claude = agents.settings_mut(crate::domain::entities::AgentKind::Claude);
+        claude.bin = claude_bin;
+        claude.home = data_dir.clone();
 
         // Install Claude Code hooks for instant status detection
         if let Err(e) = crate::infrastructure::hooks::install_hooks(&data_dir) {
@@ -164,7 +166,9 @@ impl App {
         // forks (claude --resume writes a NEW transcript while hooks keep
         // reporting the old id) so the session list and the first resume
         // land on the conversation the user actually left off in.
-        crate::infrastructure::hooks::registry::heal_registry_forks(&data_dir.join("projects"));
+        crate::infrastructure::hooks::registry::heal_registry_forks(|kind, cwd, id| {
+            agents.latest_conversation(kind, cwd, id)
+        });
 
         let (fs_tx, fs_rx) = tokio::sync::mpsc::unbounded_channel();
         let status_dir = crate::infrastructure::hooks::status_dir(&data_dir);

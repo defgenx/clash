@@ -652,7 +652,7 @@ mod tests {
         assert!(When::Now.needs_control());
         assert!(!When::Auto.needs_control());
     }
-    use crate::application::agent_console::ALL;
+    use crate::application::harness::ALL;
     use crate::application::remote::PromptChoice;
     use crate::domain::entities::AgentKind;
 

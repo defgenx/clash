@@ -2378,7 +2378,7 @@ Two halves enforce it. The kickoff always states the choice
 `Mode:` — the pure `Delegation::clause`), and each skill's *Lead and subagents*
 section says how to size it; the models themselves are pinned by the launch,
 not left to the lead (`Agents::with_workflow_models`, pure rules in
-`delegation_env` / `omp_subagent_overlay`):
+`Harness::subagent_env` / `Harness::subagent_overlay`):
 
 | | Lead | Subagents |
 |---|---|---|

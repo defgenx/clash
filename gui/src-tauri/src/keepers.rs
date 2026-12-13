@@ -8,7 +8,7 @@ use std::path::PathBuf;
 
 use clash::application::harness;
 use clash::application::keeper as rules;
-use clash::domain::entities::{AgentKind, Session, SessionStatus};
+use clash::domain::entities::{Session, SessionStatus};
 use clash::domain::keeper::{Keeper, KeeperView};
 use clash::domain::ports::WorkflowRepository;
 use clash::infrastructure::activity::TranscriptDirs;
@@ -17,7 +17,6 @@ use clash::infrastructure::clock::now_ms;
 use clash::infrastructure::hooks::registry::ClashSession;
 use clash::infrastructure::keeper_driver::{self as driver, KeeperDriver, KeeperHost};
 use clash::infrastructure::keepers::{self as store};
-use clash::infrastructure::model_catalog;
 use tauri::{Emitter, Manager, State};
 
 use crate::GuiState;
@@ -360,16 +359,11 @@ pub(crate) fn phone_keepers(app: &tauri::AppHandle) -> serde_json::Value {
 }
 
 pub(crate) fn harness_options(state: &GuiState) -> Vec<harness::HarnessOptions> {
-    let cfg = state.config.get();
     let agents = state.agents();
-    let models = harness::ConfiguredModels {
-        omp: cfg.workflows.omp_model.clone(),
-        hermes: cfg.workflows.hermes_model.clone(),
-        lead: cfg.workflows.lead_model.clone(),
-        omp_catalog: model_catalog::omp_models(&agents.bin(AgentKind::Omp)),
-        hermes_catalog: model_catalog::hermes_models(&cfg.hermes_home()),
-    };
-    harness::keeper_options(|kind| agent::bin_available(&agents.bin(kind)), &models)
+    harness::keeper_options(
+        |kind| agent::bin_available(&agents.bin(kind)),
+        &agents.models(),
+    )
 }
 
 /// Per agent CLI: whether it is installed, the models clash offers (OMP's

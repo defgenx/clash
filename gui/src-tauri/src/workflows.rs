@@ -2313,7 +2313,7 @@ async fn spawn_item_session(
     let agents = state.agents();
     let fresh = agents.fresh(agent, session_id, cwd);
     let launch = agents.with_workflow_models(agent, fresh, &round);
-    let args = clash::infrastructure::agent::with_prompt(agent, launch.args, &prompt);
+    let args = clash::application::harness::of(agent).with_prompt(launch.args, &prompt);
     let env = launch.env;
     let mut control = state.control.lock().await;
     crate::ensure_connected(&mut control).await;
@@ -5940,7 +5940,7 @@ pub(crate) fn get_skill(
     name: String,
     agent: Option<String>,
 ) -> Result<SkillText, String> {
-    use clash::application::skill_template::{render_lines, HARNESSES, TOKENS};
+    use clash::application::skill_template::{render_lines, TOKENS};
     if name.is_empty() || name.contains(['/', '\\', '\0']) || name == "." || name == ".." {
         return Err(format!("Invalid skill name: '{}'", name));
     }
@@ -5974,8 +5974,12 @@ pub(crate) fn get_skill(
         if !run.is_empty() {
             passages.push(run.join("\n"));
         }
-        let i = HARNESSES.iter().position(|k| *k == kind).unwrap_or(0);
-        tokens = TOKENS.iter().map(|(_, v)| v[i].to_string()).collect();
+        let h = clash::application::harness::of(kind);
+        tokens = TOKENS
+            .iter()
+            .filter_map(|t| h.skill_token(t))
+            .map(str::to_string)
+            .collect();
     }
     Ok(SkillText {
         text,

@@ -253,19 +253,15 @@ fn listed_mcp(cfg: &Config) -> Vec<McpServer> {
 /// Everything [`core::status`] reads. Cheap: files and `PATH` lookups, no
 /// process and no network.
 pub fn facts(cfg: &Config, live: &Live) -> Facts {
-    let agents = harness::AGENTS
-        .iter()
-        .map(|kind| {
-            let bin = match kind {
-                crate::domain::entities::AgentKind::Claude => &cfg.general.claude_bin,
-                crate::domain::entities::AgentKind::Omp => &cfg.general.omp_bin,
-                crate::domain::entities::AgentKind::Hermes => &cfg.general.hermes_bin,
-            };
+    let agents = crate::infrastructure::harness::all()
+        .map(|r| {
+            let h = harness::of(r.kind());
+            let bin = r.settings(cfg).bin;
             AgentFact {
-                id: kind.as_str(),
-                label: harness::agent_label(*kind),
-                bin: bin.clone(),
-                found: agent::bin_available(bin),
+                id: h.kind().as_str(),
+                label: h.label(),
+                found: agent::bin_available(&bin),
+                bin,
             }
         })
         .collect();

@@ -1,16 +1,11 @@
-//! What to exec for a session, per agent CLI. Every spawn site — both
-//! frontends, the workflow launchers — builds its command line here, so the
-//! differences between the agent CLIs live in one file:
-//!
-//! | | Claude Code | OMP | Hermes |
-//! |---|---|---|---|
-//! | new session under clash id `X` | `--session-id X` | `--resume <bucket>/<ts>_X.jsonl` (clash seeds the file; omp resumes it) | `chat -c clash:X --create-if-missing` (Hermes mints its own id; the title names it) |
-//! | resume | `--resume <conversation>` (forks; chased in the registry) | `--resume <file>` (appends in place) | the same `-c clash:X` (Hermes follows compression to the tip); `chat --resume <id>` for a session clash did not name |
-//! | initial prompt | positional | positional | `-q <prompt>` (on a TTY it seeds the interactive chat as its first turn) |
+//! What to exec for a session. Every spawn site — both frontends, the
+//! workflow launchers — builds its command line here, from the agent's
+//! harness (`application::harness`: argv, prompt, models, env) and runtime
+//! (`infrastructure::harness`: settings, session files); nothing here
+//! matches an agent kind. Per-agent table: `docs/harnesses.md`.
 //!
 //! Status hooks are injected by the daemon at spawn (`daemon::session`), not
-//! here, so a bare `claude`/`omp` from any caller still gets them. Hermes's
-//! are a plugin it loads itself (`hooks::install_hooks`).
+//! here, so a bare `claude`/`omp` from any caller still gets them.
 //!
 //! A **workflow** session's models are applied here too
 //! ([`Agents::with_workflow_models`]) — at its first launch *and* at every
@@ -23,8 +18,8 @@ use std::path::{Path, PathBuf};
 use crate::application::review_size::RoundModels;
 use crate::domain::entities::AgentKind;
 use crate::infrastructure::config::Config;
+use crate::infrastructure::harness::{self as runtime, Settings};
 use crate::infrastructure::hooks::registry::{self, ClashSession};
-use crate::infrastructure::{hermes, omp};
 
 /// Binary, argv and extra env for one daemon spawn.
 #[derive(Debug, Clone, PartialEq, Default)]
@@ -32,126 +27,77 @@ pub struct Launch {
     pub bin: String,
     pub args: Vec<String>,
     pub env: HashMap<String, String>,
-    /// Start the PTY raw ([`raw_startup`]); the daemon's `raw_startup` flag.
+    /// Start the PTY raw (`Harness::raw_startup`); the daemon's `raw_startup` flag.
     pub raw_startup: bool,
 }
 
-/// Whether `agent` gets a raw PTY at exec. Claude Code and OMP switch the
-/// terminal to raw themselves, so a raw start only closes the cooked window
-/// before they do. Hermes prints its banner with bare `\n` before its REPL
-/// takes the terminal, so on a raw PTY each line starts where the last one
-/// ended. See `docs/hooks.md` → Hermes sessions.
-pub fn raw_startup(agent: AgentKind) -> bool {
-    match agent {
-        AgentKind::Claude | AgentKind::Omp => true,
-        AgentKind::Hermes => false,
-    }
-}
-
-/// The `workflows.*` model settings, per harness — what a workflow session
-/// is launched with.
-#[derive(Debug, Clone, Default)]
-pub struct WorkflowModels {
-    pub delegation: String,
-    pub claude_lead: String,
-    pub claude_subagent: String,
-    pub omp_lead: String,
-    pub omp_subagent: String,
-    pub hermes_lead: String,
-}
-
-/// Where each agent lives on this machine, from config.
+/// Where each agent CLI lives on this machine and what it runs on, from
+/// config (`Runtime::settings`).
 #[derive(Debug, Clone)]
 pub struct Agents {
-    pub claude_bin: String,
-    pub omp_bin: String,
-    pub hermes_bin: String,
-    /// `~/.claude/projects` — Claude transcripts.
-    pub claude_projects_dir: PathBuf,
-    /// `~/.omp/agent` — OMP sessions and skills.
-    pub omp_dir: PathBuf,
-    /// `~/.hermes` — Hermes's session store.
-    pub hermes_home: PathBuf,
-    pub workflow: WorkflowModels,
-    /// Where the OMP subagent overlay is written (clash's data dir).
-    pub omp_overlay_path: PathBuf,
+    /// Every harness's settings.
+    pub harnesses: HashMap<AgentKind, Settings>,
+    /// `workflows.delegation`.
+    pub delegation: String,
+    /// Where subagent overlays are written (clash's data dir):
+    /// `<dir>/<agent>/workflow-models.yml`.
+    pub overlay_dir: PathBuf,
     /// `teams.enabled`: whether team starts are allowed.
     pub teams_enabled: bool,
     /// `insights.model`, for the analyst's launch and every resume.
     pub insights_model: String,
 }
 
-// ── Pure argv ────────────────────────────────────────────────────────
-
-/// Argv starting a brand-new session. `omp_file` is where omp must create it.
-pub fn fresh_args(agent: AgentKind, id: &str, omp_file: &Path) -> Vec<String> {
-    match agent {
-        AgentKind::Claude => vec!["--session-id".into(), id.into()],
-        AgentKind::Omp => vec!["--resume".into(), omp_file.to_string_lossy().into_owned()],
-        AgentKind::Hermes => hermes::launch_args(id),
-    }
-}
-
-/// Argv resuming `conversation` (Claude; for Hermes its Hermes id) / the
-/// transcript at `omp_file` (OMP).
-pub fn resume_args(agent: AgentKind, conversation: &str, omp_file: &Path) -> Vec<String> {
-    match agent {
-        AgentKind::Claude => vec!["--resume".into(), conversation.into()],
-        AgentKind::Omp => vec!["--resume".into(), omp_file.to_string_lossy().into_owned()],
-        AgentKind::Hermes => hermes::resume_args(conversation),
-    }
-}
-
-/// Add an initial prompt. Claude Code takes it **first**: its variadic flags
-/// (`--add-dir`, `--allowedTools`) swallow every later bare argument, so a
-/// prompt after them would be read as one more folder or rule. OMP takes it
-/// last; Hermes as `-q`, whose text seeds the interactive chat on a TTY.
-pub fn with_prompt(agent: AgentKind, mut args: Vec<String>, prompt: &str) -> Vec<String> {
-    match agent {
-        AgentKind::Claude => args.insert(0, prompt.into()),
-        AgentKind::Hermes => args.extend(["-q".into(), prompt.into()]),
-        AgentKind::Omp => args.push(prompt.into()),
-    }
-    args
-}
-
 impl Agents {
     pub fn from_config(cfg: &Config) -> Self {
         Self {
-            claude_bin: cfg.general.claude_bin.clone(),
-            omp_bin: cfg.general.omp_bin.clone(),
-            hermes_bin: cfg.general.hermes_bin.clone(),
-            claude_projects_dir: cfg.claude_dir().join("projects"),
-            omp_dir: cfg.omp_dir(),
-            hermes_home: cfg.hermes_home(),
-            workflow: WorkflowModels {
-                delegation: cfg.workflows.delegation.clone(),
-                claude_lead: cfg.workflows.lead_model.clone(),
-                claude_subagent: cfg.workflows.subagent_model.clone(),
-                omp_lead: cfg.workflows.omp_model.clone(),
-                hermes_lead: cfg.workflows.hermes_model.clone(),
-                omp_subagent: cfg.workflows.omp_subagent_model.clone(),
-            },
-            omp_overlay_path: Config::clash_data_dir()
-                .join("omp")
-                .join("workflow-models.yml"),
+            harnesses: runtime::all()
+                .map(|r| (r.kind(), r.settings(cfg)))
+                .collect(),
+            delegation: cfg.workflows.delegation.clone(),
+            overlay_dir: Config::clash_data_dir(),
             teams_enabled: cfg.teams.enabled,
             insights_model: cfg.insights.model.clone(),
         }
     }
 
-    /// The model clash's settings name for `agent` (`workflows.lead_model`,
-    /// `workflows.omp_model`, `workflows.hermes_model`); empty = the agent
-    /// CLI's own default.
+    /// `agent`'s settings; empty ones for a harness config never named.
+    pub fn settings(&self, agent: AgentKind) -> &Settings {
+        static NONE: std::sync::OnceLock<Settings> = std::sync::OnceLock::new();
+        self.harnesses
+            .get(&agent)
+            .unwrap_or_else(|| NONE.get_or_init(Settings::default))
+    }
+
+    pub fn settings_mut(&mut self, agent: AgentKind) -> &mut Settings {
+        self.harnesses.entry(agent).or_default()
+    }
+
+    /// The model clash's settings name for `agent` (`Settings::lead`); empty
+    /// = the agent CLI's own default.
     pub fn default_model(&self, agent: AgentKind) -> &str {
-        let w = &self.workflow;
-        crate::application::workflow::launch_model(
-            agent,
-            &w.claude_lead,
-            &w.omp_lead,
-            &w.hermes_lead,
-        )
-        .unwrap_or("")
+        self.settings(agent).lead.trim()
+    }
+
+    /// Every harness's configured model and catalog, for the keeper form.
+    /// Blocking: a catalog may run its CLI.
+    pub fn models(&self) -> crate::application::harness::ConfiguredModels {
+        runtime::all()
+            .map(|r| {
+                let s = self.settings(r.kind());
+                let m = crate::application::harness::AgentModels {
+                    lead: s.lead.clone(),
+                    lead_setting: s.lead_setting,
+                    catalog: r.catalog(s),
+                };
+                (r.kind(), m)
+            })
+            .collect()
+    }
+
+    /// `agent`'s newest conversation of `id`, where a resume forks it.
+    pub fn latest_conversation(&self, agent: AgentKind, cwd: &str, id: &str) -> Option<String> {
+        runtime::of(agent).latest_conversation(self.settings(agent), cwd, id)
     }
 
     /// Apply a keeper's launch flags (`application::keeper::launch_flags`) to
@@ -188,46 +134,49 @@ impl Agents {
         mut launch: Launch,
         round: &RoundModels,
     ) -> Launch {
-        use crate::application::workflow::{delegation_env, launch_model, Delegation};
-        let w = &self.workflow;
-        let claude_lead = round.lead.as_deref().unwrap_or(&w.claude_lead);
-        if let Some(m) = launch_model(agent, claude_lead, &w.omp_lead, &w.hermes_lead) {
-            launch
-                .args
-                .extend(crate::application::harness::model_args(agent, m));
-        }
+        use crate::application::workflow::{delegation_env, Delegation};
+        let h = crate::application::harness::of(agent);
+        // A sized round overrides the pins where the harness sizes reviews.
+        let round = if h.sizes_reviews() {
+            round.clone()
+        } else {
+            RoundModels::default()
+        };
+        let lead = round.lead.as_deref().unwrap_or(self.default_model(agent));
+        launch
+            .args
+            .extend(crate::application::harness::model_args(agent, lead));
         let delegation = Delegation::from_settings(
-            &w.delegation,
-            match agent {
-                AgentKind::Claude => round.subagent.as_deref().unwrap_or(&w.claude_subagent),
-                AgentKind::Omp => &w.omp_subagent,
-                AgentKind::Hermes => "",
-            },
+            &self.delegation,
+            round
+                .subagent
+                .as_deref()
+                .unwrap_or(&self.settings(agent).subagent),
         );
-        let overlay = match agent {
-            AgentKind::Omp if delegation.subagents && !delegation.subagent_model.is_empty() => {
-                self.write_omp_overlay(delegation.subagent_model)
+        let overlay = match h.subagent_overlay(delegation.subagent_model) {
+            Some(body) if delegation.subagents && !delegation.subagent_model.is_empty() => {
+                self.write_overlay(agent, &body)
             }
             _ => None,
         };
-        let inherited =
-            std::env::var(crate::application::workflow::OMP_CONFIG_FILES_ENV).unwrap_or_default();
         launch.env.extend(delegation_env(
             agent,
             &delegation,
             overlay.as_deref(),
-            &inherited,
+            &|k| std::env::var(k).ok(),
         ));
         launch
     }
 
-    /// Write the OMP subagent overlay when its content changed; `None` when it
+    /// Write a subagent overlay when its content changed; `None` when it
     /// cannot be written, which costs the pin and never the session (omp
     /// refuses to start on a missing `PI_CONFIG_FILES` entry).
-    fn write_omp_overlay(&self, model: &str) -> Option<String> {
-        let path = &self.omp_overlay_path;
-        let body = crate::application::workflow::omp_subagent_overlay(model);
-        if std::fs::read_to_string(path).ok().as_deref() != Some(body.as_str()) {
+    fn write_overlay(&self, agent: AgentKind, body: &str) -> Option<String> {
+        let path = &self
+            .overlay_dir
+            .join(agent.as_str())
+            .join("workflow-models.yml");
+        if std::fs::read_to_string(path).ok().as_deref() != Some(body) {
             let written = path
                 .parent()
                 .map_or(Ok(()), std::fs::create_dir_all)
@@ -243,34 +192,17 @@ impl Agents {
     }
 
     pub fn bin(&self, agent: AgentKind) -> String {
-        match agent {
-            AgentKind::Claude => self.claude_bin.clone(),
-            AgentKind::Omp => self.omp_bin.clone(),
-            AgentKind::Hermes => self.hermes_bin.clone(),
-        }
+        self.settings(agent).bin.clone()
     }
 
     /// A brand-new session under clash id `id`, started in `cwd`.
     pub fn fresh(&self, agent: AgentKind, id: &str, cwd: &str) -> Launch {
-        let omp_file = match agent {
-            AgentKind::Omp => {
-                let file = omp::new_session_path(&self.omp_dir, cwd, id);
-                // omp 18 no longer materializes a session at a `--resume`
-                // path that does not exist — it errors out instead — so the
-                // file has to exist before the spawn. Seeding it is what puts
-                // the clash id in omp's hands: filename suffix, header id and
-                // session picker all resolve to the row clash lists.
-                if let Err(e) = omp::seed_new_session_file(&file, id, cwd) {
-                    tracing::warn!("omp session file not seeded ({}): {}", file.display(), e);
-                }
-                file
-            }
-            AgentKind::Claude | AgentKind::Hermes => PathBuf::new(),
-        };
+        let h = crate::application::harness::of(agent);
+        let seeded = runtime::of(agent).seed(self.settings(agent), id, cwd);
         Launch {
             bin: self.bin(agent),
-            args: fresh_args(agent, id, &omp_file),
-            raw_startup: raw_startup(agent),
+            args: h.fresh_args(id, &seeded),
+            raw_startup: h.raw_startup(),
             ..Launch::default()
         }
     }
@@ -286,10 +218,7 @@ impl Agents {
         session_id: &str,
         cwd: Option<&str>,
     ) -> Launch {
-        let cwd_str = cwd.unwrap_or("");
-        self.relaunch_with(registry, session_id, cwd, |conv| {
-            claude_transcript_exists(&self.claude_projects_dir, cwd_str, conv)
-        })
+        self.relaunch_with(registry, session_id, cwd, |_| false)
     }
 
     /// The Insights analyst's flags ([`crate::application::insights::analyst_flags`]):
@@ -304,73 +233,42 @@ impl Agents {
         launch
     }
 
-    /// [`Self::relaunch`] with the caller's own "does this Claude
-    /// conversation have a transcript" check — the GUI also looks under the
-    /// project dirs its last session list recorded.
+    /// [`Self::relaunch`] with the caller's own "has this conversation a
+    /// transcript" check, besides the runtime's — the GUI also looks under
+    /// the project dirs its last session list recorded.
     pub fn relaunch_with(
         &self,
         registry: &HashMap<String, ClashSession>,
         session_id: &str,
         cwd: Option<&str>,
-        claude_has_transcript: impl Fn(&str) -> bool,
+        known: impl Fn(&str) -> bool,
     ) -> Launch {
-        // An unregistered id (a wild takeover) is whichever agent holds its
-        // transcript.
+        // An unregistered id (a wild takeover) is whichever agent holds it.
         let agent = registry::registered_agent(registry, session_id).unwrap_or_else(|| {
-            if omp::find_session_file(&self.omp_dir, session_id).is_some() {
-                AgentKind::Omp
-            } else if hermes::find(&hermes::load_conversations(&self.hermes_home), session_id)
-                .is_some()
-            {
-                AgentKind::Hermes
-            } else {
-                AgentKind::Claude
-            }
+            runtime::all()
+                .find(|r| r.holds(self.settings(r.kind()), session_id))
+                .map_or_else(AgentKind::default, |r| r.kind())
         });
         let cwd = cwd.unwrap_or("");
-        let conversation = registry::resolve_latest_conversation(
-            registry,
-            &self.claude_projects_dir,
-            cwd,
-            session_id,
-        );
+        let conversation =
+            registry::resolve_latest_conversation(registry, cwd, session_id, |c, id| {
+                self.latest_conversation(agent, c, id)
+            });
         registry::record_resumed_conversation(session_id, &conversation);
-        let launch = match agent {
-            AgentKind::Claude => {
-                if claude_has_transcript(&conversation) {
-                    Launch {
-                        bin: self.bin(agent),
-                        args: resume_args(agent, &conversation, Path::new("")),
-                        raw_startup: raw_startup(agent),
-                        ..Launch::default()
-                    }
-                } else {
-                    self.fresh(agent, session_id, cwd)
-                }
-            }
-            AgentKind::Omp => match omp::find_session_file(&self.omp_dir, &conversation) {
-                Some(file) => Launch {
-                    bin: self.bin(agent),
-                    args: resume_args(agent, &conversation, &file),
-                    raw_startup: raw_startup(agent),
-                    ..Launch::default()
-                },
-                None => self.fresh(agent, session_id, cwd),
+        let h = crate::application::harness::of(agent);
+        let launch = match runtime::of(agent).resume_target(
+            self.settings(agent),
+            cwd,
+            &conversation,
+            &known,
+        ) {
+            Some(target) => Launch {
+                bin: self.bin(agent),
+                args: h.resume_args(&target),
+                raw_startup: h.raw_startup(),
+                ..Launch::default()
             },
-            // A session clash named resumes by its title, which Hermes
-            // resolves to the live tip; one started elsewhere by its id.
-            AgentKind::Hermes => {
-                let convs = hermes::load_conversations(&self.hermes_home);
-                match hermes::find(&convs, &conversation).filter(|c| !c.spawned_by_clash()) {
-                    Some(c) => Launch {
-                        bin: self.bin(agent),
-                        args: resume_args(agent, &c.tip, Path::new("")),
-                        raw_startup: raw_startup(agent),
-                        ..Launch::default()
-                    },
-                    None => self.fresh(agent, session_id, cwd),
-                }
-            }
+            None => self.fresh(agent, session_id, cwd),
         };
         // A resume keeps none of the first launch's flags or env, so a
         // workflow session would otherwise come back on the agent's default
@@ -539,6 +437,8 @@ pub fn find_transcript_cwd(projects: &Path, session_id: &str) -> Option<String> 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::application::harness::of;
+    use crate::infrastructure::omp;
 
     #[test]
     fn transcript_cwd_is_the_first_non_empty_cwd() {
@@ -576,20 +476,22 @@ mod tests {
 
     #[test]
     fn claude_new_sessions_pin_the_id_and_omp_ones_pin_the_file() {
-        let f = Path::new("/s/-p/2026_X.jsonl");
-        assert_eq!(fresh_args(AgentKind::Claude, "X", f), ["--session-id", "X"]);
+        let f = "/s/-p/2026_X.jsonl";
         assert_eq!(
-            fresh_args(AgentKind::Omp, "X", f),
+            of(AgentKind::Claude).fresh_args("X", f),
+            ["--session-id", "X"]
+        );
+        assert_eq!(
+            of(AgentKind::Omp).fresh_args("X", f),
             ["--resume", "/s/-p/2026_X.jsonl"]
         );
     }
 
     #[test]
     fn resume_uses_the_conversation_for_claude_and_the_file_for_omp() {
-        let f = Path::new("/s/-p/2026_Y.jsonl");
-        assert_eq!(resume_args(AgentKind::Claude, "Y", f), ["--resume", "Y"]);
+        assert_eq!(of(AgentKind::Claude).resume_args("Y"), ["--resume", "Y"]);
         assert_eq!(
-            resume_args(AgentKind::Omp, "Y", f),
+            of(AgentKind::Omp).resume_args("/s/-p/2026_Y.jsonl"),
             ["--resume", "/s/-p/2026_Y.jsonl"]
         );
     }
@@ -628,7 +530,7 @@ mod tests {
         assert_eq!(relaunch.args, fresh.args);
         assert!(!fresh.raw_startup && !relaunch.raw_startup);
         assert_eq!(
-            resume_args(AgentKind::Hermes, "local-1", Path::new("")),
+            of(AgentKind::Hermes).resume_args("local-1"),
             ["chat", "--resume", "local-1"]
         );
     }
@@ -681,15 +583,15 @@ mod tests {
     fn a_prompt_is_never_read_as_a_flag_value() {
         let base = vec!["--model".to_string(), "opus".to_string()];
         assert_eq!(
-            with_prompt(AgentKind::Claude, base.clone(), "do it"),
+            of(AgentKind::Claude).with_prompt(base.clone(), "do it"),
             ["do it", "--model", "opus"]
         );
         assert_eq!(
-            with_prompt(AgentKind::Omp, base.clone(), "do it"),
+            of(AgentKind::Omp).with_prompt(base.clone(), "do it"),
             ["--model", "opus", "do it"]
         );
         assert_eq!(
-            with_prompt(AgentKind::Hermes, base, "do it"),
+            of(AgentKind::Hermes).with_prompt(base, "do it"),
             ["--model", "opus", "-q", "do it"]
         );
         let dir = tempfile::TempDir::new().unwrap();
@@ -706,7 +608,7 @@ mod tests {
             dir.path(),
         );
         assert!(launch.args.contains(&"--add-dir".to_string()));
-        let args = with_prompt(AgentKind::Claude, launch.args, "[keeper ci] the call");
+        let args = of(AgentKind::Claude).with_prompt(launch.args, "[keeper ci] the call");
         assert_eq!(args[0], "[keeper ci] the call");
     }
 
@@ -792,16 +694,47 @@ mod tests {
         assert!(wf.contains("workflow_round_is_team("));
     }
 
+    /// The workflow settings each runtime would read from config.
+    #[derive(Default)]
+    struct WorkflowModels {
+        delegation: String,
+        claude_lead: String,
+        claude_subagent: String,
+        omp_lead: String,
+        omp_subagent: String,
+        hermes_lead: String,
+    }
+
     fn agents_with(dir: &Path, w: WorkflowModels) -> Agents {
+        let s = |bin: &str, home: PathBuf, lead: &str, subagent: &str| Settings {
+            bin: bin.into(),
+            home,
+            lead: lead.into(),
+            lead_setting: "",
+            subagent: subagent.into(),
+        };
         Agents {
-            claude_bin: "claude".into(),
-            omp_bin: "omp".into(),
-            hermes_bin: "hermes".into(),
-            claude_projects_dir: dir.join("projects"),
-            omp_dir: dir.join("omp"),
-            hermes_home: dir.join("hermes"),
-            workflow: w,
-            omp_overlay_path: dir.join("clash").join("workflow-models.yml"),
+            harnesses: HashMap::from([
+                (
+                    AgentKind::Claude,
+                    s(
+                        "claude",
+                        dir.to_path_buf(),
+                        &w.claude_lead,
+                        &w.claude_subagent,
+                    ),
+                ),
+                (
+                    AgentKind::Omp,
+                    s("omp", dir.join("omp"), &w.omp_lead, &w.omp_subagent),
+                ),
+                (
+                    AgentKind::Hermes,
+                    s("hermes", dir.join("hermes"), &w.hermes_lead, ""),
+                ),
+            ]),
+            delegation: w.delegation,
+            overlay_dir: dir.join("clash"),
             teams_enabled: false,
             insights_model: String::new(),
         }
@@ -995,18 +928,10 @@ mod tests {
     #[test]
     fn omp_fresh_launch_creates_the_file_in_omps_bucket_for_the_cwd() {
         let dir = tempfile::TempDir::new().unwrap();
-        let agents = Agents {
-            claude_bin: "claude".into(),
-            omp_bin: "/opt/omp".into(),
-            hermes_bin: "hermes".into(),
-            claude_projects_dir: PathBuf::from("/nope"),
-            omp_dir: dir.path().join("omp-agent"),
-            hermes_home: PathBuf::from("/nope"),
-            workflow: WorkflowModels::default(),
-            omp_overlay_path: PathBuf::from("/nope/overlay.yml"),
-            teams_enabled: false,
-            insights_model: String::new(),
-        };
+        let mut agents = agents_with(Path::new("/nope"), WorkflowModels::default());
+        let omp = agents.settings_mut(AgentKind::Omp);
+        omp.bin = "/opt/omp".into();
+        omp.home = dir.path().join("omp-agent");
         let home = dirs::home_dir().unwrap();
         let cwd = home.join("some-project-that-does-not-exist");
         let l = agents.fresh(AgentKind::Omp, "abc", &cwd.to_string_lossy());
@@ -1029,18 +954,8 @@ mod tests {
     fn fresh_omp_launches_seed_the_session_file_the_spawn_resumes() {
         let dir = tempfile::TempDir::new().unwrap();
         let omp_dir = dir.path().join("agent");
-        let agents = Agents {
-            claude_bin: "claude".into(),
-            omp_bin: "omp".into(),
-            hermes_bin: "hermes".into(),
-            claude_projects_dir: PathBuf::from("/nope"),
-            omp_dir: omp_dir.clone(),
-            hermes_home: PathBuf::from("/nope"),
-            workflow: WorkflowModels::default(),
-            omp_overlay_path: PathBuf::from("/nope/overlay.yml"),
-            teams_enabled: false,
-            insights_model: String::new(),
-        };
+        let mut agents = agents_with(Path::new("/nope"), WorkflowModels::default());
+        agents.settings_mut(AgentKind::Omp).home = omp_dir.clone();
         let cwd = dir.path().join("proj");
         std::fs::create_dir_all(&cwd).unwrap();
         let l = agents.fresh(AgentKind::Omp, "abc", &cwd.to_string_lossy());

@@ -55,15 +55,16 @@ impl SizingSettings<'_> {
 
 /// Pure: the models a round of `size` runs on, as overrides of the regular
 /// pins. Small swaps the lead, large swaps the subagents, medium (and an
-/// unmeasured round) keeps both. Claude Code only — OMP's model ids are the
-/// user's providers', so a Claude id would mean nothing there.
+/// unmeasured round) keeps both. Only where the harness sizes reviews
+/// (`Harness::sizes_reviews`): the sizing settings hold Claude model ids,
+/// which mean nothing to another provider.
 pub fn models_for_round(
     agent: AgentKind,
     size: Option<ReviewSize>,
     settings: &SizingSettings,
 ) -> RoundModels {
     let pick = |m: &str| Some(m.trim().to_string()).filter(|m| !m.is_empty());
-    if agent != AgentKind::Claude || !settings.enabled() {
+    if !crate::application::harness::of(agent).sizes_reviews() || !settings.enabled() {
         return RoundModels::default();
     }
     match size {

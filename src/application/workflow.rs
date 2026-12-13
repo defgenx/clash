@@ -995,72 +995,20 @@ impl<'a> Delegation<'a> {
     }
 }
 
-/// Env var Claude Code reads for the model of the subagents a session
-/// launches. On its own it is only a *fallback*: a per-call `model`, an agent
-/// definition's frontmatter and the built-in Explore agent all win over it.
-pub const SUBAGENT_MODEL_ENV: &str = "CLAUDE_CODE_SUBAGENT_MODEL";
-/// Makes [`SUBAGENT_MODEL_ENV`] binding: frontmatter and per-call models are
-/// ignored (Explore keeps its own model — Claude Code's one exception).
-pub const SUBAGENT_MODEL_FORCE_ENV: &str = "CLAUDE_CODE_SUBAGENT_MODEL_FORCE";
-/// Path list of extra `config.yml` overlays omp layers over the user's own
-/// config for one run — how clash pins an OMP session's task model.
-pub const OMP_CONFIG_FILES_ENV: &str = "PI_CONFIG_FILES";
-
-/// Pure: the env a workflow session is spawned with, which is what pins its
-/// subagents' model. Claude Code: the model plus the force flag. OMP: the
-/// overlay written from [`omp_subagent_overlay`] (`omp_overlay`), appended to
-/// any overlays the user already passes (`inherited_omp_overlays`), since the
-/// variable is a list and replacing it would drop theirs.
+/// Pure: the env a workflow session on `agent` is spawned with, which is
+/// what pins its subagents' model (`Harness::subagent_env`); none when the
+/// delegation runs no pinned subagents. `overlay` is where the harness's
+/// subagent overlay was written, `env` the inherited environment.
 pub fn delegation_env(
     agent: crate::domain::entities::AgentKind,
     delegation: &Delegation,
-    omp_overlay: Option<&str>,
-    inherited_omp_overlays: &str,
+    overlay: Option<&str>,
+    env: &dyn Fn(&str) -> Option<String>,
 ) -> Vec<(String, String)> {
-    use crate::domain::entities::AgentKind;
     if !delegation.subagents || delegation.subagent_model.is_empty() {
         return Vec::new();
     }
-    match agent {
-        AgentKind::Claude => vec![
-            (
-                SUBAGENT_MODEL_ENV.to_string(),
-                delegation.subagent_model.to_string(),
-            ),
-            (SUBAGENT_MODEL_FORCE_ENV.to_string(), "1".to_string()),
-        ],
-        AgentKind::Omp => {
-            let Some(overlay) = omp_overlay.filter(|o| !o.is_empty()) else {
-                return Vec::new();
-            };
-            let sep = if cfg!(windows) { ";" } else { ":" };
-            let inherited = inherited_omp_overlays.trim_matches(|c| c == ':' || c == ';');
-            let value = if inherited.is_empty() {
-                overlay.to_string()
-            } else {
-                format!("{inherited}{sep}{overlay}")
-            };
-            vec![(OMP_CONFIG_FILES_ENV.to_string(), value)]
-        }
-        AgentKind::Hermes => Vec::new(),
-    }
-}
-
-/// Pure: the omp config overlay pinning an OMP session's subagents to
-/// `model`. omp resolves a subagent's model as: a per-call model, then
-/// `task.agentModelOverrides[<agent>]`, then the agent's own `model` (the
-/// general-purpose `task` agent's is the `@task` role), then the session's
-/// model — so both the role and the override for `task` are set. Overlays
-/// deep-merge over the user's `config.yml`, so their other roles survive.
-pub fn omp_subagent_overlay(model: &str) -> String {
-    // A JSON string is a valid YAML scalar, and model ids carry `:` and `/`.
-    let m = serde_json::to_string(model.trim()).unwrap_or_else(|_| "\"\"".into());
-    format!(
-        "# Written by clash from workflows.omp_subagent_model — regenerated on every\n\
-         # workflow launch, so edits here are overwritten.\n\
-         modelRoles:\n  task: {m}\n\
-         task:\n  agentModelOverrides:\n    task: {m}\n"
-    )
+    crate::application::harness::of(agent).subagent_env(delegation.subagent_model, overlay, env)
 }
 
 /// Phases that do not move the item into a working status when launched.
@@ -1447,24 +1395,6 @@ pub fn resolve_launch_agent(
     AgentKind::parse(if item.is_empty() { global } else { item })
 }
 
-/// The `--model` a workflow session is launched with. Claude sessions run on
-/// `workflows.lead_model`; OMP ones on `workflows.omp_model`, since clash's
-/// Claude model ids mean nothing to a provider omp may be configured with.
-/// Empty means the agent's own default either way.
-pub fn launch_model<'a>(
-    agent: crate::domain::entities::AgentKind,
-    lead_model: &'a str,
-    omp_model: &'a str,
-    hermes_model: &'a str,
-) -> Option<&'a str> {
-    let m = match agent {
-        crate::domain::entities::AgentKind::Claude => lead_model,
-        crate::domain::entities::AgentKind::Omp => omp_model,
-        crate::domain::entities::AgentKind::Hermes => hermes_model,
-    };
-    Some(m.trim()).filter(|m| !m.is_empty())
-}
-
 /// The PR skill a launch actually carries: the item's override when set
 /// (`none` = explicitly disabled for this item), else the global setting.
 pub fn effective_pr_skill(item_value: &str, global: Option<&str>) -> Option<String> {
@@ -1701,7 +1631,7 @@ pub fn takeover_clause(previous: crate::domain::entities::AgentKind) -> String {
          (its provider's usage limit). What it did is on disk — read handoff.md if it wrote \
          one, annotations.json, and git status and git log where you work — and carry on \
          from there: do not redo or repeat what it already did.",
-        crate::application::harness::agent_label(previous)
+        crate::application::harness::of(previous).label()
     )
 }
 
@@ -2338,15 +2268,19 @@ mod tests {
     #[test]
     fn a_claude_subagent_pin_is_forced_not_a_fallback() {
         use crate::domain::entities::AgentKind;
+        let none = |_: &str| None;
         let team = Delegation::from_settings("team", "claude-sonnet-5-5");
         assert_eq!(
-            delegation_env(AgentKind::Claude, &team, Some("/x.yml"), ""),
+            delegation_env(AgentKind::Claude, &team, Some("/x.yml"), &none),
             vec![
                 (
-                    SUBAGENT_MODEL_ENV.to_string(),
+                    "CLAUDE_CODE_SUBAGENT_MODEL".to_string(),
                     "claude-sonnet-5-5".to_string()
                 ),
-                (SUBAGENT_MODEL_FORCE_ENV.to_string(), "1".to_string()),
+                (
+                    "CLAUDE_CODE_SUBAGENT_MODEL_FORCE".to_string(),
+                    "1".to_string()
+                ),
             ]
         );
         // Solo launches no subagents; an empty model means "inherit the lead".
@@ -2354,28 +2288,35 @@ mod tests {
             Delegation::from_settings("solo", "m"),
             Delegation::from_settings("team", ""),
         ] {
-            assert!(delegation_env(AgentKind::Claude, &d, None, "").is_empty());
-            assert!(delegation_env(AgentKind::Omp, &d, Some("/x.yml"), "").is_empty());
+            for agent in crate::application::harness::ALL {
+                assert!(delegation_env(agent, &d, Some("/x.yml"), &none).is_empty());
+            }
         }
+        assert!(delegation_env(AgentKind::Hermes, &team, None, &none).is_empty());
     }
 
     /// OMP is pinned through a config overlay, appended to the user's own
     /// overlays rather than replacing them.
     #[test]
     fn an_omp_subagent_pin_rides_a_config_overlay() {
+        use crate::application::harness::omp::CONFIG_FILES_ENV;
         use crate::domain::entities::AgentKind;
+        let none = |_: &str| None;
+        let mine = |k: &str| (k == CONFIG_FILES_ENV).then(|| "/mine.yml:".to_string());
         let team = Delegation::from_settings("team", "openrouter/z-ai/glm-5:high");
         assert_eq!(
-            delegation_env(AgentKind::Omp, &team, Some("/c/omp.yml"), ""),
-            vec![(OMP_CONFIG_FILES_ENV.to_string(), "/c/omp.yml".to_string())]
+            delegation_env(AgentKind::Omp, &team, Some("/c/omp.yml"), &none),
+            vec![(CONFIG_FILES_ENV.to_string(), "/c/omp.yml".to_string())]
         );
         assert_eq!(
-            delegation_env(AgentKind::Omp, &team, Some("/c/omp.yml"), "/mine.yml:")[0].1,
+            delegation_env(AgentKind::Omp, &team, Some("/c/omp.yml"), &mine)[0].1,
             "/mine.yml:/c/omp.yml"
         );
         // No overlay could be written: no pin, never a broken path.
-        assert!(delegation_env(AgentKind::Omp, &team, None, "").is_empty());
-        let y = omp_subagent_overlay(" openrouter/z-ai/glm-5:high ");
+        assert!(delegation_env(AgentKind::Omp, &team, None, &none).is_empty());
+        let y = crate::application::harness::of(AgentKind::Omp)
+            .subagent_overlay(" openrouter/z-ai/glm-5:high ")
+            .unwrap();
         assert!(
             y.contains("modelRoles:\n  task: \"openrouter/z-ai/glm-5:high\"\n"),
             "{y}"
@@ -2384,6 +2325,11 @@ mod tests {
             y.contains("task:\n  agentModelOverrides:\n    task: \"openrouter/z-ai/glm-5:high\"\n"),
             "{y}"
         );
+        for agent in [AgentKind::Claude, AgentKind::Hermes] {
+            assert!(crate::application::harness::of(agent)
+                .subagent_overlay("m")
+                .is_none());
+        }
     }
 
     #[test]
@@ -2439,29 +2385,6 @@ mod tests {
             resolve_launch_agent(None, "ask", "omp", ""),
             AgentKind::Claude
         );
-    }
-
-    #[test]
-    fn launch_model_picks_per_agent_and_empty_means_default() {
-        use crate::domain::entities::AgentKind;
-        assert_eq!(
-            launch_model(AgentKind::Claude, "claude-opus-5-5", "x", "y"),
-            Some("claude-opus-5-5")
-        );
-        assert_eq!(launch_model(AgentKind::Claude, " ", "x", "y"), None);
-        assert_eq!(
-            launch_model(AgentKind::Omp, "claude-opus-5-5", "", "y"),
-            None
-        );
-        assert_eq!(
-            launch_model(AgentKind::Omp, "a", "sonnet", "y"),
-            Some("sonnet")
-        );
-        assert_eq!(
-            launch_model(AgentKind::Hermes, "a", "b", "anthropic/claude-opus-4.6"),
-            Some("anthropic/claude-opus-4.6")
-        );
-        assert_eq!(launch_model(AgentKind::Hermes, "a", "b", ""), None);
     }
 
     #[test]

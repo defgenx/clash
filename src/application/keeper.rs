@@ -93,11 +93,13 @@ pub fn normalize(mut k: Keeper) -> Result<Keeper, String> {
         return Err("A keeper needs a folder to work in".into());
     }
     k.agent = match k.agent.trim() {
-        "" | "claude" => "claude",
-        "omp" => "omp",
-        "hermes" => "hermes",
-        other => return Err(format!("Unknown agent '{other}'")),
+        "" => AgentKind::default(),
+        name => crate::application::harness::ALL
+            .into_iter()
+            .find(|a| a.as_str() == name)
+            .ok_or_else(|| format!("Unknown agent '{name}'"))?,
     }
+    .as_str()
     .to_string();
     k.autonomy = Autonomy::parse(&k.autonomy)
         .ok_or_else(|| format!("Unknown autonomy '{}'", k.autonomy.trim()))?
@@ -1174,12 +1176,12 @@ pub fn call_prompt(
     ctx: &CallContext,
 ) -> String {
     let skill = call_skill(k, call);
-    // Claude Code runs a first line `/<skill> …` as that skill, the rest of
-    // the message its input; the `Skill:` line covers the other agents.
-    let mut out = match crate::domain::entities::AgentKind::parse(&k.agent) {
-        crate::domain::entities::AgentKind::Claude if !skill.is_empty() => format!("/{skill}\n"),
-        _ => String::new(),
-    };
+    // A first line that runs the skill where the agent has one; the
+    // `Skill:` line covers the others.
+    let line = (!skill.is_empty())
+        .then(|| crate::application::harness::of(AgentKind::parse(&k.agent)).skill_line(skill))
+        .flatten();
+    let mut out = line.map_or_else(String::new, |l| format!("{l}\n"));
     out.push_str(&format!(
         "[clash keeper call · {} · {}]\nYou are {}, a clash keeper. Your charter is {home}/charter.md \
          (stamp {charter_stamp} — re-read it when the stamp changes) and your notebook is \
@@ -1591,23 +1593,24 @@ pub fn effective_model<'a>(k: &'a Keeper, default_model: &'a str) -> &'a str {
 
 /// Flags a keeper's session is launched with, at its first wake and at every
 /// resume: the model ([`effective_model`]), its autonomy in the agent CLI's
-/// own terms, and on Claude Code its home folder (so the charter and notebook
-/// are in reach without a prompt).
+/// own terms, and — where the CLI takes them — its home folder (so the
+/// charter and notebook are in reach without a prompt) and allow rules.
 pub fn launch_flags(agent: AgentKind, k: &Keeper, home: &str, default_model: &str) -> Vec<String> {
+    let h = crate::application::harness::of(agent);
     let mut out = crate::application::harness::model_args(agent, effective_model(k, default_model));
     let level = Autonomy::parse(&k.autonomy).unwrap_or(Autonomy::Ask);
     out.extend(autonomy::mapping(agent, level).flags);
-    if agent == AgentKind::Claude && !home.is_empty() {
-        out.extend(["--add-dir".into(), home.to_string()]);
+    if !home.is_empty() {
+        out.extend(h.add_dir_args(home));
         if level != Autonomy::Full {
-            out.push("--allowedTools".into());
-            out.extend(claude_keeper_allow(home));
+            let mut rules = keeper_allow(home);
             if k.may_review {
-                out.extend(claude_review_allow());
+                rules.extend(review_allow());
             }
             if k.may_clean {
-                out.extend(CLEAN_COMMANDS.iter().map(|r| r.to_string()));
+                rules.extend(CLEAN_COMMANDS.iter().map(|r| r.to_string()));
             }
+            out.extend(h.allow_args(&rules));
         }
     }
     out
@@ -1654,10 +1657,10 @@ const READ_ONLY_GH_API: &[&str] = &[
     "Bash(gh api repos/*/pulls/*/comments --paginate)",
 ];
 
-/// What a Claude Code keeper may do without asking at any level: write its
-/// own folder (notebook, outbox — `//` makes the rule's path absolute) and
+/// What a keeper may do without asking at any level, as allow rules
+/// (`Harness::allow_args`; Claude Code's rule syntax): write its own folder (notebook, outbox — `//` makes the rule's path absolute) and
 /// read GitHub and git.
-pub fn claude_keeper_allow(home: &str) -> Vec<String> {
+pub fn keeper_allow(home: &str) -> Vec<String> {
     let home = home.trim_end_matches('/');
     let mut out = vec![format!("Edit(/{home}/**)")];
     out.extend(
@@ -1714,7 +1717,7 @@ pub const CLEAN_COMMANDS: &[&str] = &[
     "Bash(docker network prune*)",
 ];
 
-pub fn claude_review_allow() -> Vec<String> {
+pub fn review_allow() -> Vec<String> {
     REVIEW_POSTS.iter().map(|r| r.to_string()).collect()
 }
 
@@ -2753,7 +2756,7 @@ mod tests {
                 "--allowedTools"
             ]
         );
-        let allow = claude_keeper_allow("/k/ci/");
+        let allow = keeper_allow("/k/ci/");
         assert_eq!(allow[0], "Edit(//k/ci/**)", "an absolute rule needs `//`");
         assert!(allow[1..]
             .iter()

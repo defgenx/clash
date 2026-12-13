@@ -959,7 +959,7 @@ async fn wake<H: KeeperHost>(
     };
     hooks::write_session_status(&base, &sid, "starting");
     let mut launch = launch;
-    launch.args = agent::with_prompt(kind, launch.args, prompt);
+    launch.args = crate::application::harness::of(kind).with_prompt(launch.args, prompt);
     host.start(&sid, launch, &k.cwd, &k.name)
         .await
         .map_err(|e| format!("Failed to spawn session: {e}"))
@@ -1940,8 +1940,7 @@ async fn start_session<H: KeeperHost>(
     launch
         .args
         .extend(bus::start_flags(kind, k, agents.default_model(kind)));
-    launch.args = agent::with_prompt(
-        kind,
+    launch.args = crate::application::harness::of(kind).with_prompt(
         launch.args,
         &bus::start_prompt(kind, &k.name, req, bus::works_unattended(k)),
     );

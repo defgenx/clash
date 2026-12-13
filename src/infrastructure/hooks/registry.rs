@@ -444,22 +444,15 @@ pub fn chase_resume_forks(projects_dir: &Path, cwd: &str, start: &str) -> String
 /// [`resolve_resume_id`].
 pub fn resolve_latest_conversation(
     registry: &HashMap<String, ClashSession>,
-    projects_dir: &Path,
     cwd: &str,
     session_id: &str,
+    latest: impl Fn(&str, &str) -> Option<String>,
 ) -> String {
     let rid = resolve_resume_id(registry, session_id).unwrap_or_else(|| session_id.to_string());
-    // Only `claude --resume` forks; omp appends to its file and Hermes
-    // follows its own compression chain.
-    if cwd.is_empty()
-        || matches!(
-            registered_agent(registry, session_id),
-            Some(AgentKind::Omp | AgentKind::Hermes)
-        )
-    {
+    if cwd.is_empty() {
         return rid;
     }
-    chase_resume_forks(projects_dir, cwd, &rid)
+    latest(cwd, &rid).unwrap_or(rid)
 }
 
 /// Point a session's `claude_session_id` at the conversation that was
@@ -499,13 +492,11 @@ pub fn record_resumed_conversation(session_id: &str, resumed: &str) {
 /// resume forks and re-key the stale ones, so the session list, persisted
 /// pane ids, and the first resume all agree on the *current* conversation.
 /// Cheap — a handful of transcript-head scans per stale entry.
-pub fn heal_registry_forks(projects_dir: &Path) {
+pub fn heal_registry_forks(latest: impl Fn(AgentKind, &str, &str) -> Option<String>) {
     let Some(registry) = load_for_mutation("fork-heal") else {
         return;
     };
-    let healed = rekey_forked_entries(registry, |cwd, from| {
-        chase_resume_forks(projects_dir, cwd, from)
-    });
+    let healed = rekey_forked_entries(registry, latest);
     if let Some(healed) = healed {
         save_checked(&healed, "fork-heal", false);
     }
@@ -524,19 +515,20 @@ pub fn heal_registry_forks(projects_dir: &Path) {
 /// elsewhere (GUI panes) still resolve forward via [`resolve_resume_id`].
 fn rekey_forked_entries(
     registry: HashMap<String, ClashSession>,
-    latest: impl Fn(&str, &str) -> String,
+    latest: impl Fn(AgentKind, &str, &str) -> Option<String>,
 ) -> Option<HashMap<String, ClashSession>> {
     let mut out: HashMap<String, ClashSession> = HashMap::with_capacity(registry.len());
     let mut changed = false;
     for (key, mut entry) in registry {
-        if entry.cwd.is_empty()
-            || entry.claude_session_id.is_empty()
-            || entry.agent != AgentKind::Claude
-        {
+        let current = if entry.cwd.is_empty() || entry.claude_session_id.is_empty() {
+            None
+        } else {
+            latest(entry.agent, &entry.cwd, &entry.claude_session_id)
+        };
+        let Some(current) = current else {
             out.insert(key, entry);
             continue;
-        }
-        let current = latest(&entry.cwd, &entry.claude_session_id);
+        };
         if current == entry.claude_session_id && current == key {
             out.insert(key, entry);
             continue;
@@ -708,12 +700,12 @@ mod tests {
     fn fork_heal_rekeys_the_entry_to_the_current_conversation() {
         let mut reg = HashMap::new();
         reg.insert("old".to_string(), entry("old", "old", "/p"));
-        let healed = rekey_forked_entries(reg, |_, from| {
-            if from == "old" {
+        let healed = rekey_forked_entries(reg, |_, _, from| {
+            Some(if from == "old" {
                 "new".to_string()
             } else {
                 from.to_string()
-            }
+            })
         })
         .expect("a moved conversation is a change");
         assert!(healed.contains_key("new"), "re-keyed to the current id");
@@ -732,7 +724,7 @@ mod tests {
         reg.insert("a".to_string(), entry("a", "a", "/p"));
         reg.insert("b".to_string(), entry("b", "b", String::new().as_str()));
         assert!(
-            rekey_forked_entries(reg, |_, from| from.to_string()).is_none(),
+            rekey_forked_entries(reg, |_, _, from| Some(from.to_string())).is_none(),
             "no fork anywhere = no write"
         );
     }
@@ -1015,14 +1007,15 @@ mod tests {
         // …then a resume fork on disk: cleared → forked.
         write_transcript(projects, cwd, "cleared", None, false);
         write_transcript(projects, cwd, "forked", Some("cleared"), false);
+        let chase = |c: &str, r: &str| Some(chase_resume_forks(projects, c, r));
 
         assert_eq!(
-            resolve_latest_conversation(&reg, projects, cwd, "orig"),
+            resolve_latest_conversation(&reg, cwd, "orig", chase),
             "forked"
         );
         // Empty cwd: registry resolution only, no disk walk.
         assert_eq!(
-            resolve_latest_conversation(&reg, projects, "", "orig"),
+            resolve_latest_conversation(&reg, "", "orig", chase),
             "cleared"
         );
     }

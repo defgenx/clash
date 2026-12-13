@@ -21,7 +21,7 @@ use std::process::{Command, Stdio};
 use std::time::{Duration, SystemTime};
 
 pub use crate::application::wild::{
-    agent_of_command, correlate_wild_to_sessions, hermes_chat_args, latest_session_for_cwd,
+    agent_of_command, correlate_wild_to_sessions, latest_session_for_cwd, own_argv_session_ids,
     WildProcess,
 };
 
@@ -41,29 +41,6 @@ pub enum SignalDecision {
 }
 
 // ── Pure parsers ──────────────────────────────────────────────────
-
-/// The session ids a Hermes chat names: `-c clash:<id>` is a session clash
-/// spawned (the clash id), `--resume <id>` a Hermes id.
-fn hermes_argv_session_ids(args: &[String]) -> Vec<String> {
-    let mut out = Vec::new();
-    let mut it = args.iter().map(String::as_str);
-    while let Some(a) = it.next() {
-        let (flag, inline) = a.split_once('=').map_or((a, None), |(f, v)| (f, Some(v)));
-        let value = match flag {
-            "-c" | "--continue" | "-r" | "--resume" => inline.or_else(|| it.next()),
-            _ => None,
-        };
-        let Some(v) = value.filter(|v| !v.starts_with('-')) else {
-            continue;
-        };
-        if let Some(id) = crate::infrastructure::hermes::clash_id_of_title(v) {
-            out.push(id.to_string());
-        } else if matches!(flag, "-r" | "--resume") && v != "latest" {
-            out.push(v.to_string());
-        }
-    }
-    out
-}
 
 /// The session id a `.jsonl` path names: an omp transcript is
 /// `<timestamp>_<id>.jsonl`, a Claude one `<id>.jsonl`.
@@ -136,8 +113,8 @@ pub fn parse_ps_line(line: &str) -> Option<WildProcess> {
 /// admit a `Session` keyed off a mis-parsed token. We don't require
 /// strict RFC 4122 — just ≥ 8 chars and `[0-9a-fA-F-]` only.
 pub fn parse_argv_session_ids(command: &str) -> Vec<String> {
-    if let Some(args) = hermes_chat_args(command) {
-        return hermes_argv_session_ids(&args);
+    if let Some(ids) = own_argv_session_ids(command) {
+        return ids;
     }
     let mut out = Vec::new();
     let tokens: Vec<&str> = command.split_whitespace().collect();

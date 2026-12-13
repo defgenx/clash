@@ -13,7 +13,7 @@ use crate::application::insights::{
     Suggestions,
 };
 use crate::domain::entities::AgentKind;
-use crate::infrastructure::agent::{self, Agents, Launch};
+use crate::infrastructure::agent::{Agents, Launch};
 use crate::infrastructure::config::Config;
 use crate::infrastructure::fs::atomic::write_atomic;
 use crate::infrastructure::hooks::registry::{self, ClashSession};
@@ -395,7 +395,8 @@ pub fn launch(cfg: &Config, root: &Path, run: &RunRecord) -> Launch {
     let cwd = root.to_string_lossy();
     let agents = Agents::from_config(cfg);
     let mut launch = agents.with_insights(agent, agents.fresh(agent, &run.session_id, &cwd));
-    launch.args = agent::with_prompt(agent, launch.args, &ins::kickoff_prompt(agent, &run.id));
+    launch.args = crate::application::harness::of(agent)
+        .with_prompt(launch.args, &ins::kickoff_prompt(agent, &run.id));
     launch
 }
 

@@ -78,7 +78,7 @@ impl Member {
 
     /// Its launch flags: model, effort, tool limits, then the starter's.
     pub fn args(&self) -> Vec<String> {
-        let mut out = crate::application::team_harness::member_args(
+        let mut out = crate::application::harness::member_args(
             self.kind(),
             &self.model,
             &self.effort,
@@ -698,7 +698,7 @@ pub fn live_view(run: &TeamRun, sessions: &[Session]) -> teams::TeamLive {
                 name: m.name.clone(),
                 session_id: m.session_id.clone(),
                 agent: m.agent.clone(),
-                agent_type: crate::application::team_harness::harness(m.kind())
+                agent_type: crate::application::harness::of(m.kind())
                     .label()
                     .to_string(),
                 model: m.model.clone(),

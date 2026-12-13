@@ -663,12 +663,12 @@ pub fn latest_model<'a>(lines: impl DoubleEndedIterator<Item = &'a str>) -> Opti
         }
         let s = seen.as_mut()?;
         if s.id.is_empty() {
-            s.id = super::harness::claude_model_id(&s.name)
+            s.id = super::harness::claude::claude_model_id(&s.name)
                 .unwrap_or_default()
                 .to_string();
         }
         if s.name.is_empty() {
-            s.name = super::harness::claude_model_name(&s.id)
+            s.name = super::harness::claude::claude_model_name(&s.id)
                 .unwrap_or_default()
                 .to_string();
         }
@@ -716,7 +716,8 @@ pub fn claude_launch_model(
         .or_else(from_settings)
         .map(|m| m.trim().to_string())
         .filter(|m| !m.is_empty())?;
-    let name = super::harness::claude_model_name(&id).map_or_else(|| id.clone(), str::to_string);
+    let name =
+        super::harness::claude::claude_model_name(&id).map_or_else(|| id.clone(), str::to_string);
     Some(SeenModel { id, name })
 }
 
@@ -794,7 +795,7 @@ fn switched_to(text: &str) -> Option<String> {
         .strip_suffix(')')
         .and_then(|n| n.rsplit_once(" ("))
         .map(|(_, inner)| inner)
-        .filter(|inner| super::harness::claude_model_id(inner).is_some())
+        .filter(|inner| super::harness::claude::claude_model_id(inner).is_some())
         .unwrap_or(name);
     (!name.is_empty()).then(|| name.to_string())
 }

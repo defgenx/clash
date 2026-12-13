@@ -155,7 +155,7 @@ pub fn check_agents(agents: &Agents, p: &TeamPreset) -> Result<(), String> {
         if !agent::bin_available(&bin) {
             return Err(format!(
                 "{who} runs on {}, which was not found ({bin}) — set its binary in Settings",
-                crate::application::team_harness::harness(kind).label()
+                crate::application::harness::of(kind).label()
             ));
         }
     }
@@ -194,7 +194,7 @@ pub fn lead_launch(agents: &Agents, sid: &str, run: &TeamRun, first: &str) -> La
     let kind = lead.kind();
     let mut launch = agents.fresh(kind, sid, &run.cwd);
     launch.args.extend(lead.args());
-    launch.args = agent::with_prompt(kind, launch.args, first);
+    launch.args = crate::application::harness::of(kind).with_prompt(launch.args, first);
     launch
 }
 
@@ -423,7 +423,7 @@ async fn start_member<H: KeeperHost>(
     hooks::write_session_status(&base, sid, "starting");
     let mut launch = agents.fresh(kind, sid, &run.cwd);
     launch.args.extend(member.args());
-    launch.args = agent::with_prompt(kind, launch.args, first);
+    launch.args = crate::application::harness::of(kind).with_prompt(launch.args, first);
     host.start(sid, launch, &run.cwd, &name).await
 }
 

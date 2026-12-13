@@ -14,23 +14,9 @@
 
 use crate::domain::entities::AgentKind;
 
-/// Every harness a skill is rendered for, in display order.
-pub const HARNESSES: [AgentKind; 3] = [AgentKind::Claude, AgentKind::Omp, AgentKind::Hermes];
-
-/// Inline tokens: `{{name}}` → the value for each harness, in [`HARNESSES`] order.
-pub const TOKENS: &[(&str, [&str; 3])] = &[
-    // The structured-question tool.
-    ("ask", ["AskUserQuestion", "ask", "clarify"]),
-    // Turning on several answers in one question.
-    (
-        "multi",
-        ["multiSelect: true", "multi: true", "multi_select: true"],
-    ),
-    // The subagent tool.
-    ("subagent", ["Agent", "task", "delegate_task"]),
-    // How the agent CLI is named in prose.
-    ("harness", ["Claude Code", "OMP", "Hermes"]),
-];
+/// The inline tokens a template may use; each harness gives each a value
+/// (`Harness::skill_token`).
+pub const TOKENS: &[&str] = &["ask", "multi", "subagent", "harness"];
 
 const IF_OPEN: &str = "<!-- clash:if ";
 const MARK_CLOSE: &str = "-->";
@@ -44,20 +30,12 @@ pub struct RenderedLine {
     pub varies: bool,
 }
 
-fn index(kind: AgentKind) -> usize {
-    HARNESSES
-        .iter()
-        .position(|k| *k == kind)
-        .expect("every AgentKind is in HARNESSES")
-}
-
 fn parse_kinds(spec: &str, line_no: usize) -> Result<Vec<AgentKind>, String> {
     let mut kinds = Vec::new();
     for word in spec.split_whitespace() {
         // `AgentKind::parse` falls back to Claude on junk, so match exactly.
-        let kind = HARNESSES
-            .iter()
-            .copied()
+        let kind = crate::application::harness::ALL
+            .into_iter()
             .find(|k| k.as_str() == word)
             .ok_or_else(|| format!("line {line_no}: unknown harness `{word}` in clash:if"))?;
         kinds.push(kind);
@@ -81,11 +59,11 @@ fn expand(line: &str, kind: AgentKind, line_no: usize) -> Result<(String, bool),
             .find("}}")
             .ok_or_else(|| format!("line {line_no}: unclosed `{{{{`"))?;
         let name = &after[..end];
-        let (_, values) = TOKENS
-            .iter()
-            .find(|(t, _)| *t == name)
+        let value = Some(name)
+            .filter(|n| TOKENS.contains(n))
+            .and_then(|n| crate::application::harness::of(kind).skill_token(n))
             .ok_or_else(|| format!("line {line_no}: unknown token `{{{{{name}}}}}`"))?;
-        out.push_str(values[index(kind)]);
+        out.push_str(value);
         expanded = true;
         rest = &after[end + 2..];
     }
@@ -185,7 +163,7 @@ mod tests {
     #[test]
     fn a_template_without_markers_renders_unchanged() {
         let plain = "---\nname: x\n---\nbody\n";
-        for kind in HARNESSES {
+        for kind in crate::application::harness::ALL {
             assert_eq!(render(plain, kind).unwrap(), plain);
         }
     }
@@ -231,9 +209,11 @@ mod tests {
     #[test]
     fn every_token_has_a_value_for_every_harness_and_they_differ() {
         // `varies` assumes an expanded token always differs between harnesses.
-        for (name, values) in TOKENS {
+        use crate::application::harness::all;
+        for name in TOKENS {
+            let values: Vec<&str> = all().map(|h| h.skill_token(name).unwrap()).collect();
             assert!(values.iter().all(|v| !v.is_empty()), "{name}");
-            assert!(values[0] != values[1] || values[1] != values[2], "{name}");
+            assert!(values.windows(2).any(|w| w[0] != w[1]), "{name}");
         }
     }
 }

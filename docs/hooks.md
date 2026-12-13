@@ -277,7 +277,7 @@ and a read-only connection cannot recreate them). clash therefore
 names every session it spawns by **title**: `hermes chat -c clash:<clash-id>
 --create-if-missing` creates the session on first launch and, on every later
 one, resolves the title to the live end of the conversation — so fresh start
-and resume are the same argv (`hermes::launch_args`). The registry key stays
+and resume are the same argv (`Harness::fresh_args` / `resume_args` in `application::harness::hermes`). The registry key stays
 the clash id. A session clash did not name (taken over from a terminal) is
 listed under its Hermes id and resumed with `hermes chat --resume <id>`.
 clash lists terminal sessions only. Hermes rewrites a `cli` row's `source` to
@@ -302,7 +302,7 @@ the row's project path.
 
 **Wild processes.** `hermes` is a shell launcher that execs `python3 -I -c
 '<inline script>' <args>`, so no basename names it in `ps`.
-`process_scan::hermes_chat_args` recognises the launcher by the line its
+`harness::hermes::hermes_chat_args` recognises the launcher by the line its
 inline script ends with and accepts only a chat (bare `hermes` or `chat`):
 the gateway and one-off subcommands are not sessions. `-c clash:<id>` names
 the clash id, `--resume <id>` a Hermes id.
@@ -316,5 +316,5 @@ the terminal, relying on the terminal's output post-processing (`OPOST`) to
 add the `\r`. A raw PTY has `OPOST` off, so every line began where the last
 one ended and a new session opened as a staircase. (Once prompt_toolkit runs
 it writes `\r\n` itself.) Hermes therefore starts on the default cooked
-termios a terminal window gives it; the choice is `agent::raw_startup`,
+termios a terminal window gives it; the choice is `Harness::raw_startup`,
 carried on every `Launch`.

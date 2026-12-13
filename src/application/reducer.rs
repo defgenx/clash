@@ -507,7 +507,7 @@ fn reduce_agent(state: &mut AppState, action: AgentAction) -> Vec<Effect> {
 
             state.spinner = Some(format!(
                 "Starting {} session {}...",
-                crate::application::state::agent_label(agent),
+                crate::application::harness::of(agent).label(),
                 session_name
             ));
             state.scroll_state.offset = 0;

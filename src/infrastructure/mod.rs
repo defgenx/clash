@@ -22,6 +22,7 @@ pub mod fs;
 pub mod gh;
 pub mod git;
 pub mod git_log;
+pub mod harness;
 pub mod hermes;
 pub mod home;
 pub mod hooks;

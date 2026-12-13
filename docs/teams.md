@@ -7,8 +7,8 @@ board and the messages between members belong to clash. Members read and
 write them with `clash team …` from their shell, and clash delivers what is
 due to each member at its prompt. No agent's own team feature is used, so
 every agent supported by clash can take part. The differences between
-agents are behind one interface, `TeamHarness`, covered in
-*Agents, models and tools*.
+agents are behind one interface, `Harness`, covered in
+*Agents, models and tools* and [harnesses.md](harnesses.md).
 
 Every member is a full session, so a team costs several times a single
 session. Keep teams small (3–5 roles) and give each role its own files.
@@ -141,10 +141,10 @@ no activity for 30 days is removed (checked at most once an hour).
 
 ## Agents, models and tools
 
-`application::team_harness` holds one `TeamHarness` implementation per
-agent: its label, which models it accepts, and how a role's effort and
-tool limits become its flags (`member_args`). A new agent is one
-implementation and an entry in `teams::AGENTS`.
+Each agent's `application::harness::Harness` implementation gives its
+label, which models it accepts, and how a role's effort and tool limits
+become its flags (`harness::member_args`). A new agent needs nothing here:
+see [harnesses.md](harnesses.md).
 
 | | Claude Code | OMP | Hermes |
 |---|---|---|---|
@@ -346,7 +346,7 @@ preset id, `""` to clear).
 | Part | Where |
 |---|---|
 | preset model, briefs, export rendering, guard wording, native-team parsing (pure) | `src/application/teams.rs` |
-| per-agent flags and limits (`TeamHarness`) | `src/application/team_harness.rs` |
+| per-agent flags and limits (`Harness`) | `src/application/harness/` |
 | a run: members, board, messages, delivery, team view (pure) | `src/application/team_run.rs` |
 | run store, driver (`TeamDriver::tick` over `KeeperHost`), gate, prune | `src/infrastructure/team_runs.rs` |
 | preset store, export/manifest, start checks, native-team reads | `src/infrastructure/teams.rs` |

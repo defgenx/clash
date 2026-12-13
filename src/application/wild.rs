@@ -56,70 +56,17 @@ impl WildProcess {
     }
 }
 
-/// Which agent CLI a command line runs, by executable basename — `claude`,
-/// `omp`, or a JS runtime (`bun`/`node`) running an `omp` script, which is how
-/// omp's `#!/usr/bin/env bun` shebang shows up in `ps`. Basename-exact, so
-/// `/Users/foo/claude-experiments/runner` is not an agent. A Hermes chat is
-/// recognised by [`hermes_chat_args`].
+/// Which agent CLI a command line runs (`Harness::runs_command`).
 pub fn agent_of_command(command: &str) -> Option<crate::domain::entities::AgentKind> {
-    use crate::domain::entities::AgentKind;
-    let base = |t: &str| t.rsplit('/').next().unwrap_or(t).to_string();
-    let mut tokens = command.split_whitespace();
-    match base(tokens.next()?).as_str() {
-        "claude" => Some(AgentKind::Claude),
-        "omp" => Some(AgentKind::Omp),
-        "bun" | "node" => (base(tokens.next()?) == "omp").then_some(AgentKind::Omp),
-        _ => hermes_chat_args(command).map(|_| AgentKind::Hermes),
-    }
+    crate::application::harness::all()
+        .find(|h| h.runs_command(command))
+        .map(|h| h.kind())
 }
 
-/// The line `hermes`'s launcher ends its inline Python with; what follows it
-/// in `ps` is the user's argv. The launcher runs as `python3 -I -c '<script>'
-/// <args>`, so no basename names it.
-const HERMES_LAUNCHER_MARKER: &str = "from hermes_cli.main import main";
-
-/// The argv of a Hermes **chat** (bare `hermes` is one too): after the
-/// launcher's inline script, or after a `python3 …/hermes` script path. Any
-/// other subcommand — the gateway, `sessions list` — is not a session.
-pub fn hermes_chat_args(command: &str) -> Option<Vec<String>> {
-    let base = |t: &str| t.rsplit('/').next().unwrap_or(t).to_string();
-    // `ps` prints the inline script's newlines as `\012`.
-    let command = command.replace("\\012", " ");
-    let mut tokens = command.split_whitespace();
-    let first = base(tokens.next()?);
-    let args: Vec<String> = if first == "hermes" {
-        tokens.map(str::to_string).collect()
-    } else if first.starts_with("python") {
-        match command.split_once(HERMES_LAUNCHER_MARKER) {
-            Some((_, rest)) => rest
-                .split_once("sys.exit(main())")
-                .map_or(rest, |(_, a)| a)
-                .split_whitespace()
-                .map(str::to_string)
-                .collect(),
-            None => {
-                let mut rest = command
-                    .split_whitespace()
-                    .skip(1)
-                    .skip_while(|t| t.starts_with('-'));
-                if base(rest.next()?) != "hermes" {
-                    return None;
-                }
-                rest.map(str::to_string).collect()
-            }
-        }
-    } else {
-        return None;
-    };
-    let sub = args.iter().position(|a| !a.starts_with('-'));
-    // A flag's value can come first (`-m x chat`); only a non-chat
-    // subcommand in first position disqualifies on sight.
-    match sub {
-        None => Some(args),
-        Some(i) if args[i] == "chat" => Some(args),
-        Some(0) => None,
-        Some(_) => args.iter().any(|a| a == "chat").then_some(args),
-    }
+/// The session ids a command line names, for a harness that names them its
+/// own way (`Harness::argv_session_ids`); `None` reads `--resume`/`--session-id`.
+pub fn own_argv_session_ids(command: &str) -> Option<Vec<String>> {
+    crate::application::harness::all().find_map(|h| h.argv_session_ids(command))
 }
 
 /// Map wild processes to session ids — `session_id → pid`. **Pure** —

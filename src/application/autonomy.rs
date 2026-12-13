@@ -85,7 +85,7 @@ pub struct Mapping {
     pub exact: bool,
 }
 
-fn exact(flags: &[&str]) -> Mapping {
+pub(crate) fn exact(flags: &[&str]) -> Mapping {
     Mapping {
         flags: flags.iter().map(|s| s.to_string()).collect(),
         native: if flags.is_empty() {
@@ -97,45 +97,16 @@ fn exact(flags: &[&str]) -> Mapping {
     }
 }
 
-fn nearest(flags: &[&str]) -> Mapping {
+pub(crate) fn nearest(flags: &[&str]) -> Mapping {
     Mapping {
         exact: false,
         ..exact(flags)
     }
 }
 
-/// What `level` is on `agent`.
+/// What `level` is on `agent` (`Harness::autonomy`).
 pub fn mapping(agent: AgentKind, level: Autonomy) -> Mapping {
-    use Autonomy::*;
-    match agent {
-        AgentKind::Claude => match level {
-            // Plan mode writes nothing at all — not even a keeper's own
-            // notebook — so Look asks before every change instead.
-            Look => Mapping {
-                native: "its default: asks before every change".into(),
-                ..nearest(&[])
-            },
-            Ask => exact(&[]),
-            Edits => exact(&["--permission-mode", "acceptEdits"]),
-            Auto => exact(&["--permission-mode", "auto"]),
-            Full => exact(&["--permission-mode", "bypassPermissions"]),
-        },
-        // OMP has no read-only start; asking before every tool is the
-        // closest thing that changes nothing unseen.
-        AgentKind::Omp => match level {
-            Look => nearest(&["--approval-mode=always-ask"]),
-            Ask => exact(&["--approval-mode=always-ask"]),
-            Edits => exact(&["--approval-mode=write"]),
-            Auto => nearest(&["--approval-mode=write"]),
-            Full => exact(&["--approval-mode=yolo"]),
-        },
-        // Hermes only knows asking (its default) and `--yolo`.
-        AgentKind::Hermes => match level {
-            Full => exact(&["--yolo"]),
-            Ask => exact(&[]),
-            Look | Edits | Auto => nearest(&[]),
-        },
-    }
+    crate::application::harness::of(agent).autonomy(level)
 }
 
 #[cfg(test)]
@@ -144,7 +115,7 @@ mod tests {
 
     #[test]
     fn every_level_maps_on_every_agent_and_never_to_something_looser() {
-        for agent in [AgentKind::Claude, AgentKind::Omp, AgentKind::Hermes] {
+        for agent in crate::application::harness::ALL {
             for level in ALL {
                 let m = mapping(agent, level);
                 let loose = m

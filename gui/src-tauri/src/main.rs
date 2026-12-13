@@ -186,7 +186,10 @@ impl GuiState {
     /// Every agent CLI's binary and data dirs, read live like `claude_bin`.
     fn agents(&self) -> clash::infrastructure::agent::Agents {
         let mut agents = clash::infrastructure::agent::Agents::from_config(&self.config.get());
-        agents.claude_projects_dir = self.backend.projects_dir();
+        // The backend reads Claude Code's data from its own base dir.
+        agents
+            .settings_mut(clash::domain::entities::AgentKind::Claude)
+            .home = self.backend.base_dir().to_path_buf();
         agents
     }
 
@@ -2690,7 +2693,7 @@ async fn session_turns(
         // Hermes's `/model` writes no message: its model is part of the stamp.
         let seen = state.backend.hermes_model(&session_id);
         let value = seen.as_ref().map(|(model, provider)| {
-            clash::application::harness::hermes_model_value(provider, model)
+            clash::application::harness::hermes::hermes_model_value(provider, model)
         });
         let now = format!(
             "m{}:{}:{}",
@@ -4201,7 +4204,10 @@ fn main() {
     // its size — a session list that comes back empty is otherwise
     // indistinguishable from "nothing was ever registered". Before any mutation.
     clash::infrastructure::hooks::registry::heal_registry_file();
-    clash::infrastructure::hooks::registry::heal_registry_forks(&state.backend.projects_dir());
+    let agents = state.agents();
+    clash::infrastructure::hooks::registry::heal_registry_forks(|kind, cwd, id| {
+        agents.latest_conversation(kind, cwd, id)
+    });
 
     tauri::Builder::default()
         .plugin(tauri_plugin_clipboard_manager::init())

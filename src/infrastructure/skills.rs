@@ -1081,7 +1081,7 @@ mod tests {
         // matches the directory it installs into, plus a description (that is
         // what the model matches a request against).
         for skill in SKILLS {
-            for kind in skill_template::HARNESSES {
+            for kind in crate::application::harness::ALL {
                 let content = &skill.render(kind);
                 assert!(
                     content.starts_with("---\n"),

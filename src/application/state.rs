@@ -240,28 +240,17 @@ pub struct PendingSession {
     pub preset: Option<Preset>,
 }
 
-/// Human name of an agent CLI, for prompts and toasts.
-pub fn agent_label(agent: crate::domain::entities::AgentKind) -> &'static str {
-    match agent {
-        crate::domain::entities::AgentKind::Claude => "Claude Code",
-        crate::domain::entities::AgentKind::Omp => "OMP",
-        crate::domain::entities::AgentKind::Hermes => "Hermes",
-    }
-}
-
-/// Parse the new-session agent answer; empty keeps `default`. Strict,
-/// unlike `AgentKind::parse`: a typo must not silently pick Claude Code.
+/// Parse the new-session agent answer (a harness's name or alias); empty
+/// keeps `default`. Strict, unlike `AgentKind::parse`: a typo must not
+/// silently pick Claude Code.
 pub fn parse_agent_answer(
     input: &str,
     default: crate::domain::entities::AgentKind,
 ) -> Option<crate::domain::entities::AgentKind> {
-    use crate::domain::entities::AgentKind;
-    match input.trim().to_ascii_lowercase().as_str() {
-        "" => Some(default),
-        "claude" | "c" => Some(AgentKind::Claude),
-        "omp" | "o" => Some(AgentKind::Omp),
-        "hermes" | "h" => Some(AgentKind::Hermes),
-        _ => None,
+    if input.trim().is_empty() {
+        Some(default)
+    } else {
+        crate::application::harness::named(input)
     }
 }
 

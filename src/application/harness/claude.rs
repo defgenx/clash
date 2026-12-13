@@ -1,0 +1,368 @@
+//! Claude Code (`claude`).
+
+use std::path::{Path, PathBuf};
+
+use super::{
+    builtin_names, default_model_option, push_configured, push_presets, AgentModels, Enforces,
+    Harness, ModelOption,
+};
+use crate::application::agent_console::{
+    AgentConsole, EffortSwitch, Interjection, ModeSwitch, ModeVia, ModelSwitch,
+};
+use crate::application::autonomy::{exact, nearest, Autonomy, Mapping};
+use crate::application::remote::DialogShape;
+use crate::domain::entities::AgentKind;
+
+pub struct Claude;
+
+/// The models clash offers on Claude Code: `(id, name)`.
+const MODELS: [(&str, &str); 4] = [
+    ("claude-opus-5-5", "Opus 5.5"),
+    ("claude-sonnet-5-5", "Sonnet 5.5"),
+    ("claude-haiku-5-5", "Haiku 5.5"),
+    ("claude-fable-5-2", "Fable 5.2"),
+];
+
+const PRESETS: [(&str, &str, &str); 4] = [
+    (MODELS[0].0, MODELS[0].1, MODELS[0].0),
+    (MODELS[1].0, MODELS[1].1, MODELS[1].0),
+    (MODELS[2].0, MODELS[2].1, MODELS[2].0),
+    (MODELS[3].0, MODELS[3].1, MODELS[3].0),
+];
+
+/// The name Claude Code shows for one of its model ids, and the id of a
+/// name; `None` for a model clash does not list.
+pub fn claude_model_name(id: &str) -> Option<&'static str> {
+    MODELS.iter().find(|(v, _)| *v == id).map(|(_, l)| *l)
+}
+
+pub fn claude_model_id(name: &str) -> Option<&'static str> {
+    MODELS
+        .iter()
+        .find(|(_, l)| l.eq_ignore_ascii_case(name))
+        .map(|(v, _)| *v)
+}
+
+impl Harness for Claude {
+    fn kind(&self) -> AgentKind {
+        AgentKind::Claude
+    }
+    fn label(&self) -> &'static str {
+        "Claude Code"
+    }
+    fn short(&self) -> &'static str {
+        "CC"
+    }
+    fn aliases(&self) -> &'static [&'static str] {
+        &["c"]
+    }
+    fn console(&self) -> &'static dyn AgentConsole {
+        &Claude
+    }
+
+    fn fresh_args(&self, id: &str, _seeded: &str) -> Vec<String> {
+        vec!["--session-id".into(), id.into()]
+    }
+    /// `--resume <conversation>` forks it; the fork is chased in the registry.
+    fn resume_args(&self, target: &str) -> Vec<String> {
+        vec!["--resume".into(), target.into()]
+    }
+    /// The prompt goes **first**: its variadic flags (`--add-dir`,
+    /// `--allowedTools`) swallow every later bare argument.
+    fn with_prompt(&self, mut args: Vec<String>, prompt: &str) -> Vec<String> {
+        args.insert(0, prompt.into());
+        args
+    }
+    fn effort_args(&self, effort: &str) -> Vec<String> {
+        vec!["--effort".into(), effort.into()]
+    }
+    /// `--tools` limits the built-in tools; `--disallowedTools` takes rules.
+    fn tool_args(&self, tools: &[String], disallowed: &[String]) -> Vec<String> {
+        let mut out = Vec::new();
+        let names = builtin_names(tools);
+        if !names.is_empty() {
+            out.push("--tools".into());
+            out.push(names.join(","));
+        }
+        if !disallowed.is_empty() {
+            out.push("--disallowedTools".into());
+            out.extend(disallowed.iter().cloned());
+        }
+        out
+    }
+    fn enforces(&self) -> Enforces {
+        Enforces {
+            tools: true,
+            disallowed: true,
+        }
+    }
+    fn allow_args(&self, rules: &[String]) -> Vec<String> {
+        if rules.is_empty() {
+            return Vec::new();
+        }
+        let mut out = vec!["--allowedTools".to_string()];
+        out.extend(rules.iter().cloned());
+        out
+    }
+    fn add_dir_args(&self, dir: &str) -> Vec<String> {
+        vec!["--add-dir".into(), dir.into()]
+    }
+    /// A first line `/<skill>` runs that skill, the rest of the message its input.
+    fn skill_line(&self, skill: &str) -> Option<String> {
+        Some(format!("/{skill}"))
+    }
+
+    fn autonomy(&self, level: Autonomy) -> Mapping {
+        match level {
+            // Plan mode writes nothing at all — not even a keeper's own
+            // notebook — so Look asks before every change instead.
+            Autonomy::Look => Mapping {
+                native: "its default: asks before every change".into(),
+                ..nearest(&[])
+            },
+            Autonomy::Ask => exact(&[]),
+            Autonomy::Edits => exact(&["--permission-mode", "acceptEdits"]),
+            Autonomy::Auto => exact(&["--permission-mode", "auto"]),
+            Autonomy::Full => exact(&["--permission-mode", "bypassPermissions"]),
+        }
+    }
+    fn default_autonomy(&self) -> Autonomy {
+        Autonomy::Auto
+    }
+    fn model_presets(&self) -> &'static [(&'static str, &'static str, &'static str)] {
+        &PRESETS
+    }
+    /// Its presets come first: they carry the names Claude Code shows.
+    fn models(&self, m: &AgentModels) -> Vec<ModelOption> {
+        let mut out = vec![default_model_option()];
+        push_presets(&mut out, self.model_presets());
+        push_configured(&mut out, m);
+        out
+    }
+    fn valid_model(&self, model: &str) -> bool {
+        crate::application::teams::valid_model(model)
+    }
+    fn model_hint(&self) -> &'static str {
+        "sonnet, opus, haiku, fable, inherit or a model id"
+    }
+    fn sizes_reviews(&self) -> bool {
+        true
+    }
+
+    /// The model alone is only a fallback: a per-call `model`, agent
+    /// frontmatter and the built-in Explore agent all beat it, so the force
+    /// flag goes with it.
+    fn subagent_env(
+        &self,
+        model: &str,
+        _overlay: Option<&str>,
+        _env: &dyn Fn(&str) -> Option<String>,
+    ) -> Vec<(String, String)> {
+        vec![
+            ("CLAUDE_CODE_SUBAGENT_MODEL".to_string(), model.to_string()),
+            (
+                "CLAUDE_CODE_SUBAGENT_MODEL_FORCE".to_string(),
+                "1".to_string(),
+            ),
+        ]
+    }
+
+    /// `dontAsk` refuses whatever is not allowed, without a prompt. File
+    /// tools match `Edit(…)` rules only: a `Write(…)` rule is ignored.
+    fn analyst_flags(&self) -> &'static [&'static str] {
+        &[
+            "--permission-mode",
+            "dontAsk",
+            "--allowedTools",
+            "Read Glob Grep Edit(./runs/**) Skill TodoWrite",
+            "--disallowedTools",
+            "AskUserQuestion Bash",
+        ]
+    }
+    /// By executable basename, so `/Users/foo/claude-experiments/runner` is not one.
+    fn runs_command(&self, command: &str) -> bool {
+        command
+            .split_whitespace()
+            .next()
+            .is_some_and(|t| t.rsplit('/').next() == Some("claude"))
+    }
+    fn skill_token(&self, name: &str) -> Option<&'static str> {
+        Some(match name {
+            "ask" => "AskUserQuestion",
+            "multi" => "multiSelect: true",
+            "subagent" => "Agent",
+            "harness" => "Claude Code",
+            _ => return None,
+        })
+    }
+}
+
+/// Claude Code's mode, from its footer: `⏵⏵ auto mode on (shift+tab to
+/// cycle)` names it, and the default mode shows `? for shortcuts` instead.
+/// Neither on screen (a dialog covers the footer): unknown.
+fn claude_mode(lines: &[String]) -> Option<String> {
+    let tail = &lines[lines.len().saturating_sub(8)..];
+    let named = tail.iter().rev().find_map(|l| {
+        let (before, _) = l.split_once("(shift+tab to cycle)")?;
+        let name = before
+            .rsplit('·')
+            .next()?
+            .trim_matches(|c: char| !c.is_alphanumeric())
+            .trim_end_matches(" on");
+        (!name.is_empty()).then(|| name.to_string())
+    });
+    named.or_else(|| {
+        tail.iter()
+            .any(|l| l.contains("? for shortcuts"))
+            .then(|| "default".to_string())
+    })
+}
+
+impl AgentConsole for Claude {
+    fn label(&self) -> &'static str {
+        "Claude Code"
+    }
+
+    fn panel_rule(&self) -> Option<char> {
+        Some('▔')
+    }
+
+    fn builtins(&self) -> &'static [(&'static str, &'static str)] {
+        BUILTINS
+    }
+
+    /// Claude Code takes what is typed while it works.
+    fn interjection(&self) -> Interjection {
+        Interjection::Typed
+    }
+
+    fn mode(&self) -> Option<ModeSwitch> {
+        Some(ModeSwitch {
+            via: ModeVia::Key("shift-tab"),
+            chord: "shift+Tab",
+            label: "⇧⇥ Mode",
+            title: "Cycle Claude Code's mode (Shift+Tab): ask, accept edits, plan…",
+        })
+    }
+
+    fn mode_on_screen(&self, lines: &[String]) -> Option<String> {
+        claude_mode(lines)
+    }
+
+    /// Its question dialog: a last option that takes text, a tab per
+    /// question, and a footer that changes while the cursor is in the text.
+    fn dialog(&self) -> DialogShape {
+        DialogShape {
+            typed: Some(|label| label.starts_with("Type something")),
+            steps: Some("←/→ to switch"),
+            editing: Some("to edit in"),
+            ..DialogShape::of(self.choice_markers())
+        }
+    }
+
+    /// `/model <name>` switches at once.
+    fn model_switch(&self) -> Option<ModelSwitch> {
+        Some(ModelSwitch { command: "model" })
+    }
+
+    /// `/effort <level>`; `auto` is the model's default.
+    fn effort_switch(&self) -> Option<EffortSwitch> {
+        Some(EffortSwitch {
+            command: "effort",
+            levels: &["low", "medium", "high", "xhigh", "max", "auto"],
+        })
+    }
+
+    fn command_folders(&self, agent_dir: &Path, cwd: &str) -> Vec<PathBuf> {
+        let mut folders = vec![agent_dir.join("commands")];
+        if !cwd.is_empty() {
+            folders.push(Path::new(cwd).join(".claude").join("commands"));
+        }
+        folders
+    }
+
+    fn command_files(&self) -> bool {
+        true
+    }
+
+    fn plugins(&self) -> bool {
+        true
+    }
+}
+
+/// Claude Code's built-ins and bundled skills, from its commands reference.
+const BUILTINS: &[(&str, &str)] = &[
+    ("add-dir", "Add a working directory for file access"),
+    ("advisor", "Enable or disable the advisor tool"),
+    ("agents", "Manage subagents"),
+    (
+        "batch",
+        "Orchestrate a large change across the codebase in parallel",
+    ),
+    ("branch", "Branch the conversation at this point"),
+    (
+        "btw",
+        "Ask a side question without adding to the conversation",
+    ),
+    ("cd", "Move the session to another working directory"),
+    ("clear", "Start a new conversation with empty context"),
+    ("code-review", "Review the current diff or a pull request"),
+    ("compact", "Summarize the conversation to free context"),
+    ("config", "Open the settings"),
+    ("context", "Show how the context window is used"),
+    ("copy", "Copy the last response to the clipboard"),
+    ("cost", "Show session cost and usage"),
+    ("debug", "Enable debug logging and troubleshoot issues"),
+    ("diff", "Review the changes in the working tree"),
+    ("doctor", "Run a setup checkup"),
+    ("effort", "Set the effort level"),
+    ("exit", "Exit the CLI"),
+    ("export", "Export the conversation as plain text"),
+    ("fast", "Toggle fast mode"),
+    ("focus", "Toggle the focus view"),
+    ("goal", "Keep working across turns until a condition is met"),
+    ("help", "Show help and the available commands"),
+    ("hooks", "View hook configurations"),
+    ("ide", "Manage IDE integrations"),
+    ("init", "Initialize the project with a CLAUDE.md"),
+    ("login", "Sign in to your Anthropic account"),
+    ("logout", "Sign out of your Anthropic account"),
+    (
+        "loop",
+        "Run a prompt repeatedly while the session stays open",
+    ),
+    ("mcp", "Manage MCP server connections"),
+    ("memory", "Edit CLAUDE.md files and auto memory"),
+    ("model", "Switch the model"),
+    ("output-style", "List or switch output styles"),
+    ("permissions", "Manage tool permission rules"),
+    ("plan", "Enter plan mode"),
+    ("plugin", "Manage plugins"),
+    ("recap", "Summarize the current session in one line"),
+    ("reload-plugins", "Reload all active plugins"),
+    ("rename", "Rename the current session"),
+    ("resume", "Resume a conversation"),
+    ("review", "Review the current diff or a pull request"),
+    (
+        "rewind",
+        "Rewind the conversation or the code to a previous point",
+    ),
+    (
+        "schedule",
+        "Create, update, list or run cloud scheduled tasks",
+    ),
+    (
+        "security-review",
+        "Analyze the branch's changes for security vulnerabilities",
+    ),
+    (
+        "simplify",
+        "Review the changed code for cleanup and apply the fixes",
+    ),
+    ("skills", "List the available skills"),
+    ("status", "Show version, model, account and connectivity"),
+    ("statusline", "Configure the status line"),
+    ("tasks", "View and manage background work"),
+    ("theme", "Change the color theme"),
+    ("usage", "Show session cost, plan limits and activity"),
+];

@@ -9,8 +9,8 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use serde::{Deserialize, Deserializer, Serialize};
 
+use crate::application::harness::{self, Harness};
 use crate::application::skill_template::content_hash;
-use crate::application::team_harness::{self, TeamHarness};
 use crate::domain::entities::AgentKind;
 
 /// The lead's member name in `config.json`; never a role's.
@@ -26,7 +26,7 @@ pub const MAX_MESSAGES: usize = 200;
 pub const MATE_STEPS: usize = 12;
 
 pub const MODEL_ALIASES: &[&str] = &["sonnet", "opus", "haiku", "fable", "inherit"];
-pub use crate::application::team_harness::EFFORTS;
+pub use crate::application::harness::EFFORTS;
 pub const COLORS: &[&str] = &[
     "red", "blue", "green", "yellow", "purple", "orange", "pink", "cyan",
 ];
@@ -133,11 +133,13 @@ pub fn valid_id(id: &str) -> bool {
 /// preset's id, so the two cannot be confused.
 pub const AUTO_TEAM: &str = "auto";
 
-/// The agents a preset or role may name; empty inherits.
-pub const AGENTS: &[&str] = &["claude", "omp", "hermes"];
+/// The agents a preset or role may name (a harness's wire name); empty inherits.
+pub fn agent_names() -> Vec<&'static str> {
+    harness::ALL.iter().map(|k| k.as_str()).collect()
+}
 
 fn valid_agent(a: &str) -> bool {
-    a.is_empty() || AGENTS.contains(&a)
+    a.is_empty() || agent_names().contains(&a)
 }
 
 /// The agent the lead runs on.
@@ -154,12 +156,12 @@ pub fn role_kind(p: &TeamPreset, r: &Role) -> AgentKind {
     }
 }
 
-fn lead_agent(p: &TeamPreset) -> &'static dyn TeamHarness {
-    team_harness::harness(lead_kind(p))
+fn lead_agent(p: &TeamPreset) -> &'static dyn Harness {
+    harness::of(lead_kind(p))
 }
 
-fn role_agent(p: &TeamPreset, r: &Role) -> &'static dyn TeamHarness {
-    team_harness::harness(role_kind(p, r))
+fn role_agent(p: &TeamPreset, r: &Role) -> &'static dyn Harness {
+    harness::of(role_kind(p, r))
 }
 
 fn valid_role_name(name: &str) -> bool {
@@ -256,7 +258,7 @@ pub fn problems(p: &TeamPreset) -> Vec<String> {
         out.push("project: an absolute folder (project scope)".to_string());
     }
     if !valid_agent(&p.agent) {
-        out.push(format!("agent: one of {}", AGENTS.join(", ")));
+        out.push(format!("agent: one of {}", agent_names().join(", ")));
     } else if !lead_agent(p).valid_model(&p.model) {
         out.push(format!("model: {}", lead_agent(p).model_hint()));
     }
@@ -283,7 +285,7 @@ pub fn problems(p: &TeamPreset) -> Vec<String> {
             out.push(format!("{at}.description: one line, 1–1000 characters"));
         }
         if !valid_agent(&r.agent) {
-            out.push(format!("{at}.agent: one of {}", AGENTS.join(", ")));
+            out.push(format!("{at}.agent: one of {}", agent_names().join(", ")));
         } else if !role_agent(p, r).valid_model(&r.model) {
             out.push(format!("{at}.model: {}", role_agent(p, r).model_hint()));
         }
@@ -519,7 +521,7 @@ pub const LEAD_MARK: &str = "You lead the clash team ";
 pub const MEMBER_MARK: &str = "You are a member of the clash team ";
 
 fn agent_label(kind: AgentKind) -> &'static str {
-    team_harness::harness(kind).label()
+    harness::of(kind).label()
 }
 
 /// What a role owns, in a phrase.
@@ -592,7 +594,7 @@ pub fn member_prompt(p: &TeamPreset, r: &Role) -> String {
         r.description.trim_end_matches('.')
     );
     out.push_str(&format!("\nYou {}.", owns_phrase(r)));
-    let can = team_harness::harness(kind).enforces();
+    let can = harness::of(kind).enforces();
     if !can.tools && !r.tools.is_empty() {
         out.push_str(&format!("\nUse only these tools: {}.", r.tools.join(", ")));
     }

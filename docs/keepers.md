@@ -1355,7 +1355,7 @@ first launch's flags.
   [autonomy](#autonomy) flag (`application::autonomy::mapping`).
 - Claude Code also gets `--add-dir <keeper folder>`.
 
-The call travels as the agent's initial prompt (`agent::with_prompt`).
+The call travels as the agent's initial prompt (`Harness::with_prompt`).
 
 ## Files
 

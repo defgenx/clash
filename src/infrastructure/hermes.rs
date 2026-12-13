@@ -11,8 +11,7 @@
 
 use std::path::{Path, PathBuf};
 
-/// Title prefix of every session clash spawns; the rest is the clash id.
-pub const TITLE_PREFIX: &str = "clash:";
+pub use crate::application::harness::hermes::{clash_id_of_title, TITLE_PREFIX};
 
 /// Name of the status plugin clash installs into `<hermes home>/plugins/`.
 pub const PLUGIN_NAME: &str = "clash-status";
@@ -44,35 +43,11 @@ pub fn sync_skills(home: &Path) -> Option<crate::infrastructure::skills::SkillsR
     home.is_dir().then(|| {
         crate::infrastructure::skills::sync_adopting(
             &skills_dir(home),
-            crate::domain::entities::AgentKind::Hermes,
+            crate::application::harness::Harness::kind(
+                &crate::application::harness::hermes::Hermes,
+            ),
         )
     })
-}
-
-/// The title clash gives the Hermes session of clash id `id`.
-pub fn session_title(id: &str) -> String {
-    format!("{TITLE_PREFIX}{id}")
-}
-
-/// The clash id a session title names, when clash spawned it.
-pub fn clash_id_of_title(title: &str) -> Option<&str> {
-    title.strip_prefix(TITLE_PREFIX).filter(|id| !id.is_empty())
-}
-
-/// Argv starting — or resuming — the session of clash id `id`. One shape for
-/// both, since Hermes resolves the title to the live tip or creates it.
-pub fn launch_args(id: &str) -> Vec<String> {
-    vec![
-        "chat".into(),
-        "-c".into(),
-        session_title(id),
-        "--create-if-missing".into(),
-    ]
-}
-
-/// Argv resuming a session clash did not name (started outside clash).
-pub fn resume_args(hermes_id: &str) -> Vec<String> {
-    vec!["chat".into(), "--resume".into(), hermes_id.into()]
 }
 
 /// One `sessions` row, as much of it as clash reads.
@@ -508,18 +483,6 @@ mod tests {
             started_at: 1.0,
             ..Row::default()
         }
-    }
-
-    #[test]
-    fn a_clash_title_round_trips_and_nothing_else_names_an_id() {
-        assert_eq!(session_title("abc"), "clash:abc");
-        assert_eq!(clash_id_of_title("clash:abc"), Some("abc"));
-        assert_eq!(clash_id_of_title("clash:"), None);
-        assert_eq!(clash_id_of_title("Getting started"), None);
-        assert_eq!(
-            launch_args("abc"),
-            ["chat", "-c", "clash:abc", "--create-if-missing"]
-        );
     }
 
     /// A compression rotates the conversation onto a new id; the list must

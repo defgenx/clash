@@ -532,14 +532,13 @@ pub fn own_note(note: &str) -> Option<String> {
     (!text.is_empty()).then_some(text)
 }
 
-/// The analyst's first input: on Claude Code `/clash-insights` as its first
-/// line (so the skill runs), then the run folder, relative to its working
+/// The analyst's first input: the line that runs `clash-insights`, where a
+/// message can run a skill (`Harness::skill_line`), then the run folder, relative to its working
 /// directory (the insights root, trusted once for every run).
 pub fn kickoff_prompt(agent: AgentKind, run_id: &str) -> String {
-    let skill = match agent {
-        AgentKind::Claude => "/clash-insights\n",
-        _ => "",
-    };
+    let skill = crate::application::harness::of(agent)
+        .skill_line("clash-insights")
+        .map_or_else(String::new, |line| format!("{line}\n"));
     format!(
         "{skill}{KICKOFF_MARK}\nRun directory: runs/{run_id}\nSkill: run the clash-insights skill \
          on digest.json and context.json in that folder; write suggestions.json there and \
@@ -549,26 +548,14 @@ pub fn kickoff_prompt(agent: AgentKind, run_id: &str) -> String {
 
 /// The analyst's launch flags: read anywhere, write only under `runs/`, and
 /// no tool that could ask — no shell, no questions, no approval prompt — so
-/// a run never waits for anybody. Then `model`, when one is set.
+/// a run never waits for anybody (`Harness::analyst_flags`). Then `model`,
+/// when one is set.
 pub fn analyst_flags(agent: AgentKind, model: &str) -> Vec<String> {
-    let tools: &[&str] = match agent {
-        // `dontAsk` refuses whatever is not allowed, without a prompt. File
-        // tools match `Edit(…)` rules only: a `Write(…)` rule is ignored.
-        AgentKind::Claude => &[
-            "--permission-mode",
-            "dontAsk",
-            "--allowedTools",
-            "Read Glob Grep Edit(./runs/**) Skill TodoWrite",
-            "--disallowedTools",
-            "AskUserQuestion Bash",
-        ],
-        AgentKind::Omp => &[
-            "--tools=read,write,edit,grep,glob,todo",
-            "--approval-mode=write",
-        ],
-        AgentKind::Hermes => &["-t", "file,skills,todo"],
-    };
-    let mut flags: Vec<String> = tools.iter().map(|f| f.to_string()).collect();
+    let mut flags: Vec<String> = crate::application::harness::of(agent)
+        .analyst_flags()
+        .iter()
+        .map(|f| f.to_string())
+        .collect();
     flags.extend(crate::application::harness::model_args(agent, model));
     flags
 }

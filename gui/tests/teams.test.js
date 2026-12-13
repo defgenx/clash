@@ -8,7 +8,8 @@ const T = require("../dist/teams.js");
 const { attentionRows, rowActions, BAND } = require("../dist/attention.js");
 
 const RUST = fs.readFileSync(path.join(__dirname, "..", "..", "src", "application", "teams.rs"), "utf8");
-const HARNESS = fs.readFileSync(path.join(__dirname, "..", "..", "src", "application", "team_harness.rs"), "utf8");
+const harnessSrc = (f) => fs.readFileSync(path.join(__dirname, "..", "..", "src", "application", "harness", f), "utf8");
+const HARNESS = harnessSrc("mod.rs");
 
 const preset = (over = {}) => ({
   id: "feature-crew",
@@ -30,7 +31,7 @@ test("the model's lists are the ones teams.rs validates against", () => {
   for (const c of T.TEAM_COLORS) assert.ok(RUST.includes(`"${c}"`), c);
   for (const m of T.TEAM_MODELS.map((x) => x.value).filter(Boolean)) assert.ok(RUST.includes(`"${m}"`), m);
   for (const e of T.TEAM_EFFORTS.filter(Boolean)) assert.ok(HARNESS.includes(`"${e}"`), e);
-  for (const a of T.TEAM_AGENTS) assert.ok(RUST.includes(`"${a.value}"`), a.value);
+  for (const a of T.TEAM_AGENTS) assert.ok(harnessSrc(`${a.value}.rs`), a.value);
   // InstallState is kebab-case on the wire.
   const variants = RUST.slice(RUST.indexOf("pub enum InstallState"), RUST.indexOf("}", RUST.indexOf("pub enum InstallState")));
   for (const s of Object.keys(T.TEAM_INSTALL_STATES)) {
@@ -69,8 +70,9 @@ test("each role picks its agent and a model that agent takes", () => {
   assert.deepEqual([saved.agent, saved.model, saved.roles[0].agent, saved.roles[0].model], ["hermes", "m", "omp", "x"]);
   assert.match(T.teamToolsNote("claude"), /enforces both/);
   assert.match(T.teamToolsNote("hermes"), /cannot enforce/);
-  for (const k of ["tools: true,\n            disallowed: true", "tools: true,\n            disallowed: false", "tools: false"])
-    assert.match(HARNESS, new RegExp(k), "the notes follow what each agent enforces");
+  assert.match(harnessSrc("claude.rs"), /tools: true,\s*disallowed: true/, "the notes follow what each agent enforces");
+  assert.match(harnessSrc("omp.rs"), /tools: true,\s*disallowed: false/);
+  assert.doesNotMatch(harnessSrc("hermes.rs"), /fn enforces/, "Hermes keeps the default: nothing enforced");
 });
 
 test("a preset's line says its roles and where they go", () => {

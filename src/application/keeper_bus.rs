@@ -773,40 +773,34 @@ pub fn started_autonomy(k: &Keeper) -> Autonomy {
 
 /// The flags a started session runs with: the keeper's model
 /// (`keeper::effective_model`), its capped autonomy in the agent CLI's terms
-/// and, on Claude Code, the review posts a keeper that may review hands on.
+/// and, where the CLI takes allow rules, the review posts a keeper that may
+/// review hands on.
 pub fn start_flags(agent: AgentKind, k: &Keeper, default_model: &str) -> Vec<String> {
     let mut out = crate::application::harness::model_args(
         agent,
         crate::application::keeper::effective_model(k, default_model),
     );
     out.extend(autonomy::mapping(agent, started_autonomy(k)).flags);
-    if agent == AgentKind::Claude {
-        out.extend(review_allow(k));
-    }
+    out.extend(review_allow(agent, k));
     out
 }
 
 /// A team member's flags when a keeper started the team, lead included: the
-/// capped autonomy and, on Claude Code, the review posts — each member keeps
-/// its own model.
+/// capped autonomy and the review posts — each member keeps its own model.
 pub fn team_start_flags(agent: AgentKind, k: &Keeper) -> Vec<String> {
     let mut out = autonomy::mapping(agent, started_autonomy(k)).flags;
-    if agent == AgentKind::Claude {
-        out.extend(review_allow(k));
-    }
+    out.extend(review_allow(agent, k));
     out
 }
 
-/// `--allowedTools` and the review-posting rules, for a keeper that may
-/// review; nothing otherwise. Last on the line: the flag takes every bare
-/// argument after it.
-fn review_allow(k: &Keeper) -> Vec<String> {
+/// The review-posting allow rules, for a keeper that may review; nothing
+/// otherwise. Last on the line: an allow flag may take every bare argument
+/// after it.
+fn review_allow(agent: AgentKind, k: &Keeper) -> Vec<String> {
     if !k.may_review {
         return Vec::new();
     }
-    let mut out = vec!["--allowedTools".to_string()];
-    out.extend(crate::application::keeper::claude_review_allow());
-    out
+    crate::application::harness::of(agent).allow_args(&crate::application::keeper::review_allow())
 }
 
 /// Whether a keeper posts pull-request reviews, in words.
@@ -883,10 +877,11 @@ pub fn start_prompt(
     } else {
         req.prompt.clone()
     };
-    match (req.skill.as_str(), agent) {
-        ("", _) => format!("{by}{note}\n{}", req.prompt),
-        (skill, AgentKind::Claude) => format!("/{skill} {args}\n\n{by}{note}"),
-        (skill, _) => format!("{by}{note}\nRun the {skill} skill first, with: {args}"),
+    let skill = req.skill.as_str();
+    match crate::application::harness::of(agent).skill_line(skill) {
+        _ if skill.is_empty() => format!("{by}{note}\n{}", req.prompt),
+        Some(line) => format!("{line} {args}\n\n{by}{note}"),
+        None => format!("{by}{note}\nRun the {skill} skill first, with: {args}"),
     }
 }
 
@@ -1584,7 +1579,7 @@ mod tests {
         let at = flags.iter().position(|f| f == "--allowedTools").unwrap();
         assert_eq!(
             flags[at + 1..],
-            crate::application::keeper::claude_review_allow()[..],
+            crate::application::keeper::review_allow()[..],
             "last on the line"
         );
         assert!(team_start_flags(AgentKind::Claude, &k).contains(&"--allowedTools".to_string()));

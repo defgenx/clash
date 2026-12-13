@@ -27,7 +27,7 @@ pub fn omp_models(bin: &str) -> Vec<ModelOption> {
         }
     }
     let models = run_capture(bin, &["models", "--json"], OMP_TIMEOUT)
-        .map(|out| harness::parse_omp_models(&out))
+        .map(|out| harness::omp::parse_omp_models(&out))
         .unwrap_or_else(|e| {
             tracing::debug!("omp model catalog: {e}");
             Vec::new()
@@ -56,7 +56,7 @@ pub fn omp_label(bin: &str, id: &str) -> Option<String> {
 /// Hermes's models, from `<hermes home>/provider_models_cache.json`.
 pub fn hermes_models(home: &Path) -> Vec<ModelOption> {
     std::fs::read_to_string(home.join("provider_models_cache.json"))
-        .map(|json| harness::parse_hermes_models(&json))
+        .map(|json| harness::hermes::parse_hermes_models(&json))
         .unwrap_or_default()
 }
 
