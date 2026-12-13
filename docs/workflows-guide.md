@@ -171,15 +171,17 @@ moves*). Left alone it follows *Next-step assist*; set, it wins:
 |---|---|
 | **Step by step** | Nothing. It suggests the next step. |
 | **Reviews on their own** | Runs the due reviews after each hand-back and applies what they find worth applying. |
-| **On its own** | Also starts the item when its turn comes, and builds the plan once a review of it finds nothing to change. |
+| **On its own** | Also starts the item when its turn comes, and builds the plan once a review of it says to build it as written. A review that leaves a question for you stops it there. |
 
 Code is never approved for you. An item on its own stops at code review with
 the diff, its reviews and its PR waiting, and nothing is posted or marked
-ready on the way.
+ready on the way. Moving an item back by hand takes it off *On its own* (it
+becomes *Step by step*), so it stays where you put it.
 
 **Waits on** (same group) lists the items this one must not start before.
 It starts once each of them is done. If one is abandoned or removed the item
-says **Blocked** until you untick it. You can always start a waiting item
+says **Blocked** until you untick it — a removed one stays in the list,
+marked *no longer exists*. You can always start a waiting item
 yourself.
 
 **The queue.** Draft items on *On its own* sit in the board's **Queued**

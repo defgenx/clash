@@ -67,7 +67,9 @@ fn title_of(item: &WorkflowItem) -> String {
 
 /// The list `own` may wait on: trimmed, each key once, in the order given.
 /// Refused when a key is malformed, names `own` or no item, or would close a
-/// loop (an item that waits on itself through others never starts).
+/// loop (an item that waits on itself through others never starts). A key
+/// `own` already waits on is kept even when its item is gone, so the rest of
+/// the list can still be saved.
 pub fn normalize_after(own: &str, after: &[String], nodes: &[Node]) -> Result<Vec<String>, String> {
     let mut out: Vec<String> = Vec::new();
     for raw in after {
@@ -81,7 +83,10 @@ pub fn normalize_after(own: &str, after: &[String], nodes: &[Node]) -> Result<Ve
         if key == own {
             return Err("An item cannot wait on itself".to_string());
         }
-        if !nodes.iter().any(|n| n.key == key) {
+        let held = nodes
+            .iter()
+            .any(|n| n.key == own && n.after.iter().any(|k| k == key));
+        if !held && !nodes.iter().any(|n| n.key == key) {
             return Err(format!("No workflow item '{key}'"));
         }
         out.push(key.to_string());
@@ -343,6 +348,20 @@ mod tests {
         assert!(err(&["p/a"]).contains("itself"));
         assert!(err(&["nowhere"]).contains("Not an item"));
         assert!(err(&["p/gone"]).contains("No workflow item"));
+    }
+
+    #[test]
+    fn a_prerequisite_that_is_gone_can_stay_or_go() {
+        // a already waits on an item that was deleted: the list still saves
+        // with it, without it, and with another item beside it.
+        let nodes = [
+            node("p/a", WorkflowStatus::Draft, &["p/gone"]),
+            node("p/b", WorkflowStatus::Draft, &[]),
+        ];
+        let save = |after: &[&str]| normalize_after("p/a", &keys(after), &nodes);
+        assert_eq!(save(&["p/gone", "p/b"]), Ok(keys(&["p/gone", "p/b"])));
+        assert_eq!(save(&["p/b"]), Ok(keys(&["p/b"])));
+        assert!(save(&["p/other"]).is_err());
     }
 
     #[test]

@@ -1154,6 +1154,8 @@ async function launchWfAgent(item, phase, root, branch = null, opts = {}) {
       waves: opts.waves || null,
       // The round's last agent stopped on its usage limit: the new one carries on.
       takeover: opts.takeover || null,
+      // An automatic launch names the status it decided on.
+      expectStatus: opts.expectStatus || null,
       cols: 120,
       rows: 40,
     });
@@ -1172,8 +1174,15 @@ async function launchWfAgent(item, phase, root, branch = null, opts = {}) {
     // The default branch name (the slug) already exists in the repo — ask
     // what to call this workflow's branch and retry with it.
     const msg = String(e);
+    // Nothing failed — the item is already starting an agent.
+    if (msg.includes("already-launching:")) {
+      if (!opts.quiet) flashToast("This item's agent is already starting…");
+      return opts.quiet ? true : undefined;
+    }
     // Nobody clicked: say it once, never a dialog (`wfDispatch` backs off).
+    // An item that moved meanwhile is not a failure, and not worth a word.
     if (opts.quiet) {
+      if (msg.includes("item-moved:")) return true;
       flashToast(`${item.meta.title || item.slug}: could not start on its own — ${wfShort(msg, 160)}`);
       return false;
     }
@@ -1192,11 +1201,6 @@ async function launchWfAgent(item, phase, root, branch = null, opts = {}) {
       // deleting it out from under a launch that then reports no progress at
       // all. Awaiting puts the cleanup after the retry's own.
       return await launchWfAgent(item, phase, root, name, opts);
-    }
-    // Nothing failed — the click landed on an item already starting one.
-    if (msg.includes("already-launching:")) {
-      flashToast("This item's agent is already starting…");
-      return;
     }
     uiAlert(`Agent launch failed: ${e}`);
   } finally {

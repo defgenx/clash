@@ -43,16 +43,108 @@ fn run(bin: &str, args: Vec<String>) -> Option<String> {
     }
 }
 
-/// Create the board once per process; a failure is retried on the next call.
+/// How long a board that could not be created is left alone.
+const ENSURE_RETRY: Duration = Duration::from_secs(60);
+/// How many listings one [`tick`] asks for.
+const ASKS_PER_TICK: usize = 2;
+
+/// Create the board once per process. Done only when the command succeeds
+/// or says the board exists; a failure is tried again a minute later.
 fn ensure(board: &dyn TaskBoard, agent: AgentKind, bin: &str) {
-    static DONE: OnceLock<Mutex<Vec<AgentKind>>> = OnceLock::new();
-    let done = DONE.get_or_init(Default::default);
-    if done.lock().unwrap().contains(&agent) {
-        return;
+    static STATE: OnceLock<Mutex<HashMap<AgentKind, Option<Instant>>>> = OnceLock::new();
+    let state = STATE.get_or_init(Default::default);
+    match state.lock().unwrap().get(&agent) {
+        Some(None) => return,
+        Some(Some(failed)) if failed.elapsed() < ENSURE_RETRY => return,
+        _ => {}
     }
-    // "Already exists" is a failure of the command and the outcome wanted.
-    let _ = run(bin, board.ensure_args());
-    done.lock().unwrap().push(agent);
+    let mut cmd = Command::new(bin);
+    cmd.args(board.ensure_args())
+        .stdin(std::process::Stdio::null());
+    let made = match run_bounded(cmd, TIMEOUT) {
+        Ok(ran) => ran.success || says_exists(&ran.stdout) || says_exists(&ran.stderr),
+        Err(e) => {
+            tracing::debug!("task board: {bin}: {e}");
+            false
+        }
+    };
+    let mark = if made { None } else { Some(Instant::now()) };
+    state.lock().unwrap().insert(agent, mark);
+}
+
+fn says_exists(output: &str) -> bool {
+    output.to_ascii_lowercase().contains("exists")
+}
+
+/// One item whose cards are kept fresh by [`tick`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Watch {
+    pub agent: AgentKind,
+    pub bin: String,
+    pub tenant: String,
+}
+
+fn watched() -> &'static Mutex<Vec<Watch>> {
+    static LIST: OnceLock<Mutex<Vec<Watch>>> = OnceLock::new();
+    LIST.get_or_init(Default::default)
+}
+
+/// Replace the items [`tick`] works for, and forget the cards of every
+/// tenant not in `keep` (an item that is finished or gone).
+pub fn watch(live: Vec<Watch>, keep: &[(AgentKind, String)]) {
+    listings()
+        .lock()
+        .unwrap()
+        .retain(|key, _| keep.contains(key));
+    *watched().lock().unwrap() = live;
+}
+
+/// Which of `len` entries to ask this time: up to `max` of the ones `due`,
+/// starting at `start` and wrapping, so no entry is always served first.
+fn turn(len: usize, start: usize, max: usize, due: impl Fn(usize) -> bool) -> Vec<usize> {
+    (0..len)
+        .map(|i| (start + i) % len)
+        .filter(|i| due(*i))
+        .take(max)
+        .collect()
+}
+
+/// One pass of the board clock: refresh a few watched listings, then run
+/// the dispatcher of every agent with a card still to be worked. Answers
+/// whether a listing changed. Blocking; free when nothing is watched.
+pub fn tick() -> bool {
+    static NEXT: OnceLock<Mutex<usize>> = OnceLock::new();
+    let list = watched().lock().unwrap().clone();
+    if list.is_empty() {
+        return false;
+    }
+    let start = *NEXT.get_or_init(Default::default).lock().unwrap() % list.len();
+    let asks = turn(list.len(), start, ASKS_PER_TICK, |i| {
+        stale(list[i].agent, &list[i].tenant)
+    });
+    let mut changed = false;
+    for i in &asks {
+        let w = &list[*i];
+        let before = cards(w.agent, &w.bin, &w.tenant, false);
+        changed |= cards(w.agent, &w.bin, &w.tenant, true) != before;
+    }
+    if let Some(last) = asks.last() {
+        *NEXT.get_or_init(Default::default).lock().unwrap() = last + 1;
+    }
+    let mut ran: Vec<AgentKind> = Vec::new();
+    for w in &list {
+        let Some(board) = harness::of(w.agent).task_board() else {
+            continue;
+        };
+        let open = cards(w.agent, &w.bin, &w.tenant, false)
+            .iter()
+            .any(|c| board.is_open(&c.status));
+        if open && !ran.contains(&w.agent) {
+            ran.push(w.agent);
+            dispatch(w.agent, &w.bin);
+        }
+    }
+    changed
 }
 
 /// Would a refresh of `tenant`'s cards run the agent's CLI now?
@@ -108,4 +200,27 @@ pub fn dispatch(agent: AgentKind, bin: &str) {
     }
     ensure(board, agent, bin);
     let _ = run(bin, board.dispatch_args());
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn listings_are_asked_in_turn() {
+        // Five watched, all due, two a pass: the start moves on each time.
+        assert_eq!(turn(5, 0, 2, |_| true), [0, 1]);
+        assert_eq!(turn(5, 2, 2, |_| true), [2, 3]);
+        assert_eq!(turn(5, 4, 2, |_| true), [4, 0]);
+        // Fresh ones are passed over, and nothing due asks nothing.
+        assert_eq!(turn(4, 0, 2, |i| i % 2 == 1), [1, 3]);
+        assert!(turn(3, 1, 2, |_| false).is_empty());
+        assert!(turn(0, 0, 2, |_| true).is_empty());
+    }
+
+    #[test]
+    fn a_board_that_exists_counts_as_made() {
+        assert!(says_exists("error: board 'clash' already exists"));
+        assert!(!says_exists("error: unknown command"));
+    }
 }

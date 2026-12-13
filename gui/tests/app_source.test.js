@@ -462,7 +462,9 @@ test("the recommender owns the primary button and only autopilot acts on it", ()
   assert.match(boot, /\n\s+await refreshWorkflows\(\);/);
   // Autopilot is bounded by a budget kept on disk, starts only checks that
   // post nothing, never while a run is open, and a human click resets it.
-  const auto = extractFunction(APP, "wfAutopilot");
+  // One hand-back is acted on once: a second call for the item is dropped.
+  assert.match(extractFunction(APP, "wfAutopilot"), /if \(wfAutoBusy\.has\(key\)\) return;\n\s+wfAutoBusy\.add\(key\);/);
+  const auto = extractFunction(APP, "wfAutopilotStep");
   assert.match(auto, /if \(!item \|\| item\.run \|\| !runsChecks\(item, state\.wfAssist\)\) return;/);
   // The one thing an item on its own does past its checks: build a plan its
   // reviews agree on. Nothing here approves code, flips a PR or posts.
@@ -472,6 +474,15 @@ test("the recommender owns the primary button and only autopilot acts on it", ()
   // The dispatcher starts drafts on the plan phase only, quietly.
   assert.match(extractFunction(APP, "wfDispatch"), /wfAutoLaunch\(it, "plan"\)/);
   assert.match(extractFunction(APP, "wfAutoLaunch"), /quiet: true/);
+  // Parked plans go before drafts, drafts are picked one at a time from the
+  // fresh list, and an automatic launch names the status it decided on.
+  const dispatch = extractFunction(APP, "wfDispatch");
+  assert.ok(dispatch.indexOf("await wfAutopilot(it.project, it.slug)") < dispatch.indexOf("dispatchPicks("));
+  assert.match(dispatch, /launching: new Set\(\[\.\.\.wfLaunching, \.\.\.wfAutoBusy\]\),\n\s+skip,/);
+  assert.match(extractFunction(APP, "wfAutoLaunch"), /expectStatus: item\.meta\.status,/);
+  const launch = extractFunction(APP, "launchWfAgent");
+  assert.match(launch, /expectStatus: opts\.expectStatus \|\| null,/);
+  assert.ok(launch.indexOf('msg.includes("already-launching:")') < launch.indexOf("if (opts.quiet) {"));
   assert.match(auto, /if \(!step \|\| step\.kind !== "check"\) return;/);
   assert.match(auto, /autopilotSelection\(/);
   assert.match(auto, /\(item\.autopilotSteps \|\| 0\) >= WF_AUTOPILOT_BUDGET/);

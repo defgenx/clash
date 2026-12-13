@@ -220,7 +220,8 @@ impl super::TaskBoard for Kanban {
         kanban(&["dispatch", "--json"])
     }
     fn list_args(&self, tenant: &str) -> Vec<String> {
-        kanban(&["list", "--tenant", tenant, "--json"])
+        // One argument: a tenant starting with `-` is not read as an option.
+        kanban(&["list", &format!("--tenant={tenant}"), "--json"])
     }
     fn cards(&self, json: &str) -> Vec<crate::domain::workflow::BoardCard> {
         let text = |v: &serde_json::Value, key: &str| {
@@ -520,8 +521,9 @@ mod tests {
         }
         assert_eq!(
             Kanban.list_args("p/s")[3..],
-            ["list", "--tenant", "p/s", "--json"]
+            ["list", "--tenant=p/s", "--json"]
         );
+        assert_eq!(Kanban.list_args("-x/s")[4], "--tenant=-x/s");
     }
 
     #[test]

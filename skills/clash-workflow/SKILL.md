@@ -610,16 +610,23 @@ short fact-check.
   the item directory. Every card carries it; a card without it is invisible
   to clash.
 - **One command creates the swarm**, one `--worker` per part:
-  `hermes kanban swarm "<goal>" --worker "<profile>:<part title>" … --verifier <profile> --synthesizer <profile> --tenant "<project>/<slug>" --idempotency-key "<project>/<slug>:<phase>:<iteration>" --json`.
+  `hermes kanban swarm "<goal>" --worker "<profile>:<part title>" … --verifier <profile> --synthesizer <profile> --tenant="<project>/<slug>" --idempotency-key "<project>/<slug>:<phase>:<iteration>" --json`.
   `hermes profile list` names the profiles; with only one, use it for every
   role. The answer holds the card ids.
-- **Brief each worker on its card**, right after: `hermes kanban comment <worker id> "<brief>"`
-  — the brief of any subagent (below), plus the absolute path of the
-  directory to work in, since a card starts in a scratch folder of its own.
+- **A part title holds no `:`** — the worker argument is
+  `profile:title[:skills]`, so anything after a second colon is read as
+  skills. Write "API — pagination", not "API: pagination".
+- **The goal is the brief.** A worker may start the moment its card exists,
+  before any comment reaches it, so put what every worker must know in
+  `<goal>` itself: the brief of any subagent (below) and the absolute path
+  of the directory to work in, since a card starts in a scratch folder of
+  its own. What only one part needs goes on its card right after
+  (`hermes kanban comment <worker id> "<detail>"`), as a refinement the
+  worker can do without.
 - **clash runs the dispatcher.** Do not run `hermes kanban dispatch` and do
   not start the gateway.
 - **Wait for the last card.** Look about once a minute
-  (`sleep 60; hermes kanban list --tenant "<project>/<slug>" --json`) until
+  (`sleep 60; hermes kanban list --tenant="<project>/<slug>" --json`) until
   the synthesizer's card is `done`. A `blocked` card is yours: read it
   (`hermes kanban show <id>`), then fix what it names and
   `hermes kanban unblock <id>`, or do that part yourself.

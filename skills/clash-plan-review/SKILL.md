@@ -388,7 +388,13 @@ missing action is ignored, so never invent one:
 
 It must agree with `**Apply:**`: `yes` ⇒ `apply`; `no` ⇒ usually `approve`,
 or `plan-review` when the plan is still unsettled enough that another round
-would find more. It is a recommendation: clash ranks its own checks first (an
+would find more. **`approve` means "build it as written"**: on an item that
+runs on its own, clash starts the implementation on `Apply: no` +
+`Next: approve` without asking anyone. When the answer is `no` because a
+person has to decide something first — a finding you could not settle, a
+confidence below high on anything that matters, a human who dismissed a
+finding you still hold — do not write `approve`: write `plan-review` and say
+in the reason what the person must decide. It is a recommendation: clash ranks its own checks first (an
 unapplied round, open comments) and uses yours only where those are silent,
 and the human may ignore it. In interactive rounds ask it in the same
 `{{ask}}` call as the apply question, with your pick first.

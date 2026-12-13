@@ -116,41 +116,58 @@ const WF_AUTO_RETRY_MS = 5 * 60 * 1000;
 const wfAutoSeen = new Set();
 let wfDispatching = false;
 
-/// Start the drafts whose turn has come (`dispatchPicks`): on `auto`,
-/// waiting on nothing, within `workflows.auto_limit`. One pass at a time.
+/// Items autopilot is deciding on or starting something for: they hold
+/// their slot, and a second hand-back for one of them is not acted on twice.
+const wfAutoBusy = new Set();
+
+/// The parked plans first, then the drafts whose turn has come
+/// (`dispatchPicks`: on `auto`, waiting on nothing, within
+/// `workflows.auto_limit`). One pass at a time.
 async function wfDispatch() {
   if (wfDispatching) return;
-  const now = Date.now();
-  const picks = dispatchPicks(state.workflows, {
-    limit: state.wfAutoLimit || 2,
-    assist: state.wfAssist,
-    launching: wfLaunching,
-  }).filter((it) => now - (wfAutoFailed.get(wfKey(it.project, it.slug)) || 0) > WF_AUTO_RETRY_MS);
-  // A plan parked with no hand-back to wake autopilot (its run closed after
-  // the round, or clash was closed meanwhile): looked at once per revision.
-  const parked = state.workflows.filter((it) => {
-    if (it.meta.status !== "plan-review" || it.run || driveOf(it, state.wfAssist) !== "auto") return false;
-    const stamp = `${wfKey(it.project, it.slug)}:${it.meta.iteration || 0}:${(it.reviewRounds || {}).plan || 0}`;
-    if (wfAutoSeen.has(stamp)) return false;
-    wfAutoSeen.add(stamp);
-    return true;
-  });
-  if (!picks.length && !parked.length) return;
   wfDispatching = true;
   try {
-    for (const it of picks) {
+    // A plan parked with no hand-back to wake autopilot (its run closed after
+    // the round, or clash was closed meanwhile): looked at once per revision,
+    // and before any draft, so the slot it is about to use is not given away.
+    const parked = state.workflows.filter((it) => {
+      if (it.meta.status !== "plan-review" || it.run || driveOf(it, state.wfAssist) !== "auto") return false;
+      const key = wfKey(it.project, it.slug);
+      if (wfAutoBusy.has(key) || wfLaunching.has(key)) return false;
+      const stamp = `${key}:${it.meta.iteration || 0}:${(it.reviewRounds || {}).plan || 0}`;
+      if (wfAutoSeen.has(stamp)) return false;
+      wfAutoSeen.add(stamp);
+      return true;
+    });
+    for (const it of parked) await wfAutopilot(it.project, it.slug);
+    // Each draft is tried once a pass, whatever its launch answered.
+    const tried = new Set();
+    for (;;) {
+      const now = Date.now();
+      const skip = new Set([...wfAutoFailed].filter(([, at]) => now - at <= WF_AUTO_RETRY_MS).map(([key]) => key));
+      for (const key of tried) skip.add(key);
+      // One at a time, from what the list says now: the launch before this
+      // one refreshed it, and its item is counted as busy.
+      const [it] = dispatchPicks(state.workflows, {
+        limit: state.wfAutoLimit || 2,
+        assist: state.wfAssist,
+        launching: new Set([...wfLaunching, ...wfAutoBusy]),
+        skip,
+      });
+      if (!it) break;
+      tried.add(wfKey(it.project, it.slug));
       flashToast(`${it.meta.title || it.slug}: starting on its own`);
       const ok = await wfAutoLaunch(it, "plan");
       if (!ok) wfAutoFailed.set(wfKey(it.project, it.slug), Date.now());
     }
-    for (const it of parked) await wfAutopilot(it.project, it.slug);
   } finally {
     wfDispatching = false;
   }
 }
 
 /// A launch nobody clicked: the item's own agent and workspace, autonomous,
-/// and a toast where a click would get a dialog.
+/// a toast where a click would get a dialog, and refused by the backend when
+/// the item is no longer at the status the decision was made on.
 function wfAutoLaunch(item, phase, waves = null) {
   const root = state.open.get(`view:workflow:${wfKey(item.project, item.slug)}`)?.el || null;
   return launchWfAgent(item, phase, root, null, {
@@ -158,6 +175,7 @@ function wfAutoLaunch(item, phase, waves = null) {
     interactive: false,
     waves,
     quiet: true,
+    expectStatus: item.meta.status,
     home: wfHomeWs(item.project, item.slug),
   });
 }
@@ -317,6 +335,17 @@ async function wfAfterHandBack(project, slug) {
 /// applying. Approvals, PR flips, change requests and anything posted on
 /// GitHub always wait for a person.
 async function wfAutopilot(project, slug) {
+  const key = wfKey(project, slug);
+  if (wfAutoBusy.has(key)) return;
+  wfAutoBusy.add(key);
+  try {
+    await wfAutopilotStep(project, slug);
+  } finally {
+    wfAutoBusy.delete(key);
+  }
+}
+
+async function wfAutopilotStep(project, slug) {
   await refreshWorkflows();
   const item = wfItem(project, slug);
   // A run in flight drives itself.

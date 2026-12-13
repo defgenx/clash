@@ -2261,8 +2261,13 @@ item without them behaves as before.
 `gui/dist/wf-queue.js`): the item is at `plan-review` with no run open, the
 recommender's own next step is *Approve the plan* (so no round waits to be
 applied, no comment is open, no decision is unanswered), an agent reviewed
-this very revision, the plan-review streak is under `REVIEW_LOOP_LIMIT`, and
-`waves.json` is usable — a waved plan starts its default first waves.
+this very revision **and said to build it** — the latest plan round reads
+`Apply: no` and `Next: approve`; a round that found nothing to apply because
+a person must decide, or whose apply Jev held back, is not agreement — the
+plan-review streak is under `REVIEW_LOOP_LIMIT`, and `waves.json` is usable —
+a waved plan starts its default first waves. A plan sent back for changes is
+unreviewed again: launching a `plan` or `revise` round moves the plan's
+review mark past every round written so far.
 **Nothing ever approves code**: an item on `auto` stops at `diff-review` like
 any other, and never flips a PR, signs off a wave or posts. A source test pins
 that the dispatcher and autopilot call none of those commands.
@@ -2274,7 +2279,8 @@ prerequisite is met only when it is `done`. Each listing fills
 `WorkflowItem.waitingOn` with the unmet ones (`key`, `title`, `state`:
 `open` | `abandoned` | `missing`); an abandoned or missing prerequisite never
 finishes, so the item reads **Blocked** and counts as needing you until you
-untick it. `after` gates only what clash starts on its own: *Start planning*
+untick it. One that is gone stays listed in Settings, marked, and a list
+that still names it saves — only a *new* key must name an item. `after` gates only what clash starts on its own: *Start planning*
 still works on a waiting draft, because the click is the human saying it need
 not wait.
 
@@ -2283,10 +2289,19 @@ the drafts on `auto` that wait on nothing, oldest first, on the `plan` phase,
 autonomously, with the item's own agent (`meta.agentSetting`, else
 `workflows.agent`; `ask` falls back to the agent used last). It starts no more
 than `workflows.auto_limit` (1–8, default 2) leaves free: **every** item with
-an agent working counts toward the limit, the ones you started included. A
-start that fails is told in a toast and retried after five minutes, not on
-every refresh. It lives in the desktop app, so nothing starts while clash is
-closed; when it opens again, the queue carries on from the files.
+an agent working counts toward the limit, the ones you started included, and
+so does one autopilot is deciding the next round for. Each pass first looks
+at the `auto` plans parked at `plan-review`, then starts drafts one at a time
+from the list as it then stands. A start that fails is told in a toast and
+retried after five minutes, not on every refresh, and the next draft takes
+its turn meanwhile. It lives in the desktop app, so nothing starts while
+clash is closed; when it opens again, the queue carries on from the files.
+
+Every automatic launch names the status it decided on (`expect_status` of
+`start_workflow_agent`); the backend refuses it when the item has moved
+since, so a click that got there first never ends with two agents.
+**Moving an item by hand** (`rewind_workflow_item`) sets an `auto` item to
+`guided`: the dispatcher would otherwise undo the move on the next refresh.
 
 The board shows the queue as its first lane, **Queued** (drafts on `auto`),
 and each card says what it waits on, its drive, its swarm and, where the
@@ -2299,8 +2314,10 @@ an ordinary item with its own plan, reviews, branch and PR; the swarm is only
 their shared `swarm` label, their drive (default `auto`) and the last item's
 `after`. Each part's description carries the goal, the brief and the names of
 its sibling parts, so its planner knows what is not its job; the last item's
-names the parts and their item folders, so it can read what they built. A
-creation that fails halfway keeps the items already made and says which.
+names the parts and their item folders, so it can read what they built.
+Creation takes two passes — every item first, then its drive — so a creation
+that fails halfway keeps the items already made, says which, and leaves none
+of them running on its own.
 
 A swarm differs from **waves** in what is shared: waves are releases of one
 plan, in one item, reviewed as one change; a swarm's parts are planned and
@@ -2508,14 +2525,22 @@ Hermes, with **Hermes Kanban**. For such an agent:
   and changes the status; workers report on their cards. The rules are the
   Hermes block of `clash-workflow` → *A split worth a swarm runs on the
   board*.
-- clash reads the item's cards (`kanban list --tenant … --json`, at most 100,
-  cached 15 s, asked again only while the item's agent works or a card is
-  open) into `WorkflowItem.board`, shown on the item's bar and its board
-  card. A listing that fails keeps the cards it had.
-- **clash runs the dispatcher**, because Hermes's own runs in its gateway,
-  which need not be up: while any item has an open card, one
-  `kanban dispatch` pass at most every 20 s. Hermes's gateway doing the same
-  is harmless — a card is claimed once.
+- clash reads the item's cards (`kanban list --tenant=… --json`, at most
+  100) into `WorkflowItem.board`, shown on the item's bar and its board
+  card. A listing that fails keeps the cards it had; a finished item's are
+  forgotten.
+- **The board clock** (`run_board_clock`, one thread in the desktop app,
+  every 10 s) does the asking, never the item listing: it refreshes the
+  cards of the items whose agent works or that have an open card — two
+  listings a pass, in turn, each at most every 15 s — and tells the frontend
+  when one changed.
+- **clash runs the dispatcher** from that clock, because Hermes's own runs
+  in its gateway, which need not be up: while any item has an open card, one
+  `kanban dispatch` pass at most every 20 s, whether or not anything
+  refreshes the list. Hermes's gateway doing the same is harmless — a card
+  is claimed once.
+- The board is created once; a creation that fails for another reason than
+  "already exists" is tried again a minute later.
 
 clash never writes a card, a comment or Hermes's database; everything on the
 board is the agent's. Workers run on Hermes profiles and count toward

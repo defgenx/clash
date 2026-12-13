@@ -169,14 +169,15 @@ fn gather_workflow_items(app: &tauri::AppHandle) -> Result<Vec<WorkflowItem>, St
 }
 
 /// Each open item's cards on its agent's own task board, where that agent
-/// has one: asked again while the item's agent works, and the dispatcher run
-/// while a card is still to be worked. An agent without a board costs nothing.
+/// has one — the last answer only: the board clock (`run_board_clock`) asks
+/// the agent's CLI and runs its dispatcher, for the items named here as
+/// still moving. An agent without a board costs nothing.
 fn fill_boards(state: &GuiState, items: &mut [WorkflowItem]) {
     use clash::domain::entities::AgentKind;
+    use clash::infrastructure::task_board::{self, Watch};
     let agents = state.agents();
-    let mut pending: Vec<AgentKind> = Vec::new();
-    // Each listing runs the agent's CLI: a few per pass, the rest next time.
-    let mut asks = 2;
+    let mut live: Vec<Watch> = Vec::new();
+    let mut keep: Vec<(AgentKind, String)> = Vec::new();
     for item in items.iter_mut() {
         if item.meta.status.is_terminal() || item.meta.agent.is_empty() {
             continue;
@@ -190,26 +191,30 @@ fn fill_boards(state: &GuiState, items: &mut [WorkflowItem]) {
             continue;
         }
         let tenant = item_key(&item.project, &item.slug);
-        let open = |cards: &[clash::domain::workflow::BoardCard]| {
-            cards.iter().any(|c| board.is_open(&c.status))
-        };
+        item.board = task_board::cards(agent, &bin, &tenant, false);
+        keep.push((agent, tenant.clone()));
         // Kept fresh while something can still move it.
-        let known = clash::infrastructure::task_board::cards(agent, &bin, &tenant, false);
-        let live = (item.meta.status.is_working() && item.agent_alive) || open(&known);
-        let ask = live && asks > 0 && clash::infrastructure::task_board::stale(agent, &tenant);
-        item.board = if ask {
-            asks -= 1;
-            clash::infrastructure::task_board::cards(agent, &bin, &tenant, true)
-        } else {
-            known
-        };
-        if open(&item.board) && !pending.contains(&agent) {
-            pending.push(agent);
+        let open = item.board.iter().any(|c| board.is_open(&c.status));
+        if (item.meta.status.is_working() && item.agent_alive) || open {
+            live.push(Watch { agent, bin, tenant });
         }
     }
-    for agent in pending {
-        clash::infrastructure::task_board::dispatch(agent, &agents.bin(agent));
-    }
+    task_board::watch(live, &keep);
+}
+
+/// How often the board clock looks.
+const BOARD_CLOCK: std::time::Duration = std::time::Duration::from_secs(10);
+
+/// The board clock: without it a board's workers would start only when the
+/// item list happens to be refreshed. One thread for the app's life; a pass
+/// with nothing watched costs nothing.
+pub(crate) fn run_board_clock(app: tauri::AppHandle) {
+    std::thread::spawn(move || loop {
+        std::thread::sleep(BOARD_CLOCK);
+        if clash::infrastructure::task_board::tick() {
+            let _ = app.emit("workflows-changed", ());
+        }
+    });
 }
 
 /// List every workflow item, decorated with the agent-liveness cross-check,
@@ -1227,17 +1232,19 @@ pub(crate) fn create_workflow_swarm(
     }
     let repo_path = new_item_home(&state, &repo_path)?;
 
+    // Two passes: every item first, none of them driving itself, then the
+    // drive — a swarm that fails halfway leaves nothing running on its own.
     let mut made: Vec<WorkflowItem> = Vec::new();
+    let named = |made: &[WorkflowItem]| {
+        let names: Vec<&str> = made.iter().map(|i| i.meta.title.as_str()).collect();
+        if names.is_empty() {
+            String::new()
+        } else {
+            format!(" — already created: {}", names.join(", "))
+        }
+    };
     let create =
         |made: &mut Vec<WorkflowItem>, title: &str, description: String, after: Vec<String>| {
-            let named = || {
-                let names: Vec<&str> = made.iter().map(|i| i.meta.title.as_str()).collect();
-                if names.is_empty() {
-                    String::new()
-                } else {
-                    format!(" — already created: {}", names.join(", "))
-                }
-            };
             let mut item = state
                 .backend
                 .create_workflow_item(&clash::domain::workflow::NewWorkflowItem {
@@ -1247,18 +1254,16 @@ pub(crate) fn create_workflow_swarm(
                     description,
                     ..Default::default()
                 })
-                .map_err(|e| format!("{e}{}", named()))?;
+                .map_err(|e| format!("{e}{}", named(made)))?;
             item.meta.swarm = spec.goal.clone();
-            item.meta.drive = drive.clone();
             item.meta.agent_setting = agent.clone();
             item.meta.after = after;
-            state
+            let wrote = state
                 .backend
-                .write_workflow_meta(&item.project, &item.slug, &item.meta)
-                .map_err(|e| format!("{e}{}", named()))?;
+                .write_workflow_meta(&item.project, &item.slug, &item.meta);
             seed_local(&state, &item.project, &item.slug, item.meta.status);
             made.push(item);
-            Ok::<(), String>(())
+            wrote.map_err(|e| format!("{e}{}", named(made)))
         };
     for (i, p) in spec.parts.iter().enumerate() {
         create(
@@ -1280,6 +1285,15 @@ pub(crate) fn create_workflow_swarm(
             queue::last_description(&spec, &parts),
             after,
         )?;
+    }
+    for item in made.iter_mut() {
+        item.meta.drive = drive.clone();
+        state
+            .backend
+            .write_workflow_meta(&item.project, &item.slug, &item.meta)
+            .map_err(|e| {
+                format!("{e} — every item was created; set how each one moves in its Settings")
+            })?;
     }
     Ok(made)
 }
@@ -1541,6 +1555,11 @@ pub(crate) fn rewind_workflow_item(
         WorkflowStatus::Draft | WorkflowStatus::Planning | WorkflowStatus::PlanReview
     ) {
         meta.waves.scope.clear();
+    }
+    // A move by hand takes the wheel: the item stops driving itself, or the
+    // dispatcher would undo the move on the next refresh.
+    if meta.drive == "auto" {
+        meta.drive = "guided".to_string();
     }
     meta.status = status;
     state
@@ -2548,6 +2567,9 @@ pub(crate) async fn start_workflow_agent(
     // The round's last agent stopped on its usage limit: the new one is told
     // to carry on from its work (`workflow::takeover_clause`).
     takeover: Option<bool>,
+    // A launch nobody clicked names the status it decided on: an item that
+    // moved meanwhile is refused instead of getting a second agent.
+    expect_status: Option<WorkflowStatus>,
     cols: u16,
     rows: u16,
 ) -> Result<String, String> {
@@ -2570,6 +2592,12 @@ pub(crate) async fn start_workflow_agent(
         .backend
         .load_workflow_meta(&project, &slug)
         .map_err(e2s)?;
+    if let Some(expected) = expect_status.filter(|s| *s != meta.status) {
+        return Err(format!(
+            "item-moved: the item moved from {} to {} — nothing was started",
+            expected, meta.status
+        ));
+    }
     if meta.repo_path.trim().is_empty() {
         return Err("This item has no repository path — set repoPath in meta.json".to_string());
     }
@@ -2748,6 +2776,20 @@ pub(crate) async fn start_workflow_agent(
     // `implementing` is where a plan approval and a code change round both
     // land.
     meta.phase = phase.clone();
+    // A plan about to be (re)written is unreviewed: only a plan round
+    // launched after this one counts for it.
+    if matches!(phase.as_str(), "plan" | "revise") {
+        let report = state
+            .backend
+            .read_workflow_doc(
+                &project,
+                &slug,
+                clash::infrastructure::fs::workflows::AGENT_REVIEW_FILE,
+            )
+            .unwrap_or_default();
+        let round = clash::application::workflow::next_review_round(&report, "plan");
+        clash::application::workflow::stamp_review_mark(&mut meta, "plan", round);
+    }
     if !clash::application::workflow::phase_keeps_status(&phase) {
         let target = if phase == "plan" && meta.mode.has_plan_phase() {
             WorkflowStatus::Planning

@@ -159,6 +159,28 @@ fn session_texts(item: &Session, tick: usize, agents_override: Option<&str>) -> 
     ]
 }
 
+/// The NAME cell as drawn — glyph, name, queued follow-ups — and whether it
+/// carries a glyph. The column is measured from this very text.
+fn name_cell(session: &Session, state: &AppState) -> (String, bool) {
+    use crate::adapters::views::source_glyph;
+    let glyph = if state.externally_opened.contains(&session.id) {
+        "\u{229e} " // ⊞
+    } else {
+        source_glyph(session.source)
+    };
+    let name = session.name.as_deref().unwrap_or("—");
+    // Queued follow-ups ride the name cell: the prompt exists because the
+    // session is busy, so it has to be visible from the list you watch
+    // while it is busy.
+    let queued = state.prompt_queue.count(&session.id);
+    let text = if queued > 0 {
+        format!("{glyph}{name} \u{29d6}{queued}")
+    } else {
+        format!("{glyph}{name}")
+    };
+    (text, !glyph.is_empty())
+}
+
 /// Custom renderer for the Sessions table with expandable subagent rows.
 pub fn render_sessions_table(
     state: &AppState,
@@ -188,7 +210,11 @@ pub fn render_sessions_table(
     let content_rows: Vec<Vec<String>> = sessions
         .iter()
         .enumerate()
-        .map(|(i, s)| session_texts(s, state.tick, Some(&agents_texts[i])))
+        .map(|(i, s)| {
+            let mut texts = session_texts(s, state.tick, Some(&agents_texts[i]));
+            texts[1] = name_cell(s, state).0;
+            texts
+        })
         .collect();
     let constraints = compute_constraints(&columns, &content_rows, area.width);
 
@@ -266,7 +292,6 @@ pub fn render_sessions_table(
         let agents_text = agents_texts[i].clone();
 
         let (status, status_style) = format::session_status_cell(session, state.tick);
-        let name_display = session.name.as_deref().unwrap_or("—");
         let display_name = or_dash(if session.summary.is_empty() {
             ""
         } else {
@@ -295,22 +320,8 @@ pub fn render_sessions_table(
         // source glyph: "🌿 " for Wild, "⊞ " for External (non-daemon wild
         // claudes opened externally), none for Daemon/Unknown. Any row with
         // a glyph renders dim+bold, matching the legacy external behavior.
-        use crate::adapters::views::source_glyph;
-        let glyph = if state.externally_opened.contains(&session.id) {
-            "\u{229e} " // ⊞
-        } else {
-            source_glyph(session.source)
-        };
-        // Queued follow-ups ride the name cell: the prompt exists because the
-        // session is busy, so it has to be visible from the list you watch
-        // while it is busy.
-        let queued = state.prompt_queue.count(&session.id);
-        let name_text = if queued > 0 {
-            format!("{}{} \u{29d6}{}", glyph, name_display, queued)
-        } else {
-            format!("{}{}", glyph, name_display)
-        };
-        let name_style = if !glyph.is_empty() {
+        let (name_text, marked) = name_cell(session, state);
+        let name_style = if marked {
             Style::default()
                 .fg(theme::TEXT_DIM)
                 .add_modifier(ratatui::style::Modifier::BOLD)
@@ -595,6 +606,23 @@ mod tests {
         assert_eq!(texts[4], agents_text);
         // The actual text should be the full summary, not just the count
         assert_eq!(texts[4], "2/3 (1◎ 1●)");
+    }
+
+    #[test]
+    fn the_name_column_is_measured_with_its_glyph_and_queue_marker() {
+        let session = Session {
+            id: "s1".to_string(),
+            name: Some("api".to_string()),
+            ..Default::default()
+        };
+        let mut state = AppState::new();
+        assert_eq!(name_cell(&session, &state), ("api".to_string(), false));
+        state.externally_opened.insert("s1".to_string());
+        state.prompt_queue.enqueue("s1", "next").unwrap();
+        assert_eq!(
+            name_cell(&session, &state),
+            ("\u{229e} api \u{29d6}1".to_string(), true)
+        );
     }
 
     #[test]

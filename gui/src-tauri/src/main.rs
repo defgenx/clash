@@ -4168,6 +4168,7 @@ fn main() {
             // Repair any sessions whose quit "idle" status was clobbered by a
             // dying Claude hook on the previous exit, before the first refresh.
             repair_quit_stashed();
+            workflows::run_board_clock(app.handle().clone());
             // One watcher over every root the GUI cares about:
             //   ~/.claude/projects  → session-cache invalidation. Without it the
             //     FsBackend cache goes stale after the first scan: sessions

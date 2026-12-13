@@ -54,27 +54,39 @@
 
   /// The drafts to start now, oldest first: on `auto`, waiting on nothing,
   /// not already starting, and only as many as `limit` leaves free — every
-  /// busy item counts, the ones you started included.
-  function dispatchPicks(items, { limit = 2, assist = "suggest", launching = new Set() } = {}) {
+  /// busy item counts, the ones you started included. `skip` holds the keys
+  /// left out for now (a start that just failed): they take no one's turn.
+  function dispatchPicks(items, { limit = 2, assist = "suggest", launching = new Set(), skip = new Set() } = {}) {
     const all = items || [];
     const key = (it) => `${it.project}/${it.slug}`;
     const taken = all.filter((it) => busy(it) || launching.has(key(it))).length;
     const free = Math.max(0, limit - taken);
     return all
-      .filter((it) => queued(it, assist) && !(it.waitingOn || []).length && !busy(it) && !launching.has(key(it)))
+      .filter((it) => queued(it, assist) && !(it.waitingOn || []).length && !busy(it))
+      .filter((it) => !launching.has(key(it)) && !skip.has(key(it)))
       .sort((a, b) => (a.meta.createdAt || 0) - (b.meta.createdAt || 0) || key(a).localeCompare(key(b)))
       .slice(0, free);
   }
 
+  /// Did the latest plan round say outright that the plan is ready to build:
+  /// nothing worth applying *and* approval as its next step? A round that
+  /// stops for a person also has nothing to apply, so `Apply: no` alone is
+  /// not agreement.
+  function planRoundAgrees(item) {
+    const r = item && item.lastAgentReview;
+    return !!r && r.target === "plan" && r.apply === false && r.next === "approve";
+  }
+
   /// May clash approve this plan and start building it? Only on `auto`, when
   /// the recommender's own next step is the approval, an agent reviewed this
-  /// very revision, and the reviews are not circling. Answers the waves the
-  /// round starts (`null` on a plan without waves), or `null` for "no".
+  /// very revision and agreed with it, and the reviews are not circling.
+  /// Answers the waves the round starts (`null` on a plan without waves), or
+  /// `null` for "no".
   function autoApproval(item, step, assist) {
     const meta = (item && item.meta) || {};
     if (driveOf(item, assist) !== "auto" || meta.status !== "plan-review" || item.run) return null;
     if (!step || step.kind !== "action" || step.id !== "approve-plan") return null;
-    if (!dep("reviewedThisIteration")(item, "plan")) return null;
+    if (!dep("reviewedThisIteration")(item, "plan") || !planRoundAgrees(item)) return null;
     if (((item.reviewStreaks || {}).plan || 0) >= dep("REVIEW_LOOP_LIMIT")) return null;
     if (dep("wavesIssue")(item)) return null;
     if (dep("waveBoard")(item) && !dep("waveSummary")(item).allDone) {
@@ -101,11 +113,16 @@
   }
 
   /// The items `item` may wait on, for the Settings picker: every other open
-  /// item, same project first, each `{ key, label, checked }`.
+  /// item, same project first, each `{ key, label, checked }`. One it names
+  /// that no longer exists comes first, `gone`, so it can be unticked.
   function afterChoices(item, items) {
     const own = `${item.project}/${item.slug}`;
     const picked = new Set(((item.meta || {}).after) || []);
-    return (items || [])
+    const known = new Set((items || []).map((it) => `${it.project}/${it.slug}`));
+    const gone = [...picked]
+      .filter((k) => !known.has(k))
+      .map((k) => ({ key: k, label: `${k} — no longer exists`, same: true, checked: true, gone: true }));
+    const rows = (items || [])
       .filter((it) => `${it.project}/${it.slug}` !== own)
       .filter((it) => picked.has(`${it.project}/${it.slug}`) || !["done", "abandoned"].includes(it.meta.status))
       .map((it) => ({
@@ -115,6 +132,7 @@
         checked: picked.has(`${it.project}/${it.slug}`),
       }))
       .sort((a, b) => Number(b.same) - Number(a.same) || a.label.localeCompare(b.label));
+    return gone.concat(rows);
   }
 
   /// The swarm dialog's rows as a request, or `{ error }`: a goal, at least

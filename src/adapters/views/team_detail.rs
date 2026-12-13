@@ -11,11 +11,20 @@ pub struct TeamDetailView;
 /// Messages shown, newest last.
 const MESSAGES: usize = 30;
 
-/// `HH:MM` of an ISO timestamp; the text itself when it is not one.
-fn clock(at: &str) -> &str {
-    at.get(11..16)
-        .filter(|_| at.get(10..11) == Some("T"))
-        .unwrap_or(at)
+/// `HH:MM` of an ISO timestamp, on this machine's clock; the text itself
+/// when it is not one.
+fn clock(at: &str) -> String {
+    clock_in(at, &chrono::Local)
+}
+
+fn clock_in<Tz: chrono::TimeZone>(at: &str, zone: &Tz) -> String
+where
+    Tz::Offset: std::fmt::Display,
+{
+    match chrono::DateTime::parse_from_rfc3339(at) {
+        Ok(when) => when.with_timezone(zone).format("%H:%M").to_string(),
+        Err(_) => at.to_string(),
+    }
 }
 
 fn team_sections(live: &TeamLive) -> Vec<Section> {
@@ -85,7 +94,7 @@ fn team_sections(live: &TeamLive) -> Vec<Section> {
         } else {
             format!("· {text}")
         };
-        messages = messages.row(clock(&m.at), &line);
+        messages = messages.row(&clock(&m.at), &line);
     }
     vec![info, members, tasks, messages]
 }
@@ -162,9 +171,16 @@ mod tests {
         );
         assert_eq!(
             rows(3)[0],
-            ("10:05".into(), "core → team-lead: done".into())
+            (
+                clock("2026-12-04T10:05:00Z"),
+                "core → team-lead: done".into()
+            )
         );
         assert_eq!(rows(3)[1].1, "· core is idle");
         assert_eq!(clock("yesterday"), "yesterday");
+        // A time is shown where the reader is, not in UTC.
+        let paris = chrono::FixedOffset::east_opt(3600).unwrap();
+        assert_eq!(clock_in("2026-12-04T23:30:00Z", &paris), "00:30");
+        assert_eq!(clock_in("2026-12-04T10:05:00+02:00", &paris), "09:05");
     }
 }

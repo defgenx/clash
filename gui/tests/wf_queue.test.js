@@ -48,7 +48,15 @@ test("the limit counts every busy item, yours and the ones starting", () => {
   assert.deepEqual(slugs(drafts, { limit: 0 }), []);
 });
 
-const reviewed = { reviewRounds: { plan: 1 }, reviewStreaks: {} };
+test("a draft left out for now takes nobody's turn", () => {
+  const auto = { drive: "auto" };
+  const drafts = [it("a", "draft", {}, { ...auto, createdAt: 1 }), it("b", "draft", {}, { ...auto, createdAt: 2 })];
+  const picks = q.dispatchPicks(drafts, { limit: 1, skip: new Set(["p/a"]) }).map((i) => i.slug);
+  assert.deepEqual(picks, ["b"]);
+});
+
+const agrees = { round: 1, target: "plan", apply: false, next: "approve" };
+const reviewed = { reviewRounds: { plan: 1 }, reviewStreaks: {}, lastAgentReview: agrees };
 const approve = { kind: "action", id: "approve-plan" };
 const plan = (extra = {}, meta = {}) => it("a", "plan-review", { ...reviewed, ...extra }, { drive: "auto", ...meta });
 
@@ -61,6 +69,15 @@ test("a plan is built only when its reviews agree and the item is on auto", () =
   assert.equal(q.autoApproval(plan(), { kind: "check", id: "plan-review" }, "suggest"), null);
   assert.equal(q.autoApproval(plan(), { kind: "action", id: "request-changes" }, "suggest"), null);
   assert.equal(q.autoApproval(plan(), null, "suggest"), null);
+  // The round did not say "build it": findings to apply, a stop for a
+  // person, no next step, or a round about something other than the plan.
+  const said = (r) => q.autoApproval(plan({ lastAgentReview: { ...agrees, ...r } }), approve, "suggest");
+  assert.equal(said({ apply: true }), null);
+  assert.equal(said({ apply: null }), null);
+  assert.equal(said({ next: "" }), null);
+  assert.equal(said({ next: "plan-review" }), null);
+  assert.equal(said({ target: "diff" }), null);
+  assert.equal(q.autoApproval(plan({ lastAgentReview: null }), approve, "suggest"), null);
   // Nobody reviewed this revision.
   assert.equal(q.autoApproval(plan({ reviewRounds: {} }), approve, "suggest"), null);
   // The reviews are circling: the approval is offered to you, not taken.
@@ -107,6 +124,9 @@ test("an item may wait on any other open item, and keeps a finished one it alrea
     [["p/b", false], ["p/done", true], ["other/far", false]]
   );
   assert.equal(rows[2].label, "FAR · other");
+  // One that is gone is listed, ticked, so it can be removed.
+  const gone = q.afterChoices(it("me", "draft", {}, { after: ["p/ghost"] }), [it("b", "draft")]);
+  assert.deepEqual(gone.map((r) => [r.key, r.checked, !!r.gone]), [["p/ghost", true, true], ["p/b", false, false]]);
 });
 
 test("a swarm request is tidied or says what is missing", () => {

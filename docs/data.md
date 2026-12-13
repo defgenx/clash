@@ -81,7 +81,7 @@ Support/clash` on macOS):
 config.toml                # the shared configuration (see config-file.md)
 presets.json               # global session presets
 gui-state.json             # GUI workspaces, layout and GUI-only settings
-clash.log                  # log, rotated after 24h (CLASH_LOG_RETENTION_HOURS)
+clash.log                  # log, deleted at start-up 24h after it was created (CLASH_LOG_RETENTION_HOURS) or past 64 MB
 daemon-<pid>.sock          # one per running instance; `clash attach` finds the owner
 insights/                  # Insights: state.json (runs, outcomes), runs/<id>/ (digest,
                            #   context, suggestions) — here, not under ~/.claude, because
