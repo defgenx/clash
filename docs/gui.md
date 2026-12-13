@@ -145,7 +145,7 @@ Workspaces each own a pane layout *and* their sessions.
   one, or *Move to workspace…*, assigns it, and it stays in that workspace.
   Settings → *Show sessions started outside clash* (`sessions.show_external`,
   on by default) hides the unassigned ones, search included.
-- Every tab — agent session, shell, browser, workflow item, inbox, board —
+- Every tab — agent session, shell, browser, workflow item, board —
   belongs to exactly one workspace: the one it was opened in. Other workspaces
   never show it in their strip or panes; opening it again from elsewhere
   switches to its workspace.
@@ -202,7 +202,7 @@ pane comes back there; the others come back on the strip behind the panes.
 Running sessions re-attach, stashed ones resume the moment you click them.
 Shell terminals end with the app. Among view tabs, these come back: workflow
 items, keepers, teams, conversations and subagents (while their session
-exists), the board, PRs, inbox, Skills, Insights and Machines. File previews
+exists), the board, PRs, Skills, Insights and Machines. File previews
 and diffs close (`TabOrder.RESTORED_VIEWS` in `gui/dist/tab-order.js`).
 
 The sidebar and details panel are drag-resizable. The WORKFLOWS / KEEPERS /
@@ -1106,6 +1106,13 @@ has waited:
    ([keepers.md → Proposed by a session](keepers.md#proposed-by-a-session)).
 
 The count turns red only when something is blocked. Clicking a row jumps to it.
+
+The Inbox is **a page of its own, over the window** — not a tab: it belongs
+to every workspace, so it sits in none of them. The tray icon and `⌘I` open
+and close it; `Esc` or its **✕** close it too. Whatever a row or a card
+opens (a session, an item, a keeper) comes forward underneath and the page
+gives way. It is not remembered across restarts, and an Inbox tab saved by
+an older clash is not reopened.
 
 The list is split into sections — **Needs you now** (1–3), **Decisions** (4),
 **Pull requests** (5–6), **Finished turns** (7), **Suggestions** (8) — each

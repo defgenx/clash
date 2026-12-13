@@ -1092,10 +1092,6 @@ function restoreViewTab(key, saved) {
     const id = key.slice("view:keeper:".length);
     return loadKeepers().then(() => openKeeperTab(id));
   }
-  if (key === "view:inbox") {
-    openInboxTab();
-    return;
-  }
   if (key === "view:insights") {
     openInsightsTab();
     return;

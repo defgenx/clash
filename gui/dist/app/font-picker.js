@@ -527,7 +527,13 @@ document.addEventListener("keydown", (e) => {
   }
   if (e.metaKey && !e.shiftKey && e.key.toLowerCase() === "i") {
     e.preventDefault();
-    openInboxTab();
+    toggleInbox();
+    return;
+  }
+  // Esc puts the Inbox page away, unless a field or a dialog has the key.
+  if (e.key === "Escape" && inboxPageEl() && !inInput && !document.querySelector(".dialog-backdrop") && !settingsOpen()) {
+    e.preventDefault();
+    closeInbox();
     return;
   }
   if (e.metaKey && !e.shiftKey && e.key === "k") {
@@ -560,8 +566,9 @@ document.addEventListener("visibilitychange", () => {
 $("wf-toggle").onclick = () => sidebarToggle("workflows");
 $("inbox-btn").onclick = (e) => {
   e.stopPropagation();
-  openInboxTab();
+  toggleInbox();
 };
+$("inbox-close").onclick = () => closeInbox();
 $("insights-btn").innerHTML = svgIcon("bulb", 13);
 $("insights-btn").onclick = (e) => {
   e.stopPropagation();
@@ -734,7 +741,7 @@ setInterval(() => {
       state.wfOpen ||
       state.open.has(`view:workflow:${key}`) ||
       state.open.has("view:wfprs") ||
-      state.open.has("view:inbox");
+      !!inboxPageEl();
     if (!visible) continue;
     invoke("refresh_workflow_pr", {
       project: item.project,

@@ -136,7 +136,7 @@ function renderMachines(el) {
       (v.kind === "remote" ? `<div class="mx-url">${escapeHtml(v.url)}</div>` : "");
     if (v.kind === "local") {
       card.title = "Open the inbox";
-      card.onclick = () => openInboxTab();
+      card.onclick = () => openInbox();
     } else {
       const forget = document.createElement("button");
       forget.className = "mx-forget";

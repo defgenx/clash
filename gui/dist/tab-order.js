@@ -45,7 +45,6 @@
     "view:keepers",
     "view:insights",
     "view:teams",
-    "view:inbox",
     "view:machines",
   ];
   const RESTORED_VIEW_PREFIXES = ["view:workflow:", "view:keeper:", "view:team:", "view:subs:"];

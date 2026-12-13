@@ -76,7 +76,7 @@ function desktop() {
         { id: "w", name: "Write docs", status: "Waiting", is_running: true, project: "-p" },
       ],
       workflows: [item],
-      open: new Map([["view:inbox", { el: inboxEl }]]),
+      open: new Map(),
     },
     inboxFilter: { filter: "all", query: "" },
     inboxSnoozes: {},
@@ -96,7 +96,8 @@ function desktop() {
     refreshSessions: async () => calls.push(["refreshSessions"]),
     refreshWorkflows: async () => calls.push(["refreshWorkflows"]),
     openInboxRow: (r) => calls.push(["open", r.key]),
-    openInboxTab: () => calls.push(["openInbox"]),
+    openInbox: () => calls.push(["openInbox"]),
+    inboxPageEl: () => inboxEl,
     showNewSessionModal: (o) => calls.push(["new", o.firstMessage]),
     invoke: async (cmd, args) => {
       calls.push([cmd, args]);
@@ -139,7 +140,7 @@ test("Mark as read hides a card until it changes, with nothing else done", async
   const { sandbox, calls, inboxEl } = desktop();
   sandbox.renderInbox(inboxEl);
   await settle();
-  const crosses = byClass(inboxEl, "sv-done");
+  const crosses = byClass(inboxEl, "sv-read");
   assert.deepEqual(crosses.map(textOf), ["Mark as read", "Mark as read", "Mark as read"]);
   assert.equal(crosses.length, 3);
   const before = calls.length;

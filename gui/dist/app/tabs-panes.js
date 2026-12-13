@@ -978,6 +978,8 @@ function assignToFocusedPane(sid) {
     renderTabs();
     return;
   }
+  // A tab brought forward is what the Inbox led to: the page gives way.
+  closeInbox();
   const w = ws();
   // If already visible in a pane of this workspace, just focus that pane
   const existing = w.panes.indexOf(sid);

@@ -209,11 +209,14 @@ test("the inbox is wired into every path that can change it", () => {
   // both refresh paths (sessions poll, workflow list) must repaint it.
   assert.match(app, /renderTabs\(\);\s*syncInbox\(\);/);
   assert.match(app, /updateWfBadge\(\);\s*\/\/[^\n]*\n\s*syncInbox\(\);/);
-  // A persisted inbox tab must come back at boot like the other view tabs.
-  assert.match(app, /if \(key === "view:inbox"\) \{\s*openInboxTab\(\);/);
+  // The Inbox is a page over the window, not a tab: one saved as a tab by
+  // an older clash is not reopened, and a tab coming forward closes the page.
+  assert.doesNotMatch(app, /key === "view:inbox"/);
+  assert.doesNotMatch(app, /openViewTab\("view:inbox"/);
+  assert.match(app, /closeInbox\(\);\n\s+const w = ws\(\);/);
   // Unanswered PR comments are one of its bands, so the lazy poll has to
   // treat the open inbox as "on screen".
-  assert.match(app, /state\.open\.has\("view:inbox"\)/);
+  assert.match(app, /!!inboxPageEl\(\);/);
 });
 
 test("a red build on an open PR is its own band, after decisions and before PR threads", () => {

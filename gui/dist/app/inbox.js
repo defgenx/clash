@@ -5,19 +5,42 @@
 // flight those signals live in five places and none of them is a list. The
 // ordering model is `attention.js`; this is the view.
 
-/// Open (or focus) the inbox. Singleton tab, like the board and the PR list.
-function openInboxTab() {
-  openViewTab("view:inbox", "◎ Inbox", async (el) => {
-    el.classList.add("wf-board-wrap");
-    // A reopen empties the tab, so the shell built last time is gone with it.
-    el._inbox = null;
-    el.innerHTML = loaderMarkup("Gathering what needs you…", { rows: 4 });
-    // Workflow items load lazily when the sidebar section is first opened.
-    // The inbox is global, so it must not silently omit them just because
-    // that section was never expanded.
-    if (!state.workflows.length) await refreshWorkflows();
-    renderInbox(el);
-  });
+/// The Inbox page's body while the page is open, else null. The Inbox is
+/// every workspace's, so it is a page over the window and not a tab of one.
+let inboxPage = null;
+function inboxPageEl() {
+  return inboxPage;
+}
+
+/// Open the Inbox page (docs/gui.md → Attention inbox).
+async function openInbox() {
+  const el = $("inbox-page-body");
+  $("inbox-page").classList.remove("hidden");
+  $("inbox-btn").classList.add("open");
+  if (inboxPage) return renderInbox(el);
+  inboxPage = el;
+  // The shell built last time went with the page.
+  el._inbox = null;
+  el.innerHTML = loaderMarkup("Gathering what needs you…", { rows: 4 });
+  // Workflow items load lazily when the sidebar section is first opened.
+  // The inbox is global, so it must not silently omit them just because
+  // that section was never expanded.
+  if (!state.workflows.length) await refreshWorkflows();
+  if (inboxPage === el) renderInbox(el);
+}
+
+/// Put the Inbox page away; what it led to is underneath.
+function closeInbox() {
+  if (!inboxPage) return;
+  inboxPage = null;
+  $("inbox-page").classList.add("hidden");
+  $("inbox-btn").classList.remove("open");
+  $("inbox-page-body").innerHTML = "";
+}
+
+function toggleInbox() {
+  if (inboxPage) closeInbox();
+  else openInbox();
 }
 
 /// The rows, from live frontend state. Called on every session refresh and
@@ -455,15 +478,14 @@ function paintStream(mount, rows) {
 function paintHomeStream() {
   const box = $("home-stream");
   if (!box || $("empty-state").style.display === "none") return;
-  if (!homeMount) homeMount = deskStream().mount(box, { page: "home", limit: 4, more: () => openInboxTab() });
+  if (!homeMount) homeMount = deskStream().mount(box, { page: "home", limit: 4, more: () => openInbox() });
   paintStream(homeMount, inboxRows());
 }
 
 /// Both streams, after anything they read changed.
 function paintStreams() {
   paintHomeStream();
-  const entry = state.open.get("view:inbox");
-  if (entry && inboxMode === "stream") renderInbox(entry.el);
+  if (inboxPageEl() && inboxMode === "stream") renderInbox(inboxPageEl());
 }
 
 /// The sidebar-header button: icon plus a count pill, `hot` when something is
@@ -491,7 +513,6 @@ function syncInbox() {
   publishInboxRead();
   renderInboxBadge();
   syncWaveLive();
-  const entry = state.open.get("view:inbox");
-  if (entry) renderInbox(entry.el);
+  if (inboxPageEl()) renderInbox(inboxPageEl());
   paintHomeStream();
 }

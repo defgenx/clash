@@ -361,7 +361,7 @@
       // Read, nothing more to do: the same put-off as a swipe left, for a
       // pointer that cannot swipe.
       if (row) {
-        const done = button("Mark as read", "sv-btn sv-done", later);
+        const done = button("Mark as read", "sv-btn sv-read", later);
         done.title = "Nothing more to do (z)";
         acts.append(done);
       }
