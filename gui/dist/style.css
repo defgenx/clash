@@ -3834,6 +3834,26 @@ button.conv-pal-row.active { background: var(--bg-active); }
 .sv-net { position: relative; align-self: stretch; }
 .sv-net::before { content: ""; position: absolute; top: 14px; bottom: 14px; left: 50%; border-left: 1px dashed color-mix(in srgb, var(--fg-dim) 40%, transparent); }
 .sv-ball { position: absolute; left: 50%; top: 64px; width: 18px; height: 18px; margin-left: -9px; border-radius: 50%; background: radial-gradient(circle at 35% 35%, var(--fg), var(--accent) 62%); box-shadow: 0 0 18px var(--accent); transition: transform 0.6s cubic-bezier(0.3, 1.4, 0.5, 1), background 0.3s, box-shadow 0.3s; }
+/* A shot: the ball flies in from the side that played it and lands on the net. */
+.sv-ball.shot-in { z-index: 2; animation: sv-shot-in 0.75s cubic-bezier(0.3, 0.7, 0.4, 1); }
+.sv-ball.shot-out { z-index: 2; animation: sv-shot-out 0.75s cubic-bezier(0.3, 0.7, 0.4, 1); }
+@keyframes sv-shot-in {
+  0% { transform: translate(120px, 10px) scale(0.6); opacity: 0; }
+  15% { opacity: 1; }
+  45% { transform: translate(52px, -34px) scale(0.9); }
+  78% { transform: translate(-7px, 4px) scale(1.08, 0.92); }
+  90% { transform: translate(2px, -5px) scale(1); }
+  100% { transform: none; }
+}
+@keyframes sv-shot-out {
+  0% { transform: translate(-120px, 10px) scale(0.6); opacity: 0; }
+  15% { opacity: 1; }
+  45% { transform: translate(-52px, -34px) scale(0.9); }
+  78% { transform: translate(7px, 4px) scale(1.08, 0.92); }
+  90% { transform: translate(-2px, -5px) scale(1); }
+  100% { transform: none; }
+}
+@media (prefers-reduced-motion: reduce) { .sv-ball.shot-in, .sv-ball.shot-out { animation: none; } }
 /* The ball stays on the net: its colour alone says whose move it is
    (accent: yours; blue: theirs; grey and still: nobody's). */
 .sv-court.rest .sv-ball { background: radial-gradient(circle at 35% 35%, var(--fg-dim), var(--st-idle) 70%); box-shadow: none; opacity: 0.8; }

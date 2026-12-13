@@ -129,11 +129,12 @@
       const court = el("div", "sv-court");
       const body = el("div", "sv-stream");
       const net = el("div", "sv-net");
-      net.append(el("span", "sv-ball"));
+      const ball = el("span", "sv-ball");
+      net.append(ball);
       const them = el("aside", "sv-them");
       court.append(body, net, them);
       root.append(court);
-      const m = { root, court, them, body, limit, page, more, last: "", cards: [], sel: -1 };
+      const m = { root, court, them, body, ball, limit, page, more, last: "", cards: [], sel: -1 };
       if (talk) {
         m.talk = talkBox();
         root.append(m.talk.box);
@@ -166,8 +167,23 @@
       // at rest when neither.
       m.court.classList.toggle("free", !shown.length && v.them.length > 0);
       m.court.classList.toggle("rest", !shown.length && !v.them.length);
+      // A card arriving is their shot, one leaving is yours: the ball flies
+      // in from that side. Not on the first paint, which has no "before".
+      const had = m.count;
+      m.count = shown.length;
+      if (had !== undefined && had !== shown.length) play(m.ball, shown.length > had ? "in" : "out");
       paintThem(m, v.them, live, shown.length);
       paintBody(m, v, shown, more, all);
+    }
+
+    /// Fly the ball in once: `in` from their side, `out` from yours.
+    function play(ball, shot) {
+      if (!ball) return;
+      ball.classList.remove("shot-in", "shot-out");
+      // Reading the box restarts an animation already running.
+      void ball.offsetWidth;
+      ball.classList.add(`shot-${shot}`);
+      ball.addEventListener("animationend", () => ball.classList.remove(`shot-${shot}`), { once: true });
     }
 
     /// Their move: each session an agent is on, what it is doing right now,

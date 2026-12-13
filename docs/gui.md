@@ -1166,7 +1166,9 @@ your move on the left, the cards; their move on the right, one tile per
 working session with the step it is on; a dashed net between them. The
 ball on the net says whose move it is by its colour: the accent while a
 card waits on you, blue while agents work and nothing waits, grey and
-unlit when no agent is working either. Under
+unlit when no agent is working either. It also plays the point: it flies
+in from their side when a card arrives and from yours when one leaves
+(answered or marked as read), then lands back on the net. Under
 760 px of width the two stack. The cards, their actions and the two sides
 are the phone's, from one shared view
 (`gui/dist/stream-view.js`, its model `gui/dist/stream.js`); what each card
