@@ -3,7 +3,7 @@
 //! --create-if-missing` both starts and resumes it. Contract:
 //! `docs/hooks.md` → *Hermes sessions*.
 
-use super::{plain_token, Harness, ModelOption};
+use super::{plain_token, Harness, ModelOption, StatusReport};
 use crate::application::agent_console::{
     status_parts, AgentConsole, EffortSwitch, Interjection, ModeSwitch, ModeVia, ModelSwitch,
 };
@@ -97,6 +97,14 @@ impl Harness for Hermes {
     /// terminal, so a raw start staircases a new session.
     fn raw_startup(&self) -> bool {
         false
+    }
+    fn status_report(&self) -> Option<StatusReport> {
+        Some(StatusReport {
+            row: "hermes-plugin",
+            name: "Hermes status plugin",
+            guide: &["Hermes loads plugins itself. To turn clash's on: `hermes plugins enable clash-status`"],
+            enable: Some("hermes plugins enable clash-status"),
+        })
     }
     /// One shape starts and resumes: Hermes resolves the title to the live
     /// tip, or creates it.

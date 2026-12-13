@@ -56,6 +56,41 @@ pub struct Enforces {
 
 /// One agent CLI, as clash runs it. A method with a default is a capability
 /// the CLI may lack; the default is what clash does without it.
+/// How a harness's sessions report their status to clash (Connections).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct StatusReport {
+    /// The row's id: `<agent>-hooks`, or `<agent>-plugin` for a plugin.
+    pub row: &'static str,
+    pub name: &'static str,
+    /// The row's guide while it is not working.
+    pub guide: &'static [&'static str],
+    /// `Some`: a plugin the agent loads itself once this command enables it;
+    /// `None`: a file clash writes and hands to every session it starts.
+    pub enable: Option<&'static str>,
+}
+
+/// Where a plugin of clash's stands in the agent's own config.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PluginState {
+    /// Enabled: the agent loads it.
+    On,
+    /// Disabled by the user; clash never enables it again.
+    Disabled,
+    /// Never decided, so clash may enable it.
+    Unset,
+}
+
+impl PluginState {
+    /// The GUI's spelling.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            PluginState::On => "on",
+            PluginState::Disabled => "disabled",
+            PluginState::Unset => "off",
+        }
+    }
+}
+
 pub trait Harness: Sync {
     fn kind(&self) -> AgentKind;
     /// Its name in prose (`Claude Code`).
@@ -105,6 +140,25 @@ pub trait Harness: Sync {
     /// caller already passed its own.
     fn with_status_hook(&self, _args: &[String], _hook: &str) -> Option<Vec<String>> {
         None
+    }
+    /// The Connections row for how its sessions report their status; `None`
+    /// where they report none.
+    fn status_report(&self) -> Option<StatusReport> {
+        None
+    }
+
+    // ── Setup ──
+
+    /// The command that installs the CLI, named when it is not found.
+    fn install_command(&self) -> Option<&'static str> {
+        None
+    }
+    /// The Connections guide shown while the CLI is not found.
+    fn setup_guide(&self) -> Vec<String> {
+        let l = self.label();
+        vec![format!(
+            "Optional. Install {l}, or name its binary in Settings › {l}, to start sessions with it."
+        )]
     }
     /// Permission rules (`Bash(gh pr view:*)`) the session may use without
     /// asking; empty where the CLI takes none.

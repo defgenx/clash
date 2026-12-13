@@ -68,6 +68,23 @@ function initConnections() {
   }
 }
 
+/// Rows about an agent (`row.agent`) have no card in the page: each gets
+/// one here, in row order, ahead of its group's own cards.
+function ensureAgentCards(page, rows) {
+  for (const row of rows || []) {
+    if (!row.agent || page.querySelector(`.conn[data-conn="${CSS.escape(row.id)}"]`)) continue;
+    const set = page.querySelector(`.conn-set[data-conn-group="${CSS.escape(row.group)}"]`);
+    if (!set) continue;
+    const card = keeperEl("div", "settings-card conn");
+    card.dataset.conn = row.id;
+    card.dataset.agent = row.agent;
+    const body = keeperEl("div", "conn-body setting-sub");
+    body.appendChild(keeperEl("div", "conn-guide"));
+    card.append(keeperEl("div", "conn-head"), body);
+    set.insertBefore(card, set.querySelector(".conn:not([data-agent])"));
+  }
+}
+
 function renderConnections() {
   if (connOnChange) connOnChange();
   const page = document.querySelector('#settings-pane .settings-tab[data-tab="connections"]');
@@ -76,6 +93,7 @@ function renderConnections() {
   const head = connHeadline(connView.rows);
   $("conn-headline").textContent = head.text;
   $("conn-headline").classList.toggle("bad", head.failing > 0);
+  ensureAgentCards(page, connView.rows);
   for (const el of page.querySelectorAll(".conn")) {
     const row = connRow(el.dataset.conn);
     el.classList.toggle("hidden", !row);
@@ -231,6 +249,8 @@ function wfOverrideNote(row, { value, fallback, from, open, reset }) {
 /// Open Settings on one connection, unfolded.
 function openConnection(id) {
   openSettings("connections");
+  const page = document.querySelector('#settings-pane .settings-tab[data-tab="connections"]');
+  if (page && connView) ensureAgentCards(page, connView.rows);
   const el = document.querySelector(`#settings-pane .conn[data-conn="${id}"]`);
   if (!el) return;
   el.classList.add("open");

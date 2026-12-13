@@ -48,8 +48,10 @@ test("a row offers its check, and a test that posts is never the primary", () =>
 });
 
 test("hooks install, agents name a binary, and reach rows open their page", () => {
-  assert.deepEqual(C.connActions(row("claude-hooks", "failing", { group: "hooks" })), [{ id: "install", label: "Install", primary: true }]);
-  assert.deepEqual(C.connActions(row("claude-hooks", "working", { group: "hooks" })), [{ id: "install", label: "Install again" }]);
+  const hook = { group: "hooks", installable: true, testable: false };
+  assert.deepEqual(C.connActions(row("claude-hooks", "failing", hook)), [{ id: "install", label: "Install", primary: true }]);
+  assert.deepEqual(C.connActions(row("any-agent-hooks", "working", hook)), [{ id: "install", label: "Install again" }]);
+  assert.deepEqual(C.connActions(row("hermes-plugin", "off", { group: "hooks", testable: false })), [], "a plugin the agent enables itself");
   assert.deepEqual(C.connActions(row("claude", "off", { group: "agents" })), [{ id: "open", target: "claude", label: "Name its binary…" }]);
   assert.deepEqual(C.connActions(row("claude", "working", { group: "agents" })), []);
   assert.equal(C.connActions(row("remote", "off", { group: "reach" }))[0].target, "remote");
@@ -73,10 +75,13 @@ test("a guide shows until the row works, and its commands are marked", () => {
 test("every row the backend lists that can be off has setup steps", () => {
   // The ids are the Rust model's; a row with no guide would unfold empty.
   // The own-server row has its checklist instead.
-  for (const id of ["github", "jira", "linear", "slack", "discord", "jev", "remote", "tailscale", "cloudflare", "ngrok", "claude-hooks", "mcp"]) {
+  for (const id of ["github", "jira", "linear", "slack", "discord", "jev", "remote", "tailscale", "cloudflare", "ngrok", "mcp"]) {
     assert.ok(RUST.includes(`"${id}"`), `${id} is a backend row`);
     assert.ok(C.connGuide(row(id, "off")).length > 0, `${id} has a guide`);
   }
+  // An agent's rows bring their own (the Rust test pins one per harness).
+  assert.deepEqual(C.connGuide(row("new-agent", "off", { guide: ["Install it."] })), ["Install it."]);
+  assert.deepEqual(C.connGuide(row("new-agent", "working", { guide: ["Install it."] })), []);
 });
 
 test("only a row that needs you opens by itself", () => {
@@ -93,11 +98,11 @@ test("MCP servers are chips that say what was learnt, never more", () => {
 
 test("the first-launch checklist puts what clash needs first", () => {
   const rows = [
-    row("claude", "working", { group: "agents" }),
+    row("claude", "working", { group: "agents", required: true }),
     row("omp", "off", { group: "agents" }),
     row("hermes", "working", { group: "agents" }),
-    row("github", "ready", { group: "code" }),
-    row("claude-hooks", "working", { group: "hooks" }),
+    row("github", "ready", { group: "code", required: true }),
+    row("claude-hooks", "working", { group: "hooks", required: true }),
     row("jira", "off"),
     row("slack", "working", { via: "agent" }),
     row("remote", "off", { group: "reach" }),
@@ -114,14 +119,14 @@ test("the first-launch checklist puts what clash needs first", () => {
 });
 
 test("the checklist is not ready while something essential is missing or failing", () => {
-  const base = [row("claude", "working", { group: "agents" }), row("claude-hooks", "working", { group: "hooks" })];
-  const failing = C.setupChecklist([...base, row("github", "failing", { group: "code", fix: "Run gh auth login" })]);
+  const base = [row("claude", "working", { group: "agents", required: true }), row("claude-hooks", "working", { group: "hooks", required: true })];
+  const failing = C.setupChecklist([...base, row("github", "failing", { group: "code", required: true, fix: "Run gh auth login" })]);
   assert.equal(failing.ready, false);
   assert.equal(failing.headline, "1 thing to fix before clash can do its job");
   assert.equal(failing.essentials[1].fix, "Run gh auth login");
-  const off = C.setupChecklist([row("claude", "off", { group: "agents" }), row("github", "off", { group: "code" }), row("claude-hooks", "working", { group: "hooks" })]);
+  const off = C.setupChecklist([row("claude", "off", { group: "agents", required: true }), row("github", "off", { group: "code", required: true }), row("claude-hooks", "working", { group: "hooks", required: true })]);
   assert.equal(off.headline, "2 things to fix before clash can do its job");
-  const all = C.setupChecklist([...base, row("github", "working", { group: "code" })]);
+  const all = C.setupChecklist([...base, row("github", "working", { group: "code", required: true })]);
   assert.equal(all.headline, "Everything essential works");
   assert.equal(C.setupChecklist([]).essentials.length, 0);
 });
@@ -261,11 +266,15 @@ test("the page has a card for every connection the backend lists", () => {
   // `status()` pushes rows by id; a row without a card would never show.
   const cards = [...HTML.matchAll(/data-conn="([a-z-]+)"/g)].map((m) => m[1]);
   assert.equal(new Set(cards).size, cards.length, "one card per connection");
-  for (const id of ["claude", "omp", "hermes", "github", "jira", "linear", "slack", "discord", "jev", "remote", "tailscale", "cloudflare", "ngrok", "ssh", "claude-hooks", "omp-hooks", "hermes-plugin", "keeper-webhooks", "mcp"]) {
+  for (const id of ["github", "jira", "linear", "slack", "discord", "jev", "remote", "tailscale", "cloudflare", "ngrok", "ssh", "keeper-webhooks", "mcp"]) {
     assert.ok(cards.includes(id), `a card for ${id}`);
-    // Agent rows take their ids from `harness::AGENTS`.
-    if (!["claude", "omp", "hermes"].includes(id)) assert.ok(RUST.includes(`"${id}"`), `${id} is a backend row`);
+    assert.ok(RUST.includes(`"${id}"`), `${id} is a backend row`);
   }
+  // A row about an agent (`row.agent`) is drawn from the row, so a new
+  // harness needs no card here.
+  for (const id of ["claude", "omp", "hermes", "claude-hooks", "omp-hooks", "hermes-plugin"]) assert.ok(!cards.includes(id), `${id} has no static card`);
+  assert.match(APP, /function ensureAgentCards\(page, rows\)/);
+  assert.match(APP, /ensureAgentCards\(page, connView\.rows\);\n  for \(const el of page\.querySelectorAll\("\.conn"\)\)/);
   const groups = [...HTML.matchAll(/data-conn-group="([a-z]+)"/g)].map((m) => m[1]);
   assert.deepEqual(groups, C.CONN_GROUPS.map((g) => g.id));
   assert.ok(HTML.indexOf('src="connections.js"') < HTML.indexOf('src="app/'));

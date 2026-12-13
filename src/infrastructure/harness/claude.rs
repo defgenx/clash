@@ -4,7 +4,7 @@ pub mod store;
 
 use std::path::{Path, PathBuf};
 
-use super::{Runtime, SessionStore, Settings};
+use super::{Reporting, Runtime, SessionStore, Settings};
 use crate::application::activity::SeenModel;
 use crate::domain::entities::AgentKind;
 use crate::infrastructure::config::Config;
@@ -40,6 +40,11 @@ impl Runtime for Claude {
     /// `hooks/settings.json`, passed as `--settings`.
     fn status_hook(&self) -> Option<PathBuf> {
         Some(crate::infrastructure::hooks::hook_settings_path())
+    }
+    fn reporting(&self, _s: &Settings, _found: bool) -> Option<Reporting> {
+        Some(Reporting::Installed(
+            crate::infrastructure::hooks::hook_settings_path().is_file(),
+        ))
     }
     fn store(&self, home: &Path) -> Box<dyn SessionStore> {
         Box::new(store::Store::new(home))

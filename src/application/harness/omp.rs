@@ -1,6 +1,6 @@
 //! oh-my-pi (`omp`).
 
-use super::{builtin_names, plain_token, Harness, ModelOption};
+use super::{builtin_names, plain_token, Harness, ModelOption, StatusReport};
 use crate::application::agent_console::{
     status_parts, AgentConsole, EffortSwitch, ModeSwitch, ModeVia, ModelSwitch,
 };
@@ -150,8 +150,6 @@ impl Harness for Omp {
             "--approval-mode=write",
         ]
     }
-    /// `omp`, or a JS runtime (`bun`/`node`) running an `omp` script — how
-    /// omp's `#!/usr/bin/env bun` shebang shows up in `ps`.
     /// `-e` goes first: a caller's initial prompt is positional, and
     /// anything after a `--` in it would read as message text.
     fn with_status_hook(&self, args: &[String], hook: &str) -> Option<Vec<String>> {
@@ -159,6 +157,16 @@ impl Harness for Omp {
         out.extend_from_slice(args);
         Some(out)
     }
+    fn status_report(&self) -> Option<StatusReport> {
+        Some(StatusReport {
+            row: "omp-hooks",
+            name: "OMP status extension",
+            guide: &["clash loads its extension into every OMP session it starts. Press Install to write it again."],
+            enable: None,
+        })
+    }
+    /// `omp`, or a JS runtime (`bun`/`node`) running an `omp` script — how
+    /// omp's `#!/usr/bin/env bun` shebang shows up in `ps`.
     fn runs_command(&self, command: &str) -> bool {
         let base = |t: &str| t.rsplit('/').next().unwrap_or(t).to_string();
         let mut tokens = command.split_whitespace();

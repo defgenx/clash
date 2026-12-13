@@ -10,6 +10,9 @@ use std::collections::BTreeMap;
 
 use serde::Serialize;
 
+use crate::application::harness::{self, PluginState};
+use crate::domain::entities::AgentKind;
+
 /// How an outside tool is reached (`via`): the one vocabulary for
 /// `trackers.*.via` and `chat.*.via`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -65,6 +68,12 @@ pub struct Connection {
     pub required: bool,
     /// The Test button does something for it.
     pub testable: bool,
+    /// Install writes it again (`install_status_hooks`).
+    pub installable: bool,
+    /// Setup steps while it is not working; empty: the frontend's own.
+    pub guide: Vec<String>,
+    /// The agent the row is about: its card is drawn from the row, not the page.
+    pub agent: Option<&'static str>,
 }
 
 /// What a check answered.
@@ -80,12 +89,21 @@ pub struct TestResult {
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct AgentFact {
-    /// `claude` | `omp` | `hermes`.
-    pub id: &'static str,
-    pub label: &'static str,
+    pub kind: AgentKind,
     /// The binary as configured (`general.claude_bin`).
     pub bin: String,
     pub found: bool,
+    /// How its status reporting stands; `None`: no row for it.
+    pub reporting: Option<Reporting>,
+}
+
+/// Where an agent's status reporting stands ([`harness::StatusReport`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Reporting {
+    /// The file clash hands to each session is there.
+    Installed(bool),
+    /// A plugin the agent loads itself.
+    Plugin(PluginState),
 }
 
 /// A tool with a `via` setting: Jira, Linear, Slack, Discord.
@@ -150,13 +168,8 @@ pub struct RemoteFacts {
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct HookFacts {
-    /// The script and its settings file are where the daemon looks.
-    pub claude_installed: bool,
     /// Seconds since a hook last wrote a status; `None`: never.
     pub last_event_secs: Option<u64>,
-    pub omp_installed: bool,
-    /// `on` | `disabled` | `unset`; `None`: Hermes is not installed.
-    pub hermes_plugin: Option<&'static str>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -348,6 +361,9 @@ fn row(id: &'static str, group: &'static str, name: &'static str) -> Connection 
         via: None,
         required: false,
         testable: false,
+        installable: false,
+        guide: Vec::new(),
+        agent: None,
     }
 }
 
@@ -505,26 +521,94 @@ fn tool(
     }
 }
 
+/// The agent every first launch needs; the others are optional.
+fn required(kind: AgentKind) -> bool {
+    kind == AgentKind::default()
+}
+
+/// The row for how an agent's sessions report their status.
+fn reporting_row(a: &AgentFact, h: &HookFacts) -> Option<Connection> {
+    let how = harness::of(a.kind).status_report()?;
+    let label = harness::of(a.kind).label();
+    let mut r = row(how.row, "hooks", how.name);
+    r.guide = how.guide.iter().map(|g| g.to_string()).collect();
+    r.agent = Some(a.kind.as_str());
+    r.required = required(a.kind);
+    Some(match a.reporting? {
+        Reporting::Installed(false) => {
+            r.installable = true;
+            r.is(
+                State::Failing,
+                format!("Not installed: {label} sessions will not report their status."),
+            )
+            .fix("Press Install.")
+        }
+        Reporting::Installed(true) => {
+            r.installable = true;
+            if !r.required {
+                r.is(
+                    State::Working,
+                    format!("Installed. clash loads it into every {label} session."),
+                )
+            } else if let Some(s) = h.last_event_secs {
+                r.is(
+                    State::Working,
+                    format!(
+                        "Installed. A session last reported {}.",
+                        crate::application::time_words::ago(i64::try_from(s).unwrap_or(i64::MAX))
+                    ),
+                )
+            } else {
+                r.is(
+                    State::Ready,
+                    "Installed. No session has reported yet: start one.",
+                )
+            }
+        }
+        Reporting::Plugin(PluginState::On) => r.is(State::Working, format!("Enabled in {label}.")),
+        Reporting::Plugin(PluginState::Disabled) => {
+            let r = r.is(
+                State::Off,
+                format!("You disabled it in {label}: its sessions report no status."),
+            );
+            match how.enable {
+                Some(cmd) => r.fix(format!("Run `{cmd}` to turn it back on.")),
+                None => r,
+            }
+        }
+        Reporting::Plugin(PluginState::Unset) => {
+            let r = r.is(State::Ready, "Installed. clash enables it at startup.");
+            match how.enable {
+                Some(cmd) => r.fix(format!("If it stays off, run `{cmd}`.")),
+                None => r,
+            }
+        }
+    })
+}
+
 /// Every connection, in the order the page shows them.
 pub fn status(f: &Facts) -> Vec<Connection> {
     let mut out = Vec::new();
 
     // ── Agents ──
     for a in &f.agents {
-        let id = a.id;
-        let base = row(id, "agents", a.label);
+        let h = harness::of(a.kind);
+        let mut base = row(a.kind.as_str(), "agents", h.label());
+        base.guide = h.setup_guide();
+        base.agent = Some(a.kind.as_str());
+        base.required = required(a.kind);
         out.push(if a.found {
             base.is(State::Working, format!("`{}` is installed.", a.bin))
-        } else if id == "claude" {
+        } else if base.required {
+            let fix = match h.install_command() {
+                Some(cmd) => format!("Install {} ({cmd}), or name its binary.", h.label()),
+                None => format!("Install {}, or name its binary.", h.label()),
+            };
             base.is(State::Off, format!("`{}` was not found.", a.bin))
-                .fix("Install Claude Code (npm install -g @anthropic-ai/claude-code), or name its binary.")
+                .fix(fix)
         } else {
             base.is(State::Off, format!("`{}` was not found. Optional.", a.bin))
         });
-        if id == "claude" {
-            let last = out.last_mut().expect("just pushed");
-            last.required = true;
-        }
     }
 
     // ── Code hosting ──
@@ -732,58 +816,10 @@ pub fn status(f: &Facts) -> Vec<Connection> {
 
     // ── Agent hooks & tools ──
     let h = &f.hooks;
-    let hooks = row("claude-hooks", "hooks", "Claude Code status hooks").required();
-    out.push(if !h.claude_installed {
-        hooks
-            .is(
-                State::Failing,
-                "Not installed: sessions will not report their status.",
-            )
-            .fix("Press Install.")
-    } else {
-        match h.last_event_secs {
-            Some(s) => hooks.is(
-                State::Working,
-                format!(
-                    "Installed. A session last reported {}.",
-                    crate::application::time_words::ago(i64::try_from(s).unwrap_or(i64::MAX))
-                ),
-            ),
-            None => hooks.is(
-                State::Ready,
-                "Installed. No session has reported yet: start one.",
-            ),
+    for a in &f.agents {
+        if let Some(r) = reporting_row(a, h) {
+            out.push(r);
         }
-    });
-    if f.agents.iter().any(|a| a.id == "omp" && a.found) {
-        let omp = row("omp-hooks", "hooks", "OMP status extension");
-        out.push(if h.omp_installed {
-            omp.is(
-                State::Working,
-                "Installed. clash loads it into every OMP session.",
-            )
-        } else {
-            omp.is(
-                State::Failing,
-                "Not installed: OMP sessions will not report their status.",
-            )
-            .fix("Press Install.")
-        });
-    }
-    if let Some(state) = h.hermes_plugin {
-        let hermes = row("hermes-plugin", "hooks", "Hermes status plugin");
-        out.push(match state {
-            "on" => hermes.is(State::Working, "Enabled in Hermes."),
-            "disabled" => hermes
-                .is(
-                    State::Off,
-                    "You disabled it in Hermes: its sessions report no status.",
-                )
-                .fix("Run `hermes plugins enable clash-status` to turn it back on."),
-            _ => hermes
-                .is(State::Ready, "Installed. clash enables it at startup.")
-                .fix("If it stays off, run `hermes plugins enable clash-status`."),
-        });
     }
     let k = &f.keepers;
     let hook = row("keeper-webhooks", "hooks", "Keeper webhooks");
@@ -901,16 +937,16 @@ mod tests {
         Facts {
             agents: vec![
                 AgentFact {
-                    id: "claude",
-                    label: "Claude Code",
+                    kind: AgentKind::Claude,
                     bin: "claude".into(),
                     found: true,
+                    reporting: Some(Reporting::Installed(true)),
                 },
                 AgentFact {
-                    id: "omp",
-                    label: "OMP",
+                    kind: AgentKind::Omp,
                     bin: "omp".into(),
                     found: false,
+                    reporting: None,
                 },
             ],
             gh_found: true,
@@ -924,10 +960,6 @@ mod tests {
                 configured: true,
                 via: "agent".into(),
                 ..ToolFacts::default()
-            },
-            hooks: HookFacts {
-                claude_installed: true,
-                ..HookFacts::default()
             },
             remote: RemoteFacts {
                 tunnel: "off".into(),
@@ -1329,13 +1361,59 @@ mod tests {
         let h = get(&f, "claude-hooks");
         assert_eq!(h.state, State::Working);
         assert!(h.summary.contains("4 min ago"), "{}", h.summary);
-        f.hooks.claude_installed = false;
-        assert_eq!(get(&f, "claude-hooks").state, State::Failing);
+        assert!(h.installable && h.required);
+        f.agents[0].reporting = Some(Reporting::Installed(false));
+        let h = get(&f, "claude-hooks");
+        assert_eq!(h.state, State::Failing);
+        assert!(h.installable, "a missing hook offers Install");
 
-        f.hooks.hermes_plugin = Some("disabled");
-        assert_eq!(get(&f, "hermes-plugin").state, State::Off);
-        f.agents[1].found = true;
-        assert_eq!(get(&f, "omp-hooks").state, State::Failing);
+        f.agents.push(AgentFact {
+            kind: AgentKind::Hermes,
+            bin: "hermes".into(),
+            found: true,
+            reporting: Some(Reporting::Plugin(PluginState::Disabled)),
+        });
+        let p = get(&f, "hermes-plugin");
+        assert_eq!(p.state, State::Off);
+        assert!(!p.installable && !p.required);
+        assert!(p
+            .fix
+            .unwrap()
+            .contains("`hermes plugins enable clash-status`"));
+        f.agents[1].reporting = Some(Reporting::Installed(false));
+        let o = get(&f, "omp-hooks");
+        assert_eq!(o.state, State::Failing);
+        assert!(o.summary.contains("OMP sessions"), "{}", o.summary);
+    }
+
+    #[test]
+    fn each_agent_brings_its_rows_and_their_guides() {
+        let mut f = facts();
+        f.agents = harness::ALL
+            .iter()
+            .map(|&kind| AgentFact {
+                kind,
+                bin: kind.as_str().into(),
+                found: false,
+                reporting: Some(Reporting::Installed(false)),
+            })
+            .collect();
+        let rows = status(&f);
+        for h in harness::all() {
+            let a = find(&rows, h.kind().as_str()).expect("an agent row per harness");
+            assert_eq!(a.group, "agents");
+            assert_eq!(a.name, h.label());
+            assert!(!a.guide.is_empty(), "{} has setup steps", h.label());
+            assert_eq!(a.required, h.kind() == AgentKind::default());
+            assert_eq!(a.agent, Some(h.kind().as_str()));
+            if let Some(report) = h.status_report() {
+                let r = find(&rows, report.row).expect("its status row");
+                assert_eq!(r.group, "hooks");
+                assert_eq!(r.guide.len(), report.guide.len());
+                assert_eq!(r.agent, Some(h.kind().as_str()));
+            }
+        }
+        assert!(get(&f, "claude").guide[0].contains("npm install"));
     }
 
     #[test]

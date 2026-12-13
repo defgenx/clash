@@ -12,6 +12,7 @@ pub mod omp;
 use std::path::{Path, PathBuf};
 
 use crate::application::activity::SeenModel;
+use crate::application::connections::Reporting;
 use crate::application::harness::ModelOption;
 use crate::domain::entities::{AgentKind, ConversationMessage, Session, Subagent};
 use crate::infrastructure::config::Config;
@@ -65,6 +66,11 @@ pub trait Runtime: Sync {
     /// The file a spawn registers clash's status hook from
     /// (`Harness::with_status_hook`); `None` where it is registered otherwise.
     fn status_hook(&self) -> Option<PathBuf> {
+        None
+    }
+    /// How its status reporting stands (Connections), `found` being whether
+    /// its binary is; `None`: no row for it.
+    fn reporting(&self, _s: &Settings, _found: bool) -> Option<Reporting> {
         None
     }
     /// Write what registers clash's status hook for it (startup, and

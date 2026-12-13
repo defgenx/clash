@@ -16,12 +16,11 @@ use crate::application::connections::{
     self as core, AgentFact, Facts, HookFacts, JevFacts, KeeperFacts, McpServer, Reach,
     RemoteFacts, TestResult, ToolFacts,
 };
-use crate::application::harness;
 use crate::application::tunnel;
 use crate::domain::keeper::WakeOn;
 use crate::infrastructure::config::Config;
 use crate::infrastructure::{
-    agent, cloudflared, hermes, hooks, jira, keepers, linear, ngrok, tailscale, webhook,
+    agent, cloudflared, hooks, jira, keepers, linear, ngrok, tailscale, webhook,
 };
 
 const GH_TIMEOUT: Duration = Duration::from_secs(10);
@@ -255,13 +254,13 @@ fn listed_mcp(cfg: &Config) -> Vec<McpServer> {
 pub fn facts(cfg: &Config, live: &Live) -> Facts {
     let agents = crate::infrastructure::harness::all()
         .map(|r| {
-            let h = harness::of(r.kind());
-            let bin = r.settings(cfg).bin;
+            let s = r.settings(cfg);
+            let found = agent::bin_available(&s.bin);
             AgentFact {
-                id: h.kind().as_str(),
-                label: h.label(),
-                found: agent::bin_available(&bin),
-                bin,
+                kind: r.kind(),
+                reporting: r.reporting(&s, found),
+                found,
+                bin: s.bin,
             }
         })
         .collect();
@@ -275,7 +274,6 @@ pub fn facts(cfg: &Config, live: &Live) -> Facts {
             other => other.to_string(),
         });
     let r = &cfg.remote;
-    let hermes_home = cfg.hermes_home();
     let (cached_tests, cached_mcp) = with_cache(|c| (c.tests.clone(), c.mcp.clone()));
     let mcp_checked = cached_mcp.is_some();
     Facts {
@@ -335,16 +333,7 @@ pub fn facts(cfg: &Config, live: &Live) -> Facts {
             ]),
         },
         hooks: HookFacts {
-            claude_installed: hooks::hook_settings_path().is_file(),
             last_event_secs: newest_age_secs(&hooks::status_dir(&cfg.claude_dir())),
-            omp_installed: hooks::omp_extension_path().is_file(),
-            hermes_plugin: hermes_home
-                .is_dir()
-                .then(|| match hermes::plugin_state(&hermes_home) {
-                    hermes::PluginState::On => "on",
-                    hermes::PluginState::Disabled => "disabled",
-                    hermes::PluginState::Unset => "unset",
-                }),
         },
         keepers: KeeperFacts {
             enabled: cfg.keepers.enabled,

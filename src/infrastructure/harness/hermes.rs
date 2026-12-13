@@ -4,7 +4,7 @@ pub mod store;
 
 use std::path::{Path, PathBuf};
 
-use super::{Runtime, SessionStore, Settings};
+use super::{Reporting, Runtime, SessionStore, Settings};
 use crate::application::harness::ModelOption;
 use crate::domain::entities::AgentKind;
 use crate::infrastructure::config::Config;
@@ -73,6 +73,11 @@ impl Runtime for Hermes {
             );
         }
         Ok(())
+    }
+    fn reporting(&self, s: &Settings, _found: bool) -> Option<Reporting> {
+        s.home
+            .is_dir()
+            .then(|| Reporting::Plugin(hermes::plugin_state(&s.home)))
     }
     fn store(&self, home: &Path) -> Box<dyn SessionStore> {
         Box::new(store::Store::new(home))

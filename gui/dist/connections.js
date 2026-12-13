@@ -55,7 +55,7 @@
   function connActions(row) {
     const out = [];
     const on = row.state !== "off";
-    if (row.id === "claude-hooks" || row.id === "omp-hooks") {
+    if (row.installable) {
       if (row.state === "failing") out.push({ id: "install", label: "Install", primary: true });
       else out.push({ id: "install", label: "Install again" });
       return out;
@@ -75,13 +75,6 @@
   }
 
   const GUIDES = {
-    claude: [
-      "Install Claude Code: `npm install -g @anthropic-ai/claude-code`",
-      "Run `claude` once in a terminal and sign in.",
-      "Installed somewhere unusual? Name its binary in Settings › Claude Code.",
-    ],
-    omp: ["Optional. Install OMP, or name its binary in Settings › OMP, to start sessions with it."],
-    hermes: ["Optional. Install Hermes, or name its binary in Settings › Hermes, to start sessions with it."],
     github: ["Install the GitHub CLI: `brew install gh`", "Sign in: `gh auth login`", "Press Test: it runs `gh auth status`."],
     jira: [
       "Type your site below (yourorg.atlassian.net): ticket keys become links at once.",
@@ -123,12 +116,6 @@
       "Sign up at ngrok.com, then run once: `ngrok config add-authtoken <your token>`",
       "Switch it on below: clash starts ngrok with the remote page and puts its address in the pairing QR code.",
     ],
-    "claude-hooks": [
-      "clash hands its hooks to every Claude Code session it starts (`claude --settings`): nothing goes into your own settings.json.",
-      "Press Install to write them again, then start a session: this line turns to Working when it reports.",
-    ],
-    "omp-hooks": ["clash loads its extension into every OMP session it starts. Press Install to write it again."],
-    "hermes-plugin": ["Hermes loads plugins itself. To turn clash's on: `hermes plugins enable clash-status`"],
     "keeper-webhooks": [
       "In a keeper's editor, add the wake “On a webhook” and save: its page then shows the address and the secret.",
       "The sender signs each request with that secret. The remote page must be on, and reachable from the sender (a public tunnel or your own server).",
@@ -143,7 +130,7 @@
   /// Setup steps for a row that is not working yet; none once it works.
   function connGuide(row) {
     if (!row || row.state === "working") return [];
-    return GUIDES[row.id] || [];
+    return row.guide && row.guide.length ? row.guide : GUIDES[row.id] || [];
   }
 
   /// A guide step as runs of text and commands (`code` between backticks).
@@ -179,8 +166,15 @@
       const action = r.state === "working" ? null : connActions(r)[0] || null;
       return { id, name: r.name, state: r.state, pill: connPill(r.state), summary: r.summary, fix: r.fix || "", action };
     };
-    const essentials = ["claude", "github", "claude-hooks"].map((id) => line(id)).filter(Boolean);
-    const agents = ["omp", "hermes"].map((id) => line(id)).filter((l) => l && l.state !== "off");
+    const rank = (r) => CONN_GROUPS.findIndex((g) => g.id === r.group);
+    const essentials = (rows || [])
+      .filter((r) => r.required)
+      .sort((a, b) => rank(a) - rank(b))
+      .map((r) => line(r.id));
+    const agents = (rows || [])
+      .filter((r) => r.group === "agents" && !r.required)
+      .map((r) => line(r.id))
+      .filter((l) => l.state !== "off");
     const optional = [...agents, ...["jira", "linear", "slack", "discord", "remote"].map((id) => line(id)).filter(Boolean)];
     for (const l of optional) if (l.state === "off") l.action = { id: "goto", target: l.id, label: "Set up…" };
     const done = essentials.filter((l) => l.state === "working").length;

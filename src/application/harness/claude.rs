@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 
 use super::{
     builtin_names, default_model_option, push_configured, push_presets, AgentModels, Enforces,
-    Harness, ModelOption,
+    Harness, ModelOption, StatusReport,
 };
 use crate::application::agent_console::{
     AgentConsole, EffortSwitch, Interjection, ModeSwitch, ModeVia, ModelSwitch,
@@ -14,6 +14,9 @@ use crate::application::remote::DialogShape;
 use crate::domain::entities::AgentKind;
 
 pub struct Claude;
+
+/// How Claude Code is installed.
+const INSTALL: &str = "npm install -g @anthropic-ai/claude-code";
 
 /// The models clash offers on Claude Code: `(id, name)`.
 const MODELS: [(&str, &str); 4] = [
@@ -185,7 +188,6 @@ impl Harness for Claude {
             "AskUserQuestion Bash",
         ]
     }
-    /// By executable basename, so `/Users/foo/claude-experiments/runner` is not one.
     /// `--settings` merges over the user's own settings; a caller that
     /// brought its own `--settings` keeps it rather than passing it twice.
     fn with_status_hook(&self, args: &[String], hook: &str) -> Option<Vec<String>> {
@@ -199,6 +201,28 @@ impl Harness for Claude {
         out.extend(["--settings".to_string(), hook.to_string()]);
         Some(out)
     }
+    fn status_report(&self) -> Option<StatusReport> {
+        Some(StatusReport {
+            row: "claude-hooks",
+            name: "Claude Code status hooks",
+            guide: &[
+                "clash hands its hooks to every Claude Code session it starts (`claude --settings`): nothing goes into your own settings.json.",
+                "Press Install to write them again, then start a session: this line turns to Working when it reports.",
+            ],
+            enable: None,
+        })
+    }
+    fn install_command(&self) -> Option<&'static str> {
+        Some(INSTALL)
+    }
+    fn setup_guide(&self) -> Vec<String> {
+        vec![
+            format!("Install Claude Code: `{INSTALL}`"),
+            "Run `claude` once in a terminal and sign in.".into(),
+            "Installed somewhere unusual? Name its binary in Settings › Claude Code.".into(),
+        ]
+    }
+    /// By executable basename, so `/Users/foo/claude-experiments/runner` is not one.
     fn runs_command(&self, command: &str) -> bool {
         command
             .split_whitespace()

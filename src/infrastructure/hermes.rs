@@ -202,28 +202,7 @@ pub fn plugin_listed_in(config_yaml: &str, list: &str) -> bool {
     false
 }
 
-/// Where the clash plugin stands in Hermes's own config.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum PluginState {
-    /// In `plugins.enabled`: Hermes loads it.
-    On,
-    /// In `plugins.disabled` — `hermes plugins disable` put it there. The
-    /// user's call; clash never enables it again.
-    Disabled,
-    /// In neither list: never decided, so clash may enable it.
-    Unset,
-}
-
-impl PluginState {
-    /// The GUI's spelling.
-    pub fn as_str(self) -> &'static str {
-        match self {
-            PluginState::On => "on",
-            PluginState::Disabled => "disabled",
-            PluginState::Unset => "off",
-        }
-    }
-}
+pub use crate::application::harness::PluginState;
 
 /// Pure: [`PluginState`] from a `config.yaml`. Hermes's own `enable` removes a
 /// plugin from `disabled`, so `enabled` wins if both name it.
