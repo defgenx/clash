@@ -3897,7 +3897,7 @@ button.sv-live::after { content: ""; position: absolute; left: 0; bottom: 0; hei
 .sv-card.tone-quiet { --c: var(--fg-dim); }
 .sv-card.selected { border-color: var(--c); box-shadow: 0 0 0 1px var(--c); }
 /* How long it has waited on you: the brighter the edge, the longer. */
-.sv-card::before { content: ""; position: absolute; left: -1px; top: 14px; bottom: 14px; width: 3px; border-radius: 3px; background: var(--accent); opacity: var(--heat, 0); box-shadow: 0 0 calc(var(--heat, 0) * 16px) var(--accent); }
+.sv-card::before { content: ""; position: absolute; left: 4px; top: 14px; bottom: 14px; width: 3px; border-radius: 3px; background: var(--accent); opacity: var(--heat, 0); box-shadow: 0 0 calc(var(--heat, 0) * 16px) var(--accent); }
 .sv-card.dragging { transition: none; user-select: none; }
 .sv-card.gone-right { opacity: 0; transform: translateX(40px); }
 .sv-card.gone-left { opacity: 0; transform: translateX(-40px); }
@@ -5564,7 +5564,7 @@ body.layout-topbar #rail-settings { left: auto; right: 12px; top: 52px; bottom: 
 .wf-move-live { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 11.5px var(--mono); opacity: 0.85; }
 .wf-move-ago { margin-left: auto; flex: none; font: 650 13px var(--mono); color: var(--accent); opacity: calc(0.55 + var(--heat, 0.3) * 0.45); }
 .wf-actions.move-you { position: relative; }
-.wf-actions.move-you::before { content: ""; position: absolute; left: -1px; top: 14px; bottom: 14px; width: 3px; border-radius: 3px; background: var(--accent); opacity: var(--heat, 0.3); box-shadow: 0 0 calc(var(--heat, 0.3) * 18px) var(--accent); }
+.wf-actions.move-you::before { content: ""; position: absolute; left: 4px; top: 14px; bottom: 14px; width: 3px; border-radius: 3px; background: var(--accent); opacity: var(--heat, 0.3); box-shadow: 0 0 calc(var(--heat, 0.3) * 18px) var(--accent); }
 
 /* The item header's tour button: small, last, out of the PR chips' way. */
 .wf-head .wf-tour-btn { width: 22px; height: 22px; border-radius: 50%; border: 1px solid var(--border); font-size: 12px; font-weight: 700; margin-left: 4px; color: var(--fg-dim); }
@@ -7366,7 +7366,7 @@ button.keeper-pill.btn:hover { border-color: var(--accent); color: var(--accent)
 .keeper-tile.move-you::before, .wf-board-view .wf-card.move-you::before {
   content: "";
   position: absolute;
-  left: -1px;
+  left: 4px;
   top: 12px;
   bottom: 12px;
   width: 3px;
@@ -7406,7 +7406,7 @@ button.keeper-pill.btn:hover { border-color: var(--accent); color: var(--accent)
 }
 .keeper-hero-main { flex: 1 1 320px; min-width: 0; display: flex; flex-direction: column; gap: 6px; }
 .keeper-hero { position: relative; }
-.keeper-hero.move-you::before { content: ""; position: absolute; left: -1px; top: 14px; bottom: 14px; width: 3px; border-radius: 3px; background: var(--accent); opacity: var(--heat, 0.3); box-shadow: 0 0 calc(var(--heat, 0.3) * 18px) var(--accent); }
+.keeper-hero.move-you::before { content: ""; position: absolute; left: 4px; top: 14px; bottom: 14px; width: 3px; border-radius: 3px; background: var(--accent); opacity: var(--heat, 0.3); box-shadow: 0 0 calc(var(--heat, 0.3) * 18px) var(--accent); }
 .keeper-hero-move { display: flex; align-items: baseline; gap: 10px; font-size: 11px; }
 .keeper-hero-move-label { font-weight: 700; letter-spacing: 0.12em; text-transform: uppercase; color: var(--fg-dim); }
 .keeper-hero-move-label.move-you { color: var(--accent); }
