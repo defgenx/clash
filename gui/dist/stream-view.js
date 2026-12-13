@@ -162,7 +162,10 @@
       const key = JSON.stringify([v, live, shown.length, Math.floor(now / 60000)]);
       if (key === m.last) return;
       m.last = key;
-      m.court.classList.toggle("free", !shown.length);
+      // The ball: yours while a card waits, theirs while an agent works,
+      // at rest when neither.
+      m.court.classList.toggle("free", !shown.length && v.them.length > 0);
+      m.court.classList.toggle("rest", !shown.length && !v.them.length);
       paintThem(m, v.them, live, shown.length);
       paintBody(m, v, shown, more, all);
     }

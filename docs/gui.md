@@ -1163,7 +1163,10 @@ as `gui-state.json` → `inbox.mode`): the same rows, as cards you answer where
 they stand — approve a tool call, reply to a finished turn, answer a workflow
 decision, resume or stash an errored session. It is laid out as a court:
 your move on the left, the cards; their move on the right, one tile per
-working session with the step it is on; a dashed net between them. Under
+working session with the step it is on; a dashed net between them. The
+ball on the net says whose move it is by its colour: the accent while a
+card waits on you, blue while agents work and nothing waits, grey and
+unlit when no agent is working either. Under
 760 px of width the two stack. The cards, their actions and the two sides
 are the phone's, from one shared view
 (`gui/dist/stream-view.js`, its model `gui/dist/stream.js`); what each card
