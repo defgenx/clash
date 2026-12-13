@@ -131,14 +131,22 @@ impl PtyOutbox {
 
 /// Drop whole output items from the front until `total` fits `max`; returns
 /// the bytes dropped. Exits stay: a lost exit leaves a tab that never closes.
+/// The newest item is only cut from its front, from a line start where one
+/// is near, since one streaming session merges into a single item.
 fn trim_oldest_output(q: &mut VecDeque<Queued>, total: &mut usize, max: usize) -> usize {
     let mut dropped = 0;
     while *total > max {
         let Some(i) = q.iter().position(|e| matches!(e, Queued::Output { .. })) else {
             break;
         };
-        // The newest output is what the frontend needs most; never drop it.
+        // The newest output is what the frontend needs most; keep its tail.
         if i + 1 == q.len() {
+            if let Some(Queued::Output { bytes, .. }) = q.get_mut(i) {
+                let cut = line_start_from(bytes, (*total - max).min(bytes.len()));
+                bytes.drain(..cut);
+                *total -= cut;
+                dropped += cut;
+            }
             break;
         }
         if let Some(Queued::Output { bytes, .. }) = q.remove(i) {
@@ -147,6 +155,16 @@ fn trim_oldest_output(q: &mut VecDeque<Queued>, total: &mut usize, max: usize) -
         }
     }
     dropped
+}
+
+/// Where to cut `bytes` at `at` or a little later: just past the next
+/// newline when one comes within 4 KB, else `at`.
+fn line_start_from(bytes: &[u8], at: usize) -> usize {
+    let window = &bytes[at..bytes.len().min(at + 4096)];
+    window
+        .iter()
+        .position(|&b| b == b'\n')
+        .map_or(at, |n| at + n + 1)
 }
 
 #[cfg(test)]
@@ -192,6 +210,26 @@ mod tests {
     }
 
     #[test]
+    fn one_session_streaming_alone_still_fits_the_cap() {
+        let mut bytes = b"old line\n".repeat(20);
+        bytes.extend_from_slice(b"newest");
+        let mut total = bytes.len();
+        let mut q = VecDeque::from([Queued::Output {
+            session_id: "a".into(),
+            bytes,
+        }]);
+        let dropped = trim_oldest_output(&mut q, &mut total, 50);
+        let Some(Queued::Output { bytes, .. }) = q.front() else {
+            panic!("the item stays");
+        };
+        assert!(total <= 50);
+        assert_eq!(total, bytes.len());
+        assert_eq!(dropped + bytes.len(), 186);
+        assert!(bytes.starts_with(b"old line\n"), "cut at a line start");
+        assert!(bytes.ends_with(b"newest"));
+    }
+
+    #[test]
     fn a_stalled_frontend_loses_the_oldest_output_but_no_exit() {
         let mut q = VecDeque::from([
             Queued::Output {
@@ -216,8 +254,10 @@ mod tests {
         assert_eq!(total, 10);
         assert!(matches!(q[0], Queued::Exited { .. }));
         assert!(matches!(&q[1], Queued::Output { session_id, .. } if session_id == "c"));
-        // The newest output stays even when it alone exceeds the cap.
-        assert_eq!(trim_oldest_output(&mut q, &mut total, 1), 0);
+        // The newest output alone past the cap keeps only its tail.
+        assert_eq!(trim_oldest_output(&mut q, &mut total, 1), 9);
+        assert_eq!(total, 1);
+        assert!(matches!(&q[1], Queued::Output { bytes, .. } if bytes.len() == 1));
     }
 
     #[test]

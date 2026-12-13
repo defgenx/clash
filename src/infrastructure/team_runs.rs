@@ -187,6 +187,11 @@ pub fn begin(p: &TeamPreset, lead: &str, cwd: &str, how: Begin) -> Result<TeamRu
     Ok(run)
 }
 
+/// Forget the run led by `lead`, for a start whose lead never ran.
+pub fn discard(lead: &str) {
+    let _ = std::fs::remove_dir_all(dir(&root(), lead));
+}
+
 /// The lead's command line: a fresh session on the lead's agent with its
 /// model, and `first` as its first input.
 pub fn lead_launch(agents: &Agents, sid: &str, run: &TeamRun, first: &str) -> Launch {

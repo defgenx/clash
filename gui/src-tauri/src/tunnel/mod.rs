@@ -316,9 +316,13 @@ fn reconcile(app: &AppHandle, listening: Option<SocketAddr>, force: bool) {
     match launch.launch(report) {
         Ok(handle) => {
             let mut t = TUNNEL.lock().unwrap();
-            // It may have ended, or been replaced, before this line.
+            // It may have ended, or been replaced or stopped, before this line;
+            // one nobody keeps is stopped here, or nothing ever would.
             if t.generation == generation && !handle.done() {
                 t.running = Some(Running { handle, key });
+            } else {
+                drop(t);
+                handle.stop();
             }
         }
         Err(status) => {
@@ -377,6 +381,22 @@ pub(crate) fn stop() {
     if let Some(r) = running {
         r.handle.stop();
     }
+}
+
+/// At quit: stop the tunnel once a start in flight has returned (it then
+/// stops what it started, being no longer current), waiting at most a while.
+pub(crate) fn shutdown() {
+    const WAIT: std::time::Duration = std::time::Duration::from_secs(5);
+    TUNNEL.lock().unwrap().generation += 1;
+    let until = std::time::Instant::now() + WAIT;
+    while matches!(
+        RECONCILE.try_lock(),
+        Err(std::sync::TryLockError::WouldBlock)
+    ) && std::time::Instant::now() < until
+    {
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+    stop();
 }
 
 /// Settings' Retry: start it again with the current settings.

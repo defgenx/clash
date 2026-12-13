@@ -36,6 +36,10 @@ pub(crate) fn vapid_key() -> Result<SecretKey, String> {
                     path.display()
                 )
             })?,
+        // Only a missing file makes a key: any other failure is passed on.
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
+            return Err(format!("{} could not be read: {e}", path.display()));
+        }
         Err(_) => {
             let k = clash::infrastructure::web_push::new_key();
             let body = serde_json::to_vec(&Stored {

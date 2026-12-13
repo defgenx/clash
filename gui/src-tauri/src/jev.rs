@@ -61,13 +61,14 @@ async fn ask_and_store(
         return Ok(false);
     }
     let cfg = state.config.get();
-    let key = clash::infrastructure::jev::api_key(
-        &cfg.jev.api_key,
-        &s.provider,
-        &clash::infrastructure::harness::homes(&cfg),
-    )?;
     let settings = s.clone();
+    // The key may come from an agent CLI's own store: read with the request.
     let result = tauri::async_runtime::spawn_blocking(move || {
+        let key = clash::infrastructure::jev::api_key(
+            &cfg.jev.api_key,
+            &settings.provider,
+            &clash::infrastructure::harness::homes(&cfg),
+        )?;
         let r = clash::infrastructure::jev::refresh(
             &settings,
             key.as_deref(),
@@ -280,9 +281,13 @@ fn view(state: &GuiState) -> JevSettingsView {
     }
 }
 
+/// The settings, with where an unconfigured key was found: that reads the
+/// agent CLIs' stores, so it runs off the main thread.
 #[tauri::command]
-pub(crate) fn get_jev_settings(state: State<'_, GuiState>) -> JevSettingsView {
-    view(&state)
+pub(crate) async fn get_jev_settings(
+    state: State<'_, GuiState>,
+) -> Result<JevSettingsView, String> {
+    Ok(crate::off_worker(|| view(&state)))
 }
 
 /// Patch `[jev]`. `Some` sets, `None` leaves; a value equal to the schema
@@ -290,7 +295,7 @@ pub(crate) fn get_jev_settings(state: State<'_, GuiState>) -> JevSettingsView {
 // Tauri maps parameters 1:1 onto the frontend's named args.
 #[allow(clippy::too_many_arguments)]
 #[tauri::command]
-pub(crate) fn set_jev_settings(
+pub(crate) async fn set_jev_settings(
     state: State<'_, GuiState>,
     enabled: Option<bool>,
     provider: Option<String>,
@@ -366,5 +371,5 @@ pub(crate) fn set_jev_settings(
             .reset_values(&resets)
             .map_err(|e| e.to_string())?;
     }
-    Ok(view(&state))
+    Ok(crate::off_worker(|| view(&state)))
 }

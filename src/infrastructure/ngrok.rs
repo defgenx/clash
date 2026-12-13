@@ -4,7 +4,7 @@
 //! `tunnel.rs`; the design is `docs/remote.md` → *From anywhere*.
 
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::Command;
 use std::sync::{Arc, Mutex};
 
 use crate::application::tunnel::{parse_ngrok_line, NgrokEvent};
@@ -46,14 +46,16 @@ fn yml_has_authtoken(text: &str) -> bool {
 }
 
 /// `ngrok version` → `3.39.13`, when it answers.
+/// How long `ngrok version` may take; a binary that hangs (an update prompt)
+/// reads as no version.
+const VERSION_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
+
 pub fn version(bin: &Path) -> Option<String> {
-    let out = Command::new(bin)
-        .arg("version")
-        .stdin(Stdio::null())
-        .output()
-        .ok()?;
-    let text = String::from_utf8_lossy(&out.stdout);
-    text.split_whitespace()
+    let mut cmd = Command::new(bin);
+    cmd.arg("version");
+    let out = crate::infrastructure::connections::run_bounded(cmd, VERSION_TIMEOUT).ok()?;
+    out.stdout
+        .split_whitespace()
         .last()
         .filter(|v| v.chars().next().is_some_and(|c| c.is_ascii_digit()))
         .map(str::to_string)

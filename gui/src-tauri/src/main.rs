@@ -209,15 +209,9 @@ impl GuiState {
                 cached.unwrap_or_else(|| {
                     // One local `git` per directory: off the lock, and with
                     // the async worker handed back while it runs.
-                    let detect = || clash::infrastructure::forge::detect(std::path::Path::new(dir));
-                    let multi = tokio::runtime::Handle::try_current().is_ok_and(|h| {
-                        h.runtime_flavor() == tokio::runtime::RuntimeFlavor::MultiThread
+                    let kind = off_worker(|| {
+                        clash::infrastructure::forge::detect(std::path::Path::new(dir))
                     });
-                    let kind = if multi {
-                        tokio::task::block_in_place(detect)
-                    } else {
-                        detect()
-                    };
                     self.forge_cache
                         .lock()
                         .unwrap()
@@ -460,6 +454,47 @@ async fn list_sessions(
     Ok(sessions)
 }
 
+/// `cmd`'s output, or a `TimedOut` error once it has run `limit` (it is
+/// killed then): for the quick local tools the commands run.
+pub(crate) async fn output_within(
+    cmd: &mut tokio::process::Command,
+    limit: std::time::Duration,
+) -> std::io::Result<std::process::Output> {
+    cmd.kill_on_drop(true).stdin(std::process::Stdio::null());
+    tokio::time::timeout(limit, cmd.output())
+        .await
+        .unwrap_or_else(|_| {
+            Err(std::io::Error::new(
+                std::io::ErrorKind::TimedOut,
+                format!("no answer in {} s", limit.as_secs()),
+            ))
+        })
+}
+
+/// How long a quick local tool (git, pgrep, lsof) may take in a command.
+pub(crate) const TOOL_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
+
+/// Undo a session start that errored, which may still have run (the daemon's
+/// reply timed out): kill it, unregister it, and drop the team run it led.
+pub(crate) async fn withdraw_start(control: &mut DaemonClient, session_id: &str) {
+    let _ = control.kill_session(session_id).await;
+    clash::infrastructure::hooks::registry::unregister(session_id);
+    clash::infrastructure::team_runs::discard(session_id);
+}
+
+/// Run blocking work from async code with the worker handed back to the
+/// runtime meanwhile (`block_in_place`), so the in-process daemon keeps
+/// running; directly where that is not possible (a current-thread runtime).
+pub(crate) fn off_worker<T>(f: impl FnOnce() -> T) -> T {
+    let multi = tokio::runtime::Handle::try_current()
+        .is_ok_and(|h| h.runtime_flavor() == tokio::runtime::RuntimeFlavor::MultiThread);
+    if multi {
+        tokio::task::block_in_place(f)
+    } else {
+        f()
+    }
+}
+
 /// Working dir + display name for resuming a Claude session with `--resume`.
 /// `claude --resume <id>` only finds the conversation when launched from the
 /// session's original project directory; a wrong or empty cwd surfaces to the
@@ -506,7 +541,7 @@ fn resume_context(state: &GuiState, session_id: &str) -> (String, Option<String>
     if let Some((agent, cwd)) = state.backend.find_session(session_id) {
         let name = clash::infrastructure::hooks::read_all_session_names()
             .remove(session_id)
-            .unwrap_or_else(|| format!("clash-{}", &session_id[..session_id.len().min(8)]));
+            .unwrap_or_else(|| format!("clash-{}", session_id.chars().take(8).collect::<String>()));
         clash::infrastructure::hooks::registry::register(
             session_id,
             &name,
@@ -590,32 +625,36 @@ pub(crate) async fn start_in_daemon(
     let mut client = DaemonClient::new(DaemonClient::instance_socket_path());
     client.connect().await.map_err(|e| e.to_string())?;
     {
-        // Resume the recorded Claude session in its working directory.
-        let (cwd, name) = resume_context(state, &session_id);
-        // A persisted id may be stale in two ways: `/clear` re-keyed the
-        // registry (lineage recorded by the hook), and `claude --resume`
-        // itself forks the conversation into a NEW transcript while hooks
-        // keep reporting the old id (no SessionStart carries the new one).
-        // Resolve through both — registry lineage, then the on-disk fork
-        // chain — so we resume the conversation the user actually left off
-        // in, and record the result so the registry stays current.
-        //
-        // `claude --resume <id>` only works when the conversation transcript
-        // exists on disk. A session created with `--session-id` but never
-        // messaged (e.g. a fresh tab stashed on quit, then restored) — or a
-        // stale id with no surviving transcript — has none, so `--resume`
-        // makes Claude exit 1 ("No conversation found") and leaves a dead
-        // terminal where Enter does nothing. In that case start the session
-        // FRESH under the GUI's id so it behaves like a brand-new session.
-        // `Agents::relaunch_with` does all of that, for either agent.
-        let launch = {
-            let registry = clash::infrastructure::hooks::registry::load();
-            state
-                .agents()
-                .relaunch_with(&registry, &session_id, Some(&cwd), |conv| {
-                    has_resumable_conversation(state, conv, &cwd)
-                })
-        };
+        // Resume the recorded Claude session in its working directory. The
+        // lookups below read the registry and transcripts from disk.
+        let (cwd, name, launch) = off_worker(|| {
+            let (cwd, name) = resume_context(state, &session_id);
+            // A persisted id may be stale in two ways: `/clear` re-keyed the
+            // registry (lineage recorded by the hook), and `claude --resume`
+            // itself forks the conversation into a NEW transcript while hooks
+            // keep reporting the old id (no SessionStart carries the new one).
+            // Resolve through both — registry lineage, then the on-disk fork
+            // chain — so we resume the conversation the user actually left off
+            // in, and record the result so the registry stays current.
+            //
+            // `claude --resume <id>` only works when the conversation transcript
+            // exists on disk. A session created with `--session-id` but never
+            // messaged (e.g. a fresh tab stashed on quit, then restored) — or a
+            // stale id with no surviving transcript — has none, so `--resume`
+            // makes Claude exit 1 ("No conversation found") and leaves a dead
+            // terminal where Enter does nothing. In that case start the session
+            // FRESH under the GUI's id so it behaves like a brand-new session.
+            // `Agents::relaunch_with` does all of that, for either agent.
+            let launch = {
+                let registry = clash::infrastructure::hooks::registry::load();
+                state
+                    .agents()
+                    .relaunch_with(&registry, &session_id, Some(&cwd), |conv| {
+                        has_resumable_conversation(state, conv, &cwd)
+                    })
+            };
+            (cwd, name, launch)
+        });
         // Clear the stale "idle" hook status so the daemon's Starting/Running
         // status can take effect in reconciliation (same as the TUI's resume).
         clash::infrastructure::hooks::write_session_status(&session_id, "starting");
@@ -780,8 +819,12 @@ async fn open_session(
     cols: u16,
     rows: u16,
 ) -> Result<(), String> {
-    let mut attached = state.attached.lock().await;
-    if attached.contains_key(&session_id) {
+    // One open per session at a time, claimed apart from `attached` so the
+    // other terminals' input and resizes never wait behind a slow start.
+    let Ok(_opening) = workflows::claim_launch_key(&state, format!("open:{session_id}")) else {
+        return Ok(());
+    };
+    if state.attached.lock().await.contains_key(&session_id) {
         return Ok(());
     }
 
@@ -803,6 +846,7 @@ async fn open_session(
     // Not an event per chunk: see `pty_outbox` for what that cost.
     let outbox = state.pty_outbox.clone();
     tokio::spawn(async move {
+        let mut noticed_at: Option<std::time::Instant> = None;
         while let Some(event) = stream_rx.recv().await {
             match event {
                 Event::Output { session_id, data } => {
@@ -811,7 +855,12 @@ async fn open_session(
                     {
                         // In-band notifications: OSC 9 / OSC 777 escape
                         // sequences in the output trigger desktop alerts.
-                        if let Some((title, body)) = parse_osc_notification(&bytes) {
+                        // What a session prints is its own: at most one alert
+                        // per OSC_NOTICE_GAP, however often it asks.
+                        let notice = parse_osc_notification(&bytes)
+                            .filter(|_| noticed_at.is_none_or(|at| at.elapsed() >= OSC_NOTICE_GAP));
+                        if let Some((title, body)) = notice {
+                            noticed_at = Some(std::time::Instant::now());
                             native_notify(&title, &body);
                             let _ = app.emit(
                                 "session-attention",
@@ -837,7 +886,7 @@ async fn open_session(
         tracing::debug!("output forwarder for {} ended", sid);
     });
 
-    attached.insert(session_id, client);
+    state.attached.lock().await.insert(session_id, client);
     Ok(())
 }
 
@@ -1127,11 +1176,10 @@ fn rename_session(
 /// `clash-gui` (this process) never counts.
 #[tauri::command]
 fn tui_running() -> bool {
-    std::process::Command::new("pgrep")
-        .args(["-x", "clash"])
-        .output()
-        .map(|o| o.status.success())
-        .unwrap_or(false)
+    let mut pgrep = std::process::Command::new("pgrep");
+    pgrep.args(["-x", "clash"]);
+    clash::infrastructure::connections::run_bounded(pgrep, std::time::Duration::from_secs(2))
+        .is_ok_and(|o| o.success)
 }
 
 /// Terminal emulators detected on this machine — the choices offered by
@@ -1498,12 +1546,14 @@ fn get_home_dir() -> String {
 #[tauri::command]
 async fn get_repo_url(state: State<'_, GuiState>, session_id: String) -> Result<String, String> {
     let dir = session_dir(&state, &session_id)?;
-    let output = tokio::process::Command::new("git")
-        .args(["remote", "get-url", "origin"])
-        .current_dir(&dir)
-        .output()
-        .await
-        .map_err(|e| format!("git remote failed: {}", e))?;
+    let output = output_within(
+        tokio::process::Command::new("git")
+            .args(["remote", "get-url", "origin"])
+            .current_dir(&dir),
+        TOOL_TIMEOUT,
+    )
+    .await
+    .map_err(|e| format!("git remote failed: {}", e))?;
     if !output.status.success() {
         return Err("No origin remote".to_string());
     }
@@ -1528,11 +1578,13 @@ async fn get_default_branch(
 /// `main` when origin/HEAD isn't recorded locally. Shared by the session
 /// compare links and the workflow diff base.
 pub(crate) async fn origin_default_branch(dir: &str) -> String {
-    let output = tokio::process::Command::new("git")
-        .args(["symbolic-ref", "--short", "refs/remotes/origin/HEAD"])
-        .current_dir(dir)
-        .output()
-        .await;
+    let output = output_within(
+        tokio::process::Command::new("git")
+            .args(["symbolic-ref", "--short", "refs/remotes/origin/HEAD"])
+            .current_dir(dir),
+        TOOL_TIMEOUT,
+    )
+    .await;
     match output {
         Ok(out) if out.status.success() => {
             let full = String::from_utf8_lossy(&out.stdout).trim().to_string();
@@ -2852,13 +2904,14 @@ fn list_presets(project_dir: String) -> Vec<clash::domain::entities::Preset> {
 /// `git worktree add` failure.
 pub(crate) async fn branch_exists(dir: &str, name: &str) -> bool {
     let refname = format!("refs/heads/{}", name);
-    tokio::process::Command::new("git")
-        .args(["rev-parse", "--verify", "--quiet", &refname])
-        .current_dir(dir)
-        .output()
-        .await
-        .map(|o| o.status.success())
-        .unwrap_or(false)
+    output_within(
+        tokio::process::Command::new("git")
+            .args(["rev-parse", "--verify", "--quiet", &refname])
+            .current_dir(dir),
+        TOOL_TIMEOUT,
+    )
+    .await
+    .is_ok_and(|o| o.status.success())
 }
 
 /// One step of a launch, for the webview's status line.
@@ -2935,12 +2988,14 @@ pub(crate) async fn create_worktree(
 
     // Source branch = current branch of the project
     let git_branch = {
-        let out = tokio::process::Command::new("git")
-            .args(["rev-parse", "--abbrev-ref", "HEAD"])
-            .current_dir(project_path)
-            .output()
-            .await
-            .map_err(|e| format!("git failed: {}", e))?;
+        let out = output_within(
+            tokio::process::Command::new("git")
+                .args(["rev-parse", "--abbrev-ref", "HEAD"])
+                .current_dir(project_path),
+            TOOL_TIMEOUT,
+        )
+        .await
+        .map_err(|e| format!("git failed: {}", e))?;
         String::from_utf8_lossy(&out.stdout).trim().to_string()
     };
 
@@ -3294,6 +3349,9 @@ fn relaunch_self() -> Result<(std::path::PathBuf, u32), String> {
     Ok((exe, pid))
 }
 
+/// The least time between two OSC 9 / 777 alerts from one session.
+const OSC_NOTICE_GAP: std::time::Duration = std::time::Duration::from_secs(5);
+
 /// Parse a terminal notification escape sequence from raw PTY output.
 ///
 /// Supports the two formats agent tools emit:
@@ -3362,10 +3420,11 @@ async fn get_session_ports(
 
     // Collect the process tree (root + descendants), then lsof their ports.
     let mut pids = vec![root.to_string()];
-    if let Ok(out) = tokio::process::Command::new("pgrep")
-        .args(["-P", &root.to_string()])
-        .output()
-        .await
+    if let Ok(out) = output_within(
+        tokio::process::Command::new("pgrep").args(["-P", &root.to_string()]),
+        TOOL_TIMEOUT,
+    )
+    .await
     {
         pids.extend(
             String::from_utf8_lossy(&out.stdout)
@@ -3374,8 +3433,8 @@ async fn get_session_ports(
                 .filter(|l| !l.is_empty()),
         );
     }
-    let out = tokio::process::Command::new("lsof")
-        .args([
+    let out = output_within(
+        tokio::process::Command::new("lsof").args([
             "-a",
             "-iTCP",
             "-sTCP:LISTEN",
@@ -3383,10 +3442,11 @@ async fn get_session_ports(
             "-n",
             "-p",
             &pids.join(","),
-        ])
-        .output()
-        .await
-        .map_err(|e| format!("lsof failed: {}", e))?;
+        ]),
+        TOOL_TIMEOUT,
+    )
+    .await
+    .map_err(|e| format!("lsof failed: {}", e))?;
     let mut ports: Vec<String> = String::from_utf8_lossy(&out.stdout)
         .lines()
         .skip(1)
@@ -4534,7 +4594,7 @@ fn shutdown_app(app: &tauri::AppHandle) {
     tracing::info!("shutdown: quit-stashing sessions");
     quit_stash(app.clone());
     // ngrok outlives clash otherwise, holding the account's one free session.
-    tunnel::stop();
+    tunnel::shutdown();
     if let Some(shutdown) = app.try_state::<std::sync::Arc<tokio::sync::Notify>>() {
         shutdown.notify_one();
     }

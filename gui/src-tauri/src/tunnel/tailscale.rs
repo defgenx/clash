@@ -92,6 +92,27 @@ impl Serve {
         Ok(services::tailscale_url(&me.dns_name))
     }
 
+    /// Stop serving the page, only while it is still clash's page there.
+    fn withdraw(&self) {
+        let ours = || {
+            tailscale::serve_status(&self.bin)
+                .is_ok_and(|st| services::tailscale_serves(&st, &self.target))
+        };
+        if !ours() {
+            return;
+        }
+        if self.funnel {
+            let _ = tailscale::serve_off(&self.bin, true);
+            if !ours() {
+                return;
+            }
+        }
+        match tailscale::serve_off(&self.bin, false) {
+            Ok(()) => tracing::info!("remote: stopped tailscale serve"),
+            Err(e) => tracing::warn!("remote: tailscale serve could not be turned off: {e}"),
+        }
+    }
+
     /// Every 30 s while it is the current start: Tailscale still up, still
     /// serving the page. A drop reads as reconnecting; back, it serves again.
     fn watch(&self, report: &Reporter) {
@@ -113,6 +134,11 @@ impl Serve {
                 },
             };
             if gone() {
+                // A stop that ran meanwhile may have seen nothing to turn off
+                // before `up` served the page again.
+                if self.stopped.load(Ordering::SeqCst) {
+                    self.withdraw();
+                }
                 return;
             }
             report.set(next);
@@ -127,22 +153,6 @@ impl Handle for Serve {
         if self.stopped.swap(true, Ordering::SeqCst) {
             return;
         }
-        let ours = || {
-            tailscale::serve_status(&self.bin)
-                .is_ok_and(|st| services::tailscale_serves(&st, &self.target))
-        };
-        if !ours() {
-            return;
-        }
-        if self.funnel {
-            let _ = tailscale::serve_off(&self.bin, true);
-            if !ours() {
-                return;
-            }
-        }
-        match tailscale::serve_off(&self.bin, false) {
-            Ok(()) => tracing::info!("remote: stopped tailscale serve"),
-            Err(e) => tracing::warn!("remote: tailscale serve could not be turned off: {e}"),
-        }
+        self.withdraw();
     }
 }

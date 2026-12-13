@@ -89,15 +89,10 @@ struct WorkflowAttention {
     review: Option<clash::domain::workflow::AgentReviewSummary>,
 }
 
-/// List every workflow item, decorated with the agent-liveness cross-check,
-/// and fire attention notifications for *external* transitions into
-/// decision-needed states (the `AttentionLedger` suppresses clash's own
-/// writes — see the mutating commands, which pre-seed it).
-#[tauri::command]
-pub(crate) async fn list_workflow_items(
-    app: tauri::AppHandle,
-    state: State<'_, GuiState>,
-) -> Result<Vec<WorkflowItem>, String> {
+/// Every workflow item with what clash knows about it beyond its files:
+/// its agent's liveness, PR stack, repositories, waves, PR freshness, Jev.
+fn gather_workflow_items(app: &tauri::AppHandle) -> Result<Vec<WorkflowItem>, String> {
+    let state = app.state::<GuiState>();
     let mut items = state.backend.load_workflow_items().map_err(e2s)?;
 
     // A dead agent session must not leave an item claiming "agent working"
@@ -168,6 +163,24 @@ pub(crate) async fn list_workflow_items(
         // From the cache only: the network is asked by `workflow_jev_advise`.
         item.jev = crate::jev::advice_for(&state, item);
     }
+    Ok(items)
+}
+
+/// List every workflow item, decorated with the agent-liveness cross-check,
+/// and fire attention notifications for *external* transitions into
+/// decision-needed states (the `AttentionLedger` suppresses clash's own
+/// writes — see the mutating commands, which pre-seed it).
+#[tauri::command]
+pub(crate) async fn list_workflow_items(
+    app: tauri::AppHandle,
+    state: State<'_, GuiState>,
+) -> Result<Vec<WorkflowItem>, String> {
+    // Every item's files, the registry, git and the workspace walk: the
+    // blocking pool, since the in-process daemon shares this runtime.
+    let gather = app.clone();
+    let items = tokio::task::spawn_blocking(move || gather_workflow_items(&gather))
+        .await
+        .map_err(e2s)??;
 
     let events = state.attention.lock().unwrap().observe(&items);
     let handbacks: Vec<(String, String, String)> = events
@@ -2121,7 +2134,7 @@ pub(crate) const ALREADY_LAUNCHING: &str = "already-launching:";
 /// has five exits — three `?`s, the spawn rollback and success — and a claim
 /// leaked on any of them locks the item out of launching for the life of the
 /// process, which is worse than the duplicate it was preventing.
-struct LaunchClaim<'a> {
+pub(crate) struct LaunchClaim<'a> {
     state: &'a GuiState,
     key: String,
 }
@@ -2151,7 +2164,7 @@ fn claim_launch<'a>(
 /// `<item>#<target>`, so it neither waits on nor blocks the item's own
 /// launches — it runs alongside them — while a doubled click on the same
 /// explain button is still refused.
-fn claim_launch_key(state: &GuiState, key: String) -> Result<LaunchClaim<'_>, String> {
+pub(crate) fn claim_launch_key(state: &GuiState, key: String) -> Result<LaunchClaim<'_>, String> {
     if !state.launching.lock().unwrap().insert(key.clone()) {
         return Err(format!("{}{}", ALREADY_LAUNCHING, key));
     }
@@ -2301,7 +2314,7 @@ async fn spawn_item_session(
     let env = launch.env;
     let mut control = state.control.lock().await;
     crate::ensure_connected(&mut control).await;
-    control
+    let spawned = control
         .create_session(
             session_id,
             &launch.bin,
@@ -2313,8 +2326,11 @@ async fn spawn_item_session(
             env,
             launch.raw_startup,
         )
-        .await
-        .map_err(|e| format!("Failed to spawn session: {}", e))?;
+        .await;
+    if let Err(e) = spawned {
+        crate::withdraw_start(&mut control, session_id).await;
+        return Err(format!("Failed to spawn session: {}", e));
+    }
     Ok(())
 }
 
@@ -4442,17 +4458,19 @@ async fn item_stack_base_for(
         .filter(|u| !u.is_empty());
     let item_repo = match primary {
         Some(url) => repo_of(url),
-        None => tokio::process::Command::new("git")
-            .args(["remote", "get-url", "origin"])
-            .current_dir(&dir)
-            .output()
-            .await
-            .ok()
-            .filter(|o| o.status.success())
-            .and_then(|o| {
-                clash::application::forge_url::remote_slug(&String::from_utf8_lossy(&o.stdout))
-            })
-            .unwrap_or_default(),
+        None => crate::output_within(
+            tokio::process::Command::new("git")
+                .args(["remote", "get-url", "origin"])
+                .current_dir(&dir),
+            crate::TOOL_TIMEOUT,
+        )
+        .await
+        .ok()
+        .filter(|o| o.status.success())
+        .and_then(|o| {
+            clash::application::forge_url::remote_slug(&String::from_utf8_lossy(&o.stdout))
+        })
+        .unwrap_or_default(),
     };
     Some(
         pr_stack::item_stack_base(&inputs, primary, &item_repo, &meta.branch)

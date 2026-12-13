@@ -154,7 +154,7 @@ pub(crate) async fn team_start(
     let launch = runs::lead_launch(&agents, &session_id, &run, &first);
     let mut control = state.control.lock().await;
     crate::ensure_connected(&mut control).await;
-    control
+    let spawned = control
         .create_session(
             &session_id,
             &launch.bin,
@@ -166,8 +166,11 @@ pub(crate) async fn team_start(
             launch.env.clone(),
             launch.raw_startup,
         )
-        .await
-        .map_err(|e| format!("Failed to spawn session: {e}"))?;
+        .await;
+    if let Err(e) = spawned {
+        crate::withdraw_start(&mut control, &session_id).await;
+        return Err(format!("Failed to spawn session: {e}"));
+    }
     Ok(Started { session_id })
 }
 

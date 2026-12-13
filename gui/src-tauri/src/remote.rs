@@ -167,11 +167,12 @@ fn neighbour_mac(ip: std::net::Ipv4Addr) -> Option<String> {
     }
     #[cfg(not(target_os = "linux"))]
     {
-        let out = std::process::Command::new("/usr/sbin/arp")
-            .args(["-n", &ip.to_string()])
-            .output()
-            .ok()?;
-        guard::parse_arp_mac(&String::from_utf8_lossy(&out.stdout))
+        let mut arp = std::process::Command::new("/usr/sbin/arp");
+        arp.args(["-n", &ip.to_string()]);
+        let out =
+            clash::infrastructure::connections::run_bounded(arp, std::time::Duration::from_secs(2))
+                .ok()?;
+        guard::parse_arp_mac(&out.stdout)
     }
 }
 
@@ -276,11 +277,22 @@ pub(crate) fn write_private(path: &Path, body: &[u8]) -> Result<(), String> {
 /// it as one device, so whatever was paired with it keeps working until it
 /// is unlinked.
 fn load_devices() -> Vec<core::PairedDevice> {
-    if let Some(list) = std::fs::read_to_string(devices_path())
-        .ok()
-        .and_then(|raw| serde_json::from_str::<Vec<core::PairedDevice>>(&raw).ok())
-    {
-        return list;
+    let path = devices_path();
+    if let Ok(raw) = std::fs::read_to_string(&path) {
+        match serde_json::from_str::<Vec<core::PairedDevice>>(&raw) {
+            Ok(list) => return list,
+            // Set aside, never overwritten by the next pairing: it is the only
+            // record of those devices.
+            Err(e) => {
+                let kept = path.with_extension("json.bad");
+                tracing::warn!(
+                    "remote: {} does not read ({e}); moved to {}, its devices are unpaired",
+                    path.display(),
+                    kept.display()
+                );
+                let _ = std::fs::rename(&path, &kept);
+            }
+        }
     }
     let legacy = std::fs::read_to_string(legacy_token_path())
         .map(|t| t.trim().to_string())
@@ -656,7 +668,7 @@ struct Source {
     /// `"<status>:<why>"`.
     hook: Act<(String, Option<String>, Vec<u8>), ()>,
     /// The keepers as the phone lists them.
-    keepers: std::sync::Arc<dyn Fn() -> serde_json::Value + Send + Sync>,
+    keepers: std::sync::Arc<dyn Fn() -> Fut<serde_json::Value> + Send + Sync>,
     /// Call or pause keeper `id`.
     keeper: Act<KeeperOp, ()>,
     /// `{ enabled, presets }`: the team presets a device may start.
@@ -872,14 +884,24 @@ fn gui_source(app: AppHandle) -> Source {
         }),
         hook: std::sync::Arc::new(move |id, (sig, delivery, body)| {
             let app = for_hook.clone();
+            // It reads and locks the keeper's files: the blocking pool.
             Box::pin(async move {
-                crate::keepers_outside::accept_hook(&app, &id, &sig, delivery.as_deref(), &body)
-                    .map_err(|(code, why)| format!("{code}:{why}"))
+                tokio::task::spawn_blocking(move || {
+                    crate::keepers_outside::accept_hook(&app, &id, &sig, delivery.as_deref(), &body)
+                        .map_err(|(code, why)| format!("{code}:{why}"))
+                })
+                .await
+                .unwrap_or_else(|e| Err(format!("500:{e}")))
             })
         }),
         keepers: std::sync::Arc::new(move || {
             let app = for_keepers.clone();
-            serde_json::to_value(crate::keepers::phone_keepers(&app)).unwrap_or_default()
+            // Every keeper's store and transcripts: the blocking pool.
+            Box::pin(async move {
+                tokio::task::spawn_blocking(move || crate::keepers::phone_keepers(&app))
+                    .await
+                    .unwrap_or_default()
+            })
         }),
         keeper: std::sync::Arc::new(move |id, op| {
             let app = for_keeper.clone();
@@ -2221,10 +2243,29 @@ async fn api_followup(
     if let Some(r) = refuse(&src, &headers, Target::Session(&id)) {
         return r;
     }
+    if let Some(r) = too_long(&body.text) {
+        return r;
+    }
     match (src.followup)(id, body.text).await {
         Ok(queued) => cors(axum::Json(serde_json::json!({ "queued": queued })).into_response()),
         Err(e) => cors((StatusCode::BAD_REQUEST, e).into_response()),
     }
+}
+
+/// The refusal of a message from a device past `MAX_INPUT_BYTES`.
+fn too_long(text: &str) -> Option<Response> {
+    (text.len() > core::MAX_INPUT_BYTES).then(|| {
+        cors(
+            (
+                StatusCode::BAD_REQUEST,
+                format!(
+                    "too-long: a message from a device is at most {} KB",
+                    core::MAX_INPUT_BYTES / 1024
+                ),
+            )
+                .into_response(),
+        )
+    })
 }
 
 /// The answer of a Conversation route: the desktop command's result as it
@@ -2349,17 +2390,8 @@ async fn api_say(
                 .into_response(),
         );
     }
-    if body.text.len() > core::MAX_INPUT_BYTES {
-        return cors(
-            (
-                StatusCode::BAD_REQUEST,
-                format!(
-                    "too-long: a message from a device is at most {} KB",
-                    core::MAX_INPUT_BYTES / 1024
-                ),
-            )
-                .into_response(),
-        );
+    if let Some(r) = too_long(&body.text) {
+        return r;
     }
     conversation_answer((src.say)(id, (body.text, when)).await)
 }
@@ -2498,7 +2530,7 @@ async fn api_keepers(AxState(src): AxState<Source>, headers: HeaderMap) -> Respo
     if !authorized(&headers) {
         return unauthorized();
     }
-    cors(axum::Json((src.keepers)()).into_response())
+    cors(axum::Json((src.keepers)().await).into_response())
 }
 
 async fn api_keeper_call(
@@ -3821,7 +3853,7 @@ pub(crate) mod tests {
                     }
                 })
             }),
-            keepers: Arc::new(|| serde_json::json!([{ "id": "ci" }])),
+            keepers: Arc::new(|| Box::pin(async { serde_json::json!([{ "id": "ci" }]) })),
             keeper: Arc::new(|id, op| {
                 LOG.lock().unwrap().push(format!("keeper {id} {op:?}"));
                 Box::pin(async { Ok(()) })
@@ -4826,6 +4858,9 @@ pub(crate) mod tests {
         )
         .await;
         assert_eq!((code, body.contains("\"queued\":1")), (200, true));
+        let big = format!(r#"{{"text":"{}"}}"#, "x".repeat(core::MAX_INPUT_BYTES + 1));
+        let (code, body) = raw(&on, "POST", "/api/sessions/s1/followup", &token, &big).await;
+        assert_eq!((code, body.starts_with("too-long:")), (400, true));
         assert_eq!(
             raw(&on, "POST", "/api/sessions/s1/stash", &token, "")
                 .await

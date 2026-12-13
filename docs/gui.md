@@ -318,7 +318,8 @@ elsewhere is described in [sessions.md](sessions.md).
   *⌥ sends Esc (Meta)* keeps ⌥+letter as Meta.
 - **Notifications**: a desktop alert fires when a session starts waiting or
   errors (not while the window is focused). Any process can raise one with
-  `printf '\e]777;notify;Title;Body\a'` (OSC 9 / 777).
+  `printf '\e]777;notify;Title;Body\a'` (OSC 9 / 777), at most one per
+  session every 5 s.
 
 ### Terminal output
 

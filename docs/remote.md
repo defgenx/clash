@@ -869,7 +869,9 @@ its address in **Public address**.
   `remote.*` is not project-overridable.
 - **One token per device.** Each is 32 random bytes from the OS, made when
   that device pairs, stored in `~/.clash/remote-devices.json` with
-  mode 0600, and never logged or shown on this machine. Every `/api/*` call
+  mode 0600, and never logged or shown on this machine. A file that no
+  longer reads is moved to `remote-devices.json.bad` (its devices then pair
+  again) rather than written over. Every `/api/*` call
   but `/api/pair` must send `Authorization: Bearer <token>`, compared against
   every device's in constant time. The page itself (HTML/JS) is public; it
   shows nothing without a token. The one other public route is a keeper's

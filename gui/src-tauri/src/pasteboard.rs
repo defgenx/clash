@@ -38,7 +38,8 @@ pub(crate) async fn clipboard_files() -> Result<Vec<String>, String> {
 
 #[cfg(target_os = "macos")]
 fn read() -> Result<Vec<String>, String> {
-    let board = macos::Board::read();
+    // A blocking-pool thread has no autorelease pool of its own, and lives on.
+    let board = objc2::rc::autoreleasepool(|_| macos::Board::read());
     match source(!board.files.is_empty(), board.text, board.image.is_some()) {
         Source::Files => Ok(board.files),
         Source::Image => {

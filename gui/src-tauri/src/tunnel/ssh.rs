@@ -575,7 +575,8 @@ pub(crate) async fn ssh_tunnel_setup(
     std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
     let local = dir.join("run.sh");
     let run = core::setup_terminal_script(&bin.to_string_lossy(), &host, &script)?;
-    std::fs::write(&local, run).map_err(|e| e.to_string())?;
+    clash::infrastructure::fs::atomic::write_atomic(&local, run.as_bytes())
+        .map_err(|e| e.to_string())?;
     // The page will be served where the script puts it.
     set_https_port(&state, files.https_port)?;
     crate::remote::apply(&app);

@@ -185,7 +185,15 @@ async fn tick(h: &Arc<Helper>) {
     };
     let (stop, stopped) = tokio::sync::oneshot::channel();
     let (finished, done) = tokio::sync::oneshot::channel();
-    *h.listening.lock().unwrap() = Some(Listening { addr, stop, done });
+    {
+        // A yield that came while this tick bound wins; checked and kept under
+        // its lock, so a yield after this sees the listener and stops it.
+        let yielded = h.yielded_to.lock().unwrap();
+        if yielded.is_some() {
+            return;
+        }
+        *h.listening.lock().unwrap() = Some(Listening { addr, stop, done });
+    }
     tracing::info!("remote helper: answering on {addr} while clash is closed");
     let router = router(h.clone());
     tokio::spawn(async move {

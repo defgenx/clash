@@ -97,7 +97,8 @@ registered `started_by: team:<lead id>`. Its first prompt is its brief
 commands, and "never commit, push or change git history unless your task
 says so"), followed by the messages that started it. A start that fails is
 withdrawn — the session killed, in case it ran anyway, and unregistered — and
-tried again 30 s later. A role that is never
+tried again 30 s later. A lead that fails to start is withdrawn the same way,
+and its run with it, so no team is left without a lead. A role that is never
 given work never costs anything.
 
 **Delivery.** After each session refresh, and after the follow-up queue and

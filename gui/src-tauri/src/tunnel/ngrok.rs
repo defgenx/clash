@@ -36,12 +36,15 @@ pub(crate) fn last_url() -> Option<String> {
 pub(crate) fn detect(configured: &str) -> Option<(PathBuf, Option<String>)> {
     static VERSIONS: Mutex<Vec<(PathBuf, Option<String>)>> = Mutex::new(Vec::new());
     let bin = ngrok::find(configured)?;
-    let mut known = VERSIONS.lock().unwrap();
-    if let Some((_, v)) = known.iter().find(|(p, _)| *p == bin) {
+    if let Some((_, v)) = VERSIONS.lock().unwrap().iter().find(|(p, _)| *p == bin) {
         return Some((bin, v.clone()));
     }
+    // Asked off the lock: no other caller waits behind a slow binary.
     let v = ngrok::version(&bin);
-    known.push((bin.clone(), v.clone()));
+    let mut known = VERSIONS.lock().unwrap();
+    if !known.iter().any(|(p, _)| *p == bin) {
+        known.push((bin.clone(), v.clone()));
+    }
     Some((bin, v))
 }
 

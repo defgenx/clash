@@ -2001,7 +2001,11 @@ async fn start_team<H: KeeperHost>(
     hooks::write_session_status(sid, "starting");
     let first = bus::team_start_prompt(&k.name, &lead_prompt, bus::works_unattended(k));
     let launch = team_runs::lead_launch(&agents, sid, &run, &first);
-    start_or_withdraw(host, sid, launch, &req.cwd, name).await
+    let started = start_or_withdraw(host, sid, launch, &req.cwd, name).await;
+    if started.is_err() {
+        team_runs::discard(sid);
+    }
+    started
 }
 
 // ── Listing ──────────────────────────────────────────────────────────

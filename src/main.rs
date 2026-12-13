@@ -919,7 +919,7 @@ async fn run_team(action: TeamCmd) -> Result<()> {
             infrastructure::hooks::save_session_name(&sid, &name, Some(&prepared.cwd));
             infrastructure::hooks::write_session_status(&sid, "starting");
             let (cols, rows) = crossterm::terminal::size().unwrap_or((120, 40));
-            daemon
+            let spawned = daemon
                 .create_session(
                     &sid,
                     &launch.bin,
@@ -931,8 +931,14 @@ async fn run_team(action: TeamCmd) -> Result<()> {
                     launch.env,
                     launch.raw_startup,
                 )
-                .await
-                .unwrap_or_else(|e| fail(format!("could not start the lead: {e}")));
+                .await;
+            if let Err(e) = spawned {
+                // It may have run anyway (a reply that timed out).
+                let _ = daemon.kill_session(&sid).await;
+                infrastructure::hooks::registry::unregister(&sid);
+                infrastructure::team_runs::discard(&sid);
+                fail(format!("could not start the lead: {e}"));
+            }
             drop(daemon);
             return infrastructure::windowing::attach::run_attach_client(sid).await;
         }
