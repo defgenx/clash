@@ -283,6 +283,17 @@
       const who = el("div", "sv-who");
       const opens = c.ref || row;
       who.append(el("span", "sv-dot"), opens ? button(c.title, "sv-title", () => host.open(c.ref, row)) : el("b", "sv-title", c.title), el("span", "sv-ago", ago(c.since)));
+      // Done with it, nothing more to do: the same put-off as a swipe left,
+      // for a pointer that cannot swipe.
+      if (row) {
+        const x = button("✕", "sv-x", (e) => {
+          e.stopPropagation();
+          later();
+        });
+        x.title = "Done — hide it until it changes (z)";
+        x.setAttribute("aria-label", `Mark ${c.title} as done`);
+        who.append(x);
+      }
       card.append(who, el("div", "sv-msg", c.text));
       if (c.about) card.append(el("pre", "sv-cmd", c.about));
       if (c.quote) card.append(el("div", "sv-quote", c.quote));
@@ -290,6 +301,11 @@
       if (c.note) card.append(el("div", "sv-msg dim", c.note));
       const q = c.rich && host.question ? host.question(c.sessionId, m.page) : null;
       if (q) card.append(q);
+      const later = () => {
+        if (!row) return;
+        card.classList.add("gone-left");
+        setTimeout(() => putOff(row), 200);
+      };
       const act = async (a, b) => {
         if (b) b.disabled = true;
         card.classList.add("gone-right");
@@ -355,11 +371,6 @@
       for (const a of c.acts) acts.append(button(a.label, a.op.op === "open" ? "sv-btn" : "sv-btn strong", (e) => act(a, e.currentTarget)));
       if (acts.children.length) foot.append(acts);
       if (foot.children.length) card.append(foot);
-      const later = () => {
-        if (!row) return;
-        card.classList.add("gone-left");
-        setTimeout(() => putOff(row), 200);
-      };
       if (row) {
         const short = (t) => (t.length > 18 ? `${t.slice(0, 17).trimEnd()}…` : t);
         const right = el("div", "sv-hint right", c.primary ? `${short(c.primary.label)} →` : "");

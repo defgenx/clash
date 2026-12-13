@@ -19,7 +19,7 @@ const REMOTE = read("remote/remote.js");
 function loadView(doc) {
   const win = { getSelection: () => ({ removeAllRanges() {} }) };
   for (const f of ["status-info.js", "wf-pipeline.js", "attention.js", "briefing.js", "wf-decisions.js", "stream.js"]) vm.runInNewContext(read(f), { window: win });
-  vm.runInNewContext(read("stream-view.js"), { window: win, document: doc });
+  vm.runInNewContext(read("stream-view.js"), { window: win, document: doc, setTimeout });
   return win;
 }
 
@@ -89,6 +89,7 @@ function desktop() {
     $: (id) => (id === "home-stream" ? home : id === "empty-state" ? empty : stubEl()),
     escapeHtml: String,
     saveWorkspaces: () => {},
+    syncInbox: () => calls.push(["syncInbox"]),
     pruneSnoozes: (s) => s,
     flashToast: (t) => calls.push(["flash", t]),
     questionCardFor: () => null,
@@ -132,6 +133,21 @@ test("the Inbox tab in Stream mode paints one card per row, and reads what they 
   assert.deepEqual(JSON.parse(JSON.stringify(turns[1])), { project: "-p", sessionId: "w", count: 1 });
   // The Inbox tab has no talk box: home has it.
   assert.equal(byClass(inboxEl, "sv-talk").length, 0);
+});
+
+test("a card's cross marks it done: hidden until it changes, with nothing else done", async () => {
+  const { sandbox, calls, inboxEl } = desktop();
+  sandbox.renderInbox(inboxEl);
+  await settle();
+  const crosses = byClass(inboxEl, "sv-x");
+  assert.equal(crosses.length, 3);
+  const before = calls.length;
+  crosses[1].onclick({ stopPropagation() {} });
+  await new Promise((r) => setTimeout(r, 260));
+  assert.deepEqual(Object.keys(sandbox.inboxSnoozes), ["session:w"]);
+  assert.equal(sandbox.inboxSnoozes["session:w"].until, null);
+  // Nothing was sent to the session, and nothing was opened.
+  assert.deepEqual(calls.slice(before).filter(([c]) => c !== "flash"), [["syncInbox"]]);
 });
 
 test("a decision answered on its card goes through the desktop's own command, then refreshes", async () => {
