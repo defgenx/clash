@@ -31,7 +31,10 @@ GUI runs.
 ## What the miner reads
 
 Claude Code transcripts (`<claude dir>/projects/*/*.jsonl`) modified inside
-the window, line by line. Other agent CLIs are not read yet.
+the window, line by line. Each agent CLI says which of its files are read and
+how to read a line (`Runtime::insight_transcripts`, `Harness::insight_reader`,
+[harnesses.md](harnesses.md)). Only Claude Code has both so far, so the other
+agent CLIs are not read yet.
 
 Left out, so the digest is about *you*:
 

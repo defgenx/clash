@@ -23,6 +23,7 @@ Start with the project [README](../README.md). The guides below go into detail.
 |---|---|
 | [workflows.md](workflows.md) | The workflow file contract the GUI and the agents' skills follow, and the design behind each rule |
 | [configuration.md](configuration.md) | Configuration internals: the schema table, provenance, the write path, live reload, migrations |
+| [harnesses.md](harnesses.md) | The agent CLIs behind one set of interfaces (`Harness`, `AgentConsole`, `Runtime`, `SessionStore`), the frontend registry, adding an agent CLI step by step, the tests that keep per-agent code in its place, and a per-agent table |
 | [hooks.md](hooks.md) | How status hooks are registered (`claude --settings`), the events they record, and the OMP status extension |
 | [development.md](development.md) | Building, tests, lint, releases and the architecture |
 | [gui-harness.md](gui-harness.md) | Rendering the desktop GUI in WebKit without clash: screenshots of any theme, layout and scene, and a check for page errors and unstyled buttons |

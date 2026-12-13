@@ -798,7 +798,7 @@ section of `gui/dist/app/conversation.js` wires it (`gui/tests/conversation_smok
   rewrites, and the model is part of its stamp so a switch is read at once.
   The menu marks the session's model alone when it is listed (`modelRows`;
   a colon inside an id, as in Bedrock's `…-v1:0`, names no provider). A Claude Code session with none of them yet (nothing sent) shows
-  the model it started on (`activity::claude_launch_model`): `--model` on its
+  the model it started on (`Runtime::launch_model`): `--model` on its
   command line, else `ANTHROPIC_MODEL`, else the `model` of its settings
   (`.claude/settings.local.json`, `.claude/settings.json`, then
   `~/.claude/settings.json`).
@@ -1667,6 +1667,13 @@ The pure model is `application::connections` (rows from facts) and
 `gui/dist/connections.js` (what the page shows); the checks are
 `infrastructure::connections`, each bounded by a timeout and run off the
 async workers.
+
+The agent cards and their hook cards are not written into the page. Each
+agent CLI's harness brings its rows: its name, its install command, its setup
+steps, and how its live status is reported. The page makes a card for every
+row that names an agent (`ensureAgentCards`), and the first-launch checklist
+puts the base agent under *Needed* and the others under *Optional*. A new
+agent CLI gets its cards with nothing added here ([harnesses.md](harnesses.md)).
 
 ### First launch
 

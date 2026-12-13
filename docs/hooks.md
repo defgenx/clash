@@ -48,7 +48,9 @@ Three properties of that injection are load-bearing:
 - **It is existence-guarded.** claude refuses to start at all on a
   `--settings` path it cannot read (`Error: Settings file not found`), so a
   missing hooks file must cost the status hooks and never the session.
-  `install_hooks` runs at startup in **both** binaries for the same reason —
+  `install_status_hooks` (every agent CLI's `Runtime::install_status_hook`;
+  Claude Code's is `install_hooks`) runs at startup in **both** binaries for
+  the same reason —
   the GUI used to rely on the TUI having run once, which left a GUI-only
   machine with no hooks at all.
 
@@ -176,7 +178,7 @@ event bus. clash's counterpart of the script + settings pair is one
 extension it owns outright:
 
 ```
-~/.clash/hooks/omp-status.js   # written by install_hooks, only when its bytes change
+~/.clash/hooks/omp-status.js   # written by install_omp_extension, only when its bytes change
 ```
 
 The daemon **prepends** `-e <that file>` to every `omp` spawn (same
