@@ -1341,7 +1341,7 @@ function renderWfActions(bar, root, item) {
       "↻ Continue on another agent…",
       "primary",
       () => wfContinueElsewhere(item, root),
-      "Stop this session and carry the round on with another agent CLI (OMP, Hermes, Claude Code) — it is told what was already done",
+      "Stop this session and carry the round on with another agent CLI — it is told what was already done",
       "step",
       "continue-elsewhere"
     );

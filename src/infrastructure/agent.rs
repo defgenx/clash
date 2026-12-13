@@ -701,8 +701,8 @@ mod tests {
             bin: bin.into(),
             home,
             lead: lead.into(),
-            lead_setting: "",
             subagent: subagent.into(),
+            ..Settings::default()
         };
         Agents {
             harnesses: HashMap::from([

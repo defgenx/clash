@@ -238,7 +238,7 @@ function renderSettingsTabs() {
       const b = document.createElement("button");
       b.type = "button";
       b.dataset.tab = p.id;
-      const badge = sec.dataset.agent && AGENT_BADGES[sec.dataset.agent];
+      const badge = sec.dataset.agent && agentBadge(sec.dataset.agent);
       const icon = badge ? `<span class="agent-badge">${escapeHtml(badge.short)}</span>` : svgIcon(sec.dataset.icon, 15);
       b.innerHTML = `<span class="settings-nav-icon">${icon}</span><span class="settings-nav-label">${escapeHtml(p.label)}</span><span class="settings-nav-state hidden"></span>`;
       b.onclick = () => showSettingsTab(p.id);
@@ -891,49 +891,45 @@ $("set-refresh-secs").addEventListener("change", () => restartSessionPoll());
 bindChoiceSetting("set-term-shell", "termShell");
 bindChoiceSetting("set-tui-terminal", "tuiTerminal");
 
-/// The `claude` binary lives in config.toml (shared with the TUI), so it round
-/// trips through the backend, which validates an absolute path and echoes the
-/// effective value back.
-$("set-claude-bin").addEventListener("change", async () => {
-  const el = $("set-claude-bin");
-  try {
-    el.value = await invoke("set_claude_bin", { path: el.value.trim() });
-  } catch (e) {
-    uiAlert(`Claude binary: ${e}`);
-    try {
-      el.value = await invoke("get_claude_bin");
-    } catch (_) {}
-  }
-});
 
-/// Hermes sessions report their status through a plugin clash enables at
-/// startup (through Hermes's own command). The note under the binary shows
-/// only when that did not happen: the enable failed, or the plugin was
-/// disabled in Hermes — which clash then leaves alone.
-function syncHermesPluginNote(cfg) {
-  const note = $("set-hermes-plugin-note");
-  const state = cfg.hermesAvailable !== false ? cfg.hermesPlugin : "";
-  const show = state === "off" || state === "disabled";
-  note.classList.toggle("hidden", !show);
-  if (!show || note.dataset.built === state) return;
-  note.dataset.built = state;
-  note.textContent = "";
-  const cmd = "hermes plugins enable clash-status";
-  note.append(
-    state === "disabled"
-      ? "clash's status plugin is disabled in Hermes, so Hermes sessions show no live status " +
-          "(thinking, waiting, blocked on an approval). clash leaves your choice alone; to turn it back on, run: "
-      : "clash could not enable its status plugin in Hermes (see clash.log), so Hermes sessions " +
-          "show no live status. Run once: ",
-  );
-  const code = document.createElement("code");
-  code.textContent = cmd;
-  note.append(code, " ");
-  const copy = document.createElement("button");
-  copy.type = "button";
-  copy.textContent = "Copy";
-  copy.onclick = () => copyText(cmd, "the command — run it in a terminal");
-  note.append(copy);
+/// An agent whose status plugin it loads itself (Hermes) reports nothing
+/// until that plugin is on. The note under its binary shows only when that
+/// did not happen: the enable failed, or the user disabled it — which clash
+/// then leaves alone.
+function syncPluginNotes() {
+  for (const a of agentList()) {
+    const sec = document.querySelector(`#settings-pane section[data-agent="${CSS.escape(a.id)}"]`);
+    const card = sec && sec.querySelector(".settings-card");
+    if (!card || !a.enable) continue;
+    let note = card.querySelector(".agent-plugin-note");
+    if (!note) {
+      note = document.createElement("div");
+      note.className = "setting-callout warn hidden agent-plugin-note";
+      note.setAttribute("role", "note");
+      card.appendChild(note);
+    }
+    const st = a.installed !== false ? a.plugin : "";
+    const show = st === "off" || st === "disabled";
+    note.classList.toggle("hidden", !show);
+    if (!show || note.dataset.built === st) continue;
+    note.dataset.built = st;
+    note.textContent = "";
+    note.append(
+      st === "disabled"
+        ? `clash's status plugin is disabled in ${a.label}, so ${a.label} sessions show no live status ` +
+            "(thinking, waiting, blocked on an approval). clash leaves your choice alone; to turn it back on, run: "
+        : `clash could not enable its status plugin in ${a.label} (see clash.log), so ${a.label} sessions ` +
+            "show no live status. Run once: ",
+    );
+    const code = document.createElement("code");
+    code.textContent = a.enable;
+    note.append(code, " ");
+    const copy = document.createElement("button");
+    copy.type = "button";
+    copy.textContent = "Copy";
+    copy.onclick = () => copyText(a.enable, "the command — run it in a terminal");
+    note.append(copy);
+  }
 }
 
 /// A model setting's field shown as the model picker (`modelPickerEl`): the
@@ -955,37 +951,111 @@ function modelFieldPicker(input) {
   return p;
 }
 
-/// The workflow model fields, each with its agent CLI's models.
-const MODEL_FIELDS = [
-  ["set-wf-lead-model", "claude"],
-  ["set-wf-subagent-model", "claude"],
-  ["set-wf-small-review-model", "claude"],
-  ["set-wf-large-review-subagent-model", "claude"],
-  ["set-wf-omp-model", "omp"],
-  ["set-wf-omp-subagent-model", "omp"],
-  ["set-wf-hermes-model", "hermes"],
-];
+/// A setting row's own field, by its config key.
+const settingField = (key) => document.querySelector(`#settings-pane [data-key="${CSS.escape(key)}"] :is(input, select)`);
+
+/// Every model field and the agent CLI whose models it lists: each agent's
+/// lead and subagent rows, and any row marked with its agent (`data-agent`,
+/// the review-sizing models).
+function modelFields() {
+  const out = [];
+  for (const a of agentList())
+    for (const key of [a.leadKey, a.subagentKey]) {
+      const f = key && settingField(key);
+      if (f) out.push([f, a.id]);
+    }
+  for (const row of document.querySelectorAll("#settings-pane .setting-row[data-agent][data-key]")) {
+    const f = row.querySelector("input");
+    if (f) out.push([f, row.dataset.agent]);
+  }
+  return out;
+}
 async function syncModelFields() {
-  for (const [id] of MODEL_FIELDS) modelFieldPicker($(id)).setValue($(id).value);
+  const fields = modelFields();
+  for (const [f] of fields) modelFieldPicker(f).setValue(f.value);
   const harness = await keeperHarnessOptions().catch(() => null);
   if (!harness) return;
-  for (const [id, agent] of MODEL_FIELDS) {
+  for (const [f, agent] of fields) {
     const o = harness.find((h) => h.agent === agent);
-    if (o) modelFieldPicker($(id)).setModels(o.models);
+    if (o) modelFieldPicker(f).setModels(o.models);
+  }
+}
+
+/// A `<select>` of the agents, `extra` first, keeping its value.
+function fillAgentSelect(sel, extra = []) {
+  if (!sel) return;
+  const value = sel.value;
+  const choices = agentChoices(extra);
+  if (sel.options.length === choices.length && choices.every((c, i) => sel.options[i].value === c.value)) return;
+  sel.replaceChildren(...choices.map((c) => new Option(c.label, c.value)));
+  if (choices.some((c) => c.value === value)) sel.value = value;
+}
+
+/// Every agent picker the page holds statically, filled from the registry.
+function fillAgentPickers() {
+  fillAgentSelect($("set-default-agent"));
+  fillAgentSelect($("set-wf-agent"), [{ value: "ask", label: "Ask at every step" }]);
+  fillAgentSelect($("set-insights-agent"));
+  const group = document.querySelector("#new-session-modal .ns-agent:not(.ns-face)");
+  if (group && group.dataset.agents !== agentList().map((a) => a.id).join(",")) {
+    group.dataset.agents = agentList().map((a) => a.id).join(",");
+    group.replaceChildren(
+      ...agentList().map((a) => {
+        const wrap = document.createElement("label");
+        wrap.className = "ns-agent-opt";
+        wrap.id = `ns-agent-${a.id}-wrap`;
+        const input = document.createElement("input");
+        input.type = "radio";
+        input.name = "ns-agent";
+        input.value = a.id;
+        input.checked = !!a.base;
+        wrap.append(input, ` ${a.label}`);
+        return wrap;
+      }),
+    );
+  }
+}
+
+/// An agent's own setting keys (its binary, its models): bound once to
+/// `set_agent_setting`, which validates and echoes the effective values.
+function bindAgentFields() {
+  for (const a of agentList())
+    for (const key of [a.binKey, a.leadKey, a.subagentKey]) {
+      const f = key && settingField(key);
+      if (!f || f.dataset.agentBound) continue;
+      f.dataset.agentBound = "1";
+      f.addEventListener("change", () => setAgentSetting(key, f.value));
+    }
+}
+
+async function setAgentSetting(key, value) {
+  try {
+    syncAgentSettingsUi(await invoke("set_agent_setting", { key, value: value.trim() }));
+  } catch (e) {
+    uiAlert(`${key}: ${e}`);
+    invoke("get_agent_settings").then(syncAgentSettingsUi).catch(() => {});
   }
 }
 
 /// Agent-CLI settings live in config.toml (shared with the TUI) and round trip
 /// through `set_agent_setting`, which validates and echoes the effective values.
+/// They also carry the registry (`agents.js`): every agent CLI as it stands.
 function syncAgentSettingsUi(cfg) {
-  $("set-omp-bin").value = cfg.ompBin;
-  $("set-hermes-bin").value = cfg.hermesBin || "";
-  syncHermesPluginNote(cfg);
+  setAgents(cfg.agents);
+  fillAgentPickers();
+  bindAgentFields();
+  for (const a of agentList())
+    for (const [key, value] of [
+      [a.binKey, a.bin],
+      [a.leadKey, a.lead],
+      [a.subagentKey, a.subagent],
+    ]) {
+      const f = key && settingField(key);
+      if (f) f.value = value || "";
+    }
+  syncPluginNotes();
   $("set-default-agent").value = cfg.defaultAgent;
   $("set-wf-agent").value = cfg.workflowAgent;
-  $("set-wf-omp-model").value = cfg.ompModel;
-  $("set-wf-hermes-model").value = cfg.hermesModel || "";
-  $("set-wf-lead-model").value = cfg.leadModel;
   $("set-wf-delegation").value = cfg.delegation;
   $("set-wf-assist").value = cfg.assist || "suggest";
   $("set-wf-explain-detail").value = cfg.explainDetail || "critical";
@@ -995,14 +1065,14 @@ function syncAgentSettingsUi(cfg) {
   const repaint = state.wfAssist !== undefined && state.wfAssist !== assist;
   state.wfAssist = assist;
   if (repaint) rebuildOpenWorkflowTabs();
-  $("set-wf-subagent-model").value = cfg.subagentModel;
-  $("set-wf-omp-subagent-model").value = cfg.ompSubagentModel || "";
   $("set-wf-review-sizing").value = cfg.reviewSizing || "auto";
   $("set-wf-small-review-model").value = cfg.smallReviewModel || "";
   $("set-wf-large-review-subagent-model").value = cfg.largeReviewSubagentModel || "";
-  // Solo launches no subagents, so their model is not in play — on either harness.
-  for (const row of ["set-wf-subagent-row", "set-wf-omp-subagent-row"])
-    $(row).classList.toggle("setting-inactive", cfg.delegation === "solo");
+  // Solo launches no subagents, so their model is not in play — on any agent.
+  for (const a of agentList()) {
+    const row = a.subagentKey && settingField(a.subagentKey);
+    if (row) row.closest(".setting-row").classList.toggle("setting-inactive", cfg.delegation === "solo");
+  }
   // The tier models are only read while sizing is on (and large subagents only while the lead delegates).
   const sizing = cfg.reviewSizing !== "off";
   $("set-wf-small-review-row").classList.toggle("setting-inactive", !sizing);
@@ -1011,30 +1081,16 @@ function syncAgentSettingsUi(cfg) {
   syncQuickSettings();
 }
 for (const [id, key] of [
-  ["set-omp-bin", "general.omp_bin"],
-  ["set-hermes-bin", "general.hermes_bin"],
   ["set-default-agent", "general.default_agent"],
   ["set-wf-agent", "workflows.agent"],
-  ["set-wf-omp-model", "workflows.omp_model"],
-  ["set-wf-hermes-model", "workflows.hermes_model"],
-  ["set-wf-lead-model", "workflows.lead_model"],
   ["set-wf-delegation", "workflows.delegation"],
   ["set-wf-assist", "workflows.assist"],
   ["set-wf-explain-detail", "workflows.explain_detail"],
-  ["set-wf-subagent-model", "workflows.subagent_model"],
-  ["set-wf-omp-subagent-model", "workflows.omp_subagent_model"],
   ["set-wf-review-sizing", "workflows.review_sizing"],
   ["set-wf-small-review-model", "workflows.small_review_model"],
   ["set-wf-large-review-subagent-model", "workflows.large_review_subagent_model"],
 ]) {
-  $(id).addEventListener("change", async () => {
-    try {
-      syncAgentSettingsUi(await invoke("set_agent_setting", { key, value: $(id).value }));
-    } catch (e) {
-      uiAlert(`${key}: ${e}`);
-      invoke("get_agent_settings").then(syncAgentSettingsUi).catch(() => {});
-    }
-  });
+  $(id).addEventListener("change", () => setAgentSetting(key, $(id).value));
 }
 
 /// `[jev]` (config.toml): Settings › Decisions.
@@ -1113,7 +1169,7 @@ function syncInsightsSettingsUi(cfg) {
   for (const c of everyChoices(current)) every.appendChild(new Option(c.label, String(c.value)));
   every.value = String(current);
   $("set-insights-exclude").value = Array.isArray(cfg.exclude) ? cfg.exclude.join(", ") : cfg.exclude || "";
-  $("set-insights-agent").value = cfg.agent || "claude";
+  $("set-insights-agent").value = cfg.agent || baseAgent();
   fillInsightsModels(cfg);
   for (const id of ["set-insights-days", "set-insights-every", "set-insights-exclude", "set-insights-agent", "set-insights-model"])
     $(id).closest(".setting-row").classList.toggle("setting-inactive", !cfg.enabled);
@@ -1127,7 +1183,7 @@ async function fillInsightsModels(cfg) {
   pick.setModels([{ value: "", label: "Default", detail: "the agent's own default model", group: "" }]);
   pick.setValue(field.value);
   const harness = await keeperHarnessOptions().catch(() => null);
-  const o = harness && harness.find((h) => h.agent === (cfg.agent || "claude"));
+  const o = harness && harness.find((h) => h.agent === (cfg.agent || baseAgent()));
   if (o && state.insightsSettings === cfg) pick.setModels(o.models);
 }
 async function setInsightsSettings(patch) {

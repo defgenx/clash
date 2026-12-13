@@ -545,6 +545,7 @@ const STREAM_VIEW_JS: &str = include_str!("../../dist/stream-view.js");
 // the phone page is the desktop's look laid out for a phone, never a copy.
 const STYLE_CSS: &str = include_str!("../../dist/style.css");
 const STATUS_JS: &str = include_str!("../../dist/status-info.js");
+const AGENTS_JS: &str = include_str!("../../dist/agents.js");
 const BACKDROP_JS: &str = include_str!("../../dist/backdrop.js");
 const DECISIONS_JS: &str = include_str!("../../dist/wf-decisions.js");
 const PIPELINE_JS: &str = include_str!("../../dist/wf-pipeline.js");
@@ -1261,6 +1262,7 @@ pub(crate) fn pages<S: Clone + Send + Sync + 'static>() -> Router<S> {
             "/remote/status-info.js",
             get(|| async { page(STATUS_JS, JS) }),
         )
+        .route("/remote/agents.js", get(|| async { page(AGENTS_JS, JS) }))
         .route(
             "/remote/backdrop.js",
             get(|| async { page(BACKDROP_JS, JS) }),
@@ -1618,6 +1620,10 @@ async fn api_state(
         let hash = core::state_hash(&state);
         if after.as_deref() != Some(hash.as_str()) || std::time::Instant::now() >= deadline {
             state["hash"] = serde_json::Value::String(hash);
+            // The agent CLIs, for the page's badges and pickers (`agents.js`):
+            // fixed for the process, so outside the fingerprint.
+            state["agents"] = serde_json::to_value(clash::application::harness::descriptors())
+                .unwrap_or_default();
             return cors(axum::Json(state).into_response());
         }
         tokio::time::sleep(std::time::Duration::from_millis(core::STATE_WATCH_TICK_MS)).await;
@@ -4376,6 +4382,10 @@ pub(crate) mod tests {
         let state: serde_json::Value = serde_json::from_str(&body).unwrap();
         let hash = state["hash"].as_str().unwrap().to_string();
         assert_eq!(hash, core::state_hash(&serde_json::json!({})));
+        let agents = state["agents"]
+            .as_array()
+            .expect("the agent registry rides every answer");
+        assert_eq!(agents.len(), clash::application::harness::ALL.len());
         // Another fingerprint is answered at once; the same one is held.
         let t0 = std::time::Instant::now();
         let other = "/api/state?after=00ff&wait=5";

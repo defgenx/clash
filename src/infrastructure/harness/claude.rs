@@ -19,10 +19,12 @@ impl Runtime for Claude {
     fn settings(&self, cfg: &Config) -> Settings {
         Settings {
             bin: cfg.general.claude_bin.clone(),
+            bin_setting: "general.claude_bin",
             home: cfg.claude_dir(),
             lead: cfg.workflows.lead_model.clone(),
             lead_setting: "workflows.lead_model",
             subagent: self.subagent_model(cfg).to_string(),
+            subagent_setting: "workflows.subagent_model",
         }
     }
     fn subagent_model<'c>(&self, cfg: &'c Config) -> &'c str {

@@ -42,6 +42,8 @@ pub fn homes(cfg: &Config) -> Vec<(AgentKind, PathBuf)> {
 pub struct Settings {
     /// The binary to spawn.
     pub bin: String,
+    /// The config key `bin` comes from.
+    pub bin_setting: &'static str,
     /// Where the CLI keeps its sessions, skills and config.
     pub home: PathBuf,
     /// The model a workflow session leads on; empty = its own default.
@@ -50,6 +52,8 @@ pub struct Settings {
     pub lead_setting: &'static str,
     /// The model its subagents are pinned to; empty = unpinned.
     pub subagent: String,
+    /// The config key `subagent` comes from; empty where none pins them.
+    pub subagent_setting: &'static str,
 }
 
 /// One agent CLI's files and processes. A method with a default is one the

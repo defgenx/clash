@@ -251,7 +251,7 @@ test("finder results render, and mention types into the running session", async 
   assert.equal(sandbox.filesPanel.selected, "src/app.rs");
 
   sandbox.state.activeTab = "s1";
-  sandbox.state.open.set("s1", { kind: "claude", term: {}, el: stubEl() });
+  sandbox.state.open.set("s1", { kind: "agent", term: {}, el: stubEl() });
   await sandbox.mentionInSession("/r/clash/src/app.rs");
   assert.equal(
     JSON.stringify(calls.find((c) => c[0] === "send_input")),

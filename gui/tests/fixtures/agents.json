@@ -1,0 +1,53 @@
+[
+  {
+    "id": "claude",
+    "label": "Claude Code",
+    "short": "CC",
+    "fullName": "Claude Code",
+    "mark": "✻",
+    "hue": "accent",
+    "title": "Runs on Claude Code",
+    "base": true,
+    "newline": "\u001b\r",
+    "enforces": {
+      "tools": true,
+      "disallowed": true
+    },
+    "keepsTranscript": true,
+    "enable": null
+  },
+  {
+    "id": "omp",
+    "label": "OMP",
+    "short": "OMP",
+    "fullName": "OMP (oh-my-pi)",
+    "mark": "Ω",
+    "hue": "blue",
+    "title": "Runs on OMP (oh-my-pi)",
+    "base": false,
+    "newline": "\n",
+    "enforces": {
+      "tools": true,
+      "disallowed": false
+    },
+    "keepsTranscript": true,
+    "enable": null
+  },
+  {
+    "id": "hermes",
+    "label": "Hermes",
+    "short": "HM",
+    "fullName": "Hermes Agent",
+    "mark": "☿",
+    "hue": "green",
+    "title": "Runs on Hermes Agent",
+    "base": false,
+    "newline": "\u001b\r",
+    "enforces": {
+      "tools": false,
+      "disallowed": false
+    },
+    "keepsTranscript": false,
+    "enable": "hermes plugins enable clash-status"
+  }
+]

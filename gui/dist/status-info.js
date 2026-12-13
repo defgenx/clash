@@ -226,14 +226,6 @@
     return { you, them, oldest };
   }
 
-  /// How each agent CLI (`Session.agent`) is named: the row badge, its
-  /// tooltip, and the name used in prose.
-  const AGENT_BADGES = {
-    claude: { short: "CC", name: "Claude Code", title: "Runs on Claude Code" },
-    omp: { short: "OMP", name: "OMP", title: "Runs on OMP (oh-my-pi)" },
-    hermes: { short: "HM", name: "Hermes", title: "Runs on Hermes Agent" },
-  };
-
   /// How long ago `at` (epoch millis or an ISO stamp) was: "just now",
   /// "5 min ago", "3 h ago", "2 d ago", "4 mo ago", "1 y ago"; "" when
   /// unknown. The one relative time of both pages; the TUI's is
@@ -296,7 +288,7 @@
       .replaceAll("'", "&#39;");
   }
 
-  const api = { statusInfo, statusClass, backgroundWords, displayName, wfStatusInfo, sessionLine, wfLine, shortAgo, stampOf, moveOf, moveSections, MOVE_SECTIONS, wfMoveOf, wfMoveLine, heatOf, HEAT_FULL_MS, balanceOf, agoWords, runDuration, stepLine, stepAside, usageLimit, escapeHtml, AGENT_BADGES };
+  const api = { statusInfo, statusClass, backgroundWords, displayName, wfStatusInfo, sessionLine, wfLine, shortAgo, stampOf, moveOf, moveSections, MOVE_SECTIONS, wfMoveOf, wfMoveLine, heatOf, HEAT_FULL_MS, balanceOf, agoWords, runDuration, stepLine, stepAside, usageLimit, escapeHtml };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   else Object.assign(window, api);
 })();

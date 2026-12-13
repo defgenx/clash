@@ -4,11 +4,7 @@
 // groups the copies; the states are the installer's (docs/workflows.md →
 // *Skills per agent CLI*).
 (function () {
-  const HARNESSES = [
-    { agent: "claude", short: "CC", label: "Claude Code" },
-    { agent: "omp", short: "OMP", label: "OMP" },
-    { agent: "hermes", short: "HM", label: "Hermes" },
-  ];
+  const reg = () => (typeof module !== "undefined" && module.exports ? require("./agents.js") : window);
 
   const STATES = {
     current: { glyph: "✓", title: "current — what clash ships" },
@@ -24,12 +20,12 @@
   function skillChips(skill) {
     const copies = new Map((skill.copies || []).map((c) => [c.agent, c]));
     const out = [];
-    for (const h of HARNESSES) {
-      const c = copies.get(h.agent);
+    for (const h of reg().agentList()) {
+      const c = copies.get(h.id);
       if (!c) continue;
       const s = STATES[c.state] || STATES.present;
       out.push({
-        agent: h.agent,
+        agent: h.id,
         short: h.short,
         state: c.state,
         glyph: s.glyph,
@@ -66,7 +62,7 @@
     ].filter((g) => g.skills.length);
   }
 
-  const api = { SKILL_HARNESSES: HARNESSES, skillChips, skillNeedsAttention, skillViewerChoice, skillGroups };
+  const api = { skillChips, skillNeedsAttention, skillViewerChoice, skillGroups };
 
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   else Object.assign(window, api);

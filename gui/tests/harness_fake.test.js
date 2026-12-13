@@ -97,3 +97,12 @@ test("the query picks the theme and layout, and an unknown command answers null"
   await __TAURI__.core.invoke("gui_log", { msg: "frontend booted: x" });
   assert.ok(__HARNESS__.log.includes("frontend booted: x"), "gui_log lines are what the shot script waits on");
 });
+
+test("the fake's agents are the backend's descriptors", () => {
+  const sandbox = { location: { search: "" }, URLSearchParams, console: { warn() {} } };
+  vm.createContext(sandbox);
+  vm.runInContext(fs.readFileSync(path.join(HARNESS, "fixtures.js"), "utf8"), sandbox);
+  const want = JSON.parse(fs.readFileSync(path.join(__dirname, "fixtures", "agents.json"), "utf8"));
+  const have = sandbox.HarnessFixtures.agents.map((a) => Object.fromEntries(Object.keys(want[0]).map((k) => [k, a[k]])));
+  assert.deepEqual(JSON.parse(JSON.stringify(have)), want);
+});

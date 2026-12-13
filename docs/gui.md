@@ -766,8 +766,9 @@ section of `gui/dist/app/conversation.js` wires it (`gui/tests/conversation_smok
   the key that interrupts it (Stop: Esc, or Ctrl+C for Hermes, whose Stop then
   waits out the second-press window) and the commands of its `/` menu, which
   the backend lists whole. A control an agent lacks is hidden, and until the
-  caps arrive Stop, Mode and Interject are not offered. Only the agent's mark
-  (`AGENT_MARKS`: ✻ Claude Code, Ω OMP, ☿ Hermes) lives in `composer.js`.
+  caps arrive Stop, Mode and Interject are not offered. Even the agent's mark
+  (✻ Claude Code, Ω OMP, ☿ Hermes) is its harness's (`Harness::glyph`), read
+  from the agent registry (`agents.js`).
 - **The model chip.** The toolbar's model name is a button where the agent
   has a model command, and every agent does: Claude Code, OMP and Hermes all
   take the model after `/model`. The chip opens a menu of the agent's models

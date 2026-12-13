@@ -726,12 +726,15 @@ const PATH_SETTINGS = [
   { id: "set-workflows-dir", kind: "dir", title: "Choose the workflows directory" },
   { id: "set-wf-workspace", kind: "dir", title: "Choose your workspace folder" },
   // A binary has no extension to filter on, so this is an unfiltered file pick.
-  { id: "set-claude-bin", kind: "file", title: "Choose the claude executable" },
-  { id: "set-omp-bin", kind: "file", title: "Choose the omp executable" },
+  // Each agent's binary row is found on its settings page.
+  ...[...document.querySelectorAll("#settings-pane section[data-agent] .input-with-btn > input[id]")].map((f) => ({
+    id: f.id,
+    kind: "file",
+    title: ($(`${f.id}-browse`) || {}).title || "Choose the program",
+  })),
   { id: "set-remote-ngrok-path", kind: "file", title: "Choose the ngrok executable" },
   { id: "set-remote-tailscale-path", kind: "file", title: "Choose the tailscale executable" },
   { id: "set-remote-cloudflare-path", kind: "file", title: "Choose the cloudflared executable" },
-  { id: "set-hermes-bin", kind: "file", title: "Choose the hermes executable" },
 ];
 for (const { id, kind, title } of PATH_SETTINGS) {
   const btn = $(`${id}-browse`);

@@ -6,6 +6,7 @@
 // docs/insights.md.
 (function () {
   "use strict";
+  const reg = () => (typeof module !== "undefined" && module.exports ? require("./agents.js") : window);
   const words = () => (typeof module !== "undefined" && module.exports ? require("./status-info.js") : window);
 
   /// The five kinds, in the order cards are listed. `draft` names the field
@@ -72,13 +73,6 @@
     interrupts: "turns you interrupt",
     change_requests: "change requests you write",
   };
-
-  /// The agent CLIs the analyst and a skill install can name.
-  const INSIGHT_AGENTS = [
-    { id: "claude", label: "Claude Code" },
-    { id: "omp", label: "OMP" },
-    { id: "hermes", label: "Hermes" },
-  ];
 
   /// Settings → Insights → *Analyze automatically*: `insights.every_days`.
   const EVERY_CHOICES = [
@@ -396,7 +390,7 @@
       keeper: {
         id: "",
         name: (str(d.name) || str(s.title)).slice(0, 60),
-        agent: INSIGHT_AGENTS.some((a) => a.id === d.agent) ? d.agent : "",
+        agent: reg().agentInfo(d.agent) ? d.agent : "",
         cwd: str(d.cwd),
         model: str(d.model),
         autonomy: AUTONOMY.includes(d.autonomy) ? d.autonomy : d.autonomy === "full" ? "auto" : "look",
@@ -429,7 +423,7 @@
   /// one picked first — `preferred` when installed.
   function insightsAgentChoices(harness, preferred) {
     const known = Array.isArray(harness) && harness.length ? harness : null;
-    const items = INSIGHT_AGENTS.map((a) => {
+    const items = reg().agentList().map((a) => {
       const h = known && known.find((x) => x.agent === a.id);
       const installed = known ? !!(h && h.installed) : true;
       return {
@@ -462,7 +456,6 @@
 
   const api = {
     INSIGHT_KINDS,
-    INSIGHT_AGENTS,
     EVERY_CHOICES,
     evidenceLine,
     signalLabel,

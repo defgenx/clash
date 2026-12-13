@@ -1,6 +1,7 @@
 // node --test gui/tests/ — the conversation composer's pure model.
 const { test } = require("node:test");
 const assert = require("node:assert/strict");
+const { AGENTS } = require("./agents-fixture.js");
 const c = require("../dist/composer.js");
 const fs = require("node:fs");
 const path = require("node:path");
@@ -437,7 +438,7 @@ test("no name the composer publishes on window is published or declared by anoth
 test("the composer works from what the backend reports, and offers nothing before it has", () => {
   const claude = caps("claude");
   assert.deepEqual([claude.loaded, claude.label, claude.interject, claude.mode.key, claude.stopKey], [true, "Claude Code", true, "shift-tab", "esc"]);
-  assert.equal(c.agentCaps(undefined, REPORTED.claude).glyph.mark, c.AGENT_MARKS.claude.mark, "a row without an agent is Claude Code");
+  assert.equal(c.agentCaps(undefined, REPORTED.claude).glyph.mark, c.agentMark("claude").mark, "a row without an agent is the base one");
   const early = c.agentCaps("hermes");
   assert.deepEqual([early.loaded, early.interject, early.mode, early.stopKey], [false, false, null, ""], "no table guesses for it");
   assert.equal(c.agentCaps("omp", { ...REPORTED.omp, interject: true }).interject, true, "what the backend reports is what counts");
@@ -452,8 +453,9 @@ test("the accent hue is the glyph's own default; the others are painted", () => 
 test("each agent has a distinct mark in a theme colour the stylesheet paints", () => {
   const fs = require("node:fs");
   const css = fs.readFileSync(require("node:path").join(__dirname, "..", "dist", "style.css"), "utf8");
-  const marks = ["claude", "omp", "hermes"].map((a) => c.agentGlyph(caps(a)));
-  assert.equal(new Set(marks.map((m) => m.mark)).size, 3, "no two agents share a mark");
+  const marks = AGENTS.map((a) => c.agentGlyph(caps(a.id)));
+  assert.equal(new Set(marks.map((m) => m.mark)).size, AGENTS.length, "no two agents share a mark");
+  for (const a of AGENTS) assert.ok(c.GLYPH_HUES.includes(a.hue), `${a.id}'s hue (Harness::glyph) is a theme hue`);
   for (const h of c.GLYPH_HUES.filter((x) => x !== "accent")) assert.ok(css.includes(`.conv-glyph[data-hue="${h}"]`), `${h} is painted`);
   assert.deepEqual(c.agentGlyph(c.agentCaps("future-cli", { label: "Future" })), { mark: "F", hue: "accent" }, "an unknown agent gets its initial");
   assert.equal(c.agentGlyph({ label: "X", glyph: { mark: "Q", hue: "#ff0000" } }).hue, "accent", "a colour that is not a theme hue is refused");
@@ -496,7 +498,7 @@ test("the welcome shows for a writable session with an empty, read transcript", 
 test("the welcome names the agent and offers openings that are text for the field", () => {
   const v = c.welcomeView({ caps: caps("omp"), cwd: "/w/app/" });
   assert.equal(v.title, "What should OMP do?");
-  assert.equal(v.glyph.mark, c.AGENT_MARKS.omp.mark);
+  assert.equal(v.glyph.mark, c.agentMark("omp").mark);
   assert.match(v.hint, /app/);
   assert.ok(v.suggestions.length >= 3 && v.suggestions.length <= 4);
   for (const s of v.suggestions) assert.ok(s.label.length < 28 && s.text.length > s.label.length && !/\n/.test(s.text), s.label);

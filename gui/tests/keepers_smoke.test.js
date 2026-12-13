@@ -6,6 +6,7 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
 const vm = require("node:vm");
+const { AGENTS, AGENTS_JS } = require("./agents-fixture.js");
 const { extractFunction, stubEl, descendants } = require("./extract-fn.js");
 
 const APP = require("./app-src").appSource();
@@ -43,6 +44,8 @@ const HARNESS = [
 function sandboxFor(views, calls, settingsPatch = {}) {
   const settings = { ...SETTINGS, ...settingsPatch };
   const win = {};
+  vm.runInNewContext(AGENTS_JS, { window: win });
+  win.setAgents(AGENTS);
   vm.runInNewContext(fs.readFileSync(path.join(__dirname, "..", "dist", "status-info.js"), "utf8"), { window: win });
   vm.runInNewContext(MODEL, { window: win });
   const el = (tag) => {
@@ -72,7 +75,6 @@ function sandboxFor(views, calls, settingsPatch = {}) {
       this.value = value;
       (sandbox.optionLabels || (sandbox.optionLabels = [])).push(label);
     },
-    AGENT_BADGES: { claude: { short: "CC", title: "Claude Code" } },
     svgIcon: () => "<svg/>",
     escapeHtml: (s) => String(s),
     busyButton: async (_b, fn) => fn(),
@@ -119,6 +121,7 @@ function sandboxFor(views, calls, settingsPatch = {}) {
       return {};
     },
   };
+  Object.assign(sandbox, require("../dist/agents.js"));
   vm.createContext(sandbox);
   for (const fn of [
     "keeperEditing",
@@ -354,7 +357,7 @@ test("with teams on, a keeper that may start sessions picks the team they run as
   sb.state.teamPresets = [{ id: "review-panel" }];
   await sb.editKeeperFlow(bus);
   const dialog = sb.document.body.children[0];
-  const sel = descendants(dialog).find((e) => e.tagName === "SELECT" && /Claude Code only/.test(e.title || ""));
+  const sel = descendants(dialog).find((e) => e.tagName === "SELECT" && /session per role/.test(e.title || ""));
   assert.ok(sel, "the start-team pick");
   const labels = sb.optionLabels;
   assert.ok(labels.some((l) => /one session per job/.test(l)));
@@ -362,7 +365,7 @@ test("with teams on, a keeper that may start sessions picks the team they run as
   assert.ok(labels.some((l) => /old-crew team \(deleted\)/.test(l)), "a deleted preset stays visible");
   const off = sandboxFor([bus], []);
   await off.editKeeperFlow(bus);
-  assert.ok(!descendants(off.document.body.children[0]).some((e) => e.tagName === "SELECT" && /Claude Code only/.test(e.title || "")), "hidden while teams are off");
+  assert.ok(!descendants(off.document.body.children[0]).some((e) => e.tagName === "SELECT" && /session per role/.test(e.title || "")), "hidden while teams are off");
 });
 
 test("one wake edits in its own dialog", async () => {

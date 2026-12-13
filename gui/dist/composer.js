@@ -225,30 +225,30 @@
 
   // ── What each agent CLI can do ─────────────────────────────────
 
-  /// How an agent looks, by its id: the mark that stands for it in the thread
-  /// and the welcome (a short `mark` and the theme colour `hue`, one of
-  /// `GLYPH_HUES`). Presentation only: what an agent can do comes from the
-  /// backend (`AgentConsole` in `application::agent_console`, reported by
-  /// `get_session_turns`), never from this table.
-  const AGENT_MARKS = {
-    claude: { mark: "✻", hue: "accent" },
-    omp: { mark: "Ω", hue: "blue" },
-    hermes: { mark: "☿", hue: "green" },
-  };
+  const reg = () => (typeof module !== "undefined" && module.exports ? require("./agents.js") : window);
+
+  /// How an agent looks: the mark that stands for it in the thread and the
+  /// welcome (a short `mark` and the theme colour `hue`, one of `GLYPH_HUES`),
+  /// from its harness (`Harness::glyph`). Presentation only: what an agent can
+  /// do comes from the backend (`AgentConsole`, reported by `get_session_turns`).
+  function agentMark(id) {
+    const a = reg().agentInfo(id || reg().baseAgent());
+    const hue = a && GLYPH_HUES.includes(a.hue) ? a.hue : "accent";
+    return { mark: (a && a.mark) || String((a && a.label) || id || "·")[0].toUpperCase(), hue };
+  }
 
   /// The theme colours a glyph may take: `style.css` has a `.conv-glyph`
   /// rule for each.
   const GLYPH_HUES = ["accent", "blue", "green"];
 
-  /// The capabilities of a session's `agent` (absent means Claude Code, as on
-  /// the session row): what the backend `reported` (`label`, `interject`,
+  /// The capabilities of a session's `agent` (absent means the base agent, as
+  /// on the session row): what the backend `reported` (`label`, `interject`,
   /// `interjectVia`, `mode`, `modelSwitch`, `effortSwitch`, `stopKey`,
   /// `stopGuardMs`, `blocked`), with the agent's mark. Until it has
   /// reported (`loaded` is false) the agent can only be prompted: Stop, its
   /// mode key and Interject stay away rather than being guessed.
   function agentCaps(agent, reported) {
-    const id = agent || "claude";
-    const glyph = AGENT_MARKS[id] || { mark: String(id)[0].toUpperCase(), hue: "accent" };
+    const glyph = agentMark(agent);
     if (!reported || typeof reported !== "object") return { loaded: false, label: "", interject: false, interjectVia: null, mode: null, stopKey: "", stopGuardMs: 0, blocked: null, glyph };
     return { interjectVia: null, ...reported, stopGuardMs: reported.stopGuardMs || 0, blocked: reported.blocked || null, loaded: true, glyph };
   }
@@ -970,7 +970,7 @@
     historyStep,
     keyAction,
     isWorkingStatus,
-    AGENT_MARKS,
+    agentMark,
     GLYPH_HUES,
     agentGlyph,
     stopTitle,

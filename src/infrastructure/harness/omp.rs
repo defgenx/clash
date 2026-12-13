@@ -20,10 +20,12 @@ impl Runtime for Omp {
     fn settings(&self, cfg: &Config) -> Settings {
         Settings {
             bin: cfg.general.omp_bin.clone(),
+            bin_setting: "general.omp_bin",
             home: cfg.omp_dir(),
             lead: cfg.workflows.omp_model.clone(),
             lead_setting: "workflows.omp_model",
             subagent: self.subagent_model(cfg).to_string(),
+            subagent_setting: "workflows.omp_subagent_model",
         }
     }
     fn subagent_model<'c>(&self, cfg: &'c Config) -> &'c str {

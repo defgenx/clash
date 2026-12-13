@@ -961,7 +961,9 @@ listen("launch-stage", (event) => {
 /// since boot must show up in the very next picker.
 async function wfAgentSettings() {
   try {
-    return await invoke("get_agent_settings");
+    const cfg = await invoke("get_agent_settings");
+    setAgents(cfg.agents);
+    return cfg;
   } catch (_) {
     return {};
   }
@@ -994,10 +996,11 @@ async function pickWfAgent(item, job) {
 /// one but the agent it ran on. Null when dismissed.
 async function pickOtherWfAgent(item, job) {
   const settings = await wfAgentSettings();
-  const from = item.meta.agent || "claude";
+  const from = item.meta.agent || baseAgent();
   const choices = wfAgentChoices(settings).filter((c) => c.value !== from);
   if (!choices.some((c) => c.available)) {
-    uiAlert("No other agent CLI is installed — install OMP or Hermes, or set its binary in Settings → Connections.");
+    const others = choices.map((c) => c.label).join(" or ");
+    uiAlert(`No other agent CLI is installed — install ${others || "another one"}, or set its binary in Settings → Connections.`);
     return null;
   }
   const first = choices.find((c) => c.available);
@@ -1096,8 +1099,7 @@ function wfAgentGroup(item) {
       detail.className = "wf-review-opt-detail";
       detail.textContent = !c.available
         ? c.reason
-        : { claude: "Claude Code (claude)", omp: "oh-my-pi (omp)", hermes: "Hermes Agent (hermes)" }[c.value] +
-          (c.value === item.meta.agent ? " · this item's last agent" : "");
+        : c.detail + (c.value === item.meta.agent ? " · this item's last agent" : "");
       text.append(label, detail);
       row.append(input, text);
       fs.appendChild(row);

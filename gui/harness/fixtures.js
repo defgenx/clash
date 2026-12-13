@@ -322,5 +322,85 @@
     ],
   };
 
-  root.HarnessFixtures = { NOW, sessions, workflows, keepers, docs, harness, screens, answers, conversations, subagentCards };
+  // The agent CLIs as `get_agent_settings` lists them (`AgentInfo`); the
+  // descriptor half is pinned to gui/tests/fixtures/agents.json by a test.
+  const agents = [
+    {
+      "id": "claude",
+      "label": "Claude Code",
+      "short": "CC",
+      "fullName": "Claude Code",
+      "mark": "✻",
+      "hue": "accent",
+      "title": "Runs on Claude Code",
+      "base": true,
+      "newline": "\u001b\r",
+      "enforces": {
+        "tools": true,
+        "disallowed": true
+      },
+      "keepsTranscript": true,
+      "enable": null,
+      "installed": true,
+      "bin": "claude",
+      "binKey": "general.claude_bin",
+      "lead": "",
+      "leadKey": "workflows.lead_model",
+      "subagent": "",
+      "subagentKey": "workflows.subagent_model",
+      "plugin": null
+    },
+    {
+      "id": "omp",
+      "label": "OMP",
+      "short": "OMP",
+      "fullName": "OMP (oh-my-pi)",
+      "mark": "Ω",
+      "hue": "blue",
+      "title": "Runs on OMP (oh-my-pi)",
+      "base": false,
+      "newline": "\n",
+      "enforces": {
+        "tools": true,
+        "disallowed": false
+      },
+      "keepsTranscript": true,
+      "enable": null,
+      "installed": true,
+      "bin": "omp",
+      "binKey": "general.omp_bin",
+      "lead": "",
+      "leadKey": "workflows.omp_model",
+      "subagent": "",
+      "subagentKey": "workflows.omp_subagent_model",
+      "plugin": null
+    },
+    {
+      "id": "hermes",
+      "label": "Hermes",
+      "short": "HM",
+      "fullName": "Hermes Agent",
+      "mark": "☿",
+      "hue": "green",
+      "title": "Runs on Hermes Agent",
+      "base": false,
+      "newline": "\u001b\r",
+      "enforces": {
+        "tools": false,
+        "disallowed": false
+      },
+      "keepsTranscript": false,
+      "enable": "hermes plugins enable clash-status",
+      "installed": true,
+      "bin": "hermes",
+      "binKey": "general.hermes_bin",
+      "lead": "",
+      "leadKey": "workflows.hermes_model",
+      "subagent": "",
+      "subagentKey": "",
+      "plugin": "on"
+    }
+  ];
+
+  root.HarnessFixtures = { NOW, sessions, workflows, keepers, docs, harness, screens, answers, conversations, subagentCards, agents };
 })(typeof window !== "undefined" ? window : globalThis);

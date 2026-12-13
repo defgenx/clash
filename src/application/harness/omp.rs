@@ -49,6 +49,12 @@ impl Harness for Omp {
     fn short(&self) -> &'static str {
         "OMP"
     }
+    fn glyph(&self) -> (&'static str, &'static str) {
+        ("Ω", "blue")
+    }
+    fn full_name(&self) -> &'static str {
+        "OMP (oh-my-pi)"
+    }
     fn aliases(&self) -> &'static [&'static str] {
         &["o"]
     }
@@ -210,6 +216,11 @@ fn omp_mode(lines: &[String]) -> Option<String> {
 impl AgentConsole for Omp {
     fn label(&self) -> &'static str {
         "OMP"
+    }
+
+    /// It reads LF as Ctrl+J, which inserts a newline.
+    fn newline(&self) -> &'static str {
+        "\n"
     }
 
     fn choice_markers(&self) -> &'static [char] {

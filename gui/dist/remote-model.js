@@ -590,7 +590,7 @@
   /// What a team costs, in the desktop dialog's words.
   function teamCostLine(n) {
     const mates = Math.max(0, Math.floor(Number(n) || 0));
-    return `${mates} teammate${mates === 1 ? "" : "s"} and the lead: each is a full Claude Code session, so this costs about ${mates + 1}× one session.`;
+    return `${mates} teammate${mates === 1 ? "" : "s"} and the lead: each is a full agent session, so this costs about ${mates + 1}× one session.`;
   }
 
   /// The body of `POST /api/teams/{id}/start`. The prompt's text is sent only

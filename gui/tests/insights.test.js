@@ -1,6 +1,7 @@
 // node --test gui/tests/ — the Insights page's pure model (gui/dist/insights.js).
 const { test } = require("node:test");
 const assert = require("node:assert/strict");
+require("./agents-fixture.js");
 const { agoWords } = require("../dist/status-info.js");
 
 const {

@@ -435,7 +435,7 @@ test("team presets from another machine are coerced before the page uses them", 
 });
 
 test("a team start says its cost and sends the prompt's text only when edited", () => {
-  assert.equal(m.teamCostLine(3), "3 teammates and the lead: each is a full Claude Code session, so this costs about 4× one session.");
+  assert.equal(m.teamCostLine(3), "3 teammates and the lead: each is a full agent session, so this costs about 4× one session.");
   assert.match(m.teamCostLine(1), /^1 teammate and the lead/);
   const preset = { prompts: [{ id: "pr", label: "A PR", text: "Review PR" }] };
   assert.deepEqual(m.teamStartBody(preset, { promptId: "pr", text: "Review PR ", cwd: " /code/app " }), { promptId: "pr", cwd: "/code/app" });

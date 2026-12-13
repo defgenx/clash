@@ -126,7 +126,7 @@ function renderExternalSection(list, items) {
   const header = document.createElement("div");
   header.className = "section-label external";
   header.innerHTML = `⚡ EXTERNAL<span class="count">${items.length}</span>`;
-  header.title = "Agent processes (Claude Code / OMP / Hermes) running outside clash — click to take over and attach";
+  header.title = "Agent processes running outside clash — click to take over and attach";
   // Kill every associated (wild) claude process at once — each row's
   // dynamically-associated PID is signalled, same as a per-row kill.
   header.appendChild(
@@ -235,7 +235,7 @@ function sessionItem(s) {
   if (move === "you") item.style.setProperty("--heat", heatOf(s.last_modified));
   const mark = document.createElement("span");
   mark.className = "row-mark";
-  const badge = AGENT_BADGES[s.agent] || AGENT_BADGES.claude;
+  const badge = agentBadge(s.agent);
 
   const meta = document.createElement("div");
   meta.className = "session-meta";
@@ -273,7 +273,7 @@ function sessionItem(s) {
     setTimeout(() => input.focus(), 0);
   } else {
     name.textContent = displayName(s);
-    if (s.agent && s.agent !== "claude") {
+    if (showsAgent(s.agent)) {
       const tag = document.createElement("span");
       tag.className = "agent-tag";
       tag.textContent = badge.short;

@@ -34,17 +34,19 @@ async function syncAgentPicker() {
   for (const c of wfAgentChoices(cfg)) {
     const input = document.querySelector(`input[name="ns-agent"][value="${c.value}"]`);
     const wrap = $(`ns-agent-${c.value}-wrap`);
+    if (!input || !wrap) continue;
     input.disabled = !c.available;
     wrap.classList.toggle("unavailable", !c.available);
-    wrap.title = c.available ? AGENT_BADGES[c.value].name : c.reason;
+    wrap.title = c.available ? agentLabel(c.value) : c.reason;
   }
   const want = wfAgentDefault("", { ...cfg, workflowAgent: cfg.defaultAgent });
-  document.querySelector(`input[name="ns-agent"][value="${want}"]`).checked = true;
+  const pick = document.querySelector(`input[name="ns-agent"][value="${want}"]`);
+  if (pick) pick.checked = true;
 }
 
 function selectedAgent() {
   const el = document.querySelector('input[name="ns-agent"]:checked');
-  return el ? el.value : "claude";
+  return el ? el.value : baseAgent();
 }
 
 function hideNewSessionModal() {

@@ -158,7 +158,7 @@ function renderKeepersList() {
       n.title = `${l.needs} result${l.needs === 1 ? "" : "s"} of its runs need${l.needs === 1 ? "s" : ""} you — click to see`;
       row.appendChild(n);
     }
-    const badge = AGENT_BADGES[l.agent] || AGENT_BADGES.claude;
+    const badge = agentBadge(l.agent);
     const agent = document.createElement("span");
     agent.className = "agent-badge";
     agent.textContent = badge.short;
@@ -210,10 +210,11 @@ function keeperLimit(card) {
 /// Move a keeper stopped by its provider's usage limit to another installed
 /// agent; the call it was on is delivered again there (`switch_agent`).
 async function continueKeeperFlow(card, view) {
-  const from = view.keeper.agent || "claude";
+  const from = view.keeper.agent || baseAgent();
   const options = (await keeperHarnessOptions()).filter((o) => o.agent !== from);
   if (!options.some((o) => o.installed)) {
-    uiAlert("No other agent CLI is installed — install OMP or Hermes, or set its binary in Settings → Connections.");
+    const others = options.map((o) => o.label).join(" or ");
+    uiAlert(`No other agent CLI is installed — install ${others || "another one"}, or set its binary in Settings → Connections.`);
     return;
   }
   const first = options.find((o) => o.installed);
@@ -321,7 +322,7 @@ function keeperPresetSelect(values, current, fmt, onChange) {
 function keeperStartTeamSelect(form) {
   if (!teamsOn()) return null;
   const sel = document.createElement("select");
-  sel.title = "A team costs a session per role; Claude Code only";
+  sel.title = "A team costs a session per role";
   const fill = () => {
     const ids = (state.teamPresets || []).map((p) => p.id);
     sel.innerHTML = "";
@@ -478,7 +479,7 @@ function keeperTile(view, card, settings, now, move) {
   name.appendChild(keeperEl("span", "keeper-name", card.name));
   name.appendChild(keeperEl("span", "keeper-tile-state", card.state.label));
   top.appendChild(name);
-  const badge = AGENT_BADGES[card.agent] || AGENT_BADGES.claude;
+  const badge = agentBadge(card.agent);
   const agent = keeperEl("span", "agent-badge", badge.short);
   agent.title = badge.title;
   top.appendChild(agent);
@@ -766,7 +767,7 @@ function keeperHero(view, card, settings) {
   const line = keeperEl("div", "keeper-hero-line");
   line.appendChild(keeperEl("h3", "keeper-hero-name", card.name));
   line.appendChild(keeperEl("span", `wf-chip ${card.state.cls}`, card.state.label));
-  const badge = AGENT_BADGES[card.agent] || AGENT_BADGES.claude;
+  const badge = agentBadge(card.agent);
   const agent = keeperEl("span", "agent-badge", badge.short);
   agent.title = badge.title;
   line.appendChild(agent);
@@ -1188,7 +1189,7 @@ function paintKeeperFeed(page, live) {
       };
     } else if (c.line) {
       body.appendChild(keeperEl("span", "keeper-call-run finished", `✓ ${c.line}`));
-    } else if (c.state === "sent" && card.agent !== "hermes") {
+    } else if (c.state === "sent" && agentKeepsTranscript(card.agent)) {
       body.appendChild(keeperEl("span", "keeper-call-run none", "no run seen for it"));
     }
     for (const r of c.results.slice(0, KEEPER_FEED_RESULTS)) body.appendChild(keeperResultEl(r, true, card.id));
@@ -1266,8 +1267,8 @@ function paintKeeperRun(page, view) {
   box.replaceChildren();
   if (!rv) {
     const text =
-      (k.agent || "claude") === "hermes"
-        ? "clash cannot follow a Hermes keeper's steps: Hermes keeps no transcript file. Its terminal shows them."
+      !agentKeepsTranscript(k.agent)
+        ? `clash cannot follow a ${agentLabel(k.agent)} keeper's steps: ${agentLabel(k.agent)} keeps no transcript file. Its terminal shows them.`
         : "No run yet. When a call wakes it, this shows what it was asked, each step as it takes it, and what it achieved: the PRs, issues or sessions it acted on, and how each went.";
     box.appendChild(keeperEl("div", "keeper-section-head", "")).appendChild(keeperEl("span", "", "RUN"));
     box.appendChild(keeperEl("p", "hint keeper-run-empty", text));
@@ -1827,7 +1828,7 @@ async function startAssistedKeeper(want) {
   const cur = state.sessions.find((x) => x.id === state.activeTab);
   const cwd = state.settings.defaultCwd || (cur && (cur.cwd || cur.project_path)) || state.homeDir || "";
   try {
-    const sid = await invoke("create_new_session", { name: "New keeper", cwd, cols: 120, rows: 40, agent: "claude" });
+    const sid = await invoke("create_new_session", { name: "New keeper", cwd, cols: 120, rows: 40, agent: baseAgent() });
     await invoke("queue_prompt", { sessionId: sid, text: assistedKeeperPrompt(want) });
     await refreshSessions();
     await openSession(sid, undefined, { home });
@@ -1991,7 +1992,7 @@ function newKeeperFromTemplate(id) {
 /// `fresh` starts a new cache, so a skill installed since shows up.
 function keeperSkillCatalog(agent, fresh = false) {
   if (fresh || !keeperSkillCatalog.cache) keeperSkillCatalog.cache = new Map();
-  const key = agent || "claude";
+  const key = agent || baseAgent();
   if (!keeperSkillCatalog.cache.has(key))
     keeperSkillCatalog.cache.set(key, invoke("keeper_skills", { agent: key }).then((r) => (Array.isArray(r) ? r : []), () => []));
   return keeperSkillCatalog.cache.get(key);
@@ -2885,13 +2886,13 @@ async function buildSkillsView(el, selectName) {
     if (agents.length > 1) {
       const sw = document.createElement("div");
       sw.className = "skills-switch";
-      for (const h of SKILL_HARNESSES.filter((x) => agents.includes(x.agent))) {
+      for (const h of agentList().filter((x) => agents.includes(x.id))) {
         const b = document.createElement("button");
-        b.className = `icon-btn${h.agent === pick ? " active" : ""}`;
+        b.className = `icon-btn${h.id === pick ? " active" : ""}`;
         b.textContent = h.short;
         b.title = `Show the ${h.label} copy`;
         b.onclick = () => {
-          skillsViewerAgent = h.agent;
+          skillsViewerAgent = h.id;
           show(skill, row);
         };
         sw.appendChild(b);
@@ -2935,7 +2936,7 @@ async function buildSkillsView(el, selectName) {
     if (doc.passages?.length) {
       const det = document.createElement("details");
       det.className = "skills-varies";
-      const label = SKILL_HARNESSES.find((x) => x.agent === pick)?.label || pick;
+      const label = agentLabel(pick);
       det.innerHTML = `<summary>Written for ${escapeHtml(label)} only (${doc.passages.length})</summary>`;
       for (const passage of doc.passages) {
         const md = document.createElement("div");

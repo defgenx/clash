@@ -131,6 +131,12 @@ pub trait AgentConsole: Sync {
     /// `(name, description)`.
     fn builtins(&self) -> &'static [(&'static str, &'static str)];
 
+    /// What its input reads as a line break rather than a send (the
+    /// terminal's Shift+Enter).
+    fn newline(&self) -> &'static str {
+        "\x1b\r"
+    }
+
     /// How a message is taken mid-turn. Where it is not, it waits for the
     /// agent's prompt.
     fn interjection(&self) -> Interjection {

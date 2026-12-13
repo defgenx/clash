@@ -1576,8 +1576,7 @@ async function openSession(sid, label, opts = {}) {
       !isShellTerm(sid)
     ) {
       const agent = (state.sessions.find((x) => x.id === sid) || {}).agent;
-      const newline = agent === "omp" ? "\n" : "\x1b\r";
-      invoke("send_input", { sessionId: sid, text: newline }).catch(console.error);
+      invoke("send_input", { sessionId: sid, text: agentNewline(agent) }).catch(console.error);
       e.preventDefault();
       return false;
     }
@@ -1601,7 +1600,7 @@ async function openSession(sid, label, opts = {}) {
 
   const s = state.sessions.find((x) => x.id === sid);
   state.open.set(sid, {
-    kind: isShellTerm(sid) ? "shell" : "claude",
+    kind: isShellTerm(sid) ? "shell" : "agent",
     term,
     fitAddon,
     el,
@@ -1737,7 +1736,7 @@ async function closeTab(sid) {
   // A file tab with unsaved edits asks before it goes.
   if (sid.startsWith("view:file:") && !(await settleFileEdits(sid))) return;
   const entry = state.open.get(sid);
-  if (entry && entry.kind === "claude") {
+  if (entry && entry.kind === "agent") {
     // A deferred (not-yet-resumed) tab has no live process — it's already
     // stashed on disk, so just drop the placeholder.
     if (!entry.deferred) {

@@ -497,11 +497,7 @@
               <div class="settings-group">New sessions</div>
               <div class="settings-card">
                 <label class="setting-row inline" data-key="general.default_agent"><span class="setting-label">Default agent</span><span class="setting-hint">Pre-selected in the New session dialog.</span>
-                  <select id="set-default-agent">
-                    <option value="claude">Claude Code</option>
-                    <option value="omp">OMP</option>
-                    <option value="hermes">Hermes</option>
-                  </select>
+                  <select id="set-default-agent"></select>
                 </label>
                 <label class="setting-row inline" data-key="terminal.shell"><span class="setting-label">Default shell</span><span class="setting-hint">The shell a new terminal tab runs.</span>
                   <select id="set-term-shell"></select>
@@ -561,7 +557,6 @@
                     <button id="set-hermes-bin-browse" class="icon-btn" title="Choose the hermes program" type="button"></button>
                   </span>
                 </label>
-                <div id="set-hermes-plugin-note" class="setting-callout warn hidden" role="note"></div>
               </div>
             </div>
             <div class="settings-set">
@@ -575,9 +570,6 @@
                 <label class="setting-row inline" data-key="workflows.agent"><span class="setting-label">Workflow agent</span><span class="setting-hint">What workflow sessions run on. An item can override it.</span>
                   <select id="set-wf-agent">
                     <option value="ask">Ask at every step</option>
-                    <option value="claude">Claude Code</option>
-                    <option value="omp">OMP</option>
-                    <option value="hermes">Hermes</option>
                   </select>
                 </label>
                 <label class="setting-row inline" data-key="workflows.assist"><span class="setting-label">Next-step assist</span><span class="setting-hint">Suggest the next step, or also start checks until a decision.</span>
@@ -618,10 +610,10 @@
                     <option value="off">Off</option>
                   </select>
                 </label>
-                <label class="setting-row" id="set-wf-small-review-row" data-key="workflows.small_review_model"><span class="setting-label">Small review · lead</span><span class="setting-hint">For changes up to 150 lines and 5 files, in one PR.</span>
+                <label class="setting-row" id="set-wf-small-review-row" data-agent="claude" data-key="workflows.small_review_model"><span class="setting-label">Small review · lead</span><span class="setting-hint">For changes up to 150 lines and 5 files, in one PR.</span>
                   <input id="set-wf-small-review-model" type="text" placeholder="claude-sonnet-5-5" autocomplete="off" spellcheck="false" />
                 </label>
-                <label class="setting-row" id="set-wf-large-review-row" data-key="workflows.large_review_subagent_model"><span class="setting-label">Large review · subagents</span><span class="setting-hint">For changes of 800 lines or 25 files and more.</span>
+                <label class="setting-row" id="set-wf-large-review-row" data-agent="claude" data-key="workflows.large_review_subagent_model"><span class="setting-label">Large review · subagents</span><span class="setting-hint">For changes of 800 lines or 25 files and more.</span>
                   <input id="set-wf-large-review-subagent-model" type="text" placeholder="claude-opus-5-5" autocomplete="off" spellcheck="false" />
                 </label>
               </div>
@@ -731,11 +723,7 @@
                   <input id="set-insights-exclude" type="text" placeholder="~/personal, ~/work/client-x" autocomplete="off" spellcheck="false" />
                 </label>
                 <label class="setting-row inline" data-key="insights.agent"><span class="setting-label">Agent</span><span class="setting-hint">Writes the suggestions; a suggested skill installs for it first.</span>
-                  <select id="set-insights-agent">
-                    <option value="claude">Claude Code</option>
-                    <option value="omp">OMP</option>
-                    <option value="hermes">Hermes</option>
-                  </select>
+                  <select id="set-insights-agent"></select>
                 </label>
                 <label class="setting-row inline" data-key="insights.model"><span class="setting-label">Model</span><span class="setting-hint">What the analyst runs on. It asks you nothing while it works.</span>
                   <input id="set-insights-model" type="text" placeholder="Default" autocomplete="off" spellcheck="false" />
@@ -1130,9 +1118,6 @@
     <div id="new-session-modal">
       <h3>New session</h3>
       <div class="ns-agent" role="radiogroup" aria-label="Agent">
-        <label class="ns-agent-opt" id="ns-agent-claude-wrap"><input type="radio" name="ns-agent" value="claude" checked /> Claude Code</label>
-        <label class="ns-agent-opt" id="ns-agent-omp-wrap"><input type="radio" name="ns-agent" value="omp" /> OMP</label>
-        <label class="ns-agent-opt" id="ns-agent-hermes-wrap"><input type="radio" name="ns-agent" value="hermes" /> Hermes</label>
       </div>
       <label>Working directory
         <span class="input-with-btn">
@@ -1162,6 +1147,7 @@
     </div>
   </div>
 
+  <script src="agents.js"></script>
   <script src="vendor/xterm.js"></script>
   <script src="vendor/addon-fit.js"></script>
   <script src="vendor/addon-webgl.js"></script>

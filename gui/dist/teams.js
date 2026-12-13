@@ -5,22 +5,9 @@
 (function () {
   "use strict";
   const words = () => (typeof module !== "undefined" && module.exports ? require("./status-info.js") : window);
+  const reg = () => (typeof module !== "undefined" && module.exports ? require("./agents.js") : window);
 
   // The same lists are enforced by src/application/teams.rs (`problems`).
-  const TEAM_AGENTS = [
-    { value: "claude", label: "Claude Code" },
-    { value: "omp", label: "OMP" },
-    { value: "hermes", label: "Hermes" },
-  ];
-  /// Claude Code's models when the agent options are not loaded yet.
-  const TEAM_MODELS = [
-    { value: "", label: "Default" },
-    { value: "inherit", label: "Same as the lead" },
-    { value: "fable", label: "Fable" },
-    { value: "opus", label: "Opus" },
-    { value: "sonnet", label: "Sonnet" },
-    { value: "haiku", label: "Haiku" },
-  ];
   const TEAM_EFFORTS = ["", "low", "medium", "high", "xhigh", "max"];
   const TEAM_COLORS = ["red", "blue", "green", "yellow", "purple", "orange", "pink", "cyan"];
   const LEAD_NAME = "team-lead";
@@ -65,20 +52,22 @@
       .replace(/-+$/, "");
   }
 
-  const teamAgentLabel = (a) => (TEAM_AGENTS.find((x) => x.value === a) || TEAM_AGENTS[0]).label;
-  /// The agent the lead runs on; empty is Claude Code.
-  const teamLeadAgent = (d) => (d && d.agent) || "claude";
+  const teamAgentLabel = (a) => reg().agentLabel(a);
+  /// The agent the lead runs on; empty is the base agent.
+  const teamLeadAgent = (d) => (d && d.agent) || reg().baseAgent();
   /// The agent a role runs on: its own, else the lead's.
   const teamRoleAgent = (d, r) => (r && r.agent) || teamLeadAgent(d);
 
   /// The agent picker's choices from `options` (`keeper_harness_options`):
   /// a role's first is the lead's agent; one not installed says so.
-  function teamAgentChoices(options, { role = false, lead = "claude" } = {}) {
+  function teamAgentChoices(options, { role = false, lead = "" } = {}) {
     const installed = (a) => {
       const o = (options || []).find((x) => x.agent === a);
       return !o || o.installed !== false;
     };
-    const out = TEAM_AGENTS.map((a) => ({ value: a.value, label: installed(a.value) ? a.label : `${a.label} (not installed)` }));
+    const out = reg()
+      .agentList()
+      .map((a) => ({ value: a.id, label: installed(a.id) ? a.label : `${a.label} (not installed)` }));
     return role ? [{ value: "", label: `Same as the lead (${teamAgentLabel(lead)})` }, ...out] : out;
   }
 
@@ -87,20 +76,15 @@
   function teamModelChoices(options, agent, current = "", { role = false } = {}) {
     const o = (options || []).find((x) => x.agent === agent);
     let out = o ? (o.models || []).map((m) => ({ value: m.value, label: m.value ? m.label : "Default" })) : null;
-    if (!out) out = agent === "claude" ? TEAM_MODELS.filter((m) => m.value !== "inherit") : [{ value: "", label: "Default" }];
+    if (!out) out = [{ value: "", label: "Default" }];
     if (!out.some((m) => m.value === "")) out.unshift({ value: "", label: "Default" });
     if (role) out.splice(1, 0, { value: "inherit", label: "Same as the lead" });
     if (current && !out.some((m) => m.value === current)) out.push({ value: current, label: current });
     return out;
   }
 
-  /// How `agent` keeps a member to its tool lists; mirrors `enforces` in
-  /// application/team_harness.rs.
-  function teamToolsNote(agent) {
-    if (agent === "claude") return "Claude Code enforces both lists.";
-    if (agent === "omp") return "OMP enforces Tools; Never these tools is asked of the member in its brief.";
-    return `${teamAgentLabel(agent)} cannot enforce either list: the member is asked to keep to them in its brief.`;
-  }
+  /// How `agent` keeps a member to its tool lists (`Harness::enforces`).
+  const teamToolsNote = (agent) => reg().agentToolsNote(agent);
 
   function teamEmptyRole(n = 1) {
     return {
@@ -650,8 +634,6 @@
 
   const api = {
     teamSidebarModel,
-    TEAM_AGENTS,
-    TEAM_MODELS,
     teamAgentLabel,
     teamLeadAgent,
     teamRoleAgent,

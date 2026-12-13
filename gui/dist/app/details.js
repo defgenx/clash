@@ -371,7 +371,7 @@ function renderDetails() {
   }
   detailsShellFor = s.id;
   const st = statusInfo(s);
-  const agent = (AGENT_BADGES[s.agent] || AGENT_BADGES.claude).name;
+  const agent = agentBadge(s.agent).name;
   const where = s.cwd || s.project_path || "";
   // A path or id row copies on click: these are exactly the values one pastes
   // into a terminal or a ticket.

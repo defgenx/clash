@@ -24,10 +24,8 @@ function restartSessionPoll() {
   $("default-cwd").value = state.settings.defaultCwd;
   syncSettingsUi();
   loadScratchDir();
-  invoke("get_claude_bin")
-    .then((b) => ($("set-claude-bin").value = b))
-    .catch(() => {});
-  invoke("get_agent_settings").then(syncAgentSettingsUi).catch(() => {});
+  // The agent registry (agents.js) before anything draws an agent.
+  await invoke("get_agent_settings").then(syncAgentSettingsUi, (e) => console.error("agent settings:", e));
   invoke("get_workflow_pr_skill")
     .then((s) => ($("set-wf-pr-skill").value = s))
     .catch(() => {});

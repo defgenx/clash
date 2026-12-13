@@ -174,16 +174,9 @@ struct GuiState {
 }
 
 impl GuiState {
-    /// The configured `claude` binary, cloned — callers spawn across an await,
-    /// so the lock must never be held past this call.
-    /// The `claude` binary to spawn with. Read live, so repointing it in
-    /// Settings affects the next spawn; already-running sessions keep the
-    /// process they started with.
-    fn claude_bin(&self) -> String {
-        self.config.get().general.claude_bin
-    }
-
-    /// Every agent CLI's binary and data dirs, read live like `claude_bin`.
+    /// Every agent CLI's binary and data dirs. Read live, so repointing one
+    /// in Settings affects the next spawn; running sessions keep the process
+    /// they started with.
     fn agents(&self) -> clash::infrastructure::agent::Agents {
         let mut agents = clash::infrastructure::agent::Agents::from_config(&self.config.get());
         // The backend reads Claude Code's data from its own base dir.
@@ -2057,29 +2050,78 @@ fn set_path_setting(
     Ok(effective(&state.config.get()))
 }
 
+/// One agent CLI as the frontend sees it: what it is, and how it stands here.
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+struct AgentInfo {
+    #[serde(flatten)]
+    about: clash::application::harness::Descriptor,
+    /// Its binary resolves: the pickers grey it out otherwise, rather than
+    /// letting a spawn die with ENOENT.
+    installed: bool,
+    bin: String,
+    bin_key: &'static str,
+    lead: String,
+    lead_key: &'static str,
+    subagent: String,
+    /// Empty where nothing pins its subagents.
+    subagent_key: &'static str,
+    /// Its status plugin (`PluginState::as_str`); `None` where it has none.
+    plugin: Option<&'static str>,
+}
+
+fn agent_infos(cfg: &clash::infrastructure::config::Config) -> Vec<AgentInfo> {
+    use clash::application::connections::Reporting;
+    clash::application::harness::descriptors()
+        .into_iter()
+        .zip(clash::infrastructure::harness::all())
+        .map(|(about, r)| {
+            let s = r.settings(cfg);
+            let installed = bin_available(&s.bin);
+            AgentInfo {
+                plugin: match r.reporting(&s, installed) {
+                    Some(Reporting::Plugin(p)) => Some(p.as_str()),
+                    _ => None,
+                },
+                about,
+                installed,
+                bin: s.bin,
+                bin_key: s.bin_setting,
+                lead: s.lead,
+                lead_key: s.lead_setting,
+                subagent: s.subagent,
+                subagent_key: s.subagent_setting,
+            }
+        })
+        .collect()
+}
+
+/// The setting keys of every agent CLI's own rows: its binary and models.
+fn agent_keys(cfg: &clash::infrastructure::config::Config) -> Vec<&'static str> {
+    clash::infrastructure::harness::all()
+        .flat_map(|r| {
+            let s = r.settings(cfg);
+            [s.bin_setting, s.lead_setting, s.subagent_setting]
+        })
+        .filter(|k| !k.is_empty())
+        .collect()
+}
+
+fn bin_keys(cfg: &clash::infrastructure::config::Config) -> Vec<&'static str> {
+    clash::infrastructure::harness::all()
+        .map(|r| r.settings(cfg).bin_setting)
+        .collect()
+}
+
 /// Agent-CLI settings for the new-session dialog and Settings panel.
 #[derive(serde::Serialize)]
 #[serde(rename_all = "camelCase")]
 struct AgentSettings {
+    /// Every agent CLI, in clash's order (`gui/dist/agents.js`).
+    agents: Vec<AgentInfo>,
     default_agent: String,
-    omp_bin: String,
-    hermes_bin: String,
-    /// Whether each binary resolves — the pickers grey the choice out
-    /// otherwise, rather than letting a spawn die with ENOENT.
-    omp_available: bool,
-    claude_available: bool,
-    hermes_available: bool,
-    /// The clash status plugin in Hermes: `absent` (no Hermes home), `off`
-    /// (installed, never enabled — clash enables it at startup), `disabled`
-    /// (the user turned it off) or `on`.
-    hermes_plugin: String,
     workflow_agent: String,
-    omp_model: String,
-    hermes_model: String,
-    lead_model: String,
     delegation: String,
-    subagent_model: String,
-    omp_subagent_model: String,
     /// `auto` | `off`, and the two tier models of a sized review round.
     review_sizing: String,
     small_review_model: String,
@@ -2099,25 +2141,8 @@ fn get_agent_settings(state: State<'_, GuiState>) -> AgentSettings {
     let subagents = cfg.workflow_delegation(cfg.default_agent()).subagents;
     let sizing = cfg.review_sizing().enabled();
     AgentSettings {
+        agents: agent_infos(&cfg),
         default_agent: cfg.default_agent().as_str().to_string(),
-        omp_available: bin_available(&cfg.general.omp_bin),
-        claude_available: bin_available(&cfg.general.claude_bin),
-        hermes_available: bin_available(&cfg.general.hermes_bin),
-        hermes_plugin: {
-            let home = cfg.hermes_home();
-            if !home
-                .join("plugins")
-                .join(clash::infrastructure::hermes::PLUGIN_NAME)
-                .is_dir()
-            {
-                "absent"
-            } else {
-                clash::infrastructure::hermes::plugin_state(&home).as_str()
-            }
-            .to_string()
-        },
-        hermes_bin: cfg.general.hermes_bin.clone(),
-        omp_bin: cfg.general.omp_bin,
         workflow_agent: if clash::application::workflow::agent_asks("", &cfg.workflows.agent) {
             "ask".to_string()
         } else {
@@ -2125,12 +2150,7 @@ fn get_agent_settings(state: State<'_, GuiState>) -> AgentSettings {
                 .as_str()
                 .to_string()
         },
-        omp_model: cfg.workflows.omp_model,
-        hermes_model: cfg.workflows.hermes_model,
-        lead_model: cfg.workflows.lead_model,
         delegation: if subagents { "subagents" } else { "solo" }.to_string(),
-        subagent_model: cfg.workflows.subagent_model,
-        omp_subagent_model: cfg.workflows.omp_subagent_model,
         review_sizing: if sizing { "auto" } else { "off" }.to_string(),
         small_review_model: cfg.workflows.small_review_model,
         large_review_subagent_model: cfg.workflows.large_review_subagent_model,
@@ -2146,14 +2166,13 @@ fn get_agent_settings(state: State<'_, GuiState>) -> AgentSettings {
     }
 }
 
-/// Write one agent-CLI setting to the shared `config.toml`. `key` is one of
-/// `general.default_agent`, `general.omp_bin`, `general.hermes_bin`, `workflows.agent`,
-/// `workflows.omp_model`, `workflows.hermes_model`, `workflows.lead_model`, `workflows.delegation`,
-/// `workflows.subagent_model`, `workflows.omp_subagent_model`, `workflows.assist`,
+/// Write one agent-CLI setting to the shared `config.toml`: an agent's own
+/// binary or model key (`agent_keys`), or one of `general.default_agent`,
+/// `workflows.agent`, `workflows.delegation`, `workflows.assist`,
 /// `workflows.explain_detail`, `workflows.review_sizing`,
-/// `workflows.small_review_model`, `workflows.large_review_subagent_model`; an empty
-/// value resets it to the default. An
-/// absolute `omp_bin` must exist, like `claude_bin`.
+/// `workflows.small_review_model`, `workflows.large_review_subagent_model`. An
+/// empty value resets it to the default; an absolute binary path must exist,
+/// since a typo there would break every later spawn with an opaque ENOENT.
 #[tauri::command]
 fn set_agent_setting(
     state: State<'_, GuiState>,
@@ -2168,7 +2187,7 @@ fn set_agent_setting(
                 .as_str()
                 .to_string()
         }
-        "general.omp_bin" | "general.hermes_bin" if value.contains('/') => {
+        k if value.contains('/') && bin_keys(&state.config.get()).contains(&k) => {
             let expanded = clash::infrastructure::home::expand(value);
             if !expanded.is_file() {
                 return Err(format!("Not a file: {}", expanded.display()));
@@ -2195,19 +2214,13 @@ fn set_agent_setting(
         }
         "general.default_agent"
         | "workflows.agent"
-        | "general.omp_bin"
-        | "general.hermes_bin"
-        | "workflows.omp_model"
-        | "workflows.hermes_model"
-        | "workflows.lead_model"
         | "workflows.delegation"
-        | "workflows.subagent_model"
-        | "workflows.omp_subagent_model"
         | "workflows.assist"
         | "workflows.explain_detail"
         | "workflows.review_sizing"
         | "workflows.small_review_model"
         | "workflows.large_review_subagent_model" => value.to_string(),
+        k if agent_keys(&state.config.get()).contains(&k) => value.to_string(),
         other => return Err(format!("Not an agent setting: {other}")),
     };
     let result = if value.is_empty() {
@@ -2219,45 +2232,6 @@ fn set_agent_setting(
     };
     result.map_err(|e| e.to_string())?;
     Ok(get_agent_settings(state))
-}
-
-/// The `claude` binary sessions are spawned with, for the Settings field.
-#[tauri::command]
-fn get_claude_bin(state: State<'_, GuiState>) -> String {
-    state.claude_bin()
-}
-
-/// Set (or reset) the `claude` binary — a name resolved on PATH, or an absolute
-/// path to a specific install. Empty resets to `claude`. Persisted to the shared
-/// `config.toml` (so the TUI agrees) and applied live: the next session spawn
-/// uses it, running sessions keep the process they were started with. Returns
-/// the effective value.
-#[tauri::command]
-fn set_claude_bin(state: State<'_, GuiState>, path: String) -> Result<String, String> {
-    let trimmed = path.trim();
-    // An absolute path must exist — a typo here breaks every future spawn with
-    // an opaque ENOENT deep in the daemon, so fail while the user is looking.
-    if trimmed.contains('/') {
-        let expanded = clash::infrastructure::home::expand(trimmed);
-        if !expanded.is_file() {
-            return Err(format!("Not a file: {}", expanded.display()));
-        }
-    }
-    if trimmed.is_empty() {
-        state
-            .config
-            .reset_values(&["general.claude_bin"])
-            .map_err(|e| e.to_string())?;
-    } else {
-        state
-            .config
-            .set_json(&[(
-                "general.claude_bin",
-                serde_json::Value::String(trimmed.to_string()),
-            )])
-            .map_err(|e| e.to_string())?;
-    }
-    Ok(state.claude_bin())
 }
 
 // ── Configuration ───────────────────────────────────────────────────────
@@ -4282,8 +4256,6 @@ fn main() {
             explorer_reveal,
             get_scratch_dir,
             set_scratch_dir,
-            get_claude_bin,
-            set_claude_bin,
             get_agent_settings,
             set_agent_setting,
             config_get,

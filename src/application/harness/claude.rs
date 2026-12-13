@@ -56,6 +56,9 @@ impl Harness for Claude {
     fn short(&self) -> &'static str {
         "CC"
     }
+    fn glyph(&self) -> (&'static str, &'static str) {
+        ("✻", "accent")
+    }
     fn aliases(&self) -> &'static [&'static str] {
         &["c"]
     }

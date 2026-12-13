@@ -5,6 +5,7 @@
 (function () {
   "use strict";
   const words = () => (typeof module !== "undefined" && module.exports ? require("./status-info.js") : window);
+  const reg = () => (typeof module !== "undefined" && module.exports ? require("./agents.js") : window);
   /// Mirrors `SignalKind` / `signal_label` in src/application/keeper.rs (a
   /// test reads that file to keep the two in step).
   const KEEPER_SIGNALS = [
@@ -800,7 +801,7 @@
       name: k.name,
       // What it is for: its own line, else its charter's first (keeper_bus::about_line).
       about: view.about || "",
-      agent: k.agent || "claude",
+      agent: k.agent || reg().baseAgent(),
       cwd: k.cwd,
       home: view.home,
       paused: !!k.paused,

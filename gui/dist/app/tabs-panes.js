@@ -165,7 +165,7 @@ async function renameSessionDialog(sid) {
 async function renameTabDialog(id) {
   const entry = state.open.get(id);
   if (!entry) return;
-  if (entry.kind === "claude") return renameSessionDialog(id);
+  if (entry.kind === "agent") return renameSessionDialog(id);
   const name = await uiPrompt("Tab name:", entry.name || "");
   if (!name || !name.trim()) return;
   entry.name = name.trim();
@@ -365,7 +365,7 @@ function renderTabs() {
     const more = document.createElement("span");
     more.className = "tab-more";
     more.innerHTML = svgIcon("kebab", 14);
-    more.title = entry.kind === "claude" ? "Session actions — terminal or conversation, reload, rename…" : "Tab actions";
+    more.title = entry.kind === "agent" ? "Session actions — terminal or conversation, reload, rename…" : "Tab actions";
     more.onclick = (ev) => {
       ev.stopPropagation();
       const r = more.getBoundingClientRect();
@@ -377,7 +377,7 @@ function renderTabs() {
     close.className = "close";
     close.innerHTML = svgIcon("x", 13);
     close.title =
-      entry.kind === "claude"
+      entry.kind === "agent"
         ? "Close tab (stash — keeps resumable)"
         : "Close tab";
     close.onclick = (ev) => {

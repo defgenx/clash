@@ -10,6 +10,7 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
 const vm = require("node:vm");
+const { AGENTS, AGENTS_JS } = require("./agents-fixture.js");
 const { extractFunction, stubEl } = require("./extract-fn.js");
 const { named } = require("./pr-names.js");
 
@@ -72,6 +73,8 @@ function sandbox(over = {}) {
   };
   box.window = box;
   vm.createContext(box);
+  vm.runInContext(AGENTS_JS, box);
+  box.setAgents(AGENTS);
   vm.runInContext(PRS, box);
   vm.runInContext(SCOPE, box);
   vm.runInContext(CHECKS, box);

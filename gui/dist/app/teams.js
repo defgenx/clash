@@ -295,7 +295,7 @@ function buildTeamsShell(el) {
   const intro = keeperEl(
     "p",
     "ins-intro",
-    "A team is a lead session and one session per role, each on the agent its role names — Claude Code, OMP or Hermes. clash keeps the task list and the messages, and delivers each to its member's prompt."
+    "A team is a lead session and one session per role, each on the agent CLI its role names. clash keeps the task list and the messages, and delivers each to its member's prompt."
   );
   head.append(top, intro);
   const body = keeperEl("div", "teams-body");

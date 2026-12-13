@@ -21,10 +21,12 @@ impl Runtime for Hermes {
     fn settings(&self, cfg: &Config) -> Settings {
         Settings {
             bin: cfg.general.hermes_bin.clone(),
+            bin_setting: "general.hermes_bin",
             home: cfg.hermes_home(),
             lead: cfg.workflows.hermes_model.clone(),
             lead_setting: "workflows.hermes_model",
             subagent: self.subagent_model(cfg).to_string(),
+            subagent_setting: "",
         }
     }
     /// Its `clash` category, which is also where Hermes's own setup imports
@@ -80,9 +82,15 @@ impl Runtime for Hermes {
         crate::infrastructure::provider_keys::dotenv_key(home, &name)
     }
     fn reporting(&self, s: &Settings, _found: bool) -> Option<Reporting> {
-        s.home
-            .is_dir()
-            .then(|| Reporting::Plugin(hermes::plugin_state(&s.home)))
+        if !s.home.is_dir() {
+            return None;
+        }
+        let installed = s.home.join("plugins").join(hermes::PLUGIN_NAME).is_dir();
+        Some(Reporting::Plugin(if installed {
+            hermes::plugin_state(&s.home)
+        } else {
+            hermes::PluginState::Absent
+        }))
     }
     fn store(&self, home: &Path) -> Box<dyn SessionStore> {
         Box::new(store::Store::new(home))

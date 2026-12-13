@@ -37,7 +37,7 @@
       target: "new-session-btn",
       title: "Start a session",
       body:
-        "Launches a Claude Code, OMP or Hermes session in any directory (⌘T) — pick the agent at the top " +
+        "Launches an agent session in any directory (⌘T) — pick the agent CLI at the top " +
         "of the dialog. Tick “git worktree” to give it an isolated branch and folder.",
     },
     {
@@ -130,8 +130,8 @@
       target: "teams-section",
       title: "Teams",
       body:
-        "Teams, while you have them on: a lead and one session per role, on Claude Code, OMP or " +
-        "Hermes, sharing a task board and messages. Running teams show their members and anything " +
+        "Teams, while you have them on: a lead and one session per role, each on any agent CLI, " +
+        "sharing a task board and messages. Running teams show their members and anything " +
         "waiting on you; click a preset to start one, ⊞ for templates and settings.",
     },
     {

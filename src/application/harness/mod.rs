@@ -48,14 +48,12 @@ pub const EFFORTS: &[&str] = &["low", "medium", "high", "xhigh", "max"];
 
 /// Which of a role's tool lists a harness enforces; one it does not is asked
 /// of the member in its brief instead.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize)]
 pub struct Enforces {
     pub tools: bool,
     pub disallowed: bool,
 }
 
-/// One agent CLI, as clash runs it. A method with a default is a capability
-/// the CLI may lack; the default is what clash does without it.
 /// One transcript line into an Insights extract.
 pub type InsightReader = fn(&str, &mut crate::application::insights::Extract);
 
@@ -72,6 +70,49 @@ pub struct StatusReport {
     pub enable: Option<&'static str>,
 }
 
+/// What a frontend shows and decides of each harness without asking again
+/// (`gui/dist/agents.js`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Descriptor {
+    pub id: &'static str,
+    pub label: &'static str,
+    pub short: &'static str,
+    pub full_name: &'static str,
+    pub mark: &'static str,
+    pub hue: &'static str,
+    /// A badge's tooltip: "Runs on …".
+    pub title: String,
+    /// The agent clash falls back to (`AgentKind::default()`).
+    pub base: bool,
+    /// What Shift+Enter writes: a line break in its input, not a send.
+    pub newline: &'static str,
+    pub enforces: Enforces,
+    pub keeps_transcript: bool,
+    /// The command that enables its status plugin, where it has one.
+    pub enable: Option<&'static str>,
+}
+
+/// Every harness, in clash's order.
+pub fn descriptors() -> Vec<Descriptor> {
+    all()
+        .map(|h| Descriptor {
+            id: h.kind().as_str(),
+            label: h.label(),
+            short: h.short(),
+            full_name: h.full_name(),
+            mark: h.glyph().0,
+            hue: h.glyph().1,
+            title: format!("Runs on {}", h.full_name()),
+            base: h.kind() == AgentKind::default(),
+            newline: h.console().newline(),
+            enforces: h.enforces(),
+            keeps_transcript: h.keeps_transcript(),
+            enable: h.status_report().and_then(|r| r.enable),
+        })
+        .collect()
+}
+
 /// Where a plugin of clash's stands in the agent's own config.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PluginState {
@@ -81,6 +122,8 @@ pub enum PluginState {
     Disabled,
     /// Never decided, so clash may enable it.
     Unset,
+    /// Not in the agent's plugin folder: clash writes it at startup.
+    Absent,
 }
 
 impl PluginState {
@@ -90,16 +133,29 @@ impl PluginState {
             PluginState::On => "on",
             PluginState::Disabled => "disabled",
             PluginState::Unset => "off",
+            PluginState::Absent => "absent",
         }
     }
 }
 
+/// One agent CLI, as clash runs it. A method with a default is a capability
+/// the CLI may lack; the default is what clash does without it.
 pub trait Harness: Sync {
     fn kind(&self) -> AgentKind;
     /// Its name in prose (`Claude Code`).
     fn label(&self) -> &'static str;
     /// A two-or-three letter tag for chips (`CC`).
     fn short(&self) -> &'static str;
+    /// Its name in full, for "Runs on …".
+    fn full_name(&self) -> &'static str {
+        self.label()
+    }
+    /// The mark on its turns in the Conversation view and its colour, one of
+    /// the `.conv-glyph` hues in `gui/dist/style.css`. An empty mark is the
+    /// label's first letter.
+    fn glyph(&self) -> (&'static str, &'static str) {
+        ("", "accent")
+    }
     /// Extra names a typed answer may use for it (`c`).
     fn aliases(&self) -> &'static [&'static str] {
         &[]
@@ -467,6 +523,25 @@ pub fn model_allowed(options: &[HarnessOptions], agent: &str, model: &str, previ
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The JS tests' registry is what the backend sends.
+    #[test]
+    fn the_frontend_fixture_is_the_descriptors() {
+        let path = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/gui/tests/fixtures/agents.json"
+        );
+        let want = serde_json::to_value(descriptors()).unwrap();
+        if std::env::var_os("CLASH_WRITE_FIXTURES").is_some() {
+            std::fs::write(path, serde_json::to_string_pretty(&want).unwrap() + "\n").unwrap();
+        }
+        let have: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
+        assert_eq!(
+            have, want,
+            "rerun with CLASH_WRITE_FIXTURES=1 to refresh {path}"
+        );
+    }
 
     /// The settings as the runtimes report them.
     #[derive(Default)]

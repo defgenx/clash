@@ -2,6 +2,7 @@
 // rows of the attention inbox.
 const { test } = require("node:test");
 const assert = require("node:assert/strict");
+require("./agents-fixture.js");
 const fs = require("node:fs");
 const path = require("node:path");
 const T = require("../dist/teams.js");
@@ -29,9 +30,7 @@ const preset = (over = {}) => ({
 
 test("the model's lists are the ones teams.rs validates against", () => {
   for (const c of T.TEAM_COLORS) assert.ok(RUST.includes(`"${c}"`), c);
-  for (const m of T.TEAM_MODELS.map((x) => x.value).filter(Boolean)) assert.ok(RUST.includes(`"${m}"`), m);
   for (const e of T.TEAM_EFFORTS.filter(Boolean)) assert.ok(HARNESS.includes(`"${e}"`), e);
-  for (const a of T.TEAM_AGENTS) assert.ok(harnessSrc(`${a.value}.rs`), a.value);
   // InstallState is kebab-case on the wire.
   const variants = RUST.slice(RUST.indexOf("pub enum InstallState"), RUST.indexOf("}", RUST.indexOf("pub enum InstallState")));
   for (const s of Object.keys(T.TEAM_INSTALL_STATES)) {
@@ -62,6 +61,7 @@ test("each role picks its agent and a model that agent takes", () => {
   assert.deepEqual(T.teamModelChoices(harness, "omp", "", { role: true }).map((m) => m.value), ["", "inherit", "gpt-5"]);
   assert.deepEqual(T.teamModelChoices(harness, "omp", "kept").pop(), { value: "kept", label: "kept" }, "a saved model stays listed");
   assert.ok(!T.teamModelChoices([], "claude", "").some((m) => m.value === "inherit"), "the lead inherits from nobody");
+  assert.deepEqual(T.teamModelChoices([], "claude", "").map((m) => m.value), [""], "unknown models: the agent's default");
   const d = T.teamPresetDraft(preset({ agent: "hermes", roles: [{ name: "a", agent: "" }, { name: "b", agent: "omp" }] }), {});
   assert.equal(T.teamRoleAgent(d, d.roles[0]), "hermes");
   assert.equal(T.teamRoleAgent(d, d.roles[1]), "omp");

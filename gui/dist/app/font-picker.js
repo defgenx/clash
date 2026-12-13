@@ -505,7 +505,7 @@ document.addEventListener("keydown", (e) => {
     e.preventDefault();
     const focusKey = ws().panes[ws().focused];
     const entry = focusKey && state.open.get(focusKey);
-    if (entry && entry.kind === "claude") {
+    if (entry && entry.kind === "agent") {
       reloadSessionInteractive(state.sessions.find((x) => x.id === focusKey));
     }
     return;

@@ -226,6 +226,7 @@
       return;
     }
     polls.set(m.url, recordPoll(polls.get(m.url), { ok: true, status: r.body.status }, Date.now()));
+    setAgents(r.body.agents);
     data = {
       url: m.url,
       sessions: Array.isArray(r.body.sessions) ? r.body.sessions : [],
@@ -356,10 +357,10 @@
     const item = el("div", `session-item crew tone-${line.tone} move-${move}${needs ? " needs" : ""}`);
     if (move === "you") item.style.setProperty("--heat", String(heatOf(s.last_modified)));
     item.append(el("span", "row-mark"));
-    const badge = AGENT_BADGES[s.agent] || AGENT_BADGES.claude;
+    const badge = agentBadge(s.agent);
     const meta = el("div", "session-meta");
     const name = el("div", "session-name", displayName(s));
-    if (s.agent && s.agent !== "claude") {
+    if (showsAgent(s.agent)) {
       const tag = el("span", "agent-tag", badge.short);
       tag.title = badge.title;
       name.append(tag);
@@ -2207,7 +2208,7 @@
         const st = statusInfo(row);
         parts.meta.append(
           el("span", `status-label ${st.cls}`, `${st.icon} ${st.label}`),
-          el("span", "agent-badge", (AGENT_BADGES[row.agent] || AGENT_BADGES.claude).short)
+          el("span", "agent-badge", agentBadge(row.agent).short)
         );
         if (row.git_branch) parts.meta.append(el("span", "branch", row.git_branch));
         if (row.project_path) parts.meta.append(el("span", "dim", String(row.project_path).split("/").pop()));
@@ -2523,9 +2524,9 @@
     name.type = "text";
     name.placeholder = "Name (optional)";
     name.maxLength = 120;
-    let agent = "claude";
+    let agent = baseAgent();
     const agents = el("div", "r-agents");
-    const agentChips = [["claude", "Claude Code"], ["omp", "OMP"], ["hermes", "Hermes"]].map(([v, label]) => {
+    const agentChips = agentChoices().map(({ value: v, label }) => {
       const c = button(label, `r-chip${v === agent ? " on" : ""}`, () => {
         agent = v;
         buzz(4);
@@ -3193,7 +3194,7 @@
     top.append(el("span", `keeper-orb big ${keeperOrb(card.state)}`));
     const name = el("div", "keeper-tile-name");
     name.append(el("span", "keeper-name", card.name), el("span", "keeper-tile-state", card.state.label));
-    top.append(name, el("span", "agent-badge", (AGENT_BADGES[card.agent] || AGENT_BADGES.claude).short));
+    top.append(name, el("span", "agent-badge", agentBadge(card.agent).short));
     const facts = el("div", "keeper-tile-facts");
     const nw = nextWake(v, now);
     facts.append(el("span", null, nw ? `next ${nw}` : card.wakes.some((w) => w.enabled) ? "waits for a signal" : "only when called"), el("span", "keeper-pill", autonomyLevel(v.keeper).label));
@@ -3297,7 +3298,7 @@
       hero.append(el("span", `keeper-orb huge ${keeperOrb(card.state)}`));
       const main = el("div", "keeper-hero-main");
       const line = el("div", "keeper-hero-line");
-      line.append(el("span", `wf-chip ${card.state.cls}`, card.state.label), el("span", "agent-badge", (AGENT_BADGES[card.agent] || AGENT_BADGES.claude).short));
+      line.append(el("span", `wf-chip ${card.state.cls}`, card.state.label), el("span", "agent-badge", agentBadge(card.agent).short));
       const level = autonomyLevel(v.keeper);
       line.append(el("span", "keeper-pill", `${level.label}${v.keeper.model ? ` · ${v.keeper.model}` : ""}`));
       main.append(line);

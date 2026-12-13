@@ -4,6 +4,7 @@
 // viewer opens on: those are the behaviours worth pinning.
 const { test } = require("node:test");
 const assert = require("node:assert/strict");
+require("./agents-fixture.js");
 const { skillChips, skillNeedsAttention, skillViewerChoice, skillGroups } = require("../dist/skills-view.js");
 
 const workflow = {

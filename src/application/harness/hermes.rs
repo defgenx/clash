@@ -86,6 +86,12 @@ impl Harness for Hermes {
     fn short(&self) -> &'static str {
         "HM"
     }
+    fn glyph(&self) -> (&'static str, &'static str) {
+        ("☿", "green")
+    }
+    fn full_name(&self) -> &'static str {
+        "Hermes Agent"
+    }
     fn aliases(&self) -> &'static [&'static str] {
         &["h"]
     }

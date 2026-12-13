@@ -7,48 +7,35 @@
 // The backend stays the authority: `launch_agent` refuses an unavailable
 // binary, so a stale "available" here costs an error, never a broken spawn.
 (function () {
+  const reg = () => (typeof module !== "undefined" && module.exports ? require("./agents.js") : window);
+
+  /// The agents `get_agent_settings` sent, else the registry's.
+  function agentsOf(settings) {
+    return Array.isArray(settings.agents) && settings.agents.length ? settings.agents : reg().agentList();
+  }
+
   /// Every agent a session can run on — workflow or plain — each with
-  /// whether it can be picked right now. A settings field that never arrived
+  /// whether it can be picked right now. Availability that never arrived
   /// (the command failed) counts as available rather than greying out a
   /// working agent.
   function wfAgentChoices(settings = {}) {
-    const claude = settings.claudeAvailable !== false;
-    const omp = settings.ompAvailable !== false;
-    const hermes = settings.hermesAvailable !== false;
-    return [
-      {
-        value: "claude",
-        label: "Claude Code",
-        available: claude,
-        reason: claude ? "" : "claude not found — set the Claude binary in Settings › Claude Code",
-      },
-      {
-        value: "omp",
-        label: "OMP",
-        available: omp,
-        reason: omp
-          ? ""
-          : `omp not found (${settings.ompBin || "omp"}) — set the OMP binary in Settings › OMP`,
-      },
-      {
-        value: "hermes",
-        label: "Hermes",
-        available: hermes,
-        reason: hermes
-          ? ""
-          : `hermes not found (${settings.hermesBin || "hermes"}) — set the Hermes binary in Settings › Hermes`,
-      },
-    ];
+    return agentsOf(settings).map((a) => {
+      const reason = reg().agentNotFound(a);
+      return { value: a.id, label: a.label, detail: a.fullName || a.label, available: !reason, reason };
+    });
   }
 
   /// The pre-selected agent: the item's own (the last one it was started on),
-  /// else the global workflow agent — unless that one is unavailable, in which
-  /// case the first agent that is. With nothing available the preference
-  /// stands, so the backend's refusal names the binary that is missing.
+  /// else the global workflow agent, else the base one — unless that one is
+  /// unavailable, in which case the first agent that is. With nothing
+  /// available the preference stands, so the backend's refusal names the
+  /// binary that is missing.
   function wfAgentDefault(itemAgent, settings = {}) {
+    const agents = agentsOf(settings);
     const choices = wfAgentChoices(settings);
     const global = settings.workflowAgent === "ask" ? "" : settings.workflowAgent;
-    const want = itemAgent || global || "claude";
+    const base = (agents.find((a) => a.base) || agents[0] || {}).id || "";
+    const want = itemAgent || global || base;
     const hit = choices.find((c) => c.value === want && c.available);
     if (hit) return hit.value;
     const any = choices.find((c) => c.available);

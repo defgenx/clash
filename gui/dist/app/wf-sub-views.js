@@ -354,7 +354,7 @@ async function renderWfSubView(body, root, item, ts) {
       input.value = value;
       return input;
     };
-    const AGENT_NAMES = { ask: "ask at every step", claude: "Claude Code", omp: "OMP", hermes: "Hermes" };
+    const agentName = (id) => (id === "ask" ? "ask at every step" : agentLabel(id));
 
     // What this item changes, said first: the page is mostly defaults.
     const head = keeperEl("div", "wf-settings-head");
@@ -411,21 +411,19 @@ async function renderWfSubView(body, root, item, ts) {
     );
 
     const agents = setGroup("Agents");
-    const agentDefault = $("set-wf-agent").value || "claude";
+    const agentDefault = $("set-wf-agent").value || baseAgent();
     const agentSel = pick(
       [
-        ["", `Follow the default (${AGENT_NAMES[agentDefault] || agentDefault})`],
+        ["", `Follow the default (${agentName(agentDefault)})`],
         ["ask", "Ask at every step"],
-        ["claude", "Claude Code"],
-        ["omp", "OMP"],
-        ["hermes", "Hermes"],
+        ...agentChoices().map((c) => [c.value, c.label]),
       ],
       committed.agentSetting
     );
     const agentRow = setRow("Agent", "The agent CLI this item's sessions run on. Asking pre-selects the one used last.", agentSel);
     const agentNote = wfOverrideNote(agentRow, {
       value: () => agentSel.value,
-      fallback: AGENT_NAMES[agentDefault] || agentDefault,
+      fallback: agentName(agentDefault),
       from: "Workflows",
       open: "workflows.agent",
       reset: () => {

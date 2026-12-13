@@ -9,6 +9,7 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
 const vm = require("node:vm");
+const { AGENTS, AGENTS_JS } = require("./agents-fixture.js");
 const { extractFunction, stubEl, descendants } = require("./extract-fn.js");
 
 const APP = require("./app-src").appSource();
@@ -67,6 +68,8 @@ const LIVE = {
 
 function sandboxFor({ settings = { enabled: true }, presets = [{ ...PRESET, install: "outdated" }], sessions = [LEAD], live = LIVE, fail = {}, choice = true, path: picked = "/w/app" } = {}) {
   const win = {};
+  vm.runInNewContext(AGENTS_JS, { window: win });
+  win.setAgents(AGENTS);
   vm.runInNewContext(fs.readFileSync(path.join(__dirname, "..", "dist", "status-info.js"), "utf8"), { window: win });
   vm.runInNewContext(MODEL, { window: win });
   const calls = [];
@@ -159,6 +162,7 @@ function sandboxFor({ settings = { enabled: true }, presets = [{ ...PRESET, inst
       return null;
     },
   };
+  Object.assign(sandbox, require("../dist/agents.js"));
   vm.createContext(sandbox);
   for (const fn of HELPERS) vm.runInContext(extractFunction(APP, fn), sandbox);
   vm.runInContext(SECTION, sandbox);

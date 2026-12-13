@@ -535,7 +535,7 @@ fn reporting_row(a: &AgentFact, h: &HookFacts) -> Option<Connection> {
     r.agent = Some(a.kind.as_str());
     r.required = required(a.kind);
     Some(match a.reporting? {
-        Reporting::Installed(false) => {
+        Reporting::Installed(false) | Reporting::Plugin(PluginState::Absent) => {
             r.installable = true;
             r.is(
                 State::Failing,
