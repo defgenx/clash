@@ -3102,7 +3102,10 @@
     const box = el("article", "r-doc");
     if (!s || (s.loading && !s.text)) box.append(loading());
     else if (s.error && !s.text) box.append(el("p", "hint", s.error));
-    else {
+    else if (docPick.endsWith(".html")) {
+      box.classList.add("r-doc-drawn");
+      box.append(drawnFrame(s.text));
+    } else {
       const md = el("div", "wf-md");
       renderMd(md, s.text);
       box.append(md);
@@ -3115,6 +3118,54 @@
       foot.append(again);
       root.append(foot);
     }
+  }
+
+  /// An agent's drawn page, in a frame that runs no script and never in this
+  /// page's own markup (docs/remote.md → Security). The frame cannot read the
+  /// page's colours, so they travel in its head.
+  function drawnFrame(html) {
+    const cs = getComputedStyle(document.documentElement);
+    const v = (name, fallback) => (cs.getPropertyValue(name) || fallback).trim();
+    const head =
+      `<base href="about:srcdoc"><meta name="clash-explain" content="1"><meta charset="utf-8">` +
+      `<meta name="viewport" content="width=device-width, initial-scale=1">` +
+      `<style>body{margin:0;padding:14px;background:${v("--bg-sidebar", "#111")};color:${v("--fg", "#eee")};` +
+      `font:14px/1.55 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif}a{color:${v("--accent", "#4a9")}}` +
+      `svg{max-width:100%;height:auto}pre{overflow-x:auto}table{border-collapse:collapse}` +
+      `td,th{border:1px solid ${v("--border", "#333")};padding:4px 8px}</style>`;
+    const text = String(html || "");
+    const srcdoc = /<head(\s[^>]*)?>/i.test(text)
+      ? text.replace(/<head(\s[^>]*)?>/i, (m) => `${m}${head}`)
+      : `<!doctype html><html><head>${head}</head><body>${text}</body></html>`;
+    const frame = el("iframe", "r-doc-frame");
+    frame.setAttribute("sandbox", "allow-same-origin");
+    frame.srcdoc = srcdoc;
+    let restores = 0;
+    frame.addEventListener("load", () => {
+      let doc = null;
+      try {
+        doc = frame.contentDocument;
+      } catch (_) {
+        doc = null;
+      }
+      // A page that navigated itself away is put back on its drawing.
+      if (!doc || !doc.querySelector('meta[name="clash-explain"]')) {
+        if (restores++ < 3) frame.srcdoc = srcdoc;
+        return;
+      }
+      doc.addEventListener(
+        "click",
+        (ev) => {
+          const a = ev.target && ev.target.closest ? ev.target.closest("a") : null;
+          const href = a ? a.getAttribute("href") || a.getAttribute("xlink:href") || "" : "";
+          if (!a || href.startsWith("#")) return;
+          ev.preventDefault();
+          openOutside(href);
+        },
+        true,
+      );
+    });
+    return frame;
   }
 
   /// Markdown from the desktop, sanitized: no scripts, styles, forms or media,

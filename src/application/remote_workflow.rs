@@ -25,6 +25,8 @@ pub const DEVICE_DOCS: &[&str] = &[
     "explain-plan.md",
     "explain-diff.md",
     "drift.md",
+    "explain-plan.html",
+    "explain-diff.html",
 ];
 
 pub fn doc_allowed(name: &str) -> bool {
@@ -514,11 +516,13 @@ mod tests {
     #[test]
     fn documents_are_a_fixed_list() {
         assert!(doc_allowed("plan.md"));
+        assert!(doc_allowed("explain-diff.html"));
         for bad in [
             "meta.json",
             "../plan.md",
             "annotations.json",
-            "explain-diff.html",
+            "drift.html",
+            "explain-diff/3.html",
             "",
         ] {
             assert!(!doc_allowed(bad), "{bad}");

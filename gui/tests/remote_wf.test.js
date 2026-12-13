@@ -173,15 +173,15 @@ test("the list: filters, counts and search", () => {
 
 test("docs: only the allowlisted ones, only when they exist", () => {
   const i = item("diff-review", { hasPlan: true, hasAgentReview: true, diffExplain: { md: true, html: true } });
-  assert.deepEqual(w.itemDocs(i).map((d) => d.name), ["plan.md", "agent-review.md", "explain-diff.md"]);
+  assert.deepEqual(w.itemDocs(i).map((d) => d.name), ["plan.md", "agent-review.md", "explain-diff.md", "explain-diff.html"]);
   const src = fs.readFileSync(path.join(__dirname, "../../src/application/remote_workflow.rs"), "utf8");
   const all = item("x", {
     hasPlan: true,
     hasReview: true,
     hasAgentReview: true,
     handoff: {},
-    planExplain: { md: true },
-    diffExplain: { md: true },
+    planExplain: { md: true, html: true },
+    diffExplain: { md: true, html: true },
     driftReport: { md: true },
   });
   for (const d of w.itemDocs(all)) assert.ok(src.includes(`"${d.name}"`), `${d.name} is in DEVICE_DOCS`);

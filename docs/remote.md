@@ -969,11 +969,17 @@ its address in **Public address**.
   reason otherwise). No op names a phase, a status to move to, a branch, a
   PR or a command. The phone can launch the agents the stage already calls
   for, never a PR phase, and nothing it does posts to a forge or deletes
-  anything. The document route serves seven named files of an item the GUI
+  anything. The document route serves nine named files of an item the GUI
   lists (`plan.md`, `handoff.md`, `review.md`, `agent-review.md`,
-  `explain-plan.md`, `explain-diff.md`, `drift.md`). The page renders them
-  through DOMPurify with no scripts, styles, forms, images or frames, and a
-  link opens only as an `https:` tab of its own.
+  `explain-plan.md`, `explain-diff.md`, `drift.md`, and the two drawn
+  overviews `explain-plan.html` and `explain-diff.html`). The page renders
+  the markdown through DOMPurify with no scripts, styles, forms, images or
+  frames, and a link opens only as an `https:` tab of its own. A drawn
+  overview is served as plain text and shown in an
+  `<iframe sandbox="allow-same-origin" srcdoc>` with no `allow-scripts`, as
+  the desktop does: nothing in it runs, it never enters the page's own
+  markup, and its links leave the same way. The levels under an overview
+  (`explain-diff/<id>.html`) are not served.
 - **Plain HTTP.** The server speaks HTTP, not HTTPS. Over Tailscale that is
   fine: the tailnet encrypts and authenticates every packet. On a LAN or
   anything else, the token, the screens and what you type travel in clear,
@@ -1030,7 +1036,7 @@ its address in **Public address**.
 | `POST /api/inbox/read` | token + actions | `{ key, read }`: mark an Inbox row read, or bring it back, on the desktop and every device. 204; 400 for an empty or over-long key |
 | `POST /api/workflows/{project}/{slug}/decisions/{id}` | token + actions | `{ "answer": "a) …" }` → the item's decisions; empty or over 4000 characters is 400 |
 | `POST /api/workflows/{project}/{slug}/action` | token + actions | one op: `{"op":"launch"}`, `{"op":"approve-plan","launch":true}`, `{"op":"approve-done"}`, `{"op":"request-changes","note":"…","launch":true}`, `{"op":"end-round"}`, `{"op":"check","passes":["diff","drift"],"interactive":false}`, `{"op":"drop-decision","id":"D2"}` → `{}` (`{ session }` when it launched an agent); an unknown op or field is 400, one the stage does not allow is 409 with the reason |
-| `GET /api/workflows/{project}/{slug}/docs/{name}` | token | the markdown of one of the seven named documents; any other name, or one not written yet, is 404 |
+| `GET /api/workflows/{project}/{slug}/docs/{name}` | token | the text of one of the nine named documents; any other name, or one not written yet, is 404 |
 | `GET /api/keepers` | token | `{ settings, keepers }`: the desktop's keeper list with each keeper's last 10 calls, folders left out |
 | `POST /api/keepers/{id}/call` | token + actions | `{ "text": "…" }` → 204: a call, as if typed on the desktop; empty, over 4000 characters, keepers off or an unknown keeper is 400 |
 | `POST /api/keepers/{id}/pause` | token + actions | `{ "mode": "full" \| "hold" \| "off" }` → 204: pause it fully, hold its calls, or resume it (`docs/keepers.md` → *Pausing and holding*) |

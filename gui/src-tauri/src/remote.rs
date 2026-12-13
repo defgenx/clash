@@ -2836,10 +2836,21 @@ async fn api_workflow_doc(
     if !wf::doc_allowed(&doc) || !(src.item_known)(&key) {
         return cors((StatusCode::NOT_FOUND, "no such document").into_response());
     }
-    match (src.doc)(key, doc).await {
+    match (src.doc)(key, doc.clone()).await {
+        // A drawn page leaves as plain text: opened as a URL it is not run here.
         Ok(text) => cors(
             (
-                [(header::CONTENT_TYPE, "text/markdown; charset=utf-8")],
+                [
+                    (
+                        header::CONTENT_TYPE,
+                        if doc.ends_with(".html") {
+                            "text/plain; charset=utf-8"
+                        } else {
+                            "text/markdown; charset=utf-8"
+                        },
+                    ),
+                    (header::X_CONTENT_TYPE_OPTIONS, "nosniff"),
+                ],
                 text,
             )
                 .into_response(),
@@ -5066,7 +5077,7 @@ pub(crate) mod tests {
         )
         .await;
         assert_eq!((code, body.as_str()), (200, "# plan.md"));
-        for bad in ["meta.json", "..%2Fplan.md", "explain-diff.html"] {
+        for bad in ["meta.json", "..%2Fplan.md", "drift.html"] {
             let path = format!("/api/workflows/proj/item/docs/{bad}");
             assert_eq!(raw(&on, "GET", &path, &token, "").await.0, 404, "{bad}");
         }

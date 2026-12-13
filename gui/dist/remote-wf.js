@@ -41,7 +41,9 @@
     { name: "review.md", label: "Change requests", has: (i) => i.hasReview },
     { name: "agent-review.md", label: "Agent reviews", has: (i) => i.hasAgentReview },
     { name: "explain-plan.md", label: "Plan explained", has: (i) => !!(i.planExplain && i.planExplain.md) },
+    { name: "explain-plan.html", label: "Plan drawn", has: (i) => !!(i.planExplain && i.planExplain.html) },
     { name: "explain-diff.md", label: "Changes explained", has: (i) => !!(i.diffExplain && i.diffExplain.md) },
+    { name: "explain-diff.html", label: "Changes drawn", has: (i) => !!(i.diffExplain && i.diffExplain.html) },
     { name: "drift.md", label: "Plan vs changes", has: (i) => !!(i.driftReport && i.driftReport.md) },
   ];
 
