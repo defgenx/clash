@@ -3877,8 +3877,7 @@ button.sv-live::after { content: ""; position: absolute; left: 0; bottom: 0; hei
 button.sv-title { margin: 0; padding: 0; border: 0; background: none; font-family: inherit; text-align: left; cursor: pointer; }
 button.sv-title:hover { text-decoration: underline; }
 .sv-ago { flex: none; margin-left: auto; font-size: 11px; }
-.sv-x { flex: none; width: 22px; height: 22px; margin: -4px -6px -4px 0; padding: 0; border: 0; border-radius: 6px; background: none; color: var(--fg-dim); font: inherit; font-size: 12px; line-height: 22px; cursor: pointer; opacity: 0.55; }
-.sv-x:hover, .sv-x:focus-visible { opacity: 1; color: var(--fg); background: var(--bg-hover, rgba(127, 127, 127, 0.18)); }
+.sv-btn.sv-done { color: var(--fg-dim); }
 .sv-msg { margin: 6px 0 0; font-size: 14px; line-height: 1.4; color: var(--fg); }
 .sv-msg.dim { color: var(--fg-dim); font-size: 12.5px; }
 pre.sv-cmd { margin: 8px 0 0; padding: 8px 10px; max-height: 9.5em; overflow: auto; border-radius: 9px; border: 1px solid var(--border); background: var(--bg); color: var(--fg); font: 12px/1.5 var(--mono); white-space: pre-wrap; word-break: break-word; }

@@ -135,14 +135,15 @@ test("the Inbox tab in Stream mode paints one card per row, and reads what they 
   assert.equal(byClass(inboxEl, "sv-talk").length, 0);
 });
 
-test("a card's cross marks it done: hidden until it changes, with nothing else done", async () => {
+test("a card's Done button hides it until it changes, with nothing else done", async () => {
   const { sandbox, calls, inboxEl } = desktop();
   sandbox.renderInbox(inboxEl);
   await settle();
-  const crosses = byClass(inboxEl, "sv-x");
+  const crosses = byClass(inboxEl, "sv-done");
+  assert.deepEqual(crosses.map(textOf), ["Done", "Done", "Done"]);
   assert.equal(crosses.length, 3);
   const before = calls.length;
-  crosses[1].onclick({ stopPropagation() {} });
+  crosses[1].onclick();
   await new Promise((r) => setTimeout(r, 260));
   assert.deepEqual(Object.keys(sandbox.inboxSnoozes), ["session:w"]);
   assert.equal(sandbox.inboxSnoozes["session:w"].until, null);

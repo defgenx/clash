@@ -283,17 +283,6 @@
       const who = el("div", "sv-who");
       const opens = c.ref || row;
       who.append(el("span", "sv-dot"), opens ? button(c.title, "sv-title", () => host.open(c.ref, row)) : el("b", "sv-title", c.title), el("span", "sv-ago", ago(c.since)));
-      // Done with it, nothing more to do: the same put-off as a swipe left,
-      // for a pointer that cannot swipe.
-      if (row) {
-        const x = button("✕", "sv-x", (e) => {
-          e.stopPropagation();
-          later();
-        });
-        x.title = "Done — hide it until it changes (z)";
-        x.setAttribute("aria-label", `Mark ${c.title} as done`);
-        who.append(x);
-      }
       card.append(who, el("div", "sv-msg", c.text));
       if (c.about) card.append(el("pre", "sv-cmd", c.about));
       if (c.quote) card.append(el("div", "sv-quote", c.quote));
@@ -369,6 +358,13 @@
       }
       const acts = el("div", "sv-acts");
       for (const a of c.acts) acts.append(button(a.label, a.op.op === "open" ? "sv-btn" : "sv-btn strong", (e) => act(a, e.currentTarget)));
+      // Done with it, nothing more to do: the same put-off as a swipe left,
+      // for a pointer that cannot swipe.
+      if (row) {
+        const done = button("Done", "sv-btn sv-done", later);
+        done.title = "Nothing more to do — hide it until it changes (z)";
+        acts.append(done);
+      }
       if (acts.children.length) foot.append(acts);
       if (foot.children.length) card.append(foot);
       if (row) {
