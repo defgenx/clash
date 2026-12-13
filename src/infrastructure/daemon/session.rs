@@ -9,12 +9,13 @@
 //! - Accepts input writes from any attached client
 
 use std::collections::HashMap;
-use std::os::fd::AsRawFd;
+use std::os::fd::{AsRawFd, OwnedFd};
 use std::os::unix::process::CommandExt;
 use std::path::PathBuf;
 use std::process::Command;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::Arc;
+use std::sync::mpsc::{self, SyncSender, TrySendError};
+use std::sync::{Arc, OnceLock};
 use std::time::SystemTime;
 
 use nix::pty::openpty;
@@ -30,6 +31,10 @@ const OUTPUT_CHANNEL_CAPACITY: usize = 4096;
 /// when this limit is reached so the session never grows unbounded.
 const MAX_HISTORY_BYTES: usize = 4 * 1024 * 1024;
 
+/// Input writes waiting for a session that is not reading; past it a write is
+/// refused rather than queued without bound.
+const INPUT_QUEUE: usize = 256;
+
 /// Default screen size for status detection parser.
 const STATUS_SCREEN_ROWS: u16 = 50;
 const STATUS_SCREEN_COLS: u16 = 120;
@@ -43,9 +48,13 @@ pub struct PtySession {
     pub created_at: u64,
     pub cwd: String,
     master_fd: i32,
-    /// Keep the OwnedFd alive — dropping it closes the master PTY fd.
-    _master_owned: std::os::fd::OwnedFd,
+    /// Shared with the input writer: the master closes once both are gone.
+    _master_owned: Arc<OwnedFd>,
     alive: Arc<AtomicBool>,
+    /// Input for the writer thread, in order (`write_input`).
+    input: SyncSender<Vec<u8>>,
+    /// The child's exit code once it exited (`None` inside: killed by a signal).
+    exit_code: Arc<OnceLock<Option<i32>>>,
     /// Broadcast channel for output — subscribers get output frames.
     output_tx: broadcast::Sender<Vec<u8>>,
     /// Timestamp of last output received (epoch secs).
@@ -56,6 +65,7 @@ pub struct PtySession {
     history: Arc<std::sync::Mutex<Vec<u8>>>,
     _reader_handle: std::thread::JoinHandle<()>,
     _waiter_handle: std::thread::JoinHandle<()>,
+    _writer_handle: std::thread::JoinHandle<()>,
 }
 
 impl PtySession {
@@ -93,6 +103,12 @@ impl PtySession {
         // session's master. The slave is dup'd onto 0/1/2 in pre_exec, which
         // clears the flag on the copies.
         unsafe { libc::fcntl(master_fd, libc::F_SETFD, libc::FD_CLOEXEC) };
+        // Non-blocking, so a child that stops reading cannot wedge a write
+        // (`write_nonblocking`); the reader polls before it reads.
+        unsafe {
+            let flags = libc::fcntl(master_fd, libc::F_GETFL);
+            libc::fcntl(master_fd, libc::F_SETFL, flags | libc::O_NONBLOCK);
+        }
         if slave_fd > 2 {
             unsafe { libc::fcntl(slave_fd, libc::F_SETFD, libc::FD_CLOEXEC) };
         }
@@ -226,6 +242,15 @@ impl PtySession {
                 }
 
                 let n = unsafe { libc::read(master_fd, buf.as_mut_ptr() as *mut _, buf.len()) };
+                if n < 0 {
+                    let e = std::io::Error::last_os_error();
+                    if matches!(
+                        e.kind(),
+                        std::io::ErrorKind::WouldBlock | std::io::ErrorKind::Interrupted
+                    ) {
+                        continue;
+                    }
+                }
                 if n <= 0 {
                     tracing::info!("PTY output EOF for session {}", sid);
                     break;
@@ -271,16 +296,34 @@ impl PtySession {
         // Waiter thread: monitors child exit
         let alive3 = alive.clone();
         let sid2 = session_id.clone();
+        let exit_code: Arc<OnceLock<Option<i32>>> = Arc::new(OnceLock::new());
+        let exit_code2 = exit_code.clone();
         let waiter_handle = std::thread::spawn(move || {
             match child.wait() {
                 Ok(status) => {
                     tracing::info!("Session {} exited: {}", sid2, status);
+                    let _ = exit_code2.set(status.code());
                 }
                 Err(e) => {
                     tracing::error!("Session {} wait error: {}", sid2, e);
                 }
             }
             alive3.store(false, Ordering::SeqCst);
+        });
+
+        // Writer thread: input is written in order, off the daemon's tasks.
+        let master_owned = Arc::new(pty.master);
+        let (input, input_rx) = mpsc::sync_channel::<Vec<u8>>(INPUT_QUEUE);
+        let writer_fd = master_owned.clone();
+        let alive4 = alive.clone();
+        let sid3 = session_id.clone();
+        let writer_handle = std::thread::spawn(move || {
+            // Ends when the session, which holds the sender, is dropped.
+            while let Ok(data) = input_rx.recv() {
+                if let Err(e) = write_nonblocking(writer_fd.as_raw_fd(), &data, &alive4) {
+                    tracing::warn!("input for {}: write error: {}", sid3, e);
+                }
+            }
         });
 
         let now = SystemTime::now()
@@ -295,18 +338,22 @@ impl PtySession {
             created_at: now,
             cwd: cwd.unwrap_or("").to_string(),
             master_fd,
-            _master_owned: pty.master,
+            _master_owned: master_owned,
             alive,
+            input,
+            exit_code,
             output_tx,
             last_output_at,
             screen,
             history,
             _reader_handle: reader_handle,
             _waiter_handle: waiter_handle,
+            _writer_handle: writer_handle,
         })
     }
 
-    /// Write input bytes to the PTY master.
+    /// Queue input bytes for the PTY. Never blocks: a session whose queue is
+    /// full (its child stopped reading) refuses the write.
     pub fn write_input(&self, data: &[u8]) -> std::io::Result<()> {
         if !self.is_alive() {
             return Err(std::io::Error::new(
@@ -314,23 +361,19 @@ impl PtySession {
                 "session dead",
             ));
         }
-        // A short write would drop the tail: a paste's end marker and its CR.
-        let mut rest = data;
-        while !rest.is_empty() {
-            let n = unsafe { libc::write(self.master_fd, rest.as_ptr() as *const _, rest.len()) };
-            if n < 0 {
-                let e = std::io::Error::last_os_error();
-                if e.kind() == std::io::ErrorKind::Interrupted {
-                    continue;
-                }
-                return Err(e);
-            }
-            if n == 0 {
-                return Err(std::io::ErrorKind::WriteZero.into());
-            }
-            rest = &rest[n as usize..];
-        }
-        Ok(())
+        self.input.try_send(data.to_vec()).map_err(|e| match e {
+            TrySendError::Full(_) => std::io::Error::new(
+                std::io::ErrorKind::WouldBlock,
+                "input queue full: the session is not reading",
+            ),
+            TrySendError::Disconnected(_) => std::io::ErrorKind::BrokenPipe.into(),
+        })
+    }
+
+    /// The child's exit code, readable after the session is gone: `None`
+    /// while it runs, `Some(None)` when a signal ended it.
+    pub fn exit_code(&self) -> Arc<OnceLock<Option<i32>>> {
+        self.exit_code.clone()
     }
 
     /// Resize the PTY.
@@ -492,15 +535,8 @@ impl PtySession {
     /// 3. After 3 more seconds, SIGKILL if still alive
     pub fn kill(&self) {
         if self.is_alive() {
-            // Step 1: Send /exit command to the PTY
-            let exit_cmd = b"/exit\r";
-            unsafe {
-                libc::write(
-                    self.master_fd,
-                    exit_cmd.as_ptr() as *const _,
-                    exit_cmd.len(),
-                )
-            };
+            // Step 1: Send /exit command to the PTY, after any queued input
+            let _ = self.input.try_send(b"/exit\r".to_vec());
 
             let pid = self.pid;
             let alive = self.alive.clone();
@@ -521,10 +557,46 @@ impl PtySession {
     }
 }
 
+/// Write all of `data` to a non-blocking fd, waiting for room while `alive`.
+/// A short write would drop the tail: a paste's end marker and its CR.
+fn write_nonblocking(fd: i32, data: &[u8], alive: &AtomicBool) -> std::io::Result<()> {
+    let mut rest = data;
+    while !rest.is_empty() {
+        if !alive.load(Ordering::SeqCst) {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::BrokenPipe,
+                "session dead",
+            ));
+        }
+        let n = unsafe { libc::write(fd, rest.as_ptr() as *const _, rest.len()) };
+        if n < 0 {
+            let e = std::io::Error::last_os_error();
+            match e.kind() {
+                std::io::ErrorKind::Interrupted => continue,
+                std::io::ErrorKind::WouldBlock => {
+                    let mut pfd = libc::pollfd {
+                        fd,
+                        events: libc::POLLOUT,
+                        revents: 0,
+                    };
+                    unsafe { libc::poll(&mut pfd, 1, 200) };
+                    continue;
+                }
+                _ => return Err(e),
+            }
+        }
+        if n == 0 {
+            return Err(std::io::ErrorKind::WriteZero.into());
+        }
+        rest = &rest[n as usize..];
+    }
+    Ok(())
+}
+
 impl Drop for PtySession {
     fn drop(&mut self) {
         self.alive.store(false, Ordering::SeqCst);
-        // _master_owned (OwnedFd) is dropped automatically, closing the master fd
+        // The master closes once the writer thread, which sees `alive`, lets go.
     }
 }
 
@@ -1072,6 +1144,58 @@ mod tests {
         }
         assert!(!alive(), "the first child outlived its master");
         drop(second);
+    }
+
+    /// Input to a child that stops reading is queued, never written on the
+    /// caller's thread: a blocking write there held the daemon's session lock.
+    #[test]
+    fn input_to_a_session_that_does_not_read_never_blocks() {
+        let s = PtySession::spawn(
+            "no-reader".to_string(),
+            None,
+            "/bin/sleep",
+            &["30".to_string()],
+            None,
+            80,
+            24,
+            &HashMap::new(),
+            false,
+        )
+        .expect("spawn sleep");
+        let chunk = vec![b'x'; 4096];
+        let started = std::time::Instant::now();
+        let refused = (0..INPUT_QUEUE * 2)
+            .map(|_| s.write_input(&chunk))
+            .find_map(Result::err);
+        assert!(started.elapsed() < std::time::Duration::from_secs(2));
+        assert_eq!(
+            refused.map(|e| e.kind()),
+            Some(std::io::ErrorKind::WouldBlock)
+        );
+    }
+
+    #[test]
+    fn a_session_keeps_its_child_exit_code() {
+        let s = PtySession::spawn(
+            "exit-code".to_string(),
+            None,
+            "/bin/sh",
+            &["-c".to_string(), "exit 3".to_string()],
+            None,
+            80,
+            24,
+            &HashMap::new(),
+            false,
+        )
+        .expect("spawn sh");
+        let code = s.exit_code();
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        while s.is_alive() {
+            assert!(std::time::Instant::now() < deadline, "sh never exited");
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        drop(s);
+        assert_eq!(code.get(), Some(&Some(3)));
     }
 
     /// The screen a remote terminal is sent holds the visible rows only; what

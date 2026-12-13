@@ -37,34 +37,76 @@ function writeStatus(sid, status) {
   }
 }
 
+// clash's registry lock (src/infrastructure/fs/lock.rs): O_EXCL, retry
+// every 20 ms, stale after 30 s, broken after 2 s, removed when done.
+function withRegistryLock(reg, f) {
+  const lock = `${reg}.lock`;
+  const pause = new Int32Array(new SharedArrayBuffer(4));
+  const deadline = Date.now() + 2000;
+  let held = false;
+  for (;;) {
+    try {
+      fs.closeSync(fs.openSync(lock, "wx"));
+      held = true;
+      break;
+    } catch (e) {
+      // Unlockable (e.g. a read-only dir): go ahead, as clash does.
+      if (e && e.code !== "EEXIST") break;
+      try {
+        if (Date.now() - fs.statSync(lock).mtimeMs > 30000) {
+          fs.rmSync(lock, { force: true });
+          continue;
+        }
+      } catch {
+        continue;
+      }
+      if (Date.now() >= deadline) {
+        fs.rmSync(lock, { force: true });
+        continue;
+      }
+      Atomics.wait(pause, 0, 0, 20);
+    }
+  }
+  try {
+    return f();
+  } finally {
+    if (held) fs.rmSync(lock, { force: true });
+  }
+}
+
 // `/new` or `/resume` inside omp moved this process to another conversation.
 // Re-key the registry entry that answered to the old id, exactly as the
 // Claude hook does on `/clear`, so the row follows the process.
 function rekey(prevId, newId) {
   if (!prevId || !newId || prevId === newId) return;
   const reg = path.join(DATA_DIR, "sessions.json");
-  let data;
-  try {
-    data = JSON.parse(fs.readFileSync(reg, "utf8"));
-  } catch {
-    return;
-  }
-  const key = Object.keys(data).find(k => {
-    const v = data[k] || {};
-    return k === prevId || v.claude_session_id === prevId || (v.previous_ids || []).includes(prevId);
+  if (!fs.existsSync(reg)) return;
+  const moved = withRegistryLock(reg, () => {
+    let data;
+    try {
+      data = JSON.parse(fs.readFileSync(reg, "utf8"));
+    } catch {
+      return false;
+    }
+    const key = Object.keys(data).find(k => {
+      const v = data[k] || {};
+      return k === prevId || v.claude_session_id === prevId || (v.previous_ids || []).includes(prevId);
+    });
+    if (!key || key === newId) return false;
+    const entry = { ...data[key] };
+    const prev = [...(entry.previous_ids || [])];
+    if (!prev.includes(key)) prev.push(key);
+    entry.previous_ids = prev;
+    entry.claude_session_id = newId;
+    entry.session_id = newId;
+    delete data[key];
+    data[newId] = entry;
+    try {
+      writeAtomic(reg, JSON.stringify(data, null, 2));
+    } catch {}
+    return true;
   });
-  if (!key || key === newId) return;
-  const entry = { ...data[key] };
-  const prev = [...(entry.previous_ids || [])];
-  if (!prev.includes(key)) prev.push(key);
-  entry.previous_ids = prev;
-  entry.claude_session_id = newId;
-  entry.session_id = newId;
-  delete data[key];
-  data[newId] = entry;
-  try {
-    writeAtomic(reg, JSON.stringify(data, null, 2));
-  } catch {}
+  if (!moved) return;
   try {
     const name = fs.readFileSync(path.join(DATA_DIR, "names", prevId), "utf8").trim();
     if (name) {

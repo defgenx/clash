@@ -290,7 +290,7 @@ Everything decision-shaped is a pure function with unit tests beside it:
 `schema.rs` (constraints, exports, the 28-key split), `layers.rs` (precedence,
 provenance, restriction, env parsing), `migrate.rs` (both migrations,
 idempotency, every clamp), `doc.rs` (comment and unknown-key preservation),
-`lock.rs` (exclusion, stale age-out, forcing), and `mod.rs` (both latent bugs,
+`fs/lock.rs` (exclusion, stale age-out, forcing), and `mod.rs` (both latent bugs,
 concurrent writers, reload diffing).
 
 GUI-side invariants are asserted over the frontend source in

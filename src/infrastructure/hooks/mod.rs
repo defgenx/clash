@@ -120,49 +120,76 @@ if [ "$event" = "SessionStart" ]; then
         mv "$ptmp" "$pdir/$encoded_cwd"
       fi
       # Update clash session registry: find the entry matching this cwd
-      # and replace its claude_session_id with the new session ID.
-      reg="{DATA_DIR}/sessions.json"
-      if [ -f "$reg" ]; then
-        # Use a temp file for atomic update
-        rtmp=$(mktemp "{DATA_DIR}/.tmp.XXXXXX")
-        if command -v python3 >/dev/null 2>&1; then
-          python3 -c "
-import json, os
-with open('$reg') as f: reg = json.load(f)
-cands = [(k, v) for k, v in reg.items()
-         if (v.get('cwd','') or '').rstrip('/') == '$cwd'.rstrip('/')
-         and k != '$sid' and (v.get('claude_session_id') or '') != '$sid']
-def last_seen(kv):
-    k, v = kv
-    best = -1.0
-    for i in (v.get('claude_session_id') or '', k):
-        try: best = max(best, os.path.getmtime('{DATA_DIR}/status/' + i)) if i else best
-        except OSError: pass
-    return (best, k)
-if cands:
-    # Several sessions can share a cwd, and only one of them was cleared.
-    # The cleared one is the one the user was interacting with, so its
-    # status file — written by this same hook on every event — is the most
-    # recently touched; the key breaks ties into a stable answer. Picking
-    # the first cwd match instead always re-keyed the same entry whatever
-    # was cleared, handing one session's conversation to another.
+      # and replace its claude_session_id with the new session ID. Values go
+      # in as arguments, never spliced into the program text.
+      if [ -f "{DATA_DIR}/sessions.json" ] && command -v python3 >/dev/null 2>&1; then
+        python3 - "{DATA_DIR}" "$sid" "$cwd" <<'PY' || true
+import json, os, sys, tempfile, time
+data, sid, cwd = sys.argv[1:4]
+reg_path = os.path.join(data, 'sessions.json')
+lock = reg_path + '.lock'
+
+# clash's registry lock (src/infrastructure/fs/lock.rs): O_EXCL, retry every
+# 20 ms, stale after 30 s, broken after 2 s, removed when done.
+deadline = time.time() + 2
+while True:
+    try:
+        os.close(os.open(lock, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o644))
+        break
+    except FileExistsError:
+        try:
+            if time.time() - os.path.getmtime(lock) > 30:
+                os.remove(lock)
+                continue
+        except OSError:
+            continue
+        if time.time() >= deadline:
+            try: os.remove(lock)
+            except OSError: pass
+            continue
+        time.sleep(0.02)
+try:
+    try:
+        with open(reg_path) as f: reg = json.load(f)
+    except (OSError, ValueError):
+        sys.exit(0)
+    cands = [(k, v) for k, v in reg.items()
+             if (v.get('cwd', '') or '').rstrip('/') == cwd.rstrip('/')
+             and k != sid and (v.get('claude_session_id') or '') != sid]
+    if not cands:
+        sys.exit(0)
+    def last_seen(kv):
+        k, v = kv
+        best = -1.0
+        for i in (v.get('claude_session_id') or '', k):
+            try: best = max(best, os.path.getmtime(os.path.join(data, 'status', i))) if i else best
+            except OSError: pass
+        return (best, k)
+    # Several sessions can share a cwd, and only one of them was cleared:
+    # the one whose status file this hook touched last. The key breaks ties.
     k, v = max(cands, key=last_seen)
-    v['claude_session_id'] = '$sid'
     new_entry = dict(v)
-    # Record the old key in the lineage so a stale id persisted elsewhere
-    # (e.g. a GUI workspace pane) resolves forward to this new session.
+    new_entry['claude_session_id'] = sid
+    new_entry['session_id'] = sid
+    # The old key joins the lineage, so an id persisted elsewhere (a GUI
+    # pane) resolves forward to this session.
     prev = list(new_entry.get('previous_ids') or [])
     if k not in prev:
         prev.append(k)
     new_entry['previous_ids'] = prev
     del reg[k]
-    reg['$sid'] = new_entry
-    new_entry['session_id'] = '$sid'
-with open('$rtmp', 'w') as f: json.dump(reg, f, indent=2)
-" && mv "$rtmp" "$reg" || rm -f "$rtmp"
-        else
-          rm -f "$rtmp"
-        fi
+    reg[sid] = new_entry
+    fd, tmp = tempfile.mkstemp(dir=data, prefix='.tmp.')
+    try:
+        with os.fdopen(fd, 'w') as f: json.dump(reg, f, indent=2)
+        os.replace(tmp, reg_path)
+    except Exception:
+        try: os.remove(tmp)
+        except OSError: pass
+finally:
+    try: os.remove(lock)
+    except OSError: pass
+PY
       fi
     fi
   fi
@@ -864,5 +891,79 @@ mod tests {
             ("tool-failed", "Bash")
         );
         assert!(events[0].at > 1_700_000_000);
+    }
+
+    fn clear_payload(sid: &str, cwd: &str) -> String {
+        serde_json::json!({
+            "hook_event_name": "SessionStart",
+            "session_id": sid,
+            "source": "clear",
+            "cwd": cwd,
+        })
+        .to_string()
+    }
+
+    fn read_registry(dir: &Path) -> serde_json::Value {
+        serde_json::from_str(&std::fs::read_to_string(dir.join("sessions.json")).unwrap()).unwrap()
+    }
+
+    /// A `/clear` re-keys the entry of its cwd; a quote in the path is data,
+    /// not program text.
+    #[test]
+    fn a_clear_rekeys_the_entry_of_its_cwd() {
+        let dir = TempDir::new().unwrap();
+        let cwd = "/w/it's here";
+        std::fs::write(
+            dir.path().join("sessions.json"),
+            serde_json::json!({
+                "old": {"session_id": "old", "claude_session_id": "old", "cwd": cwd},
+                "other": {"session_id": "other", "claude_session_id": "other", "cwd": "/w/x"},
+            })
+            .to_string(),
+        )
+        .unwrap();
+        run_hook(dir.path(), &clear_payload("new", cwd));
+        let reg = read_registry(dir.path());
+        assert!(reg.get("old").is_none(), "{reg}");
+        assert_eq!(reg["new"]["claude_session_id"], "new");
+        assert_eq!(reg["new"]["previous_ids"], serde_json::json!(["old"]));
+        assert_eq!(reg["other"]["claude_session_id"], "other");
+        assert!(!dir.path().join("sessions.json.lock").exists());
+    }
+
+    /// The re-key waits for clash's registry lock and reads the file only
+    /// once it holds it, so a write made meanwhile is kept.
+    #[test]
+    fn a_clear_waits_for_the_registry_lock() {
+        let dir = TempDir::new().unwrap();
+        let reg_path = dir.path().join("sessions.json");
+        std::fs::write(
+            &reg_path,
+            serde_json::json!({"old": {"session_id": "old", "claude_session_id": "old", "cwd": "/w/a"}})
+                .to_string(),
+        )
+        .unwrap();
+        let (lock, _) = crate::infrastructure::fs::lock::FileLock::acquire(&reg_path);
+        let holder = {
+            let reg_path = reg_path.clone();
+            std::thread::spawn(move || {
+                std::thread::sleep(std::time::Duration::from_millis(400));
+                std::fs::write(
+                    &reg_path,
+                    serde_json::json!({
+                        "old": {"session_id": "old", "claude_session_id": "old", "cwd": "/w/a"},
+                        "added": {"session_id": "added", "claude_session_id": "added", "cwd": "/w/b"},
+                    })
+                    .to_string(),
+                )
+                .unwrap();
+                drop(lock);
+            })
+        };
+        run_hook(dir.path(), &clear_payload("new", "/w/a"));
+        holder.join().unwrap();
+        let reg = read_registry(dir.path());
+        assert_eq!(reg["new"]["claude_session_id"], "new", "{reg}");
+        assert_eq!(reg["added"]["claude_session_id"], "added", "{reg}");
     }
 }

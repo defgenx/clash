@@ -1,19 +1,15 @@
-//! An advisory lock around the whole config read-modify-write.
+//! An advisory lock around a file's read-modify-write: `<file>.lock`,
+//! created `O_EXCL`, with a short backoff and a stale age-out so a crashed
+//! process cannot wedge the file forever. Released on `Drop`, panic included.
 //!
-//! Multiple clash instances run at once by design (one daemon socket per pid),
-//! so two of them can edit settings concurrently. `write_atomic` makes each
-//! write *whole* but not *serialized*: both instances read version N, both
-//! merge their own key, and the later write's base snapshot predates the
-//! earlier one — so a key is silently lost. Merging changed keys only narrows
-//! that window; it does not close it (plan Issue 5 / D5).
+//! `write_atomic` makes a write whole, not serialized: two writers that both
+//! read version N lose one's change. Best-effort by design — past the budget
+//! the lock is broken and the write goes ahead.
 //!
-//! This closes it: `config.toml.lock` created `O_EXCL`, with a short backoff
-//! and a stale age-out so a crashed process cannot wedge config editing
-//! forever. Released on `Drop`, including on panic.
-//!
-//! Deliberately *advisory* and best-effort: if the lock cannot be taken within
-//! the budget we age it out and proceed rather than refusing to save. A lost
-//! setting is bad; an unsaveable config is worse.
+//! The protocol (create `O_EXCL`, retry every 20 ms, a lock older than 30 s
+//! is stale, break it after 2 s, delete it when done) is also implemented by
+//! the status hooks that edit `sessions.json` (`hooks/mod.rs`,
+//! `hooks/omp-status.js`); keep them in step.
 
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
@@ -27,19 +23,19 @@ const BACKOFF: Duration = Duration::from_millis(20);
 /// merely slow machine is never mistaken for a crashed one.
 const STALE_AFTER: Duration = Duration::from_secs(30);
 
-/// Held for the duration of a config read-modify-write. Removes the lock file
-/// when dropped.
-pub struct ConfigLock {
+/// Held for the duration of a read-modify-write. Removes the lock file when
+/// dropped.
+pub struct FileLock {
     path: PathBuf,
 }
 
-impl ConfigLock {
-    /// Take the lock for `config_path`, waiting for a current holder.
+impl FileLock {
+    /// Take the lock for `file`, waiting for a current holder.
     ///
     /// Never fails: on timeout the lock is aged out and taken anyway, which is
     /// reported through the returned flag so the caller can log it.
-    pub fn acquire(config_path: &Path) -> (Self, bool) {
-        let path = lock_path(config_path);
+    pub fn acquire(file: &Path) -> (Self, bool) {
+        let path = lock_path(file);
         let deadline = SystemTime::now() + ACQUIRE_TIMEOUT;
         let mut forced = false;
 
@@ -66,18 +62,18 @@ impl ConfigLock {
     }
 }
 
-impl Drop for ConfigLock {
+impl Drop for FileLock {
     fn drop(&mut self) {
         let _ = std::fs::remove_file(&self.path);
     }
 }
 
-/// `<config>.lock`, beside the config file so both share a filesystem (and so
-/// the `O_EXCL` create is meaningful — it is not across NFS, hence "advisory").
-fn lock_path(config_path: &Path) -> PathBuf {
-    let mut name = config_path.file_name().unwrap_or_default().to_os_string();
+/// `<file>.lock`, beside the file so both share a filesystem (and so the
+/// `O_EXCL` create is meaningful — it is not across NFS, hence "advisory").
+fn lock_path(file: &Path) -> PathBuf {
+    let mut name = file.file_name().unwrap_or_default().to_os_string();
     name.push(".lock");
-    config_path.with_file_name(name)
+    file.with_file_name(name)
 }
 
 /// `O_EXCL` create: succeeds for exactly one caller.
@@ -125,7 +121,7 @@ mod tests {
         let config = dir.path().join("config.toml");
         let lock_file = dir.path().join("config.toml.lock");
         {
-            let (_lock, forced) = ConfigLock::acquire(&config);
+            let (_lock, forced) = FileLock::acquire(&config);
             assert!(!forced);
             assert!(lock_file.exists());
         }
@@ -137,7 +133,7 @@ mod tests {
         let dir = TempDir::new().unwrap();
         let config = dir.path().join("config.toml");
         for _ in 0..3 {
-            let (_lock, forced) = ConfigLock::acquire(&config);
+            let (_lock, forced) = FileLock::acquire(&config);
             assert!(!forced);
         }
     }
@@ -152,7 +148,7 @@ mod tests {
         let old = SystemTime::now() - STALE_AFTER - Duration::from_secs(60);
         filetime_set(&lock_file, old);
 
-        let (_lock, forced) = ConfigLock::acquire(&config);
+        let (_lock, forced) = FileLock::acquire(&config);
         // Aged out cleanly, so this is a normal acquire rather than a forced one.
         assert!(!forced);
         assert!(lock_file.exists());
@@ -164,12 +160,12 @@ mod tests {
         let config = dir.path().join("config.toml");
         let lock_file = lock_path(&config);
         // A fresh lock nobody will release: not stale, so acquire has to wait
-        // out ACQUIRE_TIMEOUT and then break it. This is the "unsaveable config
-        // is worse than a lost setting" path.
+        // out ACQUIRE_TIMEOUT and then break it: a file nobody can save is
+        // worse than one lost change.
         std::fs::write(&lock_file, "99999").unwrap();
 
         let started = std::time::Instant::now();
-        let (_lock, forced) = ConfigLock::acquire(&config);
+        let (_lock, forced) = FileLock::acquire(&config);
         assert!(forced, "a live lock must be forced, not silently skipped");
         assert!(
             started.elapsed() >= ACQUIRE_TIMEOUT,
@@ -196,7 +192,7 @@ mod tests {
                 let violations = Arc::clone(&violations);
                 std::thread::spawn(move || {
                     for _ in 0..25 {
-                        let (_lock, _) = ConfigLock::acquire(&config);
+                        let (_lock, _) = FileLock::acquire(&config);
                         if inside.fetch_add(1, Ordering::SeqCst) != 0 {
                             violations.fetch_add(1, Ordering::SeqCst);
                         }

@@ -143,10 +143,36 @@ fn load_for_mutation(op: &str) -> Option<HashMap<String, ClashSession>> {
     }
 }
 
+/// One load → edit → save, under `sessions.json.lock` (`fs::lock`), which
+/// the status hooks take as well: without it a hook's re-key and a clash
+/// write both read version N and the later one drops the other's change.
+/// `edit` returns whether there is anything to save.
+fn mutate(op: &str, edit: impl FnOnce(&mut HashMap<String, ClashSession>) -> bool) {
+    let _lock = lock_registry(op);
+    let Some(mut registry) = load_for_mutation(op) else {
+        return;
+    };
+    if edit(&mut registry) {
+        save_checked(&registry, op, false);
+    }
+}
+
+fn lock_registry(op: &str) -> crate::infrastructure::fs::lock::FileLock {
+    let (lock, forced) = crate::infrastructure::fs::lock::FileLock::acquire(&registry_path());
+    if forced {
+        tracing::warn!(
+            "session registry {}: broke a lock held by a dead or wedged process",
+            op
+        );
+    }
+    lock
+}
+
 /// Startup repair: put `sessions.json.bak` back when the live file is unusable
 /// and the backup is not. No-op in the normal case. Also logs the registry size,
 /// so "the session list came back empty" is answerable from clash.log alone.
 pub fn heal_registry_file() {
+    let _lock = lock_registry("heal");
     match read_registry() {
         Ok(registry) => {
             tracing::info!("session registry: {} entries", registry.len());
@@ -242,31 +268,30 @@ pub fn register(
     workflow_item: Option<&str>,
     round: &RoundModels,
 ) {
-    let Some(mut registry) = load_for_mutation("register") else {
-        return;
-    };
-    registry.insert(
-        session_id.to_string(),
-        ClashSession {
-            session_id: session_id.to_string(),
-            name: name.to_string(),
-            cwd: cwd.to_string(),
-            claude_session_id: session_id.to_string(),
-            created_at: chrono::Utc::now().to_rfc3339(),
-            source_branch: source_branch.map(|s| s.to_string()),
-            previous_ids: Vec::new(),
-            agent,
-            workflow: workflow_item.is_some(),
-            workflow_item: workflow_item.map(str::to_string),
-            lead_model: round.lead.clone(),
-            subagent_model: round.subagent.clone(),
-            keeper: None,
-            started_by: None,
-            team: None,
-            preset: None,
-        },
-    );
-    save_checked(&registry, "register", false);
+    mutate("register", |registry| {
+        registry.insert(
+            session_id.to_string(),
+            ClashSession {
+                session_id: session_id.to_string(),
+                name: name.to_string(),
+                cwd: cwd.to_string(),
+                claude_session_id: session_id.to_string(),
+                created_at: chrono::Utc::now().to_rfc3339(),
+                source_branch: source_branch.map(|s| s.to_string()),
+                previous_ids: Vec::new(),
+                agent,
+                workflow: workflow_item.is_some(),
+                workflow_item: workflow_item.map(str::to_string),
+                lead_model: round.lead.clone(),
+                subagent_model: round.subagent.clone(),
+                keeper: None,
+                started_by: None,
+                team: None,
+                preset: None,
+            },
+        );
+        true
+    });
 }
 
 /// Register a keeper's session (`docs/keepers.md`): an ordinary entry that
@@ -303,45 +328,43 @@ fn register_tagged(
     started_by: Option<&str>,
     team: Option<&str>,
 ) {
-    let Some(mut registry) = load_for_mutation("register") else {
-        return;
-    };
-    registry.insert(
-        session_id.to_string(),
-        ClashSession {
-            session_id: session_id.to_string(),
-            name: name.to_string(),
-            cwd: cwd.to_string(),
-            claude_session_id: session_id.to_string(),
-            created_at: chrono::Utc::now().to_rfc3339(),
-            source_branch: None,
-            previous_ids: Vec::new(),
-            agent,
-            workflow: false,
-            workflow_item: None,
-            lead_model: None,
-            subagent_model: None,
-            keeper: keeper.map(str::to_string),
-            started_by: started_by.map(str::to_string),
-            team: team.map(str::to_string),
-            preset: None,
-        },
-    );
-    save_checked(&registry, "register", false);
+    mutate("register", |registry| {
+        registry.insert(
+            session_id.to_string(),
+            ClashSession {
+                session_id: session_id.to_string(),
+                name: name.to_string(),
+                cwd: cwd.to_string(),
+                claude_session_id: session_id.to_string(),
+                created_at: chrono::Utc::now().to_rfc3339(),
+                source_branch: None,
+                previous_ids: Vec::new(),
+                agent,
+                workflow: false,
+                workflow_item: None,
+                lead_model: None,
+                subagent_model: None,
+                keeper: keeper.map(str::to_string),
+                started_by: started_by.map(str::to_string),
+                team: team.map(str::to_string),
+                preset: None,
+            },
+        );
+        true
+    });
 }
 
 /// Mark the entry `session_id` registered as the lead of team preset `team`.
 pub fn mark_team(session_id: &str, team: &str) {
-    let Some(mut registry) = load_for_mutation("mark team") else {
-        return;
-    };
-    let Some(key) = entry_for(&registry, session_id).map(|(k, _)| k.clone()) else {
-        return;
-    };
-    if let Some(entry) = registry.get_mut(&key) {
-        entry.team = Some(team.to_string());
-    }
-    save_checked(&registry, "mark team", false);
+    mutate("mark team", |registry| {
+        let Some(key) = entry_for(registry, session_id).map(|(k, _)| k.clone()) else {
+            return false;
+        };
+        if let Some(entry) = registry.get_mut(&key) {
+            entry.team = Some(team.to_string());
+        }
+        true
+    });
 }
 
 /// Maximum resume-fork hops to chase (defensive bound; real chains are short —
@@ -464,30 +487,29 @@ pub fn record_resumed_conversation(session_id: &str, resumed: &str) {
     if resumed.is_empty() {
         return;
     }
-    let Some(mut registry) = load_for_mutation("resume-record") else {
-        return;
-    };
-    let key = match find_entry(&registry, session_id) {
-        Some((k, _)) => k.clone(),
-        None => match registry
-            .values()
-            .find(|v| v.previous_ids.iter().any(|p| p == session_id))
-        {
-            Some(v) => v.session_id.clone(),
-            None => return,
-        },
-    };
-    let Some(entry) = registry.get_mut(&key) else {
-        return;
-    };
-    if entry.claude_session_id == resumed {
-        return;
-    }
-    let old = std::mem::replace(&mut entry.claude_session_id, resumed.to_string());
-    if !old.is_empty() && old != resumed && !entry.previous_ids.contains(&old) {
-        entry.previous_ids.push(old);
-    }
-    save_checked(&registry, "resume-record", false);
+    mutate("resume-record", |registry| {
+        let key = match find_entry(registry, session_id) {
+            Some((k, _)) => k.clone(),
+            None => match registry
+                .values()
+                .find(|v| v.previous_ids.iter().any(|p| p == session_id))
+            {
+                Some(v) => v.session_id.clone(),
+                None => return false,
+            },
+        };
+        let Some(entry) = registry.get_mut(&key) else {
+            return false;
+        };
+        if entry.claude_session_id == resumed {
+            return false;
+        }
+        let old = std::mem::replace(&mut entry.claude_session_id, resumed.to_string());
+        if !old.is_empty() && old != resumed && !entry.previous_ids.contains(&old) {
+            entry.previous_ids.push(old);
+        }
+        true
+    });
 }
 
 /// Startup pass: chase every registry entry's conversation forward through
@@ -495,13 +517,15 @@ pub fn record_resumed_conversation(session_id: &str, resumed: &str) {
 /// pane ids, and the first resume all agree on the *current* conversation.
 /// Cheap — a handful of transcript-head scans per stale entry.
 pub fn heal_registry_forks(latest: impl Fn(AgentKind, &str, &str) -> Option<String>) {
-    let Some(registry) = load_for_mutation("fork-heal") else {
-        return;
-    };
-    let healed = rekey_forked_entries(registry, latest);
-    if let Some(healed) = healed {
-        save_checked(&healed, "fork-heal", false);
-    }
+    mutate("fork-heal", |registry| {
+        match rekey_forked_entries(registry.clone(), latest) {
+            Some(healed) => {
+                *registry = healed;
+                true
+            }
+            None => false,
+        }
+    });
 }
 
 /// Pure: re-key every entry whose conversation moved on, using `latest` to
@@ -552,52 +576,50 @@ fn rekey_forked_entries(
 
 /// Remove a session from the registry.
 pub fn unregister(session_id: &str) {
-    let Some(mut registry) = load_for_mutation("unregister") else {
-        return;
-    };
-    // Match every id the entry answers to, lineage included. A caller holds
-    // whichever id it was given — a GUI pane, a workspace ownership list and
-    // a row whose PTY predates a `/clear` all hold ids that have since moved
-    // into `previous_ids`. Matching only the current ones left the entry in
-    // place, and the next refresh re-admitted the session under its current
-    // conversation id: a row the user had just deleted, back as a new one.
-    registry.retain(|k, v| !entry_answers_to(k, v, session_id));
-    save_checked(&registry, "unregister", false);
+    mutate("unregister", |registry| {
+        // Match every id the entry answers to, lineage included. A caller holds
+        // whichever id it was given — a GUI pane, a workspace ownership list and
+        // a row whose PTY predates a `/clear` all hold ids that have since moved
+        // into `previous_ids`. Matching only the current ones left the entry in
+        // place, and the next refresh re-admitted the session under its current
+        // conversation id: a row the user had just deleted, back as a new one.
+        registry.retain(|k, v| !entry_answers_to(k, v, session_id));
+        true
+    });
 }
 
 /// Rename a session in the registry.
 pub fn rename(session_id: &str, new_name: &str) {
-    let Some(mut registry) = load_for_mutation("rename") else {
-        return;
-    };
-    let Some(key) = entry_key_for(&registry, session_id) else {
-        tracing::warn!("rename: no registry entry answers to {}", session_id);
-        return;
-    };
-    if let Some(entry) = registry.get_mut(&key) {
-        entry.name = new_name.to_string();
-    }
-    save_checked(&registry, "rename", false);
+    mutate("rename", |registry| {
+        let Some(key) = entry_key_for(registry, session_id) else {
+            tracing::warn!("rename: no registry entry answers to {}", session_id);
+            return false;
+        };
+        if let Some(entry) = registry.get_mut(&key) {
+            entry.name = new_name.to_string();
+        }
+        true
+    });
 }
 
 /// Record the session preset `session_id` was started from.
 pub fn set_preset(session_id: &str, preset: &str) {
-    let Some(mut registry) = load_for_mutation("set_preset") else {
-        return;
-    };
-    let Some(key) = entry_key_for(&registry, session_id) else {
-        tracing::warn!("set_preset: no registry entry answers to {}", session_id);
-        return;
-    };
-    if let Some(entry) = registry.get_mut(&key) {
-        entry.preset = Some(preset.to_string());
-    }
-    save_checked(&registry, "set_preset", false);
+    mutate("set_preset", |registry| {
+        let Some(key) = entry_key_for(registry, session_id) else {
+            tracing::warn!("set_preset: no registry entry answers to {}", session_id);
+            return false;
+        };
+        if let Some(entry) = registry.get_mut(&key) {
+            entry.preset = Some(preset.to_string());
+        }
+        true
+    });
 }
 
 /// Remove all sessions from the registry. The one operation allowed to empty
 /// the file, so it bypasses the shrink guard.
 pub fn clear() {
+    let _lock = lock_registry("clear");
     save_checked(&HashMap::new(), "clear", true);
 }
 

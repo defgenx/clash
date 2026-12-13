@@ -488,12 +488,10 @@ pub fn pr_create_draft(
 /// runner closes stdin (see `spawn_quiet`), and a full review round pasted
 /// into argv can exceed platform limits.
 pub fn pr_comment(dir: &Path, number: u64, repo: Option<&str>, body: &str) -> Result<(), GhError> {
-    let tmp = std::env::temp_dir().join(format!(
-        "clash-pr-comment-{}-{}.md",
-        std::process::id(),
-        number
-    ));
-    std::fs::write(&tmp, body).map_err(|e| GhError::Command(e.to_string()))?;
+    // An unguessable owner-only file: a predictable name in the shared temp
+    // dir could be pre-created or linked by another user.
+    let tmp = crate::infrastructure::secure_post::private_temp("pr-comment", "md");
+    crate::infrastructure::secure_post::write_private(&tmp, body).map_err(GhError::Command)?;
     let n = number.to_string();
     let tmp_arg = tmp.to_string_lossy().into_owned();
     let mut args = vec!["pr", "comment", n.as_str(), "--body-file", tmp_arg.as_str()];

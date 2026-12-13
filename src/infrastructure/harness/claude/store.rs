@@ -734,9 +734,11 @@ fn read_tail(jsonl_path: &Path) -> Option<String> {
     let mut file = std::fs::File::open(jsonl_path).ok()?;
     let file_len = file.metadata().map(|m| m.len()).unwrap_or(0);
     let _ = file.seek(SeekFrom::Start(file_len.saturating_sub(16384)));
-    let mut tail = String::new();
-    file.read_to_string(&mut tail).ok()?;
-    Some(tail)
+    // Lossy: the cut may land inside a multibyte character, and a strict
+    // decode would then lose the whole tail.
+    let mut raw = Vec::new();
+    file.read_to_end(&mut raw).ok()?;
+    Some(String::from_utf8_lossy(&raw).into_owned())
 }
 
 fn status_from_tail(tail: &str) -> crate::domain::entities::SessionStatus {
@@ -916,6 +918,32 @@ fn parse_conversation(path: &Path) -> Vec<ConversationMessage> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The tail's 16 KB cut can land inside a multibyte character; the
+    /// status must still come from the lines after it.
+    #[test]
+    fn a_tail_cut_inside_a_character_still_reads() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("s.jsonl");
+        let last = "{\"type\":\"assistant\",\"message\":{\"stop_reason\":\"end_turn\"}}\n";
+        let head = "{\"type\":\"user\",\"message\":{\"content\":\"";
+        let build = |pad: &str| format!("{head}{}{pad}\"}}}}\n{last}", "é".repeat(12_000));
+        let mut text = build("");
+        let cut = text.len() - 16_384;
+        if (cut - head.len()).is_multiple_of(2) {
+            text = build("x");
+        }
+        let cut = text.len() - 16_384;
+        assert!(
+            !text.is_char_boundary(cut),
+            "the cut must split a character"
+        );
+        std::fs::write(&path, &text).unwrap();
+        assert_eq!(
+            detect_session_status(&path),
+            crate::domain::entities::SessionStatus::Waiting
+        );
+    }
 
     #[test]
     fn a_changed_path_dirties_only_what_the_list_reads() {

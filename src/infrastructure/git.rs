@@ -683,6 +683,10 @@ pub mod review {
         if branch.trim().is_empty() {
             return Err("No branch to review".to_string());
         }
+        // The name reaches `git fetch` and a refspec: no option, no `:`.
+        if !crate::infrastructure::git::valid_rev(branch) || branch.contains(':') {
+            return Err(format!("Not a branch name: {branch}"));
+        }
         if !repo.is_dir() {
             return Err(format!("Not a directory: {}", repo.display()));
         }
@@ -760,6 +764,18 @@ pub mod review {
     #[cfg(test)]
     mod tests {
         use super::*;
+
+        /// A branch that reads as an option or a refspec never reaches git.
+        #[tokio::test]
+        async fn an_option_like_branch_is_refused() {
+            let dir = tempfile::tempdir().unwrap();
+            for branch in ["--upload-pack=touch x", "a:refs/heads/main", "two words"] {
+                let err = checkout_for_review(dir.path(), branch, None)
+                    .await
+                    .unwrap_err();
+                assert!(err.starts_with("Not a branch name"), "{branch}: {err}");
+            }
+        }
 
         #[test]
         fn worktree_list_pairs_paths_with_branches() {

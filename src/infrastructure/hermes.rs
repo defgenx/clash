@@ -223,49 +223,22 @@ pub fn plugin_state(home: &Path) -> PluginState {
 
 /// Enable the clash plugin by running Hermes's own `hermes plugins enable`, so
 /// Hermes writes its config itself and reloads its gateway. Blocking (Hermes's
-/// startup can take seconds): callers run it off the UI thread. The child is
-/// always waited for, and killed after `timeout`.
+/// startup can take seconds): callers run it off the UI thread. Through
+/// `run_bounded`, so its output is drained while it runs and it is killed
+/// after `timeout`.
 pub fn enable_plugin(bin: &str, home: &Path, timeout: std::time::Duration) -> Result<(), String> {
-    use std::process::{Command, Stdio};
-    let mut child = Command::new(bin)
-        .args(["plugins", "enable", PLUGIN_NAME])
-        .env("HERMES_HOME", home)
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::piped())
-        .spawn()
-        .map_err(|e| format!("{bin} not started: {e}"))?;
-    let deadline = std::time::Instant::now() + timeout;
-    loop {
-        match child.try_wait() {
-            Ok(Some(status)) => {
-                let mut err = String::new();
-                if let Some(mut e) = child.stderr.take() {
-                    let _ = std::io::Read::read_to_string(&mut e, &mut err);
-                }
-                return if status.success() && plugin_state(home) == PluginState::On {
-                    Ok(())
-                } else {
-                    Err(format!(
-                        "`{bin} plugins enable {PLUGIN_NAME}` failed ({status}): {}",
-                        err.trim()
-                    ))
-                };
-            }
-            Ok(None) if std::time::Instant::now() < deadline => {
-                std::thread::sleep(std::time::Duration::from_millis(200));
-            }
-            Ok(None) => {
-                let _ = child.kill();
-                let _ = child.wait();
-                return Err(format!("`{bin} plugins enable {PLUGIN_NAME}` timed out"));
-            }
-            Err(e) => {
-                let _ = child.kill();
-                let _ = child.wait();
-                return Err(e.to_string());
-            }
-        }
+    let mut cmd = std::process::Command::new(bin);
+    cmd.args(["plugins", "enable", PLUGIN_NAME])
+        .env("HERMES_HOME", home);
+    let ran = crate::infrastructure::connections::run_bounded(cmd, timeout)
+        .map_err(|e| format!("`{bin} plugins enable {PLUGIN_NAME}`: {e}"))?;
+    if ran.success && plugin_state(home) == PluginState::On {
+        Ok(())
+    } else {
+        Err(format!(
+            "`{bin} plugins enable {PLUGIN_NAME}` failed: {}",
+            ran.stderr.trim()
+        ))
     }
 }
 
@@ -565,6 +538,24 @@ mod tests {
         let other = tempfile::TempDir::new().unwrap();
         assert!(enable_plugin(liar.to_str().unwrap(), other.path(), t).is_err());
         assert!(enable_plugin("/nonexistent/hermes", other.path(), t).is_err());
+    }
+
+    /// Hermes's startup can log far more than a pipe holds; it must not
+    /// stall the enable until its timeout.
+    #[cfg(unix)]
+    #[test]
+    fn a_chatty_enable_still_finishes() {
+        let dir = tempfile::TempDir::new().unwrap();
+        let fake = dir.path().join("hermes");
+        crate::infrastructure::test_script::executable(
+            &fake,
+            "#!/bin/sh\ni=0; while [ $i -lt 4000 ]; do echo 'a log line long enough to fill a pipe buffer quickly' >&2; i=$((i+1)); done\n\
+             printf 'plugins:\\n  enabled:\\n    - clash-status\\n' > \"$HERMES_HOME/config.yaml\"\n",
+        );
+        let started = std::time::Instant::now();
+        let t = std::time::Duration::from_secs(20);
+        assert_eq!(enable_plugin(fake.to_str().unwrap(), dir.path(), t), Ok(()));
+        assert!(started.elapsed() < std::time::Duration::from_secs(10));
     }
 
     /// A `/model` switch rewrites the row's model and its provider: both are read back.

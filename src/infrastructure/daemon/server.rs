@@ -296,6 +296,7 @@ async fn handle_client(
                         // scrambling the restored screen.
                         let replay = session.output_history();
                         let mut rx = session.subscribe();
+                        let exit_code = session.exit_code();
                         let w = writer.clone();
                         let sid = session_id.clone();
 
@@ -343,7 +344,13 @@ async fn handle_client(
                                             sid
                                         );
                                     }
+                                    // The session was reaped: its child exited.
                                     Err(broadcast::error::RecvError::Closed) => {
+                                        let event = Event::Exited {
+                                            session_id: sid.clone(),
+                                            exit_code: exit_code.get().copied().flatten(),
+                                        };
+                                        send_event(&w, &event).await;
                                         break;
                                     }
                                 }
@@ -554,6 +561,55 @@ mod spawn_slot_tests {
 mod tests {
     use super::*;
     use crate::infrastructure::daemon::client::DaemonClient;
+
+    /// An attached client hears that its session ended, with the exit code.
+    #[tokio::test]
+    async fn an_attached_client_is_told_its_session_exited() {
+        let dir = tempfile::tempdir().unwrap();
+        let socket = dir.path().join("daemon-exit.sock");
+        let server = Arc::new(DaemonServer::new(socket.clone()));
+        let stop = server.shutdown_handle();
+        let running = server.clone();
+        let task = tokio::spawn(async move { running.run().await });
+
+        let mut client = DaemonClient::new(socket);
+        client.connect().await.unwrap();
+        let mut events = client.take_stream_rx().unwrap();
+        client
+            .create_session(
+                "x1",
+                "/bin/sh",
+                &["-c".to_string(), "sleep 0.3; exit 3".to_string()],
+                None,
+                None,
+                30,
+                8,
+                HashMap::new(),
+                false,
+            )
+            .await
+            .unwrap();
+        client.attach("x1").await.unwrap();
+        // The reaper runs every 5 s; the event follows it.
+        let exited = tokio::time::timeout(std::time::Duration::from_secs(15), async {
+            loop {
+                match events.recv().await {
+                    Some(Event::Exited {
+                        session_id,
+                        exit_code,
+                    }) => break (session_id, exit_code),
+                    Some(_) => continue,
+                    None => panic!("stream closed"),
+                }
+            }
+        })
+        .await
+        .expect("no Exited event");
+        assert_eq!(exited, ("x1".to_string(), Some(3)));
+
+        stop.notify_one();
+        let _ = task.await;
+    }
 
     /// The screen request answers with the visible rows only; what scrolled
     /// off them comes back through the history request.

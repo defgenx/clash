@@ -5,8 +5,25 @@ use std::sync::atomic::{AtomicU64, Ordering};
 /// concurrent writes to *different* targets never collide on the same temp path.
 static TMP_SEQ: AtomicU64 = AtomicU64::new(0);
 
+/// The file a write to `path` lands in: a symlink's target, so a file kept
+/// elsewhere (a dotfiles repo) is updated and the link left in place. The
+/// rename replaces whatever it names, a link included.
+fn write_target(path: &Path) -> std::path::PathBuf {
+    match std::fs::symlink_metadata(path) {
+        Ok(meta) if meta.file_type().is_symlink() => std::fs::canonicalize(path)
+            .or_else(|_| {
+                // Dangling: write where it points, creating the file.
+                std::fs::read_link(path).map(|to| path.parent().unwrap_or(Path::new(".")).join(to))
+            })
+            .unwrap_or_else(|_| path.to_path_buf()),
+        _ => path.to_path_buf(),
+    }
+}
+
 /// Write data to a file atomically (temp file + rename).
 pub fn write_atomic(path: &Path, data: &[u8]) -> std::io::Result<()> {
+    let target = write_target(path);
+    let path = target.as_path();
     let parent = path.parent().unwrap_or(Path::new("."));
     std::fs::create_dir_all(parent)?;
     let seq = TMP_SEQ.fetch_add(1, Ordering::Relaxed);
@@ -21,6 +38,8 @@ pub fn write_atomic(path: &Path, data: &[u8]) -> std::io::Result<()> {
 /// readable by anyone else, not even between the write and the rename.
 pub fn write_atomic_private(path: &Path, data: &[u8]) -> std::io::Result<()> {
     use std::io::Write;
+    let target = write_target(path);
+    let path = target.as_path();
     let parent = path.parent().unwrap_or(Path::new("."));
     std::fs::create_dir_all(parent)?;
     let seq = TMP_SEQ.fetch_add(1, Ordering::Relaxed);
@@ -64,6 +83,33 @@ mod tests {
         let path = dir.path().join("test.json");
         write_atomic(&path, b"hello").unwrap();
         assert_eq!(std::fs::read_to_string(&path).unwrap(), "hello");
+    }
+
+    /// A symlinked file (dotfiles) stays a link; its target gets the write.
+    #[cfg(unix)]
+    #[test]
+    fn a_write_through_a_symlink_updates_its_target() {
+        let dir = TempDir::new().unwrap();
+        let real = dir.path().join("repo").join("config.toml");
+        std::fs::create_dir_all(real.parent().unwrap()).unwrap();
+        std::fs::write(&real, "old").unwrap();
+        let link = dir.path().join("config.toml");
+        std::os::unix::fs::symlink(&real, &link).unwrap();
+        write_atomic(&link, b"new").unwrap();
+        write_atomic_private(&link, b"newer").unwrap();
+        assert!(std::fs::symlink_metadata(&link)
+            .unwrap()
+            .file_type()
+            .is_symlink());
+        assert_eq!(std::fs::read_to_string(&real).unwrap(), "newer");
+
+        let dangling = dir.path().join("gone.json");
+        std::os::unix::fs::symlink("made.json", &dangling).unwrap();
+        write_atomic(&dangling, b"x").unwrap();
+        assert_eq!(
+            std::fs::read_to_string(dir.path().join("made.json")).unwrap(),
+            "x"
+        );
     }
 
     #[test]

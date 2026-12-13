@@ -116,7 +116,16 @@ conversation id, pushing the old key into the entry's `previous_ids`. Without
 it a `/clear` leaves clash pointing at the pre-clear conversation — see the
 resume-fork gotcha in `CLAUDE.md`.
 
-Two properties of that re-key are load-bearing.
+Three properties of that re-key are load-bearing.
+
+**One writer at a time.** clash and the hooks all edit `sessions.json`, and
+an atomic rename makes a write whole, not serialized: two writers that read
+the same version lose one's change. Every writer — clash's registry
+(`hooks/registry.rs`), this hook's re-key and the OMP extension's — holds
+`sessions.json.lock` while it reads, edits and writes (`fs/lock.rs`: created
+`O_EXCL`, retried every 20 ms, stale after 30 s, broken after 2 s). The
+hook's values reach its Python as arguments, never as program text: a
+quote in a path would otherwise be code.
 
 **Which entry.** The payload names the *new* conversation and nothing else, so
 the entry is found by `cwd` — and several sessions can share one. The hook
@@ -223,7 +232,7 @@ entry that answered to the previous id — exactly the shape the Claude
 hook's `/clear` branch produces (new key, `claude_session_id` = new id, old
 key appended to `previous_ids`) — and bumps the saved name's numeric suffix.
 Unlike the Claude hook it does not guess the entry by cwd: the previous file
-names it.
+names it. It takes the same registry lock.
 
 **No resume forks.** `omp --resume <file>` appends to that file, so
 `chase_resume_forks` / `heal_registry_forks` skip OMP entries (the registry

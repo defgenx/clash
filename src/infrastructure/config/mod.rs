@@ -38,7 +38,6 @@
 
 pub mod doc;
 pub mod layers;
-pub mod lock;
 pub mod migrate;
 pub mod schema;
 
@@ -1149,7 +1148,7 @@ impl ConfigHandle {
             return Err(ConfigWriteError::Blocked(error));
         }
 
-        let (_lock, forced) = lock::ConfigLock::acquire(&config_path);
+        let (_lock, forced) = crate::infrastructure::fs::lock::FileLock::acquire(&config_path);
         if forced {
             tracing::warn!(
                 "config lock was held by a dead or wedged process; broke it to save {}",
