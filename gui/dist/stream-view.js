@@ -53,8 +53,8 @@
     let sessionsSeen = [];
     const steps = new Map(); // session id → { stamp, text, at, reading }: their move's live step
 
-    const note = (tone, parts) => {
-      record = [...record, { tone, parts }].slice(-12);
+    const note = (parts) => {
+      record = [...record, { parts }].slice(-5);
     };
 
     function read(rows) {
@@ -236,13 +236,13 @@
       if (m.sel >= 0) m.cards[m.sel].card.classList.add("selected");
       if (more > 0 && m.more) box.append(button(`And ${more} more — see them all`, "sv-more", () => m.more(more)));
       for (const line of v.record) {
-        const d = el("div", `sv-done tone-${line.tone}`);
+        const d = el("div", "sv-done");
         d.append(words(line.parts));
         box.append(d);
       }
       if (v.later.length) {
         const d = el("div", "sv-later");
-        d.append(document.createTextNode("Put off: "));
+        d.append(document.createTextNode("Marked as read: "));
         v.later.forEach((l, i) => {
           if (i) d.append(document.createTextNode(", "));
           d.append(button(l.title, "sv-name", () => {
@@ -255,8 +255,8 @@
       }
     }
 
+    /// The "Marked as read" line lists it, so no record line.
     function putOff(row) {
-      note("later", [{ text: row.title, ref: null }, " — marked as read."]);
       host.putOff(row);
     }
 
@@ -270,18 +270,18 @@
       try {
         if (op.op === "key") {
           await host.invoke("conversation_key", { sessionId: c.sessionId, key: op.key, shown: op.shown });
-          note("done", ["You answered ", { text: c.title, ref: c.ref }, `: “${a.label}”.`]);
+          note(["You answered ", { text: c.title, ref: c.ref }, `: “${a.label}”.`]);
         } else if (op.op === "decide") {
           await host.decide(op);
-          note("done", ["You answered ", { text: c.title, ref: c.ref }, ` ${op.id}: “${a.label}”.`]);
+          note(["You answered ", { text: c.title, ref: c.ref }, ` ${op.id}: “${a.label}”.`]);
         } else if (op.op === "session") {
           await host.session(op.what, c.sessionId);
           const did = { start: "You resumed ", reload: "You reloaded ", stash: "You stashed " }[op.what];
-          note("done", [did, { text: c.title, ref: c.ref }, "."]);
+          note([did, { text: c.title, ref: c.ref }, "."]);
         } else if (op.op === "say") {
           const r = await host.invoke("conversation_send", { sessionId: c.sessionId, text: op.text, when: "auto" });
           const queued = r && (r.outcome === "queued" || r.outcome === "started");
-          note("done", ["You told ", { text: c.title, ref: c.ref }, `: “${op.text}”${queued ? " — it waits for its turn." : "."}`]);
+          note(["You told ", { text: c.title, ref: c.ref }, `: “${op.text}”${queued ? " — it waits for its turn." : "."}`]);
         }
       } catch (e) {
         host.flash(String(e).replace(/^[a-z-]+:\s*/, "") || "That did not go through.");

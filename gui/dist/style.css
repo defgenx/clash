@@ -1353,7 +1353,8 @@ body.pane-dragging, body.pane-dragging * { cursor: grabbing !important; user-sel
   overflow-y: auto;
   color: var(--fg-dim);
 }
-#empty-state .home { width: 100%; margin: auto 0; padding: 18px 0 0; display: flex; flex-direction: column; gap: 6px; }
+#empty-state .home { width: 100%; min-height: 100%; padding: 18px 0 0; display: flex; flex-direction: column; gap: 6px; }
+#home-stream { flex: 1; min-height: 0; }
 #home-stream .sv-talk { background: var(--bg); }
 .home-start { display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 10px 18px 20px; }
 #home-new { padding: 6px 16px; border-radius: 999px; }
@@ -3926,7 +3927,6 @@ button.sv-more { justify-self: start; margin: 0 2px; padding: 0; border: 0; back
 .sv-later { margin: 0; padding: 0 2px; font-size: 13px; line-height: 1.45; color: var(--fg-dim); }
 .sv-done { display: flex; gap: 8px; padding: 0 2px; font-size: 13px; color: var(--fg-dim); animation: sv-fade 0.3s; }
 .sv-done::before { content: "✓"; font-weight: 750; color: var(--green); }
-.sv-done.tone-later::before { content: "↷"; color: var(--fg-dim); }
 .sv-done b { color: var(--fg); font-weight: 650; }
 button.sv-name { display: inline; margin: 0; padding: 0; border: 0; border-radius: 0; background: none; font: inherit; font-weight: 650; color: var(--fg); text-decoration: underline; text-decoration-color: color-mix(in srgb, var(--accent) 60%, transparent); text-underline-offset: 3px; text-decoration-thickness: 1.5px; cursor: pointer; }
 button.sv-name:hover, button.sv-name:active { color: var(--accent); }
