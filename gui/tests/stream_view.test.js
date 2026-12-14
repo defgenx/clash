@@ -152,25 +152,25 @@ test("Mark as read hides a card until it changes, with nothing else done", async
   assert.deepEqual(calls.slice(before).filter(([c]) => c !== "flash"), [["syncInbox"]]);
 });
 
-test("the ball plays a shot when a card arrives or leaves, and none on the first paint", async () => {
+test("the ball pulses when a card arrives or leaves, and not on the first paint", async () => {
   const { sandbox, inboxEl } = desktop();
   const all = sandbox.inboxRows();
   sandbox.renderInbox(inboxEl);
   await settle();
   const ball = byClass(inboxEl, "sv-ball")[0];
-  const shots = () => ["shot-in", "shot-out"].filter((c) => ball.classList.contains(c));
+  const shots = () => ["hit"].filter((c) => ball.classList.contains(c));
   assert.deepEqual(shots(), []);
   sandbox.inboxRows = () => all.slice(0, 2);
   sandbox.paintStreams();
   await settle();
-  assert.deepEqual(shots(), ["shot-out"]);
-  // The class goes when the flight ends, so the next shot can start.
+  assert.deepEqual(shots(), ["hit"]);
+  // The class goes when the pulse ends, so the next one can start.
   ball.listeners.animationend.at(-1)();
   assert.deepEqual(shots(), []);
   sandbox.inboxRows = () => all;
   sandbox.paintStreams();
   await settle();
-  assert.deepEqual(shots(), ["shot-in"]);
+  assert.deepEqual(shots(), ["hit"]);
 });
 
 test("a decision answered on its card goes through the desktop's own command, then refreshes", async () => {

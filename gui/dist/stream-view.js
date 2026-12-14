@@ -167,23 +167,22 @@
       // at rest when neither.
       m.court.classList.toggle("free", !shown.length && v.them.length > 0);
       m.court.classList.toggle("rest", !shown.length && !v.them.length);
-      // A card arriving is their shot, one leaving is yours: the ball flies
-      // in from that side. Not on the first paint, which has no "before".
+      // A card arriving or leaving makes the ball pulse where it sits.
       const had = m.count;
       m.count = shown.length;
-      if (had !== undefined && had !== shown.length) play(m.ball, shown.length > had ? "in" : "out");
+      if (had !== undefined && had !== shown.length) hit(m.ball);
       paintThem(m, v.them, live, shown.length);
       paintBody(m, v, shown, more, all);
     }
 
-    /// Fly the ball in once: `in` from their side, `out` from yours.
-    function play(ball, shot) {
+    /// Pulse the ball once, on the net.
+    function hit(ball) {
       if (!ball) return;
-      ball.classList.remove("shot-in", "shot-out");
+      ball.classList.remove("hit");
       // Reading the box restarts an animation already running.
       void ball.offsetWidth;
-      ball.classList.add(`shot-${shot}`);
-      ball.addEventListener("animationend", () => ball.classList.remove(`shot-${shot}`), { once: true });
+      ball.classList.add("hit");
+      ball.addEventListener("animationend", () => ball.classList.remove("hit"), { once: true });
     }
 
     /// Their move: each session an agent is on, what it is doing right now,
