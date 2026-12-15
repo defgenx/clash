@@ -530,10 +530,11 @@ document.addEventListener("keydown", (e) => {
     toggleInbox();
     return;
   }
-  // Esc puts the Inbox page away, unless a field or a dialog has the key.
-  if (e.key === "Escape" && inboxPageEl() && !inInput && !document.querySelector(".dialog-backdrop") && !settingsOpen()) {
+  // Esc puts the Inbox or Insights page away, unless a field or a dialog has the key.
+  if (e.key === "Escape" && (inboxPageEl() || insightsPage) && !inInput && !document.querySelector(".dialog-backdrop") && !settingsOpen()) {
     e.preventDefault();
     closeInbox();
+    closeInsights();
     return;
   }
   if (e.metaKey && !e.shiftKey && e.key === "k") {
@@ -572,8 +573,9 @@ $("inbox-close").onclick = () => closeInbox();
 $("insights-btn").innerHTML = svgIcon("bulb", 13);
 $("insights-btn").onclick = (e) => {
   e.stopPropagation();
-  openInsightsTab();
+  toggleInsights();
 };
+$("insights-close").onclick = () => closeInsights();
 fitLogo(document.querySelector("#sidebar-header > .logo"));
 $("machines-btn").innerHTML = svgIcon("monitor", 13);
 $("machines-btn").onclick = (e) => {

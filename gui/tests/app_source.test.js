@@ -1483,7 +1483,6 @@ test("every view tab the save keeps comes back at boot", () => {
   const saved = extractFunction(APP, "workspacesJson");
   assert.match(saved, /TabOrder\.restorableView\(id\)/);
   const rebuild = extractFunction(APP, "restoreViewTab");
-  assert.ok(T.RESTORED_VIEWS.includes("view:insights"));
   for (const id of T.RESTORED_VIEWS) assert.ok(rebuild.includes(`"${id}"`), `${id} has no rebuild`);
   for (const p of T.RESTORED_VIEW_PREFIXES) {
     if (p === "view:workflow:") continue; // the fall-through branch

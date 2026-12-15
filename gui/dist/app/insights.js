@@ -44,8 +44,7 @@ function paintInsights() {
       ? "Insights — the last analysis failed: open it to see why and try again"
       : "Insights — what you keep doing, and what could do it for you";
   }
-  const entry = state.open.get("view:insights");
-  if (entry) renderInsights(entry.el);
+  if (insightsPage) renderInsights(insightsPage);
   syncInbox();
   publishRemoteInsights();
 }
@@ -53,6 +52,7 @@ function paintInsights() {
 /// Tell the backend the new suggestions, when they changed: the phone's
 /// Inbox shows the same cards (`/api/state` → `insights`, docs/remote.md).
 /// `remote` marks those a device may start: an item whose folder is known.
+let insightsPage = null;
 let insightsSent = null;
 async function publishRemoteInsights() {
   const news = state.insightsNew;
@@ -114,34 +114,53 @@ async function syncInsights(force = false) {
 /// The page is on screen with the latest run: that run's inbox row goes.
 function markInsightsSeen() {
   const list = state.insightsList;
-  const entry = state.open.get("view:insights");
-  if (!entry || !entry.el.isConnected || !list || !list.runId || list.runId === insightsSeenRun) return;
+  if (!insightsPage || !list || !list.runId || list.runId === insightsSeenRun) return;
   insightsSeenRun = list.runId;
   saveWorkspaces();
 }
 
-/// Open (or focus) the Insights page. Singleton tab, like the inbox.
-function openInsightsTab() {
-  openViewTab("view:insights", "✦ Insights", (el) => {
-    el.classList.add("insights-view");
+/// Open the Insights page: a page over the workspace, like the Inbox
+/// (docs/gui.md → Insights).
+function openInsights() {
+  closeInbox();
+  const el = $("insights-page-body");
+  $("insights-page").classList.remove("hidden");
+  $("insights-btn").classList.add("open");
+  if (!insightsPage) {
+    insightsPage = el;
+    // The shell built last time went with the page.
     el._insights = null;
     el._insightsSig = null;
-    renderInsights(el);
-    syncInsights(true).then(pollInsights);
-  });
+  }
+  renderInsights(el);
+  syncInsights(true).then(pollInsights);
 }
 
-/// While the page is open and on screen: every 5 s during a run, every 30 s
-/// otherwise. Ends once the tab is closed.
+/// Put the Insights page away; what it led to is underneath.
+function closeInsights() {
+  if (!insightsPage) return;
+  insightsPage = null;
+  clearTimeout(insightsTimer);
+  insightsTimer = null;
+  $("insights-page").classList.add("hidden");
+  $("insights-btn").classList.remove("open");
+  $("insights-page-body").innerHTML = "";
+}
+
+function toggleInsights() {
+  if (insightsPage) closeInsights();
+  else openInsights();
+}
+
+/// While the page is open: every 5 s during a run, every 30 s otherwise.
 function pollInsights() {
   clearTimeout(insightsTimer);
   insightsTimer = null;
-  if (!state.open.has("view:insights")) return;
+  if (!insightsPage) return;
   const running = !!(state.insightsStatus && state.insightsStatus.running);
   insightsTimer = setTimeout(async () => {
-    const entry = state.open.get("view:insights");
-    if (!entry) return;
-    if (entry.el.isConnected && !document.hidden) await syncInsights();
+    if (!insightsPage) return;
+    if (!document.hidden) await syncInsights();
     pollInsights();
   }, running ? 5000 : 30000);
 }

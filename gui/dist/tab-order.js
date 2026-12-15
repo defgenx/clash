@@ -43,7 +43,6 @@
     "view:wfprs",
     "view:skills",
     "view:keepers",
-    "view:insights",
     "view:teams",
     "view:machines",
   ];

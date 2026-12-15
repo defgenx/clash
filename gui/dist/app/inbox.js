@@ -14,6 +14,7 @@ function inboxPageEl() {
 
 /// Open the Inbox page (docs/gui.md → Attention inbox).
 async function openInbox() {
+  closeInsights();
   const el = $("inbox-page-body");
   $("inbox-page").classList.remove("hidden");
   $("inbox-btn").classList.add("open");
@@ -121,7 +122,7 @@ function openInboxRow(r) {
   if (r.kind === "session") {
     openSession(r.sessionId, r.title);
   } else if (r.kind === "insights") {
-    openInsightsTab();
+    openInsights();
   } else if (r.kind === "proposal") {
     reviewProposal(r.proposalId);
   } else if (r.kind === "keeper") {
@@ -429,7 +430,7 @@ function openStreamRef(ref) {
     openSession(ref.id, s ? displayName(s) : undefined);
   } else if (ref.kind === "keeper") openKeeperTab(ref.id, { filter: "needs" });
   else if (ref.kind === "proposal") reviewProposal(ref.id);
-  else if (ref.kind === "insights") openInsightsTab();
+  else if (ref.kind === "insights") openInsights();
   else if (ref.kind === "item") {
     const cut = ref.key.lastIndexOf("/");
     const item = wfItem(ref.key.slice(0, cut), ref.key.slice(cut + 1));

@@ -202,7 +202,7 @@ pane comes back there; the others come back on the strip behind the panes.
 Running sessions re-attach, stashed ones resume the moment you click them.
 Shell terminals end with the app. Among view tabs, these come back: workflow
 items, keepers, teams, conversations and subagents (while their session
-exists), the board, PRs, Skills, Insights and Machines. File previews
+exists), the board, PRs, Skills and Machines. File previews
 and diffs close (`TabOrder.RESTORED_VIEWS` in `gui/dist/tab-order.js`).
 
 The sidebar and details panel are drag-resizable. The WORKFLOWS / KEEPERS /
@@ -1327,7 +1327,10 @@ Presets, installing, guards and the integrations: [teams.md](teams.md).
 
 ## Insights
 
-**Insights** (the bulb beside the inbox, also on the rail) reads your recent
+**Insights** (the bulb beside the inbox, also on the rail) is a page over the
+workspace, like the Inbox: the bulb opens and closes it, as do its **✕** and
+`Esc`; it gives way to the Inbox and to any tab it opens, and is not a tab,
+so it is not restored at launch. It reads your recent
 Claude Code conversations, finds what you keep asking for, restating or
 running, and has an agent suggest what could do it for you. Off by default:
 the page explains what it reads and turns it on, like **Settings → Insights**

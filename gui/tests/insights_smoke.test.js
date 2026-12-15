@@ -18,7 +18,9 @@ const FUNCTIONS = [
   "paintInsights",
   "syncInsights",
   "markInsightsSeen",
-  "openInsightsTab",
+  "openInsights",
+  "closeInsights",
+  "toggleInsights",
   "pollInsights",
   "buildInsightsShell",
   "renderInsights",
@@ -158,6 +160,8 @@ function sandboxFor({ status = STATUS, list = LIST, keepersOn = true, dialog = n
     insightsLoading: null,
     insightsTimer: null,
     insightsSent: null,
+    insightsPage: null,
+    closeInbox: () => {},
     document: { createElement: (tag) => stubEl(tag), body: stubEl(), hidden: false },
     $: (id) => {
       if (!els[id]) {
@@ -186,14 +190,6 @@ function sandboxFor({ status = STATUS, list = LIST, keepersOn = true, dialog = n
     syncInbox: () => {},
     setTimeout: (fn, ms) => (seen.timers.push(ms), seen.timers.length),
     clearTimeout: () => {},
-    openViewTab: (key, name, build) => {
-      if (!sandbox.state.open.has(key)) {
-        const el = stubEl();
-        el.isConnected = true;
-        sandbox.state.open.set(key, { kind: "view", el, name });
-      }
-      build(sandbox.state.open.get(key).el);
-    },
     editKeeperFlow: async (view, opts) => (seen.keeperFlow = { view, opts }),
     wfRepoCandidates: () => new Map([["/src/clash/gui", "clash"]]),
     repoBaseName: (p) => String(p).split("/").filter(Boolean).pop() || "",
@@ -238,11 +234,11 @@ const texts = (root) => descendants(root).map((e) => e.textContent).filter(Boole
 const button = (root, label) => descendants(root).find((e) => e.tagName === "BUTTON" && e.textContent === label);
 const cardOf = (root, title) =>
   descendants(root).find((e) => (e.className || "").startsWith("ins-card ") && descendants(e).some((x) => x.textContent === title));
-const page = (sb) => sb.state.open.get("view:insights").el;
+const page = (sb) => sb.insightsPage;
 
 async function openPage(opts) {
   const ctx = sandboxFor(opts);
-  ctx.sb.openInsightsTab();
+  ctx.sb.openInsights();
   await ctx.sb.insightsLoading;
   await new Promise((r) => setImmediate(r));
   return ctx;
@@ -483,11 +479,21 @@ test("new suggestions stay news until the page has shown them", async () => {
   await sb.loadInsights(true);
   sb.paintInsights();
   assert.equal(sb.state.insightsNew.count, 5);
-  sb.openInsightsTab();
+  sb.openInsights();
   await sb.insightsLoading;
   await new Promise((r) => setImmediate(r));
   assert.equal(sb.insightsSeenRun, "r2");
   assert.equal(sb.state.insightsNew, null);
+});
+
+test("the page is put away by its button, and stops polling", async () => {
+  const { sb, els } = await openPage();
+  assert.equal(page(sb), els["insights-page-body"]);
+  sb.toggleInsights();
+  assert.equal(page(sb), null);
+  assert.equal(els["insights-page-body"].innerHTML, "");
+  sb.pollInsights();
+  assert.equal(sb.insightsTimer, null);
 });
 
 test("the new suggestions are pushed to the phone, startable only where no folder is asked for", async () => {

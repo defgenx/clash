@@ -213,7 +213,7 @@ test("the inbox is wired into every path that can change it", () => {
   // an older clash is not reopened, and a tab coming forward closes the page.
   assert.doesNotMatch(app, /key === "view:inbox"/);
   assert.doesNotMatch(app, /openViewTab\("view:inbox"/);
-  assert.match(app, /closeInbox\(\);\n\s+const w = ws\(\);/);
+  assert.match(app, /closeInbox\(\);\n\s+closeInsights\(\);\n\s+const w = ws\(\);/);
   // Unanswered PR comments are one of its bands, so the lazy poll has to
   // treat the open inbox as "on screen".
   assert.match(app, /!!inboxPageEl\(\);/);

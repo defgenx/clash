@@ -454,7 +454,7 @@ function syncSidebarRail() {
     state.insightsNew
       ? `Insights — ${state.insightsNew.count} new suggestion${state.insightsNew.count === 1 ? "" : "s"}`
       : "Insights",
-    () => openInsightsTab()
+    () => openInsights()
   );
   if (updateAvailable && !updateInstalled) {
     button("rail-view rail-update", svgIcon("download", 18), `clash v${updateAvailable} is available — install`, () =>
