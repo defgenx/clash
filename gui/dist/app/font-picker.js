@@ -530,11 +530,12 @@ document.addEventListener("keydown", (e) => {
     toggleInbox();
     return;
   }
-  // Esc puts the Inbox or Insights page away, unless a field or a dialog has the key.
-  if (e.key === "Escape" && (inboxPageEl() || insightsPage) && !inInput && !document.querySelector(".dialog-backdrop") && !settingsOpen()) {
+  // Esc puts a page over the workspace away, unless a field or a dialog has the key.
+  if (e.key === "Escape" && (inboxPageEl() || insightsPage || machinesPage) && !inInput && !document.querySelector(".dialog-backdrop") && !settingsOpen()) {
     e.preventDefault();
     closeInbox();
     closeInsights();
+    closeMachines();
     return;
   }
   if (e.metaKey && !e.shiftKey && e.key === "k") {
@@ -580,8 +581,9 @@ fitLogo(document.querySelector("#sidebar-header > .logo"));
 $("machines-btn").innerHTML = svgIcon("monitor", 13);
 $("machines-btn").onclick = (e) => {
   e.stopPropagation();
-  openMachinesTab();
+  toggleMachines();
 };
+$("machines-close").onclick = () => closeMachines();
 $("new-wf-btn").onclick = (e) => {
   e.stopPropagation();
   newWorkflowFlow();

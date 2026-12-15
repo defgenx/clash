@@ -9,14 +9,35 @@ const machinesPolls = new Map(); // instanceKey → poll record
 const machinesStates = new Map(); // peer url → { state, error }: its session and item lists
 let machinesPeers = []; // [{ name, url }] — no tokens
 let machinesTimer = null;
+let machinesPage = null;
 
-/// Open (or focus) the Machines view. Singleton tab, like the inbox.
-function openMachinesTab() {
-  openViewTab("view:machines", "⌬ Machines", (el) => {
-    el.classList.add("wf-board-wrap");
-    buildMachinesView(el);
-    pollMachines();
-  });
+/// Open the Machines page: a page over the workspace, like the Inbox
+/// (docs/gui.md → Machines).
+function openMachines() {
+  closeInbox();
+  closeInsights();
+  if (machinesPage) return;
+  machinesPage = $("machines-page-body");
+  $("machines-page").classList.remove("hidden");
+  $("machines-btn").classList.add("open");
+  buildMachinesView(machinesPage);
+  pollMachines();
+}
+
+/// Put the Machines page away; what it led to is underneath.
+function closeMachines() {
+  if (!machinesPage) return;
+  machinesPage = null;
+  clearInterval(machinesTimer);
+  machinesTimer = null;
+  $("machines-page").classList.add("hidden");
+  $("machines-btn").classList.remove("open");
+  $("machines-page-body").innerHTML = "";
+}
+
+function toggleMachines() {
+  if (machinesPage) closeMachines();
+  else openMachines();
 }
 
 /// The header (with the pairing field) is built once and the list repainted,
@@ -75,13 +96,9 @@ function buildMachinesView(el) {
   renderMachines(el);
 }
 
-/// One poll of every instance, then a repaint. Stops itself once the tab is closed.
+/// One poll of every instance, then a repaint, while the page is open.
 async function pollMachines() {
-  if (!state.open.has("view:machines")) {
-    clearInterval(machinesTimer);
-    machinesTimer = null;
-    return;
-  }
+  if (!machinesPage) return;
   if (!machinesTimer) machinesTimer = setInterval(pollMachines, REMOTE_POLL_MS);
   try {
     machinesPeers = await invoke("list_remote_peers");
@@ -107,8 +124,7 @@ async function pollMachines() {
       }
     })
   );
-  const entry = state.open.get("view:machines");
-  if (entry) renderMachines(entry.el);
+  if (machinesPage) renderMachines(machinesPage);
 }
 
 function renderMachines(el) {

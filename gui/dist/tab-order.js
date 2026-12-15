@@ -44,7 +44,6 @@
     "view:skills",
     "view:keepers",
     "view:teams",
-    "view:machines",
   ];
   const RESTORED_VIEW_PREFIXES = ["view:workflow:", "view:keeper:", "view:team:", "view:subs:"];
   /// The prefixes whose tab shows one session: it comes back only with it.

@@ -1034,8 +1034,8 @@ body.layout-dock .section-label:has(.icon-btn) { flex-wrap: wrap; column-gap: 2p
 /* ── Main area ───────────────────────────────────── */
 #main { position: relative; flex: 1; display: flex; flex-direction: column; min-width: 0; }
 /* The Inbox is a page of its own over the workspace, not a tab in it. */
-#inbox-page, #insights-page { position: absolute; inset: 0; z-index: 40; display: flex; flex-direction: column; min-height: 0; background: var(--bg); }
-#inbox-page.hidden, #insights-page.hidden { display: none; }
+#inbox-page, #insights-page, #machines-page { position: absolute; inset: 0; z-index: 40; display: flex; flex-direction: column; min-height: 0; background: var(--bg); }
+#inbox-page.hidden, #insights-page.hidden, #machines-page.hidden { display: none; }
 /* The page's body does not scroll: the stream or the list under its head
    does, so the stream's talk box stays at the bottom edge. */
 #inbox-page-body { display: flex; flex-direction: column; overflow: hidden; padding-bottom: 0; }
@@ -1044,7 +1044,7 @@ body.layout-dock .section-label:has(.icon-btn) { flex-wrap: wrap; column-gap: 2p
 .inbox-page-bar { flex: none; display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 8px 12px 0 16px; }
 .inbox-page-bar.end { justify-content: flex-end; }
 .inbox-page-title { font-size: 13px; font-weight: 700; color: var(--fg); }
-#inbox-btn.open, #insights-btn.open { color: var(--accent); }
+#inbox-btn.open, #insights-btn.open, #machines-btn.open { color: var(--accent); }
 
 #topbar {
   display: flex;

@@ -123,6 +123,7 @@ function markInsightsSeen() {
 /// (docs/gui.md → Insights).
 function openInsights() {
   closeInbox();
+  closeMachines();
   const el = $("insights-page-body");
   $("insights-page").classList.remove("hidden");
   $("insights-btn").classList.add("open");

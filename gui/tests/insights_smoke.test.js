@@ -162,6 +162,7 @@ function sandboxFor({ status = STATUS, list = LIST, keepersOn = true, dialog = n
     insightsSent: null,
     insightsPage: null,
     closeInbox: () => {},
+    closeMachines: () => {},
     document: { createElement: (tag) => stubEl(tag), body: stubEl(), hidden: false },
     $: (id) => {
       if (!els[id]) {

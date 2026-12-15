@@ -1100,10 +1100,6 @@ function restoreViewTab(key, saved) {
     openTeamTab(state.sessions.find((s) => s.id === key.slice("view:team:".length)));
     return;
   }
-  if (key === "view:machines") {
-    openMachinesTab();
-    return;
-  }
   if (key.startsWith("view:subs:")) {
     const s = state.sessions.find((x) => x.id === tabSession(key));
     if (s) openSubagentsTab(s);

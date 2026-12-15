@@ -202,7 +202,7 @@ pane comes back there; the others come back on the strip behind the panes.
 Running sessions re-attach, stashed ones resume the moment you click them.
 Shell terminals end with the app. Among view tabs, these come back: workflow
 items, keepers, teams, conversations and subagents (while their session
-exists), the board, PRs, Skills and Machines. File previews
+exists), the board, PRs and Skills. File previews
 and diffs close (`TabOrder.RESTORED_VIEWS` in `gui/dist/tab-order.js`).
 
 The sidebar and details panel are drag-resizable. The WORKFLOWS / KEEPERS /
@@ -1190,7 +1190,10 @@ under the cards, and in the List's **Snoozed** chip, to bring back sooner).
 
 ## Machines
 
-**Machines** (the monitor icon beside the inbox) lists the clash instances you
+**Machines** (the monitor icon beside the inbox) is a page over the
+workspace, like the Inbox and Insights: its icon opens and closes it, as do
+its **✕** and `Esc`; it gives way to the other two and to any tab it opens,
+and is not restored at launch. It lists the clash instances you
 can see: this one first, then every clash you paired with — each **connected**,
 **reconnecting** or **unreachable · last seen …**, with its version, uptime,
 running sessions and how many things wait on you there. To add one, start
