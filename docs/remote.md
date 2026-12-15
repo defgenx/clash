@@ -27,7 +27,7 @@ The phone page is the desktop GUI laid out for a phone, not a page of its own:
   (`backdrop.js`, [gui.md → Living backdrop](gui.md#living-backdrop)).
 - **Laid out as a phone app.** A tab bar at the bottom — **Inbox**,
   **Sessions**, **Workflows**, **New** — each with its badge (the inbox
-  count, red while something is blocked on you; prompting sessions; open
+  count without the cards marked as read or put off, red while something is blocked on you; prompting sessions; open
   decisions). The top bar names where you are, after clash's mark, and
   carries the machine as a pill (its connection dot and name); tapping
   either, or swiping in from the left edge, opens the **machines drawer**. A session or a workflow item opens on

@@ -727,7 +727,8 @@
     document.body.classList.toggle("r-nomachine", !machines.length);
 
     for (const b of document.querySelectorAll(".r-tab")) b.classList.toggle("on", b.dataset.tab === (view.kind === "pairing" ? "" : tab));
-    const all = rows();
+    // Cards marked as read or put off are not counted, as in the stream.
+    const all = splitSnoozed(rows(), laterNow(), Date.now()).active;
     // Hot while anything sits in the inbox's "Needs you now" section.
     const blocking = all.filter((r) => groupOf(r).id === "now").length;
     const ib = $("r-badge-inbox");
@@ -1078,6 +1079,7 @@
   let newFirstMessage = ""; // what the talk box hands the New tab
 
   const repaintStream = () => {
+    renderChrome();
     if (tab === "inbox" && inboxMode === "stream") renderInbox($("r-view"));
   };
   // The question cards of sessions whose question needs more than buttons.
