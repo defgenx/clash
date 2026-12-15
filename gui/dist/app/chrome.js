@@ -118,6 +118,11 @@ $("new-term-btn").onclick = (ev) => {
   const r = $("new-term-btn").getBoundingClientRect();
   showNewTabMenu(r.left, r.bottom + 4);
 };
+$("home-new").onclick = (ev) => {
+  ev.stopPropagation();
+  const r = $("home-new").getBoundingClientRect();
+  showNewTabMenu(r.left, r.top - 4);
+};
 
 // ── Icon button hover labels ────────────────────────────────────
 // Instant tooltip for .icon-btn and the GUI/TUI switch, replacing the native title tooltip
