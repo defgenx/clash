@@ -1177,7 +1177,8 @@ does is [remote.md → The stream](remote.md#the-stream). On the desktop a
 decision is answered in one click, a question needing more than one button
 gets the conversation's question card, and the headline counts from when you
 last left the window for two minutes or more (`inbox.seenAt`). *And N more*
-switches to the List. What you answered shows in both the Inbox and home.
+switches to the List. What you answered shows in both the Inbox and home. The talk
+box stays at the bottom edge of the page; the cards scroll above it.
 
 With a card picked: `↓`/`↑` or `j`/`k` pick a card, `Enter` does its main
 action (else opens it), `1`–`9` its nth answer, `r` its reply field, `z` puts
