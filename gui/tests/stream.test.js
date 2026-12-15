@@ -130,3 +130,24 @@ test("an item with open decisions gets its decision card whatever else it waits 
   assert.equal(c.note, "Also: agent session is gone.");
   assert.equal(streamView({ rows: [{ ...rows[0], band: BAND.decision }], workflows: [item], now: NOW }).cards[0].note, "");
 });
+
+test("an Insights suggestion is decided on its card", () => {
+  const item = { identity: "workflow:deps", kind: "workflow", kindLabel: "Workflow item", title: "Bump the deps", why: "You asked 7 times.", saves: "15 minutes a week", act: "Start planning", page: true };
+  const sug = (over = {}) => ({ key: "insights:workflow:deps", kind: "insights", identity: "workflow:deps", suggestion: { ...item, ...over }, title: "Bump the deps", reasons: ["review it"], band: BAND.suggestions, since: NOW });
+  const c = streamView({ rows: [sug()], now: NOW }).cards[0];
+  assert.equal(c.kind, "suggest");
+  assert.equal(c.text, "Workflow item suggested by Insights.");
+  assert.equal(c.quote, "You asked 7 times.");
+  assert.equal(c.note, "Saves 15 minutes a week.");
+  assert.deepEqual(c.acts.map((a) => a.label), ["Start planning", "Done already", "Dismiss", "Open"]);
+  assert.deepEqual(c.primary.op, { op: "insight", what: "act", identity: "workflow:deps" });
+  assert.deepEqual(c.acts[2].op, { op: "insight", what: "dismiss", identity: "workflow:deps" });
+  // A phone: no page to open, and no start unless the machine allows it.
+  const phone = streamView({ rows: [sug({ act: "", page: false })], now: NOW }).cards[0];
+  assert.deepEqual(phone.acts.map((a) => a.label), ["Done already", "Dismiss"]);
+  assert.equal(phone.primary, null);
+  assert.equal(phone.ref, null);
+  // Actions off: the card is only read.
+  const off = streamView({ rows: [sug({ page: false })], now: NOW, actions: false }).cards[0];
+  assert.deepEqual(off.acts, []);
+});

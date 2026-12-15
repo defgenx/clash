@@ -22,7 +22,9 @@ you can open like any other.
 3. **The Insights page** shows the suggestions. Each one has an action that
    opens the matching editor already filled in; nothing is saved until you
    save it there. Dismissed and done suggestions are remembered and never
-   come back.
+   come back. Until the page has shown an analysis, each of its suggestions
+   is also a card in the Inbox, on the desktop and the phone, with the same
+   actions ([gui.md → Insights](gui.md#insights)).
 
 A run starts from the page (**Analyze now**), from `clash insights run`, or
 on its own every `insights.every_days` days (0 = only when asked) while the

@@ -1100,8 +1100,8 @@ has waited:
 6. PRs with open review threads;
 7. sessions waiting for your next message (not a keeper or the Insights
    analyst: their outcome is the keeper's row and the Insights row);
-8. new [Insights](#insights) suggestions — one row per analysis, until the
-   Insights page has shown them — and keepers or teams a session proposed,
+8. new [Insights](#insights) suggestions — one row each, until you decide
+   on it or the Insights page has shown them — and keepers or teams a session proposed,
    one row each, until you create or decline them
    ([keepers.md → Proposed by a session](keepers.md#proposed-by-a-session)).
 
@@ -1161,7 +1161,8 @@ list).
 The inbox opens as the **stream** (*Stream | List* in its header, remembered
 as `gui-state.json` → `inbox.mode`): the same rows, as cards you answer where
 they stand — approve a tool call, reply to a finished turn, answer a workflow
-decision, resume or stash an errored session. It is laid out as a court:
+decision, resume or stash an errored session, act on an Insights suggestion
+(its card has the page's action, **Done already** and **Dismiss**). It is laid out as a court:
 your move on the left, the cards; their move on the right, one tile per
 working session with the step it is on; a dashed net between them. The
 ball on the net says whose move it is by its colour: the accent while a
@@ -1349,8 +1350,10 @@ create the item and start its planning agent in one click, so the plan comes
 back to you for review; a keeper opens in its editor filled in, and a skill
 or a CLAUDE.md line is shown before it is written. **Done already** and
 **Dismiss…** (with an optional reason the next analysis reads) retire a
-suggestion for good. A dot on the bulb and a row in the inbox mark an analysis
-whose suggestions you have not opened yet. Everything else — what is read,
+suggestion for good. A dot on the bulb marks an analysis whose suggestions
+you have not opened yet, and until then each one is a row in the inbox and
+a card in its stream, decided there with the same actions; the phone's
+Inbox shows the same cards ([remote.md → The stream](remote.md#the-stream)). Everything else — what is read,
 the digest, the files — is in [insights.md](insights.md).
 
 ## Resources and disk space

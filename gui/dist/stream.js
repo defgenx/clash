@@ -37,7 +37,7 @@
           ? { kind: "item", key: `${r.project}/${r.slug}` }
           : r.kind === "proposal"
             ? { kind: "proposal", id: r.proposalId }
-            : r.kind === "insights"
+            : r.kind === "insights" && r.suggestion.page
               ? { kind: "insights" }
               : null;
   const OPEN = { label: "Open", op: { op: "open" } };
@@ -119,6 +119,23 @@
           primary: rec ? { label: rec.label, op: rec.op } : OPEN,
         };
       }
+    }
+    if (r.kind === "insights") {
+      const g = r.suggestion;
+      const op = (what) => ({ op: "insight", what, identity: r.identity });
+      const go = can && g.act ? { label: g.act, op: op("act") } : null;
+      const acts = can ? [{ label: "Done already", op: op("done") }, { label: "Dismiss", op: op("dismiss") }] : [];
+      if (base.ref) acts.push(OPEN);
+      return {
+        ...base,
+        kind: "suggest",
+        tone: "quiet",
+        text: `${g.kindLabel} suggested by Insights.`,
+        quote: g.why,
+        note: g.saves ? `Saves ${g.saves}.` : "",
+        acts: go ? [go, ...acts] : acts,
+        primary: go || (base.ref ? OPEN : null),
+      };
     }
     const tone = r.kind === "keeper" ? "keeper" : r.band === B.ciFailing || r.band === B.prComments ? "pr" : r.band === B.suggestions ? "quiet" : "wf";
     return { ...base, kind: "open", tone, text: `${base.why || "needs you"}.`, acts: base.ref ? [OPEN] : [], primary: base.ref ? OPEN : null };

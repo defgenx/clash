@@ -248,6 +248,7 @@
       workspaces: r.body.workspaces || null,
       // Rows the desktop hides as read; null from a clash that does not say.
       read: Array.isArray(r.body.read) ? r.body.read.filter((k) => typeof k === "string") : null,
+      insights: remoteInsights(r.body.insights),
       allow: r.body.allow || { actions: false, control: false },
       hash: typeof r.body.hash === "string" && /^[0-9a-f]{1,32}$/.test(r.body.hash) ? r.body.hash : "",
       at: Date.now(),
@@ -509,7 +510,7 @@
 
   function rows() {
     if (!data || data.url !== selected) return [];
-    return attentionRows({ sessions: data.sessions, workflows: data.workflows, keepers: keeperInboxRows(keeperViews(), Date.now()) });
+    return attentionRows({ sessions: data.sessions, workflows: data.workflows, insights: data.insights, keepers: keeperInboxRows(keeperViews(), Date.now()) });
   }
 
   function renderDrawer() {
@@ -1010,7 +1011,7 @@
       label.append(el("span", "wf-seg-n", String(g.rows.length)));
       sh.body.append(label);
       for (const r of g.rows) {
-        const key = r.kind === "session" ? `s:${r.sessionId}` : r.kind === "keeper" ? "" : `i:${r.project}/${r.slug}`;
+        const key = r.kind === "session" ? `s:${r.sessionId}` : r.kind === "keeper" || r.kind === "insights" ? "" : `i:${r.project}/${r.slug}`;
         const row = el("div", `inbox-row band-${r.band}${key && key === selectedKey() ? " selected" : ""}`);
         const s = r.kind === "session" && data.sessions.find((x) => x.id === r.sessionId);
         const info =
@@ -1018,7 +1019,9 @@
             ? statusInfo(s || { status: r.status })
             : r.kind === "keeper"
               ? { cls: r.status === "failed" ? "errored" : "wf-changes", label: r.status === "failed" ? "KEEPER · FAILED" : "KEEPER · NEEDS YOU" }
-              : wfStatusInfo(r.status);
+              : r.kind === "insights"
+                ? { cls: "insights", label: "INSIGHTS" }
+                : wfStatusInfo(r.status);
         row.append(el("span", `${r.kind === "session" ? "status-ring" : "status-ring wf-ring"} ${info.cls}`));
         const main = el("span", "inbox-main");
         main.append(el("span", "inbox-title", r.title));
@@ -1031,7 +1034,9 @@
             ? open({ kind: "session", id: r.sessionId })
             : r.kind === "keeper"
               ? openKeeper(r.keeperId, "needs")
-              : open({ kind: "item", key: `${r.project}/${r.slug}` });
+              : r.kind === "insights"
+                ? setInboxMode("stream", host) // a suggestion is decided on its card
+                : open({ kind: "item", key: `${r.project}/${r.slug}` });
         sh.body.append(row);
       }
     }
@@ -1118,6 +1123,11 @@
       if (!r.ok) throw actionError(r.status);
     },
     open: (ref) => openRef(ref),
+    insight: async (what, identity) => {
+      const r = await call(current(), "/api/insights/act", { identity, what });
+      if (!r.ok) throw r.message || actionError(r.status);
+      return true;
+    },
     newSession: (text) => {
       newFirstMessage = text;
       $("r-view")._built = null;

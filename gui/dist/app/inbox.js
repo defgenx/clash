@@ -466,6 +466,7 @@ function deskStream() {
     refresh: () => Promise.all([refreshSessions(), refreshWorkflows()]),
     question: (sid, page) => questionCardFor(sid, page),
     step: (id) => liveStepOf(id),
+    insight: (what, identity) => streamInsight(what, identity),
   });
   return deskStreamView;
 }

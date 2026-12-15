@@ -99,6 +99,7 @@ function desktop() {
     openInbox: () => calls.push(["openInbox"]),
     inboxPageEl: () => inboxEl,
     showNewSessionModal: (o) => calls.push(["new", o.firstMessage]),
+    streamInsight: async (what, identity) => (calls.push(["insight", what, identity]), what !== "dismiss"),
     invoke: async (cmd, args) => {
       calls.push([cmd, args]);
       if (cmd === "conversation_screen") return { prompt: { question: "Run the migration?", choices: [{ key: "1", label: "Yes" }, { key: "2", label: "No" }] } };
@@ -183,6 +184,26 @@ test("a decision answered on its card goes through the desktop's own command, th
   const done = calls.find(([c]) => c === "answer_workflow_decision");
   assert.deepEqual(JSON.parse(JSON.stringify(done[1])), { project: "p", slug: "auth", id: "D1", answer: "a) In the gateway" });
   assert.ok(calls.some(([c]) => c === "refreshWorkflows"));
+});
+
+test("a suggestion is decided on its card through the host, and stays when it was not", async () => {
+  const { sandbox, calls, inboxEl } = desktop();
+  const item = { identity: "workflow:deps", kind: "workflow", kindLabel: "Workflow item", title: "Bump the deps", why: "You asked 7 times.", saves: "", act: "Start planning", page: true };
+  const rows = [{ key: "insights:workflow:deps", kind: "insights", identity: "workflow:deps", suggestion: item, title: "Bump the deps", reasons: ["review it"], band: sandbox.BAND.suggestions, since: Date.now() }];
+  sandbox.inboxRows = () => rows;
+  sandbox.renderInbox(inboxEl);
+  await settle();
+  const btn = (label) => byClass(inboxEl, "sv-btn").find((b) => textOf(b) === label);
+  // A dismissal cancelled in its dialog decides nothing: the card stays.
+  await btn("Dismiss").onclick({ currentTarget: btn("Dismiss") });
+  await settle();
+  assert.deepEqual(calls.filter(([c]) => c === "insight"), [["insight", "dismiss", "workflow:deps"]]);
+  assert.equal(byClass(inboxEl, "sv-card").length, 1);
+  await btn("Start planning").onclick({ currentTarget: btn("Start planning") });
+  await settle();
+  assert.deepEqual(calls.filter(([c]) => c === "insight")[1], ["insight", "act", "workflow:deps"]);
+  assert.equal(byClass(inboxEl, "sv-card").length, 0);
+  assert.match(byClass(inboxEl, "sv-done").map(textOf).join(""), /You acted on Bump the deps\./);
 });
 
 test("home shows a few cards and a talk box that starts a session with its text", async () => {

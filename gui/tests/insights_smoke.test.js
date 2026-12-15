@@ -41,6 +41,11 @@ const FUNCTIONS = [
   "insightsStartItem",
   "insightsInstallSkill",
   "insightsAddInstruction",
+  "publishRemoteInsights",
+  "insightByIdentity",
+  "insightsRemoteAct",
+  "streamInsight",
+  "insightsItemHome",
 ];
 const HELPERS = ["keeperEl", "keeperDialog", "keeperField", "keeperSegmented", "skillFrontmatter", "syncInsightsSettingsUi", "fillInsightsModels", "setInsightsSettings", "modelFieldPicker", "modelPickerEl", "openModelList"];
 
@@ -152,6 +157,7 @@ function sandboxFor({ status = STATUS, list = LIST, keepersOn = true, dialog = n
     insightsSeenRun: "",
     insightsLoading: null,
     insightsTimer: null,
+    insightsSent: null,
     document: { createElement: (tag) => stubEl(tag), body: stubEl(), hidden: false },
     $: (id) => {
       if (!els[id]) {
@@ -482,6 +488,50 @@ test("new suggestions stay news until the page has shown them", async () => {
   await new Promise((r) => setImmediate(r));
   assert.equal(sb.insightsSeenRun, "r2");
   assert.equal(sb.state.insightsNew, null);
+});
+
+test("the new suggestions are pushed to the phone, startable only where no folder is asked for", async () => {
+  const { sb, calls } = sandboxFor();
+  await sb.loadInsights(true);
+  sb.paintInsights();
+  await new Promise((r) => setImmediate(r));
+  const pushed = calls.filter(([c]) => c === "set_remote_insights");
+  assert.equal(pushed.length, 1);
+  const { news } = pushed[0][1];
+  assert.equal(news.runId, "r2");
+  assert.equal(news.items.length, 5);
+  assert.ok(news.items.every((it) => !("page" in it)));
+  const remote = Object.fromEntries(news.items.map((it) => [it.kind, it.remote]));
+  assert.deepEqual(remote, { keeper: false, workflow: true, skill: false, instruction: false, "clash-feature": true });
+  // Painting the same list again sends nothing.
+  sb.paintInsights();
+  await new Promise((r) => setImmediate(r));
+  assert.equal(calls.filter(([c]) => c === "set_remote_insights").length, 1);
+});
+
+test("a stream card decides a suggestion as the page's card does", async () => {
+  const { sb, calls, seen } = sandboxFor({ dialog: null });
+  await sb.loadInsights(true);
+  const id = (kind) => sb.state.insightsList.suggestions.find((x) => x.kind === kind).identity;
+  // A dismissal cancelled in its dialog decides nothing.
+  const skill = id("skill");
+  assert.equal(await sb.streamInsight("dismiss", skill), false);
+  assert.equal(await sb.streamInsight("done", skill), true);
+  assert.deepEqual({ ...calls.find(([c]) => c === "insights_outcome")[1] }, { identity: skill, outcome: "done", reason: null });
+  assert.equal(await sb.streamInsight("act", id("workflow")), true);
+  assert.deepEqual(seen.launches.map((l) => l.phase), ["plan"]);
+  await assert.rejects(() => sb.streamInsight("done", "skill:gone"));
+});
+
+test("a phone's start runs only where no folder has to be picked", async () => {
+  const { sb, calls, seen } = sandboxFor({ checkout: null });
+  await sb.loadInsights(true);
+  const of = (kind) => sb.state.insightsList.suggestions.find((x) => x.kind === kind);
+  await sb.insightsRemoteAct(of("clash-feature"));
+  assert.equal(calls.some(([c]) => c === "create_workflow_item"), false);
+  assert.match(seen.toasts[0], /its folder has to be picked/);
+  await sb.insightsRemoteAct(of("workflow"));
+  assert.ok(calls.some(([c]) => c === "create_workflow_item"));
 });
 
 test("Settings → Insights fills in, and a change reaches the page", async () => {

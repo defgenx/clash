@@ -301,10 +301,23 @@
   }
 
   /// The inbox's news: the latest run's suggestions, until its page is seen.
+  /// `items`: one per suggestion, in the page's order, as an inbox row and a
+  /// stream card read it (`act`: its action's label, "" when it has none).
   function insightsNews(list, seenRun, status) {
     if (!status || !status.enabled || !list || !list.runId || list.runId === seenRun) return null;
-    const count = (list.suggestions || []).length;
-    return count ? { runId: list.runId, count, finishedAt: list.finishedAt || 0 } : null;
+    const items = insightsView(list).groups.flatMap((g) =>
+      g.cards.map(({ card }) => ({
+        identity: card.identity,
+        kind: card.kind,
+        kindLabel: card.kindLabel,
+        title: card.title,
+        why: card.why,
+        saves: card.saves,
+        act: card.action.problem ? "" : card.action.label,
+        page: true,
+      }))
+    );
+    return items.length ? { runId: list.runId, count: items.length, finishedAt: list.finishedAt || 0, items } : null;
   }
 
   // ── workflow and clash-feature: the item started ─────────────

@@ -653,3 +653,27 @@ test("a page is stale once the clash that served it answers with another version
   assert.equal(m.pageStale("1.2.0", status({ version: "1.3.0", closed: true })), false);
   assert.equal(m.pageStale("1.2.0", null), false);
 });
+
+test("a machine's Insights suggestions are read as untrusted", () => {
+  const raw = {
+    runId: "20261204-0930",
+    finishedAt: 5,
+    items: [
+      { identity: "workflow:deps", kind: "workflow", kindLabel: "Workflow item", title: "Bump the deps", why: "w".repeat(900), saves: "15 min", act: "Start planning", remote: true },
+      { identity: "keeper:ci", kind: "keeper", kindLabel: "Keeper", title: "Watch CI", act: "Create keeper…", remote: false },
+      { identity: "../etc", title: "bad" },
+      null,
+    ],
+  };
+  const news = m.remoteInsights(raw);
+  assert.equal(news.count, 2);
+  assert.equal(news.finishedAt, 5);
+  assert.deepEqual(news.items.map((it) => [it.identity, it.act, it.page]), [
+    ["workflow:deps", "Start planning", false],
+    // Started only where the machine says a device may.
+    ["keeper:ci", "", false],
+  ]);
+  assert.equal(news.items[0].why.length, 600);
+  assert.equal(m.remoteInsights({ items: Array.from({ length: 30 }, (_, i) => ({ identity: `skill:s${i}` })) }).count, 12);
+  for (const bad of [null, "x", {}, { items: "x" }, { items: [] }]) assert.equal(m.remoteInsights(bad), null);
+});

@@ -44,6 +44,30 @@
     return { cols: clamp(view && view.cols, 500, 80), rows: clamp(view && view.rows, 300, 24) };
   }
 
+  /// A machine's new Insights suggestions (`/api/state` → `insights`), read
+  /// as untrusted and capped: what attention.js `attentionRows` takes as
+  /// `insights`, or null. A suggestion is started here only when the machine
+  /// says it can be (`remote`), and has no page to open.
+  function remoteInsights(raw) {
+    const str = (v, max) => (typeof v === "string" ? v.trim().slice(0, max) : "");
+    if (!raw || typeof raw !== "object" || !Array.isArray(raw.items)) return null;
+    const items = raw.items
+      .filter((it) => it && typeof it === "object" && /^[a-z-]{1,20}:[a-z0-9-]{1,60}$/.test(it.identity))
+      .slice(0, 12)
+      .map((it) => ({
+        identity: it.identity,
+        kind: str(it.kind, 20),
+        kindLabel: str(it.kindLabel, 40) || "Suggestion",
+        title: str(it.title, 200) || "Untitled suggestion",
+        why: str(it.why, 600),
+        saves: str(it.saves, 120),
+        act: it.remote === true ? str(it.act, 40) : "",
+        page: false,
+      }));
+    const finishedAt = Number.isFinite(raw.finishedAt) && raw.finishedAt > 0 ? raw.finishedAt : 0;
+    return items.length ? { runId: str(raw.runId, 40), count: items.length, finishedAt, items } : null;
+  }
+
   /// What a screen answer draws, read as untrusted (it comes from another
   /// clash): its bytes and cursor, or null when it is not a screen.
   function screenFrame(view) {
@@ -700,6 +724,7 @@
   }
 
   const api = {
+    remoteInsights,
     REMOTE_FACE_KEY,
     remoteFace,
     CONV_ROUTES,

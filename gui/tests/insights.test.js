@@ -181,7 +181,21 @@ test("cards are grouped by confidence, then ordered by kind and title", () => {
 test("the inbox hears about a run's suggestions until its page is seen", () => {
   const list = { runId: "20261204-0930", finishedAt: NOW, suggestions: [sug("workflow"), sug("skill")] };
   const on = { enabled: true };
-  assert.deepEqual(insightsNews(list, "", on), { runId: "20261204-0930", count: 2, finishedAt: NOW });
+  const news = insightsNews(list, "", on);
+  assert.deepEqual({ ...news, items: null }, { runId: "20261204-0930", count: 2, finishedAt: NOW, items: null });
+  // One item per suggestion, as a row and a card read it; no action without a usable draft.
+  assert.deepEqual(news.items[0], {
+    identity: "workflow:k-workflow",
+    kind: "workflow",
+    kindLabel: "Workflow item",
+    title: "A workflow",
+    why: "because",
+    saves: "about 15 minutes a week",
+    act: "",
+    page: true,
+  });
+  const ready = insightsNews({ ...list, suggestions: [sug("workflow", DRAFTS.workflow)] }, "", on);
+  assert.equal(ready.items[0].act, "Start planning");
   assert.equal(insightsNews(list, "20261204-0930", on), null, "seen");
   assert.equal(insightsNews({ ...list, suggestions: [] }, "", on), null, "nothing to say");
   assert.equal(insightsNews(list, "", { enabled: false }), null, "off");

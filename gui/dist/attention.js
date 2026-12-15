@@ -164,7 +164,7 @@
   /// lists; `unread`/`wfUnread` are the Sets of keys with unseen attention
   /// events, surfaced as a dot rather than as ordering (an event you already
   /// saw is not less urgent). `insights` is insights.js `insightsNews`: one
-  /// row while a run's suggestions are unseen. `teams` maps a lead's session
+  /// row per suggestion while a run's suggestions are unseen. `teams` maps a lead's session
   /// id to its team's `needsYou`; the lead stays one row carrying both.
   /// `keepers` is keepers.js `keeperInboxRows`: one row per keeper whose
   /// runs left results that need you (a review that failed, a session it
@@ -218,17 +218,19 @@
         unread: false,
       });
     }
-    if (insights && insights.count > 0) {
-      const n = insights.count;
+    // One row per new suggestion: nothing is created until you act on it.
+    for (const it of (insights && insights.items) || []) {
       rows.push({
-        key: `insights:${insights.runId}`,
+        key: `insights:${it.identity}`,
         kind: "insights",
-        title: `${n} new suggestion${n === 1 ? "" : "s"} from Insights`,
-        context: "what clash noticed you keep doing",
+        identity: it.identity,
+        suggestion: it,
+        title: it.title,
+        context: `${it.kindLabel} · suggested by Insights`,
         status: "insights",
         band: BAND.suggestions,
         bands: [BAND.suggestions],
-        reasons: ["review them — nothing is created until you click"],
+        reasons: ["review it — nothing is created until you click"],
         since: parseStamp(insights.finishedAt),
         unread: false,
       });

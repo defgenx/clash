@@ -81,6 +81,33 @@ fn note_inbox_read(key: &str, read: bool) -> bool {
     true
 }
 
+/// The new Insights suggestions as the frontend last pushed them (`{ runId,
+/// finishedAt, items }`): every device's Inbox shows them. The desktop owns
+/// them; a device decides on one through `/api/insights/act`.
+static INSIGHTS: Mutex<Option<serde_json::Value>> = Mutex::new(None);
+/// The largest pushed list kept, serialized.
+const MAX_INSIGHTS_BYTES: usize = 64 * 1024;
+
+/// The frontend's new suggestions, pushed whenever they change.
+#[tauri::command]
+pub(crate) fn set_remote_insights(news: Option<serde_json::Value>) {
+    let news = news.filter(|n| n.to_string().len() <= MAX_INSIGHTS_BYTES);
+    *INSIGHTS.lock().unwrap() = news;
+}
+
+/// May a device do `what` to suggestion `identity`: one of the pushed
+/// suggestions, and to start it, one the desktop marked `remote`.
+fn insight_allowed(news: Option<&serde_json::Value>, identity: &str, what: &str) -> bool {
+    let item = news
+        .and_then(|n| n["items"].as_array())
+        .and_then(|items| items.iter().find(|it| it["identity"] == identity));
+    match (item, what) {
+        (Some(_), "done" | "dismiss") => true,
+        (Some(it), "act") => it["remote"] == true,
+        _ => false,
+    }
+}
+
 struct Running {
     addr: SocketAddr,
     stop: tokio::sync::oneshot::Sender<()>,
@@ -689,6 +716,9 @@ struct Source {
     /// A device marked Inbox row `.0` read (`.1`) or brought it back: tell
     /// the desktop, which owns the list.
     inbox_read: std::sync::Arc<dyn Fn(String, bool) + Send + Sync>,
+    /// A device decided on Insights suggestion `.0` (`.1`: `act`, `done` or
+    /// `dismiss`): tell the desktop, which carries it out.
+    insight: std::sync::Arc<dyn Fn(String, String) + Send + Sync>,
     /// The screen once its `screen_hash` differs from `.0` (or at once for
     /// `None`), held up to `.1` seconds: `(lines, view, hash)`.
     watch: Act<(Option<String>, u64), Watched>,
@@ -783,6 +813,7 @@ fn gui_source(app: AppHandle) -> Source {
     let for_max = app.clone();
     let for_blocked = app.clone();
     let for_read = app.clone();
+    let for_insight = app.clone();
     let for_input = app.clone();
     let for_start = app.clone();
     let for_reload = app.clone();
@@ -1014,6 +1045,12 @@ fn gui_source(app: AppHandle) -> Source {
                 serde_json::json!({ "key": key, "read": read }),
             );
         }),
+        insight: std::sync::Arc::new(move |identity, what| {
+            let _ = for_insight.emit(
+                "remote-insight",
+                serde_json::json!({ "identity": identity, "what": what }),
+            );
+        }),
         // A connection of its own, so a device watching a screen never
         // queues behind the desktop's use of the control connection.
         watch: std::sync::Arc::new(move |id, (after, wait)| {
@@ -1139,6 +1176,7 @@ fn gui_source(app: AppHandle) -> Source {
                 "workflows": *state.last_workflows.lock().unwrap(),
                 "workspaces": WORKSPACES.lock().unwrap().clone(),
                 "read": INBOX_READ.lock().unwrap().clone(),
+                "insights": INSIGHTS.lock().unwrap().clone(),
                 // What this device may do, so the page offers only that.
                 "allow": {
                     "actions": remote.actions,
@@ -1423,6 +1461,10 @@ fn router(source: Source) -> Router {
         .route("/api/status", get(api_status).options(preflight))
         .route("/api/state", get(api_state).options(preflight))
         .route("/api/inbox/read", post(api_inbox_read).options(preflight))
+        .route(
+            "/api/insights/act",
+            post(api_insight_act).options(preflight),
+        )
         .route(
             "/api/sessions/{id}/screen",
             get(api_screen).options(preflight),
@@ -2778,6 +2820,45 @@ async fn api_inbox_read(
 }
 
 #[derive(serde::Deserialize)]
+struct InsightBody {
+    identity: String,
+    what: String,
+}
+
+/// Decide on an Insights suggestion from its card: mark it done, dismiss it,
+/// or start it where the desktop said a device may. The desktop carries it
+/// out, as a click on its own card would.
+async fn api_insight_act(
+    AxState(src): AxState<Source>,
+    headers: HeaderMap,
+    axum::Json(body): axum::Json<InsightBody>,
+) -> Response {
+    if let Some(r) = refuse(&src, &headers, Target::New) {
+        return r;
+    }
+    if !insight_allowed(
+        INSIGHTS.lock().unwrap().as_ref(),
+        &body.identity,
+        &body.what,
+    ) {
+        return cors(
+            (
+                StatusCode::BAD_REQUEST,
+                "not a suggestion a device can decide",
+            )
+                .into_response(),
+        );
+    }
+    tracing::info!(
+        "remote: a device chose {} on suggestion {}",
+        body.what,
+        body.identity
+    );
+    (src.insight)(body.identity, body.what);
+    cors(StatusCode::NO_CONTENT.into_response())
+}
+
+#[derive(serde::Deserialize)]
 struct DecideBody {
     answer: String,
 }
@@ -3890,6 +3971,11 @@ pub(crate) mod tests {
             inbox_read: Arc::new(|key, read| {
                 LOG.lock().unwrap().push(format!("read {key} {read}"));
             }),
+            insight: Arc::new(|identity, what| {
+                LOG.lock()
+                    .unwrap()
+                    .push(format!("insight {identity} {what}"));
+            }),
             known: Arc::new(|id| {
                 (id == "s1").then_some(clash::domain::entities::AgentKind::Claude)
             }),
@@ -4991,6 +5077,37 @@ pub(crate) mod tests {
             .unwrap()
             .contains(&"session:t-read".to_string()));
         assert_eq!(read(r#"{"key":" ","read":true}"#).await, 400);
+        // A suggestion: only one the desktop pushed, started only where it
+        // said a device may.
+        set_remote_insights(Some(serde_json::json!({ "items": [
+            { "identity": "workflow:t-go", "remote": true },
+            { "identity": "keeper:t-ask", "remote": false },
+        ] })));
+        let insight = |body: &'static str| {
+            let (on, token) = (on.clone(), token.clone());
+            async move { raw(&on, "POST", "/api/insights/act", &token, body).await.0 }
+        };
+        assert_eq!(
+            insight(r#"{"identity":"workflow:t-go","what":"act"}"#).await,
+            204
+        );
+        assert_eq!(
+            insight(r#"{"identity":"keeper:t-ask","what":"dismiss"}"#).await,
+            204
+        );
+        assert_eq!(
+            insight(r#"{"identity":"keeper:t-ask","what":"act"}"#).await,
+            400
+        );
+        assert_eq!(
+            insight(r#"{"identity":"keeper:nope","what":"done"}"#).await,
+            400
+        );
+        assert_eq!(
+            insight(r#"{"identity":"workflow:t-go","what":"delete"}"#).await,
+            400
+        );
+        set_remote_insights(None);
         // A decision: only on an item the GUI lists, never an empty answer.
         let decide = |path: &'static str, body: &'static str| {
             let (on, token) = (on.clone(), token.clone());
@@ -5148,6 +5265,7 @@ pub(crate) mod tests {
             "async fn api_followup(",
             "async fn api_stash(",
             "async fn api_inbox_read(",
+            "async fn api_insight_act(",
             "async fn api_decide(",
             "async fn api_workflow_action(",
             "async fn api_team_start(",

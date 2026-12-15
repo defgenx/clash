@@ -47,6 +47,62 @@ function paintInsights() {
   const entry = state.open.get("view:insights");
   if (entry) renderInsights(entry.el);
   syncInbox();
+  publishRemoteInsights();
+}
+
+/// Tell the backend the new suggestions, when they changed: the phone's
+/// Inbox shows the same cards (`/api/state` → `insights`, docs/remote.md).
+/// `remote` marks those a device may start: an item whose folder is known.
+let insightsSent = null;
+async function publishRemoteInsights() {
+  const news = state.insightsNew;
+  const sig = JSON.stringify(news);
+  if (sig === insightsSent) return;
+  insightsSent = sig;
+  const items = [];
+  for (const it of (news && news.items) || []) {
+    const s = insightByIdentity(it.identity);
+    const { page: _page, ...rest } = it;
+    items.push({ ...rest, remote: !!(it.act && s && (await insightsItemHome(s))) });
+  }
+  // A newer list was painted while the folders were looked up: it is sent instead.
+  if (sig !== insightsSent) return;
+  invoke("set_remote_insights", { news: news ? { runId: news.runId, finishedAt: news.finishedAt, items } : null }).catch(
+    () => (insightsSent = null)
+  );
+}
+
+function insightByIdentity(identity) {
+  return ((state.insightsList && state.insightsList.suggestions) || []).find((x) => x.identity === identity) || null;
+}
+
+// A paired device decided on a suggestion: done here, as its card would.
+listen("remote-insight", (ev) => {
+  const { identity, what } = (ev && ev.payload) || {};
+  const s = insightByIdentity(identity);
+  if (!s) return;
+  if (what === "done") insightsOutcome(s, "done");
+  else if (what === "dismiss") insightsOutcome(s, "dismissed");
+  else if (what === "act") insightsRemoteAct(s);
+});
+
+/// A device's *Start planning* / *Build it*: only where no folder is asked for.
+async function insightsRemoteAct(s) {
+  const repo = await insightsItemHome(s);
+  if (!repo) return flashToast(`A phone asked to start “${s.title}”, but its folder has to be picked: start it from Insights`);
+  const d = s.kind === "workflow" ? workflowItemDraft(s) : featureItemDraft(s);
+  await insightsStartItem(s, { ...repo, title: d.title, description: d.description, home: ws() });
+}
+
+/// A stream card's action on a suggestion (stream-view.js `insight`);
+/// answers whether the suggestion was decided.
+async function streamInsight(what, identity) {
+  const s = insightByIdentity(identity);
+  if (!s) throw "That suggestion is gone.";
+  if (what === "done") return insightsOutcome(s, "done");
+  if (what === "dismiss") await insightsDismiss(s);
+  else await insightsAct(s);
+  return !insightByIdentity(identity);
 }
 
 async function syncInsights(force = false) {
@@ -526,31 +582,44 @@ async function insightsCreateKeeper(s) {
 async function insightsStartWorkflow(s) {
   const home = ws();
   const d = workflowItemDraft(s);
-  let repo = null;
-  if (d.repoPath) {
-    repo = { project: wfRepoCandidates().get(d.repoPath) || repoBaseName(d.repoPath), repoPath: d.repoPath };
-  } else {
-    const wsDir = await invoke("get_workflow_workspace").catch(() => "");
-    repo = wsDir ? { project: repoBaseName(wsDir), repoPath: "" } : await pickWorkflowHome();
-  }
+  const repo = (await insightsItemHome(s)) || (await pickWorkflowHome());
   if (!repo) return;
   await insightsStartItem(s, { ...repo, title: d.title, description: d.description, home });
+}
+
+/// Where a suggestion's item is created without asking (`{ project,
+/// repoPath }`): a workflow's drafted folder, else the workflow workspace;
+/// an idea for clash's checkout, found by its origin. Null when a folder has
+/// to be picked, and for the other kinds.
+async function insightsItemHome(s) {
+  const known = wfRepoCandidates();
+  const at = (dir) => ({ project: known.get(dir) || repoBaseName(dir), repoPath: dir });
+  if (s.kind === "workflow") {
+    const d = workflowItemDraft(s);
+    if (d.repoPath) return at(d.repoPath);
+    const wsDir = await invoke("get_workflow_workspace").catch(() => "");
+    return wsDir ? { project: repoBaseName(wsDir), repoPath: "" } : null;
+  }
+  if (s.kind === "clash-feature") {
+    const found = await invoke("insights_clash_checkout", { candidates: [...known.keys()] }).catch(() => null);
+    return found ? at(found) : null;
+  }
+  return null;
 }
 
 /// *Build it*: the item in clash's own checkout, and its planning agent.
 async function insightsBuildFeature(s) {
   const home = ws();
-  const repo = await insightsClashCheckout();
+  const repo = await insightsClashCheckout(s);
   if (!repo) return;
   await insightsStartItem(s, { ...repo, ...featureItemDraft(s), home });
 }
 
 /// clash's checkout on this machine (`{ project, repoPath }`), found by its
 /// origin; asked for only when none is found. Null when cancelled.
-async function insightsClashCheckout() {
-  const known = wfRepoCandidates();
-  const found = await invoke("insights_clash_checkout", { candidates: [...known.keys()] }).catch(() => null);
-  if (found) return { project: known.get(found) || repoBaseName(found), repoPath: found };
+async function insightsClashCheckout(s) {
+  const found = await insightsItemHome(s);
+  if (found) return found;
   const repo = (state.insightsStatus && state.insightsStatus.featureRepo) || "clash";
   const ok = await uiConfirm(
     `No checkout of ${repo} was found among your sessions, workflow items and workspace. Pick the folder where clash's source is checked out — the item is built there.`,

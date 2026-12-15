@@ -20,7 +20,9 @@
   /// cannot answer, or null; `option(label, cls, run)` — a decision's answer
   /// button (default: one click); `buzz(ms)`; `step(sessionId)` — the step a
   /// working session is on, in words, when the host already reads it (else
-  /// the view reads it through `invoke`).
+  /// the view reads it through `invoke`); `insight(what, identity)` — act on
+  /// (`act`), dismiss or mark done an Insights suggestion, answering whether
+  /// it was decided.
 
   const SWIPE_PX = 90;
   const STEP_EVERY_MS = 5000; // how often a working session's step is read again
@@ -282,6 +284,10 @@
           const r = await host.invoke("conversation_send", { sessionId: c.sessionId, text: op.text, when: "auto" });
           const queued = r && (r.outcome === "queued" || r.outcome === "started");
           note(["You told ", { text: c.title, ref: c.ref }, `: “${op.text}”${queued ? " — it waits for its turn." : "."}`]);
+        } else if (op.op === "insight") {
+          if (!host.insight || !(await host.insight(op.what, op.identity))) return false;
+          const did = { act: "You acted on ", done: "You marked done ", dismiss: "You dismissed " }[op.what];
+          note([did, { text: c.title, ref: c.ref }, "."]);
         }
       } catch (e) {
         host.flash(String(e).replace(/^[a-z-]+:\s*/, "") || "That did not go through.");
@@ -298,7 +304,7 @@
       const card = el("article", `sv-card tone-${c.tone}`);
       if (window.heatOf) card.style.setProperty("--heat", window.heatOf(c.since));
       const who = el("div", "sv-who");
-      const opens = c.ref || row;
+      const opens = c.ref || (row && c.kind !== "suggest");
       who.append(el("span", "sv-dot"), opens ? button(c.title, "sv-title", () => host.open(c.ref, row)) : el("b", "sv-title", c.title), el("span", "sv-ago", ago(c.since)));
       card.append(who, el("div", "sv-msg", c.text));
       if (c.about) card.append(el("pre", "sv-cmd", c.about));

@@ -371,22 +371,25 @@ test("keyboard selection walks the drawn order and stops at both ends", () => {
   assert.equal(inboxMove([], "a", 1), null);
 });
 
-test("new Insights suggestions are one row, after everything that blocks you", () => {
-  const insights = { runId: "20261204-0930", count: 3, finishedAt: 5 };
+test("each new Insights suggestion is a row, after everything that blocks you", () => {
+  const item = (key, title) => ({ identity: `workflow:${key}`, kind: "workflow", kindLabel: "Workflow item", title, why: "because", saves: "", act: "Start planning", page: true });
+  const insights = { runId: "20261204-0930", count: 2, finishedAt: 5, items: [item("a", "Bump the deps"), item("b", "Tidy the logs")] };
   const rows = attentionRows({ sessions: [sess({ status: "Waiting" })], insights });
-  assert.deepEqual(rows.map((r) => r.kind), ["session", "insights"], "a finished turn still comes first");
+  assert.deepEqual(rows.map((r) => r.kind), ["session", "insights", "insights"], "a finished turn still comes first");
   const row = rows[1];
-  assert.equal(row.key, "insights:20261204-0930");
-  assert.equal(row.title, "3 new suggestions from Insights");
+  assert.equal(row.key, "insights:workflow:a");
+  assert.equal(row.identity, "workflow:a");
+  assert.equal(row.title, "Bump the deps");
+  assert.equal(row.context, "Workflow item · suggested by Insights");
+  assert.equal(row.suggestion, insights.items[0]);
   assert.equal(row.since, 5);
   assert.deepEqual(rowActions(row), [], "its only action is opening it");
   assert.equal(attentionSummary(rows).blocking, 0);
   const v = inboxView(rows, { now: 0 });
   assert.deepEqual(v.groups.map((g) => g.id), ["turns", "suggestions"]);
-  assert.equal(v.counts.suggestions, 1);
-  assert.equal(attentionRows({ insights: { runId: "r", count: 1, finishedAt: 0 } })[0].title, "1 new suggestion from Insights");
+  assert.equal(v.counts.suggestions, 2);
   assert.deepEqual(attentionRows({ insights: null }), []);
-  assert.deepEqual(attentionRows({ insights: { runId: "r", count: 0 } }), []);
+  assert.deepEqual(attentionRows({ insights: { runId: "r", count: 0, items: [] } }), []);
 });
 
 test("a proposed keeper or team is a suggestion row that opens its review", () => {

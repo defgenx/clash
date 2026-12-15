@@ -4251,6 +4251,7 @@ fn main() {
             tunnel::retry_remote_tunnel,
             remote::set_remote_appearance,
             remote::set_remote_inbox_read,
+            remote::set_remote_insights,
             remote::set_remote_settings,
             remote::open_remote_pairing,
             remote::close_remote_pairing,

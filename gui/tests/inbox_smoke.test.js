@@ -166,16 +166,17 @@ test("the inbox renders every row kind without throwing", () => {
   assert.match(sandbox.__button.title, /5 waiting on you, 3 blocked/);
 });
 
-test("new Insights suggestions render as one row that opens the page", () => {
+test("a new Insights suggestion renders as a row that opens the page", () => {
   const state = baseState();
-  state.insightsNew = { runId: "r2", count: 5, finishedAt: Date.UTC(2026, 8, 1, 9) };
+  const items = [{ identity: "workflow:deps", kind: "workflow", kindLabel: "Workflow item", title: "Bump the deps", why: "", saves: "", act: "Start planning", page: true }];
+  state.insightsNew = { runId: "r2", count: 1, finishedAt: Date.UTC(2026, 8, 1, 9), items };
   const sandbox = sandboxFor(state);
   const el = stubEl();
   sandbox.renderInbox(el);
   const body = el._inbox.body;
   assert.ok(body.children.some((c) => c.className === "inbox-group" && /Suggestions/.test(c.innerHTML)));
   const row = body.children.find((c) => String(c.className).startsWith("inbox-row"));
-  assert.match(row.innerHTML, /5 new suggestions from Insights/);
+  assert.match(row.innerHTML, /Bump the deps/);
   assert.match(row.innerHTML, /status-label insights/);
   assert.deepEqual(row.children.map((b) => b.textContent), ["Snooze ▾"]);
   row.onclick();
