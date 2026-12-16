@@ -277,6 +277,13 @@ function buildBrowserPaneEl(entry) {
   chrome.appendChild(urlInput);
   entry.urlInput = urlInput;
 
+  // Shown while an agent acts on the tab (app/browser-agent.js).
+  const agentEl = document.createElement("span");
+  agentEl.className = "b-agent";
+  agentEl.hidden = true;
+  chrome.appendChild(agentEl);
+  entry.agentEl = agentEl;
+
   const pickBtn = btn("target", "Design mode — pick an element and send it to a session", () => browserPickElement(entry, pickBtn));
   btn("copy", "Copy URL", () => copyText(entry.url, "URL"));
   btn("external-link", "Open in system browser", () =>
@@ -294,7 +301,7 @@ function buildBrowserPaneEl(entry) {
 
 /// Build the `state.open` entry for a browser tab (no webview yet —
 /// `syncBrowserWebviews` materializes it on first visibility).
-function makeBrowserEntry(id, url, name, renamed) {
+function makeBrowserEntry(id, url, name, renamed, openedBy) {
   const entry = {
     kind: "browser",
     id,
@@ -302,6 +309,7 @@ function makeBrowserEntry(id, url, name, renamed) {
     url,
     name: name || (url === "about:blank" ? "New tab" : hostnameOf(url)),
     renamed: !!renamed,
+    openedBy: openedBy || null, // the agent session that opened it
     created: false,
     creating: false,
     loading: false,
@@ -378,7 +386,7 @@ function restoreBrowserTabs() {
     const n = parseInt(t.id.slice("browser-".length), 10);
     if (Number.isFinite(n)) maxId = Math.max(maxId, n);
     if (!owned.has(t.id) || typeof t.url !== "string" || !t.url) continue;
-    state.open.set(t.id, makeBrowserEntry(t.id, t.url, t.name, t.renamed));
+    state.open.set(t.id, makeBrowserEntry(t.id, t.url, t.name, t.renamed, typeof t.openedBy === "string" ? t.openedBy : null));
   }
   browserNextTabId = maxId + 1;
   pendingBrowserTabs = [];

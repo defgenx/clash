@@ -1354,6 +1354,16 @@ pub const PROPS: &[Prop] = &[
     )
     .gui("browserSignins")
     .local(),
+    Prop::new(
+        "browser.agents",
+        Kind::Enum(&["off", "ask", "on"]),
+        Val::Str("ask"),
+        "Whether agent sessions may drive clash's browser with `clash browser` (open tabs, read \
+         pages, click, type, run scripts, take screenshots) on the sites you are signed in to: \
+         never, ask once per session, or always.",
+    )
+    .gui("browserAgents")
+    .local(),
 ];
 
 /// Look up a property by its dotted path.
@@ -1827,6 +1837,7 @@ mod tests {
             "railStack",
             "workflowView",
             "browserSignins",
+            "browserAgents",
             "backdropLive",
             "showExternal",
             "themeFollow",

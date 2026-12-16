@@ -2675,7 +2675,10 @@ comes back as a follow-up; no workflow kickoff starts it
 a team preset with the human and proposes it (`clash keeper propose` /
 `clash team propose`) — a draft the desktop app opens pre-filled, created
 only when the human saves it ([keepers.md → Proposed by a
-session](keepers.md#proposed-by-a-session)).
+session](keepers.md#proposed-by-a-session)). And `clash-browser`: it teaches
+any session to drive the desktop app's browser with `clash browser` — read a
+page, click, fill, take screenshots
+([gui.md → Agents in the browser](gui.md#agents-in-the-browser)).
 Installing them becomes a **decision only where it could lose work**:
 
 - `sync_unattended` runs at every startup and needs no permission: it

@@ -3,6 +3,7 @@ pub mod actions;
 pub mod activity;
 pub mod agent_console;
 pub mod autonomy;
+pub mod browser_agent;
 pub mod commands;
 /// Everything clash talks to, as one list (Settings → Connections,
 /// `clash connections`). The check parsers serve the GUI's tests too.

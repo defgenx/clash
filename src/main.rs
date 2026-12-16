@@ -92,6 +92,114 @@ enum Cmd {
         #[command(subcommand)]
         action: TeamCmd,
     },
+    /// Drive a tab of the desktop app's browser: read, click, type, look
+    /// (docs/gui.md → Agents in the browser)
+    Browser(BrowserArgs),
+}
+
+#[derive(clap::Args, Debug)]
+struct BrowserArgs {
+    /// The tab to act on (default: the one this session used last, else
+    /// the one it opened, else the one on screen)
+    #[arg(long, global = true)]
+    tab: Option<String>,
+    /// Print the answer as JSON
+    #[arg(long, global = true)]
+    json: bool,
+    #[command(subcommand)]
+    action: BrowserCmd,
+}
+
+#[derive(Subcommand, Debug)]
+enum BrowserCmd {
+    /// The browser tabs, and which one the human is looking at
+    Tabs,
+    /// Open a page in a new tab (it stays in the background)
+    Open { url: String },
+    /// Load a page in the tab
+    Goto { url: String },
+    /// Go back in the tab's history
+    Back,
+    /// Go forward in the tab's history
+    Forward,
+    /// Reload the page
+    Reload,
+    /// Close a tab this session opened
+    Close,
+    /// The page's outline: headings, links, buttons and fields, each with
+    /// the ref other commands take
+    Read {
+        /// Only what is in the viewport
+        #[arg(long)]
+        viewport: bool,
+    },
+    /// The page's text, or one element's
+    Text {
+        /// A ref or CSS selector (default: the whole page)
+        target: Option<String>,
+    },
+    /// Elements whose name or text contains these words
+    Find {
+        #[arg(required = true, num_args = 1..)]
+        query: Vec<String>,
+    },
+    /// Click an element (a ref or CSS selector), or a point with --at
+    Click {
+        target: Option<String>,
+        /// X,Y in page pixels (screenshot pixels at 100% zoom)
+        #[arg(long)]
+        at: Option<String>,
+        /// Double-click
+        #[arg(long)]
+        double: bool,
+    },
+    /// Set a field's value: text, a <select> option, or true/false for a
+    /// checkbox
+    Fill { target: String, value: String },
+    /// Type text where the focus is (`-` reads stdin)
+    Type {
+        #[arg(required = true, num_args = 1..)]
+        text: Vec<String>,
+    },
+    /// Press a key: Enter, Tab, Escape, ArrowDown, Meta+a…
+    Key { key: String },
+    /// Scroll: down (default), up, top, bottom, or to an element
+    Scroll { to: Option<String> },
+    /// Wait for the page to load, or for text, a selector or a URL
+    Wait {
+        /// Until this text is on the page
+        #[arg(long)]
+        text: Option<String>,
+        /// Until this text is gone
+        #[arg(long)]
+        gone: Option<String>,
+        /// Until an element matches this selector
+        #[arg(long)]
+        selector: Option<String>,
+        /// Until the URL contains this
+        #[arg(long)]
+        url: Option<String>,
+        /// Give up after this many seconds
+        #[arg(long, default_value_t = 10)]
+        timeout: u64,
+    },
+    /// Run JavaScript in the page and print its value (`-` reads stdin)
+    Eval { code: String },
+    /// The page's console since it loaded
+    Console {
+        /// Errors only
+        #[arg(long)]
+        errors: bool,
+        /// Empty it after reading
+        #[arg(long)]
+        clear: bool,
+    },
+    /// Save a picture of what the tab shows and print its path
+    Screenshot {
+        /// Where to save the PNG (default: clash's browser-shots folder)
+        #[arg(long)]
+        out: Option<std::path::PathBuf>,
+    },
 }
 
 #[derive(Subcommand, Debug)]
@@ -390,6 +498,9 @@ async fn main() -> Result<()> {
         Some(Cmd::Team { action }) => {
             return run_team(action).await;
         }
+        Some(Cmd::Browser(args)) => {
+            return run_browser(args);
+        }
         None => {}
     }
 
@@ -589,6 +700,132 @@ fn run_connections(test: bool, json: bool) -> Result<()> {
         .any(|c| c.state == application::connections::State::Failing);
     if failing {
         std::process::exit(1);
+    }
+    Ok(())
+}
+
+/// `clash browser …`: one request to the desktop app, its answer printed.
+/// A refusal or failure goes to stderr with exit code 1.
+fn run_browser(args: BrowserArgs) -> Result<()> {
+    use application::browser_agent::{self as ba, History, Op, Request};
+    let stdin_or = |s: String| -> Result<String> {
+        if s == "-" {
+            let mut buf = String::new();
+            std::io::Read::read_to_string(&mut std::io::stdin(), &mut buf)?;
+            Ok(buf)
+        } else {
+            Ok(s)
+        }
+    };
+    let fail = |e: String| -> ! {
+        eprintln!("clash browser: {e}");
+        std::process::exit(1)
+    };
+    let target = |s: &str| ba::parse_target(s).unwrap_or_else(|e| fail(e));
+    let mut shot_out = None;
+    let op = match args.action {
+        BrowserCmd::Tabs => Op::Tabs,
+        BrowserCmd::Open { url } => Op::Open { url },
+        BrowserCmd::Goto { url } => Op::Goto { url },
+        BrowserCmd::Back => Op::History { go: History::Back },
+        BrowserCmd::Forward => Op::History {
+            go: History::Forward,
+        },
+        BrowserCmd::Reload => Op::History {
+            go: History::Reload,
+        },
+        BrowserCmd::Close => Op::Close,
+        BrowserCmd::Read { viewport } => Op::Read { viewport },
+        BrowserCmd::Text { target: t } => Op::Text {
+            target: t.as_deref().map(target),
+        },
+        BrowserCmd::Find { query } => Op::Find {
+            query: query.join(" "),
+        },
+        BrowserCmd::Click {
+            target: t,
+            at,
+            double,
+        } => {
+            let target = match (t, at) {
+                (_, Some(at)) => ba::parse_point(&at).unwrap_or_else(|e| fail(e)),
+                (Some(t), None) => target(&t),
+                (None, None) => fail("click what? give a ref, a selector or --at X,Y".into()),
+            };
+            Op::Click { target, double }
+        }
+        BrowserCmd::Fill { target: t, value } => Op::Fill {
+            target: target(&t),
+            value: stdin_or(value)?,
+        },
+        BrowserCmd::Type { text } => Op::Type {
+            text: stdin_or(text.join(" "))?,
+        },
+        BrowserCmd::Key { key } => Op::Key { key },
+        BrowserCmd::Scroll { to } => Op::Scroll {
+            to: ba::parse_scroll(to.as_deref().unwrap_or("")).unwrap_or_else(|e| fail(e)),
+        },
+        BrowserCmd::Wait {
+            text,
+            gone,
+            selector,
+            url,
+            timeout,
+        } => Op::Wait {
+            text,
+            gone,
+            selector,
+            url,
+            secs: timeout,
+        },
+        BrowserCmd::Eval { code } => Op::Eval {
+            code: stdin_or(code)?,
+        },
+        BrowserCmd::Console { errors, clear } => Op::Console { errors, clear },
+        BrowserCmd::Screenshot { out } => {
+            shot_out = Some(out);
+            Op::Screenshot
+        }
+    };
+    let mut req = Request {
+        v: ba::PROTOCOL,
+        session: std::env::var("CLASH_SESSION_ID").unwrap_or_default(),
+        tab: args.tab,
+        op,
+    };
+    if let Err(e) = req.validate() {
+        fail(e);
+    }
+    let reply = infrastructure::browser_agent::send(&req).unwrap_or_else(|e| fail(e));
+    if !reply.ok {
+        fail(if reply.error.is_empty() {
+            "the desktop app refused without saying why".into()
+        } else {
+            reply.error
+        });
+    }
+    if let Some(out) = shot_out {
+        let saved =
+            infrastructure::browser_agent::save_shot(&reply.data, out).unwrap_or_else(|e| fail(e));
+        if args.json {
+            println!(
+                "{}",
+                serde_json::json!({ "path": saved.path, "width": saved.width, "height": saved.height })
+            );
+        } else {
+            println!(
+                "{} ({}×{} page pixels)",
+                saved.path.display(),
+                saved.width,
+                saved.height
+            );
+        }
+        return Ok(());
+    }
+    if args.json {
+        println!("{}", serde_json::to_string_pretty(&reply.data)?);
+    } else {
+        print!("{}", reply.text);
     }
     Ok(())
 }

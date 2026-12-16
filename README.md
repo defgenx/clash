@@ -45,6 +45,9 @@ the terminal-native fallback, backed by the same core.
 - **Attention inbox** — everything waiting on you (`⌘I`), as cards you answer in place.
 - **Command palette** (`⌘K` / `⇧⌘P`) — run any command or jump to a session,
   workflow item, keeper or workspace by name; `?` lists every shortcut.
+- **Agents in the browser** — any session, on any agent CLI, reads and
+  drives clash's browser with `clash browser`: open a page, click, fill,
+  take a screenshot, read the console, on macOS and Linux.
 - **Files panel** — a git-aware file explorer with fuzzy find, search in
   files, a small editor with go to definition, a changed-files view, file
   history and blame.
@@ -207,7 +210,10 @@ Terminals are xterm.js with WebGL rendering. `⌘⇧T` opens a shell terminal;
 its path. Browser tabs (`⌘⇧B`) are first-class tabs with full chrome, and one
 setting decides whether links open in clash or the system browser. In a
 browser tab, **◎ design mode** picks an element on the page and pastes it —
-selector, styles, HTML and your note — into a session.
+selector, styles, HTML and your note — into a session. Sessions use the
+browser too: `clash browser open|read|click|fill|screenshot…` lets an agent
+check the page it is building, asking you once per session first
+([docs/gui.md → Agents in the browser](docs/gui.md#agents-in-the-browser)).
 
 ### Files
 
@@ -287,12 +293,14 @@ The agent side is five skills embedded in the binary and installed at startup:
 `clash-workflow` (the executor), `clash-plan-review`, `clash-pr-review` (the
 code reviewer, verdicts included, also usable on any PR with
 `/clash-pr-review`), `clash-explain` and `clash-drift-review` (plan vs
-changes). Two more are not workflow skills: `clash-keepers`, through which
+changes). The others are not workflow skills: `clash-keepers`, through which
 any session reaches keepers (`clash keeper call <id> …`, the reply comes back
 into the session), `clash-insights`, the analyst behind
-[Insights](docs/insights.md), and `clash-automate`, which designs a keeper or
+[Insights](docs/insights.md), `clash-automate`, which designs a keeper or
 a team with you and proposes it — clash opens it pre-filled in its
-editor, and nothing runs until you create it.
+editor, and nothing runs until you create it — and `clash-browser`, through
+which any session uses clash's browser (`clash browser read`, `click`,
+`screenshot`…).
 
 The user guide is [docs/workflows-guide.md](docs/workflows-guide.md); the file
 contract the agents follow is [docs/workflows.md](docs/workflows.md).

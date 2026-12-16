@@ -70,6 +70,7 @@ const state = {
     linkOpen: "ask", // ask | embedded | external — how terminal links open
     backdropLive: true, // an animated theme's backdrop follows the agents (backdrop.js)
     browserSignins: "off", // off | auto — bring the default browser's sign-ins into clash's browser
+    browserAgents: "ask", // off | ask | on — may agent sessions drive clash's browser (`clash browser`)
     notifications: true,
     titleAttention: true, // "clash (2!)" window title when sessions need input
     confirmKill: true, // confirm dialog before removing a session (never for stash)

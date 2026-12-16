@@ -1404,6 +1404,21 @@ body.pane-dragging, body.pane-dragging * { cursor: grabbing !important; user-sel
 }
 .b-chrome input.b-url:focus { border-color: var(--accent); }
 .b-slot { flex: 1; min-height: 0; }
+/* An agent is acting on the tab (`clash browser`). */
+.b-agent {
+  flex-shrink: 0;
+  max-width: 40%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 11px;
+  color: var(--accent);
+  border: 1px solid var(--accent);
+}
+.b-agent::before { content: "◉ "; }
+.browser-pane.agent-on .b-chrome { box-shadow: inset 0 -2px 0 var(--accent); }
 .tab.new-tab {
   flex-shrink: 0;
   min-width: 0;

@@ -23,6 +23,7 @@ use clash::infrastructure::fs::backend::{encode_project_dir, FsBackend};
 use clash::infrastructure::session_refresh;
 use tauri::{Emitter, Manager, State};
 
+mod browser_agent;
 mod browser_signins;
 mod connections;
 mod conversation;
@@ -31,6 +32,7 @@ mod insights;
 mod jev;
 mod keepers;
 mod keepers_outside;
+mod page_js;
 mod pasteboard;
 mod proposals;
 mod pty_outbox;
@@ -3617,7 +3619,9 @@ fn browser_builder(
     label: &str,
     url: tauri::WebviewUrl,
 ) -> tauri::webview::WebviewBuilder<tauri::Wry> {
-    let b = tauri::webview::WebviewBuilder::new(label, url);
+    // The console ring `clash browser console` reads, in every page.
+    let b = tauri::webview::WebviewBuilder::new(label, url)
+        .initialization_script(browser_agent::CONSOLE);
     #[cfg(target_os = "macos")]
     let b = b.data_store_identifier(browser_signins::STORE);
     b
@@ -3698,7 +3702,11 @@ async fn browser_open(
     w: f64,
     h: f64,
     signins: Option<bool>,
+    hidden: Option<bool>,
 ) -> Result<(), String> {
+    // An agent's tab is made out of sight; the frontend shows it when the
+    // human looks at it.
+    let show = !hidden.unwrap_or(false);
     let parsed: tauri::Url = url.parse().map_err(|e| format!("bad url: {}", e))?;
     // The first tab of a launch with `browser.signins = auto` opens blank,
     // takes the sign-ins, then goes to its page — so it loads signed in.
@@ -3714,7 +3722,9 @@ async fn browser_open(
         tracing::info!(%tab, %url, "browser_open: navigating existing webview");
         wv.navigate(parsed).map_err(|e| e.to_string())?;
         set_browser_bounds(&wv, x, y, w, h);
-        let _ = wv.show();
+        if show {
+            let _ = wv.show();
+        }
         return Ok(());
     }
     tracing::info!(%tab, %url, x, y, w, h, "browser_open: creating child webview");
@@ -3769,7 +3779,12 @@ async fn browser_open(
     .map_err(|e| e.to_string())?;
     rx.await.map_err(|e| e.to_string())??;
     if let Some(wv) = browser_tab(&app, &tab) {
-        let _ = wv.show();
+        page_js::prepare(&wv);
+        if show {
+            let _ = wv.show();
+        } else {
+            let _ = wv.hide();
+        }
         if bring_signins {
             let _ = app.emit("browser-signins", "importing");
             match browser_signins::import_into(&wv, false).await {
@@ -4240,6 +4255,8 @@ fn main() {
             remote::mark_started();
             remote::apply(app.handle());
             remote::spawn_heartbeat(app.handle().clone());
+            // `clash browser` (docs/gui.md → Agents in the browser).
+            browser_agent::start(app.handle().clone());
             // In-process PTY session manager — the GUI's backbone, identical
             // to the TUI's in-process daemon. Dies with the app. Per-instance
             // socket (daemon-<pid>.sock): TUI and GUI can run side by side,
@@ -4412,6 +4429,8 @@ fn main() {
             browser_history,
             browser_reload,
             browser_get_url,
+            browser_agent::browser_agents_mode,
+            browser_agent::browser_agent_reply,
             design_mode::browser_pick_start,
             design_mode::browser_pick_poll,
             design_mode::browser_pick_cancel,
@@ -4670,6 +4689,7 @@ fn shutdown_app(app: &tauri::AppHandle) {
     quit_stash(app.clone());
     // ngrok outlives clash otherwise, holding the account's one free session.
     tunnel::shutdown();
+    browser_agent::stop();
     if let Some(shutdown) = app.try_state::<std::sync::Arc<tokio::sync::Notify>>() {
         shutdown.notify_one();
     }

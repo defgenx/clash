@@ -37,9 +37,15 @@ http-body-util = "0.1"
 # The pairing link as a QR code in Settings → Remote (SVG only, no image deps).
 qrcode = { version = "0.14", default-features = false, features = ["svg"] }
 
+# WebKitGTK's own script and snapshot calls (`page_js`), the versions wry uses.
+[target.'cfg(target_os = "linux")'.dependencies]
+webkit2gtk = { version = "=2.0", features = ["v2_40"] }
+javascriptcore-rs = "=1.1"
+cairo-rs = { version = "0.18", features = ["png"] }
+
 [target.'cfg(target_os = "macos")'.dependencies]
 objc2 = "0.6"
-# The completion handler of WKWebView `evaluateJavaScript` (design mode).
+# The completion handlers of WKWebView scripts and snapshots (`page_js`).
 block2 = "0.6"
 objc2-app-kit = { version = "0.3", features = ["NSApplication", "NSImage", "NSResponder", "NSPasteboard", "NSPasteboardItem", "NSBitmapImageRep", "NSImageRep"] }
 objc2-foundation = { version = "0.3", features = ["NSData", "NSString", "NSURL", "NSGeometry"] }

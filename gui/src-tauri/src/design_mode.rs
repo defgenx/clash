@@ -1,6 +1,6 @@
 //! Design mode: pick an element in an embedded browser tab and hand it to a
 //! session. The picker (`design_pick.js`) runs in the page; its answer is
-//! read back with WKWebView's `evaluateJavaScript`, and the pure
+//! read back through `page_js::call`, and the pure
 //! `application::design_pick` decides what of it reaches an agent.
 //! Behaviour: `docs/gui.md` → *Design mode*.
 
@@ -94,51 +94,16 @@ pub(crate) fn design_pick_message(pick: Pick, note: String) -> String {
     design_pick::pick_prompt(&pick, &note)
 }
 
-/// Runs `script` in the page and returns its result when it is a string.
-#[cfg(target_os = "macos")]
+/// Runs `script` (an expression) in the page and returns its result when it
+/// is a string.
 async fn eval_string(wv: &tauri::Webview, script: String) -> Result<Option<String>, String> {
-    use objc2::runtime::{AnyObject, Bool};
-    use objc2::{msg_send, ClassType};
-    use objc2_foundation::NSString;
-
-    let (tx, rx) = tokio::sync::oneshot::channel::<Option<String>>();
-    let tx = std::sync::Mutex::new(Some(tx));
-    wv.with_webview(move |pw| {
-        let wk: *mut AnyObject = pw.inner().cast();
-        let js = NSString::from_str(&script);
-        let done = block2::RcBlock::new(move |result: *mut AnyObject, _error: *mut AnyObject| {
-            let text = if result.is_null() {
-                None
-            } else {
-                // SAFETY: a non-null result is an Objective-C object; it is read
-                // as a string only after `isKindOfClass:` says it is one.
-                unsafe {
-                    let is_string: Bool = msg_send![result, isKindOfClass: NSString::class()];
-                    is_string
-                        .as_bool()
-                        .then(|| (*(result as *const NSString)).to_string())
-                }
-            };
-            if let Some(tx) = tx.lock().ok().and_then(|mut t| t.take()) {
-                let _ = tx.send(text);
-            }
-        });
-        // SAFETY: `wk` is the tab's live WKWebView (`with_webview` runs on the
-        // main thread); the block is retained by WebKit until it is called.
-        unsafe {
-            let _: () = msg_send![wk, evaluateJavaScript: &*js, completionHandler: &*done];
-        }
-    })
-    .map_err(|e| e.to_string())?;
-    match tokio::time::timeout(std::time::Duration::from_secs(5), rx).await {
-        Ok(Ok(text)) => Ok(text),
-        _ => Err("the page did not answer".into()),
-    }
-}
-
-#[cfg(not(target_os = "macos"))]
-async fn eval_string(_wv: &tauri::Webview, _script: String) -> Result<Option<String>, String> {
-    Err("Design mode needs macOS (WKWebView)".into())
+    crate::page_js::call(
+        wv,
+        format!("return {script};"),
+        crate::page_js::World::Page,
+        std::time::Duration::from_secs(5),
+    )
+    .await
 }
 
 #[cfg(test)]

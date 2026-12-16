@@ -10,7 +10,7 @@ function workspacesJson() {
   const viewTabs = [];
   for (const [id, e] of state.open) {
     if (e.kind === "browser") {
-      browserTabs.push({ id, url: e.url, name: e.name, renamed: !!e.renamed });
+      browserTabs.push({ id, url: e.url, name: e.name, renamed: !!e.renamed, ...(e.openedBy ? { openedBy: e.openedBy } : {}) });
     } else if (TabOrder.restorableView(id)) {
       // Rebuilt from the key at boot (restoreViewTab); the name and a workflow
       // tab's sub-view are kept so the restore lands where we were.

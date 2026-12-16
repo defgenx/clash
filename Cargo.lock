@@ -684,11 +684,13 @@ dependencies = [
  "axum",
  "base64 0.22.1",
  "block2",
+ "cairo-rs",
  "clash",
  "dirs",
  "http-body-util",
  "hyper",
  "hyper-util",
+ "javascriptcore-rs",
  "libc",
  "objc2",
  "objc2-app-kit",
@@ -704,6 +706,7 @@ dependencies = [
  "tracing",
  "tracing-subscriber",
  "uuid",
+ "webkit2gtk",
 ]
 
 [[package]]

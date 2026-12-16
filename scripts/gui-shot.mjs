@@ -76,6 +76,21 @@ const SCENES = {
   },
   // The keyboard shortcuts sheet.
   shortcuts: () => toggleShortcuts(),
+  // A browser tab an agent session is using (`clash browser`).
+  "browser-agent": () => {
+    const s = state.sessions.find((x) => x.is_running && x.source !== "Wild");
+    openBrowserTab("http://localhost:3000/signup", "split");
+    const entry = [...state.open.values()].find((e) => e.kind === "browser");
+    entry.agent = { session: s.id, op: "click", at: Date.now() };
+    paintBrowserAgent(entry);
+  },
+  // The permission dialog a session's first `clash browser` command raises.
+  "browser-ask": () => {
+    const s = state.sessions.find((x) => x.is_running && x.source !== "Wild");
+    uiChoice(agentAsk(s.id, state.sessions));
+  },
+  // Settings → General, where `browser.agents` is set.
+  "settings-general": () => openSettings("browser.agents"),
   // Both sidebars at the narrowest their resizers allow.
   narrow: () => {
     for (const [id, w] of [["sidebar", 180], ["sidebar-right", 220]]) {

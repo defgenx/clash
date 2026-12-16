@@ -117,6 +117,7 @@
     ssh_tunnel_info: () => null,
     get_jev_settings: () => ({ enabled: false, provider: "openrouter", threshold: 0.9 }),
     browser_signins_info: () => ({ supported: true, browser: "Chrome", lastImport: 0 }),
+    browser_agents_mode: () => null,
     resources_snapshot: () => ({
       totalBytes: 17179869184,
       clashBytes: 268435456,

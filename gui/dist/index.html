@@ -263,6 +263,13 @@
                 <div class="setting-row inline" data-key="browser.signins"><span class="setting-label"></span><span class="setting-hint" id="set-browser-signins-from">…</span>
                   <span class="setting-actions"><button id="set-browser-signins-now" class="act-btn small" type="button" title="Bring every sign-in in now, whatever the setting says">Import now</button></span>
                 </div>
+                <label class="setting-row inline" data-key="browser.agents"><span class="setting-label">Agents in the browser</span><span class="setting-hint">Sessions drive clash's browser with <code>clash browser</code>: read pages, click, type, take screenshots.</span>
+                  <select id="set-browser-agents">
+                    <option value="ask">Ask once per session</option>
+                    <option value="on">Allow</option>
+                    <option value="off">Never</option>
+                  </select>
+                </label>
               </div>
             </div>
             <div class="settings-set">
@@ -1239,6 +1246,7 @@
   <script src="file-search.js"></script>
   <script src="shortcuts.js"></script>
   <script src="palette.js"></script>
+  <script src="browser-agent.js"></script>
   <script src="pane-layout.js"></script>
   <script src="tab-order.js"></script>
   <script src="layout.js"></script>
@@ -1276,6 +1284,7 @@
   <script src="app/font-picker.js"></script>
   <script src="app/model-picker.js"></script>
   <script src="app/browser.js"></script>
+  <script src="app/browser-agent.js"></script>
   <script src="app/sidebar-layout.js"></script>
   <script src="app/settings.js"></script>
   <script src="app/connections.js"></script>

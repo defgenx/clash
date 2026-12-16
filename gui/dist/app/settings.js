@@ -124,6 +124,7 @@ function syncSettingsUi() {
   $("set-bell-toast").checked = s.bellToast;
   $("set-link-open").value = s.linkOpen;
   $("set-browser-signins").value = s.browserSignins || "off";
+  $("set-browser-agents").value = s.browserAgents || "ask";
   $("set-notify").checked = s.notifications;
   $("set-title-attention").checked = s.titleAttention;
   $("set-confirm-kill").checked = s.confirmKill;
@@ -850,6 +851,7 @@ bindChoiceSetting("set-title-attention", "titleAttention", {
 bindChoiceSetting("set-confirm-kill", "confirmKill");
 bindChoiceSetting("set-show-external", "showExternal", { onChange: () => renderSidebar() });
 bindChoiceSetting("set-browser-signins", "browserSignins");
+bindChoiceSetting("set-browser-agents", "browserAgents", { onChange: pushBrowserAgentsMode });
 
 // ── Browser sign-ins (docs/gui.md → Browser sign-ins) ──
 // Which browser they come from, and *Import now*; the first tab of a launch

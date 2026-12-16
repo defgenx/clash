@@ -2,6 +2,7 @@
 pub mod activity;
 pub mod agent;
 pub mod app;
+pub mod browser_agent;
 pub mod browser_signins;
 pub mod clipboard;
 pub mod clock;

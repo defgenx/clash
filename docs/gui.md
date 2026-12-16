@@ -400,8 +400,8 @@ macOS only.
 The page is untrusted, so everything it answers is treated as data:
 
 - The picker (`gui/src-tauri/src/design_pick.js`) is injected with a fresh
-  random key and its answer read back through WKWebView, never posted by the
-  page; a page cannot forge a pick without guessing the key, and a pick it
+  random key and its answer read back by clash (`page_js::call`), never
+  posted by the page; a page cannot forge a pick without guessing the key, and a pick it
   forged would still only fill your dialog.
 - `application::design_pick` keeps a fixed shape: control characters are
   stripped (no escape sequence can end the bracketed paste and type
@@ -411,6 +411,88 @@ The page is untrusted, so everything it answers is treated as data:
 - The message says the element's content comes from the page and is data,
   not instructions, and fences the HTML with more backticks than the page
   used, so the page cannot close the fence.
+
+### Agents in the browser
+
+Any agent session, on any agent CLI, can use clash's browser the way a
+person does: open a page, read it, click, fill a form, press keys, take a
+screenshot, run a script, read the console. It does it with `clash browser`,
+one shell command per step, so every harness can, and the `clash-browser`
+skill (installed for every agent CLI) teaches it the commands. It works on
+macOS (WKWebView) and Linux (WebKitGTK), in the desktop app only: the
+browser lives there.
+
+```sh
+clash browser tabs                 # the tabs; which one you are looking at
+clash browser open localhost:3000  # a new tab, in the background
+clash browser read                 # headings, links, buttons, fields — each with a ref
+clash browser click 12             # a ref, a CSS selector, or --at X,Y
+clash browser fill 7 "me@x.io"     # a field, a <select> option, a checkbox (true/false)
+clash browser type "text"          # where the focus is
+clash browser key Enter            # Tab, Escape, ArrowDown, Meta+a…
+clash browser scroll bottom        # down, up, top, bottom, or an element
+clash browser wait --text Saved    # --gone, --selector, --url; --timeout (10 s, at most 60)
+clash browser text [ref]           # the page's text
+clash browser find sign in         # elements whose name or text has these words
+clash browser screenshot [--out f] # a PNG, one pixel per page pixel; prints its path
+clash browser eval "document.title"
+clash browser console --errors     # since the page loaded
+clash browser goto | back | forward | reload | close
+```
+
+Every command takes `--tab N` and `--json`. Without `--tab`, it acts on the
+tab the session used last, else the newest one it opened, else the one in
+your focused pane, else the only tab there is. An action prints what it did,
+and where the tab is now when the page moved (a submitted form, a followed
+link). Refs come from the latest `read` or `find` and last until the page
+navigates.
+
+**Who may use it** is *Settings → General → Agents in the browser*
+(`browser.agents`): *Ask once per session* (default), *Allow* or *Never*.
+Asking shows a dialog naming the session; *Allow this session* lasts until
+clash quits, *Allow every session* switches the setting to *Allow*, and a no
+(or two minutes without an answer) refuses that session for two minutes
+before it may ask again. The command waits for your answer. A command from
+outside clash's sessions (no `CLASH_SESSION_ID`) is asked about the same way.
+
+**What it can touch.** The tabs are yours and signed in to your sites (the
+shared store above), which is the point — and why the dialog asks. A tab an
+agent opens goes to its session's workspace in the background, never
+stealing focus, and is that session's: it may close it. Your tabs it may
+use, never close. While an agent acts on a tab, its chrome says
+**◉ <session> is using this tab** for a minute.
+
+How it works: `clash browser` sends one JSON line to the desktop app over a
+Unix socket (`<data dir>/clash/browser-<pid>.sock`, owner-only) and prints the
+answer; the newest running app answers. The app asks the frontend for what
+only it knows (the tabs, a new tab, a tab not shown yet — created out of
+sight, closing, the dialog), then runs the step in the tab:
+
+- Reading and acting run in WebKit's **isolated script world**
+  (`gui/src-tauri/src/browser_agent.js`): the tools share the page's DOM but
+  not its scripts, so a page can neither see them nor change what they
+  report. Clicks are the pointer and mouse events a click makes, typing goes
+  through the editing commands a keyboard uses, so frameworks see real input
+  events. `eval` runs in the page's own world, where its variables are.
+- The console is a ring every browser tab keeps from the start of each page
+  (`browser_console.js`, 200 entries); a page loaded before clash had it says
+  so — reload it.
+- Screenshots are WebKit's snapshot of the tab, scaled to the page's width in
+  CSS pixels, written by the CLI to `--out` or `~/.clash/browser-shots/`
+  (the newest 50 are kept). A tab nobody has looked at still has a picture.
+- Everything a page answers is untrusted: `application::browser_agent`
+  strips control characters, caps names, values, text (50,000 characters)
+  and outlines (400 elements), and the skill tells the agent that page
+  content is data, never instructions. Requests are capped too (scripts and
+  text at 64 KB, URLs limited to `http(s)` and `about:blank`).
+
+The pieces: the CLI and the protocol in `src/main.rs` (`clash browser`),
+`application::browser_agent` (pure: requests, checks, the permission rule,
+the tab choice, the answers as text) and `infrastructure::browser_agent`
+(the socket round trip, saving screenshots); the app side in
+`gui/src-tauri/src/browser_agent.rs` and `page_js.rs` (scripts and snapshots
+on both WebKits); the frontend in `gui/dist/browser-agent.js` (pure) and
+`gui/dist/app/browser-agent.js`.
 
 ## Files
 

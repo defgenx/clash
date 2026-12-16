@@ -18,7 +18,8 @@ docker run --rm \
   -v "$PWD":/src:ro \
   -v clash-linux-check-target:/target -e CARGO_TARGET_DIR=/target \
   clash-linux-check bash -euo pipefail -c '
-    cp -r /src /w && cd /w && rm -rf target
+    # The checkout without its build output, which can be larger than the disk.
+    mkdir -p /w && tar -C /src --exclude=./target -cf - . | tar -C /w -xf - && cd /w
     git config --global user.email check@example.invalid
     git config --global user.name check
     cargo fmt --check
