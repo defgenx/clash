@@ -345,6 +345,35 @@ pub fn settle_result(
     .map_err(|e| e.to_string())
 }
 
+/// Keeper `id` proposes a standing rule (`clash keeper rule`).
+pub fn propose_rule(root: &Path, id: &str, text: &str, why: &str) -> Result<(), String> {
+    store::checked_id(id)?;
+    let k = store::load(root, id).ok_or_else(|| format!("No keeper '{id}'"))?;
+    store::update_private(root, id, |pv| {
+        rules::propose_rule(pv, &k, text, why, now_ms())
+    })
+    .map_err(|e| e.to_string())?
+}
+
+/// Your answer to a proposed rule: accepted, it joins the keeper's standing
+/// rules and its charter is written again; either way the proposal goes.
+pub fn answer_rule(root: &Path, id: &str, proposal: &str, accept: bool) -> Result<(), String> {
+    store::checked_id(id)?;
+    let pv = store::load_private(root, id);
+    let Some(p) = pv.rule_proposals.iter().find(|p| p.id == proposal) else {
+        return Err("That proposal is gone".into());
+    };
+    if accept {
+        store::update(root, id, |k| rules::add_rule(k, &p.text))
+            .map_err(|e| e.to_string())?
+            .ok_or_else(|| format!("No keeper '{id}'"))??;
+    }
+    store::update_private(root, id, |pv| {
+        pv.rule_proposals.retain(|x| x.id != proposal)
+    })
+    .map_err(|e| e.to_string())
+}
+
 fn raise_for_signals(root: &Path, keepers: &[Keeper], events: &[SignalEvent], limit: u32) -> bool {
     let mut any = false;
     for ev in events {
@@ -2178,6 +2207,9 @@ fn view_of(
     });
     let starts_running = bus::busy_starts(&started, live, now);
     KeeperView {
+        rule_proposals: pv.rule_proposals,
+        notebook_bytes: store::notebook_bytes(root, &k.id),
+        marks: store::load_ledger(root, &k.id).marks.len(),
         about: store::about(root, &k),
         runs,
         outcomes,
@@ -2206,6 +2238,44 @@ fn view_of(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_proposed_rule_joins_the_charter_only_when_accepted() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("keepers");
+        let k = Keeper {
+            id: "rr".into(),
+            name: "Review requests".into(),
+            cwd: "/w".into(),
+            ..Default::default()
+        };
+        store::save(&root, &k).unwrap();
+        let charter =
+            || std::fs::read_to_string(store::home(&root, "rr").join("charter.md")).unwrap();
+        propose_rule(&root, "rr", "Never review a draft.", "asked twice").unwrap();
+        propose_rule(&root, "rr", "Skip bots.", "").unwrap();
+        assert!(propose_rule(&root, "rr", "Skip bots.", "").is_err());
+        assert!(propose_rule(&root, "nope", "x", "").is_err());
+        assert!(
+            !charter().contains("Standing rules"),
+            "proposed is not a rule"
+        );
+        let waiting = store::load_private(&root, "rr").rule_proposals;
+        assert_eq!(waiting.len(), 2);
+        answer_rule(&root, "rr", &waiting[1].id, false).unwrap();
+        assert!(store::load(&root, "rr").unwrap().rules.is_empty());
+        answer_rule(&root, "rr", &waiting[0].id, true).unwrap();
+        assert_eq!(
+            store::load(&root, "rr").unwrap().rules,
+            ["Never review a draft."]
+        );
+        assert!(charter().contains("## Standing rules\n- Never review a draft.\n"));
+        assert!(store::load_private(&root, "rr").rule_proposals.is_empty());
+        assert!(
+            answer_rule(&root, "rr", &waiting[0].id, true).is_err(),
+            "it is gone"
+        );
+    }
 
     #[test]
     fn a_call_window_is_the_latest_calls_or_the_page_after_one() {

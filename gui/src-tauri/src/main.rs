@@ -4384,6 +4384,7 @@ fn main() {
             keepers::cancel_keeper_call,
             keepers::clear_keeper_calls,
             keepers::settle_keeper_result,
+            keepers::answer_keeper_rule,
             keepers::recall_keeper_call,
             keepers::continue_keeper_elsewhere,
             keepers::read_keeper_file,

@@ -58,6 +58,7 @@ Keepers run in whichever clash drives them, the desktop app or the TUI (see
 | When is it stashed, and what does that cost? | [Sleep](#sleep) |
 | How many calls, starts, proposals a day? | [Limits at a glance](#limits-at-a-glance) |
 | How does it avoid doing the same thing twice? Why is its notebook small? | [Marks](#marks), [The notebook](#the-notebook) |
+| How do I tell it something for good? Can it learn a rule? | [Standing rules](#standing-rules) |
 | What is in its folder, and what may I edit? | [Files](#files), [`keeper.json`](#keeperjson), [The charter](#the-charter) |
 | Which setting does what? | [Settings](#settings) |
 | Can an agent create a keeper for me? | **＋ New keeper… → Assisted**, or ask any session ([Proposed by a session](#proposed-by-a-session)) — it proposes, you create |
@@ -204,7 +205,10 @@ link to a run always open **Activity**.
   settings…**, which replaces your text with what clash would write from the
   keeper's settings (see [The charter](#the-charter)) — only what the
   settings say, so steps you wrote into the charter are not carried over; your
-  text is kept beside it as `charter.before-rewrite.md`.
+  text is kept beside it as `charter.before-rewrite.md`. The notebook says
+  its size against its 16 KB budget and how many [marks](#marks) the keeper
+  holds. Rules the keeper proposed are listed above the two files, each with
+  **Accept** and **Decline** (see [Standing rules](#standing-rules)).
 
 **The Keepers workspace.** A keeper's session and the sessions it starts live
 in a workspace of their own, named *Keepers*, made when the first one appears
@@ -407,7 +411,7 @@ search`, `gh repo view`, `gh release list|view`, and two `gh api` reads
 spelled whole so neither can carry a field: a tag-to-commit `compare` and a
 pull request's review comments) and read-only git (`git log|diff|show|status|
 blame|grep|ls-files|rev-parse|merge-base|check-ignore|fetch`, `git tag
---contains`) and its own [marks](#marks) (`clash keeper mark|seen|forget`) — everything the presets' steps run. Everything else follows its level. OMP and Hermes
+--contains`) and its own [marks](#marks) and rule proposals (`clash keeper mark|seen|forget|rule`) — everything the presets' steps run. Everything else follows its level. OMP and Hermes
 have no per-folder rule, so there a notebook write asks below Edit files.
 
 Claude Code reads the call as its **first** argument: `--add-dir` and
@@ -528,7 +532,8 @@ in its [marks](#marks).
 clash writes the charter when the keeper is created, **from what the keeper is
 set up to do** (`keeper::charter_template`): its *about* line, then *How I do
 it* — the editor's **How it does its job** field (`job`, markdown steps, at most
-4000 characters; left out when empty) — then *I decide
+4000 characters; left out when empty) — then its
+[standing rules](#standing-rules), when it has any — then *I decide
 and act* — at Auto, that it decides on its own and puts only what truly needs
 a person in its report; with *May post pull-request reviews*, that it posts its
 reviews and verdicts itself; with *May start sessions*, *May message* or
@@ -545,7 +550,7 @@ exactly what clash wrote, including the older generic one (*Push, merge, post
 anywhere … unless this charter says so*), which contradicted the review
 templates. In an edited charter (`keeper::sync_charter`):
 
-- *On every call*, *I decide and act*, *I may* and *I never* are clash's: they
+- *Standing rules*, *On every call*, *I decide and act*, *I may* and *I never* are clash's: they
   are written again from the settings on every save, so a right you switched
   off never stays in the charter. Words you wrote inside one of them are
   replaced; the charter as it was is kept first as
@@ -556,6 +561,27 @@ templates. In an edited charter (`keeper::sync_charter`):
 
 The **Charter & notebook** tab says whether a charter is untouched or edited,
 and **Rewrite from settings…** puts an edited one back under clash's hand.
+
+### Standing rules
+
+A standing rule is one line the keeper follows for good (*Never review a
+draft.*, *Skip pull requests opened by bots.*). Rules are part of the keeper's
+settings (`rules` in `keeper.json`, the editor's **Standing rules** field, one
+a line), so they are in every charter, edited or not, under *Standing rules*.
+
+A keeper may **propose** one — when you tell it something for good in an
+answer, or when it keeps meeting the same case — and never adds one itself:
+
+```
+"$CLASH_BIN" keeper rule Never review a draft. --why "you asked twice this week"
+```
+
+The proposal waits on the keeper's **Charter & notebook** tab (and as a row in
+the Inbox) with **Accept** and **Decline**. Accepted, the rule joins the
+keeper's settings and its charter is written again; declined, it is dropped.
+Until then it is not a rule. Proposals are kept in clash's private file, so a
+keeper cannot accept its own. The TUI's keeper detail says how many wait;
+answering them is the desktop's.
 
 ### The notebook
 
@@ -711,7 +737,7 @@ The text the keeper gets is `application::keeper::call_prompt`:
 ```
 [clash keeper call · schedule · Mon 09:00]
 You are CI watcher, a clash keeper. Your charter is …/charter.md (stamp 1a2b3c4d — re-read it when the stamp changes) and your notebook is …/notebook.md. Follow the charter.
-Notebook: only what stays true between calls goes there … mark those instead …
+Notebook: only what stays true between calls goes there … mark those instead … A rule the human gives you for good … propose it …
 …
 Woken: weekdays at 09:00
 
@@ -1426,7 +1452,8 @@ The call travels as the agent's initial prompt (`Harness::with_prompt`).
 <clash data>/keepers-private/<id>.json   # 0600, clash-only: webhook secret, reply
                                          # routes, poll baselines, proposal, delivery,
                                          # tell and start logs, sessions it started,
-                                         # results you marked handled
+                                         # results you marked handled, rules it
+                                         # proposed
 <clash data>/keepers-inbox/<id>/         # calls from sessions (`clash keeper call`)
 <clash data>/events/                     # hook events, only while `.on` exists
 ```
@@ -1454,6 +1481,7 @@ written by a newer clash reads as unknown and never fires.
 | `name` | — | Shown everywhere |
 | `about` | charter's first line | One line saying what it is for (at most 200 characters) |
 | `job` | empty | *How it does its job*: markdown steps written into the charter (at most 4000 characters) |
+| `rules` | none | [Standing rules](#standing-rules): one line each (at most 30, 300 characters each), written into the charter |
 | `agent` | `claude` | `claude` \| `omp` \| `hermes` |
 | `cwd` | — | The folder its session starts in |
 | `model` | the agent's default | See [Agent and model](#agent-and-model) |
@@ -1524,7 +1552,7 @@ destination), each with its state and a button that opens its card.
 
 ## Command line
 
-Six commands, usable from any terminal and by any agent session
+Seven commands, usable from any terminal and by any agent session
 (`CLASH_BIN` names the clash that started the session):
 
 | Command | Does |
@@ -1534,6 +1562,7 @@ Six commands, usable from any terminal and by any agent session
 | `clash keeper mark <key> [note…] [--keeper <id>]` | Marks one thing as handled; `-` as the key reads `key note` lines from stdin — see [Marks](#marks) |
 | `clash keeper seen <key> [--keeper <id>]` | Prints `seen: <note> (marked … ago)` or `not seen` |
 | `clash keeper forget <key> [--keeper <id>]` | Drops a mark |
+| `clash keeper rule <text…> [--why "<reason>"] [--keeper <id>]` | The keeper proposes a [standing rule](#standing-rules); it becomes one only when you accept it in the desktop app. Exits 1 with the reason when it is already a rule, already proposed, or 10 already wait |
 | `clash keeper propose <draft.json \| ->` | Files a proposal for you to review and create in the desktop app — see [Proposed by a session](#proposed-by-a-session) |
 
 Everything else — creating, editing, pausing, removing — is the desktop app
@@ -1630,6 +1659,7 @@ failed, every poll that failed and every stash.
 | *What it is for* | 200 characters |
 | Notebook | 16 KB before a call asks the keeper to cut it down |
 | Marks | 2000, each kept 90 days; a key 200 characters, a note 300 |
+| Standing rules | 30, 300 characters each; 10 proposed ones waiting |
 | Calls a day from its wakes | `keepers.daily_calls` (24, up to 500, 0 = no limit), or the keeper's own; your calls are not counted |
 | Calls kept | `keepers.keep_calls` (200), or the keeper's own; 50–1000; a pending one is never dropped |
 | Every… | 5–1440 minutes |
@@ -1664,6 +1694,7 @@ failed, every poll that failed and every stash.
 | Runs from transcripts (pure: steps in words, outcomes, call pairing) | `src/application/activity.rs`; IO and cache `src/infrastructure/activity.rs` |
 | What a run did: report parsing, `gh` command reading, started-session follow-up, outcomes and their lines (pure) | `src/application/keeper_report.rs`; reports and refusals read by `infrastructure::keepers`, started sessions' runs by `infrastructure::activity::started_runs`, assembled in `keeper_driver::list_views` |
 | Rules (validation, schedules, signals, calls, sleep, launch flags) | `src/application/keeper.rs` |
+| Standing rules and their proposals (pure) | `clean_rule`, `propose_rule`, `add_rule` in `src/application/keeper.rs`; `keeper_driver::propose_rule` / `answer_rule`; `clash keeper rule` in `src/main.rs`; desktop `answer_keeper_rule` |
 | Marks (pure: keys, notes, pruning, the `seen` line) | `src/application/keeper_ledger.rs`; store in `infrastructure::keepers` (`update_ledger`); `clash keeper mark\|seen\|forget` in `src/main.rs` |
 | Store and clock | `src/infrastructure/keepers.rs` |
 | Registry entry, relaunch flags | `registry::register_keeper` / `registered_keeper`, `agent::with_keeper` |

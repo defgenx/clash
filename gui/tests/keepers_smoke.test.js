@@ -154,6 +154,7 @@ function sandboxFor(views, calls, settingsPatch = {}) {
     "paintKeeperFeed",
     "paintKeeperRun",
     "keeperFilesEl",
+    "keeperRuleProposalsEl",
     "keeperProposalsEl",
     "keeperHookRow",
     "renderKeepersList",
@@ -261,6 +262,21 @@ test("a keeper's page renders its hero, wiring, timeline, calls, files and propo
   t = tab("Charter & notebook");
   for (const want of [...HERO, "CHARTER", "NOTEBOOK"]) assert.ok(t.includes(want), want);
   assert.ok(calls.some(([c, a]) => c === "read_keeper_file" && a.file === "charter.md"), "the charter is read inline");
+  assert.ok(!t.includes("PROPOSED RULES"), "no block while it proposed nothing");
+  assert.ok(t.includes("empty") && t.includes("0 marks"), "the notebook says its size and its marks");
+  // A rule it proposed is answered on this tab, and its notebook says when it is too big.
+  const ruleCalls = [];
+  const ruled = { ...view, ruleProposals: [{ id: "r1", text: "Never review a draft.", why: "asked twice", at: 1 }], notebookBytes: 40 * 1024, marks: 12 };
+  const ruleSb = sandboxFor([ruled], ruleCalls);
+  ruleSb.state.keeperTab = "files";
+  const rulePage = stubEl();
+  ruleSb.renderKeeperTab(rulePage, "ci");
+  const rt = texts(rulePage);
+  for (const want of ["PROPOSED RULES", "1 waiting for you", "Never review a draft.", "Accept", "Decline", "40 KB of 16", "12 marks"]) assert.ok(rt.includes(want), want);
+  assert.ok(rt.some((x) => x.startsWith("Why: asked twice")));
+  descendants(rulePage).find((e) => e.tagName === "BUTTON" && e.textContent === "Accept").onclick();
+  await new Promise((r) => setTimeout(r, 0));
+  assert.ok(ruleCalls.some(([c, a]) => c === "answer_keeper_rule" && a.proposal === "r1" && a.accept === true));
   const off = stubEl();
   const offSb = sandboxFor([view], [], { webhooks: false });
   offSb.state.keeperTab = "setup";

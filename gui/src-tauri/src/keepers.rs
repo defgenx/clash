@@ -686,6 +686,19 @@ pub(crate) fn settle_keeper_result(
     Ok(())
 }
 
+/// Your answer to a standing rule the keeper proposed.
+#[tauri::command]
+pub(crate) fn answer_keeper_rule(
+    app: tauri::AppHandle,
+    id: String,
+    proposal: String,
+    accept: bool,
+) -> Result<(), String> {
+    driver::answer_rule(&store::root(), &id, &proposal, accept)?;
+    changed(&app);
+    Ok(())
+}
+
 const FILES: [&str; 2] = ["charter.md", "notebook.md"];
 
 #[tauri::command]

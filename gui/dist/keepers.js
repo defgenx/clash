@@ -718,22 +718,65 @@
     return out;
   }
 
-  /// The inbox's keeper rows: one per keeper with results that need you.
+  /// The inbox's keeper rows: one per keeper with results that need you or
+  /// a standing rule it proposed.
   function keeperInboxRows(views, now) {
     const out = [];
     for (const v of views || []) {
       const needs = keeperNeeds(v, now);
-      if (!needs.length) continue;
+      const rules = ruleProposals(v, now);
+      if (!needs.length && !rules.length) continue;
       const text = (r) => `${`${r.did} ${r.ref || r.title}`.trim()}${r.sessionLine || r.summary ? ` — ${r.sessionLine || r.summary}` : ""}`;
       out.push({
         id: v.keeper.id,
         name: v.keeper.name,
         // `sessionId`: a result whose session has an inbox row of its own
         // is told there (attention.js), with `about` as its context.
-        items: needs.map((r) => ({ text: text(r), failed: r.outcome === "failed", sessionId: r.sessionId, about: r.ref || r.title, at: r.at })),
+        items: needs
+          .map((r) => ({ text: text(r), failed: r.outcome === "failed", sessionId: r.sessionId, about: r.ref || r.title, at: r.at }))
+          .concat(rules.map((p) => ({ text: `proposes a rule: ${p.text}`, failed: false, rule: true, about: "a standing rule", at: p.at }))),
       });
     }
     return out;
+  }
+
+  /// The editor's Standing rules field as the rules it saves: one a line,
+  /// list markers dropped, none twice (normalize in keeper.rs).
+  function rulesFromText(text) {
+    const out = [];
+    for (const line of String(text || "").split("\n")) {
+      const rule = line.replace(/\s+/g, " ").replace(/^[-* ]+/, "").trim();
+      if (rule && !out.includes(rule)) out.push(rule);
+    }
+    return out;
+  }
+
+  /// The standing rules a keeper proposed and you have not answered.
+  function ruleProposals(view, now) {
+    const list = (view && view.ruleProposals) || [];
+    return list
+      .filter((p) => p && typeof p.id === "string" && typeof p.text === "string" && p.text.trim())
+      .map((p) => ({ id: p.id, text: p.text, why: typeof p.why === "string" ? p.why : "", at: Number(p.at) || 0, when: ago(Number(p.at) || 0, now) }));
+  }
+
+  /// NOTEBOOK_BUDGET in keeper.rs.
+  const NOTEBOOK_BUDGET = 16 * 1024;
+
+  /// The notebook's size against its budget, and the marks kept beside it.
+  function notebookFacts(view) {
+    const bytes = Math.max(0, Number(view && view.notebookBytes) || 0);
+    const marks = Math.max(0, Math.floor(Number(view && view.marks) || 0));
+    const over = bytes > NOTEBOOK_BUDGET;
+    const kb = bytes < 1024 ? (bytes ? "under 1 KB" : "empty") : `${Math.round(bytes / 1024)} KB`;
+    return {
+      over,
+      size: bytes ? `${kb} of ${NOTEBOOK_BUDGET / 1024}` : kb,
+      sizeTitle: over
+        ? "Over its budget: its next call tells it to cut the notebook down before anything else"
+        : `A call past ${NOTEBOOK_BUDGET / 1024} KB tells the keeper to cut it down first`,
+      marks: `${marks} mark${marks === 1 ? "" : "s"}`,
+      marksTitle: "What it already handled (a PR at a commit, a ticket, a run): kept by clash for 90 days, outside the notebook",
+    };
   }
 
   /// The keeper's session row: the running one first, else any.
@@ -1809,6 +1852,9 @@
     keeperFeedView,
     keeperStartedFor,
     keeperInboxRows,
+    rulesFromText,
+    ruleProposals,
+    notebookFacts,
     withoutNeeds,
     keeperRunView,
     keeperRow,

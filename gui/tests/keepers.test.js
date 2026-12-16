@@ -972,6 +972,33 @@ test("a preset has the rights its steps use, and no other", () => {
   assert.ok(!/\brm -/.test(t("disk").job) && t("disk").job.includes("Never `rm`"));
 });
 
+test("standing rules: the editor's lines, what it proposed, and the notebook's size", () => {
+  const K = require("../dist/keepers.js");
+  assert.deepEqual(K.rulesFromText(" - Never review a draft. \n\n* Skip   bots\nNever review a draft."), ["Never review a draft.", "Skip bots"]);
+  assert.deepEqual(K.rulesFromText(""), []);
+  // A peer's list is read as untrusted: only whole proposals are kept.
+  const v = { keeper: { id: "rr", name: "Review requests" }, ruleProposals: [{ id: "r1", text: "Skip bots", why: "asked", at: 1000 }, { id: 3, text: "x" }, { id: "r2", text: " " }, null] };
+  const list = K.ruleProposals(v, 61000);
+  assert.equal(list.length, 1);
+  assert.equal(list[0].why, "asked");
+  // It waits in the inbox as a row of its own kind.
+  const rows = K.keeperInboxRows([v], 61000);
+  assert.equal(rows.length, 1);
+  assert.deepEqual(rows[0].items.map((i) => [i.text, i.rule]), [["proposes a rule: Skip bots", true]]);
+  const A = require("../dist/attention.js");
+  const row = A.attentionRows({ keepers: rows }).find((r) => r.kind === "keeper");
+  assert.equal(row.rules, true);
+  assert.equal(row.status, "proposal");
+  assert.equal(K.notebookFacts({}).size, "empty");
+  assert.deepEqual([K.notebookFacts({ notebookBytes: 500, marks: 1 }).size, K.notebookFacts({ marks: 1 }).marks], ["under 1 KB of 16", "1 mark"]);
+  const big = K.notebookFacts({ notebookBytes: 176 * 1024, marks: 310 });
+  assert.deepEqual([big.size, big.over, big.marks], ["176 KB of 16", true, "310 marks"]);
+  assert.equal(K.notebookFacts({ notebookBytes: 16 * 1024 }).over, false);
+  // The budget is the backend's.
+  const rust = fs.readFileSync(path.join(__dirname, "../../src/application/keeper.rs"), "utf8");
+  assert.ok(rust.includes("pub const NOTEBOOK_BUDGET: u64 = 16 * 1024;"));
+});
+
 test("a list is shown a page at a time, and says what to fetch", () => {
   const K = require("../dist/keepers.js");
   assert.deepEqual(K.pageWindow(132, 40, 0, 20), { page: 0, pages: 7, size: 20, from: 0, to: 20, total: 132, need: 0, label: "1–20 of 132" });

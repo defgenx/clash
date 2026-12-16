@@ -11,7 +11,8 @@ use chrono::{Datelike, Duration, NaiveDateTime, NaiveTime, Weekday};
 use crate::application::autonomy::{self, Autonomy};
 use crate::domain::entities::{AgentKind, Session, SessionStatus};
 use crate::domain::keeper::{
-    Call, CallState, Keeper, KeeperState, Route, SignalKind, Wake, WakeOn, NO_CALL_LIMIT,
+    Call, CallState, Keeper, KeeperPrivate, KeeperState, Route, RuleProposal, SignalKind, Wake,
+    WakeOn, NO_CALL_LIMIT,
 };
 use crate::domain::workflow::{DecisionStatus, WorkflowItem};
 
@@ -77,6 +78,77 @@ fn parse_day(d: &str) -> Option<Weekday> {
 /// The longest `job` a keeper keeps; a longer one belongs in its charter.
 pub const MAX_JOB_CHARS: usize = 4000;
 
+/// How many standing rules a keeper keeps, how long one is, and how many
+/// it may have waiting for an answer.
+pub const MAX_RULES: usize = 30;
+pub const MAX_RULE_CHARS: usize = 300;
+pub const MAX_RULE_PROPOSALS: usize = 10;
+
+/// A standing rule as it is kept: one line, no list marker.
+pub fn clean_rule(text: &str) -> Result<String, String> {
+    let line = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    let line = line.trim_start_matches(['-', '*', ' ']).trim().to_string();
+    if line.is_empty() {
+        return Err("A standing rule needs some words".into());
+    }
+    if line.chars().count() > MAX_RULE_CHARS {
+        return Err(format!(
+            "A standing rule is at most {MAX_RULE_CHARS} characters"
+        ));
+    }
+    Ok(line)
+}
+
+/// Keeper `k` proposes `text` as a standing rule: kept in `pv` until the
+/// human answers, or the reason it is not.
+pub fn propose_rule(
+    pv: &mut KeeperPrivate,
+    k: &Keeper,
+    text: &str,
+    why: &str,
+    now: i64,
+) -> Result<(), String> {
+    let text = clean_rule(text)?;
+    if k.rules.contains(&text) {
+        return Err("That is already one of your standing rules".into());
+    }
+    if pv.rule_proposals.iter().any(|p| p.text == text) {
+        return Err("You already proposed that rule; it waits for the human".into());
+    }
+    if pv.rule_proposals.len() >= MAX_RULE_PROPOSALS {
+        return Err(format!(
+            "{MAX_RULE_PROPOSALS} proposed rules already wait for the human; propose no more until they answer"
+        ));
+    }
+    let mut n = now;
+    while pv.rule_proposals.iter().any(|p| p.id == format!("r{n:x}")) {
+        n += 1;
+    }
+    let why: String = why.split_whitespace().collect::<Vec<_>>().join(" ");
+    pv.rule_proposals.push(RuleProposal {
+        id: format!("r{n:x}"),
+        text,
+        why: why.chars().take(MAX_RULE_CHARS).collect(),
+        at: now,
+    });
+    Ok(())
+}
+
+/// `text` added to `k`'s standing rules, or the reason it cannot be.
+pub fn add_rule(k: &mut Keeper, text: &str) -> Result<(), String> {
+    let text = clean_rule(text)?;
+    if k.rules.contains(&text) {
+        return Ok(());
+    }
+    if k.rules.len() >= MAX_RULES {
+        return Err(format!(
+            "It already has {MAX_RULES} standing rules; remove one in its editor first"
+        ));
+    }
+    k.rules.push(text);
+    Ok(())
+}
+
 pub fn normalize(mut k: Keeper) -> Result<Keeper, String> {
     k.name = k.name.trim().to_string();
     if k.name.is_empty() {
@@ -111,6 +183,20 @@ pub fn normalize(mut k: Keeper) -> Result<Keeper, String> {
             "How it does its job is at most {MAX_JOB_CHARS} characters; put the rest in its charter"
         ));
     }
+    let mut rules: Vec<String> = Vec::new();
+    for r in std::mem::take(&mut k.rules) {
+        if r.trim().is_empty() {
+            continue;
+        }
+        let r = clean_rule(&r)?;
+        if !rules.contains(&r) {
+            rules.push(r);
+        }
+    }
+    if rules.len() > MAX_RULES {
+        return Err(format!("A keeper has at most {MAX_RULES} standing rules"));
+    }
+    k.rules = rules;
     k.model = k.model.trim().to_string();
     if k.model.chars().any(char::is_whitespace) {
         return Err("A model id contains no whitespace".into());
@@ -1284,7 +1370,10 @@ fn notebook_text(bytes: u64) -> String {
          facts about this machine and its people. No log of what a call did (clash keeps your \
          runs and reports) and no list of things handled: mark those instead, \
          `\"$CLASH_BIN\" keeper mark <key> <note>` (a key is one word, such as owner/repo#12), \
-         and check with `\"$CLASH_BIN\" keeper seen <key>`. A mark lasts 90 days.\n",
+         and check with `\"$CLASH_BIN\" keeper seen <key>`. A mark lasts 90 days. A rule the \
+         human gives you for good (always…, never…) is not yours to keep there either: propose \
+         it with `\"$CLASH_BIN\" keeper rule <the rule> --why <reason>`, and it joins your \
+         charter once they accept it.\n",
     );
     if bytes > NOTEBOOK_BUDGET {
         out.push_str(&format!(
@@ -1297,6 +1386,26 @@ fn notebook_text(bytes: u64) -> String {
         ));
     }
     out
+}
+
+/// A notebook's size against its budget and the marks beside it, in one
+/// line (the desktop's chips: `notebookFacts` in keepers.js).
+pub fn notebook_line(bytes: u64, marks: usize) -> String {
+    let size = match bytes {
+        0 => "empty".to_string(),
+        b if b < 1024 => "under 1 KB".to_string(),
+        b => format!("{} KB", (b as f64 / 1024.0).round() as u64),
+    };
+    let over = if bytes > NOTEBOOK_BUDGET {
+        format!(
+            ", over its {} KB budget: its next call cuts it down",
+            NOTEBOOK_BUDGET / 1024
+        )
+    } else {
+        String::new()
+    };
+    let s = if marks == 1 { "" } else { "s" };
+    format!("{size}{over} · {marks} mark{s}")
 }
 
 /// What a call says beyond the call itself.
@@ -1687,9 +1796,11 @@ const READ_ONLY_GH_API: &[&str] = &[
     "Bash(gh api repos/*/pulls/*/comments --paginate)",
 ];
 
-/// A keeper's own marks (`keeper_ledger`), under both names a call may use
-/// for clash.
+/// A keeper's own marks (`keeper_ledger`) and rule proposals, under both
+/// names a call may use for clash.
 const MARK_COMMANDS: &[&str] = &[
+    "Bash(clash keeper rule *)",
+    "Bash(\"$CLASH_BIN\" keeper rule *)",
     "Bash(clash keeper mark *)",
     "Bash(clash keeper seen *)",
     "Bash(clash keeper forget *)",
@@ -1782,8 +1893,14 @@ pub fn charter_template(k: &Keeper) -> String {
             "Do what my call is about the way *How I do it* says",
         )
     };
+    let rules = if k.rules.is_empty() {
+        String::new()
+    } else {
+        let lines: String = k.rules.iter().map(|r| format!("- {r}\n")).collect();
+        format!("## Standing rules\n{lines}\n")
+    };
     let mut out = format!(
-        "# {}\n\n{about}\n\n{job}\
+        "# {}\n\n{about}\n\n{job}{rules}\
          ## On every call\n\
          - {first}, then say in a few lines what I found and what I did.\n\
          - Write the report the call asks for: one result per thing I acted on, marked \
@@ -1854,7 +1971,13 @@ pub fn charter_template(k: &Keeper) -> String {
 
 /// The sections clash writes in every charter, edited or not: what the
 /// keeper's settings let it do. `docs/keepers.md` → *The charter*.
-const CLASH_SECTIONS: &[&str] = &["On every call", "I decide and act", "I may", "I never"];
+const CLASH_SECTIONS: &[&str] = &[
+    "Standing rules",
+    "On every call",
+    "I decide and act",
+    "I may",
+    "I never",
+];
 
 /// A charter cut at its `## ` headings (outside code fences): what comes
 /// before the first, then each heading with the text under it.
@@ -2883,6 +3006,84 @@ mod tests {
     }
 
     #[test]
+    fn standing_rules_are_one_line_each_and_written_into_the_charter() {
+        let k = Keeper {
+            name: "CI".into(),
+            cwd: "/w".into(),
+            job: "1. Read the log.".into(),
+            ..Default::default()
+        };
+        let plain = charter_template(&k);
+        assert!(!plain.contains("## Standing rules"), "no rule, no section");
+        let ruled = normalize(Keeper {
+            rules: vec![
+                " - Never review\n a draft. ".into(),
+                "".into(),
+                "Never review a draft.".into(),
+            ],
+            ..k.clone()
+        })
+        .unwrap();
+        assert_eq!(ruled.rules, ["Never review a draft."]);
+        let c = charter_template(&ruled);
+        assert!(c.contains(
+            "1. Read the log.\n\n## Standing rules\n- Never review a draft.\n\n## On every call\n"
+        ));
+        // An edited charter takes the rules too, and loses them with the setting.
+        let mine = plain.replace("# CI\n", "# My CI\n");
+        let synced = sync_charter(&mine, &k, &ruled);
+        assert!(synced.contains("## Standing rules\n- Never review a draft.\n\n## On every call\n"));
+        assert!(!sync_charter(&synced, &ruled, &k).contains("## Standing rules"));
+        assert!(clean_rule(&"x".repeat(MAX_RULE_CHARS + 1)).is_err());
+        let many = Keeper {
+            rules: (0..=MAX_RULES).map(|i| format!("Rule {i}")).collect(),
+            ..k
+        };
+        assert!(normalize(many).is_err());
+    }
+
+    #[test]
+    fn a_notebook_says_its_size_and_its_marks() {
+        assert_eq!(notebook_line(0, 0), "empty · 0 marks");
+        assert_eq!(notebook_line(500, 1), "under 1 KB · 1 mark");
+        assert_eq!(notebook_line(16 * 1024, 3), "16 KB · 3 marks");
+        assert_eq!(
+            notebook_line(176 * 1024, 310),
+            "176 KB, over its 16 KB budget: its next call cuts it down · 310 marks"
+        );
+    }
+
+    #[test]
+    fn a_keeper_proposes_a_rule_once_and_only_a_few_wait() {
+        let mut k = Keeper {
+            rules: vec!["Never review a draft.".into()],
+            ..Default::default()
+        };
+        let mut pv = KeeperPrivate::default();
+        assert!(propose_rule(&mut pv, &k, "Never review a draft.", "", 1).is_err());
+        propose_rule(&mut pv, &k, "- Skip   bots", "asked\ntwice", 1).unwrap();
+        assert_eq!(pv.rule_proposals[0].text, "Skip bots");
+        assert_eq!(pv.rule_proposals[0].why, "asked twice");
+        assert!(
+            propose_rule(&mut pv, &k, "Skip bots", "", 2).is_err(),
+            "already waiting"
+        );
+        // Two at the same instant keep ids of their own.
+        propose_rule(&mut pv, &k, "Be brief", "", 1).unwrap();
+        assert_ne!(pv.rule_proposals[0].id, pv.rule_proposals[1].id);
+        for i in 0..MAX_RULE_PROPOSALS - 2 {
+            propose_rule(&mut pv, &k, &format!("Rule {i}"), "", 3).unwrap();
+        }
+        assert!(propose_rule(&mut pv, &k, "One more", "", 4).is_err());
+        // Accepting adds it once, up to the limit.
+        add_rule(&mut k, "Skip bots").unwrap();
+        add_rule(&mut k, "Skip bots").unwrap();
+        assert_eq!(k.rules.len(), 2);
+        k.rules = (0..MAX_RULES).map(|i| format!("Rule {i}")).collect();
+        assert!(add_rule(&mut k, "Past the limit").is_err());
+    }
+
+    #[test]
     fn a_keeper_that_may_clean_says_so_and_runs_the_cleaners_unasked() {
         let mut k = Keeper {
             name: "Disk".into(),
@@ -2986,7 +3187,8 @@ mod tests {
             || r.starts_with("Bash(git ")
             || r.contains(" keeper mark ")
             || r.contains(" keeper seen ")
-            || r.contains(" keeper forget ")));
+            || r.contains(" keeper forget ")
+            || r.contains(" keeper rule ")));
         // `X:*` is Claude Code's prefix rule.
         let allowed = |cmd: &str| {
             allow[1..]

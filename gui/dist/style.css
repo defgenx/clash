@@ -7233,6 +7233,7 @@ button.keeper-pill.btn:hover { border-color: var(--accent); color: var(--accent)
 .keeper-acts button,
 .keeper-tile-acts button,
 .keeper-files button,
+.keeper-rules button,
 .keeper-proposal button,
 .keeper-call > button:not(.icon-btn),
 .keeper-wire-add,
@@ -7252,6 +7253,7 @@ button.keeper-pill.btn:hover { border-color: var(--accent); color: var(--accent)
 .keeper-acts button:hover,
 .keeper-tile-acts button:hover,
 .keeper-files button:hover,
+.keeper-rules button:not(.primary):hover,
 .keeper-proposal button:hover,
 .keeper-call > button:not(.icon-btn):hover,
 .keeper-wire-add:hover,
@@ -7891,6 +7893,14 @@ button.keeper-needs-btn:hover { background: color-mix(in srgb, var(--st-promptin
 .keeper-file-chip { padding: 0 6px; border: 1px solid var(--border); border-radius: 8px; font-size: 10px; font-weight: 500; letter-spacing: 0; color: var(--fg-dim); }
 .keeper-file-chip.own { border-color: color-mix(in srgb, var(--accent) 55%, var(--border)); color: var(--accent); }
 .keeper-file-tools { display: flex; gap: 6px; flex: none; }
+.keeper-file-chip.warn { border-color: color-mix(in srgb, var(--st-prompting) 55%, var(--border)); color: var(--st-prompting); }
+.keeper-files-wrap { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
+.keeper-rules { padding: 12px 14px; border: 1px solid color-mix(in srgb, var(--accent) 45%, var(--border)); border-radius: 8px; background: var(--bg-elev, var(--bg)); }
+.keeper-rule { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 8px 0; border-top: 1px solid var(--border); }
+.keeper-rule-words { min-width: 0; }
+.keeper-rule-text { font-size: 13px; overflow-wrap: anywhere; }
+.keeper-rule-tools { display: flex; gap: 6px; flex: none; }
+.keeper-dialog textarea.keeper-job.keeper-rules-field { min-height: 60px; }
 /* The new-keeper picker's sections. */
 .keeper-picker-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; font-size: 11px; font-weight: 600; letter-spacing: 0.06em; color: var(--fg-dim); }
 .keeper-picker-head > span { white-space: nowrap; }

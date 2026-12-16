@@ -187,9 +187,11 @@
         key: `keeper:${k.id}`,
         kind: "keeper",
         keeperId: k.id,
+        // Only rules to answer: the row opens where they are answered.
+        rules: items.every((it) => it.rule),
         title: k.name,
         context: "keeper",
-        status: failed ? "failed" : "needs you",
+        status: failed ? "failed" : items.every((it) => it.rule) ? "proposal" : "needs you",
         band,
         bands: [band],
         reasons: items

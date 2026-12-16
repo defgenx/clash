@@ -261,6 +261,22 @@ impl DetailView for KeeperDetailView {
         if k.propose {
             info = info.row("Proposes", "may file draft workflow items");
         }
+        if !k.rules.is_empty() {
+            info = info.row("Standing rules", &k.rules.len().to_string());
+        }
+        if !v.rule_proposals.is_empty() {
+            info = info.row(
+                "Proposed rules",
+                &format!(
+                    "{} waiting for you — accept or decline in the desktop app",
+                    v.rule_proposals.len()
+                ),
+            );
+        }
+        info = info.row(
+            "Notebook",
+            &crate::application::keeper::notebook_line(v.notebook_bytes, v.marks),
+        );
         info = info
             .row(
                 "Accepts calls from",

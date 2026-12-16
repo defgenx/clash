@@ -256,6 +256,16 @@ enum KeeperCmd {
         #[arg(long)]
         keeper: Option<String>,
     },
+    /// A keeper proposes a standing rule for its charter; it becomes one
+    /// only when you accept it in the desktop app
+    Rule {
+        text: Vec<String>,
+        /// Why, in a few words
+        #[arg(long, default_value = "")]
+        why: String,
+        #[arg(long)]
+        keeper: Option<String>,
+    },
     /// Whether a keeper marked a key, and the note it left
     Seen {
         key: String,
@@ -622,6 +632,18 @@ fn run_keeper(action: KeeperCmd) -> Result<()> {
                 std::process::exit(1);
             }
             println!("Marked {}.", lines.len());
+        }
+        KeeperCmd::Rule { text, why, keeper } => {
+            let id = ledger_keeper(&root, keeper);
+            match infrastructure::keeper_driver::propose_rule(&root, &id, &text.join(" "), &why) {
+                Ok(()) => println!(
+                    "Proposed. It is not a rule yet: it joins your charter when the human accepts it in clash."
+                ),
+                Err(e) => {
+                    eprintln!("{e}");
+                    std::process::exit(1);
+                }
+            }
         }
         KeeperCmd::Seen { key, keeper } => {
             let id = ledger_keeper(&root, keeper);

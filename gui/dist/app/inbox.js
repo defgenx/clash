@@ -127,7 +127,7 @@ function openInboxRow(r) {
   } else if (r.kind === "proposal") {
     reviewProposal(r.proposalId);
   } else if (r.kind === "keeper") {
-    openKeeperTab(r.keeperId, { filter: "needs" });
+    openKeeperTab(r.keeperId, r.rules ? { tab: "files" } : { filter: "needs" });
   } else {
     const item = wfItem(r.project, r.slug);
     if (item) openWorkflowTab(item);

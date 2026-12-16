@@ -269,7 +269,8 @@ function keeperMenu(e, id) {
 /// A keeper's own tab.
 /// `filter: "needs"` opens (or turns) its calls feed to the results that
 /// need you.
-function openKeeperTab(id, { filter } = {}) {
+function openKeeperTab(id, { filter, tab } = {}) {
+  if (tab) state.keeperTab = tab;
   const view = keeperViewById(id);
   const name = view ? view.keeper.name : id;
   openViewTab(`view:keeper:${id}`, `◉ ${name}`, (el) => {
@@ -709,7 +710,7 @@ function renderKeeperTab(el, id) {
     more.append(keeperTimelineEl(view, now), keeperProposalsEl(view, proposals));
     el.appendChild(more);
   } else if (tab === "files") {
-    el.appendChild(keeperFilesEl(card));
+    el.appendChild(keeperFilesEl(card, view));
   } else {
     // The run beside its calls on a wide page, above them otherwise.
     const activity = keeperEl("div", "keeper-activity");
@@ -1491,8 +1492,13 @@ function paintKeeperStarted(page, view) {
 /// Charter and notebook, side by side: what each is and who writes it, the
 /// document, and its editor in place. The charter says whether it still
 /// follows the keeper's settings.
-function keeperFilesEl(card) {
+function keeperFilesEl(card, view) {
+  const wrap = keeperEl("div", "keeper-files-wrap");
+  const rules = keeperRuleProposalsEl(card, view);
+  if (rules) wrap.appendChild(rules);
   const box = keeperEl("div", "keeper-files");
+  wrap.appendChild(box);
+  const facts = notebookFacts(view);
   const doc = (file, title, caption) => {
     const pane = keeperEl("section", "keeper-file");
     const head = keeperEl("div", "keeper-file-head");
@@ -1501,6 +1507,15 @@ function keeperFilesEl(card) {
     line.appendChild(keeperEl("span", "", title));
     const chip = keeperEl("span", "keeper-file-chip hidden");
     line.appendChild(chip);
+    if (file === "notebook.md") {
+      chip.classList.remove("hidden");
+      chip.classList.toggle("warn", facts.over);
+      chip.textContent = facts.size;
+      chip.title = facts.sizeTitle;
+      const marks = keeperEl("span", "keeper-file-chip", facts.marks);
+      marks.title = facts.marksTitle;
+      line.appendChild(marks);
+    }
     names.append(line, keeperEl("p", "keeper-explain", caption));
     const tools = keeperEl("div", "keeper-file-tools");
     head.append(names, tools);
@@ -1530,7 +1545,7 @@ function keeperFilesEl(card) {
         chip.textContent = follows ? "follows its settings" : "edited by you";
         chip.title = follows
           ? "clash wrote it from the keeper's settings and rewrites it when you save the keeper"
-          : "You edited it, so clash no longer rewrites it when the keeper's settings change";
+          : "Your text stays. What the settings decide — its standing rules and what it may and never does — is still written again when you save the keeper";
         if (follows === false) {
           const reset = keeperEl("button", "", "Rewrite from settings…");
           reset.title = "Replace it with the charter clash writes from this keeper's settings";
@@ -1584,8 +1599,46 @@ function keeperFilesEl(card) {
   };
   box.append(
     doc("charter.md", "CHARTER", "Who it is, how it does its job, what it may and never does. Every call names it; it reads it again when it changes."),
-    doc("notebook.md", "NOTEBOOK", "Its own memory between calls. It writes this itself — edit it to correct what it believes."),
+    doc("notebook.md", "NOTEBOOK", "What it learned that stays true between calls. It writes this itself — edit it to correct what it believes. What it already handled is in its marks, not here."),
   );
+  return wrap;
+}
+
+/// Standing rules the keeper proposed for its own charter, each answered
+/// here; null when none waits.
+function keeperRuleProposalsEl(card, view) {
+  const list = ruleProposals(view, Date.now());
+  if (!list.length) return null;
+  const box = keeperEl("section", "keeper-rules");
+  const head = keeperEl("div", "keeper-section-head");
+  head.appendChild(keeperEl("span", "", "PROPOSED RULES"));
+  head.appendChild(keeperEl("span", "hint", `${list.length} waiting for you`));
+  box.appendChild(head);
+  box.appendChild(keeperEl("p", "keeper-explain", `${card.name} asks to keep ${list.length === 1 ? "this" : "these"} for good. Accepted, a rule is written into its charter under Standing rules and listed in its editor; declined, it is dropped.`));
+  for (const p of list) {
+    const row = keeperEl("div", "keeper-rule");
+    const words = keeperEl("div", "keeper-rule-words");
+    words.appendChild(keeperEl("div", "keeper-rule-text", p.text));
+    words.appendChild(keeperEl("div", "hint", [p.why && `Why: ${p.why}`, p.when].filter(Boolean).join(" · ")));
+    const answer = (accept, button) =>
+      busyButton(button, () =>
+        invoke("answer_keeper_rule", { id: card.id, proposal: p.id, accept }).then(
+          () => {
+            flashToast(accept ? "Rule accepted — it is in the charter" : "Rule declined");
+            return syncKeepersView();
+          },
+          (e) => uiAlert(`${e}`)
+        )
+      );
+    const decline = keeperEl("button", "", "Decline");
+    decline.onclick = () => answer(false, decline);
+    const accept = keeperEl("button", "primary", "Accept");
+    accept.onclick = () => answer(true, accept);
+    const tools = keeperEl("div", "keeper-rule-tools");
+    tools.append(decline, accept);
+    row.append(words, tools);
+    box.appendChild(row);
+  }
   return box;
 }
 
@@ -2151,6 +2204,7 @@ async function editKeeperFlow(view, opts = {}) {
     propose: !!k.propose,
     about: k.about || "",
     job: k.job || "",
+    rules: [...(k.rules || [])],
     accepts: [...(k.accepts || [])],
     tell: k.tell || "",
     mayStart: !!k.mayStart,
@@ -2218,6 +2272,14 @@ async function editKeeperFlow(view, opts = {}) {
   );
   job.classList.add("keeper-job");
   job.oninput = () => (form.job = job.value);
+  const rules = keeperField(
+    who,
+    "Standing rules",
+    Object.assign(document.createElement("textarea"), { value: form.rules.join("\n"), rows: 3, placeholder: "Never review a draft.\nSkip pull requests opened by bots.", spellcheck: true }),
+    "one a line, at most 30; always in its charter, edited or not. It may propose one, which you accept on its Charter & notebook tab"
+  );
+  rules.classList.add("keeper-job", "keeper-rules-field");
+  rules.oninput = () => (form.rules = rulesFromText(rules.value));
 
   const harnessSec = keeperSection(d.body, "How it runs", "which agent, which model, and how freely it may act");
   const agentSlot = keeperEl("div");
@@ -2471,7 +2533,7 @@ async function editKeeperFlow(view, opts = {}) {
       try {
         const saved = await invoke("save_keeper", {
           keeper: { ...k, name: form.name, cwd: form.cwd, agent: form.agent, model: form.model, autonomy: form.autonomy, dailyCalls: form.dailyCalls, keepCalls: form.keepCalls, report, propose: form.propose,
-            about: form.about, job: form.job, accepts: form.accepts, tell: form.tell, mayStart: form.mayStart, parallelStarts: form.mayStart ? form.parallelStarts || 3 : form.parallelStarts, startTeam: form.startTeam, mayReview: form.mayReview, mayClean: form.mayClean, skill: callSkill.skill, wakes },
+            about: form.about, job: form.job, rules: form.rules, accepts: form.accepts, tell: form.tell, mayStart: form.mayStart, parallelStarts: form.mayStart ? form.parallelStarts || 3 : form.parallelStarts, startTeam: form.startTeam, mayReview: form.mayReview, mayClean: form.mayClean, skill: callSkill.skill, wakes },
         });
         d.close();
         flashToast(k.id ? `${saved.name} saved` : `${saved.name} created — its charter says what it may do`);

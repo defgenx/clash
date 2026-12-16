@@ -73,6 +73,11 @@ pub struct Keeper {
     /// (`docs/keepers.md` → *The charter*). Empty = its wakes' prompts say it all.
     #[serde(skip_serializing_if = "String::is_empty")]
     pub job: String,
+    /// Standing rules, one line each, written into its charter
+    /// (`docs/keepers.md` → *Standing rules*): yours, or ones it proposed
+    /// and you accepted.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub rules: Vec<String>,
     /// Who may call it with `clash keeper call`, besides you and its own
     /// wakes: `sessions` (any clash session), `workflow` (workflow sessions),
     /// `keepers` (other keepers). Empty = nobody.
@@ -357,6 +362,22 @@ pub struct KeeperPrivate {
     /// Results you marked handled (`keeper_report::settle_key`), newest
     /// last, at most `keeper_report::MAX_SETTLED`.
     pub settled: Vec<String>,
+    /// Standing rules it proposed (`clash keeper rule`), waiting for your
+    /// answer, oldest first, at most `keeper::MAX_RULE_PROPOSALS`.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub rule_proposals: Vec<RuleProposal>,
+}
+
+/// A standing rule a keeper proposed for its own charter.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct RuleProposal {
+    pub id: String,
+    pub text: String,
+    /// Why it proposes it, in its words; may be empty.
+    pub why: String,
+    /// Epoch millis.
+    pub at: i64,
 }
 
 /// A session a keeper started (`outbox/start/*.json`).
@@ -422,4 +443,10 @@ pub struct KeeperView {
     /// What those runs achieved, newest first
     /// (`application::keeper_report`).
     pub outcomes: Vec<crate::domain::activity::Outcome>,
+    /// Standing rules it proposed, waiting for your answer, oldest first.
+    pub rule_proposals: Vec<RuleProposal>,
+    /// Its notebook's size, against `keeper::NOTEBOOK_BUDGET`.
+    pub notebook_bytes: u64,
+    /// How many marks its ledger holds.
+    pub marks: usize,
 }

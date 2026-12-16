@@ -1267,7 +1267,7 @@ for, how it stands, and the call that started it), both a page at a time
 The page fills its tab; on a wide one (1500px and more) Activity puts the
 calls and started sessions in a column beside the run panel, and Setup puts
 the next 24 hours beside the proposed items.
-**Charter & notebook**: the two files side by side, edited in place, the charter saying whether it still follows the keeper's settings (*Rewrite from settings…* keeps what it replaces as `charter.before-rewrite.md`). A keeper with a webhook wake has **Copy address** / **Copy secret**
+**Charter & notebook**: the two files side by side, edited in place, the charter saying whether it still follows the keeper's settings (*Rewrite from settings…* keeps what it replaces as `charter.before-rewrite.md`), the notebook its size against its budget and the keeper's marks, and above them the standing rules the keeper proposed, each accepted or declined there (`docs/keepers.md` → *Standing rules*). A keeper with a webhook wake has **Copy address** / **Copy secret**
 / **Rotate**. The editor opens on one sentence saying what the keeper will do,
 kept current as you change it, and offers only values that work for the
 chosen agent: installed agents, the models clash knows for it, clash's
