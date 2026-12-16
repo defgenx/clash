@@ -45,9 +45,12 @@ its release**, so the self-updater never sees a version it cannot download:
    minor, `fix` → patch, others none).
 2. **Build.** Every target is built from the pushed commit with that version
    set in `Cargo.toml` locally (`.github/actions/build`), nothing committed:
-   Linux x86_64 and arm64, and both macOS targets in one job. GitHub's macOS
-   arm64 pool is often short and cancels a job no runner takes; the Intel
-   pool (`macos-15-intel`) then builds both macOS targets instead.
+   Linux x86_64 and arm64, and both macOS targets in one job — run twice at
+   once, on the arm64 pool and the Intel pool (`macos-15-intel`). GitHub's
+   macOS arm64 pool is often short and cancels a job no runner takes after
+   about 15 minutes; with the Intel build already under way, that costs the
+   release nothing. The release takes the arm64 runner's archives when it ran,
+   else the Intel runner's, and needs only one of the two.
 3. **Tag & Release**, only when all four archives exist: commit
    `chore(release): vX`, push the tag, create the release with the archives
    and `SHA256SUMS.txt`. A failed release withdraws the tag it pushed. Then
@@ -55,7 +58,7 @@ its release**, so the self-updater never sees a version it cannot download:
    stays as is, and the next run starts from the tag.
 
 The last job, **Release verdict**, says whether the version shipped: it passes
-(with a warning when the Intel runner did the macOS build) or fails naming what
+(with a notice when the macOS archives are the Intel runner's) or fails naming what
 was missing — every release needs Linux x86_64 and arm64 and macOS arm64 and
 x86_64.
 

@@ -120,8 +120,9 @@ jobs:
           artifact: clash-${{ matrix.target }}
           cache-key: ${{ matrix.target }}-build
 
-  # Both macOS targets in one job. GitHub's macOS arm64 pool is often short and
-  # cancels a job no runner takes after ~15 minutes; build-mac-intel then does it.
+  # Both macOS targets in one job, on two pools at once: GitHub's macOS arm64
+  # pool is often short and cancels a job no runner takes after ~15 minutes,
+  # so build-mac-intel builds the same targets alongside instead of after it.
   build-mac:
     name: Build apple-darwin
     needs: version
@@ -146,11 +147,9 @@ jobs:
           cache-key: apple-darwin-build
 
   build-mac-intel:
-    name: Build apple-darwin (Intel fallback)
-    needs: [version, build-mac]
-    if: >-
-      !cancelled() && needs.version.outputs.version != '' &&
-      needs.build-mac.result != 'success'
+    name: Build apple-darwin (Intel)
+    needs: version
+    if: needs.version.outputs.version != ''
     runs-on: macos-15-intel
     timeout-minutes: 75
     steps:
@@ -168,7 +167,8 @@ jobs:
           targets: aarch64-apple-darwin x86_64-apple-darwin
           version: ${{ needs.version.outputs.version }}
           artifact: clash-apple-darwin-intel
-          cache-key: apple-darwin-build
+          # Its own cache: a build cache from the arm64 host does not fit this one.
+          cache-key: apple-darwin-intel-build
 
   publish:
     name: Tag & Release
@@ -192,7 +192,15 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           path: artifacts
+          pattern: clash-*-linux-gnu
           merge-multiple: true
+
+      # Both macOS jobs build the same two archives: the arm64 runner's when it
+      # ran, else the Intel runner's.
+      - uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+          name: ${{ needs.build-mac.result == 'success' && 'clash-apple-darwin' || 'clash-apple-darwin-intel' }}
 
       # Every asset the self-updater may ask for (src/infrastructure/update.rs).
       - name: Check every target is there, and checksum
@@ -281,7 +289,7 @@ jobs:
           PUBLISH: ${{ needs.publish.result }}
         run: |
           if [ "$PUBLISH" = success ]; then
-            [ "$MAC" = success ] || echo "::warning::No macOS arm64 runner took the job; both macOS targets were built on the Intel runner."
+            [ "$MAC" = success ] || echo "::notice::No macOS arm64 runner took the job; the macOS archives are the Intel runner's."
             echo "$TAG released for Linux (x86_64, arm64) and macOS (arm64, x86_64)."
             exit 0
           fi
