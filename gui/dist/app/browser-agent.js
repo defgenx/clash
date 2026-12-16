@@ -6,7 +6,21 @@
 
 /// Tell the backend the `browser.agents` setting (at boot and on change).
 function pushBrowserAgentsMode() {
-  invoke("browser_agents_mode", { mode: state.settings.browserAgents || "ask" }).catch(() => {});
+  invoke("browser_agents_mode", {
+    mode: state.settings.browserAgents || "ask",
+    engine: state.settings.browserEngine || "auto",
+    profile: state.settings.browserChromeProfile || "yours",
+  }).catch(() => {});
+}
+
+/// Opens Chrome's remote-debugging switch for the human to turn it on.
+async function openChromeSetup() {
+  try {
+    const name = await invoke("browser_chrome_setup");
+    flashToast(`In ${name}: tick “Allow remote debugging for this browser instance”, then allow clash when it asks`);
+  } catch (e) {
+    flashToast(`${e}`);
+  }
 }
 
 function browserAgentReply(id, value) {

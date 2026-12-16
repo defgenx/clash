@@ -10,8 +10,11 @@
     args
       .map((a) => {
         if (typeof a === "string") return a;
-        // WebKit's stack leaves the message out.
-        if (a instanceof Error) return `${a.name}: ${a.message}${a.stack ? "\n" + a.stack : ""}`;
+        if (a instanceof Error) {
+          // Chrome's stack starts with the message, WebKit's leaves it out.
+          const head = `${a.name}: ${a.message}`;
+          return a.stack && a.stack.startsWith(head) ? a.stack : `${head}${a.stack ? "\n" + a.stack : ""}`;
+        }
         try {
           return JSON.stringify(a);
         } catch (e) {

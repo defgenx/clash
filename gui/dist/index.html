@@ -263,13 +263,29 @@
                 <div class="setting-row inline" data-key="browser.signins"><span class="setting-label"></span><span class="setting-hint" id="set-browser-signins-from">…</span>
                   <span class="setting-actions"><button id="set-browser-signins-now" class="act-btn small" type="button" title="Bring every sign-in in now, whatever the setting says">Import now</button></span>
                 </div>
-                <label class="setting-row inline" data-key="browser.agents"><span class="setting-label">Agents in the browser</span><span class="setting-hint">Sessions drive clash's browser with <code>clash browser</code>: read pages, click, type, take screenshots.</span>
+                <label class="setting-row inline" data-key="browser.agents"><span class="setting-label">Agents in the browser</span><span class="setting-hint">Sessions drive a browser with <code>clash browser</code>: read pages, click, type, take screenshots.</span>
                   <select id="set-browser-agents">
                     <option value="ask">Ask once per session</option>
                     <option value="on">Allow</option>
                     <option value="off">Never</option>
                   </select>
                 </label>
+                <label class="setting-row inline" data-key="browser.engine"><span class="setting-label">Agents' browser</span><span class="setting-hint">Your Chrome (or Brave, Edge, Chromium, Vivaldi), driven like Claude in Chrome, or clash's own tabs.</span>
+                  <select id="set-browser-engine">
+                    <option value="auto">Your Chrome when installed</option>
+                    <option value="chrome">Your Chrome</option>
+                    <option value="clash">clash's tabs</option>
+                  </select>
+                </label>
+                <label class="setting-row inline" data-key="browser.chrome_profile"><span class="setting-label">Agents' Chrome profile</span><span class="setting-hint">Your everyday profile needs Chrome's remote debugging on, once; a separate profile is one clash starts.</span>
+                  <select id="set-browser-chrome-profile">
+                    <option value="yours">Your everyday profile</option>
+                    <option value="separate">A separate profile</option>
+                  </select>
+                </label>
+                <div class="setting-row inline" data-key="browser.chrome_profile"><span class="setting-label"></span><span class="setting-hint">Turn remote debugging on in your Chrome so agents can use your profile.</span>
+                  <span class="setting-actions"><button id="set-browser-chrome-setup" class="act-btn small" type="button">Turn on in Chrome…</button></span>
+                </div>
               </div>
             </div>
             <div class="settings-set">

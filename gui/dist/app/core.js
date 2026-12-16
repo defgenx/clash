@@ -71,6 +71,8 @@ const state = {
     backdropLive: true, // an animated theme's backdrop follows the agents (backdrop.js)
     browserSignins: "off", // off | auto — bring the default browser's sign-ins into clash's browser
     browserAgents: "ask", // off | ask | on — may agent sessions drive clash's browser (`clash browser`)
+    browserEngine: "auto", // auto | chrome | clash — the browser `clash browser` drives
+    browserChromeProfile: "yours", // yours | separate — which profile of your Chrome agents use
     notifications: true,
     titleAttention: true, // "clash (2!)" window title when sessions need input
     confirmKill: true, // confirm dialog before removing a session (never for stash)

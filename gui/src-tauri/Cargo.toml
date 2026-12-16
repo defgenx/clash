@@ -34,6 +34,10 @@ axum = { version = "0.8", default-features = false, features = ["http1", "tokio"
 hyper = { version = "1", features = ["client", "server", "http1"] }
 hyper-util = { version = "0.1", features = ["tokio", "service"] }
 http-body-util = "0.1"
+# `clash browser` driving a Chrome-family browser over its DevTools websocket
+# (`chrome.rs`); local ws:// only, so no TLS.
+tokio-tungstenite = { version = "0.30", default-features = false, features = ["connect", "handshake"] }
+futures-util = { version = "0.3", default-features = false, features = ["sink", "std"] }
 # The pairing link as a QR code in Settings → Remote (SVG only, no image deps).
 qrcode = { version = "0.14", default-features = false, features = ["svg"] }
 

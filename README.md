@@ -46,8 +46,9 @@ the terminal-native fallback, backed by the same core.
 - **Command palette** (`⌘K` / `⇧⌘P`) — run any command or jump to a session,
   workflow item, keeper or workspace by name; `?` lists every shortcut.
 - **Agents in the browser** — any session, on any agent CLI, reads and
-  drives clash's browser with `clash browser`: open a page, click, fill,
-  take a screenshot, read the console, on macOS and Linux.
+  drives your Chrome (or clash's own browser) with `clash browser`, like
+  Claude in Chrome with no extension: open a page, click, fill, take a
+  screenshot, read the console, on macOS and Linux.
 - **Files panel** — a git-aware file explorer with fuzzy find, search in
   files, a small editor with go to definition, a changed-files view, file
   history and blame.

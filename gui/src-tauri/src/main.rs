@@ -25,6 +25,7 @@ use tauri::{Emitter, Manager, State};
 
 mod browser_agent;
 mod browser_signins;
+mod chrome;
 mod connections;
 mod conversation;
 mod design_mode;
@@ -3849,12 +3850,35 @@ fn browser_stop(app: tauri::AppHandle, tab: String) -> Result<(), String> {
         .map_err(|e| e.to_string())
 }
 
-/// Open the native DevTools window for the tab's page.
+/// Open the native DevTools window for the tab's page — in a window of its
+/// own: WebKit docks it into the window holding the page by default, which
+/// here is clash's, and that pushes the whole interface around.
 #[tauri::command]
 fn browser_devtools(app: tauri::AppHandle, tab: String) -> Result<(), String> {
     let wv = browser_tab(&app, &tab).ok_or("no such tab")?;
-    wv.open_devtools();
-    Ok(())
+    wv.with_webview(|pw| {
+        #[cfg(target_os = "macos")]
+        // SAFETY: `_inspector` is WKWebView's inspector object (what wry's
+        // own `open_devtools` calls); `show` and `detach` take no arguments.
+        unsafe {
+            use objc2::runtime::AnyObject;
+            let wk: *mut AnyObject = pw.inner().cast();
+            let inspector: *mut AnyObject = objc2::msg_send![wk, _inspector];
+            if !inspector.is_null() {
+                let () = objc2::msg_send![inspector, show];
+                let () = objc2::msg_send![inspector, detach];
+            }
+        }
+        #[cfg(target_os = "linux")]
+        {
+            use webkit2gtk::{WebInspectorExt, WebViewExt};
+            if let Some(inspector) = pw.inner().inspector() {
+                inspector.show();
+                inspector.detach();
+            }
+        }
+    })
+    .map_err(|e| e.to_string())
 }
 
 #[tauri::command]
@@ -4256,6 +4280,7 @@ fn main() {
             remote::apply(app.handle());
             remote::spawn_heartbeat(app.handle().clone());
             // `clash browser` (docs/gui.md → Agents in the browser).
+            chrome::manage(app.handle());
             browser_agent::start(app.handle().clone());
             // In-process PTY session manager — the GUI's backbone, identical
             // to the TUI's in-process daemon. Dies with the app. Per-instance
@@ -4431,6 +4456,7 @@ fn main() {
             browser_get_url,
             browser_agent::browser_agents_mode,
             browser_agent::browser_agent_reply,
+            chrome::browser_chrome_setup,
             design_mode::browser_pick_start,
             design_mode::browser_pick_poll,
             design_mode::browser_pick_cancel,

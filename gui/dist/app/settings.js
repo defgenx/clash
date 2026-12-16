@@ -125,6 +125,8 @@ function syncSettingsUi() {
   $("set-link-open").value = s.linkOpen;
   $("set-browser-signins").value = s.browserSignins || "off";
   $("set-browser-agents").value = s.browserAgents || "ask";
+  $("set-browser-engine").value = s.browserEngine || "auto";
+  $("set-browser-chrome-profile").value = s.browserChromeProfile || "yours";
   $("set-notify").checked = s.notifications;
   $("set-title-attention").checked = s.titleAttention;
   $("set-confirm-kill").checked = s.confirmKill;
@@ -852,6 +854,9 @@ bindChoiceSetting("set-confirm-kill", "confirmKill");
 bindChoiceSetting("set-show-external", "showExternal", { onChange: () => renderSidebar() });
 bindChoiceSetting("set-browser-signins", "browserSignins");
 bindChoiceSetting("set-browser-agents", "browserAgents", { onChange: pushBrowserAgentsMode });
+bindChoiceSetting("set-browser-engine", "browserEngine", { onChange: pushBrowserAgentsMode });
+bindChoiceSetting("set-browser-chrome-profile", "browserChromeProfile", { onChange: pushBrowserAgentsMode });
+$("set-browser-chrome-setup").onclick = openChromeSetup;
 
 // ── Browser sign-ins (docs/gui.md → Browser sign-ins) ──
 // Which browser they come from, and *Import now*; the first tab of a launch

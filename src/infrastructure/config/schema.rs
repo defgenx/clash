@@ -1364,6 +1364,26 @@ pub const PROPS: &[Prop] = &[
     )
     .gui("browserAgents")
     .local(),
+    Prop::new(
+        "browser.engine",
+        Kind::Enum(&["auto", "chrome", "clash"]),
+        Val::Str("auto"),
+        "The browser `clash browser` drives: `chrome` — your Chrome-family browser (Chrome, \
+         Brave, Edge, Chromium, Vivaldi) over its DevTools protocol; `clash` — clash's own \
+         browser tabs; `auto` — your browser when one is installed, else clash's tabs.",
+    )
+    .gui("browserEngine")
+    .local(),
+    Prop::new(
+        "browser.chrome_profile",
+        Kind::Enum(&["yours", "separate"]),
+        Val::Str("yours"),
+        "Which profile of your browser agents use: `yours` — your everyday one, once you turn \
+         its remote debugging on at chrome://inspect/#remote-debugging; `separate` — one clash \
+         starts, in <clash data>/chrome-profile.",
+    )
+    .gui("browserChromeProfile")
+    .local(),
 ];
 
 /// Look up a property by its dotted path.
@@ -1838,6 +1858,8 @@ mod tests {
             "workflowView",
             "browserSignins",
             "browserAgents",
+            "browserEngine",
+            "browserChromeProfile",
             "backdropLive",
             "showExternal",
             "themeFollow",

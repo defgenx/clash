@@ -5,9 +5,10 @@ description: Use the clash desktop app's browser from this session — open a pa
 
 # clash-browser — driving clash's browser from a session
 
-The clash desktop app has a browser: tabs beside the sessions, signed in to
-the human's sites. `clash browser` lets this session use it. Every command is
-one shell call that prints its answer and exits.
+`clash browser` lets this session use the human's browser: their Chrome
+(or Brave, Edge…) when clash is set to it, else clash's own browser tabs —
+either way signed in to the human's sites. Every command is one shell call
+that prints its answer and exits.
 
 ## Commands
 
@@ -75,3 +76,6 @@ $B close                        # close a tab you opened
   do not try another way in.
 - When the desktop app is not running, the command says so: ask the human to
   open it, or carry on without the browser.
+- When it says their Chrome is not open with remote debugging on, pass on
+  what it says to do (Settings has a *Turn on in Chrome…* button); do not try
+  to start the browser yourself.

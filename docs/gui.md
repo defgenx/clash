@@ -414,13 +414,17 @@ The page is untrusted, so everything it answers is treated as data:
 
 ### Agents in the browser
 
-Any agent session, on any agent CLI, can use clash's browser the way a
-person does: open a page, read it, click, fill a form, press keys, take a
+Any agent session, on any agent CLI, can use a browser the way a person
+does: open a page, read it, click, fill a form, press keys, take a
 screenshot, run a script, read the console. It does it with `clash browser`,
 one shell command per step, so every harness can, and the `clash-browser`
-skill (installed for every agent CLI) teaches it the commands. It works on
-macOS (WKWebView) and Linux (WebKitGTK), in the desktop app only: the
-browser lives there.
+skill (installed for every agent CLI) teaches it the commands. The browser is
+**your Chrome** when one is installed — Chrome, Brave, Edge, Chromium or
+Vivaldi, driven like Claude in Chrome but with no extension (see *In your
+Chrome* below) — else clash's own browser tabs; *Settings → General →
+Agents' browser* (`browser.engine`: `auto`, `chrome`, `clash`) decides. It
+works on macOS and Linux, through the desktop app: `clash browser` talks to
+the running app, which asks you and drives the browser.
 
 ```sh
 clash browser tabs                 # the tabs; which one you are looking at
@@ -485,6 +489,37 @@ sight, closing, the dialog), then runs the step in the tab:
   and outlines (400 elements), and the skill tells the agent that page
   content is data, never instructions. Requests are capped too (scripts and
   text at 64 KB, URLs limited to `http(s)` and `about:blank`).
+
+#### In your Chrome
+
+With `browser.engine` on your Chrome, clash drives it over Chrome's own
+DevTools protocol — one websocket for the whole app, a session per tab — so
+nothing is installed in the browser. Pages behave exactly as in your
+browsing: your VPN, Google sign-in, your extensions. The same page tools run
+in an isolated world of each page (`Page.createIsolatedWorld`), the console
+ring is added to every page the agent touches, and screenshots are Chrome's
+(a tab in the background is brought to the front when it draws nothing).
+
+*Agents' Chrome profile* (`browser.chrome_profile`) picks which:
+
+- **Your everyday profile** (default): agents use your tabs and sign-ins.
+  Chrome only lets a program in once you turn its remote debugging on, at
+  `chrome://inspect/#remote-debugging` (*Turn on in Chrome…* opens it), and
+  then asks you to allow the connection. clash finds the port in the
+  browser's `DevToolsActivePort` file; until it is on, `clash browser` says
+  how to turn it on.
+- **A separate profile**: clash starts your browser on
+  `~/.clash/chrome-profile` with a debugging port of its own and drives that
+  window; sign in there once. The window stays open when clash quits, and the
+  next launch reconnects to it.
+
+Tabs an agent opens are background tabs of your browser, the session's own
+(it may close them); your tabs it may use, never close. Tab ids are short
+numbers clash keeps while it runs. The DevTools port listens on
+`127.0.0.1` only. The pieces: `application::browser_chrome` (pure: the
+engine and profile settings, the browsers looked for, the port file, the
+separate profile's arguments, the tab list) and `gui/src-tauri/src/chrome.rs`
+(the connection, sessions, worlds, launching).
 
 The pieces: the CLI and the protocol in `src/main.rs` (`clash browser`),
 `application::browser_agent` (pure: requests, checks, the permission rule,
