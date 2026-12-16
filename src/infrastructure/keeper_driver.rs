@@ -877,6 +877,7 @@ fn prompt_for(
     let ctx = rules::CallContext {
         teams: teams.as_deref(),
         in_progress: in_progress(root, k, sessions, now),
+        notebook_bytes: store::notebook_bytes(root, &k.id),
     };
     rules::call_prompt(
         k,

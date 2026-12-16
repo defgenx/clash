@@ -63,20 +63,31 @@ Ask what you do not know — in one round, with your recommendation for each:
 Every call names it, so write it as the keeper's standing orders, in markdown:
 
 1. **Who it is and what it is for** — two lines.
-2. **Scope** — what it looks at and what it ignores, concretely (owners,
-   repositories, labels, people).
-3. **What it runs each time** — numbered steps with the exact commands
-   (`gh search prs … --json …`), what counts as new, and where it keeps track
-   (its notebook: a `notebook.md` beside the charter that it writes itself).
-   A first run that only records a baseline is often right.
-4. **How it answers** — a few lines: what it did, what is waiting, what it
-   skipped and why; times in the human's zone. Every call also asks it for a
-   **report** (`outbox/report/<call id>.json`: one result per PR, issue,
-   branch, file, message or session it acted on, each `ok`, `attention` or
-   `failed` with a one-line summary), which clash shows on the keeper's page,
-   its sidebar row and the inbox. Say in the charter what counts as a result
-   for this job and when one needs the human (`attention`), so the page reads
-   "reviewed 3 PRs · 1 needs you" rather than prose in a notebook.
+2. **How it does its job** (`job`, the charter's *How I do it*) — four
+   headings, in this order:
+   - `### When` — what it acts on, concretely (owners, repositories, labels,
+     people).
+   - `### Skip when` — what it leaves alone and when it stays quiet; leave the
+     heading out when nothing is skipped.
+   - `### Steps` — numbered, with the exact commands (`gh search prs … --json
+     …`) and the shape of its answer: what it did, what is waiting, what it
+     skipped and why; times in the human's zone.
+   - `### Report` — what counts as a result for this job and when one needs
+     the human (`attention`). Every call asks it for a report
+     (`outbox/report/<call id>.json`: one result per PR, issue, branch, file,
+     message or session it acted on, each `ok`, `attention` or `failed` with a
+     one-line summary), which clash shows on the keeper's page, its sidebar
+     row and the inbox, so the page reads "reviewed 3 PRs · 1 needs you".
+3. **What it already handled is a mark, never a list** — a job that must not
+   act twice on one thing (a PR at a commit, a ticket, a CI run) marks it:
+   `"$CLASH_BIN" keeper mark <key> <note>` in a step, and a *Skip when* line
+   reading the mark (`"$CLASH_BIN" keeper seen <key>`). A key is one word
+   (`owner/repo#12`, `run:<id>`); marks last 90 days.
+4. **The notebook is for what stays true** — how to do the job better, facts
+   about this machine and its people (a `notebook.md` beside the charter that
+   it writes itself). Never a log of past calls or a list of handled things;
+   a list it must keep there (known flaky tests) gets a bound in the step
+   (*the 30 most recent*).
 5. **I decide and act** — what it does on its own, without waiting for the
    human: the decisions that are its job (a review keeper approves or requests
    changes, a thread answerer replies and fixes). A keeper whose charter only

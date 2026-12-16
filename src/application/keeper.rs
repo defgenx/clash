@@ -1185,9 +1185,10 @@ pub fn call_prompt(
     out.push_str(&format!(
         "[clash keeper call · {} · {}]\nYou are {}, a clash keeper. Your charter is {home}/charter.md \
          (stamp {charter_stamp} — re-read it when the stamp changes) and your notebook is \
-         {home}/notebook.md. Follow the charter; keep the notebook short and current.\n",
+         {home}/notebook.md. Follow the charter.\n",
         call.source, when, k.name
     ));
+    out.push_str(&notebook_text(ctx.notebook_bytes));
     if !skill.is_empty() {
         out.push_str(&format!(
             "Skill: this call is a run of the {skill} skill — run it (Skill tool) with the \
@@ -1271,6 +1272,33 @@ pub fn call_prompt(
     out
 }
 
+/// A notebook past this many bytes is to be cut down before anything else.
+pub const NOTEBOOK_BUDGET: u64 = 16 * 1024;
+
+/// What every call says about the notebook: what belongs there, where
+/// handled things go instead (`keeper_ledger`), and, past
+/// [`NOTEBOOK_BUDGET`], to cut it down first.
+fn notebook_text(bytes: u64) -> String {
+    let mut out = String::from(
+        "Notebook: only what stays true between calls goes there — how to do the job better, \
+         facts about this machine and its people. No log of what a call did (clash keeps your \
+         runs and reports) and no list of things handled: mark those instead, \
+         `\"$CLASH_BIN\" keeper mark <key> <note>` (a key is one word, such as owner/repo#12), \
+         and check with `\"$CLASH_BIN\" keeper seen <key>`. A mark lasts 90 days.\n",
+    );
+    if bytes > NOTEBOOK_BUDGET {
+        out.push_str(&format!(
+            "Your notebook is {} KB, over its {} KB budget. Before anything else, cut it down: \
+             turn its lists of handled things into marks (`\"$CLASH_BIN\" keeper mark -` reads \
+             one `key note` line each from stdin), delete what happened in past calls and what \
+             no longer holds, and keep the rest.\n",
+            bytes / 1024,
+            NOTEBOOK_BUDGET / 1024
+        ));
+    }
+    out
+}
+
 /// What a call says beyond the call itself.
 #[derive(Debug, Default)]
 pub struct CallContext<'a> {
@@ -1278,6 +1306,8 @@ pub struct CallContext<'a> {
     pub teams: Option<&'a [crate::application::keeper_bus::TeamChoice]>,
     /// `keeper_bus::in_progress_text`: the work it already handed off.
     pub in_progress: Option<String>,
+    /// The size of its notebook, in bytes.
+    pub notebook_bytes: u64,
 }
 
 /// Who posts a keeper's Slack replies (`chat.slack.via`).
@@ -1657,12 +1687,24 @@ const READ_ONLY_GH_API: &[&str] = &[
     "Bash(gh api repos/*/pulls/*/comments --paginate)",
 ];
 
+/// A keeper's own marks (`keeper_ledger`), under both names a call may use
+/// for clash.
+const MARK_COMMANDS: &[&str] = &[
+    "Bash(clash keeper mark *)",
+    "Bash(clash keeper seen *)",
+    "Bash(clash keeper forget *)",
+    "Bash(\"$CLASH_BIN\" keeper mark *)",
+    "Bash(\"$CLASH_BIN\" keeper seen *)",
+    "Bash(\"$CLASH_BIN\" keeper forget *)",
+];
+
 /// What a keeper may do without asking at any level, as allow rules
 /// (`Harness::allow_args`; Claude Code's rule syntax): write its own folder (notebook, outbox — `//` makes the rule's path absolute) and
 /// read GitHub and git.
 pub fn keeper_allow(home: &str) -> Vec<String> {
     let home = home.trim_end_matches('/');
     let mut out = vec![format!("Edit(/{home}/**)")];
+    out.extend(MARK_COMMANDS.iter().map(|r| r.to_string()));
     out.extend(
         READ_ONLY_GH
             .iter()
@@ -1810,6 +1852,102 @@ pub fn charter_template(k: &Keeper) -> String {
     out
 }
 
+/// The sections clash writes in every charter, edited or not: what the
+/// keeper's settings let it do. `docs/keepers.md` → *The charter*.
+const CLASH_SECTIONS: &[&str] = &["On every call", "I decide and act", "I may", "I never"];
+
+/// A charter cut at its `## ` headings (outside code fences): what comes
+/// before the first, then each heading with the text under it.
+fn charter_sections(text: &str) -> (String, Vec<(String, String)>) {
+    let mut head = String::new();
+    let mut out: Vec<(String, String)> = Vec::new();
+    let mut fenced = false;
+    for line in text.split_inclusive('\n') {
+        if line.trim_start().starts_with("```") {
+            fenced = !fenced;
+        }
+        match line.strip_prefix("## ").filter(|_| !fenced) {
+            Some(h) => out.push((h.trim().to_string(), String::new())),
+            None => out
+                .last_mut()
+                .map_or(&mut head, |s| &mut s.1)
+                .push_str(line),
+        }
+    }
+    (head, out)
+}
+
+/// `text`, an edited charter, brought in step with `k`'s settings: clash's
+/// own sections are written again, and the title, the *about* line and *How
+/// I do it* follow too while they still read as `before`'s settings wrote
+/// them. Everything else is left as it is.
+pub fn sync_charter(text: &str, before: &Keeper, k: &Keeper) -> String {
+    let (head, mut secs) = charter_sections(text);
+    let (old_head, old) = charter_sections(&charter_template(before));
+    let (new_head, new) = charter_sections(&charter_template(k));
+    let body = |list: &[(String, String)], h: &str| {
+        list.iter()
+            .find(|(x, _)| x == h)
+            .map(|(_, b)| b.trim().to_string())
+    };
+    let mut touched: Vec<String> = Vec::new();
+    for (i, (h, fresh)) in new.iter().enumerate() {
+        let follows = CLASH_SECTIONS.contains(&h.as_str()) || body(&secs, h) == body(&old, h);
+        if !follows {
+            continue;
+        }
+        touched.push(h.clone());
+        match secs.iter().position(|(x, _)| x == h) {
+            Some(at) => secs[at].1 = fresh.clone(),
+            None => {
+                // Before the first section the template puts after it.
+                let at = secs
+                    .iter()
+                    .position(|(x, _)| new[i + 1..].iter().any(|(later, _)| later == x))
+                    .unwrap_or(secs.len());
+                secs.insert(at, (h.clone(), fresh.clone()));
+            }
+        }
+    }
+    // A section the settings no longer write goes, when it was clash's.
+    secs.retain(|(h, b)| {
+        new.iter().any(|(x, _)| x == h)
+            || !(CLASH_SECTIONS.contains(&h.as_str())
+                || Some(b.trim().to_string()) == body(&old, h))
+    });
+    let mut out = if head.trim() == old_head.trim() {
+        new_head
+    } else {
+        head
+    };
+    let last = secs.len().saturating_sub(1);
+    for (i, (h, b)) in secs.iter().enumerate() {
+        if !touched.contains(h) {
+            out.push_str(&format!("## {h}\n{b}"));
+            continue;
+        }
+        if !out.is_empty() && !out.ends_with("\n\n") {
+            out.push_str(if out.ends_with('\n') { "\n" } else { "\n\n" });
+        }
+        out.push_str(&format!("## {h}\n{}\n", b.trim()));
+        if i < last {
+            out.push('\n');
+        }
+    }
+    out
+}
+
+/// Whether bringing `text` in step would replace words that are not
+/// clash's: a section clash writes that no longer reads as `before`'s
+/// settings wrote it.
+pub fn sync_overwrites(text: &str, before: &Keeper) -> bool {
+    let (_, old) = charter_sections(&charter_template(before));
+    charter_sections(text).1.iter().any(|(h, b)| {
+        CLASH_SECTIONS.contains(&h.as_str())
+            && old.iter().find(|(x, _)| x == h).map(|(_, o)| o.trim()) != Some(b.trim())
+    })
+}
+
 /// The charter clash wrote before it was written from the keeper's settings:
 /// one still untouched is rewritten (`infrastructure::keepers::save`).
 pub fn legacy_charter_template(name: &str) -> String {
@@ -1829,7 +1967,10 @@ pub fn legacy_charter_template(name: &str) -> String {
 }
 
 pub fn notebook_template() -> String {
-    "# Notebook\n\nWhat I learned between calls — short, current, no secrets.\n".into()
+    "# Notebook\n\nWhat stays true between calls: how I do the job better, facts about this \
+     machine and its people. No log of past calls, no list of handled things (those are \
+     marks), no secrets.\n"
+        .into()
 }
 
 /// One row of the TUI's Keepers table, rebuilt whenever keepers or
@@ -2633,6 +2774,89 @@ mod tests {
     }
 
     #[test]
+    fn a_call_says_what_the_notebook_is_for_and_when_it_is_too_big() {
+        let k = normalize(keeper(vec![])).unwrap();
+        let prompt = |notebook_bytes| {
+            call_prompt(
+                &k,
+                "/k/ci",
+                "abcd1234",
+                &Call::default(),
+                &ReplyWay::Nowhere,
+                "09:00",
+                &CallContext {
+                    notebook_bytes,
+                    ..CallContext::default()
+                },
+            )
+        };
+        let small = prompt(NOTEBOOK_BUDGET);
+        assert!(small.contains("Notebook: only what stays true between calls"));
+        assert!(small.contains("`\"$CLASH_BIN\" keeper mark <key> <note>`"));
+        assert!(!small.contains("over its"));
+        let big = prompt(176 * 1024);
+        assert!(
+            big.contains("Your notebook is 176 KB, over its 16 KB budget. Before anything else")
+        );
+    }
+
+    #[test]
+    fn an_edited_charter_keeps_its_text_and_takes_clashs_sections() {
+        let before = Keeper {
+            name: "CI".into(),
+            job: "1. Read the log.".into(),
+            ..Default::default()
+        };
+        // Untouched, a sync is the template.
+        let after = Keeper {
+            may_review: true,
+            job: "1. Read the log.\n2. Say why.".into(),
+            ..before.clone()
+        };
+        assert_eq!(
+            sync_charter(&charter_template(&before), &before, &after),
+            charter_template(&after)
+        );
+        // The user's title and a section of their own stay; the steps they
+        // left alone and clash's sections follow.
+        let mine = charter_template(&before)
+            .replace("# CI\n", "# My CI\n")
+            .replace(
+                "## On every call\n",
+                "## House rules\n- Be brief.\n\n## On every call\n",
+            );
+        let synced = sync_charter(&mine, &before, &after);
+        assert!(synced.starts_with("# My CI\n"));
+        assert!(synced.contains("## How I do it\n1. Read the log.\n2. Say why.\n\n## House rules\n- Be brief.\n\n## On every call\n"));
+        assert!(synced.contains("## I decide and act\n- I review pull requests"));
+        assert!(!synced.contains("- Post a pull-request review."));
+        assert!(!sync_overwrites(&mine, &before));
+        // Steps the user rewrote are theirs: the settings' steps stay out.
+        let own = mine.replace("1. Read the log.", "1. My way.");
+        let synced = sync_charter(&own, &before, &after);
+        assert!(synced.contains("## How I do it\n1. My way.\n"));
+        assert!(!synced.contains("2. Say why."));
+        // A section the settings stop writing goes; a missing one is put
+        // where the template has it.
+        let plain = sync_charter(&synced, &after, &before);
+        assert!(!plain.contains("## I decide and act"));
+        assert!(plain.contains("- Post a pull-request review.\n"));
+        let again = sync_charter(&plain, &before, &after);
+        assert!(again.contains(
+            "\n\n## I decide and act\n- I review pull requests and post the review myself"
+        ));
+        assert!(again.find("## I decide and act").unwrap() < again.find("## I may").unwrap());
+        // Words of the user's in a section clash writes are what a sync loses.
+        assert!(sync_overwrites(
+            &plain.replace("## I never\n", "## I never\n- Post on Slack.\n"),
+            &before
+        ));
+        // A heading inside a code fence is text.
+        let fenced = "# X\n\n```\n## I never\n```\n";
+        assert!(sync_charter(fenced, &before, &before).starts_with(fenced));
+    }
+
+    #[test]
     fn a_keepers_job_is_written_into_its_charter() {
         let mut k = Keeper {
             name: "CI".into(),
@@ -2758,9 +2982,11 @@ mod tests {
         );
         let allow = keeper_allow("/k/ci/");
         assert_eq!(allow[0], "Edit(//k/ci/**)", "an absolute rule needs `//`");
-        assert!(allow[1..]
-            .iter()
-            .all(|r| r.starts_with("Bash(gh ") || r.starts_with("Bash(git ")));
+        assert!(allow[1..].iter().all(|r| r.starts_with("Bash(gh ")
+            || r.starts_with("Bash(git ")
+            || r.contains(" keeper mark ")
+            || r.contains(" keeper seen ")
+            || r.contains(" keeper forget ")));
         // `X:*` is Claude Code's prefix rule.
         let allowed = |cmd: &str| {
             allow[1..]
@@ -2774,6 +3000,8 @@ mod tests {
             "git tag --contains abc123",
             "gh api repos/o/r/compare/v1.2.0...abc123 --jq .status",
             "gh api repos/o/r/pulls/12/comments --paginate",
+            "\"$CLASH_BIN\" keeper mark acme/api#12 abc123 deep",
+            "clash keeper seen acme/api#12",
         ] {
             assert!(allowed(cmd), "{cmd}");
         }
@@ -2789,6 +3017,8 @@ mod tests {
             "git checkout main",
             "git reset --hard",
             "git clean -fdx",
+            "clash keeper call ci do it",
+            "clash keeper propose draft.json",
         ] {
             assert!(!allowed(cmd), "{cmd}");
         }

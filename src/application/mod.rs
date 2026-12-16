@@ -27,6 +27,7 @@ pub mod keeper_bus;
 /// Calls from outside the machine for keepers: signatures, GitHub and
 /// tracker payloads, and replies (docs/keepers.md → From outside).
 pub mod keeper_ingress;
+pub mod keeper_ledger;
 pub mod keeper_report;
 pub mod nav;
 pub mod pair_guard;

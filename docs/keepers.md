@@ -57,6 +57,7 @@ Keepers run in whichever clash drives them, the desktop app or the TUI (see
 | Can it create workflow items? | [Keepers and workflows](#keepers-and-workflows) |
 | When is it stashed, and what does that cost? | [Sleep](#sleep) |
 | How many calls, starts, proposals a day? | [Limits at a glance](#limits-at-a-glance) |
+| How does it avoid doing the same thing twice? Why is its notebook small? | [Marks](#marks), [The notebook](#the-notebook) |
 | What is in its folder, and what may I edit? | [Files](#files), [`keeper.json`](#keeperjson), [The charter](#the-charter) |
 | Which setting does what? | [Settings](#settings) |
 | Can an agent create a keeper for me? | **＋ New keeper… → Assisted**, or ask any session ([Proposed by a session](#proposed-by-a-session)) — it proposes, you create |
@@ -69,7 +70,8 @@ Keepers run in whichever clash drives them, the desktop app or the TUI (see
 |---|---|
 | **Keeper** | A session with a standing job: a folder (`keepers/<id>/`) holding who it is, and the calls clash types into it |
 | **Charter** | `charter.md`: who it is, how it does its job, what it may and may never do. Named in every call |
-| **Notebook** | `notebook.md`: its own memory between calls |
+| **Notebook** | `notebook.md`: what the keeper learned that stays true between calls |
+| **Mark** | A line in the keeper's ledger saying one thing was handled (a PR at a commit, a ticket, a CI run); kept 90 days |
 | **Wake** | One thing that raises calls: a time, an interval, a clash signal, a session event, or something outside. A keeper has up to 16 |
 | **Signal** | Something clash itself notices: a hand-back, CI failing, new threads, new decisions, a session erroring |
 | **Call** | One request to the keeper, raised by a wake, by you, or by a session: a line in `calls.json`, `pending` → `sent` (or `skipped` / `missed`) |
@@ -246,10 +248,14 @@ which is the same in every workspace.
 Every preset keeps its steps in **How it does its job**, written once into its
 charter (see [The charter](#the-charter)), and each of its wakes only says what
 happened (*GitHub asks for my review*, *It is morning: write today's brief*).
-The steps share four habits: a notebook rule, so nothing is reported or started
-twice and a daily list says what is new since yesterday; a rule for staying
-quiet when the wake is not for it; the shape of the answer; and what goes in
-the report — one result per thing that needs you, none for what it only read.
+The steps have one shape, four headings in this order: **When** (what it acts
+on), **Skip when** (what it leaves alone, and when it stays quiet — left out
+when nothing is skipped), **Steps** (numbered, with the exact commands) and
+**Report** (one result per thing that needs you, none for what it only read).
+What a preset handled is a [mark](#marks), so nothing is reported or started
+twice and a daily list says what is new since yesterday; only *CI watcher*
+(flaky tests) and *Unsticker* (known fixes) keep a list in the notebook, and
+each bounds it.
 The presets that only read say what they leave alone (no push, no merge, no
 comment, no re-run).
 
@@ -291,7 +297,7 @@ search further back) unless your call names it: call the keeper with the PR to
 have an older one reviewed. A colleague's Slack direct message asking you to
 review a PR it names counts as a review request too, even when GitHub does not
 list you as a reviewer and whatever the PR's age: the session posts its review
-and verdict all the same, and the keeper never answers the message. It notes each PR with the head commit it reviewed: the same commit is never
+and verdict all the same, and the keeper never answers the message. It marks each PR with the head commit it reviewed: the same commit is never
 reviewed twice, and a PR that got new commits is reviewed again only when your
 review is asked for again — that session is told what it reviewed before, so
 it checks the fixes and does not raise again what is fixed or settled. While
@@ -401,7 +407,7 @@ search`, `gh repo view`, `gh release list|view`, and two `gh api` reads
 spelled whole so neither can carry a field: a tag-to-commit `compare` and a
 pull request's review comments) and read-only git (`git log|diff|show|status|
 blame|grep|ls-files|rev-parse|merge-base|check-ignore|fetch`, `git tag
---contains`) — everything the presets' steps run. Everything else follows its level. OMP and Hermes
+--contains`) and its own [marks](#marks) (`clash keeper mark|seen|forget`) — everything the presets' steps run. Everything else follows its level. OMP and Hermes
 have no per-folder rule, so there a notebook write asks below Edit files.
 
 Claude Code reads the call as its **first** argument: `--add-dir` and
@@ -513,8 +519,9 @@ agent they started on.
 
 ## Charter and notebook
 
-`charter.md` is who the keeper is and what it may do; `notebook.md` is the
-keeper's own memory between calls.
+`charter.md` is who the keeper is and what it may do; `notebook.md` is what
+the keeper learned that stays true between calls; what it already handled is
+in its [marks](#marks).
 
 ### The charter
 
@@ -532,13 +539,52 @@ without the permission). A charter that only forbids would make a keeper
 useless, so a job the keeper is meant to finish is written as something it
 does.
 
-The charter is yours to edit, and once edited clash never writes it again.
-Until then it follows the keeper's settings: saving the keeper rewrites a
-charter that is still exactly what clash wrote, including the older generic
-one (*Push, merge, post anywhere … unless this charter says so*), which
-contradicted the review templates. The **Charter & notebook** tab says which
-of the two a charter is, and **Rewrite from settings…** puts an edited one
-back under clash's hand.
+The charter is yours to edit, and an edited one still follows the keeper's
+settings where they decide. Saving the keeper rewrites a charter that is still
+exactly what clash wrote, including the older generic one (*Push, merge, post
+anywhere … unless this charter says so*), which contradicted the review
+templates. In an edited charter (`keeper::sync_charter`):
+
+- *On every call*, *I decide and act*, *I may* and *I never* are clash's: they
+  are written again from the settings on every save, so a right you switched
+  off never stays in the charter. Words you wrote inside one of them are
+  replaced; the charter as it was is kept first as
+  `charter.before-rewrite.md`.
+- The title, the *about* line and *How I do it* follow the settings while they
+  still read as clash wrote them, and are left alone once you changed them.
+- Sections you added stay where they are.
+
+The **Charter & notebook** tab says whether a charter is untouched or edited,
+and **Rewrite from settings…** puts an edited one back under clash's hand.
+
+### The notebook
+
+The notebook holds what stays true between calls: how to do the job better,
+facts about this machine and its people. It is not a log — clash keeps the
+runs and their reports — and not a list of handled things, which are
+[marks](#marks). Every call says so, and one whose notebook is over **16 KB**
+(`keeper::NOTEBOOK_BUDGET`) tells the keeper to cut it down before anything
+else: lists of handled things become marks, what happened in past calls and
+what no longer holds goes.
+
+### Marks
+
+A keeper that must not do the same thing twice — review a PR at the same
+commit, triage a ticket again, report a CI run already seen — marks it, in a
+ledger clash keeps (`ledger.json` in its folder):
+
+```
+"$CLASH_BIN" keeper mark owner/repo#12 a1b2c3d standard   # key, then a note
+"$CLASH_BIN" keeper seen owner/repo#12                    # seen: a1b2c3d standard (marked 2 days ago) | not seen
+"$CLASH_BIN" keeper forget owner/repo#12
+```
+
+A key is one word (200 characters); marking it again replaces its note (300
+characters) and its date. `mark -` reads one `key note` line each from stdin.
+A mark is dropped after 90 days and the ledger holds 2000, the oldest going
+first, so it never grows the way a list in the notebook did. The keeper is
+`CLASH_KEEPER_ID`, or `--keeper <id>` from your own terminal. On Claude Code
+the three commands run without asking.
 
 Every call names both files and the charter's **stamp** (a short hash), so a
 keeper whose conversation read an older charter knows to read it again.
@@ -664,7 +710,9 @@ The text the keeper gets is `application::keeper::call_prompt`:
 
 ```
 [clash keeper call · schedule · Mon 09:00]
-You are CI watcher, a clash keeper. Your charter is …/charter.md (stamp 1a2b3c4d — re-read it when the stamp changes) and your notebook is …/notebook.md. …
+You are CI watcher, a clash keeper. Your charter is …/charter.md (stamp 1a2b3c4d — re-read it when the stamp changes) and your notebook is …/notebook.md. Follow the charter.
+Notebook: only what stays true between calls goes there … mark those instead …
+…
 Woken: weekdays at 09:00
 
 <the wake's prompt, or what you typed>
@@ -1365,7 +1413,8 @@ The call travels as the agent's initial prompt (`Harness::with_prompt`).
 ├── keeper.json   # name, agent, cwd, model, autonomy, sessionId, paused, dailyCalls, report, skill,
                   # propose, about, accepts, tell, mayStart, parallelStarts, startTeam, wakes (each with its skill)
 ├── charter.md    # yours: who it is, what it may do
-├── notebook.md   # its own memory between calls
+├── notebook.md   # what it learned that stays true between calls
+├── ledger.json   # its marks: what it already handled (clash keeper mark)
 ├── calls.json    # the calls kept (keepers.keep_calls, or the keeper's own)
 ├── state.json    # clash-only: when each scheduled wake last fired
 └── outbox/       # its replies (<call id>.md), proposals (items/<name>.json),
@@ -1475,13 +1524,16 @@ destination), each with its state and a button that opens its card.
 
 ## Command line
 
-Three commands, usable from any terminal and by any agent session
+Six commands, usable from any terminal and by any agent session
 (`CLASH_BIN` names the clash that started the session):
 
 | Command | Does |
 |---|---|
 | `clash keeper list [--json]` | Every keeper: id, name, *(paused)* or *(holding calls)*, what it is for |
 | `clash keeper call <id> <text…> [--from "<who>"]` | Raises a call. From a clash session the reply comes back into that session as a follow-up; from your own terminal the call is yours. Exits 1 with the reason when the keeper refuses it (not one it takes calls from, paused, the day's calls used up, past 3 hops). Says so when keepers are off: the call then waits |
+| `clash keeper mark <key> [note…] [--keeper <id>]` | Marks one thing as handled; `-` as the key reads `key note` lines from stdin — see [Marks](#marks) |
+| `clash keeper seen <key> [--keeper <id>]` | Prints `seen: <note> (marked … ago)` or `not seen` |
+| `clash keeper forget <key> [--keeper <id>]` | Drops a mark |
 | `clash keeper propose <draft.json \| ->` | Files a proposal for you to review and create in the desktop app — see [Proposed by a session](#proposed-by-a-session) |
 
 Everything else — creating, editing, pausing, removing — is the desktop app
@@ -1548,7 +1600,8 @@ the wake itself did not fire.
 | Its reply was not posted | The call's row says why, and the file is in `outbox/failed/`. No *Answers go to* means there was nowhere to post. A direct message on Slack needs `chat.slack.via = agent` |
 | A session it asked for did not start | `outbox/start/<name>.refused.txt` says why: it may not start sessions, the day's starts are used up, the folder is not absolute, the team preset does not exist |
 | A session's `clash keeper call` was refused | The command prints why: the keeper takes no calls from sessions (**Who else may call it**), it is paused or out of calls, or the request passed through 3 keepers already |
-| The charter ignores a setting you changed | You edited the charter, so clash no longer rewrites it — see [The charter](#the-charter) |
+| The charter ignores a setting you changed | You rewrote its title, *about* line or *How I do it*, which clash then leaves alone; the rights sections always follow — see [The charter](#the-charter) |
+| Its notebook keeps growing | It is over 16 KB only until the next call, which tells the keeper to cut it down — see [The notebook](#the-notebook) |
 
 **Sleep**
 
@@ -1575,6 +1628,8 @@ failed, every poll that failed and every stash.
 | A wake's prompt, a call's text | 4000 characters |
 | *How it does its job* | 4000 characters |
 | *What it is for* | 200 characters |
+| Notebook | 16 KB before a call asks the keeper to cut it down |
+| Marks | 2000, each kept 90 days; a key 200 characters, a note 300 |
 | Calls a day from its wakes | `keepers.daily_calls` (24, up to 500, 0 = no limit), or the keeper's own; your calls are not counted |
 | Calls kept | `keepers.keep_calls` (200), or the keeper's own; 50–1000; a pending one is never dropped |
 | Every… | 5–1440 minutes |
@@ -1609,6 +1664,7 @@ failed, every poll that failed and every stash.
 | Runs from transcripts (pure: steps in words, outcomes, call pairing) | `src/application/activity.rs`; IO and cache `src/infrastructure/activity.rs` |
 | What a run did: report parsing, `gh` command reading, started-session follow-up, outcomes and their lines (pure) | `src/application/keeper_report.rs`; reports and refusals read by `infrastructure::keepers`, started sessions' runs by `infrastructure::activity::started_runs`, assembled in `keeper_driver::list_views` |
 | Rules (validation, schedules, signals, calls, sleep, launch flags) | `src/application/keeper.rs` |
+| Marks (pure: keys, notes, pruning, the `seen` line) | `src/application/keeper_ledger.rs`; store in `infrastructure::keepers` (`update_ledger`); `clash keeper mark\|seen\|forget` in `src/main.rs` |
 | Store and clock | `src/infrastructure/keepers.rs` |
 | Registry entry, relaunch flags | `registry::register_keeper` / `registered_keeper`, `agent::with_keeper` |
 | The engine: wakes, delivery, sleep, polls, outbox, replies (`KeeperDriver`, `KeeperHost`) | `src/infrastructure/keeper_driver.rs` |

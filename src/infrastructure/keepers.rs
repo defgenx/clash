@@ -14,6 +14,7 @@ const SPEC: &str = "keeper.json";
 const CHARTER: &str = "charter.md";
 const NOTEBOOK: &str = "notebook.md";
 const CHARTER_BACKUP: &str = "charter.before-rewrite.md";
+const LEDGER: &str = "ledger.json";
 const CALLS: &str = "calls.json";
 const STATE: &str = "state.json";
 
@@ -132,14 +133,22 @@ pub fn save(root: &Path, k: &Keeper) -> std::io::Result<()> {
     }
     let dir = home(root, &k.id);
     std::fs::create_dir_all(&dir)?;
-    // A charter is the user's once they edit it; one clash wrote and nobody
-    // touched follows the keeper's settings.
+    // A charter nobody touched is written again whole; an edited one keeps
+    // the user's text and gets clash's sections (`keeper::sync_charter`).
     let before = load(root, &k.id);
+    let before = before.as_ref().unwrap_or(k);
     let charter = dir.join(CHARTER);
-    let untouched = std::fs::read_to_string(&charter)
-        .is_ok_and(|text| clash_wrote(&text, before.as_ref().unwrap_or(k)));
-    if !charter.exists() || untouched {
-        write_atomic(&charter, keeper::charter_template(k).as_bytes())?;
+    match std::fs::read_to_string(&charter) {
+        Ok(text) if !clash_wrote(&text, before) => {
+            let next = keeper::sync_charter(&text, before, k);
+            if next != text {
+                if keeper::sync_overwrites(&text, before) {
+                    write_atomic(&dir.join(CHARTER_BACKUP), text.as_bytes())?;
+                }
+                write_atomic(&charter, next.as_bytes())?;
+            }
+        }
+        _ => write_atomic(&charter, keeper::charter_template(k).as_bytes())?,
     }
     let notebook = dir.join(NOTEBOOK);
     if !notebook.exists() {
@@ -351,6 +360,33 @@ pub fn update<T>(
         }
         Ok(Some(out))
     })
+}
+
+/// Keeper `id`'s marks (`application::keeper_ledger`).
+pub fn load_ledger(root: &Path, id: &str) -> crate::application::keeper_ledger::Ledger {
+    read_json(&home(root, id).join(LEDGER))
+}
+
+/// Edit keeper `id`'s marks; saved only when `f` changed them.
+pub fn update_ledger<T>(
+    root: &Path,
+    id: &str,
+    f: impl FnOnce(&mut crate::application::keeper_ledger::Ledger) -> T,
+) -> std::io::Result<T> {
+    locked(root, id, || {
+        let mut l = load_ledger(root, id);
+        let before = l.clone();
+        let out = f(&mut l);
+        if l != before {
+            write_json(&home(root, id).join(LEDGER), &l)?;
+        }
+        Ok(out)
+    })
+}
+
+/// The size of keeper `id`'s notebook in bytes; 0 when it has none.
+pub fn notebook_bytes(root: &Path, id: &str) -> u64 {
+    file_len(&home(root, id).join(NOTEBOOK))
 }
 
 // ── Outbox ── what the keeper wrote for clash to post or file.
@@ -775,11 +811,27 @@ mod tests {
         k.may_review = true;
         save(root, &k).unwrap();
         assert!(charter().contains("post the review myself"));
-        // Once edited, it is the user's.
-        std::fs::write(home(root, "rr").join(CHARTER), "# Mine\n").unwrap();
+        // Once edited, the text is the user's and clash's sections follow.
+        std::fs::write(home(root, "rr").join(CHARTER), "# Mine\n\nMy steps.\n").unwrap();
         k.may_review = false;
         save(root, &k).unwrap();
-        assert_eq!(charter(), "# Mine\n");
+        assert!(charter().starts_with("# Mine\n\nMy steps.\n\n## On every call\n"));
+        assert!(charter().contains("- Post a pull-request review.\n"));
+        assert!(!home(root, "rr").join(CHARTER_BACKUP).exists());
+        k.may_review = true;
+        save(root, &k).unwrap();
+        assert!(charter().starts_with("# Mine\n\nMy steps.\n\n## On every call\n"));
+        assert!(charter().contains("post the review myself"));
+        assert!(!charter().contains("- Post a pull-request review.\n"));
+        // Words of the user's inside a section clash writes are kept aside.
+        let mine = charter().replace("## I never\n", "## I never\n- Post on Slack.\n");
+        std::fs::write(home(root, "rr").join(CHARTER), &mine).unwrap();
+        save(root, &k).unwrap();
+        assert!(!charter().contains("Post on Slack"));
+        assert_eq!(
+            std::fs::read_to_string(home(root, "rr").join(CHARTER_BACKUP)).unwrap(),
+            mine
+        );
     }
 
     #[test]
@@ -849,13 +901,11 @@ mod tests {
         assert_eq!(new_id(root, "CI keeper"), "ci-keeper-2");
         assert!(home(root, &id).join("charter.md").exists());
         assert!(home(root, &id).join("notebook.md").exists());
-        // An edited charter survives a later save.
+        // An edited charter keeps its text through a later save.
         std::fs::write(home(root, &id).join("charter.md"), "mine").unwrap();
         save(root, &k).unwrap();
-        assert_eq!(
-            std::fs::read_to_string(home(root, &id).join("charter.md")).unwrap(),
-            "mine"
-        );
+        let synced = std::fs::read_to_string(home(root, &id).join("charter.md")).unwrap();
+        assert!(synced.starts_with("mine\n\n## On every call\n"));
         assert_eq!(charter_stamp(root, &id).len(), 8);
         let k = load(root, &id).unwrap();
         assert!(!charter_follows(root, &k), "an edited one is yours");
@@ -863,7 +913,7 @@ mod tests {
         assert!(charter_follows(root, &k), "clash's own charter follows");
         assert_eq!(
             std::fs::read_to_string(home(root, &id).join(CHARTER_BACKUP)).unwrap(),
-            "mine",
+            synced,
             "a rewrite keeps what it replaced"
         );
         assert_eq!(list(root).len(), 1);

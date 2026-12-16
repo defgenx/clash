@@ -247,6 +247,27 @@ enum KeeperCmd {
     /// Propose a keeper from a JSON draft (`-` reads stdin); it is created
     /// only when you save it from the desktop app (docs/keepers.md)
     Propose { file: std::path::PathBuf },
+    /// A keeper records that it handled something: a key (one word) and a
+    /// note. `-` as the key reads `key note` lines from stdin
+    Mark {
+        key: String,
+        note: Vec<String>,
+        /// The keeper (default: the one this session belongs to)
+        #[arg(long)]
+        keeper: Option<String>,
+    },
+    /// Whether a keeper marked a key, and the note it left
+    Seen {
+        key: String,
+        #[arg(long)]
+        keeper: Option<String>,
+    },
+    /// Drop a keeper's mark
+    Forget {
+        key: String,
+        #[arg(long)]
+        keeper: Option<String>,
+    },
 }
 
 #[derive(Subcommand, Debug)]
@@ -581,6 +602,45 @@ fn run_keeper(action: KeeperCmd) -> Result<()> {
             }
         }
         KeeperCmd::Propose { file } => propose(&file, application::proposals::keeper_draft)?,
+        KeeperCmd::Mark { key, note, keeper } => {
+            let id = ledger_keeper(&root, keeper);
+            let lines = if key == "-" {
+                let mut s = String::new();
+                std::io::Read::read_to_string(&mut std::io::stdin(), &mut s)?;
+                application::keeper_ledger::parse_lines(&s)
+            } else {
+                vec![(key, note.join(" "))]
+            };
+            let now = infrastructure::clock::now_ms();
+            let done = infrastructure::keepers::update_ledger(&root, &id, |l| {
+                lines
+                    .iter()
+                    .try_for_each(|(k, n)| application::keeper_ledger::mark(l, k, n, now))
+            })?;
+            if let Err(e) = done {
+                eprintln!("Not marked: {e}");
+                std::process::exit(1);
+            }
+            println!("Marked {}.", lines.len());
+        }
+        KeeperCmd::Seen { key, keeper } => {
+            let id = ledger_keeper(&root, keeper);
+            let l = infrastructure::keepers::load_ledger(&root, &id);
+            println!(
+                "{}",
+                application::keeper_ledger::seen_line(
+                    l.marks.get(key.trim()),
+                    infrastructure::clock::now_ms()
+                )
+            );
+        }
+        KeeperCmd::Forget { key, keeper } => {
+            let id = ledger_keeper(&root, keeper);
+            let had = infrastructure::keepers::update_ledger(&root, &id, |l| {
+                l.marks.remove(key.trim()).is_some()
+            })?;
+            println!("{}", if had { "Forgotten." } else { "not seen" });
+        }
         KeeperCmd::Call { id, text, from } => {
             let env = |k: &str| std::env::var(k).unwrap_or_default();
             let session = env("CLASH_SESSION_ID");
@@ -608,6 +668,23 @@ fn run_keeper(action: KeeperCmd) -> Result<()> {
         }
     }
     Ok(())
+}
+
+/// The keeper a mark command is about: `--keeper`, else the one this
+/// session belongs to. Exits when there is none, or no such keeper.
+fn ledger_keeper(root: &std::path::Path, named: Option<String>) -> String {
+    let id = named.unwrap_or_else(|| std::env::var("CLASH_KEEPER_ID").unwrap_or_default());
+    if id.is_empty() {
+        eprintln!("No keeper: run this from a keeper's session, or name one with --keeper <id>.");
+        std::process::exit(1);
+    }
+    if infrastructure::keepers::checked_id(&id).is_err()
+        || infrastructure::keepers::load(root, &id).is_none()
+    {
+        eprintln!("No keeper '{id}' (see `clash keeper list`).");
+        std::process::exit(1);
+    }
+    id
 }
 
 /// `clash keeper propose` / `clash team propose`: check the draft, name who
