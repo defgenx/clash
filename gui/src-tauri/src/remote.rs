@@ -619,6 +619,7 @@ const STREAM_VIEW_JS: &str = include_str!("../../dist/stream-view.js");
 // the phone page is the desktop's look laid out for a phone, never a copy.
 const STYLE_CSS: &str = include_str!("../../dist/style.css");
 const STATUS_JS: &str = include_str!("../../dist/status-info.js");
+const KEYS_JS: &str = include_str!("../../dist/keys.js");
 const AGENTS_JS: &str = include_str!("../../dist/agents.js");
 const BACKDROP_JS: &str = include_str!("../../dist/backdrop.js");
 const DECISIONS_JS: &str = include_str!("../../dist/wf-decisions.js");
@@ -1368,6 +1369,7 @@ pub(crate) fn pages<S: Clone + Send + Sync + 'static>() -> Router<S> {
             get(|| async { page(STREAM_VIEW_JS, JS) }),
         )
         .route("/remote/style.css", get(|| async { page(STYLE_CSS, CSS) }))
+        .route("/remote/keys.js", get(|| async { page(KEYS_JS, JS) }))
         .route(
             "/remote/status-info.js",
             get(|| async { page(STATUS_JS, JS) }),

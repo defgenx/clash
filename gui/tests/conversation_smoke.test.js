@@ -139,6 +139,7 @@ function sandboxFor(opts = {}) {
   const win = {};
   vm.runInNewContext(AGENTS_JS, { window: win });
   win.setAgents(AGENTS);
+  vm.runInNewContext(dist("keys.js"), { window: win });
   vm.runInNewContext(dist("status-info.js"), { window: win });
   vm.runInNewContext(dist("conversation.js"), { window: win });
   vm.runInNewContext(dist("composer.js"), { window: win });

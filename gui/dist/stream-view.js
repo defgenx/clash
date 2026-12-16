@@ -422,8 +422,8 @@
       } else if (e.key === "Enter" && cur) {
         if (cur.primary) cur.primary();
         else host.open(cur.c.ref, cur.row);
-      } else if (/^[1-9]$/.test(e.key) && cur && cur.keyed[Number(e.key) - 1]) {
-        cur.keyed[Number(e.key) - 1]();
+      } else if (keyDigit(e) >= "1" && cur && cur.keyed[Number(keyDigit(e)) - 1]) {
+        cur.keyed[Number(keyDigit(e)) - 1]();
       } else if (e.key === "r" && cur && cur.reply) {
         cur.reply.focus();
       } else if ((e.key === "z" || e.key === "l") && cur) {

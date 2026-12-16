@@ -1144,7 +1144,7 @@
       // Nothing moves the focus for it; the card's hint says how to get there.
       root.addEventListener("keydown", (e) => {
         if (e.metaKey || e.ctrlKey || e.altKey || e.repeat || !ctl.question) return;
-        const k = questionKey(e.key, ctl.question, { inField: convIsField(e.target) });
+        const k = questionKey(keyDigit(e) || e.key, ctl.question, { inField: convIsField(e.target) });
         if (!k) return;
         e.preventDefault();
         convAnswer(ctl, k);
@@ -1156,7 +1156,7 @@
         const at = document.activeElement;
         if ((at && at !== document.body) || !root.isConnected || !tabActive(ctl.src.tabKey)) return;
         if (e.metaKey || e.ctrlKey || e.altKey || e.repeat || !ctl.question) return;
-        const k = questionKey(e.key, ctl.question, { inField: false });
+        const k = questionKey(keyDigit(e) || e.key, ctl.question, { inField: false });
         if (!k) return;
         e.preventDefault();
         convAnswer(ctl, k);

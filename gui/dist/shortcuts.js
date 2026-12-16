@@ -112,13 +112,7 @@
     return out;
   }
 
-  /// Whether a key event is "/". On layouts where "/" is a shifted key (AZERTY:
-  /// ⇧ and ":"), a modifier makes the event carry the unshifted character.
-  function slashKey(e) {
-    return e.key === "/" || (e.shiftKey && e.key === ":");
-  }
-
-  const api = { SHORTCUT_GROUPS, platformKey, shortcutGroups, slashKey };
+  const api = { SHORTCUT_GROUPS, platformKey, shortcutGroups };
 
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   else Object.assign(window, api);

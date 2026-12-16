@@ -18,7 +18,7 @@ const REMOTE = read("remote/remote.js");
 
 function loadView(doc) {
   const win = { getSelection: () => ({ removeAllRanges() {} }) };
-  for (const f of ["status-info.js", "wf-pipeline.js", "attention.js", "briefing.js", "wf-decisions.js", "stream.js"]) vm.runInNewContext(read(f), { window: win });
+  for (const f of ["keys.js", "status-info.js", "wf-pipeline.js", "attention.js", "briefing.js", "wf-decisions.js", "stream.js"]) vm.runInNewContext(read(f), { window: win });
   vm.runInNewContext(read("stream-view.js"), { window: win, document: doc, setTimeout });
   return win;
 }

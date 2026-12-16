@@ -421,9 +421,9 @@ document.addEventListener("keydown", (e) => {
     newWorkspace();
     return;
   }
-  if (e.metaKey && !e.shiftKey && e.key >= "1" && e.key <= "9") {
+  if (e.metaKey && !e.shiftKey && !e.altKey && keyDigit(e) >= "1") {
     e.preventDefault();
-    switchWorkspace(Number(e.key) - 1);
+    switchWorkspace(Number(keyDigit(e)) - 1);
     return;
   }
   if (e.metaKey && e.shiftKey && e.key.toLowerCase() === "r") {
@@ -489,7 +489,7 @@ document.addEventListener("keydown", (e) => {
         browserZoom(focusedEntry, -0.1);
         return;
       }
-      if (e.key === "0") {
+      if (keyDigit(e) === "0") {
         e.preventDefault();
         browserZoom(focusedEntry, 0);
         return;

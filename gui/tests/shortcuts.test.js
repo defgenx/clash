@@ -35,11 +35,6 @@ test("the sheet opens from the top bar, ? and ⌘/, and the docs name it", () =>
   assert.match(fs.readFileSync(path.join(__dirname, "..", "..", "docs", "gui.md"), "utf8"), /the shortcuts sheet/);
 });
 
-test("a slash is a slash on a layout that shifts it", () => {
-  assert.ok(S.slashKey({ key: "/" }));
-  assert.ok(S.slashKey({ key: ":", shiftKey: true }));
-  assert.ok(!S.slashKey({ key: ":" }));
-});
 
 test("⌘B leaves ⇧⌘B to the browser tab", () => {
   const keys = fs.readFileSync(path.join(__dirname, "..", "dist", "app", "font-picker.js"), "utf8");

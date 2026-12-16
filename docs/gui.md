@@ -1785,8 +1785,10 @@ a new shortcut goes there and in this table.
 
 Window shortcuts work wherever the keyboard is (a terminal, a field, the
 editor), except while a dialog is open and inside a browser tab's page, which
-keeps its own keys. On a keyboard where `/` is a shifted key (AZERTY), `⌘/` is
-`⌘⇧:`.
+keeps its own keys. Digits are read from the key itself (`gui/dist/keys.js`), so
+on AZERTY `⌘1–9` is the number row without Shift (`⌘&`, `⌘é`, `⌘"`…), and the
+inbox's and a question's `1`–`9` answer from it too. On a keyboard where `/` is
+a shifted key (AZERTY), `⌘/` is `⌘⇧:`.
 
 | Key | Action |
 |---|---|
