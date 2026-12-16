@@ -1552,7 +1552,7 @@ function renderFileEditor(el, abs, entry) {
     else if (mod && k === "z") {
       const back = e.shiftKey ? ed.history.redo() : ed.history.undo();
       if (back) show(back);
-    } else if (mod && e.key === "/") edit = toggleComment(current(), marksOf);
+    } else if (mod && slashKey(e)) edit = toggleComment(current(), marksOf);
     else if (mod && e.shiftKey && k === "d") edit = duplicateLines(current());
     else if (mod && e.shiftKey && k === "k") edit = deleteLines(current());
     else if (e.altKey && !e.metaKey && !e.ctrlKey && (e.key === "ArrowUp" || e.key === "ArrowDown"))

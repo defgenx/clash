@@ -307,7 +307,16 @@ The window is the last N days (1–90, default `insights.days`).
   the name clash saved for it: a name ending in a workflow job is a workflow
   round, and such a session's keeper or team is not known, so it counts as
   yours. A session clash has no record of is *Outside clash*.
-- Lists are capped (15 projects, models and tools, 12 jobs, 10 costliest,
+- **Workflow item** adds up every round of one item (plan, reviews,
+  implementation, explanations), which is what a feature cost. The item is the
+  title a workflow session's name starts with, so rounds the registry no
+  longer lists still count; an item renamed halfway shows as two rows, and a
+  round with a bare job name counts under the item's slug.
+- **Workspace** is the GUI workspace that owns the session today, read from the
+  GUI's saved state through clash's registry. A session removed from its
+  workspace, or one clash did not start, is *No workspace*; the table is left
+  out when no counted session is in a workspace.
+- Lists are capped (15 projects, models, tools, items and workspaces, 12 jobs, 10 costliest,
   5 longest, 3 cheapest sessions); a table's remainder is one *N more* row.
 
 **The report** (`UsageReport`, camelCase): `window {from, to, days}`,
@@ -315,7 +324,8 @@ The window is the last N days (1–90, default `insights.days`).
 output, cacheRead, cacheWrite}, cost, subagentCost, cacheHit}`, `perSession`
 (`cost`, `tokens`, `activeMs`, `prompts`, each `{min, median, avg, p90, max}`
 over the sessions that called a model), the breakdowns `byAgent`,
-`byProvider`, `byBilling`, `byModel`, `byProject`, `byKind`, `byJob` (rows
+`byProvider`, `byBilling`, `byModel`, `byProject`, `byKind`, `byJob`, `byItem`,
+`byWorkspace` (rows
 `{key, label, sessions, requests, tokens, cost, activeMs, share}`, largest
 cost first), `tools [{name, count}]` (an MCP server's tools are one entry),
 `days` (every day of the window), `hours` (24) and `weekdays` (7, Monday

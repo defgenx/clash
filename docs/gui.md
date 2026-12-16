@@ -1771,6 +1771,23 @@ top-level `setup.seen` of `gui-state.json`, like the tours.
 
 ## Keyboard shortcuts
 
+**The command palette** (`⇧⌘P`, or `⌘K` anywhere but a terminal that has the
+keyboard, where `⌘K` clears it) is one field over everything: clash's commands
+(each with its shortcut), every session, workflow item, keeper and workspace
+by name. Type a few letters (words in any order, or letters in order), `↑`/`↓`
+to pick, `Enter` to run or open, `Esc` to leave. Commands are
+`PALETTE_COMMANDS` in `gui/dist/palette.js`, each with a runner in
+`gui/dist/app/palette.js`.
+
+**The shortcuts sheet** (`?` outside a field, `⌘/`, or ⌨ in the top bar) lists
+the keys below by area, with a filter. Its list is `gui/dist/shortcuts.js`:
+a new shortcut goes there and in this table.
+
+Window shortcuts work wherever the keyboard is (a terminal, a field, the
+editor), except while a dialog is open and inside a browser tab's page, which
+keeps its own keys. On a keyboard where `/` is a shifted key (AZERTY), `⌘/` is
+`⌘⇧:`.
+
 | Key | Action |
 |---|---|
 | `⌘T` / `⌘⇧T` | new session / new shell terminal (last-used shell) |
@@ -1786,7 +1803,8 @@ top-level `setup.seen` of `gui-state.json`, like the tours.
 | `⌘I` | inbox (in the list: `↑`/`↓` `j`/`k` move, `Enter` open, `z`/`⇧Z` snooze, `f` follow-up, `/` search; in the stream: `j`/`k` pick, `Enter` main action, `1`–`9` answer, `r` reply, `z` put off, `t` talk) |
 | `⌘,` | settings |
 | `?` or `⌘/` | the shortcuts sheet (also the ⌨ button in the top bar; `⌘/` comments lines while a file is edited) |
-| `⌘K` | clear the terminal |
+| `⇧⌘P` or `⌘K` | the command palette: run a command, or open a session, a workflow item, a keeper or a workspace by name (`↑`/`↓`, `Enter`, `Esc`) |
+| `⌘K` | in a terminal that has the keyboard: clear it |
 | `⌘R` | reload the focused session (in a browser pane: reload the page) |
 | `⌘L` · `⌘+`/`⌘-`/`⌘0` | browser: address bar · zoom |
 | `Esc` | close the new-session dialog / clear the search |

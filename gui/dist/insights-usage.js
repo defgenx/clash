@@ -117,6 +117,8 @@
     { id: "project", key: "byProject", title: "By project", hint: "worktrees count with their repository" },
     { id: "kind", key: "byKind", title: "By kind of work", hint: "who started the session" },
     { id: "job", key: "byJob", title: "Workflow rounds by job", hint: "" },
+    { id: "item", key: "byItem", title: "By workflow item", hint: "what each feature cost, every round added up" },
+    { id: "workspace", key: "byWorkspace", title: "By workspace", hint: "the sessions each workspace holds today" },
   ];
 
   /// One breakdown row: its bar (share of the table's largest) and its facts.

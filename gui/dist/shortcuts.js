@@ -11,7 +11,7 @@
         { keys: ["⇧⌘B"], what: "New browser tab" },
         { keys: ["⌘W"], what: "Close the tab (a session is stashed)" },
         { keys: ["⌘R"], what: "Reload the focused session" },
-        { keys: ["⌘K"], what: "Clear the terminal" },
+        { keys: ["⌘K"], what: "Clear the terminal that has the keyboard" },
       ],
     },
     {
@@ -31,6 +31,7 @@
     {
       title: "Find and open",
       rows: [
+        { keys: ["⇧⌘P", "⌘K"], what: "Command palette (⌘K clears a focused terminal)" },
         { keys: ["⌘F", "/"], what: "Search sessions" },
         { keys: ["⌘P"], what: "Find a file by name" },
         { keys: ["⇧⌘F"], what: "Search in files" },
@@ -111,7 +112,13 @@
     return out;
   }
 
-  const api = { SHORTCUT_GROUPS, platformKey, shortcutGroups };
+  /// Whether a key event is "/". On layouts where "/" is a shifted key (AZERTY:
+  /// ⇧ and ":"), a modifier makes the event carry the unshifted character.
+  function slashKey(e) {
+    return e.key === "/" || (e.shiftKey && e.key === ":");
+  }
+
+  const api = { SHORTCUT_GROUPS, platformKey, shortcutGroups, slashKey };
 
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   else Object.assign(window, api);

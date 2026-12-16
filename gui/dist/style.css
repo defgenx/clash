@@ -9130,3 +9130,26 @@ button.team-swatch.on { box-shadow: 0 0 0 2px var(--team-c); }
 }
 .dialog-box p.shortcuts-none { color: var(--fg-dim); font-size: 12px; margin: 8px 0; }
 @media (max-width: 720px) { .shortcuts-body { columns: 1; } }
+
+/* Command palette */
+.palette-backdrop { align-items: flex-start; padding-top: 14vh; }
+.palette-box { width: min(640px, 92vw); padding: 10px; display: flex; flex-direction: column; max-height: 62vh; }
+.dialog-box.palette-box input { margin-bottom: 8px; font-size: 14px; padding: 8px 10px; }
+.palette-list { overflow-y: auto; }
+.palette-row { display: flex; align-items: center; gap: 10px; padding: 6px 8px; border-radius: 5px; font-size: 12.5px; cursor: pointer; }
+.palette-row.selected, .palette-row:hover { background: var(--bg-hover); }
+.palette-kind { flex: none; width: 74px; font-size: 10px; letter-spacing: 0.06em; text-transform: uppercase; color: var(--fg-dim); }
+.palette-title { flex: none; max-width: 60%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.palette-detail { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--fg-dim); font-size: 11.5px; }
+.palette-row kbd {
+  flex: none;
+  padding: 1px 5px;
+  border: 1px solid var(--border);
+  border-bottom-width: 2px;
+  border-radius: 4px;
+  background: var(--bg);
+  font: inherit;
+  font-size: 10.5px;
+  color: var(--fg);
+}
+.dialog-box p.palette-none { color: var(--fg-dim); font-size: 12px; margin: 8px; }

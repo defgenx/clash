@@ -439,6 +439,8 @@
         row("keeper", "Keepers", 5, 400, 30000000, 11.6, 2 * H, 0.07),
         row("outside", "Outside clash", 2, 130, 5000000, 2.6, 0, 0.01),
       ],
+      byItem: [row("Auth refactor", "Auth refactor", 11, 1400, 110000000, 41.9, 6 * H, 0.24), row("Retry dropped tunnels", "Retry dropped tunnels", 9, 900, 70000000, 27.3, 5 * H, 0.16), row("Theme picker", "Theme picker", 4, 400, 30000000, 13.1, 2 * H, 0.08)],
+      byWorkspace: [row("main", "main", 38, 3600, 260000000, 104.6, 19 * H, 0.61), row("infra", "infra", 14, 1500, 120000000, 44.2, 8 * H, 0.26), row("", "No workspace", 12, 730, 45000000, 22.6, 4 * H, 0.13)],
       byJob: [row("implement", "implement", 9, 1500, 120000000, 46.8, 7 * H, 0.27), row("code review", "code review", 8, 700, 52000000, 20.4, 3 * H, 0.12), row("plan", "plan", 7, 500, 38000000, 15.1, 3 * H, 0.09)],
       tools: [{ name: "Bash", count: 2140 }, { name: "Read", count: 1630 }, { name: "Edit", count: 870 }, { name: "Grep", count: 410 }, { name: "MCP · github", count: 96 }],
       days,

@@ -67,6 +67,13 @@ const SCENES = {
     openSearchHit(F.search.hits[3], true);
     renderFilesPanel();
   },
+  // The command palette on a query.
+  palette: () => {
+    togglePalette();
+    const input = document.querySelector("#palette input");
+    input.value = "re";
+    input.oninput();
+  },
   // The keyboard shortcuts sheet.
   shortcuts: () => toggleShortcuts(),
   // Both sidebars at the narrowest their resizers allow.

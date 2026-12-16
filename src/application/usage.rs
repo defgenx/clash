@@ -24,6 +24,8 @@ const MAX_PROJECTS: usize = 15;
 const MAX_MODELS: usize = 15;
 const MAX_TOOLS: usize = 15;
 const MAX_JOBS: usize = 12;
+const MAX_ITEMS: usize = 15;
+const MAX_WORKSPACES: usize = 15;
 const MAX_TOP: usize = 10;
 const MAX_CHEAPEST: usize = 3;
 const MAX_LONGEST: usize = 5;
@@ -295,6 +297,45 @@ pub struct Known {
     pub origin: Origin,
     /// A workflow round's job (`implement`, `plan review`); empty otherwise.
     pub job: String,
+    /// A workflow round's item, by title (`item_of`); empty otherwise.
+    pub item: String,
+    /// The GUI workspace that owns the session; empty when none does.
+    pub workspace: String,
+}
+
+/// The item a workflow session works for: the title its name starts with
+/// (`Auth refactor · plan review r2` → `Auth refactor`), which a session the
+/// registry forgot still carries; a bare job name falls back to the item's slug.
+pub fn item_of(name: &str, item: Option<&str>) -> String {
+    match name.rsplit_once(" · ") {
+        Some((title, _)) if !title.trim().is_empty() => title.trim().to_string(),
+        _ => item
+            .map(|key| key.rsplit('/').next().unwrap_or(key).to_string())
+            .unwrap_or_default(),
+    }
+}
+
+/// Session id → workspace name, from the GUI's saved state (`workspaces:
+/// [{ name, sessions }]`). An unnamed workspace is numbered.
+pub fn workspaces(gui_state: &str) -> HashMap<String, String> {
+    let mut out = HashMap::new();
+    let Ok(v) = serde_json::from_str::<serde_json::Value>(gui_state) else {
+        return out;
+    };
+    let list = v.get("workspaces").and_then(|w| w.as_array());
+    for (i, w) in list.into_iter().flatten().enumerate() {
+        let name = w.get("name").and_then(|n| n.as_str()).unwrap_or("").trim();
+        let name = if name.is_empty() {
+            format!("Workspace {}", i + 1)
+        } else {
+            name.to_string()
+        };
+        let ids = w.get("sessions").and_then(|s| s.as_array());
+        for id in ids.into_iter().flatten().filter_map(|id| id.as_str()) {
+            out.entry(id.to_string()).or_insert_with(|| name.clone());
+        }
+    }
+    out
 }
 
 pub fn known(entry: &ClashSession) -> Known {
@@ -320,6 +361,12 @@ pub fn known(entry: &ClashSession) -> Known {
         } else {
             String::new()
         },
+        item: if origin == Origin::Workflow {
+            item_of(&entry.name, entry.workflow_item.as_deref())
+        } else {
+            String::new()
+        },
+        workspace: String::new(),
     }
 }
 
@@ -375,6 +422,11 @@ pub fn known_by_name(name: &str) -> Known {
             Origin::Workflow => job.unwrap_or_default().to_string(),
             _ => String::new(),
         },
+        item: match origin {
+            Origin::Workflow => head.trim().to_string(),
+            _ => String::new(),
+        },
+        workspace: String::new(),
     }
 }
 
@@ -409,6 +461,10 @@ pub struct UsageReport {
     pub by_kind: Vec<Row>,
     /// Workflow rounds by job.
     pub by_job: Vec<Row>,
+    /// Workflow rounds by the item they worked for: what a feature cost.
+    pub by_item: Vec<Row>,
+    /// By GUI workspace; empty when no counted session is in one.
+    pub by_workspace: Vec<Row>,
     pub tools: Vec<ToolCount>,
     /// One entry per local day of the window, oldest first.
     pub days: Vec<Day>,
@@ -686,6 +742,7 @@ pub fn build_report(mut src: Sources) -> UsageReport {
     );
     let (mut projects, mut kinds, mut jobs) =
         (Table::default(), Table::default(), Table::default());
+    let (mut items, mut workspaces) = (Table::default(), Table::default());
     let mut tools: HashMap<String, u64> = HashMap::new();
     let mut days: BTreeMap<String, (HashSet<usize>, Day)> = BTreeMap::new();
     let mut hours = vec![Slot::default(); 24];
@@ -759,10 +816,23 @@ pub fn build_report(mut src: Sources) -> UsageReport {
             a.active_ms += active;
         }
         let job = fact.map(|k| k.job.as_str()).filter(|j| !j.is_empty());
-        if let Some(job) = job {
-            let a = jobs.entry(job, job);
-            a.sessions.insert(i);
-            a.active_ms += active;
+        let item = fact.map(|k| k.item.as_str()).filter(|x| !x.is_empty());
+        let workspace = fact.map_or("", |k| k.workspace.as_str());
+        let workspace_label = if workspace.is_empty() {
+            "No workspace"
+        } else {
+            workspace
+        };
+        for (table, key, label) in [
+            (&mut jobs, job, job),
+            (&mut items, item, item),
+            (&mut workspaces, Some(workspace), Some(workspace_label)),
+        ] {
+            if let (Some(key), Some(label)) = (key, label) {
+                let a = table.entry(key, label);
+                a.sessions.insert(i);
+                a.active_ms += active;
+            }
         }
 
         let mut row = SessionRow {
@@ -804,6 +874,10 @@ pub fn build_report(mut src: Sources) -> UsageReport {
             if let Some(job) = job {
                 jobs.call(job, job, i, c);
             }
+            if let Some(item) = item {
+                items.call(item, item, i, c);
+            }
+            workspaces.call(workspace, workspace_label, i, c);
             let t = local(c.at);
             hours[t.hour() as usize].cost += cost;
             weekdays[t.weekday().num_days_from_monday() as usize].cost += cost;
@@ -890,6 +964,13 @@ pub fn build_report(mut src: Sources) -> UsageReport {
         by_project: projects.rows(&totals, MAX_PROJECTS),
         by_kind: kinds.rows(&totals, usize::MAX),
         by_job: jobs.rows(&totals, MAX_JOBS),
+        by_item: items.rows(&totals, MAX_ITEMS),
+        // One "No workspace" row says nothing.
+        by_workspace: if workspaces.0.keys().any(|k| !k.is_empty()) {
+            workspaces.rows(&totals, MAX_WORKSPACES)
+        } else {
+            Vec::new()
+        },
         totals,
         per_session,
         tools,
@@ -1001,6 +1082,8 @@ pub fn summary_text(r: &UsageReport) -> String {
     table("By project", &r.by_project);
     table("By kind of work", &r.by_kind);
     table("Workflow rounds by job", &r.by_job);
+    table("By workflow item", &r.by_item);
+    table("By workspace", &r.by_workspace);
     if !r.tools.is_empty() {
         let _ = writeln!(o, "\nTools agents used most");
         for tool in &r.tools {
@@ -1141,6 +1224,8 @@ mod tests {
                 name: "Auth · implement".into(),
                 origin: Origin::Workflow,
                 job: "implement".into(),
+                item: "Auth".into(),
+                workspace: "main".into(),
             },
         );
         let mut wf = session("wf", "/Users/me/app-worktrees/auth", T0, 6.0);
@@ -1174,6 +1259,9 @@ mod tests {
         assert_eq!(labels(&r.by_project), ["~/app=9"]);
         assert_eq!(labels(&r.by_kind), ["Workflow rounds=6", "Outside clash=3"]);
         assert_eq!(labels(&r.by_job), ["implement=6"]);
+        assert_eq!(labels(&r.by_item), ["Auth=6"]);
+        assert_eq!(labels(&r.by_workspace), ["main=6", "No workspace=3"]);
+        assert_eq!(r.by_item[0].active_ms, r.by_job[0].active_ms);
         assert_eq!(labels(&r.by_billing), ["Subscription=9", "API (metered)=0"]);
         assert_eq!(labels(&r.by_provider), ["anthropic=9", "openrouter=0"]);
         assert_eq!(r.by_project[0].sessions, 2);
@@ -1307,6 +1395,42 @@ mod tests {
             let k = known_by_name(name);
             assert_eq!((k.origin, k.job.as_str()), (origin, job), "{name}");
         }
+    }
+
+    #[test]
+    fn a_workflow_round_is_counted_with_its_item() {
+        assert_eq!(
+            item_of("Auth refactor · plan review r2", None),
+            "Auth refactor"
+        );
+        assert_eq!(item_of("A · B · implement", Some("clash/a-b")), "A · B");
+        assert_eq!(
+            item_of("implement", Some("clash/auth-refactor")),
+            "auth-refactor"
+        );
+        assert_eq!(item_of("implement", None), "");
+        assert_eq!(
+            known_by_name("Auth refactor · implement").item,
+            "Auth refactor"
+        );
+        assert_eq!(known_by_name("Fix login").item, "");
+        let entry: ClashSession = serde_json::from_value(serde_json::json!({
+            "session_id": "s", "claude_session_id": "s", "created_at": "", "name": "Auth refactor · explain", "cwd": "/x",
+            "workflow": true, "workflow_item": "clash/auth",
+        }))
+        .unwrap();
+        assert_eq!(known(&entry).item, "Auth refactor");
+    }
+
+    #[test]
+    fn workspaces_are_read_from_the_gui_state() {
+        let blob = r#"{"workspaces":[{"name":"main","sessions":["a","b"]},{"name":" ","sessions":["c","a"]},{"panes":[]}],"settings":{}}"#;
+        let ws = workspaces(blob);
+        assert_eq!(ws.len(), 3);
+        assert_eq!((ws["a"].as_str(), ws["b"].as_str()), ("main", "main"));
+        assert_eq!(ws["c"], "Workspace 2");
+        assert!(workspaces("not json").is_empty());
+        assert!(workspaces("{}").is_empty());
     }
 
     #[test]

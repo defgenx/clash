@@ -84,17 +84,32 @@ pub fn jsonl_under(dir: &Path, depth: usize) -> Vec<PathBuf> {
     out
 }
 
+/// Which GUI workspace owns each session, from the GUI's saved state — the
+/// file `gui_state_path` names in gui/src-tauri/src/main.rs. Empty without it.
+fn gui_workspaces() -> HashMap<String, String> {
+    dirs::data_dir()
+        .map(|d| d.join("clash").join("gui-state.json"))
+        .and_then(|path| std::fs::read_to_string(path).ok())
+        .map(|blob| usage::workspaces(&blob))
+        .unwrap_or_default()
+}
+
 /// What clash knows of every session it started: the registry under each id
 /// an entry went by, then the names saved for sessions it no longer lists.
 fn known_sessions() -> HashMap<String, Known> {
     let mut out = HashMap::new();
+    let workspaces = gui_workspaces();
     for (key, entry) in registry::load() {
-        let fact = usage::known(&entry);
-        for id in std::iter::once(key)
+        let mut fact = usage::known(&entry);
+        let ids: Vec<String> = std::iter::once(key)
             .chain(std::iter::once(entry.claude_session_id.clone()))
             .chain(entry.previous_ids.iter().cloned())
             .filter(|id| !id.is_empty())
-        {
+            .collect();
+        if let Some(name) = ids.iter().find_map(|id| workspaces.get(id)) {
+            fact.workspace.clone_from(name);
+        }
+        for id in ids {
             out.entry(id).or_insert_with(|| fact.clone());
         }
     }

@@ -57,7 +57,7 @@ function toggleShortcuts() {
   wireBackdropDismiss(backdrop, done);
   backdrop.addEventListener("keydown", (e) => {
     e.stopPropagation();
-    if (e.key === "Escape" || ((e.metaKey || e.ctrlKey) && e.key === "/")) {
+    if (e.key === "Escape" || ((e.metaKey || e.ctrlKey) && slashKey(e))) {
       e.preventDefault();
       done();
     }

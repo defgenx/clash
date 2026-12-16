@@ -57,6 +57,7 @@ function sandboxFor({ replies = {}, sessions = [] } = {}) {
   vm.runInNewContext(FILES, { window: win });
   vm.runInNewContext(FILE_EDIT, { window: win });
   vm.runInNewContext(FILE_SEARCH, { window: win });
+  vm.runInNewContext(fs.readFileSync(path.join(__dirname, "..", "dist", "shortcuts.js"), "utf8"), { window: win });
   const els = new Map();
   // The stub keeps children across `innerHTML = ""`; a real list does not.
   const list = stubEl();

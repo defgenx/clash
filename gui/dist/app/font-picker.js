@@ -451,7 +451,8 @@ document.addEventListener("keydown", (e) => {
     focusFilesFilter("search");
     return;
   }
-  if (e.metaKey && e.key === "b") {
+  // ⇧⌘B is the browser tab, below: with ⌘ held the key reads "b" either way.
+  if (e.metaKey && !e.shiftKey && e.key === "b") {
     e.preventDefault();
     sidebarCollapse();
     return;
@@ -541,15 +542,22 @@ document.addEventListener("keydown", (e) => {
     closeMachines();
     return;
   }
+  // ⌘K clears a terminal that has the keyboard, and is the palette elsewhere;
+  // ⇧⌘P is the palette everywhere.
   if (e.metaKey && !e.shiftKey && e.key === "k") {
     e.preventDefault();
-    const entry = state.activeTab && state.open.get(state.activeTab);
-    if (entry && entry.term) entry.term.clear();
+    if (typing && typing.classList && typing.classList.contains("xterm-helper-textarea")) clearActiveTerminal();
+    else togglePalette();
+    return;
+  }
+  if (e.metaKey && e.shiftKey && e.key.toLowerCase() === "p") {
+    e.preventDefault();
+    togglePalette();
     return;
   }
   // ⌘/ is the editor's comment key while a file is being edited.
   const editing = !!typing && typing.classList && typing.classList.contains("file-edit-input");
-  if ((e.key === "?" && !inInput) || (e.metaKey && e.key === "/" && !editing)) {
+  if ((e.key === "?" && !inInput) || (e.metaKey && slashKey(e) && !editing)) {
     e.preventDefault();
     toggleShortcuts();
     return;

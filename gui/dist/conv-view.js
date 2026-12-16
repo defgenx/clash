@@ -1154,7 +1154,7 @@
       const loose = (e) => {
         if (ctl.stopped) return document.removeEventListener("keydown", loose);
         const at = document.activeElement;
-        if ((at && at !== document.body) || !root.isConnected || !tabActive(src.tabKey)) return;
+        if ((at && at !== document.body) || !root.isConnected || !tabActive(ctl.src.tabKey)) return;
         if (e.metaKey || e.ctrlKey || e.altKey || e.repeat || !ctl.question) return;
         const k = questionKey(e.key, ctl.question, { inField: false });
         if (!k) return;

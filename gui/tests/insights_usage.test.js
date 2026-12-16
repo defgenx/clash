@@ -51,7 +51,10 @@ test("an API-only period leads with the API share", () => {
 
 test("each breakdown scales its bars to its own largest row", () => {
   const tables = U.usageTables(REPORT);
-  assert.deepEqual(tables.map((t) => t.id), ["agent", "provider", "billing", "model", "project", "kind", "job"]);
+  assert.deepEqual(tables.map((t) => t.id), ["agent", "provider", "billing", "model", "project", "kind", "job", "item", "workspace"]);
+  const items = tables.find((t) => t.id === "item").rows;
+  assert.deepEqual([items[0].label, items[0].value], ["Auth refactor", "$41.90"]);
+  assert.equal(tables.find((t) => t.id === "workspace").rows[2].label, "No workspace");
   const agents = tables[0].rows;
   assert.equal(agents[0].bar, 1);
   assert.equal(agents[0].value, "$153");

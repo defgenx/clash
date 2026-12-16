@@ -43,6 +43,8 @@ the terminal-native fallback, backed by the same core.
   splits one goal into items that start as slots free up and stop at code
   review; on Hermes, a round's parallel work runs on Hermes Kanban.
 - **Attention inbox** — everything waiting on you (`⌘I`), as cards you answer in place.
+- **Command palette** (`⌘K` / `⇧⌘P`) — run any command or jump to a session,
+  workflow item, keeper or workspace by name; `?` lists every shortcut.
 - **Files panel** — a git-aware file explorer with fuzzy find, search in
   files, a small editor with go to definition, a changed-files view, file
   history and blame.
