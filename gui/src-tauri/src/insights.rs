@@ -360,6 +360,22 @@ pub(crate) async fn insights_list() -> Result<ListView, String> {
     try_blocking(|| Ok(list_view(&store::root()))).await
 }
 
+/// The Usage tab's figures over the last `days` days (default
+/// `insights.days`). Reads transcripts only: no agent, nothing written, and
+/// it answers whether or not Insights is on.
+#[tauri::command]
+pub(crate) async fn insights_usage(
+    state: State<'_, GuiState>,
+    days: Option<u32>,
+) -> Result<clash::application::usage::UsageReport, String> {
+    let cfg = state.config.get();
+    try_blocking(move || {
+        let days = days.unwrap_or(cfg.insights.days);
+        Ok(clash::infrastructure::usage::report(&cfg, days, now_ms()))
+    })
+    .await
+}
+
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct RunStarted {

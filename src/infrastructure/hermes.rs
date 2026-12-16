@@ -332,6 +332,49 @@ pub fn load_rows(home: &Path) -> Vec<Row> {
     })
 }
 
+/// Every session active since `from_ms`, with its token totals and the
+/// cost Hermes worked out (`actual_cost_usd`, else its estimate). A store
+/// without those columns reads as no usage.
+pub fn usage_rows(home: &Path, from_ms: i64) -> Vec<crate::application::harness::hermes::UsageRow> {
+    use crate::application::harness::hermes::UsageRow;
+    use crate::application::usage::Tokens;
+    let Some(conn) = open(home) else {
+        return Vec::new();
+    };
+    let sql = "SELECT id, COALESCE(title, ''), COALESCE(cwd, ''), COALESCE(model, ''), \
+               COALESCE(billing_provider, ''), started_at, last_activity_at, \
+               COALESCE(input_tokens, 0), COALESCE(output_tokens, 0), \
+               COALESCE(cache_read_tokens, 0), COALESCE(cache_write_tokens, 0), \
+               COALESCE(actual_cost_usd, estimated_cost_usd) \
+               FROM sessions WHERE COALESCE(last_activity_at, started_at) >= ?1";
+    let rows = conn.prepare(sql).and_then(|mut stmt| {
+        stmt.query_map([from_ms as f64 / 1000.0], |r| {
+            let n = |i: usize| r.get::<_, i64>(i).map(|v| v.max(0) as u64);
+            Ok(UsageRow {
+                id: r.get(0)?,
+                title: r.get(1)?,
+                cwd: r.get(2)?,
+                model: r.get(3)?,
+                billing_provider: r.get(4)?,
+                started_at: r.get(5)?,
+                last_activity_at: r.get(6)?,
+                tokens: Tokens {
+                    input: n(7)?,
+                    output: n(8)?,
+                    cache_read: n(9)?,
+                    cache_write: n(10)?,
+                },
+                cost: r.get(11)?,
+            })
+        })
+        .map(|it| it.flatten().collect::<Vec<_>>())
+    });
+    rows.unwrap_or_else(|e| {
+        tracing::debug!("hermes: usage not read: {e}");
+        Vec::new()
+    })
+}
+
 pub fn load_conversations(home: &Path) -> Vec<Conversation> {
     conversations(&load_rows(home))
 }

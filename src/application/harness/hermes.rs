@@ -26,6 +26,83 @@ pub fn clash_id_of_title(title: &str) -> Option<&str> {
     title.strip_prefix(TITLE_PREFIX).filter(|id| !id.is_empty())
 }
 
+/// One row of Hermes's `sessions` table, as far as usage reads it.
+#[derive(Debug, Default, Clone, PartialEq)]
+pub struct UsageRow {
+    pub id: String,
+    pub title: String,
+    pub cwd: String,
+    pub model: String,
+    pub billing_provider: String,
+    /// Seconds since the epoch, as Hermes stores them.
+    pub started_at: f64,
+    pub last_activity_at: Option<f64>,
+    pub tokens: crate::application::usage::Tokens,
+    pub cost: Option<f64>,
+}
+
+/// The provider and billing a `billing_provider` names: Hermes spells a
+/// plan `claude-subscription-…`, and anything else is metered.
+pub fn usage_route(billing_provider: &str) -> (String, crate::application::usage::Billing) {
+    use crate::application::usage::Billing;
+    match billing_provider {
+        "" => ("not recorded".into(), Billing::Unknown),
+        p if p.contains("subscription") => {
+            let vendor = p.split("-subscription").next().unwrap_or(p);
+            (
+                if vendor == "claude" {
+                    "anthropic"
+                } else {
+                    vendor
+                }
+                .to_string(),
+                Billing::Subscription,
+            )
+        }
+        p => (p.to_string(), Billing::Api),
+    }
+}
+
+/// Hermes's rows as sessions: it keeps totals per session, so each is one
+/// call on the day of its last activity, with no working time. Rows of one
+/// clash session (a compression chain) are one session.
+pub fn usage_sessions(
+    rows: &[UsageRow],
+    from_ms: i64,
+) -> Vec<crate::application::usage::SessionUsage> {
+    use crate::application::usage::SessionUsage;
+    let mut out: Vec<SessionUsage> = Vec::new();
+    for row in rows {
+        let at = (row.last_activity_at.unwrap_or(row.started_at) * 1000.0) as i64;
+        if at < from_ms {
+            continue;
+        }
+        let id = clash_id_of_title(&row.title).unwrap_or(&row.id);
+        let i = out.iter().position(|s| s.id == id).unwrap_or_else(|| {
+            out.push(SessionUsage {
+                agent: AgentKind::Hermes,
+                id: id.to_string(),
+                cwd: row.cwd.clone(),
+                title: if clash_id_of_title(&row.title).is_some() {
+                    String::new()
+                } else {
+                    row.title.clone()
+                },
+                since: from_ms,
+                ..SessionUsage::default()
+            });
+            out.len() - 1
+        });
+        let s = &mut out[i];
+        let (provider, billing) = usage_route(&row.billing_provider);
+        s.provider = provider;
+        s.billing = billing;
+        s.tick(at);
+        s.call(0, at, &row.model, row.tokens, row.cost);
+    }
+    out
+}
+
 /// A provider name as Hermes spells them: `openrouter`, `claude-subscription-…`.
 fn provider_name(s: &str) -> bool {
     !s.is_empty()

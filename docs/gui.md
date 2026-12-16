@@ -1363,6 +1363,18 @@ a card in its stream, decided there with the same actions; the phone's
 Inbox shows the same cards ([remote.md → The stream](remote.md#the-stream)). Everything else — what is read,
 the digest, the files — is in [insights.md](insights.md).
 
+The header's **Suggestions / Usage** switch turns the page to its figures.
+**Usage** needs no analysis and works with Insights off: clash reads the
+agents' records for the chosen period (7 to 90 days, **Refresh** reads
+again) and shows the sessions, prompts, working time, tokens and cost at
+list prices, how much went through a subscription or an API key, the spread
+per session (lowest, median, average, 90%, highest), a column per day, and
+the split by agent CLI, provider, billing, model, project, kind of work,
+workflow job and tool, then when in the day and week you work and the
+costliest, cheapest and longest sessions — one still listed in the sidebar
+opens on a click. Hovering a row or a column gives its details. How each
+figure is computed: [insights.md → Usage](insights.md#usage).
+
 ## Resources and disk space
 
 **Resources** (the live pill at the far right of the top bar, or Settings → **Tools**

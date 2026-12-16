@@ -11,6 +11,12 @@ const { extractFunction, stubEl, descendants } = require("./extract-fn.js");
 
 const APP = require("./app-src").appSource();
 const MODEL = fs.readFileSync(path.join(__dirname, "..", "dist", "insights.js"), "utf8");
+const USAGE_MODEL = fs.readFileSync(path.join(__dirname, "..", "dist", "insights-usage.js"), "utf8");
+const USAGE = (() => {
+  const root = {};
+  vm.runInNewContext(fs.readFileSync(path.join(__dirname, "..", "harness", "fixtures.js"), "utf8"), { window: root });
+  return root.HarnessFixtures.usage;
+})();
 
 /// Every function of the Insights section, plus the helpers it borrows.
 const FUNCTIONS = [
@@ -48,6 +54,17 @@ const FUNCTIONS = [
   "insightsRemoteAct",
   "streamInsight",
   "insightsItemHome",
+  "setInsightsTab",
+  "loadInsightsUsage",
+  "renderInsightsUsage",
+  "usageHeadEl",
+  "usageTilesEl",
+  "usageSpreadEl",
+  "usageColumnsEl",
+  "usageDaysEl",
+  "usageRhythmEl",
+  "usageTableEl",
+  "usageSessionsEl",
 ];
 const HELPERS = ["keeperEl", "keeperDialog", "keeperField", "keeperSegmented", "skillFrontmatter", "syncInsightsSettingsUi", "fillInsightsModels", "setInsightsSettings", "modelFieldPicker", "modelPickerEl", "openModelList"];
 
@@ -142,12 +159,13 @@ const HARNESS = [
   { agent: "hermes", label: "Hermes", installed: false },
 ];
 
-function sandboxFor({ status = STATUS, list = LIST, keepersOn = true, dialog = null, choice = null, sessions = [], confirm = true, checkout = "/src/clash", workspace = "/w" } = {}) {
+function sandboxFor({ usage = USAGE, status = STATUS, list = LIST, keepersOn = true, dialog = null, choice = null, sessions = [], confirm = true, checkout = "/src/clash", workspace = "/w" } = {}) {
   const win = {};
   vm.runInNewContext(AGENTS_JS, { window: win });
   win.setAgents(AGENTS);
   vm.runInNewContext(fs.readFileSync(path.join(__dirname, "..", "dist", "status-info.js"), "utf8"), { window: win });
   vm.runInNewContext(MODEL, { window: win });
+  vm.runInNewContext(USAGE_MODEL, { window: win });
   vm.runInNewContext(fs.readFileSync(path.join(__dirname, "..", "dist", "loader.js"), "utf8"), { window: win });
   vm.runInNewContext(fs.readFileSync(path.join(__dirname, "..", "dist", "keepers.js"), "utf8"), { window: win });
   const calls = [];
@@ -161,6 +179,8 @@ function sandboxFor({ status = STATUS, list = LIST, keepersOn = true, dialog = n
     insightsTimer: null,
     insightsSent: null,
     insightsPage: null,
+    insightsTab: "suggestions",
+    insightsUsage: { days: 0, report: null, loading: null, error: "" },
     closeInbox: () => {},
     closeMachines: () => {},
     document: { createElement: (tag) => stubEl(tag), body: stubEl(), hidden: false },
@@ -214,6 +234,10 @@ function sandboxFor({ status = STATUS, list = LIST, keepersOn = true, dialog = n
       calls.push([cmd, args]);
       if (cmd === "insights_status") return status;
       if (cmd === "insights_list") return list;
+      if (cmd === "insights_usage") {
+        if (usage instanceof Error) throw usage.message;
+        return usage;
+      }
       if (cmd === "insights_run") return { runId: "r3", sessionId: "an-2" };
       if (cmd === "insights_install_skill") return `/Users/me/.claude/skills/${args.name}/SKILL.md`;
       if (cmd === "insights_add_instruction") return "/Users/me/.claude/CLAUDE.md";
@@ -561,4 +585,68 @@ test("Settings → Insights fills in, and a change reaches the page", async () =
   assert.ok(calls.some(([c, a]) => c === "set_insights_settings" && a.everyDays === 0));
   assert.ok(calls.some(([c]) => c === "insights_status"), "the page follows the change");
   assert.equal(seen.alerts.length, 0);
+});
+
+// ── Usage ───────────────────────────────────────────────────────────
+
+async function openUsage(opts) {
+  const ctx = await openPage(opts);
+  ctx.sb.setInsightsTab("usage");
+  await ctx.sb.insightsUsage.loading;
+  await new Promise((r) => setImmediate(r));
+  return ctx;
+}
+
+test("the Usage tab reads the figures once and shows every part", async () => {
+  const { sb, calls } = await openUsage();
+  const root = page(sb);
+  const t = texts(root);
+  assert.deepEqual(calls.filter(([c]) => c === "insights_usage").map(([, a]) => a.days), [14], "the settings' period, read once");
+  for (const want of ["Sessions", "64", "Working time", "31 h 00 min", "Cost at list prices", "$171", "Paid through", "91%"])
+    assert.ok(t.includes(want), want);
+  for (const want of ["Per session", "Median", "$0.81", "$41.30", "Day by day", "By agent CLI", "By provider", "Subscription or API", "By model", "By project", "By kind of work", "Workflow rounds by job", "Tools agents used most", "When you work", "Costliest sessions", "Cheapest sessions", "Longest sessions"])
+    assert.ok(t.includes(want), want);
+  assert.ok(t.some((x) => x.includes("local/qwen")), "an unpriced model is named");
+  for (const label of ["Analyze now", "End run", "Open session"]) assert.ok(button(root, label).classList.contains("hidden"), `${label} is the other tab's`);
+  assert.ok(button(root, "Usage").classList.contains("on") && !button(root, "Suggestions").classList.contains("on"), "the switch shows the open tab");
+  assert.ok(!button(root, "Refresh").classList.contains("hidden"));
+  const before = descendants(root).length;
+  sb.renderInsights(root);
+  assert.equal(descendants(root).length, before, "unchanged figures: the repaint writes nothing");
+});
+
+test("Usage works with Insights off, and going back shows the suggestions again", async () => {
+  const { sb } = await openUsage({ status: { ...STATUS, enabled: false } });
+  const root = page(sb);
+  assert.ok(texts(root).includes("By model") && !texts(root).includes("Insights is off"));
+  sb.setInsightsTab("suggestions");
+  assert.ok(texts(root).includes("Insights is off") && !texts(root).includes("By model"));
+  assert.ok(button(root, "Refresh").classList.contains("hidden"));
+});
+
+test("a new period reads again; the same one does not", async () => {
+  const { sb, calls } = await openUsage();
+  const reads = () => calls.filter(([c]) => c === "insights_usage").map(([, a]) => a.days);
+  await sb.loadInsightsUsage(14);
+  assert.deepEqual(reads(), [14]);
+  await sb.loadInsightsUsage(30);
+  assert.deepEqual(reads(), [14, 30]);
+  await sb.loadInsightsUsage(30, true);
+  assert.deepEqual(reads(), [14, 30, 30], "Refresh reads again");
+});
+
+test("a failed read says why; an empty period says so", async () => {
+  const failed = await openUsage({ usage: new Error("no transcripts folder") });
+  assert.ok(texts(page(failed.sb)).some((x) => x.includes("no transcripts folder")));
+  const empty = await openUsage({ usage: { ...USAGE, totals: { ...USAGE.totals, sessions: 0 } } });
+  assert.ok(texts(page(empty.sb)).includes("Nothing in this period"));
+});
+
+test("a costly session still listed opens on a click", async () => {
+  const { sb, seen } = await openUsage({ sessions: [{ id: "u2", is_running: false }] });
+  const rows = descendants(page(sb)).filter((e) => (e.className || "") === "usage-session");
+  const listed = rows.filter((e) => e.tagName === "BUTTON");
+  assert.equal(listed.length, 1, "only the session the sidebar lists");
+  listed[0].onclick();
+  assert.deepEqual(seen.opened.pop().slice(0, 2), ["u2", "Billing export"]);
 });

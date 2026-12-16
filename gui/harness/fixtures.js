@@ -402,5 +402,58 @@
     }
   ];
 
-  root.HarnessFixtures = { NOW, sessions, workflows, keepers, docs, harness, screens, answers, conversations, subagentCards, agents };
+  // Insights › Usage: a `UsageReport` (application::usage) over two weeks.
+  const usage = (() => {
+    const row = (key, label, sessions, requests, tokens, cost, activeMs, share) => ({ key, label, sessions, requests, tokens, cost, activeMs, share });
+    const H = 3600000;
+    const days = Array.from({ length: 15 }, (_, i) => {
+      const d = new Date(NOW - (14 - i) * 86400000);
+      const weekend = d.getDay() === 0 || d.getDay() === 6;
+      const cost = weekend ? 0 : 6 + ((i * 37) % 23);
+      return { date: d.toISOString().slice(0, 10), sessions: weekend ? 0 : 3 + (i % 5), tokens: cost * 2400000, cost, activeMs: weekend ? 0 : (2 + (i % 4)) * H };
+    });
+    const session = (id, name, project, kind, model, cost, tokens, activeMs, prompts) => ({
+      id, agent: "claude", name, project, kind, model, prompts, requests: prompts * 14, tokens, cost, activeMs, first: NOW - 5 * 86400000, last: NOW - 4 * 86400000,
+    });
+    return {
+      window: { from: days[0].date, to: days[14].date, days: 14 },
+      totals: { sessions: 64, prompts: 412, requests: 5830, activeDays: 10, activeMs: 31 * H, tokens: { input: 2100000, output: 3900000, cacheRead: 398000000, cacheWrite: 21000000 }, cost: 171.4, subagentCost: 38.2, cacheHit: 0.94 },
+      perSession: {
+        cost: { min: 0.02, median: 0.81, avg: 2.68, p90: 6.4, max: 41.3 },
+        tokens: { min: 9000, median: 2400000, avg: 6600000, p90: 17000000, max: 96000000 },
+        activeMs: { min: 20000, median: 11 * 60000, avg: 29 * 60000, p90: 74 * 60000, max: 5.2 * H },
+        prompts: { min: 1, median: 4, avg: 6.4, p90: 15, max: 58 },
+      },
+      byAgent: [row("claude", "Claude Code", 51, 5100, 398000000, 152.6, 27 * H, 0.89), row("omp", "OMP", 9, 610, 22000000, 15.1, 4 * H, 0.09), row("hermes", "Hermes", 4, 120, 5000000, 3.7, 0, 0.02)],
+      byProvider: [row("anthropic", "anthropic", 55, 5220, 403000000, 156.3, 27 * H, 0.91), row("openrouter", "openrouter", 9, 610, 22000000, 15.1, 4 * H, 0.09)],
+      byBilling: [row("subscription", "Subscription", 55, 5220, 403000000, 156.3, 27 * H, 0.91), row("api", "API", 9, 610, 22000000, 15.1, 4 * H, 0.09)],
+      byModel: [
+        row("claude-opus-5-5", "claude-opus-5-5", 38, 3900, 310000000, 118.2, 0, 0.69),
+        row("claude-haiku-5-5", "claude-haiku-5-5", 44, 1320, 93000000, 38.1, 0, 0.22),
+        row("z-ai/glm-5", "z-ai/glm-5", 9, 610, 22000000, 15.1, 0, 0.09),
+      ],
+      byProject: [row("~/code/app", "~/code/app", 31, 3300, 240000000, 96.4, 17 * H, 0.56), row("~/code/api", "~/code/api", 22, 1900, 150000000, 61.2, 11 * H, 0.36), row("~/notes", "~/notes", 11, 630, 35000000, 13.8, 3 * H, 0.08)],
+      byKind: [
+        row("you", "Sessions you started", 33, 2600, 180000000, 74.9, 16 * H, 0.44),
+        row("workflow", "Workflow rounds", 24, 2700, 210000000, 82.3, 13 * H, 0.48),
+        row("keeper", "Keepers", 5, 400, 30000000, 11.6, 2 * H, 0.07),
+        row("outside", "Outside clash", 2, 130, 5000000, 2.6, 0, 0.01),
+      ],
+      byJob: [row("implement", "implement", 9, 1500, 120000000, 46.8, 7 * H, 0.27), row("code review", "code review", 8, 700, 52000000, 20.4, 3 * H, 0.12), row("plan", "plan", 7, 500, 38000000, 15.1, 3 * H, 0.09)],
+      tools: [{ name: "Bash", count: 2140 }, { name: "Read", count: 1630 }, { name: "Edit", count: 870 }, { name: "Grep", count: 410 }, { name: "MCP · github", count: 96 }],
+      days,
+      hours: Array.from({ length: 24 }, (_, h) => ({ cost: h > 8 && h < 19 ? 8 + ((h * 7) % 11) : 0, activeMs: h > 8 && h < 19 ? (1 + ((h * 5) % 4)) * H : 0 })),
+      weekdays: [9, 7, 8, 5, 2, 0, 0].map((n) => ({ cost: n * 5.5, activeMs: n * H })),
+      costliest: [
+        session("u1", "Auth refactor · implement", "~/code/app", "Workflow rounds", "claude-opus-5-5", 41.3, 96000000, 5.2 * H, 58),
+        session("u2", "Billing export", "~/code/api", "Sessions you started", "claude-opus-5-5", 18.7, 44000000, 2.1 * H, 23),
+        session("u3", "Auth refactor · code review r2", "~/code/app", "Workflow rounds", "claude-opus-5-5", 9.9, 21000000, 48 * 60000, 3),
+      ],
+      cheapest: [session("u4", "Rename a flag", "~/code/api", "Sessions you started", "claude-haiku-5-5", 0.02, 9000, 20000, 1)],
+      longest: [session("u1", "Auth refactor · implement", "~/code/app", "Workflow rounds", "claude-opus-5-5", 41.3, 96000000, 5.2 * H, 58)],
+      unpriced: [{ model: "local/qwen", tokens: 1200000 }],
+    };
+  })();
+
+  root.HarnessFixtures = { NOW, sessions, workflows, keepers, docs, harness, screens, answers, conversations, subagentCards, agents, usage };
 })(typeof window !== "undefined" ? window : globalThis);

@@ -67,7 +67,9 @@ the terminal-native fallback, backed by the same core.
   keep repeating, and an agent suggests the keeper, workflow item, skill,
   CLAUDE.md line or clash feature that would do it for you, each with its
   evidence and a ready draft; one click starts it — a workflow item or a clash
-  feature starts planning at once (`clash insights`).
+  feature starts planning at once (`clash insights`). Its **Usage** tab gives the
+  figures: sessions, time, tokens and cost by agent CLI, provider, model,
+  project and kind of work (`clash insights usage`).
   [docs/insights.md](docs/insights.md)
 - **Teams** (opt-in) — a lead and one session per role, each on Claude Code,
   OMP or Hermes, mixed freely: clash keeps the task board and the messages,

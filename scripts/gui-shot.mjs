@@ -36,16 +36,20 @@ const INJECT = '<script src="/__harness/fixtures.js"></script><script src="/__ha
 const SCENES = {
   main: () => {},
   settings: () => openSettings("appearance"),
-  inbox: () => openInboxTab(),
+  inbox: () => openInbox(),
   workflow: () => openWorkflowTab(state.workflows.find((w) => w.slug === "auth-refactor")),
   board: () => openWorkflowBoardTab(),
+  // Insights on its Usage tab.
+  usage: () => {
+    openInsights();
+    setInsightsTab("usage");
+  },
   keepers: () => openKeepersTab(),
   keeper: () => openKeeperTab("ci"),
   // A strip with a short title beside a long one, the short one inactive.
   tabs: () => {
     openViewTab("view:harness-short", "$ zsh", () => {});
     openViewTab("view:harness-long", "A tab whose title is far too long to fit", () => {});
-    openInboxTab();
   },
   // An agent session open as its terminal, with its switch to the conversation.
   terminal: () => openSession(state.sessions.find((s) => s.is_running && s.source !== "Wild").id),

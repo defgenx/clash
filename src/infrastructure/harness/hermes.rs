@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 
 use super::{Reporting, Runtime, SessionStore, Settings};
 use crate::application::harness::ModelOption;
+use crate::application::usage::SessionUsage;
 use crate::domain::entities::AgentKind;
 use crate::infrastructure::config::Config;
 use crate::infrastructure::hermes;
@@ -61,6 +62,13 @@ impl Runtime for Hermes {
             &dir,
             self.kind(),
         ))
+    }
+    /// From its `sessions` table, which keeps totals per session.
+    fn usage(&self, home: &Path, from_ms: i64) -> Vec<SessionUsage> {
+        crate::application::harness::hermes::usage_sessions(
+            &hermes::usage_rows(home, from_ms),
+            from_ms,
+        )
     }
     /// Its hooks run in Hermes's shared gateway, so the status comes from a
     /// plugin Hermes loads once `plugins.enabled` lists it

@@ -14,6 +14,7 @@ use std::path::{Path, PathBuf};
 use crate::application::activity::SeenModel;
 use crate::application::connections::Reporting;
 use crate::application::harness::ModelOption;
+use crate::application::usage::SessionUsage;
 use crate::domain::entities::{AgentKind, ConversationMessage, Session, Subagent};
 use crate::infrastructure::config::Config;
 use crate::infrastructure::skills::SkillsReport;
@@ -80,6 +81,11 @@ pub trait Runtime: Sync {
     /// The transcripts in `home` written since `from_ms`, for Insights
     /// (read by `Harness::insight_reader`).
     fn insight_transcripts(&self, _home: &Path, _from_ms: i64) -> Vec<PathBuf> {
+        Vec::new()
+    }
+    /// What its sessions in `home` spent since `from_ms`, one entry per
+    /// session (`docs/insights.md` → *Usage*); empty where it records none.
+    fn usage(&self, _home: &Path, _from_ms: i64) -> Vec<SessionUsage> {
         Vec::new()
     }
     /// An API key for `provider` (`openrouter`) the CLI keeps in `home`.

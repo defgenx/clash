@@ -74,6 +74,52 @@ pub(crate) fn omp_key(agent_dir: &Path, provider: &str) -> Option<String> {
     found.iter().find_map(|data| omp_credential_key(data))
 }
 
+/// The kind (`api_key`, `oauth`) of every enabled credential in OMP's
+/// `agent.db`, by its id and by its provider (the newest wins). Nothing of
+/// the credentials themselves is read.
+pub(crate) fn omp_credential_kinds(
+    agent_dir: &Path,
+) -> (
+    std::collections::HashMap<i64, String>,
+    std::collections::HashMap<String, String>,
+) {
+    let mut out = (
+        std::collections::HashMap::new(),
+        std::collections::HashMap::new(),
+    );
+    let db = agent_dir.join("agent.db");
+    if !db.is_file() {
+        return out;
+    }
+    let wal = agent_dir.join("agent.db-wal").exists();
+    let flags = rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY
+        | rusqlite::OpenFlags::SQLITE_OPEN_NO_MUTEX
+        | rusqlite::OpenFlags::SQLITE_OPEN_URI;
+    let uri = crate::infrastructure::hermes::open_uri(&db, wal);
+    let Ok(conn) = rusqlite::Connection::open_with_flags(uri, flags) else {
+        return out;
+    };
+    let _ = conn.busy_timeout(std::time::Duration::from_millis(250));
+    let rows = conn
+        .prepare("SELECT id, provider, credential_type FROM auth_credentials ORDER BY id")
+        .and_then(|mut stmt| {
+            stmt.query_map([], |r| {
+                Ok((
+                    r.get::<_, i64>(0)?,
+                    r.get::<_, String>(1)?,
+                    r.get::<_, String>(2)?,
+                ))
+            })
+            .map(|it| it.flatten().collect::<Vec<_>>())
+        })
+        .unwrap_or_default();
+    for (id, provider, kind) in rows {
+        out.0.insert(id, kind.clone());
+        out.1.insert(provider, kind);
+    }
+    out
+}
+
 /// The key inside one OMP credential's `data`.
 fn omp_credential_key(data: &str) -> Option<String> {
     let v: serde_json::Value = serde_json::from_str(data).ok()?;

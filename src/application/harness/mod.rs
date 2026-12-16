@@ -6,8 +6,10 @@
 //! Adding a harness: `docs/harnesses.md`.
 
 pub mod claude;
+pub mod claude_usage;
 pub mod hermes;
 pub mod omp;
+pub mod omp_usage;
 
 use std::collections::HashMap;
 

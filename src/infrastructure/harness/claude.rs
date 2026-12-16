@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 
 use super::{Reporting, Runtime, SessionStore, Settings};
 use crate::application::activity::SeenModel;
+use crate::application::usage::SessionUsage;
 use crate::domain::entities::AgentKind;
 use crate::infrastructure::config::Config;
 use crate::infrastructure::fs::backend::encode_project_dir;
@@ -45,6 +46,63 @@ impl Runtime for Claude {
     }
     fn insight_transcripts(&self, home: &Path, from_ms: i64) -> Vec<PathBuf> {
         crate::infrastructure::insights::transcript_files(&home.join("projects"), from_ms)
+    }
+    /// Each session's transcript, then its subagents' beside it
+    /// (`<id>/subagents/`), read where written since `from_ms`.
+    fn usage(&self, home: &Path, from_ms: i64) -> Vec<SessionUsage> {
+        use crate::infrastructure::usage::{each, jsonl_under, read_file, written_since};
+        // id → (its folder's project dir, transcript, subagent transcripts).
+        let mut found: std::collections::BTreeMap<String, (Option<PathBuf>, Vec<PathBuf>)> =
+            Default::default();
+        for project in std::fs::read_dir(home.join("projects"))
+            .into_iter()
+            .flatten()
+            .flatten()
+        {
+            for e in std::fs::read_dir(project.path())
+                .into_iter()
+                .flatten()
+                .flatten()
+            {
+                let path = e.path();
+                let Some(stem) = path.file_stem().map(|s| s.to_string_lossy().into_owned()) else {
+                    continue;
+                };
+                if path.extension().is_some_and(|x| x == "jsonl") {
+                    if written_since(&path, from_ms) {
+                        found.entry(stem).or_default().0 = Some(path);
+                    }
+                } else if path.is_dir() {
+                    let subs: Vec<PathBuf> = jsonl_under(&path.join("subagents"), 3)
+                        .into_iter()
+                        .filter(|p| written_since(p, from_ms))
+                        .collect();
+                    if !subs.is_empty() {
+                        found.entry(stem).or_default().1.extend(subs);
+                    }
+                }
+            }
+        }
+        let found: Vec<_> = found.into_iter().collect();
+        let read = crate::application::harness::claude_usage::read_line;
+        each(found.len(), |i| {
+            let (id, (main, subs)) = &found[i];
+            let mut out = SessionUsage {
+                agent: self.kind(),
+                id: id.clone(),
+                since: from_ms,
+                provider: "anthropic".into(),
+                ..SessionUsage::default()
+            };
+            if let Some(main) = main {
+                read_file(main, read, &mut out);
+            }
+            for sub in subs {
+                out.next_file(true);
+                read_file(sub, read, &mut out);
+            }
+            out
+        })
     }
     fn reporting(&self, _s: &Settings, _found: bool) -> Option<Reporting> {
         Some(Reporting::Installed(

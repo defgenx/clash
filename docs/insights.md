@@ -266,6 +266,62 @@ a confirm) marks it failed *ended by you* — finished instead, if its
 GUI's daemon, the daemon of the process that holds it, or, for a
 `clash insights run` in a terminal, by signalling its analyst.
 
+## Usage
+
+The page's second tab — and `clash insights usage` — is figures, not
+suggestions: how many sessions, how much time, how many tokens, what they
+cost, and where all of it went. clash computes it from the agents' own
+records each time it is asked; no agent runs, nothing is written, and it
+works whether or not `insights.enabled` is on. It honours `insights.exclude`.
+The window is the last N days (1–90, default `insights.days`).
+
+**What is read.** One method per agent CLI, `Runtime::usage(home, from)`
+(`docs/harnesses.md`), returns a `SessionUsage` per session:
+
+| Agent CLI | Source | Cost |
+|---|---|---|
+| Claude Code | each transcript written in the window, with its `subagents/` transcripts: `message.usage` of every assistant line (one per `message.id`), `api-request-route` / `session-owner` lines for provider and credential, `ai-title` | computed from list prices |
+| OMP | each session file and its subagent folder: `message` and `model_usage` lines (`provider`, `model`, `credentialId`, `usage`) ; credential kinds from `agent.db` | the `usage.cost.total` OMP recorded |
+| Hermes | the `sessions` table of `state.db` (model, billing provider, token counts) | `actual_cost_usd`, else `estimated_cost_usd` |
+
+**Rules** (pure, `application::usage`):
+
+- **Requests are counted once.** A transcript repeats an answer on several
+  lines, and a forked or resumed session copies its parent's: the oldest
+  transcript keeps it.
+- **Cost is at list prices.** For Claude models: the public API price of the
+  model (`application::harness::claude_usage::PRICES`, matched by id prefix),
+  cache reads at their own rate, cache writes at 1.25× input (2× for the
+  one-hour cache), fast mode at 2×. On a subscription this is what the tokens
+  are worth, not what was billed. A model with no known price is counted in
+  tokens and listed under `unpriced`.
+- **Billing** is `subscription` (the agent was signed in to a plan), `api` (an
+  API key) or `unknown` (the record does not say).
+- **Working time** is the sum of the gaps of at most five minutes between two
+  consecutive lines of a transcript, capped at one hour per clock hour and per
+  session. Hermes records none.
+- **Project** is the session's folder with `~` for the home; a worktree under
+  `<repo>-worktrees/` counts with its repository.
+- **Kind of work** comes from clash's registry (`started_by`, `keeper`,
+  `workflow`, `team`), then, for a session the registry no longer lists, from
+  the name clash saved for it: a name ending in a workflow job is a workflow
+  round, and such a session's keeper or team is not known, so it counts as
+  yours. A session clash has no record of is *Outside clash*.
+- Lists are capped (15 projects, models and tools, 12 jobs, 10 costliest,
+  5 longest, 3 cheapest sessions); a table's remainder is one *N more* row.
+
+**The report** (`UsageReport`, camelCase): `window {from, to, days}`,
+`totals {sessions, prompts, requests, activeDays, activeMs, tokens {input,
+output, cacheRead, cacheWrite}, cost, subagentCost, cacheHit}`, `perSession`
+(`cost`, `tokens`, `activeMs`, `prompts`, each `{min, median, avg, p90, max}`
+over the sessions that called a model), the breakdowns `byAgent`,
+`byProvider`, `byBilling`, `byModel`, `byProject`, `byKind`, `byJob` (rows
+`{key, label, sessions, requests, tokens, cost, activeMs, share}`, largest
+cost first), `tools [{name, count}]` (an MCP server's tools are one entry),
+`days` (every day of the window), `hours` (24) and `weekdays` (7, Monday
+first) in local time, `costliest`, `cheapest`, `longest` (session rows) and
+`unpriced [{model, tokens}]`.
+
 ## CLI
 
 | Command | Does |
@@ -273,6 +329,7 @@ GUI's daemon, the daemon of the process that holds it, or, for a
 | `clash insights digest [--days N] [--json]` | builds the digest and prints it — no agent, nothing written |
 | `clash insights run` | builds a run and starts the analyst in this terminal (registered, so the GUI can reopen it) |
 | `clash insights list [--json]` | the open suggestions |
+| `clash insights usage [--days N] [--json]` | the [usage](#usage) figures of the last N days |
 | `clash insights dismiss <kind:key> [--reason …] [--done]` | records an outcome (`dismissed`, or `done` with `--done`) |
 | `clash insights end <run-id>` | ends a running run as above |
 
@@ -291,6 +348,7 @@ emits `insights-changed` when a run starts or settles and after an outcome.
 | `insights_status` | `{enabled, agent, running: null\|{runId, sessionId, startedAt, here}, lastRunAt, nextRunAt, lastError, featureRepo, runs, decided}` — `runs` the last 10, each `{runId, status, startedAt, finishedAt, suggestions, note, sessionId}`; `decided` the newest 30 outcomes, each `{id, kind, key, title, outcome, reason, at}`; `lastError` the newest settled run's note when it failed; `featureRepo` clash's `owner/repo` |
 | `insights_clash_checkout` | `candidates` (folders) → the first main checkout whose origin is `featureRepo`, among them and the workflow workspace's repositories; `null` when none |
 | `insights_list` | `{runId, finishedAt, summary, dropped, suggestions}` — the newest finished run, and every run's open suggestions, each with its `identity` (`kind:key`) and `runId` |
+| `insights_usage({days?})` | the [usage report](#usage) of the last `days` days (default `insights.days`) |
 | `insights_run({cols, rows})` | `{runId, sessionId}` |
 | `insights_outcome({identity, outcome, reason?})` | records `dismissed`, `done` or `acted` |
 | `insights_install_skill({agent, name, body})` | the `SKILL.md` path |
@@ -316,7 +374,8 @@ emits `insights-changed` when a run starts or settles and after an outcome.
 |---|---|
 | miner, clustering, redaction, suggestion parsing, outcomes (pure) | `src/application/insights.rs` |
 | transcript reading, run folders, state, skill/CLAUDE.md writes | `src/infrastructure/insights.rs` |
+| usage: report, cost and time rules (pure) / per-CLI readers / IO | `src/application/usage.rs` / `src/application/harness/{claude_usage,omp_usage,hermes}.rs` / `src/infrastructure/usage.rs`, `Runtime::usage` |
 | the analyst skill | `skills/clash-insights/SKILL.md` |
 | CLI | `src/main.rs` (`clash insights`) |
 | GUI commands | `gui/src-tauri/src/insights.rs` |
-| GUI model / page | `gui/dist/insights.js` (tests `gui/tests/insights.test.js`) / `gui/dist/app/insights.js` |
+| GUI model / page | `gui/dist/insights.js` (tests `gui/tests/insights.test.js`), `gui/dist/insights-usage.js` (tests `gui/tests/insights_usage.test.js`) / `gui/dist/app/insights.js` |

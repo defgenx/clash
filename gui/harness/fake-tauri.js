@@ -104,6 +104,7 @@
     list_proposals: () => [],
     insights_status: () => ({ running: null }),
     insights_list: () => null,
+    insights_usage: () => F.usage,
     get_insights_settings: () => null,
     teams_settings: () => ({ enabled: false }),
     team_presets: () => [],

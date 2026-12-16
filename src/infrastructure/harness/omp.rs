@@ -7,6 +7,7 @@ use std::path::{Path, PathBuf};
 
 use super::{Reporting, Runtime, SessionStore, Settings};
 use crate::application::harness::ModelOption;
+use crate::application::usage::SessionUsage;
 use crate::domain::entities::AgentKind;
 use crate::infrastructure::config::Config;
 use crate::infrastructure::omp;
@@ -41,6 +42,49 @@ impl Runtime for Omp {
     /// An enabled API-key credential in its `agent.db`.
     fn provider_key(&self, home: &Path, provider: &str) -> Option<String> {
         crate::infrastructure::provider_keys::omp_key(home, provider)
+    }
+    /// Each session's transcript, then its subagents' in the folder of the
+    /// same name; billing from the credential each answer names.
+    fn usage(&self, home: &Path, from_ms: i64) -> Vec<SessionUsage> {
+        use crate::application::harness::omp_usage::{billing, read_line, split_provider};
+        use crate::infrastructure::usage::{each, jsonl_under, read_file, written_since};
+        let files: Vec<(String, PathBuf, Vec<PathBuf>)> = omp::list_session_files(home)
+            .into_iter()
+            .filter_map(|(id, path)| {
+                let subs: Vec<PathBuf> = jsonl_under(&path.with_extension(""), 2)
+                    .into_iter()
+                    .filter(|p| written_since(p, from_ms))
+                    .collect();
+                (written_since(&path, from_ms) || !subs.is_empty()).then_some((id, path, subs))
+            })
+            .collect();
+        if files.is_empty() {
+            return Vec::new();
+        }
+        let (by_id, by_provider) = crate::infrastructure::provider_keys::omp_credential_kinds(home);
+        let route = |key: &str| {
+            let (provider, credential) = split_provider(key);
+            let kind = credential
+                .and_then(|id| by_id.get(&id))
+                .or_else(|| by_provider.get(provider));
+            (provider.to_string(), billing(kind.map(String::as_str)))
+        };
+        each(files.len(), |i| {
+            let (id, main, subs) = &files[i];
+            let mut out = SessionUsage {
+                agent: self.kind(),
+                id: id.clone(),
+                since: from_ms,
+                ..SessionUsage::default()
+            };
+            read_file(main, read_line, &mut out);
+            for sub in subs {
+                out.next_file(true);
+                read_file(sub, read_line, &mut out);
+            }
+            out.reroute(&route);
+            out
+        })
     }
     fn reporting(&self, _s: &Settings, found: bool) -> Option<Reporting> {
         found.then(|| {

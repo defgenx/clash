@@ -199,6 +199,16 @@ enum InsightsCmd {
         #[arg(long)]
         json: bool,
     },
+    /// What your sessions spent: tokens, estimated cost and time by agent
+    /// CLI, provider, billing, model and project (no agent, nothing written)
+    Usage {
+        /// Days of history, up to 90 (default: insights.days)
+        #[arg(long)]
+        days: Option<u32>,
+        /// Print the report as JSON
+        #[arg(long)]
+        json: bool,
+    },
     /// Build a run and start the analyst in this terminal
     Run,
     /// End a running run: its analyst stopped, the run failed ("ended by you")
@@ -778,6 +788,17 @@ async fn run_insights(action: InsightsCmd) -> Result<()> {
                 println!("{}", serde_json::to_string_pretty(&digest)?);
             } else {
                 print!("{}", ins::summary_text(&digest));
+                eprintln!("(built in {:.1}s)", started.elapsed().as_secs_f64());
+            }
+        }
+        InsightsCmd::Usage { days, json } => {
+            let started = std::time::Instant::now();
+            let report =
+                infrastructure::usage::report(&cfg, days.unwrap_or(cfg.insights.days), now());
+            if json {
+                println!("{}", serde_json::to_string_pretty(&report)?);
+            } else {
+                print!("{}", application::usage::summary_text(&report));
                 eprintln!("(built in {:.1}s)", started.elapsed().as_secs_f64());
             }
         }

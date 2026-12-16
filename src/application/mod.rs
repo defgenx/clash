@@ -55,6 +55,8 @@ pub mod time_words;
 pub mod trackers;
 pub mod tunnel;
 pub mod tunnel_services;
+/// Usage statistics over every agent CLI's sessions (docs/insights.md → Usage).
+pub mod usage;
 pub mod usage_limit;
 pub mod waves;
 pub mod web_push;
