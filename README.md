@@ -43,8 +43,9 @@ the terminal-native fallback, backed by the same core.
   splits one goal into items that start as slots free up and stop at code
   review; on Hermes, a round's parallel work runs on Hermes Kanban.
 - **Attention inbox** — everything waiting on you (`⌘I`), as cards you answer in place.
-- **Files panel** — a git-aware file explorer with fuzzy find, previews, a
-  changed-files view, file history and blame.
+- **Files panel** — a git-aware file explorer with fuzzy find, search in
+  files, a small editor with go to definition, a changed-files view, file
+  history and blame.
 - **Diff viewer** — unified or side by side, changed words highlighted,
   compared with local changes, any branch, tag or commit.
   [Diff viewer](docs/gui.md#diff-viewer)
@@ -209,8 +210,10 @@ selector, styles, HTML and your note — into a session.
 ### Files
 
 The **Files** panel (`⌘E`) shows the focused session's folder with git status
-on every file, fuzzy find (`⌘P`), syntax-highlighted / Markdown / image
-previews, and *Mention in session* to type `@path` into the agent.
+on every file, fuzzy find (`⌘P`) and search in files (`⇧⌘F`). A file opens in
+a small editor (syntax colours, find and replace, `⌘`-click to go to a
+definition; no language server), Markdown and images as previews, and
+*Mention in session* types `@path` into the agent.
 [Details](docs/gui.md#files).
 
 ### Scratches and inbox

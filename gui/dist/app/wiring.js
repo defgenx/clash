@@ -36,6 +36,8 @@ $("ns-preset").addEventListener("change", () => {
   if (p && p.worktree === true) $("ns-worktree").checked = true;
 });
 
+$("shortcuts-btn").innerHTML = svgIcon("keyboard", 13);
+$("shortcuts-btn").onclick = () => toggleShortcuts();
 $("resources-btn").onclick = (e) => openResources(e.target.closest(".res-pulse-scan") ? "disk" : "memory");
 resWatch((live) => {
   paintResPulse(live);

@@ -443,9 +443,12 @@ document.addEventListener("keydown", (e) => {
   }
   if (e.metaKey && !e.shiftKey && e.key.toLowerCase() === "p") {
     e.preventDefault();
-    if (!filesPanel.open) toggleFilesPanel(true);
-    $("files-filter").focus();
-    $("files-filter").select();
+    focusFilesFilter("files");
+    return;
+  }
+  if (e.metaKey && e.shiftKey && e.key.toLowerCase() === "f") {
+    e.preventDefault();
+    focusFilesFilter("search");
     return;
   }
   if (e.metaKey && e.key === "b") {
@@ -542,6 +545,13 @@ document.addEventListener("keydown", (e) => {
     e.preventDefault();
     const entry = state.activeTab && state.open.get(state.activeTab);
     if (entry && entry.term) entry.term.clear();
+    return;
+  }
+  // ⌘/ is the editor's comment key while a file is being edited.
+  const editing = !!typing && typing.classList && typing.classList.contains("file-edit-input");
+  if ((e.key === "?" && !inInput) || (e.metaKey && e.key === "/" && !editing)) {
+    e.preventDefault();
+    toggleShortcuts();
     return;
   }
   if (e.key === "/" && !inInput) {

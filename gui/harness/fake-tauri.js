@@ -130,9 +130,22 @@
     connections_install_hooks: () => ({ rows: [] }),
     connection_test: () => ({ view: { rows: [] }, result: { ok: true, message: "harness" } }),
     apply_skills_decision: () => ({ updated: [], locallyEdited: [], kept: [], removed: [] }),
-    // The Files panel: every folder asked for is empty, and nothing is a git repo.
-    explorer_list: ({ dirs }) => Object.fromEntries(dirs.map((d) => [d, []])),
-    explorer_git_status: () => null,
+    // The Files panel: one small checkout (fixtures `files`); any other
+    // folder is empty and not a git repo.
+    explorer_list: ({ root, dirs }) =>
+      Object.fromEntries(dirs.map((d) => [d, root === F.files.root ? F.files.tree[d] || [] : []])),
+    explorer_git_status: ({ root }) => (root === F.files.root ? F.files.status : null),
+    explorer_find: () => ({ matches: [], capped: false }),
+    explorer_search: ({ definition }) => {
+      const hits = F.files.search.hits.filter((h) => !definition || h.definition);
+      return { ...F.files.search, hits };
+    },
+    explorer_read: ({ root, rel }) => {
+      const path = `${root}/${rel}`;
+      const text = F.files.text[path.slice(F.files.root.length + 1)] ?? `// ${rel}\n`;
+      return { kind: "text", path, size: text.length, text, base64: null, mime: null, stamp: `${text.length}-harness`, lossy: false };
+    },
+    explorer_write: ({ text }) => ({ stamp: `${text.length}-harness`, size: text.length }),
     explorer_reveal: () => null,
     browser_set_visible: () => null,
     // A long poll with nothing to say, ever: there are no terminals.

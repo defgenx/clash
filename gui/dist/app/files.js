@@ -73,7 +73,7 @@ document.addEventListener("drop", (ev) => {
 // ── Files panel ─────────────────────────────────────────────────
 // A file explorer docked right of the panes (⌘E), rooted at the focused
 // session's directory unless pinned. Pure half: files.js; backend:
-// explorer_* commands. Behaviour: README → Files.
+// explorer_* commands. Behaviour: docs/gui.md → Files.
 
 const filesPanel = {
   open: false,
@@ -94,9 +94,13 @@ const filesPanel = {
   error: null,
   seq: 0, // drops out-of-order results after a root switch
   sig: "", // last rendered data, so a poll that changed nothing repaints nothing
+  mode: "files", // what the filter box does: find a file, or "search" in files
+  // `note` titles a result the box did not ask for (definitions, uses).
+  search: { query: "", caseSensitive: false, wholeWord: false, result: null, busy: false, note: null, seq: 0 },
 };
 const FILES_POLL_MS = 4000;
 const FILES_FIND_LIMIT = 200;
+const FILES_SEARCH_DELAY_MS = 220;
 
 function sessionDir(s) {
   return s ? s.cwd || s.project_path || null : null;
@@ -150,10 +154,16 @@ function setFilesRoot(dir, sessionId) {
   filesPanel.selected = null;
   filesPanel.error = null;
   filesPanel.sig = "";
-  $("files-filter").value = filesPanel.query = "";
+  filesPanel.query = "";
+  filesPanel.search.result = null;
+  filesPanel.search.seq++;
+  const searching = filesPanel.mode === "search";
+  $("files-filter").value = searching ? filesPanel.search.query : "";
   $("files-list").scrollTop = 0;
   renderFilesPanel();
   refreshFiles();
+  // The same question, asked of the new folder.
+  if (searching && !filesPanel.search.note) runFilesSearch();
 }
 
 /// Re-list the root and every visible expanded folder, and re-read git
@@ -184,6 +194,8 @@ async function refreshFiles() {
   const sig = JSON.stringify([children, status]);
   if (sig === filesPanel.sig) return;
   filesPanel.sig = sig;
+  // A search is not re-run by the poll: it reads every file.
+  if (filesPanel.mode === "search") return;
   if (filesPanel.query) runFilesFind();
   else renderFilesPanel();
 }
@@ -212,10 +224,90 @@ async function toggleFilesDir(rel) {
   }
 }
 
+/// What the filter box does: "files" finds a file by name, "search" looks
+/// inside them. `query` (search only) fills the box and runs.
+function setFilesMode(mode, query) {
+  const searching = mode === "search";
+  filesPanel.mode = searching ? "search" : "files";
+  filesPanel.selected = null;
+  const box = $("files-filter");
+  if (searching) {
+    if (query != null) {
+      filesPanel.search.query = query;
+      filesPanel.search.note = null;
+    }
+    box.value = filesPanel.search.query;
+  } else {
+    box.value = filesPanel.query;
+  }
+  renderFilesPanel();
+  if (searching && (query != null || !filesPanel.search.result)) runFilesSearch();
+}
+
+/// ⌘P and ⇧⌘F: the panel open in that mode, the box focused. A search
+/// starts from the text selected in the focused editor.
+function focusFilesFilter(mode) {
+  if (!filesPanel.open) toggleFilesPanel(true);
+  const el = document.activeElement;
+  const picked =
+    mode === "search" && el && el.classList && el.classList.contains("file-edit-input")
+      ? el.value.slice(el.selectionStart, el.selectionEnd)
+      : "";
+  if (mode !== filesPanel.mode || picked) setFilesMode(mode, picked && !picked.includes("\n") ? picked : undefined);
+  $("files-filter").focus();
+  $("files-filter").select();
+}
+
+/// Search the text of the files under the root for the box's query.
+async function runFilesSearch() {
+  const root = filesPanel.root;
+  const search = filesPanel.search;
+  const seq = ++search.seq;
+  if (!root || search.query.trim().length < SEARCH_MIN_CHARS) {
+    search.result = null;
+    search.busy = false;
+    renderFilesPanel();
+    return;
+  }
+  search.busy = true;
+  renderFilesPanel();
+  let result = null;
+  try {
+    result = await invoke("explorer_search", searchArgs(root, search));
+  } catch (e) {
+    dlog(`explorer_search failed: ${e}`);
+  }
+  if (seq !== search.seq || root !== filesPanel.root) return;
+  search.busy = false;
+  // A search a newer one stopped says nothing about the folder.
+  if (!result || result.stopped) result = { hits: [], files: 0, capped: false, partial: false };
+  search.result = result;
+  if (!result.hits.some((h) => hitKey(h) === filesPanel.selected)) {
+    filesPanel.selected = result.hits[0] ? hitKey(result.hits[0]) : null;
+  }
+  renderFilesPanel();
+}
+
+/// Open a search hit in the editor, its match selected.
+function openSearchHit(hit, keep) {
+  openFilePreview(joinPath(filesPanel.root, hit.rel), { line: hit.line, col: hit.col, len: hit.len, keep });
+}
+
+/// A row's identity in the list: a search row's own id, else its path.
+function fileRowId(row) {
+  return row.id ?? row.rel;
+}
+
 let filesFindTimer = null;
 function onFilesFilterInput() {
-  filesPanel.query = $("files-filter").value.trim();
   clearTimeout(filesFindTimer);
+  if (filesPanel.mode === "search") {
+    filesPanel.search.query = $("files-filter").value;
+    filesPanel.search.note = null;
+    filesFindTimer = setTimeout(runFilesSearch, FILES_SEARCH_DELAY_MS);
+    return;
+  }
+  filesPanel.query = $("files-filter").value.trim();
   if (!filesPanel.query) {
     filesPanel.matches = null;
     filesPanel.selected = null;
@@ -247,6 +339,9 @@ async function runFilesFind() {
 
 /// The rows on screen, in order — the tree, or the finder's results.
 function visibleFileRows() {
+  if (filesPanel.mode === "search") {
+    return searchRows(filesPanel.search.result ? filesPanel.search.result.hits : []);
+  }
   if (filesPanel.matches) {
     return filesPanel.matches.map((m) => ({
       rel: m.rel,
@@ -285,12 +380,27 @@ function renderFilesPanel() {
   $("files-ignored-btn").classList.toggle("on", filesPanel.showIgnored);
   $("files-changed-btn").classList.toggle("on", filesPanel.changedOnly);
   $("files-changed-btn").disabled = !st;
+  const searching = filesPanel.mode === "search";
+  $("files-filter").placeholder = searching ? "Search in files…  (⇧⌘F)" : "Find a file…  (⌘P)";
+  $("files-search-btn").classList.toggle("on", searching);
+  $("files-case-btn").classList.toggle("hidden", !searching);
+  $("files-word-btn").classList.toggle("hidden", !searching);
+  $("files-case-btn").classList.toggle("on", filesPanel.search.caseSensitive);
+  $("files-word-btn").classList.toggle("on", filesPanel.search.wholeWord);
+  const note = $("files-search-note");
+  note.classList.toggle("hidden", !searching || !root);
+  note.textContent = searching ? searchSummary(filesPanel.search) : "";
 
   const list = $("files-list");
   const scroll = list.scrollTop;
   list.innerHTML = "";
   if (!root) {
     list.innerHTML = "<p class='hint files-empty'>Focus a session, or pick a folder with 📁.</p>";
+    return;
+  }
+  if (searching) {
+    for (const row of visibleFileRows()) list.appendChild(buildSearchRow(row));
+    list.scrollTop = scroll;
     return;
   }
   if (filesPanel.error) {
@@ -314,6 +424,39 @@ function renderFilesPanel() {
     list.appendChild(note);
   }
   list.scrollTop = scroll;
+}
+
+/// A row of a search result: a file's header, or one matching line.
+function buildSearchRow(row) {
+  const item = document.createElement("div");
+  item.dataset.rel = row.id;
+  const selected = row.id === filesPanel.selected ? " selected" : "";
+  if (row.header) {
+    const kind = fileKind(row.name);
+    const dir = row.rel.includes("/") ? row.rel.slice(0, row.rel.lastIndexOf("/")) : "";
+    item.className = `list-item note-item file-item search-file${selected}`;
+    item.innerHTML =
+      `<span class="file-icon fk-${kind.tone}">${svgIcon(kind.icon, 14)}</span>` +
+      `<span class="list-name">${escapeHtml(row.name)}${dir ? ` <span class="file-dir">${escapeHtml(dir)}</span>` : ""}</span>` +
+      `<span class="search-count">${row.count}</span>`;
+    item.title = row.rel;
+    item.onclick = () => {
+      filesPanel.selected = row.id;
+      openFilePreview(joinPath(filesPanel.root, row.rel));
+      renderFilesPanel();
+    };
+    return item;
+  }
+  item.className = `list-item file-item search-hit${selected}`;
+  item.innerHTML = `<span class="search-line">${row.hit.line}</span><span class="search-text">${hitMarkup(row.hit)}</span>`;
+  item.title = `${row.rel}:${row.hit.line}`;
+  item.onclick = () => {
+    filesPanel.selected = row.id;
+    openSearchHit(row.hit, false);
+    renderFilesPanel();
+  };
+  item.ondblclick = () => openSearchHit(row.hit, true);
+  return item;
 }
 
 function buildFileRow(row) {
@@ -502,9 +645,9 @@ async function pickFilesRoot() {
 function moveFilesSelection(delta) {
   const rows = visibleFileRows();
   if (!rows.length) return;
-  const i = rows.findIndex((r) => r.rel === filesPanel.selected);
+  const i = rows.findIndex((r) => fileRowId(r) === filesPanel.selected);
   const next = rows[Math.max(0, Math.min(rows.length - 1, i < 0 ? 0 : i + delta))];
-  filesPanel.selected = next.rel;
+  filesPanel.selected = fileRowId(next);
   renderFilesPanel();
   $("files-list")
     .querySelector(`.file-item.selected`)
@@ -512,22 +655,37 @@ function moveFilesSelection(delta) {
 }
 
 /// Arrow keys / Enter in the filter box and on the tree: ↑↓ move, → / ← open
-/// and close a folder, Enter previews (⌥Enter mentions it in the session).
+/// and close a folder, Enter opens (⌥Enter mentions it in the session). Esc
+/// clears the box, then leaves the search.
 function onFilesKey(e) {
   if (e.key === "ArrowDown" || e.key === "ArrowUp") {
     e.preventDefault();
     moveFilesSelection(e.key === "ArrowDown" ? 1 : -1);
     return;
   }
-  const row = visibleFileRows().find((r) => r.rel === filesPanel.selected);
+  const row = visibleFileRows().find((r) => fileRowId(r) === filesPanel.selected);
   if (e.key === "Escape") {
-    if (filesPanel.query) {
+    if ($("files-filter").value) {
       $("files-filter").value = "";
       onFilesFilterInput();
+    } else if (filesPanel.mode === "search") {
+      setFilesMode("files");
     } else {
       document.activeElement?.blur();
     }
     e.stopPropagation();
+    return;
+  }
+  if (filesPanel.mode === "search") {
+    // Enter with nothing listed yet runs the search now.
+    if (e.key !== "Enter") return;
+    e.preventDefault();
+    if (!row) {
+      clearTimeout(filesFindTimer);
+      runFilesSearch();
+    } else if (e.altKey) mentionInSession(joinPath(filesPanel.root, row.rel));
+    else if (row.hit) openSearchHit(row.hit, true);
+    else openFilePreview(joinPath(filesPanel.root, row.rel), { keep: true });
     return;
   }
   if (!row) return;
@@ -589,13 +747,24 @@ function initFilesPanel() {
   $("files-root").onclick = () => {
     if (filesPanel.root) invoke("explorer_reveal", { path: filesPanel.root }).catch(() => {});
   };
+  $("files-search-btn").innerHTML = svgIcon("search", 12);
+  $("files-search-btn").onclick = () => focusFilesFilter(filesPanel.mode === "search" ? "files" : "search");
+  for (const [id, flag] of [["files-case-btn", "caseSensitive"], ["files-word-btn", "wholeWord"]]) {
+    $(id).onclick = () => {
+      filesPanel.search[flag] = !filesPanel.search[flag];
+      filesPanel.search.note = null;
+      runFilesSearch();
+    };
+  }
   $("files-filter").addEventListener("input", onFilesFilterInput);
   $("files-filter").addEventListener("keydown", onFilesKey);
   $("files-list").addEventListener("keydown", onFilesKey);
   // Polled rather than watched: a checkout's build output would flood a
   // recursive watcher, and the panel only needs to be fresh while visible.
   setInterval(() => {
-    if (filesPanel.open && filesPanel.root && !document.hidden) refreshFiles();
+    if (document.hidden) return;
+    if (filesPanel.open && filesPanel.root) refreshFiles();
+    refreshCleanEditors();
   }, FILES_POLL_MS);
   window.addEventListener("focus", () => {
     if (filesPanel.open && filesPanel.root) refreshFiles();
@@ -603,10 +772,13 @@ function initFilesPanel() {
 }
 
 // ── File preview tabs ───────────────────────────────────────────
+// A file's tab: text opens in the editor, Markdown rendered, images shown.
+// Behaviour: docs/gui.md → Files.
 
-/// Open `abs` in a preview tab. Previews share one pane beside the session:
-/// a click replaces the previous preview unless that one was kept (double-
-/// click, Enter, or the tab's Keep button), the VS Code preview convention.
+/// Open `abs` in a file tab. File tabs share one pane beside the session: a
+/// click replaces the previous one unless that one was kept (double-click,
+/// Enter, the tab's Keep button, or an edit), the VS Code preview
+/// convention. `opts` may name a place: `line` (+ `col`, `len`) or `offset`.
 function openFilePreview(abs, opts = {}) {
   const key = `view:file:${abs}`;
   const name = abs.split("/").pop();
@@ -625,11 +797,10 @@ function openFilePreview(abs, opts = {}) {
       ensureFreePane();
     }
   }
-  openViewTab(key, `▤ ${name}`, (el) =>
-    renderFilePreview(el, abs, { blame: !!opts.blame, edit: !!opts.edit, line: opts.line })
-  );
+  const { keep, ...view } = opts;
+  openViewTab(key, `▤ ${name}`, (el) => renderFilePreview(el, abs, view));
   const entry = state.open.get(key);
-  entry.transient = opts.keep || opts.edit ? false : entry.transient ?? true;
+  entry.transient = keep || opts.edit ? false : entry.transient ?? true;
   renderTabs();
 }
 
@@ -655,6 +826,23 @@ const HIGHLIGHT_MAX_CHARS = 400_000;
 // colours follow a pause in typing.
 const EDIT_SYNC_HIGHLIGHT_MAX = 60_000;
 
+/// The toolbar buttons every file view shares. `add(icon, label, title, fn)`
+/// makes one.
+function fileCommonActions(add, abs) {
+  const dir = abs.slice(0, abs.lastIndexOf("/")) || "/";
+  const name = abs.split("/").pop();
+  add("history", "", "Show history — the commits that touched this file", () => openFileHistory(dir, name));
+  add("diff", "", "Show changes in this file", () => openDiffViewer({ title: name, dir, paths: [name] }));
+  add("at", "", "Mention in the session — types @path (⌥↵ in Files)", () => mentionInSession(abs));
+  add("external-link", "", "Open in an external editor", (ev) =>
+    openScratchInEditor({ title: name, path: abs }, ev.clientX, ev.clientY)
+  );
+  add("copy", "", "Copy the absolute path", () => copyText(abs, "absolute path"));
+}
+
+/// Build a file tab. Text that can be edited opens in the editor; the
+/// read-only view is for Markdown as rendered, Annotate (`opts.blame`),
+/// images and what cannot be edited here. `opts.source` is Markdown as text.
 async function renderFilePreview(el, abs, opts = {}) {
   el.classList.add("file-view");
   const dir = abs.slice(0, abs.lastIndexOf("/")) || "/";
@@ -680,11 +868,19 @@ async function renderFilePreview(el, abs, opts = {}) {
     return b;
   };
   const entry = state.open.get(key);
-  // Unsaved edits live on the tab, so a rebuild of it returns to the editor.
+  let kept = null;
   if (entry && entry.edit) {
-    if (opts.line) entry.edit.start = entry.edit.end = gotoOffset(entry.edit.text, String(opts.line));
-    renderFileEditor(el, abs, entry);
-    return;
+    const ed = entry.edit;
+    // Unsaved edits live on the tab, so a rebuild of it returns to them.
+    if (ed.text !== ed.base) {
+      const at = caretFor(ed.text, opts);
+      if (at) Object.assign(ed, at);
+      renderFileEditor(el, abs, entry);
+      return;
+    }
+    // A clean editor is rebuilt from disk, the caret where it was.
+    kept = { start: ed.start, end: ed.end, find: ed.find, source: ed.kind === "markdown" };
+    entry.edit = null;
   }
   let p;
   try {
@@ -696,33 +892,37 @@ async function renderFilePreview(el, abs, opts = {}) {
   }
   el.querySelector(".file-view-size").textContent = formatSize(p.size);
   const blocked = editBlocker(p);
-  if (opts.edit && entry) {
-    if (!blocked) {
-      const text = toEditorText(p.text);
-      const at = opts.line ? gotoOffset(text, String(opts.line)) : 0;
-      entry.edit = {
-        text,
-        base: text,
-        stamp: p.stamp,
-        eol: eolOf(p.text || ""),
-        indent: detectIndent(text),
-        history: createHistory({ text, start: at, end: at }),
-        start: at,
-        end: at,
-        saving: false,
-      };
-      entry.transient = false;
-      renderFileEditor(el, abs, entry);
-      return;
-    }
-    flashToast(`Can't edit ${name} here: ${blocked}`);
+  const showSource = opts.source ?? opts.edit ?? (kept ? kept.source : false);
+  const asText = p.kind === "text" || (p.kind === "markdown" && showSource);
+  if (asText && !blocked && !opts.blame && entry) {
+    const text = toEditorText(p.text);
+    const at = caretFor(text, opts) || (kept && caretFor(text, { offset: kept.start, len: kept.end - kept.start })) || { start: 0, end: 0 };
+    entry.edit = {
+      text,
+      base: text,
+      stamp: p.stamp,
+      kind: p.kind,
+      eol: eolOf(p.text || ""),
+      indent: detectIndent(text),
+      history: createHistory({ text, ...at }),
+      ...at,
+      find: kept ? kept.find : null,
+      saving: false,
+    };
+    renderFileEditor(el, abs, entry);
+    return;
   }
-  const showSource = opts.source ?? false;
-  const isText = p.kind === "text" || (p.kind === "markdown" && showSource);
+  if (opts.edit && blocked) flashToast(`Can't edit ${name} here: ${blocked}`);
   if (p.kind === "markdown") {
-    btn(showSource ? "eye" : "file-code", showSource ? "Rendered" : "Source", "Switch between rendered and source", () =>
-      renderFilePreview(el, abs, { source: !showSource })
-    );
+    if (blocked) {
+      btn(showSource ? "eye" : "file-code", showSource ? "Rendered" : "Source", "Switch between rendered and source", () =>
+        renderFilePreview(el, abs, { source: !showSource })
+      );
+    } else {
+      btn(showSource ? "eye" : "pencil", showSource ? "Rendered" : "Edit", "Switch between the rendered page and its text", () =>
+        renderFilePreview(el, abs, { source: !showSource })
+      );
+    }
   }
   if (entry && entry.transient) {
     const keep = btn("pin", "Keep", "Keep this tab open — the next file you click opens beside it", () => {
@@ -730,21 +930,12 @@ async function renderFilePreview(el, abs, opts = {}) {
       keep.remove();
     });
   }
-  if (isText) {
+  if (asText) {
     btn("annotate", "Annotate", "Who last changed each line (git blame)", () =>
-      renderFilePreview(el, abs, { ...opts, blame: !opts.blame }), !!opts.blame
+      renderFilePreview(el, abs, { source: showSource, blame: !opts.blame }), !!opts.blame
     );
   }
-  btn("history", "", "Show history — the commits that touched this file", () => openFileHistory(dir, name));
-  btn("diff", "", "Show changes in this file", () => openDiffViewer({ title: name, dir, paths: [name] }));
-  btn("at", "", "Mention in the session — types @path (⌥↵ in Files)", () => mentionInSession(abs));
-  if (!blocked && entry) {
-    btn("pencil", "Edit", "Edit this file here, with syntax colours (⌘S saves)", () =>
-      renderFilePreview(el, abs, { edit: true })
-    );
-  }
-  btn("external-link", "", "Open in an external editor", (ev) => openScratchInEditor({ title: name, path: abs }, ev.clientX, ev.clientY));
-  btn("copy", "", "Copy the absolute path", () => copyText(abs, "absolute path"));
+  fileCommonActions(btn, abs);
   btn("reload", "", "Reload from disk", () => renderFilePreview(el, abs, opts));
 
   if (p.kind === "image") {
@@ -753,7 +944,7 @@ async function renderFilePreview(el, abs, opts = {}) {
   }
   if (p.kind === "binary" || p.kind === "too-large") {
     body.innerHTML = `<p class="hint">${
-      p.kind === "binary" ? "Binary file" : `Too large to preview (${formatSize(p.size)})`
+      p.kind === "binary" ? "Binary file" : `Too large to open here (${formatSize(p.size)})`
     } — open it in an editor instead.</p>`;
     return;
   }
@@ -829,12 +1020,12 @@ async function saveFileEdit(abs, entry, force = false) {
   if (pick === "overwrite") return saveFileEdit(abs, entry, true);
   if (pick === "reload" && entry.edit === ed) {
     entry.edit = null;
-    renderFilePreview(entry.el, abs, { edit: true });
+    renderFilePreview(entry.el, abs, { source: true });
   }
   return false;
 }
 
-/// Before a file tab closes or leaves edit mode: unsaved edits are saved or
+/// Before a file tab closes or leaves the editor: unsaved edits are saved or
 /// dropped, by choice. Resolves false when the tab should stay as it is.
 async function settleFileEdits(key) {
   const entry = state.open.get(key);
@@ -853,16 +1044,94 @@ async function settleFileEdits(key) {
   return pick === "save" ? saveFileEdit(abs, entry) : false;
 }
 
-/// The preview tab in edit mode: a transparent textarea over the highlighted
-/// code, so the colours are the preview's. Keys and undo are decided in
-/// file-edit.js; the session (`entry.edit`) outlives a rebuild of the tab.
+// Where go-to-definition left from, newest last (⌃- goes back).
+let fileJumps = [];
+
+/// Back to where the last jump left from. False when there is nowhere.
+function fileJumpBack() {
+  const place = fileJumps[fileJumps.length - 1];
+  if (!place) return false;
+  fileJumps = fileJumps.slice(0, -1);
+  openFilePreview(place.abs, { offset: place.start, len: place.end - place.start });
+  return true;
+}
+
+/// Go to where `word` (`wordAt`'s answer in the editor `ed` of `abs`) is
+/// declared: one declaration is a jump, several are listed in Files, and a
+/// click on the declaration itself lists its uses. Found by searching the
+/// files, not by a language server.
+async function goToDefinition(abs, word, ed) {
+  const scope = definitionScope(filesPanel.root, abs);
+  const here = { rel: scope.rel, line: caretPosition(ed.text, word.start).line + 1 };
+  let result;
+  try {
+    result = await invoke("explorer_search", {
+      root: scope.root,
+      query: word.word,
+      caseSensitive: true,
+      wholeWord: true,
+      definition: true,
+      from: scope.rel,
+      limit: SEARCH_LIMIT,
+    });
+  } catch (e) {
+    flashToast(`Go to definition failed: ${e}`);
+    return;
+  }
+  if (!result || result.stopped) return;
+  const plan = definitionPlan(word.word, result, here);
+  if (plan.kind === "none") {
+    flashToast(`No definition of ${word.word} found`);
+    return;
+  }
+  fileJumps = pushJump(fileJumps, { abs, start: ed.start, end: ed.end });
+  if (plan.kind === "jump") {
+    const { rel, line, col, len } = plan.hit;
+    openFilePreview(joinPath(scope.root, rel), { line, col, len });
+    return;
+  }
+  // Several places: they are listed where a search lists its results.
+  if (!filesPanel.open) toggleFilesPanel(true);
+  if (scope.root !== filesPanel.root) {
+    filesPanel.pinned = true;
+    setFilesRoot(scope.root);
+  }
+  const search = filesPanel.search;
+  Object.assign(search, { query: word.word, caseSensitive: true, wholeWord: true, note: plan.note });
+  filesPanel.mode = "search";
+  filesPanel.selected = null;
+  $("files-filter").value = word.word;
+  if (plan.result) {
+    search.seq++;
+    search.busy = false;
+    search.result = plan.result;
+    renderFilesPanel();
+  } else {
+    runFilesSearch();
+  }
+}
+
+/// Editors showing a file with no unsaved edit follow the disk: an agent
+/// writes the same files. Called from the Files poll.
+function refreshCleanEditors() {
+  const shown = new Set(ws().panes);
+  for (const [key, entry] of state.open) {
+    if (key.startsWith("view:file:") && shown.has(key) && entry.edit && entry.edit.reload) entry.edit.reload();
+  }
+}
+
+/// A file tab's editor: a transparent textarea over the highlighted code, so
+/// the colours are highlight.js's. Keys and undo are decided in file-edit.js;
+/// the session (`entry.edit`) outlives a rebuild of the tab.
 function renderFileEditor(el, abs, entry) {
   const ed = entry.edit;
+  const dir = abs.slice(0, abs.lastIndexOf("/")) || "/";
   const name = abs.split("/").pop();
   const key = `view:file:${abs}`;
   const body = el.querySelector(".file-view-body");
   const actions = el.querySelector(".file-view-actions");
   const status = el.querySelector(".file-view-size");
+  const isMac = navigator.platform.startsWith("Mac");
   actions.innerHTML = "";
   body.innerHTML = "";
 
@@ -883,10 +1152,16 @@ function renderFileEditor(el, abs, entry) {
   for (const a of ["autocapitalize", "autocomplete", "autocorrect"]) ta.setAttribute(a, "off");
   ta.setAttribute("aria-label", `Edit ${name}`);
   ta.value = ed.text;
+  // Under the text: the caret's line and the bracket pair next to it.
+  const caretLayer = document.createElement("div");
+  caretLayer.className = "file-caret-layer";
+  const lineMark = document.createElement("div");
+  lineMark.className = "file-line-cur";
+  caretLayer.appendChild(lineMark);
   // Find marks sit between the coloured text and the transparent textarea.
   const marks = document.createElement("div");
   marks.className = "file-find-layer";
-  holder.append(pre, marks, ta);
+  holder.append(caretLayer, pre, marks, ta);
   wrap.append(gutter, holder);
   body.appendChild(wrap);
 
@@ -894,42 +1169,68 @@ function renderFileEditor(el, abs, entry) {
   const findBar = document.createElement("div");
   findBar.className = "file-find";
   findBar.hidden = true;
-  const findInput = document.createElement("input");
-  findInput.className = "file-find-input";
-  findInput.type = "text";
-  findInput.spellcheck = false;
-  findInput.placeholder = "Find";
-  findInput.setAttribute("aria-label", `Find in ${name}`);
+  const field = (placeholder, label) => {
+    const input = document.createElement("input");
+    input.className = "file-find-input";
+    input.type = "text";
+    input.spellcheck = false;
+    input.placeholder = placeholder;
+    input.setAttribute("aria-label", label);
+    return input;
+  };
+  const findInput = field("Find", `Find in ${name}`);
   const findCount = document.createElement("span");
   findCount.className = "file-find-count dim";
   findBar.append(findInput, findCount);
-  const findBtn = (icon, title, fn) => {
+  const findBtn = (icon, label, title, fn) => {
     const b = document.createElement("button");
     b.className = "mini-btn";
-    b.innerHTML = svgIcon(icon, 12);
+    b.innerHTML = icon ? svgIcon(icon, 12) : `<span>${escapeHtml(label)}</span>`;
     b.title = title;
     b.onclick = fn;
     findBar.appendChild(b);
+    return b;
   };
+  for (const old of el.querySelectorAll(".file-find, .file-view-foot")) old.remove();
   el.insertBefore(findBar, body);
+
+  // The footer: caret position, selection, indentation, line endings.
+  const foot = document.createElement("div");
+  foot.className = "file-view-foot";
+  el.appendChild(foot);
 
   const mk = (icon, label, title, fn) => {
     const b = document.createElement("button");
     b.className = "mini-btn";
-    b.innerHTML = `${svgIcon(icon, 12)}<span>${escapeHtml(label)}</span>`;
+    b.innerHTML = `${svgIcon(icon, 12)}${label ? `<span>${escapeHtml(label)}</span>` : ""}`;
     b.title = title;
     b.onclick = fn;
     actions.appendChild(b);
     return b;
   };
-  const saveBtn = mk("check", "Save", "Save to disk (⌘S)", () => saveFileEdit(abs, entry));
-  mk("eye", "Done", "Leave the editor — unsaved changes ask first", async () => {
+  /// Leave the editor for another view of the file; unsaved edits ask first.
+  const leave = async (opts) => {
     if (!(await settleFileEdits(key)) || entry.edit !== ed) return;
     entry.edit = null;
     entry.dirty = false;
     renderTabs();
-    renderFilePreview(el, abs);
-  });
+    renderFilePreview(el, abs, opts);
+  };
+  const markdown = ed.kind === "markdown";
+  const backBtn = mk("arrow-left", "", "Back to where you jumped from (⌃-)", () => fileJumpBack());
+  const saveBtn = mk("check", "Save", "Save to disk (⌘S)", () => saveFileEdit(abs, entry));
+  if (markdown) mk("eye", "Rendered", "The rendered page — unsaved changes ask first", () => leave({ source: false }));
+  if (entry.transient) {
+    const keep = mk("pin", "Keep", "Keep this tab open — the next file you click opens beside it", () => {
+      entry.transient = false;
+      keep.remove();
+      renderTabs();
+    });
+    ed.keepBtn = keep;
+  }
+  mk("annotate", "", "Annotate — who last changed each line (git blame)", () => leave({ source: markdown, blame: true }));
+  fileCommonActions(mk, abs);
+  mk("reload", "", "Reload from disk — unsaved changes ask first", () => leave({ source: markdown }));
 
   const lang = hljsLanguage(abs);
   let colours = false;
@@ -965,8 +1266,14 @@ function renderFileEditor(el, abs, entry) {
     const dirty = text !== ed.base;
     status.textContent = editStatus({ dirty, saving: ed.saving });
     saveBtn.disabled = !dirty || ed.saving;
+    backBtn.disabled = !fileJumps.length;
     if (!!entry.dirty !== dirty) {
       entry.dirty = dirty;
+      // An edited file is no longer a passing preview.
+      if (dirty && entry.transient) {
+        entry.transient = false;
+        if (ed.keepBtn) ed.keepBtn.remove();
+      }
       renderTabs();
     }
   };
@@ -1004,6 +1311,35 @@ function renderFileEditor(el, abs, entry) {
     else if (left + 2 * metrics.cw > body.scrollLeft + room)
       body.scrollLeft = left + 4 * metrics.cw - room;
   };
+  /// What follows the caret without changing the text: its line's band, the
+  /// bracket pair beside it, and the footer.
+  const place = () => {
+    const { lh, cw } = measure();
+    const text = ta.value;
+    const { line } = caretPosition(text, ta.selectionEnd);
+    lineMark.style.top = `${8 + line * lh}px`;
+    lineMark.style.height = `${lh}px`;
+    caretLayer.replaceChildren(lineMark);
+    const pair = ta.selectionStart === ta.selectionEnd ? matchingBracket(text, ta.selectionEnd) : null;
+    for (const at of pair || []) {
+      const pos = caretPosition(text, at);
+      const box = document.createElement("div");
+      box.className = "file-bracket";
+      box.style.top = `${8 + pos.line * lh}px`;
+      box.style.left = `${16 + pos.col * cw}px`;
+      box.style.width = `${cw}px`;
+      box.style.height = `${lh}px`;
+      caretLayer.appendChild(box);
+    }
+    foot.textContent = editorFooter({
+      text,
+      start: ta.selectionStart,
+      end: ta.selectionEnd,
+      indent: ed.indent,
+      eol: ed.eol,
+      language: lang,
+    }).join("   ·   ");
+  };
 
   const current = () => ({ text: ta.value, start: ta.selectionStart, end: ta.selectionEnd });
   const sync = () => {
@@ -1012,6 +1348,7 @@ function renderFileEditor(el, abs, entry) {
     ed.end = ta.selectionEnd;
     paint();
     reveal();
+    place();
     // Matches move with the text (defined below; only called from events).
     if (ed.find.open) drawMarks();
   };
@@ -1029,6 +1366,30 @@ function renderFileEditor(el, abs, entry) {
     ed.history.record(current());
     ed.start = ta.selectionStart;
     ed.end = ta.selectionEnd;
+    place();
+  };
+
+  // While nothing is unsaved the editor shows what is on disk.
+  ed.reload = async () => {
+    if (entry.edit !== ed || ed.saving || ed.checking || ta.value !== ed.base) return;
+    ed.checking = true;
+    let p = null;
+    try {
+      p = await invoke("explorer_read", { root: dir, rel: name });
+    } catch (_) {}
+    ed.checking = false;
+    if (!p || !p.stamp || p.stamp === ed.stamp || editBlocker(p)) return;
+    if (entry.edit !== ed || ta.value !== ed.base) return;
+    const text = toEditorText(p.text);
+    const start = Math.min(ta.selectionStart, text.length);
+    const end = Math.min(ta.selectionEnd, text.length);
+    Object.assign(ed, { text, base: text, stamp: p.stamp, eol: eolOf(p.text || ""), start, end });
+    ed.history = createHistory({ text, start, end });
+    ta.value = text;
+    ta.setSelectionRange(start, end);
+    paint();
+    place();
+    if (ed.find.open) drawMarks();
   };
 
   ta.addEventListener("input", (e) => {
@@ -1036,18 +1397,29 @@ function renderFileEditor(el, abs, entry) {
     ed.history.record(current(), typing ? "type" : "edit");
     sync();
   });
-  ta.addEventListener("keyup", () => {
+  ta.addEventListener("keyup", (e) => {
+    if (e.key === "Meta" || e.key === "Control") ta.classList.remove("jump");
     noteSelection();
     reveal();
   });
   ta.addEventListener("mouseup", noteSelection);
+  ta.addEventListener("blur", () => ta.classList.remove("jump"));
+  // ⌘-click (Ctrl-click off the Mac) on a name goes to its definition.
+  ta.addEventListener("click", (e) => {
+    if (!(isMac ? e.metaKey : e.ctrlKey)) return;
+    const word = wordAt(ta.value, ta.selectionStart);
+    if (!word) return;
+    e.preventDefault();
+    noteSelection();
+    goToDefinition(abs, word, ed);
+  });
   // Its box is the content's size; any scroll of its own would misalign it.
   ta.addEventListener("scroll", () => {
     ta.scrollTop = 0;
     ta.scrollLeft = 0;
   });
-  // ── Find (⌘F, ⌘G / ⇧⌘G) and go to line (⌘L).
-  ed.find = ed.find || { open: false, query: "" };
+  // ── Find and replace (⌘F, ⌘G / ⇧⌘G) and go to line (⌘L).
+  ed.find = ed.find || { open: false, query: "", by: "" };
   let found = [];
   let hit = -1;
   const drawMarks = () => {
@@ -1106,9 +1478,31 @@ function renderFileEditor(el, abs, entry) {
     noteSelection();
     reveal();
   };
-  findBtn("arrow-up", "Previous match (⇧⌘G, ⇧↵)", () => goMatch(-1));
-  findBtn("arrow-down", "Next match (⌘G, ↵)", () => goMatch(1));
-  findBtn("x", "Close (Esc)", closeFind);
+  /// Replace the selected match and move to the next; the first press only
+  /// selects one.
+  const replaceOne = () => {
+    drawMarks();
+    const edit = replaceMatch(current(), found, ed.find.query.length, ed.find.by);
+    if (edit) apply(edit, "edit");
+    goMatch(1);
+  };
+  const replaceEvery = () => {
+    drawMarks();
+    const n = found.length;
+    const edit = replaceAll(current(), found, ed.find.query.length, ed.find.by);
+    if (!edit) return;
+    hit = -1;
+    apply(edit, "edit");
+    flashToast(`Replaced ${n}${n >= MAX_MATCHES ? " (the first ones; repeat for the rest)" : ""}`);
+  };
+  findBtn("arrow-up", "", "Previous match (⇧⌘G, ⇧↵)", () => goMatch(-1));
+  findBtn("arrow-down", "", "Next match (⌘G, ↵)", () => goMatch(1));
+  const replaceInput = field("Replace with", `Replace in ${name}`);
+  replaceInput.value = ed.find.by || "";
+  findBar.appendChild(replaceInput);
+  findBtn("", "Replace", "Replace this match and go to the next (↵ in this box)", replaceOne);
+  findBtn("", "All", "Replace every match", replaceEvery);
+  findBtn("x", "", "Close (Esc)", closeFind);
   findInput.addEventListener("input", () => {
     ed.find.query = findInput.value;
     hit = -1;
@@ -1116,28 +1510,41 @@ function renderFileEditor(el, abs, entry) {
     goMatch(1);
     if (!found.length) drawMarks();
   });
-  findInput.addEventListener("keydown", (e) => {
+  replaceInput.addEventListener("input", () => {
+    ed.find.by = replaceInput.value;
+  });
+  const findKeys = (onEnter) => (e) => {
     const mod = (e.metaKey || e.ctrlKey) && !e.altKey;
     const k = (e.key || "").toLowerCase();
-    if (e.key === "Enter") goMatch(e.shiftKey ? -1 : 1);
+    if (e.key === "Enter") onEnter(e);
     else if (e.key === "Escape") closeFind();
     else if (mod && k === "g") goMatch(e.shiftKey ? -1 : 1);
-    else if (mod && k === "f") findInput.select();
+    else if (mod && k === "f" && !e.shiftKey) findInput.select();
     else if (mod && k === "s") saveFileEdit(abs, entry);
     else return;
     e.preventDefault();
     e.stopPropagation();
-  });
+  };
+  findInput.addEventListener("keydown", findKeys((e) => goMatch(e.shiftKey ? -1 : 1)));
+  replaceInput.addEventListener("keydown", findKeys(replaceOne));
   if (ed.find.open) {
     findBar.hidden = false;
     findInput.value = ed.find.query;
   }
 
+  const marksOf = commentMarks(abs);
   ta.addEventListener("keydown", (e) => {
     const mod = (e.metaKey || e.ctrlKey) && !e.altKey;
     const k = (e.key || "").toLowerCase();
+    if (e.key === "Meta" || (!isMac && e.key === "Control")) {
+      ta.classList.add("jump");
+      return;
+    }
+    // `edit` is a change to apply; `done` a key handled without one.
     let edit = null;
-    if (mod && k === "f") openFind();
+    let done = true;
+    let kind = "edit";
+    if (mod && k === "f" && !e.shiftKey) openFind();
     else if (mod && k === "g") goMatch(e.shiftKey ? -1 : 1);
     else if (mod && k === "l") gotoLine();
     else if (e.key === "Escape" && ed.find.open) closeFind();
@@ -1145,13 +1552,33 @@ function renderFileEditor(el, abs, entry) {
     else if (mod && k === "z") {
       const back = e.shiftKey ? ed.history.redo() : ed.history.undo();
       if (back) show(back);
-    } else if (e.key === "Tab" && !mod && !e.altKey) edit = tabKey(current(), ed.indent, e.shiftKey);
-    else if (e.key === "Enter" && !mod && !e.altKey && !e.shiftKey && !e.isComposing)
+    } else if (mod && e.key === "/") edit = toggleComment(current(), marksOf);
+    else if (mod && e.shiftKey && k === "d") edit = duplicateLines(current());
+    else if (mod && e.shiftKey && k === "k") edit = deleteLines(current());
+    else if (e.altKey && !e.metaKey && !e.ctrlKey && (e.key === "ArrowUp" || e.key === "ArrowDown"))
+      edit = moveLines(current(), e.key === "ArrowUp" ? -1 : 1);
+    else if (e.key === "F12") {
+      const word = wordAt(ta.value, ta.selectionStart);
+      if (word) goToDefinition(abs, word, ed);
+    } else if (e.ctrlKey && !e.metaKey && e.key === "-") fileJumpBack();
+    else if (e.key === "Tab" && !mod && !e.altKey) edit = tabKey(current(), ed.indent, e.shiftKey);
+    else if (e.key === "Enter" && !mod && !e.altKey && !e.shiftKey && !e.isComposing) {
       edit = enterKey(current(), ed.indent);
-    else return;
+      kind = "type";
+    } else if (e.key === "Backspace" && !e.metaKey && !e.ctrlKey && !e.altKey) {
+      edit = backspaceKey(current(), ed.indent);
+      kind = "type";
+      done = !!edit;
+    } else if ((e.key || "").length === 1 && !e.metaKey && !e.ctrlKey && !e.isComposing) {
+      // Brackets and quotes close themselves (⌥ types them on some layouts).
+      edit = typeChar(current(), e.key);
+      kind = "type";
+      done = !!edit;
+    } else return;
+    if (!done) return;
     e.preventDefault();
     e.stopPropagation();
-    if (edit) apply(edit, e.key === "Enter" ? "type" : "edit");
+    if (edit) apply(edit, kind);
   });
 
   paint();
@@ -1159,6 +1586,13 @@ function renderFileEditor(el, abs, entry) {
   ta.focus({ preventScroll: true });
   ta.setSelectionRange(ed.start, ed.end);
   reveal();
+  place();
+  // A place asked for (a search hit, a definition) lands mid-pane, not at an edge.
+  if (ed.start > 0) {
+    const { line } = caretPosition(ta.value, ed.start);
+    const top = 8 + line * measure().lh;
+    if (body.clientHeight > 0) body.scrollTop = Math.max(0, top - body.clientHeight / 3);
+  }
   if (ed.find.open) drawMarks();
   if (lang) {
     ensureHighlight().then((ok) => {

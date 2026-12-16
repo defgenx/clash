@@ -149,3 +149,96 @@ test("go to line accepts line or line:column and clamps", () => {
   assert.equal(E.gotoOffset(t, "0"), 0);
   assert.equal(E.gotoOffset(t, "x"), null);
 });
+
+test("brackets and quotes close themselves, wrap a selection, and step over their closer", () => {
+  assert.deepEqual(E.typeChar(at("f", 1), "("), at("f()", 2));
+  assert.deepEqual(E.typeChar(at("f()", 2), ")"), at("f()", 3));
+  assert.deepEqual(E.typeChar(at("x = ", 4), '"'), at('x = ""', 5));
+  assert.deepEqual(E.typeChar(at("abc", 0, 3), "["), at("[abc]", 1, 4));
+  // An apostrophe in a word, and a bracket in front of text, are just typed.
+  assert.equal(E.typeChar(at("don", 3), "'"), null);
+  assert.equal(E.typeChar(at("ab", 0), "("), null);
+  assert.equal(E.typeChar(at("a", 1), "x"), null);
+});
+
+test("backspace takes an empty pair, or one indentation step", () => {
+  assert.deepEqual(E.backspaceKey(at("f()", 2), "  "), at("f", 1));
+  assert.deepEqual(E.backspaceKey(at("      x", 6), "    "), at("    x", 4));
+  assert.equal(E.backspaceKey(at("ab", 1), "  "), null);
+  assert.equal(E.backspaceKey(at("\t\tx", 2), "\t"), null);
+  assert.equal(E.backspaceKey(at("abc", 1, 2), "  "), null);
+});
+
+test("enter between a bracket pair opens an indented line", () => {
+  assert.deepEqual(E.enterKey(at("  f() {}", 7), "  "), at("  f() {\n    \n  }", 12));
+});
+
+test("the comment key follows the file's language and toggles", () => {
+  const rs = E.commentMarks("src/a.rs");
+  assert.deepEqual(rs, { open: "//", close: "" });
+  assert.equal(E.commentMarks("a.py").open, "#");
+  assert.equal(E.commentMarks("Makefile").open, "#");
+  assert.equal(E.commentMarks("a.json"), null);
+  // Marks go at the block's shallowest indentation; blank lines are skipped.
+  const on = E.toggleComment(at("  a\n\n    b", 0, 10), rs);
+  assert.equal(on.text, "  // a\n\n  //   b");
+  assert.equal(E.toggleComment(at(on.text, 0, on.text.length), rs).text, "  a\n\n    b");
+  // A mixed block is commented, not half-uncommented.
+  assert.equal(E.toggleComment(at("// a\nb", 0, 6), rs).text, "// // a\n// b");
+  // The caret stays on its character.
+  assert.deepEqual(E.toggleComment(at("  a", 3), rs), at("  // a", 6));
+  assert.deepEqual(E.toggleComment(at("  // a", 6), rs), at("  a", 3));
+  const css = E.commentMarks("a.css");
+  assert.equal(E.toggleComment(at("a {}", 0), css).text, "/* a {} */");
+  assert.equal(E.toggleComment(at("/* a {} */", 0), css).text, "a {}");
+  assert.equal(E.toggleComment(at("a", 0), null), null);
+});
+
+test("lines are duplicated, moved and deleted with their selection", () => {
+  assert.deepEqual(E.duplicateLines(at("a\nb", 1)), at("a\na\nb", 3));
+  assert.deepEqual(E.duplicateLines(at("ab", 0, 1)), at("aab", 1, 2));
+  assert.deepEqual(E.moveLines(at("a\nb\nc", 2), -1), at("b\na\nc", 0));
+  assert.deepEqual(E.moveLines(at("a\nb\nc", 0, 3), 1), at("c\na\nb", 2, 5));
+  assert.equal(E.moveLines(at("a\nb", 0), -1), null);
+  assert.equal(E.moveLines(at("a\nb", 3), 1), null);
+  assert.deepEqual(E.deleteLines(at("a\nb\nc", 2)), at("a\nc", 2));
+  assert.deepEqual(E.deleteLines(at("a\nb", 3)), at("a", 0));
+});
+
+test("the name under the caret, and the bracket that pairs with the one beside it", () => {
+  assert.deepEqual(E.wordAt("let foo_bar = 1", 6), { start: 4, end: 11, word: "foo_bar" });
+  assert.equal(E.wordAt("a + b", 2), null);
+  assert.equal(E.wordAt("x = 42", 5), null);
+  assert.deepEqual(E.matchingBracket("f(a[1])", 1), [1, 6]);
+  assert.deepEqual(E.matchingBracket("f(a[1])", 7), [1, 6]);
+  assert.deepEqual(E.matchingBracket("f(a[1])", 4), [3, 5]);
+  assert.equal(E.matchingBracket("f(", 1), null);
+  assert.equal(E.matchingBracket("abc", 1), null);
+});
+
+test("replace works on the selected match, or on all of them", () => {
+  const matches = E.findMatches("a b a", "a");
+  assert.deepEqual(E.replaceMatch(at("a b a", 0, 1), matches, 1, "xx"), at("xx b a", 2));
+  assert.equal(E.replaceMatch(at("a b a", 1), matches, 1, "xx"), null);
+  assert.deepEqual(E.replaceAll(at("a b a", 5), matches, 1, "xx"), at("xx b xx", 7));
+  assert.equal(E.replaceAll(at("a b a", 0), [], 1, "xx"), null);
+});
+
+test("a place asked of a file becomes a selection", () => {
+  const text = "ab\ncdef\n";
+  assert.deepEqual(E.caretFor(text, { line: 2, col: 1, len: 2 }), { start: 4, end: 6 });
+  assert.deepEqual(E.caretFor(text, { line: 2 }), { start: 3, end: 3 });
+  assert.deepEqual(E.caretFor(text, { offset: 99, len: 4 }), { start: 8, end: 8 });
+  assert.equal(E.caretFor(text, {}), null);
+});
+
+test("the footer says where the caret is and how the file is written", () => {
+  assert.deepEqual(
+    E.editorFooter({ text: "ab\ncd", start: 4, end: 4, indent: "    ", eol: "\n", language: "rust" }),
+    ["Ln 2, Col 2", "Spaces: 4", "LF", "rust"]
+  );
+  assert.deepEqual(
+    E.editorFooter({ text: "ab\ncd", start: 0, end: 4, indent: "\t", eol: "\r\n", language: null }),
+    ["Ln 2, Col 2", "2 lines selected", "Tabs", "CRLF"]
+  );
+});

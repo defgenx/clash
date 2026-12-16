@@ -13,6 +13,7 @@ const { extractFunction, stubEl, descendants } = require("./extract-fn.js");
 const APP = require("./app-src").appSource();
 const FILES = fs.readFileSync(path.join(__dirname, "..", "dist", "files.js"), "utf8");
 const FILE_EDIT = fs.readFileSync(path.join(__dirname, "..", "dist", "file-edit.js"), "utf8");
+const FILE_SEARCH = fs.readFileSync(path.join(__dirname, "..", "dist", "file-search.js"), "utf8");
 const STATUS = fs.readFileSync(path.join(__dirname, "..", "dist", "status-info.js"), "utf8");
 
 const FUNCTIONS = [
@@ -22,6 +23,13 @@ const FUNCTIONS = [
   "refreshFiles",
   "toggleFilesDir",
   "runFilesFind",
+  "onFilesFilterInput",
+  "setFilesMode",
+  "focusFilesFilter",
+  "runFilesSearch",
+  "openSearchHit",
+  "fileRowId",
+  "buildSearchRow",
   "visibleFileRows",
   "renderFilesPanel",
   "buildFileRow",
@@ -32,7 +40,11 @@ const FUNCTIONS = [
   "moveFilesSelection",
   "onFilesKey",
   "openFilePreview",
+  "fileCommonActions",
   "renderFilePreview",
+  "fileJumpBack",
+  "goToDefinition",
+  "refreshCleanEditors",
   "saveFileEdit",
   "settleFileEdits",
   "renderFileEditor",
@@ -44,6 +56,7 @@ function sandboxFor({ replies = {}, sessions = [] } = {}) {
   vm.runInNewContext(fs.readFileSync(path.join(__dirname, "..", "dist", "loader.js"), "utf8"), { window: win });
   vm.runInNewContext(FILES, { window: win });
   vm.runInNewContext(FILE_EDIT, { window: win });
+  vm.runInNewContext(FILE_SEARCH, { window: win });
   const els = new Map();
   // The stub keeps children across `innerHTML = ""`; a real list does not.
   const list = stubEl();
@@ -112,6 +125,9 @@ function sandboxFor({ replies = {}, sessions = [] } = {}) {
     setTimeout,
     clearTimeout,
     FILES_FIND_LIMIT: 200,
+    FILES_SEARCH_DELAY_MS: 0,
+    toggleFilesPanel: (open) => calls.push(["toggleFilesPanel", open]),
+    uiPrompt: async () => null,
     HIGHLIGHT_MAX_CHARS: 400000,
     EDIT_SYNC_HIGHLIGHT_MAX: 60000,
   };
@@ -120,7 +136,10 @@ function sandboxFor({ replies = {}, sessions = [] } = {}) {
     `var filesPanel = { open: true, root: null, rootSession: null, pinned: false,
       showIgnored: false, changedOnly: false, children: {}, expanded: new Set(), expandedByRoot: new Map(),
       status: null, index: null, query: "", matches: null, capped: false,
-      selected: null, error: null, seq: 0, sig: "" };`,
+      selected: null, error: null, seq: 0, sig: "", mode: "files",
+      search: { query: "", caseSensitive: false, wholeWord: false, result: null, busy: false, note: null, seq: 0 } };
+    var fileJumps = [];
+    var filesFindTimer = null;`,
     sandbox
   );
   for (const fn of FUNCTIONS) vm.runInContext(extractFunction(APP, fn), sandbox);
@@ -144,7 +163,6 @@ test("FUNCTIONS covers every function of the panel section", () => {
   );
   const exempt = new Set([
     "toggleFilesPanel",
-    "onFilesFilterInput",
     "openShellAt",
     "pickFilesRoot",
     "initFilesPanel",
@@ -320,11 +338,14 @@ function liveEl(tag = "div") {
     children: [],
     listeners: {},
     style: {},
+    dataset: {},
     value: "",
     selectionStart: 0,
     selectionEnd: 0,
-    classList: { add() {}, toggle() {} },
+    classList: { add() {}, remove() {}, toggle() {}, contains: () => false },
     setAttribute() {},
+    querySelectorAll: () => [],
+    querySelector: () => liveEl(),
     select() {},
     replaceChildren: () => (o.children.length = 0),
     insertBefore: (c) => (o.children.unshift(c), c),
@@ -340,7 +361,7 @@ function liveEl(tag = "div") {
 }
 
 // Open `/r/a.rs` in edit mode; returns the pieces a test drives.
-async function editorFor(replies) {
+async function editorFor(replies, opts = { edit: true }) {
   const ctx = sandboxFor({ replies });
   const made = [];
   ctx.sandbox.document.createElement = (tag) => (made.push(liveEl(tag)), made[made.length - 1]);
@@ -349,7 +370,7 @@ async function editorFor(replies) {
   root.querySelector = (sel) => parts.get(sel) || (parts.set(sel, liveEl()), parts.get(sel));
   const key = "view:file:/r/a.rs";
   ctx.sandbox.state.open.set(key, { kind: "view", el: root, transient: true });
-  await ctx.sandbox.renderFilePreview(root, "/r/a.rs", { edit: true });
+  await ctx.sandbox.renderFilePreview(root, "/r/a.rs", opts);
   const entry = ctx.sandbox.state.open.get(key);
   const ta = made.find((e) => e.tagName === "TEXTAREA");
   const findInput = made.find((e) => e.className === "file-find-input");
@@ -362,7 +383,7 @@ async function editorFor(replies) {
     ta.listeners.input({ inputType: "insertText" });
   };
   const tick = () => new Promise((r) => setTimeout(r, 0));
-  return { ...ctx, entry, ta, findInput, marks, press, type, tick, key, root, parts };
+  return { ...ctx, entry, ta, findInput, marks, press, type, tick, key, root, parts, made };
 }
 
 test("edit mode: typing marks the tab dirty and ⌘S saves against the stamp it loaded", async () => {
@@ -371,10 +392,11 @@ test("edit mode: typing marks the tab dirty and ⌘S saves against the stamp it 
     explorer_write: { stamp: "s2", size: 9 },
   });
   assert.ok(entry.edit, "the tab is in edit mode");
-  assert.equal(entry.transient, false, "an edited tab is never replaced by the next click");
+  assert.equal(entry.transient, true, "a file only looked at is still replaced by the next click");
   assert.equal(ta.value, "a\nb\n");
   type("a\nb\nc");
   assert.equal(entry.dirty, true);
+  assert.equal(entry.transient, false, "an edited tab is never replaced by the next click");
   press("s", { metaKey: true });
   await tick();
   const write = calls.find((c) => c[0] === "explorer_write");
@@ -486,5 +508,153 @@ test("a file opened at a line starts the editor's caret there, also when already
   assert.equal(entry.edit.start, 2);
   // The diff viewer's double-click hands its line to the preview.
   assert.match(extractFunction(APP, "buildDiffFile"), /openFilePreview\(abs, \{ edit: true, line: Number\(row\.dataset\.ln\) \}\)/);
-  assert.match(extractFunction(APP, "openFilePreview"), /line: opts\.line/);
+  ctx.sandbox.openFilePreview("/r/b.rs", { line: 3, col: 1, len: 2 });
+  await new Promise((r) => setTimeout(r, 0));
+  const opened = ctx.sandbox.state.open.get("view:file:/r/b.rs").edit;
+  assert.deepEqual([opened.start, opened.end], [6, 8]);
+});
+
+test("a text file opens straight in the editor; Markdown opens rendered, with Edit", async () => {
+  const text = await editorFor({ explorer_read: { kind: "text", size: 1, text: "x", stamp: "s1" } }, {});
+  assert.ok(text.entry.edit, "no Edit step for a text file");
+  const md = await editorFor({ explorer_read: { kind: "markdown", size: 4, text: "# hi", stamp: "s1" } }, {});
+  assert.equal(md.entry.edit, undefined);
+  const edit = md.parts.get(".file-view-actions").children.find((b) => /Edit/.test(b.innerHTML));
+  await edit.onclick();
+  assert.equal(md.entry.edit.kind, "markdown");
+  // Annotate is a read-only view: the editor is left for it.
+  const blame = await editorFor({ explorer_read: { kind: "text", size: 1, text: "x", stamp: "s1" } }, { blame: true });
+  assert.equal(blame.entry.edit, undefined);
+  assert.ok(blame.calls.some((c) => c[0] === "renderBlameGutter"));
+});
+
+test("the editor's keys: pairs close, ⌘/ comments, ⌥↓ moves a line, ⇧⌘K deletes it", async () => {
+  const { ta, press } = await editorFor({ explorer_read: { kind: "text", size: 4, text: "a\nb\n", stamp: "s1" } });
+  ta.setSelectionRange(1, 1);
+  press("(");
+  assert.equal(ta.value, "a()\nb\n");
+  press(")");
+  assert.deepEqual([ta.value, ta.selectionStart], ["a()\nb\n", 3]);
+  press("Backspace");
+  press("Backspace");
+  press("Backspace");
+  assert.equal(ta.value, "a()\nb\n", "a plain backspace is the field's own");
+  press("/", { metaKey: true });
+  assert.equal(ta.value, "// a()\nb\n");
+  press("ArrowDown", { altKey: true });
+  assert.equal(ta.value, "b\n// a()\n");
+  press("k", { metaKey: true, shiftKey: true });
+  assert.equal(ta.value, "b\n");
+  ta.setSelectionRange(0, 0);
+  press("d", { metaKey: true, shiftKey: true });
+  assert.equal(ta.value, "b\nb\n");
+});
+
+test("replace: one match at a time, or all of them, each an undo step", async () => {
+  const { ta, findInput, press, made } = await editorFor({
+    explorer_read: { kind: "text", size: 12, text: "foo bar foo\n", stamp: "s1" },
+  });
+  press("f", { metaKey: true });
+  findInput.value = "foo";
+  findInput.listeners.input({});
+  const replace = made.filter((e) => e.className === "file-find-input")[1];
+  replace.value = "x";
+  replace.listeners.input({});
+  replace.listeners.keydown({ key: "Enter", preventDefault() {}, stopPropagation() {} });
+  assert.equal(ta.value, "x bar foo\n");
+  assert.deepEqual([ta.selectionStart, ta.selectionEnd], [6, 9], "the next match is selected");
+  press("z", { metaKey: true });
+  assert.equal(ta.value, "foo bar foo\n");
+  made.find((b) => b.tagName === "BUTTON" && /All/.test(b.innerHTML)).onclick();
+  assert.equal(ta.value, "x bar x\n");
+});
+
+test("an editor with nothing unsaved follows the file on disk", async () => {
+  let disk = { kind: "text", size: 1, text: "x", stamp: "s1" };
+  const { sandbox, entry, ta, type, tick, workspace, key } = await editorFor({ explorer_read: () => disk });
+  workspace.panes = [key];
+  disk = { kind: "text", size: 2, text: "xy", stamp: "s2" };
+  sandbox.refreshCleanEditors();
+  await tick();
+  assert.deepEqual([ta.value, entry.edit.stamp, !!entry.dirty], ["xy", "s2", false]);
+  // Unsaved text is never replaced: the save is what asks.
+  type("mine");
+  disk = { kind: "text", size: 3, text: "xyz", stamp: "s3" };
+  sandbox.refreshCleanEditors();
+  await tick();
+  assert.deepEqual([ta.value, entry.edit.stamp], ["mine", "s2"]);
+});
+
+const hit = (rel, line, definition = false) => ({ rel, line, col: 2, len: 3, text: "a run b", start: 2, end: 5, definition });
+const found = (hits) => ({ hits, files: new Set(hits.map((h) => h.rel)).size, capped: false, stopped: false, partial: false });
+
+test("search in files: the box asks, results group by file, Enter opens the line", async () => {
+  const { sandbox, els, calls } = sandboxFor({
+    replies: {
+      explorer_search: found([hit("src/a.rs", 3), hit("src/a.rs", 9), hit("b.rs", 1)]),
+      explorer_read: { kind: "text", size: 20, text: "l1\nl2\nl3 run\n", stamp: "s" },
+    },
+  });
+  sandbox.filesPanel.root = "/r";
+  sandbox.setFilesMode("search", "run");
+  await new Promise((r) => setTimeout(r, 0));
+  const asked = calls.find((c) => c[0] === "explorer_search")[1];
+  assert.equal(
+    JSON.stringify(asked),
+    JSON.stringify({ root: "/r", query: "run", caseSensitive: null, wholeWord: false, definition: false, from: null, limit: 500 })
+  );
+  assert.equal(els.get("files-search-note").textContent, "3 results in 2 files");
+  const rows = els.get("files-list").children;
+  assert.deepEqual(rows.map((r) => r.dataset.rel), ["src/a.rs", "src/a.rs:3", "src/a.rs:9", "b.rs", "b.rs:1"]);
+  assert.match(rows[1].innerHTML, /a <mark>run<\/mark> b/);
+  // The first hit is selected: Enter opens it with the match selected.
+  assert.equal(sandbox.filesPanel.selected, "src/a.rs:3");
+  const key = (k) => sandbox.onFilesKey({ key: k, preventDefault() {}, stopPropagation() {} });
+  key("Enter");
+  await new Promise((r) => setTimeout(r, 0));
+  const ed = sandbox.state.open.get("view:file:/r/src/a.rs").edit;
+  assert.deepEqual([ed.start, ed.end], [8, 11]);
+  // Too short to search; Esc clears the box, then goes back to the tree.
+  els.get("files-filter").value = "r";
+  sandbox.filesPanel.search.query = "r";
+  await sandbox.runFilesSearch();
+  assert.match(els.get("files-search-note").textContent, /at least 2/);
+  key("Escape");
+  key("Escape");
+  assert.equal(sandbox.filesPanel.mode, "files");
+});
+
+test("go to definition: one declaration is a jump with a way back, several are listed", async () => {
+  let answer = found([hit("lib.rs", 7, true)]);
+  const { sandbox, els, entry, ta, tick, calls } = await editorFor({
+    explorer_read: { kind: "text", size: 10, text: "let a = run();\n", stamp: "s1" },
+    explorer_search: () => answer,
+  });
+  const toasts = [];
+  sandbox.flashToast = (m) => toasts.push(m);
+  sandbox.filesPanel.root = "/r";
+  ta.setSelectionRange(9, 9);
+  ta.listeners.click({ metaKey: true, preventDefault() {} });
+  await tick();
+  await tick();
+  const asked = calls.find((c) => c[0] === "explorer_search")[1];
+  assert.deepEqual([asked.query, asked.definition, asked.wholeWord, asked.from], ["run", true, true, "a.rs"]);
+  assert.ok(sandbox.state.open.has("view:file:/r/lib.rs"), "the declaring file opened");
+  assert.equal(sandbox.fileJumps.length, 1);
+  assert.equal(sandbox.fileJumpBack(), true);
+  await tick();
+  assert.equal(sandbox.state.activeTab, "view:file:/r/a.rs");
+  assert.equal(sandbox.fileJumpBack(), false);
+
+  // Several declarations: listed where a search lists its results.
+  answer = found([hit("lib.rs", 7, true), hit("other.rs", 2, true)]);
+  await sandbox.goToDefinition("/r/a.rs", { word: "run", start: 8, end: 11 }, entry.edit);
+  assert.equal(sandbox.filesPanel.mode, "search");
+  assert.match(els.get("files-search-note").textContent, /^2 definitions of run — 2 results in 2 files/);
+  // Nothing found at all says so, and remembers no jump.
+  const before = sandbox.fileJumps.length;
+  answer = found([]);
+  await sandbox.goToDefinition("/r/a.rs", { word: "run", start: 8, end: 11 }, entry.edit);
+  assert.match(toasts.pop(), /No definition of run/);
+  assert.equal(sandbox.fileJumps.length, before);
 });

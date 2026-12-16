@@ -146,10 +146,11 @@
           <button id="split-btn" class="icon-btn" title="Add split pane (⌘D)">◫</button>
           <button id="unsplit-btn" class="icon-btn" title="Close focused pane (⌘⇧D)">◻</button>
           <span class="tb-sep" aria-hidden="true"></span>
-          <button id="files-btn" class="icon-btn" title="Files — browse the focused session's folder (⌘E · ⌘P to find a file)"></button>
+          <button id="files-btn" class="icon-btn" title="Files — browse the focused session's folder (⌘E · ⌘P to find a file · ⇧⌘F to search in files)"></button>
           <button id="details-btn" class="icon-btn" title="Toggle details panel">ⓘ</button>
           <span class="tb-sep" aria-hidden="true"></span>
           <button id="resources-btn" class="icon-btn" title="Memory, CPU and disk space" aria-label="Memory, CPU and disk space"></button>
+          <button id="shortcuts-btn" class="icon-btn" title="Keyboard shortcuts (? or ⌘/)" aria-label="Keyboard shortcuts"></button>
         </div>
       </div>
       <div id="inbox-page" class="hidden" role="region" aria-label="Inbox">
@@ -199,7 +200,13 @@
             <button id="files-refresh-btn" class="icon-btn mini" title="Refresh"></button>
             <button id="files-close-btn" class="icon-btn mini" title="Close (⌘E)"></button>
           </div>
-          <input id="files-filter" type="search" placeholder="Find a file…  (⌘P)" autocomplete="off" spellcheck="false" />
+          <div id="files-filter-row">
+            <input id="files-filter" type="search" placeholder="Find a file…  (⌘P)" autocomplete="off" spellcheck="false" />
+            <button id="files-case-btn" class="icon-btn mini hidden" title="Match case (off: lower-case matches any case)">Aa</button>
+            <button id="files-word-btn" class="icon-btn mini hidden" title="Whole words only"><u>ab</u></button>
+            <button id="files-search-btn" class="icon-btn mini" title="Search in files (⇧⌘F) — the box looks inside the files instead of at their names"></button>
+          </div>
+          <div id="files-search-note" class="hidden"></div>
           <div id="files-list" tabindex="0"></div>
         </aside>
         <div class="panel-resizer hidden" id="details-resizer" title="Drag to resize"></div>
@@ -1228,6 +1235,8 @@
   <script src="field-keys.js"></script>
   <script src="files.js"></script>
   <script src="file-edit.js"></script>
+  <script src="file-search.js"></script>
+  <script src="shortcuts.js"></script>
   <script src="pane-layout.js"></script>
   <script src="tab-order.js"></script>
   <script src="layout.js"></script>
@@ -1260,6 +1269,7 @@
   <script src="app/resources.js"></script>
   <script src="app/new-session.js"></script>
   <script src="app/wiring.js"></script>
+  <script src="app/shortcuts.js"></script>
   <script src="app/font-picker.js"></script>
   <script src="app/model-picker.js"></script>
   <script src="app/browser.js"></script>

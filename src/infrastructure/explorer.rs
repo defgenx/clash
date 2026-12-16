@@ -1,5 +1,6 @@
 //! IO half of the file explorer: directory listings, `git status`, the file
-//! index the fuzzy finder searches, file previews and the editor's save.
+//! index the fuzzy finder searches, the search in files, file previews and
+//! the editor's save.
 //! Every decision is in `application::explorer`; `write_text` is the only
 //! wrapper that writes.
 //!
@@ -11,10 +12,11 @@ use std::collections::HashSet;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 use base64::Engine;
 
-use crate::application::explorer::{self, ExplorerEntry, GitSummary, PreviewKind};
+use crate::application::explorer::{self, ExplorerEntry, GitSummary, PreviewKind, SearchHit};
 
 /// Cap on the fuzzy finder's index. A checkout past this is searched only in
 /// its first `MAX_INDEXED_FILES` paths; the panel says so.
@@ -270,9 +272,198 @@ pub fn write_text(
     })
 }
 
+/// What a search is asked for. `definition` looks for the declaration of
+/// `query` (a whole word, exact case) and falls back to its uses.
+#[derive(Debug, Clone, Default)]
+pub struct SearchRequest {
+    pub query: String,
+    /// `None` is smart case.
+    pub case_sensitive: Option<bool>,
+    pub whole_word: bool,
+    pub definition: bool,
+    /// The file a definition is looked up from; its hits rank first.
+    pub from: Option<String>,
+    pub limit: usize,
+}
+
+#[derive(Debug, Clone, Default, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SearchOutcome {
+    pub hits: Vec<SearchHit>,
+    /// Files holding a hit, counted before the list was cut.
+    pub files: usize,
+    /// The list was cut at the limit.
+    pub capped: bool,
+    /// The search was cancelled before it covered every file.
+    pub stopped: bool,
+}
+
+/// Search `files` (paths relative to `root`) for the request, on a few
+/// threads. Binary files and files over the preview limit are skipped.
+/// `cancelled` is polled between files.
+pub fn search_files(
+    root: &Path,
+    files: &[String],
+    req: &SearchRequest,
+    cancelled: &(dyn Fn() -> bool + Sync),
+) -> SearchOutcome {
+    let (case, word) = if req.definition {
+        (Some(true), true)
+    } else {
+        (req.case_sensitive, req.whole_word)
+    };
+    let Some(matcher) = explorer::Matcher::new(&req.query, case, word) else {
+        return SearchOutcome::default();
+    };
+    let limit = req.limit.clamp(1, explorer::MAX_SEARCH_HITS);
+    let next = AtomicUsize::new(0);
+    let total = AtomicUsize::new(0);
+    let workers = std::thread::available_parallelism()
+        .map_or(4, |n| n.get())
+        .clamp(1, 8);
+    let search_one = |rel: &str| -> Vec<SearchHit> {
+        let path = root.join(rel);
+        let small = std::fs::metadata(&path).is_ok_and(|m| m.len() <= explorer::MAX_TEXT_BYTES);
+        let Some(bytes) = small.then(|| std::fs::read(&path).ok()).flatten() else {
+            return Vec::new();
+        };
+        if explorer::looks_binary(&bytes) {
+            return Vec::new();
+        }
+        let content = String::from_utf8_lossy(&bytes);
+        explorer::line_matches(&content, &matcher, explorer::MAX_HITS_PER_FILE)
+            .iter()
+            .map(|m| {
+                let def = req.definition && explorer::is_definition(m.text, m.at, matcher.len());
+                explorer::search_hit(rel, m, matcher.len(), def)
+            })
+            .collect()
+    };
+    let mut found: Vec<(usize, Vec<SearchHit>)> = std::thread::scope(|scope| {
+        let handles: Vec<_> = (0..workers)
+            .map(|_| {
+                scope.spawn(|| {
+                    let mut mine = Vec::new();
+                    loop {
+                        let i = next.fetch_add(1, Ordering::Relaxed);
+                        // A definition lookup reads everything: its hits are
+                        // filtered afterwards.
+                        let full = !req.definition && total.load(Ordering::Relaxed) >= limit;
+                        if i >= files.len() || full || cancelled() {
+                            break;
+                        }
+                        let hits = search_one(&files[i]);
+                        if !hits.is_empty() {
+                            total.fetch_add(hits.len(), Ordering::Relaxed);
+                            mine.push((i, hits));
+                        }
+                    }
+                    mine
+                })
+            })
+            .collect();
+        handles
+            .into_iter()
+            .flat_map(|h| h.join().unwrap_or_default())
+            .collect()
+    });
+    found.sort_by_key(|(i, _)| *i);
+    let mut hits: Vec<SearchHit> = found.into_iter().flat_map(|(_, h)| h).collect();
+    if req.definition {
+        if hits.iter().any(|h| h.definition) {
+            hits.retain(|h| h.definition);
+        }
+        explorer::rank_definitions(&mut hits, req.from.as_deref());
+    }
+    let mut files_hit: Vec<&str> = hits.iter().map(|h| h.rel.as_str()).collect();
+    files_hit.sort_unstable();
+    files_hit.dedup();
+    let files_hit = files_hit.len();
+    let capped = hits.len() > limit || (!req.definition && total.load(Ordering::Relaxed) >= limit);
+    hits.truncate(limit);
+    SearchOutcome {
+        hits,
+        files: files_hit,
+        capped,
+        stopped: cancelled(),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_search_reads_text_files_and_finds_definitions() {
+        let dir = std::env::temp_dir().join(format!("clash-search-{}", uuid::Uuid::now_v7()));
+        std::fs::create_dir_all(dir.join("src")).unwrap();
+        std::fs::write(
+            dir.join("src/a.rs"),
+            "fn boot() {}\nfn main() { boot(); }\n",
+        )
+        .unwrap();
+        std::fs::write(dir.join("src/b.py"), "def boot():\n    pass\nBoot = boot\n").unwrap();
+        std::fs::write(dir.join("blob.bin"), b"boot\0boot").unwrap();
+        let files: Vec<String> = ["blob.bin", "gone.rs", "src/a.rs", "src/b.py"]
+            .map(String::from)
+            .to_vec();
+        let never = || false;
+
+        let req = SearchRequest {
+            query: "boot".into(),
+            limit: 100,
+            ..Default::default()
+        };
+        let all = search_files(&dir, &files, &req, &never);
+        let at: Vec<_> = all.hits.iter().map(|h| (h.rel.as_str(), h.line)).collect();
+        assert_eq!(
+            at,
+            [
+                ("src/a.rs", 1),
+                ("src/a.rs", 2),
+                ("src/b.py", 1),
+                ("src/b.py", 3)
+            ]
+        );
+        assert_eq!((all.files, all.capped, all.stopped), (2, false, false));
+
+        let cut = search_files(
+            &dir,
+            &files,
+            &SearchRequest {
+                limit: 1,
+                ..req.clone()
+            },
+            &never,
+        );
+        assert_eq!((cut.hits.len(), cut.capped), (1, true));
+
+        // The declaration, the clicked file's kind first; never the uses.
+        let def = SearchRequest {
+            definition: true,
+            from: Some("src/other.py".into()),
+            ..req.clone()
+        };
+        let found = search_files(&dir, &files, &def, &never);
+        let at: Vec<_> = found
+            .hits
+            .iter()
+            .map(|h| (h.rel.as_str(), h.line))
+            .collect();
+        assert_eq!(at, [("src/b.py", 1), ("src/a.rs", 1)]);
+        // A name nothing declares falls back to where it is used.
+        let used = SearchRequest {
+            query: "pass".into(),
+            ..def
+        };
+        let found = search_files(&dir, &files, &used, &never);
+        assert_eq!(found.hits.len(), 1);
+        assert!(!found.hits[0].definition);
+
+        let stopped = search_files(&dir, &files, &req, &|| true);
+        assert!(stopped.hits.is_empty() && stopped.stopped);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
 
     #[test]
     fn listing_sorts_hides_git_and_rejects_escapes() {

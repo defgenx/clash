@@ -436,33 +436,62 @@ explorer docked to the right of the panes.
   knows about (tracked and untracked, not ignored); outside a repository it
   walks the folder, skipping dot-folders and `node_modules`/`target`-style
   trees. Matched letters are highlighted.
-- **Keyboard**: `↑`/`↓` move, `→`/`←` open and close a folder, `↵` previews,
-  `⌥↵` mentions the file in the session, `Esc` clears the search.
-- **Preview**: clicking a file opens it in a preview pane beside the session.
-  Code is syntax-highlighted with line numbers, Markdown is rendered (mermaid
-  included, fenced code coloured by language) with a *Source* toggle, and images are shown. Binary files and text
-  over 2 MB are not previewed.
-  - Clicking another file replaces the preview (its tab is in *italics*).
-    Double-click, `↵` or *Keep* keeps a tab open.
-  - **Edit** turns the preview into an editor: the same syntax colours, line
-    numbers, `⌘S` to save, `⌘Z` / `⇧⌘Z` to undo and redo, `Tab` / `⇧Tab` to
-    indent (in the file's own step: tabs, or its number of spaces), and `↵`
-    keeps the indentation. `⌘F` finds (smart case: lower-case matches any
-    case; every match is marked), `↵` / `⌘G` and `⇧↵` / `⇧⌘G` step through
-    the matches, `Esc` closes the find bar, and `⌘L` goes to a line
-    (`42` or `42:7`). The tab shows `●` while there are unsaved changes
-    and asks before it closes; *Done* returns to the preview. A save never
-    replaces a file that changed on disk since it was opened (an agent wrote
-    it, say) without asking: overwrite, or reload and lose your edits. The
-    file keeps its line endings and permissions. Text only: no binary files,
+- **Search in files** (`⇧⌘F`, or the magnifier beside the box): the box looks
+  inside the files instead of at their names, over the same files *Find*
+  covers. Plain text, at least two characters; lower-case matches any case
+  (ASCII letters) unless **Aa** is on, and **ab** keeps whole words only.
+  Results are grouped by file, the match marked on its line; a click opens
+  the line in the editor with the match selected. Pressed in the editor,
+  `⇧⌘F` searches for the selected text. Binary files and files over 2 MB are
+  skipped, a file lists at most 200 lines and a search 500 results (the
+  summary says when the list was cut). The results are not refreshed by the
+  panel's poll: search again to see new ones.
+- **Keyboard**: `↑`/`↓` move, `→`/`←` open and close a folder, `↵` opens,
+  `⌥↵` mentions the file in the session, `Esc` clears the box, then leaves
+  the search.
+- **File tabs**: clicking a file opens it in a pane beside the session. A
+  text file opens **in the editor**, Markdown opens rendered (mermaid
+  included, fenced code coloured by language) with *Edit* for its text, and
+  images are shown. Binary files and text over 2 MB are not opened.
+  - Clicking another file replaces the tab (its title is in *italics*) until
+    it is kept: double-click, `↵`, *Keep*, or typing in it.
+  - **The editor** has syntax colours, line numbers, the caret's line and the
+    bracket pair beside it marked, and a footer with the position, the
+    selection, the indentation and the line endings. `⌘S` saves, `⌘Z` /
+    `⇧⌘Z` undo and redo, `Tab` / `⇧Tab` indent (in the file's own step: tabs,
+    or its number of spaces) and `↵` keeps the indentation. Brackets and
+    quotes close themselves, wrap a selection, and are stepped over when
+    typed again; `⌫` in a line's indentation goes back one step. `⌘/`
+    comments or uncomments the selected lines in the file's language,
+    `⌥↑` / `⌥↓` move them, `⇧⌘D` duplicates the line or the selection and
+    `⇧⌘K` deletes the lines.
+  - `⌘F` finds (smart case: lower-case matches any case; every match is
+    marked), `↵` / `⌘G` and `⇧↵` / `⇧⌘G` step through the matches, and the
+    second box replaces: `↵` there (or *Replace*) replaces the selected match
+    and moves on, *All* replaces every match in one undo step. `Esc` closes
+    the bar. `⌘L` goes to a line (`42` or `42:7`).
+  - **Go to definition**: `⌘`-click a name (`Ctrl`-click off the Mac), or
+    `F12` with the caret in it. One declaration elsewhere is a jump; several
+    are listed in Files; on the declaration itself, its uses are listed.
+    `⌃-` or the toolbar's arrow goes back. It is a search, not a language
+    server: a declaration is a line where the name follows a declaring word
+    (`fn`, `def`, `class`, `func`, `function`, `struct`, `type`, `const`,
+    `let`…), is a method or function signature (`name(…) {`), or is assigned
+    at the start of a line. It knows no scopes, imports or types, so a name
+    declared in several places lists them all, the clicked file's first.
+  - The tab shows `●` while there are unsaved changes and asks before it
+    closes. With nothing unsaved it follows the file on disk (an agent wrote
+    it, say). A save never replaces a file that changed on disk since it was
+    read without asking: overwrite, or reload and lose your edits. The file
+    keeps its line endings and permissions. Text only: no binary files,
     nothing over 2 MB, nothing that is not UTF-8.
   - **Annotate** (git blame) adds a gutter naming who last changed each line
     and when, the commit named where its run of lines starts and tinted by
     age (uncommitted lines in green). Click a line's commit to open it.
-- **Actions** (right-click a row, or the preview's toolbar): *Mention in
+- **Actions** (right-click a row, or the file tab's toolbar): *Mention in
   session* types `@path` into the session (relative to its folder), *Show
   changes* (the file's or folder's diff), *Show history* (the commits that
-  touched the file, each with its diff), *Annotate*, *Edit* (preview toolbar),
+  touched the file, each with its diff), *Annotate*,
   *Open in editor…* (the scratch editor picker), copy the absolute or relative path or the name,
   reveal in Finder, and for folders *New terminal here* and *Show as root*.
   Dragging a row into a terminal types its path.
@@ -1750,12 +1779,13 @@ top-level `setup.seen` of `gui-state.json`, like the tours.
 | `⌘⇧↩` · `⌘⌥←/→` | zoom pane · cycle pane focus |
 | `⌘W` | close the active tab (agent: stash, shell: kill) |
 | `⌘B` | toggle the sidebar (Topbar: drop its panel down and put it away) |
-| `⌘E` / `⌘P` | toggle the Files panel / find a file |
+| `⌘E` / `⌘P` / `⇧⌘F` | toggle the Files panel / find a file / search in files |
 | `F7` / `⇧F7` | next / previous change in the diff viewer |
 | `⌘⇧B` | new browser tab |
 | `⌘F` or `/` | search |
 | `⌘I` | inbox (in the list: `↑`/`↓` `j`/`k` move, `Enter` open, `z`/`⇧Z` snooze, `f` follow-up, `/` search; in the stream: `j`/`k` pick, `Enter` main action, `1`–`9` answer, `r` reply, `z` put off, `t` talk) |
 | `⌘,` | settings |
+| `?` or `⌘/` | the shortcuts sheet (also the ⌨ button in the top bar; `⌘/` comments lines while a file is edited) |
 | `⌘K` | clear the terminal |
 | `⌘R` | reload the focused session (in a browser pane: reload the page) |
 | `⌘L` · `⌘+`/`⌘-`/`⌘0` | browser: address bar · zoom |

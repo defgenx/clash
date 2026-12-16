@@ -1,7 +1,7 @@
 // The in-app file editor's decisions — pure, no DOM.
 //
-// The editor is a transparent <textarea> over highlighted code (app.js,
-// *File preview tabs*). Everything it decides lives here: what a key does to
+// The editor is a transparent <textarea> over highlighted code
+// (app/files.js, *File preview tabs*). Everything it decides lives here: what a key does to
 // the text and selection, the undo history, the line-ending round trip and
 // how a refused save is read.
 //
@@ -136,13 +136,220 @@
   }
 
   /// Enter: a new line carrying the current line's indentation, one step
-  /// deeper after an opening bracket.
+  /// deeper after an opening bracket. Between a bracket pair the closer goes
+  /// to a line of its own.
   function enterKey(s, unit) {
     const from = lineStart(s.text, s.start);
     const before = s.text.slice(from, s.start);
     const indent = before.match(/^[ \t]*/)[0];
+    const opener = before.slice(-1);
+    if (s.start === s.end && BRACKETS[opener] && s.text[s.end] === BRACKETS[opener]) {
+      const head = "\n" + indent + unit;
+      const text = s.text.slice(0, s.start) + head + "\n" + indent + s.text.slice(s.end);
+      const at = s.start + head.length;
+      return { text, start: at, end: at };
+    }
     const deeper = /[{[(]\s*$/.test(before) ? unit : "";
     return insertText(s, "\n" + indent + deeper);
+  }
+
+  const BRACKETS = { "(": ")", "[": "]", "{": "}" };
+  const QUOTES = new Set(['"', "'", "`"]);
+  const CLOSERS = new Set([")", "]", "}"]);
+  const isWordChar = (c) => !!c && /[\w$]/.test(c);
+
+  /// A typed bracket or quote: closes itself, wraps a selection, and a closer
+  /// typed in front of the same closer steps over it. Null when the key does
+  /// what it always does.
+  function typeChar(s, ch) {
+    const close = BRACKETS[ch] || (QUOTES.has(ch) ? ch : null);
+    const next = s.text[s.end];
+    if (s.start !== s.end) {
+      if (!close) return null;
+      const inner = s.text.slice(s.start, s.end);
+      return {
+        text: s.text.slice(0, s.start) + ch + inner + close + s.text.slice(s.end),
+        start: s.start + 1,
+        end: s.end + 1,
+      };
+    }
+    if ((CLOSERS.has(ch) || QUOTES.has(ch)) && next === ch) {
+      return { text: s.text, start: s.start + 1, end: s.start + 1 };
+    }
+    if (!close) return null;
+    const prev = s.text[s.start - 1];
+    // A bracket closes itself before a gap; a quote also needs one behind it
+    // (so an apostrophe stays an apostrophe).
+    const gapAfter = !next || /[\s)\]},;:]/.test(next);
+    if (!gapAfter || (QUOTES.has(ch) && (isWordChar(prev) || prev === ch))) return null;
+    return { text: s.text.slice(0, s.start) + ch + close + s.text.slice(s.end), start: s.start + 1, end: s.start + 1 };
+  }
+
+  /// Backspace between an empty pair removes both; in a line's leading spaces
+  /// it goes back one indentation step. Null for a plain backspace.
+  function backspaceKey(s, unit) {
+    if (s.start !== s.end || s.start === 0) return null;
+    const prev = s.text[s.start - 1];
+    const pair = BRACKETS[prev] || (QUOTES.has(prev) ? prev : null);
+    if (pair && s.text[s.start] === pair) {
+      return { text: s.text.slice(0, s.start - 1) + s.text.slice(s.start + 1), start: s.start - 1, end: s.start - 1 };
+    }
+    const from = lineStart(s.text, s.start);
+    const lead = s.text.slice(from, s.start);
+    if (unit === "\t" || lead.length < 2 || /[^ ]/.test(lead)) return null;
+    const cut = lead.length % unit.length || unit.length;
+    return { text: s.text.slice(0, s.start - cut) + s.text.slice(s.start), start: s.start - cut, end: s.start - cut };
+  }
+
+  // Comment marks by file extension: line comments, or a wrapping pair where
+  // the language has no line comment.
+  const COMMENT_MARKS = new Map();
+  for (const [open, close, exts] of [
+    ["//", "", "rs js mjs cjs jsx ts tsx go java kt kts swift c h cc cpp cxx hpp cs m php scala dart zig proto jsonc json5 scss less sass v gradle groovy"],
+    ["#", "", "py rb sh bash zsh fish pl r yaml yml toml ini cfg conf ex exs nim tf dockerfile makefile mk gitignore env properties ps1 graphql gql"],
+    ["--", "", "sql lua hs elm"],
+    [";", "", "clj cljs lisp el scm asm s"],
+    ["%", "", "tex erl"],
+    ["/*", "*/", "css"],
+    ["<!--", "-->", "html htm xml svg vue svelte md markdown mdx"],
+  ])
+    for (const e of exts.split(" ")) COMMENT_MARKS.set(e, { open, close });
+
+  /// `{ open, close }` for a file's comments, null when the kind is unknown
+  /// or has none (JSON).
+  function commentMarks(path) {
+    const name = String(path || "").split("/").pop().toLowerCase();
+    const dot = name.lastIndexOf(".");
+    return COMMENT_MARKS.get(dot >= 0 ? name.slice(dot + 1) : name) || null;
+  }
+
+  /// Comment the lines the selection touches, or uncomment them when every
+  /// one already is. Blank lines are left alone.
+  function toggleComment(s, marks) {
+    if (!marks) return null;
+    const { open, close } = marks;
+    const { from, to } = selectedLines(s);
+    const lines = s.text.slice(from, to).split("\n");
+    const live = lines.filter((l) => l.trim());
+    if (!live.length) return null;
+    const indentOf = (l) => l.length - l.trimStart().length;
+    const isOn = (l) => l.trimStart().startsWith(open) && (!close || l.trimEnd().endsWith(close));
+    const all = live.every(isOn);
+    const col = Math.min(...live.map(indentOf));
+    const out = lines.map((l) => {
+      if (!l.trim()) return l;
+      if (all) {
+        const i = indentOf(l);
+        let rest = l.slice(i + open.length);
+        if (rest[0] === " ") rest = rest.slice(1);
+        if (close) rest = rest.trimEnd().slice(0, -close.length).replace(/ $/, "");
+        return l.slice(0, i) + rest;
+      }
+      return l.slice(0, col) + open + " " + l.slice(col) + (close ? " " + close : "");
+    });
+    const block = out.join("\n");
+    const text = s.text.slice(0, from) + block + s.text.slice(to);
+    if (s.start !== s.end) return { text, start: from, end: from + block.length };
+    // The caret stays on its character.
+    const within = s.start - from;
+    const delta = out[0].length - lines[0].length;
+    const mark = all ? indentOf(lines[0]) : col;
+    const at = within <= mark ? within : Math.max(mark, within + (close && !all ? open.length + 1 : close ? -(open.length + 1) : delta));
+    return { text, start: from + Math.min(at, out[0].length), end: from + Math.min(at, out[0].length) };
+  }
+
+  /// Duplicate the selection after itself, or the caret's line below it.
+  function duplicateLines(s) {
+    if (s.start !== s.end) {
+      const sel = s.text.slice(s.start, s.end);
+      return { text: s.text.slice(0, s.end) + sel + s.text.slice(s.end), start: s.end, end: s.end + sel.length };
+    }
+    const from = lineStart(s.text, s.start);
+    const to = lineEnd(s.text, s.start);
+    const line = s.text.slice(from, to);
+    const at = s.start + line.length + 1;
+    return { text: s.text.slice(0, to) + "\n" + line + s.text.slice(to), start: at, end: at };
+  }
+
+  /// Move the lines the selection touches one line up (`dir` -1) or down.
+  /// Null at the edge of the text.
+  function moveLines(s, dir) {
+    const { from, to } = selectedLines(s);
+    if (dir < 0) {
+      if (from === 0) return null;
+      const prevFrom = lineStart(s.text, from - 1);
+      const prev = s.text.slice(prevFrom, from - 1);
+      const block = s.text.slice(from, to);
+      const shift = prev.length + 1;
+      return {
+        text: s.text.slice(0, prevFrom) + block + "\n" + prev + s.text.slice(to),
+        start: s.start - shift,
+        end: s.end - shift,
+      };
+    }
+    if (to >= s.text.length) return null;
+    const nextTo = lineEnd(s.text, to + 1);
+    const next = s.text.slice(to + 1, nextTo);
+    const block = s.text.slice(from, to);
+    const shift = next.length + 1;
+    return {
+      text: s.text.slice(0, from) + next + "\n" + block + s.text.slice(nextTo),
+      start: s.start + shift,
+      end: s.end + shift,
+    };
+  }
+
+  /// Delete the lines the selection touches; the caret lands on the line that
+  /// takes their place.
+  function deleteLines(s) {
+    const { from, to } = selectedLines(s);
+    if (to < s.text.length) return { text: s.text.slice(0, from) + s.text.slice(to + 1), start: from, end: from };
+    const cut = Math.max(0, from - 1);
+    const text = s.text.slice(0, cut);
+    const at = lineStart(text, cut);
+    return { text, start: at, end: at };
+  }
+
+  /// The identifier around `pos`: `{ start, end, word }`, or null on anything
+  /// else.
+  function wordAt(text, pos) {
+    let start = pos;
+    let end = pos;
+    while (start > 0 && isWordChar(text[start - 1])) start--;
+    while (end < text.length && isWordChar(text[end])) end++;
+    if (start === end || /\d/.test(text[start])) return null;
+    return { start, end, word: text.slice(start, end) };
+  }
+
+  // How far a bracket's partner is looked for.
+  const BRACKET_SCAN = 20000;
+
+  /// The bracket next to the caret and its partner, `[a, b]` as offsets, or
+  /// null. Counts brackets only: one inside a string can mislead it.
+  function matchingBracket(text, pos) {
+    for (const at of [pos, pos - 1]) {
+      const ch = text[at];
+      if (BRACKETS[ch]) {
+        let depth = 0;
+        const stop = Math.min(text.length, at + BRACKET_SCAN);
+        for (let i = at; i < stop; i++) {
+          if (text[i] === ch) depth++;
+          else if (text[i] === BRACKETS[ch] && --depth === 0) return [at, i];
+        }
+        return null;
+      }
+      if (CLOSERS.has(ch)) {
+        const open = Object.keys(BRACKETS).find((k) => BRACKETS[k] === ch);
+        let depth = 0;
+        const stop = Math.max(0, at - BRACKET_SCAN);
+        for (let i = at; i >= stop; i--) {
+          if (text[i] === ch) depth++;
+          else if (text[i] === open && --depth === 0) return [i, at];
+        }
+        return null;
+      }
+    }
+    return null;
   }
 
   /// Number of lines the gutter shows (a trailing newline opens a last one).
@@ -240,6 +447,31 @@
     return current >= 0 ? `${current + 1} of ${total}` : `${total} found`;
   }
 
+  /// Replace the selected match with `by` and select what follows it, so the
+  /// next press replaces that one. Null when the selection is not a match.
+  function replaceMatch(s, matches, len, by) {
+    if (!matches.includes(s.start) || s.end - s.start !== len) return null;
+    const text = s.text.slice(0, s.start) + by + s.text.slice(s.end);
+    const at = s.start + by.length;
+    return { text, start: at, end: at };
+  }
+
+  /// Replace every match (start offsets, each `len` long) with `by`.
+  function replaceAll(s, matches, len, by) {
+    if (!matches.length) return null;
+    let text = "";
+    let from = 0;
+    let caret = s.start;
+    for (const m of matches) {
+      text += s.text.slice(from, m) + by;
+      from = m + len;
+      if (m < s.start) caret += by.length - Math.min(len, s.start - m);
+    }
+    text += s.text.slice(from);
+    const at = Math.max(0, Math.min(caret, text.length));
+    return { text, start: at, end: at };
+  }
+
   /// `12` or `12:5` (one-based line and column) → the text offset, clamped
   /// to the text; null when it is not a position.
   function gotoOffset(text, input) {
@@ -253,7 +485,19 @@
     return offset + col;
   }
 
-  /// Why a preview cannot be edited here, or null when it can.
+  /// Where the caret goes for a place asked of a file: `{ offset, len }`, or
+  /// a one-based `line` with a zero-based `col` and a `len`. `{ start, end }`
+  /// clamped to the text, or null when no place is named.
+  function caretFor(text, place) {
+    if (!place) return null;
+    let start = null;
+    if (place.offset != null) start = Math.max(0, Math.min(Number(place.offset) || 0, text.length));
+    else if (place.line) start = gotoOffset(text, `${place.line}:${(Number(place.col) || 0) + 1}`);
+    if (start === null) return null;
+    return { start, end: Math.min(text.length, start + Math.max(0, Number(place.len) || 0)) };
+  }
+
+  /// Why a file cannot be edited here, or null when it can.
   function editBlocker(preview) {
     if (!preview) return "nothing loaded";
     if (preview.kind !== "text" && preview.kind !== "markdown") return "only text files can be edited here";
@@ -270,6 +514,22 @@
       return { kind: "changed", message: raw.slice(CHANGED_ON_DISK.length).trim() };
     }
     return { kind: "failed", message: raw };
+  }
+
+  /// The editor's footer: where the caret is, what is selected, and how the
+  /// file is written.
+  function editorFooter({ text, start, end, indent, eol, language }) {
+    const { line, col } = caretPosition(text, end);
+    const out = [`Ln ${line + 1}, Col ${col + 1}`];
+    if (end !== start) {
+      const sel = text.slice(Math.min(start, end), Math.max(start, end));
+      const rows = sel.split("\n").length;
+      out.push(rows > 1 ? `${rows} lines selected` : `${sel.length} selected`);
+    }
+    out.push(indent === "\t" ? "Tabs" : `Spaces: ${indent.length}`);
+    out.push(eol === "\r\n" ? "CRLF" : "LF");
+    if (language) out.push(language);
+    return out;
   }
 
   /// The toolbar's state line.
@@ -291,16 +551,29 @@
     outdentLines,
     tabKey,
     enterKey,
+    typeChar,
+    backspaceKey,
+    commentMarks,
+    toggleComment,
+    duplicateLines,
+    moveLines,
+    deleteLines,
+    wordAt,
+    matchingBracket,
     lineCount,
     createHistory,
     MAX_MATCHES,
     findMatches,
     nextMatch,
     matchLabel,
+    replaceMatch,
+    replaceAll,
     gotoOffset,
+    caretFor,
     editBlocker,
     saveFailure,
     editStatus,
+    editorFooter,
   };
 
   if (typeof module !== "undefined" && module.exports) module.exports = api;

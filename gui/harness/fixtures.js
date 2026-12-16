@@ -455,5 +455,72 @@
     };
   })();
 
-  root.HarnessFixtures = { NOW, sessions, workflows, keepers, docs, harness, screens, answers, conversations, subagentCards, agents, usage };
+  // The Files panel and the editor: one small checkout, and what a search
+  // of it answers (`SearchOutcome`, application::explorer).
+  const files = (() => {
+    const root = "/Users/dev/code/clash";
+    const node = (rel, isDir = false, size = 0) => ({ name: rel.split("/").pop(), rel, isDir, isSymlink: false, ignored: false, size });
+    const server = [
+      "use std::net::SocketAddr;",
+      "",
+      "use crate::config::Config;",
+      "use crate::router::Router;",
+      "",
+      "/// Accepts connections and hands each request to the router.",
+      "pub struct Server {",
+      "    addr: SocketAddr,",
+      "    router: Router,",
+      "}",
+      "",
+      "impl Server {",
+      "    pub fn new(config: &Config) -> Self {",
+      "        Self {",
+      "            addr: config.listen_addr(),",
+      "            router: Router::default(),",
+      "        }",
+      "    }",
+      "",
+      "    /// Serve until the listener closes.",
+      "    pub async fn listen(&self) -> std::io::Result<()> {",
+      "        let listener = tokio::net::TcpListener::bind(self.addr).await?;",
+      "        loop {",
+      "            let (stream, peer) = listener.accept().await?;",
+      "            self.router.handle(stream, peer);",
+      "        }",
+      "    }",
+      "}",
+      "",
+    ].join("\n");
+    // `indent` is what the excerpt dropped from the file's line.
+    const hit = (rel, line, indent, text, word, definition = false) => {
+      const start = text.indexOf(word);
+      return { rel, line, col: indent + start, len: word.length, text, start, end: start + word.length, definition };
+    };
+    return {
+      root,
+      tree: {
+        "": [node("src", true), node("Cargo.toml", false, 412), node("README.md", false, 2048)],
+        src: [node("src/config.rs", false, 1820), node("src/main.rs", false, 640), node("src/router.rs", false, 3110), node("src/server.rs", false, server.length)],
+      },
+      status: { branch: "main", ahead: 0, behind: 0, entries: [{ rel: "src/server.rs", mark: "modified", staged: false }] },
+      text: { "src/server.rs": server },
+      search: {
+        hits: [
+          hit("src/config.rs", 31, 4, "pub fn listen_addr(&self) -> SocketAddr {", "listen"),
+          hit("src/main.rs", 14, 4, "server.listen().await?;", "listen"),
+          hit("src/server.rs", 15, 12, "addr: config.listen_addr(),", "listen"),
+          hit("src/server.rs", 21, 4, "pub async fn listen(&self) -> std::io::Result<()> {", "listen", true),
+          hit("src/server.rs", 22, 8, "let listener = tokio::net::TcpListener::bind(self.addr).await?;", "listen"),
+          hit("src/server.rs", 24, 12, "let (stream, peer) = listener.accept().await?;", "listen"),
+        ],
+        files: 3,
+        capped: false,
+        stopped: false,
+        partial: false,
+      },
+    };
+  })();
+
+
+  root.HarnessFixtures = { NOW, sessions, workflows, keepers, docs, harness, screens, answers, conversations, subagentCards, agents, usage, files };
 })(typeof window !== "undefined" ? window : globalThis);

@@ -55,6 +55,20 @@ const SCENES = {
   terminal: () => openSession(state.sessions.find((s) => s.is_running && s.source !== "Wild").id),
   // A session read as its conversation, with a picture in a prompt and one a tool read.
   conversation: () => setSessionFace(state.sessions.find((s) => s.is_running && s.source !== "Wild").id, "conv"),
+  // Files searching a checkout, a hit open in the editor.
+  editor: async () => {
+    const F = window.HarnessFixtures.files;
+    filesPanel.pinned = true;
+    toggleFilesPanel(true);
+    setFilesRoot(F.root);
+    setFilesMode("search", "listen");
+    await new Promise((r) => setTimeout(r, 300));
+    filesPanel.selected = hitKey(F.search.hits[3]);
+    openSearchHit(F.search.hits[3], true);
+    renderFilesPanel();
+  },
+  // The keyboard shortcuts sheet.
+  shortcuts: () => toggleShortcuts(),
   // Both sidebars at the narrowest their resizers allow.
   narrow: () => {
     for (const [id, w] of [["sidebar", 180], ["sidebar-right", 220]]) {

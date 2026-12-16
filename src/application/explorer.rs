@@ -2,7 +2,7 @@
 //! what `git status` says about each path, which files a fuzzy query finds,
 //! and how a file should be previewed. The IO wrappers live in
 //! `infrastructure::explorer`; the GUI's Files panel is the only consumer.
-//! Full description: README → *Files*.
+//! Full description: `docs/gui.md` → *Files*.
 
 use std::path::{Component, Path, PathBuf};
 
@@ -384,6 +384,339 @@ pub fn skip_in_walk(name: &str) -> bool {
         )
 }
 
+// ── Search in files ─────────────────────────────────────────────
+
+/// Most hits one search returns; past it the panel says the list is cut.
+pub const MAX_SEARCH_HITS: usize = 2000;
+/// Most hits kept from one file, so a generated file cannot fill the list.
+pub const MAX_HITS_PER_FILE: usize = 200;
+/// Longest line excerpt a hit carries, in characters.
+pub const HIT_TEXT_CHARS: usize = 220;
+
+/// A plain-text query. Case folding is ASCII only, which keeps byte offsets
+/// equal between the text and its folded copy.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Matcher {
+    needle: String,
+    sensitive: bool,
+    word: bool,
+}
+
+impl Matcher {
+    /// `case` `None` is smart case: sensitive only when the query has an
+    /// upper-case letter. `None` for an empty or multi-line query.
+    pub fn new(query: &str, case: Option<bool>, word: bool) -> Option<Self> {
+        if query.trim().is_empty() || query.contains('\n') {
+            return None;
+        }
+        let sensitive = case.unwrap_or_else(|| query.chars().any(char::is_uppercase));
+        let needle = if sensitive {
+            query.to_string()
+        } else {
+            query.to_ascii_lowercase()
+        };
+        Some(Self {
+            needle,
+            sensitive,
+            word,
+        })
+    }
+
+    pub fn len(&self) -> usize {
+        self.needle.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.needle.is_empty()
+    }
+}
+
+fn is_word_byte(b: u8) -> bool {
+    b.is_ascii_alphanumeric() || b == b'_' || b >= 0x80
+}
+
+fn word_bounded(bytes: &[u8], at: usize, len: usize) -> bool {
+    let before = at == 0 || !is_word_byte(bytes[at - 1]);
+    let after = at + len >= bytes.len() || !is_word_byte(bytes[at + len]);
+    before && after
+}
+
+/// A matching line: its 1-based number, the line itself and the byte offset
+/// of the first match in it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LineMatch<'a> {
+    pub line: usize,
+    pub text: &'a str,
+    pub at: usize,
+}
+
+/// The lines of `content` the matcher finds, first match of each line, at
+/// most `max` of them.
+pub fn line_matches<'a>(content: &'a str, m: &Matcher, max: usize) -> Vec<LineMatch<'a>> {
+    let folded;
+    let hay = if m.sensitive {
+        content
+    } else {
+        folded = content.to_ascii_lowercase();
+        &folded
+    };
+    let bytes = content.as_bytes();
+    let mut out = Vec::new();
+    let (mut line, mut line_start, mut scanned, mut last) = (1usize, 0usize, 0usize, 0usize);
+    for (at, _) in hay.match_indices(m.needle.as_str()) {
+        if m.word && !word_bounded(bytes, at, m.needle.len()) {
+            continue;
+        }
+        for (i, b) in bytes[scanned..at].iter().enumerate() {
+            if *b == b'\n' {
+                line += 1;
+                line_start = scanned + i + 1;
+            }
+        }
+        scanned = at;
+        if line == last {
+            continue;
+        }
+        last = line;
+        let end = bytes[at..]
+            .iter()
+            .position(|b| *b == b'\n')
+            .map_or(bytes.len(), |p| at + p);
+        out.push(LineMatch {
+            line,
+            text: content[line_start..end].trim_end_matches('\r'),
+            at: at - line_start,
+        });
+        if out.len() >= max {
+            break;
+        }
+    }
+    out
+}
+
+/// One search result. `col` and `len` are UTF-16 units on the file's line
+/// (what the editor's offsets count); `start`..`end` is the match inside
+/// `text`, the excerpt shown.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SearchHit {
+    pub rel: String,
+    pub line: usize,
+    pub col: usize,
+    pub len: usize,
+    pub text: String,
+    pub start: usize,
+    pub end: usize,
+    /// The line declares the searched name (`is_definition`).
+    pub definition: bool,
+}
+
+fn utf16_len(s: &str) -> usize {
+    s.encode_utf16().count()
+}
+
+/// The excerpt of a matching line: indentation dropped, and a long line cut
+/// to a window around the match with `…` where it was cut. Returns the
+/// excerpt and the match's UTF-16 range in it.
+pub fn clip_line(text: &str, at: usize, len: usize) -> (String, usize, usize) {
+    let lead = (text.len() - text.trim_start().len()).min(at);
+    let (line, at) = (&text[lead..], at - lead);
+    let end = (at + len).min(line.len());
+    if line.chars().count() <= HIT_TEXT_CHARS {
+        return (
+            line.to_string(),
+            utf16_len(&line[..at]),
+            utf16_len(&line[..end]),
+        );
+    }
+    // Keep some context before the match, the rest after it.
+    let before: Vec<(usize, char)> = line[..at].char_indices().rev().take(40).collect();
+    let from = before.last().map_or(at, |(i, _)| *i);
+    let head = if from > 0 { "…" } else { "" };
+    let mut out = String::from(head);
+    let mut cut = false;
+    for (n, c) in line[from..].chars().enumerate() {
+        if n >= HIT_TEXT_CHARS {
+            cut = true;
+            break;
+        }
+        out.push(c);
+    }
+    if cut {
+        out.push('…');
+    }
+    let start = utf16_len(head) + utf16_len(&line[from..at]);
+    let stop = (start + utf16_len(&line[at..end])).min(utf16_len(&out));
+    (out, start, stop)
+}
+
+/// The hit a matching line becomes.
+pub fn search_hit(rel: &str, m: &LineMatch, len: usize, definition: bool) -> SearchHit {
+    let (text, start, end) = clip_line(m.text, m.at, len);
+    let stop = (m.at + len).min(m.text.len());
+    SearchHit {
+        rel: rel.to_string(),
+        line: m.line,
+        col: utf16_len(&m.text[..m.at]),
+        len: utf16_len(&m.text[m.at..stop]),
+        text,
+        start,
+        end,
+        definition,
+    }
+}
+
+// Words that introduce the name they precede.
+const DECLARATION_WORDS: &[&str] = &[
+    "fn",
+    "def",
+    "defp",
+    "defmodule",
+    "defmacro",
+    "class",
+    "func",
+    "function",
+    "function*",
+    "fun",
+    "sub",
+    "proc",
+    "struct",
+    "enum",
+    "union",
+    "trait",
+    "type",
+    "typealias",
+    "interface",
+    "protocol",
+    "record",
+    "object",
+    "namespace",
+    "module",
+    "mod",
+    "const",
+    "static",
+    "let",
+    "var",
+    "val",
+    "mut",
+    "macro_rules!",
+    "#define",
+];
+// Words that may stand before a method's name without making it a call.
+const METHOD_MODIFIERS: &[&str] = &[
+    "async",
+    "static",
+    "get",
+    "set",
+    "public",
+    "private",
+    "protected",
+    "export",
+    "default",
+    "override",
+    "abstract",
+    "final",
+    "virtual",
+    "inline",
+    "extern",
+    "unsafe",
+    "pub",
+    "*",
+];
+// Words that start a statement, never a declaration's return type.
+const STATEMENT_WORDS: &[&str] = &[
+    "return", "if", "else", "while", "for", "switch", "case", "new", "await", "yield", "throw",
+    "typeof", "in", "of", "do", "and", "or", "not", "import", "from", "use", "delete", "defer",
+    "go", "print", "assert",
+];
+
+/// Whether a line declares the name found at byte `at` (length `len`): a
+/// declaration word before it, a method or function signature, or an
+/// assignment at the start of the line. Heuristic by design; no language is
+/// parsed. Rules and their limits: `docs/gui.md` → *Files*, Go to definition.
+pub fn is_definition(line: &str, at: usize, len: usize) -> bool {
+    let mut before = line[..at].trim();
+    let after = line[(at + len).min(line.len())..].trim_start();
+    let trimmed = line.trim();
+    if before.split_whitespace().any(|w| w == "import") {
+        return false;
+    }
+    // Go: `func (r *T) Name(`.
+    if trimmed.starts_with("func (") && before.ends_with(')') {
+        return after.starts_with('(') || after.starts_with('[');
+    }
+    // `def self.name`, `function M.name`, `impl T::name`: drop the qualifier.
+    let qualified = before.ends_with('.') || before.ends_with("::");
+    if qualified {
+        let cut = before
+            .rfind(|c: char| c.is_whitespace())
+            .map_or(0, |i| i + 1);
+        before = before[..cut].trim_end();
+    }
+    let last = before.split_whitespace().next_back().unwrap_or("");
+    if DECLARATION_WORDS.contains(&last) {
+        return true;
+    }
+    if qualified && !before.is_empty() {
+        return false;
+    }
+    // `name = function`, `name = (a) =>`, `name: function`, `name := …`.
+    let assigned = after
+        .strip_prefix('=')
+        .filter(|r| !r.starts_with('=') && !r.starts_with('>'));
+    if let Some(rest) = assigned.map(str::trim_start) {
+        if rest.starts_with("function") || rest.starts_with("async") || rest.contains("=>") {
+            return true;
+        }
+        // A top-level assignment: `NAME = …` at the start of the line.
+        return !qualified && line[..at].is_empty();
+    }
+    if after.starts_with(":=") {
+        return true;
+    }
+    if let Some(rest) = after.strip_prefix(':') {
+        let rest = rest.trim_start();
+        return rest.starts_with("function") || rest.starts_with("async") || rest.contains("=>");
+    }
+    // `name(args) {`: a method, a shell function, or a typed function.
+    if after.starts_with('(')
+        && trimmed.ends_with('{')
+        && !after.contains("=>")
+        && !after.contains("function")
+    {
+        let mut words = before.split_whitespace().peekable();
+        if words.peek().is_none() {
+            return !qualified;
+        }
+        if words.clone().all(|w| METHOD_MODIFIERS.contains(&w)) {
+            return true;
+        }
+        return words.all(|w| {
+            !STATEMENT_WORDS.contains(&w)
+                && w.chars()
+                    .all(|c| c.is_alphanumeric() || "_*&<>[]:".contains(c))
+        });
+    }
+    false
+}
+
+/// Definitions first for a jump: the file the name was clicked in, then
+/// files of the same kind, then the rest; path order inside each.
+pub fn rank_definitions(hits: &mut [SearchHit], from: Option<&str>) {
+    let ext = |p: &str| p.rsplit_once('.').map(|(_, e)| e.to_ascii_lowercase());
+    let from_ext = from.and_then(ext);
+    hits.sort_by_key(|h| {
+        let tier = if from == Some(h.rel.as_str()) {
+            0
+        } else if from_ext.is_some() && ext(&h.rel) == from_ext {
+            1
+        } else {
+            2
+        };
+        (tier, h.rel.clone(), h.line)
+    });
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -571,5 +904,131 @@ mod tests {
     fn git_store_is_always_hidden() {
         assert!(always_hidden(".git"));
         assert!(!always_hidden(".github"));
+    }
+
+    #[test]
+    fn a_query_matches_lines_with_smart_case_and_whole_words() {
+        let text = "let Foo = 1;\nfoo(foo);\n  food();\r\nFOO\n";
+        let any = Matcher::new("foo", None, false).unwrap();
+        let lines: Vec<_> = line_matches(text, &any, 10)
+            .iter()
+            .map(|m| (m.line, m.at))
+            .collect();
+        // One hit a line, at its first match; a CR is not part of the line.
+        assert_eq!(lines, [(1, 4), (2, 0), (3, 2), (4, 0)]);
+        assert_eq!(line_matches(text, &any, 10)[2].text, "  food();");
+        // An upper-case letter makes the query case-sensitive.
+        let exact = Matcher::new("Foo", None, false).unwrap();
+        assert_eq!(line_matches(text, &exact, 10).len(), 1);
+        let word = Matcher::new("foo", Some(false), true).unwrap();
+        let words: Vec<_> = line_matches(text, &word, 10)
+            .iter()
+            .map(|m| m.line)
+            .collect();
+        assert_eq!(words, [1, 2, 4]);
+        assert_eq!(line_matches(text, &any, 2).len(), 2);
+        assert!(Matcher::new("  ", None, false).is_none());
+        assert!(Matcher::new("a\nb", None, false).is_none());
+    }
+
+    #[test]
+    fn a_hit_counts_columns_the_way_the_editor_does() {
+        let m = Matcher::new("x", None, false).unwrap();
+        let text = "    é😀 x = 1";
+        let found = line_matches(text, &m, 1);
+        let hit = search_hit("a.rs", &found[0], m.len(), false);
+        // é is one UTF-16 unit, the emoji two.
+        assert_eq!((hit.line, hit.col, hit.len), (1, 8, 1));
+        assert_eq!(hit.text, "é😀 x = 1");
+        assert_eq!((hit.start, hit.end), (4, 5));
+    }
+
+    #[test]
+    fn a_long_line_is_cut_around_its_match() {
+        let line = format!("{}needle{}", "a".repeat(300), "b".repeat(300));
+        let (text, start, end) = clip_line(&line, 300, 6);
+        assert!(text.starts_with('…') && text.ends_with('…'));
+        assert_eq!(text.chars().count(), HIT_TEXT_CHARS + 2);
+        let units: Vec<u16> = text.encode_utf16().collect();
+        assert_eq!(String::from_utf16(&units[start..end]).unwrap(), "needle");
+    }
+
+    #[test]
+    fn declarations_are_told_from_uses() {
+        let def = |line: &str, name: &str| {
+            let at = line.find(name).unwrap();
+            is_definition(line, at, name.len())
+        };
+        for line in [
+            "pub fn run(cfg: &Config) -> Result<()> {",
+            "    async fn run(&self) {",
+            "def run(self):",
+            "  def self.run",
+            "class run(Base):",
+            "func run(ctx context.Context) error {",
+            "func (s *Server) run(ctx context.Context) error {",
+            "function run(a, b) {",
+            "export async function run() {",
+            "const run = async () => {",
+            "let mut run = 0;",
+            "struct run {",
+            "type run = Map<string, number>;",
+            "  run(a, b) {",
+            "  static async run() {",
+            "run() {",
+            "int run(int argc, char **argv) {",
+            "    public void run() {",
+            "this.run = function () {",
+            "  run: async (x) => {",
+            "run := compute()",
+            "run = 3",
+            "#define run 1",
+            "macro_rules! run {",
+        ] {
+            assert!(def(line, "run"), "{line}");
+        }
+        for line in [
+            "    run(cfg)?;",
+            "let x = run(a);",
+            "if run(a) {",
+            "} else if run(a) {",
+            "return run(a) {",
+            "self.run();",
+            "obj.run(a) {",
+            "obj.run = 5",
+            "  run: string;",
+            "run == other",
+            "  run = 3",
+            "import type run from \"x\";",
+            "use crate::run;",
+            "run(a, () => {",
+            "describe(run, function () {",
+            "// calls run when ready",
+        ] {
+            assert!(!def(line, "run"), "{line}");
+        }
+    }
+
+    #[test]
+    fn definitions_near_the_click_come_first() {
+        let hit = |rel: &str, line| SearchHit {
+            rel: rel.into(),
+            line,
+            col: 0,
+            len: 1,
+            text: String::new(),
+            start: 0,
+            end: 1,
+            definition: true,
+        };
+        let mut hits = vec![
+            hit("z.py", 1),
+            hit("b.rs", 9),
+            hit("a.rs", 4),
+            hit("b.rs", 2),
+        ];
+        rank_definitions(&mut hits, Some("b.rs"));
+        let order: Vec<_> = hits.iter().map(|h| (h.rel.as_str(), h.line)).collect();
+        assert_eq!(order, [("b.rs", 2), ("b.rs", 9), ("a.rs", 4), ("z.py", 1)]);
     }
 }

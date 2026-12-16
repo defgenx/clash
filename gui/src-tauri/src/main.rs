@@ -1789,29 +1789,34 @@ type FileIndex = (
 static FILE_INDEX: std::sync::Mutex<Option<FileIndex>> = std::sync::Mutex::new(None);
 const FILE_INDEX_TTL: std::time::Duration = std::time::Duration::from_secs(5);
 
+/// The files under `root` the finder and the search cover, listed at most
+/// once per `FILE_INDEX_TTL`.
+fn file_index(root: &std::path::Path) -> (std::sync::Arc<Vec<String>>, bool) {
+    let cached = FILE_INDEX.lock().ok().and_then(|g| {
+        g.as_ref()
+            .filter(|(r, at, _, _)| r == root && at.elapsed() < FILE_INDEX_TTL)
+            .map(|(_, _, files, capped)| (files.clone(), *capped))
+    });
+    cached.unwrap_or_else(|| {
+        let (files, capped) = clash::infrastructure::explorer::list_files(root);
+        let files = std::sync::Arc::new(files);
+        if let Ok(mut g) = FILE_INDEX.lock() {
+            *g = Some((
+                root.to_path_buf(),
+                std::time::Instant::now(),
+                files.clone(),
+                capped,
+            ));
+        }
+        (files, capped)
+    })
+}
+
 /// Fuzzy-find files under `root` (the panel's filter box).
 #[tauri::command]
 async fn explorer_find(root: String, query: String, limit: usize) -> Result<FindResult, String> {
     blocking(move || {
-        let root = std::path::PathBuf::from(root);
-        let cached = FILE_INDEX.lock().ok().and_then(|g| {
-            g.as_ref()
-                .filter(|(r, at, _, _)| *r == root && at.elapsed() < FILE_INDEX_TTL)
-                .map(|(_, _, files, capped)| (files.clone(), *capped))
-        });
-        let (files, capped) = cached.unwrap_or_else(|| {
-            let (files, capped) = clash::infrastructure::explorer::list_files(&root);
-            let files = std::sync::Arc::new(files);
-            if let Ok(mut g) = FILE_INDEX.lock() {
-                *g = Some((
-                    root.clone(),
-                    std::time::Instant::now(),
-                    files.clone(),
-                    capped,
-                ));
-            }
-            (files, capped)
-        });
+        let (files, capped) = file_index(std::path::Path::new(&root));
         FindResult {
             matches: clash::application::explorer::rank_files(
                 &query,
@@ -1820,6 +1825,57 @@ async fn explorer_find(root: String, query: String, limit: usize) -> Result<Find
             ),
             capped,
         }
+    })
+    .await
+}
+
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+struct SearchResult {
+    #[serde(flatten)]
+    outcome: clash::infrastructure::explorer::SearchOutcome,
+    /// The folder is past the index cap: only part of it was searched.
+    partial: bool,
+}
+
+// The newest search of each kind; an older one still running stops.
+static SEARCH_GEN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+static DEFINITION_GEN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// Search the text of the files under `root` (the panel's search mode), or
+/// with `definition` look for where `query` is declared.
+#[tauri::command]
+async fn explorer_search(
+    root: String,
+    query: String,
+    case_sensitive: Option<bool>,
+    whole_word: bool,
+    definition: bool,
+    from: Option<String>,
+    limit: usize,
+) -> Result<SearchResult, String> {
+    use std::sync::atomic::Ordering;
+    let counter = if definition {
+        &DEFINITION_GEN
+    } else {
+        &SEARCH_GEN
+    };
+    let mine = counter.fetch_add(1, Ordering::SeqCst) + 1;
+    blocking(move || {
+        let root = std::path::PathBuf::from(root);
+        let (files, partial) = file_index(&root);
+        let req = clash::infrastructure::explorer::SearchRequest {
+            query,
+            case_sensitive,
+            whole_word,
+            definition,
+            from,
+            limit,
+        };
+        let outcome = clash::infrastructure::explorer::search_files(&root, &files, &req, &|| {
+            counter.load(Ordering::SeqCst) != mine
+        });
+        SearchResult { outcome, partial }
     })
     .await
 }
@@ -4325,6 +4381,7 @@ fn main() {
             explorer_list,
             explorer_git_status,
             explorer_find,
+            explorer_search,
             explorer_read,
             explorer_write,
             explorer_reveal,
