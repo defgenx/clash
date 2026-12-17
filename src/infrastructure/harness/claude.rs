@@ -17,6 +17,17 @@ impl Runtime for Claude {
     fn kind(&self) -> AgentKind {
         AgentKind::Claude
     }
+    fn serves_chrome_mcp(&self) -> bool {
+        true
+    }
+    /// Claude Code has Claude in Chrome itself.
+    fn chrome_mcp(
+        &self,
+        _s: &Settings,
+        _claude: &str,
+    ) -> crate::application::claude_in_chrome::ChromeMcp {
+        crate::application::claude_in_chrome::ChromeMcp::Builtin
+    }
     fn settings(&self, cfg: &Config) -> Settings {
         Settings {
             bin: cfg.general.claude_bin.clone(),

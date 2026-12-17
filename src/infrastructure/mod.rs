@@ -4,6 +4,7 @@ pub mod agent;
 pub mod app;
 pub mod browser_agent;
 pub mod browser_signins;
+pub mod claude_in_chrome;
 pub mod clipboard;
 pub mod clock;
 pub mod cloudflared;

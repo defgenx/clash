@@ -141,3 +141,41 @@ listen("browser-agent-activity", (event) => {
   clearTimeout(entry.agentTimer);
   entry.agentTimer = setTimeout(() => paintBrowserAgent(entry), AGENT_ACTIVE_MS + 100);
 });
+
+// ── Claude in Chrome in every agent (docs/gui.md) ──
+// Claude Code has it built in; for the other agent CLIs, *Add* lists
+// Claude Code's own Claude in Chrome MCP server in their MCP servers.
+async function syncClaudeInChromeUi() {
+  const box = $("set-claude-in-chrome");
+  if (!box) return;
+  let states;
+  try {
+    states = await invoke("claude_in_chrome_agents");
+  } catch (e) {
+    box.textContent = `${e}`;
+    return;
+  }
+  box.replaceChildren();
+  for (const row of claudeInChromeRows(states, agentLabel)) {
+    const line = document.createElement("div");
+    line.className = "cic-row" + (row.ok ? " ok" : "");
+    const name = Object.assign(document.createElement("span"), { className: "cic-agent", textContent: row.label });
+    const text = Object.assign(document.createElement("span"), { className: "setting-hint", textContent: row.text });
+    line.append(name, text);
+    if (row.canAdd) {
+      const add = Object.assign(document.createElement("button"), { className: "act-btn small", type: "button", textContent: "Add" });
+      add.onclick = () =>
+        busyButton(add, async () => {
+          try {
+            await invoke("claude_in_chrome_add", { agent: row.agent });
+            flashToast(`Claude in Chrome added to ${row.label}: start a new session to use it`);
+          } catch (e) {
+            uiAlert(`Claude in Chrome not added to ${row.label}: ${e}`);
+          }
+          syncClaudeInChromeUi();
+        });
+      line.appendChild(add);
+    }
+    box.appendChild(line);
+  }
+}

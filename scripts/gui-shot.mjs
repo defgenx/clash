@@ -90,7 +90,7 @@ const SCENES = {
     uiChoice(agentAsk(s.id, state.sessions));
   },
   // Settings → General, where `browser.agents` is set.
-  "settings-general": () => openSettings("browser.agents"),
+  "settings-general": () => openSettings("browser.chrome_profile"),
   // Both sidebars at the narrowest their resizers allow.
   narrow: () => {
     for (const [id, w] of [["sidebar", 180], ["sidebar-right", 220]]) {

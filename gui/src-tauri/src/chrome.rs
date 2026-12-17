@@ -629,3 +629,31 @@ pub(crate) fn browser_chrome_setup() -> Result<String, String> {
     spawned.map_err(|e| format!("could not open {name} ({e})"))?;
     Ok(name.to_string())
 }
+
+/// Each installed agent CLI and how it stands with Claude in Chrome
+/// (Settings → General). Blocking: Hermes answers through its own CLI.
+#[tauri::command]
+pub(crate) async fn claude_in_chrome_agents(
+    app: tauri::AppHandle,
+) -> Result<Vec<clash::infrastructure::claude_in_chrome::AgentChrome>, String> {
+    let cfg = app.state::<crate::GuiState>().config.get();
+    tauri::async_runtime::spawn_blocking(move || {
+        clash::infrastructure::claude_in_chrome::states(&cfg)
+    })
+    .await
+    .map_err(|e| e.to_string())
+}
+
+/// Lists the Claude in Chrome server in `agent`'s MCP servers.
+#[tauri::command]
+pub(crate) async fn claude_in_chrome_add(
+    app: tauri::AppHandle,
+    agent: String,
+) -> Result<(), String> {
+    let cfg = app.state::<crate::GuiState>().config.get();
+    tauri::async_runtime::spawn_blocking(move || {
+        clash::infrastructure::claude_in_chrome::add(&cfg, &agent)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}

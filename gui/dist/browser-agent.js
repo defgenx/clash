@@ -65,7 +65,25 @@
     return `${who} is using this tab`;
   }
 
-  const api = { AGENT_ACTIVE_MS, agentTabList, agentTabWorkspace, agentCaller, agentAsk, agentActivityLine };
+  /// Settings' Claude in Chrome lines: one per installed agent CLI, what it
+  /// has and whether it can be added. `labelOf` names an agent id.
+  function claudeInChromeRows(states, labelOf) {
+    return (states || []).map((s) => {
+      const label = labelOf(s.agent) || s.agent;
+      switch (s.state) {
+        case "builtin":
+          return { agent: s.agent, label, text: "Built in", canAdd: false, ok: true };
+        case "added":
+          return { agent: s.agent, label, text: "Added — its new sessions have the Claude in Chrome tools", canAdd: false, ok: true };
+        case "missing":
+          return { agent: s.agent, label, text: "Not added yet", canAdd: true, ok: false };
+        default:
+          return { agent: s.agent, label, text: s.reason || "Not available", canAdd: false, ok: false };
+      }
+    });
+  }
+
+  const api = { AGENT_ACTIVE_MS, agentTabList, agentTabWorkspace, agentCaller, agentAsk, agentActivityLine, claudeInChromeRows };
 
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   else Object.assign(window, api);

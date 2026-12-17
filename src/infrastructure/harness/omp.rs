@@ -6,6 +6,7 @@ pub mod store;
 use std::path::{Path, PathBuf};
 
 use super::{Reporting, Runtime, SessionStore, Settings};
+use crate::application::claude_in_chrome::{self, ChromeMcp};
 use crate::application::harness::ModelOption;
 use crate::application::usage::SessionUsage;
 use crate::domain::entities::AgentKind;
@@ -40,6 +41,31 @@ impl Runtime for Omp {
         Some(crate::infrastructure::hooks::omp_extension_path())
     }
     /// An enabled API-key credential in its `agent.db`.
+    /// OMP reads MCP servers from `<home>/agent/mcp.json` (its user level);
+    /// clash adds one entry there and keeps everything else in the file.
+    fn chrome_mcp(&self, s: &Settings, _claude: &str) -> ChromeMcp {
+        let agent = s.home.join("agent");
+        if !agent.is_dir() {
+            return ChromeMcp::Unavailable {
+                reason: "OMP is not set up on this machine".into(),
+            };
+        }
+        match std::fs::read_to_string(agent.join("mcp.json")) {
+            Ok(text) if claude_in_chrome::listed_in_mcp_json(&text) => ChromeMcp::Added,
+            _ => ChromeMcp::Missing,
+        }
+    }
+    fn add_chrome_mcp(&self, s: &Settings, claude: &str) -> Result<(), String> {
+        let agent = s.home.join("agent");
+        if !agent.is_dir() {
+            return Err("OMP is not set up on this machine".into());
+        }
+        let file = agent.join("mcp.json");
+        let current = std::fs::read_to_string(&file).ok();
+        let text = claude_in_chrome::with_server(current.as_deref(), claude)?;
+        crate::infrastructure::fs::atomic::write_atomic(&file, text.as_bytes())
+            .map_err(|e| format!("could not write {} ({e})", file.display()))
+    }
     fn provider_key(&self, home: &Path, provider: &str) -> Option<String> {
         crate::infrastructure::provider_keys::omp_key(home, provider)
     }

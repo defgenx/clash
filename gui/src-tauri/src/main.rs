@@ -4457,6 +4457,8 @@ fn main() {
             browser_agent::browser_agents_mode,
             browser_agent::browser_agent_reply,
             chrome::browser_chrome_setup,
+            chrome::claude_in_chrome_agents,
+            chrome::claude_in_chrome_add,
             design_mode::browser_pick_start,
             design_mode::browser_pick_poll,
             design_mode::browser_pick_cancel,

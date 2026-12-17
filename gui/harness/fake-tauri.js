@@ -119,6 +119,12 @@
     browser_signins_info: () => ({ supported: true, browser: "Chrome", lastImport: 0 }),
     browser_agents_mode: () => null,
     browser_chrome_setup: () => "Google Chrome",
+    claude_in_chrome_agents: () => [
+      { agent: "claude", state: "builtin" },
+      { agent: "omp", state: "missing" },
+      { agent: "hermes", state: "added" },
+    ],
+    claude_in_chrome_add: () => null,
     resources_snapshot: () => ({
       totalBytes: 17179869184,
       clashBytes: 268435456,

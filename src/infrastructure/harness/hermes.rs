@@ -5,10 +5,14 @@ pub mod store;
 use std::path::{Path, PathBuf};
 
 use super::{Reporting, Runtime, SessionStore, Settings};
+use std::time::Duration;
+
+use crate::application::claude_in_chrome::{self, ChromeMcp};
 use crate::application::harness::ModelOption;
 use crate::application::usage::SessionUsage;
 use crate::domain::entities::AgentKind;
 use crate::infrastructure::config::Config;
+use crate::infrastructure::connections::run_bounded;
 use crate::infrastructure::hermes;
 
 pub struct Hermes;
@@ -33,6 +37,50 @@ impl Runtime for Hermes {
     /// Its `clash` category, which is also where Hermes's own setup imports
     /// clash's skills from `~/.claude/skills`: Hermes treats two skills of
     /// one name as ambiguous, so clash manages that folder.
+    /// Hermes keeps MCP servers in its config, which clash never edits: its
+    /// own `hermes mcp list` / `hermes mcp add` read and write it.
+    fn chrome_mcp(&self, s: &Settings, _claude: &str) -> ChromeMcp {
+        if !s.home.is_dir() {
+            return ChromeMcp::Unavailable {
+                reason: "Hermes is not set up on this machine".into(),
+            };
+        }
+        let mut cmd = std::process::Command::new(&s.bin);
+        cmd.args(["mcp", "list"]);
+        match run_bounded(cmd, Duration::from_secs(20)) {
+            Ok(ran) if claude_in_chrome::listed_by_hermes(&ran.stdout) => ChromeMcp::Added,
+            Ok(ran) if ran.success => ChromeMcp::Missing,
+            Ok(ran) => ChromeMcp::Unavailable {
+                reason: format!("`hermes mcp list` failed: {}", ran.stderr.trim()),
+            },
+            Err(e) => ChromeMcp::Unavailable { reason: e },
+        }
+    }
+    fn add_chrome_mcp(&self, s: &Settings, claude: &str) -> Result<(), String> {
+        // `hermes mcp add` asks whether to enable the server's tools: yes.
+        let mut cmd = std::process::Command::new("sh");
+        cmd.args([
+            "-c",
+            r#"printf 'Y\n' | "$0" mcp add "$1" --command "$2" --args "$3""#,
+            &s.bin,
+            claude_in_chrome::SERVER,
+            claude,
+            claude_in_chrome::FLAG,
+        ]);
+        let ran = run_bounded(cmd, Duration::from_secs(90))?;
+        if ran.success && !ran.stdout.contains("Cancelled") {
+            Ok(())
+        } else {
+            Err(format!(
+                "`hermes mcp add` did not add it: {}",
+                if ran.stderr.trim().is_empty() {
+                    ran.stdout.trim()
+                } else {
+                    ran.stderr.trim()
+                }
+            ))
+        }
+    }
     fn skills_folder(&self, home: &Path) -> Option<PathBuf> {
         home.is_dir().then(|| hermes::skills_dir(home))
     }

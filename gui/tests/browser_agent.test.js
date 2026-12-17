@@ -4,7 +4,7 @@ const test = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
-const { agentTabList, agentTabWorkspace, agentCaller, agentAsk, agentActivityLine, AGENT_ACTIVE_MS } = require("../dist/browser-agent.js");
+const { agentTabList, agentTabWorkspace, agentCaller, agentAsk, agentActivityLine, claudeInChromeRows, AGENT_ACTIVE_MS } = require("../dist/browser-agent.js");
 
 const DIST = path.join(__dirname, "..", "dist");
 
@@ -75,4 +75,26 @@ test("the wiring answers every request the backend sends", () => {
   for (const k of kinds) assert.match(wiring, new RegExp(`case "${k}"`), `no answer for ${k}`);
   // The tabs it makes for agents are out of sight until the human looks.
   assert.match(wiring, /hidden: true/);
+});
+
+test("each agent CLI says how it stands with Claude in Chrome", () => {
+  const label = (id) => ({ claude: "Claude Code", omp: "OMP", hermes: "Hermes" })[id];
+  const rows = claudeInChromeRows(
+    [
+      { agent: "claude", state: "builtin" },
+      { agent: "omp", state: "missing" },
+      { agent: "hermes", state: "added" },
+      { agent: "x", state: "unavailable", reason: "not set up" },
+    ],
+    label,
+  );
+  assert.deepEqual(rows.map((r) => [r.label, r.canAdd, r.ok]), [
+    ["Claude Code", false, true],
+    ["OMP", true, false],
+    ["Hermes", false, true],
+    ["x", false, false],
+  ]);
+  assert.match(rows[2].text, /new sessions/);
+  assert.equal(rows[3].text, "not set up");
+  assert.deepEqual(claudeInChromeRows(null, label), []);
 });

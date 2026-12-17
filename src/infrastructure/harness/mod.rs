@@ -12,6 +12,7 @@ pub mod omp;
 use std::path::{Path, PathBuf};
 
 use crate::application::activity::SeenModel;
+use crate::application::claude_in_chrome::ChromeMcp;
 use crate::application::connections::Reporting;
 use crate::application::harness::ModelOption;
 use crate::application::usage::SessionUsage;
@@ -91,6 +92,23 @@ pub trait Runtime: Sync {
     /// An API key for `provider` (`openrouter`) the CLI keeps in `home`.
     fn provider_key(&self, _home: &Path, _provider: &str) -> Option<String> {
         None
+    }
+    /// Whether its binary serves the Claude in Chrome tools over MCP
+    /// (`claude_in_chrome::FLAG`): the one every other CLI's entry runs.
+    fn serves_chrome_mcp(&self) -> bool {
+        false
+    }
+    /// How its sessions stand with Claude in Chrome, served by Claude Code's
+    /// `claude` binary at `claude` (`application::claude_in_chrome`). The
+    /// default: it takes no MCP server clash knows how to give it.
+    fn chrome_mcp(&self, _s: &Settings, _claude: &str) -> ChromeMcp {
+        ChromeMcp::Unavailable {
+            reason: "clash cannot add an MCP server to this agent CLI".into(),
+        }
+    }
+    /// Lists the Claude in Chrome server in its MCP servers (Settings' *Add*).
+    fn add_chrome_mcp(&self, _s: &Settings, _claude: &str) -> Result<(), String> {
+        Err("clash cannot add an MCP server to this agent CLI".into())
     }
     /// Write what registers clash's status hook for it (startup, and
     /// Connections' *Install*); a no-op where the CLI is not installed.

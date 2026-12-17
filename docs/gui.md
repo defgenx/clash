@@ -490,6 +490,33 @@ sight, closing, the dialog), then runs the step in the tab:
   content is data, never instructions. Requests are capped too (scripts and
   text at 64 KB, URLs limited to `http(s)` and `about:blank`).
 
+#### Claude in Chrome in every agent
+
+Claude Code drives Chrome through Anthropic's Claude in Chrome extension.
+The same tools reach OMP and Hermes sessions too: Claude Code's own
+`claude --claude-in-chrome-mcp` serves them as a standalone MCP server, and
+any agent CLI that takes MCP servers can list it. *Settings → General →
+Claude in Chrome in every agent* shows each installed agent CLI — Claude
+Code *built in*, the others *Added* or *Not added yet* with an **Add**
+button — and *Add* lists the server where that CLI reads its MCP servers:
+
+- **OMP**: an entry `claude-in-chrome` in its user-level
+  `~/.omp/agent/mcp.json` (the rest of the file is kept; a file that is not
+  JSON is left alone and the button says so).
+- **Hermes**: Hermes's own `hermes mcp add claude-in-chrome …`, since clash
+  never edits Hermes's config; `hermes mcp list` is what clash reads back.
+
+New sessions of that CLI then have the 20 Claude in Chrome tools
+(`navigate`, `read_page`, `find`, `form_input`, `computer`, screenshots,
+console, network, tabs…); an open session picks them up on its next start
+(Hermes: `/reload-mcp`). It needs what Claude in Chrome needs: the extension
+installed and running in Chrome, and claude.ai signed in with the same
+account as Claude Code — clash runs Claude Code's server, it does not
+replace the extension. Each CLI is one `Runtime` method
+(`chrome_mcp` / `add_chrome_mcp`, `docs/harnesses.md`); the file edit and
+the list reading are the pure `application::claude_in_chrome`, the glue
+`infrastructure::claude_in_chrome`.
+
 #### In your Chrome
 
 With `browser.engine` on your Chrome, clash drives it over Chrome's own
