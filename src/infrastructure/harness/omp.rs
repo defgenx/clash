@@ -41,10 +41,11 @@ impl Runtime for Omp {
         Some(crate::infrastructure::hooks::omp_extension_path())
     }
     /// An enabled API-key credential in its `agent.db`.
-    /// OMP reads MCP servers from `<home>/agent/mcp.json` (its user level);
-    /// clash adds one entry there and keeps everything else in the file.
+    /// OMP reads MCP servers from `mcp.json` in its agent folder — its
+    /// home here (`~/.omp/agent`), its user level; clash adds one entry there
+    /// and keeps everything else in the file.
     fn chrome_mcp(&self, s: &Settings, _claude: &str) -> ChromeMcp {
-        let agent = s.home.join("agent");
+        let agent = &s.home;
         if !agent.is_dir() {
             return ChromeMcp::Unavailable {
                 reason: "OMP is not set up on this machine".into(),
@@ -56,7 +57,7 @@ impl Runtime for Omp {
         }
     }
     fn add_chrome_mcp(&self, s: &Settings, claude: &str) -> Result<(), String> {
-        let agent = s.home.join("agent");
+        let agent = &s.home;
         if !agent.is_dir() {
             return Err("OMP is not set up on this machine".into());
         }
