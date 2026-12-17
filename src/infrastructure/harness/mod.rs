@@ -12,7 +12,7 @@ pub mod omp;
 use std::path::{Path, PathBuf};
 
 use crate::application::activity::SeenModel;
-use crate::application::claude_in_chrome::ChromeMcp;
+use crate::application::agent_browser::{McpServer, McpState};
 use crate::application::connections::Reporting;
 use crate::application::harness::ModelOption;
 use crate::application::usage::SessionUsage;
@@ -94,21 +94,26 @@ pub trait Runtime: Sync {
         None
     }
     /// Whether its binary serves the Claude in Chrome tools over MCP
-    /// (`claude_in_chrome::FLAG`): the one every other CLI's entry runs.
+    /// (`agent_browser::CLAUDE_IN_CHROME_FLAG`): the one every other CLI's
+    /// entry runs.
     fn serves_chrome_mcp(&self) -> bool {
         false
     }
-    /// How its sessions stand with Claude in Chrome, served by Claude Code's
-    /// `claude` binary at `claude` (`application::claude_in_chrome`). The
-    /// default: it takes no MCP server clash knows how to give it.
-    fn chrome_mcp(&self, _s: &Settings, _claude: &str) -> ChromeMcp {
-        ChromeMcp::Unavailable {
-            reason: "clash cannot add an MCP server to this agent CLI".into(),
+    /// How the MCP server `name` stands in its config
+    /// (`docs/gui.md` → *Browser tools in every agent*). The default: it
+    /// takes no MCP server clash knows how to give it.
+    fn mcp_state(&self, _s: &Settings, _name: &str) -> McpState {
+        McpState::Unavailable {
+            reason: "clash cannot list an MCP server in this agent CLI".into(),
         }
     }
-    /// Lists the Claude in Chrome server in its MCP servers (Settings' *Add*).
-    fn add_chrome_mcp(&self, _s: &Settings, _claude: &str) -> Result<(), String> {
-        Err("clash cannot add an MCP server to this agent CLI".into())
+    /// Lists `server` in its MCP servers.
+    fn add_mcp(&self, _s: &Settings, _server: &McpServer) -> Result<(), String> {
+        Err("clash cannot list an MCP server in this agent CLI".into())
+    }
+    /// Takes the server `name` out of its MCP servers.
+    fn remove_mcp(&self, _s: &Settings, _name: &str) -> Result<(), String> {
+        Err("clash cannot change this agent CLI's MCP servers".into())
     }
     /// Write what registers clash's status hook for it (startup, and
     /// Connections' *Install*); a no-op where the CLI is not installed.
@@ -241,6 +246,19 @@ pub trait SessionStore: Send + Sync {
     fn live_model(&self, _id: &str) -> Option<(String, String)> {
         None
     }
+}
+
+/// A CLI's own config command, run: `Ok` when it succeeded, else what it said.
+fn ran_ok(ran: crate::infrastructure::connections::Ran, what: &str) -> Result<(), String> {
+    if ran.success {
+        return Ok(());
+    }
+    let said = if ran.stderr.trim().is_empty() {
+        ran.stdout
+    } else {
+        ran.stderr
+    };
+    Err(format!("`{what}` failed: {}", said.trim()))
 }
 
 #[cfg(test)]

@@ -142,40 +142,43 @@ listen("browser-agent-activity", (event) => {
   entry.agentTimer = setTimeout(() => paintBrowserAgent(entry), AGENT_ACTIVE_MS + 100);
 });
 
-// ── Claude in Chrome in every agent (docs/gui.md) ──
-// Claude Code has it built in; for the other agent CLIs, *Add* lists
-// Claude Code's own Claude in Chrome MCP server in their MCP servers.
-async function syncClaudeInChromeUi() {
-  const box = $("set-claude-in-chrome");
+// ── Browser tools in every agent (docs/gui.md) ──
+// Per agent CLI, which MCP server its sessions get browser tools from:
+// clash's own (`clash browser mcp`) or Claude in Chrome (Claude Code's).
+async function syncAgentBrowserUi() {
+  const box = $("set-agent-browser");
   if (!box) return;
-  let states;
+  let list;
   try {
-    states = await invoke("claude_in_chrome_agents");
+    list = await invoke("agent_browser_list");
   } catch (e) {
     box.textContent = `${e}`;
     return;
   }
   box.replaceChildren();
-  for (const row of claudeInChromeRows(states, agentLabel)) {
-    const line = document.createElement("div");
-    line.className = "cic-row" + (row.ok ? " ok" : "");
+  for (const row of agentBrowserRows(list, agentLabel)) {
+    const line = document.createElement("label");
+    line.className = "cic-row";
     const name = Object.assign(document.createElement("span"), { className: "cic-agent", textContent: row.label });
-    const text = Object.assign(document.createElement("span"), { className: "setting-hint", textContent: row.text });
-    line.append(name, text);
-    if (row.canAdd) {
-      const add = Object.assign(document.createElement("button"), { className: "act-btn small", type: "button", textContent: "Add" });
-      add.onclick = () =>
-        busyButton(add, async () => {
-          try {
-            await invoke("claude_in_chrome_add", { agent: row.agent });
-            flashToast(`Claude in Chrome added to ${row.label}: start a new session to use it`);
-          } catch (e) {
-            uiAlert(`Claude in Chrome not added to ${row.label}: ${e}`);
-          }
-          syncClaudeInChromeUi();
-        });
-      line.appendChild(add);
+    const pick = document.createElement("select");
+    for (const o of row.options) {
+      const opt = new Option(o.label, o.value);
+      opt.disabled = !!o.disabled;
+      if (o.title) opt.title = o.title;
+      pick.add(opt);
     }
+    pick.value = row.value;
+    pick.onchange = async () => {
+      pick.disabled = true;
+      try {
+        await invoke("agent_browser_set", { agent: row.agent, choice: pick.value });
+        flashToast(`${row.label}: ${pick.selectedOptions[0].textContent} — new sessions get it`);
+      } catch (e) {
+        uiAlert(`${row.label}'s browser tools not changed: ${e}`);
+      }
+      syncAgentBrowserUi();
+    };
+    line.append(name, pick);
     box.appendChild(line);
   }
 }

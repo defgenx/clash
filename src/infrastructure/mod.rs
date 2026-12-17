@@ -1,10 +1,11 @@
 /// A keeper's runs from its transcripts (docs/keepers.md → Following a keeper).
 pub mod activity;
 pub mod agent;
+pub mod agent_browser;
 pub mod app;
 pub mod browser_agent;
+pub mod browser_mcp;
 pub mod browser_signins;
-pub mod claude_in_chrome;
 pub mod clipboard;
 pub mod clock;
 pub mod cloudflared;

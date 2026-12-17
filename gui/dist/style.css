@@ -1404,12 +1404,11 @@ body.pane-dragging, body.pane-dragging * { cursor: grabbing !important; user-sel
 }
 .b-chrome input.b-url:focus { border-color: var(--accent); }
 .b-slot { flex: 1; min-height: 0; }
-/* Settings → Claude in Chrome in every agent: one line per agent CLI. */
+/* Settings → Browser tools in every agent: one line per agent CLI. */
 .cic-list { display: flex; flex-direction: column; gap: 6px; margin-top: 8px; }
 .cic-row { display: flex; align-items: center; gap: 10px; }
 .cic-row .cic-agent { min-width: 110px; font-weight: 600; }
-.cic-row.ok .setting-hint::before { content: "✓ "; color: var(--accent); }
-.cic-row .act-btn { margin-left: auto; }
+.cic-row select { margin-left: auto; min-width: 280px; }
 /* An agent is acting on the tab (`clash browser`). */
 .b-agent {
   flex-shrink: 0;

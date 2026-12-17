@@ -48,8 +48,9 @@ the terminal-native fallback, backed by the same core.
 - **Agents in the browser** — any session, on any agent CLI, reads and
   drives your Chrome (or clash's own browser) with `clash browser`, like
   Claude in Chrome with no extension: open a page, click, fill, take a
-  screenshot, read the console, on macOS and Linux. OMP and Hermes sessions
-  can also get the real Claude in Chrome tools, in one click from Settings.
+  screenshot, read the console, on macOS and Linux. Every agent can also have
+  the browser as native tools — clash's own, or Claude in Chrome's — picked
+  per agent in Settings.
 - **Files panel** — a git-aware file explorer with fuzzy find, search in
   files, a small editor with go to definition, a changed-files view, file
   history and blame.

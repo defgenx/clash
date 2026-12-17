@@ -1,11 +1,12 @@
 pub mod actions;
 /// A session's runs from its transcript (docs/keepers.md → Following a keeper).
 pub mod activity;
+pub mod agent_browser;
 pub mod agent_console;
 pub mod autonomy;
 pub mod browser_agent;
 pub mod browser_chrome;
-pub mod claude_in_chrome;
+pub mod browser_mcp;
 pub mod commands;
 /// Everything clash talks to, as one list (Settings → Connections,
 /// `clash connections`). The check parsers serve the GUI's tests too.

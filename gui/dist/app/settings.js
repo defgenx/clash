@@ -338,7 +338,7 @@ function openSettings(target) {
   const hit = settingsTarget(target, settingsPages(), settingsKeyPages());
   showSettingsTab(hit ? hit.page : settingsTab);
   refreshConnections();
-  syncClaudeInChromeUi();
+  syncAgentBrowserUi();
   // The own-server checklist ticks by itself: check when it is looked at.
   refreshSsh().then(() => {
     if (sshView && sshView.host && sshView.domain && Date.now() - sshCheckedAt > 60000) sshCheck();

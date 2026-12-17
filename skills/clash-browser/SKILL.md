@@ -10,6 +10,10 @@ description: Use the clash desktop app's browser from this session — open a pa
 either way signed in to the human's sites. Every command is one shell call
 that prints its answer and exits.
 
+If this session lists tools from a `clash-browser` MCP server (`tabs`,
+`read_page`, `click`…), use those: they are these same commands as tools,
+and a screenshot comes back as the picture itself.
+
 ## Commands
 
 Run them in the shell. `CLASH_BIN` is the clash CLI that started this

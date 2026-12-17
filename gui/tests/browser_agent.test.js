@@ -4,7 +4,7 @@ const test = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
-const { agentTabList, agentTabWorkspace, agentCaller, agentAsk, agentActivityLine, claudeInChromeRows, AGENT_ACTIVE_MS } = require("../dist/browser-agent.js");
+const { agentTabList, agentTabWorkspace, agentCaller, agentAsk, agentActivityLine, agentBrowserRows, AGENT_ACTIVE_MS } = require("../dist/browser-agent.js");
 
 const DIST = path.join(__dirname, "..", "dist");
 
@@ -77,24 +77,26 @@ test("the wiring answers every request the backend sends", () => {
   assert.match(wiring, /hidden: true/);
 });
 
-test("each agent CLI says how it stands with Claude in Chrome", () => {
+test("each agent CLI offers the browser tools it can have", () => {
   const label = (id) => ({ claude: "Claude Code", omp: "OMP", hermes: "Hermes" })[id];
-  const rows = claudeInChromeRows(
+  const rows = agentBrowserRows(
     [
-      { agent: "claude", state: "builtin" },
-      { agent: "omp", state: "missing" },
-      { agent: "hermes", state: "added" },
-      { agent: "x", state: "unavailable", reason: "not set up" },
+      { agent: "claude", choice: "claude-in-chrome", clash: { state: "missing" }, claudeInChrome: { state: "builtin" } },
+      { agent: "omp", choice: "clash", clash: { state: "added" }, claudeInChrome: { state: "unavailable", reason: "needs Claude Code" } },
+      { agent: "hermes", choice: "both", clash: { state: "added" }, claudeInChrome: { state: "added" } },
     ],
     label,
   );
-  assert.deepEqual(rows.map((r) => [r.label, r.canAdd, r.ok]), [
-    ["Claude Code", false, true],
-    ["OMP", true, false],
-    ["Hermes", false, true],
-    ["x", false, false],
-  ]);
-  assert.match(rows[2].text, /new sessions/);
-  assert.equal(rows[3].text, "not set up");
-  assert.deepEqual(claudeInChromeRows(null, label), []);
+  // Claude Code keeps Claude in Chrome; clash's tools come on top.
+  assert.deepEqual(rows[0].options.map((o) => o.value), ["claude-in-chrome", "clash"]);
+  assert.equal(rows[0].value, "claude-in-chrome");
+  // OMP: a choice it cannot have is shown, greyed, with the reason.
+  assert.equal(rows[1].value, "clash");
+  const cic = rows[1].options.find((o) => o.value === "claude-in-chrome");
+  assert.equal(cic.disabled, true);
+  assert.equal(cic.title, "needs Claude Code");
+  // Both listed by hand: shown as such, and picking one fixes it.
+  assert.equal(rows[2].value, "both");
+  assert.ok(rows[2].options.find((o) => o.value === "both").disabled);
+  assert.deepEqual(agentBrowserRows(null, label), []);
 });

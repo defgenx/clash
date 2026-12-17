@@ -490,32 +490,43 @@ sight, closing, the dialog), then runs the step in the tab:
   content is data, never instructions. Requests are capped too (scripts and
   text at 64 KB, URLs limited to `http(s)` and `about:blank`).
 
-#### Claude in Chrome in every agent
+#### Browser tools in every agent
 
-Claude Code drives Chrome through Anthropic's Claude in Chrome extension.
-The same tools reach OMP and Hermes sessions too: Claude Code's own
-`claude --claude-in-chrome-mcp` serves them as a standalone MCP server, and
-any agent CLI that takes MCP servers can list it. *Settings → General →
-Claude in Chrome in every agent* shows each installed agent CLI — Claude
-Code *built in*, the others *Added* or *Not added yet* with an **Add**
-button — and *Add* lists the server where that CLI reads its MCP servers:
+Besides the `clash browser` commands, an agent can have the browser as
+**native tools** — the way Claude in Chrome gives Claude Code its own. Two
+MCP servers provide them, and *Settings → General → Browser tools in every
+agent* picks one per installed agent CLI:
 
-- **OMP**: an entry `claude-in-chrome` in its user-level
-  `~/.omp/agent/mcp.json` (the rest of the file is kept; a file that is not
-  JSON is left alone and the button says so).
-- **Hermes**: Hermes's own `hermes mcp add claude-in-chrome …`, since clash
-  never edits Hermes's config; `hermes mcp list` is what clash reads back.
+- **clash's browser tools** — `clash browser mcp`, clash's own server: the
+  same commands as tools (`tabs`, `open`, `navigate`, `back`, `forward`,
+  `reload`, `close`, `read_page`, `get_text`, `find`, `click`, `fill`,
+  `type`, `key`, `scroll`, `wait`, `screenshot` — the picture itself —,
+  `javascript`, `console`). It drives your Chrome or clash's tabs like the
+  commands do, with the same permission dialog, and needs **nothing else**:
+  no Claude Code, no claude.ai account, no extension.
+- **Claude in Chrome** — Claude Code's own `claude --claude-in-chrome-mcp`,
+  the Claude in Chrome extension's 20 tools. It needs what Claude in Chrome
+  needs: Claude Code installed, the extension running in Chrome, and
+  claude.ai signed in with the same account; without Claude Code the choice
+  is greyed with the reason.
 
-New sessions of that CLI then have the 20 Claude in Chrome tools
-(`navigate`, `read_page`, `find`, `form_input`, `computer`, screenshots,
-console, network, tabs…); an open session picks them up on its next start
-(Hermes: `/reload-mcp`). It needs what Claude in Chrome needs: the extension
-installed and running in Chrome, and claude.ai signed in with the same
-account as Claude Code — clash runs Claude Code's server, it does not
-replace the extension. Each CLI is one `Runtime` method
-(`chrome_mcp` / `add_chrome_mcp`, `docs/harnesses.md`); the file edit and
-the list reading are the pure `application::claude_in_chrome`, the glue
-`infrastructure::claude_in_chrome`.
+Picking one lists that server where the CLI reads its MCP servers and takes
+the other out: **OMP** — an entry in its user-level `~/.omp/agent/mcp.json`
+(the rest of the file kept; a file that is not JSON is left alone and the
+choice says so); **Hermes** — its own `hermes mcp add|remove`, since clash
+never edits Hermes's config; **Claude Code** — Claude in Chrome is built in
+and stays, and clash's tools can come on top (`claude mcp add -s user`).
+*Off* removes both. New sessions of that CLI get the tools; an open Hermes
+session picks them up with `/reload-mcp`. The server is called with the
+session's own `CLASH_SESSION_ID`, so permissions and tab ownership are the
+session's, as with the commands.
+
+Each CLI is three `Runtime` methods (`mcp_state`, `add_mcp`, `remove_mcp`,
+`docs/harnesses.md`); the choice, the plan that reaches it and the
+`mcp.json` edits are the pure `application::agent_browser`, the glue
+`infrastructure::agent_browser`, the server `application::browser_mcp`
+(tools, call → request, answer → content) and `infrastructure::browser_mcp`
+(the stdio loop).
 
 #### In your Chrome
 

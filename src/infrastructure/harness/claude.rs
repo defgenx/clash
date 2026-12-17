@@ -4,11 +4,15 @@ pub mod store;
 
 use std::path::{Path, PathBuf};
 
-use super::{Reporting, Runtime, SessionStore, Settings};
+use std::time::Duration;
+
+use super::{ran_ok, Reporting, Runtime, SessionStore, Settings};
 use crate::application::activity::SeenModel;
+use crate::application::agent_browser::{self, McpServer, McpState};
 use crate::application::usage::SessionUsage;
 use crate::domain::entities::AgentKind;
 use crate::infrastructure::config::Config;
+use crate::infrastructure::connections::run_bounded;
 use crate::infrastructure::fs::backend::encode_project_dir;
 
 pub struct Claude;
@@ -20,13 +24,41 @@ impl Runtime for Claude {
     fn serves_chrome_mcp(&self) -> bool {
         true
     }
-    /// Claude Code has Claude in Chrome itself.
-    fn chrome_mcp(
-        &self,
-        _s: &Settings,
-        _claude: &str,
-    ) -> crate::application::claude_in_chrome::ChromeMcp {
-        crate::application::claude_in_chrome::ChromeMcp::Builtin
+    /// Claude in Chrome is its own; other servers are read from `claude mcp`.
+    fn mcp_state(&self, s: &Settings, name: &str) -> McpState {
+        if name == agent_browser::CLAUDE_IN_CHROME {
+            return McpState::Builtin;
+        }
+        let mut cmd = std::process::Command::new(&s.bin);
+        cmd.args(["mcp", "get", name]);
+        match run_bounded(cmd, Duration::from_secs(20)) {
+            Ok(ran) if ran.success => McpState::Added,
+            Ok(_) => McpState::Missing,
+            Err(e) => McpState::Unavailable { reason: e },
+        }
+    }
+    /// In its user scope, through `claude mcp add`.
+    fn add_mcp(&self, s: &Settings, server: &McpServer) -> Result<(), String> {
+        let mut cmd = std::process::Command::new(&s.bin);
+        cmd.args([
+            "mcp",
+            "add",
+            "-s",
+            "user",
+            server.name,
+            "--",
+            &server.command,
+        ])
+        .args(&server.args);
+        ran_ok(run_bounded(cmd, Duration::from_secs(30))?, "claude mcp add")
+    }
+    fn remove_mcp(&self, s: &Settings, name: &str) -> Result<(), String> {
+        let mut cmd = std::process::Command::new(&s.bin);
+        cmd.args(["mcp", "remove", "-s", "user", name]);
+        ran_ok(
+            run_bounded(cmd, Duration::from_secs(30))?,
+            "claude mcp remove",
+        )
     }
     fn settings(&self, cfg: &Config) -> Settings {
         Settings {

@@ -4,10 +4,10 @@ pub mod store;
 
 use std::path::{Path, PathBuf};
 
-use super::{Reporting, Runtime, SessionStore, Settings};
+use super::{ran_ok, Reporting, Runtime, SessionStore, Settings};
 use std::time::Duration;
 
-use crate::application::claude_in_chrome::{self, ChromeMcp};
+use crate::application::agent_browser::{self, McpServer, McpState};
 use crate::application::harness::ModelOption;
 use crate::application::usage::SessionUsage;
 use crate::domain::entities::AgentKind;
@@ -38,48 +38,49 @@ impl Runtime for Hermes {
     /// clash's skills from `~/.claude/skills`: Hermes treats two skills of
     /// one name as ambiguous, so clash manages that folder.
     /// Hermes keeps MCP servers in its config, which clash never edits: its
-    /// own `hermes mcp list` / `hermes mcp add` read and write it.
-    fn chrome_mcp(&self, s: &Settings, _claude: &str) -> ChromeMcp {
+    /// own `hermes mcp list|add|remove` read and write it.
+    fn mcp_state(&self, s: &Settings, name: &str) -> McpState {
         if !s.home.is_dir() {
-            return ChromeMcp::Unavailable {
+            return McpState::Unavailable {
                 reason: "Hermes is not set up on this machine".into(),
             };
         }
         let mut cmd = std::process::Command::new(&s.bin);
         cmd.args(["mcp", "list"]);
         match run_bounded(cmd, Duration::from_secs(20)) {
-            Ok(ran) if claude_in_chrome::listed_by_hermes(&ran.stdout) => ChromeMcp::Added,
-            Ok(ran) if ran.success => ChromeMcp::Missing,
-            Ok(ran) => ChromeMcp::Unavailable {
+            Ok(ran) if agent_browser::listed_by_hermes(&ran.stdout, name) => McpState::Added,
+            Ok(ran) if ran.success => McpState::Missing,
+            Ok(ran) => McpState::Unavailable {
                 reason: format!("`hermes mcp list` failed: {}", ran.stderr.trim()),
             },
-            Err(e) => ChromeMcp::Unavailable { reason: e },
+            Err(e) => McpState::Unavailable { reason: e },
         }
     }
-    fn add_chrome_mcp(&self, s: &Settings, claude: &str) -> Result<(), String> {
+    fn add_mcp(&self, s: &Settings, server: &McpServer) -> Result<(), String> {
         // `hermes mcp add` asks whether to enable the server's tools: yes.
         let mut cmd = std::process::Command::new("sh");
         cmd.args([
             "-c",
-            r#"printf 'Y\n' | "$0" mcp add "$1" --command "$2" --args "$3""#,
+            r#"bin="$1"; name="$2"; command="$3"; shift 3; printf 'Y\n' | "$bin" mcp add "$name" --command "$command" --args "$@""#,
+            "sh",
             &s.bin,
-            claude_in_chrome::SERVER,
-            claude,
-            claude_in_chrome::FLAG,
-        ]);
+            server.name,
+            &server.command,
+        ])
+        .args(&server.args);
         let ran = run_bounded(cmd, Duration::from_secs(90))?;
-        if ran.success && !ran.stdout.contains("Cancelled") {
-            Ok(())
-        } else {
-            Err(format!(
-                "`hermes mcp add` did not add it: {}",
-                if ran.stderr.trim().is_empty() {
-                    ran.stdout.trim()
-                } else {
-                    ran.stderr.trim()
-                }
-            ))
+        if ran.stdout.contains("Cancelled") {
+            return Err("`hermes mcp add` was cancelled".into());
         }
+        ran_ok(ran, "hermes mcp add")
+    }
+    fn remove_mcp(&self, s: &Settings, name: &str) -> Result<(), String> {
+        let mut cmd = std::process::Command::new(&s.bin);
+        cmd.args(["mcp", "remove", name]);
+        ran_ok(
+            run_bounded(cmd, Duration::from_secs(30))?,
+            "hermes mcp remove",
+        )
     }
     fn skills_folder(&self, home: &Path) -> Option<PathBuf> {
         home.is_dir().then(|| hermes::skills_dir(home))

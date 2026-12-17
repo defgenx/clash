@@ -194,6 +194,9 @@ enum BrowserCmd {
         #[arg(long)]
         clear: bool,
     },
+    /// Serve these commands as MCP tools over stdio, for an agent CLI's
+    /// MCP servers (docs/gui.md → Agents in the browser)
+    Mcp,
     /// Save a picture of what the tab shows and print its path
     Screenshot {
         /// Where to save the PNG (default: clash's browser-shots folder)
@@ -724,6 +727,7 @@ fn run_browser(args: BrowserArgs) -> Result<()> {
     let target = |s: &str| ba::parse_target(s).unwrap_or_else(|e| fail(e));
     let mut shot_out = None;
     let op = match args.action {
+        BrowserCmd::Mcp => return Ok(infrastructure::browser_mcp::serve()?),
         BrowserCmd::Tabs => Op::Tabs,
         BrowserCmd::Open { url } => Op::Open { url },
         BrowserCmd::Goto { url } => Op::Goto { url },

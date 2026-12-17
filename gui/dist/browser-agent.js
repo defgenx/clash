@@ -65,25 +65,38 @@
     return `${who} is using this tab`;
   }
 
-  /// Settings' Claude in Chrome lines: one per installed agent CLI, what it
-  /// has and whether it can be added. `labelOf` names an agent id.
-  function claudeInChromeRows(states, labelOf) {
-    return (states || []).map((s) => {
-      const label = labelOf(s.agent) || s.agent;
-      switch (s.state) {
-        case "builtin":
-          return { agent: s.agent, label, text: "Built in", canAdd: false, ok: true };
-        case "added":
-          return { agent: s.agent, label, text: "Added — its new sessions have the Claude in Chrome tools", canAdd: false, ok: true };
-        case "missing":
-          return { agent: s.agent, label, text: "Not added yet", canAdd: true, ok: false };
-        default:
-          return { agent: s.agent, label, text: s.reason || "Not available", canAdd: false, ok: false };
+  /// Settings' browser-tools lines: one per installed agent CLI, its choice
+  /// and the options it can take. `labelOf` names an agent id; `list` is
+  /// `agent_browser_list`'s answer.
+  function agentBrowserRows(list, labelOf) {
+    return (list || []).map((a) => {
+      const label = labelOf(a.agent) || a.agent;
+      const cic = a.claudeInChrome || {};
+      const clash = a.clash || {};
+      const why = (s) => (s.state === "unavailable" ? s.reason || "Not available here" : "");
+      if (cic.state === "builtin") {
+        // Claude in Chrome is the CLI's own: clash's tools can only come on top.
+        return {
+          agent: a.agent,
+          label,
+          value: a.choice === "both" ? "clash" : "claude-in-chrome",
+          options: [
+            { value: "claude-in-chrome", label: "Claude in Chrome (built in)" },
+            { value: "clash", label: "Claude in Chrome + clash's browser tools", disabled: !!why(clash), title: why(clash) },
+          ],
+        };
       }
+      const options = [
+        { value: "off", label: "Off" },
+        { value: "clash", label: "clash's browser tools", disabled: !!why(clash), title: why(clash) },
+        { value: "claude-in-chrome", label: "Claude in Chrome", disabled: !!why(cic), title: why(cic) },
+      ];
+      if (a.choice === "both") options.push({ value: "both", label: "Both (set by hand)", disabled: true });
+      return { agent: a.agent, label, value: a.choice, options };
     });
   }
 
-  const api = { AGENT_ACTIVE_MS, agentTabList, agentTabWorkspace, agentCaller, agentAsk, agentActivityLine, claudeInChromeRows };
+  const api = { AGENT_ACTIVE_MS, agentTabList, agentTabWorkspace, agentCaller, agentAsk, agentActivityLine, agentBrowserRows };
 
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   else Object.assign(window, api);

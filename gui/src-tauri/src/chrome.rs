@@ -630,29 +630,28 @@ pub(crate) fn browser_chrome_setup() -> Result<String, String> {
     Ok(name.to_string())
 }
 
-/// Each installed agent CLI and how it stands with Claude in Chrome
-/// (Settings → General). Blocking: Hermes answers through its own CLI.
+/// Each installed agent CLI and which browser tools its sessions have
+/// (Settings → General). Blocking: some CLIs answer through their own CLI.
 #[tauri::command]
-pub(crate) async fn claude_in_chrome_agents(
+pub(crate) async fn agent_browser_list(
     app: tauri::AppHandle,
-) -> Result<Vec<clash::infrastructure::claude_in_chrome::AgentChrome>, String> {
+) -> Result<Vec<clash::infrastructure::agent_browser::AgentBrowser>, String> {
     let cfg = app.state::<crate::GuiState>().config.get();
-    tauri::async_runtime::spawn_blocking(move || {
-        clash::infrastructure::claude_in_chrome::states(&cfg)
-    })
-    .await
-    .map_err(|e| e.to_string())
+    tauri::async_runtime::spawn_blocking(move || clash::infrastructure::agent_browser::list(&cfg))
+        .await
+        .map_err(|e| e.to_string())
 }
 
-/// Lists the Claude in Chrome server in `agent`'s MCP servers.
+/// Gives `agent`'s sessions `choice`: `off`, `clash` or `claude-in-chrome`.
 #[tauri::command]
-pub(crate) async fn claude_in_chrome_add(
+pub(crate) async fn agent_browser_set(
     app: tauri::AppHandle,
     agent: String,
+    choice: String,
 ) -> Result<(), String> {
     let cfg = app.state::<crate::GuiState>().config.get();
     tauri::async_runtime::spawn_blocking(move || {
-        clash::infrastructure::claude_in_chrome::add(&cfg, &agent)
+        clash::infrastructure::agent_browser::set(&cfg, &agent, &choice)
     })
     .await
     .map_err(|e| e.to_string())?
