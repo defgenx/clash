@@ -15,7 +15,7 @@ function restartSessionPoll() {
   // Settings come from the backend (config.toml + the schema-validated
   // GUI-local half), so this must land before anything reads state.settings.
   await loadSettings();
-  pushBrowserAgentsMode();
+  pushBrowserAgentSettings();
   listenForConfigReload();
   // Theme and mono font before the first render, so the window never flashes
   // the default palette on the way to the chosen one.

@@ -1,6 +1,7 @@
 // What `clash browser console` reads: the page's console and uncaught
 // errors since it loaded, in a ring the page world keeps (docs/gui.md →
-// Agents in the browser). Installed in every browser tab at document start.
+// Agents in the browser), on every page an agent touches. MAX matches
+// `MAX_CONSOLE` in `application::browser_agent`.
 (() => {
   if (window.__clashConsole) return;
   const MAX = 200;

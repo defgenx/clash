@@ -1,13 +1,13 @@
 ---
 name: clash-browser
-description: Use the clash desktop app's browser from this session — open a page, read it, click, fill forms, press keys, take screenshots, run JavaScript and read the console — with `clash browser`. The tabs are the human's clash browser tabs, signed in to their sites, so this is how to check the web app you are building, reproduce a bug in the page the human has open, or look something up behind a login. Triggers on "look at the page", "check it in the browser", "open localhost", "take a screenshot of the page", "click through the flow", "what does the console say", "test it in clash's browser", or when a change needs checking in a real page.
+description: Use the clash desktop app's browser from this session — open a page, read it, click, fill forms, press keys, take screenshots, run JavaScript and read the console — with `clash browser`. The tabs are the human's own (their Chrome, or clash's browser tabs), signed in to their sites, so this is how to check the web app you are building, reproduce a bug in the page the human has open, or look something up behind a login. Triggers on "look at the page", "check it in the browser", "open localhost", "take a screenshot of the page", "click through the flow", "what does the console say", "test it in clash's browser", or when a change needs checking in a real page.
 ---
 
 # clash-browser — driving clash's browser from a session
 
 `clash browser` lets this session use the human's browser: their Chrome
-(or Brave, Edge…) when clash is set to it, else clash's own browser tabs —
-either way signed in to the human's sites. Every command is one shell call
+(or Brave, Edge…) by default, or clash's own browser tabs when clash is set
+to them — either way signed in to the human's sites. Every command is one shell call
 that prints its answer and exits.
 
 If this session lists tools from a `clash-browser` MCP server (`tabs`,

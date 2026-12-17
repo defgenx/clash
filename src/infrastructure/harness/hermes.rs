@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use super::{ran_ok, Reporting, Runtime, SessionStore, Settings};
 use std::time::Duration;
 
-use crate::application::agent_browser::{self, McpServer, McpState};
+use crate::application::agent_browser::{McpServer, McpState};
 use crate::application::harness::ModelOption;
 use crate::application::usage::SessionUsage;
 use crate::domain::entities::AgentKind;
@@ -34,21 +34,15 @@ impl Runtime for Hermes {
             subagent_setting: "",
         }
     }
-    /// Its `clash` category, which is also where Hermes's own setup imports
-    /// clash's skills from `~/.claude/skills`: Hermes treats two skills of
-    /// one name as ambiguous, so clash manages that folder.
     /// Hermes keeps MCP servers in its config, which clash never edits: its
     /// own `hermes mcp list|add|remove` read and write it.
     fn mcp_state(&self, s: &Settings, name: &str) -> McpState {
-        if !s.home.is_dir() {
-            return McpState::Unavailable {
-                reason: "Hermes is not set up on this machine".into(),
-            };
-        }
         let mut cmd = std::process::Command::new(&s.bin);
         cmd.args(["mcp", "list"]);
         match run_bounded(cmd, Duration::from_secs(20)) {
-            Ok(ran) if agent_browser::listed_by_hermes(&ran.stdout, name) => McpState::Added,
+            Ok(ran) if crate::application::harness::hermes::lists_mcp_server(&ran.stdout, name) => {
+                McpState::Added
+            }
             Ok(ran) if ran.success => McpState::Missing,
             Ok(ran) => McpState::Unavailable {
                 reason: format!("`hermes mcp list` failed: {}", ran.stderr.trim()),
@@ -82,6 +76,9 @@ impl Runtime for Hermes {
             "hermes mcp remove",
         )
     }
+    /// Its `clash` category, which is also where Hermes's own setup imports
+    /// clash's skills from `~/.claude/skills`: Hermes treats two skills of
+    /// one name as ambiguous, so clash manages that folder.
     fn skills_folder(&self, home: &Path) -> Option<PathBuf> {
         home.is_dir().then(|| hermes::skills_dir(home))
     }

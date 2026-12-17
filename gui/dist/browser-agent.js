@@ -51,7 +51,7 @@
         "It could open tabs, read pages and act on them — click, type, run scripts — on sites you are signed in to. " +
         "Tabs it opens stay in the background; a tab it uses says so.",
       choices: [
-        { label: "Allow every session", value: "always", title: "Settings → General → Agents in the browser becomes “Allow”" },
+        { label: "Allow every session", value: "always", title: "Settings → General → Let agents use a browser becomes “Always”" },
         { label: "Allow this session", value: "session", primary: true },
       ],
     };
@@ -71,10 +71,10 @@
   function agentBrowserRows(list, labelOf) {
     return (list || []).map((a) => {
       const label = labelOf(a.agent) || a.agent;
-      const cic = a.claudeInChrome || {};
+      const chromeExt = a.claudeInChrome || {};
       const clash = a.clash || {};
       const why = (s) => (s.state === "unavailable" ? s.reason || "Not available here" : "");
-      if (cic.state === "builtin") {
+      if (chromeExt.state === "builtin") {
         // Claude in Chrome is the CLI's own: clash's tools can only come on top.
         return {
           agent: a.agent,
@@ -82,21 +82,37 @@
           value: a.choice === "both" ? "clash" : "claude-in-chrome",
           options: [
             { value: "claude-in-chrome", label: "Claude in Chrome (built in)" },
-            { value: "clash", label: "Claude in Chrome + clash's browser tools", disabled: !!why(clash), title: why(clash) },
+            { value: "clash", label: "Claude in Chrome + clash's tools", disabled: !!why(clash), title: why(clash) },
           ],
         };
       }
       const options = [
-        { value: "off", label: "Off" },
-        { value: "clash", label: "clash's browser tools", disabled: !!why(clash), title: why(clash) },
-        { value: "claude-in-chrome", label: "Claude in Chrome", disabled: !!why(cic), title: why(cic) },
+        { value: "off", label: "None" },
+        { value: "clash", label: "clash's tools", disabled: !!why(clash), title: why(clash) },
+        { value: "claude-in-chrome", label: "Claude in Chrome", disabled: !!why(chromeExt), title: why(chromeExt) },
       ];
       if (a.choice === "both") options.push({ value: "both", label: "Both (set by hand)", disabled: true });
       return { agent: a.agent, label, value: a.choice, options };
     });
   }
 
-  const api = { AGENT_ACTIVE_MS, agentTabList, agentTabWorkspace, agentCaller, agentAsk, agentActivityLine, agentBrowserRows };
+  /// Settings' one "Browser they use" choice, folded from `browserEngine`
+  /// and `browserChromeProfile`, with what each choice means.
+  const BROWSER_PICK_HINTS = {
+    yours: "Agents see your tabs, sign-ins and extensions.",
+    separate: "clash opens Chrome on a profile of its own: sign in to sites there once.",
+    clash: "Pages open in tabs inside clash, beside your sessions.",
+  };
+  function browserPick(engine, profile) {
+    if (engine === "clash") return "clash";
+    return profile === "separate" ? "separate" : "yours";
+  }
+  function browserPickSettings(pick) {
+    if (pick === "clash") return { browserEngine: "clash" };
+    return { browserEngine: "chrome", browserChromeProfile: pick === "separate" ? "separate" : "yours" };
+  }
+
+  const api = { AGENT_ACTIVE_MS, agentTabList, agentTabWorkspace, agentCaller, agentAsk, agentActivityLine, agentBrowserRows, BROWSER_PICK_HINTS, browserPick, browserPickSettings };
 
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   else Object.assign(window, api);

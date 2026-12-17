@@ -60,6 +60,17 @@ pub struct Reply {
     pub error: String,
 }
 
+impl Reply {
+    /// Its `(text, data)`, or the refusal.
+    pub fn into_result(self) -> Result<(String, serde_json::Value), String> {
+        match (self.ok, self.error.is_empty()) {
+            (true, _) => Ok((self.text, self.data)),
+            (false, true) => Err("the desktop app refused without saying why".into()),
+            (false, false) => Err(self.error),
+        }
+    }
+}
+
 /// Sends one request to the newest running desktop app and waits for its
 /// answer. Asking the human can take a while, so the wait is long.
 pub fn send(req: &Request) -> Result<Reply, String> {

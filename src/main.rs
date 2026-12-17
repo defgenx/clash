@@ -195,7 +195,7 @@ enum BrowserCmd {
         clear: bool,
     },
     /// Serve these commands as MCP tools over stdio, for an agent CLI's
-    /// MCP servers (docs/gui.md → Agents in the browser)
+    /// MCP servers (docs/gui.md → Browser tools in every agent)
     Mcp,
     /// Save a picture of what the tab shows and print its path
     Screenshot {
@@ -800,17 +800,12 @@ fn run_browser(args: BrowserArgs) -> Result<()> {
     if let Err(e) = req.validate() {
         fail(e);
     }
-    let reply = infrastructure::browser_agent::send(&req).unwrap_or_else(|e| fail(e));
-    if !reply.ok {
-        fail(if reply.error.is_empty() {
-            "the desktop app refused without saying why".into()
-        } else {
-            reply.error
-        });
-    }
+    let (text, data) = infrastructure::browser_agent::send(&req)
+        .and_then(|reply| reply.into_result())
+        .unwrap_or_else(|e| fail(e));
     if let Some(out) = shot_out {
         let saved =
-            infrastructure::browser_agent::save_shot(&reply.data, out).unwrap_or_else(|e| fail(e));
+            infrastructure::browser_agent::save_shot(&data, out).unwrap_or_else(|e| fail(e));
         if args.json {
             println!(
                 "{}",
@@ -827,9 +822,9 @@ fn run_browser(args: BrowserArgs) -> Result<()> {
         return Ok(());
     }
     if args.json {
-        println!("{}", serde_json::to_string_pretty(&reply.data)?);
+        println!("{}", serde_json::to_string_pretty(&data)?);
     } else {
-        print!("{}", reply.text);
+        print!("{text}");
     }
     Ok(())
 }

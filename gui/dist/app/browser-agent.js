@@ -4,9 +4,9 @@
 // frontend knows: the tabs, a new tab, a tab not shown yet, closing one,
 // and the human's permission. Model: gui/dist/browser-agent.js.
 
-/// Tell the backend the `browser.agents` setting (at boot and on change).
-function pushBrowserAgentsMode() {
-  invoke("browser_agents_mode", {
+/// Tell the backend the browser settings (at boot and on change).
+function pushBrowserAgentSettings() {
+  invoke("browser_agent_settings", {
     mode: state.settings.browserAgents || "ask",
     engine: state.settings.browserEngine || "auto",
     profile: state.settings.browserChromeProfile || "yours",
@@ -158,8 +158,8 @@ async function syncAgentBrowserUi() {
   box.replaceChildren();
   for (const row of agentBrowserRows(list, agentLabel)) {
     const line = document.createElement("label");
-    line.className = "cic-row";
-    const name = Object.assign(document.createElement("span"), { className: "cic-agent", textContent: row.label });
+    line.className = "agent-tools-row";
+    const name = Object.assign(document.createElement("span"), { className: "agent-tools-name", textContent: row.label });
     const pick = document.createElement("select");
     for (const o of row.options) {
       const opt = new Option(o.label, o.value);

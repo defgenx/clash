@@ -1,10 +1,6 @@
-//! Browser tools for every agent CLI, pure half. An agent gets them as an
-//! MCP server, and Settings picks which, per agent CLI: clash's own
-//! (`clash browser mcp` — no Claude Code, account or extension) or Claude in
-//! Chrome (Claude Code's `claude --claude-in-chrome-mcp`, which needs Claude
-//! Code and the extension). How a CLI lists a server is its `Runtime`'s;
-//! this holds the choice, the plan to reach it, and the `mcp.json` edits.
-//! Contract: `docs/gui.md` → *Browser tools in every agent*.
+//! Browser tools for every agent CLI, pure half: the choice between clash's
+//! MCP server and Claude in Chrome's, the plan to reach it, and the
+//! `mcp.json` edits. `docs/gui.md` → *Browser tools in every agent*.
 
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
@@ -69,7 +65,8 @@ pub enum Choice {
     Off,
     Clash,
     ClaudeInChrome,
-    /// Both listed (only what a human did by hand; Settings picks one).
+    /// Both on: Claude Code's built-in Claude in Chrome with clash's tools
+    /// added, or both listed by hand elsewhere. Read, never asked for.
     Both,
 }
 
@@ -113,7 +110,7 @@ pub fn plan(
         Choice::Off => (false, false),
         Choice::Clash => (true, false),
         Choice::ClaudeInChrome => (false, true),
-        Choice::Both => return Err("pick one: clash's browser tools or Claude in Chrome".into()),
+        Choice::Both => return Err("pick one: clash's tools or Claude in Chrome".into()),
     };
     let mut steps = Vec::new();
     for (want, (state, server)) in [(want_clash, clash), (want_claude, claude)] {
@@ -175,12 +172,6 @@ pub fn without_server(text: &str, name: &str) -> Result<String, String> {
     edit_servers(Some(text), |servers| {
         servers.remove(name);
     })
-}
-
-/// Whether `hermes mcp list` shows the server `name` (its name opens a row).
-pub fn listed_by_hermes(list: &str, name: &str) -> bool {
-    list.lines()
-        .any(|l| l.split_whitespace().next() == Some(name))
 }
 
 #[cfg(test)]
@@ -278,16 +269,5 @@ mod tests {
         assert!(with_server(Some("{ nope"), &cic()).is_err());
         assert!(without_server("[1]", "x").is_err());
         assert!(with_server(Some(r#"{"mcpServers":[]}"#), &cic()).is_err());
-    }
-
-    #[test]
-    fn hermes_list_rows_are_read_by_name() {
-        let list = "  Name  Transport  Tools  Status\n  claude-in-chrome  /usr/bin/claude  all  ✓ enabled\n  clash-browser  clash  all  ✓ enabled\n";
-        assert!(listed_by_hermes(list, CLAUDE_IN_CHROME));
-        assert!(listed_by_hermes(list, "clash-browser"));
-        assert!(!listed_by_hermes(
-            "  linear  https://x  all\n",
-            CLAUDE_IN_CHROME
-        ));
     }
 }

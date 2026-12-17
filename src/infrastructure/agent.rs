@@ -373,18 +373,20 @@ fn keeper_started_flags(
     }
 }
 
-/// Does a resumable Claude transcript exist? `claude --resume <id>` needs a
-/// non-empty `<id>.jsonl` (otherwise it exits 1 into a dead terminal), and
-/// Claude encodes the project dir from the *canonical* cwd (`/tmp` →
-/// `/private/tmp`), so both spellings are checked.
 /// Whether `bin` resolves to a file: a path (`~/` expanded) as is, a bare
 /// name on `PATH`.
 pub fn bin_available(bin: &str) -> bool {
+    resolve_bin(bin).is_some()
+}
+
+/// The file `bin` runs: a path (`~/` expanded) as is, a bare name from `PATH`.
+pub fn resolve_bin(bin: &str) -> Option<std::path::PathBuf> {
     if bin.contains('/') {
-        return crate::infrastructure::home::expand(bin).is_file();
+        return Some(crate::infrastructure::home::expand(bin)).filter(|p| p.is_file());
     }
-    std::env::var_os("PATH")
-        .is_some_and(|path| std::env::split_paths(&path).any(|d| d.join(bin).is_file()))
+    std::env::split_paths(&std::env::var_os("PATH")?)
+        .map(|d| d.join(bin))
+        .find(|p| p.is_file())
 }
 
 /// The working directory recorded in a Claude transcript: the first entry

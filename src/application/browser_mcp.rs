@@ -3,7 +3,7 @@
 //! needed. Each tool call becomes one `clash browser` request
 //! (`application::browser_agent`) answered by the desktop app; this holds
 //! the tool list, the call → request mapping and the answer → MCP content.
-//! Contract: `docs/gui.md` → *Agents in the browser* → *As MCP tools*.
+//! Contract: `docs/gui.md` → *Browser tools in every agent*.
 
 use serde_json::{json, Value};
 
@@ -199,8 +199,6 @@ pub fn content(text: &str, data: &Value) -> Value {
 pub type Call<'a> = dyn FnMut(&Request) -> Result<(String, Value), String> + 'a;
 
 /// One JSON-RPC message in, the answer out (`None` for a notification).
-/// `call` carries a tool call to the desktop app and returns its
-/// `(text, data)` or the refusal.
 pub fn handle(msg: &Value, session: &str, version: &str, call: &mut Call<'_>) -> Option<Value> {
     let id = msg.get("id").cloned()?;
     let method = msg.get("method").and_then(Value::as_str).unwrap_or("");

@@ -11,9 +11,10 @@ use serde::Deserialize;
 use crate::application::browser_agent::TabInfo;
 
 /// `browser.engine`: the browser `clash browser` drives.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Engine {
     /// Your Chrome-family browser when one is installed, else clash's tabs.
+    #[default]
     Auto,
     Chrome,
     Clash,
@@ -41,8 +42,9 @@ impl Engine {
 
 /// `browser.chrome_profile`: your everyday profile (Chrome's remote
 /// debugging turned on by you), or a separate one clash starts.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Profile {
+    #[default]
     Yours,
     Separate,
 }
@@ -245,12 +247,16 @@ pub fn tab_list(
         .collect()
 }
 
+/// Why no browser can be driven at all.
+pub const NONE_INSTALLED: &str =
+    "no Chrome-family browser (Chrome, Brave, Edge, Chromium, Vivaldi) is installed";
+
 /// What to do when your own browser is not reachable.
 pub fn not_reachable(browser: &str) -> String {
     format!(
         "{browser} is not open with remote debugging on. Ask the human to open {browser} and turn it on at \
-         chrome://inspect/#remote-debugging (once), or to switch Settings → General → Agents' profile \
-         to a separate one clash starts."
+         chrome://inspect/#remote-debugging (once), or to switch Settings → General → Browser they use \
+         to “Your Chrome, a profile for agents”."
     )
 }
 

@@ -17,14 +17,8 @@ pub fn serve() -> std::io::Result<()> {
     let version = env!("CARGO_PKG_VERSION");
     let stdin = std::io::stdin();
     let mut out = std::io::stdout().lock();
-    let mut call = |req: &crate::application::browser_agent::Request| {
-        let reply = browser_agent::send(req)?;
-        if reply.ok {
-            Ok((reply.text, reply.data))
-        } else {
-            Err(reply.error)
-        }
-    };
+    let mut call =
+        |req: &crate::application::browser_agent::Request| browser_agent::send(req)?.into_result();
     for line in stdin.lock().lines() {
         let line = line?;
         if line.trim().is_empty() {

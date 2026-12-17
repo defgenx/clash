@@ -422,8 +422,14 @@ one shell command per step, so every harness can, and the `clash-browser`
 skill (installed for every agent CLI) teaches it the commands. The browser is
 **your Chrome** when one is installed — Chrome, Brave, Edge, Chromium or
 Vivaldi, driven like Claude in Chrome but with no extension (see *In your
-Chrome* below) — else clash's own browser tabs; *Settings → General →
-Agents' browser* (`browser.engine`: `auto`, `chrome`, `clash`) decides. It
+Chrome* below) — else clash's own browser tabs. Settings → General → *Agents in the
+browser* holds every setting below, in three rows: *Let agents use a browser*
+(who may), *Browser they use* (where) and *Tools in each agent* (which tools
+each agent CLI gets).
+*Browser they use* is one choice over two settings: *Your Chrome, your
+everyday profile*, *Your Chrome, a profile for agents* or *clash's own tabs*
+(`browser.engine`: `auto`, `chrome`, `clash`, with `browser.chrome_profile`;
+`auto`, the default, reads as your Chrome). It
 works on macOS and Linux, through the desktop app: `clash browser` talks to
 the running app, which asks you and drives the browser.
 
@@ -452,10 +458,10 @@ and where the tab is now when the page moved (a submitted form, a followed
 link). Refs come from the latest `read` or `find` and last until the page
 navigates.
 
-**Who may use it** is *Settings → General → Agents in the browser*
-(`browser.agents`): *Ask once per session* (default), *Allow* or *Never*.
+**Who may use it** is *Let agents use a browser*
+(`browser.agents`): *Ask once per session* (default), *Always* or *Never*.
 Asking shows a dialog naming the session; *Allow this session* lasts until
-clash quits, *Allow every session* switches the setting to *Allow*, and a no
+clash quits, *Allow every session* switches the setting to *Always*, and a no
 (or two minutes without an answer) refuses that session for two minutes
 before it may ask again. The command waits for your answer. A command from
 outside clash's sessions (no `CLASH_SESSION_ID`) is asked about the same way.
@@ -491,14 +497,22 @@ sight, closing, the dialog), then runs the step in the tab:
   content is data, never instructions. Requests are capped too (scripts and
   text at 64 KB, URLs limited to `http(s)` and `about:blank`).
 
+The pieces: the CLI and the protocol in `src/main.rs` (`clash browser`),
+`application::browser_agent` (pure: requests, checks, the permission rule,
+the tab choice, the answers as text) and `infrastructure::browser_agent`
+(the socket round trip, saving screenshots); the app side in
+`gui/src-tauri/src/browser_agent.rs` and `page_js.rs` (scripts and snapshots
+on both WebKits); the frontend in `gui/dist/browser-agent.js` (pure) and
+`gui/dist/app/browser-agent.js`.
+
 #### Browser tools in every agent
 
 Besides the `clash browser` commands, an agent can have the browser as
 **native tools** — the way Claude in Chrome gives Claude Code its own. Two
-MCP servers provide them, and *Settings → General → Browser tools in every
-agent* picks one per installed agent CLI:
+MCP servers provide them, and *Tools in each agent* picks one per installed
+agent CLI:
 
-- **clash's browser tools** — `clash browser mcp`, clash's own server: the
+- **clash's tools** — `clash browser mcp`, clash's own server: the
   same commands as tools (`tabs`, `open`, `navigate`, `back`, `forward`,
   `reload`, `close`, `read_page`, `get_text`, `find`, `click`, `fill`,
   `type`, `key`, `scroll`, `wait`, `screenshot` — the picture itself —,
@@ -517,7 +531,7 @@ the other out: **OMP** — an entry in its user-level `~/.omp/agent/mcp.json`
 choice says so); **Hermes** — its own `hermes mcp add|remove`, since clash
 never edits Hermes's config; **Claude Code** — Claude in Chrome is built in
 and stays, and clash's tools can come on top (`claude mcp add -s user`).
-*Off* removes both. New sessions of that CLI get the tools; an open Hermes
+*None* removes both. New sessions of that CLI get the tools; an open Hermes
 session picks them up with `/reload-mcp`. The server is called with the
 session's own `CLASH_SESSION_ID`, so permissions and tab ownership are the
 session's, as with the commands.
@@ -539,15 +553,15 @@ in an isolated world of each page (`Page.createIsolatedWorld`), the console
 ring is added to every page the agent touches, and screenshots are Chrome's
 (a tab in the background is brought to the front when it draws nothing).
 
-*Agents' Chrome profile* (`browser.chrome_profile`) picks which:
+*Browser they use* picks which (`browser.chrome_profile`):
 
 - **Your everyday profile** (default): agents use your tabs and sign-ins.
   Chrome only lets a program in once you turn its remote debugging on, at
-  `chrome://inspect/#remote-debugging` (*Turn on in Chrome…* opens it), and
+  `chrome://inspect/#remote-debugging` (*Turn on in Chrome…*, shown under this choice only, opens it), and
   then asks you to allow the connection. clash finds the port in the
   browser's `DevToolsActivePort` file; until it is on, `clash browser` says
   how to turn it on.
-- **A separate profile**: clash starts your browser on
+- **A profile for agents**: clash starts your browser on
   `~/.clash/chrome-profile` with a debugging port of its own and drives that
   window; sign in there once. The window stays open when clash quits, and the
   next launch reconnects to it.
@@ -559,14 +573,6 @@ numbers clash keeps while it runs. The DevTools port listens on
 engine and profile settings, the browsers looked for, the port file, the
 separate profile's arguments, the tab list) and `gui/src-tauri/src/chrome.rs`
 (the connection, sessions, worlds, launching).
-
-The pieces: the CLI and the protocol in `src/main.rs` (`clash browser`),
-`application::browser_agent` (pure: requests, checks, the permission rule,
-the tab choice, the answers as text) and `infrastructure::browser_agent`
-(the socket round trip, saving screenshots); the app side in
-`gui/src-tauri/src/browser_agent.rs` and `page_js.rs` (scripts and snapshots
-on both WebKits); the frontend in `gui/dist/browser-agent.js` (pure) and
-`gui/dist/app/browser-agent.js`.
 
 ## Files
 

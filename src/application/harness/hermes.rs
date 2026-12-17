@@ -559,6 +559,12 @@ const BUILTINS: &[(&str, &str)] = &[
     ("yolo", "Toggle skipping dangerous-command approvals"),
 ];
 
+/// Whether `hermes mcp list` shows the server `name` (its name opens a row).
+pub fn lists_mcp_server(list: &str, name: &str) -> bool {
+    list.lines()
+        .any(|l| l.split_whitespace().next() == Some(name))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -613,5 +619,16 @@ mod tests {
             Hermes.fresh_args("abc", ""),
             ["chat", "-c", "clash:abc", "--create-if-missing"]
         );
+    }
+
+    #[test]
+    fn mcp_list_rows_are_read_by_name() {
+        let list = "  Name  Transport  Tools  Status\n  claude-in-chrome  /usr/bin/claude  all  ✓ enabled\n  clash-browser  clash  all  ✓ enabled\n";
+        assert!(lists_mcp_server(list, "claude-in-chrome"));
+        assert!(lists_mcp_server(list, "clash-browser"));
+        assert!(!lists_mcp_server(
+            "  linear  https://x  all\n",
+            "clash-browser"
+        ));
     }
 }

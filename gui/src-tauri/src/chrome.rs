@@ -141,11 +141,26 @@ fn home() -> std::path::PathBuf {
     dirs::home_dir().unwrap_or_default()
 }
 
-/// Whether a Chrome-family browser is on this machine.
-pub(crate) fn installed() -> bool {
+/// The first Chrome-family browser on this machine, with its binary.
+fn first_installed() -> Option<(&'static bc::Browser, &'static str)> {
     bc::browsers(cfg!(target_os = "macos"))
         .iter()
-        .any(|b| b.binaries.iter().any(|p| std::path::Path::new(p).exists()))
+        .find_map(|b| {
+            b.binaries
+                .iter()
+                .find(|p| std::path::Path::new(p).exists())
+                .map(|p| (b, *p))
+        })
+}
+
+/// Whether a Chrome-family browser is on this machine.
+pub(crate) fn installed() -> bool {
+    first_installed().is_some()
+}
+
+/// The DevTools websocket a browser wrote in its port file, if any.
+fn endpoint_at(file: &std::path::Path) -> Option<String> {
+    bc::endpoint(&std::fs::read_to_string(file).ok()?)
 }
 
 /// The connection, opened (and the browser started, for a separate
@@ -169,17 +184,8 @@ async fn conn(app: &tauri::AppHandle, profile: Profile) -> Result<(Arc<Conn>, St
 }
 
 async fn connect_yours() -> Result<(Arc<Conn>, String), String> {
-    let mut first_installed = None;
     for b in bc::browsers(cfg!(target_os = "macos")) {
-        if b.binaries.iter().any(|p| std::path::Path::new(p).exists()) {
-            first_installed.get_or_insert(b.name);
-        }
-        let file = home().join(b.data_dir).join(bc::PORT_FILE);
-        let Some(url) = std::fs::read_to_string(&file)
-            .ok()
-            .as_deref()
-            .and_then(bc::endpoint)
-        else {
+        let Some(url) = endpoint_at(&home().join(b.data_dir).join(bc::PORT_FILE)) else {
             continue;
         };
         match Conn::open(&url).await {
@@ -187,58 +193,43 @@ async fn connect_yours() -> Result<(Arc<Conn>, String), String> {
             Err(e) => tracing::info!(browser = b.name, error = %e, "chrome: not reachable"),
         }
     }
-    Err(match first_installed {
-        Some(name) => bc::not_reachable(name),
-        None => {
-            "no Chrome-family browser (Chrome, Brave, Edge, Chromium, Vivaldi) is installed".into()
-        }
+    Err(match first_installed() {
+        Some((b, _)) => bc::not_reachable(b.name),
+        None => bc::NONE_INSTALLED.into(),
     })
 }
 
 async fn connect_separate() -> Result<(Arc<Conn>, String), String> {
     let profile = bc::separate_profile(&clash::infrastructure::config::Config::clash_data_dir());
     let file = profile.join(bc::PORT_FILE);
-    let b = bc::browsers(cfg!(target_os = "macos"))
-        .iter()
-        .find_map(|b| {
-            b.binaries
-                .iter()
-                .find(|p| std::path::Path::new(p).exists())
-                .map(|p| (b.name, *p))
-        })
-        .ok_or("no Chrome-family browser (Chrome, Brave, Edge, Chromium, Vivaldi) is installed")?;
+    let (b, bin) = first_installed().ok_or(bc::NONE_INSTALLED)?;
     // Already running on that profile.
-    if let Some(url) = std::fs::read_to_string(&file)
-        .ok()
-        .as_deref()
-        .and_then(bc::endpoint)
-    {
+    if let Some(url) = endpoint_at(&file) {
         if let Ok(conn) = Conn::open(&url).await {
-            return Ok((conn, b.0.to_string()));
+            return Ok((conn, b.name.to_string()));
         }
     }
     std::fs::create_dir_all(&profile).map_err(|e| e.to_string())?;
     let _ = std::fs::remove_file(&file);
     // The browser outlives clash: it is the human's window too.
     clash::infrastructure::detached::spawn_reaped(
-        std::process::Command::new(b.1)
+        std::process::Command::new(bin)
             .args(bc::launch_args(&profile))
             .stdin(std::process::Stdio::null())
             .stdout(std::process::Stdio::null())
             .stderr(std::process::Stdio::null()),
     )
-    .map_err(|e| format!("could not start {} ({e})", b.0))?;
+    .map_err(|e| format!("could not start {} ({e})", b.name))?;
     for _ in 0..(LAUNCH_SECS * 4) {
         tokio::time::sleep(Duration::from_millis(250)).await;
-        if let Some(url) = std::fs::read_to_string(&file)
-            .ok()
-            .as_deref()
-            .and_then(bc::endpoint)
-        {
-            return Ok((Conn::open(&url).await?, b.0.to_string()));
+        if let Some(url) = endpoint_at(&file) {
+            return Ok((Conn::open(&url).await?, b.name.to_string()));
         }
     }
-    Err(format!("{} did not open its debugging port in time", b.0))
+    Err(format!(
+        "{} did not open its debugging port in time",
+        b.name
+    ))
 }
 
 async fn targets(conn: &Conn) -> Result<Vec<Target>, String> {
@@ -599,15 +590,8 @@ impl Tab {
 /// first Chrome-family browser installed, for the human to turn it on.
 #[tauri::command]
 pub(crate) fn browser_chrome_setup() -> Result<String, String> {
-    let (name, bin) = bc::browsers(cfg!(target_os = "macos"))
-        .iter()
-        .find_map(|b| {
-            b.binaries
-                .iter()
-                .find(|p| std::path::Path::new(p).exists())
-                .map(|p| (b.name, *p))
-        })
-        .ok_or("no Chrome-family browser is installed")?;
+    let (b, bin) = first_installed().ok_or(bc::NONE_INSTALLED)?;
+    let name = b.name;
     let url = "chrome://inspect/#remote-debugging";
     // On macOS the running browser takes the URL through its app bundle.
     let app = bin
@@ -628,31 +612,4 @@ pub(crate) fn browser_chrome_setup() -> Result<String, String> {
     });
     spawned.map_err(|e| format!("could not open {name} ({e})"))?;
     Ok(name.to_string())
-}
-
-/// Each installed agent CLI and which browser tools its sessions have
-/// (Settings → General). Blocking: some CLIs answer through their own CLI.
-#[tauri::command]
-pub(crate) async fn agent_browser_list(
-    app: tauri::AppHandle,
-) -> Result<Vec<clash::infrastructure::agent_browser::AgentBrowser>, String> {
-    let cfg = app.state::<crate::GuiState>().config.get();
-    tauri::async_runtime::spawn_blocking(move || clash::infrastructure::agent_browser::list(&cfg))
-        .await
-        .map_err(|e| e.to_string())
-}
-
-/// Gives `agent`'s sessions `choice`: `off`, `clash` or `claude-in-chrome`.
-#[tauri::command]
-pub(crate) async fn agent_browser_set(
-    app: tauri::AppHandle,
-    agent: String,
-    choice: String,
-) -> Result<(), String> {
-    let cfg = app.state::<crate::GuiState>().config.get();
-    tauri::async_runtime::spawn_blocking(move || {
-        clash::infrastructure::agent_browser::set(&cfg, &agent, &choice)
-    })
-    .await
-    .map_err(|e| e.to_string())?
 }

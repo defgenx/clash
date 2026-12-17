@@ -263,31 +263,30 @@
                 <div class="setting-row inline" data-key="browser.signins"><span class="setting-label"></span><span class="setting-hint" id="set-browser-signins-from">…</span>
                   <span class="setting-actions"><button id="set-browser-signins-now" class="act-btn small" type="button" title="Bring every sign-in in now, whatever the setting says">Import now</button></span>
                 </div>
-                <label class="setting-row inline" data-key="browser.agents"><span class="setting-label">Agents in the browser</span><span class="setting-hint">Sessions drive a browser with <code>clash browser</code>: read pages, click, type, take screenshots.</span>
+              </div>
+            </div>
+            <div class="settings-set">
+              <div class="settings-group">Agents in the browser</div>
+              <div class="settings-card">
+                <label class="setting-row inline" data-key="browser.agents"><span class="setting-label">Let agents use a browser</span><span class="setting-hint">Sessions read pages, click, type and take screenshots for you.</span>
                   <select id="set-browser-agents">
                     <option value="ask">Ask once per session</option>
-                    <option value="on">Allow</option>
+                    <option value="on">Always</option>
                     <option value="off">Never</option>
                   </select>
                 </label>
-                <label class="setting-row inline" data-key="browser.engine"><span class="setting-label">Agents' browser</span><span class="setting-hint">Your Chrome (or Brave, Edge, Chromium, Vivaldi), driven like Claude in Chrome, or clash's own tabs.</span>
-                  <select id="set-browser-engine">
-                    <option value="auto">Your Chrome when installed</option>
-                    <option value="chrome">Your Chrome</option>
-                    <option value="clash">clash's tabs</option>
+                <label class="setting-row inline" data-key="browser.engine"><span class="setting-label">Browser they use</span><span class="setting-hint" id="set-browser-which-hint">…</span>
+                  <select id="set-browser-which">
+                    <option value="yours">Your Chrome, your everyday profile</option>
+                    <option value="separate">Your Chrome, a profile for agents</option>
+                    <option value="clash">clash's own tabs</option>
                   </select>
                 </label>
-                <label class="setting-row inline" data-key="browser.chrome_profile"><span class="setting-label">Agents' Chrome profile</span><span class="setting-hint">Your everyday profile needs Chrome's remote debugging on, once; a separate profile is one clash starts.</span>
-                  <select id="set-browser-chrome-profile">
-                    <option value="yours">Your everyday profile</option>
-                    <option value="separate">A separate profile</option>
-                  </select>
-                </label>
-                <div class="setting-row inline" data-key="browser.chrome_profile"><span class="setting-label"></span><span class="setting-hint">Turn remote debugging on in your Chrome so agents can use your profile.</span>
+                <div class="setting-row inline" data-key="browser.chrome_profile" id="set-browser-chrome-setup-row"><span class="setting-label"></span><span class="setting-hint">Chrome lets agents in once remote debugging is on.</span>
                   <span class="setting-actions"><button id="set-browser-chrome-setup" class="act-btn small" type="button">Turn on in Chrome…</button></span>
                 </div>
-                <div class="setting-row" data-key="browser.agents"><span class="setting-label">Browser tools in every agent</span><span class="setting-hint">Which browser tools each agent's sessions get: clash's own (your Chrome or clash's tabs, nothing else needed) or Claude in Chrome (needs Claude Code and its extension).</span>
-                  <div id="set-agent-browser" class="cic-list">…</div>
+                <div class="setting-row" data-key="browser.agents"><span class="setting-label">Tools in each agent</span><span class="setting-hint"><b>clash's tools</b> work in the browser above, with nothing to install. <b>Claude in Chrome</b> is Anthropic's extension: always your Chrome, and it needs Claude Code and the extension.</span>
+                  <div id="set-agent-browser" class="agent-tools">…</div>
                 </div>
               </div>
             </div>

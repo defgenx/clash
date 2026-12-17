@@ -117,7 +117,7 @@
     ssh_tunnel_info: () => null,
     get_jev_settings: () => ({ enabled: false, provider: "openrouter", threshold: 0.9 }),
     browser_signins_info: () => ({ supported: true, browser: "Chrome", lastImport: 0 }),
-    browser_agents_mode: () => null,
+    browser_agent_settings: () => null,
     browser_chrome_setup: () => "Google Chrome",
     agent_browser_list: () => [
       { agent: "claude", choice: "claude-in-chrome", clash: { state: "missing" }, claudeInChrome: { state: "builtin" } },

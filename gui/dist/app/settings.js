@@ -125,8 +125,7 @@ function syncSettingsUi() {
   $("set-link-open").value = s.linkOpen;
   $("set-browser-signins").value = s.browserSignins || "off";
   $("set-browser-agents").value = s.browserAgents || "ask";
-  $("set-browser-engine").value = s.browserEngine || "auto";
-  $("set-browser-chrome-profile").value = s.browserChromeProfile || "yours";
+  syncBrowserPick();
   $("set-notify").checked = s.notifications;
   $("set-title-attention").checked = s.titleAttention;
   $("set-confirm-kill").checked = s.confirmKill;
@@ -854,9 +853,23 @@ bindChoiceSetting("set-title-attention", "titleAttention", {
 bindChoiceSetting("set-confirm-kill", "confirmKill");
 bindChoiceSetting("set-show-external", "showExternal", { onChange: () => renderSidebar() });
 bindChoiceSetting("set-browser-signins", "browserSignins");
-bindChoiceSetting("set-browser-agents", "browserAgents", { onChange: pushBrowserAgentsMode });
-bindChoiceSetting("set-browser-engine", "browserEngine", { onChange: pushBrowserAgentsMode });
-bindChoiceSetting("set-browser-chrome-profile", "browserChromeProfile", { onChange: pushBrowserAgentsMode });
+bindChoiceSetting("set-browser-agents", "browserAgents", { onChange: pushBrowserAgentSettings });
+$("set-browser-which").addEventListener("change", (ev) => {
+  for (const [key, value] of Object.entries(browserPickSettings(ev.target.value))) {
+    state.settings[key] = value;
+    persistSetting(key);
+  }
+  syncBrowserPick();
+  pushBrowserAgentSettings();
+});
+
+/// The "Browser they use" select, its hint, and Chrome's switch only where it is needed.
+function syncBrowserPick() {
+  const pick = browserPick(state.settings.browserEngine, state.settings.browserChromeProfile);
+  $("set-browser-which").value = pick;
+  $("set-browser-which-hint").textContent = BROWSER_PICK_HINTS[pick];
+  $("set-browser-chrome-setup-row").classList.toggle("hidden", pick !== "yours");
+}
 $("set-browser-chrome-setup").onclick = openChromeSetup;
 
 // ── Browser sign-ins (docs/gui.md → Browser sign-ins) ──

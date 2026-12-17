@@ -16,9 +16,9 @@ pub const MAX_INPUT: usize = 64 * 1024;
 pub const MAX_SHORT: usize = 1024;
 /// Longest `wait`, in seconds.
 pub const MAX_WAIT_SECS: u64 = 60;
-/// Elements an outline lists at most.
+/// Elements an outline lists at most (`browser_agent.js` caps at the same).
 pub const MAX_ITEMS: usize = 400;
-/// Characters of page text `text` returns at most.
+/// Characters of page text `text` returns at most (as `browser_agent.js`).
 pub const MAX_TEXT: usize = 50_000;
 /// Console entries kept per page (the page-side ring holds as many).
 pub const MAX_CONSOLE: usize = 200;
@@ -138,11 +138,6 @@ pub enum ScrollTo {
 }
 
 impl Op {
-    /// Whether the op acts on one tab (everything but listing and opening).
-    pub fn needs_tab(&self) -> bool {
-        !matches!(self, Op::Tabs | Op::Open { .. })
-    }
-
     /// The op's name, for the activity line and the log.
     pub fn name(&self) -> &'static str {
         match self {
@@ -347,9 +342,10 @@ impl Request {
 // ── Who may drive the browser ───────────────────────────────────────
 
 /// `browser.agents`: never, ask once per session, or always.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Mode {
     Off,
+    #[default]
     Ask,
     On,
 }
@@ -419,6 +415,7 @@ pub struct TabInfo {
     pub url: String,
     #[serde(default)]
     pub title: String,
+    /// Where it is: its clash workspace, or the browser's name in Chrome.
     #[serde(default)]
     pub workspace: String,
     /// On screen: in a visible pane of the active workspace.
@@ -576,7 +573,8 @@ pub struct Outline {
     pub more: u32,
 }
 
-fn page_head(url: &str, title: &str) -> String {
+/// A page's one-line header: its title and URL, cleaned and bounded.
+pub fn page_head(url: &str, title: &str) -> String {
     let title = clean_line(title, MAX_NAME);
     let url = clean_line(url, MAX_HREF);
     if title.is_empty() {
@@ -721,12 +719,12 @@ const STATEMENTS: &[&str] = &[
 /// with a statement, stays as it is; anything else is an expression whose
 /// value is returned.
 pub fn eval_body(code: &str) -> String {
-    let mut words = code.split(|c: char| !(c.is_alphanumeric() || c == '_' || c == '$'));
-    let first = code
+    let words: Vec<&str> = code
         .split(|c: char| !(c.is_alphanumeric() || c == '_' || c == '$'))
-        .find(|w| !w.is_empty())
-        .unwrap_or("");
-    if STATEMENTS.contains(&first) || words.any(|w| w == "return") {
+        .filter(|w| !w.is_empty())
+        .collect();
+    let first = words.first().copied().unwrap_or("");
+    if STATEMENTS.contains(&first) || words.contains(&"return") {
         code.to_string()
     } else {
         format!("return (\n{code}\n);")

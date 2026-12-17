@@ -4,7 +4,7 @@ const test = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
-const { agentTabList, agentTabWorkspace, agentCaller, agentAsk, agentActivityLine, agentBrowserRows, AGENT_ACTIVE_MS } = require("../dist/browser-agent.js");
+const { agentTabList, agentTabWorkspace, agentCaller, agentAsk, agentActivityLine, agentBrowserRows, browserPick, browserPickSettings, BROWSER_PICK_HINTS, AGENT_ACTIVE_MS } = require("../dist/browser-agent.js");
 
 const DIST = path.join(__dirname, "..", "dist");
 
@@ -99,4 +99,18 @@ test("each agent CLI offers the browser tools it can have", () => {
   assert.equal(rows[2].value, "both");
   assert.ok(rows[2].options.find((o) => o.value === "both").disabled);
   assert.deepEqual(agentBrowserRows(null, label), []);
+});
+
+test("one browser choice stands for the engine and the Chrome profile", () => {
+  assert.equal(browserPick("auto", "yours"), "yours");
+  assert.equal(browserPick(undefined, undefined), "yours");
+  assert.equal(browserPick("chrome", "separate"), "separate");
+  assert.equal(browserPick("clash", "separate"), "clash");
+  for (const pick of ["yours", "separate", "clash"]) {
+    const s = browserPickSettings(pick);
+    assert.equal(browserPick(s.browserEngine, s.browserChromeProfile), pick);
+    assert.ok(BROWSER_PICK_HINTS[pick]);
+  }
+  // Picking clash's tabs keeps the profile for a later switch back.
+  assert.deepEqual(browserPickSettings("clash"), { browserEngine: "clash" });
 });

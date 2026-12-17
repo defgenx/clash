@@ -40,16 +40,10 @@ impl Runtime for Omp {
     fn status_hook(&self) -> Option<PathBuf> {
         Some(crate::infrastructure::hooks::omp_extension_path())
     }
-    /// An enabled API-key credential in its `agent.db`.
     /// OMP reads MCP servers from `mcp.json` in its agent folder — its
     /// home here (`~/.omp/agent`), its user level; clash edits only the
     /// entry it is asked about and keeps the rest of the file.
     fn mcp_state(&self, s: &Settings, name: &str) -> McpState {
-        if !s.home.is_dir() {
-            return McpState::Unavailable {
-                reason: "OMP is not set up on this machine".into(),
-            };
-        }
         match std::fs::read_to_string(s.home.join("mcp.json")) {
             Ok(text) if agent_browser::listed_in_mcp_json(&text, name) => McpState::Added,
             _ => McpState::Missing,
@@ -70,6 +64,7 @@ impl Runtime for Omp {
         };
         write_mcp_json(&file, &agent_browser::without_server(&current, name)?)
     }
+    /// An enabled API-key credential in its `agent.db`.
     fn provider_key(&self, home: &Path, provider: &str) -> Option<String> {
         crate::infrastructure::provider_keys::omp_key(home, provider)
     }

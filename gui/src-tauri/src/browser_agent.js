@@ -1,7 +1,8 @@
 // Page-side tools for `clash browser` (docs/gui.md → Agents in the browser).
-// Runs in WebKit's client content world: it shares the page's DOM, not its
+// Runs in an isolated world of the page: it shares the page's DOM, not its
 // scripts, so the page can neither see nor change it. Every answer is
-// untrusted to clash and bounded in `application::browser_agent`.
+// untrusted to clash and bounded in `application::browser_agent`, whose
+// MAX_ITEMS and MAX_TEXT match the limits below.
 if (!window.__clashAgent) {
   const refs = new Map();
   const ids = new WeakMap();

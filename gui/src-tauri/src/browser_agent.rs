@@ -1,11 +1,8 @@
-//! Agents in the browser, desktop side: the socket `clash browser` talks
-//! to, the permission the human gives, and each command carried out on a
-//! tab — page tools in WebKit's client world (`browser_agent.js`), the
-//! console ring the page world keeps (`browser_console.js`), screenshots.
-//! The frontend owns the tabs, so listing, opening, closing and asking go
-//! through it (`gui/dist/app/browser-agent.js`). With `browser.engine` on
-//! Chrome, the tabs are your browser's instead (`chrome.rs`). Pure rules:
-//! `application::browser_agent`. Contract: `docs/gui.md` → *Agents in the browser*.
+//! Agents in the browser, desktop side: the socket `clash browser` talks to,
+//! the permission dialog, and each command run on a tab of clash's (asked of
+//! the frontend, `gui/dist/app/browser-agent.js`) or of your Chrome
+//! (`chrome.rs`). Pure rules `application::browser_agent`; `docs/gui.md` →
+//! *Agents in the browser*.
 
 use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -35,8 +32,8 @@ const LOAD_SECS: u64 = 15;
 
 #[derive(Default)]
 pub(crate) struct Agents {
-    mode: Mutex<Option<ba::Mode>>,
-    engine: Mutex<Option<(Engine, Profile)>>,
+    mode: Mutex<ba::Mode>,
+    engine: Mutex<(Engine, Profile)>,
     granted: Mutex<HashSet<String>>,
     denied: Mutex<HashMap<String, Instant>>,
     last_tab: Mutex<HashMap<String, String>>,
@@ -49,19 +46,17 @@ pub(crate) struct Agents {
 /// The frontend tells the backend the `browser.agents`, `browser.engine`
 /// and `browser.chrome_profile` settings at boot and on every change.
 #[tauri::command]
-pub(crate) fn browser_agents_mode(
+pub(crate) fn browser_agent_settings(
     app: tauri::AppHandle,
     mode: String,
-    engine: Option<String>,
-    profile: Option<String>,
+    engine: String,
+    profile: String,
 ) {
     let agents = app.state::<Agents>();
-    *agents.mode.lock().unwrap() = Some(ba::Mode::parse(&mode));
-    *agents.engine.lock().unwrap() = Some((
-        Engine::parse(engine.as_deref().unwrap_or("")),
-        Profile::parse(profile.as_deref().unwrap_or("")),
-    ));
-    if ba::Mode::parse(&mode) == ba::Mode::Off {
+    let mode = ba::Mode::parse(&mode);
+    *agents.mode.lock().unwrap() = mode;
+    *agents.engine.lock().unwrap() = (Engine::parse(&engine), Profile::parse(&profile));
+    if mode == ba::Mode::Off {
         agents.granted.lock().unwrap().clear();
     }
 }
@@ -160,7 +155,7 @@ async fn serve(app: tauri::AppHandle, stream: tokio::net::UnixStream) {
 /// Allowed, refused, or asked of the human.
 async fn permit(app: &tauri::AppHandle, session: &str) -> Result<(), String> {
     let agents = app.state::<Agents>();
-    let mode = || agents.mode.lock().unwrap().unwrap_or(ba::Mode::Ask);
+    let mode = || *agents.mode.lock().unwrap();
     let granted = || agents.granted.lock().unwrap().contains(session);
     match ba::decide(mode(), granted()) {
         Decision::Allow => return Ok(()),
@@ -195,7 +190,7 @@ async fn permit(app: &tauri::AppHandle, session: &str) -> Result<(), String> {
         Answer::Session | Answer::Always => {
             agents.granted.lock().unwrap().insert(session.to_string());
             if answer == Answer::Always {
-                *agents.mode.lock().unwrap() = Some(ba::Mode::On);
+                *agents.mode.lock().unwrap() = ba::Mode::On;
             }
             Ok(())
         }
@@ -271,18 +266,21 @@ impl Page {
 /// The browser profile when `clash browser` drives Chrome, `None` for
 /// clash's own tabs.
 fn chrome_profile(app: &tauri::AppHandle) -> Option<Profile> {
-    let (engine, profile) = app
-        .state::<Agents>()
-        .engine
-        .lock()
-        .unwrap()
-        .unwrap_or((Engine::Auto, Profile::Yours));
+    let (engine, profile) = *app.state::<Agents>().engine.lock().unwrap();
     engine
         .uses_chrome(crate::chrome::installed())
         .then_some(profile)
 }
 
-/// Runs one page tool in the client world; its `{error}` is an `Err`.
+/// The tabs of the engine in use: your Chrome's, or clash's.
+async fn tabs_of(app: &tauri::AppHandle, chrome: Option<Profile>) -> Result<Vec<TabInfo>, String> {
+    match chrome {
+        Some(profile) => crate::chrome::tabs(app, profile).await,
+        None => list_tabs(app).await,
+    }
+}
+
+/// Runs one page tool in an isolated world; its `{error}` is an `Err`.
 async fn tool(page: &Page, op: &str, args: Value, secs: u64) -> Result<Value, String> {
     let body = format!(
         "{TOOLS}\nreturn JSON.stringify(await window.__clashAgent.run({}, {}));",
@@ -387,22 +385,19 @@ async fn handle(app: &tauri::AppHandle, req: Request) -> Result<(String, Value),
     let chrome = chrome_profile(app);
     match &req.op {
         Op::Tabs => {
-            let tabs = match chrome {
-                Some(profile) => crate::chrome::tabs(app, profile).await?,
-                None => {
-                    let mut tabs = list_tabs(app).await?;
-                    for t in tabs.iter_mut() {
-                        if let Some(wv) = crate::browser_tab(app, &t.tab) {
-                            if let Ok(v) = tool(&Page::Kit(wv), "where", json!({}), 2).await {
-                                if let Some(title) = v.get("title").and_then(Value::as_str) {
-                                    t.title = title.to_string();
-                                }
+            let mut tabs = tabs_of(app, chrome).await?;
+            // clash's tabs list the title they started with: read the current one.
+            if chrome.is_none() {
+                for t in tabs.iter_mut() {
+                    if let Some(wv) = crate::browser_tab(app, &t.tab) {
+                        if let Ok(v) = tool(&Page::Kit(wv), "where", json!({}), 2).await {
+                            if let Some(title) = v.get("title").and_then(Value::as_str) {
+                                t.title = title.to_string();
                             }
                         }
                     }
-                    tabs
                 }
-            };
+            }
             return Ok((ba::render_tabs(&tabs, &session), json!(tabs)));
         }
         Op::Open { url } => {
@@ -431,25 +426,18 @@ async fn handle(app: &tauri::AppHandle, req: Request) -> Result<(String, Value),
                 }
                 Err(_) => None,
             };
-            let text = match &at {
-                Some((u, t)) => format!(
-                    "Opened tab {tab}: {}\n",
-                    if t.is_empty() {
-                        u.clone()
-                    } else {
-                        format!("{} — {u}", ba::clean_line(t, 120))
-                    }
-                ),
-                None => format!("Opened tab {tab}: {url}\n"),
-            };
+            let text = format!(
+                "Opened tab {tab}: {}\n",
+                match &at {
+                    Some((u, t)) => ba::page_head(u, t),
+                    None => ba::page_head(url, ""),
+                }
+            );
             return Ok((text, json!({ "tab": tab, "url": at.map(|a| a.0) })));
         }
         _ => {}
     }
-    let tabs = match chrome {
-        Some(profile) => crate::chrome::tabs(app, profile).await?,
-        None => list_tabs(app).await?,
-    };
+    let tabs = tabs_of(app, chrome).await?;
     let last = agents.last_tab.lock().unwrap().get(&session).cloned();
     let tab = ba::pick_tab(&tabs, req.tab.as_deref(), last.as_deref(), &session)?;
     if let Op::Close = req.op {
@@ -722,4 +710,31 @@ mod tests {
             assert!(TOOLS.contains(&format!("    {name}(")), "{name}");
         }
     }
+}
+
+/// Each installed agent CLI and which browser tools its sessions have
+/// (Settings → General). Blocking: some CLIs answer through their own commands.
+#[tauri::command]
+pub(crate) async fn agent_browser_list(
+    app: tauri::AppHandle,
+) -> Result<Vec<clash::infrastructure::agent_browser::AgentBrowser>, String> {
+    let cfg = app.state::<crate::GuiState>().config.get();
+    tauri::async_runtime::spawn_blocking(move || clash::infrastructure::agent_browser::list(&cfg))
+        .await
+        .map_err(|e| e.to_string())
+}
+
+/// Gives `agent`'s sessions `choice`: `off`, `clash` or `claude-in-chrome`.
+#[tauri::command]
+pub(crate) async fn agent_browser_set(
+    app: tauri::AppHandle,
+    agent: String,
+    choice: String,
+) -> Result<(), String> {
+    let cfg = app.state::<crate::GuiState>().config.get();
+    tauri::async_runtime::spawn_blocking(move || {
+        clash::infrastructure::agent_browser::set(&cfg, &agent, &choice)
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
