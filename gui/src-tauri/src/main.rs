@@ -1175,14 +1175,10 @@ fn rename_session(
     Ok(())
 }
 
-/// Is a clash TUI process running anywhere? Exact binary-name match so
-/// `clash-gui` (this process) never counts.
+/// Is a clash TUI running anywhere? Other `clash <cmd>` processes don't count.
 #[tauri::command]
 fn tui_running() -> bool {
-    let mut pgrep = std::process::Command::new("pgrep");
-    pgrep.args(["-x", "clash"]);
-    clash::infrastructure::connections::run_bounded(pgrep, std::time::Duration::from_secs(2))
-        .is_ok_and(|o| o.success)
+    clash::infrastructure::process_scan::tui_running()
 }
 
 /// Terminal emulators detected on this machine — the choices offered by

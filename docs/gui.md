@@ -289,7 +289,8 @@ elsewhere is described in [sessions.md](sessions.md).
   is where you are, and a click on **TUI** launches the clash TUI in a detected
   terminal (Terminal, iTerm2, WezTerm, kitty, Alacritty, Ghostty, Warp, GNOME
   Terminal, Konsole, xterm, tmux). TUI takes the accent colour while a clash TUI is
-  running. Dock's narrow column keeps only TUI. Inbox, Insights and
+  running (`clash` with no subcommand: the daemon, `attach` and the `clash browser
+  mcp` servers agents keep open don't count). Dock's narrow column keeps only TUI. Inbox, Insights and
   Machines sit together as one group at the header's right, Machines last.
 
 ## Terminals

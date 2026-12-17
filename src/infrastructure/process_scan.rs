@@ -676,6 +676,49 @@ pub fn default_fd_probe() -> DefaultFdProbe {
     }
 }
 
+// ── The clash TUI ─────────────────────────────────────────────────
+
+/// Is this `ps` command line the clash TUI: the binary with no subcommand?
+/// The daemon, `attach` and the `browser mcp` servers agents keep open all
+/// run under the same process name. The flags skipped here are `Args`' own
+/// in `src/main.rs`; keep the two in step.
+pub fn is_tui_command(command: &str) -> bool {
+    let mut words = command.split_whitespace();
+    // argv[0] may hold spaces: skip to the word that names the binary.
+    if !words.any(|w| w == "clash" || w.ends_with("/clash")) {
+        return false;
+    }
+    while let Some(w) = words.next() {
+        match w {
+            "--debug" => {}
+            "--data-dir" | "--claude-bin" => {
+                words.next();
+            }
+            w if w.starts_with("--data-dir=") || w.starts_with("--claude-bin=") => {}
+            _ => return false,
+        }
+    }
+    true
+}
+
+/// Is a clash TUI running anywhere on this machine?
+pub fn tui_running() -> bool {
+    use crate::infrastructure::connections::run_bounded;
+    let bound = Duration::from_secs(2);
+    let mut pgrep = Command::new("pgrep");
+    pgrep.args(["-x", "clash"]);
+    let pids: Vec<String> = match run_bounded(pgrep, bound) {
+        Ok(ran) if ran.success => ran.stdout.split_whitespace().map(str::to_owned).collect(),
+        _ => return false,
+    };
+    if pids.is_empty() {
+        return false;
+    }
+    let mut ps = Command::new("ps");
+    ps.args(["-o", "args=", "-p", &pids.join(",")]);
+    run_bounded(ps, bound).is_ok_and(|ran| ran.stdout.lines().any(is_tui_command))
+}
+
 // ── Tests ────────────────────────────────────────────────────────
 
 #[cfg(test)]
@@ -1216,5 +1259,31 @@ mod tests {
         let mut want = vec![target_a, target_b];
         want.sort();
         assert_eq!(got, want);
+    }
+
+    // ── is_tui_command ────────────────────────────────────────────
+
+    #[test]
+    fn only_clash_without_a_subcommand_is_the_tui() {
+        for tui in [
+            "clash",
+            "/usr/local/bin/clash",
+            "/Users/me/My Tools/clash --debug",
+            "clash --data-dir /tmp/x --claude-bin claude",
+            "clash --data-dir=/tmp/x",
+        ] {
+            assert!(is_tui_command(tui), "{tui}");
+        }
+        for other in [
+            "/Users/me/clash/target/release/clash browser mcp",
+            "clash daemon",
+            "clash attach 123",
+            "clash --debug daemon",
+            "clash --data-dir /tmp/x keeper call k hi",
+            "/Applications/Clash.app/Contents/MacOS/clash-gui",
+            "",
+        ] {
+            assert!(!is_tui_command(other), "{other}");
+        }
     }
 }
