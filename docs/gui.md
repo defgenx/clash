@@ -1318,7 +1318,8 @@ section of `gui/dist/app/conversation.js` wires it (`gui/tests/conversation_smok
   long labels become their icon: *Interject now* is ⚡, *2 queued* a clock
   and 2, each keeping its label as its name. On a phone width the state text
   goes too, its dot staying, and the agent chip, which only says which agent
-  it is (a session cannot switch agent), is its bare mark, never a button.
+  it is (a session cannot switch agent), goes: the phone page's header
+  names the agent in full.
   The field's placeholder names the agent at every width (*Message Claude
   Code…*), and **…** heads its menu with the agent's name.
 - **Other processes.** `caps.blocked` says what the session refuses: `foreign`

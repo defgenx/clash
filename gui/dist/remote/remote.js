@@ -2265,10 +2265,11 @@
       parts.meta.replaceChildren();
       if (row) {
         const st = statusInfo(row);
-        parts.meta.append(
-          el("span", `status-label ${st.cls}`, `${st.icon} ${st.label}`),
-          el("span", "agent-badge", agentBadge(row.agent).short)
-        );
+        // Spelled out: the composer leaves the agent to this line on a phone.
+        const ag = agentBadge(row.agent);
+        const badge = el("span", "agent-badge", ag.name || ag.short);
+        if (ag.title) badge.title = ag.title;
+        parts.meta.append(el("span", `status-label ${st.cls}`, `${st.icon} ${st.label}`), badge);
         if (row.git_branch) parts.meta.append(el("span", "branch", row.git_branch));
         if (row.project_path) parts.meta.append(el("span", "dim", String(row.project_path).split("/").pop()));
       }

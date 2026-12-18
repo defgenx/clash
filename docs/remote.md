@@ -249,8 +249,8 @@ the inbox or the Sessions tab:
   turn rail shows its search, figures and Follow. On a phone-width screen the
   composer's tools stay on one row, made smaller rather than wrapped: model,
   effort and mode fold into **…**, *Interject now* and the queue count become
-  icons, the agent is its bare mark (the field's placeholder names it), and
-  the state is its dot alone; Stop and Send, one size, never move
+  icons, and the agent chip and the state text go, the header naming the
+  agent in full (*Claude Code*) and the field's placeholder too; Stop and Send, one size, never move
   ([docs/gui.md](gui.md) → *A narrow composer*). A message sent while the agent works queues;
   sending into a turn under way is offered only with `remote.control`. The switch shows the
   terminal instead and back at any time; the phone remembers a switch to the
