@@ -1028,6 +1028,8 @@
         effort: keeperEl("button", "conv-chip effort hidden"),
         effortName: keeperEl("span", "conv-chip-label"),
         mode: keeperEl("button", "conv-chip conv-mode hidden", "Mode"),
+        // A narrow composer folds model, effort and mode into this menu (CSS).
+        more: keeperEl("button", "conv-chip conv-more hidden"),
         dot: keeperEl("span", "conv-dot"),
         text: keeperEl("span", "conv-state-text"),
         queued: keeperEl("span", "conv-chip queued hidden"),
@@ -1048,6 +1050,12 @@
       els.effort.onclick = () => convEffortClick(ctl);
       els.mode.type = "button";
       els.mode.onclick = () => busyButton(els.mode, () => convCycleMode(ctl));
+      els.more.type = "button";
+      els.more.innerHTML = svgIcon("kebab", 16);
+      els.more.setAttribute("aria-label", "Model, effort and mode");
+      els.more.title = "Model, effort and mode";
+      els.more.onmousedown = (e) => e.preventDefault();
+      els.more.onclick = () => convMoreClick(ctl);
       ctl.stripEls = els;
       // Files or photos to attach, as a drop or a paste would.
       ctl.attachBtn = keeperEl("button", "conv-attach-btn");
@@ -1084,7 +1092,7 @@
         ctl.hoverSend = false;
         convComposerSync(ctl);
       });
-      bar.append(ctl.attachBtn, picker, els.agent, els.model, els.effort, els.mode, keeperEl("span", "spacer"), els.dot, els.text, els.queued, ctl.stopBtn, ctl.altBtn, ctl.sendBtn);
+      bar.append(ctl.attachBtn, picker, els.agent, els.model, els.effort, els.mode, els.more, keeperEl("span", "spacer"), els.dot, els.text, els.queued, ctl.stopBtn, ctl.altBtn, ctl.sendBtn);
       box.append(ctl.noteEl, ctl.palette, ctl.attachEl, ta, bar);
       convAttachPaint(ctl);
       inner.appendChild(box);
@@ -1248,7 +1256,16 @@
       btn.setAttribute("aria-label", act.label);
       ctl.altBtn.classList.toggle("hidden", !(mode.alt && hasText));
       if (mode.alt) {
-        ctl.altBtn.textContent = mode.alt.label;
+        // A narrow composer shows the icon alone (CSS); the label stays its name.
+        if (ctl.altBtn.dataset.kind !== mode.alt.kind || ctl.altBtn.dataset.label !== mode.alt.label) {
+          ctl.altBtn.dataset.kind = mode.alt.kind;
+          ctl.altBtn.dataset.label = mode.alt.label;
+          ctl.altBtn.replaceChildren();
+          const icon = keeperEl("span", "conv-alt-icon");
+          icon.innerHTML = svgIcon(mode.alt.kind === "interject" ? "zap" : "clock", 13);
+          ctl.altBtn.append(icon, keeperEl("span", "conv-alt-label", mode.alt.label));
+          ctl.altBtn.setAttribute("aria-label", mode.alt.label);
+        }
         ctl.altBtn.disabled = !mode.canSend || !hasText || !!ctl.sending;
         ctl.altBtn.title = altTitle(ctl.mode, caps);
       }
@@ -1640,6 +1657,26 @@
       }
     }
 
+    /// The chips a narrow composer folds into "…", as menu rows: those shown
+    /// and usable now.
+    function convMoreRows(ctl) {
+      const els = ctl.stripEls;
+      const usable = (b) => !b.classList.contains("hidden") && !b.disabled;
+      const rows = [];
+      if (usable(els.model) && els.model.classList.contains("switch")) rows.push({ id: "model", name: "Model", detail: els.modelName.textContent });
+      if (usable(els.effort)) rows.push({ id: "effort", name: "Effort", detail: els.effortName.textContent });
+      if (usable(els.mode)) rows.push({ id: "mode", name: "Next mode", detail: `now ${els.mode.textContent}` });
+      return rows;
+    }
+
+    /// "…": the folded chips as a menu, each row doing what its chip does.
+    function convMoreClick(ctl) {
+      if (ctl.pal && ctl.pal.kind === "more") return convPaletteSet(ctl, null);
+      const rows = convMoreRows(ctl);
+      if (!rows.length) return;
+      convPaletteSet(ctl, { kind: "more", items: rows, active: 0 });
+    }
+
     /// The effort chip: a menu of the agent's levels, set from here.
     function convEffortClick(ctl) {
       const sw = convCaps(ctl).effortSwitch;
@@ -1750,7 +1787,7 @@
           b.appendChild(keeperEl("span", "conv-pal-name", `/${it.name}`));
           if (it.description) b.appendChild(keeperEl("span", "conv-pal-detail", it.description));
           if (it.source && it.source !== "builtin") b.appendChild(keeperEl("span", "conv-pal-source", it.source));
-        } else if (pal.kind === "model" || pal.kind === "effort") {
+        } else if (pal.kind === "model" || pal.kind === "effort" || pal.kind === "more") {
           b.appendChild(keeperEl("span", "conv-pal-name", it.name));
           b.appendChild(keeperEl("span", "conv-pal-detail", it.detail));
           if (it.current) b.appendChild(keeperEl("span", "conv-pal-source current", "current"));
@@ -1803,6 +1840,12 @@
       if (pal.kind === "effort") {
         convPaletteSet(ctl, null);
         return convEffortSend(ctl, it);
+      }
+      if (pal.kind === "more") {
+        convPaletteSet(ctl, null);
+        if (it.id === "model") return convModelClick(ctl);
+        if (it.id === "effort") return convEffortClick(ctl);
+        return busyButton(ctl.stripEls.mode, () => convCycleMode(ctl));
       }
       const insert = pal.kind === "slash" ? `/${it.name}` : atMention(it.rel);
       const r = applyCompletion(ctl.ta.value, pal.token, insert);
@@ -2198,7 +2241,12 @@
       els.dot.className = `conv-dot ${v.tone}${v.text ? "" : " hidden"}`;
       els.text.textContent = v.text;
       els.text.classList.toggle("hidden", !v.text);
-      els.queued.textContent = `${v.queued} queued`;
+      if (els.queued.dataset.n !== String(v.queued)) {
+        els.queued.dataset.n = String(v.queued);
+        els.queued.innerHTML = svgIcon("clock", 11);
+        els.queued.append(keeperEl("span", "", String(v.queued)), keeperEl("span", "conv-chip-word", " queued"));
+        els.queued.title = `${v.queued} queued: sent when it is next idle`;
+      }
       els.queued.classList.toggle("hidden", !v.queued);
       ctl.compose.dataset.tone = composeTone(v.tone);
       if (ctl.tone !== v.tone) {
@@ -2209,6 +2257,7 @@
       const cycles = !!caps.mode && !caps.blocked && ctl.mode.canSend && (v.tone === "working" || v.tone === "waiting");
       els.mode.classList.toggle("hidden", !cycles);
       ctl.canCycle = cycles;
+      els.more.classList.toggle("hidden", !convMoreRows(ctl).length);
       if (cycles) {
         els.mode.textContent = modeLabel(caps.mode, ctl.modeName);
         els.mode.title = caps.mode.title;

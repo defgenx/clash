@@ -2657,6 +2657,8 @@ textarea.conv-input:disabled { cursor: not-allowed; opacity: 0.6; }
 .conv-toolbar > .conv-chip { flex: 0 1 auto; min-width: 0; }
 .conv-toolbar > .conv-chip.agent { flex-shrink: 1000; }
 .conv-toolbar > .conv-chip.model { flex-shrink: 20; }
+/* A squeezed chip keeps a few letters and its "…", never an empty pill. */
+.conv-toolbar > .conv-chip.model, .conv-toolbar > .conv-chip.effort, .conv-toolbar > button.conv-mode { min-width: 52px; }
 .conv-chip-label, .conv-chip-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .conv-toolbar > button.conv-mode { display: inline-block; overflow: hidden; text-overflow: ellipsis; }
 .conv-chip { flex: none; display: inline-flex; align-items: center; gap: 6px; padding: 3px 10px; border: 0; border-radius: 999px; background: color-mix(in srgb, var(--fg) 7%, transparent); color: var(--fg); font: inherit; font-size: 11.5px; white-space: nowrap; }
@@ -2677,6 +2679,12 @@ button.conv-mode:focus-visible { outline: none; box-shadow: 0 0 0 2px color-mix(
 .conv-dot.question { background: var(--st-prompting); }
 .conv-dot.error { background: var(--red); }
 .conv-state-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.conv-toolbar > .conv-more { display: none; flex: none; min-width: 0; padding: 3px 7px; cursor: pointer; }
+button.conv-more:hover { background: color-mix(in srgb, var(--fg) 14%, transparent); }
+.conv-alt-icon { display: none; }
+.conv-alt-icon svg, .conv-chip.queued svg { display: block; }
+.conv-chip.queued { gap: 3px; }
+.conv-chip svg { flex: none; }
 button.conv-alt { flex: none; padding: 6px 12px; border: 1px solid var(--border); border-radius: 999px; background: transparent; color: var(--fg); font: inherit; font-size: 12px; cursor: pointer; transition: background 0.12s; }
 button.conv-alt:hover:not(:disabled) { background: var(--bg-hover); }
 button.conv-alt:disabled { opacity: 0.5; cursor: not-allowed; }
@@ -2771,12 +2779,22 @@ button.conv-pal-row.active { background: var(--bg-active); }
   /* One row, made smaller rather than wrapped: the state text gives way
      first, then the chips (each ends in "…"); stop and send never move. */
   .conv-toolbar > .spacer { flex: 1 1 0; min-width: 0; }
-  .conv-toolbar > .conv-state-text { flex: 0 1000 auto; }
   .conv-chip { padding: 3px 8px; gap: 4px; }
-  .conv-toolbar > .conv-chip:not(.agent) { flex-shrink: 1; min-width: 44px; }
   button.conv-stop, button.conv-send { width: 30px; height: 30px; }
-  .conv-chip.queued, .conv-chip-name { display: none; }
+  /* On a phone the state is its dot alone. */
+  .conv-chip-name, .conv-toolbar > .conv-state-text { display: none; }
 }
+/* Before the chips would cut to "Opu…", model, effort and mode fold into
+   "…" and the long labels become their icon (the label stays the name). */
+@container conv (max-width: 720px) {
+  .conv-chip-word, .conv-alt-label { display: none; }
+  .conv-toolbar > .conv-chip.model, .conv-toolbar > .conv-chip.effort, .conv-toolbar > button.conv-mode { display: none; }
+  .conv-toolbar > .conv-more:not(.hidden) { display: inline-flex; }
+  .conv-alt-icon { display: inline-flex; }
+  button.conv-alt { padding: 0; width: 34px; height: 34px; display: inline-flex; align-items: center; justify-content: center; }
+}
+@container conv (max-width: 520px) { button.conv-alt { width: 30px; height: 30px; } }
+@media (pointer: coarse) { @container conv (max-width: 720px) { button.conv-alt { width: 38px; height: 38px; } } }
 /* Stop and send are a finger's size on a touch screen. Attach keeps its
    size beside the chips and takes a finger through an invisible margin. */
 @media (pointer: coarse) {

@@ -62,6 +62,8 @@ const FUNCTIONS = [
   "convModelClick",
   "convModelSend",
   "convEffortClick",
+  "convMoreRows",
+  "convMoreClick",
   "convEffortSend",
   "convCommands",
   "convPaletteRefresh",
@@ -220,7 +222,8 @@ function sandboxFor(opts = {}) {
 
 const settle = () => new Promise((r) => setImmediate(r));
 const texts = (root) => descendants(root).map((e) => e.textContent).filter(Boolean);
-const button = (root, label) => descendants(root).find((e) => e.tagName === "BUTTON" && e.textContent === label);
+/// A button by its text, or by its name when it shows an icon (`aria-label`).
+const button = (root, label) => descendants(root).find((e) => e.tagName === "BUTTON" && (e.textContent === label || (e.attrs && e.attrs["aria-label"] === label)));
 /// The round button of the composer, and what it is doing: `send` or `stop`.
 const round = (root) => descendants(root).find((e) => e.tagName === "BUTTON" && String(e.className || "").includes("conv-send"));
 const roundKind = (root) => round(root).dataset.kind;
@@ -1216,6 +1219,21 @@ for (const [agent, command, level, recorded] of [["claude", "effort", "max", "hi
     assert.equal(h.seen.opened.length, 0, "the terminal is never brought up");
   });
 }
+
+test("a narrow composer's … lists the usable chips, and a row does what its chip does", async () => {
+  const models = [{ value: "opus", label: "Opus", detail: "Most capable", group: "" }];
+  const h = await open({ replies: { conversation_models: models } });
+  const more = classed(h.root, "conv-more")[0];
+  assert.equal(more.className.includes("hidden"), false, "model and effort can switch: … is there");
+  await more.onclick();
+  await settle();
+  assert.deepEqual(classed(h.root, "conv-pal-row").map((r) => r.children[0].textContent), ["Model", "Effort", "Next mode"]);
+  await classed(h.root, "conv-pal-row")[0].onclick();
+  await settle();
+  assert.deepEqual(classed(h.root, "conv-pal-row").map((r) => r.children[0].textContent), ["Opus"], "the model row opens the model menu");
+  const none = await open({ caps: { ...REPORTED.claude, effortSwitch: null, modelSwitch: null, mode: null } });
+  assert.ok(classed(none.root, "conv-more")[0].className.includes("hidden"), "nothing to fold: no …");
+});
 
 test("an agent with no effort command shows no effort chip", async () => {
   const h = await open({ caps: { ...REPORTED.claude, effortSwitch: null } });

@@ -1312,6 +1312,12 @@ section of `gui/dist/app/conversation.js` wires it (`gui/tests/conversation_smok
   level), `/reasoning none|minimal|low|medium|high|xhigh|max|ultra` for Hermes
   (this session only). The bare command, which opens a picker in the
   terminal, is never sent (`effortCommand` in `composer.js`).
+- **A narrow composer.** The toolbar stays one row at any width. Under 720 px
+  the model, effort and mode chips fold into **…**, a menu whose rows open the
+  same menus or cycle the mode (`convMoreRows`: only what is usable now), and
+  long labels become their icon: *Interject now* is ⚡, *2 queued* a clock
+  and 2, each keeping its label as its name. On a phone width the state text
+  goes too, its dot staying.
 - **Other processes.** `caps.blocked` says what the session refuses: `foreign`
   (another process owns it, a *Wild* row) takes no input of ours: the field is
   off and says to take it over first, and Stop and Mode are hidden. `stopped`

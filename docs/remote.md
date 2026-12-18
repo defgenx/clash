@@ -247,9 +247,10 @@ the inbox or the Sessions tab:
   the Conversation routes below. The page's own bars carry the title, the
   status and the switch, so the view's header starts folded: **🔍** on the
   turn rail shows its search, figures and Follow. On a phone-width screen the
-  composer's tools stay on one row, made smaller rather than wrapped: the
-  state text (*Working*, *Waiting*…) gives way first, then the chips, which
-  end in "…"; Stop and Send, one size, never move. A message sent while the agent works queues;
+  composer's tools stay on one row, made smaller rather than wrapped: model,
+  effort and mode fold into **…**, *Interject now* and the queue count become
+  icons, and the state is its dot alone; Stop and Send, one size, never move
+  ([docs/gui.md](gui.md) → *A narrow composer*). A message sent while the agent works queues;
   sending into a turn under way is offered only with `remote.control`. The switch shows the
   terminal instead and back at any time; the phone remembers a switch to the
   terminal (`localStorage`, nothing else), and a wild session, which has a
