@@ -1030,7 +1030,6 @@
         mode: keeperEl("button", "conv-chip conv-mode hidden", "Mode"),
         // A narrow composer folds model, effort and mode into this menu (CSS).
         more: keeperEl("button", "conv-chip conv-more hidden"),
-        moreMark: convGlyphEl({ mark: "", hue: "accent" }, "small"),
         dot: keeperEl("span", "conv-dot"),
         text: keeperEl("span", "conv-state-text"),
         queued: keeperEl("span", "conv-chip queued hidden"),
@@ -1052,12 +1051,7 @@
       els.mode.type = "button";
       els.mode.onclick = () => busyButton(els.mode, () => convCycleMode(ctl));
       els.more.type = "button";
-      // The agent's mark and a caret: where it also stands for the agent chip (CSS).
-      const moreCaret = keeperEl("span", "conv-chip-caret");
-      moreCaret.innerHTML = svgIcon("chevron", 10);
-      const moreDots = keeperEl("span", "conv-more-dots");
-      moreDots.innerHTML = svgIcon("kebab", 16);
-      els.more.append(els.moreMark, moreDots, moreCaret);
+      els.more.innerHTML = svgIcon("kebab", 16);
       els.more.onmousedown = (e) => e.preventDefault();
       els.more.onclick = () => convMoreClick(ctl);
       ctl.stripEls = els;
@@ -2230,7 +2224,6 @@
       const els = ctl.stripEls;
       const glyph = agentGlyph(caps);
       convGlyphSet(els.agentMark, glyph);
-      convGlyphSet(els.moreMark, glyph);
       const moreName = `${caps.label ? `${caps.label}: ` : ""}model, effort and mode`;
       els.more.setAttribute("aria-label", moreName);
       els.more.title = moreName;

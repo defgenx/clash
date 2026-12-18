@@ -1317,9 +1317,9 @@ section of `gui/dist/app/conversation.js` wires it (`gui/tests/conversation_smok
   same menus or cycle the mode (`convMoreRows`: only what is usable now), and
   long labels become their icon: *Interject now* is ⚡, *2 queued* a clock
   and 2, each keeping its label as its name. On a phone width the state text
-  goes too, its dot staying, and the agent chip merges into **…**, which
-  shows the agent's mark and a caret (✳ ▾) and heads its menu with the
-  agent's name: the header and every reply already say which agent it is.
+  goes too, its dot staying, and so does the agent chip, which only says
+  which agent it is (the session cannot switch agent): the header and every
+  reply already say it, and **…** heads its menu with the agent's name.
 - **Other processes.** `caps.blocked` says what the session refuses: `foreign`
   (another process owns it, a *Wild* row) takes no input of ours: the field is
   off and says to take it over first, and Stop and Mode are hidden. `stopped`
