@@ -17,6 +17,11 @@ const USAGE = (() => {
   vm.runInNewContext(fs.readFileSync(path.join(__dirname, "..", "harness", "fixtures.js"), "utf8"), { window: root });
   return root.HarnessFixtures.usage;
 })();
+const USAGE_LIVE = (() => {
+  const root = {};
+  vm.runInNewContext(fs.readFileSync(path.join(__dirname, "..", "harness", "fixtures.js"), "utf8"), { window: root });
+  return root.HarnessFixtures.usageLive;
+})();
 
 /// Every function of the Insights section, plus the helpers it borrows.
 const FUNCTIONS = [
@@ -61,7 +66,14 @@ const FUNCTIONS = [
   "usageTilesEl",
   "usageSpreadEl",
   "usageColumnsEl",
-  "usageDaysEl",
+  "usageTimeEl",
+  "setUsageView",
+  "setUsageFilter",
+  "usageFilterBarEl",
+  "usageLiveWanted",
+  "stopUsageLive",
+  "pollUsageLive",
+  "paintUsageLive",
   "usageRhythmEl",
   "usageTableEl",
   "usageSessionsEl",
@@ -159,7 +171,7 @@ const HARNESS = [
   { agent: "hermes", label: "Hermes", installed: false },
 ];
 
-function sandboxFor({ usage = USAGE, status = STATUS, list = LIST, keepersOn = true, dialog = null, choice = null, sessions = [], confirm = true, checkout = "/src/clash", workspace = "/w" } = {}) {
+function sandboxFor({ usage = USAGE, live = USAGE_LIVE, checks = null, status = STATUS, list = LIST, keepersOn = true, dialog = null, choice = null, sessions = [], confirm = true, checkout = "/src/clash", workspace = "/w" } = {}) {
   const win = {};
   vm.runInNewContext(AGENTS_JS, { window: win });
   win.setAgents(AGENTS);
@@ -180,7 +192,10 @@ function sandboxFor({ usage = USAGE, status = STATUS, list = LIST, keepersOn = t
     insightsSent: null,
     insightsPage: null,
     insightsTab: "suggestions",
-    insightsUsage: { days: 0, report: null, loading: null, error: "" },
+    insightsUsage: { days: 0, filter: {}, read: "", report: null, loading: null, error: "", view: "daily", hourDay: "" },
+    usageLiveState: { data: null, error: "", timer: null, busy: false, box: null },
+    USAGE_LIVE_MS: 5000,
+    uiCheckChoice: async ({ items }) => (seen.checkChoice = items, checks),
     closeInbox: () => {},
     closeMachines: () => {},
     document: { createElement: (tag) => stubEl(tag), body: stubEl(), hidden: false },
@@ -237,6 +252,10 @@ function sandboxFor({ usage = USAGE, status = STATUS, list = LIST, keepersOn = t
       if (cmd === "insights_usage") {
         if (usage instanceof Error) throw usage.message;
         return usage;
+      }
+      if (cmd === "insights_usage_live") {
+        if (live instanceof Error) throw live.message;
+        return live;
       }
       if (cmd === "insights_run") return { runId: "r3", sessionId: "an-2" };
       if (cmd === "insights_install_skill") return `/Users/me/.claude/skills/${args.name}/SKILL.md`;
@@ -604,7 +623,7 @@ test("the Usage tab reads the figures once and shows every part", async () => {
   assert.deepEqual(calls.filter(([c]) => c === "insights_usage").map(([, a]) => a.days), [14], "the settings' period, read once");
   for (const want of ["Sessions", "64", "Working time", "31 h 00 min", "Cost at list prices", "$171", "Paid through", "91%"])
     assert.ok(t.includes(want), want);
-  for (const want of ["Per session", "Median", "$0.81", "$41.30", "Day by day", "By agent CLI", "By provider", "Subscription or API", "By model", "By project", "By kind of work", "Workflow rounds by job", "Tools agents used most", "When you work", "Costliest sessions", "Cheapest sessions", "Longest sessions"])
+  for (const want of ["Per session", "Median", "$0.81", "$41.30", "Over time", "Daily", "Hourly", "Live", "By agent CLI", "By provider", "Subscription or API", "By model", "By project", "By kind of work", "Workflow rounds by job", "Tools agents used most", "When you work", "Costliest sessions", "Cheapest sessions", "Longest sessions"])
     assert.ok(t.includes(want), want);
   assert.ok(t.some((x) => x.includes("local/qwen")), "an unpriced model is named");
   for (const label of ["Analyze now", "End run", "Open session"]) assert.ok(button(root, label).classList.contains("hidden"), `${label} is the other tab's`);
@@ -649,4 +668,104 @@ test("a costly session still listed opens on a click", async () => {
   assert.equal(listed.length, 1, "only the session the sidebar lists");
   listed[0].onclick();
   assert.deepEqual(seen.opened.pop().slice(0, 2), ["u2", "Billing export"]);
+});
+
+// Through JSON: the filters are built in the sandbox's realm.
+const usageReads = (calls) => calls.filter(([c]) => c === "insights_usage").map(([, a]) => JSON.parse(JSON.stringify(a.filter)));
+const settle = async (sb) => {
+  await sb.insightsUsage.loading;
+  await new Promise((r) => setImmediate(r));
+};
+
+test("a billing pill filters the figures, its chip and Clear take it off", async () => {
+  const { sb, calls } = await openUsage();
+  const root = page(sb);
+  assert.deepEqual(usageReads(calls)[0], { billing: [], agent: [], provider: [], model: [], project: [], kind: [], workspace: [] }, "the first read keeps everything");
+  for (const want of ["Billing", "Agent CLI", "Subscription", "API", "Claude Code", "OMP"]) assert.ok(texts(root).includes(want), want);
+  button(root, "API").onclick();
+  await settle(sb);
+  assert.deepEqual(usageReads(calls).pop().billing, ["api"]);
+  assert.ok(button(root, "API").classList.contains("on") && !button(root, "All").classList.contains("on"));
+  const chip = button(root, "Billing: API ×");
+  assert.ok(chip, "the filter in force has a chip");
+  button(root, "Subscription").onclick();
+  await settle(sb);
+  assert.deepEqual(usageReads(calls).pop().billing, [], "every value ticked is no filter at all");
+  button(root, "Claude Code").onclick();
+  await settle(sb);
+  button(page(sb), "Clear filters").onclick();
+  await settle(sb);
+  assert.deepEqual(usageReads(calls).pop(), { billing: [], agent: [], provider: [], model: [], project: [], kind: [], workspace: [] });
+});
+
+test("a picker filters on the values ticked, and a breakdown row filters on a click", async () => {
+  const { sb, calls, seen } = await openUsage({ checks: ["claude-opus-5-5"] });
+  const root = page(sb);
+  const picks = descendants(root).filter((e) => e.tagName === "BUTTON" && (e.className || "").includes("usage-filter-pick"));
+  assert.equal(picks.length, 5, "provider, model, project, kind of work, workspace");
+  await picks[1].onclick();
+  await settle(sb);
+  assert.ok(seen.checkChoice.every((i) => i.checked), "with no filter every value starts ticked");
+  assert.deepEqual(usageReads(calls).pop().model, ["claude-opus-5-5"]);
+  const row = descendants(page(sb)).find((e) => e.tagName === "BUTTON" && (e.className || "").startsWith("usage-row") && texts(e).includes("~/code/app"));
+  row.onclick();
+  await settle(sb);
+  const f = usageReads(calls).pop();
+  assert.deepEqual([f.model, f.project], [["claude-opus-5-5"], ["~/code/app"]], "filters on two dimensions add up");
+  const tools = descendants(page(sb)).filter((e) => (e.className || "").startsWith("usage-row") && texts(e).includes("Bash"));
+  assert.ok(tools.length && tools.every((e) => e.tagName !== "BUTTON"), "a tool is no value a filter names");
+});
+
+test("an empty filtered period says so and keeps the bar to take the filter off", async () => {
+  const { sb } = await openUsage({ usage: { ...USAGE, totals: { ...USAGE.totals, sessions: 0 } } });
+  sb.insightsUsage.filter = sb.usageFilterOf({ billing: ["api"] });
+  sb.renderInsights(page(sb));
+  assert.ok(texts(page(sb)).includes("Nothing matches the filter"));
+  assert.ok(button(page(sb), "Clear filters"));
+});
+
+test("a day opens hour by hour, and the arrows step through the period", async () => {
+  const { sb } = await openUsage();
+  const root = page(sb);
+  const dayCols = descendants(root).filter((e) => e.tagName === "BUTTON" && (e.className || "").startsWith("usage-col"));
+  assert.equal(dayCols.length, USAGE.days.length, "a column per day, each a button");
+  const busy = USAGE.days.filter((d) => d.sessions).pop();
+  descendants(root).find((e) => e.tagName === "BUTTON" && e.className === "usage-day-row").onclick();
+  assert.equal(sb.insightsUsage.view, "hourly");
+  assert.equal(sb.insightsUsage.hourDay, busy.date, "the newest day with work is the first row");
+  const hours = descendants(page(sb)).find((e) => (e.className || "") === "usage-cols hours24");
+  assert.equal(hours.children.length, 24);
+  assert.ok(hours.children.some((c) => (c.title || "").includes("tokens")), "the day's hours have figures");
+  button(page(sb), "‹").onclick();
+  assert.notEqual(sb.insightsUsage.hourDay, busy.date);
+  assert.ok(button(page(sb), "Daily"));
+});
+
+test("the live view reads the last hour on its own, filtered, and stops when left", async () => {
+  const { sb, calls, seen } = await openUsage({ sessions: [{ id: "u1", is_running: true }] });
+  sb.insightsUsage.filter = sb.usageFilterOf({ agent: ["claude"] });
+  sb.setUsageView("live");
+  await new Promise((r) => setImmediate(r));
+  await new Promise((r) => setImmediate(r));
+  const live = calls.filter(([c]) => c === "insights_usage_live");
+  assert.ok(live.length >= 1 && live.every(([, a]) => a.filter.agent[0] === "claude"), "the live read carries the filter");
+  const t = texts(page(sb));
+  for (const want of ["Last 5 minutes", "Pace", "Last hour", "Spending now", "Minute by minute", "Auth refactor · implement", "Glm migration notes"]) assert.ok(t.includes(want), want);
+  const minutes = descendants(page(sb)).find((e) => (e.className || "") === "usage-cols minutes");
+  assert.equal(minutes.children.length, 60);
+  assert.ok((minutes.children[59].className || "").includes("now"), "the minute in progress is marked");
+  assert.ok(seen.timers.includes(5000), "the next read is scheduled");
+  const open = descendants(sb.usageLiveState.box).filter((e) => e.tagName === "BUTTON" && (e.className || "").startsWith("usage-session"));
+  assert.equal(open.length, 1, "only the session the sidebar lists opens");
+  sb.setInsightsTab("suggestions");
+  assert.equal(sb.usageLiveState.box, null, "leaving the tab stops the live view");
+  assert.equal(sb.usageLiveWanted(), false);
+});
+
+test("a failed live read says why", async () => {
+  const { sb } = await openUsage({ live: new Error("no projects folder") });
+  sb.setUsageView("live");
+  await new Promise((r) => setImmediate(r));
+  await new Promise((r) => setImmediate(r));
+  assert.ok(texts(page(sb)).some((x) => x.includes("no projects folder")));
 });

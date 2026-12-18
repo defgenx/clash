@@ -4498,6 +4498,7 @@ fn main() {
             insights::insights_run,
             insights::insights_end_run,
             insights::insights_usage,
+            insights::insights_usage_live,
             insights::insights_outcome,
             insights::insights_install_skill,
             insights::insights_add_instruction,

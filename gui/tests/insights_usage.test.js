@@ -104,3 +104,99 @@ test("the spread, the unpriced note and the empty check", () => {
   assert.equal(U.usageEmpty({}), true);
   assert.ok(U.usageHeadline(REPORT).includes(" to "));
 });
+
+const LIVE = (() => {
+  const root = {};
+  vm.runInNewContext(fs.readFileSync(path.join(__dirname, "..", "harness", "fixtures.js"), "utf8"), { window: root });
+  return root.HarnessFixtures.usageLive;
+})();
+const NONE = { billing: [], agent: [], provider: [], model: [], project: [], kind: [], workspace: [] };
+
+test("a filter has every dimension, and every value ticked is no filter", () => {
+  assert.deepEqual(U.usageFilterOf(null), NONE);
+  assert.deepEqual(U.usageFilterOf({ model: ["a"], nonsense: ["x"], kind: "you" }), { ...NONE, model: ["a"] }, "unknown or malformed fields are dropped");
+  assert.ok(U.usageFilterEmpty({}) && !U.usageFilterEmpty({ agent: ["omp"] }));
+  assert.deepEqual(U.usageFilterSet({}, "billing", ["api", "api"]).billing, ["api"]);
+  assert.deepEqual(U.usageFilterSet({}, "billing", ["api", "subscription"], ["subscription", "api"]).billing, []);
+  const on = U.usageFilterToggle({}, "project", "~/a");
+  assert.deepEqual(on.project, ["~/a"]);
+  assert.deepEqual(U.usageFilterToggle(on, "project", "~/a").project, []);
+  assert.equal(U.usageFilterKey({ agent: ["omp"] }), U.usageFilterKey({ ...NONE, agent: ["omp"] }), "one spelling per filter");
+});
+
+test("the filter bar offers each dimension with two values or more, pills for the short ones", () => {
+  const bar = U.usageFilterBar(REPORT.facets, { billing: ["api"] });
+  assert.deepEqual(bar.map((g) => g.dim), ["billing", "agent", "provider", "model", "project", "kind", "workspace"]);
+  const billing = bar[0];
+  assert.ok(billing.pills && billing.active);
+  assert.equal(billing.summary, "API");
+  assert.deepEqual(JSON.parse(JSON.stringify(billing.options.map((o) => [o.key, o.on, o.value]))), [["subscription", false, "$156"], ["api", true, "$15.10"]]);
+  assert.equal(bar.find((g) => g.dim === "kind").pills, false, "a pill row holds at most four");
+  assert.equal(bar.find((g) => g.dim === "workspace").options[2].label, "No workspace");
+  const single = U.usageFilterBar({ ...REPORT.facets, provider: [REPORT.facets.provider[0]] }, {});
+  assert.ok(!single.some((g) => g.dim === "provider"), "one value is nothing to filter on");
+  const gone = U.usageFilterBar(REPORT.facets, { model: ["old-model"] }).find((g) => g.dim === "model");
+  assert.ok(gone.options.some((o) => o.key === "old-model" && o.on), "a chosen value the period lacks is still there to take off");
+  assert.equal(gone.summary, "old-model");
+  assert.deepEqual(
+    U.usageFilterChips(REPORT.facets, { agent: ["omp"], workspace: [""] }).map((c) => c.label),
+    ["Agent CLI: OMP", "Workspace: No workspace"]
+  );
+});
+
+test("breakdown rows name the filter a click sets; the folded rest names none", () => {
+  const report = { ...REPORT, byModel: [...REPORT.byModel, { key: "other", label: "4 more", sessions: 1, tokens: 1, cost: 0.1, share: 0 }] };
+  const tables = Object.fromEntries(U.usageTables(report).map((t) => [t.id, t]));
+  assert.deepEqual(tables.model.rows[0].filter, { dim: "model", key: "claude-opus-5-5" });
+  assert.equal(tables.model.rows.at(-1).filter, null);
+  assert.equal(tables.agent.dim, "agent");
+  assert.ok(tables.job.rows.every((r) => r.filter === null), "a job is no filter dimension");
+});
+
+test("one day hour by hour, with the days to step to", () => {
+  const worked = REPORT.days.filter((d) => d.sessions);
+  const last = worked.at(-1);
+  const h = U.usageHours(REPORT, "");
+  assert.equal(h.date, last.date, "no day asked: the latest day with work");
+  assert.equal(h.bars.length, 24);
+  assert.equal(h.bars[3].tick, "03");
+  assert.match(h.peak, /^busiest 11:00–12:00/);
+  const sum = REPORT.hourly.filter((x) => x.time.startsWith(last.date)).reduce((a, x) => a + x.cost, 0);
+  assert.equal(h.total, U.usageMoney(sum));
+  assert.equal(h.bars[2].title, "02:00: nothing");
+  const first = U.usageHours(REPORT, REPORT.days[0].date);
+  assert.equal(first.prev, "", "the period's first day has none before it");
+  assert.equal(first.next, REPORT.days[1].date);
+  assert.equal(U.usageHourDay(REPORT, "1999-01-01"), last.date, "a day out of the period falls back");
+  assert.equal(U.usageHours({ days: [] }, "").peak, "nothing that day");
+});
+
+test("day rows list the days with work, newest first", () => {
+  const rows = U.usageDayRows(REPORT);
+  const worked = REPORT.days.filter((d) => d.sessions);
+  assert.equal(rows.length, worked.length);
+  assert.equal(rows[0].date, worked.at(-1).date);
+  assert.match(rows[0].facts, /requests? · \d+ sessions?/);
+});
+
+test("the live view: the pace, the last hour by minute and who is spending", () => {
+  const v = U.usageLive(LIVE);
+  assert.equal(v.measure, "cost");
+  assert.equal(v.empty, false);
+  const tiles = Object.fromEntries(v.tiles.map((t) => [t.id, t]));
+  assert.equal(tiles.recent.value, U.usageMoney(LIVE.recent.cost));
+  assert.equal(tiles.pace.value, `${U.usageMoney(LIVE.recent.cost * 12)} an hour`);
+  assert.equal(tiles.sessions.value, "2");
+  assert.equal(v.bars.length, 60);
+  assert.ok(v.bars[59].now && v.bars[59].tick === "now" && !v.bars[58].now);
+  assert.ok(v.sessions[0].hot && !v.sessions[2].hot, "only a session that spent in the last 5 minutes is hot");
+  assert.equal(v.sessions[0].when, "8 s ago");
+  assert.equal(v.sessions[2].when, "22 min ago");
+  assert.match(v.sessions[0].facts, /claude-opus-5-5 · Subscription · ~\/code\/app/);
+  const idle = U.usageLive({ ...LIVE, recent: { sessions: 0, requests: 0, tokens: 0, cost: 0 }, lastHour: { sessions: 0, requests: 0, tokens: 0, cost: 0 } });
+  assert.equal(idle.empty, true);
+  assert.equal(idle.measure, "tokens");
+  assert.equal(idle.tiles.find((t) => t.id === "pace").value, "idle");
+  assert.equal(U.usageLive(null), null);
+  assert.deepEqual([0, 4000, 40000, 90000, 7200000].map(U.usageAgo), ["just now", "just now", "40 s ago", "2 min ago", "2 h ago"]);
+});

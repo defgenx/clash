@@ -316,6 +316,31 @@ enum InsightsCmd {
         /// Days of history, up to 90 (default: insights.days)
         #[arg(long)]
         days: Option<u32>,
+        /// The last hour, minute by minute, and the sessions spending now
+        #[arg(long)]
+        live: bool,
+        /// Only these agent CLIs (claude, omp, hermes), comma-separated
+        #[arg(long, value_delimiter = ',')]
+        agent: Vec<String>,
+        /// Only this billing: subscription, api, unknown
+        #[arg(long, value_delimiter = ',')]
+        billing: Vec<String>,
+        /// Only these providers (anthropic, openrouter…)
+        #[arg(long, value_delimiter = ',')]
+        provider: Vec<String>,
+        /// Only these model ids
+        #[arg(long, value_delimiter = ',')]
+        model: Vec<String>,
+        /// Only these projects, as the report names them (`~/src/app`)
+        #[arg(long, value_delimiter = ',')]
+        project: Vec<String>,
+        /// Only this kind of work: you, workflow, keeper, keeper-started,
+        /// team, insights, outside
+        #[arg(long, value_delimiter = ',')]
+        kind: Vec<String>,
+        /// Only these GUI workspaces, by name
+        #[arg(long, value_delimiter = ',')]
+        workspace: Vec<String>,
         /// Print the report as JSON
         #[arg(long)]
         json: bool,
@@ -1027,10 +1052,43 @@ async fn run_insights(action: InsightsCmd) -> Result<()> {
                 eprintln!("(built in {:.1}s)", started.elapsed().as_secs_f64());
             }
         }
-        InsightsCmd::Usage { days, json } => {
+        InsightsCmd::Usage {
+            days,
+            live,
+            agent,
+            billing,
+            provider,
+            model,
+            project,
+            kind,
+            workspace,
+            json,
+        } => {
             let started = std::time::Instant::now();
-            let report =
-                infrastructure::usage::report(&cfg, days.unwrap_or(cfg.insights.days), now());
+            let filter = application::usage::Filter {
+                agent,
+                billing,
+                provider,
+                model,
+                project,
+                kind,
+                workspace,
+            };
+            if live {
+                let live = infrastructure::usage::live(&cfg, now(), &filter);
+                if json {
+                    println!("{}", serde_json::to_string_pretty(&live)?);
+                } else {
+                    print!("{}", application::usage::live_text(&live, &filter));
+                }
+                return Ok(());
+            }
+            let report = infrastructure::usage::report(
+                &cfg,
+                days.unwrap_or(cfg.insights.days),
+                now(),
+                &filter,
+            );
             if json {
                 println!("{}", serde_json::to_string_pretty(&report)?);
             } else {

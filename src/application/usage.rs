@@ -9,7 +9,7 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 use chrono::{Datelike, NaiveDateTime, Timelike};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 use crate::domain::entities::AgentKind;
 use crate::domain::registry::ClashSession;
@@ -29,6 +29,13 @@ const MAX_WORKSPACES: usize = 15;
 const MAX_TOP: usize = 10;
 const MAX_CHEAPEST: usize = 3;
 const MAX_LONGEST: usize = 5;
+const MAX_FACETS: usize = 30;
+/// The live view's window, in one-minute columns.
+pub const LIVE_MINUTES: i64 = 60;
+/// What the live view calls "right now".
+pub const LIVE_RECENT_MS: i64 = 5 * 60_000;
+const MAX_LIVE_SESSIONS: usize = 12;
+const MINUTE_MS: i64 = 60_000;
 
 /// Who pays for a call.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize)]
@@ -44,6 +51,14 @@ pub enum Billing {
 }
 
 impl Billing {
+    /// Its key in rows, facets and filters.
+    pub fn key(self) -> &'static str {
+        match self {
+            Billing::Subscription => "subscription",
+            Billing::Api => "api",
+            Billing::Unknown => "unknown",
+        }
+    }
     pub fn label(self) -> &'static str {
         match self {
             Billing::Subscription => "Subscription",
@@ -468,6 +483,8 @@ pub struct UsageReport {
     pub tools: Vec<ToolCount>,
     /// One entry per local day of the window, oldest first.
     pub days: Vec<Day>,
+    /// Clock hour by clock hour, oldest first; hours with nothing left out.
+    pub hourly: Vec<Hour>,
     /// By local hour of day (24) and weekday (7, Monday first).
     pub hours: Vec<Slot>,
     pub weekdays: Vec<Slot>,
@@ -476,6 +493,9 @@ pub struct UsageReport {
     pub longest: Vec<SessionRow>,
     /// Models nothing prices: their tokens are counted, their cost is not.
     pub unpriced: Vec<Unpriced>,
+    /// The filter the figures are under, and every value it could name.
+    pub filter: Filter,
+    pub facets: Facets,
 }
 
 #[derive(Debug, Default, Clone, PartialEq, Serialize)]
@@ -567,6 +587,7 @@ pub struct ToolCount {
 pub struct Day {
     pub date: String,
     pub sessions: usize,
+    pub requests: u64,
     pub tokens: u64,
     pub cost: f64,
     pub active_ms: i64,
@@ -604,6 +625,188 @@ pub struct Unpriced {
     pub tokens: u64,
 }
 
+/// One clock hour of the window (only hours something happened in).
+#[derive(Debug, Default, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Hour {
+    /// Its start, epoch millis, and as local time (`2026-12-18 14:00`).
+    pub at: i64,
+    pub time: String,
+    pub sessions: usize,
+    pub requests: u64,
+    pub tokens: u64,
+    pub cost: f64,
+    pub active_ms: i64,
+}
+
+/// What the report counts. An empty list keeps every value; a call must
+/// match every dimension that lists something, and any value it lists.
+/// Keys are the rows' (`Row::key`) and the facets'.
+#[derive(Debug, Default, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct Filter {
+    pub agent: Vec<String>,
+    pub billing: Vec<String>,
+    pub provider: Vec<String>,
+    pub model: Vec<String>,
+    pub project: Vec<String>,
+    pub kind: Vec<String>,
+    pub workspace: Vec<String>,
+}
+
+impl Filter {
+    pub fn is_empty(&self) -> bool {
+        self.session_dims().iter().all(|d| d.is_empty()) && !self.on_calls()
+    }
+    /// Whether it narrows calls, not only whole sessions.
+    fn on_calls(&self) -> bool {
+        !(self.billing.is_empty() && self.provider.is_empty() && self.model.is_empty())
+    }
+    fn session_dims(&self) -> [&Vec<String>; 4] {
+        [&self.agent, &self.project, &self.kind, &self.workspace]
+    }
+    fn keeps_session(&self, agent: &str, project: &str, kind: &str, workspace: &str) -> bool {
+        self.session_dims()
+            .into_iter()
+            .zip([agent, project, kind, workspace])
+            .all(|(list, v)| allows(list, v))
+    }
+    fn keeps_call(&self, r: &Route) -> bool {
+        allows(&self.billing, r.billing.key())
+            && allows(&self.provider, &r.provider)
+            && allows(&self.model, &r.model)
+    }
+}
+
+fn allows(list: &[String], value: &str) -> bool {
+    list.is_empty() || list.iter().any(|v| v == value)
+}
+
+/// A value a filter can name, with what it spent in the whole window.
+#[derive(Debug, Default, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Facet {
+    pub key: String,
+    pub label: String,
+    pub tokens: u64,
+    pub cost: f64,
+}
+
+/// Every value of every filter dimension, read before the filter applies,
+/// so a filter never hides its own way back. Costliest first.
+#[derive(Debug, Default, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Facets {
+    pub agent: Vec<Facet>,
+    pub billing: Vec<Facet>,
+    pub provider: Vec<Facet>,
+    pub model: Vec<Facet>,
+    pub project: Vec<Facet>,
+    pub kind: Vec<Facet>,
+    pub workspace: Vec<Facet>,
+}
+
+#[derive(Default)]
+struct FacetsAcc([BTreeMap<String, Facet>; 7]);
+
+impl FacetsAcc {
+    const AGENT: usize = 0;
+    const BILLING: usize = 1;
+    const PROVIDER: usize = 2;
+    const MODEL: usize = 3;
+    const PROJECT: usize = 4;
+    const KIND: usize = 5;
+    const WORKSPACE: usize = 6;
+
+    fn add(&mut self, dim: usize, key: &str, label: &str, tokens: u64, cost: f64) {
+        let f = self.0[dim].entry(key.to_string()).or_insert_with(|| Facet {
+            key: key.to_string(),
+            label: label.to_string(),
+            ..Facet::default()
+        });
+        f.tokens += tokens;
+        f.cost += cost;
+    }
+    fn done(self) -> Facets {
+        let [agent, billing, provider, model, project, kind, workspace] = self.0.map(|m| {
+            let mut v: Vec<Facet> = m.into_values().collect();
+            v.sort_by(|a, b| {
+                b.cost
+                    .total_cmp(&a.cost)
+                    .then(b.tokens.cmp(&a.tokens))
+                    .then(a.label.cmp(&b.label))
+            });
+            v.truncate(MAX_FACETS);
+            v
+        });
+        Facets {
+            agent,
+            billing,
+            provider,
+            model,
+            project,
+            kind,
+            workspace,
+        }
+    }
+}
+
+/// What the last hour spent, minute by minute, and who is spending now.
+#[derive(Debug, Default, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LiveUsage {
+    /// When it was read, epoch millis.
+    pub at: i64,
+    /// `LIVE_MINUTES` one-minute columns, oldest first; the last is the
+    /// minute in progress.
+    pub minutes: Vec<Minute>,
+    pub last_hour: Burst,
+    /// The last `LIVE_RECENT_MS`.
+    pub recent: Burst,
+    /// Sessions that called a model in the last hour, latest call first.
+    pub sessions: Vec<LiveSession>,
+    pub facets: Facets,
+}
+
+#[derive(Debug, Default, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Minute {
+    pub at: i64,
+    pub requests: u64,
+    pub tokens: u64,
+    pub cost: f64,
+}
+
+#[derive(Debug, Default, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Burst {
+    pub sessions: usize,
+    pub requests: u64,
+    pub tokens: u64,
+    pub cost: f64,
+}
+
+#[derive(Debug, Default, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LiveSession {
+    pub id: String,
+    pub agent: String,
+    pub name: String,
+    pub project: String,
+    pub kind: String,
+    /// Its latest call's model and billing.
+    pub model: String,
+    pub billing: String,
+    /// Over the last hour.
+    pub requests: u64,
+    pub tokens: u64,
+    pub cost: f64,
+    /// Over the last `LIVE_RECENT_MS`.
+    pub recent_tokens: u64,
+    pub recent_cost: f64,
+    pub last_at: i64,
+}
+
 /// What a report is built from.
 pub struct Sources<'a> {
     pub sessions: Vec<SessionUsage>,
@@ -619,6 +822,7 @@ pub struct Sources<'a> {
     pub local: &'a dyn Fn(i64) -> NaiveDateTime,
     /// An agent CLI's display name.
     pub agent_label: &'a dyn Fn(AgentKind) -> &'static str,
+    pub filter: &'a Filter,
 }
 
 #[derive(Default)]
@@ -725,13 +929,121 @@ fn session_name(given: &str, title: &str, id: &str) -> String {
         .unwrap_or_else(|| format!("Session {}", id.chars().take(8).collect::<String>()))
 }
 
+/// A session as a report counts it: whose it is, and its calls in the
+/// window that the filter keeps.
+struct Counted<'a> {
+    index: usize,
+    s: &'a SessionUsage,
+    fact: Option<&'a Known>,
+    origin: Origin,
+    project: String,
+    workspace: &'a str,
+    calls: Vec<&'a Call>,
+}
+
+/// The sessions `src` counts, in order, and the facets of all of them. The
+/// oldest transcript owns an answer copied into a later one, whether or not
+/// the filter keeps it.
+fn counted<'a>(sessions: &'a [SessionUsage], src: &Sources<'a>) -> (Vec<Counted<'a>>, Facets) {
+    let mut copied: HashSet<u64> = HashSet::new();
+    let mut facets = FacetsAcc::default();
+    let mut out = Vec::new();
+    for (index, s) in sessions.iter().enumerate() {
+        if crate::application::insights::excluded(&s.cwd, src.exclude) {
+            continue;
+        }
+        let calls: Vec<&Call> = s
+            .calls
+            .iter()
+            .filter(|c| (src.from_ms..=src.to_ms).contains(&c.at))
+            .filter(|c| c.key == 0 || copied.insert(c.key))
+            .collect();
+        if calls.is_empty() && (s.prompts == 0 || s.last < src.from_ms) {
+            continue;
+        }
+        let fact = src.known.get(&s.id);
+        let origin = fact.map_or(Origin::Outside, |k| k.origin);
+        let project = tilde(project_of(&s.cwd), src.home);
+        let project = if project.is_empty() {
+            "(no folder)".to_string()
+        } else {
+            project
+        };
+        let workspace = fact.map_or("", |k| k.workspace.as_str());
+
+        let (tokens, cost) = calls.iter().fold((0, 0.0), |(t, c), call| {
+            (t + call.tokens.total(), c + call.cost.unwrap_or(0.0))
+        });
+        let agent = s.agent.as_str();
+        facets.add(
+            FacetsAcc::AGENT,
+            agent,
+            (src.agent_label)(s.agent),
+            tokens,
+            cost,
+        );
+        facets.add(FacetsAcc::PROJECT, &project, &project, tokens, cost);
+        facets.add(FacetsAcc::KIND, origin.key(), origin.label(), tokens, cost);
+        facets.add(
+            FacetsAcc::WORKSPACE,
+            workspace,
+            workspace_label(workspace),
+            tokens,
+            cost,
+        );
+        for c in &calls {
+            let r = &s.routes[c.route];
+            let (t, cost) = (c.tokens.total(), c.cost.unwrap_or(0.0));
+            facets.add(
+                FacetsAcc::BILLING,
+                r.billing.key(),
+                r.billing.label(),
+                t,
+                cost,
+            );
+            facets.add(FacetsAcc::PROVIDER, &r.provider, &r.provider, t, cost);
+            facets.add(FacetsAcc::MODEL, &r.model, &r.model, t, cost);
+        }
+
+        let f = src.filter;
+        if !f.keeps_session(agent, &project, origin.key(), workspace) {
+            continue;
+        }
+        let calls: Vec<&Call> = calls
+            .into_iter()
+            .filter(|c| f.keeps_call(&s.routes[c.route]))
+            .collect();
+        // A call filter keeps the sessions it has calls of.
+        if f.on_calls() && calls.is_empty() {
+            continue;
+        }
+        out.push(Counted {
+            index,
+            s,
+            fact,
+            origin,
+            project,
+            workspace,
+            calls,
+        });
+    }
+    (out, facets.done())
+}
+
+fn workspace_label(workspace: &str) -> &str {
+    if workspace.is_empty() {
+        "No workspace"
+    } else {
+        workspace
+    }
+}
+
 pub fn build_report(mut src: Sources) -> UsageReport {
     let local = src.local;
     let day_of = |ms: i64| local(ms).format("%Y-%m-%d").to_string();
-    // The oldest transcript owns an answer copied into a later one.
-    src.sessions
-        .sort_by(|a, b| a.first.cmp(&b.first).then(a.id.cmp(&b.id)));
-    let mut copied: HashSet<u64> = HashSet::new();
+    let mut sessions = std::mem::take(&mut src.sessions);
+    sessions.sort_by(|a, b| a.first.cmp(&b.first).then(a.id.cmp(&b.id)));
+    let (counted, facets) = counted(&sessions, &src);
 
     let mut totals = Totals::default();
     let (mut agents, mut providers, mut billings, mut models) = (
@@ -745,6 +1057,7 @@ pub fn build_report(mut src: Sources) -> UsageReport {
     let (mut items, mut workspaces) = (Table::default(), Table::default());
     let mut tools: HashMap<String, u64> = HashMap::new();
     let mut days: BTreeMap<String, (HashSet<usize>, Day)> = BTreeMap::new();
+    let mut hourly: BTreeMap<i64, (HashSet<usize>, Hour)> = BTreeMap::new();
     let mut hours = vec![Slot::default(); 24];
     let mut weekdays = vec![Slot::default(); 7];
     let mut unpriced: HashMap<String, u64> = HashMap::new();
@@ -765,29 +1078,14 @@ pub fn build_report(mut src: Sources) -> UsageReport {
             None => break,
         }
     }
+    let in_window = |hour: i64| {
+        (src.from_ms.div_euclid(HOUR_MS)..=src.to_ms.div_euclid(HOUR_MS)).contains(&hour)
+    };
 
-    for (i, s) in src.sessions.iter().enumerate() {
-        if crate::application::insights::excluded(&s.cwd, src.exclude) {
-            continue;
-        }
-        let calls: Vec<&Call> = s
-            .calls
-            .iter()
-            .filter(|c| (src.from_ms..=src.to_ms).contains(&c.at))
-            .filter(|c| c.key == 0 || copied.insert(c.key))
-            .collect();
-        if calls.is_empty() && (s.prompts == 0 || s.last < src.from_ms) {
-            continue;
-        }
-        let fact = src.known.get(&s.id);
-        let origin = fact.map_or(Origin::Outside, |k| k.origin);
+    for c in &counted {
+        let (i, s, fact, origin) = (c.index, c.s, c.fact, c.origin);
         let agent_label = (src.agent_label)(s.agent);
-        let project = tilde(project_of(&s.cwd), src.home);
-        let project = if project.is_empty() {
-            "(no folder)".to_string()
-        } else {
-            project
-        };
+        let project = &c.project;
         let active = s.active_ms();
 
         totals.sessions += 1;
@@ -805,6 +1103,11 @@ pub fn build_report(mut src: Sources) -> UsageReport {
                 seen.insert(i);
                 day.active_ms += ms;
             }
+            if in_window(*hour) {
+                let (seen, h) = hourly.entry(*hour).or_default();
+                seen.insert(i);
+                h.active_ms += ms;
+            }
         }
         for (table, key, label) in [
             (&mut agents, s.agent.as_str(), agent_label),
@@ -817,12 +1120,8 @@ pub fn build_report(mut src: Sources) -> UsageReport {
         }
         let job = fact.map(|k| k.job.as_str()).filter(|j| !j.is_empty());
         let item = fact.map(|k| k.item.as_str()).filter(|x| !x.is_empty());
-        let workspace = fact.map_or("", |k| k.workspace.as_str());
-        let workspace_label = if workspace.is_empty() {
-            "No workspace"
-        } else {
-            workspace
-        };
+        let workspace = c.workspace;
+        let workspace_label = workspace_label(workspace);
         for (table, key, label) in [
             (&mut jobs, job, job),
             (&mut items, item, item),
@@ -848,7 +1147,7 @@ pub fn build_report(mut src: Sources) -> UsageReport {
             ..SessionRow::default()
         };
         let mut by_model: HashMap<&str, (f64, u64)> = HashMap::new();
-        for c in calls {
+        for c in &c.calls {
             let r = &s.routes[c.route];
             let cost = c.cost.unwrap_or(0.0);
             totals.requests += 1;
@@ -862,14 +1161,9 @@ pub fn build_report(mut src: Sources) -> UsageReport {
             }
             agents.call(s.agent.as_str(), agent_label, i, c);
             providers.call(&r.provider, &r.provider, i, c);
-            billings.call(
-                &format!("{:?}", r.billing).to_lowercase(),
-                r.billing.label(),
-                i,
-                c,
-            );
+            billings.call(r.billing.key(), r.billing.label(), i, c);
             models.call(&r.model, &r.model, i, c);
-            projects.call(&project, &project, i, c);
+            projects.call(project, project, i, c);
             kinds.call(origin.key(), origin.label(), i, c);
             if let Some(job) = job {
                 jobs.call(job, job, i, c);
@@ -883,9 +1177,15 @@ pub fn build_report(mut src: Sources) -> UsageReport {
             weekdays[t.weekday().num_days_from_monday() as usize].cost += cost;
             if let Some((seen, day)) = days.get_mut(&day_of(c.at)) {
                 seen.insert(i);
+                day.requests += 1;
                 day.tokens += c.tokens.total();
                 day.cost += cost;
             }
+            let (seen, h) = hourly.entry(c.at.div_euclid(HOUR_MS)).or_default();
+            seen.insert(i);
+            h.requests += 1;
+            h.tokens += c.tokens.total();
+            h.cost += cost;
             let m = by_model.entry(r.model.as_str()).or_default();
             m.0 += cost;
             m.1 += c.tokens.total();
@@ -913,6 +1213,15 @@ pub fn build_report(mut src: Sources) -> UsageReport {
         })
         .collect();
     totals.active_days = days.iter().filter(|d| d.sessions > 0).count();
+    let hourly: Vec<Hour> = hourly
+        .into_iter()
+        .map(|(hour, (seen, mut h))| {
+            h.at = hour * HOUR_MS;
+            h.time = local(h.at).format("%Y-%m-%d %H:%M").to_string();
+            h.sessions = seen.len();
+            h
+        })
+        .collect();
 
     let called: Vec<&SessionRow> = rows.iter().filter(|r| r.requests > 0).collect();
     let spread =
@@ -975,12 +1284,95 @@ pub fn build_report(mut src: Sources) -> UsageReport {
         per_session,
         tools,
         days,
+        hourly,
         hours,
         weekdays,
         costliest,
         cheapest,
         longest,
         unpriced,
+        filter: src.filter.clone(),
+        facets,
+    }
+}
+
+/// The start of the live view's window: `LIVE_MINUTES` whole minutes,
+/// the one `now` is in last.
+pub fn live_from(now: i64) -> i64 {
+    now.div_euclid(MINUTE_MS) * MINUTE_MS - (LIVE_MINUTES - 1) * MINUTE_MS
+}
+
+/// The live view of `src`, whose window is `live_from(now)..=now`.
+pub fn build_live(mut src: Sources, now: i64) -> LiveUsage {
+    let start = live_from(now);
+    src.from_ms = start;
+    src.to_ms = now;
+    let mut sessions = std::mem::take(&mut src.sessions);
+    sessions.sort_by(|a, b| a.first.cmp(&b.first).then(a.id.cmp(&b.id)));
+    let (counted, facets) = counted(&sessions, &src);
+    let mut minutes: Vec<Minute> = (0..LIVE_MINUTES)
+        .map(|i| Minute {
+            at: start + i * MINUTE_MS,
+            ..Minute::default()
+        })
+        .collect();
+    let (mut last_hour, mut recent) = (Burst::default(), Burst::default());
+    let mut live = Vec::new();
+    for c in &counted {
+        if c.calls.is_empty() {
+            continue;
+        }
+        let s = c.s;
+        let latest = c.calls.iter().max_by_key(|call| call.at).copied();
+        let route = latest.map(|call| &s.routes[call.route]);
+        let mut row = LiveSession {
+            id: s.id.clone(),
+            agent: s.agent.as_str().to_string(),
+            name: session_name(c.fact.map_or("", |k| k.name.as_str()), &s.title, &s.id),
+            project: c.project.clone(),
+            kind: c.origin.label().to_string(),
+            model: route.map(|r| r.model.clone()).unwrap_or_default(),
+            billing: route
+                .map(|r| r.billing.label().to_string())
+                .unwrap_or_default(),
+            last_at: latest.map_or(0, |call| call.at),
+            ..LiveSession::default()
+        };
+        for call in &c.calls {
+            let (t, cost) = (call.tokens.total(), call.cost.unwrap_or(0.0));
+            let m = &mut minutes[((call.at - start) / MINUTE_MS) as usize];
+            m.requests += 1;
+            m.tokens += t;
+            m.cost += cost;
+            row.requests += 1;
+            row.tokens += t;
+            row.cost += cost;
+            if call.at > now - LIVE_RECENT_MS {
+                row.recent_tokens += t;
+                row.recent_cost += cost;
+                recent.requests += 1;
+                recent.tokens += t;
+                recent.cost += cost;
+            }
+        }
+        last_hour.sessions += 1;
+        last_hour.requests += row.requests;
+        last_hour.tokens += row.tokens;
+        last_hour.cost += row.cost;
+        if row.recent_tokens > 0 {
+            recent.sessions += 1;
+        }
+        live.push(row);
+    }
+    live.sort_by(|a, b| b.last_at.cmp(&a.last_at).then(a.id.cmp(&b.id)));
+    live.truncate(MAX_LIVE_SESSIONS);
+    LiveUsage {
+        at: now,
+        minutes,
+        last_hour,
+        recent,
+        sessions: live,
+        facets,
     }
 }
 
@@ -1019,9 +1411,14 @@ pub fn summary_text(r: &UsageReport) -> String {
     let t = &r.totals;
     let _ = writeln!(
         o,
-        "Usage, {} to {} ({} days)\n",
+        "Usage, {} to {} ({} days)",
         r.window.from, r.window.to, r.window.days
     );
+    let filtered = filter_words(&r.filter, &r.facets);
+    if !filtered.is_empty() {
+        let _ = writeln!(o, "Only {filtered}");
+    }
+    let _ = writeln!(o);
     let _ = writeln!(
         o,
         "  {} sessions on {} days · {} prompts · {} of work",
@@ -1110,10 +1507,136 @@ pub fn summary_text(r: &UsageReport) -> String {
     sessions("Costliest sessions", &r.costliest);
     sessions("Cheapest sessions", &r.cheapest);
     sessions("Longest sessions", &r.longest);
+    let worked: Vec<&Day> = r.days.iter().filter(|d| d.sessions > 0).collect();
+    if !worked.is_empty() {
+        let _ = writeln!(o, "\nDay by day");
+        for d in worked {
+            let _ = writeln!(
+                o,
+                "  {:<12} {:>9}  {:>8} tokens  {:>5} requests  {:>3} sessions  {}",
+                d.date,
+                money(d.cost),
+                count(d.tokens),
+                d.requests,
+                d.sessions,
+                duration(d.active_ms)
+            );
+        }
+    }
+    // The last day of the window, hour by hour.
+    let recent: Vec<&Hour> = match r.hourly.last() {
+        Some(last) => r
+            .hourly
+            .iter()
+            .filter(|h| h.at > last.at - 24 * HOUR_MS)
+            .collect(),
+        None => Vec::new(),
+    };
+    if !recent.is_empty() {
+        let _ = writeln!(o, "\nHour by hour (the last 24 hours with work)");
+        for h in recent {
+            let _ = writeln!(
+                o,
+                "  {:<17} {:>9}  {:>8} tokens  {:>5} requests  {:>3} sessions",
+                h.time,
+                money(h.cost),
+                count(h.tokens),
+                h.requests,
+                h.sessions
+            );
+        }
+    }
     if !r.unpriced.is_empty() {
         let _ = writeln!(o, "\nNot priced (tokens counted, cost not):");
         for u in &r.unpriced {
             let _ = writeln!(o, "  {:<44} {:>9} tokens", u.model, count(u.tokens));
+        }
+    }
+    o
+}
+
+/// A filter in words, values by their facet labels: `billing Subscription
+/// · agent Claude Code`. Empty for none.
+pub fn filter_words(f: &Filter, facets: &Facets) -> String {
+    let named = |list: &[String], of: &[Facet]| -> String {
+        list.iter()
+            .map(|k| {
+                of.iter()
+                    .find(|x| &x.key == k)
+                    .map_or(k.as_str(), |x| x.label.as_str())
+                    .to_string()
+            })
+            .collect::<Vec<_>>()
+            .join(" or ")
+    };
+    [
+        ("agent", &f.agent, &facets.agent),
+        ("billing", &f.billing, &facets.billing),
+        ("provider", &f.provider, &facets.provider),
+        ("model", &f.model, &facets.model),
+        ("project", &f.project, &facets.project),
+        ("kind", &f.kind, &facets.kind),
+        ("workspace", &f.workspace, &facets.workspace),
+    ]
+    .into_iter()
+    .filter(|(_, list, _)| !list.is_empty())
+    .map(|(dim, list, of)| format!("{dim} {}", named(list, of)))
+    .collect::<Vec<_>>()
+    .join(" · ")
+}
+
+/// The live view as `clash insights usage --live` prints it.
+pub fn live_text(l: &LiveUsage, filter: &Filter) -> String {
+    use std::fmt::Write;
+    let mut o = String::new();
+    let _ = writeln!(o, "Live usage, the last {LIVE_MINUTES} minutes");
+    let filtered = filter_words(filter, &l.facets);
+    if !filtered.is_empty() {
+        let _ = writeln!(o, "Only {filtered}");
+    }
+    let recent_min = LIVE_RECENT_MS / MINUTE_MS;
+    let _ = writeln!(
+        o,
+        "\n  last {recent_min} min: {} · {} tokens · {} requests · {} sessions (≈ {} an hour)",
+        money(l.recent.cost),
+        count(l.recent.tokens),
+        l.recent.requests,
+        l.recent.sessions,
+        money(l.recent.cost * (HOUR_MS / LIVE_RECENT_MS) as f64)
+    );
+    let _ = writeln!(
+        o,
+        "  last hour:  {} · {} tokens · {} requests · {} sessions",
+        money(l.last_hour.cost),
+        count(l.last_hour.tokens),
+        l.last_hour.requests,
+        l.last_hour.sessions
+    );
+    let top = l.minutes.iter().map(|m| m.tokens).max().unwrap_or(0);
+    if top > 0 {
+        const BARS: [char; 8] = ['▁', '▂', '▃', '▄', '▅', '▆', '▇', '█'];
+        let line: String = l
+            .minutes
+            .iter()
+            .map(|m| match m.tokens {
+                0 => ' ',
+                t => BARS[((t * 7) / top) as usize],
+            })
+            .collect();
+        let _ = writeln!(o, "\n  tokens a minute, oldest first\n  |{line}|");
+    }
+    if !l.sessions.is_empty() {
+        let _ = writeln!(o, "\nSpending now");
+        for s in &l.sessions {
+            let _ = writeln!(
+                o,
+                "  {:<40} {:>9}  {:>8} tokens  {:<22} {} ago",
+                s.name.chars().take(40).collect::<String>(),
+                money(s.cost),
+                count(s.tokens),
+                s.model.chars().take(22).collect::<String>(),
+                duration(l.at - s.last_at)
+            );
         }
     }
     o
@@ -1171,6 +1694,7 @@ mod tests {
             home: "/Users/me",
             local: &utc,
             agent_label: &label,
+            filter: &Filter::default(),
         })
     }
 
@@ -1444,5 +1968,194 @@ mod tests {
         );
         assert_eq!(tool_label("bash"), "Bash");
         assert_eq!(tool_label("mcp__slack__send"), "MCP · slack");
+    }
+
+    fn filtered(sessions: Vec<SessionUsage>, filter: &Filter) -> UsageReport {
+        build_report(Sources {
+            sessions,
+            known: &HashMap::new(),
+            exclude: &[],
+            from_ms: T0 - DAY,
+            to_ms: T0 + DAY,
+            days: 2,
+            home: "/Users/me",
+            local: &utc,
+            agent_label: &label,
+            filter,
+        })
+    }
+
+    /// A session on an API key whose subagent ran on the subscription.
+    fn mixed() -> SessionUsage {
+        let mut s = session("mixed", "/Users/me/api", T0, 4.0);
+        s.routes[0].billing = Billing::Api;
+        s.billing = Billing::Subscription;
+        s.call(0, T0 + 30_000, "opus", tokens(10, 0), Some(1.0));
+        s
+    }
+
+    #[test]
+    fn a_billing_filter_keeps_only_its_calls() {
+        let all = vec![mixed(), session("plan", "/Users/me/app", T0, 2.0)];
+        let f = Filter {
+            billing: vec!["subscription".into()],
+            ..Filter::default()
+        };
+        let r = filtered(all.clone(), &f);
+        assert_eq!(
+            r.totals.cost, 3.0,
+            "the plan session and the mixed one's subscription call"
+        );
+        assert_eq!(r.totals.sessions, 2);
+        assert_eq!(r.by_billing.len(), 1);
+        assert_eq!(r.filter, f);
+        // The facets are read before the filter: the way back stays offered.
+        let keys: Vec<&str> = r.facets.billing.iter().map(|x| x.key.as_str()).collect();
+        assert_eq!(keys, ["api", "subscription"]);
+        assert_eq!(r.facets.billing[0].cost, 4.0);
+
+        let api = Filter {
+            billing: vec!["api".into()],
+            ..Filter::default()
+        };
+        let r = filtered(all.clone(), &api);
+        assert_eq!(
+            (r.totals.sessions, r.totals.cost),
+            (1, 4.0),
+            "a session with no kept call is left out"
+        );
+        assert!(filtered(all, &Filter::default()).filter.is_empty());
+    }
+
+    #[test]
+    fn session_filters_combine_and_values_within_one_add_up() {
+        let mut omp = session("omp", "/Users/me/app", T0, 5.0);
+        omp.agent = AgentKind::Omp;
+        let all = vec![
+            omp,
+            session("claude", "/Users/me/app", T0, 2.0),
+            session("other", "/Users/me/web", T0, 1.0),
+        ];
+        let both = Filter {
+            agent: vec![
+                AgentKind::Omp.as_str().into(),
+                AgentKind::Claude.as_str().into(),
+            ],
+            ..Filter::default()
+        };
+        assert_eq!(filtered(all.clone(), &both).totals.cost, 8.0);
+        let narrow = Filter {
+            agent: vec![AgentKind::Claude.as_str().into()],
+            project: vec!["~/app".into()],
+            ..Filter::default()
+        };
+        let r = filtered(all, &narrow);
+        assert_eq!((r.totals.sessions, r.totals.cost), (1, 2.0));
+        assert_eq!(r.facets.project.len(), 2);
+        assert_eq!(r.facets.agent.len(), 2);
+        assert_eq!(
+            filter_words(&narrow, &r.facets),
+            "agent Agent · project ~/app"
+        );
+    }
+
+    #[test]
+    fn the_report_runs_hour_by_hour() {
+        let mut a = session("a", "/Users/me/app", T0, 2.0);
+        a.call(0, T0 + 2 * 3_600_000, "opus", tokens(5, 5), Some(1.0));
+        let r = report(
+            vec![a, session("b", "/Users/me/app", T0 + 60_000, 3.0)],
+            &HashMap::new(),
+        );
+        let hours: Vec<(i64, usize, u64, f64)> = r
+            .hourly
+            .iter()
+            .map(|h| (h.at, h.sessions, h.requests, h.cost))
+            .collect();
+        assert_eq!(hours, [(T0, 2, 2, 5.0), (T0 + 2 * 3_600_000, 1, 1, 1.0)]);
+        assert_eq!(r.hourly[0].time, "2026-12-01 10:00");
+        assert_eq!(r.hourly[0].active_ms, 120_000);
+        assert_eq!(r.days[1].requests, 3);
+        let text = summary_text(&r);
+        for part in [
+            "Day by day",
+            "2026-12-01",
+            "Hour by hour",
+            "2026-12-01 12:00",
+        ] {
+            assert!(text.contains(part), "{part} missing in:\n{text}");
+        }
+    }
+
+    #[test]
+    fn the_live_view_reads_the_last_hour_minute_by_minute() {
+        let now = T0 + 30 * 60_000 + 20_000;
+        let mut busy = session("busy", "/Users/me/app", now - 2 * 60_000, 1.0);
+        busy.call(0, now - 1000, "opus", tokens(100, 0), Some(0.5));
+        let quiet = session("quiet", "/Users/me/web", now - 40 * 60_000, 2.0);
+        let gone = session("gone", "/Users/me/web", now - 2 * 3_600_000, 9.0);
+        let known = HashMap::new();
+        let src = |sessions, filter| Sources {
+            sessions,
+            known: &known,
+            exclude: &[],
+            from_ms: 0,
+            to_ms: 0,
+            days: 0,
+            home: "/Users/me",
+            local: &utc,
+            agent_label: &label,
+            filter,
+        };
+        let none = Filter::default();
+        let l = build_live(
+            src(vec![quiet.clone(), busy.clone(), gone.clone()], &none),
+            now,
+        );
+        assert_eq!(l.minutes.len() as i64, LIVE_MINUTES);
+        assert_eq!(
+            l.minutes[59].at,
+            now - 20_000,
+            "the minute in progress is last"
+        );
+        assert_eq!(l.minutes[59].cost, 0.5);
+        assert_eq!(l.minutes[57].cost, 1.0);
+        assert_eq!(l.minutes[19].cost, 2.0);
+        assert_eq!((l.last_hour.sessions, l.last_hour.cost), (2, 3.5));
+        assert_eq!(
+            (l.recent.sessions, l.recent.requests, l.recent.cost),
+            (1, 2, 1.5)
+        );
+        let names: Vec<&str> = l.sessions.iter().map(|s| s.id.as_str()).collect();
+        assert_eq!(names, ["busy", "quiet"], "latest call first");
+        assert_eq!(l.sessions[0].recent_cost, 1.5);
+        assert_eq!(l.sessions[0].model, "opus");
+        assert_eq!(l.sessions[0].billing, "Subscription");
+        let text = live_text(&l, &none);
+        for part in [
+            "last 5 min: $1.50",
+            "≈ $18.00 an hour",
+            "Spending now",
+            "Session busy",
+        ] {
+            assert!(text.contains(part), "{part} missing in:\n{text}");
+        }
+
+        let web = Filter {
+            project: vec!["~/web".into()],
+            ..Filter::default()
+        };
+        let l = build_live(src(vec![quiet, busy, gone], &web), now);
+        assert_eq!((l.last_hour.sessions, l.recent.cost), (1, 0.0));
+        assert_eq!(l.facets.project.len(), 2);
+        assert!(live_text(&l, &web).contains("Only project ~/web"));
+    }
+
+    #[test]
+    fn a_filter_reads_from_the_page_with_its_absent_fields_empty() {
+        let f: Filter = serde_json::from_str(r#"{"billing":["api"]}"#).unwrap();
+        assert_eq!(f.billing, ["api"]);
+        assert!(f.agent.is_empty() && !f.is_empty());
+        assert_eq!(Billing::Unknown.key(), "unknown");
     }
 }

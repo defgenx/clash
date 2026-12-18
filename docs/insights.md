@@ -322,6 +322,40 @@ The window is the last N days (1–90, default `insights.days`).
 - Lists are capped (15 projects, models, tools, items and workspaces, 12 jobs, 10 costliest,
   5 longest, 3 cheapest sessions); a table's remainder is one *N more* row.
 
+**Filters** (`Filter`, camelCase, every field a list of keys): `agent`,
+`billing`, `provider`, `model`, `project`, `kind`, `workspace`. The keys are
+the breakdown rows' `key` (`subscription`/`api`/`unknown`, `claude`, a
+`~`-relative project, `you`/`workflow`/`keeper`/`team`/`outside`, and `""` for
+*No workspace*). An empty list keeps every value; values of one dimension add
+up (either matches), dimensions narrow each other (all must match).
+
+- `agent`, `project`, `kind` and `workspace` keep or drop **whole sessions**.
+- `billing`, `provider` and `model` keep **calls**: a session counts only
+  with the calls that match, and only if one does. Its working time and
+  prompts then count whole — they are not split by model.
+- Copied answers are removed before the filter, so filtering never lets a
+  fork's copy of its parent's answers back in.
+- **Facets** — every value of every dimension with its tokens and cost — are
+  read before the filter, so a dimension filtered to one value still lists
+  the others to switch to (at most 30 per dimension, costliest first).
+
+**Over time.** `days` holds every day of the window; `hourly` holds the
+window's hours that had a model call or working time, each `{at, time,
+sessions, requests, tokens, cost, activeMs}` with `at` its start (epoch
+millis) and `time` its local `YYYY-MM-DD HH:00`. The GUI's **Hourly** view
+draws one day of it; the CLI prints the last 24 hours with work.
+
+**Live** (`application::usage::build_live`, the same pipeline and filter):
+the last hour in 60 one-minute columns from the start of the minute 59
+minutes ago, the last one the minute in progress. A call counts at its own
+time, so a session that started yesterday and works now shows only its
+calls of the last hour. `recent` is the last 5 minutes and the *pace* is
+`recent` at that rate for an hour (× 12). `sessions` are those with a call in
+the hour, latest first (at most 12), each with its latest call's model and
+billing. It is read again in full on each poll: the transcripts written in
+the last hour are few, and the Claude Code reader skips the others on their
+modification time, so a read takes a fraction of a second.
+
 **The report** (`UsageReport`, camelCase): `window {from, to, days}`,
 `totals {sessions, prompts, requests, activeDays, activeMs, tokens {input,
 output, cacheRead, cacheWrite}, cost, subagentCost, cacheHit}`, `perSession`
@@ -331,9 +365,17 @@ over the sessions that called a model), the breakdowns `byAgent`,
 `byWorkspace` (rows
 `{key, label, sessions, requests, tokens, cost, activeMs, share}`, largest
 cost first), `tools [{name, count}]` (an MCP server's tools are one entry),
-`days` (every day of the window), `hours` (24) and `weekdays` (7, Monday
-first) in local time, `costliest`, `cheapest`, `longest` (session rows) and
-`unpriced [{model, tokens}]`.
+`days` (every day of the window, `{date, sessions, requests, tokens, cost,
+activeMs}`), `hourly` (above), `hours` (24) and `weekdays` (7, Monday first)
+in local time, `costliest`, `cheapest`, `longest` (session rows),
+`unpriced [{model, tokens}]`, `filter` (the filter it was built with) and
+`facets` (`{agent, billing, provider, model, project, kind, workspace}`, each
+`[{key, label, tokens, cost}]`).
+
+**The live view** (`LiveUsage`, camelCase): `at`, `minutes [{at, requests,
+tokens, cost}]`, `lastHour` and `recent` (`{sessions, requests, tokens,
+cost}`), `sessions [{id, agent, name, project, kind, model, billing,
+requests, tokens, cost, recentTokens, recentCost, lastAt}]` and `facets`.
 
 ## CLI
 
@@ -342,7 +384,7 @@ first) in local time, `costliest`, `cheapest`, `longest` (session rows) and
 | `clash insights digest [--days N] [--json]` | builds the digest and prints it — no agent, nothing written |
 | `clash insights run` | builds a run and starts the analyst in this terminal (registered, so the GUI can reopen it) |
 | `clash insights list [--json]` | the open suggestions |
-| `clash insights usage [--days N] [--json]` | the [usage](#usage) figures of the last N days |
+| `clash insights usage [--days N] [--json] [--live] [--agent …] [--billing …] [--provider …] [--model …] [--project …] [--kind …] [--workspace …]` | the [usage](#usage) figures of the last N days, day by day and hour by hour; `--live` the last hour minute by minute instead. Each filter takes keys, comma-separated (`--billing subscription --agent claude,omp`) |
 | `clash insights dismiss <kind:key> [--reason …] [--done]` | records an outcome (`dismissed`, or `done` with `--done`) |
 | `clash insights end <run-id>` | ends a running run as above |
 
@@ -361,7 +403,8 @@ emits `insights-changed` when a run starts or settles and after an outcome.
 | `insights_status` | `{enabled, agent, running: null\|{runId, sessionId, startedAt, here}, lastRunAt, nextRunAt, lastError, featureRepo, runs, decided}` — `runs` the last 10, each `{runId, status, startedAt, finishedAt, suggestions, note, sessionId}`; `decided` the newest 30 outcomes, each `{id, kind, key, title, outcome, reason, at}`; `lastError` the newest settled run's note when it failed; `featureRepo` clash's `owner/repo` |
 | `insights_clash_checkout` | `candidates` (folders) → the first main checkout whose origin is `featureRepo`, among them and the workflow workspace's repositories; `null` when none |
 | `insights_list` | `{runId, finishedAt, summary, dropped, suggestions}` — the newest finished run, and every run's open suggestions, each with its `identity` (`kind:key`) and `runId` |
-| `insights_usage({days?})` | the [usage report](#usage) of the last `days` days (default `insights.days`) |
+| `insights_usage({days?, filter?})` | the [usage report](#usage) of the last `days` days (default `insights.days`), under `filter` (`Filter`, absent fields empty) |
+| `insights_usage_live({filter?})` | the [live view](#usage): the last hour, minute by minute |
 | `insights_run({cols, rows})` | `{runId, sessionId}` |
 | `insights_outcome({identity, outcome, reason?})` | records `dismissed`, `done` or `acted` |
 | `insights_install_skill({agent, name, body})` | the `SKILL.md` path |

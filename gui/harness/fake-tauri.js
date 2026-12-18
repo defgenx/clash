@@ -105,6 +105,7 @@
     insights_status: () => ({ running: null }),
     insights_list: () => null,
     insights_usage: () => F.usage,
+    insights_usage_live: () => F.usageLive,
     get_insights_settings: () => null,
     teams_settings: () => ({ enabled: false }),
     team_presets: () => [],

@@ -109,17 +109,106 @@
     ];
   }
 
+  /// `dim`: the filter a row of the table narrows to (application::usage::Filter).
   const TABLES = [
-    { id: "agent", key: "byAgent", title: "By agent CLI", hint: "which harness ran the sessions" },
-    { id: "provider", key: "byProvider", title: "By provider", hint: "who served the models" },
-    { id: "billing", key: "byBilling", title: "Subscription or API", hint: "how the tokens were paid for" },
-    { id: "model", key: "byModel", title: "By model", hint: "" },
-    { id: "project", key: "byProject", title: "By project", hint: "worktrees count with their repository" },
-    { id: "kind", key: "byKind", title: "By kind of work", hint: "who started the session" },
+    { id: "agent", key: "byAgent", dim: "agent", title: "By agent CLI", hint: "which harness ran the sessions" },
+    { id: "provider", key: "byProvider", dim: "provider", title: "By provider", hint: "who served the models" },
+    { id: "billing", key: "byBilling", dim: "billing", title: "Subscription or API", hint: "how the tokens were paid for" },
+    { id: "model", key: "byModel", dim: "model", title: "By model", hint: "" },
+    { id: "project", key: "byProject", dim: "project", title: "By project", hint: "worktrees count with their repository" },
+    { id: "kind", key: "byKind", dim: "kind", title: "By kind of work", hint: "who started the session" },
     { id: "job", key: "byJob", title: "Workflow rounds by job", hint: "" },
     { id: "item", key: "byItem", title: "By workflow item", hint: "what each feature cost, every round added up" },
-    { id: "workspace", key: "byWorkspace", title: "By workspace", hint: "the sessions each workspace holds today" },
+    { id: "workspace", key: "byWorkspace", dim: "workspace", title: "By workspace", hint: "the sessions each workspace holds today" },
   ];
+
+  // ── Filters ─────────────────────────────────────────────────────────
+
+  /// The filter's dimensions, in the bar's order; `pills` are shown inline,
+  /// the others open a list. The same keys as application::usage::Filter.
+  const FILTER_DIMS = [
+    { dim: "billing", label: "Billing", pills: true },
+    { dim: "agent", label: "Agent CLI", pills: true },
+    { dim: "provider", label: "Provider" },
+    { dim: "model", label: "Model" },
+    { dim: "project", label: "Project" },
+    { dim: "kind", label: "Kind of work" },
+    { dim: "workspace", label: "Workspace" },
+  ];
+  const PILLS_MAX = 4;
+
+  /// A filter with every dimension present, each a list of keys.
+  function usageFilterOf(filter) {
+    const out = {};
+    for (const { dim } of FILTER_DIMS) {
+      const v = filter && filter[dim];
+      out[dim] = Array.isArray(v) ? v.map(String) : [];
+    }
+    return out;
+  }
+
+  const usageFilterEmpty = (filter) => FILTER_DIMS.every(({ dim }) => !usageFilterOf(filter)[dim].length);
+
+  /// The filter with `keys` for `dim`; every value listed is the same as none.
+  function usageFilterSet(filter, dim, keys, all = []) {
+    const out = usageFilterOf(filter);
+    const list = [...new Set((keys || []).map(String))];
+    out[dim] = all.length && all.every((k) => list.includes(String(k))) ? [] : list;
+    return out;
+  }
+
+  /// One value of `dim` added to or taken off the filter.
+  function usageFilterToggle(filter, dim, key) {
+    const cur = usageFilterOf(filter)[dim];
+    const k = String(key);
+    return usageFilterSet(filter, dim, cur.includes(k) ? cur.filter((x) => x !== k) : [...cur, k]);
+  }
+
+  /// A stable spelling of a filter, for caches and repaint signatures.
+  const usageFilterKey = (filter) => JSON.stringify(usageFilterOf(filter));
+
+  /// The bar: a group per dimension worth filtering on (two values or more,
+  /// or one already chosen), each with its options and how they read.
+  function usageFilterBar(facets, filter, measure = "cost") {
+    const f = usageFilterOf(filter);
+    const out = [];
+    for (const d of FILTER_DIMS) {
+      const values = (facets && facets[d.dim]) || [];
+      const chosen = f[d.dim];
+      if (values.length < 2 && !chosen.length) continue;
+      const options = values.map((v) => ({
+        key: v.key,
+        label: v.label || v.key || "—",
+        on: chosen.includes(String(v.key)),
+        value: measure === "cost" && num(v.cost) > 0 ? usageMoney(v.cost) : `${usageCount(v.tokens)} tokens`,
+      }));
+      // A chosen value the window no longer holds is still shown, to be taken off.
+      for (const k of chosen) if (!options.some((o) => String(o.key) === k)) options.push({ key: k, label: k || "—", on: true, value: "" });
+      const names = options.filter((o) => o.on).map((o) => o.label);
+      out.push({
+        dim: d.dim,
+        label: d.label,
+        pills: !!d.pills && options.length <= PILLS_MAX,
+        active: chosen.length > 0,
+        summary: !names.length ? "All" : names.length === 1 ? names[0] : `${names.length} of ${options.length}`,
+        options,
+      });
+    }
+    return out;
+  }
+
+  /// The filters in force, one chip per value, labelled as the facets name them.
+  function usageFilterChips(facets, filter) {
+    const f = usageFilterOf(filter);
+    const chips = [];
+    for (const d of FILTER_DIMS) {
+      for (const key of f[d.dim]) {
+        const facet = ((facets && facets[d.dim]) || []).find((x) => String(x.key) === key);
+        chips.push({ dim: d.dim, key, label: `${d.label}: ${(facet && facet.label) || key || "—"}` });
+      }
+    }
+    return chips;
+  }
 
   /// One breakdown row: its bar (share of the table's largest) and its facts.
   function tableRow(r, measure, top) {
@@ -144,7 +233,14 @@
       const rows = (report && report[t.key]) || [];
       if (!rows.length) continue;
       const top = Math.max(...rows.map((r) => (measure === "cost" ? num(r.cost) : num(r.tokens))));
-      out.push({ id: t.id, title: t.title, hint: t.hint, rows: rows.map((r) => tableRow(r, measure, top)) });
+      out.push({
+        id: t.id,
+        title: t.title,
+        hint: t.hint,
+        dim: t.dim || "",
+        // The folded "N more" row is no value a filter can name.
+        rows: rows.map((r) => ({ ...tableRow(r, measure, top), filter: t.dim && r.key !== "other" ? { dim: t.dim, key: String(r.key) } : null })),
+      });
     }
     return out;
   }
@@ -179,6 +275,132 @@
             : `${day}: nothing`,
         };
       }),
+    };
+  }
+
+  /// The local calendar date of an instant, `2026-12-18`, as the report's days.
+  function localDate(ms) {
+    const d = new Date(num(ms));
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+  }
+
+  const dayWords = (date, opts = { weekday: "long", day: "numeric", month: "long" }) => {
+    const d = new Date(`${date}T12:00:00`);
+    return Number.isNaN(d.getTime()) ? date : d.toLocaleDateString("en-US", opts);
+  };
+
+  /// The day the hourly view opens on: the asked one if the window has it,
+  /// else the latest day anything happened, else the window's last.
+  function usageHourDay(report, asked) {
+    const days = ((report && report.days) || []).map((d) => d.date);
+    if (asked && days.includes(asked)) return asked;
+    const worked = ((report && report.days) || []).filter((d) => num(d.sessions) > 0);
+    return (worked.length ? worked[worked.length - 1].date : days[days.length - 1]) || "";
+  }
+
+  /// One day, hour by hour: 24 columns from the report's `hourly`, with the
+  /// days before and after it in the window to step to.
+  function usageHours(report, asked) {
+    const date = usageHourDay(report, asked);
+    const days = ((report && report.days) || []).map((d) => d.date);
+    const at = days.indexOf(date);
+    const measure = usageMeasure(report);
+    const amount = (h) => (measure === "cost" ? num(h.cost) : num(h.tokens));
+    const fmt = measure === "cost" ? usageMoney : usageCount;
+    const slots = Array.from({ length: 24 }, () => ({ cost: 0, tokens: 0, requests: 0, sessions: 0, activeMs: 0 }));
+    for (const h of (report && report.hourly) || []) {
+      if (localDate(h.at) !== date) continue;
+      const s = slots[new Date(num(h.at)).getHours()];
+      for (const k of ["cost", "tokens", "requests", "sessions", "activeMs"]) s[k] = k === "sessions" ? Math.max(s[k], num(h[k])) : s[k] + num(h[k]);
+    }
+    const max = Math.max(0, ...slots.map(amount));
+    const total = slots.reduce((sum, s) => sum + amount(s), 0);
+    const peak = slots.reduce((best, s, i) => (amount(s) > (best ? amount(slots[best.i]) : 0) ? { i } : best), null);
+    const hh = (i) => `${String(i).padStart(2, "0")}:00`;
+    return {
+      date,
+      title: dayWords(date),
+      prev: at > 0 ? days[at - 1] : "",
+      next: at >= 0 && at < days.length - 1 ? days[at + 1] : "",
+      measure,
+      total: fmt(total),
+      peak: peak ? `busiest ${hh(peak.i)}–${hh(peak.i + 1)}, ${fmt(amount(slots[peak.i]))}` : "nothing that day",
+      bars: slots.map((s, i) => ({
+        tick: i % 3 === 0 ? String(i).padStart(2, "0") : "",
+        height: max ? amount(s) / max : 0,
+        title: s.requests
+          ? `${hh(i)}: ${fmt(amount(s))} · ${usageCount(s.tokens)} tokens · ${plural(s.requests, "request")} · ${plural(s.sessions, "session")}`
+          : `${hh(i)}: nothing`,
+      })),
+    };
+  }
+
+  /// The days anything happened, newest first: one row each.
+  function usageDayRows(report) {
+    const measure = usageMeasure(report);
+    return ((report && report.days) || [])
+      .filter((d) => num(d.sessions) > 0)
+      .slice()
+      .reverse()
+      .map((d) => ({
+        date: d.date,
+        label: dayWords(d.date, { weekday: "short", day: "numeric", month: "short" }),
+        value: measure === "cost" ? usageMoney(d.cost) : usageCount(d.tokens),
+        facts: [`${usageCount(d.tokens)} tokens`, plural(num(d.requests), "request"), plural(num(d.sessions), "session"), usageDuration(d.activeMs)].join(" · "),
+      }));
+  }
+
+  /// Seconds or minutes since: "just now", "40 s ago", "12 min ago".
+  function usageAgo(ms) {
+    const s = Math.max(0, Math.round(num(ms) / 1000));
+    if (s < 5) return "just now";
+    if (s < 60) return `${s} s ago`;
+    const m = Math.round(s / 60);
+    return m < 60 ? `${m} min ago` : `${Math.floor(m / 60)} h ago`;
+  }
+
+  /// The live view (application::usage::LiveUsage): the pace now, the last
+  /// hour minute by minute, and the sessions spending.
+  function usageLive(live) {
+    if (!live) return null;
+    const recent = live.recent || {};
+    const hour = live.lastHour || {};
+    const measure = num(hour.cost) > 0 ? "cost" : "tokens";
+    const fmt = measure === "cost" ? usageMoney : usageCount;
+    const amount = (m) => (measure === "cost" ? num(m.cost) : num(m.tokens));
+    const minutes = live.minutes || [];
+    const max = Math.max(0, ...minutes.map(amount));
+    const clock = (ms) => new Date(num(ms)).toLocaleTimeString("en-US", { hour: "2-digit", minute: "2-digit", hour12: false });
+    const last = minutes.length - 1;
+    // The pace is the last five minutes at that rate for an hour.
+    const pace = measure === "cost" ? `${usageMoney(num(recent.cost) * 12)} an hour` : `${usageCount(num(recent.tokens) / 5)} tokens a minute`;
+    return {
+      measure,
+      empty: !num(hour.requests),
+      tiles: [
+        { id: "recent", label: "Last 5 minutes", value: fmt(amount(recent)), hint: `${usageCount(recent.tokens)} tokens · ${plural(num(recent.requests), "request")}` },
+        { id: "pace", label: "Pace", value: num(recent.requests) ? pace : "idle", hint: num(recent.requests) ? "if the last 5 minutes went on for an hour" : "no model call in the last 5 minutes" },
+        { id: "hour", label: "Last hour", value: fmt(amount(hour)), hint: `${usageCount(hour.tokens)} tokens · ${plural(num(hour.requests), "request")}` },
+        { id: "sessions", label: "Spending now", value: String(num(recent.sessions)), hint: `${plural(num(hour.sessions), "session")} in the last hour` },
+      ],
+      bars: minutes.map((m, i) => ({
+        tick: i === 0 ? clock(m.at) : i === last ? "now" : i % 15 === 0 ? clock(m.at) : "",
+        height: max ? amount(m) / max : 0,
+        now: i === last,
+        title: num(m.requests) ? `${clock(m.at)}: ${fmt(amount(m))} · ${usageCount(m.tokens)} tokens · ${plural(num(m.requests), "request")}` : `${clock(m.at)}: nothing`,
+      })),
+      max: fmt(max),
+      sessions: (live.sessions || []).map((s) => ({
+        id: s.id,
+        name: s.name || s.id,
+        value: fmt(amount(s)),
+        hot: num(s.recentTokens) > 0,
+        facts: [s.model, s.billing, s.project, `${usageCount(s.tokens)} tokens`, num(s.recentTokens) ? `${fmt(measure === "cost" ? s.recentCost : s.recentTokens)} in the last 5 min` : ""]
+          .filter(Boolean)
+          .join(" · "),
+        when: usageAgo(num(live.at) - num(s.lastAt)),
+      })),
+      read: `read at ${new Date(num(live.at)).toLocaleTimeString("en-US", { hour12: false })}`,
     };
   }
 
@@ -266,6 +488,18 @@
     usageTables,
     usageTools,
     usageDays,
+    usageHours,
+    usageHourDay,
+    usageDayRows,
+    usageLive,
+    usageAgo,
+    usageFilterOf,
+    usageFilterEmpty,
+    usageFilterSet,
+    usageFilterToggle,
+    usageFilterKey,
+    usageFilterBar,
+    usageFilterChips,
     usageRhythm,
     usageSessions,
     usageUnpriced,

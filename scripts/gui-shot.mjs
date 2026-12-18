@@ -44,6 +44,20 @@ const SCENES = {
     openInsights();
     setInsightsTab("usage");
   },
+  // Usage on one day hour by hour, filtered to the subscription.
+  "usage-hourly": async () => {
+    openInsights();
+    setInsightsTab("usage");
+    await insightsUsage.loading;
+    insightsUsage.filter = usageFilterOf({ billing: ["subscription"] });
+    setUsageView("hourly");
+  },
+  // Usage's live view: the last hour minute by minute.
+  "usage-live": () => {
+    openInsights();
+    setInsightsTab("usage");
+    setUsageView("live");
+  },
   keepers: () => openKeepersTab(),
   keeper: () => openKeeperTab("ci"),
   // A strip with a short title beside a long one, the short one inactive.

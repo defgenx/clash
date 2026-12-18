@@ -119,26 +119,48 @@ fn known_sessions() -> HashMap<String, Known> {
     out
 }
 
-/// The last `days` days of usage, over every agent CLI. Writes nothing.
-pub fn report(cfg: &Config, days: u32, now: i64) -> UsageReport {
-    let days = days.clamp(1, usage::MAX_DAYS);
-    let from = now - i64::from(days) * 86_400_000;
+/// Every agent CLI's sessions written since `from`, and `build` over them.
+fn over<T>(cfg: &Config, from: i64, build: impl FnOnce(usage::Sources) -> T) -> T {
     let sessions: Vec<SessionUsage> = crate::infrastructure::harness::all()
         .flat_map(|r| r.usage(&r.settings(cfg).home, from))
         .collect();
     let home = dirs::home_dir()
         .map(|h| h.to_string_lossy().into_owned())
         .unwrap_or_default();
-    usage::build_report(usage::Sources {
+    build(usage::Sources {
         sessions,
         known: &known_sessions(),
         exclude: &ins::exclude_list(&cfg.insights.exclude, &home),
         from_ms: from,
-        to_ms: now,
-        days,
+        to_ms: i64::MAX,
+        days: 0,
         home: &home,
         local: &local,
         agent_label: &|kind| crate::application::harness::of(kind).label(),
+        filter: &usage::Filter::default(),
+    })
+}
+
+/// The last `days` days of usage under `filter`, over every agent CLI.
+/// Writes nothing.
+pub fn report(cfg: &Config, days: u32, now: i64, filter: &usage::Filter) -> UsageReport {
+    let days = days.clamp(1, usage::MAX_DAYS);
+    let from = now - i64::from(days) * 86_400_000;
+    over(cfg, from, |src| {
+        usage::build_report(usage::Sources {
+            to_ms: now,
+            days,
+            filter,
+            ..src
+        })
+    })
+}
+
+/// The last hour, minute by minute, under `filter`. Reads only the
+/// transcripts written in that hour.
+pub fn live(cfg: &Config, now: i64, filter: &usage::Filter) -> usage::LiveUsage {
+    over(cfg, usage::live_from(now), |src| {
+        usage::build_live(usage::Sources { filter, ..src }, now)
     })
 }
 

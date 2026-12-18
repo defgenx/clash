@@ -1956,6 +1956,30 @@ costliest, cheapest and longest sessions — one still listed in the sidebar
 opens on a click. Hovering a row or a column gives its details. How each
 figure is computed: [insights.md → Usage](insights.md#usage).
 
+The **filter bar** at the top keeps only some of it: billing and agent CLI
+are pills (**All** or any of the values), provider, model, project, kind of
+work and workspace open a checklist. Clicking a row of a breakdown keeps
+only that value, clicking it again takes it off; each value kept is a chip
+under the bar, **×** takes it off, **Clear filters** takes them all off. The
+whole page follows, the live view too, and every value stays offered while
+filtered.
+
+**Over time** switches between three views. **Daily** is a column per day
+and a row per day with work, newest first; clicking either opens that day in
+**Hourly**: 24 columns, with **‹ ›** to step to the days around it. **Live**
+is the last hour minute by minute, read again every 5 seconds while it is
+open (not while the window is hidden): what the last 5 minutes cost, the
+pace that makes over an hour, the last hour's total, and the sessions
+spending now, latest first, a green dot on those that called a model in
+the last 5 minutes.
+
+*How it is built.* The pure model is `gui/dist/insights-usage.js`
+(`usageFilterBar`, `usageHours`, `usageDayRows`, `usageLive`); the page is
+the Usage section of `gui/dist/app/insights.js`. The live view has its own
+poll (`pollUsageLive`, one read at a time) and repaints only its box
+(`paintUsageLive`); leaving the view, the tab or the page stops it
+(`stopUsageLive`).
+
 ## Resources and disk space
 
 **Resources** (the live pill at the far right of the top bar, or Settings → **Tools**

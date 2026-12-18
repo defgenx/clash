@@ -361,17 +361,40 @@ pub(crate) async fn insights_list() -> Result<ListView, String> {
 }
 
 /// The Usage tab's figures over the last `days` days (default
-/// `insights.days`). Reads transcripts only: no agent, nothing written, and
-/// it answers whether or not Insights is on.
+/// `insights.days`), under `filter` (none: everything). Reads transcripts
+/// only: no agent, nothing written, and it answers whether or not Insights
+/// is on.
 #[tauri::command]
 pub(crate) async fn insights_usage(
     state: State<'_, GuiState>,
     days: Option<u32>,
+    filter: Option<clash::application::usage::Filter>,
 ) -> Result<clash::application::usage::UsageReport, String> {
     let cfg = state.config.get();
     try_blocking(move || {
         let days = days.unwrap_or(cfg.insights.days);
-        Ok(clash::infrastructure::usage::report(&cfg, days, now_ms()))
+        let filter = filter.unwrap_or_default();
+        Ok(clash::infrastructure::usage::report(
+            &cfg,
+            days,
+            now_ms(),
+            &filter,
+        ))
+    })
+    .await
+}
+
+/// The Usage tab's live view: the last hour, minute by minute, under
+/// `filter`. The page polls it while the view is on screen.
+#[tauri::command]
+pub(crate) async fn insights_usage_live(
+    state: State<'_, GuiState>,
+    filter: Option<clash::application::usage::Filter>,
+) -> Result<clash::application::usage::LiveUsage, String> {
+    let cfg = state.config.get();
+    try_blocking(move || {
+        let filter = filter.unwrap_or_default();
+        Ok(clash::infrastructure::usage::live(&cfg, now_ms(), &filter))
     })
     .await
 }

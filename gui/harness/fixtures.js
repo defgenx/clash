@@ -410,8 +410,23 @@
       const d = new Date(NOW - (14 - i) * 86400000);
       const weekend = d.getDay() === 0 || d.getDay() === 6;
       const cost = weekend ? 0 : 6 + ((i * 37) % 23);
-      return { date: d.toISOString().slice(0, 10), sessions: weekend ? 0 : 3 + (i % 5), tokens: cost * 2400000, cost, activeMs: weekend ? 0 : (2 + (i % 4)) * H };
+      const local = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+      return { date: local, sessions: weekend ? 0 : 3 + (i % 5), requests: cost * 34, tokens: cost * 2400000, cost, activeMs: weekend ? 0 : (2 + (i % 4)) * H };
     });
+    // Each working day's cost spread over its hours, 09:00 to 18:00, heaviest mid-morning and mid-afternoon.
+    const SHAPE = [0, 0, 0, 0, 0, 0, 0, 0, 0, 3, 6, 8, 2, 1, 5, 7, 6, 3, 1, 0, 0, 0, 0, 0];
+    const shapeSum = SHAPE.reduce((a, b) => a + b, 0);
+    const hourly = days.flatMap((d) => {
+      if (!d.sessions) return [];
+      const midnight = new Date(`${d.date}T00:00:00`).getTime();
+      return SHAPE.flatMap((w, h) => {
+        if (!w) return [];
+        const cost = Math.round((d.cost * w * 100) / shapeSum) / 100;
+        const at = midnight + h * H;
+        return [{ at, time: `${d.date} ${String(h).padStart(2, "0")}:00`, sessions: Math.min(d.sessions, 1 + (w % 3)), requests: Math.round(d.requests * w / shapeSum), tokens: cost * 2400000, cost, activeMs: Math.round((w / shapeSum) * d.activeMs) }];
+      });
+    });
+    const facet = (key, label, tokens, cost) => ({ key, label, tokens, cost });
     const session = (id, name, project, kind, model, cost, tokens, activeMs, prompts) => ({
       id, agent: "claude", name, project, kind, model, prompts, requests: prompts * 14, tokens, cost, activeMs, first: NOW - 5 * 86400000, last: NOW - 4 * 86400000,
     });
@@ -454,6 +469,45 @@
       cheapest: [session("u4", "Rename a flag", "~/code/api", "Sessions you started", "claude-haiku-5-5", 0.02, 9000, 20000, 1)],
       longest: [session("u1", "Auth refactor · implement", "~/code/app", "Workflow rounds", "claude-opus-5-5", 41.3, 96000000, 5.2 * H, 58)],
       unpriced: [{ model: "local/qwen", tokens: 1200000 }],
+      hourly,
+      filter: { agent: [], billing: [], provider: [], model: [], project: [], kind: [], workspace: [] },
+      facets: {
+        agent: [facet("claude", "Claude Code", 398000000, 152.6), facet("omp", "OMP", 22000000, 15.1), facet("hermes", "Hermes", 5000000, 3.7)],
+        billing: [facet("subscription", "Subscription", 403000000, 156.3), facet("api", "API", 22000000, 15.1)],
+        provider: [facet("anthropic", "anthropic", 403000000, 156.3), facet("openrouter", "openrouter", 22000000, 15.1)],
+        model: [facet("claude-opus-5-5", "claude-opus-5-5", 310000000, 118.2), facet("claude-haiku-5-5", "claude-haiku-5-5", 93000000, 38.1), facet("z-ai/glm-5", "z-ai/glm-5", 22000000, 15.1)],
+        project: [facet("~/code/app", "~/code/app", 240000000, 96.4), facet("~/code/api", "~/code/api", 150000000, 61.2), facet("~/notes", "~/notes", 35000000, 13.8)],
+        kind: [facet("you", "Sessions you started", 180000000, 74.9), facet("workflow", "Workflow rounds", 210000000, 82.3), facet("keeper", "Keepers", 30000000, 11.6), facet("outside", "Outside clash", 5000000, 2.6)],
+        workspace: [facet("main", "main", 260000000, 104.6), facet("infra", "infra", 120000000, 44.2), facet("", "No workspace", 45000000, 22.6)],
+      },
+    };
+  })();
+
+  // Insights › Usage › Live: a `LiveUsage` (application::usage) over the last hour.
+  const usageLive = (() => {
+    const M = 60000;
+    const start = Math.floor(NOW / M) * M - 59 * M;
+    const minutes = Array.from({ length: 60 }, (_, i) => {
+      const busy = i > 20 && i % 7 !== 3;
+      const cost = busy ? Math.round((0.05 + ((i * 13) % 17) / 40) * 100) / 100 : 0;
+      return { at: start + i * M, requests: busy ? 1 + (i % 4) : 0, tokens: cost * 2400000, cost };
+    });
+    const sum = (list, k) => list.reduce((a, m) => a + m[k], 0);
+    const recent = minutes.slice(-5);
+    const live = (id, agent, name, project, kind, model, billing, cost, recentCost, ago) => ({
+      id, agent, name, project, kind, model, billing, requests: Math.round(cost * 30), tokens: cost * 2400000, cost, recentTokens: recentCost * 2400000, recentCost, lastAt: NOW - ago,
+    });
+    return {
+      at: NOW,
+      minutes,
+      lastHour: { sessions: 3, requests: sum(minutes, "requests"), tokens: sum(minutes, "tokens"), cost: sum(minutes, "cost") },
+      recent: { sessions: 2, requests: sum(recent, "requests"), tokens: sum(recent, "tokens"), cost: sum(recent, "cost") },
+      sessions: [
+        live("u1", "claude", "Auth refactor · implement", "~/code/app", "Workflow rounds", "claude-opus-5-5", "Subscription", 6.1, 1.2, 8000),
+        live("u2", "claude", "Billing export", "~/code/api", "Sessions you started", "claude-opus-5-5", "Subscription", 2.4, 0.4, 40000),
+        live("u5", "omp", "Glm migration notes", "~/notes", "Sessions you started", "z-ai/glm-5", "API", 0.7, 0, 22 * M),
+      ],
+      facets: { agent: [], billing: [], provider: [], model: [], project: [], kind: [], workspace: [] },
     };
   })();
 
@@ -524,5 +578,5 @@
   })();
 
 
-  root.HarnessFixtures = { NOW, sessions, workflows, keepers, docs, harness, screens, answers, conversations, subagentCards, agents, usage, files };
+  root.HarnessFixtures = { NOW, sessions, workflows, keepers, docs, harness, screens, answers, conversations, subagentCards, agents, usage, usageLive, files };
 })(typeof window !== "undefined" ? window : globalThis);
