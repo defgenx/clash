@@ -166,6 +166,98 @@ test("a menu closes on a press outside it, not on one inside", async () => {
   assert.deepEqual(overlay, [true, false]);
 });
 
+/// A host with a bottom sheet, as the phone gives it.
+function sheetHost(over = {}) {
+  const sheets = [];
+  const h = host({
+    pullToRefresh: true,
+    sheet: (title, fill, closed) => {
+      const node = stubEl();
+      const s = { title, node, closed, open: true };
+      sheets.push(s);
+      fill(node);
+      return () => {
+        if (!s.open) return;
+        s.open = false;
+        closed();
+      };
+    },
+    ...over,
+  });
+  h.sheets = sheets;
+  return h;
+}
+
+test("with a sheet, the filters are one button and their chips; the sheet lists them all", async () => {
+  const sb = page();
+  const h = sheetHost();
+  const v = sb.UsageView.create(h);
+  const root = stubEl();
+  v.mount(root);
+  await settle();
+  assert.ok(!descendants(root).some((e) => e.className === "usage-filters"), "no panel in the page");
+  assert.ok(!button(root, "Refresh"), "the page pulls to refresh");
+  const open = descendants(root).find((e) => (e.className || "").startsWith("usage-fbtn"));
+  open.onclick();
+  open.onclick();
+  assert.equal(h.sheets.length, 1, "a second tap while it is open opens nothing more");
+  const sheet = h.sheets[0];
+  assert.equal(sheet.title, "Filters");
+  const labels = descendants(sheet.node).filter((e) => e.className === "usage-filter-label").map((e) => e.textContent);
+  assert.deepEqual(labels, ["Billing", "Agent CLI", "Provider", "Model", "Project", "Kind of work", "Workspace"]);
+  const omp = descendants(sheet.node).find((e) => e.tagName === "BUTTON" && (e.className || "").startsWith("usage-pill") && e.textContent === "OMP");
+  omp.onclick();
+  await settle();
+  assert.deepEqual(h.calls.at(-1)[1].filter.agent, ["omp"]);
+  const model = descendants(sheet.node).find((e) => e.tagName === "BUTTON" && (e.className || "").startsWith("usage-menu-row") && texts(e).includes("claude-opus-5-5"));
+  assert.ok(model, "the sheet repaints with the filter; a long dimension lists its rows");
+  model.onclick();
+  await settle();
+  assert.deepEqual(h.calls.at(-1)[1].filter.model, ["claude-opus-5-5"]);
+  assert.ok(button(root, "Agent CLI: OMP ×") && button(root, "Model: claude-opus-5-5 ×"), "the strip carries a chip per kept value");
+  const count = descendants(root).find((e) => e.className === "usage-fbtn-count");
+  assert.equal(count.textContent, "2");
+  button(sheet.node, "Done").onclick();
+  assert.equal(sheet.open, false);
+  open.onclick();
+  assert.equal(h.sheets.length, 2, "closed, the button opens it again");
+  v.stop();
+  assert.equal(h.sheets[1].open, false, "leaving the view closes the sheet");
+});
+
+test("a sheet closed by the page (a swipe, the scrim) can be opened again", async () => {
+  const sb = page();
+  const h = sheetHost();
+  const v = sb.UsageView.create(h);
+  const root = stubEl();
+  v.mount(root);
+  await settle();
+  v.openFilters();
+  h.sheets[0].open = false;
+  h.sheets[0].closed();
+  v.openFilters();
+  assert.equal(h.sheets.length, 2);
+});
+
+test("the per-session spread names each value's column, for the narrow layout", async () => {
+  const sb = page();
+  const v = sb.UsageView.create(host());
+  const root = stubEl();
+  v.mount(root);
+  await settle();
+  const rows = descendants(root).filter((e) => e.className === "usage-spread-row");
+  assert.ok(rows.length >= 4);
+  const cells = descendants(rows[0]).filter((e) => (e.className || "").startsWith("usage-spread-value"));
+  assert.deepEqual(cells.map((c) => c.dataset.h), ["low", "median", "avg", "90%", "high"]);
+  assert.ok(cells[1].className.includes("median"));
+});
+
+test("the phone's pull to refresh reads the usage again on its Insights tab", () => {
+  const at = REMOTE.indexOf("const ptrEnd");
+  assert.ok(at > 0);
+  assert.match(REMOTE.slice(at, at + 1500), /usageView\.refresh\(\)/);
+});
+
 const CARD = {
   identity: "skill:x",
   kind: "skill",

@@ -453,9 +453,16 @@ The **Insights** tab has the desktop page's two faces, **Usage** and
 **Usage** is the desktop's Usage view itself (`gui/dist/usage-view.js`,
 [gui.md → Insights](gui.md#insights)): the same time control (**Live ·
 Day · 7 d … 90 d**, opening on the desktop's `insights.days`, sent in
-`/api/state` → `usageDays`), the same filter menus, tiles, columns and
-tables, laid out in one column. An open filter's menu takes its own row
-under its button, since the list pane holds no floating box. It reads
+`/api/state` → `usageDays`), the same filters, tiles, columns and tables,
+laid out in one column. The time control and a **Filters** button stay at
+the top while the figures scroll; the button carries the count of filters
+in force, and the chips of what is kept follow it (a chip's **×** lets its
+value go). **Filters** opens a bottom sheet listing every dimension: its
+pills, or a row per value with its cost and a bar against the costliest;
+**Clear filters** and **Done** at its foot, the figures following each tap
+behind it. There is no Refresh button: pull the list down. A session's
+spread is a line per figure, its median first. A suggestion's main action
+spans the card, the two that retire it side by side under it. It reads
 `GET /api/usage` and `GET /api/usage/live` (token only: figures, no
 action); Live reads every 5 seconds while the tab is shown and the phone
 awake, and a session the machine lists opens on a tap. Leaving the tab or

@@ -375,7 +375,12 @@ you work* (not on a day) and the session lists; **Live** has its tiles, the
 hour by minute and *Spending now*, read every 5 seconds while it is shown,
 one read at a time, none while the page is hidden. A page gives the view a
 host (`UsageView.create(host)`); `UsageView.HOST` names what it must give,
-and `gui/tests/usage_view.test.js` pins both pages' hosts to it. The
+and `gui/tests/usage_view.test.js` pins both pages' hosts to it. A host may
+also give `sheet` — its bottom sheet: the filters then sit behind one
+**Filters** button and its chips, every dimension listed in the sheet — and
+`pullToRefresh`, which drops **Refresh**; the phone gives both. Narrower
+than 560 px (the `usage` container query in `style.css`), the per-session
+spread is a line per figure and the two rhythms stack. The
 desktop's is `insightsUsageHost` (the Tauri commands below), the phone's
 `usageHost` (`/api/usage`, `docs/remote.md`).
 

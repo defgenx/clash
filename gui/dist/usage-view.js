@@ -13,9 +13,15 @@
   /// a session can be opened; `openSession(id, name)`.
   const HOST = ["read", "readLive", "defaultDays", "listed", "openSession"];
   /// Optional: `status(text, tone, title)` — the page's own status line;
-  /// `overlay(open)` — a filter menu opened (true) or closed (false).
+  /// `overlay(open)` — a filter menu opened (true) or closed (false);
+  /// `sheet(title, fill, closed)` — the page's bottom sheet: it calls
+  /// `fill(node)` once, `closed()` however it closes, and returns a function
+  /// closing it; given, the filters live there, behind one button;
+  /// `pullToRefresh` — true when the page reads again itself (no Refresh).
 
   const LIVE_MS = 5000;
+  const SPREAD_HEADS = ["Lowest", "Median", "Average", "90% under", "Highest"];
+  const SPREAD_SHORT = ["low", "median", "avg", "90%", "high"];
   const W = window;
 
   function el(tag, cls, text) {
@@ -48,6 +54,7 @@
       timer: null,
       menu: "", // the dimension whose filter menu is open
     };
+    let sheet = null; // { node, close, sig } while the filter sheet is open
     let root = null;
     let bar = null;
     let body = null;
@@ -59,7 +66,13 @@
     const today = () => W.usageLocalDate(Date.now());
     const ask = () => (st.range === "day" ? { day: st.day } : { days: st.range });
     const askKey = () => JSON.stringify([ask(), W.usageFilterKey(st.filter)]);
-    const facets = () => (st.range === "live" ? st.live && st.live.facets : st.report && st.report.facets) || {};
+    // The last facets read stay while a new read runs, so the filters do not blink out.
+    let lastFacets = {};
+    const facets = () => {
+      const f = st.range === "live" ? st.live && st.live.facets : st.report && st.report.facets;
+      if (f) lastFacets = f;
+      return f || lastFacets;
+    };
 
     /// Build into `r` (the view owns it from now on) and read.
     function mount(r) {
@@ -172,6 +185,7 @@
       stopped = true;
       stopLive();
       closeMenu();
+      closeFilters();
     }
 
     // ── Painting ─────────────────────────────────────────────────────
@@ -181,6 +195,7 @@
       paintStatus();
       paintBar();
       paintBody();
+      paintSheet();
     }
 
     function paintStatus() {
@@ -226,7 +241,7 @@
         nav.append(arrow(step.prev, "‹", "The day before"), el("b", "usage-daynav-day", step.title), arrow(step.next, "›", "The day after"));
         time.append(nav);
       }
-      if (st.range !== "live") {
+      if (st.range !== "live" && !host.pullToRefresh) {
         time.append(el("span", "spacer"));
         const refresh = button("Refresh", "act-btn usage-refresh", () => load(true));
         refresh.title = "Read the agents' records again";
@@ -234,7 +249,84 @@
         time.append(refresh);
       }
       bar.append(time);
-      if (groups.length || chips.length) bar.append(filterPanel(groups, chips));
+      if (!groups.length && !chips.length) return;
+      bar.append(host.sheet ? filterStrip(chips) : filterPanel(groups, chips));
+    }
+
+    /// With a sheet: one button opening the filters, then what is kept.
+    function filterStrip(chips) {
+      const strip = el("div", "usage-fstrip");
+      const open = button("", "usage-fbtn" + (chips.length ? " on" : ""), openFilters);
+      open.title = "Keep only some agents, models, projects…";
+      open.append(el("span", "usage-fbtn-icon"), document.createTextNode("Filters"));
+      if (chips.length) open.append(el("b", "usage-fbtn-count", String(chips.length)));
+      strip.append(open);
+      for (const c of chips) {
+        const chip = button(`${c.label} ×`, "usage-chip", () => setFilter(W.usageFilterToggle(st.filter, c.dim, c.key)));
+        chip.title = "Take this filter off";
+        strip.append(chip);
+      }
+      return strip;
+    }
+
+    function openFilters() {
+      if (sheet || !host.sheet) return;
+      sheet = { node: null, close: null, sig: "" };
+      const mine = sheet;
+      const close = host.sheet(
+        "Filters",
+        (node) => {
+          mine.node = node;
+          paintSheet();
+        },
+        () => {
+          if (sheet === mine) sheet = null;
+        }
+      );
+      if (sheet === mine) mine.close = close;
+    }
+
+    function closeFilters() {
+      const s = sheet;
+      sheet = null;
+      if (s && s.close) s.close();
+    }
+
+    /// The filter sheet: per dimension its label, then its values — pills
+    /// while they are few, else a row each with its cost — and at its foot
+    /// Clear filters and Done.
+    function paintSheet() {
+      if (!sheet || !sheet.node) return;
+      const groups = W.usageFilterBar(facets(), st.filter, st.range === "live" ? "cost" : W.usageMeasure(st.report));
+      const sig = JSON.stringify([groups, !!st.loading]);
+      if (sig === sheet.sig) return;
+      sheet.sig = sig;
+      const node = sheet.node;
+      node.replaceChildren();
+      node.classList.toggle("ins-stale", !!st.loading);
+      if (!groups.length) node.append(el("p", "usage-note", "Nothing to filter on in this range."));
+      for (const g of groups) {
+        const sec = el("section", "usage-fsec" + (g.active ? " active" : ""));
+        const head = el("div", "usage-fsec-head");
+        head.append(el("span", "usage-filter-label", g.label), el("span", "usage-fsec-summary", g.summary));
+        sec.append(head);
+        if (g.pills) {
+          const values = el("div", "usage-filter-values");
+          for (const b of pillButtons(g)) values.append(b);
+          sec.append(values);
+        } else {
+          const list = el("div", "usage-fsec-list");
+          for (const b of menuRows(g)) list.append(b);
+          sec.append(list);
+        }
+        node.append(sec);
+      }
+      const foot = el("div", "usage-fsheet-foot");
+      const clear = button("Clear filters", "act-btn usage-clear", () => setFilter({}));
+      clear.disabled = W.usageFilterEmpty(st.filter);
+      const done = button("Done", "act-btn primary", closeFilters);
+      foot.append(clear, done);
+      node.append(foot);
     }
 
     /// The filter panel: per dimension its label, then its values as pills
@@ -247,21 +339,8 @@
         const box = el("div", "usage-filter" + (g.active ? " active" : ""));
         const values = el("span", "usage-filter-values");
         box.append(el("span", "usage-filter-label", g.label), values);
-        if (g.pills) {
-          const keys = g.options.map((o) => String(o.key));
-          const cur = W.usageFilterOf(st.filter)[g.dim];
-          const all = button("All", "usage-pill" + (g.active ? "" : " on"), () => setFilter(W.usageFilterSet(st.filter, g.dim, [])));
-          all.title = `Every ${g.label.toLowerCase()}`;
-          values.append(all);
-          for (const o of g.options) {
-            const k = String(o.key);
-            const pill = button(o.label, "usage-pill" + (o.on ? " on" : ""), () =>
-              setFilter(W.usageFilterSet(st.filter, g.dim, o.on ? cur.filter((x) => x !== k) : [...cur, k], keys))
-            );
-            pill.title = [o.value, o.on ? "click to stop filtering on it" : "click to keep it"].filter(Boolean).join(" — ");
-            values.append(pill);
-          }
-        } else values.append(dropdown(g));
+        if (g.pills) values.append(...pillButtons(g));
+        else values.append(dropdown(g));
         row.append(box);
       }
       panel.append(row);
@@ -281,6 +360,22 @@
       return panel;
     }
 
+    /// A few values as pills: All, then one per value, each kept or let go.
+    function pillButtons(g) {
+      const keys = g.options.map((o) => String(o.key));
+      const cur = W.usageFilterOf(st.filter)[g.dim];
+      const all = button("All", "usage-pill" + (g.active ? "" : " on"), () => setFilter(W.usageFilterSet(st.filter, g.dim, [])));
+      all.title = `Every ${g.label.toLowerCase()}`;
+      const out = [all];
+      for (const o of g.options) {
+        const k = String(o.key);
+        const pill = button(o.label, "usage-pill" + (o.on ? " on" : ""), () => setFilter(W.usageFilterSet(st.filter, g.dim, o.on ? cur.filter((x) => x !== k) : [...cur, k], keys)));
+        pill.title = [o.value, o.on ? "click to stop filtering on it" : "click to keep it"].filter(Boolean).join(" — ");
+        out.push(pill);
+      }
+      return out;
+    }
+
     /// A dimension with many values: its button and, when open, its menu.
     function dropdown(g) {
       const wrap = el("div", "usage-dd-wrap");
@@ -295,29 +390,33 @@
     }
 
     function menu(g) {
-      const keys = g.options.map((o) => String(o.key));
       const box = el("div", "usage-menu");
       box.setAttribute("role", "menu");
       box.append(el("div", "usage-menu-head", g.label));
+      for (const r of menuRows(g)) box.append(r);
+      return box;
+    }
+
+    /// A many-valued dimension's rows: Every …, then each value ticked on or
+    /// off, with its cost against the costliest.
+    function menuRows(g) {
+      const keys = g.options.map((o) => String(o.key));
       const all = button("", "usage-menu-row all" + (g.active ? "" : " on"), () => setFilter(W.usageFilterSet(st.filter, g.dim, [])));
       all.append(el("span", "usage-menu-check", g.active ? "" : "✓"), el("span", "usage-menu-label", `Every ${g.label.toLowerCase()}`));
-      box.append(all);
+      const out = [all];
       const top = Math.max(0, ...((facets()[g.dim] || []).map((f) => Number(f.cost) || 0)));
       for (const o of g.options) {
         const k = String(o.key);
         const cur = W.usageFilterOf(st.filter)[g.dim];
-        const row = button("", "usage-menu-row" + (o.on ? " on" : ""), () =>
-          setFilter(W.usageFilterSet(st.filter, g.dim, o.on ? cur.filter((x) => x !== k) : [...cur, k], keys))
-        );
+        const row = button("", "usage-menu-row" + (o.on ? " on" : ""), () => setFilter(W.usageFilterSet(st.filter, g.dim, o.on ? cur.filter((x) => x !== k) : [...cur, k], keys)));
         row.setAttribute("role", "menuitemcheckbox");
         row.setAttribute("aria-checked", o.on ? "true" : "false");
-        // The value's share of the costliest, as the breakdown rows draw it.
         const facet = (facets()[g.dim] || []).find((f) => String(f.key) === k);
         if (top > 0 && facet) row.style.setProperty("--share-n", String(Math.round(((Number(facet.cost) || 0) / top) * 1000) / 1000));
         row.append(el("span", "usage-menu-check", o.on ? "✓" : ""), el("span", "usage-menu-label", o.label), el("span", "usage-menu-value", o.value));
-        box.append(row);
+        out.push(row);
       }
-      return box;
+      return out;
     }
 
     function openMenu(dim) {
@@ -496,10 +595,19 @@
       const box = el("div", "usage-box");
       box.append(head("Per session", "sessions that called a model"));
       const table = el("div", "usage-spread");
-      for (const h of ["", "Lowest", "Median", "Average", "90% under", "Highest"]) table.append(el("span", "usage-spread-head", h));
+      const heads = el("div", "usage-spread-row heads");
+      for (const h of ["", ...SPREAD_HEADS]) heads.append(el("span", "usage-spread-head", h));
+      table.append(heads);
+      // Each value names its column, for the narrow layout that drops the heads.
       for (const row of W.usageSpread(r)) {
-        table.append(el("span", "usage-spread-label", row.label));
-        for (const v of [row.min, row.median, row.avg, row.p90, row.max]) table.append(el("span", "usage-spread-value", v));
+        const line = el("div", "usage-spread-row");
+        line.append(el("span", "usage-spread-label", row.label));
+        [row.min, row.median, row.avg, row.p90, row.max].forEach((v, i) => {
+          const cell = el("span", "usage-spread-value" + (i === 1 ? " median" : ""), v);
+          cell.dataset.h = SPREAD_SHORT[i];
+          line.append(cell);
+        });
+        table.append(line);
       }
       box.append(table);
       return box;
@@ -568,6 +676,8 @@
       setFilter,
       openMenu,
       closeMenu,
+      openFilters,
+      closeFilters,
     };
   }
 

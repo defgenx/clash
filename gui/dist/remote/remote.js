@@ -3319,6 +3319,17 @@
     listed: (id) => !!(data && data.sessions.some((s) => s.id === id)),
     openSession: (id) => open({ kind: "session", id, from: { kind: "insights" } }),
     overlay: () => buzz(4),
+    // The filters open in the bottom sheet; pull to refresh reads the usage again.
+    sheet: (title, fill, closed) => {
+      openSheet((host) => {
+        sheetHead(host, title);
+        const node = el("div", "r-usage-sheet");
+        host.append(node);
+        fill(node);
+      }, closed);
+      return closeSheet;
+    },
+    pullToRefresh: true,
   };
 
   function renderInsightsTab(host) {
@@ -3783,8 +3794,11 @@
 
   // ── Bottom sheets: a change request, a check run ─────────────────────
 
-  function openSheet(build) {
+  let sheetClosed = null; // what the open sheet runs however it closes
+
+  function openSheet(build, closed = null) {
     closeSheet();
+    sheetClosed = closed;
     const host = $("r-bsheet");
     host.replaceChildren(el("div", "r-grab"));
     build(host);
@@ -3792,6 +3806,9 @@
     buzz(6);
   }
   function closeSheet() {
+    const was = sheetClosed;
+    sheetClosed = null;
+    if (was) was();
     document.body.classList.remove("r-bsheet-open");
     const a = document.activeElement;
     if (a && $("r-bsheet").contains(a)) a.blur();
@@ -4347,7 +4364,7 @@
     const t0 = performance.now();
     docs.clear();
     try {
-      await tick();
+      await Promise.all([tick(), tab === "insights" && insightsFace === "usage" && usageView ? usageView.refresh() : null]);
     } catch (err) {
       console.warn("refresh failed", err);
     }
