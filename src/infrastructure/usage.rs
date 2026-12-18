@@ -156,6 +156,30 @@ pub fn report(cfg: &Config, days: u32, now: i64, filter: &usage::Filter) -> Usag
     })
 }
 
+/// One local day of usage (`YYYY-MM-DD`) under `filter`: today up to now.
+pub fn report_day(
+    cfg: &Config,
+    date: &str,
+    now: i64,
+    filter: &usage::Filter,
+) -> Result<UsageReport, String> {
+    let (from, to) = usage::day_window(date, now, |d| {
+        use chrono::TimeZone;
+        chrono::Local
+            .from_local_datetime(&d.and_hms_opt(0, 0, 0)?)
+            .earliest()
+            .map(|t| t.timestamp_millis())
+    })?;
+    Ok(over(cfg, from, |src| {
+        usage::build_report(usage::Sources {
+            to_ms: to,
+            days: 1,
+            filter,
+            ..src
+        })
+    }))
+}
+
 /// The last hour, minute by minute, under `filter`. Reads only the
 /// transcripts written in that hour.
 pub fn live(cfg: &Config, now: i64, filter: &usage::Filter) -> usage::LiveUsage {

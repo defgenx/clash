@@ -677,3 +677,47 @@ test("a machine's Insights suggestions are read as untrusted", () => {
   assert.equal(m.remoteInsights({ items: Array.from({ length: 30 }, (_, i) => ({ identity: `skill:s${i}` })) }).count, 12);
   for (const bad of [null, "x", {}, { items: "x" }, { items: [] }]) assert.equal(m.remoteInsights(bad), null);
 });
+
+test("the open suggestions from another clash are read as untrusted", () => {
+  const card = (over) => ({
+    identity: "workflow:flaky",
+    kind: "workflow",
+    kindLabel: "Workflow item",
+    glyph: "⇶",
+    title: "Fix the flaky test",
+    why: "x".repeat(900),
+    evidence: { line: "5 times", examples: ["a", 7, "b", "c", "d"] },
+    confidence: { id: "medium", label: "Medium" },
+    action: { label: "Start planning", does: "Starts it", problem: null },
+    remote: true,
+    ...over,
+  });
+  const raw = {
+    runId: "r2",
+    finishedAt: 5,
+    summary: "How you work",
+    groups: [
+      { id: "high", label: "Worth doing", hint: "h", cards: [card({}), card({ identity: "not an identity" }), card({ identity: "skill:x", remote: "yes", confidence: { id: "<b>", label: "?" } })] },
+      { id: "low", label: "Maybe", hint: "", cards: [] },
+    ],
+  };
+  const v = m.remoteSuggestions(raw);
+  assert.equal(v.total, 2);
+  assert.deepEqual(v.groups.map((g) => g.id), ["high"], "an empty group is left out");
+  const [a, b] = v.groups[0].cards;
+  assert.equal(a.why.length, 600);
+  assert.deepEqual(a.evidence.examples, ["a", "b", "c"]);
+  assert.equal(a.remote, true);
+  assert.equal(b.remote, false, "only a literal true lets a device start it");
+  assert.equal(b.confidence.id, "low");
+  assert.equal(b.action.problem, null);
+  assert.equal(m.remoteSuggestions({ groups: [] }), null);
+  assert.equal(m.remoteSuggestions("nope"), null);
+  const many = m.remoteSuggestions({ groups: [{ id: "high", cards: Array.from({ length: 60 }, (_, i) => card({ identity: `skill:s${i}` })) }] });
+  assert.equal(many.total, 40, "at most 40 cards");
+});
+
+test("Insights is a tab a shortcut can name", () => {
+  assert.equal(m.tabFromHash("#tab=insights"), "insights");
+  assert.ok(m.APP_TABS.includes("insights"));
+});

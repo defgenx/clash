@@ -79,7 +79,7 @@ the terminal-native fallback, backed by the same core.
   feature starts planning at once (`clash insights`). Its **Usage** tab gives the
   figures: sessions, time, tokens and cost by agent CLI, provider, model,
   project and kind of work, day by day, hour by hour or live, filtered on any
-  of them (`clash insights usage`).
+  of them (`clash insights usage`), on your phone too.
   [docs/insights.md](docs/insights.md)
 - **Teams** (opt-in) — a lead and one session per role, each on Claude Code,
   OMP or Hermes, mixed freely: clash keeps the task board and the messages,

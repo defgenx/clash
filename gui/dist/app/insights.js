@@ -10,13 +10,9 @@ let insightsLoading = null;
 let insightsTimer = null;
 /// Which face of the page is open: `suggestions` or `usage`.
 let insightsTab = "suggestions";
-/// The Usage tab's figures: the report in hand, the period and filter it
-/// covers, the read in flight and its error; which view of time is open
-/// (`daily` | `hourly` | `live`) and the day the hourly one shows.
-const insightsUsage = { days: 0, filter: {}, read: "", report: null, loading: null, error: "", view: "daily", hourDay: "" };
-/// The live view's last answer, its poll and the box it paints into.
-const usageLiveState = { data: null, error: "", timer: null, busy: false, box: null };
-const USAGE_LIVE_MS = 5000;
+/// The Usage tab (usage-view.js), made on its first opening; it keeps its
+/// range and filter while the page is closed.
+let insightsUsageView = null;
 
 /// `insights_status`, then `insights_list` when the status moved, nothing
 /// is cached yet, or `force`. One load at a time.
@@ -58,27 +54,46 @@ function paintInsights() {
   publishRemoteInsights();
 }
 
-/// Tell the backend the new suggestions, when they changed: the phone's
-/// Inbox shows the same cards (`/api/state` → `insights`, docs/remote.md).
-/// `remote` marks those a device may start: an item whose folder is known.
+/// Tell the backend the new suggestions and every open one, when they
+/// changed: the phone's Inbox shows the new ones, its Insights tab every
+/// open one, as this page groups them (`/api/state` → `insights`,
+/// `suggestions`, docs/remote.md). `remote` marks those a device may start:
+/// an item whose folder is known.
 let insightsPage = null;
 let insightsSent = null;
 async function publishRemoteInsights() {
   const news = state.insightsNew;
-  const sig = JSON.stringify(news);
+  const st = state.insightsStatus;
+  const list = st && st.enabled ? state.insightsList : null;
+  const sig = JSON.stringify([news, list]);
   if (sig === insightsSent) return;
   insightsSent = sig;
+  const homes = new Map();
+  const remote = async (identity, act) => {
+    if (!act) return false;
+    if (!homes.has(identity)) {
+      const s = insightByIdentity(identity);
+      homes.set(identity, !!(s && (await insightsItemHome(s))));
+    }
+    return homes.get(identity);
+  };
   const items = [];
   for (const it of (news && news.items) || []) {
-    const s = insightByIdentity(it.identity);
     const { page: _page, ...rest } = it;
-    items.push({ ...rest, remote: !!(it.act && s && (await insightsItemHome(s))) });
+    items.push({ ...rest, remote: await remote(it.identity, it.act) });
+  }
+  const groups = [];
+  for (const g of list ? insightsView(list).groups : []) {
+    const cards = [];
+    for (const { card } of g.cards) cards.push({ ...card, remote: await remote(card.identity, !card.action.problem) });
+    groups.push({ id: g.id, label: g.label, hint: g.hint, cards });
   }
   // A newer list was painted while the folders were looked up: it is sent instead.
   if (sig !== insightsSent) return;
-  invoke("set_remote_insights", { news: news ? { runId: news.runId, finishedAt: news.finishedAt, items } : null }).catch(
-    () => (insightsSent = null)
-  );
+  invoke("set_remote_insights", {
+    news: news ? { runId: news.runId, finishedAt: news.finishedAt, items } : null,
+    open: list ? { runId: list.runId || "", finishedAt: list.finishedAt || 0, summary: list.summary || "", groups } : null,
+  }).catch(() => (insightsSent = null));
 }
 
 function insightByIdentity(identity) {
@@ -152,7 +167,7 @@ function closeInsights() {
   insightsPage = null;
   clearTimeout(insightsTimer);
   insightsTimer = null;
-  stopUsageLive();
+  if (insightsUsageView) insightsUsageView.stop();
   $("insights-page").classList.add("hidden");
   $("insights-btn").classList.remove("open");
   $("insights-page-body").innerHTML = "";
@@ -196,14 +211,6 @@ function buildInsightsShell(el) {
   tabs.classList.add("ins-tabs");
   top.appendChild(tabs);
   top.appendChild(keeperEl("span", "spacer"));
-  const period = document.createElement("select");
-  period.className = "ins-period hidden";
-  period.title = "How far back the figures go";
-  period.onchange = () => loadInsightsUsage(Number(period.value), true);
-  const refresh = keeperEl("button", "act-btn hidden", "Refresh");
-  refresh.type = "button";
-  refresh.title = "Read the transcripts again";
-  refresh.onclick = () => busyButton(refresh, () => loadInsightsUsage(insightsUsage.days, true));
   const session = keeperEl("button", "act-btn hidden", "Open session");
   session.type = "button";
   session.onclick = () => busyButton(session, () => openInsightsSession());
@@ -218,7 +225,7 @@ function buildInsightsShell(el) {
   const run = keeperEl("button", "act-btn primary", "Analyze now");
   run.type = "button";
   run.onclick = () => runInsightsNow(run);
-  top.append(period, refresh, session, end, settings, run);
+  top.append(session, end, settings, run);
   head.appendChild(top);
   const intro = keeperEl(
     "p",
@@ -228,7 +235,7 @@ function buildInsightsShell(el) {
   head.appendChild(intro);
   const body = keeperEl("div", "ins-body");
   el.append(head, body);
-  return { status, run, session, end, intro, body, tabs, period, refresh };
+  return { status, run, session, end, intro, body, tabs };
 }
 
 /// The page: the header's status and buttons on every paint, the summary
@@ -241,8 +248,6 @@ function renderInsights(el) {
   const [suggestionsBtn, usageBtn] = shell.tabs.children;
   suggestionsBtn.classList.toggle("on", !usage);
   usageBtn.classList.toggle("on", usage);
-  shell.period.classList.toggle("hidden", !usage);
-  shell.refresh.classList.toggle("hidden", !usage);
   if (usage) return renderInsightsUsage(el, shell);
   const status = state.insightsStatus;
   const list = state.insightsList;
@@ -460,65 +465,14 @@ function insightsEmptyEl(status, list, history) {
 
 /// One suggestion: what it is, why, the evidence, and what to do with it.
 function insightCardEl(s, card) {
-  const el = keeperEl("div", `ins-card kind-${card.kind}`);
-  const top = keeperEl("div", "ins-card-top");
-  const kind = keeperEl("span", "ins-kind");
-  kind.appendChild(keeperEl("span", "ins-kind-glyph", card.glyph));
-  kind.appendChild(keeperEl("span", "", card.kindLabel));
-  top.appendChild(kind);
-  top.appendChild(keeperEl("span", `ins-conf ${card.confidence.id}`, card.confidence.label));
-  el.appendChild(top);
-  el.appendChild(keeperEl("h3", "ins-title", card.title));
-  if (card.why) el.appendChild(keeperEl("p", "ins-why", card.why));
-  const facts = keeperEl("div", "ins-facts");
-  const fact = (label, text) => {
-    const f = keeperEl("span", "ins-fact");
-    f.appendChild(keeperEl("b", "", label));
-    f.appendChild(keeperEl("span", "", text));
-    facts.appendChild(f);
-  };
-  if (card.evidence.line) fact("Seen", card.evidence.line);
-  if (card.saves) fact("Saves", card.saves);
-  if (facts.children.length) el.appendChild(facts);
-  if (card.evidence.examples.length) {
-    const ex = document.createElement("details");
-    ex.className = "ins-examples";
-    const sum = document.createElement("summary");
-    sum.textContent = card.evidence.about ? `What it saw — ${card.evidence.about}` : "What it saw";
-    ex.appendChild(sum);
-    const ul = keeperEl("ul");
-    for (const x of card.evidence.examples) ul.appendChild(keeperEl("li", "", x));
-    ex.appendChild(ul);
-    el.appendChild(ex);
-  }
-  el.appendChild(
-    card.action.problem
-      ? keeperEl("p", "ins-problem", `This one cannot be acted on: ${card.action.problem}. Dismiss it, or mark it done.`)
-      : keeperEl("p", "ins-does", card.action.does)
-  );
-  const acts = keeperEl("div", "ins-acts");
-  const go = keeperEl("button", "act-btn primary", card.action.label);
-  go.type = "button";
-  go.disabled = !!card.action.problem;
-  go.onclick = () => busyButton(go, () => insightsAct(s));
-  acts.appendChild(go);
-  // The two that retire the card stay together, at the end, when the row wraps.
-  const retire = keeperEl("span", "ins-acts-end");
-  const done = keeperEl("button", "act-btn", "Done already");
-  done.type = "button";
-  done.title = "You already have this, or did it yourself — it will not be suggested again";
-  done.onclick = () =>
-    busyButton(done, async () => {
-      if (await insightsOutcome(s, "done")) flashToast("Marked done — it will not be suggested again");
-    });
-  const dismiss = keeperEl("button", "act-btn", "Dismiss…");
-  dismiss.type = "button";
-  dismiss.title = "Not useful — it will not be suggested again. You can say why; the next analysis reads it";
-  dismiss.onclick = () => busyButton(dismiss, () => insightsDismiss(s));
-  retire.append(done, dismiss);
-  acts.appendChild(retire);
-  el.appendChild(acts);
-  return el;
+  return insightCardNode(card, {
+    act: (go) => busyButton(go, () => insightsAct(s)),
+    done: (done) =>
+      busyButton(done, async () => {
+        if (await insightsOutcome(s, "done")) flashToast("Marked done — it will not be suggested again");
+      }),
+    dismiss: (dismiss) => busyButton(dismiss, () => insightsDismiss(s)),
+  });
 }
 
 /// Start an analysis now. The button repaints as running once the busy
@@ -834,464 +788,46 @@ function insightsAddInstruction(s) {
 
 // ── Usage ───────────────────────────────────────────────────────────
 // The page's second face: figures computed by clash from the transcripts
-// (docs/insights.md → Usage). No agent runs; the model is insights-usage.js.
+// (docs/insights.md → Usage). No agent runs; the view is usage-view.js,
+// shared with the phone, and its model insights-usage.js.
 
 /// Switch the page between its suggestions and its figures.
 function setInsightsTab(id) {
   insightsTab = id === "usage" ? "usage" : "suggestions";
-  if (insightsTab !== "usage") stopUsageLive();
+  if (insightsTab !== "usage" && insightsUsageView) insightsUsageView.stop();
   if (!insightsPage) return;
   // Each face repaints from nothing: the other one's body is on screen.
   insightsPage._insightsSig = null;
-  if (insightsTab === "usage" && !insightsUsage.report && !insightsUsage.loading)
-    loadInsightsUsage((state.insightsSettings && state.insightsSettings.days) || 14);
   renderInsights(insightsPage);
 }
 
-/// Read the figures for `days` under the current filter; one read at a
-/// time, the last asked wins.
-function loadInsightsUsage(days, force = false) {
-  const want = Math.round(Number(days)) || 14;
-  const filter = usageFilterOf(insightsUsage.filter);
-  const key = `${want}:${usageFilterKey(filter)}`;
-  if (!force && insightsUsage.report && insightsUsage.read === key) return Promise.resolve();
-  insightsUsage.days = want;
-  insightsUsage.read = key;
-  insightsUsage.error = "";
-  const read = (async () => {
-    try {
-      const report = await invoke("insights_usage", { days: want, filter });
-      if (insightsUsage.loading !== read) return;
-      insightsUsage.report = report;
-    } catch (e) {
-      if (insightsUsage.loading !== read) return;
-      insightsUsage.error = `${e}`;
-    }
-  })().finally(() => {
-    if (insightsUsage.loading !== read) return;
-    insightsUsage.loading = null;
-    if (insightsPage) renderInsights(insightsPage);
-  });
-  insightsUsage.loading = read;
-  if (insightsPage) renderInsights(insightsPage);
-  return read;
+/// What the Usage view reads and opens, on the desktop.
+function insightsUsageHost() {
+  return {
+    read: (ask, filter) => invoke("insights_usage", { ...ask, filter }),
+    readLive: (filter) => invoke("insights_usage_live", { filter }),
+    defaultDays: () => (state.insightsSettings && state.insightsSettings.days) || 14,
+    listed: (id) => (state.sessions || []).some((x) => x.id === id),
+    openSession: (id, name) => openSession(id, name),
+    status: (text, tone, title) => {
+      const shell = insightsPage && insightsPage._insights;
+      if (!shell || insightsTab !== "usage") return;
+      shell.status.textContent = text;
+      shell.status.className = `ins-status${tone ? ` ${tone}` : ""}`;
+      shell.status.title = title || "";
+    },
+    // Native browser webviews paint over the DOM: none while a menu is open.
+    overlay: (open) => (open ? hideBrowserWebviews() : fitAll()),
+  };
 }
 
-/// The Usage face: the header's period and status, then the figures.
+/// The Usage face: the header keeps only what is not the view's, and the
+/// view is mounted once per opening (it repaints itself after that).
 function renderInsightsUsage(el, shell) {
-  const u = insightsUsage;
   for (const b of [shell.run, shell.end, shell.session]) b.classList.add("hidden");
   shell.intro.classList.add("hidden");
-  const days = u.days || (state.insightsSettings && state.insightsSettings.days) || 14;
-  const periods = usagePeriods(days);
-  const periodSig = periods.map((p) => p.days).join();
-  if (shell.period.dataset.sig !== periodSig) {
-    shell.period.dataset.sig = periodSig;
-    shell.period.innerHTML = "";
-    for (const p of periods) shell.period.appendChild(new Option(`Last ${p.label}`, String(p.days)));
-  }
-  shell.period.value = String(days);
-  shell.period.disabled = !!u.loading;
-  if (!shell.refresh.dataset.busy) shell.refresh.disabled = !!u.loading;
-  shell.status.className = `ins-status${u.loading ? " running" : u.error ? " failed" : ""}`;
-  shell.status.textContent = u.loading ? "Reading transcripts…" : u.error ? "Could not read the usage" : usageHeadline(u.report);
-  shell.status.title = u.error || "";
-  const sig = JSON.stringify(["usage", !!u.loading, u.error, u.report, u.view, u.hourDay, usageFilterKey(u.filter)]);
-  if (el._insightsSig === sig) return;
-  el._insightsSig = sig;
-  const body = shell.body;
-  body.replaceChildren();
-  if (u.error) {
-    const note = keeperEl("div", "team-note warn ins-failed");
-    note.appendChild(keeperEl("span", "ins-failed-text", `The usage could not be read: ${u.error}`));
-    body.appendChild(note);
-  }
-  if (!u.report) {
-    if (u.loading) body.innerHTML = loaderMarkup(`Reading the last ${days} days of transcripts…`, { rows: 4 });
-    return;
-  }
-  if (u.loading) body.classList.add("ins-stale");
-  else body.classList.remove("ins-stale");
-  const filters = usageFilterBarEl(u.report);
-  if (filters) body.appendChild(filters);
-  if (usageEmpty(u.report)) {
-    stopUsageLive();
-    body.appendChild(
-      usageFilterEmpty(u.filter)
-        ? insightsStateEl("activity", "Nothing in this period", [`No agent session wrote anything in the last ${days} days. Pick a longer period, or come back after some work.`])
-        : insightsStateEl("activity", "Nothing matches the filter", [`No session of the last ${days} days matches what the filter keeps. Take a filter off, or pick a longer period.`])
-    );
-    return;
-  }
-  body.appendChild(usageTilesEl(u.report));
-  body.appendChild(usageTimeEl(u.report));
-  body.appendChild(usageSpreadEl(u.report));
-  const grid = keeperEl("div", "usage-grid");
-  for (const t of usageTables(u.report)) grid.appendChild(usageTableEl(t.title, t.hint, t.rows));
-  const tools = usageTools(u.report);
-  if (tools.length) grid.appendChild(usageTableEl("Tools agents used most", "calls", tools));
-  body.appendChild(grid);
-  body.appendChild(usageRhythmEl(u.report));
-  const lists = keeperEl("div", "usage-grid");
-  for (const l of usageSessions(u.report)) lists.appendChild(usageSessionsEl(l));
-  body.appendChild(lists);
-  const unpriced = usageUnpriced(u.report);
-  body.appendChild(
-    keeperEl(
-      "p",
-      "usage-note",
-      [
-        "Cost is what the tokens are worth at each model's public API price: on a subscription you pay the plan's flat fee instead. Working time counts the stretches where a session kept writing, pauses over five minutes left out.",
-        unpriced,
-      ]
-        .filter(Boolean)
-        .join(" ")
-    )
-  );
-}
-
-/// A section's heading: its name and what qualifies it.
-function usageHeadEl(title, hint) {
-  const head = keeperEl("div", "ins-group");
-  head.appendChild(keeperEl("b", "", title));
-  if (hint) head.appendChild(keeperEl("span", "", hint));
-  return head;
-}
-
-/// The headline figures, one tile each.
-function usageTilesEl(report) {
-  const row = keeperEl("div", "usage-tiles");
-  for (const t of usageTiles(report)) {
-    const tile = keeperEl("div", `usage-tile tile-${t.id}`);
-    tile.title = t.title || "";
-    tile.append(keeperEl("span", "usage-tile-label", t.label), keeperEl("b", "usage-tile-value", t.value));
-    if (t.hint) tile.appendChild(keeperEl("span", "usage-tile-hint", t.hint));
-    row.appendChild(tile);
-  }
-  return row;
-}
-
-/// Per session: the lowest, the median, the average, nine in ten, the highest.
-function usageSpreadEl(report) {
-  const box = keeperEl("div", "usage-box");
-  box.appendChild(usageHeadEl("Per session", "sessions that called a model"));
-  const table = keeperEl("div", "usage-spread");
-  for (const h of ["", "Lowest", "Median", "Average", "90% under", "Highest"]) table.appendChild(keeperEl("span", "usage-spread-head", h));
-  for (const r of usageSpread(report)) {
-    table.appendChild(keeperEl("span", "usage-spread-label", r.label));
-    for (const v of [r.min, r.median, r.avg, r.p90, r.max]) table.appendChild(keeperEl("span", "usage-spread-value", v));
-  }
-  box.appendChild(table);
-  return box;
-}
-
-/// A row of columns: `bars` each a height (0–1), a tick and a hover line;
-/// with `onPick`, a column is a button that passes its bar.
-function usageColumnsEl(bars, cls = "", onPick = null) {
-  const plot = keeperEl("div", `usage-cols ${cls}`.trim());
-  for (const b of bars) {
-    const col = keeperEl(onPick ? "button" : "div", "usage-col" + (b.now ? " now" : ""));
-    col.title = b.title;
-    if (onPick) {
-      col.type = "button";
-      col.onclick = () => onPick(b);
-    }
-    const bar = keeperEl("span", "usage-col-bar");
-    bar.style.height = `${Math.round(b.height * 100)}%`;
-    if (!b.height) bar.classList.add("none");
-    col.append(bar, keeperEl("span", "usage-col-tick", b.tick));
-    plot.appendChild(col);
-  }
-  return plot;
-}
-
-/// Over time: the window day by day, one day hour by hour, or the last
-/// hour minute by minute (the live view, which polls on its own).
-function usageTimeEl(report) {
-  const u = insightsUsage;
-  const box = keeperEl("div", "usage-box usage-time");
-  const head = keeperEl("div", "usage-time-head");
-  head.appendChild(keeperEl("b", "usage-time-title", "Over time"));
-  const seg = keeperSegmented(
-    [
-      { id: "daily", label: "Daily", title: "The period, day by day" },
-      { id: "hourly", label: "Hourly", title: "One day, hour by hour" },
-      { id: "live", label: "Live", title: "The last hour, minute by minute, read again every few seconds" },
-    ],
-    u.view,
-    (id) => setUsageView(id)
-  );
-  head.appendChild(seg);
-  const what = keeperEl("div", "usage-time-what");
-  head.appendChild(what);
-  box.appendChild(head);
-  const measure = (m) => (m === "cost" ? "cost at list prices" : "tokens");
-  if (u.view === "live") {
-    stopUsageLive(false);
-    what.appendChild(keeperEl("span", "usage-live-dot", ""));
-    what.appendChild(keeperEl("span", "usage-time-hint", "The last hour, read every 5 seconds"));
-    const live = keeperEl("div", "usage-live");
-    box.appendChild(live);
-    usageLiveState.box = live;
-    paintUsageLive();
-    pollUsageLive();
-    return box;
-  }
-  stopUsageLive();
-  if (u.view === "hourly") {
-    const h = usageHours(report, u.hourDay);
-    const step = (date, label, title) => {
-      const b = keeperEl("button", "act-btn usage-step", label);
-      b.type = "button";
-      b.title = title;
-      b.disabled = !date;
-      b.onclick = () => setUsageView("hourly", date);
-      return b;
-    };
-    what.append(
-      step(h.prev, "‹", "The day before"),
-      keeperEl("b", "usage-time-day", h.title),
-      step(h.next, "›", "The day after"),
-      keeperEl("span", "usage-time-hint", `${measure(h.measure)} · ${h.total} · ${h.peak}`)
-    );
-    box.appendChild(usageColumnsEl(h.bars, "hours24"));
-    return box;
-  }
-  const days = usageDays(report);
-  what.appendChild(keeperEl("span", "usage-time-hint", `${measure(days.measure)} · highest ${days.max} · click a day for its hours`));
-  box.appendChild(usageColumnsEl(days.bars, "days", (b) => setUsageView("hourly", b.date)));
-  const rows = usageDayRows(report);
-  if (rows.length) {
-    const list = keeperEl("div", "usage-day-rows");
-    for (const r of rows) {
-      const row = keeperEl("button", "usage-day-row");
-      row.type = "button";
-      row.title = "Show this day hour by hour";
-      row.onclick = () => setUsageView("hourly", r.date);
-      row.append(keeperEl("span", "usage-day-label", r.label), keeperEl("span", "usage-row-value", r.value), keeperEl("span", "usage-row-facts", r.facts));
-      list.appendChild(row);
-    }
-    box.appendChild(list);
-  }
-  return box;
-}
-
-/// Open a view of time; `day` picks the hourly view's day.
-function setUsageView(view, day = null) {
-  insightsUsage.view = ["hourly", "live"].includes(view) ? view : "daily";
-  if (day) insightsUsage.hourDay = day;
-  if (insightsPage) renderInsights(insightsPage);
-}
-
-/// Keep only what `filter` keeps: the period and, when open, the live view.
-function setUsageFilter(filter) {
-  insightsUsage.filter = usageFilterOf(filter);
-  loadInsightsUsage(insightsUsage.days, true);
-  if (insightsUsage.view === "live") {
-    usageLiveState.data = null;
-    pollUsageLive();
-  }
-}
-
-/// The filter bar: billing and agent CLI as pills, the other dimensions as
-/// pickers, then a chip per value kept. Null when nothing is worth filtering.
-function usageFilterBarEl(report) {
-  const f = usageFilterOf(insightsUsage.filter);
-  const groups = usageFilterBar(report.facets, f, usageMeasure(report));
-  if (!groups.length) return null;
-  const wrap = keeperEl("div", "usage-filters");
-  const bar = keeperEl("div", "usage-filter-bar");
-  for (const g of groups) {
-    const grp = keeperEl("div", "usage-filter" + (g.active ? " active" : ""));
-    grp.appendChild(keeperEl("span", "usage-filter-label", g.label));
-    const keys = g.options.map((o) => String(o.key));
-    if (g.pills) {
-      const all = keeperEl("button", "usage-pill" + (g.active ? "" : " on"), "All");
-      all.type = "button";
-      all.onclick = () => setUsageFilter(usageFilterSet(f, g.dim, []));
-      grp.appendChild(all);
-      for (const o of g.options) {
-        const pill = keeperEl("button", "usage-pill" + (o.on ? " on" : ""), o.label);
-        pill.type = "button";
-        pill.title = o.value ? `${o.label}: ${o.value}` : o.label;
-        const k = String(o.key);
-        pill.onclick = () => setUsageFilter(usageFilterSet(f, g.dim, o.on ? f[g.dim].filter((x) => x !== k) : [...f[g.dim], k], keys));
-        grp.appendChild(pill);
-      }
-    } else {
-      const pick = keeperEl("button", "usage-pill usage-filter-pick" + (g.active ? " on" : ""), `${g.summary} ▾`);
-      pick.type = "button";
-      pick.title = `Choose which ${g.label.toLowerCase()} values to keep`;
-      pick.onclick = async () => {
-        const picked = await uiCheckChoice({
-          message: `Keep only these — ${g.label.toLowerCase()}`,
-          detail: "Figures for the period, before any filter.",
-          items: g.options.map((o) => ({ label: o.label, detail: o.value, value: String(o.key), checked: !g.active || o.on })),
-          allLabel: `Every ${g.label.toLowerCase()}`,
-          okLabel: "Keep",
-        });
-        if (picked) setUsageFilter(usageFilterSet(f, g.dim, picked, keys));
-      };
-      grp.appendChild(pick);
-    }
-    bar.appendChild(grp);
-  }
-  wrap.appendChild(bar);
-  const chips = usageFilterChips(report.facets, f);
-  if (chips.length) {
-    const line = keeperEl("div", "usage-chips");
-    line.appendChild(keeperEl("span", "usage-chips-label", "Only"));
-    for (const c of chips) {
-      const chip = keeperEl("button", "usage-chip", `${c.label} ×`);
-      chip.type = "button";
-      chip.title = "Take this filter off";
-      chip.onclick = () => setUsageFilter(usageFilterToggle(f, c.dim, c.key));
-      line.appendChild(chip);
-    }
-    const clear = keeperEl("button", "act-btn usage-clear", "Clear filters");
-    clear.type = "button";
-    clear.onclick = () => setUsageFilter({});
-    line.appendChild(clear);
-    wrap.appendChild(line);
-  }
-  return wrap;
-}
-
-/// Whether the live view is on screen and should keep reading.
-function usageLiveWanted() {
-  return !!insightsPage && insightsTab === "usage" && insightsUsage.view === "live" && !!usageLiveState.box;
-}
-
-/// Stop reading the live view; `forget` also drops the box it paints into.
-function stopUsageLive(forget = true) {
-  clearTimeout(usageLiveState.timer);
-  usageLiveState.timer = null;
-  if (forget) usageLiveState.box = null;
-}
-
-/// Read the last hour now, then every USAGE_LIVE_MS while it is wanted:
-/// one read at a time, none while the window is hidden.
-async function pollUsageLive() {
-  clearTimeout(usageLiveState.timer);
-  usageLiveState.timer = null;
-  if (!usageLiveWanted() || usageLiveState.busy) return;
-  if (!document.hidden) {
-    usageLiveState.busy = true;
-    const key = usageFilterKey(insightsUsage.filter);
-    try {
-      const data = await invoke("insights_usage_live", { filter: usageFilterOf(insightsUsage.filter) });
-      if (key === usageFilterKey(insightsUsage.filter)) {
-        usageLiveState.data = data;
-        usageLiveState.error = "";
-      }
-    } catch (e) {
-      usageLiveState.error = `${e}`;
-    } finally {
-      usageLiveState.busy = false;
-    }
-    // The filter changed during the read: read again for the new one.
-    if (key !== usageFilterKey(insightsUsage.filter)) return pollUsageLive();
-    paintUsageLive();
-  }
-  clearTimeout(usageLiveState.timer);
-  if (usageLiveWanted()) usageLiveState.timer = setTimeout(pollUsageLive, USAGE_LIVE_MS);
-}
-
-/// Paint the live view into its box; nothing else on the page repaints.
-function paintUsageLive() {
-  const box = usageLiveState.box;
-  if (!box || box.isConnected === false) return;
-  const v = usageLive(usageLiveState.data);
-  box.replaceChildren();
-  if (usageLiveState.error) {
-    const note = keeperEl("div", "team-note warn");
-    note.textContent = `The last hour could not be read: ${usageLiveState.error}`;
-    box.appendChild(note);
-  }
-  if (!v) {
-    box.insertAdjacentHTML("beforeend", loaderMarkup("Reading the last hour…", { rows: 2 }));
-    return;
-  }
-  const tiles = keeperEl("div", "usage-tiles");
-  for (const t of v.tiles) {
-    const tile = keeperEl("div", `usage-tile tile-${t.id}`);
-    tile.append(keeperEl("span", "usage-tile-label", t.label), keeperEl("b", "usage-tile-value", t.value));
-    if (t.hint) tile.appendChild(keeperEl("span", "usage-tile-hint", t.hint));
-    tiles.appendChild(tile);
-  }
-  box.appendChild(tiles);
-  box.appendChild(usageHeadEl("Minute by minute", `${v.measure === "cost" ? "cost at list prices" : "tokens"} · highest ${v.max} · ${v.read}`));
-  box.appendChild(usageColumnsEl(v.bars, "minutes"));
-  if (v.empty) {
-    box.appendChild(keeperEl("p", "usage-note", "No model call in the last hour. This view fills in as soon as an agent works."));
-    return;
-  }
-  box.appendChild(usageHeadEl("Spending now", "sessions with a model call in the last hour, latest first"));
-  for (const r of v.sessions) {
-    const listed = (state.sessions || []).some((x) => x.id === r.id);
-    const row = keeperEl(listed ? "button" : "div", "usage-session" + (r.hot ? " hot" : ""));
-    if (listed) {
-      row.type = "button";
-      row.title = "Open this session";
-      row.onclick = () => openSession(r.id, r.name);
-    }
-    const top = keeperEl("span", "usage-session-top");
-    top.append(keeperEl("span", "usage-session-name", r.name), keeperEl("span", "usage-row-value", r.value));
-    row.append(top, keeperEl("span", "usage-row-facts", [r.facts, r.when].filter(Boolean).join(" · ")));
-    box.appendChild(row);
-  }
-}
-
-/// When you work: by hour of the day, by day of the week.
-function usageRhythmEl(report) {
-  const r = usageRhythm(report);
-  const box = keeperEl("div", "usage-box");
-  box.appendChild(usageHeadEl("When you work", r.busiest));
-  const pair = keeperEl("div", "usage-rhythm");
-  pair.append(usageColumnsEl(r.hours, "hours"), usageColumnsEl(r.weekdays, "weekdays"));
-  box.appendChild(pair);
-  return box;
-}
-
-/// One breakdown: a row per entry, its bar against the largest; a row a
-/// filter can name toggles that filter on a click.
-function usageTableEl(title, hint, rows) {
-  const box = keeperEl("div", "usage-box");
-  box.appendChild(usageHeadEl(title, hint));
-  const f = usageFilterOf(insightsUsage.filter);
-  for (const r of rows) {
-    const on = !!r.filter && f[r.filter.dim].includes(r.filter.key);
-    const row = keeperEl(r.filter ? "button" : "div", "usage-row" + (on ? " on" : ""));
-    row.title = [r.label, r.facts, r.filter ? (on ? "click to stop filtering on it" : "click to keep only this") : ""].filter(Boolean).join(" — ");
-    if (r.filter) {
-      row.type = "button";
-      row.onclick = () => setUsageFilter(usageFilterToggle(f, r.filter.dim, r.filter.key));
-    }
-    row.style.setProperty("--share", `${Math.round(r.bar * 1000) / 10}%`);
-    row.append(keeperEl("span", "usage-row-label", r.label), keeperEl("span", "usage-row-value", r.value));
-    if (r.share) row.appendChild(keeperEl("span", "usage-row-share", r.share));
-    if (r.facts) row.appendChild(keeperEl("span", "usage-row-facts", r.facts));
-    box.appendChild(row);
-  }
-  return box;
-}
-
-/// A list of sessions; one still listed in the sidebar opens on a click.
-function usageSessionsEl(list) {
-  const box = keeperEl("div", "usage-box");
-  box.appendChild(usageHeadEl(list.title, ""));
-  for (const r of list.rows) {
-    const listed = (state.sessions || []).some((x) => x.id === r.id);
-    const row = keeperEl(listed ? "button" : "div", "usage-session");
-    if (listed) {
-      row.type = "button";
-      row.title = "Open this session";
-      row.onclick = () => openSession(r.id, r.name);
-    }
-    const top = keeperEl("span", "usage-session-top");
-    top.append(keeperEl("span", "usage-session-name", r.name), keeperEl("span", "usage-row-value", r.value));
-    row.append(top, keeperEl("span", "usage-row-facts", [r.facts, r.when].filter(Boolean).join(" · ")));
-    box.appendChild(row);
-  }
-  return box;
+  if (!insightsUsageView) insightsUsageView = UsageView.create(insightsUsageHost());
+  if (el._insightsSig === "usage") return insightsUsageView.paint();
+  el._insightsSig = "usage";
+  insightsUsageView.mount(shell.body);
 }

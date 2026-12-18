@@ -1296,6 +1296,30 @@ pub fn build_report(mut src: Sources) -> UsageReport {
     }
 }
 
+/// The window of one local day, `date` (`YYYY-MM-DD`): its midnight to the
+/// next one, or to `now` for today. `start_of` gives a date's local
+/// midnight. A day to come, or one past `MAX_DAYS` ago, is refused.
+pub fn day_window(
+    date: &str,
+    now: i64,
+    start_of: impl Fn(chrono::NaiveDate) -> Option<i64>,
+) -> Result<(i64, i64), String> {
+    let day = chrono::NaiveDate::parse_from_str(date.trim(), "%Y-%m-%d")
+        .map_err(|_| format!("not a date: {date}"))?;
+    let from = start_of(day).ok_or_else(|| format!("no such day here: {date}"))?;
+    let next = day
+        .succ_opt()
+        .and_then(&start_of)
+        .ok_or_else(|| format!("no such day here: {date}"))?;
+    if from > now {
+        return Err(format!("{date} has not come yet"));
+    }
+    if now - from > i64::from(MAX_DAYS) * 86_400_000 {
+        return Err(format!("{date} is more than {MAX_DAYS} days ago"));
+    }
+    Ok((from, (next - 1).min(now)))
+}
+
 /// The start of the live view's window: `LIVE_MINUTES` whole minutes,
 /// the one `now` is in last.
 pub fn live_from(now: i64) -> i64 {
@@ -2085,6 +2109,32 @@ mod tests {
         ] {
             assert!(text.contains(part), "{part} missing in:\n{text}");
         }
+    }
+
+    #[test]
+    fn a_day_window_runs_midnight_to_midnight_and_today_to_now() {
+        use chrono::NaiveDate;
+        let start = |d: NaiveDate| Some(d.and_hms_opt(0, 0, 0)?.and_utc().timestamp_millis());
+        let at = |d: &str| start(NaiveDate::parse_from_str(d, "%Y-%m-%d").unwrap()).unwrap();
+        let now = at("2026-12-18") + 10 * HOUR_MS;
+        assert_eq!(
+            day_window("2026-12-17", now, start),
+            Ok((at("2026-12-17"), at("2026-12-18") - 1))
+        );
+        assert_eq!(
+            day_window("2026-12-18", now, start),
+            Ok((at("2026-12-18"), now)),
+            "today ends now"
+        );
+        assert!(day_window("2026-12-19", now, start)
+            .unwrap_err()
+            .contains("not come"));
+        assert!(day_window("2026-09-01", now, start)
+            .unwrap_err()
+            .contains("90 days"));
+        assert!(day_window("yesterday", now, start)
+            .unwrap_err()
+            .contains("not a date"));
     }
 
     #[test]

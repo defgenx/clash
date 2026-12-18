@@ -276,7 +276,10 @@ suggestions: how many sessions, how much time, how many tokens, what they
 cost, and where all of it went. clash computes it from the agents' own
 records each time it is asked; no agent runs, nothing is written, and it
 works whether or not `insights.enabled` is on. It honours `insights.exclude`.
-The window is the last N days (1–90, default `insights.days`).
+The window is the last N days (1–90, default `insights.days`), or one local
+day: midnight to midnight, or to now for today, back to 90 days ago
+(`application::usage::day_window`; a future day or an older one is refused).
+A day is a report of its own, so every figure follows it.
 
 **What is read.** One method per agent CLI, `Runtime::usage(home, from)`
 (`docs/harnesses.md`), returns a `SessionUsage` per session:
@@ -325,8 +328,8 @@ The window is the last N days (1–90, default `insights.days`).
 **Filters** (`Filter`, camelCase, every field a list of keys): `agent`,
 `billing`, `provider`, `model`, `project`, `kind`, `workspace`. The keys are
 the breakdown rows' `key` (`subscription`/`api`/`unknown`, `claude`, a
-`~`-relative project, `you`/`workflow`/`keeper`/`team`/`outside`, and `""` for
-*No workspace*). An empty list keeps every value; values of one dimension add
+`~`-relative project, `you`/`workflow`/`keeper`/`keeper-started`/`team`/
+`insights`/`outside`, and `""` for *No workspace*). An empty list keeps every value; values of one dimension add
 up (either matches), dimensions narrow each other (all must match).
 
 - `agent`, `project`, `kind` and `workspace` keep or drop **whole sessions**.
@@ -342,8 +345,9 @@ up (either matches), dimensions narrow each other (all must match).
 **Over time.** `days` holds every day of the window; `hourly` holds the
 window's hours that had a model call or working time, each `{at, time,
 sessions, requests, tokens, cost, activeMs}` with `at` its start (epoch
-millis) and `time` its local `YYYY-MM-DD HH:00`. The GUI's **Hourly** view
-draws one day of it; the CLI prints the last 24 hours with work.
+millis) and `time` its local `YYYY-MM-DD HH:00`. The GUI's **Day** range
+draws a one-day report's; the CLI prints the last 24 hours with work, or with
+`--day` that day's.
 
 **Live** (`application::usage::build_live`, the same pipeline and filter):
 the last hour in 60 one-minute columns from the start of the minute 59
@@ -355,6 +359,25 @@ the hour, latest first (at most 12), each with its latest call's model and
 billing. It is read again in full on each poll: the transcripts written in
 the last hour are few, and the Claude Code reader skips the others on their
 modification time, so a read takes a fraction of a second.
+
+**The view** (`gui/dist/usage-view.js`, one for the desktop's Usage tab and
+the phone's Insights tab, model `insights-usage.js`). One toolbar: the time
+control **Live · Day · 7 d · 14 d · 30 d · 60 d · 90 d** (`usageRanges`, the
+settings' period among them), on **Day** the day's ‹ › arrows (`usageDayStep`:
+back to 90 days ago, never past today), and **Refresh**; then the filter panel: per
+dimension with two values or more, its label and either its values as pills
+(Billing and Agent CLI, at most 4 values) or a menu (`usageFilterBar`; a
+chosen value the range lacks stays, to be taken off), and under it one chip
+per kept value (`usageFilterChips`) with **Clear filters**. Below it: the tiles, then
+*Day by day* (a column opens that day) or *Hour by hour* on a day, per
+session, the breakdowns (a row keeps only its value, or lets it go), *When
+you work* (not on a day) and the session lists; **Live** has its tiles, the
+hour by minute and *Spending now*, read every 5 seconds while it is shown,
+one read at a time, none while the page is hidden. A page gives the view a
+host (`UsageView.create(host)`); `UsageView.HOST` names what it must give,
+and `gui/tests/usage_view.test.js` pins both pages' hosts to it. The
+desktop's is `insightsUsageHost` (the Tauri commands below), the phone's
+`usageHost` (`/api/usage`, `docs/remote.md`).
 
 **The report** (`UsageReport`, camelCase): `window {from, to, days}`,
 `totals {sessions, prompts, requests, activeDays, activeMs, tokens {input,
@@ -384,7 +407,7 @@ requests, tokens, cost, recentTokens, recentCost, lastAt}]` and `facets`.
 | `clash insights digest [--days N] [--json]` | builds the digest and prints it — no agent, nothing written |
 | `clash insights run` | builds a run and starts the analyst in this terminal (registered, so the GUI can reopen it) |
 | `clash insights list [--json]` | the open suggestions |
-| `clash insights usage [--days N] [--json] [--live] [--agent …] [--billing …] [--provider …] [--model …] [--project …] [--kind …] [--workspace …]` | the [usage](#usage) figures of the last N days, day by day and hour by hour; `--live` the last hour minute by minute instead. Each filter takes keys, comma-separated (`--billing subscription --agent claude,omp`) |
+| `clash insights usage [--days N \| --day YYYY-MM-DD \| --live] [--json] [--agent …] [--billing …] [--provider …] [--model …] [--project …] [--kind …] [--workspace …]` | the [usage](#usage) figures of the last N days, day by day and hour by hour; `--day` one local day; `--live` the last hour minute by minute instead. Each filter takes keys, comma-separated (`--billing subscription --agent claude,omp`) |
 | `clash insights dismiss <kind:key> [--reason …] [--done]` | records an outcome (`dismissed`, or `done` with `--done`) |
 | `clash insights end <run-id>` | ends a running run as above |
 
@@ -403,7 +426,7 @@ emits `insights-changed` when a run starts or settles and after an outcome.
 | `insights_status` | `{enabled, agent, running: null\|{runId, sessionId, startedAt, here}, lastRunAt, nextRunAt, lastError, featureRepo, runs, decided}` — `runs` the last 10, each `{runId, status, startedAt, finishedAt, suggestions, note, sessionId}`; `decided` the newest 30 outcomes, each `{id, kind, key, title, outcome, reason, at}`; `lastError` the newest settled run's note when it failed; `featureRepo` clash's `owner/repo` |
 | `insights_clash_checkout` | `candidates` (folders) → the first main checkout whose origin is `featureRepo`, among them and the workflow workspace's repositories; `null` when none |
 | `insights_list` | `{runId, finishedAt, summary, dropped, suggestions}` — the newest finished run, and every run's open suggestions, each with its `identity` (`kind:key`) and `runId` |
-| `insights_usage({days?, filter?})` | the [usage report](#usage) of the last `days` days (default `insights.days`), under `filter` (`Filter`, absent fields empty) |
+| `insights_usage({days?, day?, filter?})` | the [usage report](#usage) of the last `days` days (default `insights.days`), or of local day `day` (`YYYY-MM-DD`; errors for a future day or one more than 90 days ago), under `filter` (`Filter`, absent fields empty) |
 | `insights_usage_live({filter?})` | the [live view](#usage): the last hour, minute by minute |
 | `insights_run({cols, rows})` | `{runId, sessionId}` |
 | `insights_outcome({identity, outcome, reason?})` | records `dismissed`, `done` or `acted` |
@@ -437,3 +460,4 @@ emits `insights-changed` when a run starts or settles and after an outcome.
 | CLI | `src/main.rs` (`clash insights`) |
 | GUI commands | `gui/src-tauri/src/insights.rs` |
 | GUI model / page | `gui/dist/insights.js` (tests `gui/tests/insights.test.js`), `gui/dist/insights-usage.js` (tests `gui/tests/insights_usage.test.js`) / `gui/dist/app/insights.js` |
+| shared with the phone: the Usage view / a suggestion card | `gui/dist/usage-view.js` / `gui/dist/insight-card.js` (both tested in `gui/tests/usage_view.test.js`) |

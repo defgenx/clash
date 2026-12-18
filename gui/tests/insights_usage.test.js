@@ -124,14 +124,15 @@ test("a filter has every dimension, and every value ticked is no filter", () => 
   assert.equal(U.usageFilterKey({ agent: ["omp"] }), U.usageFilterKey({ ...NONE, agent: ["omp"] }), "one spelling per filter");
 });
 
-test("the filter bar offers each dimension with two values or more, pills for the short ones", () => {
+test("the filter menus offer each dimension with two values or more", () => {
   const bar = U.usageFilterBar(REPORT.facets, { billing: ["api"] });
   assert.deepEqual(bar.map((g) => g.dim), ["billing", "agent", "provider", "model", "project", "kind", "workspace"]);
   const billing = bar[0];
-  assert.ok(billing.pills && billing.active);
+  assert.ok(billing.active && billing.pills, "billing's few values are pills");
+  assert.equal(bar.find((g) => g.dim === "kind").pills, false, "a long dimension opens a menu");
   assert.equal(billing.summary, "API");
   assert.deepEqual(JSON.parse(JSON.stringify(billing.options.map((o) => [o.key, o.on, o.value]))), [["subscription", false, "$156"], ["api", true, "$15.10"]]);
-  assert.equal(bar.find((g) => g.dim === "kind").pills, false, "a pill row holds at most four");
+  assert.equal(bar.find((g) => g.dim === "agent").summary, "All", "nothing chosen: every value counts");
   assert.equal(bar.find((g) => g.dim === "workspace").options[2].label, "No workspace");
   const single = U.usageFilterBar({ ...REPORT.facets, provider: [REPORT.facets.provider[0]] }, {});
   assert.ok(!single.some((g) => g.dim === "provider"), "one value is nothing to filter on");
@@ -142,6 +143,28 @@ test("the filter bar offers each dimension with two values or more, pills for th
     U.usageFilterChips(REPORT.facets, { agent: ["omp"], workspace: [""] }).map((c) => c.label),
     ["Agent CLI: OMP", "Workspace: No workspace"]
   );
+  const two = U.usageFilterBar(REPORT.facets, { kind: REPORT.facets.kind.slice(0, 2).map((v) => v.key) }).find((g) => g.dim === "kind");
+  assert.equal(two.summary, `2 of ${REPORT.facets.kind.length}`);
+});
+
+test("one time control: Live, a day, then the periods", () => {
+  assert.deepEqual(U.usageRanges(14).map((r) => r.id), ["live", "day", 7, 14, 30, 60, 90]);
+  assert.deepEqual(U.usageRanges(21).map((r) => r.label), ["Live", "Day", "7 d", "14 d", "21 d", "30 d", "60 d", "90 d"], "the settings' own period is one of them");
+  assert.ok(U.usageRanges(14).every((r) => r.title));
+});
+
+test("a day steps back to 90 days ago and forward to today, never past", () => {
+  const today = "2026-12-18";
+  const t = U.usageDayStep(today, today);
+  assert.deepEqual([t.prev, t.next], ["2026-12-17", ""], "nothing after today");
+  assert.match(t.title, /^Today, /);
+  const mid = U.usageDayStep("2026-03-01", "2026-12-18", 400);
+  assert.deepEqual([mid.prev, mid.next], ["2026-02-28", "2026-03-02"], "across a month's end");
+  assert.ok(!/^Today/.test(mid.title));
+  const oldest = U.usageDayStep("2026-09-20", today);
+  assert.equal(oldest.prev, "", "the 90th day back is the last");
+  assert.equal(U.usageDayStep("2026-09-21", today).prev, "2026-09-20");
+  assert.equal(U.usageLocalDate(new Date(2026, 11, 18, 23, 30).getTime()), "2026-12-18", "a local date, not UTC's");
 });
 
 test("breakdown rows name the filter a click sets; the folded rest names none", () => {
@@ -153,7 +176,7 @@ test("breakdown rows name the filter a click sets; the folded rest names none", 
   assert.ok(tables.job.rows.every((r) => r.filter === null), "a job is no filter dimension");
 });
 
-test("one day hour by hour, with the days to step to", () => {
+test("one day hour by hour", () => {
   const worked = REPORT.days.filter((d) => d.sessions);
   const last = worked.at(-1);
   const h = U.usageHours(REPORT, "");
@@ -164,19 +187,8 @@ test("one day hour by hour, with the days to step to", () => {
   const sum = REPORT.hourly.filter((x) => x.time.startsWith(last.date)).reduce((a, x) => a + x.cost, 0);
   assert.equal(h.total, U.usageMoney(sum));
   assert.equal(h.bars[2].title, "02:00: nothing");
-  const first = U.usageHours(REPORT, REPORT.days[0].date);
-  assert.equal(first.prev, "", "the period's first day has none before it");
-  assert.equal(first.next, REPORT.days[1].date);
   assert.equal(U.usageHourDay(REPORT, "1999-01-01"), last.date, "a day out of the period falls back");
   assert.equal(U.usageHours({ days: [] }, "").peak, "nothing that day");
-});
-
-test("day rows list the days with work, newest first", () => {
-  const rows = U.usageDayRows(REPORT);
-  const worked = REPORT.days.filter((d) => d.sessions);
-  assert.equal(rows.length, worked.length);
-  assert.equal(rows[0].date, worked.at(-1).date);
-  assert.match(rows[0].facts, /requests? · \d+ sessions?/);
 });
 
 test("the live view: the pace, the last hour by minute and who is spending", () => {

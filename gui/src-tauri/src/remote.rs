@@ -85,23 +85,46 @@ fn note_inbox_read(key: &str, read: bool) -> bool {
 /// finishedAt, items }`): every device's Inbox shows them. The desktop owns
 /// them; a device decides on one through `/api/insights/act`.
 static INSIGHTS: Mutex<Option<serde_json::Value>> = Mutex::new(None);
+/// Every open suggestion, as the desktop's Insights page groups them
+/// (`{ runId, finishedAt, summary, groups: [{ id, label, hint, cards }] }`):
+/// the phone's Insights tab lists them.
+static SUGGESTIONS: Mutex<Option<serde_json::Value>> = Mutex::new(None);
 /// The largest pushed list kept, serialized.
-const MAX_INSIGHTS_BYTES: usize = 64 * 1024;
+const MAX_INSIGHTS_BYTES: usize = 128 * 1024;
 
-/// The frontend's new suggestions, pushed whenever they change.
+/// The frontend's new suggestions and every open one, pushed whenever they
+/// change.
 #[tauri::command]
-pub(crate) fn set_remote_insights(news: Option<serde_json::Value>) {
-    let news = news.filter(|n| n.to_string().len() <= MAX_INSIGHTS_BYTES);
-    *INSIGHTS.lock().unwrap() = news;
+pub(crate) fn set_remote_insights(
+    news: Option<serde_json::Value>,
+    open: Option<serde_json::Value>,
+) {
+    let fits = |v: &serde_json::Value| v.to_string().len() <= MAX_INSIGHTS_BYTES;
+    *INSIGHTS.lock().unwrap() = news.filter(fits);
+    *SUGGESTIONS.lock().unwrap() = open.filter(fits);
 }
 
 /// May a device do `what` to suggestion `identity`: one of the pushed
-/// suggestions, and to start it, one the desktop marked `remote`.
-fn insight_allowed(news: Option<&serde_json::Value>, identity: &str, what: &str) -> bool {
-    let item = news
+/// suggestions (new or open), and to start it, one the desktop marked `remote`.
+fn insight_allowed(
+    news: Option<&serde_json::Value>,
+    open: Option<&serde_json::Value>,
+    identity: &str,
+    what: &str,
+) -> bool {
+    let listed = news
         .and_then(|n| n["items"].as_array())
-        .and_then(|items| items.iter().find(|it| it["identity"] == identity));
-    match (item, what) {
+        .into_iter()
+        .flatten()
+        .chain(
+            open.and_then(|o| o["groups"].as_array())
+                .into_iter()
+                .flatten()
+                .filter_map(|g| g["cards"].as_array())
+                .flatten(),
+        )
+        .find(|it| it["identity"] == identity);
+    match (listed, what) {
         (Some(_), "done" | "dismiss") => true,
         (Some(it), "act") => it["remote"] == true,
         _ => false,
@@ -630,6 +653,10 @@ const ICONS_JS: &str = include_str!("../../dist/icons.js");
 const CONVERSATION_JS: &str = include_str!("../../dist/conversation.js");
 const COMPOSER_JS: &str = include_str!("../../dist/composer.js");
 const CONV_VIEW_JS: &str = include_str!("../../dist/conv-view.js");
+const INSIGHT_CARD_JS: &str = include_str!("../../dist/insight-card.js");
+const USAGE_JS: &str = include_str!("../../dist/insights-usage.js");
+const USAGE_VIEW_JS: &str = include_str!("../../dist/usage-view.js");
+const LOADER_JS: &str = include_str!("../../dist/loader.js");
 const MARKED_JS: &str = include_str!("../../dist/vendor/marked.js");
 const PURIFY_JS: &str = include_str!("../../dist/vendor/purify.js");
 const MERMAID_JS: &str = include_str!("../../dist/vendor/mermaid.min.js");
@@ -647,7 +674,7 @@ const MANIFEST: &str = r##"{
   "id": "/remote/",
   "name": "clash remote",
   "short_name": "clash",
-  "description": "Your clash sessions, inbox and workflows.",
+  "description": "Your clash sessions, inbox, workflows and usage.",
   "start_url": "/remote/",
   "scope": "/remote/",
   "display": "standalone",
@@ -658,6 +685,7 @@ const MANIFEST: &str = r##"{
   "shortcuts": [
     { "name": "Inbox", "url": "/remote/#tab=inbox" },
     { "name": "Sessions", "url": "/remote/#tab=sessions" },
+    { "name": "Insights", "url": "/remote/#tab=insights" },
     { "name": "New session", "url": "/remote/#tab=new" }
   ]
 }"##;
@@ -741,6 +769,8 @@ struct Source {
     hook: Act<(String, Option<String>, Vec<u8>), ()>,
     /// The keepers as the phone lists them.
     keepers: std::sync::Arc<dyn Fn() -> Fut<serde_json::Value> + Send + Sync>,
+    /// The Usage tab's figures (`insights::usage_report` / `usage_live`).
+    usage: std::sync::Arc<dyn Fn(UsageAsk) -> Fut<Result<serde_json::Value, String>> + Send + Sync>,
     /// Call or pause keeper `id`.
     keeper: Act<KeeperOp, ()>,
     /// `{ enabled, presets }`: the team presets a device may start.
@@ -822,6 +852,7 @@ fn gui_source(app: AppHandle) -> Source {
     let for_create = app.clone();
     let for_hook = app.clone();
     let for_keepers = app.clone();
+    let for_usage = app.clone();
     let for_keeper = app.clone();
     let for_teams = app.clone();
     let for_team_start = app.clone();
@@ -975,6 +1006,24 @@ fn gui_source(app: AppHandle) -> Source {
                 tokio::task::spawn_blocking(move || crate::keepers::phone_keepers(&app))
                     .await
                     .unwrap_or_default()
+            })
+        }),
+        usage: std::sync::Arc::new(move |ask| {
+            let cfg = for_usage.state::<GuiState>().config.get();
+            // Every transcript of the window: the blocking pool.
+            Box::pin(async move {
+                tokio::task::spawn_blocking(move || match ask {
+                    UsageAsk::Report { days, day, filter } => {
+                        crate::insights::usage_report(&cfg, days, day.as_deref(), &filter)
+                            .and_then(|r| serde_json::to_value(r).map_err(|e| e.to_string()))
+                    }
+                    UsageAsk::Live { filter } => {
+                        serde_json::to_value(crate::insights::usage_live(&cfg, &filter))
+                            .map_err(|e| e.to_string())
+                    }
+                })
+                .await
+                .unwrap_or_else(|e| Err(e.to_string()))
             })
         }),
         keeper: std::sync::Arc::new(move |id, op| {
@@ -1178,6 +1227,9 @@ fn gui_source(app: AppHandle) -> Source {
                 "workspaces": WORKSPACES.lock().unwrap().clone(),
                 "read": INBOX_READ.lock().unwrap().clone(),
                 "insights": INSIGHTS.lock().unwrap().clone(),
+                "suggestions": SUGGESTIONS.lock().unwrap().clone(),
+                // The period the Usage view opens on, as the desktop's.
+                "usageDays": state.config.get().insights.days,
                 // What this device may do, so the page offers only that.
                 "allow": {
                     "actions": remote.actions,
@@ -1402,6 +1454,19 @@ pub(crate) fn pages<S: Clone + Send + Sync + 'static>() -> Router<S> {
             "/remote/conv-view.js",
             get(|| async { page(CONV_VIEW_JS, JS) }),
         )
+        .route(
+            "/remote/insight-card.js",
+            get(|| async { page(INSIGHT_CARD_JS, JS) }),
+        )
+        .route(
+            "/remote/insights-usage.js",
+            get(|| async { page(USAGE_JS, JS) }),
+        )
+        .route(
+            "/remote/usage-view.js",
+            get(|| async { page(USAGE_VIEW_JS, JS) }),
+        )
+        .route("/remote/loader.js", get(|| async { page(LOADER_JS, JS) }))
         .route("/remote/marked.js", get(|| async { page(MARKED_JS, JS) }))
         .route("/remote/purify.js", get(|| async { page(PURIFY_JS, JS) }))
         // Fetched the first time a document holds a diagram or a code fence.
@@ -1530,6 +1595,8 @@ fn router(source: Source) -> Router {
         )
         .route("/api/sessions/{id}/kill", post(api_kill).options(preflight))
         .route("/api/keepers", get(api_keepers).options(preflight))
+        .route("/api/usage", get(api_usage).options(preflight))
+        .route("/api/usage/live", get(api_usage_live).options(preflight))
         .route(
             "/api/keepers/{id}/call",
             post(api_keeper_call).options(preflight),
@@ -2638,6 +2705,98 @@ async fn api_keepers(AxState(src): AxState<Source>, headers: HeaderMap) -> Respo
     cors(axum::Json((src.keepers)().await).into_response())
 }
 
+/// What a device asks of the Usage tab.
+enum UsageAsk {
+    Report {
+        days: Option<u32>,
+        day: Option<String>,
+        filter: clash::application::usage::Filter,
+    },
+    Live {
+        filter: clash::application::usage::Filter,
+    },
+}
+
+#[derive(serde::Deserialize)]
+struct UsageQuery {
+    days: Option<u32>,
+    day: Option<String>,
+    /// The `Filter` as JSON; absent fields keep everything.
+    filter: Option<String>,
+}
+
+/// One usage read at a time across every device: a 90-day read takes
+/// seconds of disk and CPU, and a device asks again on its next poll.
+fn usage_slot() -> &'static std::sync::Arc<tokio::sync::Semaphore> {
+    static SLOT: OnceLock<std::sync::Arc<tokio::sync::Semaphore>> = OnceLock::new();
+    SLOT.get_or_init(|| std::sync::Arc::new(tokio::sync::Semaphore::new(1)))
+}
+
+/// The filter of a usage query (none is no filter), or `None` when it does not parse.
+fn usage_filter(raw: Option<&str>) -> Option<clash::application::usage::Filter> {
+    match raw.map(str::trim).filter(|r| !r.is_empty()) {
+        None => Some(Default::default()),
+        Some(r) => serde_json::from_str(r).ok(),
+    }
+}
+
+fn not_a_usage_filter() -> Response {
+    cors((StatusCode::BAD_REQUEST, "not a usage filter").into_response())
+}
+
+/// Run one usage read, or 429 while another is running.
+async fn usage_answer(src: &Source, ask: UsageAsk) -> Response {
+    let Ok(_slot) = usage_slot().clone().try_acquire_owned() else {
+        return cors((StatusCode::TOO_MANY_REQUESTS, "a usage read is running").into_response());
+    };
+    match (src.usage)(ask).await {
+        Ok(v) => cors(axum::Json(v).into_response()),
+        Err(e) => cors((StatusCode::BAD_REQUEST, e).into_response()),
+    }
+}
+
+/// The Usage tab's report: `days` (1–90) or one `day`, under `filter`.
+/// Read-only, so the token is enough.
+async fn api_usage(
+    AxState(src): AxState<Source>,
+    headers: HeaderMap,
+    axum::extract::Query(q): axum::extract::Query<UsageQuery>,
+) -> Response {
+    if !authorized(&headers) {
+        return unauthorized();
+    }
+    let Some(filter) = usage_filter(q.filter.as_deref()) else {
+        return not_a_usage_filter();
+    };
+    let days = q
+        .days
+        .map(|d| d.clamp(1, clash::application::usage::MAX_DAYS));
+    usage_answer(
+        &src,
+        UsageAsk::Report {
+            days,
+            day: q.day,
+            filter,
+        },
+    )
+    .await
+}
+
+/// The Usage tab's live view: the last hour, minute by minute.
+async fn api_usage_live(
+    AxState(src): AxState<Source>,
+    headers: HeaderMap,
+    axum::extract::Query(q): axum::extract::Query<UsageQuery>,
+) -> Response {
+    if !authorized(&headers) {
+        return unauthorized();
+    }
+    let Some(filter) = usage_filter(q.filter.as_deref()) else {
+        return not_a_usage_filter();
+    };
+    usage_answer(&src, UsageAsk::Live { filter }).await
+}
+
 async fn api_keeper_call(
     AxState(src): AxState<Source>,
     AxPath(id): AxPath<String>,
@@ -2838,11 +2997,13 @@ async fn api_insight_act(
     if let Some(r) = refuse(&src, &headers, Target::New) {
         return r;
     }
-    if !insight_allowed(
+    let allowed = insight_allowed(
         INSIGHTS.lock().unwrap().as_ref(),
+        SUGGESTIONS.lock().unwrap().as_ref(),
         &body.identity,
         &body.what,
-    ) {
+    );
+    if !allowed {
         return cors(
             (
                 StatusCode::BAD_REQUEST,
@@ -4049,6 +4210,18 @@ pub(crate) mod tests {
                 })
             }),
             keepers: Arc::new(|| Box::pin(async { serde_json::json!([{ "id": "ci" }]) })),
+            usage: Arc::new(|ask| {
+                Box::pin(async move {
+                    match ask {
+                        UsageAsk::Report { days, day, filter } => Ok(serde_json::json!({
+                            "days": days, "day": day, "billing": filter.billing,
+                        })),
+                        UsageAsk::Live { filter } => {
+                            Ok(serde_json::json!({ "live": true, "agent": filter.agent }))
+                        }
+                    }
+                })
+            }),
             keeper: Arc::new(|id, op| {
                 LOG.lock().unwrap().push(format!("keeper {id} {op:?}"));
                 Box::pin(async { Ok(()) })
@@ -4366,6 +4539,41 @@ pub(crate) mod tests {
         assert_eq!(
             serde_json::from_slice::<serde_json::Value>(&body).unwrap()[0]["id"],
             "ci"
+        );
+        // Usage is a read: the token alone, with actions off too.
+        assert_eq!(http_get(&off, "/api/usage", "").await.unwrap().0, 401);
+        let json = |b: &[u8]| serde_json::from_slice::<serde_json::Value>(b).unwrap();
+        let (code, body) = http_get(
+            &off,
+            "/api/usage?days=500&filter=%7B%22billing%22%3A%5B%22api%22%5D%7D",
+            &token,
+        )
+        .await
+        .unwrap();
+        assert_eq!(code, 200);
+        assert_eq!(json(&body)["days"], 90, "the window is capped");
+        assert_eq!(json(&body)["billing"][0], "api");
+        let (_, body) = http_get(&off, "/api/usage?day=2026-12-17", &token)
+            .await
+            .unwrap();
+        assert_eq!(json(&body)["day"], "2026-12-17");
+        let (code, body) = http_get(
+            &off,
+            "/api/usage/live?filter=%7B%22agent%22%3A%5B%22omp%22%5D%7D",
+            &token,
+        )
+        .await
+        .unwrap();
+        assert_eq!(
+            (code, json(&body)["agent"][0].clone()),
+            (200, serde_json::json!("omp"))
+        );
+        assert_eq!(
+            http_get(&off, "/api/usage?filter=nope", &token)
+                .await
+                .unwrap()
+                .0,
+            400
         );
         let call = Some(r#"{"text":"look"}"#.to_string());
         assert_eq!(
@@ -5081,10 +5289,15 @@ pub(crate) mod tests {
         assert_eq!(read(r#"{"key":" ","read":true}"#).await, 400);
         // A suggestion: only one the desktop pushed, started only where it
         // said a device may.
-        set_remote_insights(Some(serde_json::json!({ "items": [
-            { "identity": "workflow:t-go", "remote": true },
-            { "identity": "keeper:t-ask", "remote": false },
-        ] })));
+        set_remote_insights(
+            Some(serde_json::json!({ "items": [
+                { "identity": "workflow:t-go", "remote": true },
+                { "identity": "keeper:t-ask", "remote": false },
+            ] })),
+            Some(serde_json::json!({ "groups": [{ "cards": [
+                { "identity": "skill:t-old", "remote": false },
+            ] }] })),
+        );
         let insight = |body: &'static str| {
             let (on, token) = (on.clone(), token.clone());
             async move { raw(&on, "POST", "/api/insights/act", &token, body).await.0 }
@@ -5106,10 +5319,19 @@ pub(crate) mod tests {
             400
         );
         assert_eq!(
+            insight(r#"{"identity":"skill:t-old","what":"done"}"#).await,
+            204,
+            "an open suggestion of an earlier run"
+        );
+        assert_eq!(
+            insight(r#"{"identity":"skill:t-old","what":"act"}"#).await,
+            400
+        );
+        assert_eq!(
             insight(r#"{"identity":"workflow:t-go","what":"delete"}"#).await,
             400
         );
-        set_remote_insights(None);
+        set_remote_insights(None, None);
         // A decision: only on an item the GUI lists, never an empty answer.
         let decide = |path: &'static str, body: &'static str| {
             let (on, token) = (on.clone(), token.clone());
@@ -5254,6 +5476,8 @@ pub(crate) mod tests {
             "async fn api_state(",
             "async fn api_appearance(",
             "async fn api_teams(",
+            "async fn api_usage(",
+            "async fn api_usage_live(",
         ] {
             let body = http.split_once(handler).unwrap().1;
             let first = body.split_once('}').unwrap().0;

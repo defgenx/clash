@@ -1946,39 +1946,50 @@ the digest, the files — is in [insights.md](insights.md).
 
 The header's **Suggestions / Usage** switch turns the page to its figures.
 **Usage** needs no analysis and works with Insights off: clash reads the
-agents' records for the chosen period (7 to 90 days, **Refresh** reads
-again) and shows the sessions, prompts, working time, tokens and cost at
-list prices, how much went through a subscription or an API key, the spread
-per session (lowest, median, average, 90%, highest), a column per day, and
-the split by agent CLI, provider, billing, model, project, kind of work,
-workflow job and tool, then when in the day and week you work and the
-costliest, cheapest and longest sessions — one still listed in the sidebar
-opens on a click. Hovering a row or a column gives its details. How each
-figure is computed: [insights.md → Usage](insights.md#usage).
+agents' records and shows the sessions, prompts, working time, tokens and
+cost at list prices, how much went through a subscription or an API key, the
+spread per session (lowest, median, average, 90%, highest), the split by
+agent CLI, provider, billing, model, project, kind of work, workflow job and
+tool, when in the day and week you work, and the costliest, cheapest and
+longest sessions — one still listed in the sidebar opens on a click.
+Hovering a row or a column gives its details. How each figure is computed:
+[insights.md → Usage](insights.md#usage).
 
-The **filter bar** at the top keeps only some of it: billing and agent CLI
-are pills (**All** or any of the values), provider, model, project, kind of
-work and workspace open a checklist. Clicking a row of a breakdown keeps
-only that value, clicking it again takes it off; each value kept is a chip
-under the bar, **×** takes it off, **Clear filters** takes them all off. The
-whole page follows, the live view too, and every value stays offered while
-filtered.
+Two rows at the top drive the whole tab:
 
-**Over time** switches between three views. **Daily** is a column per day
-and a row per day with work, newest first; clicking either opens that day in
-**Hourly**: 24 columns, with **‹ ›** to step to the days around it. **Live**
-is the last hour minute by minute, read again every 5 seconds while it is
-open (not while the window is hidden): what the last 5 minutes cost, the
-pace that makes over an hour, the last hour's total, and the sessions
-spending now, latest first, a green dot on those that called a model in
-the last 5 minutes.
+- **The time control** — **Live · Day · 7 d · 14 d · 30 d · 60 d · 90 d**
+  (the period set in Settings → Insights is the one it opens on). A period
+  shows a column per day; clicking one opens that day. **Day** is one day
+  hour by hour — today first, **‹ ›** to step back up to 90 days, never past
+  today — and every figure, tiles and tables included, is that day's.
+  **Live** is the last hour minute by minute, read again every 5 seconds
+  while it is open (not while the window is hidden): what the last 5
+  minutes cost, the pace that makes over an hour, the last hour's total, and
+  the sessions spending now, latest first, a green dot on those that called
+  a model in the last 5 minutes.
+- **The filter panel** — Billing, Agent CLI, Provider, Model, Project, Kind
+  of work, Workspace, each offered once the range holds two values of it,
+  under its label, which lights while it filters. Billing and Agent CLI show
+  their values as pills while there are at most 4 (**All** and one per
+  value, each click keeping or letting go of one). The others are a pill
+  saying what they keep (**All**, a value, or *2 of 5*) that opens a menu:
+  each value with its cost and a bar against the costliest, ticked on and
+  off; **Every …** takes the filter off; a click outside or Esc closes it.
+  Clicking a row of a breakdown also keeps only that value, again takes it
+  off. Under the filters, **Only** lists what is kept, one chip per value
+  (its **×** lets it go), and **Clear filters** takes every filter off.
+  Every range follows the filters, Live too.
+- **Refresh** reads the range again (not on Live, which reads by itself).
 
-*How it is built.* The pure model is `gui/dist/insights-usage.js`
-(`usageFilterBar`, `usageHours`, `usageDayRows`, `usageLive`); the page is
-the Usage section of `gui/dist/app/insights.js`. The live view has its own
-poll (`pollUsageLive`, one read at a time) and repaints only its box
-(`paintUsageLive`); leaving the view, the tab or the page stops it
-(`stopUsageLive`).
+*How it is built.* The view is `gui/dist/usage-view.js`, the same on the
+phone's Insights tab ([remote.md → Insights](remote.md#insights)); the page
+hands it a host (`insightsUsageHost` in `gui/dist/app/insights.js`) and
+mounts it once per opening; it keeps its range and filters while the page is
+closed. Its pure model is `gui/dist/insights-usage.js` (`usageRanges`,
+`usageDayStep`, `usageFilterBar`, `usageFilterChips`, `usageHours`,
+`usageLive`). A menu hides
+the browser webviews while it is open (`overlay`). Leaving the tab or the
+page stops the live reads.
 
 ## Resources and disk space
 

@@ -12,6 +12,8 @@ const { extractFunction, stubEl, descendants } = require("./extract-fn.js");
 const APP = require("./app-src").appSource();
 const MODEL = fs.readFileSync(path.join(__dirname, "..", "dist", "insights.js"), "utf8");
 const USAGE_MODEL = fs.readFileSync(path.join(__dirname, "..", "dist", "insights-usage.js"), "utf8");
+// Run in the sandbox itself: they reach `document` and the timers at call time.
+const SHARED_VIEWS = ["usage-view.js", "insight-card.js"].map((f) => fs.readFileSync(path.join(__dirname, "..", "dist", f), "utf8"));
 const USAGE = (() => {
   const root = {};
   vm.runInNewContext(fs.readFileSync(path.join(__dirname, "..", "harness", "fixtures.js"), "utf8"), { window: root });
@@ -60,23 +62,8 @@ const FUNCTIONS = [
   "streamInsight",
   "insightsItemHome",
   "setInsightsTab",
-  "loadInsightsUsage",
+  "insightsUsageHost",
   "renderInsightsUsage",
-  "usageHeadEl",
-  "usageTilesEl",
-  "usageSpreadEl",
-  "usageColumnsEl",
-  "usageTimeEl",
-  "setUsageView",
-  "setUsageFilter",
-  "usageFilterBarEl",
-  "usageLiveWanted",
-  "stopUsageLive",
-  "pollUsageLive",
-  "paintUsageLive",
-  "usageRhythmEl",
-  "usageTableEl",
-  "usageSessionsEl",
 ];
 const HELPERS = ["keeperEl", "keeperDialog", "keeperField", "keeperSegmented", "skillFrontmatter", "syncInsightsSettingsUi", "fillInsightsModels", "setInsightsSettings", "modelFieldPicker", "modelPickerEl", "openModelList"];
 
@@ -171,7 +158,7 @@ const HARNESS = [
   { agent: "hermes", label: "Hermes", installed: false },
 ];
 
-function sandboxFor({ usage = USAGE, live = USAGE_LIVE, checks = null, status = STATUS, list = LIST, keepersOn = true, dialog = null, choice = null, sessions = [], confirm = true, checkout = "/src/clash", workspace = "/w" } = {}) {
+function sandboxFor({ usage = USAGE, live = USAGE_LIVE, status = STATUS, list = LIST, keepersOn = true, dialog = null, choice = null, sessions = [], confirm = true, checkout = "/src/clash", workspace = "/w" } = {}) {
   const win = {};
   vm.runInNewContext(AGENTS_JS, { window: win });
   win.setAgents(AGENTS);
@@ -181,7 +168,7 @@ function sandboxFor({ usage = USAGE, live = USAGE_LIVE, checks = null, status = 
   vm.runInNewContext(fs.readFileSync(path.join(__dirname, "..", "dist", "loader.js"), "utf8"), { window: win });
   vm.runInNewContext(fs.readFileSync(path.join(__dirname, "..", "dist", "keepers.js"), "utf8"), { window: win });
   const calls = [];
-  const seen = { claimed: [], keeperFlow: null, launches: [], tabs: [], toasts: [], timers: [], opened: [], alerts: [], settings: [], homePicks: 0 };
+  const seen = { claimed: [], keeperFlow: null, launches: [], tabs: [], toasts: [], timers: [], opened: [], alerts: [], settings: [], homePicks: 0, overlay: [], listeners: {} };
   const els = {};
   const sandbox = {
     ...win,
@@ -192,13 +179,17 @@ function sandboxFor({ usage = USAGE, live = USAGE_LIVE, checks = null, status = 
     insightsSent: null,
     insightsPage: null,
     insightsTab: "suggestions",
-    insightsUsage: { days: 0, filter: {}, read: "", report: null, loading: null, error: "", view: "daily", hourDay: "" },
-    usageLiveState: { data: null, error: "", timer: null, busy: false, box: null },
-    USAGE_LIVE_MS: 5000,
-    uiCheckChoice: async ({ items }) => (seen.checkChoice = items, checks),
+    insightsUsageView: null,
     closeInbox: () => {},
     closeMachines: () => {},
-    document: { createElement: (tag) => stubEl(tag), body: stubEl(), hidden: false },
+    document: {
+      createElement: (tag) => stubEl(tag),
+      createTextNode: (text) => ({ textContent: String(text) }),
+      body: stubEl(),
+      hidden: false,
+      addEventListener: (type, fn) => (seen.listeners[type] = fn),
+      removeEventListener: (type, fn) => seen.listeners[type] === fn && delete seen.listeners[type],
+    },
     $: (id) => {
       if (!els[id]) {
         els[id] = stubEl(id === "set-insights-every" ? "select" : "input");
@@ -212,8 +203,8 @@ function sandboxFor({ usage = USAGE, live = USAGE_LIVE, checks = null, status = 
     },
     svgIcon: () => "<svg/>",
     busyButton: async (_b, fn) => fn(),
-    hideBrowserWebviews: () => {},
-    fitAll: () => {},
+    hideBrowserWebviews: () => seen.overlay.push("hide"),
+    fitAll: () => seen.overlay.push("fit"),
     wireBackdropDismiss: () => {},
     renderMarkdown: (e, md) => (e.textContent = md),
     uiDialog: async () => dialog,
@@ -269,7 +260,9 @@ function sandboxFor({ usage = USAGE, live = USAGE_LIVE, checks = null, status = 
     },
   };
   Object.assign(sandbox, require("../dist/agents.js"));
+  sandbox.window = sandbox;
   vm.createContext(sandbox);
+  for (const code of SHARED_VIEWS) vm.runInContext(code, sandbox);
   for (const fn of [...FUNCTIONS, ...HELPERS]) vm.runInContext(extractFunction(APP, fn), sandbox);
   return { sb: sandbox, calls, seen, els };
 }
@@ -553,6 +546,14 @@ test("the new suggestions are pushed to the phone, startable only where no folde
   assert.ok(news.items.every((it) => !("page" in it)));
   const remote = Object.fromEntries(news.items.map((it) => [it.kind, it.remote]));
   assert.deepEqual(remote, { keeper: false, workflow: true, skill: false, instruction: false, "clash-feature": true });
+  // Every open suggestion too, grouped as the page groups them, for the phone's Insights tab.
+  const { open } = pushed[0][1];
+  assert.equal(open.summary, LIST.summary);
+  assert.equal(open.groups.map((g) => g.id).join(), "high,medium,low");
+  const cards = open.groups.flatMap((g) => g.cards);
+  assert.equal(cards.length, 5);
+  assert.deepEqual(Object.fromEntries(cards.map((c) => [c.kind, c.remote])), remote, "the same cards a device may start");
+  assert.ok(cards.every((c) => c.action.label && c.confidence.label && c.glyph), "each card as the page draws it");
   // Painting the same list again sends nothing.
   sb.paintInsights();
   await new Promise((r) => setImmediate(r));
@@ -608,27 +609,40 @@ test("Settings → Insights fills in, and a change reaches the page", async () =
 
 // ── Usage ───────────────────────────────────────────────────────────
 
+const settle = async () => {
+  for (let i = 0; i < 3; i++) await new Promise((r) => setImmediate(r));
+};
 async function openUsage(opts) {
   const ctx = await openPage(opts);
   ctx.sb.setInsightsTab("usage");
-  await ctx.sb.insightsUsage.loading;
-  await new Promise((r) => setImmediate(r));
+  await settle();
   return ctx;
 }
+const usageCalls = (calls) => calls.filter(([c]) => c === "insights_usage").map(([, a]) => JSON.parse(JSON.stringify(a)));
+const NO_FILTER = { billing: [], agent: [], provider: [], model: [], project: [], kind: [], workspace: [] };
+const rangeButtons = (root) => descendants(descendants(root).find((e) => (e.className || "").includes("usage-range"))).filter((e) => e.tagName === "BUTTON");
+const rangeOn = (root) => texts(rangeButtons(root).find((b) => b.classList.contains("on"))).join("");
+/// A filter of the panel by its label, and the menu button or the pill in it.
+const filterBox = (root, label) => descendants(root).find((e) => (e.className || "").startsWith("usage-filter ") || e.className === "usage-filter" ? descendants(e).some((x) => x.className === "usage-filter-label" && x.textContent === label) : false);
+const dropdown = (root, label) => descendants(filterBox(root, label)).find((e) => e.tagName === "BUTTON" && (e.className || "").startsWith("usage-dd"));
+const pill = (root, label, value) => descendants(filterBox(root, label)).find((e) => e.tagName === "BUTTON" && (e.className || "").startsWith("usage-pill") && e.textContent === value);
+const menuRow = (root, label) => descendants(root).find((e) => e.tagName === "BUTTON" && (e.className || "").startsWith("usage-menu-row") && texts(e).includes(label));
 
-test("the Usage tab reads the figures once and shows every part", async () => {
+test("the Usage tab mounts the shared view, reads once and shows every part", async () => {
   const { sb, calls } = await openUsage();
   const root = page(sb);
+  assert.deepEqual(usageCalls(calls), [{ days: 14, filter: NO_FILTER }], "the settings' period, read once");
   const t = texts(root);
-  assert.deepEqual(calls.filter(([c]) => c === "insights_usage").map(([, a]) => a.days), [14], "the settings' period, read once");
-  for (const want of ["Sessions", "64", "Working time", "31 h 00 min", "Cost at list prices", "$171", "Paid through", "91%"])
-    assert.ok(t.includes(want), want);
-  for (const want of ["Per session", "Median", "$0.81", "$41.30", "Over time", "Daily", "Hourly", "Live", "By agent CLI", "By provider", "Subscription or API", "By model", "By project", "By kind of work", "Workflow rounds by job", "Tools agents used most", "When you work", "Costliest sessions", "Cheapest sessions", "Longest sessions"])
+  for (const want of ["Sessions", "64", "Working time", "31 h 00 min", "Cost at list prices", "$171", "Paid through", "91%"]) assert.ok(t.includes(want), want);
+  for (const want of ["Per session", "Median", "$0.81", "$41.30", "Day by day", "By agent CLI", "By provider", "Subscription or API", "By model", "By project", "By kind of work", "Workflow rounds by job", "Tools agents used most", "When you work", "Costliest sessions", "Cheapest sessions", "Longest sessions"])
     assert.ok(t.includes(want), want);
   assert.ok(t.some((x) => x.includes("local/qwen")), "an unpriced model is named");
+  assert.deepEqual(rangeButtons(root).map((b) => texts(b).join("")), ["Live", "Day", "7 d", "14 d", "30 d", "60 d", "90 d"], "one time control");
+  assert.equal(rangeOn(root), "14 d");
   for (const label of ["Analyze now", "End run", "Open session"]) assert.ok(button(root, label).classList.contains("hidden"), `${label} is the other tab's`);
   assert.ok(button(root, "Usage").classList.contains("on") && !button(root, "Suggestions").classList.contains("on"), "the switch shows the open tab");
-  assert.ok(!button(root, "Refresh").classList.contains("hidden"));
+  assert.ok(button(root, "Refresh"), "Refresh is the toolbar's");
+  assert.equal(sb.insightsPage._insights.status.textContent, sb.usageHeadline(USAGE), "the header's line is the view's");
   const before = descendants(root).length;
   sb.renderInsights(root);
   assert.equal(descendants(root).length, before, "unchanged figures: the repaint writes nothing");
@@ -640,18 +654,50 @@ test("Usage works with Insights off, and going back shows the suggestions again"
   assert.ok(texts(root).includes("By model") && !texts(root).includes("Insights is off"));
   sb.setInsightsTab("suggestions");
   assert.ok(texts(root).includes("Insights is off") && !texts(root).includes("By model"));
-  assert.ok(button(root, "Refresh").classList.contains("hidden"));
+  assert.ok(!button(root, "Refresh"), "the toolbar went with the view");
 });
 
-test("a new period reads again; the same one does not", async () => {
+test("each range reads its own report once; Refresh reads again", async () => {
   const { sb, calls } = await openUsage();
-  const reads = () => calls.filter(([c]) => c === "insights_usage").map(([, a]) => a.days);
-  await sb.loadInsightsUsage(14);
-  assert.deepEqual(reads(), [14]);
-  await sb.loadInsightsUsage(30);
-  assert.deepEqual(reads(), [14, 30]);
-  await sb.loadInsightsUsage(30, true);
-  assert.deepEqual(reads(), [14, 30, 30], "Refresh reads again");
+  const root = page(sb);
+  rangeButtons(root).find((b) => texts(b).join("") === "30 d").onclick();
+  await settle();
+  rangeButtons(root).find((b) => texts(b).join("") === "30 d").onclick();
+  await settle();
+  assert.deepEqual(usageCalls(calls).map((a) => a.days), [14, 30], "the same range does not read twice");
+  button(root, "Refresh").onclick();
+  await settle();
+  assert.deepEqual(usageCalls(calls).map((a) => a.days), [14, 30, 30]);
+  assert.equal(rangeOn(root), "30 d");
+});
+
+test("Day reads one day hour by hour, and its arrows step a day", async () => {
+  const { sb, calls } = await openUsage();
+  const root = page(sb);
+  rangeButtons(root).find((b) => texts(b).join("") === "Day").onclick();
+  await settle();
+  const today = sb.usageLocalDate(Date.now());
+  assert.deepEqual(usageCalls(calls).pop(), { day: today, filter: NO_FILTER });
+  assert.ok(texts(root).some((x) => /^Today, /.test(x)), "the day's name between its arrows");
+  assert.ok(button(root, "›").disabled && !button(root, "‹").disabled, "nothing after today");
+  const hours = descendants(root).find((e) => (e.className || "") === "usage-cols hours24");
+  assert.equal(hours.children.length, 24);
+  assert.ok(texts(root).includes("Hour by hour") && !texts(root).includes("When you work"), "a day has no weekly rhythm");
+  button(root, "‹").onclick();
+  await settle();
+  assert.deepEqual(usageCalls(calls).pop().day, sb.usageDayStep(today, today).prev);
+  assert.ok(!button(root, "›").disabled);
+});
+
+test("a day of the period opens on a click, hour by hour", async () => {
+  const { sb, calls } = await openUsage();
+  const root = page(sb);
+  const days = descendants(descendants(root).find((e) => (e.className || "") === "usage-cols days")).filter((e) => e.tagName === "BUTTON");
+  assert.equal(days.length, USAGE.days.length, "a column per day, each a button");
+  days[3].onclick();
+  await settle();
+  assert.equal(usageCalls(calls).pop().day, USAGE.days[3].date);
+  assert.equal(rangeOn(root), "Day");
 });
 
 test("a failed read says why; an empty period says so", async () => {
@@ -670,102 +716,112 @@ test("a costly session still listed opens on a click", async () => {
   assert.deepEqual(seen.opened.pop().slice(0, 2), ["u2", "Billing export"]);
 });
 
-// Through JSON: the filters are built in the sandbox's realm.
-const usageReads = (calls) => calls.filter(([c]) => c === "insights_usage").map(([, a]) => JSON.parse(JSON.stringify(a.filter)));
-const settle = async (sb) => {
-  await sb.insightsUsage.loading;
-  await new Promise((r) => setImmediate(r));
-};
-
-test("a billing pill filters the figures, its chip and Clear take it off", async () => {
+test("the filter panel: pills for the few values, chips for what is kept, Clear takes all off", async () => {
   const { sb, calls } = await openUsage();
   const root = page(sb);
-  assert.deepEqual(usageReads(calls)[0], { billing: [], agent: [], provider: [], model: [], project: [], kind: [], workspace: [] }, "the first read keeps everything");
-  for (const want of ["Billing", "Agent CLI", "Subscription", "API", "Claude Code", "OMP"]) assert.ok(texts(root).includes(want), want);
-  button(root, "API").onclick();
-  await settle(sb);
-  assert.deepEqual(usageReads(calls).pop().billing, ["api"]);
-  assert.ok(button(root, "API").classList.contains("on") && !button(root, "All").classList.contains("on"));
-  const chip = button(root, "Billing: API ×");
-  assert.ok(chip, "the filter in force has a chip");
-  button(root, "Subscription").onclick();
-  await settle(sb);
-  assert.deepEqual(usageReads(calls).pop().billing, [], "every value ticked is no filter at all");
-  button(root, "Claude Code").onclick();
-  await settle(sb);
-  button(page(sb), "Clear filters").onclick();
-  await settle(sb);
-  assert.deepEqual(usageReads(calls).pop(), { billing: [], agent: [], provider: [], model: [], project: [], kind: [], workspace: [] });
+  for (const want of ["Billing", "Agent CLI", "Provider", "Model", "Project", "Kind of work", "Workspace"]) assert.ok(filterBox(root, want), want);
+  assert.ok(pill(root, "Billing", "All").classList.contains("on") && !dropdown(root, "Billing"), "billing is pills");
+  assert.ok(pill(root, "Agent CLI", "OMP") && dropdown(root, "Model"), "a long dimension is a menu");
+  pill(root, "Billing", "API").onclick();
+  await settle();
+  assert.deepEqual(usageCalls(calls).pop().filter.billing, ["api"]);
+  assert.ok(pill(root, "Billing", "API").classList.contains("on") && !pill(root, "Billing", "All").classList.contains("on"));
+  assert.ok(filterBox(root, "Billing").classList.contains("active"), "the label is lit while it filters");
+  assert.ok(button(root, "Billing: API ×"), "what is kept is a chip");
+  pill(root, "Billing", "Subscription").onclick();
+  await settle();
+  assert.deepEqual(usageCalls(calls).pop().filter.billing, [], "every value ticked is no filter at all");
+  assert.ok(!button(root, "Clear filters"), "no chip row without a filter");
+  pill(root, "Agent CLI", "OMP").onclick();
+  await settle();
+  button(root, "Agent CLI: OMP ×").onclick();
+  await settle();
+  assert.deepEqual(usageCalls(calls).pop().filter, NO_FILTER, "a chip's × takes its value off");
+  pill(root, "Agent CLI", "OMP").onclick();
+  pill(root, "Billing", "API").onclick();
+  await settle();
+  button(root, "Clear filters").onclick();
+  await settle();
+  assert.deepEqual(usageCalls(calls).pop().filter, NO_FILTER);
 });
 
-test("a picker filters on the values ticked, and a breakdown row filters on a click", async () => {
-  const { sb, calls, seen } = await openUsage({ checks: ["claude-opus-5-5"] });
+test("a long dimension's menu opens on its pill, ticks values and closes on Esc", async () => {
+  const { sb, calls, seen } = await openUsage();
   const root = page(sb);
-  const picks = descendants(root).filter((e) => e.tagName === "BUTTON" && (e.className || "").includes("usage-filter-pick"));
-  assert.equal(picks.length, 5, "provider, model, project, kind of work, workspace");
-  await picks[1].onclick();
-  await settle(sb);
-  assert.ok(seen.checkChoice.every((i) => i.checked), "with no filter every value starts ticked");
-  assert.deepEqual(usageReads(calls).pop().model, ["claude-opus-5-5"]);
-  const row = descendants(page(sb)).find((e) => e.tagName === "BUTTON" && (e.className || "").startsWith("usage-row") && texts(e).includes("~/code/app"));
+  assert.ok(!descendants(root).some((e) => (e.className || "") === "usage-menu"), "every menu starts closed");
+  dropdown(root, "Model").onclick();
+  assert.deepEqual(seen.overlay, ["hide"], "the native webviews make way for the menu");
+  assert.ok(seen.listeners.pointerdown && seen.listeners.keydown, "a press outside or Esc closes it");
+  assert.equal(dropdown(root, "Model").getAttribute("aria-expanded"), "true");
+  const opus = menuRow(root, "claude-opus-5-5");
+  assert.ok(opus.style["--share-n"] === "1" && Number(menuRow(root, "z-ai/glm-5").style["--share-n"]) < 0.2, "each row's cost against the costliest");
+  opus.onclick();
+  await settle();
+  assert.deepEqual(usageCalls(calls).pop().filter.model, ["claude-opus-5-5"]);
+  assert.ok(dropdown(root, "Model").classList.contains("on") && texts(dropdown(root, "Model")).includes("claude-opus-5-5"), "the pill says what it keeps");
+  assert.ok(button(root, "Model: claude-opus-5-5 ×"));
+  menuRow(root, "Every model").onclick();
+  await settle();
+  assert.deepEqual(usageCalls(calls).pop().filter, NO_FILTER);
+  seen.listeners.keydown({ key: "Escape" });
+  assert.ok(!descendants(root).some((e) => (e.className || "") === "usage-menu"));
+  assert.deepEqual(seen.overlay, ["hide", "fit"]);
+  assert.ok(!seen.listeners.keydown, "a closed menu listens to nothing");
+});
+
+test("a breakdown row filters on a click; filters on two dimensions add up", async () => {
+  const { sb, calls } = await openUsage();
+  const root = page(sb);
+  dropdown(root, "Model").onclick();
+  menuRow(root, "claude-opus-5-5").onclick();
+  await settle();
+  const row = descendants(root).find((e) => e.tagName === "BUTTON" && (e.className || "").startsWith("usage-row") && texts(e).includes("~/code/app"));
   row.onclick();
-  await settle(sb);
-  const f = usageReads(calls).pop();
-  assert.deepEqual([f.model, f.project], [["claude-opus-5-5"], ["~/code/app"]], "filters on two dimensions add up");
-  const tools = descendants(page(sb)).filter((e) => (e.className || "").startsWith("usage-row") && texts(e).includes("Bash"));
+  await settle();
+  const f = usageCalls(calls).pop().filter;
+  assert.deepEqual([f.model, f.project], [["claude-opus-5-5"], ["~/code/app"]]);
+  const tools = descendants(root).filter((e) => (e.className || "").startsWith("usage-row") && texts(e).includes("Bash"));
   assert.ok(tools.length && tools.every((e) => e.tagName !== "BUTTON"), "a tool is no value a filter names");
 });
 
-test("an empty filtered period says so and keeps the bar to take the filter off", async () => {
+test("an empty filtered period says so and keeps the menus to take the filter off", async () => {
   const { sb } = await openUsage({ usage: { ...USAGE, totals: { ...USAGE.totals, sessions: 0 } } });
-  sb.insightsUsage.filter = sb.usageFilterOf({ billing: ["api"] });
-  sb.renderInsights(page(sb));
+  sb.insightsUsageView.setFilter({ billing: ["api"] });
+  await settle();
   assert.ok(texts(page(sb)).includes("Nothing matches the filter"));
   assert.ok(button(page(sb), "Clear filters"));
 });
 
-test("a day opens hour by hour, and the arrows step through the period", async () => {
-  const { sb } = await openUsage();
-  const root = page(sb);
-  const dayCols = descendants(root).filter((e) => e.tagName === "BUTTON" && (e.className || "").startsWith("usage-col"));
-  assert.equal(dayCols.length, USAGE.days.length, "a column per day, each a button");
-  const busy = USAGE.days.filter((d) => d.sessions).pop();
-  descendants(root).find((e) => e.tagName === "BUTTON" && e.className === "usage-day-row").onclick();
-  assert.equal(sb.insightsUsage.view, "hourly");
-  assert.equal(sb.insightsUsage.hourDay, busy.date, "the newest day with work is the first row");
-  const hours = descendants(page(sb)).find((e) => (e.className || "") === "usage-cols hours24");
-  assert.equal(hours.children.length, 24);
-  assert.ok(hours.children.some((c) => (c.title || "").includes("tokens")), "the day's hours have figures");
-  button(page(sb), "‹").onclick();
-  assert.notEqual(sb.insightsUsage.hourDay, busy.date);
-  assert.ok(button(page(sb), "Daily"));
-});
-
-test("the live view reads the last hour on its own, filtered, and stops when left", async () => {
+test("Live reads the last hour on its own, filtered, and stops when left", async () => {
   const { sb, calls, seen } = await openUsage({ sessions: [{ id: "u1", is_running: true }] });
-  sb.insightsUsage.filter = sb.usageFilterOf({ agent: ["claude"] });
-  sb.setUsageView("live");
-  await new Promise((r) => setImmediate(r));
-  await new Promise((r) => setImmediate(r));
+  const root = page(sb);
+  sb.insightsUsageView.setFilter({ agent: ["claude"] });
+  await settle();
+  rangeButtons(root).find((b) => texts(b).join("") === "Live").onclick();
+  await settle();
   const live = calls.filter(([c]) => c === "insights_usage_live");
   assert.ok(live.length >= 1 && live.every(([, a]) => a.filter.agent[0] === "claude"), "the live read carries the filter");
-  const t = texts(page(sb));
+  const t = texts(root);
   for (const want of ["Last 5 minutes", "Pace", "Last hour", "Spending now", "Minute by minute", "Auth refactor · implement", "Glm migration notes"]) assert.ok(t.includes(want), want);
-  const minutes = descendants(page(sb)).find((e) => (e.className || "") === "usage-cols minutes");
+  assert.ok(!button(root, "Refresh"), "Live reads by itself");
+  const minutes = descendants(root).find((e) => (e.className || "") === "usage-cols minutes");
   assert.equal(minutes.children.length, 60);
   assert.ok((minutes.children[59].className || "").includes("now"), "the minute in progress is marked");
   assert.ok(seen.timers.includes(5000), "the next read is scheduled");
-  const open = descendants(sb.usageLiveState.box).filter((e) => e.tagName === "BUTTON" && (e.className || "").startsWith("usage-session"));
+  const open = descendants(root).filter((e) => e.tagName === "BUTTON" && (e.className || "").startsWith("usage-session"));
   assert.equal(open.length, 1, "only the session the sidebar lists opens");
+  assert.match(sb.insightsPage._insights.status.textContent, /^Live · /);
   sb.setInsightsTab("suggestions");
-  assert.equal(sb.usageLiveState.box, null, "leaving the tab stops the live view");
-  assert.equal(sb.usageLiveWanted(), false);
+  assert.equal(sb.insightsUsageView.state().live, false, "leaving the tab stops the live view");
+  sb.setInsightsTab("usage");
+  await settle();
+  assert.equal(sb.insightsUsageView.state().range, "live", "the view keeps its range across the switch");
+  assert.equal(sb.insightsUsageView.state().live, true);
 });
 
 test("a failed live read says why", async () => {
   const { sb } = await openUsage({ live: new Error("no projects folder") });
-  sb.setUsageView("live");
-  await new Promise((r) => setImmediate(r));
-  await new Promise((r) => setImmediate(r));
+  sb.insightsUsageView.setRange("live");
+  await settle();
   assert.ok(texts(page(sb)).some((x) => x.includes("no projects folder")));
 });

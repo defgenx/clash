@@ -142,7 +142,7 @@
 
   #r-tabs {
     grid-area: tabs; position: sticky; bottom: 0; z-index: 20; height: var(--r-tabs-h);
-    display: grid; grid-template-columns: repeat(5, 1fr);
+    display: grid; grid-template-columns: repeat(6, 1fr);
     padding-bottom: env(safe-area-inset-bottom);
     background: var(--bg-sidebar);
     border-top: 1px solid var(--border);
@@ -642,6 +642,32 @@
   @media (min-width: 700px) {
     #r-bsheet { left: 50%; right: auto; width: min(600px, 100%); translate: -50% 0; }
   }
+  /* Insights: the desktop's Usage view and suggestion cards, in one column.
+     The time control scrolls sideways; an open filter takes its own row,
+     its menu under it (#r-view's container query holds fixed boxes). */
+  .r-ins-face { display: flex; flex-wrap: nowrap; margin: 2px 0 12px; }
+  .r-ins-face button.keeper-seg-btn { flex: 1 1 0; padding-top: 8px; padding-bottom: 8px; }
+  .r-ins-body { display: flex; flex-direction: column; gap: 10px; }
+  .r-ins-body .keeper-seg.usage-range { flex-wrap: nowrap; max-width: 100%; overflow-x: auto; scrollbar-width: none; }
+  .r-ins-body .usage-range button.keeper-seg-btn { min-height: 36px; }
+  .r-ins-body { padding-bottom: 16px; }
+  .r-ins-body .usage-filters { padding: 10px 12px; }
+  .r-ins-body .usage-filter-bar { gap: 10px 14px; }
+  .r-ins-body button.usage-pill, .r-ins-body button.usage-dd { padding: 5px 11px; }
+  .r-ins-body .usage-filter-bar { flex-direction: column; align-items: stretch; gap: 8px; }
+  .r-ins-body .usage-filter { display: grid; grid-template-columns: 104px minmax(0, 1fr); align-items: start; }
+  .r-ins-body .usage-filter-label { margin: 0; line-height: 30px; white-space: nowrap; }
+  .r-ins-body .usage-filter:has(.usage-menu) .usage-dd-wrap { flex: 1 1 100%; }
+  .r-ins-body .usage-menu { position: static; box-sizing: border-box; width: 100%; min-width: 0; margin-top: 6px; max-width: none; max-height: 50vh; box-shadow: none; }
+  .r-ins-body button.usage-menu-row { padding: 10px; }
+  .r-ins-body .usage-box > .ins-group { flex-wrap: wrap; row-gap: 2px; }
+  .r-ins-body .usage-box > .ins-group > b { flex: none; }
+  .r-ins-body .usage-grid { columns: 1; }
+  .r-ins-body .ins-grid { grid-template-columns: minmax(0, 1fr); }
+  .r-ins-body .usage-spread { grid-template-columns: minmax(84px, 1.2fr) repeat(5, minmax(0, 1fr)); gap: 5px 8px; font-size: 12px; }
+  @container list (min-width: 700px) {
+    .r-ins-body .usage-grid { columns: 2 320px; }
+  }
   /* A wide screen: the tab bar becomes a rail on the left — a tablet, or a
      phone on its side, whose height a bottom bar would eat. The rail is as
      wide as the notch's inset more. Same queries as remote.js (railQuery). */
@@ -661,7 +687,7 @@
     #r-view, #r-detail { padding-bottom: calc(16px + env(safe-area-inset-bottom)); }
     #r-view { --r-pad-inset: env(safe-area-inset-bottom); }
   }
-  /* A short screen (a phone on its side): five tabs fit the rail only
+  /* A short screen (a phone on its side): six tabs fit the rail only
      shorter, and the bars around an open session give way to its thread. */
   @media (min-width: 600px) and (max-height: 560px) {
     #r-tabs { grid-auto-rows: minmax(0, 1fr); align-content: stretch; padding-top: 4px; }
@@ -742,6 +768,7 @@
       <button class="r-tab" type="button" data-tab="sessions"><span class="r-tab-ico">❯_</span>Sessions<span id="r-badge-sessions" class="r-badge"></span></button>
       <button class="r-tab" type="button" data-tab="workflows"><span class="r-tab-ico">⇶</span>Workflows<span id="r-badge-workflows" class="r-badge"></span></button>
       <button class="r-tab" type="button" data-tab="keepers"><span class="r-tab-ico">◎</span>Keepers<span id="r-badge-keepers" class="r-badge"></span></button>
+      <button class="r-tab" type="button" data-tab="insights"><span class="r-tab-ico">✦</span>Insights</button>
       <button class="r-tab" type="button" data-tab="new"><span class="r-tab-ico">＋</span>New</button>
     </nav>
     <main id="main">
@@ -785,6 +812,10 @@
   <script src="conversation.js"></script>
   <script src="composer.js"></script>
   <script src="conv-view.js"></script>
+  <script src="loader.js"></script>
+  <script src="insights-usage.js"></script>
+  <script src="usage-view.js"></script>
+  <script src="insight-card.js"></script>
   <script src="remote-model.js"></script>
   <script src="remote.js"></script>
 </body>

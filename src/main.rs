@@ -316,6 +316,9 @@ enum InsightsCmd {
         /// Days of history, up to 90 (default: insights.days)
         #[arg(long)]
         days: Option<u32>,
+        /// One day, hour by hour (YYYY-MM-DD, within the last 90 days)
+        #[arg(long, conflicts_with_all = ["days", "live"])]
+        day: Option<String>,
         /// The last hour, minute by minute, and the sessions spending now
         #[arg(long)]
         live: bool,
@@ -1054,6 +1057,7 @@ async fn run_insights(action: InsightsCmd) -> Result<()> {
         }
         InsightsCmd::Usage {
             days,
+            day,
             live,
             agent,
             billing,
@@ -1083,12 +1087,16 @@ async fn run_insights(action: InsightsCmd) -> Result<()> {
                 }
                 return Ok(());
             }
-            let report = infrastructure::usage::report(
-                &cfg,
-                days.unwrap_or(cfg.insights.days),
-                now(),
-                &filter,
-            );
+            let report = match day {
+                Some(day) => infrastructure::usage::report_day(&cfg, &day, now(), &filter)
+                    .map_err(|e| color_eyre::eyre::eyre!(e))?,
+                None => infrastructure::usage::report(
+                    &cfg,
+                    days.unwrap_or(cfg.insights.days),
+                    now(),
+                    &filter,
+                ),
+            };
             if json {
                 println!("{}", serde_json::to_string_pretty(&report)?);
             } else {

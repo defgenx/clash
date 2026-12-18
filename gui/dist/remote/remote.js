@@ -249,6 +249,8 @@
       // Rows the desktop hides as read; null from a clash that does not say.
       read: Array.isArray(r.body.read) ? r.body.read.filter((k) => typeof k === "string") : null,
       insights: remoteInsights(r.body.insights),
+      suggestions: remoteSuggestions(r.body.suggestions),
+      usageDays: Number.isInteger(r.body.usageDays) && r.body.usageDays > 0 ? r.body.usageDays : 14,
       allow: r.body.allow || { actions: false, control: false },
       hash: typeof r.body.hash === "string" && /^[0-9a-f]{1,32}$/.test(r.body.hash) ? r.body.hash : "",
       at: Date.now(),
@@ -424,7 +426,7 @@
 
   // ── Navigation ──────────────────────────────────────────────────────
 
-  const isTab = (k) => ["inbox", "sessions", "workflows", "keepers", "new"].includes(k);
+  const isTab = (k) => APP_TABS.includes(k);
   const isDeep = (v) => v.kind === "session" || v.kind === "item";
   // A tablet (or a wide window, tall enough): the list and what is open from
   // it side by side, so a tab changes the list and leaves the open one. The
@@ -468,6 +470,9 @@
   /// Look at another machine (or none): its inbox, from scratch.
   function switchTo(url) {
     selected = url;
+    // Another machine's figures are read from scratch.
+    if (usageView) usageView.stop();
+    usageView = null;
     data = null;
     lookKey = "";
     wsPick = null;
@@ -702,7 +707,7 @@
     conn.classList.toggle("hidden", !banner);
     conn.classList.toggle("lost", ind.state === "lost");
 
-    const names = { inbox: "Inbox", sessions: "Sessions", workflows: "Workflows", new: "New session", pairing: "Pair", keepers: "Keepers" };
+    const names = { inbox: "Inbox", sessions: "Sessions", workflows: "Workflows", new: "New session", pairing: "Pair", keepers: "Keepers", insights: "Insights" };
     const deep = isDeep(view);
     let opened = "";
     if (view.kind === "session") {
@@ -849,6 +854,7 @@
     // A phone shows the list only when nothing is open over it.
     if (!deep || wide()) {
       if (listFor !== list || (rebuild && !deep)) {
+        if (list !== "insights" && usageView) usageView.stop();
         listFor = list;
         listHost.replaceChildren();
         listHost._built = null;
@@ -861,6 +867,7 @@
       else if (list === "workflows") renderWorkflows(listHost);
       else if (list === "new") renderNew(listHost);
       else if (list === "keepers") renderKeepers(listHost);
+      else if (list === "insights") renderInsightsTab(listHost);
     }
     const detailHost = $("r-detail");
     const open = selectedKey();
@@ -3282,6 +3289,133 @@
         openOutside(a.getAttribute("href") || "");
       });
     }
+  }
+
+  // ── Insights: the desktop's Usage view and open suggestions ─────────
+  // usage-view.js and insight-card.js draw both, as on the desktop; this
+  // page only reads and decides through the API (docs/remote.md → Insights).
+
+  let insightsFace = "usage";
+  let usageView = null;
+
+  /// The usage routes' answer, or why there is none. `live`: a busy or
+  /// abandoned read keeps what is shown.
+  async function usageRead(path, live) {
+    const r = await call(current(), path, undefined, live ? 15000 : 45000);
+    if (r.ok) return r.body;
+    if (live && (r.status === 429 || r.abandoned)) return null;
+    if (r.status === 429) throw "Another usage read is running on that clash: Refresh in a moment.";
+    throw r.message || actionError(r.status);
+  }
+  /// This page, as the Usage view's host (usage-view.js `HOST`).
+  const usageHost = {
+    read: (ask, filter) => {
+      const q = new URLSearchParams(ask.day ? { day: ask.day } : { days: String(ask.days) });
+      q.set("filter", JSON.stringify(filter));
+      return usageRead(`/api/usage?${q}`, false);
+    },
+    readLive: (filter) => usageRead(`/api/usage/live?${new URLSearchParams({ filter: JSON.stringify(filter) })}`, true),
+    defaultDays: () => (data && data.usageDays) || 14,
+    listed: (id) => !!(data && data.sessions.some((s) => s.id === id)),
+    openSession: (id) => open({ kind: "session", id, from: { kind: "insights" } }),
+    overlay: () => buzz(4),
+  };
+
+  function renderInsightsTab(host) {
+    const sh = shell(host, (root) => {
+      const seg = el("div", "keeper-seg r-ins-face");
+      const faces = [
+        ["usage", "Usage"],
+        ["suggestions", "Suggestions"],
+      ].map(([id, label]) => {
+        const b = button(label, "keeper-seg-btn", () => {
+          if (insightsFace === id) return;
+          insightsFace = id;
+          buzz(4);
+          renderInsightsTab(host);
+        });
+        b.dataset.face = id;
+        seg.append(b);
+        return b;
+      });
+      const body = el("div", "r-ins-body");
+      root.classList.add("r-pad");
+      root.append(seg, body);
+      return { faces, body, mounted: "" };
+    });
+    for (const b of sh.faces) b.classList.toggle("on", b.dataset.face === insightsFace);
+    if (insightsFace === "usage") {
+      if (!usageView) usageView = UsageView.create(usageHost);
+      if (sh.mounted !== "usage") {
+        sh.mounted = "usage";
+        usageView.mount(sh.body);
+      } else usageView.paint();
+      return;
+    }
+    if (usageView) usageView.stop();
+    if (sh.mounted !== "suggestions") {
+      sh.mounted = "suggestions";
+      sh._keys = {};
+    }
+    const may = actionsOn();
+    if (!changed(sh, "suggestions", data && data.suggestions, may, !data)) return;
+    sh.body.replaceChildren();
+    if (!data) return sh.body.append(loading());
+    const list = data.suggestions;
+    if (!list) {
+      const empty = el("div", "r-empty");
+      empty.append(el("span", "r-empty-ico", "✦"), document.createTextNode("No open suggestion. Insights runs on the desktop; what it finds lists here."));
+      return sh.body.append(empty);
+    }
+    if (list.summary) {
+      const box = el("div", "ins-summary");
+      box.append(el("div", "ins-summary-label", "HOW YOU WORK"), el("p", "ins-summary-text", list.summary));
+      const facts = [`${list.total} open suggestion${list.total === 1 ? "" : "s"}`];
+      if (list.finishedAt) facts.unshift(`From the analysis of ${new Date(list.finishedAt).toLocaleDateString(undefined, { day: "numeric", month: "long" })}`);
+      box.append(el("div", "ins-summary-facts", facts.join(" · ")));
+      sh.body.append(box);
+    }
+    if (!may) sh.body.append(el("p", "hint r-side-note", "Deciding on a suggestion from here needs Settings › Remote access › Allow actions on the desktop."));
+    for (const g of list.groups) {
+      const head = el("div", "ins-group");
+      head.append(el("b", null, g.label), el("span", null, `${g.cards.length} · ${g.hint}`));
+      const grid = el("div", "ins-grid");
+      for (const c of g.cards) grid.append(suggestionCard(c, may, host));
+      sh.body.append(head, grid);
+    }
+  }
+
+  /// One open suggestion: Done and Dismiss decide it on the desktop; its
+  /// action only where the desktop marked it `remote` (no folder to pick).
+  function suggestionCard(c, may, host) {
+    const decide = (what, said) => async (b) => {
+      b.disabled = true;
+      const r = await call(current(), "/api/insights/act", { identity: c.identity, what });
+      if (!r.ok) {
+        b.disabled = false;
+        return flash(r.message || actionError(r.status));
+      }
+      buzz(8);
+      flash(said);
+      // Gone from the list at once; the desktop's next push agrees.
+      const list = data && data.suggestions;
+      if (list && what !== "act") {
+        for (const g of list.groups) g.cards = g.cards.filter((x) => x.identity !== c.identity);
+        list.groups = list.groups.filter((g) => g.cards.length);
+        list.total -= 1;
+        if (!list.groups.length) data.suggestions = null;
+        renderInsightsTab(host);
+      }
+    };
+    return insightCardNode(c, {
+      act: c.remote ? decide("act", `Starting “${c.title}” on the desktop`) : null,
+      actNote: `${c.action.label || "Its action"} asks for a folder or a draft to check: do it from the desktop's Insights.`,
+      done: decide("done", "Marked done — it will not be suggested again"),
+      dismiss: decide("dismiss", "Dismissed — it will not be suggested again"),
+      dismissLabel: "Dismiss",
+      dismissTitle: "Not useful — it will not be suggested again",
+      locked: may ? "" : "Needs Settings › Remote access › Allow actions on the desktop",
+    });
   }
 
   // ── Keepers: the desktop's tiles and page (keepers.js decides every line)

@@ -43,6 +43,38 @@
     return all.map((d) => ({ days: d, label: `${d} days`, on: d === days }));
   }
 
+  /// The one time control: the live hour, one day, or the last N days
+  /// (`usagePeriods`, so a period off the presets keeps its button).
+  function usageRanges(days) {
+    return [
+      { id: "live", label: "Live", title: "The last hour, minute by minute, read every few seconds" },
+      { id: "day", label: "Day", title: "One day, hour by hour" },
+      ...usagePeriods(days).map((p) => ({ id: p.days, label: `${p.days} d`, title: `The last ${p.label}, day by day` })),
+    ];
+  }
+
+  /// A local date moved by `by` days.
+  function shiftDate(date, by) {
+    const d = new Date(`${date}T12:00:00`);
+    if (Number.isNaN(d.getTime())) return "";
+    d.setDate(d.getDate() + by);
+    return localDate(d.getTime());
+  }
+
+  /// The day view's arrows: the day before (none past `maxDays` ago) and
+  /// the day after (none past today), and how the day reads.
+  function usageDayStep(date, today, maxDays = 90) {
+    const oldest = shiftDate(today, -(maxDays - 1));
+    const prev = shiftDate(date, -1);
+    const next = shiftDate(date, 1);
+    return {
+      date,
+      title: date === today ? `Today, ${dayWords(date, { weekday: "short", day: "numeric", month: "short" })}` : dayWords(date, { weekday: "short", day: "numeric", month: "short" }),
+      prev: prev && prev >= oldest ? prev : "",
+      next: next && next <= today ? next : "",
+    };
+  }
+
   /// What bars and shares measure: cost, or tokens when nothing is priced.
   function usageMeasure(report) {
     return num(report && report.totals && report.totals.cost) > 0 ? "cost" : "tokens";
@@ -124,8 +156,9 @@
 
   // ── Filters ─────────────────────────────────────────────────────────
 
-  /// The filter's dimensions, in the bar's order; `pills` are shown inline,
-  /// the others open a list. The same keys as application::usage::Filter.
+  /// The filter's dimensions, in the panel's order; `pills` are shown
+  /// inline while they are few, the others open a menu. The same keys as
+  /// application::usage::Filter.
   const FILTER_DIMS = [
     { dim: "billing", label: "Billing", pills: true },
     { dim: "agent", label: "Agent CLI", pills: true },
@@ -167,8 +200,8 @@
   /// A stable spelling of a filter, for caches and repaint signatures.
   const usageFilterKey = (filter) => JSON.stringify(usageFilterOf(filter));
 
-  /// The bar: a group per dimension worth filtering on (two values or more,
-  /// or one already chosen), each with its options and how they read.
+  /// The filter menus: one per dimension worth filtering on (two values or
+  /// more, or one already chosen), each with its options and how they read.
   function usageFilterBar(facets, filter, measure = "cost") {
     const f = usageFilterOf(filter);
     const out = [];
@@ -298,12 +331,9 @@
     return (worked.length ? worked[worked.length - 1].date : days[days.length - 1]) || "";
   }
 
-  /// One day, hour by hour: 24 columns from the report's `hourly`, with the
-  /// days before and after it in the window to step to.
+  /// One day, hour by hour: 24 columns from the report's `hourly`.
   function usageHours(report, asked) {
     const date = usageHourDay(report, asked);
-    const days = ((report && report.days) || []).map((d) => d.date);
-    const at = days.indexOf(date);
     const measure = usageMeasure(report);
     const amount = (h) => (measure === "cost" ? num(h.cost) : num(h.tokens));
     const fmt = measure === "cost" ? usageMoney : usageCount;
@@ -320,8 +350,6 @@
     return {
       date,
       title: dayWords(date),
-      prev: at > 0 ? days[at - 1] : "",
-      next: at >= 0 && at < days.length - 1 ? days[at + 1] : "",
       measure,
       total: fmt(total),
       peak: peak ? `busiest ${hh(peak.i)}–${hh(peak.i + 1)}, ${fmt(amount(slots[peak.i]))}` : "nothing that day",
@@ -333,21 +361,6 @@
           : `${hh(i)}: nothing`,
       })),
     };
-  }
-
-  /// The days anything happened, newest first: one row each.
-  function usageDayRows(report) {
-    const measure = usageMeasure(report);
-    return ((report && report.days) || [])
-      .filter((d) => num(d.sessions) > 0)
-      .slice()
-      .reverse()
-      .map((d) => ({
-        date: d.date,
-        label: dayWords(d.date, { weekday: "short", day: "numeric", month: "short" }),
-        value: measure === "cost" ? usageMoney(d.cost) : usageCount(d.tokens),
-        facts: [`${usageCount(d.tokens)} tokens`, plural(num(d.requests), "request"), plural(num(d.sessions), "session"), usageDuration(d.activeMs)].join(" · "),
-      }));
   }
 
   /// Seconds or minutes since: "just now", "40 s ago", "12 min ago".
@@ -481,6 +494,9 @@
     usageCount,
     usageDuration,
     usagePeriods,
+    usageRanges,
+    usageDayStep,
+    usageLocalDate: localDate,
     usageMeasure,
     usageTiles,
     usageBilling,
@@ -490,7 +506,6 @@
     usageDays,
     usageHours,
     usageHourDay,
-    usageDayRows,
     usageLive,
     usageAgo,
     usageFilterOf,

@@ -68,6 +68,48 @@
     return items.length ? { runId: str(raw.runId, 40), count: items.length, finishedAt, items } : null;
   }
 
+  /// Every open suggestion, as the desktop's Insights page groups them,
+  /// read as untrusted: each card in the shape insight-card.js draws, or
+  /// null when there is nothing to list.
+  function remoteSuggestions(raw) {
+    const str = (v, max) => (typeof v === "string" ? v.trim().slice(0, max) : "");
+    if (!raw || typeof raw !== "object" || !Array.isArray(raw.groups)) return null;
+    const card = (c) => {
+      const ev = c.evidence && typeof c.evidence === "object" ? c.evidence : {};
+      const conf = c.confidence && typeof c.confidence === "object" ? c.confidence : {};
+      const act = c.action && typeof c.action === "object" ? c.action : {};
+      return {
+        identity: c.identity,
+        kind: /^[a-z-]{1,20}$/.test(c.kind) ? c.kind : "other",
+        kindLabel: str(c.kindLabel, 40) || "Suggestion",
+        glyph: str(c.glyph, 4) || "•",
+        title: str(c.title, 200) || "Untitled suggestion",
+        why: str(c.why, 600),
+        saves: str(c.saves, 120),
+        evidence: {
+          line: str(ev.line, 200),
+          about: str(ev.about, 120),
+          examples: (Array.isArray(ev.examples) ? ev.examples : []).map((x) => str(x, 300)).filter(Boolean).slice(0, 3),
+        },
+        confidence: { id: ["high", "medium", "low"].includes(conf.id) ? conf.id : "low", label: str(conf.label, 40) },
+        action: { label: str(act.label, 40), does: str(act.does, 300), problem: str(act.problem, 200) || null },
+        remote: c.remote === true,
+      };
+    };
+    let left = 40;
+    const groups = raw.groups
+      .filter((g) => g && typeof g === "object" && Array.isArray(g.cards))
+      .map((g) => {
+        const cards = g.cards.filter((c) => c && typeof c === "object" && /^[a-z-]{1,20}:[a-z0-9-]{1,60}$/.test(c.identity)).slice(0, Math.max(0, left)).map(card);
+        left -= cards.length;
+        return { id: str(g.id, 20), label: str(g.label, 60), hint: str(g.hint, 200), cards };
+      })
+      .filter((g) => g.cards.length);
+    if (!groups.length) return null;
+    const finishedAt = Number.isFinite(raw.finishedAt) && raw.finishedAt > 0 ? raw.finishedAt : 0;
+    return { runId: str(raw.runId, 40), finishedAt, summary: str(raw.summary, 1200), total: groups.reduce((n, g) => n + g.cards.length, 0), groups };
+  }
+
   /// What a screen answer draws, read as untrusted (it comes from another
   /// clash): its bytes and cursor, or null when it is not a screen.
   function screenFrame(view) {
@@ -257,7 +299,7 @@
   }
 
   /// A tab named by the address (`#tab=<name>`: a home-screen shortcut), or null.
-  const APP_TABS = ["inbox", "sessions", "workflows", "keepers", "new"];
+  const APP_TABS = ["inbox", "sessions", "workflows", "keepers", "insights", "new"];
   function tabFromHash(hash) {
     const m = /(?:^#|&)tab=([a-z]{1,16})(?:&|$)/.exec(String(hash || ""));
     return m && APP_TABS.includes(m[1]) ? m[1] : null;
@@ -725,6 +767,7 @@
 
   const api = {
     remoteInsights,
+    remoteSuggestions,
     REMOTE_FACE_KEY,
     remoteFace,
     CONV_ROUTES,

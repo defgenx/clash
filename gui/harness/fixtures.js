@@ -486,6 +486,7 @@
   // Insights › Usage › Live: a `LiveUsage` (application::usage) over the last hour.
   const usageLive = (() => {
     const M = 60000;
+    const facet = (key, label, tokens, cost) => ({ key, label, tokens, cost });
     const start = Math.floor(NOW / M) * M - 59 * M;
     const minutes = Array.from({ length: 60 }, (_, i) => {
       const busy = i > 20 && i % 7 !== 3;
@@ -507,7 +508,15 @@
         live("u2", "claude", "Billing export", "~/code/api", "Sessions you started", "claude-opus-5-5", "Subscription", 2.4, 0.4, 40000),
         live("u5", "omp", "Glm migration notes", "~/notes", "Sessions you started", "z-ai/glm-5", "API", 0.7, 0, 22 * M),
       ],
-      facets: { agent: [], billing: [], provider: [], model: [], project: [], kind: [], workspace: [] },
+      facets: {
+        agent: [facet("claude", "Claude Code", 20400000, 8.5), facet("omp", "OMP", 1700000, 0.7)],
+        billing: [facet("subscription", "Subscription", 20400000, 8.5), facet("api", "API", 1700000, 0.7)],
+        provider: [],
+        model: [facet("claude-opus-5-5", "claude-opus-5-5", 20400000, 8.5), facet("z-ai/glm-5", "z-ai/glm-5", 1700000, 0.7)],
+        project: [facet("~/code/app", "~/code/app", 14600000, 6.1), facet("~/code/api", "~/code/api", 5800000, 2.4), facet("~/notes", "~/notes", 1700000, 0.7)],
+        kind: [facet("workflow", "Workflow rounds", 14600000, 6.1), facet("you", "Sessions you started", 7500000, 3.1)],
+        workspace: [],
+      },
     };
   })();
 

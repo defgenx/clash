@@ -44,19 +44,28 @@ const SCENES = {
     openInsights();
     setInsightsTab("usage");
   },
-  // Usage on one day hour by hour, filtered to the subscription.
-  "usage-hourly": async () => {
+  // Usage filtered on two dimensions: the chips of what is kept, a menu open.
+  "usage-filtered": async () => {
     openInsights();
     setInsightsTab("usage");
-    await insightsUsage.loading;
-    insightsUsage.filter = usageFilterOf({ billing: ["subscription"] });
-    setUsageView("hourly");
+    insightsUsageView.setFilter({ agent: ["omp"], model: ["claude-opus-5-5"] });
+    await new Promise((r) => setTimeout(r, 200));
+    insightsUsageView.openMenu("model");
   },
-  // Usage's live view: the last hour minute by minute.
-  "usage-live": () => {
+  // Usage on one day hour by hour, filtered to the subscription.
+  "usage-day": async () => {
     openInsights();
     setInsightsTab("usage");
-    setUsageView("live");
+    insightsUsageView.setFilter({ billing: ["subscription"] });
+    insightsUsageView.setRange("day");
+  },
+  // Usage's live view, its Model filter menu open.
+  "usage-live": async () => {
+    openInsights();
+    setInsightsTab("usage");
+    insightsUsageView.setRange("live");
+    await new Promise((r) => setTimeout(r, 200));
+    insightsUsageView.openMenu("model");
   },
   keepers: () => openKeepersTab(),
   keeper: () => openKeeperTab("ci"),
