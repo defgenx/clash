@@ -64,6 +64,9 @@ const FUNCTIONS = [
   "setInsightsTab",
   "insightsUsageHost",
   "renderInsightsUsage",
+  "syncUsagePulse",
+  "pollUsagePulse",
+  "paintUsagePulse",
 ];
 const HELPERS = ["keeperEl", "keeperDialog", "keeperField", "keeperSegmented", "skillFrontmatter", "syncInsightsSettingsUi", "fillInsightsModels", "setInsightsSettings", "modelFieldPicker", "modelPickerEl", "openModelList"];
 
@@ -180,6 +183,12 @@ function sandboxFor({ usage = USAGE, live = USAGE_LIVE, status = STATUS, list = 
     insightsPage: null,
     insightsTab: "suggestions",
     insightsUsageView: null,
+    // The module-level state of the top bar's usage pill (app/insights.js).
+    USAGE_PULSE_MS: 15000,
+    usagePulseFeed: { live: null, timer: null, busy: false, error: "" },
+    usagePulseOn: () => sandbox.state.settings.tbUsage !== false,
+    escapeHtml: (t) => String(t),
+    resSparkHtml: (values) => `<svg data-n="${values.length}"/>`,
     closeInbox: () => {},
     closeMachines: () => {},
     document: {
@@ -655,6 +664,29 @@ test("Usage works with Insights off, and going back shows the suggestions again"
   sb.setInsightsTab("suggestions");
   assert.ok(texts(root).includes("Insights is off") && !texts(root).includes("By model"));
   assert.ok(!button(root, "Refresh"), "the toolbar went with the view");
+});
+
+test("the top bar's usage pill reads the last hour, shows the chosen figure, and stops when hidden", async () => {
+  const { sb, calls, seen, els } = sandboxFor();
+  sb.state.settings = { tbUsage: true, tbUsageFigure: "hour" };
+  sb.paintUsagePulse();
+  assert.match(els["usage-btn"].innerHTML, /…/, "reading: a placeholder");
+  await sb.pollUsagePulse();
+  assert.equal(JSON.stringify(calls.filter(([c]) => c === "insights_usage_live").map(([, a]) => a)), '[{"filter":{}}]', "unfiltered");
+  const btn = els["usage-btn"];
+  assert.ok(btn.className.startsWith("res-pulse usage-pulse on"), btn.className);
+  assert.match(btn.innerHTML, /\$8\.31/, "the last hour");
+  assert.match(btn.innerHTML, /data-n="30"/, "the last 30 minutes");
+  assert.match(btn.title, /^Last hour \$8\.31 · last 5 minutes \$0\.98 · pace \$11\.76 an hour · 2 sessions spending now/);
+  assert.equal(seen.timers.at(-1), 15000);
+  sb.state.settings.tbUsageFigure = "pace";
+  sb.paintUsagePulse();
+  assert.match(btn.innerHTML, /\$11\.76.*\/h/);
+  sb.state.settings.tbUsage = false;
+  sb.syncUsagePulse();
+  const before = calls.length;
+  await sb.pollUsagePulse();
+  assert.equal(calls.length, before, "hidden, it reads nothing");
 });
 
 test("each range reads its own report once; Refresh reads again", async () => {

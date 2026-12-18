@@ -47,6 +47,16 @@ const state = {
     layout: "classic", // a SidebarLayout id (layout.js) — how the sidebar is arranged
     railStack: false, // Rail's Stack option: the right sidebar stacks its views
     workflowView: "workbench", // a WfOutline item view (wf-outline.js) — how an item tab is laid out
+    // The top bar's items (topbar.js TOPBAR_ITEMS); false hides one.
+    tbNewTab: true,
+    tbStashAll: true,
+    tbPanes: true,
+    tbFiles: true,
+    tbDetails: true,
+    tbUsage: true,
+    tbResources: true,
+    tbShortcuts: true,
+    tbUsageFigure: "hour", // hour | pace | recent — the usage pill's figure
     defaultCwd: "",
     fontSize: 13,
     fontFamily: "SF Mono, Menlo, monospace",
@@ -156,7 +166,8 @@ function applyStaticIcons() {
   }
   // The toolbar's place already says "every session"; the tooltip names it.
   $("stash-all-btn").innerHTML = svgIcon("pause", 13);
-  $("resources-btn").innerHTML = svgIcon("activity", 13);
+  // Only until its first sample: never wipe the RAM and CPU figures painted.
+  if (!$("resources-btn").classList.contains("res-pulse")) $("resources-btn").innerHTML = svgIcon("activity", 13);
   $("tui-btn").textContent = "TUI";
   renderInboxBadge();
 }

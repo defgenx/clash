@@ -417,6 +417,37 @@
     };
   }
 
+  /// The top bar's live usage pill: one figure (`hour`, `pace` or `recent`,
+  /// topbar.js USAGE_FIGURES), the last 30 minutes as a spark (0–1), and its
+  /// tone — `on` while an agent called a model in the last 5 minutes, `idle`
+  /// when nothing did in the last hour.
+  function usagePulse(live, figure = "hour") {
+    const v = usageLive(live);
+    if (!v) return null;
+    const recent = live.recent || {};
+    const hour = live.lastHour || {};
+    const cost = v.measure === "cost";
+    const amount = (m) => (cost ? num(m.cost) : num(m.tokens));
+    const fmt = cost ? usageMoney : usageCount;
+    const spending = num(recent.requests) > 0;
+    const rate = cost ? usageMoney(num(recent.cost) * 12) : usageCount(num(recent.tokens) / 5);
+    const figures = {
+      hour: { value: fmt(amount(hour)), unit: "1 h" },
+      pace: spending ? { value: rate, unit: cost ? "/h" : "/min" } : { value: "idle", unit: "" },
+      recent: { value: fmt(amount(recent)), unit: "5 min" },
+    };
+    const f = figures[figure] || figures.hour;
+    const tile = (id) => v.tiles.find((t) => t.id === id).value;
+    const sessions = num(recent.sessions);
+    return {
+      value: f.value,
+      unit: f.unit,
+      tone: spending ? "on" : num(hour.requests) ? "" : "idle",
+      spark: v.bars.slice(-30).map((b) => b.height),
+      title: [`Last hour ${tile("hour")}`, `last 5 minutes ${tile("recent")}`, `pace ${tile("pace")}`, sessions ? `${plural(sessions, "session")} spending now` : "no session spending now"].join(" · "),
+    };
+  }
+
   /// When you work: columns by hour of day and by weekday, on working time
   /// (cost when no time was recorded).
   function usageRhythm(report) {
@@ -515,6 +546,7 @@
     usageFilterKey,
     usageFilterBar,
     usageFilterChips,
+    usagePulse,
     usageRhythm,
     usageSessions,
     usageUnpriced,

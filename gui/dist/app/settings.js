@@ -83,6 +83,7 @@ function themeChanged() {
 /// Reflect persisted settings into the footer controls.
 function syncSettingsUi() {
   const s = state.settings;
+  syncTopbar();
   if ($("set-layout")) $("set-layout").value = SidebarLayout.layoutOf(s.layout).id;
   if ($("set-rail-stack")) $("set-rail-stack").checked = !!s.railStack;
   if ($("set-backdrop-live")) $("set-backdrop-live").checked = s.backdropLive !== false;
@@ -785,6 +786,56 @@ bindChoiceSetting("set-rail-stack", "railStack", {
     setSidebarCollapsed(false, ["right"]);
     applySidebarLayout();
   },
+});
+
+// The top bar: a row per item, and what the usage pill shows.
+const TB_ROW_IDS = { new_tab: "set-tb-new-tab", stash_all: "set-tb-stash-all", panes: "set-tb-panes", files: "set-tb-files", details: "set-tb-details", usage: "set-tb-usage", resources: "set-tb-resources", shortcuts: "set-tb-shortcuts" };
+for (const it of TopbarItems.TOPBAR_ITEMS) bindChoiceSetting(TB_ROW_IDS[it.id], it.key, { onChange: syncTopbar });
+bindChoiceSetting("set-tb-usage-figure", "tbUsageFigure", { onChange: () => paintUsagePulse() });
+
+/// Show the top bar's items the settings keep, and the separators between them.
+function syncTopbar() {
+  for (const it of TopbarItems.TOPBAR_ITEMS) {
+    const shown = TopbarItems.topbarShown(state.settings, it);
+    // An attribute, not a class: the pills' painters rewrite their className.
+    for (const id of it.els) $(id)?.toggleAttribute("data-tb-off", !shown);
+    if ($(TB_ROW_IDS[it.id])) $(TB_ROW_IDS[it.id]).checked = shown;
+  }
+  const bar = $("topbar-actions");
+  if (bar) {
+    const kids = [...bar.children];
+    const seps = TopbarItems.topbarSeparators(kids.map((k) => ({ sep: k.classList.contains("tb-sep"), shown: !k.hasAttribute("data-tb-off") })));
+    kids.filter((k) => k.classList.contains("tb-sep")).forEach((k, i) => k.toggleAttribute("data-tb-off", !seps[i]));
+  }
+  if ($("set-tb-usage-figure")) $("set-tb-usage-figure").value = state.settings.tbUsageFigure || "hour";
+  syncUsagePulse();
+}
+
+/// Show or hide one top bar item from its menu, as its settings row does.
+function toggleTopbarItem(it) {
+  state.settings[it.key] = !TopbarItems.topbarShown(state.settings, it);
+  persistSetting(it.key);
+  syncTopbar();
+}
+
+// Right-click on the top bar: what it shows, ticked, and what the usage pill shows.
+$("topbar-actions").addEventListener("contextmenu", (e) => {
+  e.preventDefault();
+  const s = state.settings;
+  const items = TopbarItems.TOPBAR_ITEMS.map((it) => ({ label: it.label, icon: TopbarItems.topbarShown(s, it) ? "check" : null, action: () => toggleTopbarItem(it) }));
+  const figures = s.tbUsage === false
+    ? []
+    : TopbarItems.USAGE_FIGURES.map((f) => ({
+        label: `Usage: ${f.label.toLowerCase()}`,
+        icon: (s.tbUsageFigure || "hour") === f.id ? "check" : null,
+        action: () => {
+          s.tbUsageFigure = f.id;
+          persistSetting("tbUsageFigure");
+          syncTopbar();
+          paintUsagePulse();
+        },
+      }));
+  showContextMenu(e.clientX, e.clientY, [...items, null, ...figures, null, { label: "Top bar settings…", action: () => openSettings("appearance.topbar_usage") }]);
 });
 
 /// The Layout setting's one-line description of the chosen layout.

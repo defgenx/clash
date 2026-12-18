@@ -831,3 +831,70 @@ function renderInsightsUsage(el, shell) {
   el._insightsSig = "usage";
   insightsUsageView.mount(shell.body);
 }
+
+// ── The top bar's live usage pill (docs/gui.md → The top bar) ──────────
+// Its own read of the last hour, unfiltered, every USAGE_PULSE_MS while the
+// pill shows and the window is visible; one read at a time.
+
+const USAGE_PULSE_MS = 15000;
+const usagePulseFeed = { live: null, timer: null, busy: false, error: "" };
+
+const usagePulseOn = () => state.settings.tbUsage !== false;
+
+/// Start or stop the reads as the setting says.
+function syncUsagePulse() {
+  if (!usagePulseOn()) {
+    clearTimeout(usagePulseFeed.timer);
+    usagePulseFeed.timer = null;
+    return;
+  }
+  if (!usagePulseFeed.timer && !usagePulseFeed.busy) pollUsagePulse();
+}
+
+async function pollUsagePulse() {
+  clearTimeout(usagePulseFeed.timer);
+  usagePulseFeed.timer = null;
+  if (!usagePulseOn()) return;
+  if (!document.hidden && !usagePulseFeed.busy) {
+    usagePulseFeed.busy = true;
+    try {
+      usagePulseFeed.live = await invoke("insights_usage_live", { filter: {} });
+      usagePulseFeed.error = "";
+    } catch (e) {
+      usagePulseFeed.error = String(e);
+    } finally {
+      usagePulseFeed.busy = false;
+    }
+    paintUsagePulse();
+  }
+  if (usagePulseOn()) usagePulseFeed.timer = setTimeout(pollUsagePulse, USAGE_PULSE_MS);
+}
+
+/// Folded: a dot and the figure; pointing at it opens its unit and the last 30 minutes.
+function paintUsagePulse() {
+  const btn = $("usage-btn");
+  if (!btn) return;
+  const v = usagePulse(usagePulseFeed.live, state.settings.tbUsageFigure || "hour");
+  if (!v) {
+    btn.className = "res-pulse usage-pulse idle";
+    btn.title = usagePulseFeed.error ? `Live usage could not be read: ${usagePulseFeed.error}` : "Live usage — reading the last hour…";
+    btn.innerHTML = `<span class="usage-pulse-dot"></span><b class="res-pulse-fig">…</b>`;
+    return;
+  }
+  btn.className = `res-pulse usage-pulse ${v.tone}`;
+  btn.title = `${v.title} — click for Insights › Usage, Live`;
+  btn.innerHTML =
+    `<span class="usage-pulse-dot"></span>` +
+    `<b class="res-pulse-fig">${escapeHtml(v.value)}</b>` +
+    (v.unit ? `<span class="res-pulse-more lab"><i>${escapeHtml(v.unit)}</i></span>` : "") +
+    `<span class="res-pulse-more">${resSparkHtml(v.spark, { w: 34, h: 14, max: 1, cls: "res-pulse-spark" })}</span>`;
+}
+
+$("usage-btn").onclick = () => {
+  openInsights();
+  setInsightsTab("usage");
+  if (insightsUsageView) insightsUsageView.setRange("live");
+};
+document.addEventListener("visibilitychange", () => {
+  if (!document.hidden && usagePulseOn() && !usagePulseFeed.busy) pollUsagePulse();
+});

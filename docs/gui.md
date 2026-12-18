@@ -1991,6 +1991,29 @@ closed. Its pure model is `gui/dist/insights-usage.js` (`usageRanges`,
 the browser webviews while it is open (`overlay`). Leaving the tab or the
 page stops the live reads.
 
+## The top bar
+
+The buttons at the right of the tab strip — new tab, stash all, split and
+close pane, Files, details, **Live usage**, **Memory and CPU**, keyboard
+shortcuts — can each be shown or hidden: right-click the bar for a menu that
+ticks what it shows, or Settings → Appearance → *Top bar*
+(`appearance.topbar_*`). A hidden button's shortcut and its palette command
+still work; separators show only between two shown groups.
+
+**Live usage** is what the agents spent lately, the same reading as
+Insights › Usage on **Live** ([below](#insights)), over every agent CLI and
+unfiltered. Folded it is a dot and one figure — the last hour (the
+default), the pace (the last 5 minutes at that rate for an hour, *idle*
+when nothing ran in them) or the last 5 minutes (`appearance.topbar_usage_figure`,
+also in the right-click menu); pointing at it opens its unit and the last 30
+minutes as a spark, and its tooltip gives all three with the sessions
+spending now. The dot pulses in the accent while an agent called a model in
+the last 5 minutes, and the pill dims when none did in the last hour. A
+click opens Insights › Usage on Live. It reads every 15 seconds while it is
+shown and the window is visible, one read at a time; hidden, it reads
+nothing. The model is `usagePulse` (`gui/dist/insights-usage.js`), the items
+`gui/dist/topbar.js`, the painter `paintUsagePulse` (`gui/dist/app/insights.js`).
+
 ## Resources and disk space
 
 **Resources** (the live pill at the far right of the top bar, or Settings → **Tools**
@@ -2163,7 +2186,7 @@ what it does, and every terminal setting applies live.
 | Group | Page | Settings |
 |---|---|---|
 | **clash** | **General** | how links open · check for updates in the background · terminal for the TUI launcher · setup checklist · guided tours (window, workflow item) |
-| | **Appearance** | theme (23 palettes, below) · sidebar layout (Classic / Rail / Tabbed / Dock / Split / Topbar, [above](#layouts)) · stack views in both sidebars (Rail) · workflow item view (Workbench / Tabs, see [Reading an item](workflows-guide.md#reading-an-item)) |
+| | **Appearance** | theme (23 palettes, below) · sidebar layout (Classic / Rail / Tabbed / Dock / Split / Topbar, [above](#layouts)) · stack views in both sidebars (Rail) · workflow item view (Workbench / Tabs, see [Reading an item](workflows-guide.md#reading-an-item)) · top bar: each button and pill shown or hidden, what Live usage shows ([below](#the-top-bar)) |
 | | **Terminal** | text: font family (searchable picker), size, weight, bold weight, line height, letter spacing · cursor: style, unfocused style, bar width, blink · colours: minimum contrast, bold in bright colours · scrolling: scrollback, speed, smooth scroll · mouse and keyboard: copy on select, right-click selects word, ⌥ sends Esc (Meta), notice on bell |
 | | **Folders** | default session directory · workspace · scratches · workflow items |
 | | **Notifications** | desktop notifications · attention count in the window title · announce decisions in a channel |

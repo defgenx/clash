@@ -149,6 +149,7 @@
           <button id="files-btn" class="icon-btn" title="Files — browse the focused session's folder (⌘E · ⌘P to find a file · ⇧⌘F to search in files)"></button>
           <button id="details-btn" class="icon-btn" title="Toggle details panel">ⓘ</button>
           <span class="tb-sep" aria-hidden="true"></span>
+          <button id="usage-btn" class="res-pulse usage-pulse idle" title="Live usage — click for Insights › Usage, Live" aria-label="Live usage"></button>
           <button id="resources-btn" class="icon-btn" title="Memory, CPU and disk space" aria-label="Memory, CPU and disk space"></button>
           <button id="shortcuts-btn" class="icon-btn" title="Keyboard shortcuts (? or ⌘/)" aria-label="Keyboard shortcuts"></button>
         </div>
@@ -354,6 +355,26 @@
                   <select id="set-wf-item-view">
                     <option value="workbench">Workbench</option>
                     <option value="tabs">Tabs</option>
+                  </select>
+                </label>
+              </div>
+            </div>
+            <div class="settings-set">
+              <div class="settings-group">Top bar</div>
+              <div class="settings-card">
+                <label class="setting-check" data-key="appearance.topbar_new_tab"><span class="setting-label">New tab</span><span class="setting-hint">The button that opens a terminal or a browser tab (⌘⇧T, ⌘⇧B work either way).</span><input id="set-tb-new-tab" type="checkbox" /></label>
+                <label class="setting-check" data-key="appearance.topbar_stash_all"><span class="setting-label">Stash all</span><span class="setting-hint">Stop every running session and keep it resumable.</span><input id="set-tb-stash-all" type="checkbox" /></label>
+                <label class="setting-check" data-key="appearance.topbar_panes"><span class="setting-label">Split and close pane</span><span class="setting-hint">Add a split pane, or close the focused one (⌘D, ⌘⇧D work either way).</span><input id="set-tb-panes" type="checkbox" /></label>
+                <label class="setting-check" data-key="appearance.topbar_files"><span class="setting-label">Files</span><span class="setting-hint">Browse the focused session's folder (⌘E works either way).</span><input id="set-tb-files" type="checkbox" /></label>
+                <label class="setting-check" data-key="appearance.topbar_details"><span class="setting-label">Details panel</span><span class="setting-hint">Show the Inspector for the focused session.</span><input id="set-tb-details" type="checkbox" /></label>
+                <label class="setting-check" data-key="appearance.topbar_usage"><span class="setting-label">Live usage</span><span class="setting-hint">What the agents spent lately, read every 15 seconds while it shows. A click opens Insights › Usage on Live.</span><input id="set-tb-usage" type="checkbox" /></label>
+                <label class="setting-check" data-key="appearance.topbar_resources"><span class="setting-label">Memory and CPU</span><span class="setting-hint">clash's memory and CPU, live. A click opens Resources.</span><input id="set-tb-resources" type="checkbox" /></label>
+                <label class="setting-check" data-key="appearance.topbar_shortcuts"><span class="setting-label">Keyboard shortcuts</span><span class="setting-hint">The shortcuts sheet (? or ⌘/ work either way).</span><input id="set-tb-shortcuts" type="checkbox" /></label>
+                <label class="setting-row inline" data-key="appearance.topbar_usage_figure"><span class="setting-label">Live usage shows</span><span class="setting-hint">The figure on the pill; pointing at it shows the rest. Right-click the top bar to change any of these.</span>
+                  <select id="set-tb-usage-figure">
+                    <option value="hour">The last hour</option>
+                    <option value="pace">The pace, per hour</option>
+                    <option value="recent">The last 5 minutes</option>
                   </select>
                 </label>
               </div>
@@ -1270,6 +1291,7 @@
   <script src="pane-layout.js"></script>
   <script src="tab-order.js"></script>
   <script src="layout.js"></script>
+  <script src="topbar.js"></script>
   <script src="wf-outline.js"></script>
   <script src="settings-search.js"></script>
   <script src="teams.js"></script>

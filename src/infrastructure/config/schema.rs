@@ -1149,6 +1149,80 @@ pub const PROPS: &[Prop] = &[
     )
     .gui("workflowView")
     .local(),
+    // The top bar's items, each shown or hidden (docs/gui.md → The top bar).
+    Prop::new(
+        "appearance.topbar_new_tab",
+        Kind::Bool,
+        Val::Bool(true),
+        "The GUI's top bar shows the New tab button (a terminal or a browser tab).",
+    )
+    .gui("tbNewTab")
+    .local(),
+    Prop::new(
+        "appearance.topbar_stash_all",
+        Kind::Bool,
+        Val::Bool(true),
+        "The GUI's top bar shows the Stash all button.",
+    )
+    .gui("tbStashAll")
+    .local(),
+    Prop::new(
+        "appearance.topbar_panes",
+        Kind::Bool,
+        Val::Bool(true),
+        "The GUI's top bar shows the Split pane and Close pane buttons.",
+    )
+    .gui("tbPanes")
+    .local(),
+    Prop::new(
+        "appearance.topbar_files",
+        Kind::Bool,
+        Val::Bool(true),
+        "The GUI's top bar shows the Files panel button.",
+    )
+    .gui("tbFiles")
+    .local(),
+    Prop::new(
+        "appearance.topbar_details",
+        Kind::Bool,
+        Val::Bool(true),
+        "The GUI's top bar shows the details panel (Inspector) button.",
+    )
+    .gui("tbDetails")
+    .local(),
+    Prop::new(
+        "appearance.topbar_usage",
+        Kind::Bool,
+        Val::Bool(true),
+        "The GUI's top bar shows the live usage pill: what the agents spent lately, read every 15 seconds while it shows.",
+    )
+    .gui("tbUsage")
+    .local(),
+    Prop::new(
+        "appearance.topbar_resources",
+        Kind::Bool,
+        Val::Bool(true),
+        "The GUI's top bar shows the memory and CPU pill.",
+    )
+    .gui("tbResources")
+    .local(),
+    Prop::new(
+        "appearance.topbar_shortcuts",
+        Kind::Bool,
+        Val::Bool(true),
+        "The GUI's top bar shows the keyboard shortcuts button.",
+    )
+    .gui("tbShortcuts")
+    .local(),
+    Prop::new(
+        "appearance.topbar_usage_figure",
+        Kind::Enum(&["hour", "pace", "recent"]),
+        Val::Str("hour"),
+        "What the top bar's live usage pill shows: `hour` (the last hour's cost), `pace` \
+         (the last 5 minutes' rate over an hour) or `recent` (the last 5 minutes).",
+    )
+    .gui("tbUsageFigure")
+    .local(),
     // ── [terminal] — GUI-local (xterm rendering) ────────────────────
     Prop::new(
         "terminal.font_size",
@@ -1865,6 +1939,15 @@ mod tests {
             "themeFollow",
             "themeDark",
             "themeLight",
+            "tbNewTab",
+            "tbStashAll",
+            "tbPanes",
+            "tbFiles",
+            "tbDetails",
+            "tbUsage",
+            "tbResources",
+            "tbShortcuts",
+            "tbUsageFigure",
         ];
         for key in ADDED_LOCAL {
             let p = prop_by_gui_key(key).unwrap_or_else(|| panic!("{} has no schema entry", key));

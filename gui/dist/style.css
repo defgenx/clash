@@ -3108,6 +3108,18 @@ button.conv-pal-row.active { background: var(--bg-active); }
 .res-pulse:hover > .res-pulse-more, .res-pulse:focus-visible > .res-pulse-more { max-width: 90px; margin-left: 6px; opacity: 1; }
 .res-pulse:hover > .res-pulse-more.lab, .res-pulse:focus-visible > .res-pulse-more.lab { margin-left: 3px; }
 @media (prefers-reduced-motion: reduce) { .res-pulse > .res-pulse-more { transition: none; } }
+/* The live usage pill (app/insights.js paintUsagePulse): the same shape,
+   accent while an agent spends, dim when nothing did in the last hour. */
+.usage-pulse { --tone: var(--fg-dim); }
+.usage-pulse.on { --tone: var(--accent); }
+.usage-pulse.idle .res-pulse-fig { color: var(--fg-dim); font-weight: 500; }
+.usage-pulse-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--tone); opacity: 0.55; }
+.usage-pulse.on .usage-pulse-dot { opacity: 1; animation: fx-glow 1.2s ease-in-out infinite alternate; }
+@media (prefers-reduced-motion: reduce) { .usage-pulse.on .usage-pulse-dot { animation: none; } }
+/* A top bar item its setting hides (topbar.js, app/settings.js syncTopbar). */
+#topbar-actions > [data-tb-off] { display: none !important; }
+/* The pills keep their figures: the tab strip gives way, never them. */
+#topbar-actions > .res-pulse { flex: none; }
 .res-hero { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 12px; margin-bottom: 16px; }
 .res-hero-card {
   display: flex;

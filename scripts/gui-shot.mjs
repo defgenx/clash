@@ -44,6 +44,13 @@ const SCENES = {
     openInsights();
     setInsightsTab("usage");
   },
+  // The top bar's right-click menu: what it shows, and the usage pill's figure.
+  "topbar-menu": async () => {
+    await new Promise((r) => setTimeout(r, 300));
+    const bar = document.getElementById("topbar-actions");
+    const r = bar.getBoundingClientRect();
+    bar.dispatchEvent(new MouseEvent("contextmenu", { clientX: r.right - 260, clientY: r.bottom - 4, bubbles: true }));
+  },
   // Usage filtered on two dimensions: the chips of what is kept, a menu open.
   "usage-filtered": async () => {
     openInsights();
