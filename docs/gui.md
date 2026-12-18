@@ -2531,7 +2531,7 @@ a shifted key (AZERTY), `⌘/` is `⌘⇧:`.
 | `⌘K` | in a terminal that has the keyboard: clear it |
 | `⌘R` | reload the focused session (in a browser pane: reload the page) |
 | `⌘L` · `⌘+`/`⌘-`/`⌘0` | browser: address bar · zoom |
-| `Esc` | close the new-session dialog / clear the search |
+| `Esc` | close the Inbox, Insights or Machines page (even with a terminal focused under it; a dialog, an open menu or a page field with text takes it first) / close the new-session dialog / clear the search |
 
 Text fields support `⌘A` / `⌘C` / `⌘X` / `⌘V`, forward delete (fn+⌫; ⌥ =
 word, ⌘ = to end of line) and Home / End (Début / Fin: the start or end of the

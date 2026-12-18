@@ -358,6 +358,28 @@ document.addEventListener(
   true
 );
 
+// Esc puts a page over the workspace (Inbox, Insights, Machines) away. In the
+// capture phase: a terminal behind the page keeps the keyboard and would
+// swallow it. A dialog, Settings, an open menu or a page field with text
+// takes it first.
+document.addEventListener(
+  "keydown",
+  (e) => {
+    if (e.key !== "Escape" || e.defaultPrevented) return;
+    const page = inboxPageEl() ? $("inbox-page") : insightsPage ? $("insights-page") : machinesPage ? $("machines-page") : null;
+    if (!page || settingsOpen() || document.querySelector(".dialog-backdrop, .usage-menu")) return;
+    const at = document.activeElement;
+    const field = !!at && (["INPUT", "TEXTAREA", "SELECT"].includes(at.tagName) || at.isContentEditable === true);
+    if (field && page.contains(at) && at.value) return;
+    e.preventDefault();
+    e.stopPropagation();
+    closeInbox();
+    closeInsights();
+    closeMachines();
+  },
+  true
+);
+
 document.addEventListener("keydown", (e) => {
   // Any field takes its own keys: the Conversation composer is a textarea.
   const typing = document.activeElement;
@@ -532,14 +554,6 @@ document.addEventListener("keydown", (e) => {
   if (e.metaKey && !e.shiftKey && e.key.toLowerCase() === "i") {
     e.preventDefault();
     toggleInbox();
-    return;
-  }
-  // Esc puts a page over the workspace away, unless a field or a dialog has the key.
-  if (e.key === "Escape" && (inboxPageEl() || insightsPage || machinesPage) && !inInput && !document.querySelector(".dialog-backdrop") && !settingsOpen()) {
-    e.preventDefault();
-    closeInbox();
-    closeInsights();
-    closeMachines();
     return;
   }
   // ⌘K clears a terminal that has the keyboard, and is the palette elsewhere;

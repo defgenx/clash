@@ -37,6 +37,7 @@
         { keys: ["⇧⌘F"], what: "Search in files" },
         { keys: ["⌘E"], what: "Files panel" },
         { keys: ["⌘I"], what: "Inbox" },
+        { keys: ["Esc"], what: "Close the Inbox, Insights or Machines page" },
         { keys: ["⌘,"], what: "Settings" },
         { keys: ["?", "⌘/"], what: "This list" },
       ],
