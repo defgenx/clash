@@ -48,6 +48,7 @@ pub mod resources;
 pub mod review_size;
 pub mod session_list;
 pub mod session_work;
+pub mod skill_admin;
 pub mod skill_template;
 pub mod slash_commands;
 pub mod state;

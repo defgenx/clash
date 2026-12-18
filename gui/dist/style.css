@@ -82,10 +82,50 @@
   --shadow-soft: 0 8px 24px rgba(0, 0, 0, 0.45);
   --shadow-tip: 0 2px 10px rgba(0, 0, 0, 0.45);
 }
-:root.theme-light #settings-filter::-webkit-search-cancel-button { filter: none; }
 /* Native controls (an unchecked box, scrollbars, select popups) follow the theme. */
 :root { color-scheme: dark; }
 :root.theme-light { color-scheme: light; }
+
+/* Every text field and select starts themed. Zero specificity (:where): a
+   view's own rule always wins, and a field no rule styles never falls back
+   to WebKit's inset box. */
+:where(input:not([type="checkbox"], [type="radio"], [type="range"], [type="color"], [type="file"], [type="hidden"]), textarea, select) {
+  box-sizing: border-box;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  color: var(--fg);
+  font: inherit;
+  font-size: 12.5px;
+  padding: 5px 9px;
+}
+:where(input:not([type="checkbox"], [type="radio"], [type="range"], [type="color"], [type="file"]), textarea):focus { outline: none; border-color: var(--accent); }
+:where(input, textarea)::placeholder { color: var(--fg-dim); }
+/* Every search field has one shape, whatever view holds it: the height, the
+   corners, the hover and the focus ring of Settings' search, and no native
+   search look (WKWebView draws its own rounded field otherwise). */
+input[type="search"] {
+  -webkit-appearance: none;
+  appearance: none;
+  box-sizing: border-box;
+  height: 30px;
+  border-radius: 6px;
+  font-size: 12.5px;
+  transition: border-color 0.12s, box-shadow 0.12s;
+}
+input[type="search"]:hover:not(:focus) { border-color: color-mix(in srgb, var(--fg-dim) 55%, var(--border)); }
+input[type="search"]:focus { outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 20%, transparent); }
+input[type="search"]::-webkit-search-decoration { -webkit-appearance: none; }
+input[type="search"]::-webkit-search-cancel-button {
+  -webkit-appearance: none;
+  width: 14px;
+  height: 14px;
+  margin-left: 6px;
+  cursor: pointer;
+  background: var(--fg-dim);
+  -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2.5' stroke-linecap='round'%3E%3Cpath d='M18 6 6 18M6 6l12 12'/%3E%3C/svg%3E") center / 10px no-repeat;
+}
+input[type="search"]::-webkit-search-cancel-button:hover { background: var(--fg); }
 
 
 /* Only the root paints the base: an animated theme's backdrop sits between
@@ -307,6 +347,11 @@ body.layout-dock #mode-switch { grid-template-columns: auto; }
   #sidebar-header > .badge,
   #mode-switch > .mode-gui { display: none; }
   #mode-switch { grid-template-columns: auto; }
+/* Narrower still, the four page buttons keep the row: the TUI launcher goes
+   (the palette's "Launch the TUI" keeps it). */
+@container sidebar (max-width: 220px) {
+  #sidebar-header > .mode-switch { display: none; }
+}
 }
 
 /* The header's tools, one group. */
@@ -430,15 +475,19 @@ body.ws-dragging, body.ws-dragging * { cursor: grabbing !important; user-select:
 #search-wrap { padding: 0 10px 8px; border-bottom: 1px solid var(--border); }
 #search {
   width: 100%;
+  height: 30px;
+  box-sizing: border-box;
   background: var(--bg);
   border: 1px solid var(--border);
-  border-radius: 5px;
+  border-radius: 6px;
   color: var(--fg);
-  padding: 5px 8px;
-  font-size: 12px;
+  padding: 0 9px;
+  font-size: 12.5px;
   outline: none;
+  transition: border-color 0.12s, box-shadow 0.12s;
 }
-#search:focus { border-color: var(--accent); }
+#search:hover:not(:focus) { border-color: color-mix(in srgb, var(--fg-dim) 55%, var(--border)); }
+#search:focus { border-color: var(--accent); box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 20%, transparent); }
 
 /* `flex: 1` means basis 0, so this is the only item that absorbs free space —
    and the only one that gives it back. Without a floor, opening KEEPERS +
@@ -1034,8 +1083,8 @@ body.layout-dock .section-label:has(.icon-btn) { flex-wrap: wrap; column-gap: 2p
 /* ── Main area ───────────────────────────────────── */
 #main { position: relative; flex: 1; display: flex; flex-direction: column; min-width: 0; }
 /* The Inbox is a page of its own over the workspace, not a tab in it. */
-#inbox-page, #insights-page, #machines-page { position: absolute; inset: 0; z-index: 40; display: flex; flex-direction: column; min-height: 0; background: var(--bg); }
-#inbox-page.hidden, #insights-page.hidden, #machines-page.hidden { display: none; }
+#inbox-page, #insights-page, #machines-page, #skills-page { position: absolute; inset: 0; z-index: 40; display: flex; flex-direction: column; min-height: 0; background: var(--bg); }
+#inbox-page.hidden, #insights-page.hidden, #machines-page.hidden, #skills-page.hidden { display: none; }
 /* The page's body does not scroll: the stream or the list under its head
    does, so the stream's talk box stays at the bottom edge. */
 #inbox-page-body { display: flex; flex-direction: column; overflow: hidden; padding-bottom: 0; }
@@ -1044,7 +1093,7 @@ body.layout-dock .section-label:has(.icon-btn) { flex-wrap: wrap; column-gap: 2p
 .inbox-page-bar { flex: none; display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 8px 12px 0 16px; }
 .inbox-page-bar.end { justify-content: flex-end; }
 .inbox-page-title { font-size: 13px; font-weight: 700; color: var(--fg); }
-#inbox-btn.open, #insights-btn.open, #machines-btn.open { color: var(--accent); }
+#inbox-btn.open, #insights-btn.open, #machines-btn.open, #skills-btn.open { color: var(--accent); }
 
 #topbar {
   display: flex;
@@ -2719,11 +2768,13 @@ button.conv-pal-row.active { background: var(--bg-active); }
   .conv-stats { flex: 1 1 100%; }
   .conv-search { flex: 1 1 100%; }
   .conv-hits + .act-btn { margin-left: auto; }
-  /* Two rows: who and how it talks (attach, agent, model, effort, mode),
-     then how it stands, beside stop and send. */
-  .conv-toolbar { flex-wrap: wrap; row-gap: 6px; }
-  .conv-toolbar > .spacer { flex: 1 0 100%; height: 0; }
-  .conv-toolbar > .conv-state-text { flex: 1 1 auto; }
+  /* One row, made smaller rather than wrapped: the state text gives way
+     first, then the chips (each ends in "…"); stop and send never move. */
+  .conv-toolbar > .spacer { flex: 1 1 0; min-width: 0; }
+  .conv-toolbar > .conv-state-text { flex: 0 1000 auto; }
+  .conv-chip { padding: 3px 8px; gap: 4px; }
+  .conv-toolbar > .conv-chip:not(.agent) { flex-shrink: 1; min-width: 44px; }
+  button.conv-stop, button.conv-send { width: 30px; height: 30px; }
   .conv-chip.queued, .conv-chip-name { display: none; }
 }
 /* Stop and send are a finger's size on a touch screen. Attach keeps its
@@ -4264,13 +4315,9 @@ body.panels-single #files-header .panel-switch button { flex: 1; }
   min-width: 0;
   background: var(--bg);
   border: 1px solid var(--border);
-  border-radius: 4px;
   color: var(--fg);
-  font-size: 12px;
-  padding: 5px 8px;
-  outline: none;
+  padding: 0 9px;
 }
-#files-filter:focus { border-color: var(--accent); }
 #files-list {
   flex: 1;
   min-height: 0;
@@ -4563,7 +4610,6 @@ body > [id^="dwf-mmd-"], body > [id^="iwf-mmd-"], body > [id^="wf-mmd-"] { posit
 }
 #settings-filter:hover { border-color: color-mix(in srgb, var(--fg-dim) 55%, var(--border)); }
 #settings-filter:focus { border-color: var(--accent); box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 20%, transparent); }
-#settings-filter::-webkit-search-cancel-button { filter: invert(0.6); }
 /* Says what search reaches, only while it is focused and empty. */
 .settings-search-hint { display: none; font-size: 11px; line-height: 1.4; color: var(--fg-dim); padding: 0 4px; }
 .settings-search-hint code { font-family: var(--mono, "SF Mono", Menlo, monospace); font-size: 10.5px; color: var(--fg); }
@@ -6403,6 +6449,33 @@ button.wf-chip:hover, a.wf-chip:hover {
 .skills-head h2 { display: flex; align-items: center; gap: 8px; font-size: 18px; margin: 0 0 6px; }
 .skills-head-desc { font-size: 13px; line-height: 1.5; color: var(--fg-dim); margin: 0 0 10px; }
 .skills-head .wf-doc-tools { justify-content: flex-start; gap: 10px; margin: 0; flex-wrap: wrap; }
+/* The Skills page (app/skills.js): header, search and filters, then the list
+   and the viewer filling what is left. */
+#skills-page-body.skills-page { padding: 0; overflow: hidden; display: flex; flex-direction: column; }
+.skills-page-head { display: flex; align-items: flex-start; gap: 16px; padding: 16px 20px 4px; }
+.skills-page-title { flex: 1; min-width: 0; }
+.skills-page-title h2 { margin: 0 0 4px; font-size: 16px; }
+.skills-page-title .hint { margin: 0; max-width: 80ch; }
+.skills-page-acts { display: flex; align-items: center; gap: 8px; flex: none; }
+.skills-page-acts .act-btn { display: inline-flex; align-items: center; gap: 6px; }
+.skills-bar { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; padding: 10px 20px 12px; border-bottom: 1px solid var(--border); }
+.skills-search { flex: 0 1 320px; min-width: 180px; }
+.keeper-dialog.skills-new textarea { width: 100%; box-sizing: border-box; min-height: 0; height: auto; resize: vertical; line-height: 1.5; }
+.keeper-dialog.skills-new textarea.skills-new-steps { font-family: var(--mono, ui-monospace, monospace); }
+.skills-filters button { gap: 6px; }
+.skills-count { font-size: 10.5px; color: var(--fg-dim); font-variant-numeric: tabular-nums; }
+.skills-filters button.on .skills-count { color: inherit; opacity: 0.8; }
+.skills-page .skills-wrap { flex: 1; min-height: 0; }
+.skills-page .skills-list { width: 320px; min-width: 320px; overflow-y: auto; border-right: 1px solid var(--border); }
+.skills-none { padding: 12px 10px; }
+.skills-tools { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin: 4px 0 0; }
+.skills-tools .act-btn { display: inline-flex; align-items: center; gap: 6px; }
+.skills-tools .act-btn.on { border-color: var(--accent); color: var(--accent); }
+.skills-note { font-size: 12px; color: var(--fg-dim); margin: 10px 0 0; }
+.skills-note.st-edited, .skills-note.st-outdated { color: var(--st-waiting); }
+.skills-diff { margin: 0 0 16px; border: 1px solid var(--border); border-radius: var(--r-md); overflow: auto; max-height: 50vh; }
+.skills-chip.st-off { opacity: 0.6; border-style: dashed; }
+.skills-chip.st-plugin { color: var(--fg-dim); }
 
 /* ── Review composer: the PRs a round reads, as tiles ── */
 .wf-scope-grid {
@@ -7055,7 +7128,7 @@ a.wf-wave-ticket.wf-chip:hover { --chip: var(--accent); }
 .mx-head { padding: 16px 20px 6px; }
 .mx-head h2 { margin: 0 0 4px; font-size: 16px; }
 .mx-pair { display: flex; gap: 8px; margin-top: 10px; }
-.mx-pair input { flex: 1; min-width: 0; }
+.mx-pair input { flex: 1; min-width: 0; height: 30px; }
 .mx-pair input.mx-pair-code { flex: 0 0 90px; }
 .mx-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(440px, 1fr)); align-items: start; gap: 8px; padding: 8px 20px 20px; }
 .mx-card { border: 1px solid var(--border); border-radius: 10px; padding: 10px 12px; background: var(--bg); }

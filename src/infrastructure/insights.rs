@@ -611,40 +611,9 @@ pub fn install_skill(
     name: &str,
     body: &str,
 ) -> Result<PathBuf, String> {
-    if !ins::valid_skill_name(name) {
-        return Err(format!("not a skill name: {name}"));
-    }
-    if crate::infrastructure::skills::SKILLS
-        .iter()
-        .any(|s| s.name == name)
-    {
-        return Err(format!("{name} is one of clash's own skills"));
-    }
-    let body = body.trim();
-    if body.is_empty() || body.len() > ins::MAX_SKILL_BODY {
-        return Err("the skill is empty or too long".to_string());
-    }
-    let managed =
-        skills_folder(cfg, agent).ok_or_else(|| format!("{} is not installed", agent.as_str()))?;
-    if crate::infrastructure::skill_catalog::skill_files(agent, &managed)
-        .iter()
-        .any(|(n, _)| n == name)
-    {
-        return Err(format!("a skill named {name} already exists"));
-    }
-    let runtime = crate::infrastructure::harness::of(agent);
-    let folder = runtime
-        .user_skills_folder(&runtime.settings(cfg).home)
-        .unwrap_or(managed);
-    std::fs::create_dir_all(&folder).map_err(|e| e.to_string())?;
-    let dir = folder.join(name);
-    std::fs::create_dir(&dir).map_err(|e| match e.kind() {
-        std::io::ErrorKind::AlreadyExists => format!("{} already exists", dir.display()),
-        _ => e.to_string(),
-    })?;
-    let path = dir.join("SKILL.md");
-    write_atomic(&path, format!("{body}\n").as_bytes()).map_err(|e| e.to_string())?;
-    Ok(path)
+    let homes = crate::infrastructure::harness::homes(cfg);
+    let off = crate::infrastructure::skill_admin::off_root();
+    crate::infrastructure::skill_admin::create(&homes, &off, agent, name, body)
 }
 
 /// Where an instruction goes: `~/.claude/CLAUDE.md` (`user`) or

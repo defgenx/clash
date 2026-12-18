@@ -191,6 +191,7 @@ function sandboxFor({ usage = USAGE, live = USAGE_LIVE, status = STATUS, list = 
     resSparkHtml: (values) => `<svg data-n="${values.length}"/>`,
     closeInbox: () => {},
     closeMachines: () => {},
+    closePages: () => {},
     document: {
       createElement: (tag) => stubEl(tag),
       createTextNode: (text) => ({ textContent: String(text) }),

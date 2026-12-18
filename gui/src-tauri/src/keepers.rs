@@ -391,7 +391,7 @@ pub(crate) async fn keeper_skills(
         let state = app.state::<GuiState>();
         let kind = clash::domain::entities::AgentKind::parse(&agent);
         let home = state.agents().settings(kind).home.clone();
-        crate::workflows::skill_folders(&state)
+        crate::skills::skill_folders(&state)
             .into_iter()
             .find(|(k, _)| *k == kind)
             .map(|(_, folder)| {

@@ -146,8 +146,7 @@ function markInsightsSeen() {
 /// Open the Insights page: a page over the workspace, like the Inbox
 /// (docs/gui.md → Insights).
 function openInsights() {
-  closeInbox();
-  closeMachines();
+  closePages("insights");
   const el = $("insights-page-body");
   $("insights-page").classList.remove("hidden");
   $("insights-btn").classList.add("open");

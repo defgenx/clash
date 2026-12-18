@@ -587,5 +587,29 @@
   })();
 
 
-  root.HarnessFixtures = { NOW, sessions, workflows, keepers, docs, harness, screens, answers, conversations, subagentCards, agents, usage, usageLive, files };
+  // The Skills page: clash's own (one hand-edited), yours (one turned off) and two plugins'.
+  const skillCopy = (agent, state, name) => ({ agent, state, path: state === "missing" ? "" : `/Users/dev/.${agent === "claude" ? "claude" : "omp"}/skills/${name}/SKILL.md` });
+  const clashSkill = (name, description, omp = "current") => ({
+    key: name, name, description, source: "clash", plugin: "", managed: true,
+    copies: [skillCopy("claude", "current", name), skillCopy("omp", omp, name)],
+  });
+  const yourSkill = (name, description, copies) => ({ key: name, name, description, source: "yours", plugin: "", managed: false, copies });
+  const pluginSkill = (plugin, name, description) => ({ key: `${plugin}:${name}`, name, description, source: "plugin", plugin, managed: false, copies: [skillCopy("claude", "plugin", name)] });
+  const skills = [
+    clashSkill("clash-workflow", "Execute one phase of a clash Workflow item (plan | revise | implement | pr)."),
+    clashSkill("clash-plan-review", "Review a plan against the real codebase before it is implemented.", "edited"),
+    clashSkill("clash-pr-review", "clash's code reviewer — reviews a change the way a careful colleague does."),
+    clashSkill("clash-explain", "Explain a clash Workflow item in depth, as a tree you can zoom into."),
+    clashSkill("clash-keepers", "Hand a standing job to one of clash's keepers."),
+    yourSkill("deploy-check", "Checks a deploy before it goes out. Use when the user asks to deploy or release.", [skillCopy("claude", "present", "deploy-check"), skillCopy("omp", "present", "deploy-check")]),
+    yourSkill("release-notes", "Write the release notes from the merged PRs since the last tag.", [skillCopy("claude", "present", "release-notes")]),
+    yourSkill("db-console", "Open a read-only database console on staging and answer questions from it.", [skillCopy("claude", "off", "db-console")]),
+    pluginSkill("playground", "playground", "Build an interactive one-page playground for a concept."),
+    pluginSkill("dataviz", "dataviz", "Make charts that read as one system, light and dark."),
+    pluginSkill("dataviz", "palette-check", "Check a chart palette for contrast and colour blindness."),
+  ];
+  const skillText = {
+    "deploy-check": "---\nname: deploy-check\ndescription: \"Checks a deploy before it goes out. Use when the user asks to deploy or release.\"\n---\n\n# deploy-check\n\n1. Read the release notes and the migrations it carries.\n2. Check that CI is green on the commit being deployed (`gh run list`).\n3. Say what could break, and what to watch once it is out.\n",
+  };
+  root.HarnessFixtures = { NOW, sessions, workflows, keepers, docs, harness, screens, answers, conversations, subagentCards, agents, usage, usageLive, files, skills, skillText };
 })(typeof window !== "undefined" ? window : globalThis);

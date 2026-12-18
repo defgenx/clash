@@ -23,7 +23,7 @@ const MARK_CLOSE: &str = "-->";
 const END: &str = "<!-- clash:end -->";
 
 /// One rendered line, with whether its text depends on the harness — the
-/// Skills tab marks those lines so a reader sees what the switch changes.
+/// Skills page marks those lines so a reader sees what the switch changes.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RenderedLine {
     pub text: String,

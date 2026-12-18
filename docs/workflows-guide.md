@@ -1040,13 +1040,12 @@ configured webhook. Your own clicks never post.
   skill you edited by hand; `general.skills_update` (*Settings → Workflows →
   Skills you edited*) pins the answer. Each agent CLI gets its own copy, written
   for its tools (Claude Code's `AskUserQuestion`, OMP's `ask`, Hermes's
-  `clarify`, and so on). *View skills* in Settings → Tools lists every
-  installed skill once — clash's own first, under *Managed by clash* — with a
-  chip per agent CLI (**CC** / **OMP** / **HM**: ✓ current, ✎ edited by hand,
-  ⚠ outdated, — not installed). Opening one shows its name and description
-  (from the frontmatter), then the body; the **CC / OMP / HM** switch shows
-  another agent CLI's copy, with the passages written only for it listed on
-  top. [Details](workflows.md#skills-per-agent-cli).
+  `clarify`, and so on). The **Skills** page (the book at the top of the
+  sidebar) lists them with a chip per agent CLI (✓ current, ✎ edited by hand,
+  ⚠ outdated, — not installed), shows each agent CLI's copy, compares an
+  edited one with clash's and restores it — beside your own and your plugins'
+  skills ([gui.md → Skills](gui.md#skills); the templates:
+  [workflows.md](workflows.md#skills-per-agent-cli)).
 
 ## Storage
 

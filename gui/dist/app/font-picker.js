@@ -358,7 +358,7 @@ document.addEventListener(
   true
 );
 
-// Esc puts a page over the workspace (Inbox, Insights, Machines) away. In the
+// Esc puts a page over the workspace (Inbox, Insights, Machines, Skills) away. In the
 // capture phase: a terminal behind the page keeps the keyboard and would
 // swallow it. A dialog, Settings, an open menu or a page field with text
 // takes it first.
@@ -366,16 +366,14 @@ document.addEventListener(
   "keydown",
   (e) => {
     if (e.key !== "Escape" || e.defaultPrevented) return;
-    const page = inboxPageEl() ? $("inbox-page") : insightsPage ? $("insights-page") : machinesPage ? $("machines-page") : null;
+    const page = inboxPageEl() ? $("inbox-page") : insightsPage ? $("insights-page") : machinesPage ? $("machines-page") : skillsPage ? $("skills-page") : null;
     if (!page || settingsOpen() || document.querySelector(".dialog-backdrop, .usage-menu")) return;
     const at = document.activeElement;
     const field = !!at && (["INPUT", "TEXTAREA", "SELECT"].includes(at.tagName) || at.isContentEditable === true);
     if (field && page.contains(at) && at.value) return;
     e.preventDefault();
     e.stopPropagation();
-    closeInbox();
-    closeInsights();
-    closeMachines();
+    closePages();
   },
   true
 );

@@ -14,8 +14,7 @@ function inboxPageEl() {
 
 /// Open the Inbox page (docs/gui.md → Attention inbox).
 async function openInbox() {
-  closeInsights();
-  closeMachines();
+  closePages("inbox");
   const el = $("inbox-page-body");
   $("inbox-page").classList.remove("hidden");
   $("inbox-btn").classList.add("open");

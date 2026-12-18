@@ -2499,17 +2499,8 @@ pub fn valid_key(k: &str) -> bool {
             .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
 }
 
-/// A skill folder name a suggestion may install: `[a-z0-9-]{1,64}`, not
-/// starting with `-`.
-pub fn valid_skill_name(n: &str) -> bool {
-    (1..=64).contains(&n.len())
-        && !n.starts_with('-')
-        && n.chars()
-            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
-}
+pub use crate::application::skill_admin::{valid_skill_name, MAX_SKILL_BODY};
 
-/// Longest `SKILL.md` a suggestion may carry.
-pub const MAX_SKILL_BODY: usize = 32 * 1024;
 /// Longest instruction a suggestion may add to a CLAUDE.md.
 pub const MAX_INSTRUCTION: usize = 2000;
 

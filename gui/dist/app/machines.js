@@ -14,8 +14,7 @@ let machinesPage = null;
 /// Open the Machines page: a page over the workspace, like the Inbox
 /// (docs/gui.md → Machines).
 function openMachines() {
-  closeInbox();
-  closeInsights();
+  closePages("machines");
   if (machinesPage) return;
   machinesPage = $("machines-page-body");
   $("machines-page").classList.remove("hidden");

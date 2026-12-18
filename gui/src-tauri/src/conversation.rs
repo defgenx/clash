@@ -338,7 +338,7 @@ pub(crate) async fn commands(
             .cwd
             .filter(|c| !c.is_empty())
             .unwrap_or(session.project_path);
-        let skills = crate::workflows::skill_folders(&state)
+        let skills = crate::skills::skill_folders(&state)
             .into_iter()
             .find(|(k, _)| *k == kind)
             .map(|(_, folder)| folder);

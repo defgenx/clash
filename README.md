@@ -80,6 +80,11 @@ the terminal-native fallback, backed by the same core.
   figures: sessions, time, tokens and cost by agent CLI, provider, model,
   project and kind of work, day by day, hour by hour or live, filtered on any
   of them (`clash insights usage`), on your phone too.
+- **Skills** — every skill your agent CLIs can run on one page: clash's own,
+  yours and your plugins'. Read each agent CLI's copy, edit it, copy it to
+  another agent CLI, turn it off and on again (nothing is deleted), compare an
+  edited clash skill with clash's and restore it, or write a new one.
+  [docs/gui.md](docs/gui.md#skills)
   [docs/insights.md](docs/insights.md)
 - **Teams** (opt-in) — a lead and one session per role, each on Claude Code,
   OMP or Hermes, mixed freely: clash keeps the task board and the messages,

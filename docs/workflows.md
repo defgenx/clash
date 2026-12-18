@@ -3049,8 +3049,6 @@ another harness's tools. Adding a token is one `TOKENS` row; adding a harness
 is an `AgentKind` variant, a column in `TOKENS` and its folder in the
 installers' callers.
 
-The ☰ Skills tab (Settings → Tools → *View skills*; `list_skills` / `get_skill`; model `gui/dist/skills-view.js`)
-lists one row per skill name with a chip per installed harness — ✓ current,
-✎ hand-edited, ⚠ outdated, — not installed — and its viewer switches between
-the harnesses' copies, lists the passages written for the selected harness
-only, and underlines that harness's tool names in the text.
+Each harness's copy, its state and the passages written for it alone are
+shown on the GUI's Skills page, which also restores a hand-edited copy to
+clash's text ([gui.md → Skills](gui.md#skills)).

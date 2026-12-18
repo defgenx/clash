@@ -67,7 +67,9 @@ when it comes back.
 
 When the sidebar header is too narrow for the clash logo with its name, it shows
 the mark alone, and the name comes back once there is room (the phone page's
-header does the same).
+header does the same). Narrower still, the GUI · TUI switch drops its GUI half,
+then (under 220 px) goes, so the four page buttons — Inbox, Insights, Skills,
+Machines — keep the row; *Launch the TUI* in the command palette stays.
 
 | Layout | Arrangement |
 |---|---|
@@ -1755,6 +1757,44 @@ stash; anything that answers takes a second click), and a workflow row opens
 its decisions to answer. Your phone gets the same from the remote page. Setup
 and the security model: [remote.md](remote.md#answering-a-paired-clash-from-the-desktop).
 
+## Skills
+
+**Skills** (the book beside the bulb, also on the rail, and Settings → Tools →
+*Open Skills*) is a page over the workspace, like Insights: its icon, its **✕**
+and `Esc` put it away, and it gives way to the other pages and to any tab it
+opens. It lists every skill your agent CLIs can run, one row per skill with a
+chip per agent CLI: **clash's own** (✓ current, ✎ edited by hand, ⚠ outdated,
+— not installed yet), **yours** (in an agent CLI's skills folder), those
+**turned off** (⏸) and one group per enabled **Claude Code plugin**. A search
+box and filters (All, clash's, Yours, Plugins, Off, Edited, each with its
+count) narrow it; the viewer shows the selected copy — a switch between agent
+CLIs when several have it, the passages clash wrote for that agent CLI only,
+its tool names underlined — and what can be done to it:
+
+- **Edit** opens the `SKILL.md` in an editor, **Show in folder** reveals it.
+- **Copy to *agent CLI*** copies the skill's whole folder into another agent
+  CLI's skills folder (yours and plugins' skills; never over a skill of that
+  name). Its tool names may differ there.
+- **Turn off** moves the folder to `~/.clash/skills-off/<agent>/`, where no
+  agent reads it; **Turn on** moves it back where it was. Nothing on the page
+  deletes a skill.
+- On a clash skill edited by hand or outdated, **Compare with clash's** shows a
+  diff from clash's text to this copy and **Restore clash's version** writes
+  clash's text back (after asking). clash's own are never copied or turned off
+  — clash reinstalls them for every agent CLI at each start, and what an
+  upgrade does to your edits is Settings → *Skills you edited*.
+- A plugin's skills are read-only: they come and go with the plugin.
+
+**New skill…** asks for a name (its folder: lowercase letters, digits,
+dashes), when to use it (the description an agent reads to pick it), what to
+do (optional) and the agent CLI; it writes the `SKILL.md` and opens it in the
+editor. An Insights skill suggestion installs through the same path.
+
+The rules (what each kind of skill allows, a new skill's text) are
+`application::skill_admin`, the disk side `infrastructure::skill_admin`, the
+commands `gui/src-tauri/src/skills.rs`, the model `gui/dist/skills-view.js`
+(its `skillActions` keeps `allowed`'s table) and the page `gui/dist/app/skills.js`.
+
 ## Queued follow-ups
 
 **Queue follow-up…** (a running session's `⋯` menu, the inbox, or `f` in the
@@ -1809,7 +1849,7 @@ Each rule below is pinned by a test, and each is there for a reason:
 Three buttons: **⊞** opens the board, **☑** turns on selection (tick several
 items to delete them), **+** a new item. The list refreshes itself on every
 change on disk. What belongs to no item
-is in Settings → **Tools**: *View skills* and *Clean up worktrees…*. The board and the PR dashboard are two views of the same items, so
+is in Settings → **Tools**: *Open Skills* (the [Skills](#skills) page) and *Clean up worktrees…*. The board and the PR dashboard are two views of the same items, so
 each carries a **Board | Pull requests** switch at the top that opens the
 other (`wfBoardSwitch`); *Explain a PR…* is on the PR dashboard. In the Rail layouts the
 Workflows icon's right-click offers new item, board, pull requests and select. Everything else is in [workflows-guide.md](workflows-guide.md).
@@ -2565,7 +2605,7 @@ a shifted key (AZERTY), `⌘/` is `⌘⇧:`.
 | `⌘K` | in a terminal that has the keyboard: clear it |
 | `⌘R` | reload the focused session (in a browser pane: reload the page) |
 | `⌘L` · `⌘+`/`⌘-`/`⌘0` | browser: address bar · zoom |
-| `Esc` | close the Inbox, Insights or Machines page (even with a terminal focused under it; a dialog, an open menu or a page field with text takes it first) / close the new-session dialog / clear the search |
+| `Esc` | close the Inbox, Insights, Machines or Skills page (even with a terminal focused under it; a dialog, an open menu or a page field with text takes it first) / close the new-session dialog / clear the search |
 
 Text fields support `⌘A` / `⌘C` / `⌘X` / `⌘V`, forward delete (fn+⌫; ⌥ =
 word, ⌘ = to end of line) and Home / End (Début / Fin: the start or end of the

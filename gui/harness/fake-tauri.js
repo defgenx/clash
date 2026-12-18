@@ -75,6 +75,19 @@
     get_update_check: () => false,
     get_skills_update_mode: () => "ask",
     get_skills_plan: () => ({ needsDecision: false, version: "0.0.0", locallyEdited: [], retiredEdited: [] }),
+    list_skills: () => F.skills,
+    get_skill: ({ name, agent }) => {
+      const s = F.skills.find((x) => x.key === name) || F.skills[0];
+      const text = F.skillText[name] || `---\nname: ${s.name}\ndescription: "${s.description}"\n---\n\n# ${s.name}\n\n${s.description}\n\n## When it applies\n\nWhen the user asks for it, or a kickoff prompt names it.\n\n## Steps\n\n1. Read what the task needs.\n2. Do it, and say what changed.\n`;
+      const edited = s.copies.find((c) => c.agent === agent && c.state === "edited");
+      return {
+        text,
+        path: (s.copies.find((c) => c.agent === agent) || s.copies[0]).path,
+        passages: [],
+        tokens: [],
+        changes: edited ? `--- clash's version\n+++ this copy\n@@ -8,3 +8,4 @@\n ## Steps\n \n 1. Read what the task needs.\n+0. Always check the CHANGELOG first.\n` : "",
+      };
+    },
     get_agent_settings: () => ({
       agents: F.agents,
       defaultAgent: "claude",

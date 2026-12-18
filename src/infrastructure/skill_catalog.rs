@@ -87,6 +87,26 @@ pub fn skill_files(kind: AgentKind, folder: &Path) -> Vec<(String, PathBuf)> {
     out
 }
 
+/// Every `(plugin, name, SKILL.md)` of the enabled plugins, read from
+/// `kind`'s `home`; none where its console has no plugins.
+pub fn plugin_skill_files(kind: AgentKind, home: &Path) -> Vec<(String, String, PathBuf)> {
+    if !crate::application::agent_console::console(kind).plugins() {
+        return Vec::new();
+    }
+    let file = |n: &str| std::fs::read_to_string(home.join(n)).unwrap_or_default();
+    let roots = enabled_plugin_roots(
+        &file("plugins/installed_plugins.json"),
+        &file("settings.json"),
+    );
+    let mut out = Vec::new();
+    for (plugin, root) in roots {
+        for (name, path) in skill_files(kind, &root.join("skills")) {
+            out.push((plugin.clone(), name, path));
+        }
+    }
+    out
+}
+
 /// The skills `kind` can run: its folder's (clash's own marked), then, where
 /// its console has plugins, its enabled plugins' as `plugin:name` (read from
 /// its `home`); sorted, one per name.
@@ -108,21 +128,12 @@ pub fn agent_skills(kind: AgentKind, folder: &Path, home: &Path) -> Vec<SkillEnt
             name,
         })
         .collect();
-    if crate::application::agent_console::console(kind).plugins() {
-        let file = |n: &str| std::fs::read_to_string(home.join(n)).unwrap_or_default();
-        let roots = enabled_plugin_roots(
-            &file("plugins/installed_plugins.json"),
-            &file("settings.json"),
-        );
-        for (plugin, root) in roots {
-            for (name, path) in skill_files(kind, &root.join("skills")) {
-                out.push(SkillEntry {
-                    name: format!("{plugin}:{name}"),
-                    description: read(&path),
-                    source: "plugin",
-                });
-            }
-        }
+    for (plugin, name, path) in plugin_skill_files(kind, home) {
+        out.push(SkillEntry {
+            name: format!("{plugin}:{name}"),
+            description: read(&path),
+            source: "plugin",
+        });
     }
     out.sort_by(|a, b| a.name.cmp(&b.name));
     out.dedup_by(|a, b| a.name == b.name);

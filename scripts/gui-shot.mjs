@@ -44,6 +44,17 @@ const SCENES = {
     openInsights();
     setInsightsTab("usage");
   },
+  // The Skills page on one of yours, and on clash's edited one with its changes.
+  skills: () => openSkills("deploy-check"),
+  "skills-edited": async () => {
+    skillsUi.agent = "omp";
+    skillsUi.compare = true;
+    await openSkills("clash-plan-review");
+  },
+  "skills-new": async () => {
+    await openSkills();
+    newSkillFlow();
+  },
   // The top bar's right-click menu: what it shows, and the usage pill's figure.
   "topbar-menu": async () => {
     await new Promise((r) => setTimeout(r, 300));

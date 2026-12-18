@@ -41,7 +41,6 @@
   const RESTORED_VIEWS = [
     "view:wfboard",
     "view:wfprs",
-    "view:skills",
     "view:keepers",
     "view:teams",
   ];

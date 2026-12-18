@@ -456,6 +456,7 @@ function syncSidebarRail() {
       : "Insights",
     () => openInsights()
   );
+  button("rail-view", svgIcon("book", 18), "Skills — what your agent CLIs can run", () => toggleSkills());
   if (updateAvailable && !updateInstalled) {
     button("rail-view rail-update", svgIcon("download", 18), `clash v${updateAvailable} is available — install`, () =>
       startUpdateFlow()

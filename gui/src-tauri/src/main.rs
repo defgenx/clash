@@ -41,6 +41,7 @@ mod push;
 mod remote;
 mod remote_helper;
 mod resources;
+mod skills;
 mod teams;
 mod tunnel;
 mod workflows;
@@ -4604,12 +4605,16 @@ fn main() {
             workflows::get_workflow_pr_stacking,
             workflows::set_workflow_pr_stacking,
             workflows::set_workflow_item_settings,
-            workflows::get_skills_plan,
-            workflows::apply_skills_decision,
-            workflows::get_skills_update_mode,
-            workflows::set_skills_update_mode,
-            workflows::list_skills,
-            workflows::get_skill
+            skills::get_skills_plan,
+            skills::apply_skills_decision,
+            skills::get_skills_update_mode,
+            skills::set_skills_update_mode,
+            skills::list_skills,
+            skills::get_skill,
+            skills::skill_create,
+            skills::skill_copy,
+            skills::skill_set_on,
+            skills::skill_restore
         ])
         .build(tauri::generate_context!())
         .expect("error while building clash GUI")

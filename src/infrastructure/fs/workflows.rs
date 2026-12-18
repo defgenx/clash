@@ -807,20 +807,7 @@ pub fn freeze_wave_doc(
     }
     let sub = dir.join(stem);
     if sub.is_dir() {
-        copy_dir(&sub, &dest.join(stem))?;
-    }
-    Ok(())
-}
-
-fn copy_dir(from: &Path, to: &Path) -> Result<()> {
-    std::fs::create_dir_all(to)?;
-    for e in std::fs::read_dir(from)?.flatten() {
-        let p = e.path();
-        if p.is_dir() {
-            copy_dir(&p, &to.join(e.file_name()))?;
-        } else {
-            std::fs::copy(&p, to.join(e.file_name()))?;
-        }
+        crate::infrastructure::fs::copy_dir(&sub, &dest.join(stem))?;
     }
     Ok(())
 }

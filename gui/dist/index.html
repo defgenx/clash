@@ -56,6 +56,7 @@
         <div class="header-tools">
           <button id="inbox-btn" class="icon-btn" title="Inbox (⌘I) — every session and workflow item waiting on you"></button>
           <button id="insights-btn" class="icon-btn" title="Insights — what you keep doing, and what could do it for you"></button>
+          <button id="skills-btn" class="icon-btn" title="Skills — what your agent CLIs can run: read, edit, copy, turn off, make new"></button>
           <button id="machines-btn" class="icon-btn" title="Machines — this clash and the clash instances paired with it"></button>
         </div>
       </div>
@@ -172,6 +173,12 @@
           <button id="machines-close" class="icon-btn" type="button" title="Close Machines (Esc)" aria-label="Close Machines">✕</button>
         </div>
         <div id="machines-page-body" class="view-wrap wf-board-wrap"></div>
+      </div>
+      <div id="skills-page" class="hidden" role="region" aria-label="Skills">
+        <div class="inbox-page-bar end">
+          <button id="skills-close" class="icon-btn" type="button" title="Close Skills (Esc)" aria-label="Close Skills">✕</button>
+        </div>
+        <div id="skills-page-body" class="view-wrap"></div>
       </div>
       <div id="content">
         <div id="terminal-host">
@@ -517,8 +524,8 @@
             <div class="settings-set">
               <div class="settings-group">Skills</div>
               <div class="settings-card">
-                <div class="setting-row inline"><span class="setting-label">Installed skills</span><span class="setting-hint">The skills clash installs for each agent CLI: which are current, edited or outdated, and what each says.</span>
-                  <span class="setting-actions"><button id="set-skills-open" class="act-btn" type="button">View skills</button></span>
+                <div class="setting-row inline"><span class="setting-label">Skills</span><span class="setting-hint">Every skill your agent CLIs can run — clash's, yours and your plugins': read, edit, copy to another agent CLI, turn off or make a new one. Also the book button at the top of the sidebar.</span>
+                  <span class="setting-actions"><button id="set-skills-open" class="act-btn" type="button">Open Skills</button></span>
                 </div>
               </div>
             </div>
@@ -1312,6 +1319,7 @@
   <script src="app/teams.js"></script>
   <script src="app/insights.js"></script>
   <script src="app/machines.js"></script>
+  <script src="app/skills.js"></script>
   <script src="app/wf-item.js"></script>
   <script src="app/wf-check-runs.js"></script>
   <script src="app/wf-share.js"></script>

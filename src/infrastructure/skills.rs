@@ -459,6 +459,29 @@ pub fn apply_decision_folders(folders: &[(AgentKind, PathBuf)], mode: ApplyMode)
     out
 }
 
+/// Write clash's text of one of its skills over the copy in `skills_dir`,
+/// hand edits included, and record it as what clash wrote. The rest of the
+/// folder, and any pending decision about it, is left as it is.
+pub fn restore_one(skills_dir: &Path, kind: AgentKind, name: &str) -> Result<PathBuf, String> {
+    let skill = SKILLS
+        .iter()
+        .find(|s| s.name == name)
+        .ok_or_else(|| format!("{name} is not one of clash's skills"))?;
+    let text = skill.render(kind);
+    if !write_skill(skills_dir, skill, &text) {
+        return Err(format!(
+            "could not write {name} in {}",
+            skills_dir.display()
+        ));
+    }
+    let mut manifest = read_manifest(skills_dir).unwrap_or_default();
+    manifest
+        .skills
+        .insert(name.to_string(), content_hash(&text));
+    write_manifest(skills_dir, &manifest);
+    Ok(skills_dir.join(name).join("SKILL.md"))
+}
+
 /// `stamp` records the embedded set as decided on; only `sync_unattended`
 /// withholds it, to leave a pending decision visible.
 fn apply(skills_dir: &Path, kind: AgentKind, mode: ApplyMode, stamp: bool) -> SkillsReport {

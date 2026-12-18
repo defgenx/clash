@@ -15,6 +15,7 @@
     { id: "teams", title: "Open Teams" },
     { id: "skills", title: "Open Skills" },
     { id: "machines", title: "Open Machines" },
+    { id: "tui", title: "Launch the TUI" },
     { id: "settings", title: "Open Settings", keys: "⌘," },
     { id: "resources", title: "Memory, CPU and disk space" },
     { id: "files", title: "Show or hide the Files panel", keys: "⌘E" },

@@ -979,9 +979,7 @@ function assignToFocusedPane(sid) {
     return;
   }
   // A tab brought forward is what a page over the workspace led to: it gives way.
-  closeInbox();
-  closeInsights();
-  closeMachines();
+  closePages();
   const w = ws();
   // If already visible in a pane of this workspace, just focus that pane
   const existing = w.panes.indexOf(sid);

@@ -56,6 +56,8 @@ clash maintains its own state in `~/.clash/`, and nothing of its own under
 │                                       #   calls.json, state.json (see keepers.md → Files)
 ├── teams/<id>/                        # Team presets: team.json, installed.json (what clash
 │                                       #   wrote where), settings.json (a gated lead's --settings)
+├── skills-off/<agent>/<name>/         # Skills turned off on the Skills page, beside a
+│                                       #   <name>.from naming the folder they came from
 ├── remote-devices.json                # Paired devices and their tokens (0600; see remote.md)
 ├── remote-peers.json                  # Paired clash instances and their tokens (0600)
 └── share/                             # Payloads handed to share sessions

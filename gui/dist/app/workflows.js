@@ -1080,10 +1080,6 @@ function restoreViewTab(key, saved) {
     openWorkflowPrDashboardTab();
     return;
   }
-  if (key === "view:skills") {
-    openSkillsTab();
-    return;
-  }
   if (key === "view:keepers") {
     openKeepersTab();
     return;
@@ -1128,20 +1124,3 @@ function openWorkflowTab(item, opts = {}) {
   );
 }
 
-/// Split a SKILL.md into its frontmatter's `name` / `description` and the
-/// markdown body. A file without frontmatter is all body.
-function skillFrontmatter(text) {
-  const m = /^---\r?\n([\s\S]*?)\r?\n---\r?\n?/.exec(text || "");
-  if (!m) return { name: "", description: "", body: text || "" };
-  const field = (k) => {
-    const f = new RegExp(`^${k}:\\s*(.*)$`, "m").exec(m[1]);
-    return f ? f[1].trim().replace(/^["']|["']$/g, "") : "";
-  };
-  return { name: field("name"), description: field("description"), body: text.slice(m[0].length) };
-}
-
-/// Skills viewer: the Claude Code skills clash ships (managed, auto-updated
-/// at startup) and any other skills under ~/.claude/skills. Singleton tab.
-function openSkillsTab(selectName = null) {
-  openViewTab("view:skills", "☰ Skills", (el) => buildSkillsView(el, selectName));
-}
