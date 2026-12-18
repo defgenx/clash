@@ -25,11 +25,14 @@ The phone page is the desktop GUI laid out for a phone, not a page of its own:
   animated theme with the desktop's *Living backdrop* on (`backdropLive` in the
   look), the backdrop follows that machine's sessions as its window does
   (`backdrop.js`, [gui.md → Living backdrop](gui.md#living-backdrop)).
-- **Laid out as a phone app.** A tab bar at the bottom — **Inbox**,
-  **Sessions**, **Workflows**, **Keepers**, **Insights**, **New** — with
-  badges (the inbox count without the cards marked as read or put off, red
-  while something is blocked on you; prompting sessions; open decisions;
-  keepers waiting for you). The top bar names where you are, after clash's mark, and
+- **Laid out as a phone app.** A tab bar at the bottom with four tabs —
+  **Inbox**, **Sessions**, **Workflows** and **More** — with badges (the
+  inbox count without the cards marked as read or put off, red while
+  something is blocked on you; prompting sessions; open decisions; keepers
+  waiting for you, on More). **More** opens a sheet with **Keepers** and
+  **Insights** (`MORE_TABS`), and **＋** in the top bar opens **New**. On the
+  rail (a tablet, a phone on its side) all six sit side by side and the
+  top bar has no ＋. The top bar names where you are, after clash's mark, and
   carries the machine as a pill (its connection dot and name); tapping
   either, or swiping in from the left edge, opens the **machines drawer**. A session or a workflow item opens on
   top of its tab with a back chevron (or a swipe from the left edge). Rows and
@@ -319,7 +322,7 @@ With actions on, the phone runs sessions as the desktop does:
   desktop asks first — a turn in flight on a reload, a lead whose teammates
   would stop — the button takes a second tap and says why.
 - **✕ Remove** stops it and removes it from the list (a second tap).
-- **＋ New** (the last tab) starts one: a folder (the folders your sessions
+- **＋ New** (the top bar's ＋, or the rail's last entry) starts one: a folder (the folders your sessions
   use are offered first, or type any folder on that machine), a name, and
   the agent (Claude Code, OMP or Hermes).
 - **＋ New → A team**, when [teams](teams.md) are on over there

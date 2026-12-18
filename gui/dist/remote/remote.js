@@ -676,6 +676,11 @@
   }
 
   /// Top bar, tab bar and badges: where you are, and what waits on you.
+  /// The tabs a phone's bar folds under More (the rail shows them itself).
+  const MORE_TABS = [
+    { tab: "keepers", ico: "◎", label: "Keepers", sub: "Standing jobs and what they found", badge: "r-badge-keepers" },
+    { tab: "insights", ico: "✦", label: "Insights", sub: "Usage, and what to automate" },
+  ];
   function renderChrome() {
     const m = current();
     const v = m ? instanceView(m, polls.get(selected), Date.now()) : null;
@@ -732,7 +737,9 @@
     document.body.classList.toggle("r-onboard", view.kind === "pairing");
     document.body.classList.toggle("r-nomachine", !machines.length);
 
-    for (const b of document.querySelectorAll(".r-tab")) b.classList.toggle("on", b.dataset.tab === (view.kind === "pairing" ? "" : tab));
+    for (const b of document.querySelectorAll(".r-tab[data-tab]")) b.classList.toggle("on", b.dataset.tab === (view.kind === "pairing" ? "" : tab));
+    $("r-tab-more").classList.toggle("on", view.kind !== "pairing" && MORE_TABS.some((t) => t.tab === tab));
+    $("r-new").classList.toggle("on", view.kind === "new");
     // Cards marked as read or put off are not counted, as in the stream.
     const all = splitSnoozed(rows(), laterNow(), Date.now()).active;
     // Hot while anything sits in the inbox's "Needs you now" section.
@@ -754,6 +761,10 @@
     const kb = $("r-badge-keepers");
     kb.textContent = kNeeds ? String(kNeeds) : "";
     kb.classList.toggle("hot", kNeeds > 0);
+    // More carries what its rows hold, so a keeper waiting still shows.
+    const mb = $("r-badge-more");
+    mb.textContent = kb.textContent;
+    mb.classList.toggle("hot", kNeeds > 0);
 
     // The home-screen icon carries the count, as an installed app's would.
     document.title = all.length ? `(${all.length}) clash` : "clash remote";
@@ -3815,6 +3826,28 @@
     if (a && $("r-bsheet").contains(a)) a.blur();
   }
 
+  function moreSheet() {
+    openSheet((host) => {
+      sheetHead(host, "More");
+      const list = el("div", "r-more-list");
+      for (const t of MORE_TABS) {
+        const row = el("button", `r-more-row${t.tab === tab && view.kind !== "pairing" ? " on" : ""}`);
+        row.type = "button";
+        const text = el("span", "r-more-text");
+        text.append(el("span", null, t.label), el("span", "r-more-sub", t.sub));
+        row.append(el("span", "r-tab-ico", t.ico), text);
+        const count = t.badge ? $(t.badge) : null;
+        if (count && count.textContent) row.append(el("span", `r-badge${count.classList.contains("hot") ? " hot" : ""}`, count.textContent));
+        row.onclick = () => {
+          closeSheet();
+          open({ kind: t.tab });
+        };
+        list.append(row);
+      }
+      host.append(list);
+    });
+  }
+
   function sheetHead(host, title, sub) {
     const h = el("div", "r-bsheet-h");
     h.append(el("span", null, title));
@@ -4239,7 +4272,9 @@
       open({ kind: tab });
     } else back();
   };
-  for (const b of document.querySelectorAll(".r-tab")) b.onclick = () => open({ kind: b.dataset.tab });
+  for (const b of document.querySelectorAll(".r-tab[data-tab]")) b.onclick = () => open({ kind: b.dataset.tab });
+  $("r-tab-more").onclick = moreSheet;
+  $("r-new").onclick = () => open({ kind: "new" });
 
   // A swipe in from the left edge opens the machines; a swipe left closes them.
   let swipe = null;

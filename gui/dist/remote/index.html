@@ -142,12 +142,25 @@
 
   #r-tabs {
     grid-area: tabs; position: sticky; bottom: 0; z-index: 20; height: var(--r-tabs-h);
-    display: grid; grid-template-columns: repeat(6, 1fr);
+    display: grid; grid-template-columns: repeat(4, 1fr);
     padding-bottom: env(safe-area-inset-bottom);
     background: var(--bg-sidebar);
     border-top: 1px solid var(--border);
   }
   body.r-session #r-tabs, body.r-keyboard #r-tabs, body.r-onboard #r-tabs { display: none; }
+  /* A phone's bar holds four: Keepers and Insights sit under More, and New is
+     the top bar's ＋. The rail (below) has room for all six. */
+  #r-tabs > .r-tab-extra { display: none; }
+  button.r-new { flex: none; width: 34px; height: 34px; font-size: 20px; }
+  body.r-deep button.r-new, body.r-onboard button.r-new, body.r-nomachine button.r-new { display: none; }
+  .r-more-list { display: flex; flex-direction: column; gap: 4px; margin-top: 10px; }
+  button.r-more-row { display: flex; align-items: center; gap: 14px; width: 100%; min-height: 56px; padding: 10px 12px; border: 0; border-radius: var(--r-md); background: transparent; color: var(--fg); font: inherit; font-size: 16px; font-weight: 600; text-align: left; cursor: pointer; }
+  button.r-more-row:active, button.r-more-row.on { background: var(--bg-active); }
+  .r-more-row .r-tab-ico { flex: none; width: 28px; font-size: 20px; text-align: center; color: var(--fg-dim); }
+  .r-more-row.on .r-tab-ico { color: var(--accent); }
+  .r-more-row .r-more-text { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+  .r-more-row .r-more-sub { font-size: 12.5px; font-weight: 400; color: var(--fg-dim); }
+  .r-more-row .r-badge { position: static; }
   body.r-nomachine #r-top { display: none; }
   .r-tab {
     position: relative; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px;
@@ -674,6 +687,8 @@
       border-top: 0; border-right: 1px solid var(--border);
     }
     body.r-session #r-tabs, body.r-keyboard #r-tabs { display: grid; }
+    #r-tabs > .r-tab-extra { display: flex; }
+    #r-tabs > .r-tab-more, #r-top button.r-new { display: none; }
     .r-tab.on::before { top: 18%; bottom: 18%; left: 0; right: auto; width: 3px; height: auto; border-radius: 0 2px 2px 0; }
     .r-badge { top: 6px; left: calc(50% + 8px); }
     #r-top { padding-right: calc(10px + env(safe-area-inset-right)); }
@@ -762,9 +777,10 @@
       <button class="r-tab" type="button" data-tab="inbox"><span class="r-tab-ico">◉</span>Inbox<span id="r-badge-inbox" class="r-badge"></span></button>
       <button class="r-tab" type="button" data-tab="sessions"><span class="r-tab-ico">❯_</span>Sessions<span id="r-badge-sessions" class="r-badge"></span></button>
       <button class="r-tab" type="button" data-tab="workflows"><span class="r-tab-ico">⇶</span>Workflows<span id="r-badge-workflows" class="r-badge"></span></button>
-      <button class="r-tab" type="button" data-tab="keepers"><span class="r-tab-ico">◎</span>Keepers<span id="r-badge-keepers" class="r-badge"></span></button>
-      <button class="r-tab" type="button" data-tab="insights"><span class="r-tab-ico">✦</span>Insights</button>
-      <button class="r-tab" type="button" data-tab="new"><span class="r-tab-ico">＋</span>New</button>
+      <button class="r-tab r-tab-extra" type="button" data-tab="keepers"><span class="r-tab-ico">◎</span>Keepers<span id="r-badge-keepers" class="r-badge"></span></button>
+      <button class="r-tab r-tab-extra" type="button" data-tab="insights"><span class="r-tab-ico">✦</span>Insights</button>
+      <button class="r-tab r-tab-extra" type="button" data-tab="new"><span class="r-tab-ico">＋</span>New</button>
+      <button id="r-tab-more" class="r-tab r-tab-more" type="button" aria-haspopup="dialog"><span class="r-tab-ico">⋯</span>More<span id="r-badge-more" class="r-badge"></span></button>
     </nav>
     <main id="main">
       <header id="r-top">
@@ -772,6 +788,7 @@
         <button id="r-mark" class="r-mark" type="button" aria-label="Machines"></button>
         <h1 id="r-title">Inbox</h1>
         <h2 id="r-open-title"></h2>
+        <button id="r-new" class="icon-btn r-new" type="button" aria-label="New session" title="New session">＋</button>
         <button id="r-machine" class="r-machine" type="button" aria-label="Machines"><span id="r-machine-ring" class="status-ring done"></span><span id="r-machine-name" class="r-machine-name">clash</span><span class="r-caret">▾</span></button>
       </header>
       <div id="r-conn" class="r-conn hidden" role="status" aria-live="polite"></div>
