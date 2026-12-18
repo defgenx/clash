@@ -1664,7 +1664,7 @@
       const usable = (b) => !b.classList.contains("hidden") && !b.disabled;
       const rows = [];
       if (usable(els.model) && els.model.classList.contains("switch")) rows.push({ id: "model", name: "Model", detail: els.modelName.textContent });
-      if (usable(els.effort)) rows.push({ id: "effort", name: "Effort", detail: els.effortName.textContent });
+      if (usable(els.effort)) rows.push({ id: "effort", name: "Effort", detail: els.effortName.textContent.replace(/^Effort:?\s*/, "") });
       if (usable(els.mode)) rows.push({ id: "mode", name: "Next mode", detail: `now ${els.mode.textContent}` });
       return rows;
     }
