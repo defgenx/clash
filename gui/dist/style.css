@@ -2783,9 +2783,9 @@ button.conv-pal-row.active { background: var(--bg-active); }
   button.conv-stop, button.conv-send { width: 30px; height: 30px; }
   /* On a phone the state is its dot alone. */
   .conv-chip-name, .conv-toolbar > .conv-state-text { display: none; }
-  /* The agent chip only says which agent it is, as the header and every
-     reply already do: a phone gives its room to the controls. */
-  .conv-toolbar > .conv-chip.agent { display: none; }
+  /* The agent is information, not a control: its bare mark, no pill (the
+     field's placeholder names it too). */
+  .conv-toolbar > .conv-chip.agent { padding: 0 2px; background: none; }
 }
 /* Before the chips would cut to "Opu…", model, effort and mode fold into
    "…" and the long labels become their icon (the label stays the name). */

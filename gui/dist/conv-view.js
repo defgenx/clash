@@ -1242,7 +1242,9 @@
       ctl.ta.disabled = !mode.canType;
       ctl.attachBtn.disabled = !mode.canType;
       ctl.ta.readOnly = !!ctl.sending;
-      ctl.ta.placeholder = mode.canType ? (mode.state === "asleep" ? "Message the session: it wakes up to read it…" : "Message the session…") : "";
+      // Names the agent: on a phone the field is where it is said.
+      const who = caps && caps.label ? caps.label : "the session";
+      ctl.ta.placeholder = mode.canType ? (mode.state === "asleep" ? `Message ${who}: it wakes up to read it…` : `Message ${who}…`) : "";
       const btn = ctl.sendBtn;
       if (btn.dataset.kind !== act.kind) {
         btn.dataset.kind = act.kind;
@@ -2228,6 +2230,7 @@
       els.more.setAttribute("aria-label", moreName);
       els.more.title = moreName;
       els.agentName.textContent = v.agent;
+      els.agent.title = v.agent;
       els.agent.classList.toggle("hidden", !v.agent);
       const sw = caps.modelSwitch || null;
       els.modelName.textContent = v.model || (sw ? "Model" : "");
