@@ -1030,6 +1030,7 @@
         mode: keeperEl("button", "conv-chip conv-mode hidden", "Mode"),
         // A narrow composer folds model, effort and mode into this menu (CSS).
         more: keeperEl("button", "conv-chip conv-more hidden"),
+        moreMark: convGlyphEl({ mark: "", hue: "accent" }, "small"),
         dot: keeperEl("span", "conv-dot"),
         text: keeperEl("span", "conv-state-text"),
         queued: keeperEl("span", "conv-chip queued hidden"),
@@ -1051,9 +1052,12 @@
       els.mode.type = "button";
       els.mode.onclick = () => busyButton(els.mode, () => convCycleMode(ctl));
       els.more.type = "button";
-      els.more.innerHTML = svgIcon("kebab", 16);
-      els.more.setAttribute("aria-label", "Model, effort and mode");
-      els.more.title = "Model, effort and mode";
+      // The agent's mark and a caret: where it also stands for the agent chip (CSS).
+      const moreCaret = keeperEl("span", "conv-chip-caret");
+      moreCaret.innerHTML = svgIcon("chevron", 10);
+      const moreDots = keeperEl("span", "conv-more-dots");
+      moreDots.innerHTML = svgIcon("kebab", 16);
+      els.more.append(els.moreMark, moreDots, moreCaret);
       els.more.onmousedown = (e) => e.preventDefault();
       els.more.onclick = () => convMoreClick(ctl);
       ctl.stripEls = els;
@@ -1674,6 +1678,8 @@
       if (ctl.pal && ctl.pal.kind === "more") return convPaletteSet(ctl, null);
       const rows = convMoreRows(ctl);
       if (!rows.length) return;
+      const label = convCaps(ctl).label || "";
+      if (label) rows[0] = { ...rows[0], groupLabel: label };
       convPaletteSet(ctl, { kind: "more", items: rows, active: 0 });
     }
 
@@ -1778,8 +1784,9 @@
       if (filter) filter.placeholder = `Filter ${pal.all.length} models…`;
       let group = null;
       const rows = pal.items.flatMap((it, i) => {
-        const head = pal.kind === "model" && it.groupLabel && it.groupLabel !== group ? keeperEl("div", "conv-pal-group", it.groupLabel) : null;
-        if (pal.kind === "model") group = it.groupLabel;
+        const grouped = pal.kind === "model" || pal.kind === "more";
+        const head = grouped && it.groupLabel && it.groupLabel !== group ? keeperEl("div", "conv-pal-group", it.groupLabel) : null;
+        if (grouped && it.groupLabel) group = it.groupLabel;
         const b = keeperEl("button", "conv-pal-row");
         b.type = "button";
         b.setAttribute("role", "option");
@@ -2223,6 +2230,10 @@
       const els = ctl.stripEls;
       const glyph = agentGlyph(caps);
       convGlyphSet(els.agentMark, glyph);
+      convGlyphSet(els.moreMark, glyph);
+      const moreName = `${caps.label ? `${caps.label}: ` : ""}model, effort and mode`;
+      els.more.setAttribute("aria-label", moreName);
+      els.more.title = moreName;
       els.agentName.textContent = v.agent;
       els.agent.classList.toggle("hidden", !v.agent);
       const sw = caps.modelSwitch || null;

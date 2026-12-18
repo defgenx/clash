@@ -2679,7 +2679,9 @@ button.conv-mode:focus-visible { outline: none; box-shadow: 0 0 0 2px color-mix(
 .conv-dot.question { background: var(--st-prompting); }
 .conv-dot.error { background: var(--red); }
 .conv-state-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-variant-numeric: tabular-nums; }
-.conv-toolbar > .conv-more { display: none; flex: none; min-width: 0; padding: 3px 7px; cursor: pointer; }
+.conv-toolbar > .conv-more { display: none; flex: none; min-width: 0; padding: 3px 7px; gap: 4px; align-items: center; cursor: pointer; }
+.conv-more .conv-glyph, .conv-more .conv-chip-caret { display: none; }
+.conv-more .conv-more-dots { display: inline-flex; }
 button.conv-more:hover { background: color-mix(in srgb, var(--fg) 14%, transparent); }
 .conv-alt-icon { display: none; }
 .conv-alt-icon svg, .conv-chip.queued svg { display: block; }
@@ -2783,6 +2785,12 @@ button.conv-pal-row.active { background: var(--bg-active); }
   button.conv-stop, button.conv-send { width: 30px; height: 30px; }
   /* On a phone the state is its dot alone. */
   .conv-chip-name, .conv-toolbar > .conv-state-text { display: none; }
+  /* The agent's mark moves onto "…" (✳ ▾) and its chip goes: the header
+     and every reply already say which agent it is. */
+  .conv-toolbar > .conv-chip.agent:has(~ .conv-more:not(.hidden)) { display: none; }
+  .conv-more .conv-glyph { display: inline-flex; }
+  .conv-more .conv-more-dots { display: none; }
+  .conv-more .conv-chip-caret { display: inline-flex; }
 }
 /* Before the chips would cut to "Opu…", model, effort and mode fold into
    "…" and the long labels become their icon (the label stays the name). */

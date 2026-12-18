@@ -1228,6 +1228,8 @@ test("a narrow composer's … lists the usable chips, and a row does what its ch
   await more.onclick();
   await settle();
   assert.deepEqual(classed(h.root, "conv-pal-row").map((r) => r.children[0].textContent), ["Model", "Effort", "Next mode"]);
+  assert.deepEqual(classed(h.root, "conv-pal-group").map((g) => g.textContent), ["Claude Code"], "the menu is headed by the agent it sets");
+  assert.match(more.title, /^Claude Code: /, "the button names the agent, whose chip it stands for on a phone");
   await classed(h.root, "conv-pal-row")[0].onclick();
   await settle();
   assert.deepEqual(classed(h.root, "conv-pal-row").map((r) => r.children[0].textContent), ["Opus"], "the model row opens the model menu");
