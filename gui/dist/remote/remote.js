@@ -2265,10 +2265,10 @@
       parts.meta.replaceChildren();
       if (row) {
         const st = statusInfo(row);
-        // Spelled out: the composer leaves the agent to this line on a phone.
+        // The session list's badge: the phone composer leaves the agent to it.
         const ag = agentBadge(row.agent);
-        const badge = el("span", "agent-badge", ag.name || ag.short);
-        if (ag.title) badge.title = ag.title;
+        const badge = el("span", "agent-badge", ag.short);
+        badge.title = ag.name;
         parts.meta.append(el("span", `status-label ${st.cls}`, `${st.icon} ${st.label}`), badge);
         if (row.git_branch) parts.meta.append(el("span", "branch", row.git_branch));
         if (row.project_path) parts.meta.append(el("span", "dim", String(row.project_path).split("/").pop()));
