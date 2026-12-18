@@ -27,17 +27,96 @@ pub enum UpdateCheck {
 /// NAT. The HTML site has no such limit.
 pub async fn check_for_update() -> Option<UpdateCheck> {
     let tag = fetch_latest_tag(&format!("https://github.com/{}/releases/latest", REPO)).await?;
-    let latest = tag.strip_prefix('v').unwrap_or(&tag);
+    Some(update_to(&tag))
+}
 
+/// The check an asked-for update installs from: the newest of the
+/// `releases/latest` redirect and the releases API, as either can still
+/// name the previous release for a while after a new one is published
+/// (docs/gui.md → Updates). `None` only when both fail.
+async fn check_before_install() -> Option<UpdateCheck> {
+    let redirect = format!("https://github.com/{}/releases/latest", REPO);
+    let (latest, listed) = tokio::join!(fetch_latest_tag(&redirect), fetch_listed_tag());
+    let tag = newest_tag([latest, listed])?;
+    Some(update_to(&tag))
+}
+
+/// `Available` when `tag` is newer than this build.
+fn update_to(tag: &str) -> UpdateCheck {
+    let latest = tag.strip_prefix('v').unwrap_or(tag);
     if is_newer(latest, CURRENT_VERSION) {
-        let download_url = build_download_url(&tag);
-        Some(UpdateCheck::Available {
+        UpdateCheck::Available {
             version: latest.to_string(),
-            download_url,
-        })
+            download_url: build_download_url(tag),
+        }
     } else {
-        Some(UpdateCheck::UpToDate)
+        UpdateCheck::UpToDate
     }
+}
+
+/// The newest published release that has this platform's archive, from
+/// the releases API. Only called when the user asks to update: the API
+/// allows 60 unauthenticated calls an hour per IP. The `t` parameter keeps
+/// the API's 60-second edge cache from answering.
+async fn fetch_listed_tag() -> Option<String> {
+    let stamp = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis())
+        .unwrap_or(0);
+    let url = format!(
+        "https://api.github.com/repos/{}/releases?per_page=10&t={}",
+        REPO, stamp
+    );
+    let output = tokio::process::Command::new("curl")
+        .args([
+            "-sSf",
+            "--connect-timeout",
+            "10",
+            "--max-time",
+            "30",
+            "-H",
+            "Accept: application/vnd.github+json",
+            &url,
+        ])
+        .output()
+        .await
+        .ok()?;
+    if !output.status.success() {
+        return None;
+    }
+    let body = String::from_utf8(output.stdout).ok()?;
+    newest_listed_release(&body, &format!("clash-{}.tar.gz", current_target()))
+}
+
+/// The newest `vX.Y.Z` tag of a releases-API list that is published, not a
+/// prerelease, and carries `asset`. Pure so it can be unit-tested.
+fn newest_listed_release(json: &str, asset: &str) -> Option<String> {
+    let list: Vec<serde_json::Value> = serde_json::from_str(json).ok()?;
+    let tags = list
+        .iter()
+        .filter(|r| r["draft"] == false && r["prerelease"] == false)
+        .filter(|r| {
+            r["assets"]
+                .as_array()
+                .is_some_and(|a| a.iter().any(|x| x["name"] == asset))
+        })
+        .filter_map(|r| r["tag_name"].as_str().map(str::to_string));
+    newest_tag(tags.map(Some))
+}
+
+/// The highest version among `tags` that look like `vX.Y.Z`.
+fn newest_tag(tags: impl IntoIterator<Item = Option<String>>) -> Option<String> {
+    tags.into_iter()
+        .flatten()
+        .filter(|t| {
+            let v = t.strip_prefix('v').unwrap_or(t);
+            let parts: Vec<&str> = v.split('.').collect();
+            parts.len() == 3
+                && parts
+                    .iter()
+                    .all(|p| !p.is_empty() && p.parse::<u32>().is_ok())
+        })
+        .max_by_key(|t| version_key(t.strip_prefix('v').unwrap_or(t)))
 }
 
 /// Send a HEAD to `releases/latest` and return the tag from the
@@ -79,7 +158,7 @@ fn parse_latest_tag_from_headers(headers: &str) -> Option<String> {
 
 /// Perform the update from the CLI (blocking, returns result).
 pub async fn perform_update_cli() -> Result<String, String> {
-    let check = check_for_update()
+    let check = check_before_install()
         .await
         .ok_or_else(|| "Failed to check for updates (network error)".to_string())?;
 
@@ -107,7 +186,7 @@ pub async fn perform_update(
 
     let _ = tx.send(UpdatePhase::Checking);
 
-    let check = match check_for_update().await {
+    let check = match check_before_install().await {
         Some(c) => c,
         None => {
             let _ = tx.send(UpdatePhase::Failed {
@@ -494,14 +573,14 @@ fn current_target() -> &'static str {
 
 /// Compare semver strings. Returns true if `latest` is newer than `current`.
 fn is_newer(latest: &str, current: &str) -> bool {
-    let parse = |s: &str| -> (u32, u32, u32) {
-        let mut parts = s.split('.');
-        let major = parts.next().and_then(|p| p.parse().ok()).unwrap_or(0);
-        let minor = parts.next().and_then(|p| p.parse().ok()).unwrap_or(0);
-        let patch = parts.next().and_then(|p| p.parse().ok()).unwrap_or(0);
-        (major, minor, patch)
-    };
-    parse(latest) > parse(current)
+    version_key(latest) > version_key(current)
+}
+
+/// `1.2.3` → `(1, 2, 3)`; a missing or malformed part counts as 0.
+fn version_key(s: &str) -> (u32, u32, u32) {
+    let mut parts = s.split('.');
+    let mut next = || parts.next().and_then(|p| p.parse().ok()).unwrap_or(0);
+    (next(), next(), next())
 }
 
 #[cfg(test)]
@@ -594,6 +673,41 @@ mod tests {
             parse_latest_tag_from_headers(headers),
             Some("v2.0.0".to_string())
         );
+    }
+
+    #[test]
+    fn the_newest_of_the_redirect_and_the_api_is_installed() {
+        // Right after a release the redirect can still name the one before.
+        let pick = newest_tag([Some("v1.305.2".into()), Some("v1.306.0".into())]);
+        assert_eq!(pick.as_deref(), Some("v1.306.0"));
+        let pick = newest_tag([Some("v1.10.0".into()), Some("v1.9.9".into())]);
+        assert_eq!(pick.as_deref(), Some("v1.10.0"), "compared as numbers");
+        assert_eq!(
+            newest_tag([None, Some("v2.0.0".into())]).as_deref(),
+            Some("v2.0.0")
+        );
+        assert_eq!(newest_tag([Some("nightly".into()), None]), None);
+        assert_eq!(newest_tag([None, None]), None);
+    }
+
+    #[test]
+    fn the_api_list_counts_only_published_releases_with_this_archive() {
+        let asset = "clash-aarch64-apple-darwin.tar.gz";
+        let json = r#"[
+            {"tag_name": "v1.307.0", "draft": true, "prerelease": false, "assets": [{"name": "clash-aarch64-apple-darwin.tar.gz"}]},
+            {"tag_name": "v1.306.1", "draft": false, "prerelease": true, "assets": [{"name": "clash-aarch64-apple-darwin.tar.gz"}]},
+            {"tag_name": "v1.306.0", "draft": false, "prerelease": false, "assets": [{"name": "clash-x86_64-unknown-linux-gnu.tar.gz"}]},
+            {"tag_name": "v1.305.2", "draft": false, "prerelease": false, "assets": [{"name": "clash-aarch64-apple-darwin.tar.gz"}]}
+        ]"#;
+        assert_eq!(
+            newest_listed_release(json, asset).as_deref(),
+            Some("v1.305.2")
+        );
+        assert_eq!(
+            newest_listed_release(r#"{"message": "API rate limit exceeded"}"#, asset),
+            None
+        );
+        assert_eq!(newest_listed_release("not json", asset), None);
     }
 
     #[test]

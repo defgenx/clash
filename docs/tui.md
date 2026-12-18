@@ -250,4 +250,5 @@ is never started to compete for the input.
 
 The TUI checks once at startup for a newer clash release and announces it with
 a toast; it honours the same `general.update_check` setting as the GUI.
-`:update` (or `clash update`) installs it, updating both binaries.
+`:update` (or `clash update`) installs it, updating both binaries. Which
+release it installs: [gui.md → Updates](gui.md#updates).

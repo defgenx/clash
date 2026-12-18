@@ -2424,6 +2424,16 @@ top-level `setup.seen` of `gui-state.json`, like the tours.
 - **⟳ Update clash** (in the sidebar's SETTINGS panel), like `clash update` and
   the TUI's `:update`, updates **both** binaries. Progress shows in the footer
   version label.
+- **Which release an update installs.** The background check reads where
+  `github.com/defgenx/clash/releases/latest` redirects. For a while after a
+  release is published that redirect can still name the release before, so
+  an update clicked right after a release would install the older one. An
+  update you ask for therefore also lists the releases through the GitHub API
+  (published, not prereleases, with this platform's archive; a unique query
+  parameter keeps the API's 60-second cache from answering) and installs the
+  newer of the two. The API allows 60 unauthenticated calls an hour per IP,
+  so only an asked-for update calls it; when it fails the redirect alone
+  decides (`check_before_install` in `src/infrastructure/update.rs`).
 - A Restart dialog stashes every session, relaunches the new binary, and logs
   the relaunch in `clash.log`.
 - Symlinked installs are followed. On macOS the binary inside `Clash.app` is
