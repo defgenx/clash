@@ -2791,7 +2791,9 @@ button.conv-pal-row.active { background: var(--bg-active); }
   .conv-toolbar > .conv-chip.model, .conv-toolbar > .conv-chip.effort, .conv-toolbar > button.conv-mode { display: none; }
   .conv-toolbar > .conv-more:not(.hidden) { display: inline-flex; }
   .conv-alt-icon { display: inline-flex; }
-  button.conv-alt { padding: 0; width: 34px; height: 34px; display: inline-flex; align-items: center; justify-content: center; }
+  /* Its icon alone, it is a round button like Stop and Send: filled, not outlined. */
+  button.conv-alt { padding: 0; width: 34px; height: 34px; display: inline-flex; align-items: center; justify-content: center; border: 0; border-radius: 50%; background: color-mix(in srgb, var(--fg) 16%, transparent); color: var(--fg); }
+  button.conv-alt:hover:not(:disabled) { background: color-mix(in srgb, var(--fg) 24%, transparent); }
 }
 @container conv (max-width: 520px) { button.conv-alt { width: 30px; height: 30px; } }
 @media (pointer: coarse) { @container conv (max-width: 720px) { button.conv-alt { width: 38px; height: 38px; } } }
